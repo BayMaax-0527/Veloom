@@ -1,7 +1,11 @@
 # Veloom
 
-> `Vela`（借风）+ `Loom`（编织）——面向通用知识工作的本地优先桌面 Agent 工作台。
+> `Vela`（借风）+ `Loom`（编织）——以「脉络」为核心的本地优先个人工作代理台。
 
-通过标准 **ACP（Agent Client Protocol）** 统一驱动御三家官方 CLI（Antigravity / Gemini / Claude Code / Codex），结合「定点唤起 AI 协同画布」、极简定时任务，以及随包内置可选的「脉络」三层个人记忆与办公连接器插件。
+**核心边界**：Veloom 的重点是通过**文档、文件、思维导图、对话与授权插件定期巡检**持续“蒸馏”用户与外界动态，在 **「脉络（Context Loom）」** 中沉淀对用户本人的真实理解；据此自动生成高信噪比的**待办、决策提醒与预制草稿**，等待用户检查、做取舍并明示授权后，通过对应 **「插件」** 直接发布回原途径，再将回执反哺脉络。其他一切模块（多引擎 ACP、空间画布、统一插件、设置与统计）均为这条主闭环服务。
 
-- 架构与路线总纲：[docs/architecture.md](docs/architecture.md)
+- 核心架构与产品边界：[docs/architecture.md](docs/architecture.md)
+- 开发待办与里程碑总表：[docs/TODO.md](docs/TODO.md)
+- 核心闭环方案草案（蒸馏 → 审阅 → 授权发布）：[docs/proposals/core-review-dispatch-loop.md](docs/proposals/core-review-dispatch-loop.md)
+- 插件市场与轻量统计对齐方案：[docs/proposals/plugin-marketplace-and-light-usage.md](docs/proposals/plugin-marketplace-and-light-usage.md)
+- 图片 / 视频官方入口方案：[docs/proposals/media-studio-portals.md](docs/proposals/media-studio-portals.md)
