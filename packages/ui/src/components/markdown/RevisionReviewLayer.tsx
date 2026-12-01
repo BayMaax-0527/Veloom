@@ -1,0 +1,726 @@
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Check, CheckCheck, FileDiff, RotateCcw, Send, Sparkles, X } from "lucide-react";
+import type { CanvasDraftRecord } from "../../../../shared/src/types.js";
+import { MarkdownView } from "../MarkdownView.js";
+import { parseRichMarkdownAst } from "./richFormatting.js";
+import {
+  computeInlineWordDiff,
+  isFormatOnlyRevision,
+  locateRevisionSnippet,
+  type ManualRevision,
+} from "./revisions.js";
+
+interface RevisionReviewLayerProps {
+  hostRef: React.RefObject<HTMLDivElement | null>;
+  body: string;
+  revisionActive?: boolean;
+  revisions: readonly ManualRevision[];
+  onResolve: (change: ManualRevision, accept: boolean) => void;
+  onAcceptAll: () => void;
+  onRejectAll: () => void;
+  onExitRevision: () => void;
+  aiDrafts?: readonly CanvasDraftRecord[];
+  onAcceptAiDraft?: (draft: CanvasDraftRecord) => Promise<void> | void;
+  onRejectAiDraft?: (draftId: string) => Promise<void> | void;
+  onRefineAiDraft?: (draft: CanvasDraftRecord, instruction: string) => void;
+}
+
+interface PositionedMark {
+  key: string;
+  top: number;
+  kind: "manual" | "ai";
+  entries: ManualRevision[];
+  aiDrafts: CanvasDraftRecord[];
+}
+
+function findTextRangeInRoot(root: HTMLElement, rawNeedle: string): Range | undefined {
+  const candidates = [
+    rawNeedle.trim(),
+    rawNeedle
+      .split(/\r?\n/)
+      .map((s) => s.replace(/^[#>*\-\d.\s]+/, "").trim())
+      .find((s) => s.length >= 4) ?? "",
+  ].filter(Boolean);
+
+  if (candidates.length === 0) return undefined;
+
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  let node = walker.nextNode() as Text | null;
+  while (node) {
+    if (node.data.length > 0) textNodes.push(node);
+    node = walker.nextNode() as Text | null;
+  }
+  const fullText = textNodes.map((n) => n.data).join("");
+
+  for (const needle of candidates) {
+    const start = fullText.indexOf(needle);
+    if (start < 0) continue;
+    const end = start + needle.length;
+    const range = document.createRange();
+    let cursor = 0;
+    let started = false;
+    for (const part of textNodes) {
+      const next = cursor + part.length;
+      if (!started && cursor <= start && start < next) {
+        range.setStart(part, start - cursor);
+        started = true;
+      }
+      if (started && cursor < end && end <= next) {
+        range.setEnd(part, end - cursor);
+        return range;
+      }
+      cursor = next;
+    }
+  }
+  return undefined;
+}
+
+function buildRevisionRange(
+  blockEl: HTMLElement,
+  blockStartOffset: number,
+  body: string,
+  entry: ManualRevision
+): Range | undefined {
+  const { offset, insertedText } = locateRevisionSnippet(entry);
+  const needle = insertedText.trim();
+  const range = document.createRange();
+  if (!needle) {
+    range.selectNodeContents(blockEl);
+    return range;
+  }
+
+  const walker = document.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  let node = walker.nextNode() as Text | null;
+  while (node) {
+    textNodes.push(node);
+    node = walker.nextNode() as Text | null;
+  }
+  const fullText = textNodes.map((n) => n.data).join("");
+  const prior = body.slice(blockStartOffset, offset);
+  const occurrence = prior.split(needle).length - 1;
+  let start = fullText.indexOf(needle);
+  for (let i = 0; start >= 0 && i < occurrence; i += 1) {
+    start = fullText.indexOf(needle, start + needle.length);
+  }
+  if (start < 0) {
+    range.selectNodeContents(blockEl);
+    return range;
+  }
+
+  const end = start + needle.length;
+  let cursor = 0;
+  for (const part of textNodes) {
+    const next = cursor + part.length;
+    if (cursor <= start && start < next) range.setStart(part, start - cursor);
+    if (cursor < end && end <= next) {
+      range.setEnd(part, end - cursor);
+      return range;
+    }
+    cursor = next;
+  }
+  range.selectNodeContents(blockEl);
+  return range;
+}
+
+function RevisionDetailCard({
+  entry,
+  onResolve,
+}: {
+  entry: ManualRevision;
+  onResolve: (accept: boolean) => void;
+}) {
+  const formatOnly = useMemo(
+    () => isFormatOnlyRevision(entry.original, entry.replacement),
+    [entry.original, entry.replacement]
+  );
+  const chunks = useMemo(
+    () => (formatOnly ? [] : computeInlineWordDiff(entry.original, entry.replacement)),
+    [formatOnly, entry.original, entry.replacement]
+  );
+
+  return (
+    <div className="vl-rev-detail">
+      <div className="vl-rev-detail-head">
+        <span>{formatOnly ? "格式修订" : "正文修订"}</span>
+        <div className="vl-rev-detail-btns">
+          <button
+            type="button"
+            className="vl-rev-act-btn reject"
+            title="保留原文（撤销此项修改）"
+            onClick={() => onResolve(false)}
+          >
+            <X size={13} />
+            <span>保留原文</span>
+          </button>
+          <button
+            type="button"
+            className="vl-rev-act-btn accept"
+            title="接受此项修改"
+            onClick={() => onResolve(true)}
+          >
+            <Check size={13} />
+            <span>接受</span>
+          </button>
+        </div>
+      </div>
+
+      {formatOnly ? (
+        <div className="vl-rev-format-compare">
+          <div className="vl-rev-fmt-label">原格式</div>
+          <div className="vl-rev-fmt-box">
+            <MarkdownView content={entry.original} />
+          </div>
+          <div className="vl-rev-fmt-label">修改后</div>
+          <div className="vl-rev-fmt-box">
+            <MarkdownView content={entry.replacement} />
+          </div>
+        </div>
+      ) : (
+        <div className="vl-rev-diff-text">
+          {chunks.map((chunk, idx) =>
+            chunk.added ? (
+              <ins key={idx}>{chunk.value}</ins>
+            ) : chunk.removed ? (
+              <del key={idx}>{chunk.value}</del>
+            ) : (
+              <span key={idx}>{chunk.value}</span>
+            )
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AiDraftDetailCard({
+  draft,
+  onAccept,
+  onReject,
+  onRefine,
+}: {
+  draft: CanvasDraftRecord;
+  onAccept: () => void;
+  onReject: () => void;
+  onRefine?: (instruction: string) => void;
+}) {
+  const [refineOpen, setRefineOpen] = useState(false);
+  const [refineText, setRefineText] = useState("");
+  const chunks = useMemo(
+    () => (draft.originalText ? computeInlineWordDiff(draft.originalText, draft.replacement) : []),
+    [draft.originalText, draft.replacement]
+  );
+
+  return (
+    <div className="vl-rev-detail ai">
+      <div className="vl-rev-detail-head">
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+          <Sparkles size={12} />
+          AI 修订建议
+        </span>
+        <div className="vl-rev-detail-btns">
+          {onRefine && (
+            <button
+              type="button"
+              className="vl-rev-act-btn"
+              title="让 AI 继续调整这条建议"
+              onClick={() => setRefineOpen((v) => !v)}
+            >
+              <span>继续调整</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="vl-rev-act-btn reject"
+            title="拒绝此条 AI 修订"
+            onClick={onReject}
+          >
+            <X size={13} />
+            <span>拒绝</span>
+          </button>
+          <button
+            type="button"
+            className="vl-rev-act-btn accept"
+            title="接受此条修订并写入文档"
+            onClick={onAccept}
+          >
+            <Check size={13} />
+            <span>接受</span>
+          </button>
+        </div>
+      </div>
+
+      {draft.rationale && <div className="vl-ai-draft-rationale">{draft.rationale}</div>}
+
+      {draft.originalText ? (
+        <div className="vl-rev-diff-text">
+          {chunks.map((chunk, idx) =>
+            chunk.added ? (
+              <ins key={idx}>{chunk.value}</ins>
+            ) : chunk.removed ? (
+              <del key={idx}>{chunk.value}</del>
+            ) : (
+              <span key={idx}>{chunk.value}</span>
+            )
+          )}
+        </div>
+      ) : (
+        <div className="vl-rev-diff-text">
+          <ins>{draft.replacement.slice(0, 900)}</ins>
+          {draft.replacement.length > 900 ? "…" : ""}
+        </div>
+      )}
+
+      {refineOpen && onRefine && (
+        <div className="vl-ai-refine-row">
+          <input
+            className="text-input mm-input"
+            style={{ flex: 1 }}
+            placeholder="告诉 AI 如何继续调整这段建议…"
+            value={refineText}
+            autoFocus
+            onChange={(e) => setRefineText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && refineText.trim() && !e.nativeEvent.isComposing) {
+                onRefine(refineText.trim());
+                setRefineText("");
+                setRefineOpen(false);
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="btn-primary mm-tool-btn"
+            disabled={!refineText.trim()}
+            onClick={() => {
+              if (!refineText.trim()) return;
+              onRefine(refineText.trim());
+              setRefineText("");
+              setRefineOpen(false);
+            }}
+          >
+            <Send size={11} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function RevisionReviewLayer({
+  hostRef,
+  body,
+  revisionActive = true,
+  revisions,
+  onResolve,
+  onAcceptAll,
+  onRejectAll,
+  onExitRevision,
+  aiDrafts = [],
+  onAcceptAiDraft,
+  onRejectAiDraft,
+  onRefineAiDraft,
+}: RevisionReviewLayerProps) {
+  const [marks, setMarks] = useState<PositionedMark[]>([]);
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [popoverPos, setPopoverPos] = useState<{ left: number; top: number } | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const buttonMapRef = useRef(new Map<string, HTMLButtonElement>());
+
+  // Compute DOM highlight ranges & margin marker positions inside .vl-mdx-page
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const scroller =
+      host.querySelector<HTMLElement>(".mdxeditor-root-contenteditable") ??
+      host.querySelector<HTMLElement>(".mde-preview");
+    const page =
+      host.querySelector<HTMLElement>(".vl-mdx-page") ??
+      host.querySelector<HTMLElement>(".mde-preview .md-view");
+    if (!scroller || !page) {
+      setMarks([]);
+      globalThis.CSS?.highlights?.delete("veloom-revision");
+      globalThis.CSS?.highlights?.delete("veloom-ai-proposal");
+      return;
+    }
+
+    const blocks = parseRichMarkdownAst(body).children;
+    const drawnManualRanges = new Map<string, Range[]>();
+    const drawnAiRanges = new Map<string, Range[]>();
+    let raf = 0;
+
+    const measure = () => {
+      raf = 0;
+      const scrollerRect = scroller.getBoundingClientRect();
+      const grouped = new Map<string, PositionedMark>();
+      drawnManualRanges.clear();
+      drawnAiRanges.clear();
+
+      if (revisionActive) {
+        for (const rev of revisions) {
+          const { offset } = locateRevisionSnippet(rev);
+          const firstAfter = blocks.findIndex((b) => (b.position?.end.offset ?? 0) > offset);
+          const idx = firstAfter >= 0 ? firstAfter : Math.max(0, blocks.length - 1);
+          const el = (page.children[Math.min(idx, page.children.length - 1)] ?? page) as HTMLElement;
+          const blockStart = blocks[idx]?.position?.start.offset ?? 0;
+          const range = buildRevisionRange(el, blockStart, body, rev);
+          const blockTop = el.getBoundingClientRect().top;
+          const rangeTop = range?.getClientRects()[0]?.top;
+          const top = Math.round((rangeTop ?? blockTop) - scrollerRect.top + scroller.scrollTop);
+          const key = `rev-${idx}-${Math.round((rangeTop ?? blockTop) - blockTop)}`;
+          const existing = grouped.get(key);
+          if (existing) existing.entries.push(rev);
+          else grouped.set(key, { key, top, kind: "manual", entries: [rev], aiDrafts: [] });
+          if (range) {
+            const list = drawnManualRanges.get(key) ?? [];
+            list.push(range);
+            drawnManualRanges.set(key, list);
+          }
+        }
+      }
+
+      for (const draft of aiDrafts) {
+        const range = draft.originalText ? findTextRangeInRoot(page, draft.originalText) : undefined;
+        const rangeTop = range?.getClientRects()[0]?.top;
+        if (range && rangeTop !== undefined) {
+          const top = Math.round(rangeTop - scrollerRect.top + scroller.scrollTop);
+          const key = `ai-${draft.draftId}`;
+          grouped.set(key, { key, top, kind: "ai", entries: [], aiDrafts: [draft] });
+          drawnAiRanges.set(key, [range]);
+        }
+      }
+
+      if (globalThis.CSS?.highlights && typeof Highlight !== "undefined") {
+        const manualRanges = Array.from(drawnManualRanges.values()).flat();
+        if (manualRanges.length > 0) {
+          CSS.highlights.set("veloom-revision", new Highlight(...manualRanges));
+        } else {
+          CSS.highlights.delete("veloom-revision");
+        }
+
+        const aiRanges = Array.from(drawnAiRanges.values()).flat();
+        if (aiRanges.length > 0) {
+          CSS.highlights.set("veloom-ai-proposal", new Highlight(...aiRanges));
+        } else {
+          CSS.highlights.delete("veloom-ai-proposal");
+        }
+      }
+
+      const next = [...grouped.values()].sort((a, b) => a.top - b.top);
+      setMarks(next);
+    };
+
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(measure);
+    };
+
+    const ro = new ResizeObserver(schedule);
+    ro.observe(page);
+    ro.observe(scroller);
+    const mo = new MutationObserver(schedule);
+    mo.observe(page, { childList: true, subtree: true, characterData: true });
+
+    const onTextClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as Element | null;
+      if (!target?.closest(".vl-mdx-page, .mde-preview .md-view") || target.closest("a, button, input")) return;
+      if (!document.getSelection()?.isCollapsed) return;
+      const allDrawn = [...drawnAiRanges.entries(), ...drawnManualRanges.entries()];
+      for (const [key, ranges] of allDrawn) {
+        const hit = ranges.some((r) =>
+          Array.from(r.getClientRects()).some(
+            (rect) =>
+              rect.left <= e.clientX &&
+              e.clientX <= rect.right &&
+              rect.top <= e.clientY &&
+              e.clientY <= rect.bottom
+          )
+        );
+        if (hit) {
+          const btn = buttonMapRef.current.get(key);
+          const rect = btn?.getBoundingClientRect();
+          setOpenKey(key);
+          setPopoverPos({
+            left: Math.max(12, Math.min(window.innerWidth - 380, (rect?.left ?? e.clientX) - 320)),
+            top: Math.max(12, Math.min(window.innerHeight - 300, (rect?.bottom ?? e.clientY) + 6)),
+          });
+          return;
+        }
+      }
+    };
+
+    page.addEventListener("click", onTextClick);
+    measure();
+
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      mo.disconnect();
+      page.removeEventListener("click", onTextClick);
+      globalThis.CSS?.highlights?.delete("veloom-revision");
+      globalThis.CSS?.highlights?.delete("veloom-ai-proposal");
+    };
+  }, [hostRef, body, revisionActive, revisions, aiDrafts]);
+
+  // Auto-open AI drawer if there are AI drafts that couldn't be anchored inline (e.g. Source mode or full-doc replacement)
+  useEffect(() => {
+    if (aiDrafts.length === 0) {
+      setAiDrawerOpen(false);
+      return;
+    }
+    const anchoredCount = marks.filter((m) => m.kind === "ai").length;
+    if (anchoredCount === 0) {
+      setAiDrawerOpen(true);
+    }
+  }, [aiDrafts.length, marks]);
+
+  // Close popover on outside click / Escape
+  useEffect(() => {
+    if (!openKey) return;
+    const onDown = (e: MouseEvent) => {
+      if ((e.target as HTMLElement | null)?.closest(".vl-rev-popover, .vl-rev-marker-btn")) return;
+      setOpenKey(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenKey(null);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [openKey]);
+
+  const scroller =
+    hostRef.current?.querySelector<HTMLElement>(".mdxeditor-root-contenteditable") ??
+    hostRef.current?.querySelector<HTMLElement>(".mde-preview");
+  const activeMark = marks.find((m) => m.key === openKey);
+
+  return (
+    <>
+      {/* Top AI Proposal Banner */}
+      {aiDrafts.length > 0 && (
+        <div className="vl-rev-banner ai-banner">
+          <div className="vl-rev-banner-left">
+            <Sparkles size={13} />
+            <span>
+              <strong>AI 修订建议</strong>
+              {` · ${aiDrafts.length} 处待审（点击正文高亮或右侧 AI 标记逐条审阅）`}
+            </span>
+          </div>
+          <div className="vl-rev-banner-actions">
+            <button
+              type="button"
+              className="btn-ghost mm-tool-btn"
+              onClick={() => setAiDrawerOpen((v) => !v)}
+            >
+              <span>{aiDrawerOpen ? "收起清单" : `展开清单 (${aiDrafts.length})`}</span>
+            </button>
+            {onRejectAiDraft && (
+              <button
+                type="button"
+                className="btn-ghost mm-tool-btn"
+                onClick={async () => {
+                  for (const d of aiDrafts) await onRejectAiDraft(d.draftId);
+                }}
+              >
+                <X size={11} />
+                <span>全部拒绝</span>
+              </button>
+            )}
+            {onAcceptAiDraft && (
+              <button
+                type="button"
+                className="btn-primary mm-tool-btn"
+                onClick={async () => {
+                  for (const d of aiDrafts) await onAcceptAiDraft(d);
+                }}
+              >
+                <CheckCheck size={12} />
+                <span>全部接受</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Collapsible AI Drafts Drawer */}
+      {aiDrawerOpen && aiDrafts.length > 0 && (
+        <div className="vl-rev-drawer">
+          {aiDrafts.map((draft) => (
+            <AiDraftDetailCard
+              key={draft.draftId}
+              draft={draft}
+              onAccept={() => void onAcceptAiDraft?.(draft)}
+              onReject={() => void onRejectAiDraft?.(draft.draftId)}
+              onRefine={onRefineAiDraft ? (ins) => onRefineAiDraft(draft, ins) : undefined}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Top Manual Revision Mode Banner */}
+      {revisionActive && (
+        <div className="vl-rev-banner">
+          <div className="vl-rev-banner-left">
+            <FileDiff size={13} />
+            <span>
+              <strong>修订模式</strong>
+              {revisions.length > 0
+                ? ` · ${revisions.length} 处待审改动（点击高亮或右侧标记逐条审阅）`
+                : " · 正在追踪后续改动，修改正文即可生成修订标记"}
+            </span>
+          </div>
+          <div className="vl-rev-banner-actions">
+            {revisions.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="btn-ghost mm-tool-btn"
+                  onClick={() => setDrawerOpen((v) => !v)}
+                >
+                  <span>{drawerOpen ? "收起清单" : `查看清单 (${revisions.length})`}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost mm-tool-btn"
+                  title="撤销所有待审修订，还原为修订起点"
+                  onClick={onRejectAll}
+                >
+                  <RotateCcw size={11} />
+                  <span>全部还原</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary mm-tool-btn"
+                  title="接受所有修订并更新审阅基准"
+                  onClick={onAcceptAll}
+                >
+                  <CheckCheck size={12} />
+                  <span>全部接受</span>
+                </button>
+              </>
+            )}
+            <button type="button" className="btn-ghost mm-tool-btn" onClick={onExitRevision}>
+              关闭修订
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Collapsible Manual Revision List Panel */}
+      {revisionActive && drawerOpen && revisions.length > 0 && (
+        <div className="vl-rev-drawer">
+          {revisions.map((rev) => (
+            <RevisionDetailCard
+              key={rev.id}
+              entry={rev}
+              onResolve={(accept) => onResolve(rev, accept)}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Margin Markers inside Scroll Container */}
+      {scroller &&
+        marks.length > 0 &&
+        createPortal(
+          <div className="vl-rev-margin-layer" aria-label="修订标记栏">
+            {marks.map((mark) => (
+              <button
+                key={mark.key}
+                ref={(el) => {
+                  if (el) buttonMapRef.current.set(mark.key, el);
+                  else buttonMapRef.current.delete(mark.key);
+                }}
+                type="button"
+                className={`vl-rev-marker-btn ${mark.kind === "ai" ? "ai-mark" : ""} ${openKey === mark.key ? "active" : ""}`}
+                style={{ top: mark.top }}
+                title={
+                  mark.kind === "ai"
+                    ? "审阅 AI 修订建议"
+                    : `审阅此处修订（${mark.entries.length} 项）`
+                }
+                onClick={(e) => {
+                  if (openKey === mark.key) {
+                    setOpenKey(null);
+                    return;
+                  }
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setOpenKey(mark.key);
+                  setPopoverPos({
+                    left: Math.max(12, Math.min(window.innerWidth - 380, rect.left - 360)),
+                    top: Math.max(12, Math.min(window.innerHeight - 300, rect.top)),
+                  });
+                }}
+              >
+                {mark.kind === "ai" ? (
+                  <>
+                    <Sparkles size={11} />
+                    <span>AI</span>
+                  </>
+                ) : (
+                  <>
+                    <FileDiff size={12} />
+                    {mark.entries.length > 1 && <span>{mark.entries.length}</span>}
+                  </>
+                )}
+              </button>
+            ))}
+          </div>,
+          scroller
+        )}
+
+      {/* Floating Per-Block Review Popover */}
+      {activeMark &&
+        popoverPos &&
+        createPortal(
+          <div
+            className="vl-rev-popover"
+            style={{ position: "fixed", left: popoverPos.left, top: popoverPos.top, zIndex: 1245 }}
+            role="dialog"
+            aria-label="审阅修订"
+          >
+            {activeMark.kind === "ai"
+              ? activeMark.aiDrafts.map((draft) => (
+                  <AiDraftDetailCard
+                    key={draft.draftId}
+                    draft={draft}
+                    onAccept={() => {
+                      void onAcceptAiDraft?.(draft);
+                      setOpenKey(null);
+                    }}
+                    onReject={() => {
+                      void onRejectAiDraft?.(draft.draftId);
+                      setOpenKey(null);
+                    }}
+                    onRefine={
+                      onRefineAiDraft
+                        ? (ins) => {
+                            onRefineAiDraft(draft, ins);
+                            setOpenKey(null);
+                          }
+                        : undefined
+                    }
+                  />
+                ))
+              : activeMark.entries.map((entry) => (
+                  <RevisionDetailCard
+                    key={entry.id}
+                    entry={entry}
+                    onResolve={(accept) => {
+                      onResolve(entry, accept);
+                      setOpenKey(null);
+                    }}
+                  />
+                ))}
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}

@@ -1,0 +1,245 @@
+import React, { useCallback, useEffect, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
+import {
+  activeEditor$,
+  cancelLinkEdit$,
+  linkDialogState$,
+  onWindowChange$,
+  removeLink$,
+  switchFromPreviewToLinkEdit$,
+  updateLink$,
+  useCellValues,
+  usePublisher,
+  type EditLinkDialog,
+  type PreviewLinkDialog,
+} from "@mdxeditor/editor";
+import { Check, Copy, ExternalLink, Pencil, Unlink } from "lucide-react";
+import { isSafeDocumentUrl } from "./richFormatting.js";
+
+export interface LinkActionsCallbacks {
+  onOpenWebUrl?: (url: string) => void;
+  onOpenLocalFile?: (filePath: string) => void;
+}
+
+function LinkEditForm({
+  link,
+  onClose,
+}: {
+  link: EditLinkDialog;
+  onClose: () => void;
+}) {
+  const [url, setUrl] = useState(link.url);
+  const [text, setText] = useState(link.text);
+  const [invalid, setInvalid] = useState(false);
+  const update = usePublisher(updateLink$);
+
+  function handleSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    const cleaned = url.trim();
+    if (!isSafeDocumentUrl(cleaned)) {
+      setInvalid(true);
+      return;
+    }
+    update({
+      url: cleaned,
+      title: link.title,
+      text: link.withAnchorText ? text : undefined,
+    });
+  }
+
+  return (
+    <form className="vl-link-form" onSubmit={handleSubmit}>
+      <label className="vl-field-group">
+        <span>链接地址</span>
+        <input
+          className="text-input"
+          value={url}
+          placeholder="https://... 或 file://..."
+          autoFocus
+          onChange={(e) => {
+            setUrl(e.target.value);
+            setInvalid(false);
+          }}
+        />
+      </label>
+      {link.withAnchorText && (
+        <label className="vl-field-group">
+          <span>链接文字</span>
+          <input
+            className="text-input"
+            value={text}
+            placeholder="显示文字"
+            onChange={(e) => setText(e.target.value)}
+          />
+        </label>
+      )}
+      {invalid && <div className="mm-modal-error">请输入有效的链接地址（https://、mailto: 或相对路径）。</div>}
+      <div className="vl-link-form-actions">
+        <button type="button" className="btn-ghost mm-tool-btn" onClick={onClose}>
+          取消
+        </button>
+        <button type="submit" className="btn-primary mm-tool-btn" disabled={!url.trim()}>
+          保存
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function LinkPreviewStrip({
+  link,
+  callbacks,
+  onClose,
+}: {
+  link: PreviewLinkDialog;
+  callbacks?: LinkActionsCallbacks;
+  onClose: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const edit = usePublisher(switchFromPreviewToLinkEdit$);
+  const remove = usePublisher(removeLink$);
+  const rawUrl = link.url || link.href || "";
+  const safe = isSafeDocumentUrl(rawUrl);
+
+  function handleOpen(e: React.MouseEvent) {
+    if (!safe) return;
+    if (rawUrl.startsWith("file://") && callbacks?.onOpenLocalFile) {
+      e.preventDefault();
+      try {
+        const clean = decodeURIComponent(rawUrl.replace(/^file:\/\//, "").split("#")[0]);
+        callbacks.onOpenLocalFile(clean);
+        onClose();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    if (/^https?:\/\//i.test(rawUrl) && callbacks?.onOpenWebUrl) {
+      e.preventDefault();
+      callbacks.onOpenWebUrl(rawUrl);
+      onClose();
+    }
+  }
+
+  function handleCopy() {
+    void navigator.clipboard?.writeText(rawUrl).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1400);
+    });
+  }
+
+  return (
+    <div className="vl-link-preview-strip">
+      {safe ? (
+        <a
+          className="vl-link-preview-url"
+          href={rawUrl}
+          target={/^https?:\/\//i.test(rawUrl) ? "_blank" : undefined}
+          rel="noreferrer"
+          title={rawUrl}
+          onClick={handleOpen}
+        >
+          <ExternalLink size={12} />
+          <span>{rawUrl}</span>
+        </a>
+      ) : (
+        <span className="vl-link-preview-url" title={rawUrl}>
+          {rawUrl}
+        </span>
+      )}
+      <button
+        type="button"
+        className="mde-fmt-btn"
+        title="编辑链接"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => edit()}
+      >
+        <Pencil size={13} />
+      </button>
+      <button
+        type="button"
+        className="mde-fmt-btn"
+        title={copied ? "已复制链接" : "复制链接"}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={handleCopy}
+      >
+        {copied ? <Check size={13} /> : <Copy size={13} />}
+      </button>
+      <button
+        type="button"
+        className="mde-fmt-btn"
+        title="移除链接"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => remove()}
+      >
+        <Unlink size={13} />
+      </button>
+    </div>
+  );
+}
+
+export function createVeloomLinkDialog(callbacks?: LinkActionsCallbacks) {
+  return function VeloomLinkDialog() {
+    const [link, editor] = useCellValues(linkDialogState$, activeEditor$);
+    const cancel = usePublisher(cancelLinkEdit$);
+    const setLink = usePublisher(linkDialogState$);
+    const layoutChanged = usePublisher(onWindowChange$);
+    const mode = link.type;
+
+    const dismiss = useCallback(() => {
+      if (mode === "edit") cancel();
+      else setLink({ type: "inactive" });
+    }, [mode, cancel, setLink]);
+
+    useEffect(() => {
+      if (mode === "inactive") return;
+      const doc = editor?.getRootElement()?.ownerDocument;
+      const update = () => layoutChanged(true);
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape") dismiss();
+      };
+      const onDown = (e: MouseEvent) => {
+        const el = e.target as HTMLElement | null;
+        if (el?.closest(".vl-link-popover")) return;
+        if (mode === "preview") dismiss();
+      };
+      doc?.addEventListener("scroll", update, true);
+      doc?.defaultView?.addEventListener("resize", update);
+      document.addEventListener("keydown", onKey);
+      document.addEventListener("mousedown", onDown);
+      return () => {
+        doc?.removeEventListener("scroll", update, true);
+        doc?.defaultView?.removeEventListener("resize", update);
+        document.removeEventListener("keydown", onKey);
+        document.removeEventListener("mousedown", onDown);
+      };
+    }, [editor, mode, layoutChanged, dismiss]);
+
+    if (link.type === "inactive") return <></>;
+
+    const rect = link.rectangle;
+    const width = link.type === "edit" ? 316 : 340;
+    const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.left));
+    const top = Math.min(
+      window.innerHeight - (link.type === "edit" ? 190 : 54),
+      rect.top + rect.height + 6
+    );
+
+    return createPortal(
+      <div
+        className={`vl-link-popover ${link.type === "edit" ? "is-edit" : "is-preview"}`}
+        style={{ position: "fixed", left, top, zIndex: 1240 }}
+        role="dialog"
+        aria-label={link.type === "edit" ? "编辑链接" : "链接操作"}
+      >
+        {link.type === "edit" ? (
+          <LinkEditForm link={link} onClose={dismiss} />
+        ) : (
+          <LinkPreviewStrip link={link} callbacks={callbacks} onClose={dismiss} />
+        )}
+      </div>,
+      document.body
+    );
+  };
+}

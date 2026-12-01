@@ -1,0 +1,15 @@
+{
+  "id": "veloom.context-loom",
+  "name": "脉络",
+  "version": "0.2.0",
+  "description": "个人三层 Markdown 长期记忆体系（总纲 SUMMARY.md · 索引 INDEX.md · 专题脉络 notes/*.md）。存于你自选的开放本地目录，跨 Antigravity / Codex / Claude / Gemini 共享个人业务口径与判断风格。",
+  "category": "memory",
+  "defaultEnabled": false,
+  "settings": {
+    "loomDir": "~/Documents/VeloomLoom"
+  },
+  "skills": [
+    "skills/context-loom"
+  ],
+  "mcpServers": []
+}

@@ -1,0 +1,15 @@
+{
+  "id": "veloom.connector.dingtalk",
+  "name": "钉钉连接器（dws）",
+  "version": "0.2.0",
+  "description": "复用本机已登录的钉钉 CLI（dws）与标准 Agent Skills，在对话或定时任务中按权限读取群消息、文档、AI 听记与待办，并可一键配合「脉络」定时增量沉淀。",
+  "category": "connector",
+  "defaultEnabled": false,
+  "settings": {
+    "cliCommand": "dws"
+  },
+  "skills": [
+    "skills/dingtalk-distill"
+  ],
+  "mcpServers": []
+}

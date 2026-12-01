@@ -1,0 +1,356 @@
+import {
+  serializeMindMapToPlaybook,
+  type MindMapDocument,
+  type MindMapNode,
+} from "../../../../shared/src/mindmap.js";
+import {
+  branchColor,
+  branchPath,
+  crossPath,
+  frameBounds,
+  layoutMindMap,
+  pathMidpoint,
+  type MindMapBox,
+} from "./layout.js";
+
+export type MindMapExportFormat = "png" | "pdf" | "html" | "markdown";
+
+function escapeXml(value: unknown): string {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function measureWidth(text: string, font: string): number {
+  if (typeof document === "undefined") return text.length * 14;
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (!ctx) return text.length * 14;
+  ctx.font = font;
+  return ctx.measureText(text).width;
+}
+
+function renderPaintedTextSvg(node: MindMapNode, b: MindMapBox, defaultInk: string): string {
+  const fontSize = b.depth === 0 ? 19 : b.depth === 1 ? 15 : 13.5;
+  const weight = b.depth < 2 ? 600 : 400;
+  const font = `${weight} ${fontSize}px -apple-system, 'PingFang SC', sans-serif`;
+  const room = Math.max(60, b.w - 20 - (node.url || node.filePath ? 14 : 0));
+  const lines: Array<Array<{ ch: string; w: number; color?: string; highlight?: string }>> = [[]];
+  let curW = 0;
+  let charIndex = 0;
+
+  for (const ch of node.label) {
+    const w = measureWidth(ch, font);
+    if (curW + w > room && lines[lines.length - 1].length > 0) {
+      lines.push([]);
+      curW = 0;
+    }
+    const mark = node.marks?.[charIndex] ?? null;
+    lines[lines.length - 1].push({
+      ch,
+      w,
+      color: mark?.color,
+      highlight: mark?.highlight,
+    });
+    curW += w;
+    charIndex += ch.length;
+  }
+
+  return lines
+    .map((line, lineIdx) => {
+      let x = b.x - line.reduce((acc, item) => acc + item.w, 0) / 2;
+      const y =
+        b.y +
+        (node.image ? 35 : 0) +
+        (lineIdx - (lines.length - 1) / 2) * 21 +
+        fontSize * 0.35;
+      return line
+        .map(({ ch, w, color, highlight }) => {
+          const left = x;
+          x += w;
+          const bg = highlight
+            ? `<rect x="${left}" y="${y - fontSize}" width="${w + 0.2}" height="${fontSize + 3}" fill="${escapeXml(highlight)}"/>`
+            : "";
+          const ink = color || (highlight ? "#22262b" : defaultInk);
+          return `${bg}<text x="${left}" y="${y}" font-size="${fontSize}" font-weight="${weight}" fill="${escapeXml(ink)}">${escapeXml(ch)}</text>`;
+        })
+        .join("");
+    })
+    .join("");
+}
+
+export function buildMindMapSvg(doc: MindMapDocument): { w: number; h: number; xml: string } {
+  const geo = layoutMindMap(doc);
+  const all = Array.from(geo.boxes.values());
+  const bounds = frameBounds(
+    all.map((b) => b.node.id),
+    geo.boxes
+  ) ?? { x: -120, y: -60, w: 240, h: 120 };
+  const pad = 80;
+  let leftEdge = bounds.x;
+  let rightEdge = bounds.x + bounds.w;
+  const edgeLabels: string[] = [];
+
+  const addLabel = (pathD: string, text?: string) => {
+    if (!text) return;
+    const pt = pathMidpoint(pathD);
+    const half = measureWidth(text, "12px -apple-system, 'PingFang SC', sans-serif") / 2 + 6;
+    leftEdge = Math.min(leftEdge, pt.x - half);
+    rightEdge = Math.max(rightEdge, pt.x + half);
+    edgeLabels.push(
+      `<text x="${pt.x}" y="${pt.y}" text-anchor="middle" dominant-baseline="central" fill="#25282d" font-size="12" stroke="white" stroke-width="4" paint-order="stroke">${escapeXml(text)}</text>`
+    );
+  };
+
+  const drawPath = (d: string, stroke: string, width: number, dash = "") =>
+    `<path d="${d}" stroke="${stroke}" stroke-width="${width}" fill="none" stroke-linecap="round" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash}"` : ""}/>`;
+
+  const parts: string[] = [];
+
+  // Frames
+  for (const frame of doc.frames) {
+    if (frame.ids.filter((id) => geo.boxes.has(id)).length < 2) continue;
+    const b = frameBounds(frame.ids, geo.boxes);
+    if (!b) continue;
+    if (frame.name) {
+      rightEdge = Math.max(
+        rightEdge,
+        b.x + measureWidth(frame.name, "11px -apple-system, 'PingFang SC', sans-serif") + 8
+      );
+    }
+    parts.push(
+      `<rect x="${b.x - 16}" y="${b.y - 14}" width="${b.w + 32}" height="${b.h + 28}" rx="12" fill="#f7f8fa" stroke="#abb0b7" stroke-dasharray="5 4"/>`
+    );
+    if (frame.name) {
+      parts.push(
+        `<text x="${b.x + 2}" y="${b.y - 18}" fill="#525963" font-size="11">${escapeXml(frame.name)}</text>`
+      );
+    }
+  }
+
+  // Branches
+  for (const edge of geo.branches) {
+    const d = branchPath(edge, doc.edgeStyle);
+    parts.push(drawPath(d, branchColor(doc, edge.b.branch), edge.b.depth === 1 ? 2.2 : 1.6));
+    addLabel(d, edge.b.node.branchLabel);
+  }
+
+  // Timeline spine
+  if (geo.decorations.length > 0) {
+    const last = geo.decorations[geo.decorations.length - 1];
+    parts.push(drawPath(`M${geo.root.w / 2},0 H${last.x + 20}`, "#777d84", 2));
+    for (const dec of geo.decorations) {
+      parts.push(
+        `<circle cx="${dec.x}" cy="0" r="4" fill="white" stroke="${branchColor(doc, dec.branch)}" stroke-width="2"/>`
+      );
+    }
+  }
+
+  // Cross-node links
+  for (const l of doc.links) {
+    const a = geo.boxes.get(l.from);
+    const b = geo.boxes.get(l.to);
+    if (a && b) {
+      const d = crossPath(a, b, doc.edgeStyle);
+      parts.push(drawPath(d, "#62686f", 1.7, "5 5"));
+      addLabel(d, l.label);
+    }
+  }
+
+  parts.push(...edgeLabels);
+
+  const x = Math.floor(leftEdge - pad);
+  const y = Math.floor(bounds.y - pad);
+  const w = Math.ceil(rightEdge - leftEdge + pad * 2);
+  const h = Math.ceil(bounds.h + pad * 2);
+  parts.unshift(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="white"/>`);
+
+  // Nodes
+  for (const b of all) {
+    const n = b.node;
+    const left = b.x - b.w / 2;
+    const top = b.y - b.h / 2;
+    const isRoot = b.depth === 0;
+    const fill = isRoot ? "#18181b" : b.depth === 1 || n.image ? "#fcfcfd" : "#ffffff";
+    const stroke = isRoot ? "#18181b" : b.depth === 1 ? branchColor(doc, b.branch) : "#d4d4d8";
+    parts.push(
+      `<rect x="${left}" y="${top}" width="${b.w}" height="${b.h}" rx="${isRoot ? 14 : b.depth === 1 ? 10 : 7}" fill="${fill}" stroke="${stroke}" stroke-width="${b.depth === 1 ? 1.5 : 1}"/>`
+    );
+    if (n.image) {
+      parts.push(
+        `<image x="${left + 6}" y="${top + 5}" width="${b.w - 12}" height="64" href="${escapeXml(n.image)}" preserveAspectRatio="xMidYMid meet"/>`
+      );
+    }
+    parts.push(renderPaintedTextSvg(n, b, isRoot ? "#ffffff" : "#18181b"));
+    if (n.collapsed && b.count > 0) {
+      parts.push(
+        `<text x="${left + b.w - 8}" y="${top + 11}" font-size="10" fill="#646970">${b.count}</text>`
+      );
+    }
+  }
+
+  const xml =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${x} ${y} ${w} ${h}" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">` +
+    `<title>${escapeXml(geo.root.node.label)}</title>${parts.join("")}</svg>`;
+
+  return { w, h, xml };
+}
+
+async function rasterizeSvg(svg: { w: number; h: number; xml: string }): Promise<HTMLCanvasElement> {
+  const url = URL.createObjectURL(new Blob([svg.xml], { type: "image/svg+xml;charset=utf-8" }));
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(2, 7200 / Math.max(svg.w, svg.h), Math.sqrt(18_000_000 / Math.max(1, svg.w * svg.h)));
+    canvas.width = Math.max(1, Math.ceil(svg.w * scale));
+    canvas.height = Math.max(1, Math.ceil(svg.h * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("无法创建 2D 渲染画布");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error("无法读取画布图像"))),
+      type,
+      quality
+    );
+  });
+}
+
+function buildSinglePagePdfBytes(jpeg: Uint8Array, width: number, height: number): Uint8Array {
+  const encode = (s: string) => new TextEncoder().encode(s);
+  const chunks: Uint8Array[] = [];
+  const offsets: number[] = [0];
+  let length = 0;
+
+  const write = (bytes: string | Uint8Array) => {
+    const arr = typeof bytes === "string" ? encode(bytes) : bytes;
+    chunks.push(arr);
+    length += arr.byteLength;
+  };
+  const writeObj = (id: number, payload: Array<string | Uint8Array>) => {
+    offsets[id] = length;
+    write(`${id} 0 obj\n`);
+    for (const part of payload) write(part);
+    write("\nendobj\n");
+  };
+
+  const scale = Math.min(1, 1100 / Math.max(width, height));
+  const w = Math.round(width * scale);
+  const h = Math.round(height * scale);
+
+  write("%PDF-1.4\n");
+  writeObj(1, ["<< /Type /Catalog /Pages 2 0 R >>"]);
+  writeObj(2, ["<< /Type /Pages /Count 1 /Kids [3 0 R] >>"]);
+  writeObj(3, [
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /Map 4 0 R >> >> /Contents 5 0 R >>`,
+  ]);
+  writeObj(4, [
+    `<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`,
+    jpeg,
+    "\nendstream",
+  ]);
+  const paint = `q ${w} 0 0 ${h} 0 0 cm /Map Do Q\n`;
+  writeObj(5, [`<< /Length ${paint.length} >>\nstream\n${paint}endstream`]);
+
+  const xref = length;
+  write("xref\n0 6\n0000000000 65535 f \n");
+  for (const pos of offsets.slice(1)) {
+    write(`${String(pos).padStart(10, "0")} 00000 n \n`);
+  }
+  write(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+
+  const out = new Uint8Array(length);
+  let cursor = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, cursor);
+    cursor += chunk.byteLength;
+  }
+  return out;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export async function exportMindMapToFile(
+  doc: MindMapDocument,
+  format: MindMapExportFormat
+): Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }> {
+  const rootTitle = doc.nodes[doc.rootId]?.label || doc.title || "思维导图";
+  const safeBase = rootTitle.replace(/[\\/:*?"<>|]/g, "_").slice(0, 60) || "思维导图";
+
+  if (format === "markdown") {
+    const md = serializeMindMapToPlaybook(doc, undefined, true);
+    return window.veloom.files.saveExportFile({
+      defaultFileName: `${safeBase}.md`,
+      filters: [{ name: "Markdown 文档", extensions: ["md"] }],
+      textContent: md,
+    });
+  }
+
+  const svg = buildMindMapSvg(doc);
+
+  if (format === "html") {
+    const sources = Object.values(doc.nodes)
+      .filter((n) => n.url || n.filePath)
+      .map(
+        (n) =>
+          `<li><strong>${escapeXml(n.label)}</strong> · ${
+            n.url ? `<a target="_blank" rel="noopener noreferrer" href="${escapeXml(n.url)}">${escapeXml(n.url)}</a> ` : ""
+          }${n.filePath ? `<code>${escapeXml(n.filePath)}</code>` : ""}</li>`
+      )
+      .join("");
+
+    const html =
+      `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+      `<title>${escapeXml(rootTitle)}</title>` +
+      `<style>body{max-width:1200px;margin:32px auto;padding:0 24px;color:#18181b;font:15px/1.65 -apple-system,'PingFang SC',sans-serif}svg{display:block;width:100%;height:auto;border:1px solid #e4e4e7;border-radius:12px}details{margin-top:20px}summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;background:#f7f7f7;padding:14px;border-radius:8px}a{color:#2563eb;overflow-wrap:anywhere}</style>` +
+      `<main><h1>${escapeXml(rootTitle)}</h1>${svg.xml}` +
+      `<details><summary>完整节点大纲</summary><pre>${escapeXml(serializeMindMapToPlaybook(doc))}</pre></details>` +
+      (sources ? `<h2>引用来源</h2><ul>${sources}</ul>` : "") +
+      `</main></html>`;
+
+    return window.veloom.files.saveExportFile({
+      defaultFileName: `${safeBase}.html`,
+      filters: [{ name: "HTML 网页", extensions: ["html"] }],
+      textContent: html,
+    });
+  }
+
+  const canvas = await rasterizeSvg(svg);
+  if (format === "png") {
+    const blob = await canvasToBlob(canvas, "image/png");
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return window.veloom.files.saveExportFile({
+      defaultFileName: `${safeBase}.png`,
+      filters: [{ name: "PNG 图片", extensions: ["png"] }],
+      dataBase64: bytesToBase64(bytes),
+    });
+  }
+
+  const jpegBlob = await canvasToBlob(canvas, "image/jpeg", 0.94);
+  const jpegBytes = new Uint8Array(await jpegBlob.arrayBuffer());
+  const pdfBytes = buildSinglePagePdfBytes(jpegBytes, canvas.width, canvas.height);
+  return window.veloom.files.saveExportFile({
+    defaultFileName: `${safeBase}.pdf`,
+    filters: [{ name: "PDF 文档", extensions: ["pdf"] }],
+    dataBase64: bytesToBase64(pdfBytes),
+  });
+}

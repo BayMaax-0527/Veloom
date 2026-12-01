@@ -1,0 +1,971 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Check,
+  ChevronRight,
+  Compass,
+  FileImage,
+  FileText,
+  FolderTree,
+  GitBranch,
+  Globe,
+  Layers,
+  Maximize2,
+  Minimize2,
+  PanelRightClose,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  X,
+} from "lucide-react";
+import type {
+  CanvasDraftRecord,
+  FileEntry,
+  LoomOverview,
+  PromptAttachment,
+} from "../../../shared/src/types.js";
+import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
+import { MarkdownEditor, type MarkdownEditorMode } from "./MarkdownEditor.js";
+import { RightBrowserTab } from "./RightBrowserTab.js";
+import { RightContentCatalog } from "./RightContentCatalog.js";
+import { WorkspaceFileTree } from "./WorkspaceFileTree.js";
+
+type RightTabItem =
+  | { id: string; kind: "guide"; title: string }
+  | { id: "catalog"; kind: "catalog"; title: string }
+  | { id: "files"; kind: "files"; title: string }
+  | { id: string; kind: "browser"; title: string; initialUrl: string; currentUrl: string }
+  | {
+      id: string;
+      kind: "preview";
+      title: string;
+      entry: FileEntry;
+      initialMode: MarkdownEditorMode;
+      dirty?: boolean;
+    }
+  | {
+      id: string;
+      kind: "loom_note";
+      title: string;
+      relativePath: string;
+      dirty?: boolean;
+    };
+
+interface RightWorkbenchPaneProps {
+  visible: boolean;
+  projectRoot: string | null;
+  projectName?: string | null;
+  loomEnabled?: boolean;
+  loomProfileId?: string | null;
+  loomOverview?: LoomOverview | null;
+  onRefreshLoom?: () => Promise<void> | void;
+  onOpenLoomView?: (relativePath?: string) => void;
+  requestedFilePath?: string | null;
+  onConsumeRequestedFile?: () => void;
+  requestedWebUrl?: string | null;
+  onConsumeRequestedWebUrl?: () => void;
+  fileChangedSignal?: { filePath: string; seq: number } | null;
+  fullscreen: boolean;
+  onToggleFullscreen: () => void;
+  onCollapse: () => void;
+  drafts: CanvasDraftRecord[];
+  onRefreshDrafts: () => Promise<void>;
+  onAskAiForSelection: (promptText: string) => void;
+  onAttachFileToChat?: (attachment: PromptAttachment) => void;
+  onAttachImageToChat?: (attachment: PromptAttachment) => void;
+  onOpenInSpace?: (filePath: string) => void;
+}
+
+const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"]);
+
+function createGuideTab(): Extract<RightTabItem, { kind: "guide" }> {
+  return {
+    id: `guide:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    kind: "guide",
+    title: "新标签页",
+  };
+}
+
+function createBrowserTabItem(url = ""): Extract<RightTabItem, { kind: "browser" }> {
+  const id = `browser:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+  let title = "内置浏览器";
+  if (url) {
+    try {
+      title = new URL(url).hostname || "内置浏览器";
+    } catch {
+      title = "内置浏览器";
+    }
+  }
+  return { id, kind: "browser", title, initialUrl: url, currentUrl: url };
+}
+
+function buildFileEntryFromPath(filePath: string, projectRoot: string): FileEntry {
+  const normRoot = projectRoot.replace(/\/+$/, "");
+  const rel = filePath.slice(normRoot.length).replace(/^\/+/, "");
+  const name = rel.split("/").pop() || rel;
+  const dotIdx = name.lastIndexOf(".");
+  const ext = dotIdx >= 0 ? name.slice(dotIdx).toLowerCase() : "";
+  return {
+    name,
+    path: filePath,
+    relativePath: rel,
+    isDirectory: false,
+    size: 0,
+    ext,
+  };
+}
+
+function TabIcon({ tab }: { tab: RightTabItem }) {
+  switch (tab.kind) {
+    case "guide":
+      return <Compass size={13} />;
+    case "catalog":
+      return <Layers size={13} />;
+    case "files":
+      return <FolderTree size={13} />;
+    case "browser":
+      return <Globe size={13} />;
+    case "loom_note":
+      return <Sparkles size={13} />;
+    case "preview": {
+      const lower = tab.entry.name.toLowerCase();
+      if (lower.endsWith(".mindmap.json") || lower.endsWith(".vmap.json") || lower.endsWith(".mm.json")) {
+        return <GitBranch size={13} />;
+      }
+      if (IMAGE_EXTS.has(tab.entry.ext)) return <FileImage size={13} />;
+      return <FileText size={13} />;
+    }
+  }
+}
+
+interface LoomNoteRightTabProps {
+  relativePath: string;
+  title: string;
+  loomProfileId?: string | null;
+  active: boolean;
+  onDirtyChange: (dirty: boolean) => void;
+  onSaved?: () => Promise<void> | void;
+  onOpenLoomView?: (relPath: string) => void;
+  onOpenCatalog: () => void;
+  onAskAiForSelection: (promptText: string) => void;
+}
+
+function LoomNoteRightTab({
+  relativePath,
+  title,
+  loomProfileId,
+  active,
+  onDirtyChange,
+  onSaved,
+  onOpenLoomView,
+  onOpenCatalog,
+  onAskAiForSelection,
+}: LoomNoteRightTabProps) {
+  const [content, setContent] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+
+  const loadNote = useCallback(async () => {
+    setLoading(true);
+    setErrorText(null);
+    try {
+      const res = await window.veloom.loom.readFile(relativePath, loomProfileId ?? undefined);
+      setContent(res.content);
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [relativePath, loomProfileId]);
+
+  useEffect(() => {
+    void loadNote();
+  }, [loadNote]);
+
+  return (
+    <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
+      <div className="dp-subbar">
+        <span className="dp-path" title={`脉络 · ${relativePath}`}>
+          脉络 · {relativePath}
+          {dirty && <span className="dp-dirty-dot" title="有未保存修改">●</span>}
+        </span>
+        <div className="dp-subbar-actions">
+          <button
+            type="button"
+            className="icon-btn-sm"
+            title="返回内容索引"
+            onClick={onOpenCatalog}
+          >
+            <Layers size={13} />
+          </button>
+          {onOpenLoomView && (
+            <button
+              type="button"
+              className="icon-btn-sm"
+              title="在「脉络」主视图打开"
+              onClick={() => onOpenLoomView(relativePath)}
+            >
+              <Maximize2 size={13} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-btn-sm"
+            title="重新读取脉络笔记"
+            onClick={() => void loadNote()}
+          >
+            <RefreshCw size={13} />
+          </button>
+        </div>
+      </div>
+
+      <div className="dp-body">
+        {loading ? (
+          <div className="dp-placeholder">正在读取脉络笔记…</div>
+        ) : errorText ? (
+          <div className="dp-placeholder">读取失败：{errorText}</div>
+        ) : (
+          <MarkdownEditor
+            key={`loom:${loomProfileId ?? "default"}:${relativePath}`}
+            value={content}
+            documentTitle={title}
+            isMarkdown
+            compact
+            initialMode="preview"
+            onSave={async (nextContent) => {
+              await window.veloom.loom.saveFile(relativePath, nextContent, loomProfileId ?? undefined);
+              setContent(nextContent);
+              await onSaved?.();
+            }}
+            onDirtyChange={(nextDirty) => {
+              setDirty(nextDirty);
+              onDirtyChange(nextDirty);
+            }}
+            onAskAiForSelection={(selected, instruction) => {
+              const req = instruction
+                ? `请按以下要求整理/更新脉络笔记 \`${relativePath}\` 中的这段内容：${instruction}`
+                : `请帮我梳理并优化脉络笔记 \`${relativePath}\` 中的这段内容：`;
+              onAskAiForSelection(`${req}\n> ${selected.slice(0, 400)}`);
+            }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function RightWorkbenchPane({
+  visible,
+  projectRoot,
+  projectName,
+  loomEnabled = false,
+  loomProfileId = null,
+  loomOverview = null,
+  onRefreshLoom,
+  onOpenLoomView,
+  requestedFilePath,
+  onConsumeRequestedFile,
+  requestedWebUrl,
+  onConsumeRequestedWebUrl,
+  fileChangedSignal,
+  fullscreen,
+  onToggleFullscreen,
+  onCollapse,
+  drafts,
+  onRefreshDrafts,
+  onAskAiForSelection,
+  onAttachFileToChat,
+  onAttachImageToChat,
+  onOpenInSpace,
+}: RightWorkbenchPaneProps) {
+  const initialGuide = useRef(createGuideTab());
+  const [tabs, setTabs] = useState<RightTabItem[]>([initialGuide.current]);
+  const [activeTabId, setActiveTabId] = useState<string>(initialGuide.current.id);
+  const [draftFeedback, setDraftFeedback] = useState<string | null>(null);
+
+  const tabsScrollRef = useRef<HTMLDivElement | null>(null);
+  const [overflowLeft, setOverflowLeft] = useState(false);
+  const [overflowRight, setOverflowRight] = useState(false);
+  const prevVisibleRef = useRef(visible);
+
+  // Sync horizontal overflow fade indicators on the dockkit tab strip
+  const syncTabOverflow = useCallback(() => {
+    const el = tabsScrollRef.current;
+    if (!el) return;
+    setOverflowLeft(el.scrollLeft > 4);
+    setOverflowRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    syncTabOverflow();
+    const el = tabsScrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncTabOverflow);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [tabs, fullscreen, visible, syncTabOverflow]);
+
+  // Expanding an empty rightbar installs the default Start Page (Guide) automatically
+  useEffect(() => {
+    const wasVisible = prevVisibleRef.current;
+    prevVisibleRef.current = visible;
+    if (!wasVisible && visible && tabs.length === 0) {
+      const g = createGuideTab();
+      setTabs([g]);
+      setActiveTabId(g.id);
+    }
+  }, [visible, tabs.length]);
+
+  // Close project-scoped preview tabs when switching projects (keep browser/loom/catalog/files/guide)
+  useEffect(() => {
+    setTabs((prev) => {
+      const kept = prev.filter((t) => t.kind !== "preview");
+      if (kept.length === 0) {
+        const g = createGuideTab();
+        setActiveTabId(g.id);
+        return [g];
+      }
+      setActiveTabId((cur) => (kept.some((t) => t.id === cur) ? cur : kept[0].id));
+      return kept;
+    });
+    setDraftFeedback(null);
+    void window.veloom.files.setActiveCanvas(null);
+  }, [projectRoot]);
+
+  const openOrFocusGuide = useCallback(() => {
+    setTabs((prev) => {
+      const existing = prev.find((t) => t.kind === "guide");
+      if (existing) {
+        setActiveTabId(existing.id);
+        return prev;
+      }
+      const g = createGuideTab();
+      setActiveTabId(g.id);
+      return [...prev, g];
+    });
+  }, []);
+
+  const openOrFocusCatalog = useCallback((replaceGuideId?: string) => {
+    setTabs((prev) => {
+      const existing = prev.find((t) => t.kind === "catalog");
+      if (existing) {
+        setActiveTabId(existing.id);
+        return replaceGuideId ? prev.filter((t) => t.id !== replaceGuideId) : prev;
+      }
+      const catTab: RightTabItem = { id: "catalog", kind: "catalog", title: "内容索引" };
+      setActiveTabId(catTab.id);
+      if (replaceGuideId) {
+        return prev.map((t) => (t.id === replaceGuideId ? catTab : t));
+      }
+      return [...prev, catTab];
+    });
+  }, []);
+
+  const openOrFocusFiles = useCallback((replaceGuideId?: string) => {
+    setTabs((prev) => {
+      const existing = prev.find((t) => t.kind === "files");
+      if (existing) {
+        setActiveTabId(existing.id);
+        return replaceGuideId ? prev.filter((t) => t.id !== replaceGuideId) : prev;
+      }
+      const filesTab: RightTabItem = { id: "files", kind: "files", title: "本地文件" };
+      setActiveTabId(filesTab.id);
+      if (replaceGuideId) {
+        return prev.map((t) => (t.id === replaceGuideId ? filesTab : t));
+      }
+      return [...prev, filesTab];
+    });
+  }, []);
+
+  const openBrowserTab = useCallback((url = "", replaceGuideId?: string) => {
+    const tab = createBrowserTabItem(url);
+    setTabs((prev) => {
+      if (replaceGuideId) {
+        return prev.map((t) => (t.id === replaceGuideId ? tab : t));
+      }
+      return [...prev, tab];
+    });
+    setActiveTabId(tab.id);
+  }, []);
+
+  const openLoomFileInTab = useCallback(
+    (relativePath: string, title?: string, replaceGuideId?: string) => {
+      const tabId = `loom:${relativePath}`;
+      const cleanTitle = title || relativePath.replace(/^notes\//, "");
+      setTabs((prev) => {
+        const existing = prev.find((t) => t.id === tabId);
+        if (existing) {
+          setActiveTabId(existing.id);
+          return replaceGuideId ? prev.filter((t) => t.id !== replaceGuideId) : prev;
+        }
+        const nextTab: RightTabItem = {
+          id: tabId,
+          kind: "loom_note",
+          title: cleanTitle,
+          relativePath,
+          dirty: false,
+        };
+        setActiveTabId(tabId);
+        if (replaceGuideId) {
+          return prev.map((t) => (t.id === replaceGuideId ? nextTab : t));
+        }
+        return [...prev, nextTab];
+      });
+    },
+    []
+  );
+
+  const openFileInTab = useCallback(
+    (entry: FileEntry, mode: MarkdownEditorMode = "preview", replaceActiveGuide = false) => {
+      if (entry.isDirectory) return;
+      const tabId = `preview:${entry.path}`;
+      setTabs((prev) => {
+        const exists = prev.some((t) => t.id === tabId);
+        if (exists) return prev;
+        const nextTab: RightTabItem = {
+          id: tabId,
+          kind: "preview",
+          title: entry.name,
+          entry,
+          initialMode: mode,
+          dirty: false,
+        };
+        if (replaceActiveGuide && prev.length === 1 && prev[0].kind === "guide") {
+          return [nextTab];
+        }
+        return [...prev, nextTab];
+      });
+      setActiveTabId(tabId);
+    },
+    []
+  );
+
+  // Open local file requested externally (chat diff card, deliverable card, file:// link)
+  useEffect(() => {
+    if (!requestedFilePath || !projectRoot) return;
+    if (requestedFilePath.startsWith(projectRoot)) {
+      openFileInTab(buildFileEntryFromPath(requestedFilePath, projectRoot), "preview", true);
+    }
+    onConsumeRequestedFile?.();
+  }, [requestedFilePath, projectRoot, openFileInTab, onConsumeRequestedFile]);
+
+  // Open web URL requested externally (chat https:// link or webview popup)
+  useEffect(() => {
+    if (!requestedWebUrl) return;
+    const onlyGuideId = tabs.length === 1 && tabs[0].kind === "guide" ? tabs[0].id : undefined;
+    openBrowserTab(requestedWebUrl, onlyGuideId);
+    onConsumeRequestedWebUrl?.();
+  }, [requestedWebUrl, openBrowserTab, onConsumeRequestedWebUrl]);
+
+  function closeTab(tabId: string) {
+    const target = tabs.find((t) => t.id === tabId);
+    if (!target) return;
+    if (
+      (target.kind === "preview" || target.kind === "loom_note") &&
+      target.dirty &&
+      !window.confirm(`「${target.title}」有未保存的修改，确定关闭此标签页吗？`)
+    ) {
+      return;
+    }
+
+    const idx = tabs.findIndex((t) => t.id === tabId);
+    const next = tabs.filter((t) => t.id !== tabId);
+    setTabs(next);
+
+    if (next.length === 0) {
+      setActiveTabId("");
+      onCollapse();
+      return;
+    }
+
+    if (activeTabId === tabId) {
+      const fallback = next[Math.max(0, idx - 1)] ?? next[0];
+      setActiveTabId(fallback.id);
+    }
+  }
+
+  const handleFileRenamed = useCallback(
+    (oldPath: string, newPath: string, isDirectory: boolean) => {
+      if (!projectRoot) return;
+      const prefix = `${oldPath}/`;
+      setTabs((prev) =>
+        prev.map((t) => {
+          if (t.kind !== "preview") return t;
+          if (!isDirectory && t.entry.path === oldPath) {
+            const nextEntry = buildFileEntryFromPath(newPath, projectRoot);
+            const nextId = `preview:${newPath}`;
+            if (activeTabId === t.id) setActiveTabId(nextId);
+            return { ...t, id: nextId, title: nextEntry.name, entry: nextEntry };
+          }
+          if (isDirectory && t.entry.path.startsWith(prefix)) {
+            const updatedPath = `${newPath}/${t.entry.path.slice(prefix.length)}`;
+            const nextEntry = buildFileEntryFromPath(updatedPath, projectRoot);
+            const nextId = `preview:${updatedPath}`;
+            if (activeTabId === t.id) setActiveTabId(nextId);
+            return { ...t, id: nextId, title: nextEntry.name, entry: nextEntry };
+          }
+          return t;
+        })
+      );
+    },
+    [projectRoot, activeTabId]
+  );
+
+  const handleFileDeleted = useCallback(
+    (targetPath: string, isDirectory: boolean) => {
+      const prefix = `${targetPath}/`;
+      setTabs((prev) => {
+        const next = prev.filter((t) => {
+          if (t.kind !== "preview") return true;
+          if (!isDirectory) return t.entry.path !== targetPath;
+          return !t.entry.path.startsWith(prefix);
+        });
+        if (next.length === prev.length) return prev;
+        if (next.length === 0) {
+          const g = createGuideTab();
+          setActiveTabId(g.id);
+          return [g];
+        }
+        if (!next.some((t) => t.id === activeTabId)) {
+          setActiveTabId(next[0].id);
+        }
+        return next;
+      });
+    },
+    [activeTabId]
+  );
+
+  async function handleApplyDraft(draft: CanvasDraftRecord) {
+    if (!projectRoot) return;
+    const res = await window.veloom.files.applyDraft(draft.draftId, projectRoot);
+    if (!res.ok) {
+      setDraftFeedback(res.error || "采纳草稿失败");
+      return;
+    }
+    setDraftFeedback(`已采纳修订并写回：${draft.targetId}`);
+    await onRefreshDrafts();
+    if (draft.filePath && draft.filePath.startsWith(projectRoot)) {
+      openFileInTab(buildFileEntryFromPath(draft.filePath, projectRoot));
+    }
+  }
+
+  async function handleRejectDraft(draftId: string) {
+    await window.veloom.files.rejectDraft(draftId);
+    setDraftFeedback("已拒绝该修订草稿。");
+    await onRefreshDrafts();
+  }
+
+  const pendingDrafts = drafts.filter((d) => d.status === "pending");
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+  const activePreviewPath = activeTab?.kind === "preview" ? activeTab.entry.path : null;
+  const activeLoomRelPath = activeTab?.kind === "loom_note" ? activeTab.relativePath : null;
+  const externalDrafts = pendingDrafts.filter(
+    (d) => !activePreviewPath || d.filePath !== activePreviewPath
+  );
+
+  return (
+    <aside
+      className={`right-pane ${fullscreen ? "fullscreen" : ""}`}
+      data-collapsed={!visible ? "true" : undefined}
+      aria-hidden={!visible || undefined}
+    >
+      {/* 48px Shell Top-Chrome Dockkit Tab Strip */}
+      <div className="rp-tabstrip" role="tablist" aria-label="右侧工作台标签栏">
+        <div
+          ref={tabsScrollRef}
+          className="rp-tabs-scroll"
+          data-overflow-left={overflowLeft ? "true" : undefined}
+          data-overflow-right={overflowRight ? "true" : undefined}
+          onScroll={syncTabOverflow}
+          onWheel={(e) => {
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && tabsScrollRef.current) {
+              tabsScrollRef.current.scrollLeft += e.deltaY;
+              syncTabOverflow();
+            }
+          }}
+        >
+          {tabs.map((tab, idx) => {
+            const isActive = tab.id === activeTabId;
+            const nextIsActive = tabs[idx + 1]?.id === activeTabId;
+            const isDirty = (tab.kind === "preview" || tab.kind === "loom_note") && Boolean(tab.dirty);
+            return (
+              <div
+                key={tab.id}
+                className="rp-tab-slot"
+                data-active={isActive ? "true" : undefined}
+                data-before-active={nextIsActive ? "true" : undefined}
+                data-last={idx === tabs.length - 1 ? "true" : undefined}
+              >
+                <div
+                  role="tab"
+                  tabIndex={isActive ? 0 : -1}
+                  aria-selected={isActive}
+                  className={`rp-tab ${isActive ? "active" : ""}`}
+                  onClick={() => setActiveTabId(tab.id)}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      closeTab(tab.id);
+                    }
+                  }}
+                  title={
+                    tab.kind === "browser"
+                      ? tab.currentUrl || "内置浏览器"
+                      : tab.kind === "preview"
+                        ? tab.entry.relativePath
+                        : tab.kind === "loom_note"
+                          ? `脉络 · ${tab.relativePath}`
+                          : tab.kind === "catalog"
+                            ? "项目内容索引（目录）"
+                            : tab.kind === "files"
+                              ? "工作区完整本地文件树"
+                              : "右侧工作台新标签页"
+                  }
+                >
+                  <span className="rp-tab-icon">
+                    <TabIcon tab={tab} />
+                  </span>
+                  <span className="rp-tab-title">{tab.title}</span>
+                  {isDirty && <span className="rp-tab-dirty" title="有未保存修改" />}
+                  <button
+                    type="button"
+                    className="rp-tab-close"
+                    aria-label={`关闭 ${tab.title}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeTab(tab.id);
+                    }}
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+
+          <button
+            type="button"
+            className="rp-add-btn"
+            title="新建标签页"
+            aria-label="新建标签页"
+            onClick={openOrFocusGuide}
+          >
+            <Plus size={14} />
+          </button>
+        </div>
+
+        <div className="rp-strip-controls">
+          <button
+            type="button"
+            className="vl-icon-button"
+            title={fullscreen ? "恢复分栏" : "最大化右栏"}
+            aria-label={fullscreen ? "恢复分栏" : "最大化右栏"}
+            onClick={onToggleFullscreen}
+          >
+            {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+          </button>
+          <button
+            type="button"
+            className="vl-icon-button"
+            title="收起右侧栏"
+            aria-label="收起右侧栏"
+            onClick={onCollapse}
+          >
+            <PanelRightClose size={16} />
+          </button>
+        </div>
+      </div>
+
+      {/* Content Shell below the 48px Titlebar Seam */}
+      <div className="rp-content-shell">
+        {/* Pending MCP Edit Drafts Queue (for files not currently open in active preview tab) */}
+        {externalDrafts.length > 0 && (
+          <div className="draft-queue">
+            {externalDrafts.map((draft) => (
+              <div className="draft-card" key={draft.draftId}>
+                <div className="draft-card-head">
+                  <span>{draft.kind === "mindmap" ? "AI 导图修订草稿" : "AI 待审修订草稿"}</span>
+                  <span className="tl-tool-loc" title={draft.filePath}>
+                    {draft.targetId}
+                  </span>
+                </div>
+                {draft.rationale && <div className="draft-rationale">{draft.rationale}</div>}
+                {draft.kind !== "mindmap" && (
+                  <div className="draft-diff">
+                    {draft.originalText && (
+                      <pre className="draft-diff-old">- {draft.originalText.slice(0, 420)}</pre>
+                    )}
+                    <pre className="draft-diff-new">+ {draft.replacement.slice(0, 600)}</pre>
+                  </div>
+                )}
+                <div className="draft-actions">
+                  {draft.filePath && projectRoot && draft.filePath.startsWith(projectRoot) && (
+                    <button
+                      type="button"
+                      className="btn-primary mm-tool-btn"
+                      onClick={() => openFileInTab(buildFileEntryFromPath(draft.filePath, projectRoot))}
+                    >
+                      <span>在编辑器中审阅</span>
+                    </button>
+                  )}
+                  {draft.kind !== "mindmap" && (
+                    <button
+                      type="button"
+                      className="btn-ghost mm-tool-btn"
+                      onClick={() => void handleApplyDraft(draft)}
+                    >
+                      <Check size={12} />
+                      <span>直接采纳</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-ghost mm-tool-btn"
+                    onClick={() => void handleRejectDraft(draft.draftId)}
+                  >
+                    <X size={12} />
+                    <span>拒绝</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {draftFeedback && <div className="draft-feedback">{draftFeedback}</div>}
+
+        {/* Tab Content Host (keepMounted for live browser, preview editors, catalog, and file tree) */}
+        <div className="rp-body">
+          {tabs.map((tab) => {
+            const isTabActive = visible && activeTabId === tab.id;
+
+            if (tab.kind === "guide") {
+              return (
+                <div
+                  key={tab.id}
+                  className="rp-pane-slot rp-guide"
+                  style={{ display: activeTabId === tab.id ? "flex" : "none" }}
+                >
+                  <div className="rp-guide-inner">
+                    <div className="rp-guide-hero">
+                      <Compass size={50} strokeWidth={1.35} className="rp-guide-watermark" />
+                      <h3 className="rp-guide-heading">右侧工作台</h3>
+                      <p className="rp-guide-sub">
+                        {projectName
+                          ? `当前项目：${projectName} · 选择一项视图开始协作`
+                          : "打开内容索引、本地文件树或内置浏览器，与对话并行工作"}
+                      </p>
+                    </div>
+
+                    <div className="rp-guide-list">
+                      <button
+                        type="button"
+                        className="rp-guide-entry"
+                        onClick={() => openOrFocusCatalog(tab.id)}
+                      >
+                        <span className="rp-guide-icon">
+                          <Layers size={18} />
+                        </span>
+                        <span className="rp-guide-texts">
+                          <span className="rp-guide-title">内容索引（目录）</span>
+                          <span className="rp-guide-desc">
+                            按类型快速浏览 Markdown、思维导图、PDF/Word/PPT、表格与脉络
+                          </span>
+                        </span>
+                        <ChevronRight size={15} className="rp-guide-arrow" />
+                      </button>
+
+                      <button
+                        type="button"
+                        className="rp-guide-entry"
+                        onClick={() => openOrFocusFiles(tab.id)}
+                      >
+                        <span className="rp-guide-icon">
+                          <FolderTree size={18} />
+                        </span>
+                        <span className="rp-guide-texts">
+                          <span className="rp-guide-title">本地文件</span>
+                          <span className="rp-guide-desc">
+                            浏览完整目录树，支持搜索、新建、导入、重命名与引用到对话
+                          </span>
+                        </span>
+                        <ChevronRight size={15} className="rp-guide-arrow" />
+                      </button>
+
+                      <button
+                        type="button"
+                        className="rp-guide-entry"
+                        onClick={() => openBrowserTab("", tab.id)}
+                      >
+                        <span className="rp-guide-icon">
+                          <Globe size={18} />
+                        </span>
+                        <span className="rp-guide-texts">
+                          <span className="rp-guide-title">内置浏览器</span>
+                          <span className="rp-guide-desc">
+                            预览本地服务与网页，支持正文提取、截图送入对话与书签收藏
+                          </span>
+                        </span>
+                        <ChevronRight size={15} className="rp-guide-arrow" />
+                      </button>
+
+                      {loomEnabled && loomOverview && (
+                        <button
+                          type="button"
+                          className="rp-guide-entry"
+                          onClick={() =>
+                            openLoomFileInTab("SUMMARY.md", "脉络摘要 (L3)", tab.id)
+                          }
+                        >
+                          <span className="rp-guide-icon">
+                            <Sparkles size={18} />
+                          </span>
+                          <span className="rp-guide-texts">
+                            <span className="rp-guide-title">脉络记忆</span>
+                            <span className="rp-guide-desc">
+                              打开长期全局摘要（SUMMARY.md）与个人三层记忆笔记
+                            </span>
+                          </span>
+                          <ChevronRight size={15} className="rp-guide-arrow" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
+            if (tab.kind === "catalog") {
+              return (
+                <div
+                  key={tab.id}
+                  className="rp-pane-slot"
+                  style={{ display: activeTabId === tab.id ? "flex" : "none" }}
+                >
+                  <RightContentCatalog
+                    projectRoot={projectRoot}
+                    projectName={projectName}
+                    loomEnabled={loomEnabled}
+                    loomOverview={loomOverview}
+                    activeFilePath={activePreviewPath}
+                    activeLoomRelPath={activeLoomRelPath}
+                    fileChangedSignal={fileChangedSignal}
+                    onOpenFile={openFileInTab}
+                    onOpenLoomFile={(relPath, title) => openLoomFileInTab(relPath, title)}
+                    onRefreshLoom={onRefreshLoom}
+                    onAttachFileToChat={onAttachFileToChat}
+                    onOpenFileTree={() => openOrFocusFiles()}
+                  />
+                </div>
+              );
+            }
+
+            if (tab.kind === "files") {
+              return (
+                <div
+                  key={tab.id}
+                  className="rp-pane-slot"
+                  style={{ display: activeTabId === tab.id ? "flex" : "none" }}
+                >
+                  <WorkspaceFileTree
+                    projectRoot={projectRoot}
+                    projectName={projectName}
+                    activeFilePath={activePreviewPath}
+                    fileChangedSignal={fileChangedSignal}
+                    onOpenFile={openFileInTab}
+                    onOpenInSpace={onOpenInSpace}
+                    onAttachFileToChat={onAttachFileToChat}
+                    onFileRenamed={handleFileRenamed}
+                    onFileDeleted={handleFileDeleted}
+                  />
+                </div>
+              );
+            }
+
+            if (tab.kind === "browser") {
+              return (
+                <RightBrowserTab
+                  key={tab.id}
+                  initialUrl={tab.initialUrl}
+                  active={isTabActive}
+                  onTitleChange={(nextTitle) => {
+                    setTabs((prev) =>
+                      prev.map((t) => (t.id === tab.id ? { ...t, title: nextTitle.slice(0, 28) } : t))
+                    );
+                  }}
+                  onUrlChange={(nextUrl) => {
+                    setTabs((prev) =>
+                      prev.map((t) =>
+                        t.id === tab.id && t.kind === "browser" ? { ...t, currentUrl: nextUrl } : t
+                      )
+                    );
+                  }}
+                  onSendPageToChat={onAskAiForSelection}
+                  onAttachImageToChat={onAttachImageToChat}
+                />
+              );
+            }
+
+            if (tab.kind === "loom_note") {
+              return (
+                <LoomNoteRightTab
+                  key={tab.id}
+                  relativePath={tab.relativePath}
+                  title={tab.title}
+                  loomProfileId={loomProfileId}
+                  active={activeTabId === tab.id}
+                  onDirtyChange={(dirty) => {
+                    setTabs((prev) =>
+                      prev.map((t) =>
+                        t.id === tab.id && t.kind === "loom_note" ? { ...t, dirty } : t
+                      )
+                    );
+                  }}
+                  onSaved={onRefreshLoom}
+                  onOpenLoomView={onOpenLoomView}
+                  onOpenCatalog={() => openOrFocusCatalog()}
+                  onAskAiForSelection={onAskAiForSelection}
+                />
+              );
+            }
+
+            if (tab.kind === "preview" && projectRoot) {
+              const tabDrafts = pendingDrafts.filter((d) => d.filePath === tab.entry.path);
+              return (
+                <DocumentPreviewTab
+                  key={tab.id}
+                  projectRoot={projectRoot}
+                  entry={tab.entry}
+                  initialMode={tab.initialMode}
+                  active={activeTabId === tab.id}
+                  fileChangedSignal={fileChangedSignal}
+                  fileDrafts={tabDrafts}
+                  onRefreshDrafts={onRefreshDrafts}
+                  onDirtyChange={(dirty) => {
+                    setTabs((prev) =>
+                      prev.map((t) =>
+                        t.id === tab.id && t.kind === "preview" ? { ...t, dirty } : t
+                      )
+                    );
+                  }}
+                  onOpenLocalFile={(p) => {
+                    if (p.startsWith(projectRoot)) {
+                      openFileInTab(buildFileEntryFromPath(p, projectRoot));
+                    }
+                  }}
+                  onOpenWebUrl={(url) => openBrowserTab(url)}
+                  onOpenFileTree={() => openOrFocusFiles()}
+                  onOpenCatalog={() => openOrFocusCatalog()}
+                  onOpenInSpace={onOpenInSpace}
+                  onAskAiForSelection={onAskAiForSelection}
+                />
+              );
+            }
+
+            return null;
+          })}
+        </div>
+      </div>
+    </aside>
+  );
+}

@@ -1,0 +1,70 @@
+{
+  "name": "veloom",
+  "version": "0.1.0-alpha.1",
+  "private": true,
+  "description": "Local-first general-purpose desktop Agent workspace powered by ACP, MCP & Agent Skills",
+  "type": "module",
+  "main": "dist/desktop/main.js",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build:backend": "tsx scripts/build.ts",
+    "build:ui": "vite build --config packages/ui/vite.config.ts",
+    "build": "npm run build:backend && npm run build:ui",
+    "start": "npm run build && electron .",
+    "dev:ui": "vite --config packages/ui/vite.config.ts",
+    "m0:detect": "npm run build:backend && tsx scripts/m0-verify.ts --detect-only",
+    "m0:agy": "npm run build:backend && tsx scripts/m0-verify.ts --provider antigravity",
+    "m0:codex": "npm run build:backend && tsx scripts/m0-verify.ts --provider codex",
+    "m0:all": "npm run build:backend && tsx scripts/m0-verify.ts --provider all"
+  },
+  "dependencies": {
+    "@agentclientprotocol/codex-acp": "latest",
+    "@agentclientprotocol/sdk": "^2.12.0",
+    "@dagrejs/dagre": "^3.1.4",
+    "@lexical/list": "^0.48.0",
+    "@lexical/rich-text": "^0.48.0",
+    "@lexical/selection": "^0.48.0",
+    "@mdxeditor/editor": "^4.5.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@radix-ui/react-dialog": "^1.1.14",
+    "@radix-ui/react-switch": "^1.2.5",
+    "@radix-ui/react-tabs": "^1.1.12",
+    "@xyflow/react": "^13.0.3",
+    "diff": "^9.0.0",
+    "docx": "^9.12.0",
+    "exceljs": "^4.4.0",
+    "jszip": "^3.10.2",
+    "lexical": "^0.48.0",
+    "lucide-react": "^1.72.0",
+    "mammoth": "^1.13.0",
+    "marked": "^18.4.0",
+    "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-gfm": "^3.1.0",
+    "mdast-util-highlight-mark": "^1.2.2",
+    "micromark-extension-gfm": "^3.0.0",
+    "micromark-extension-highlight-mark": "^1.2.0",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/diff": "^7.0.2",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "^44.11.1",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.8.3",
+    "vite": "^8.4.0"
+  }
+}

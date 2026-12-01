@@ -1,0 +1,7 @@
+{
+  "name": "@veloom/config-store",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/store.ts"
+}
