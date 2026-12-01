@@ -1,43 +1,63 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import {
   Activity,
+  BarChart3,
   Blocks,
   CalendarPlus,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Cpu,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
-  ExternalLink,
   FolderOpen,
   FolderPlus,
+  Globe,
   KeyRound,
   Layers,
   Loader2,
+  Monitor,
   Moon,
   Pencil,
   Plug,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Search,
   ShieldCheck,
   Sparkles,
   Sun,
+  Terminal,
   Trash2,
+  X,
   XCircle,
 } from "lucide-react";
 import type {
+  AcpProviderId,
   ApiProtocol,
   ApiProviderProfile,
   ApiTestResult,
+  AppPreferences,
+  AppPreferencesPatch,
+  CliProbeResult,
+  CliTestResult,
   DingTalkConnectorStatus,
+  LoomRegistryState,
   McpServerConfig,
   McpTestResult,
   PermissionPolicy,
+  PluginCapability,
   PluginManifest,
   ProjectRecord,
+  ProviderConfigState,
+  ProviderId,
   ProviderInfo,
+  ProxyMode,
   SkillInfo,
+  ThemePreference,
 } from "../../../shared/src/types.js";
 
 const API_PRESETS: Array<{
@@ -117,46 +137,229 @@ const API_PRESETS: Array<{
   },
 ];
 
-export type SettingsSection = "general" | "engines" | "plugins" | "mcp" | "skills";
+export type SettingsSection = "general" | "engines" | "plugins" | "background";
+type PluginFilter = "all" | "enabled" | "skill" | "mcp" | "cli" | "bundled";
+type CreatePluginMode = "mcp" | "cli";
 
 interface Props {
+  inModal?: boolean;
   section: SettingsSection;
-  theme: "light" | "dark";
-  onChangeTheme: (theme: "light" | "dark") => void;
+  themePreference: ThemePreference;
+  onChangeThemePreference: (theme: ThemePreference) => void;
+  preferences: AppPreferences;
+  onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
   project: ProjectRecord | null;
   providers: ProviderInfo[];
   onRefreshProviders: () => Promise<void>;
+  onPickProject?: () => Promise<void>;
   onPluginsChanged?: (plugins: PluginManifest[]) => void;
   onOpenLoom?: () => void;
   onJumpToSchedules?: () => void;
+  onOpenUsage?: () => void;
+}
+
+function parseKeyValueLines(raw: string, separator: "=" | ":"): Record<string, string> | undefined {
+  const out: Record<string, string> = {};
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const idx = trimmed.indexOf(separator);
+    if (idx <= 0) continue;
+    const key = trimmed.slice(0, idx).trim();
+    const value = trimmed.slice(idx + 1).trim();
+    if (key) out[key] = value;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function formatKeyValueLines(rec?: Record<string, string>, separator: "=" | ":" = "="): string {
+  if (!rec) return "";
+  return Object.entries(rec)
+    .map(([k, v]) => `${k}${separator === ":" ? ": " : "="}${v}`)
+    .join("\n");
+}
+
+function capabilityBadgeText(cap: PluginCapability): string {
+  if (cap === "skill") return "Skill";
+  if (cap === "mcp") return "MCP";
+  return "本机 CLI";
+}
+
+interface SkillPackCardData {
+  id: string;
+  name: string;
+  description: string;
+  scopeLabel: string;
+  skills: SkillInfo[];
+}
+
+function buildDiscoveredSkillPacks(skills: SkillInfo[]): SkillPackCardData[] {
+  const external = skills.filter((s) => s.scope !== "plugin");
+  if (external.length === 0) return [];
+
+  const projectSkills = external.filter((s) => s.scope === "project");
+  const globalSkills = external.filter((s) => s.scope === "global");
+  const packs: SkillPackCardData[] = [];
+
+  if (projectSkills.length > 0) {
+    packs.push({
+      id: "discovered:project-skills",
+      name: "项目级技能集群",
+      description: "自动发现于当前项目 .agents/skills/ 目录，仅在当前项目会话生效。",
+      scopeLabel: "项目发现",
+      skills: projectSkills,
+    });
+  }
+
+  // Group global skills that share a common prefix (>=3 items, e.g. dingtalk-*) cleanly
+  const prefixCounts = new Map<string, SkillInfo[]>();
+  for (const s of globalSkills) {
+    const dash = s.name.indexOf("-");
+    const prefix = dash > 1 ? s.name.slice(0, dash) : "__misc__";
+    const list = prefixCounts.get(prefix) ?? [];
+    list.push(s);
+    prefixCounts.set(prefix, list);
+  }
+
+  const remainingGlobal: SkillInfo[] = [];
+  for (const [prefix, list] of prefixCounts.entries()) {
+    if (prefix !== "__misc__" && list.length >= 3) {
+      const label = prefix === "dingtalk" ? "钉钉技能集群（全局）" : `${prefix} 技能集群（全局）`;
+      packs.push({
+        id: `discovered:global:${prefix}`,
+        name: label,
+        description: `自动发现于本机 ~/.agents/skills/，共包含 ${list.length} 项 ${prefix}-* 标准 Skill。`,
+        scopeLabel: "本机发现",
+        skills: list,
+      });
+    } else {
+      remainingGlobal.push(...list);
+    }
+  }
+
+  if (remainingGlobal.length > 0) {
+    packs.push({
+      id: "discovered:global-misc",
+      name: "本机通用技能集群",
+      description: "自动发现于本机 ~/.agents/skills/ 与 Veloom 全局技能目录的标准 SKILL.md。",
+      scopeLabel: "本机发现",
+      skills: remainingGlobal.sort((a, b) => a.name.localeCompare(b.name)),
+    });
+  }
+
+  return packs;
 }
 
 export function SettingsView({
+  inModal = false,
   section,
-  theme,
-  onChangeTheme,
+  themePreference,
+  onChangeThemePreference,
+  preferences,
+  onUpdatePreferences,
   project,
   providers,
   onRefreshProviders,
+  onPickProject,
   onPluginsChanged,
   onOpenLoom,
   onJumpToSchedules,
+  onOpenUsage,
 }: Props) {
   const [plugins, setPlugins] = useState<PluginManifest[]>([]);
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
   const [skills, setSkills] = useState<SkillInfo[]>([]);
+  const [dingtalkRegistry, setDingtalkRegistry] = useState<LoomRegistryState | null>(null);
+  const [dingtalkLoomId, setDingtalkLoomId] = useState("");
+  const [dingtalkGroupId, setDingtalkGroupId] = useState("");
+  const [dingtalkProvider, setDingtalkProvider] = useState<ProviderId | "">("");
+  const [checkingDingtalk, setCheckingDingtalk] = useState(false);
+  const [savingDingtalk, setSavingDingtalk] = useState(false);
   const [dingtalkStatus, setDingtalkStatus] = useState<DingTalkConnectorStatus | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [refreshingEngines, setRefreshingEngines] = useState(false);
   const [permissionPolicy, setPermissionPolicy] = useState<PermissionPolicy>({
     autoApproveProjectReads: true,
+    autoApproveProjectWrites: false,
+    requireConfirmForShell: true,
     rememberSessionApprovals: true,
   });
+
+  // Default Engine & Model Config state
+  const [defaultProviderCfg, setDefaultProviderCfg] = useState<ProviderConfigState | null>(null);
+  const [loadingDefaultCfg, setLoadingDefaultCfg] = useState(false);
+
+  // Network Proxy form drafts
+  const [proxyUrlDraft, setProxyUrlDraft] = useState(preferences.proxy.url);
+  const [proxyBypassDraft, setProxyBypassDraft] = useState(preferences.proxy.bypass);
+
+  // ACP CLI custom path & test state
+  const [editingCliId, setEditingCliId] = useState<string | null>(null);
+  const [cliPathDrafts, setCliPathDrafts] = useState<Record<string, string>>({});
+  const [testingAcpCliId, setTestingAcpCliId] = useState<string | null>(null);
+  const [acpCliTestResults, setAcpCliTestResults] = useState<Record<string, CliTestResult>>({});
+
+  useEffect(() => {
+    setProxyUrlDraft(preferences.proxy.url);
+    setProxyBypassDraft(preferences.proxy.bypass);
+  }, [preferences.proxy.url, preferences.proxy.bypass]);
+
+  useEffect(() => {
+    const targetProviderId =
+      preferences.defaultProviderId ||
+      providers.find((p) => p.ready)?.id ||
+      providers[0]?.id ||
+      null;
+    if (!targetProviderId || section !== "engines") return;
+    let cancelled = false;
+    setLoadingDefaultCfg(true);
+    void window.veloom.providers
+      .getConfig(targetProviderId, null)
+      .then((cfg) => {
+        if (!cancelled) setDefaultProviderCfg(cfg);
+      })
+      .catch(() => {
+        if (!cancelled) setDefaultProviderCfg(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingDefaultCfg(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [preferences.defaultProviderId, providers, section]);
+
+  // Unified Plugin UI state
+  const [pluginFilter, setPluginFilter] = useState<PluginFilter>("all");
+  const [pluginSearch, setPluginSearch] = useState("");
+  const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
+  const [createPanelOpen, setCreatePanelOpen] = useState(false);
+  const [createMode, setCreateMode] = useState<CreatePluginMode>("mcp");
+  const [cliProbes, setCliProbes] = useState<Record<string, CliProbeResult>>({});
+  const [probingCliId, setProbingCliId] = useState<string | null>(null);
+
+  // MCP Plugin create/edit state
+  const [editingMcpId, setEditingMcpId] = useState<string | null>(null);
+  const [mcpName, setMcpName] = useState("");
+  const [mcpTransport, setMcpTransport] = useState<"stdio" | "http">("stdio");
+  const [mcpCommand, setMcpCommand] = useState("");
+  const [mcpArgsText, setMcpArgsText] = useState("");
+  const [mcpUrl, setMcpUrl] = useState("");
+  const [mcpEnvText, setMcpEnvText] = useState("");
   const [testingMcpId, setTestingMcpId] = useState<string | null>(null);
   const [mcpTestResults, setMcpTestResults] = useState<Record<string, McpTestResult>>({});
 
+  // Local CLI Plugin create state
+  const [cliName, setCliName] = useState("");
+  const [cliCommand, setCliCommand] = useState("");
+  const [cliVersionArgs, setCliVersionArgs] = useState("--version");
+  const [cliDesc, setCliDesc] = useState("");
+  const [cliInstructions, setCliInstructions] = useState("");
+  const [draftCliProbe, setDraftCliProbe] = useState<CliProbeResult | null>(null);
+
   // Direct API Provider state
   const [apiProfiles, setApiProfiles] = useState<ApiProviderProfile[]>([]);
+  const [apiFormOpen, setApiFormOpen] = useState(false);
   const [editingApiId, setEditingApiId] = useState<string | null>(null);
   const [apiName, setApiName] = useState("");
   const [apiProtocol, setApiProtocol] = useState<ApiProtocol>("openai-compatible");
@@ -165,39 +368,64 @@ export function SettingsView({
   const [showApiKey, setShowApiKey] = useState(false);
   const [apiModelsText, setApiModelsText] = useState("");
   const [apiThoughtText, setApiThoughtText] = useState("");
+  const [apiHeadersText, setApiHeadersText] = useState("");
   const [fetchingApiModels, setFetchingApiModels] = useState(false);
   const [testingApiId, setTestingApiId] = useState<string | null>(null);
   const [apiTestResults, setApiTestResults] = useState<Record<string, ApiTestResult>>({});
   const [draftApiTestResult, setDraftApiTestResult] = useState<ApiTestResult | null>(null);
   const [keychainEncrypted, setKeychainEncrypted] = useState<boolean>(false);
 
-  const [name, setName] = useState("");
-  const [transport, setTransport] = useState<"stdio" | "http">("stdio");
-  const [command, setCommand] = useState("");
-  const [argsText, setArgsText] = useState("");
-  const [url, setUrl] = useState("");
-
   async function refreshExtensions() {
-    const [p, m, s, dt, policy, apis, sec] = await Promise.all([
+    const [p, m, s, policy, apis, sec, registry] = await Promise.all([
       window.veloom.extensions.listPlugins(),
       window.veloom.extensions.listMcpServers(),
       window.veloom.extensions.listSkills(project?.path),
-      window.veloom.extensions.probeDingtalk(),
       window.veloom.settings.getPermissionPolicy(),
       window.veloom.providers.listApiProfiles(),
       window.veloom.providers.getSecurityStatus(),
+      window.veloom.loom.listProfiles(),
     ]);
     setPlugins(p);
     setMcpServers(m);
     setSkills(s);
-    setDingtalkStatus(dt);
+    setDingtalkRegistry(registry);
+    setDingtalkLoomId((current) => current || registry.activeLoomId || "");
     setPermissionPolicy(policy);
     setApiProfiles(apis);
     setKeychainEncrypted(Boolean(sec?.keychainEncrypted));
     onPluginsChanged?.(p);
+
+    // Probe DingTalk & custom local CLI plugins asynchronously so Settings renders instantaneously
+    void window.veloom.extensions
+      .probeDingtalk()
+      .then(setDingtalkStatus)
+      .catch(() => {});
+
+    const cliTargets = p.filter((item) => item.cli?.command && item.id !== "veloom.connector.dingtalk");
+    if (cliTargets.length > 0) {
+      void Promise.all(
+        cliTargets.map(async (item) => [
+          item.id,
+          await window.veloom.extensions.probeCli(item.cli!.command, item.cli!.versionArgs),
+        ] as const)
+      )
+        .then((results) => setCliProbes((prev) => ({ ...prev, ...Object.fromEntries(results) })))
+        .catch(() => {});
+    }
+  }
+
+  useEffect(() => {
+    void refreshExtensions().catch((error) =>
+      setNotice(error instanceof Error ? error.message : String(error))
+    );
+  }, [project?.path]);
+
+  function toggleCardExpanded(id: string) {
+    setExpandedCards((prev) => ({ ...prev, [id]: !prev[id] }));
   }
 
   function resetApiForm() {
+    setApiFormOpen(false);
     setEditingApiId(null);
     setApiName("");
     setApiProtocol("openai-compatible");
@@ -206,10 +434,12 @@ export function SettingsView({
     setShowApiKey(false);
     setApiModelsText("");
     setApiThoughtText("");
+    setApiHeadersText("");
     setDraftApiTestResult(null);
   }
 
   function applyApiPreset(preset: (typeof API_PRESETS)[number]) {
+    setApiFormOpen(true);
     setEditingApiId(null);
     setApiName(preset.name);
     setApiProtocol(preset.protocol);
@@ -220,6 +450,7 @@ export function SettingsView({
   }
 
   function startEditApiProfile(p: ApiProviderProfile) {
+    setApiFormOpen(true);
     setEditingApiId(p.id);
     setApiName(p.name);
     setApiProtocol(p.protocol);
@@ -228,6 +459,7 @@ export function SettingsView({
     setShowApiKey(false);
     setApiModelsText(p.models.join(", "));
     setApiThoughtText((p.thoughtLevels ?? []).join(", "));
+    setApiHeadersText(formatKeyValueLines(p.headers, ":"));
     setDraftApiTestResult(null);
   }
 
@@ -257,6 +489,7 @@ export function SettingsView({
       defaultModel: models[0] ?? "",
       models,
       thoughtLevels: thoughtLevels.length > 0 ? thoughtLevels : undefined,
+      headers: parseKeyValueLines(apiHeadersText, ":"),
       enabled: true,
     };
   }
@@ -271,7 +504,7 @@ export function SettingsView({
     const updated = await window.veloom.providers.upsertApiProfile(draft);
     setApiProfiles(updated);
     await onRefreshProviders();
-    setNotice(`已保存直连 API 配置「${draft.name}」，现在可在对话框右下角直接切换使用。`);
+    setNotice(`已保存直连 API 配置「${draft.name}」，现在可在对话框右下角和定时任务中切换使用。`);
     resetApiForm();
   }
 
@@ -287,10 +520,13 @@ export function SettingsView({
         protocol: apiProtocol,
         baseUrl: apiBaseUrl.trim(),
         apiKey: apiKey.trim(),
+        headers: parseKeyValueLines(apiHeadersText, ":"),
       });
       if (res.ok && res.models.length > 0) {
         setApiModelsText(res.models.slice(0, 30).join(", "));
-        setNotice(`已自动拉取 ${res.models.length} 个模型（已填入前 ${Math.min(30, res.models.length)} 个，可按需删减）。`);
+        setNotice(
+          `已自动拉取 ${res.models.length} 个模型（已填入前 ${Math.min(30, res.models.length)} 个，可按需删减）。`
+        );
       } else {
         setNotice(`拉取模型列表失败：${res.error || "服务未返回模型列表，可手动填写模型 ID。"}`);
       }
@@ -328,6 +564,147 @@ export function SettingsView({
     setPermissionPolicy(saved);
   }
 
+  async function handleClearSessionApprovals() {
+    const res = await window.veloom.settings.clearSessionApprovals();
+    setNotice(
+      res.clearedSessions > 0
+        ? `已清空 ${res.clearedSessions} 个活跃会话中记住的临时工具授权。`
+        : "当前没有需要清空的会话临时授权记录。"
+    );
+  }
+
+  async function handleTestAcpCli(providerId: AcpProviderId, overridePath?: string) {
+    setTestingAcpCliId(providerId);
+    try {
+      const pathArg =
+        overridePath !== undefined
+          ? overridePath.trim() || null
+          : preferences.cliOverrides[providerId]?.cliPath ?? null;
+      const res = await window.veloom.providers.testCli(providerId, pathArg);
+      setAcpCliTestResults((prev) => ({ ...prev, [providerId]: res }));
+    } finally {
+      setTestingAcpCliId(null);
+    }
+  }
+
+  async function handleSaveCliPathOverride(providerId: AcpProviderId, rawPath: string | null) {
+    const trimmed = rawPath?.trim() || "";
+    await onUpdatePreferences({
+      cliOverrides: {
+        [providerId]: trimmed ? { cliPath: trimmed } : null,
+      },
+    });
+    await onRefreshProviders();
+    setEditingCliId(null);
+    setNotice(
+      trimmed
+        ? `已更新 ${providerId} 可执行路径并重新探测。`
+        : `已恢复 ${providerId} 自动探测 PATH。`
+    );
+  }
+
+  async function handleSaveProxy(modeOverride?: ProxyMode) {
+    const mode = modeOverride ?? preferences.proxy.mode;
+    await onUpdatePreferences({
+      proxy: {
+        mode,
+        url: proxyUrlDraft.trim(),
+        bypass: proxyBypassDraft.trim() || "localhost,127.0.0.1,::1",
+      },
+    });
+    setNotice(
+      mode === "manual"
+        ? `已应用手动代理：${proxyUrlDraft.trim() || "（未填写地址，将按系统代理回退）"}`
+        : mode === "direct"
+          ? "已切换为直连模式（忽略系统代理与环境变量代理）。"
+          : "已切换为跟随系统网络代理。"
+    );
+  }
+
+  function resetMcpForm() {
+    setEditingMcpId(null);
+    setMcpName("");
+    setMcpTransport("stdio");
+    setMcpCommand("");
+    setMcpArgsText("");
+    setMcpUrl("");
+    setMcpEnvText("");
+  }
+
+  function startEditMcpPlugin(srv: McpServerConfig) {
+    setCreateMode("mcp");
+    setCreatePanelOpen(true);
+    setEditingMcpId(srv.id);
+    setMcpName(srv.name);
+    setMcpTransport(srv.transport);
+    setMcpCommand(srv.command ?? "");
+    setMcpArgsText((srv.args ?? []).join(" "));
+    setMcpUrl(srv.url ?? "");
+    setMcpEnvText(formatKeyValueLines(srv.env, "="));
+  }
+
+  async function handleSaveMcpPlugin(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmedName = mcpName.trim();
+    if (!trimmedName) {
+      setNotice("请填写 MCP 插件名称。");
+      return;
+    }
+    if (mcpTransport === "stdio" && !mcpCommand.trim()) {
+      setNotice("stdio 模式必须填写可执行命令（如 npx / node / uvx）。");
+      return;
+    }
+    if (mcpTransport === "http" && !/^https?:\/\//i.test(mcpUrl.trim())) {
+      setNotice("HTTP 模式必须填写以 http:// 或 https:// 开头的完整地址。");
+      return;
+    }
+    const updated = await window.veloom.extensions.upsertMcpServer({
+      id: editingMcpId ?? trimmedName,
+      name: trimmedName,
+      transport: mcpTransport,
+      command: mcpTransport === "stdio" ? mcpCommand.trim() : undefined,
+      args: mcpTransport === "stdio" ? mcpArgsText.split(/\s+/).filter(Boolean) : undefined,
+      url: mcpTransport === "http" ? mcpUrl.trim() : undefined,
+      env: parseKeyValueLines(mcpEnvText, "="),
+      enabled: true,
+    });
+    setMcpServers(updated);
+    setNotice(editingMcpId ? `已更新 MCP 插件「${trimmedName}」。` : `已添加并启用 MCP 插件「${trimmedName}」。`);
+    resetMcpForm();
+    setCreatePanelOpen(false);
+  }
+
+  async function handleCreateCliPlugin(e: React.FormEvent) {
+    e.preventDefault();
+    if (!cliName.trim() || !cliCommand.trim()) {
+      setNotice("请填写 CLI 插件名称与本机命令名。");
+      return;
+    }
+    const res = await window.veloom.extensions.createCliPlugin({
+      name: cliName.trim(),
+      description: cliDesc.trim(),
+      command: cliCommand.trim(),
+      versionArgs: cliVersionArgs.split(/\s+/).filter(Boolean),
+      instructions: cliInstructions.trim(),
+    });
+    if (res.ok && res.plugins) {
+      setPlugins(res.plugins);
+      onPluginsChanged?.(res.plugins);
+      setSkills(await window.veloom.extensions.listSkills(project?.path));
+      setNotice(`已创建并启用本机 CLI 插件「${cliName.trim()}」。`);
+      setCliName("");
+      setCliCommand("");
+      setCliVersionArgs("--version");
+      setCliDesc("");
+      setCliInstructions("");
+      setDraftCliProbe(null);
+      setCreatePanelOpen(false);
+      await refreshExtensions();
+    } else if (res.error) {
+      setNotice(`创建 CLI 插件失败：${res.error}`);
+    }
+  }
+
   async function handleTestMcp(id: string) {
     setTestingMcpId(id);
     try {
@@ -338,203 +715,405 @@ export function SettingsView({
     }
   }
 
-  async function handleImportPlugin() {
+  async function handleProbeCliPlugin(plugin: PluginManifest) {
+    if (!plugin.cli?.command) return;
+    setProbingCliId(plugin.id);
+    try {
+      const result = await window.veloom.extensions.probeCli(
+        plugin.cli.command,
+        plugin.cli.versionArgs
+      );
+      setCliProbes((prev) => ({ ...prev, [plugin.id]: result }));
+    } finally {
+      setProbingCliId(null);
+    }
+  }
+
+  async function handleImportSmartPlugin() {
     setNotice(null);
-    const res = await window.veloom.extensions.importPluginFolder();
+    const res = await window.veloom.extensions.importSmartPluginFolder();
     if (res.ok && res.plugins) {
       setPlugins(res.plugins);
       onPluginsChanged?.(res.plugins);
       setSkills(await window.veloom.extensions.listSkills(project?.path));
-      setNotice("已成功导入本地插件（plugin.json）。");
+      setMcpServers(await window.veloom.extensions.listMcpServers());
+      setNotice(
+        res.kind === "skill-pack"
+          ? "已自动封装并导入为本地 Skill 集群插件。"
+          : "已成功导入标准插件目录（plugin.json）。"
+      );
     } else if (res.error) {
-      setNotice(`导入插件失败：${res.error}`);
+      setNotice(`导入失败：${res.error}`);
     }
   }
-
-  async function handleImportSkill() {
-    setNotice(null);
-    const res = await window.veloom.extensions.importSkillFolder();
-    if (res.ok) {
-      setSkills(await window.veloom.extensions.listSkills(project?.path));
-      setNotice("已成功导入本地技能（SKILL.md）到全局目录。");
-    } else if (res.error) {
-      setNotice(`导入技能失败：${res.error}`);
-    }
-  }
-
-  useEffect(() => {
-    void refreshExtensions();
-  }, [project?.path]);
 
   async function handleTogglePlugin(pluginId: string, checked: boolean) {
     const updated = await window.veloom.extensions.togglePlugin(pluginId, checked);
     setPlugins(updated);
     onPluginsChanged?.(updated);
-    setSkills(await window.veloom.extensions.listSkills(project?.path));
+    const [nextSkills, nextServers] = await Promise.all([
+      window.veloom.extensions.listSkills(project?.path),
+      window.veloom.extensions.listMcpServers(),
+    ]);
+    setSkills(nextSkills);
+    setMcpServers(nextServers);
+  }
+
+  async function handleDeleteUserPlugin(plugin: PluginManifest) {
+    if (!window.confirm(`确定卸载本地插件「${plugin.name}」吗？这将移除其已导入的配置副本。`)) {
+      return;
+    }
+    const res = await window.veloom.extensions.deletePlugin(plugin.id);
+    if (res.ok && res.plugins) {
+      setPlugins(res.plugins);
+      onPluginsChanged?.(res.plugins);
+      const [nextSkills, nextServers] = await Promise.all([
+        window.veloom.extensions.listSkills(project?.path),
+        window.veloom.extensions.listMcpServers(),
+      ]);
+      setSkills(nextSkills);
+      setMcpServers(nextServers);
+      setNotice(`已卸载插件「${plugin.name}」。`);
+    } else if (res.error) {
+      setNotice(`卸载失败：${res.error}`);
+    }
+  }
+
+  const dingtalkModels = providers.filter((provider) => provider.kind === "api" && provider.ready);
+  const dingtalkModelId = dingtalkModels.some((provider) => provider.id === dingtalkProvider)
+    ? dingtalkProvider
+    : dingtalkModels[0]?.id;
+  const loomEnabled = plugins.some((plugin) => plugin.id === "veloom.context-loom" && plugin.enabled);
+
+  async function checkDingtalk(profile?: string) {
+    setCheckingDingtalk(true);
+    try {
+      setDingtalkStatus(await window.veloom.extensions.probeDingtalk(profile));
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCheckingDingtalk(false);
+    }
   }
 
   async function handleCreateDingtalkDistillSchedule() {
-    if (!project) {
-      setNotice("请先打开一个本地项目文件夹，再创建定时整理任务。");
-      return;
+    if (!project || !dingtalkStatus?.profile || !dingtalkLoomId || !dingtalkModelId || savingDingtalk) return;
+    setSavingDingtalk(true);
+    try {
+      const schedules = await window.veloom.schedules.list(project.id);
+      const legacy = schedules.find(
+        (task) =>
+          !task.dingtalk &&
+          task.prompt.startsWith("使用本机 dws CLI（结合 dingtalk-* 技能）汇总我今天的重点待办")
+      );
+      await window.veloom.schedules.upsert({
+        id: legacy?.id,
+        projectId: project.id,
+        name: legacy?.name ?? "每日钉钉动态整理到脉络",
+        cron: legacy?.cron ?? "30 18 * * 1-5",
+        enabled: true,
+        providerId: dingtalkModelId,
+        loomId: dingtalkLoomId,
+        dingtalk: { profile: dingtalkStatus.profile, groupId: dingtalkGroupId.trim() || null },
+        prompt: "汇总待办、AI 听记摘要和所选群聊中的重要决策、进展与承诺。保留来源与需要跟进的事项。",
+      });
+      setNotice("已授权并启用钉钉定时整理任务。");
+      onJumpToSchedules?.();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSavingDingtalk(false);
     }
-    const readyProvider = providers.find((p) => p.ready)?.id ?? "antigravity";
-    await window.veloom.schedules.upsert({
-      projectId: project.id,
-      name: "每日钉钉动态整理到脉络",
-      cron: "30 18 * * 1-5",
-      enabled: true,
-      providerId: readyProvider,
-      prompt:
-        "使用本机 dws CLI（结合 dingtalk-* 技能）汇总我今天的重点待办、AI 听记摘要与关键群聊结论；忽略寒暄噪音，只保留重要决策、进展与承诺，并通过 veloom_loom_upsert_note 按主题归并更新到我的「脉络」记忆库中，最后输出一份简明中文整理报告。",
-    });
-    setNotice("已创建定时任务「每日钉钉动态整理到脉络」（工作日 18:30）。");
-    onJumpToSchedules?.();
   }
 
-  async function handleAddMcp(e: React.FormEvent) {
-    e.preventDefault();
-    if (!name.trim()) return;
-    const updated = await window.veloom.extensions.upsertMcpServer({
-      id: name.trim(),
-      name: name.trim(),
-      transport,
-      command: transport === "stdio" ? command.trim() : undefined,
-      args: transport === "stdio" ? argsText.split(/\s+/).filter(Boolean) : undefined,
-      url: transport === "http" ? url.trim() : undefined,
-      enabled: true,
+  // Standalone user MCP servers (from mcp.json) surfaced as unified MCP plugins
+  const userMcpPlugins = useMemo(
+    () => mcpServers.filter((srv) => srv.source === "user"),
+    [mcpServers]
+  );
+
+  // External discovered skills (~/.agents/skills & <project>/.agents/skills) grouped into skill-pack plugins
+  const discoveredSkillPacks = useMemo(() => buildDiscoveredSkillPacks(skills), [skills]);
+
+  const lowerPluginQuery = pluginSearch.trim().toLowerCase();
+
+  const visibleManifestPlugins = useMemo(() => {
+    return plugins.filter((plugin) => {
+      const caps = plugin.capabilities ?? [];
+      if (pluginFilter === "enabled" && !plugin.enabled) return false;
+      if (pluginFilter === "bundled" && !plugin.bundled) return false;
+      if (pluginFilter === "skill" && !caps.includes("skill")) return false;
+      if (pluginFilter === "mcp" && !caps.includes("mcp")) return false;
+      if (pluginFilter === "cli" && !caps.includes("cli")) return false;
+      if (!lowerPluginQuery) return true;
+      return (
+        plugin.name.toLowerCase().includes(lowerPluginQuery) ||
+        plugin.description.toLowerCase().includes(lowerPluginQuery) ||
+        (plugin.cli?.command.toLowerCase().includes(lowerPluginQuery) ?? false) ||
+        (plugin.skills?.some((s) => s.name.toLowerCase().includes(lowerPluginQuery)) ?? false)
+      );
     });
-    setMcpServers(updated);
-    setName("");
-    setCommand("");
-    setArgsText("");
-    setUrl("");
-  }
+  }, [plugins, pluginFilter, lowerPluginQuery]);
+
+  const visibleUserMcpPlugins = useMemo(() => {
+    if (pluginFilter === "bundled" || pluginFilter === "skill" || pluginFilter === "cli") return [];
+    return userMcpPlugins.filter((srv) => {
+      if (pluginFilter === "enabled" && !srv.enabled) return false;
+      if (!lowerPluginQuery) return true;
+      return (
+        srv.name.toLowerCase().includes(lowerPluginQuery) ||
+        (srv.command?.toLowerCase().includes(lowerPluginQuery) ?? false) ||
+        (srv.url?.toLowerCase().includes(lowerPluginQuery) ?? false)
+      );
+    });
+  }, [userMcpPlugins, pluginFilter, lowerPluginQuery]);
+
+  const visibleSkillPacks = useMemo(() => {
+    if (pluginFilter === "bundled" || pluginFilter === "mcp" || pluginFilter === "cli") return [];
+    return discoveredSkillPacks.filter((pack) => {
+      if (!lowerPluginQuery) return true;
+      return (
+        pack.name.toLowerCase().includes(lowerPluginQuery) ||
+        pack.description.toLowerCase().includes(lowerPluginQuery) ||
+        pack.skills.some(
+          (s) =>
+            s.name.toLowerCase().includes(lowerPluginQuery) ||
+            s.description.toLowerCase().includes(lowerPluginQuery)
+        )
+      );
+    });
+  }, [discoveredSkillPacks, pluginFilter, lowerPluginQuery]);
+
+  const totalPluginCount = plugins.length + userMcpPlugins.length + discoveredSkillPacks.length;
 
   return (
-    <div className="ext-page">
-      <div className="ext-container">
+    <div className={inModal ? "vl-settings-page" : "ext-page"}>
+      <div className={inModal ? "vl-settings-inner" : "ext-container"}>
         {notice && (
-          <div className="draft-feedback" style={{ borderRadius: 8 }}>
-            {notice}
+          <div className="draft-feedback" style={{ borderRadius: 12, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span>{notice}</span>
+            <button type="button" className="icon-btn-sm" onClick={() => setNotice(null)}>
+              <X size={12} />
+            </button>
           </div>
         )}
 
         {section === "general" && (
-          <div className="card-list">
-            <div>
-              <h2 className="sched-title">通用与外观</h2>
-              <p className="sched-subtitle">纯本地运行，零账号绑定；保留克制清晰的极简黑白视觉风格。</p>
-            </div>
+          <div className="vl-settings-stack">
+            <header className="vl-settings-page-head">
+              <h2>通用与外观</h2>
+              <p>纯本地运行，零账号绑定；自定义外观主题、正文字号与对话输入习惯。</p>
+            </header>
 
-            <div className="ext-card">
-              <div className="ext-card-top">
-                <div>
-                  <div className="ext-card-title">界面外观</div>
-                  <div style={{ fontSize: 12.5, color: "var(--vl-muted)", marginTop: 2 }}>
-                    在浅色极简白与深色炭黑主题间切换。
-                  </div>
-                </div>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <button
-                    type="button"
-                    className={theme === "light" ? "btn-primary mm-tool-btn" : "btn-ghost mm-tool-btn"}
-                    onClick={() => onChangeTheme("light")}
-                  >
-                    <Sun size={12} />
-                    <span>浅色</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={theme === "dark" ? "btn-primary mm-tool-btn" : "btn-ghost mm-tool-btn"}
-                    onClick={() => onChangeTheme("dark")}
-                  >
-                    <Moon size={12} />
-                    <span>深色</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="ext-card">
-              <div className="ext-card-title" style={{ marginBottom: 6 }}>
-                <ShieldCheck size={15} color="var(--icon-active)" />
-                <span>工具权限与放行策略</span>
-              </div>
-              <div className="policy-list">
-                <div className="policy-row">
+            <section className="vl-settings-section">
+              <header>
+                <h3>外观与阅读排版</h3>
+              </header>
+              <div className="vl-settings-list">
+                <div className="vl-settings-row">
                   <div>
-                    <div className="policy-row-title">自动放行只读工具与项目读取</div>
-                    <div className="policy-row-desc">
-                      AI 读取项目文件、搜索代码、读取画布选区或检索脉络摘要时自动放行，减少重复弹窗。
-                    </div>
+                    <div className="vl-setting-label">外观主题</div>
+                    <p>支持浅色、深色或跟随系统自动切换，并同步通知内置网页视图。</p>
                   </div>
-                  <Switch.Root
-                    className="switch-root"
-                    checked={permissionPolicy.autoApproveProjectReads}
-                    onCheckedChange={(checked) => void handleUpdatePolicy({ autoApproveProjectReads: checked })}
-                  >
-                    <Switch.Thumb className="switch-thumb" />
-                  </Switch.Root>
+                  <div className="vl-segmented" role="tablist" aria-label="界面外观">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={themePreference === "light"}
+                      className="vl-segmented-tab"
+                      onClick={() => onChangeThemePreference("light")}
+                    >
+                      <Sun size={13} />
+                      <span>浅色</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={themePreference === "dark"}
+                      className="vl-segmented-tab"
+                      onClick={() => onChangeThemePreference("dark")}
+                    >
+                      <Moon size={13} />
+                      <span>深色</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={themePreference === "system"}
+                      className="vl-segmented-tab"
+                      onClick={() => onChangeThemePreference("system")}
+                    >
+                      <Monitor size={13} />
+                      <span>跟随系统</span>
+                    </button>
+                  </div>
                 </div>
 
-                <div className="policy-row">
+                <div className="vl-settings-row">
                   <div>
-                    <div className="policy-row-title">当前会话记住已批准操作</div>
-                    <div className="policy-row-desc">
-                      你在某次对话中同意过某类工具后，本会话后续同类调用将直接放行（重启或切引擎后自动重置）。
-                    </div>
+                    <div className="vl-setting-label">正文字号</div>
+                    <p>调整对话正文、输入框与 Markdown 阅读视图的基础字号。</p>
                   </div>
-                  <Switch.Root
-                    className="switch-root"
-                    checked={permissionPolicy.rememberSessionApprovals}
-                    onCheckedChange={(checked) => void handleUpdatePolicy({ rememberSessionApprovals: checked })}
-                  >
-                    <Switch.Thumb className="switch-thumb" />
-                  </Switch.Root>
+                  <div className="vl-segmented" role="tablist" aria-label="正文字号">
+                    {[13, 14, 15, 16].map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        role="tab"
+                        aria-selected={preferences.contentFontSize === sz}
+                        className="vl-segmented-tab"
+                        onClick={() => void onUpdatePreferences({ contentFontSize: sz })}
+                      >
+                        <span>{sz}px</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">代码字号</div>
+                    <p>调整代码块、工具日志预览与 Markdown 源码编辑器的等宽字号。</p>
+                  </div>
+                  <div className="vl-segmented" role="tablist" aria-label="代码字号">
+                    {[11, 12, 13, 14].map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        role="tab"
+                        aria-selected={preferences.codeFontSize === sz}
+                        className="vl-segmented-tab"
+                        onClick={() => void onUpdatePreferences({ codeFontSize: sz })}
+                      >
+                        <span>{sz}px</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
-            </div>
+            </section>
 
-            <div className="ext-card">
-              <div className="ext-card-title">当前本地项目</div>
-              <div style={{ fontSize: 13, color: "var(--vl-ink-2)" }}>
-                {project ? (
-                  <>
-                    <div>名称：{project.name}</div>
-                    <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--vl-muted)", marginTop: 3 }}>
-                      路径：{project.path}
+            <section className="vl-settings-section">
+              <header>
+                <h3>输入与快捷键</h3>
+              </header>
+              <div className="vl-settings-list">
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">发送消息快捷键</div>
+                    <p>
+                      {preferences.enterKeyMode === "cmd_enter"
+                        ? "当前：⌘+Enter 发送消息，直接按 Enter 换行。"
+                        : "当前：Enter 发送消息，Shift+Enter 换行。"}
+                    </p>
+                  </div>
+                  <div className="vl-segmented" role="tablist" aria-label="发送快捷键">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={preferences.enterKeyMode === "enter"}
+                      className="vl-segmented-tab"
+                      onClick={() => void onUpdatePreferences({ enterKeyMode: "enter" })}
+                    >
+                      <span>Enter 发送</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={preferences.enterKeyMode === "cmd_enter"}
+                      className="vl-segmented-tab"
+                      onClick={() => void onUpdatePreferences({ enterKeyMode: "cmd_enter" })}
+                    >
+                      <span>⌘+Enter 发送</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="vl-settings-section">
+              <header>
+                <h3>本地项目与存储</h3>
+              </header>
+              <div className="vl-settings-list">
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">当前本地项目</div>
+                    <p>
+                      {project ? (
+                        <>
+                          {project.name} · <span style={{ fontFamily: "var(--mono)" }}>{project.path}</span>
+                        </>
+                      ) : (
+                        "尚未选择项目文件夹。"
+                      )}
+                    </p>
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    {onPickProject && (
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm"
+                        onClick={() => void onPickProject()}
+                      >
+                        <FolderOpen size={12} />
+                        <span>切换项目</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      onClick={() => void window.veloom.settings.openDataDir()}
+                    >
+                      <ExternalLink size={12} />
+                      <span>数据目录</span>
+                    </button>
+                  </div>
+                </div>
+
+                {onOpenUsage && (
+                  <div className="vl-settings-row">
+                    <div>
+                      <div className="vl-setting-label">官方 CLI 状态与用量统计</div>
+                      <p>仅通过官方 CLI 命令与标准 ACP 协议统计本地使用量，零反代、零私有抓取。</p>
                     </div>
-                  </>
-                ) : (
-                  "尚未选择项目文件夹。"
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      onClick={onOpenUsage}
+                    >
+                      <BarChart3 size={12} />
+                      <span>打开统计页</span>
+                    </button>
+                  </div>
                 )}
-              </div>
-            </div>
 
-            <div className="ext-card">
-              <div className="ext-card-title">技术栈与开放标准</div>
-              <div style={{ fontSize: 12.5, color: "var(--vl-ink-2)", lineHeight: 1.65 }}>
-                Veloom 采用纯 TypeScript（ESM）全栈与本地 SQLite 持久化，全面遵循开放协议：
-                <strong> ACP</strong>（驱动官方 CLI 引擎）、<strong>MCP</strong>（工具与画布双向联动）、
-                <strong>Agent Skills（SKILL.md）</strong> 与 <strong>plugin.json</strong>。
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">架构与开放协议</div>
+                    <p>
+                      纯 TypeScript（ESM）全栈与本地 SQLite 持久化；遵循开放协议 ACP（官方 CLI 引擎）与统一插件标准（plugin.json / mcp.json / SKILL.md / 本机 CLI）。
+                      {keychainEncrypted && " 本地 API 密钥与 MCP 敏感环境变量已启用系统钥匙串加密。"}
+                    </p>
+                  </div>
+                </div>
               </div>
-            </div>
+            </section>
           </div>
         )}
 
         {section === "engines" && (
-          <div className="card-list">
-            <div className="sched-header">
+          <div className="vl-settings-stack">
+            <header className="vl-settings-page-head vl-settings-head-row">
               <div>
-                <h2 className="sched-title">模型与引擎（ACP + 直连 API）</h2>
-                <p className="sched-subtitle">
-                  支持本机官方 CLI（标准 ACP 协议）与直连模型 API（OpenAI 兼容 / Anthropic / Gemini）双通道，均可在对话框右下角与定时任务中随时切换。
+                <h2>模型与引擎</h2>
+                <p>
+                  配置默认引擎、网络代理与本机官方 ACP CLI 路径，同时支持直连模型 API 双通道。
                 </p>
               </div>
               <button
                 type="button"
-                className="btn-ghost"
+                className="btn-ghost btn-sm"
                 disabled={refreshingEngines}
                 onClick={async () => {
                   setRefreshingEngines(true);
@@ -546,222 +1125,298 @@ export function SettingsView({
                   }
                 }}
               >
-                <RefreshCw size={13} className={refreshingEngines ? "spin" : ""} />
+                <RefreshCw size={12} className={refreshingEngines ? "spin" : ""} />
                 <span>重新探测</span>
               </button>
-            </div>
+            </header>
 
-            {/* Direct LLM API Provider Config Form */}
-            <form className="ext-card" onSubmit={handleSaveApiProfile}>
-              <div className="ext-card-top">
-                <div className="ext-card-title">
-                  <KeyRound size={15} color="var(--icon-active)" />
-                  <span>{editingApiId ? `编辑 API 配置：${apiName}` : "添加直连模型 API"}</span>
-                  {keychainEncrypted && (
-                    <span className="pill-tag" title="API Key 与自定义请求头已由系统安全存储（macOS 钥匙串）加密落盘">
-                      <ShieldCheck size={11} style={{ marginRight: 3, verticalAlign: "-1px" }} />
-                      系统钥匙串加密
-                    </span>
-                  )}
+            {/* 默认对话与定时任务引擎 */}
+            <section className="vl-settings-section">
+              <header>
+                <h3>默认模型与思考强度</h3>
+                <p>新建对话与新建定时任务时默认选中以下引擎与模型配置。</p>
+              </header>
+              <div className="vl-settings-list">
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">默认引擎</div>
+                    <p>未指定时自动选择本机首个已就绪的引擎。</p>
+                  </div>
+                  <select
+                    className="text-input vl-settings-select"
+                    aria-label="默认引擎"
+                    value={preferences.defaultProviderId ?? ""}
+                    onChange={(e) => {
+                      const nextId = (e.target.value || null) as ProviderId | null;
+                      void onUpdatePreferences({
+                        defaultProviderId: nextId,
+                        defaultModelId: null,
+                        defaultThoughtLevel: null,
+                      });
+                    }}
+                  >
+                    <option value="">自动选择首个就绪引擎</option>
+                    {providers.map((p) => (
+                      <option key={p.id} value={p.id} disabled={!p.ready}>
+                        {p.label}（{p.kind === "api" ? "直连 API" : p.vendor}）{p.ready ? "" : " · 未就绪"}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                {editingApiId && (
-                  <button type="button" className="btn-ghost mm-tool-btn" onClick={resetApiForm}>
-                    取消编辑
-                  </button>
+
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">默认模型</div>
+                    <p>
+                      {loadingDefaultCfg
+                        ? "正在读取该引擎可用模型列表…"
+                        : defaultProviderCfg?.models.length
+                          ? `当前引擎已发现 ${defaultProviderCfg.models.length} 个可用模型。`
+                          : "将跟随目标引擎的默认模型。"}
+                    </p>
+                  </div>
+                  <select
+                    className="text-input vl-settings-select"
+                    aria-label="默认模型"
+                    disabled={loadingDefaultCfg || !(defaultProviderCfg?.models.length)}
+                    value={preferences.defaultModelId ?? ""}
+                    onChange={(e) =>
+                      void onUpdatePreferences({ defaultModelId: e.target.value || null })
+                    }
+                  >
+                    <option value="">使用引擎默认模型</option>
+                    {(defaultProviderCfg?.models ?? []).map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {(defaultProviderCfg?.thoughtLevels.length ?? 0) > 0 && (
+                  <div className="vl-settings-row">
+                    <div>
+                      <div className="vl-setting-label">默认思考强度</div>
+                      <p>支持推理强度的模型将在新会话中默认启用此档位。</p>
+                    </div>
+                    <select
+                      className="text-input vl-settings-select"
+                      aria-label="默认思考强度"
+                      value={preferences.defaultThoughtLevel ?? ""}
+                      onChange={(e) =>
+                        void onUpdatePreferences({ defaultThoughtLevel: e.target.value || null })
+                      }
+                    >
+                      <option value="">使用引擎默认档位</option>
+                      {(defaultProviderCfg?.thoughtLevels ?? []).map((lvl) => (
+                        <option key={lvl.value} value={lvl.value}>
+                          {lvl.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 )}
               </div>
+            </section>
 
-              <div className="api-preset-row">
-                <span className="api-preset-label">快速填充：</span>
-                {API_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className="api-preset-chip"
-                    onClick={() => applyApiPreset(preset)}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="form-grid">
-                <input
-                  className="text-input"
-                  placeholder="显示名称（如 DeepSeek API / OpenAI）"
-                  value={apiName}
-                  onChange={(e) => setApiName(e.target.value)}
-                />
-                <select
-                  className="text-input"
-                  value={apiProtocol}
-                  onChange={(e) => setApiProtocol(e.target.value as ApiProtocol)}
-                >
-                  <option value="openai-compatible">OpenAI 兼容（OpenAI / DeepSeek / Qwen / Ollama）</option>
-                  <option value="anthropic">Anthropic Messages API（Claude）</option>
-                  <option value="gemini">Google Gemini API</option>
-                </select>
-                <input
-                  className="text-input"
-                  style={{ gridColumn: "1 / -1", fontFamily: "var(--mono)" }}
-                  placeholder="API Base URL（如 https://api.deepseek.com/v1）"
-                  value={apiBaseUrl}
-                  onChange={(e) => setApiBaseUrl(e.target.value)}
-                />
-                <div className="api-key-field" style={{ gridColumn: "1 / -1" }}>
-                  <input
-                    className="text-input"
-                    style={{ flex: 1, fontFamily: "var(--mono)" }}
-                    type={showApiKey ? "text" : "password"}
-                    placeholder="API Key（仅保存在本机 0600 权限文件中；本地 Ollama 可留空）"
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    title={showApiKey ? "隐藏密钥" : "显示密钥"}
-                    onClick={() => setShowApiKey((v) => !v)}
-                  >
-                    {showApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    disabled={fetchingApiModels || !apiBaseUrl.trim()}
-                    onClick={() => void handleFetchDraftModels()}
-                  >
-                    {fetchingApiModels ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
-                    <span>拉取模型列表</span>
-                  </button>
-                </div>
-                <input
-                  className="text-input"
-                  style={{ gridColumn: "1 / -1", fontFamily: "var(--mono)" }}
-                  placeholder="模型 ID 列表（逗号分隔，第一个为默认模型，如 deepseek-chat, deepseek-reasoner）"
-                  value={apiModelsText}
-                  onChange={(e) => setApiModelsText(e.target.value)}
-                />
-                <input
-                  className="text-input"
-                  style={{ gridColumn: "1 / -1" }}
-                  placeholder="可选思考强度预设（逗号分隔，如 low, medium, high；不支持可留空）"
-                  value={apiThoughtText}
-                  onChange={(e) => setApiThoughtText(e.target.value)}
-                />
-              </div>
-
-              {draftApiTestResult && (
-                <div className={`mcp-test-box ${draftApiTestResult.ok ? "ok" : "fail"}`}>
-                  <div className="mcp-test-head">
-                    {draftApiTestResult.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
-                    <span>
-                      {draftApiTestResult.ok
-                        ? `连通成功（${draftApiTestResult.latencyMs} ms）· 返回：「${draftApiTestResult.replyPreview}」`
-                        : `连接失败（${draftApiTestResult.latencyMs} ms）：${draftApiTestResult.error}`}
-                    </span>
+            {/* 网络代理配置 */}
+            <section className="vl-settings-section">
+              <header>
+                <h3>网络与代理</h3>
+                <p>同时作用于直连模型 API、内置网页工作台以及本机 ACP CLI 子进程环境变量。</p>
+              </header>
+              <div className="vl-settings-list">
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">代理模式</div>
+                    <p>推荐使用「跟随系统」，或在需要指定 Clash / SOCKS5 端口时切换手动代理。</p>
+                  </div>
+                  <div className="vl-segmented" role="tablist" aria-label="网络代理模式">
+                    {(
+                      [
+                        { id: "system", label: "跟随系统" },
+                        { id: "manual", label: "手动代理" },
+                        { id: "direct", label: "直连" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={preferences.proxy.mode === opt.id}
+                        className="vl-segmented-tab"
+                        onClick={() => void handleSaveProxy(opt.id)}
+                      >
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
                   </div>
                 </div>
-              )}
 
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  disabled={testingApiId === "__draft__" || !apiBaseUrl.trim() || !apiModelsText.trim()}
-                  onClick={() => void handleTestDraftApi()}
-                >
-                  {testingApiId === "__draft__" ? <Loader2 size={13} className="spin" /> : <Activity size={13} />}
-                  <span>测试连通性</span>
-                </button>
-                <button
-                  className="btn-primary"
-                  type="submit"
-                  disabled={!apiBaseUrl.trim() || !apiModelsText.trim()}
-                >
-                  {editingApiId ? "保存修改" : "保存并启用"}
-                </button>
+                {preferences.proxy.mode === "manual" && (
+                  <div className="vl-settings-proxy-box">
+                    <div className="form-grid">
+                      <label className="vl-field-block">
+                        <span className="vl-field-label">代理地址（HTTP / HTTPS / SOCKS5）</span>
+                        <input
+                          className="text-input"
+                          style={{ fontFamily: "var(--mono)" }}
+                          placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:7891"
+                          value={proxyUrlDraft}
+                          onChange={(e) => setProxyUrlDraft(e.target.value)}
+                        />
+                      </label>
+                      <label className="vl-field-block">
+                        <span className="vl-field-label">绕过列表（NO_PROXY）</span>
+                        <input
+                          className="text-input"
+                          style={{ fontFamily: "var(--mono)" }}
+                          placeholder="localhost,127.0.0.1,::1"
+                          value={proxyBypassDraft}
+                          onChange={(e) => setProxyBypassDraft(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 10 }}>
+                      <button
+                        type="button"
+                        className="btn-primary btn-sm"
+                        onClick={() => void handleSaveProxy("manual")}
+                      >
+                        <Globe size={12} />
+                        <span>保存并应用代理</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
-            </form>
+            </section>
 
-            {/* Saved Direct API Profiles */}
-            {apiProfiles.length > 0 && (
-              <>
-                <div className="settings-sub-heading">已配置的直连模型 API（{apiProfiles.length}）</div>
-                {apiProfiles.map((prof) => {
-                  const testRes = apiTestResults[prof.id];
-                  const isTesting = testingApiId === prof.id;
+            {/* 本机 ACP CLI 引擎 */}
+            <section className="vl-settings-section">
+              <header>
+                <h3>本机官方 CLI 引擎（ACP 协议）</h3>
+                <p>若 CLI 安装在 nvm / Volta / 自定义目录，可手动指定可执行文件路径并测试启动。</p>
+              </header>
+            <div className="vl-provider-cards">
+              {providers
+                .filter((p) => p.kind !== "api")
+                .map((p) => {
+                  const acpId = p.id as AcpProviderId;
+                  const savedOverride = preferences.cliOverrides[acpId]?.cliPath ?? "";
+                  const isEditingPath = editingCliId === p.id;
+                  const draftPath = cliPathDrafts[p.id] ?? savedOverride;
+                  const cliTest = acpCliTestResults[p.id];
+                  const isTestingCli = testingAcpCliId === p.id;
                   return (
-                    <div className="ext-card" key={prof.id}>
+                    <div className="ext-card" key={p.id}>
                       <div className="ext-card-top">
                         <div className="ext-card-title">
-                          <KeyRound size={15} color="var(--icon-active)" />
-                          <span>{prof.name}</span>
-                          <span className="pill-tag">{prof.protocol}</span>
-                          <span className="pill-tag">{prof.models.length} 个模型</span>
+                          <span className={`vl-cred-dot ${p.ready ? "ready" : "missing"}`} />
+                          <span>{p.label}</span>
+                          <span className="pill-tag">{p.vendor}</span>
+                          <span className="pill-tag">{p.protocol === "acp-native" ? "原生 ACP" : "官方 ACP 适配器"}</span>
+                          {savedOverride && <span className="pill-tag">自定义路径</span>}
                         </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                           <button
                             type="button"
-                            className="btn-ghost mm-tool-btn"
-                            disabled={isTesting}
-                            onClick={() => void handleTestSavedApi(prof)}
+                            className="btn-ghost btn-sm"
+                            disabled={isTestingCli}
+                            onClick={() => void handleTestAcpCli(acpId)}
                           >
-                            {isTesting ? <Loader2 size={12} className="spin" /> : <Activity size={12} />}
-                            <span>{isTesting ? "测试中…" : "测试"}</span>
+                            {isTestingCli ? <Loader2 size={12} className="spin" /> : <Activity size={12} />}
+                            <span>{isTestingCli ? "检测中…" : "测试启动"}</span>
                           </button>
                           <button
                             type="button"
-                            className="icon-btn-sm"
-                            title="编辑"
-                            onClick={() => startEditApiProfile(prof)}
-                          >
-                            <Pencil size={13} />
-                          </button>
-                          <Switch.Root
-                            className="switch-root"
-                            checked={prof.enabled}
-                            onCheckedChange={async (checked) => {
-                              setApiProfiles(await window.veloom.providers.toggleApiProfile(prof.id, checked));
-                              await onRefreshProviders();
+                            className="btn-ghost btn-sm"
+                            onClick={() => {
+                              if (isEditingPath) {
+                                setEditingCliId(null);
+                              } else {
+                                setCliPathDrafts((prev) => ({ ...prev, [p.id]: savedOverride }));
+                                setEditingCliId(p.id);
+                              }
                             }}
                           >
-                            <Switch.Thumb className="switch-thumb" />
-                          </Switch.Root>
-                          <button
-                            type="button"
-                            className="icon-btn-sm"
-                            title="删除"
-                            onClick={async () => {
-                              setApiProfiles(await window.veloom.providers.deleteApiProfile(prof.id));
-                              await onRefreshProviders();
-                            }}
-                          >
-                            <Trash2 size={14} />
+                            <Terminal size={12} />
+                            <span>{isEditingPath ? "收起" : "配置路径"}</span>
                           </button>
+                          <span className="sched-run-status" data-status={p.ready ? "succeeded" : "failed"}>
+                            <span>{p.ready ? "已就绪" : "未安装"}</span>
+                          </span>
                         </div>
                       </div>
                       <div style={{ fontSize: 12, fontFamily: "var(--mono)", color: "var(--vl-muted)" }}>
-                        {prof.baseUrl} · Key: {prof.apiKey ? `${prof.apiKey.slice(0, 6)}••••` : "未填（免鉴权）"}
+                        {p.cliPath ? `${p.cliPath}${p.cliVersion ? ` · ${p.cliVersion}` : ""}` : "本机 PATH 中未检测到该 CLI"}
                       </div>
-                      <div className="mcp-test-tools">
-                        {prof.models.slice(0, 8).map((m) => (
-                          <span className="mcp-tool-pill" key={m}>
-                            {m}
-                          </span>
-                        ))}
-                        {prof.models.length > 8 && (
-                          <span className="mcp-tool-pill">+{prof.models.length - 8}</span>
-                        )}
-                      </div>
-                      {testRes && (
-                        <div className={`mcp-test-box ${testRes.ok ? "ok" : "fail"}`}>
+
+                      {isEditingPath && (
+                        <div className="vl-cli-override-drawer">
+                          <div className="api-key-field">
+                            <input
+                              className="text-input"
+                              style={{ flex: 1, fontFamily: "var(--mono)" }}
+                              placeholder={`留空则自动探测系统 PATH（如 /opt/homebrew/bin/${acpId === "antigravity" ? "agy" : acpId}）`}
+                              value={draftPath}
+                              onChange={(e) =>
+                                setCliPathDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="btn-ghost btn-sm"
+                              onClick={async () => {
+                                const picked = await window.veloom.settings.pickCliExecutable();
+                                if (picked) {
+                                  setCliPathDrafts((prev) => ({ ...prev, [p.id]: picked }));
+                                }
+                              }}
+                            >
+                              <FolderOpen size={12} />
+                              <span>浏览…</span>
+                            </button>
+                          </div>
+                          <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, marginTop: 8 }}>
+                            {savedOverride && (
+                              <button
+                                type="button"
+                                className="btn-ghost btn-sm"
+                                onClick={() => void handleSaveCliPathOverride(acpId, null)}
+                              >
+                                <RotateCcw size={12} />
+                                <span>恢复自动探测</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn-ghost btn-sm"
+                              disabled={isTestingCli}
+                              onClick={() => void handleTestAcpCli(acpId, draftPath)}
+                            >
+                              <Activity size={12} />
+                              <span>测试此路径</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-primary btn-sm"
+                              onClick={() => void handleSaveCliPathOverride(acpId, draftPath)}
+                            >
+                              <span>保存路径</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {cliTest && (
+                        <div className={`mcp-test-box ${cliTest.ok ? "ok" : "fail"}`}>
                           <div className="mcp-test-head">
-                            {testRes.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+                            {cliTest.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
                             <span>
-                              {testRes.ok
-                                ? `已连通（${testRes.latencyMs} ms）· 返回：「${testRes.replyPreview}」`
-                                : `连接失败（${testRes.latencyMs} ms）：${testRes.error}`}
+                              {cliTest.ok
+                                ? `CLI 可正常启动（${cliTest.latencyMs} ms）· ${cliTest.version || cliTest.cliPath}`
+                                : `检测失败（${cliTest.latencyMs} ms）：${cliTest.error}`}
                             </span>
                           </div>
                         </div>
@@ -769,50 +1424,530 @@ export function SettingsView({
                     </div>
                   );
                 })}
-              </>
-            )}
 
-            <div className="settings-sub-heading">本机 ACP CLI 引擎</div>
-            {providers
-              .filter((p) => p.kind !== "api")
-              .map((p) => (
-                <div className="ext-card" key={p.id}>
-                  <div className="ext-card-top">
-                    <div className="ext-card-title">
-                      <Cpu size={15} color="var(--icon-active)" />
-                      <span>{p.label}</span>
-                      <span className="pill-tag">{p.vendor}</span>
-                      <span className="pill-tag">{p.protocol === "acp-native" ? "原生 ACP" : "官方 ACP 适配器"}</span>
+              {/* 已配置的直连模型 API */}
+              {apiProfiles.map((prof) => {
+                const testRes = apiTestResults[prof.id];
+                const isTesting = testingApiId === prof.id;
+                return (
+                  <div className="ext-card" key={prof.id}>
+                    <div className="ext-card-top">
+                      <div className="ext-card-title">
+                        <span className={`vl-cred-dot ${prof.enabled ? "ready" : "missing"}`} />
+                        <span>{prof.name}</span>
+                        <span className="pill-tag">{prof.protocol}</span>
+                        <span className="pill-tag">{prof.models.length} 个模型</span>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          disabled={isTesting}
+                          onClick={() => void handleTestSavedApi(prof)}
+                        >
+                          {isTesting ? <Loader2 size={12} className="spin" /> : <Activity size={12} />}
+                          <span>{isTesting ? "测试中…" : "测试"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          onClick={() => startEditApiProfile(prof)}
+                        >
+                          <span>配置</span>
+                        </button>
+                        <Switch.Root
+                          className="switch-root"
+                          checked={prof.enabled}
+                          onCheckedChange={async (checked) => {
+                            setApiProfiles(await window.veloom.providers.toggleApiProfile(prof.id, checked));
+                            await onRefreshProviders();
+                          }}
+                        >
+                          <Switch.Thumb className="switch-thumb" />
+                        </Switch.Root>
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          title="删除"
+                          onClick={async () => {
+                            setApiProfiles(await window.veloom.providers.deleteApiProfile(prof.id));
+                            await onRefreshProviders();
+                          }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     </div>
-                    <span className="sched-run-status" data-status={p.ready ? "succeeded" : "failed"}>
-                      {p.ready ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
-                      <span>{p.ready ? "已就绪" : "未安装 CLI"}</span>
-                    </span>
+                    <div style={{ fontSize: 12, fontFamily: "var(--mono)", color: "var(--vl-muted)" }}>
+                      {prof.baseUrl} · Key: {prof.apiKey ? `${prof.apiKey.slice(0, 6)}••••` : "未填（免鉴权）"}
+                    </div>
+                    <div className="mcp-test-tools">
+                      {prof.models.slice(0, 8).map((m) => (
+                        <span className="mcp-tool-pill" key={m}>
+                          {m}
+                        </span>
+                      ))}
+                      {prof.models.length > 8 && (
+                        <span className="mcp-tool-pill">+{prof.models.length - 8}</span>
+                      )}
+                    </div>
+                    {testRes && (
+                      <div className={`mcp-test-box ${testRes.ok ? "ok" : "fail"}`}>
+                        <div className="mcp-test-head">
+                          {testRes.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+                          <span>
+                            {testRes.ok
+                              ? `已连通（${testRes.latencyMs} ms）· 返回：「${testRes.replyPreview}」`
+                              : `连接失败（${testRes.latencyMs} ms）：${testRes.error}`}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div style={{ fontSize: 12, fontFamily: "var(--mono)", color: "var(--vl-muted)" }}>
-                    {p.cliPath ? `${p.cliPath}${p.cliVersion ? ` · ${p.cliVersion}` : ""}` : "本机 PATH 中未检测到该 CLI"}
+                );
+              })}
+            </div>
+
+            {/* Dashed "+ 添加直连模型 API" button (1:1 evercalc-next ModelsSection.module.css) */}
+            {!apiFormOpen ? (
+              <button
+                type="button"
+                className="vl-settings-add-dashed"
+                onClick={() => {
+                  resetApiForm();
+                  setApiFormOpen(true);
+                }}
+              >
+                <Plus size={15} />
+                <span>添加直连模型 API 提供方</span>
+              </button>
+            ) : (
+              <form className="vl-settings-module" onSubmit={handleSaveApiProfile}>
+                <div className="ext-card-top">
+                  <div className="ext-card-title">
+                    <KeyRound size={15} color="var(--icon-active)" />
+                    <span>{editingApiId ? `编辑 API 配置：${apiName}` : "添加直连模型 API"}</span>
+                    {keychainEncrypted && (
+                      <span className="pill-tag" title="API Key 与自定义请求头已由系统安全存储（macOS 钥匙串）加密落盘">
+                        <ShieldCheck size={11} style={{ marginRight: 3, verticalAlign: "-1px" }} />
+                        钥匙串加密
+                      </span>
+                    )}
                   </div>
+                  <button type="button" className="icon-btn-sm" title="收起" onClick={resetApiForm}>
+                    <X size={14} />
+                  </button>
                 </div>
-              ))}
+
+                <div className="api-preset-row">
+                  <span className="api-preset-label">快速填充：</span>
+                  {API_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="api-preset-chip"
+                      onClick={() => applyApiPreset(preset)}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="form-grid">
+                  <input
+                    className="text-input"
+                    placeholder="显示名称（如 DeepSeek API / OpenAI）"
+                    value={apiName}
+                    onChange={(e) => setApiName(e.target.value)}
+                  />
+                  <select
+                    className="text-input"
+                    value={apiProtocol}
+                    onChange={(e) => setApiProtocol(e.target.value as ApiProtocol)}
+                  >
+                    <option value="openai-compatible">OpenAI 兼容（OpenAI / DeepSeek / Qwen / Ollama）</option>
+                    <option value="anthropic">Anthropic Messages API（Claude）</option>
+                    <option value="gemini">Google Gemini API</option>
+                  </select>
+                  <input
+                    className="text-input"
+                    style={{ gridColumn: "1 / -1", fontFamily: "var(--mono)" }}
+                    placeholder="API Base URL（如 https://api.deepseek.com/v1）"
+                    value={apiBaseUrl}
+                    onChange={(e) => setApiBaseUrl(e.target.value)}
+                  />
+                  <div className="api-key-field" style={{ gridColumn: "1 / -1" }}>
+                    <input
+                      className="text-input"
+                      style={{ flex: 1, fontFamily: "var(--mono)" }}
+                      type={showApiKey ? "text" : "password"}
+                      placeholder="API Key（仅保存在本机钥匙串/0600 文件中；本地 Ollama 可留空）"
+                      value={apiKey}
+                      onChange={(e) => setApiKey(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      title={showApiKey ? "隐藏密钥" : "显示密钥"}
+                      onClick={() => setShowApiKey((v) => !v)}
+                    >
+                      {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      disabled={fetchingApiModels || !apiBaseUrl.trim()}
+                      onClick={() => void handleFetchDraftModels()}
+                    >
+                      {fetchingApiModels ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
+                      <span>拉取模型</span>
+                    </button>
+                  </div>
+                  <input
+                    className="text-input"
+                    style={{ gridColumn: "1 / -1", fontFamily: "var(--mono)" }}
+                    placeholder="模型 ID 列表（逗号分隔，第一个为默认模型，如 deepseek-chat, deepseek-reasoner）"
+                    value={apiModelsText}
+                    onChange={(e) => setApiModelsText(e.target.value)}
+                  />
+                  <input
+                    className="text-input"
+                    style={{ gridColumn: "1 / -1" }}
+                    placeholder="可选思考强度预设（逗号分隔，如 low, medium, high；不支持可留空）"
+                    value={apiThoughtText}
+                    onChange={(e) => setApiThoughtText(e.target.value)}
+                  />
+                  <textarea
+                    className="sched-textarea"
+                    style={{ gridColumn: "1 / -1", fontFamily: "var(--mono)", fontSize: 12 }}
+                    rows={2}
+                    placeholder="可选自定义 HTTP 请求头（每行一项，如 HTTP-Referer: https://veloom.local）"
+                    value={apiHeadersText}
+                    onChange={(e) => setApiHeadersText(e.target.value)}
+                  />
+                </div>
+
+                {draftApiTestResult && (
+                  <div className={`mcp-test-box ${draftApiTestResult.ok ? "ok" : "fail"}`}>
+                    <div className="mcp-test-head">
+                      {draftApiTestResult.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+                      <span>
+                        {draftApiTestResult.ok
+                          ? `连通成功（${draftApiTestResult.latencyMs} ms）· 返回：「${draftApiTestResult.replyPreview}」`
+                          : `连接失败（${draftApiTestResult.latencyMs} ms）：${draftApiTestResult.error}`}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
+                  <button type="button" className="btn-ghost" onClick={resetApiForm}>
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    disabled={testingApiId === "__draft__" || !apiBaseUrl.trim() || !apiModelsText.trim()}
+                    onClick={() => void handleTestDraftApi()}
+                  >
+                    {testingApiId === "__draft__" ? <Loader2 size={14} className="spin" /> : <Activity size={14} />}
+                    <span>测试连通性</span>
+                  </button>
+                  <button
+                    className="btn-primary"
+                    type="submit"
+                    disabled={!apiBaseUrl.trim() || !apiModelsText.trim()}
+                  >
+                    {editingApiId ? "保存" : "保存并启用"}
+                  </button>
+                </div>
+              </form>
+            )}
+            </section>
           </div>
         )}
 
         {section === "plugins" && (
-          <div className="card-list">
-            <div className="sched-header">
+          <div className="vl-settings-stack">
+            <header className="vl-settings-page-head vl-settings-head-row">
               <div>
-                <h2 className="sched-title">内置与本地插件</h2>
-                <p className="sched-subtitle">随包内置插件按需启停；也支持直接导入本地包含 plugin.json 的标准插件目录。</p>
+                <h2>插件（{totalPluginCount}）</h2>
+                <p>
+                  统一管理 Skill 集群、标准 MCP 服务与本机 CLI 工具；每个插件均可组合多种能力，按需启停。
+                </p>
               </div>
-              <button type="button" className="btn-ghost" onClick={() => void handleImportPlugin()}>
-                <FolderPlus size={13} />
-                <span>导入本地插件</span>
-              </button>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  onClick={() => void handleImportSmartPlugin()}
+                >
+                  <FolderPlus size={13} />
+                  <span>导入目录</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  onClick={() => {
+                    if (createPanelOpen) {
+                      setCreatePanelOpen(false);
+                      resetMcpForm();
+                    } else {
+                      resetMcpForm();
+                      setCreatePanelOpen(true);
+                    }
+                  }}
+                >
+                  <Plus size={13} />
+                  <span>新建插件</span>
+                </button>
+              </div>
+            </header>
+
+            {/* Unified Create / Edit Plugin Drawer */}
+            {createPanelOpen && (
+              <div className="vl-settings-module plugin-builder-card">
+                <div className="ext-card-top">
+                  <div className="ext-card-title">
+                    <Blocks size={15} color="var(--icon-active)" />
+                    <span>{editingMcpId ? `编辑 MCP 插件：${mcpName}` : "新建本地插件"}</span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    {!editingMcpId && (
+                      <div className="vl-media-presets" role="group" aria-label="插件形态">
+                        <button
+                          type="button"
+                          className="vl-media-preset-btn"
+                          aria-pressed={createMode === "mcp"}
+                          onClick={() => setCreateMode("mcp")}
+                        >
+                          MCP 服务插件
+                        </button>
+                        <button
+                          type="button"
+                          className="vl-media-preset-btn"
+                          aria-pressed={createMode === "cli"}
+                          onClick={() => setCreateMode("cli")}
+                        >
+                          本机 CLI 插件
+                        </button>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      className="icon-btn-sm"
+                      onClick={() => {
+                        setCreatePanelOpen(false);
+                        resetMcpForm();
+                      }}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                </div>
+
+                {createMode === "mcp" ? (
+                  <form onSubmit={handleSaveMcpPlugin} className="plugin-builder-form">
+                    <div className="form-grid">
+                      <input
+                        className="text-input"
+                        placeholder="插件名称（如 filesystem / notion / github）"
+                        value={mcpName}
+                        disabled={Boolean(editingMcpId)}
+                        onChange={(e) => setMcpName(e.target.value)}
+                      />
+                      <select
+                        className="text-input"
+                        value={mcpTransport}
+                        onChange={(e) => setMcpTransport(e.target.value as "stdio" | "http")}
+                      >
+                        <option value="stdio">stdio（本地命令）</option>
+                        <option value="http">HTTP（远程 URL）</option>
+                      </select>
+                      {mcpTransport === "stdio" ? (
+                        <>
+                          <input
+                            className="text-input"
+                            style={{ fontFamily: "var(--mono)" }}
+                            placeholder="可执行命令（如 npx / uvx / node）"
+                            value={mcpCommand}
+                            onChange={(e) => setMcpCommand(e.target.value)}
+                          />
+                          <input
+                            className="text-input"
+                            style={{ fontFamily: "var(--mono)" }}
+                            placeholder="命令参数（空格分隔，如 -y @modelcontextprotocol/server-github）"
+                            value={mcpArgsText}
+                            onChange={(e) => setMcpArgsText(e.target.value)}
+                          />
+                        </>
+                      ) : (
+                        <input
+                          className="text-input"
+                          style={{ gridColumn: "1 / -1", fontFamily: "var(--mono)" }}
+                          placeholder="MCP HTTP Endpoint URL（https://...）"
+                          value={mcpUrl}
+                          onChange={(e) => setMcpUrl(e.target.value)}
+                        />
+                      )}
+                      <textarea
+                        className="sched-textarea"
+                        style={{ gridColumn: "1 / -1", fontFamily: "var(--mono)", fontSize: 12 }}
+                        rows={3}
+                        placeholder="可选环境变量（每行一项 KEY=VALUE，如 GITHUB_TOKEN=ghp_xxx；保存时自动钥匙串加密）"
+                        value={mcpEnvText}
+                        onChange={(e) => setMcpEnvText(e.target.value)}
+                      />
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => {
+                          setCreatePanelOpen(false);
+                          resetMcpForm();
+                        }}
+                      >
+                        取消
+                      </button>
+                      <button className="btn-primary" type="submit" disabled={!mcpName.trim()}>
+                        {editingMcpId ? "保存修改" : "创建并启用"}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <form onSubmit={handleCreateCliPlugin} className="plugin-builder-form">
+                    <div className="form-grid">
+                      <input
+                        className="text-input"
+                        placeholder="插件名称（如 GitHub CLI / Pandoc / FFmpeg）"
+                        value={cliName}
+                        onChange={(e) => setCliName(e.target.value)}
+                      />
+                      <div className="api-key-field">
+                        <input
+                          className="text-input"
+                          style={{ flex: 1, fontFamily: "var(--mono)" }}
+                          placeholder="本机命令名或绝对路径（如 gh / pandoc）"
+                          value={cliCommand}
+                          onChange={(e) => setCliCommand(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          disabled={!cliCommand.trim()}
+                          onClick={async () => {
+                            setDraftCliProbe(
+                              await window.veloom.extensions.probeCli(
+                                cliCommand.trim(),
+                                cliVersionArgs.split(/\s+/).filter(Boolean)
+                              )
+                            );
+                          }}
+                        >
+                          <Activity size={13} />
+                          <span>探测</span>
+                        </button>
+                      </div>
+                      <input
+                        className="text-input"
+                        placeholder="简要说明（该 CLI 用来做什么）"
+                        value={cliDesc}
+                        onChange={(e) => setCliDesc(e.target.value)}
+                      />
+                      <input
+                        className="text-input"
+                        style={{ fontFamily: "var(--mono)" }}
+                        placeholder="版本检测参数（默认 --version）"
+                        value={cliVersionArgs}
+                        onChange={(e) => setCliVersionArgs(e.target.value)}
+                      />
+                      <textarea
+                        className="sched-textarea"
+                        style={{ gridColumn: "1 / -1" }}
+                        rows={3}
+                        placeholder="可选：写几条给 AI 的调用规范或常用命令示例（自动封装为标准 SKILL.md，启用后自动注入）"
+                        value={cliInstructions}
+                        onChange={(e) => setCliInstructions(e.target.value)}
+                      />
+                    </div>
+                    {draftCliProbe && (
+                      <div className={`mcp-test-box ${draftCliProbe.installed ? "ok" : "fail"}`}>
+                        <div className="mcp-test-head">
+                          {draftCliProbe.installed ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+                          <span>
+                            {draftCliProbe.installed
+                              ? `已就绪：${draftCliProbe.cliPath}${draftCliProbe.version ? ` · ${draftCliProbe.version}` : ""}`
+                              : draftCliProbe.error || "本机未找到该命令"}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                    <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => setCreatePanelOpen(false)}
+                      >
+                        取消
+                      </button>
+                      <button
+                        className="btn-primary"
+                        type="submit"
+                        disabled={!cliName.trim() || !cliCommand.trim()}
+                      >
+                        创建并启用
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
+
+            {/* Unified Filter + Search Bar */}
+            <div className="plugin-filter-bar">
+              <div className="plugin-filter-pills">
+                {(
+                  [
+                    ["all", "全部"],
+                    ["enabled", "已启用"],
+                    ["skill", "Skill 集群"],
+                    ["mcp", "MCP 服务"],
+                    ["cli", "本机 CLI"],
+                    ["bundled", "随包内置"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`sched-preset-btn ${pluginFilter === key ? "active" : ""}`}
+                    onClick={() => setPluginFilter(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="space-search-box">
+                <Search size={13} className="vl-search-icon" />
+                <input
+                  className="vl-search-input"
+                  style={{ height: 28, width: 190, fontSize: 12 }}
+                  placeholder="搜索插件、技能或命令…"
+                  value={pluginSearch}
+                  onChange={(e) => setPluginSearch(e.target.value)}
+                />
+              </div>
             </div>
 
-            {plugins.map((plugin) => {
+            {/* 1. Manifest Plugins (Bundled + Imported + Local CLI + Skill-Pack Bundles) */}
+            {visibleManifestPlugins.map((plugin) => {
               const isLoom = plugin.id === "veloom.context-loom";
               const isDingtalk = plugin.id === "veloom.connector.dingtalk";
+              const caps = plugin.capabilities ?? [];
+              const expanded = Boolean(expandedCards[plugin.id]);
+              const cliProbe = cliProbes[plugin.id];
+              const pluginMcpList = plugin.mcpServers ?? [];
+              const pluginSkills = plugin.skills ?? [];
 
               return (
                 <div className="ext-card" key={plugin.id}>
@@ -820,29 +1955,66 @@ export function SettingsView({
                     <div className="ext-card-title">
                       {isLoom ? (
                         <Layers size={16} color="var(--icon-active)" />
+                      ) : caps.includes("cli") ? (
+                        <Terminal size={15} color="var(--icon-active)" />
                       ) : (
                         <Blocks size={16} color="var(--icon-active)" />
                       )}
                       <span>{plugin.name}</span>
-                      <span className="pill-tag">{plugin.bundled ? "随包内置" : "外部插件"}</span>
-                      <span className="pill-tag">v{plugin.version}</span>
+                      <span className="pill-tag">{plugin.bundled ? "内置" : "本地插件"}</span>
+                      {caps.map((cap) => (
+                        <span className="pill-tag" key={cap}>
+                          {cap === "skill" && plugin.skillsCount > 0
+                            ? `Skill ×${plugin.skillsCount}`
+                            : cap === "mcp" && plugin.mcpServersCount > 0
+                              ? `MCP ×${plugin.mcpServersCount}`
+                              : cap === "cli" && plugin.cli?.command
+                                ? `CLI: ${plugin.cli.command}`
+                                : capabilityBadgeText(cap)}
+                        </span>
+                      ))}
                       {isDingtalk && dingtalkStatus && (
                         <span className="pill-tag">
-                          {dingtalkStatus.ready ? `已就绪 · ${dingtalkStatus.skillsCount} 项技能` : "未检测到 dws"}
+                          {dingtalkStatus.ready
+                            ? `已就绪 · ${dingtalkStatus.skillsCount} 项技能`
+                            : "未检测到 dws"}
                         </span>
                       )}
                     </div>
-                    <Switch.Root
-                      className="switch-root"
-                      checked={plugin.enabled}
-                      onCheckedChange={(checked) => void handleTogglePlugin(plugin.id, checked)}
-                    >
-                      <Switch.Thumb className="switch-thumb" />
-                    </Switch.Root>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      {(pluginSkills.length > 0 || pluginMcpList.length > 0) && (
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          title={expanded ? "收起详情" : "展开查看包含的能力"}
+                          onClick={() => toggleCardExpanded(plugin.id)}
+                        >
+                          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                        </button>
+                      )}
+                      <Switch.Root
+                        className="switch-root"
+                        checked={plugin.enabled}
+                        onCheckedChange={(checked) => void handleTogglePlugin(plugin.id, checked)}
+                      >
+                        <Switch.Thumb className="switch-thumb" />
+                      </Switch.Root>
+                      {plugin.removable && (
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          title="卸载此本地插件"
+                          onClick={() => void handleDeleteUserPlugin(plugin)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div style={{ fontSize: 13, color: "var(--ink-2)" }}>{plugin.description}</div>
 
+                  {/* Built-in Loom Plugin Controls */}
                   {isLoom && (
                     <div className="plugin-action-bar">
                       <span className="plugin-path-pill" title={plugin.settings?.loomDir ?? ""}>
@@ -878,222 +2050,572 @@ export function SettingsView({
                     </div>
                   )}
 
+                  {/* Built-in DingTalk CLI Connector Controls (Fixed placement inside DingTalk card!) */}
                   {isDingtalk && (
                     <div className="plugin-action-bar">
-                      <span className="plugin-path-pill">
-                        {dingtalkStatus?.installed
-                          ? `${dingtalkStatus.cliPath}${dingtalkStatus.version ? ` (${dingtalkStatus.version})` : ""}`
-                          : "本机未找到 dws 命令，请先安装并登录钉钉 CLI"}
-                      </span>
-                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", width: "100%" }}>
+                        <span className="plugin-path-pill">
+                          {dingtalkStatus?.installed
+                            ? `${dingtalkStatus.cliPath}${dingtalkStatus.version ? ` (${dingtalkStatus.version})` : ""}`
+                            : "本机未找到 dws 命令，请先安装并登录钉钉 CLI"}
+                        </span>
                         <button
                           type="button"
                           className="btn-ghost mm-tool-btn"
-                          onClick={async () => {
-                            setDingtalkStatus(await window.veloom.extensions.probeDingtalk());
-                          }}
+                          onClick={() => void checkDingtalk(dingtalkStatus?.profile ?? undefined)}
+                          disabled={checkingDingtalk}
                         >
-                          <RefreshCw size={12} />
+                          <RefreshCw size={12} className={checkingDingtalk ? "spin" : ""} />
                           <span>重新检测</span>
                         </button>
-                        {plugin.enabled && dingtalkStatus?.ready && (
-                          <button
-                            type="button"
-                            className="btn-primary mm-tool-btn"
-                            onClick={() => void handleCreateDingtalkDistillSchedule()}
-                          >
-                            <CalendarPlus size={12} />
-                            <span>一键建「每日钉钉→脉络」定时任务</span>
-                          </button>
-                        )}
+                      </div>
+
+                      {dingtalkStatus && dingtalkStatus.profiles.length > 0 && (
+                        <select
+                          className="text-input"
+                          aria-label="组织账号"
+                          value={dingtalkStatus.profile ?? ""}
+                          disabled={checkingDingtalk}
+                          onChange={(event) => void checkDingtalk(event.target.value || undefined)}
+                        >
+                          <option value="">选择要绑定的钉钉账号</option>
+                          {dingtalkStatus.profiles.map((account) => (
+                            <option key={account.id} value={account.id}>
+                              {account.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {dingtalkStatus?.error && <span className="sched-hint">{dingtalkStatus.error}</span>}
+                      {plugin.enabled && dingtalkStatus?.ready && (
+                        <div className="sched-field" style={{ width: "100%", marginTop: 4 }}>
+                          <span className="sched-hint">
+                            配置后将按周期读取所绑账号的待办、AI 听记与选填群聊，交给直连 API 整理并写入目标脉络。
+                          </span>
+                          <div className="form-grid">
+                            <select
+                              className="text-input"
+                              value={dingtalkLoomId}
+                              aria-label="整理目标脉络"
+                              onChange={(event) => setDingtalkLoomId(event.target.value)}
+                              disabled={!loomEnabled}
+                            >
+                              <option value="">{loomEnabled ? "选择目标脉络" : "请先启用脉络插件"}</option>
+                              {loomEnabled &&
+                                dingtalkRegistry?.looms.map((loom) => (
+                                  <option key={loom.id} value={loom.id}>
+                                    {loom.name}
+                                  </option>
+                                ))}
+                            </select>
+                            <select
+                              className="text-input"
+                              value={dingtalkModelId ?? ""}
+                              aria-label="整理使用的 API 模型"
+                              onChange={(event) => setDingtalkProvider(event.target.value as ProviderId)}
+                            >
+                              {!dingtalkModels.length && <option value="">请先在模型与引擎中配置直连 API</option>}
+                              {dingtalkModels.map((provider) => (
+                                <option key={provider.id} value={provider.id}>
+                                  {provider.label}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              className="text-input"
+                              style={{ gridColumn: "1 / -1" }}
+                              aria-label="可选的钉钉群会话 ID"
+                              placeholder="可选：指定钉钉群会话 ID（cid…），留空则仅采集待办与听记"
+                              value={dingtalkGroupId}
+                              onChange={(event) => setDingtalkGroupId(event.target.value)}
+                            />
+                          </div>
+                          <div>
+                            <button
+                              type="button"
+                              className="btn-primary mm-tool-btn"
+                              disabled={
+                                savingDingtalk ||
+                                checkingDingtalk ||
+                                !project ||
+                                !loomEnabled ||
+                                !dingtalkLoomId ||
+                                !dingtalkModelId
+                              }
+                              onClick={() => void handleCreateDingtalkDistillSchedule()}
+                            >
+                              <CalendarPlus size={12} />
+                              <span>{savingDingtalk ? "正在保存…" : "授权并启用钉钉定时整理"}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Generic Local CLI Plugin Status Bar */}
+                  {!isDingtalk && plugin.cli && (
+                    <div className="plugin-action-bar">
+                      <span className="plugin-path-pill">
+                        {cliProbe?.installed
+                          ? `${cliProbe.cliPath}${cliProbe.version ? ` · ${cliProbe.version}` : ""}`
+                          : cliProbe
+                            ? cliProbe.error || `未检测到 ${plugin.cli.command}`
+                            : `命令：${plugin.cli.command}`}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-ghost mm-tool-btn"
+                        disabled={probingCliId === plugin.id}
+                        onClick={() => void handleProbeCliPlugin(plugin)}
+                      >
+                        <RefreshCw size={12} className={probingCliId === plugin.id ? "spin" : ""} />
+                        <span>探测本机 CLI</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Expandable Plugin Contents (Skills + MCP Servers) */}
+                  {expanded && (
+                    <div className="plugin-detail-drawer">
+                      {pluginMcpList.length > 0 && (
+                        <div className="plugin-detail-section">
+                          <div className="plugin-detail-label">包含的 MCP 服务 ({pluginMcpList.length})</div>
+                          {pluginMcpList.map((srv) => {
+                            const testRes = mcpTestResults[srv.id];
+                            const isTesting = testingMcpId === srv.id;
+                            return (
+                              <div className="plugin-sub-row" key={srv.id}>
+                                <div className="plugin-sub-row-head">
+                                  <code>{srv.name}</code>
+                                  <span className="pill-tag">{srv.transport}</span>
+                                  <div style={{ flex: 1 }} />
+                                  {plugin.enabled && (
+                                    <button
+                                      type="button"
+                                      className="btn-ghost mm-tool-btn"
+                                      disabled={isTesting}
+                                      onClick={() => void handleTestMcp(srv.id)}
+                                    >
+                                      {isTesting ? <Loader2 size={11} className="spin" /> : <Activity size={11} />}
+                                      <span>测试</span>
+                                    </button>
+                                  )}
+                                </div>
+                                {testRes && (
+                                  <div className={`mcp-test-box ${testRes.ok ? "ok" : "fail"}`}>
+                                    <div className="mcp-test-head">
+                                      {testRes.ok ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+                                      <span>
+                                        {testRes.ok
+                                          ? `已连通（${testRes.latencyMs} ms）· ${testRes.tools.length} 个工具`
+                                          : `连接失败：${testRes.error}`}
+                                      </span>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {pluginSkills.length > 0 && (
+                        <div className="plugin-detail-section">
+                          <div className="plugin-detail-label">包含的技能 ({pluginSkills.length})</div>
+                          <div className="plugin-skill-list">
+                            {pluginSkills.map((sk) => (
+                              <div className="plugin-skill-item" key={sk.path}>
+                                <div className="plugin-skill-copy">
+                                  <strong>{sk.name}</strong>
+                                  {sk.description && <span>{sk.description}</span>}
+                                </div>
+                                <button
+                                  type="button"
+                                  className="icon-btn-sm"
+                                  title="在访达中显示 SKILL.md"
+                                  onClick={() => void window.veloom.extensions.revealExtensionPath(sk.path)}
+                                >
+                                  <ExternalLink size={12} />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* 2. Standalone User MCP Plugins (backed by standard mcp.json) */}
+            {visibleUserMcpPlugins.map((srv) => {
+              const testRes = mcpTestResults[srv.id];
+              const isTesting = testingMcpId === srv.id;
+              const envCount = Object.keys(srv.env ?? {}).length;
+              return (
+                <div className="ext-card" key={`mcp:${srv.id}`}>
+                  <div className="ext-card-top">
+                    <div className="ext-card-title">
+                      <Plug size={15} color="var(--icon-active)" />
+                      <span>{srv.name}</span>
+                      <span className="pill-tag">MCP · {srv.transport}</span>
+                      {envCount > 0 && (
+                        <span className="pill-tag" title="环境变量已加密保存">
+                          {envCount} 项环境变量
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn-ghost mm-tool-btn"
+                        disabled={isTesting}
+                        onClick={() => void handleTestMcp(srv.id)}
+                      >
+                        {isTesting ? <Loader2 size={12} className="spin" /> : <Activity size={12} />}
+                        <span>{isTesting ? "探测中…" : "测试"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn-sm"
+                        title="编辑配置与环境变量"
+                        onClick={() => startEditMcpPlugin(srv)}
+                      >
+                        <Pencil size={13} />
+                      </button>
+                      <Switch.Root
+                        className="switch-root"
+                        checked={srv.enabled}
+                        onCheckedChange={async (checked) => {
+                          setMcpServers(await window.veloom.extensions.toggleMcpServer(srv.id, checked));
+                        }}
+                      >
+                        <Switch.Thumb className="switch-thumb" />
+                      </Switch.Root>
+                      <button
+                        type="button"
+                        className="icon-btn-sm"
+                        title="删除此 MCP 插件"
+                        onClick={async () => {
+                          if (!window.confirm(`确定删除 MCP 插件「${srv.name}」吗？`)) return;
+                          setMcpServers(await window.veloom.extensions.deleteMcpServer(srv.id));
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 12, fontFamily: "var(--mono)", color: "var(--ink-3)" }}>
+                    {srv.transport === "stdio"
+                      ? `${srv.command ?? ""} ${(srv.args ?? []).join(" ")}`.trim()
+                      : srv.url}
+                  </div>
+                  {testRes && (
+                    <div className={`mcp-test-box ${testRes.ok ? "ok" : "fail"}`}>
+                      <div className="mcp-test-head">
+                        {testRes.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+                        <span>
+                          {testRes.ok
+                            ? `已连通（${testRes.latencyMs} ms）· 发现 ${testRes.tools.length} 个标准工具`
+                            : `连接失败（${testRes.latencyMs} ms）：${testRes.error || "未知错误"}`}
+                        </span>
+                      </div>
+                      {testRes.ok && testRes.tools.length > 0 && (
+                        <div className="mcp-test-tools">
+                          {testRes.tools.slice(0, 12).map((t) => (
+                            <span className="mcp-tool-pill" key={t.name} title={t.description}>
+                              {t.name}
+                            </span>
+                          ))}
+                          {testRes.tools.length > 12 && (
+                            <span className="mcp-tool-pill">+{testRes.tools.length - 12}</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* 3. Discovered External Skill-Pack Plugins (~/.agents/skills & <project>/.agents/skills) */}
+            {visibleSkillPacks.map((pack) => {
+              const expanded = Boolean(expandedCards[pack.id]) || Boolean(lowerPluginQuery);
+              const matchedSkills = lowerPluginQuery
+                ? pack.skills.filter(
+                    (s) =>
+                      s.name.toLowerCase().includes(lowerPluginQuery) ||
+                      s.description.toLowerCase().includes(lowerPluginQuery)
+                  )
+                : pack.skills;
+              const skillsToShow = matchedSkills.length > 0 ? matchedSkills : pack.skills;
+              return (
+                <div className="ext-card" key={pack.id}>
+                  <div className="ext-card-top">
+                    <div className="ext-card-title">
+                      <Sparkles size={15} color="var(--icon-active)" />
+                      <span>{pack.name}</span>
+                      <span className="pill-tag">{pack.scopeLabel}</span>
+                      <span className="pill-tag">Skill ×{pack.skills.length}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-ghost mm-tool-btn"
+                      onClick={() => toggleCardExpanded(pack.id)}
+                    >
+                      {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                      <span>{expanded ? "收起技能" : "查看技能"}</span>
+                    </button>
+                  </div>
+                  <div style={{ fontSize: 12.5, color: "var(--ink-2)" }}>{pack.description}</div>
+
+                  {expanded && (
+                    <div className="plugin-detail-drawer">
+                      <div className="plugin-skill-list">
+                        {skillsToShow.map((sk) => (
+                          <div className="plugin-skill-item" key={sk.path}>
+                            <div className="plugin-skill-copy">
+                              <strong>{sk.name}</strong>
+                              {sk.description && <span>{sk.description}</span>}
+                            </div>
+                            <button
+                              type="button"
+                              className="icon-btn-sm"
+                              title="在访达中显示 SKILL.md"
+                              onClick={() => void window.veloom.extensions.revealExtensionPath(sk.path)}
+                            >
+                              <ExternalLink size={12} />
+                            </button>
+                          </div>
+                        ))}
                       </div>
                     </div>
                   )}
                 </div>
               );
             })}
-          </div>
-        )}
 
-        {section === "mcp" && (
-          <div className="card-list">
-            <div>
-              <h2 className="sched-title">标准 MCP 服务</h2>
-              <p className="sched-subtitle">配置自动写入标准 mcp.json，并在会话启动时挂载给当前所选的 ACP 引擎。</p>
-            </div>
-
-            <form className="ext-card" onSubmit={handleAddMcp}>
-              <div className="ext-card-title" style={{ marginBottom: 4 }}>
-                <Plus size={15} color="var(--icon-active)" />
-                <span>添加标准 MCP Server</span>
-              </div>
-              <div className="form-grid">
-                <input
-                  className="text-input"
-                  placeholder="服务名称（如 filesystem / notion）"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-                <select
-                  className="text-input"
-                  value={transport}
-                  onChange={(e) => setTransport(e.target.value as "stdio" | "http")}
-                >
-                  <option value="stdio">stdio（本地命令）</option>
-                  <option value="http">HTTP（远程 URL）</option>
-                </select>
-                {transport === "stdio" ? (
-                  <>
-                    <input
-                      className="text-input"
-                      placeholder="可执行命令（如 npx / node）"
-                      value={command}
-                      onChange={(e) => setCommand(e.target.value)}
-                    />
-                    <input
-                      className="text-input"
-                      placeholder="参数（空格分隔）"
-                      value={argsText}
-                      onChange={(e) => setArgsText(e.target.value)}
-                    />
-                  </>
-                ) : (
-                  <input
-                    className="text-input"
-                    style={{ gridColumn: "1 / -1" }}
-                    placeholder="MCP HTTP Endpoint URL"
-                    value={url}
-                    onChange={(e) => setUrl(e.target.value)}
-                  />
-                )}
-              </div>
-              <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 4 }}>
-                <button className="btn-primary" type="submit" disabled={!name.trim()}>
-                  保存并启用
-                </button>
-              </div>
-            </form>
-
-            {mcpServers.length === 0 ? (
-              <div className="ext-card" style={{ color: "var(--ink-3)", fontSize: 13 }}>
-                暂无自定义外部 MCP Server。Veloom 内置画布与插件桥接 MCP（
-                <code style={{ fontFamily: "var(--mono)" }}>veloom-workspace</code>
-                ）已在后台自动挂载给 ACP 引擎与直连 API 模式。
-                {keychainEncrypted ? " 外部 MCP 敏感环境变量同样受系统钥匙串加密保护。" : ""}
-              </div>
-            ) : (
-              mcpServers.map((srv) => {
-                const testRes = mcpTestResults[srv.id];
-                const isTesting = testingMcpId === srv.id;
-                return (
-                  <div className="ext-card" key={srv.id}>
-                    <div className="ext-card-top">
-                      <div className="ext-card-title">
-                        <Plug size={15} color="var(--icon-active)" />
-                        <span>{srv.name}</span>
-                        <span className="pill-tag">{srv.transport}</span>
-                      </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        <button
-                          type="button"
-                          className="btn-ghost mm-tool-btn"
-                          disabled={isTesting}
-                          onClick={() => void handleTestMcp(srv.id)}
-                        >
-                          {isTesting ? <Loader2 size={12} className="spin" /> : <Activity size={12} />}
-                          <span>{isTesting ? "探测中…" : "测试连通性"}</span>
-                        </button>
-                        <Switch.Root
-                          className="switch-root"
-                          checked={srv.enabled}
-                          onCheckedChange={async (checked) => {
-                            setMcpServers(await window.veloom.extensions.toggleMcpServer(srv.id, checked));
-                          }}
-                        >
-                          <Switch.Thumb className="switch-thumb" />
-                        </Switch.Root>
-                        <button
-                          className="icon-btn-sm"
-                          title="删除"
-                          onClick={async () => {
-                            setMcpServers(await window.veloom.extensions.deleteMcpServer(srv.id));
-                          }}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </div>
-                    <div style={{ fontSize: 12, fontFamily: "var(--mono)", color: "var(--ink-3)" }}>
-                      {srv.transport === "stdio" ? `${srv.command ?? ""} ${(srv.args ?? []).join(" ")}` : srv.url}
-                    </div>
-                    {testRes && (
-                      <div className={`mcp-test-box ${testRes.ok ? "ok" : "fail"}`}>
-                        <div className="mcp-test-head">
-                          {testRes.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
-                          <span>
-                            {testRes.ok
-                              ? `已连通（${testRes.latencyMs} ms）· 发现 ${testRes.tools.length} 个标准工具`
-                              : `连接失败（${testRes.latencyMs} ms）：${testRes.error || "未知错误"}`}
-                          </span>
-                        </div>
-                        {testRes.ok && testRes.tools.length > 0 && (
-                          <div className="mcp-test-tools">
-                            {testRes.tools.slice(0, 12).map((t) => (
-                              <span className="mcp-tool-pill" key={t.name} title={t.description}>
-                                {t.name}
-                              </span>
-                            ))}
-                            {testRes.tools.length > 12 && (
-                              <span className="mcp-tool-pill">+{testRes.tools.length - 12}</span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-        )}
-
-        {section === "skills" && (
-          <div className="card-list">
-            <div className="sched-header">
-              <div>
-                <h2 className="sched-title">Agent Skills ({skills.length})</h2>
-                <p className="sched-subtitle">
-                  自动扫描全局 <code>~/.agents/skills</code>、当前项目 <code>.agents/skills</code> 与已启用内置插件中的标准{" "}
-                  <code>SKILL.md</code>。
-                </p>
-              </div>
-              <button type="button" className="btn-ghost" onClick={() => void handleImportSkill()}>
-                <FolderPlus size={13} />
-                <span>导入本地技能</span>
-              </button>
-            </div>
-
-            {skills.length === 0 ? (
-              <div className="ext-card" style={{ color: "var(--ink-3)", fontSize: 13 }}>
-                暂未发现标准 <code>SKILL.md</code> 技能。
-              </div>
-            ) : (
-              skills.map((skill) => (
-                <div className="ext-card" key={`${skill.scope}:${skill.name}`}>
-                  <div className="ext-card-top">
-                    <div className="ext-card-title">
-                      <Sparkles size={15} color="var(--icon-active)" />
-                      <span>{skill.name}</span>
-                      <span className="pill-tag">{skill.scope}</span>
-                    </div>
-                  </div>
-                  {skill.description && (
-                    <div style={{ fontSize: 12.5, color: "var(--ink-2)" }}>{skill.description}</div>
-                  )}
-                  <div style={{ fontSize: 11, fontFamily: "var(--mono)", color: "var(--ink-3)" }}>{skill.path}</div>
+            {visibleManifestPlugins.length === 0 &&
+              visibleUserMcpPlugins.length === 0 &&
+              visibleSkillPacks.length === 0 && (
+                <div className="ext-card" style={{ color: "var(--vl-muted)", fontSize: 13 }}>
+                  当前筛选条件下没有匹配的插件。你可以点击右上角「新建插件」添加 MCP / 本机 CLI 工具，或点击「导入插件 / Skill 目录」。
                 </div>
-              ))
-            )}
+              )}
+          </div>
+        )}
+
+        {section === "background" && (
+          <div className="vl-settings-stack">
+            <header className="vl-settings-page-head">
+              <h2>后台与权限</h2>
+              <p>管理窗口托盘驻留、系统桌面通知以及 AI 执行工具与 Shell 命令的细粒度授权边界。</p>
+            </header>
+
+            <section className="vl-settings-section">
+              <header>
+                <h3>应用生命周期与开机自启</h3>
+              </header>
+              <div className="vl-settings-list">
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">关闭主窗口时</div>
+                    <p>
+                      {preferences.closeBehavior === "tray"
+                        ? "当前：最小化到菜单栏托盘常驻，保持后台定时任务与脉络同步持续运行。"
+                        : "当前：点击窗口关闭按钮时直接退出 Veloom（后台定时任务将随之停止）。"}
+                    </p>
+                  </div>
+                  <div className="vl-segmented" role="tablist" aria-label="窗口关闭行为">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={preferences.closeBehavior === "tray"}
+                      className="vl-segmented-tab"
+                      onClick={() => void onUpdatePreferences({ closeBehavior: "tray" })}
+                    >
+                      <span>最小化到托盘</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={preferences.closeBehavior === "quit"}
+                      className="vl-segmented-tab"
+                      onClick={() => void onUpdatePreferences({ closeBehavior: "quit" })}
+                    >
+                      <span>直接退出</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">登录系统时自动启动</div>
+                    <p>开机登录后自动在后台启动 Veloom（打包安装版生效，方便定时任务按期触发）。</p>
+                  </div>
+                  <Switch.Root
+                    className="switch-root"
+                    checked={preferences.openAtLogin}
+                    onCheckedChange={(checked) => void onUpdatePreferences({ openAtLogin: checked })}
+                  >
+                    <Switch.Thumb className="switch-thumb" />
+                  </Switch.Root>
+                </div>
+              </div>
+            </section>
+
+            <section className="vl-settings-section">
+              <header>
+                <h3>系统桌面通知</h3>
+                <p>按事件类型细粒度控制 macOS / 系统级通知提醒。</p>
+              </header>
+              <div className="vl-settings-list">
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">后台长对话完成时通知</div>
+                    <p>当 Veloom 处于后台或未聚焦窗口时，AI 完成当前轮次回复后发送桌面提醒。</p>
+                  </div>
+                  <Switch.Root
+                    className="switch-root"
+                    checked={preferences.notifications.chatCompletedInBackground}
+                    onCheckedChange={(checked) =>
+                      void onUpdatePreferences({
+                        notifications: { chatCompletedInBackground: checked },
+                      })
+                    }
+                  >
+                    <Switch.Thumb className="switch-thumb" />
+                  </Switch.Root>
+                </div>
+
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">定时任务完成或失败时通知</div>
+                    <p>后台 Cron 定时任务执行成功或出错时立即推送结果摘要。</p>
+                  </div>
+                  <Switch.Root
+                    className="switch-root"
+                    checked={preferences.notifications.scheduleCompleted}
+                    onCheckedChange={(checked) =>
+                      void onUpdatePreferences({
+                        notifications: { scheduleCompleted: checked },
+                      })
+                    }
+                  >
+                    <Switch.Thumb className="switch-thumb" />
+                  </Switch.Root>
+                </div>
+
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">AI 请求权限确认时通知（后台）</div>
+                    <p>窗口未聚焦期间若 AI 触发文件修改或 Shell 命令确认卡片，第一时间提醒你审批。</p>
+                  </div>
+                  <Switch.Root
+                    className="switch-root"
+                    checked={preferences.notifications.permissionNeededInBackground}
+                    onCheckedChange={(checked) =>
+                      void onUpdatePreferences({
+                        notifications: { permissionNeededInBackground: checked },
+                      })
+                    }
+                  >
+                    <Switch.Thumb className="switch-thumb" />
+                  </Switch.Root>
+                </div>
+              </div>
+            </section>
+
+            <section className="vl-settings-section">
+              <header>
+                <h3>细粒度工具权限与放行策略</h3>
+                <p>清晰区分项目只读、项目内写入与本机 Shell 执行的安全边界。</p>
+              </header>
+              <div className="vl-settings-list">
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">自动放行项目只读与检索</div>
+                    <p>AI 读取当前项目内文件、搜索代码、读取画布选区或检索脉络摘要时自动放行。</p>
+                  </div>
+                  <Switch.Root
+                    className="switch-root"
+                    checked={permissionPolicy.autoApproveProjectReads}
+                    onCheckedChange={(checked) =>
+                      void handleUpdatePolicy({ autoApproveProjectReads: checked })
+                    }
+                  >
+                    <Switch.Thumb className="switch-thumb" />
+                  </Switch.Root>
+                </div>
+
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">自动放行项目内文件写入</div>
+                    <p>
+                      允许 AI 直接写入或修改当前项目根目录内的文件（仍严格禁止越界访问外部路径与符号链接）。
+                    </p>
+                  </div>
+                  <Switch.Root
+                    className="switch-root"
+                    checked={permissionPolicy.autoApproveProjectWrites}
+                    onCheckedChange={(checked) =>
+                      void handleUpdatePolicy({ autoApproveProjectWrites: checked })
+                    }
+                  >
+                    <Switch.Thumb className="switch-thumb" />
+                  </Switch.Root>
+                </div>
+
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">执行本机 Shell 命令前必须确认</div>
+                    <p>强烈建议开启；每次执行新的终端命令前均弹出审批卡片供你核对完整命令。</p>
+                  </div>
+                  <Switch.Root
+                    className="switch-root"
+                    checked={permissionPolicy.requireConfirmForShell}
+                    onCheckedChange={(checked) =>
+                      void handleUpdatePolicy({ requireConfirmForShell: checked })
+                    }
+                  >
+                    <Switch.Thumb className="switch-thumb" />
+                  </Switch.Root>
+                </div>
+
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">当前会话记住已批准操作</div>
+                    <p>你在某次对话中同意过某项操作后，本会话后续相同调用将直接放行。</p>
+                  </div>
+                  <Switch.Root
+                    className="switch-root"
+                    checked={permissionPolicy.rememberSessionApprovals}
+                    onCheckedChange={(checked) =>
+                      void handleUpdatePolicy({ rememberSessionApprovals: checked })
+                    }
+                  >
+                    <Switch.Thumb className="switch-thumb" />
+                  </Switch.Root>
+                </div>
+
+                <div className="vl-settings-row">
+                  <div>
+                    <div className="vl-setting-label">重置会话临时授权缓存</div>
+                    <p>立即清空所有活跃会话中已记住的临时工具授权，下次敏感调用将重新确认。</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={() => void handleClearSessionApprovals()}
+                  >
+                    <RotateCcw size={12} />
+                    <span>清空已记住授权</span>
+                  </button>
+                </div>
+              </div>
+            </section>
           </div>
         )}
       </div>

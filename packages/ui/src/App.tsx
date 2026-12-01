@@ -1,41 +1,54 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
-  Blocks,
+  BarChart3,
   Check,
+  ChevronRight,
   Clock,
   Copy,
-  Cpu,
+  ExternalLink,
   FileDown,
-  FileSpreadsheet,
   FileText,
-  Folder,
-  FolderKanban,
+  Film,
   FolderOpen,
-  GitBranch,
+  FolderKanban,
+  Home,
+  Image as ImageIcon,
   Layers,
   Loader2,
+  LogOut,
   MessageSquare,
   Minimize2,
   Moon,
   PanelLeft,
   PanelRight,
   Pencil,
-  Plug,
-  Presentation,
+  RotateCw,
   Search,
   Settings,
   ShieldAlert,
-  SlidersHorizontal,
-  Sparkles,
   SquarePen,
   Sun,
+  X,
 } from "lucide-react";
+import {
+  findMediaPortalById,
+  getMediaPortalsByKind,
+  isImageMediaExt,
+  isVideoMediaExt,
+  MEDIA_ARCHIVE_SUBDIRS,
+  MEDIA_PORTAL_PROVIDERS,
+  type MediaDownloadNotice,
+  type MediaPortalKind,
+} from "../../shared/src/media-portals.js";
 import { applyStreamEventToBlocks, getRenderableBlocks } from "../../shared/src/timeline.js";
 import type {
+  AppPreferences,
+  AppPreferencesPatch,
   AvailableCommandItem,
   CanvasDraftRecord,
   ConversationOrganization,
+  FileEntry,
   GlobalSearchItem,
   LoomOverview,
   LoomRegistryState,
@@ -51,6 +64,7 @@ import type {
   ScheduledTaskRunRecord,
   SessionRecord,
   SkillInfo,
+  ThemePreference,
   TimelineBlock,
   TurnStage,
   UsageInfo,
@@ -59,16 +73,29 @@ import { CommandPalette, type PaletteAction } from "./components/CommandPalette.
 import { Composer } from "./components/Composer.js";
 import { ContextLoomView } from "./components/ContextLoomView.js";
 import { ConversationSidebar } from "./components/ConversationSidebar.js";
-import { LoomSidebar } from "./components/LoomSidebar.js";
+import { LOOM_OVERVIEW_PATH, LoomSidebar } from "./components/LoomSidebar.js";
 import type { MarkdownEditorMode } from "./components/MarkdownEditor.js";
+import { MediaStudioSidebar } from "./components/MediaStudioSidebar.js";
+import {
+  MediaStudioWorkbench,
+  type MediaStudioWorkbenchHandle,
+} from "./components/MediaStudioWorkbench.js";
 import { MessageTimeline } from "./components/MessageTimeline.js";
 import { RightWorkbenchPane } from "./components/RightWorkbenchPane.js";
 import { SchedulesSidebar, type ScheduleSidebarView } from "./components/SchedulesSidebar.js";
 import { SchedulesView } from "./components/SchedulesView.js";
-import { SettingsView, type SettingsSection } from "./components/SettingsView.js";
+import { SettingsModal } from "./components/SettingsModal.js";
+import type { SettingsSection } from "./components/SettingsView.js";
+import { SpaceSidebar } from "./components/SpaceSidebar.js";
 import { SpaceView, type SpaceCategory } from "./components/SpaceView.js";
+import {
+  UsageStatsSidebar,
+  type UsageScopeMode,
+  type UsageSidebarTab,
+} from "./components/UsageStatsSidebar.js";
+import { UsageStatsView } from "./components/UsageStatsView.js";
 
-type NavTab = "chat" | "space" | "loom" | "schedules" | "settings";
+type NavTab = "chat" | "space" | "images" | "videos" | "loom" | "schedules" | "usage";
 
 interface LiveTurnState {
   providerId: ProviderId;
@@ -92,18 +119,66 @@ const DEFAULT_ORG: ConversationOrganization = {
   groups: [],
 };
 
+const DEFAULT_PREFERENCES: AppPreferences = {
+  theme: "system",
+  contentFontSize: 14,
+  codeFontSize: 12,
+  enterKeyMode: "enter",
+  defaultProviderId: null,
+  defaultModelId: null,
+  defaultThoughtLevel: null,
+  proxy: {
+    mode: "system",
+    url: "",
+    bypass: "localhost,127.0.0.1,::1",
+  },
+  closeBehavior: "tray",
+  openAtLogin: false,
+  notifications: {
+    chatCompletedInBackground: true,
+    scheduleCompleted: true,
+    permissionNeededInBackground: true,
+  },
+  cliOverrides: {},
+};
+
 export function App() {
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
+  const [preferences, setPreferences] = useState<AppPreferences>(() => {
     try {
       const saved = window.localStorage.getItem("veloom:theme");
-      if (saved === "dark" || saved === "light") return saved;
+      if (saved === "dark" || saved === "light" || saved === "system") {
+        return { ...DEFAULT_PREFERENCES, theme: saved };
+      }
     } catch {
       // ignore storage errors
     }
-    return "light";
+    return DEFAULT_PREFERENCES;
   });
+  const [systemTheme, setSystemTheme] = useState<"light" | "dark">(() =>
+    typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light"
+  );
+  const themePreference: ThemePreference = preferences.theme;
+  const theme: "light" | "dark" = themePreference === "system" ? systemTheme : themePreference;
+
   const [navTab, setNavTab] = useState<NavTab>("chat");
+  const [usageTab, setUsageTab] = useState<UsageSidebarTab>("overview");
+  const [usageScope, setUsageScope] = useState<UsageScopeMode>("all");
+  const [usageCliReady, setUsageCliReady] = useState(0);
+  const [usageCliTotal, setUsageCliTotal] = useState(4);
+  const [usageTotalTurns, setUsageTotalTurns] = useState(0);
   const [spaceCategory, setSpaceCategory] = useState<SpaceCategory>("all");
+  const [spaceCategoryCounts, setSpaceCategoryCounts] = useState<Record<SpaceCategory, number>>({
+    all: 0,
+    markdown: 0,
+    mindmap: 0,
+    office: 0,
+    spreadsheet: 0,
+    media: 0,
+    other: 0,
+  });
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [scheduleView, setScheduleView] = useState<ScheduleSidebarView>("all");
   const [scheduleTasks, setScheduleTasks] = useState<ScheduledTaskRecord[]>([]);
@@ -154,9 +229,10 @@ export function App() {
   const [plugins, setPlugins] = useState<PluginManifest[]>([]);
   const [loomRegistry, setLoomRegistry] = useState<LoomRegistryState>({ activeLoomId: null, looms: [] });
   const [loomOverview, setLoomOverview] = useState<LoomOverview | null>(null);
-  const [loomSelectedFile, setLoomSelectedFile] = useState<string>("SUMMARY.md");
+  const [loomSelectedFile, setLoomSelectedFile] = useState<string>(LOOM_OVERVIEW_PATH);
   const [loomFileContent, setLoomFileContent] = useState<string>("");
   const [loomEditorMode, setLoomEditorMode] = useState<MarkdownEditorMode>("preview");
+  const loomDirtyRef = useRef(false);
   const [requestedFilePath, setRequestedFilePath] = useState<string | null>(null);
   const [requestedWebUrl, setRequestedWebUrl] = useState<string | null>(null);
   const [requestedSpaceFilePath, setRequestedSpaceFilePath] = useState<string | null>(null);
@@ -164,6 +240,23 @@ export function App() {
     taskId: string;
     run: ScheduledTaskRunRecord;
   } | null>(null);
+
+  // Media Studio Portals (Images & Videos — Google + Codex)
+  const [activeImageProviderId, setActiveImageProviderId] = useState<string>("google-image");
+  const [activeVideoProviderId, setActiveVideoProviderId] = useState<string>("google-video");
+  const [selectedPresetByProvider, setSelectedPresetByProvider] = useState<Record<string, string>>(() =>
+    Object.fromEntries(MEDIA_PORTAL_PROVIDERS.map((p) => [p.id, p.presets[0]?.id ?? ""]))
+  );
+  const [mountedPortalIds, setMountedPortalIds] = useState<string[]>([]);
+  const [loadingPortalIds, setLoadingPortalIds] = useState<string[]>([]);
+  const [mediaAssets, setMediaAssets] = useState<{ image: FileEntry[]; video: FileEntry[] }>({
+    image: [],
+    video: [],
+  });
+  const [previewMediaAsset, setPreviewMediaAsset] = useState<FileEntry | null>(null);
+  const [recentMediaDownload, setRecentMediaDownload] = useState<MediaDownloadNotice | null>(null);
+  const mediaWorkbenchRef = useRef<MediaStudioWorkbenchHandle | null>(null);
+  const mediaDownloadToastTimerRef = useRef<number | null>(null);
 
   const loomPlugin = useMemo(
     () => plugins.find((p) => p.id === "veloom.context-loom") ?? null,
@@ -193,19 +286,57 @@ export function App() {
   const activeUsage = activeSessionId ? sessionUsages[activeSessionId] ?? null : null;
 
   useEffect(() => {
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!mq) return;
+    const onChange = (e: MediaQueryListEvent) => setSystemTheme(e.matches ? "dark" : "light");
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
+    void window.veloom.settings.setThemeSource(themePreference).then((res) => {
+      if (themePreference === "system" && res?.resolvedTheme) {
+        setSystemTheme(res.resolvedTheme);
+      }
+    }).catch(() => {});
     try {
-      window.localStorage.setItem("veloom:theme", theme);
+      window.localStorage.setItem("veloom:theme", themePreference);
     } catch {
       // ignore storage errors
     }
-  }, [theme]);
+  }, [theme, themePreference]);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty("--vl-content-font-size", `${preferences.contentFontSize}px`);
+    document.documentElement.style.setProperty("--vl-code-font-size", `${preferences.codeFontSize}px`);
+  }, [preferences.contentFontSize, preferences.codeFontSize]);
+
+  const handleUpdatePreferences = useCallback(async (patch: AppPreferencesPatch) => {
+    const saved = await window.veloom.settings.setPreferences(patch);
+    setPreferences(saved);
+    return saved;
+  }, []);
+
+  const handleChangeThemePreference = useCallback(
+    (next: ThemePreference) => {
+      setPreferences((prev) => ({ ...prev, theme: next }));
+      void window.veloom.settings
+        .setPreferences({ theme: next })
+        .then(setPreferences)
+        .catch(() => {});
+    },
+    []
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((open) => !open);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen((open) => !open);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -214,18 +345,26 @@ export function App() {
 
   useEffect(() => {
     void (async () => {
-      const [provs, projs, pendingDrafts, pluginList, registry] = await Promise.all([
+      const [provs, projs, pluginList, registry, savedPrefs] = await Promise.all([
         window.veloom.providers.list(),
         window.veloom.projects.list(),
-        window.veloom.files.listDrafts(),
         window.veloom.extensions.listPlugins(),
         window.veloom.loom.listProfiles(),
+        window.veloom.settings.getPreferences().catch(() => DEFAULT_PREFERENCES),
       ]);
+      setPreferences(savedPrefs);
       setProviders(provs);
-      const firstReady = provs.find((p) => p.ready)?.id ?? "antigravity";
+      const preferredReady =
+        savedPrefs.defaultProviderId && provs.some((p) => p.id === savedPrefs.defaultProviderId && p.ready)
+          ? savedPrefs.defaultProviderId
+          : null;
+      const firstReady = preferredReady ?? provs.find((p) => p.ready)?.id ?? "antigravity";
       setDraftProviderId(firstReady);
+      if (preferredReady) {
+        setDraftModelId(savedPrefs.defaultModelId);
+        setDraftThoughtLevel(savedPrefs.defaultThoughtLevel);
+      }
       setProjects(projs);
-      setDrafts(pendingDrafts);
       setPlugins(pluginList);
       setLoomRegistry(registry);
       if (projs.length > 0) {
@@ -237,9 +376,13 @@ export function App() {
   const loadLoomData = async (loomId?: string, fileToOpen?: string, mode: MarkdownEditorMode = "preview") => {
     const ov = await window.veloom.loom.init(loomId);
     setLoomOverview(ov);
-    const targetFile = fileToOpen ?? "SUMMARY.md";
+    const targetFile = fileToOpen ?? LOOM_OVERVIEW_PATH;
     setLoomSelectedFile(targetFile);
     setLoomEditorMode(mode);
+    if (targetFile === LOOM_OVERVIEW_PATH) {
+      setLoomFileContent("");
+      return;
+    }
     try {
       const res = await window.veloom.loom.readFile(targetFile, loomId);
       setLoomFileContent(res.content);
@@ -252,7 +395,7 @@ export function App() {
 
   useEffect(() => {
     if (!loomEnabled) return;
-    void loadLoomData(loomRegistry.activeLoomId ?? undefined, "SUMMARY.md");
+    void loadLoomData(loomRegistry.activeLoomId ?? undefined, LOOM_OVERVIEW_PATH);
   }, [loomEnabled, loomRegistry.activeLoomId]);
 
   useEffect(() => {
@@ -269,9 +412,101 @@ export function App() {
     [projects, activeProjectId]
   );
 
+  const activeProjectPath = activeProject?.path;
+  const activeProjectPathRef = useRef(activeProjectPath);
+  activeProjectPathRef.current = activeProjectPath;
+  useEffect(() => {
+    setDrafts([]);
+    if (activeProjectPath) void refreshDrafts().catch((error) => setErrorText(String(error)));
+  }, [activeProjectPath]);
+
   useEffect(() => {
     void window.veloom.extensions.listSkills(activeProject?.path).then(setSkills);
   }, [activeProject?.path, plugins]);
+
+  const isMediaTab = navTab === "images" || navTab === "videos";
+  const activeMediaKind: MediaPortalKind = navTab === "videos" ? "video" : "image";
+  const activeMediaProviders = useMemo(
+    () => getMediaPortalsByKind(activeMediaKind),
+    [activeMediaKind]
+  );
+  const activeMediaPortalId = navTab === "videos" ? activeVideoProviderId : activeImageProviderId;
+  const activeMediaProvider = useMemo(
+    () => findMediaPortalById(activeMediaPortalId) ?? activeMediaProviders[0],
+    [activeMediaPortalId, activeMediaProviders]
+  );
+
+  const mediaPortalUrls = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const provider of MEDIA_PORTAL_PROVIDERS) {
+      const presetId = selectedPresetByProvider[provider.id];
+      const preset = provider.presets.find((p) => p.id === presetId) ?? provider.presets[0];
+      map[provider.id] = preset?.url ?? provider.defaultUrl;
+    }
+    return map;
+  }, [selectedPresetByProvider]);
+
+  const refreshProjectMediaAssets = useCallback(async () => {
+    const root = activeProject?.path;
+    if (!root) {
+      setMediaAssets({ image: [], video: [] });
+      return;
+    }
+    try {
+      const files = await window.veloom.files.listProjectFiles(root, false);
+      const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+      const sortAssets = (list: FileEntry[], preferredPrefix: string) =>
+        [...list].sort((a, b) => {
+          const aPref = a.relativePath.startsWith(`${preferredPrefix}/`) ? 0 : 1;
+          const bPref = b.relativePath.startsWith(`${preferredPrefix}/`) ? 0 : 1;
+          if (aPref !== bPref) return aPref - bPref;
+          return collator.compare(a.name, b.name);
+        });
+      setMediaAssets({
+        image: sortAssets(
+          files.filter((f) => isImageMediaExt(f.ext)),
+          MEDIA_ARCHIVE_SUBDIRS.image
+        ),
+        video: sortAssets(
+          files.filter((f) => isVideoMediaExt(f.ext)),
+          MEDIA_ARCHIVE_SUBDIRS.video
+        ),
+      });
+    } catch {
+      setMediaAssets({ image: [], video: [] });
+    }
+  }, [activeProject?.path]);
+
+  useEffect(() => {
+    setPreviewMediaAsset(null);
+    void refreshProjectMediaAssets();
+  }, [refreshProjectMediaAssets]);
+
+  useEffect(() => {
+    if (!fileChangedSignal || !activeProject?.path) return;
+    if (fileChangedSignal.filePath.startsWith(activeProject.path)) {
+      void refreshProjectMediaAssets();
+    }
+  }, [fileChangedSignal?.seq, fileChangedSignal?.filePath, activeProject?.path, refreshProjectMediaAssets]);
+
+  useEffect(() => {
+    void window.veloom.media
+      .setPortalContext({
+        projectRoot: activeProject?.path ?? null,
+        kind: activeMediaKind,
+        providerId: activeMediaProvider.id,
+        providerLabel: activeMediaProvider.name,
+      })
+      .catch(() => {});
+  }, [activeProject?.path, activeMediaKind, activeMediaProvider.id, activeMediaProvider.name]);
+
+  useEffect(() => {
+    return () => {
+      if (mediaDownloadToastTimerRef.current !== null) {
+        window.clearTimeout(mediaDownloadToastTimerRef.current);
+      }
+    };
+  }, []);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? null,
@@ -350,8 +585,14 @@ export function App() {
   useEffect(() => {
     const unsub = window.veloom.chat.onEvent((ev) => {
       if (ev.type === "draft_proposed") {
+        if (ev.draft.projectRoot !== activeProjectPathRef.current) return;
         setDrafts((prev) => [ev.draft, ...prev.filter((d) => d.draftId !== ev.draft.draftId)]);
         setShowRightPane(true);
+        return;
+      }
+
+      if (ev.type === "theme_changed") {
+        setSystemTheme(ev.resolvedTheme);
         return;
       }
 
@@ -362,6 +603,12 @@ export function App() {
 
       if (ev.type === "schedule_run_updated") {
         setLatestScheduleRun({ taskId: ev.taskId, run: ev.run });
+        if (ev.run.status === "succeeded") {
+          void window.veloom.loom
+            .getOverview()
+            .then((ov) => setLoomOverview(ov))
+            .catch(() => {});
+        }
         return;
       }
 
@@ -394,6 +641,18 @@ export function App() {
         setNavTab("chat");
         setShowRightPane(true);
         setRequestedWebUrl(ev.url);
+        return;
+      }
+
+      if (ev.type === "media_downloaded") {
+        setRecentMediaDownload(ev.download);
+        if (mediaDownloadToastTimerRef.current !== null) {
+          window.clearTimeout(mediaDownloadToastTimerRef.current);
+        }
+        mediaDownloadToastTimerRef.current = window.setTimeout(() => {
+          setRecentMediaDownload(null);
+          mediaDownloadToastTimerRef.current = null;
+        }, 9000);
         return;
       }
 
@@ -474,7 +733,9 @@ export function App() {
           return next;
         });
         if (ev.sessionId === activeSessionRef.current) {
-          setMessages((prev) => [...prev, ev.message]);
+          void window.veloom.sessions.getMessages(ev.sessionId).then((messages) => {
+            if (activeSessionRef.current === ev.sessionId) setMessages(messages);
+          });
         }
         if (activeProjectId) {
           void window.veloom.sessions.list(activeProjectId, searchQueryRef.current).then(setSessions);
@@ -587,12 +848,24 @@ export function App() {
 
   async function handleNewSession() {
     if (!activeProjectId) return;
-    const created = await window.veloom.sessions.create(activeProjectId, currentProviderId);
+    const preferredProvider =
+      preferences.defaultProviderId && providers.some((p) => p.id === preferences.defaultProviderId && p.ready)
+        ? preferences.defaultProviderId
+        : currentProviderId;
+    const preferredModel =
+      preferredProvider === preferences.defaultProviderId
+        ? preferences.defaultModelId
+        : currentModelId;
+    const preferredThought =
+      preferredProvider === preferences.defaultProviderId
+        ? preferences.defaultThoughtLevel
+        : currentThoughtLevel;
+    const created = await window.veloom.sessions.create(activeProjectId, preferredProvider);
     let finalSession = created;
-    if (currentModelId || currentThoughtLevel) {
+    if (preferredModel || preferredThought) {
       const updated = await window.veloom.sessions.updateConfig(created.id, {
-        modelId: currentModelId,
-        thoughtLevel: currentThoughtLevel,
+        modelId: preferredModel,
+        thoughtLevel: preferredThought,
       });
       finalSession = updated.session;
     }
@@ -702,7 +975,7 @@ export function App() {
     setErrorText(null);
     stickToBottomRef.current = true;
     const res = await window.veloom.chat.retryFromMessage(activeSessionId, messageId);
-    if (!res.ok && res.error) {
+    if (!res.ok && res.error && activeSessionRef.current === activeSessionId) {
       setErrorText(res.error);
     }
   }
@@ -711,12 +984,14 @@ export function App() {
     if (!activeSessionId || isStreaming) return;
     const trimmed = editingUserMsgText.trim();
     if (!trimmed) return;
-    setEditingUserMsgId(null);
-    setEditingUserMsgText("");
     setErrorText(null);
     stickToBottomRef.current = true;
     const res = await window.veloom.chat.retryFromMessage(activeSessionId, messageId, trimmed);
-    if (!res.ok && res.error) {
+    if (activeSessionRef.current !== activeSessionId) return;
+    if (res.ok) {
+      setEditingUserMsgId(null);
+      setEditingUserMsgText("");
+    } else if (res.error) {
       setErrorText(res.error);
     }
   }
@@ -841,8 +1116,10 @@ export function App() {
   }
 
   async function refreshDrafts() {
-    const list = await window.veloom.files.listDrafts();
-    setDrafts(list);
+    const root = activeProjectPathRef.current;
+    if (!root) return;
+    const list = await window.veloom.files.listDrafts(root);
+    if (activeProjectPathRef.current === root) setDrafts(list);
   }
 
   async function refreshProviders() {
@@ -860,17 +1137,125 @@ export function App() {
     setPlugins(updated);
     const reg = await window.veloom.loom.listProfiles();
     setLoomRegistry(reg);
-    await loadLoomData(reg.activeLoomId ?? undefined, "SUMMARY.md");
+    await loadLoomData(reg.activeLoomId ?? undefined, LOOM_OVERVIEW_PATH);
+  }
+
+  function confirmDiscardLoomDirty(): boolean {
+    if (!loomDirtyRef.current) return true;
+    const ok = window.confirm("当前脉络文档有未保存的修改，确定放弃并切换吗？");
+    if (ok) loomDirtyRef.current = false;
+    return ok;
+  }
+
+  async function handleSelectLoomFile(relPath: string, mode: MarkdownEditorMode = "preview") {
+    if (relPath !== loomSelectedFile && !confirmDiscardLoomDirty()) return;
+    setLoomSelectedFile(relPath);
+    setLoomEditorMode(mode);
+    if (relPath === LOOM_OVERVIEW_PATH) {
+      setLoomFileContent("");
+      const ov = await window.veloom.loom.getOverview(activeLoomProfile?.id);
+      setLoomOverview(ov);
+      return;
+    }
+    try {
+      const res = await window.veloom.loom.readFile(relPath, activeLoomProfile?.id);
+      setLoomFileContent(res.content);
+    } catch {
+      setLoomFileContent("");
+    }
   }
 
   async function handleSelectLoom(loomId: string) {
+    if (!confirmDiscardLoomDirty()) return;
     const res = await window.veloom.loom.selectActiveProfile(loomId);
     setLoomRegistry(res.registry);
     setLoomOverview(res.overview);
-    setLoomSelectedFile("SUMMARY.md");
+    setLoomSelectedFile(LOOM_OVERVIEW_PATH);
     setLoomEditorMode("preview");
-    const fileRes = await window.veloom.loom.readFile("SUMMARY.md", loomId);
-    setLoomFileContent(fileRes.content);
+    setLoomFileContent("");
+  }
+
+  async function handleRebuildLoomIndex() {
+    const updated = await window.veloom.loom.rebuildIndex(activeLoomProfile?.id);
+    setLoomOverview(updated);
+    if (loomSelectedFile === "INDEX.md") {
+      const res = await window.veloom.loom.readFile("INDEX.md", activeLoomProfile?.id);
+      setLoomFileContent(res.content);
+    }
+  }
+
+  async function handleUpdateLoomNoteMeta(input: {
+    slug: string;
+    title: string;
+    tags: string[];
+    summary: string;
+  }) {
+    const currentText = loomFileContent;
+    const bodyWithoutFm = currentText.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, "");
+    const { overview: nextOv } = await window.veloom.loom.upsertNote(
+      {
+        slug: input.slug,
+        title: input.title,
+        tags: input.tags,
+        summary: input.summary,
+        content: bodyWithoutFm,
+      },
+      activeLoomProfile?.id
+    );
+    setLoomOverview(nextOv);
+    const refreshed = await window.veloom.loom.readFile(`notes/${input.slug}.md`, activeLoomProfile?.id);
+    setLoomFileContent(refreshed.content);
+  }
+
+  async function handleLoomDrivePrompt(promptText: string, autoSend = false) {
+    setNavTab("chat");
+    if (!autoSend || !activeProjectId || isStreaming) {
+      setInput(promptText);
+      return;
+    }
+    let targetSessionId = activeSessionId;
+    if (!targetSessionId) {
+      const created = await window.veloom.sessions.create(activeProjectId, currentProviderId);
+      let finalSession = created;
+      if (currentModelId || currentThoughtLevel) {
+        const updated = await window.veloom.sessions.updateConfig(created.id, {
+          modelId: currentModelId,
+          thoughtLevel: currentThoughtLevel,
+        });
+        finalSession = updated.session;
+      }
+      setSessions((prev) => [finalSession, ...prev]);
+      setActiveSessionId(finalSession.id);
+      targetSessionId = finalSession.id;
+    }
+    setInput("");
+    setErrorText(null);
+    const res = await window.veloom.chat.send(targetSessionId, promptText, []);
+    if (!res.ok && res.error) setErrorText(res.error);
+  }
+
+  function handleDistillContentToLoom(snippet: string, sourceLabel: string) {
+    const loomLabel = activeLoomProfile?.name ?? "当前脉络";
+    const promptText = [
+      `请将以下来自「${sourceLabel}」的关键结论、决策或可复用经验，归并沉淀到脉络「${loomLabel}」中：`,
+      "1. 先调用 veloom_loom_read_summary 与 veloom_loom_search 检查是否已有相关 L1 专题，避免重复建篇；",
+      "2. 用 veloom_loom_upsert_note 增量更新或新建对应 L1 专题（标注日期与来源）；",
+      "3. 如有影响长期工作口径的要点，再同步精简更新 L3 总纲（veloom_loom_update_summary）。",
+      "",
+      "---",
+      snippet.slice(0, 6000),
+    ].join("\n");
+    setInput(promptText);
+    setNavTab("chat");
+  }
+
+  function handleDistillFileToLoom(entry: FileEntry) {
+    const loomLabel = activeLoomProfile?.name ?? "当前脉络";
+    const promptText = `请读取当前项目文件 \`${entry.relativePath}\`，提炼其中的核心结论、关键决策、约束与待办，先检索脉络「${loomLabel}」避免重复建篇，再通过 veloom_loom_upsert_note 归并沉淀到合适的 L1 专题中。`;
+    setInput(promptText);
+    setNavTab("chat");
+    setShowRightPane(true);
+    setRequestedFilePath(entry.path);
   }
 
   async function handleCreateLoom(input: { name: string; description?: string; dir?: string }) {
@@ -909,6 +1294,112 @@ export function App() {
       setLoomSelectedFile("SUMMARY.md");
       setLoomFileContent(fileRes.content);
     }
+  }
+
+  function openMediaTab(tab: "images" | "videos", providerId?: string) {
+    const targetId = providerId ?? (tab === "videos" ? activeVideoProviderId : activeImageProviderId);
+    if (tab === "videos") {
+      setActiveVideoProviderId(targetId);
+    } else {
+      setActiveImageProviderId(targetId);
+    }
+    setPreviewMediaAsset(null);
+    setMountedPortalIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
+    setNavTab(tab);
+  }
+
+  function handleSelectMediaProvider(providerId: string) {
+    const portal = findMediaPortalById(providerId);
+    if (!portal) return;
+    if (portal.kind === "video") {
+      setActiveVideoProviderId(providerId);
+    } else {
+      setActiveImageProviderId(providerId);
+    }
+    setPreviewMediaAsset(null);
+    setMountedPortalIds((prev) => (prev.includes(providerId) ? prev : [...prev, providerId]));
+  }
+
+  function handleHibernateMediaProvider(providerId: string) {
+    setMountedPortalIds((prev) => prev.filter((id) => id !== providerId));
+    setLoadingPortalIds((prev) => prev.filter((id) => id !== providerId));
+  }
+
+  function handleWakeMediaProvider(providerId: string) {
+    setMountedPortalIds((prev) => (prev.includes(providerId) ? prev : [...prev, providerId]));
+  }
+
+  function handleSelectMediaPreset(providerId: string, presetId: string, url: string) {
+    setSelectedPresetByProvider((prev) => ({ ...prev, [providerId]: presetId }));
+    setPreviewMediaAsset(null);
+    if (mountedPortalIds.includes(providerId)) {
+      mediaWorkbenchRef.current?.navigate(providerId, url);
+    } else {
+      setMountedPortalIds((prev) => [...prev, providerId]);
+    }
+  }
+
+  async function handleClearMediaSession() {
+    if (
+      !window.confirm(
+        "确定清除所有图片/视频官方入口的本地登录态和缓存吗？清除后各供应商页面将重新加载并需要重新登录。"
+      )
+    ) {
+      return;
+    }
+    await window.veloom.media.clearSessionData();
+    for (const id of mountedPortalIds) {
+      const targetUrl = mediaPortalUrls[id] ?? findMediaPortalById(id)?.defaultUrl;
+      if (targetUrl) {
+        mediaWorkbenchRef.current?.navigate(id, targetUrl);
+      }
+    }
+  }
+
+  async function handleAttachMediaAssetToChat(entry: FileEntry) {
+    if (activeProject && isImageMediaExt(entry.ext) && entry.ext !== ".svg") {
+      try {
+        const img = await window.veloom.files.readImageDataUrl(entry.path, activeProject.path);
+        const commaIdx = img.dataUrl.indexOf(",");
+        const dataBase64 = commaIdx >= 0 ? img.dataUrl.slice(commaIdx + 1) : "";
+        if (dataBase64) {
+          setAttachments((prev) => [
+            ...prev,
+            {
+              id: `media-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              kind: "image",
+              name: entry.name,
+              path: entry.path,
+              relativePath: entry.relativePath,
+              mimeType: img.mimeType,
+              dataBase64,
+            },
+          ]);
+          setNavTab("chat");
+          return;
+        }
+      } catch {
+        // Image exceeds 15 MB or failed dataUrl read; fall back to file reference attachment
+      }
+    }
+
+    setAttachments((prev) =>
+      prev.some((a) => a.kind === "file" && a.path === entry.path)
+        ? prev
+        : [
+            ...prev,
+            {
+              id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              kind: "file",
+              name: entry.name,
+              path: entry.path,
+              relativePath: entry.relativePath,
+            },
+          ]
+    );
+    setNavTab("chat");
+    setShowRightPane(true);
+    setRequestedFilePath(entry.path);
   }
 
   const rightbarVisible = navTab === "chat" && showRightPane;
@@ -953,20 +1444,144 @@ export function App() {
         </div>
 
         <div className="vl-window-location">
-          <span className="vl-window-title">
-            {navTab === "settings"
-              ? "设置"
-              : navTab === "space"
-                ? `空间 · ${activeProject?.name ?? "未选择项目"}`
-                : navTab === "schedules"
-                  ? `定时任务 · ${activeProject?.name ?? "未选择项目"}`
-                  : navTab === "loom"
-                    ? `脉络 · ${activeLoomProfile?.name ?? "默认脉络"}`
-                    : activeSession?.title || activeProject?.name || "Veloom"}
-          </span>
+          {navTab === "chat" ? (
+            <span className="vl-window-title">
+              {activeSession?.title || "新对话"}
+            </span>
+          ) : (
+            <nav className="vl-window-breadcrumbs" aria-label="当前位置">
+              <ol>
+                <li>
+                  <span>
+                    {navTab === "space"
+                      ? "项目空间"
+                      : navTab === "images"
+                        ? "图片创作"
+                        : navTab === "videos"
+                          ? "视频创作"
+                          : navTab === "schedules"
+                            ? "定时任务"
+                            : navTab === "usage"
+                              ? "用量与统计"
+                              : "脉络"}
+                  </span>
+                </li>
+                <li>
+                  <ChevronRight size={13} className="vl-bc-sep" />
+                  <span className="vl-bc-current">
+                    {navTab === "space"
+                      ? activeProject?.name ?? "未选择项目"
+                      : navTab === "images" || navTab === "videos"
+                        ? previewMediaAsset?.name ?? activeMediaProvider.name
+                        : navTab === "schedules"
+                          ? scheduleView === "history"
+                            ? "运行记录"
+                            : activeProject?.name ?? "全部任务"
+                          : navTab === "usage"
+                            ? usageTab === "clis"
+                              ? "官方 CLI 状态"
+                              : usageTab === "breakdown"
+                                ? "引擎与模型明细"
+                                : "总览与趋势"
+                            : activeLoomProfile?.name ?? "默认脉络"}
+                  </span>
+                </li>
+              </ol>
+            </nav>
+          )}
         </div>
 
         <div className="vl-window-actions">
+          {isMediaTab && !previewMediaAsset && (
+            <div className="vl-media-chrome-group">
+              {activeMediaProvider.presets.length > 1 && (
+                <div className="vl-media-presets" role="group" aria-label="入口切换">
+                  {activeMediaProvider.presets.map((preset) => {
+                    const selectedId =
+                      selectedPresetByProvider[activeMediaProvider.id] ??
+                      activeMediaProvider.presets[0]?.id;
+                    const isActivePreset = selectedId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className="vl-media-preset-btn"
+                        aria-pressed={isActivePreset}
+                        title={preset.hint}
+                        onClick={() =>
+                          handleSelectMediaPreset(activeMediaProvider.id, preset.id, preset.url)
+                        }
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <button
+                type="button"
+                className="vl-icon-button"
+                title={`回到 ${activeMediaProvider.name} 默认入口`}
+                onClick={() => {
+                  const targetUrl =
+                    mediaPortalUrls[activeMediaProvider.id] ?? activeMediaProvider.defaultUrl;
+                  if (mountedPortalIds.includes(activeMediaProvider.id)) {
+                    mediaWorkbenchRef.current?.navigate(activeMediaProvider.id, targetUrl);
+                  } else {
+                    handleWakeMediaProvider(activeMediaProvider.id);
+                  }
+                }}
+              >
+                <Home size={15} />
+              </button>
+              <button
+                type="button"
+                className="vl-icon-button"
+                title={
+                  loadingPortalIds.includes(activeMediaProvider.id) ? "停止加载" : "刷新当前入口"
+                }
+                onClick={() => {
+                  if (!mountedPortalIds.includes(activeMediaProvider.id)) {
+                    handleWakeMediaProvider(activeMediaProvider.id);
+                    return;
+                  }
+                  if (loadingPortalIds.includes(activeMediaProvider.id)) {
+                    mediaWorkbenchRef.current?.stop(activeMediaProvider.id);
+                  } else {
+                    mediaWorkbenchRef.current?.reload(activeMediaProvider.id);
+                  }
+                }}
+              >
+                {loadingPortalIds.includes(activeMediaProvider.id) ? (
+                  <X size={15} />
+                ) : (
+                  <RotateCw size={15} />
+                )}
+              </button>
+              <button
+                type="button"
+                className="vl-icon-button"
+                title="在系统默认浏览器中打开"
+                onClick={() => {
+                  const url =
+                    mediaWorkbenchRef.current?.getCurrentUrl(activeMediaProvider.id) ??
+                    mediaPortalUrls[activeMediaProvider.id] ??
+                    activeMediaProvider.defaultUrl;
+                  void window.veloom.files.openExternalUrl(url);
+                }}
+              >
+                <ExternalLink size={15} />
+              </button>
+              <button
+                type="button"
+                className="vl-icon-button"
+                title="清除图片/视频官方入口登录态"
+                onClick={() => void handleClearMediaSession()}
+              >
+                <LogOut size={15} />
+              </button>
+            </div>
+          )}
           {navTab === "chat" && activeSessionId && messages.length > 0 && (
             <div className="vl-chat-ctx-group">
               <span
@@ -1005,19 +1620,18 @@ export function App() {
           )}
           <button
             type="button"
-            className="vl-cmdk-trigger"
+            className="vl-icon-button"
             title="全局搜索与命令面板 (⌘K)"
+            aria-label="全局搜索与命令面板"
             onClick={() => setPaletteOpen(true)}
           >
-            <Search size={13} />
-            <span>搜索</span>
-            <kbd>⌘K</kbd>
+            <Search size={16} />
           </button>
           <button
             type="button"
             className="vl-icon-button"
             title={theme === "light" ? "切换深色主题" : "切换浅色主题"}
-            onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+            onClick={() => handleChangeThemePreference(theme === "light" ? "dark" : "light")}
           >
             {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
           </button>
@@ -1060,6 +1674,24 @@ export function App() {
         <button
           type="button"
           className="vl-rail-button"
+          aria-current={navTab === "images" ? "page" : undefined}
+          title="图片（Google · Codex 官方生图）"
+          onClick={() => openMediaTab("images")}
+        >
+          <ImageIcon size={18} />
+        </button>
+        <button
+          type="button"
+          className="vl-rail-button"
+          aria-current={navTab === "videos" ? "page" : undefined}
+          title="视频（Google Flow / Veo 官方视频）"
+          onClick={() => openMediaTab("videos")}
+        >
+          <Film size={18} />
+        </button>
+        <button
+          type="button"
+          className="vl-rail-button"
           aria-current={navTab === "loom" ? "page" : undefined}
           title="脉络（个人三层记忆）"
           onClick={() => setNavTab("loom")}
@@ -1075,15 +1707,24 @@ export function App() {
         >
           <Clock size={18} />
         </button>
+        <button
+          type="button"
+          className="vl-rail-button"
+          aria-current={navTab === "usage" ? "page" : undefined}
+          title="用量与统计（官方 CLI 与本地账本）"
+          onClick={() => setNavTab("usage")}
+        >
+          <BarChart3 size={18} />
+        </button>
 
         <div className="vl-rail-spacer" />
 
         <button
           type="button"
           className="vl-rail-button"
-          aria-current={navTab === "settings" ? "page" : undefined}
-          title="设置（引擎 · 插件 · MCP · 技能）"
-          onClick={() => setNavTab("settings")}
+          aria-expanded={settingsOpen}
+          title="设置（外观 · 模型引擎 · 插件 · 后台权限 · ⌘,）"
+          onClick={() => setSettingsOpen(true)}
         >
           <Settings size={18} />
         </button>
@@ -1092,38 +1733,35 @@ export function App() {
       {/* Left Context Sidebar — Dedicated Sidebar per Permanent Entry */}
       <div className="vl-context-track" aria-hidden={sidebarCollapsed}>
         {navTab === "space" ? (
-          <aside className="vl-context" aria-label="空间导航">
-            <div className="vl-context-heading">空间</div>
-            <div className="vl-sidebar-group">资产分类</div>
-            <nav className="vl-context-nav">
-              {(
-                [
-                  ["all", "全部文件", Folder],
-                  ["markdown", "Markdown 文档", FileText],
-                  ["mindmap", "思维导图", GitBranch],
-                  ["office", "PDF / Word / PPT", Presentation],
-                  ["spreadsheet", "表格与数据", FileSpreadsheet],
-                  ["other", "其他文件", FolderOpen],
-                ] as const
-              ).map(([id, label, IconComp]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className="vl-nav-row"
-                  aria-current={spaceCategory === id ? "page" : undefined}
-                  onClick={() => setSpaceCategory(id)}
-                >
-                  <IconComp size={16} />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </nav>
-            <p className="vl-sidebar-note">
-              {activeProject
-                ? `当前项目：${activeProject.name}。所有文档与脑图直接存放在你的本地文件夹中。`
-                : "先打开一个本地项目文件夹，即可在这里新建、预览与管理文件。"}
-            </p>
-          </aside>
+          <SpaceSidebar
+            projects={projects}
+            activeProject={activeProject}
+            category={spaceCategory}
+            counts={spaceCategoryCounts}
+            onSelectProject={(id) => {
+              setActiveProjectId(id);
+              setSearchQuery("");
+            }}
+            onPickProject={() => void handlePickProject()}
+            onSelectCategory={setSpaceCategory}
+          />
+        ) : isMediaTab ? (
+          <MediaStudioSidebar
+            kind={activeMediaKind}
+            providers={activeMediaProviders}
+            activeProviderId={activeMediaProvider.id}
+            mountedPortalIds={mountedPortalIds}
+            loadingPortalIds={loadingPortalIds}
+            project={activeProject}
+            assets={activeMediaKind === "video" ? mediaAssets.video : mediaAssets.image}
+            previewAssetPath={previewMediaAsset?.path ?? null}
+            onSelectProvider={handleSelectMediaProvider}
+            onHibernateProvider={handleHibernateMediaProvider}
+            onSelectAsset={(entry) => setPreviewMediaAsset(entry)}
+            onAttachAssetToChat={(entry) => void handleAttachMediaAssetToChat(entry)}
+            onPickProject={() => void handlePickProject()}
+            onRefreshAssets={() => void refreshProjectMediaAssets()}
+          />
         ) : navTab === "loom" ? (
           <LoomSidebar
             enabled={loomEnabled}
@@ -1134,17 +1772,9 @@ export function App() {
             onCreateLoom={handleCreateLoom}
             onRenameLoom={handleRenameLoom}
             onRemoveLoom={handleRemoveLoom}
-            onSelectFile={async (relPath) => {
-              setLoomSelectedFile(relPath);
-              setLoomEditorMode("preview");
-              try {
-                const res = await window.veloom.loom.readFile(relPath, activeLoomProfile?.id);
-                setLoomFileContent(res.content);
-              } catch {
-                setLoomFileContent("");
-              }
-            }}
+            onSelectFile={(relPath) => void handleSelectLoomFile(relPath)}
             onCreateNote={async ({ title, tags }) => {
+              if (!confirmDiscardLoomDirty()) return;
               const { note, overview: nextOv } = await window.veloom.loom.upsertNote(
                 {
                   title,
@@ -1163,9 +1793,9 @@ export function App() {
               const nextOv = await window.veloom.loom.deleteNote(slug, activeLoomProfile?.id);
               setLoomOverview(nextOv);
               if (loomSelectedFile === relPath) {
-                setLoomSelectedFile("SUMMARY.md");
-                const res = await window.veloom.loom.readFile("SUMMARY.md", activeLoomProfile?.id);
-                setLoomFileContent(res.content);
+                loomDirtyRef.current = false;
+                setLoomSelectedFile(LOOM_OVERVIEW_PATH);
+                setLoomFileContent("");
               }
             }}
           />
@@ -1189,34 +1819,17 @@ export function App() {
               setScheduleCreateSignal((n) => n + 1);
             }}
           />
-        ) : navTab === "settings" ? (
-          <aside className="vl-context" aria-label="设置导航">
-            <div className="vl-context-heading">设置</div>
-            <div className="vl-sidebar-group">工作台配置</div>
-            <nav className="vl-context-nav">
-              {(
-                [
-                  ["general", "通用与外观", SlidersHorizontal],
-                  ["engines", "模型与引擎", Cpu],
-                  ["plugins", "内置可选插件", Blocks],
-                  ["mcp", "标准 MCP", Plug],
-                  ["skills", "Agent Skills", Sparkles],
-                ] as const
-              ).map(([id, label, IconComp]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className="vl-nav-row"
-                  aria-current={settingsSection === id ? "page" : undefined}
-                  onClick={() => setSettingsSection(id)}
-                >
-                  <IconComp size={16} />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </nav>
-            <p className="vl-sidebar-note">所有配置均保存在本地，无账号绑定、无云端强依赖。</p>
-          </aside>
+        ) : navTab === "usage" ? (
+          <UsageStatsSidebar
+            activeTab={usageTab}
+            onSelectTab={setUsageTab}
+            scope={usageScope}
+            onSelectScope={setUsageScope}
+            activeProject={activeProject}
+            readyCliCount={usageCliReady}
+            totalCliCount={usageCliTotal}
+            totalTurns={usageTotalTurns}
+          />
         ) : (
           <ConversationSidebar
             projects={projects}
@@ -1303,19 +1916,38 @@ export function App() {
       {/* Rounded White Workbench Card (1:1 evercalc-next style) */}
       <section className="vl-workbench">
         <main className="vl-main">
-          {navTab === "settings" ? (
-            <SettingsView
-              section={settingsSection}
-              theme={theme}
-              onChangeTheme={setTheme}
-              project={activeProject}
-              providers={providers}
-              onRefreshProviders={refreshProviders}
-              onPluginsChanged={setPlugins}
-              onOpenLoom={() => setNavTab("loom")}
-              onJumpToSchedules={() => setNavTab("schedules")}
-            />
-          ) : navTab === "space" ? (
+          <MediaStudioWorkbench
+            ref={mediaWorkbenchRef}
+            visible={isMediaTab}
+            activePortalId={activeMediaProvider.id}
+            mountedPortalIds={mountedPortalIds}
+            portalUrls={mediaPortalUrls}
+            project={activeProject}
+            previewAsset={previewMediaAsset}
+            recentDownload={recentMediaDownload}
+            onClosePreviewAsset={() => setPreviewMediaAsset(null)}
+            onDismissDownload={() => setRecentMediaDownload(null)}
+            onPreviewDownloadedFile={(notice) => {
+              const dotIdx = notice.fileName.lastIndexOf(".");
+              setPreviewMediaAsset({
+                name: notice.fileName,
+                path: notice.filePath,
+                relativePath: notice.relativePath ?? notice.fileName,
+                isDirectory: false,
+                size: notice.size,
+                ext: dotIdx >= 0 ? notice.fileName.slice(dotIdx).toLowerCase() : "",
+              });
+            }}
+            onAttachAssetToChat={(entry) => void handleAttachMediaAssetToChat(entry)}
+            onOpenAssetInSpace={(filePath) => {
+              setPreviewMediaAsset(null);
+              setRequestedSpaceFilePath(filePath);
+              setNavTab("space");
+            }}
+            onWakePortal={handleWakeMediaProvider}
+            onLoadingPortalIdsChange={setLoadingPortalIds}
+          />
+          {isMediaTab ? null : navTab === "space" ? (
             <SpaceView
               project={activeProject}
               category={spaceCategory}
@@ -1324,6 +1956,10 @@ export function App() {
               fileChangedSignal={fileChangedSignal}
               drafts={drafts}
               onRefreshDrafts={refreshDrafts}
+              loomEnabled={loomEnabled}
+              onDistillFileToLoom={handleDistillFileToLoom}
+              onAttachEntryToChat={(entry) => void handleAttachMediaAssetToChat(entry)}
+              onCategoryCountsChange={setSpaceCategoryCounts}
               onPickProject={() => void handlePickProject()}
               onAskAiInChat={(prompt, filePath) => {
                 setInput(prompt);
@@ -1338,17 +1974,33 @@ export function App() {
             <SchedulesView
               project={activeProject}
               providers={providers}
+              defaultProviderId={preferences.defaultProviderId}
+              defaultModelId={preferences.defaultModelId}
+              defaultThoughtLevel={preferences.defaultThoughtLevel}
               activeView={scheduleView}
               selectedTaskId={selectedScheduleTaskId}
               createSignal={scheduleCreateSignal}
               latestRunUpdate={latestScheduleRun}
+              loomEnabled={loomEnabled}
               onTasksChange={setScheduleTasks}
               onClearSelection={() => setSelectedScheduleTaskId(null)}
               onOpenLocalFile={handleOpenLocalFile}
+              onOpenLoom={(id) => {
+                setNavTab("loom");
+                if (id && id !== activeLoomProfile?.id) {
+                  void handleSelectLoom(id);
+                } else if (loomEnabled) {
+                  void loadLoomData(activeLoomProfile?.id, LOOM_OVERVIEW_PATH);
+                }
+              }}
+              onDistillRunToLoom={(taskName, output) =>
+                handleDistillContentToLoom(output, `定时任务「${taskName}」运行产出`)
+              }
             />
           ) : navTab === "loom" ? (
             <ContextLoomView
               enabled={loomEnabled}
+              activeProject={activeProject}
               activeProfile={activeLoomProfile}
               overview={loomOverview}
               selectedRelPath={loomSelectedFile}
@@ -1357,6 +2009,8 @@ export function App() {
               onEnableLoom={handleEnableLoom}
               onPickDir={handlePickLoomDir}
               onRefresh={() => loadLoomData(activeLoomProfile?.id, loomSelectedFile, loomEditorMode)}
+              onRebuildIndex={handleRebuildLoomIndex}
+              onSelectFile={(relPath) => void handleSelectLoomFile(relPath)}
               onSaveFile={async (nextContent) => {
                 const updatedOv = await window.veloom.loom.saveFile(
                   loomSelectedFile,
@@ -1366,34 +2020,79 @@ export function App() {
                 setLoomOverview(updatedOv);
                 setLoomFileContent(nextContent);
               }}
-              onAskAiToTidyLoom={(prompt) => {
-                setInput(prompt);
-                setNavTab("chat");
+              onUpdateNoteMeta={handleUpdateLoomNoteMeta}
+              onDirtyChange={(dirty) => {
+                loomDirtyRef.current = dirty;
               }}
+              onAskAiToTidyLoom={(prompt, autoSend) => void handleLoomDrivePrompt(prompt, autoSend)}
             />
+          ) : navTab === "usage" ? (
+            <UsageStatsView
+              activeTab={usageTab}
+              scope={usageScope}
+              activeProject={activeProject}
+              providers={providers}
+              onCliSummaryChange={(ready, total) => {
+                setUsageCliReady(ready);
+                setUsageCliTotal(total);
+              }}
+              onTurnsChange={setUsageTotalTurns}
+            />
+          ) : messages.length === 0 && !isStreaming ? (
+            <div className="chat-hero-stage">
+              <div className="chat-hero-stack">
+                <div className="empty-state hero">
+                  <h2>借各家之风，织你自己的工作台</h2>
+                  <p>
+                    {activeProject
+                      ? `当前项目：${activeProject.name}`
+                      : "先在左侧打开任意本地文件夹，即可在 Antigravity / Codex / Claude / Gemini 之间自由切换协作。"}
+                  </p>
+                  {!activeProject && (
+                    <button className="btn-primary" onClick={() => void handlePickProject()}>
+                      <FolderOpen size={14} />
+                      选择本地项目文件夹
+                    </button>
+                  )}
+                </div>
+
+                {sessionToast && <div className="draft-feedback">{sessionToast}</div>}
+                {errorText && <div className="error-banner">{errorText}</div>}
+
+                <Composer
+                  variant="hero"
+                  value={input}
+                  onChange={setInput}
+                  attachments={attachments}
+                  onChangeAttachments={setAttachments}
+                  projectRoot={activeProject?.path ?? null}
+                  projectName={activeProject?.name ?? null}
+                  loomEnabled={loomEnabled}
+                  loomOverview={loomOverview}
+                  availableCommands={activeSessionId ? commandsBySession[activeSessionId] ?? [] : []}
+                  skills={skills}
+                  providers={providers}
+                  providerId={currentProviderId}
+                  config={currentProviderConfig}
+                  selectedModelId={currentModelId}
+                  selectedThoughtLevel={currentThoughtLevel}
+                  loadingConfig={loadingConfig}
+                  isStreaming={isStreaming}
+                  enterKeyMode={preferences.enterKeyMode}
+                  onSelectProvider={(id) => void handleSelectProvider(id)}
+                  onSelectModel={(modelId) => void handleSelectModel(modelId)}
+                  onSelectThoughtLevel={(level) => void handleSelectThoughtLevel(level)}
+                  onSend={() => void handleSend()}
+                  onCancel={() => activeSessionId && void window.veloom.chat.cancel(activeSessionId)}
+                />
+              </div>
+            </div>
           ) : (
             <>
               <div className="chat-scroll" ref={chatScrollRef} onScroll={handleChatScroll}>
                 <div className="chat-container">
-                  {messages.length === 0 && !isStreaming ? (
-                    <div className="empty-state">
-                      <span className="empty-badge">ACP · MCP · Agent Skills</span>
-                      <h2>借各家之风，织你自己的工作台</h2>
-                      <p>
-                        {activeProject
-                          ? `当前项目：${activeProject.name}。右下角可随时切换供应商、模型与思考强度。`
-                          : "先在左侧打开任意本地文件夹，即可在 Antigravity / Codex / Claude / Gemini 之间自由切换协作。"}
-                      </p>
-                      {!activeProject && (
-                        <button className="btn-primary" onClick={() => void handlePickProject()}>
-                          <FolderOpen size={14} />
-                          选择本地项目文件夹
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    messages.map((m) =>
-                      m.role === "user" ? (
+                  {messages.map((m) =>
+                    m.role === "user" ? (
                         <div className="msg-row user" key={m.id}>
                           {editingUserMsgId === m.id ? (
                             <div className="msg-user-edit-box">
@@ -1506,11 +2205,15 @@ export function App() {
                                 ? () => void handleExportConversation(m.id)
                                 : undefined
                             }
+                            onDistillToLoom={
+                              loomEnabled && !isStreaming && m.role === "assistant"
+                                ? () => handleDistillContentToLoom(m.content, activeSession?.title || "对话回复")
+                                : undefined
+                            }
                           />
                         </div>
                       )
-                    )
-                  )}
+                    )}
 
                   {activeLiveTurn && (
                     <div className="msg-row">
@@ -1586,6 +2289,7 @@ export function App() {
                 selectedThoughtLevel={currentThoughtLevel}
                 loadingConfig={loadingConfig}
                 isStreaming={isStreaming}
+                enterKeyMode={preferences.enterKeyMode}
                 onSelectProvider={(id) => void handleSelectProvider(id)}
                 onSelectModel={(modelId) => void handleSelectModel(modelId)}
                 onSelectThoughtLevel={(level) => void handleSelectThoughtLevel(level)}
@@ -1682,6 +2386,22 @@ export function App() {
               onRun: () => setNavTab("space"),
             },
             {
+              id: "open-images",
+              label: "打开图片创作",
+              subtitle: "直连 Google Gemini / Codex (ChatGPT) 官方生图入口",
+              keywords: "image studio google gemini whisk codex chatgpt 图片 生图 绘图",
+              icon: "images",
+              onRun: () => openMediaTab("images"),
+            },
+            {
+              id: "open-videos",
+              label: "打开视频创作",
+              subtitle: "直连 Google Flow (Veo) 官方视频创作工作台",
+              keywords: "video studio google flow veo gemini 视频 生视频",
+              icon: "videos",
+              onRun: () => openMediaTab("videos"),
+            },
+            {
               id: "open-loom",
               label: "打开脉络",
               subtitle: "查看与维护个人三层长期记忆（L3 / L2 / L1）",
@@ -1698,12 +2418,20 @@ export function App() {
               onRun: () => setNavTab("schedules"),
             },
             {
+              id: "open-usage",
+              label: "打开用量与统计",
+              subtitle: "基于官方 CLI 原生命令与标准 ACP 协议查看统计与诊断",
+              keywords: "usage stats tokens cli cost 用量 统计 账本",
+              icon: "usage",
+              onRun: () => setNavTab("usage"),
+            },
+            {
               id: "open-settings",
               label: "打开设置",
-              subtitle: "管理 ACP 引擎、权限策略、插件、MCP 与技能",
-              keywords: "settings config mcp plugin skill 设置 权限",
+              subtitle: "管理外观、模型引擎、插件与后台权限 (⌘,)",
+              keywords: "settings config mcp plugin skill proxy 设置 权限 代理",
               icon: "settings",
-              onRun: () => setNavTab("settings"),
+              onRun: () => setSettingsOpen(true),
             },
             {
               id: "toggle-theme",
@@ -1711,11 +2439,30 @@ export function App() {
               subtitle: "即时切换工作台配色模式",
               keywords: "theme dark light 主题 深色 浅色",
               icon: "theme",
-              onRun: () => setTheme((t) => (t === "light" ? "dark" : "light")),
+              onRun: () => handleChangeThemePreference(theme === "light" ? "dark" : "light"),
             },
           ] satisfies PaletteAction[]
         }
         onOpenSearchItem={(item) => void handleOpenSearchItem(item)}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        section={settingsSection}
+        onChangeSection={setSettingsSection}
+        themePreference={themePreference}
+        onChangeThemePreference={handleChangeThemePreference}
+        preferences={preferences}
+        onUpdatePreferences={handleUpdatePreferences}
+        project={activeProject}
+        providers={providers}
+        onRefreshProviders={refreshProviders}
+        onPickProject={handlePickProject}
+        onPluginsChanged={setPlugins}
+        onOpenLoom={() => setNavTab("loom")}
+        onJumpToSchedules={() => setNavTab("schedules")}
+        onOpenUsage={() => setNavTab("usage")}
       />
     </div>
   );

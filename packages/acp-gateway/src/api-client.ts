@@ -59,6 +59,7 @@ export interface RunApiTurnOptions {
   callbacks?: ApiTurnCallbacks;
   signal?: AbortSignal;
   maxToolRounds?: number;
+  fetchImpl?: typeof fetch;
 }
 
 export function isApiProviderId(providerId: ProviderId): providerId is `api:${string}` {
@@ -238,7 +239,8 @@ async function readErrorBody(res: Response): Promise<string> {
 }
 
 export async function fetchApiModels(
-  profile: Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "headers">
+  profile: Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "headers">,
+  fetchImpl: typeof fetch = fetch
 ): Promise<{ ok: boolean; models: string[]; error?: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12000);
@@ -247,7 +249,7 @@ export async function fetchApiModels(
       const url = buildOpenAiUrl(profile.baseUrl, "/models");
       const headers: Record<string, string> = { ...(profile.headers ?? {}) };
       if (profile.apiKey.trim()) headers.Authorization = `Bearer ${profile.apiKey.trim()}`;
-      const res = await fetch(url, { method: "GET", headers, signal: controller.signal });
+      const res = await fetchImpl(url, { method: "GET", headers, signal: controller.signal });
       if (!res.ok) return { ok: false, models: [], error: await readErrorBody(res) };
       const json = (await res.json()) as { data?: Array<{ id?: string }> };
       const models = Array.from(
@@ -263,7 +265,7 @@ export async function fetchApiModels(
         ...(profile.headers ?? {}),
       };
       if (profile.apiKey.trim()) headers["x-api-key"] = profile.apiKey.trim();
-      const res = await fetch(url, { method: "GET", headers, signal: controller.signal });
+      const res = await fetchImpl(url, { method: "GET", headers, signal: controller.signal });
       if (!res.ok) return { ok: false, models: [], error: await readErrorBody(res) };
       const json = (await res.json()) as { data?: Array<{ id?: string }> };
       const models = Array.from(
@@ -274,7 +276,7 @@ export async function fetchApiModels(
 
     // Gemini
     const url = buildGeminiUrl(profile.baseUrl, "/models", profile.apiKey.trim());
-    const res = await fetch(url, {
+    const res = await fetchImpl(url, {
       method: "GET",
       headers: { ...(profile.headers ?? {}) },
       signal: controller.signal,
@@ -299,7 +301,10 @@ export async function fetchApiModels(
   }
 }
 
-export async function testApiProfile(profile: ApiProviderProfile): Promise<ApiTestResult> {
+export async function testApiProfile(
+  profile: ApiProviderProfile,
+  fetchImpl: typeof fetch = fetch
+): Promise<ApiTestResult> {
   const started = Date.now();
   const model = profile.defaultModel.trim() || profile.models[0]?.trim() || "";
   if (!profile.baseUrl.trim()) {
@@ -326,11 +331,13 @@ export async function testApiProfile(profile: ApiProviderProfile): Promise<ApiTe
       },
       signal: controller.signal,
       maxToolRounds: 0,
+      fetchImpl,
     });
+    if (!reply.trim()) throw new Error("服务没有返回可用的模型文本回复");
     return {
       ok: true,
       latencyMs: Date.now() - started,
-      replyPreview: reply.trim().slice(0, 80) || "OK",
+      replyPreview: reply.trim().slice(0, 80),
     };
   } catch (err) {
     return {
@@ -419,7 +426,8 @@ async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promise<{ st
       body.reasoning_effort = options.thoughtLevel;
     }
 
-    const res = await fetch(url, {
+    const fetchImpl = options.fetchImpl ?? fetch;
+    const res = await fetchImpl(url, {
       method: "POST",
       headers,
       body: JSON.stringify(body),
@@ -447,7 +455,13 @@ async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promise<{ st
           };
           finish_reason?: string;
         }>;
-        usage?: { total_tokens?: number };
+        usage?: {
+          prompt_tokens?: number;
+          completion_tokens?: number;
+          total_tokens?: number;
+          completion_tokens_details?: { reasoning_tokens?: number };
+          prompt_tokens_details?: { cached_tokens?: number };
+        };
       };
       const choice = json.choices?.[0];
       if (choice?.message?.reasoning_content) {
@@ -465,7 +479,15 @@ async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promise<{ st
         });
       });
       if (json.usage?.total_tokens) {
-        callbacks?.onUsage?.({ used: json.usage.total_tokens, size: 128000 });
+        callbacks?.onUsage?.({
+          used: json.usage.total_tokens,
+          size: 128000,
+          inputTokens: json.usage.prompt_tokens,
+          outputTokens: json.usage.completion_tokens,
+          thoughtTokens: json.usage.completion_tokens_details?.reasoning_tokens,
+          cachedTokens: json.usage.prompt_tokens_details?.cached_tokens,
+          totalTokens: json.usage.total_tokens,
+        });
       }
       stopReason = choice?.finish_reason || "end_turn";
     } else {
@@ -477,9 +499,25 @@ async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promise<{ st
         } catch {
           continue;
         }
-        const usage = parsed.usage as { total_tokens?: number } | undefined;
+        const usage = parsed.usage as
+          | {
+              prompt_tokens?: number;
+              completion_tokens?: number;
+              total_tokens?: number;
+              completion_tokens_details?: { reasoning_tokens?: number };
+              prompt_tokens_details?: { cached_tokens?: number };
+            }
+          | undefined;
         if (usage?.total_tokens) {
-          callbacks?.onUsage?.({ used: usage.total_tokens, size: 128000 });
+          callbacks?.onUsage?.({
+            used: usage.total_tokens,
+            size: 128000,
+            inputTokens: usage.prompt_tokens,
+            outputTokens: usage.completion_tokens,
+            thoughtTokens: usage.completion_tokens_details?.reasoning_tokens,
+            cachedTokens: usage.prompt_tokens_details?.cached_tokens,
+            totalTokens: usage.total_tokens,
+          });
         }
         const choices = parsed.choices as Array<{
           delta?: {
@@ -634,7 +672,8 @@ async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ stopReaso
       body.thinking = { type: "enabled", budget_tokens: thinkingBudget };
     }
 
-    const res = await fetch(url, {
+    const fetchImpl = options.fetchImpl ?? fetch;
+    const res = await fetchImpl(url, {
       method: "POST",
       headers,
       body: JSON.stringify(body),
@@ -649,6 +688,8 @@ async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ stopReaso
       number,
       { type: string; id?: string; name?: string; text: string; inputJson: string }
     >();
+    let anthropicInputTokens = 0;
+    let anthropicCachedTokens = 0;
 
     if (!res.body) break;
     for await (const ev of iterateSseEvents(res.body, signal)) {
@@ -659,7 +700,13 @@ async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ stopReaso
         continue;
       }
       const type = String(parsed.type ?? ev.event ?? "");
-      if (type === "content_block_start") {
+      if (type === "message_start") {
+        const msg = parsed.message as
+          | { usage?: { input_tokens?: number; cache_read_input_tokens?: number } }
+          | undefined;
+        if (msg?.usage?.input_tokens) anthropicInputTokens = msg.usage.input_tokens;
+        if (msg?.usage?.cache_read_input_tokens) anthropicCachedTokens = msg.usage.cache_read_input_tokens;
+      } else if (type === "content_block_start") {
         const index = Number(parsed.index ?? 0);
         const cb = (parsed.content_block ?? {}) as Record<string, unknown>;
         blockState.set(index, {
@@ -689,8 +736,18 @@ async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ stopReaso
         const delta = parsed.delta as { stop_reason?: string } | undefined;
         if (delta?.stop_reason) stopReason = delta.stop_reason;
         const usage = parsed.usage as { output_tokens?: number; input_tokens?: number } | undefined;
-        if (usage?.output_tokens) {
-          callbacks?.onUsage?.({ used: (usage.input_tokens ?? 0) + usage.output_tokens, size: 200000 });
+        if (usage?.output_tokens || usage?.input_tokens) {
+          const inp = usage.input_tokens ?? anthropicInputTokens;
+          const out = usage.output_tokens ?? 0;
+          const total = inp + out;
+          callbacks?.onUsage?.({
+            used: total,
+            size: 200000,
+            inputTokens: inp,
+            outputTokens: out,
+            cachedTokens: anthropicCachedTokens || undefined,
+            totalTokens: total,
+          });
         }
       }
     }
@@ -798,7 +855,8 @@ async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopReason: 
       body.tools = [{ functionDeclarations }];
     }
 
-    const res = await fetch(url, {
+    const fetchImpl = options.fetchImpl ?? fetch;
+    const res = await fetchImpl(url, {
       method: "POST",
       headers,
       body: JSON.stringify(body),
@@ -819,9 +877,25 @@ async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopReason: 
       } catch {
         continue;
       }
-      const usageMeta = parsed.usageMetadata as { totalTokenCount?: number } | undefined;
+      const usageMeta = parsed.usageMetadata as
+        | {
+            promptTokenCount?: number;
+            candidatesTokenCount?: number;
+            thoughtsTokenCount?: number;
+            cachedContentTokenCount?: number;
+            totalTokenCount?: number;
+          }
+        | undefined;
       if (usageMeta?.totalTokenCount) {
-        callbacks?.onUsage?.({ used: usageMeta.totalTokenCount, size: 1_000_000 });
+        callbacks?.onUsage?.({
+          used: usageMeta.totalTokenCount,
+          size: 1_000_000,
+          inputTokens: usageMeta.promptTokenCount,
+          outputTokens: usageMeta.candidatesTokenCount,
+          thoughtTokens: usageMeta.thoughtsTokenCount,
+          cachedTokens: usageMeta.cachedContentTokenCount,
+          totalTokens: usageMeta.totalTokenCount,
+        });
       }
       const candidates = parsed.candidates as Array<{
         content?: { parts?: Array<Record<string, unknown>> };

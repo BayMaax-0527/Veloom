@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,8 +19,12 @@ function parseArgs(argv: string[]) {
 }
 
 async function verifyProvider(provider: ProviderInfo, timeoutMs: number) {
-  const tempDir = await mkdtemp(join(tmpdir(), `veloom-m0-${provider.id}-`));
+  const tempDir = await realpath(await mkdtemp(join(tmpdir(), `veloom-m0-${provider.id}-`)));
   const stateFile = join(tempDir, "mcp-draft.json");
+  const canvasFile = join(tempDir, "active-canvas.json");
+  const filePath = join(tempDir, "fixture.md");
+  const targetId = "m0-fixture";
+  const selectedText = "这是一次 Veloom 工作台测试。";
   let textOutput = "";
   let thoughtChars = 0;
   const toolCalls: Array<{ title: string; kind: string; status: string }> = [];
@@ -30,7 +34,13 @@ async function verifyProvider(provider: ProviderInfo, timeoutMs: number) {
   const session = new AcpGatewaySession({
     command: provider.launchCommand!,
     args: provider.launchArgs,
-    cwd: repoRoot,
+    cwd: tempDir,
+    onPermission: async ({ toolCall, options }) => {
+      const title = toolCall.title ?? "";
+      const isFixtureTool = ["veloom_get_canvas_selection", "veloom_propose_edit"].some((name) => title.includes(name));
+      const allow = isFixtureTool ? options.find((option) => option.kind === "allow_once") : undefined;
+      return allow ? { outcome: { outcome: "selected", optionId: allow.optionId } } : { outcome: { outcome: "cancelled" } };
+    },
     onStderr: (chunk) => {
       for (const line of chunk.split("\n").map((s) => s.trim()).filter(Boolean)) {
         if (stderrLines.length < 20) stderrLines.push(line);
@@ -51,36 +61,38 @@ async function verifyProvider(provider: ProviderInfo, timeoutMs: number) {
 
   const startedAt = Date.now();
   try {
-    const init = await Promise.race([
-      session.connect(),
-      new Promise<never>((_, rej) => setTimeout(() => rej(new Error("initialize timeout")), 20000)),
-    ]);
-
-    const created = await Promise.race([
-      session.createSession({
-        cwd: repoRoot,
-        mcpServers: [
-          {
-            name: "veloom-workspace",
-            command: process.execPath,
-            args: [mcpServerPath],
-            env: [
-              { name: "VELOOM_MCP_STATE_FILE", value: stateFile },
-              { name: "VELOOM_WORKSPACE_NAME", value: "Veloom-M0" },
-            ],
-          },
-        ],
-      }),
-      new Promise<never>((_, rej) => setTimeout(() => rej(new Error("session/new timeout")), 25000)),
-    ]);
+    await writeFile(filePath, `# 合成测试文档\n\n${selectedText}\n`);
+    await writeFile(canvasFile, JSON.stringify({
+      activeCanvas: { filePath, targetId, title: "合成测试文档", kind: "markdown", selectedText },
+    }));
+    const init = await session.connect();
+    const created = await session.createSession({
+      cwd: tempDir,
+      mcpServers: [
+        {
+          name: "veloom-workspace",
+          command: process.execPath,
+          args: [mcpServerPath],
+          env: [
+            { name: "VELOOM_MCP_STATE_FILE", value: stateFile },
+            { name: "VELOOM_CANVAS_STATE_FILE", value: canvasFile },
+            { name: "VELOOM_PROJECT_ROOT", value: tempDir },
+            { name: "VELOOM_WORKSPACE_NAME", value: "Veloom-M0" },
+          ],
+        },
+      ],
+    });
 
     const promptText =
       "请执行以下测试步骤：1) 调用 MCP 工具 veloom_get_canvas_selection 读取当前画布选区；2) 调用 veloom_propose_edit 提交一条更专业简练的替代文案草稿；3) 用一句中文回复确认你读取到的 targetId 和已提交的 draftId。";
 
+    let promptTimer: NodeJS.Timeout | undefined;
     const promptResult = await Promise.race([
       session.prompt(promptText),
-      new Promise<never>((_, rej) => setTimeout(() => rej(new Error("session/prompt timeout")), timeoutMs)),
-    ]);
+      new Promise<never>((_, reject) => {
+        promptTimer = setTimeout(() => reject(new Error("session/prompt timeout")), timeoutMs);
+      }),
+    ]).finally(() => clearTimeout(promptTimer));
 
     let mcpDraft: Record<string, unknown> | null = null;
     try {
@@ -101,7 +113,10 @@ async function verifyProvider(provider: ProviderInfo, timeoutMs: number) {
       thoughtChars,
       toolCallsCount: toolCalls.length,
       permissionsCount: permissions.length,
-      mcpRoundTripVerified: Boolean(mcpDraft?.draftId && mcpDraft?.targetId === "doc-welcome-001"),
+      mcpRoundTripVerified: Boolean(
+        mcpDraft?.draftId && mcpDraft.targetId === targetId && mcpDraft.filePath === filePath &&
+        mcpDraft.originalText === selectedText && mcpDraft.baseRevision
+      ),
       mcpDraft,
     };
   } finally {

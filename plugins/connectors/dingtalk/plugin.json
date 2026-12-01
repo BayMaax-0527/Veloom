@@ -8,6 +8,11 @@
   "settings": {
     "cliCommand": "dws"
   },
+  "cli": {
+    "command": "dws",
+    "versionArgs": ["--version"],
+    "hint": "钉钉官方 CLI（dws）"
+  },
   "skills": [
     "skills/dingtalk-distill"
   ],

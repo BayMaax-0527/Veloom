@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowUp,
   AtSign,
   FileText,
   GitBranch,
-  ImagePlus,
   Layers,
-  Send,
+  Plus,
   Slash,
   Sparkles,
   Square,
@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type {
   AvailableCommandItem,
+  EnterKeyMode,
   FileEntry,
   LoomOverview,
   PromptAttachment,
@@ -24,6 +25,7 @@ import type {
 import { EnginePicker } from "./EnginePicker.js";
 
 interface ComposerProps {
+  variant?: "hero" | "docked";
   value: string;
   onChange: (value: string) => void;
   attachments: PromptAttachment[];
@@ -41,6 +43,7 @@ interface ComposerProps {
   selectedThoughtLevel: string | null;
   loadingConfig: boolean;
   isStreaming: boolean;
+  enterKeyMode?: EnterKeyMode;
   onSelectProvider: (id: ProviderId) => void;
   onSelectModel: (modelId: string) => void;
   onSelectThoughtLevel: (level: string) => void;
@@ -105,6 +108,7 @@ function detectSlashTrigger(text: string, caretPos: number): { query: string } |
 }
 
 export function Composer({
+  variant = "docked",
   value,
   onChange,
   attachments,
@@ -122,6 +126,7 @@ export function Composer({
   selectedThoughtLevel,
   loadingConfig,
   isStreaming,
+  enterKeyMode = "enter",
   onSelectProvider,
   onSelectModel,
   onSelectThoughtLevel,
@@ -372,10 +377,16 @@ export function Composer({
       }
     }
 
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      if (!isStreaming && (value.trim() || attachments.length > 0)) {
-        onSend();
+    if (e.key === "Enter") {
+      const shouldSend =
+        enterKeyMode === "cmd_enter"
+          ? e.metaKey || e.ctrlKey
+          : !e.shiftKey && !e.altKey;
+      if (shouldSend) {
+        e.preventDefault();
+        if (!isStreaming && (value.trim() || attachments.length > 0)) {
+          onSend();
+        }
       }
     }
   }
@@ -408,7 +419,7 @@ export function Composer({
   const canSend = Boolean(projectRoot) && (Boolean(value.trim()) || attachments.length > 0);
 
   return (
-    <div className="composer-wrap">
+    <div className={`composer-wrap ${variant === "hero" ? "is-hero" : ""}`}>
       <div
         className={`composer-box ${dragActive ? "drag-active" : ""}`}
         onDragOver={(e) => {
@@ -519,7 +530,9 @@ export function Composer({
           className="composer-textarea"
           placeholder={
             projectRoot
-              ? "输入你的任务（@ 引用文件/脉络，/ 唤起技能，支持粘贴或拖入图片，Enter 发送）..."
+              ? enterKeyMode === "cmd_enter"
+                ? "输入你的任务（@ 引用文件/脉络，/ 唤起技能，支持粘贴或拖入图片，⌘+Enter 发送）..."
+                : "输入你的任务（@ 引用文件/脉络，/ 唤起技能，支持粘贴或拖入图片，Enter 发送）..."
               : "先在左侧打开一个项目文件夹..."
           }
           value={value}
@@ -553,17 +566,19 @@ export function Composer({
           <div className="composer-tools-left">
             <button
               type="button"
-              className="composer-tool-btn"
+              className="composer-tool-btn is-primary-add"
               title="添加图片（也支持直接粘贴截图或拖入）"
+              aria-label="添加图片"
               disabled={!projectRoot || isStreaming}
               onClick={() => fileInputRef.current?.click()}
             >
-              <ImagePlus size={14} />
+              <Plus size={15} />
             </button>
             <button
               type="button"
               className="composer-tool-btn"
               title="引用空间文件或脉络笔记 (@)"
+              aria-label="引用文件或脉络"
               disabled={!projectRoot || isStreaming}
               onClick={() => triggerShortcutPrefix("@")}
             >
@@ -573,18 +588,13 @@ export function Composer({
               type="button"
               className="composer-tool-btn"
               title="唤起 ACP 命令或 Agent Skill (/)"
+              aria-label="唤起命令或技能"
               disabled={!projectRoot || isStreaming}
               onClick={() => triggerShortcutPrefix("/")}
             >
               <Slash size={13} />
             </button>
-            <span className="composer-path" title={projectRoot ?? undefined}>
-              {dragActive
-                ? "松开鼠标以附加图片"
-                : projectName
-                  ? `${projectName}`
-                  : "纯本地运行 · 标准 ACP + MCP"}
-            </span>
+            {dragActive && <span className="composer-path">松开鼠标以附加图片</span>}
           </div>
 
           <div className="composer-controls-right">
@@ -602,14 +612,25 @@ export function Composer({
             />
 
             {isStreaming ? (
-              <button className="btn-ghost" onClick={onCancel}>
-                <Square size={12} />
-                停止
+              <button
+                type="button"
+                className="composer-send-circle is-stop"
+                title="停止生成"
+                aria-label="停止生成"
+                onClick={onCancel}
+              >
+                <Square size={12} fill="currentColor" />
               </button>
             ) : (
-              <button className="btn-primary" disabled={!canSend} onClick={onSend}>
-                <Send size={13} />
-                发送
+              <button
+                type="button"
+                className="composer-send-circle"
+                title={enterKeyMode === "cmd_enter" ? "发送 (⌘+Enter)" : "发送 (Enter)"}
+                aria-label="发送"
+                disabled={!canSend}
+                onClick={onSend}
+              >
+                <ArrowUp size={16} strokeWidth={2.2} />
               </button>
             )}
           </div>

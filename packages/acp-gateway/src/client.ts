@@ -211,7 +211,7 @@ export interface AcpGatewayOptions {
   command: string;
   args?: string[];
   cwd?: string;
-  env?: Record<string, string>;
+  env?: Record<string, string | undefined>;
   onEvent?: (event: NormalizedAcpEvent) => void;
   onPermission?: (params: acp.RequestPermissionRequest) => Promise<acp.RequestPermissionResponse>;
   onStderr?: (chunk: string) => void;
@@ -391,13 +391,14 @@ export class AcpGatewaySession {
   private readonly command: string;
   private readonly args: string[];
   private readonly cwd: string;
-  private readonly env: Record<string, string>;
+  private readonly env: Record<string, string | undefined>;
   private readonly onEvent: (event: NormalizedAcpEvent) => void;
   private readonly onPermission?: (params: acp.RequestPermissionRequest) => Promise<acp.RequestPermissionResponse>;
   private readonly onStderr: (chunk: string) => void;
 
   private child: ChildProcessWithoutNullStreams | null = null;
   private connection: acp.ClientConnection | null = null;
+  private lifecycle: AbortController | null = null;
   public initializeResult: acp.InitializeResponse | null = null;
   public sessionId: string | null = null;
 
@@ -412,16 +413,27 @@ export class AcpGatewaySession {
   }
 
   get isConnected(): boolean {
-    return Boolean(this.connection && this.child && this.child.exitCode === null);
+    return Boolean(this.connection && this.child && !this.lifecycle?.signal.aborted);
   }
 
   async connect(): Promise<acp.InitializeResponse> {
+    if (this.child) throw new Error("ACP connection already started");
+    const lifecycle = new AbortController();
+    this.lifecycle = lifecycle;
+    const childEnv: NodeJS.ProcessEnv = { ...process.env };
+    for (const [k, v] of Object.entries(this.env)) {
+      if (v === undefined) delete childEnv[k];
+      else childEnv[k] = v;
+    }
     const child = spawn(this.command, this.args, {
       cwd: this.cwd,
-      env: { ...process.env, ...this.env },
+      env: childEnv,
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child = child;
+    child.on("error", (error) => lifecycle.abort(error));
+    child.once("exit", (code, signal) => lifecycle.abort(new Error(`ACP process exited (${signal ?? code})`)));
+    child.stdin.on("error", (error) => lifecycle.abort(error));
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => this.onStderr(chunk));
 
@@ -445,34 +457,42 @@ export class AcpGatewaySession {
         if (this.onPermission) {
           return await this.onPermission(params);
         }
-        const preferred =
-          params.options.find((o) => o.kind === "allow_once") ||
-          params.options.find((o) => o.kind === "allow_always") ||
-          params.options[0];
-        if (!preferred) {
-          return { outcome: { outcome: "cancelled" } };
-        }
-        return {
-          outcome: {
-            outcome: "selected",
-            optionId: preferred.optionId,
-          },
-        };
+        return { outcome: { outcome: "cancelled" } };
       });
 
     this.connection = app.connect(stream);
-    this.initializeResult = await this.connection.agent.request(acp.methods.agent.initialize, {
-      protocolVersion: acp.PROTOCOL_VERSION,
-      clientInfo: { name: "veloom", version: "0.1.0" },
-      clientCapabilities: {
-        plan: {},
-        session: {
-          notices: {},
-          compaction: {},
+    try {
+      this.initializeResult = await this.waitForRequest(this.connection.agent.request(acp.methods.agent.initialize, {
+        protocolVersion: acp.PROTOCOL_VERSION,
+        clientInfo: { name: "veloom", version: "0.1.0" },
+        clientCapabilities: {
+          plan: {},
+          session: { notices: {}, compaction: {} },
         },
-      },
+      }), "ACP initialize", 15_000);
+      return this.initializeResult;
+    } catch (error) {
+      await this.close();
+      throw error;
+    }
+  }
+
+  private async waitForRequest<T>(request: Promise<T>, label: string, timeoutMs?: number): Promise<T> {
+    const signal = this.lifecycle?.signal;
+    let onAbort: (() => void) | undefined;
+    let timer: NodeJS.Timeout | undefined;
+    const interrupted = new Promise<never>((_, reject) => {
+      onAbort = () => reject(signal?.reason ?? new Error("ACP connection closed"));
+      if (!signal || signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+      if (timeoutMs) timer = setTimeout(() => reject(new Error(`${label} timed out`)), timeoutMs);
     });
-    return this.initializeResult;
+    try {
+      return await Promise.race([interrupted, request]);
+    } finally {
+      if (onAbort) signal?.removeEventListener("abort", onAbort);
+      clearTimeout(timer);
+    }
   }
 
   async createSession(
@@ -490,7 +510,7 @@ export class AcpGatewaySession {
     if (params.additionalDirectories?.length) {
       req.additionalDirectories = params.additionalDirectories;
     }
-    const result = await this.connection.agent.request(acp.methods.agent.session.new, req);
+    const result = await this.waitForRequest(this.connection.agent.request(acp.methods.agent.session.new, req), "ACP session creation", 20_000);
     this.sessionId = result.sessionId;
     return result;
   }
@@ -499,11 +519,11 @@ export class AcpGatewaySession {
     if (!this.connection || !this.sessionId) {
       throw new Error("ACP session not created");
     }
-    return await this.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+    return await this.waitForRequest(this.connection.agent.request(acp.methods.agent.session.setConfigOption, {
       sessionId: this.sessionId,
       configId,
       value,
-    });
+    }), "ACP session configuration", 10_000);
   }
 
   async prompt(content: string | acp.ContentBlock[]): Promise<acp.PromptResponse> {
@@ -512,10 +532,10 @@ export class AcpGatewaySession {
     }
     const blocks: acp.ContentBlock[] =
       typeof content === "string" ? [{ type: "text", text: content }] : content;
-    return await this.connection.agent.request(acp.methods.agent.session.prompt, {
+    return await this.waitForRequest(this.connection.agent.request(acp.methods.agent.session.prompt, {
       sessionId: this.sessionId,
       prompt: blocks,
-    });
+    }), "ACP prompt");
   }
 
   async cancel(): Promise<void> {
@@ -526,6 +546,10 @@ export class AcpGatewaySession {
   }
 
   async close(): Promise<void> {
+    this.lifecycle?.abort(new Error("ACP connection closed"));
+    this.lifecycle = null;
+    this.sessionId = null;
+    this.initializeResult = null;
     try {
       this.connection?.close();
     } catch {
@@ -534,7 +558,7 @@ export class AcpGatewaySession {
     this.connection = null;
     const child = this.child;
     this.child = null;
-    if (!child || child.exitCode !== null) return;
+    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
     await new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
         try {

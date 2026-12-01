@@ -1,0 +1,18 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+
+export async function writeFileAtomically(path: string, content: string, mode = 0o600): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  const temp = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temp, content, { flag: "wx", mode });
+    await rename(temp, path);
+  } finally {
+    await rm(temp, { force: true });
+  }
+}
+
+export function writeStateJson(path: string, value: unknown): Promise<void> {
+  return writeFileAtomically(path, JSON.stringify(value, null, 2));
+}

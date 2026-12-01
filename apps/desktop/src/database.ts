@@ -9,13 +9,25 @@ import type {
   ProjectRecord,
   PromptAttachment,
   ProviderId,
+  DingTalkScheduleSource,
+  ScheduledLoomTarget,
   ScheduledTaskInput,
+  ScheduledTaskPermissions,
   ScheduledTaskRecord,
   ScheduledTaskRunRecord,
   SessionRecord,
   TimelineBlock,
   ToolCallItem,
+  UsageDailyPoint,
+  UsageEventInput,
+  UsageModelBreakdown,
+  UsageProviderBreakdown,
+  UsageRange,
+  UsageSource,
+  UsageStatsSummary,
 } from "../../../packages/shared/src/types.js";
+
+import { taskPermissions } from "./task-permissions.js";
 
 export interface MessageSearchHit {
   messageId: string;
@@ -26,6 +38,17 @@ export interface MessageSearchHit {
   role: string;
   snippet: string;
   createdAt: string;
+}
+
+export interface MessageInput {
+  sessionId: string;
+  role: MessageRecord["role"];
+  content: string;
+  thought?: string;
+  toolCalls?: ToolCallItem[];
+  blocks?: TimelineBlock[];
+  attachments?: PromptAttachment[];
+  providerId?: ProviderId | null;
 }
 
 function buildExcerptSnippet(text: string, query: string, maxLen = 110): string {
@@ -150,6 +173,29 @@ export class VeloomDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_tasks_project ON scheduled_tasks(project_id, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_task_runs_task ON scheduled_task_runs(task_id, started_at DESC);
+
+      CREATE TABLE IF NOT EXISTS usage_events (
+        id TEXT PRIMARY KEY,
+        session_id TEXT,
+        project_id TEXT,
+        source TEXT NOT NULL DEFAULT 'chat',
+        provider_id TEXT NOT NULL,
+        model_id TEXT,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        thought_tokens INTEGER NOT NULL DEFAULT 0,
+        cached_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens INTEGER NOT NULL DEFAULT 0,
+        context_used INTEGER NOT NULL DEFAULT 0,
+        context_size INTEGER NOT NULL DEFAULT 0,
+        cost_amount REAL,
+        cost_currency TEXT,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_usage_events_created ON usage_events(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_usage_events_project ON usage_events(project_id, created_at DESC);
     `);
 
     const cols = this.db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>;
@@ -171,6 +217,18 @@ export class VeloomDatabase {
     if (!msgColNames.has("attachments_json")) {
       this.db.exec("ALTER TABLE messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]';");
     }
+
+    const taskColumns = new Set((this.db.prepare("PRAGMA table_info(scheduled_tasks)").all() as Array<{ name: string }>).map((col) => col.name));
+    for (const column of ["permissions_json", "loom_json", "dingtalk_json", "schedule_since", "last_scheduled_at", "collection_cursor", "collection_pending_until"]) {
+      if (!taskColumns.has(column)) this.db.exec(`ALTER TABLE scheduled_tasks ADD COLUMN ${column} TEXT`);
+    }
+    const runColumns = this.db.prepare("PRAGMA table_info(scheduled_task_runs)").all() as Array<{ name: string }>;
+    if (!runColumns.some((col) => col.name === "scheduled_at")) {
+      this.db.exec("ALTER TABLE scheduled_task_runs ADD COLUMN scheduled_at TEXT");
+    }
+    this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_task_run_slot ON scheduled_task_runs(task_id, scheduled_at)");
+    this.db.prepare(`UPDATE scheduled_tasks SET enabled = 0
+      WHERE dingtalk_json IS NULL AND prompt LIKE '使用本机 dws CLI（结合 dingtalk-* 技能）汇总我今天的重点待办、AI 听记摘要与关键群聊结论%'`).run();
 
     this.initFtsIndex();
   }
@@ -564,7 +622,7 @@ export class VeloomDatabase {
   listMessages(sessionId: string): MessageRecord[] {
     const rows = this.db
       .prepare(
-        "SELECT id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC"
+        "SELECT id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC"
       )
       .all(sessionId) as Array<Record<string, string | null>>;
     return rows.map((r) => {
@@ -601,29 +659,32 @@ export class VeloomDatabase {
     });
   }
 
-  deleteMessagesFrom(sessionId: string, messageId: string): MessageRecord | null {
-    const messages = this.listMessages(sessionId);
-    const idx = messages.findIndex((m) => m.id === messageId);
-    if (idx === -1) return null;
-    const toRemove = messages.slice(idx);
-    const delStmt = this.db.prepare("DELETE FROM messages WHERE id = ?");
-    for (const m of toRemove) {
-      delStmt.run(m.id);
-    }
-    this.deleteMessageFtsByIds(toRemove.map((m) => m.id));
-    return messages[idx];
+  replaceTurnFrom(params: {
+    expectedIds: string[];
+    fromIndex: number;
+    user: MessageInput;
+    assistant: MessageInput;
+    acpSessionId?: string;
+  }): MessageRecord {
+    const { expectedIds, fromIndex, user, assistant, acpSessionId } = params;
+    return this.transaction(() => {
+      const current = this.listMessages(user.sessionId);
+      if (current.length !== expectedIds.length || current.some((message, index) => message.id !== expectedIds[index]) ||
+          current[fromIndex]?.role !== "user" || this.getSession(user.sessionId)?.providerId !== user.providerId) {
+        throw new Error("对话已更新，请重新选择要重试的消息");
+      }
+      const discarded = current.slice(fromIndex).map((message) => message.id);
+      const remove = this.db.prepare("DELETE FROM messages WHERE id = ?");
+      for (const id of discarded) remove.run(id);
+      this.deleteMessageFtsByIds(discarded);
+      this.addMessage(user);
+      const saved = this.addMessage(assistant);
+      if (acpSessionId) this.updateSessionAcpId(user.sessionId, acpSessionId);
+      return saved;
+    });
   }
 
-  addMessage(params: {
-    sessionId: string;
-    role: MessageRecord["role"];
-    content: string;
-    thought?: string;
-    toolCalls?: ToolCallItem[];
-    blocks?: TimelineBlock[];
-    attachments?: PromptAttachment[];
-    providerId?: ProviderId | null;
-  }): MessageRecord {
+  addMessage(params: MessageInput): MessageRecord {
     const id = randomUUID();
     const now = new Date().toISOString();
     const thought = params.thought ?? "";
@@ -815,6 +876,14 @@ export class VeloomDatabase {
         return [];
       }
     };
+    const parseRecord = <T,>(raw: unknown): T | null => {
+      try {
+        const parsed: unknown = JSON.parse(String(raw ?? "null"));
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as T : null;
+      } catch {
+        return null;
+      }
+    };
     const lastStatus = r.last_run_status ? String(r.last_run_status) : null;
     return {
       id: String(r.id),
@@ -829,6 +898,13 @@ export class VeloomDatabase {
       mindmapPath: r.mindmap_path ? String(r.mindmap_path) : null,
       docPaths: parseStrArr(r.doc_paths_json),
       externalPaths: parseStrArr(r.external_paths_json),
+      permissions: taskPermissions(parseRecord<ScheduledTaskPermissions>(r.permissions_json)),
+      loom: parseRecord<ScheduledLoomTarget>(r.loom_json),
+      dingtalk: parseRecord<DingTalkScheduleSource>(r.dingtalk_json),
+      scheduleSince: String(r.schedule_since ?? r.updated_at),
+      lastScheduledAt: r.last_scheduled_at ? String(r.last_scheduled_at) : null,
+      collectionCursor: r.collection_cursor ? String(r.collection_cursor) : null,
+      collectionPendingUntil: r.collection_pending_until ? String(r.collection_pending_until) : null,
       lastRunAt: r.last_run_at ? String(r.last_run_at) : null,
       lastRunStatus:
         lastStatus === "running" || lastStatus === "succeeded" || lastStatus === "failed" ? lastStatus : null,
@@ -853,6 +929,7 @@ export class VeloomDatabase {
       providerId: String(r.provider_id) as ProviderId,
       status: status === "succeeded" || status === "failed" ? status : "running",
       startedAt: String(r.started_at),
+      scheduledAt: r.scheduled_at ? String(r.scheduled_at) : null,
       finishedAt: r.finished_at ? String(r.finished_at) : null,
       summary: String(r.summary ?? ""),
       output: String(r.output ?? ""),
@@ -882,7 +959,7 @@ export class VeloomDatabase {
     return r ? this.mapScheduledTask(r) : null;
   }
 
-  upsertScheduledTask(input: ScheduledTaskInput): ScheduledTaskRecord {
+  upsertScheduledTask(input: ScheduledTaskInput, loom: ScheduledLoomTarget | null = null): ScheduledTaskRecord {
     const now = new Date().toISOString();
     const name = input.name.trim();
     const cron = input.cron.trim();
@@ -891,67 +968,45 @@ export class VeloomDatabase {
     if (!cron) throw new Error("触发时间（Cron）不能为空");
     if (!prompt) throw new Error("任务指令不能为空");
 
-    const docPathsJson = JSON.stringify(input.docPaths ?? []);
-    const externalPathsJson = JSON.stringify(input.externalPaths ?? []);
     const existing = input.id ? this.getScheduledTask(input.id) : null;
-
-    if (existing) {
-      this.db
-        .prepare(
-          `UPDATE scheduled_tasks
-           SET name = ?, cron = ?, enabled = ?, provider_id = ?, model_id = ?, thought_level = ?,
-               prompt = ?, mindmap_path = ?, doc_paths_json = ?, external_paths_json = ?, updated_at = ?
-           WHERE id = ?`
-        )
-        .run(
-          name,
-          cron,
-          input.enabled ? 1 : 0,
-          input.providerId,
-          input.modelId ?? null,
-          input.thoughtLevel ?? null,
-          prompt,
-          input.mindmapPath ?? null,
-          docPathsJson,
-          externalPathsJson,
-          now,
-          existing.id
-        );
-      return this.getScheduledTask(existing.id)!;
-    }
-
-    const id = randomUUID();
+    if (input.id && (!existing || existing.projectId !== input.projectId)) throw new Error("定时任务不存在于当前项目");
+    const id = existing?.id ?? randomUUID();
+    const since = existing && existing.cron === cron && existing.enabled === input.enabled ? existing.scheduleSince : now;
+    const sameCollection = JSON.stringify(existing?.dingtalk ?? null) === JSON.stringify(input.dingtalk ?? null) &&
+      JSON.stringify(existing?.loom ?? null) === JSON.stringify(loom);
+    const initialCursor = input.dingtalk ? new Date(Math.floor(Date.now() / 1000) * 1000 - 86_400_000).toISOString() : null;
     this.db
       .prepare(
         `INSERT INTO scheduled_tasks (
-           id, project_id, name, cron, enabled, provider_id, model_id, thought_level,
-           prompt, mindmap_path, doc_paths_json, external_paths_json, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           id, project_id, name, cron, enabled, provider_id, model_id, thought_level, prompt, mindmap_path,
+           doc_paths_json, external_paths_json, permissions_json, loom_json, dingtalk_json, schedule_since,
+           collection_cursor, collection_pending_until, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, cron = excluded.cron, enabled = excluded.enabled,
+           provider_id = excluded.provider_id, model_id = excluded.model_id, thought_level = excluded.thought_level,
+           prompt = excluded.prompt, mindmap_path = excluded.mindmap_path, doc_paths_json = excluded.doc_paths_json,
+           external_paths_json = excluded.external_paths_json, permissions_json = excluded.permissions_json,
+           loom_json = excluded.loom_json, dingtalk_json = excluded.dingtalk_json, schedule_since = excluded.schedule_since,
+           collection_cursor = excluded.collection_cursor, collection_pending_until = excluded.collection_pending_until,
+           updated_at = excluded.updated_at`
       )
-      .run(
-        id,
-        input.projectId,
-        name,
-        cron,
-        input.enabled ? 1 : 0,
-        input.providerId,
-        input.modelId ?? null,
-        input.thoughtLevel ?? null,
-        prompt,
-        input.mindmapPath ?? null,
-        docPathsJson,
-        externalPathsJson,
-        now,
-        now
-      );
+      .run(id, input.projectId, name, cron, input.enabled ? 1 : 0, input.providerId,
+        input.modelId ?? null, input.thoughtLevel ?? null, prompt, input.mindmapPath ?? null,
+        JSON.stringify(input.docPaths ?? []), JSON.stringify(input.externalPaths ?? []),
+        JSON.stringify(taskPermissions(input.permissions)), loom ? JSON.stringify(loom) : null,
+        input.dingtalk ? JSON.stringify(input.dingtalk) : null, since,
+        sameCollection ? existing?.collectionCursor ?? initialCursor : initialCursor,
+        sameCollection ? existing?.collectionPendingUntil ?? null : null,
+        existing?.createdAt ?? now, now);
     return this.getScheduledTask(id)!;
   }
 
   toggleScheduledTask(taskId: string, enabled: boolean): ScheduledTaskRecord {
     const now = new Date().toISOString();
-    this.db
-      .prepare("UPDATE scheduled_tasks SET enabled = ?, updated_at = ? WHERE id = ?")
-      .run(enabled ? 1 : 0, now, taskId);
+    const active = enabled ? 1 : 0;
+    this.db.prepare(`UPDATE scheduled_tasks SET enabled = ?, updated_at = ?,
+      schedule_since = CASE WHEN enabled <> ? THEN ? ELSE schedule_since END WHERE id = ?`)
+      .run(active, now, active, now, taskId);
     const updated = this.getScheduledTask(taskId);
     if (!updated) throw new Error("定时任务不存在");
     return updated;
@@ -961,48 +1016,59 @@ export class VeloomDatabase {
     this.db.prepare("DELETE FROM scheduled_tasks WHERE id = ?").run(taskId);
   }
 
-  createTaskRun(task: ScheduledTaskRecord): ScheduledTaskRunRecord {
-    const id = randomUUID();
-    const now = new Date().toISOString();
-    this.db
-      .prepare(
-        `INSERT INTO scheduled_task_runs (id, task_id, project_id, provider_id, status, started_at, summary, output, blocks_json)
-         VALUES (?, ?, ?, ?, 'running', ?, '正在执行…', '', '[]')`
-      )
-      .run(id, task.id, task.projectId, task.providerId, now);
-    this.db
-      .prepare("UPDATE scheduled_tasks SET last_run_at = ?, last_run_status = 'running' WHERE id = ?")
-      .run(now, task.id);
-    const row = this.db.prepare("SELECT * FROM scheduled_task_runs WHERE id = ?").get(id) as Record<string, unknown>;
-    return this.mapTaskRun(row);
+  createTaskRun(task: ScheduledTaskRecord, scheduledAt: string | null, pendingUntil: string | null): ScheduledTaskRunRecord | null {
+    return this.transaction(() => {
+      const current = this.getScheduledTask(task.id);
+      if (!current || (scheduledAt && (!current.enabled || scheduledAt <= current.scheduleSince ||
+          (current.lastScheduledAt && scheduledAt <= current.lastScheduledAt)))) return null;
+      if (this.db.prepare("SELECT 1 FROM scheduled_task_runs WHERE task_id = ? AND status = 'running'").get(task.id)) return null;
+      const id = randomUUID();
+      const now = new Date().toISOString();
+      this.db.prepare(`INSERT INTO scheduled_task_runs
+          (id, task_id, project_id, provider_id, status, started_at, scheduled_at, summary)
+          VALUES (?, ?, ?, ?, 'running', ?, ?, '正在执行…')`)
+        .run(id, task.id, task.projectId, task.providerId, now, scheduledAt);
+      this.db.prepare(`UPDATE scheduled_tasks SET last_run_at = ?, last_run_status = 'running',
+          last_scheduled_at = COALESCE(?, last_scheduled_at), collection_pending_until = COALESCE(?, collection_pending_until)
+          WHERE id = ?`).run(now, scheduledAt, pendingUntil, task.id);
+      return this.getTaskRun(id);
+    });
+  }
+
+  recoverInterruptedTaskRuns(): void {
+    this.transaction(() => {
+      const error = "应用退出时任务尚未完成";
+      const now = new Date().toISOString();
+      this.db.prepare(`UPDATE scheduled_tasks SET last_run_status = 'failed', last_run_at = ? WHERE id IN
+        (SELECT task_id FROM scheduled_task_runs WHERE status = 'running')`).run(now);
+      this.db.prepare(`UPDATE scheduled_task_runs SET status = 'failed', finished_at = ?, summary = ?, error = ?
+        WHERE status = 'running'`).run(now, error, error);
+    });
+  }
+
+  private getTaskRun(id: string): ScheduledTaskRunRecord | null {
+    const row = this.db.prepare("SELECT * FROM scheduled_task_runs WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+    return row ? this.mapTaskRun(row) : null;
   }
 
   finishTaskRun(
     runId: string,
     taskId: string,
-    patch: { status: "succeeded" | "failed"; summary: string; output: string; blocks?: TimelineBlock[]; error?: string | null }
-  ): ScheduledTaskRunRecord {
-    const finishedAt = new Date().toISOString();
-    this.db
-      .prepare(
-        `UPDATE scheduled_task_runs
-         SET status = ?, finished_at = ?, summary = ?, output = ?, blocks_json = ?, error = ?
-         WHERE id = ?`
-      )
-      .run(
-        patch.status,
-        finishedAt,
-        patch.summary,
-        patch.output,
-        JSON.stringify(patch.blocks ?? []),
-        patch.error ?? null,
-        runId
-      );
-    this.db
-      .prepare("UPDATE scheduled_tasks SET last_run_at = ?, last_run_status = ? WHERE id = ?")
-      .run(finishedAt, patch.status, taskId);
-    const row = this.db.prepare("SELECT * FROM scheduled_task_runs WHERE id = ?").get(runId) as Record<string, unknown>;
-    return this.mapTaskRun(row);
+    patch: { status: "succeeded" | "failed"; summary: string; output: string; blocks?: TimelineBlock[]; error?: string; collectionCursor?: string }
+  ): ScheduledTaskRunRecord | null {
+    return this.transaction(() => {
+      const finishedAt = new Date().toISOString();
+      const result = this.db.prepare(`UPDATE scheduled_task_runs
+        SET status = ?, finished_at = ?, summary = ?, output = ?, blocks_json = ?, error = ?
+        WHERE id = ? AND task_id = ? AND status = 'running'`)
+        .run(patch.status, finishedAt, patch.summary, patch.output, JSON.stringify(patch.blocks ?? []), patch.error ?? null, runId, taskId);
+      if (result.changes === 0) return null;
+      this.db.prepare(`UPDATE scheduled_tasks SET last_run_at = ?, last_run_status = ?,
+        collection_cursor = COALESCE(?, collection_cursor),
+        collection_pending_until = CASE WHEN ? IS NOT NULL THEN NULL ELSE collection_pending_until END
+        WHERE id = ?`).run(finishedAt, patch.status, patch.collectionCursor ?? null, patch.collectionCursor ?? null, taskId);
+      return this.getTaskRun(runId);
+    });
   }
 
   listTaskRuns(taskId: string, limit = 20): ScheduledTaskRunRecord[] {
@@ -1027,6 +1093,372 @@ export class VeloomDatabase {
       ...this.mapTaskRun(r),
       taskName: r.task_name ? String(r.task_name) : "已删除任务",
     }));
+  }
+
+  recordUsageEvent(input: UsageEventInput, createdAtOverride?: string): string {
+    const id = randomUUID();
+    const createdAt = createdAtOverride ?? new Date().toISOString();
+    const safeInt = (n?: number | null): number =>
+      typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+    const inputTokens = safeInt(input.inputTokens);
+    const outputTokens = safeInt(input.outputTokens);
+    const thoughtTokens = safeInt(input.thoughtTokens);
+    const cachedTokens = safeInt(input.cachedTokens);
+    const computedTotal = inputTokens + outputTokens + thoughtTokens;
+    const totalTokens = Math.max(safeInt(input.totalTokens), computedTotal);
+    const contextUsed = safeInt(input.contextUsed);
+    const contextSize = safeInt(input.contextSize);
+    const durationMs = safeInt(input.durationMs);
+    const costAmount =
+      typeof input.costAmount === "number" && Number.isFinite(input.costAmount) && input.costAmount >= 0
+        ? input.costAmount
+        : null;
+    const costCurrency = costAmount !== null ? (input.costCurrency?.trim() || "USD") : null;
+
+    this.db
+      .prepare(
+        `INSERT INTO usage_events (
+           id, session_id, project_id, source, provider_id, model_id,
+           input_tokens, output_tokens, thought_tokens, cached_tokens, total_tokens,
+           context_used, context_size, cost_amount, cost_currency, duration_ms, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.sessionId ?? null,
+        input.projectId ?? null,
+        input.source === "schedule" ? "schedule" : "chat",
+        input.providerId,
+        input.modelId?.trim() || null,
+        inputTokens,
+        outputTokens,
+        thoughtTokens,
+        cachedTokens,
+        totalTokens,
+        contextUsed,
+        contextSize,
+        costAmount,
+        costCurrency,
+        durationMs,
+        createdAt
+      );
+    return id;
+  }
+
+  getUsageStats(range: UsageRange, projectId?: string | null): UsageStatsSummary {
+    const now = new Date();
+    const localDayStart = (daysBack: number): Date =>
+      new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysBack, 0, 0, 0, 0);
+    const formatLocalDate = (d: Date): string => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    };
+
+    const daysSpan = range === "today" ? 1 : range === "7d" ? 7 : range === "30d" ? 30 : 0;
+    const sinceIso = daysSpan > 0 ? localDayStart(daysSpan - 1).toISOString() : null;
+
+    const whereParts: string[] = [];
+    const params: Array<string | number> = [];
+    if (sinceIso) {
+      whereParts.push("created_at >= ?");
+      params.push(sinceIso);
+    }
+    if (projectId) {
+      whereParts.push("project_id = ?");
+      params.push(projectId);
+    }
+    const whereClause = whereParts.length > 0 ? `WHERE ${whereParts.join(" AND ")}` : "";
+
+    const rows = this.db
+      .prepare(
+        `SELECT id, session_id, project_id, source, provider_id, model_id,
+                input_tokens, output_tokens, thought_tokens, cached_tokens, total_tokens,
+                context_used, context_size, cost_amount, cost_currency, duration_ms, created_at
+         FROM usage_events
+         ${whereClause}
+         ORDER BY created_at DESC`
+      )
+      .all(...params) as Array<Record<string, unknown>>;
+
+    const totals = {
+      turns: 0,
+      chatTurns: 0,
+      scheduleRuns: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      thoughtTokens: 0,
+      cachedTokens: 0,
+      totalTokens: 0,
+      maxContextUsed: 0,
+      maxContextSize: 0,
+      costAmount: 0,
+      costCurrency: null as string | null,
+      avgDurationMs: 0,
+    };
+    const cliOnlyTotals = {
+      turns: 0,
+      totalTokens: 0,
+      costAmount: 0,
+    };
+    let totalDurationMs = 0;
+
+    const providerMap = new Map<
+      ProviderId,
+      UsageProviderBreakdown & { _durationSum: number }
+    >();
+    const modelMap = new Map<string, UsageModelBreakdown>();
+    const dailyMap = new Map<string, UsageDailyPoint>();
+
+    if (daysSpan > 0) {
+      for (let i = daysSpan - 1; i >= 0; i -= 1) {
+        const key = formatLocalDate(localDayStart(i));
+        dailyMap.set(key, {
+          date: key,
+          turns: 0,
+          scheduleRuns: 0,
+          totalTokens: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          costAmount: 0,
+        });
+      }
+    }
+
+    for (const r of rows) {
+      const providerId = String(r.provider_id) as ProviderId;
+      const isApi = providerId.startsWith("api:");
+      const source: UsageSource = String(r.source) === "schedule" ? "schedule" : "chat";
+      const modelId = r.model_id ? String(r.model_id) : "默认模型";
+      const inputTokens = Number(r.input_tokens ?? 0);
+      const outputTokens = Number(r.output_tokens ?? 0);
+      const thoughtTokens = Number(r.thought_tokens ?? 0);
+      const cachedTokens = Number(r.cached_tokens ?? 0);
+      const totalTokens = Number(r.total_tokens ?? 0);
+      const contextUsed = Number(r.context_used ?? 0);
+      const contextSize = Number(r.context_size ?? 0);
+      const costAmount = r.cost_amount != null ? Number(r.cost_amount) : 0;
+      const costCurrency = r.cost_currency ? String(r.cost_currency) : null;
+      const durationMs = Number(r.duration_ms ?? 0);
+      const createdAt = String(r.created_at);
+
+      totals.turns += 1;
+      if (source === "schedule") totals.scheduleRuns += 1;
+      else totals.chatTurns += 1;
+      totals.inputTokens += inputTokens;
+      totals.outputTokens += outputTokens;
+      totals.thoughtTokens += thoughtTokens;
+      totals.cachedTokens += cachedTokens;
+      totals.totalTokens += totalTokens;
+      if (contextUsed > totals.maxContextUsed) {
+        totals.maxContextUsed = contextUsed;
+        totals.maxContextSize = contextSize;
+      }
+      if (costAmount > 0) {
+        totals.costAmount += costAmount;
+        if (!totals.costCurrency && costCurrency) totals.costCurrency = costCurrency;
+      }
+      totalDurationMs += durationMs;
+
+      if (!isApi) {
+        cliOnlyTotals.turns += 1;
+        cliOnlyTotals.totalTokens += totalTokens;
+        cliOnlyTotals.costAmount += costAmount;
+      }
+
+      const pItem = providerMap.get(providerId) ?? {
+        providerId,
+        kind: isApi ? "api" : "acp",
+        turns: 0,
+        scheduleRuns: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        thoughtTokens: 0,
+        cachedTokens: 0,
+        totalTokens: 0,
+        maxContextUsed: 0,
+        maxContextSize: 0,
+        costAmount: 0,
+        costCurrency: null,
+        avgDurationMs: 0,
+        lastUsedAt: null,
+        _durationSum: 0,
+      };
+      pItem.turns += 1;
+      if (source === "schedule") pItem.scheduleRuns += 1;
+      pItem.inputTokens += inputTokens;
+      pItem.outputTokens += outputTokens;
+      pItem.thoughtTokens += thoughtTokens;
+      pItem.cachedTokens += cachedTokens;
+      pItem.totalTokens += totalTokens;
+      if (contextUsed > pItem.maxContextUsed) {
+        pItem.maxContextUsed = contextUsed;
+        pItem.maxContextSize = contextSize;
+      }
+      pItem.costAmount += costAmount;
+      if (!pItem.costCurrency && costCurrency) pItem.costCurrency = costCurrency;
+      pItem._durationSum += durationMs;
+      if (!pItem.lastUsedAt || createdAt > pItem.lastUsedAt) pItem.lastUsedAt = createdAt;
+      providerMap.set(providerId, pItem);
+
+      const mKey = `${providerId}::${modelId}`;
+      const mItem = modelMap.get(mKey) ?? {
+        providerId,
+        modelId,
+        turns: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        costAmount: 0,
+        costCurrency: null,
+        lastUsedAt: null,
+      };
+      mItem.turns += 1;
+      mItem.inputTokens += inputTokens;
+      mItem.outputTokens += outputTokens;
+      mItem.totalTokens += totalTokens;
+      mItem.costAmount += costAmount;
+      if (!mItem.costCurrency && costCurrency) mItem.costCurrency = costCurrency;
+      if (!mItem.lastUsedAt || createdAt > mItem.lastUsedAt) mItem.lastUsedAt = createdAt;
+      modelMap.set(mKey, mItem);
+
+      const dt = new Date(createdAt);
+      const dayKey = Number.isNaN(dt.getTime()) ? createdAt.slice(0, 10) : formatLocalDate(dt);
+      const dItem = dailyMap.get(dayKey) ?? {
+        date: dayKey,
+        turns: 0,
+        scheduleRuns: 0,
+        totalTokens: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        costAmount: 0,
+      };
+      dItem.turns += 1;
+      if (source === "schedule") dItem.scheduleRuns += 1;
+      dItem.totalTokens += totalTokens;
+      dItem.inputTokens += inputTokens;
+      dItem.outputTokens += outputTokens;
+      dItem.costAmount += costAmount;
+      dailyMap.set(dayKey, dItem);
+    }
+
+    totals.avgDurationMs = totals.turns > 0 ? Math.round(totalDurationMs / totals.turns) : 0;
+
+    // Local SQLite historical activity metrics (sessions, messages, scheduled runs)
+    const sessWhere: string[] = [];
+    const sessParams: Array<string> = [];
+    if (sinceIso) {
+      sessWhere.push("created_at >= ?");
+      sessParams.push(sinceIso);
+    }
+    if (projectId) {
+      sessWhere.push("project_id = ?");
+      sessParams.push(projectId);
+    }
+    const sessRow = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM sessions ${sessWhere.length ? `WHERE ${sessWhere.join(" AND ")}` : ""}`)
+      .get(...sessParams) as { cnt: number };
+
+    const msgWhere: string[] = [];
+    const msgParams: Array<string> = [];
+    if (sinceIso) {
+      msgWhere.push("m.created_at >= ?");
+      msgParams.push(sinceIso);
+    }
+    if (projectId) {
+      msgWhere.push("s.project_id = ?");
+      msgParams.push(projectId);
+    }
+    const msgRow = this.db
+      .prepare(
+        `SELECT COUNT(*) AS total_cnt,
+                SUM(CASE WHEN m.role = 'assistant' THEN 1 ELSE 0 END) AS assistant_cnt
+         FROM messages m
+         JOIN sessions s ON s.id = m.session_id
+         ${msgWhere.length ? `WHERE ${msgWhere.join(" AND ")}` : ""}`
+      )
+      .get(...msgParams) as { total_cnt: number; assistant_cnt: number | null };
+
+    const runWhere: string[] = [];
+    const runParams: Array<string> = [];
+    if (sinceIso) {
+      runWhere.push("started_at >= ?");
+      runParams.push(sinceIso);
+    }
+    if (projectId) {
+      runWhere.push("project_id = ?");
+      runParams.push(projectId);
+    }
+    const runRow = this.db
+      .prepare(
+        `SELECT COUNT(*) AS total_cnt,
+                SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) AS ok_cnt,
+                SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS fail_cnt
+         FROM scheduled_task_runs
+         ${runWhere.length ? `WHERE ${runWhere.join(" AND ")}` : ""}`
+      )
+      .get(...runParams) as { total_cnt: number; ok_cnt: number | null; fail_cnt: number | null };
+
+    const byProvider: UsageProviderBreakdown[] = Array.from(providerMap.values())
+      .map(({ _durationSum, ...item }) => ({
+        ...item,
+        avgDurationMs: item.turns > 0 ? Math.round(_durationSum / item.turns) : 0,
+      }))
+      .sort((a, b) => b.totalTokens - a.totalTokens || b.turns - a.turns);
+
+    const byModel = Array.from(modelMap.values()).sort(
+      (a, b) => b.totalTokens - a.totalTokens || b.turns - a.turns
+    );
+
+    const daily = Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+
+    const recentEvents = rows.slice(0, 30).map((r) => ({
+      id: String(r.id),
+      source: (String(r.source) === "schedule" ? "schedule" : "chat") as UsageSource,
+      providerId: String(r.provider_id) as ProviderId,
+      modelId: r.model_id ? String(r.model_id) : null,
+      inputTokens: Number(r.input_tokens ?? 0),
+      outputTokens: Number(r.output_tokens ?? 0),
+      totalTokens: Number(r.total_tokens ?? 0),
+      contextUsed: Number(r.context_used ?? 0),
+      contextSize: Number(r.context_size ?? 0),
+      costAmount: r.cost_amount != null ? Number(r.cost_amount) : null,
+      costCurrency: r.cost_currency ? String(r.cost_currency) : null,
+      durationMs: Number(r.duration_ms ?? 0),
+      createdAt: String(r.created_at),
+    }));
+
+    return {
+      range,
+      projectId: projectId ?? null,
+      totals,
+      cliOnlyTotals,
+      localActivity: {
+        totalSessions: Number(sessRow?.cnt ?? 0),
+        totalMessages: Number(msgRow?.total_cnt ?? 0),
+        assistantMessages: Number(msgRow?.assistant_cnt ?? 0),
+        totalScheduledRuns: Number(runRow?.total_cnt ?? 0),
+        succeededScheduledRuns: Number(runRow?.ok_cnt ?? 0),
+        failedScheduledRuns: Number(runRow?.fail_cnt ?? 0),
+      },
+      byProvider,
+      byModel,
+      daily,
+      recentEvents,
+    };
+  }
+
+  private transaction<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   close(): void {

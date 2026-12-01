@@ -1,13 +1,21 @@
 import { randomUUID } from "node:crypto";
-import { cp, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { writeStateJson } from "../../shared/src/state-files.js";
+import { isMissingFile } from "../../shared/src/project-files.js";
 import type {
   ApiProviderProfile,
+  AppPreferences,
+  AppPreferencesPatch,
+  CliOverrideConfig,
+  CliPluginCreateInput,
   LoomProfile,
   LoomRegistryState,
   McpServerConfig,
   PermissionPolicy,
+  PluginCapability,
+  PluginCliConfig,
   PluginManifest,
   SkillInfo,
 } from "../../shared/src/types.js";
@@ -39,6 +47,7 @@ interface RawPluginJson {
   category?: "memory" | "connector" | "workspace" | "external";
   defaultEnabled?: boolean;
   settings?: Record<string, string>;
+  cli?: PluginCliConfig;
   skills?: string[];
   mcpServers?: unknown[];
 }
@@ -112,6 +121,117 @@ export interface SecretCodec {
 }
 
 const ENCRYPTED_PREFIX = "enc:v1:";
+const configWrites = new Map<string, Promise<unknown>>();
+
+async function readJson<T>(filePath: string): Promise<T | null> {
+  try {
+    return JSON.parse(await readFile(filePath, "utf8")) as T;
+  } catch (error) {
+    if (isMissingFile(error)) return null;
+    throw error;
+  }
+}
+
+function parsePluginMcpServers(plugin: PluginManifest, manifest: RawPluginJson): McpServerConfig[] {
+  const servers = new Map<string, McpServerConfig>();
+  for (const definition of Array.isArray(manifest.mcpServers) ? manifest.mcpServers : []) {
+    if (!definition || typeof definition !== "object") continue;
+    const entry = definition as Partial<McpServerConfig>;
+    const key = typeof entry.id === "string" ? entry.id.trim() : typeof entry.name === "string" ? entry.name.trim() : "";
+    if (!key) continue;
+    const name = typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : key;
+    const transport = entry.transport ?? (entry.url ? "http" : "stdio");
+    const command = typeof entry.command === "string" ? entry.command.trim() : "";
+    const url = typeof entry.url === "string" ? entry.url.trim() : "";
+    if (transport === "stdio" ? !command : transport !== "http" || !/^https?:\/\//i.test(url)) continue;
+    const id = `plugin:${plugin.id}:${key}`;
+    servers.set(id, {
+      id,
+      name: `${plugin.id}/${name}`,
+      transport,
+      command: command.startsWith("./") ? resolve(dirname(plugin.path), command) : command || undefined,
+      args: Array.isArray(entry.args) ? entry.args.filter((arg): arg is string => typeof arg === "string") : [],
+      url: url || undefined,
+      env: entry.env && typeof entry.env === "object" && !Array.isArray(entry.env)
+        ? Object.fromEntries(Object.entries(entry.env).filter(([, value]) => typeof value === "string"))
+        : undefined,
+      enabled: entry.enabled !== false,
+      source: "plugin",
+    });
+  }
+  return [...servers.values()];
+}
+
+export const DEFAULT_APP_PREFERENCES: AppPreferences = {
+  theme: "system",
+  contentFontSize: 14,
+  codeFontSize: 12,
+  enterKeyMode: "enter",
+  defaultProviderId: null,
+  defaultModelId: null,
+  defaultThoughtLevel: null,
+  proxy: {
+    mode: "system",
+    url: "",
+    bypass: "localhost,127.0.0.1,::1",
+  },
+  closeBehavior: "tray",
+  openAtLogin: false,
+  notifications: {
+    chatCompletedInBackground: true,
+    scheduleCompleted: true,
+    permissionNeededInBackground: true,
+  },
+  cliOverrides: {},
+};
+
+function sanitizePreferences(raw: Partial<AppPreferences> | null | undefined): AppPreferences {
+  const theme = raw?.theme === "light" || raw?.theme === "dark" || raw?.theme === "system" ? raw.theme : "system";
+  const contentFontSize = [13, 14, 15, 16].includes(Number(raw?.contentFontSize)) ? Number(raw?.contentFontSize) : 14;
+  const codeFontSize = [11, 12, 13, 14].includes(Number(raw?.codeFontSize)) ? Number(raw?.codeFontSize) : 12;
+  const enterKeyMode = raw?.enterKeyMode === "cmd_enter" ? "cmd_enter" : "enter";
+  const closeBehavior = raw?.closeBehavior === "quit" ? "quit" : "tray";
+  const proxyMode =
+    raw?.proxy?.mode === "manual" || raw?.proxy?.mode === "direct" || raw?.proxy?.mode === "system"
+      ? raw.proxy.mode
+      : "system";
+  const cliOverrides: Record<string, CliOverrideConfig> = {};
+  if (raw?.cliOverrides && typeof raw.cliOverrides === "object") {
+    for (const [k, v] of Object.entries(raw.cliOverrides)) {
+      if (!v || typeof v !== "object") continue;
+      const trimmedPath = typeof v.cliPath === "string" ? v.cliPath.trim() : "";
+      if (trimmedPath) {
+        cliOverrides[k] = { cliPath: trimmedPath };
+      }
+    }
+  }
+  return {
+    theme,
+    contentFontSize,
+    codeFontSize,
+    enterKeyMode,
+    defaultProviderId: typeof raw?.defaultProviderId === "string" && raw.defaultProviderId.trim() ? (raw.defaultProviderId.trim() as AppPreferences["defaultProviderId"]) : null,
+    defaultModelId: typeof raw?.defaultModelId === "string" && raw.defaultModelId.trim() ? raw.defaultModelId.trim() : null,
+    defaultThoughtLevel:
+      typeof raw?.defaultThoughtLevel === "string" && raw.defaultThoughtLevel.trim() ? raw.defaultThoughtLevel.trim() : null,
+    proxy: {
+      mode: proxyMode,
+      url: typeof raw?.proxy?.url === "string" ? raw.proxy.url.trim() : "",
+      bypass:
+        typeof raw?.proxy?.bypass === "string"
+          ? raw.proxy.bypass.trim()
+          : DEFAULT_APP_PREFERENCES.proxy.bypass,
+    },
+    closeBehavior,
+    openAtLogin: Boolean(raw?.openAtLogin),
+    notifications: {
+      chatCompletedInBackground: raw?.notifications?.chatCompletedInBackground !== false,
+      scheduleCompleted: raw?.notifications?.scheduleCompleted !== false,
+      permissionNeededInBackground: raw?.notifications?.permissionNeededInBackground !== false,
+    },
+    cliOverrides,
+  };
+}
 
 export class ConfigStore {
   private readonly configDir: string;
@@ -120,17 +240,19 @@ export class ConfigStore {
   private readonly pluginStatePath: string;
   private readonly loomRegistryPath: string;
   private readonly permissionPolicyPath: string;
+  private readonly preferencesPath: string;
   private readonly apiProvidersPath: string;
   private readonly secretCodec?: SecretCodec;
 
   constructor(configDir: string, bundledPluginsDir: string, secretCodec?: SecretCodec) {
-    this.configDir = configDir;
+    this.configDir = resolve(configDir);
     this.bundledPluginsDir = bundledPluginsDir;
     this.secretCodec = secretCodec;
     this.mcpFilePath = join(configDir, "mcp.json");
     this.pluginStatePath = join(configDir, "plugins.state.json");
     this.loomRegistryPath = join(configDir, "looms.json");
     this.permissionPolicyPath = join(configDir, "permission-policy.json");
+    this.preferencesPath = join(configDir, "preferences.json");
     this.apiProvidersPath = join(configDir, "api-providers.json");
   }
 
@@ -179,22 +301,21 @@ export class ConfigStore {
     return { decrypted: out, hadPlaintext };
   }
 
-  private async ensureDir(): Promise<void> {
-    await mkdir(this.configDir, { recursive: true });
+  private serialize<T>(operation: () => Promise<T>): Promise<T> {
+    const previous = configWrites.get(this.configDir) ?? Promise.resolve();
+    const result = previous.catch(() => {}).then(operation);
+    configWrites.set(this.configDir, result);
+    return result.finally(() => {
+      if (configWrites.get(this.configDir) === result) configWrites.delete(this.configDir);
+    });
   }
 
   private async readMcpFile(): Promise<PersistedMcpFile> {
-    try {
-      const raw = await readFile(this.mcpFilePath, "utf8");
-      const parsed = JSON.parse(raw) as PersistedMcpFile;
-      return { mcpServers: parsed.mcpServers ?? {} };
-    } catch {
-      return { mcpServers: {} };
-    }
+    const parsed = await readJson<PersistedMcpFile>(this.mcpFilePath);
+    return { mcpServers: parsed?.mcpServers ?? {} };
   }
 
   private async writeMcpFile(data: PersistedMcpFile): Promise<void> {
-    await this.ensureDir();
     const encryptedServers: PersistedMcpFile["mcpServers"] = {};
     for (const [key, cfg] of Object.entries(data.mcpServers)) {
       encryptedServers[key] = {
@@ -202,35 +323,28 @@ export class ConfigStore {
         ...(cfg.env && Object.keys(cfg.env).length ? { env: this.encryptRecord(cfg.env) } : {}),
       };
     }
-    await writeFile(this.mcpFilePath, JSON.stringify({ mcpServers: encryptedServers }, null, 2), {
-      encoding: "utf8",
-      mode: 0o600,
-    });
+    await writeStateJson(this.mcpFilePath, { mcpServers: encryptedServers });
   }
 
   private async readPluginState(): Promise<PersistedPluginState> {
-    try {
-      const raw = await readFile(this.pluginStatePath, "utf8");
-      const parsed = JSON.parse(raw) as PersistedPluginState;
-      return { enabled: parsed.enabled ?? {}, settings: parsed.settings ?? {} };
-    } catch {
-      return { enabled: {}, settings: {} };
-    }
+    const parsed = await readJson<PersistedPluginState>(this.pluginStatePath);
+    return { enabled: parsed?.enabled ?? {}, settings: parsed?.settings ?? {} };
   }
 
   private async writePluginState(state: PersistedPluginState): Promise<void> {
-    await this.ensureDir();
-    await writeFile(this.pluginStatePath, JSON.stringify(state, null, 2), "utf8");
+    await writeStateJson(this.pluginStatePath, state);
   }
 
-  async listMcpServers(): Promise<McpServerConfig[]> {
+  listMcpServers(): Promise<McpServerConfig[]> {
+    return this.serialize(() => this.readRegisteredMcpServers());
+  }
+
+  private async readRegisteredMcpServers(): Promise<McpServerConfig[]> {
     const file = await this.readMcpFile();
     let needsMigration = false;
-    const decryptedServers: PersistedMcpFile["mcpServers"] = {};
-    const list = Object.entries(file.mcpServers).map(([id, cfg]) => {
+    const list: McpServerConfig[] = Object.entries(file.mcpServers).map(([id, cfg]) => {
       const { decrypted, hadPlaintext } = this.decryptRecord(cfg.env);
       if (hadPlaintext && this.isKeychainEncryptionActive()) needsMigration = true;
-      decryptedServers[id] = { ...cfg, ...(decrypted ? { env: decrypted } : {}) };
       return {
         id,
         name: id,
@@ -240,45 +354,55 @@ export class ConfigStore {
         url: cfg.url,
         env: decrypted ?? {},
         enabled: cfg.enabled !== false,
-        source: "user" as const,
+        source: "user",
       };
     });
-    if (needsMigration) {
-      await this.writeMcpFile({ mcpServers: decryptedServers }).catch(() => {});
+    if (needsMigration) await this.writeMcpFile(file).catch(() => {});
+    const plugins = await this.listPlugins();
+    for (const plugin of plugins) {
+      if (!plugin.enabled || !plugin.mcpServersCount) continue;
+      const raw = await readJson<RawPluginJson>(plugin.path);
+      if (raw) list.push(...parsePluginMcpServers(plugin, raw).filter((server) => server.enabled));
     }
     return list;
   }
 
   async upsertMcpServer(server: Omit<McpServerConfig, "source">): Promise<McpServerConfig[]> {
-    const file = await this.readMcpFile();
-    const key = server.id.trim() || server.name.trim();
-    if (!key) throw new Error("MCP Server 名称不能为空");
-    file.mcpServers[key] = {
-      transport: server.transport,
-      ...(server.transport === "stdio"
-        ? { command: server.command ?? "", args: server.args ?? [] }
-        : { url: server.url ?? "" }),
-      ...(server.env && Object.keys(server.env).length ? { env: server.env } : {}),
-      enabled: server.enabled,
-    };
-    await this.writeMcpFile(file);
-    return this.listMcpServers();
+    return this.serialize(async () => {
+      const file = await this.readMcpFile();
+      const key = server.id.trim() || server.name.trim();
+      if (!key) throw new Error("MCP Server 名称不能为空");
+      file.mcpServers[key] = {
+        transport: server.transport,
+        ...(server.transport === "stdio"
+          ? { command: server.command ?? "", args: server.args ?? [] }
+          : { url: server.url ?? "" }),
+        ...(server.env && Object.keys(server.env).length ? { env: server.env } : {}),
+        enabled: server.enabled,
+      };
+      await this.writeMcpFile(file);
+      return this.readRegisteredMcpServers();
+    });
   }
 
   async deleteMcpServer(id: string): Promise<McpServerConfig[]> {
-    const file = await this.readMcpFile();
-    delete file.mcpServers[id];
-    await this.writeMcpFile(file);
-    return this.listMcpServers();
+    return this.serialize(async () => {
+      const file = await this.readMcpFile();
+      delete file.mcpServers[id];
+      await this.writeMcpFile(file);
+      return this.readRegisteredMcpServers();
+    });
   }
 
   async toggleMcpServer(id: string, enabled: boolean): Promise<McpServerConfig[]> {
-    const file = await this.readMcpFile();
-    if (file.mcpServers[id]) {
-      file.mcpServers[id].enabled = enabled;
-      await this.writeMcpFile(file);
-    }
-    return this.listMcpServers();
+    return this.serialize(async () => {
+      const file = await this.readMcpFile();
+      if (file.mcpServers[id]) {
+        file.mcpServers[id].enabled = enabled;
+        await this.writeMcpFile(file);
+      }
+      return this.readRegisteredMcpServers();
+    });
   }
 
   async listPlugins(): Promise<PluginManifest[]> {
@@ -293,7 +417,19 @@ export class ConfigStore {
         if (!raw.id || !raw.name) return null;
         const enabled = state.enabled[raw.id] ?? Boolean(raw.defaultEnabled);
         const mergedSettings = { ...(raw.settings ?? {}), ...(state.settings[raw.id] ?? {}) };
-        return {
+        const scannedSkills = await scanSkillsDir(join(dirname(filePath), "skills"), "plugin");
+        const cliConfig: PluginCliConfig | undefined = raw.cli?.command
+          ? {
+              command: raw.cli.command.trim(),
+              versionArgs: Array.isArray(raw.cli.versionArgs)
+                ? raw.cli.versionArgs.filter((a): a is string => typeof a === "string")
+                : undefined,
+              hint: typeof raw.cli.hint === "string" ? raw.cli.hint : undefined,
+            }
+          : mergedSettings.cliCommand?.trim()
+            ? { command: mergedSettings.cliCommand.trim() }
+            : undefined;
+        const baseManifest: PluginManifest = {
           id: raw.id,
           name: raw.name,
           version: raw.version ?? "0.1.0",
@@ -303,8 +439,22 @@ export class ConfigStore {
           category: raw.category ?? (bundled ? "workspace" : "external"),
           path: filePath,
           settings: mergedSettings,
-          skillsCount: raw.skills?.length ?? 0,
+          skillsCount: Math.max(scannedSkills.length, raw.skills?.length ?? 0),
           mcpServersCount: raw.mcpServers?.length ?? 0,
+        };
+        const parsedMcp = parsePluginMcpServers(baseManifest, raw);
+        const capabilities: PluginCapability[] = [];
+        if (baseManifest.skillsCount > 0 || scannedSkills.length > 0) capabilities.push("skill");
+        if (parsedMcp.length > 0 || raw.id === "veloom.context-loom") capabilities.push("mcp");
+        if (cliConfig) capabilities.push("cli");
+        return {
+          ...baseManifest,
+          mcpServersCount: parsedMcp.length,
+          capabilities,
+          cli: cliConfig,
+          skills: scannedSkills,
+          mcpServers: parsedMcp,
+          removable: !bundled,
         };
       } catch {
         return null;
@@ -315,21 +465,31 @@ export class ConfigStore {
       ...bundledFiles.map((f) => loadOne(f, true)),
       ...userFiles.map((f) => loadOne(f, false)),
     ]);
-    return all.filter((item): item is PluginManifest => item !== null);
+    const unique = new Map<string, PluginManifest>();
+    for (const plugin of all) {
+      if (plugin && !unique.has(plugin.id)) unique.set(plugin.id, plugin);
+    }
+    return [...unique.values()];
   }
 
   async togglePlugin(id: string, enabled: boolean): Promise<PluginManifest[]> {
-    const state = await this.readPluginState();
-    state.enabled[id] = enabled;
-    await this.writePluginState(state);
-    return this.listPlugins();
+    return this.serialize(async () => {
+      const state = await this.readPluginState();
+      state.enabled[id] = enabled;
+      await this.writePluginState(state);
+      return this.listPlugins();
+    });
   }
 
   async updatePluginSetting(id: string, key: string, value: string): Promise<PluginManifest[]> {
+    await this.serialize(() => this.writePluginSetting(id, key, value));
+    return this.listPlugins();
+  }
+
+  private async writePluginSetting(id: string, key: string, value: string): Promise<void> {
     const state = await this.readPluginState();
     state.settings[id] = { ...(state.settings[id] ?? {}), [key]: value };
     await this.writePluginState(state);
-    return this.listPlugins();
   }
 
   async listSkills(projectPath?: string): Promise<SkillInfo[]> {
@@ -361,10 +521,13 @@ export class ConfigStore {
     return merged.sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  async getLoomRegistry(defaultDir = "~/Documents/VeloomLoom"): Promise<LoomRegistryState> {
-    try {
-      const raw = await readFile(this.loomRegistryPath, "utf8");
-      const parsed = JSON.parse(raw) as Partial<LoomRegistryState>;
+  getLoomRegistry(defaultDir = "~/Documents/VeloomLoom"): Promise<LoomRegistryState> {
+    return this.serialize(() => this.readLoomRegistry(defaultDir));
+  }
+
+  private async readLoomRegistry(defaultDir = "~/Documents/VeloomLoom"): Promise<LoomRegistryState> {
+    const parsed = await readJson<Partial<LoomRegistryState>>(this.loomRegistryPath);
+    if (parsed) {
       const looms = Array.isArray(parsed.looms) ? parsed.looms.filter((l) => l && l.id && l.dir) : [];
       if (looms.length > 0) {
         const activeLoomId =
@@ -373,8 +536,6 @@ export class ConfigStore {
             : looms[0].id;
         return { activeLoomId, looms };
       }
-    } catch {
-      // first-time migration from legacy single loomDir setting
     }
 
     const plugins = await this.listPlugins();
@@ -393,81 +554,88 @@ export class ConfigStore {
   }
 
   private async writeLoomRegistry(state: LoomRegistryState): Promise<void> {
-    await this.ensureDir();
-    await writeFile(this.loomRegistryPath, JSON.stringify(state, null, 2), "utf8");
+    await writeStateJson(this.loomRegistryPath, state);
   }
 
   async createLoomProfile(input: { name: string; description?: string; dir: string }): Promise<{
     profile: LoomProfile;
     registry: LoomRegistryState;
   }> {
-    const trimmedName = input.name.trim();
-    if (!trimmedName) throw new Error("脉络名称不能为空");
-    const state = await this.getLoomRegistry();
-    const profile: LoomProfile = {
-      id: randomUUID(),
-      name: trimmedName,
-      description: (input.description ?? "").trim(),
-      dir: input.dir.trim(),
-      createdAt: new Date().toISOString(),
-    };
-    const next: LoomRegistryState = {
-      activeLoomId: profile.id,
-      looms: [...state.looms, profile],
-    };
-    await this.writeLoomRegistry(next);
-    await this.updatePluginSetting("veloom.context-loom", "loomDir", profile.dir);
-    return { profile, registry: next };
+    return this.serialize(async () => {
+      const trimmedName = input.name.trim();
+      if (!trimmedName) throw new Error("脉络名称不能为空");
+      const state = await this.readLoomRegistry();
+      const profile: LoomProfile = {
+        id: randomUUID(),
+        name: trimmedName,
+        description: (input.description ?? "").trim(),
+        dir: input.dir.trim(),
+        createdAt: new Date().toISOString(),
+      };
+      const next: LoomRegistryState = {
+        activeLoomId: profile.id,
+        looms: [...state.looms, profile],
+      };
+      await this.writeLoomRegistry(next);
+      await this.writePluginSetting("veloom.context-loom", "loomDir", profile.dir);
+      return { profile, registry: next };
+    });
   }
 
   async selectActiveLoom(loomId: string): Promise<LoomRegistryState> {
-    const state = await this.getLoomRegistry();
-    const target = state.looms.find((l) => l.id === loomId);
-    if (!target) throw new Error("目标脉络不存在");
-    const next: LoomRegistryState = { ...state, activeLoomId: target.id };
-    await this.writeLoomRegistry(next);
-    await this.updatePluginSetting("veloom.context-loom", "loomDir", target.dir);
-    return next;
+    return this.serialize(async () => {
+      const state = await this.readLoomRegistry();
+      const target = state.looms.find((l) => l.id === loomId);
+      if (!target) throw new Error("目标脉络不存在");
+      const next: LoomRegistryState = { ...state, activeLoomId: target.id };
+      await this.writeLoomRegistry(next);
+      await this.writePluginSetting("veloom.context-loom", "loomDir", target.dir);
+      return next;
+    });
   }
 
   async updateLoomProfile(
     loomId: string,
     patch: Partial<Pick<LoomProfile, "name" | "description" | "dir">>
   ): Promise<LoomRegistryState> {
-    const state = await this.getLoomRegistry();
-    const nextLooms = state.looms.map((l) => {
-      if (l.id !== loomId) return l;
-      return {
-        ...l,
-        name: patch.name !== undefined ? patch.name.trim() || l.name : l.name,
-        description: patch.description !== undefined ? patch.description.trim() : l.description,
-        dir: patch.dir !== undefined ? patch.dir.trim() || l.dir : l.dir,
-      };
+    return this.serialize(async () => {
+      const state = await this.readLoomRegistry();
+      const nextLooms = state.looms.map((l) => {
+        if (l.id !== loomId) return l;
+        return {
+          ...l,
+          name: patch.name !== undefined ? patch.name.trim() || l.name : l.name,
+          description: patch.description !== undefined ? patch.description.trim() : l.description,
+          dir: patch.dir !== undefined ? patch.dir.trim() || l.dir : l.dir,
+        };
+      });
+      const next: LoomRegistryState = { ...state, looms: nextLooms };
+      await this.writeLoomRegistry(next);
+      const active = nextLooms.find((l) => l.id === next.activeLoomId);
+      if (active) {
+        await this.writePluginSetting("veloom.context-loom", "loomDir", active.dir);
+      }
+      return next;
     });
-    const next: LoomRegistryState = { ...state, looms: nextLooms };
-    await this.writeLoomRegistry(next);
-    const active = nextLooms.find((l) => l.id === next.activeLoomId);
-    if (active) {
-      await this.updatePluginSetting("veloom.context-loom", "loomDir", active.dir);
-    }
-    return next;
   }
 
   async removeLoomProfile(loomId: string): Promise<LoomRegistryState> {
-    const state = await this.getLoomRegistry();
-    if (state.looms.length <= 1) {
-      throw new Error("至少需保留一个脉络");
-    }
-    const remaining = state.looms.filter((l) => l.id !== loomId);
-    const nextActive =
-      state.activeLoomId === loomId ? remaining[0]?.id ?? null : state.activeLoomId;
-    const next: LoomRegistryState = { activeLoomId: nextActive, looms: remaining };
-    await this.writeLoomRegistry(next);
-    const active = remaining.find((l) => l.id === nextActive);
-    if (active) {
-      await this.updatePluginSetting("veloom.context-loom", "loomDir", active.dir);
-    }
-    return next;
+    return this.serialize(async () => {
+      const state = await this.readLoomRegistry();
+      if (state.looms.length <= 1) {
+        throw new Error("至少需保留一个脉络");
+      }
+      const remaining = state.looms.filter((l) => l.id !== loomId);
+      const nextActive =
+        state.activeLoomId === loomId ? remaining[0]?.id ?? null : state.activeLoomId;
+      const next: LoomRegistryState = { activeLoomId: nextActive, looms: remaining };
+      await this.writeLoomRegistry(next);
+      const active = remaining.find((l) => l.id === nextActive);
+      if (active) {
+        await this.writePluginSetting("veloom.context-loom", "loomDir", active.dir);
+      }
+      return next;
+    });
   }
 
   async getPermissionPolicy(): Promise<PermissionPolicy> {
@@ -476,40 +644,106 @@ export class ConfigStore {
       const parsed = JSON.parse(raw) as Partial<PermissionPolicy>;
       return {
         autoApproveProjectReads: parsed.autoApproveProjectReads !== false,
+        autoApproveProjectWrites: Boolean(parsed.autoApproveProjectWrites),
+        requireConfirmForShell: parsed.requireConfirmForShell !== false,
         rememberSessionApprovals: parsed.rememberSessionApprovals !== false,
       };
     } catch {
       return {
         autoApproveProjectReads: true,
+        autoApproveProjectWrites: false,
+        requireConfirmForShell: true,
         rememberSessionApprovals: true,
       };
     }
   }
 
-  async setPermissionPolicy(policy: PermissionPolicy): Promise<PermissionPolicy> {
-    const clean: PermissionPolicy = {
-      autoApproveProjectReads: Boolean(policy.autoApproveProjectReads),
-      rememberSessionApprovals: Boolean(policy.rememberSessionApprovals),
-    };
-    await this.ensureDir();
-    await writeFile(this.permissionPolicyPath, JSON.stringify(clean, null, 2), "utf8");
-    return clean;
+  async setPermissionPolicy(policy: Partial<PermissionPolicy>): Promise<PermissionPolicy> {
+    return this.serialize(async () => {
+      const current = await this.getPermissionPolicy();
+      const clean: PermissionPolicy = {
+        autoApproveProjectReads:
+          policy.autoApproveProjectReads !== undefined
+            ? Boolean(policy.autoApproveProjectReads)
+            : current.autoApproveProjectReads,
+        autoApproveProjectWrites:
+          policy.autoApproveProjectWrites !== undefined
+            ? Boolean(policy.autoApproveProjectWrites)
+            : current.autoApproveProjectWrites,
+        requireConfirmForShell:
+          policy.requireConfirmForShell !== undefined
+            ? Boolean(policy.requireConfirmForShell)
+            : current.requireConfirmForShell,
+        rememberSessionApprovals:
+          policy.rememberSessionApprovals !== undefined
+            ? Boolean(policy.rememberSessionApprovals)
+            : current.rememberSessionApprovals,
+      };
+      await writeStateJson(this.permissionPolicyPath, clean);
+      return clean;
+    });
+  }
+
+  async getAppPreferences(): Promise<AppPreferences> {
+    try {
+      const parsed = await readJson<Partial<AppPreferences>>(this.preferencesPath);
+      return sanitizePreferences(parsed);
+    } catch {
+      return sanitizePreferences(null);
+    }
+  }
+
+  async setAppPreferences(patch: AppPreferencesPatch): Promise<AppPreferences> {
+    return this.serialize(async () => {
+      const current = await this.getAppPreferences();
+      const nextCliOverrides: Record<string, CliOverrideConfig> = { ...current.cliOverrides };
+      if (patch.cliOverrides) {
+        for (const [k, v] of Object.entries(patch.cliOverrides)) {
+          if (v === null || !v.cliPath?.trim()) {
+            delete nextCliOverrides[k];
+          } else {
+            nextCliOverrides[k] = { cliPath: v.cliPath.trim() };
+          }
+        }
+      }
+      const merged = sanitizePreferences({
+        ...current,
+        ...patch,
+        proxy: patch.proxy ? { ...current.proxy, ...patch.proxy } : current.proxy,
+        notifications: patch.notifications
+          ? { ...current.notifications, ...patch.notifications }
+          : current.notifications,
+        cliOverrides: nextCliOverrides,
+      });
+      await writeStateJson(this.preferencesPath, merged);
+      return merged;
+    });
   }
 
   async importPluginFromDir(sourceDir: string): Promise<PluginManifest[]> {
-    const manifestPath = join(sourceDir, "plugin.json");
-    const rawText = await readFile(manifestPath, "utf8").catch(() => {
-      throw new Error("所选文件夹根目录未找到标准 plugin.json 清单文件");
+    return this.serialize(async () => {
+      const manifestPath = join(sourceDir, "plugin.json");
+      const rawText = await readFile(manifestPath, "utf8").catch(() => {
+        throw new Error("所选文件夹根目录未找到标准 plugin.json 清单文件");
+      });
+      const parsed = JSON.parse(rawText) as Partial<RawPluginJson>;
+      if (typeof parsed.id !== "string" || !parsed.id || typeof parsed.name !== "string" || !parsed.name) {
+        throw new Error("plugin.json 缺少必填的 id 或 name 字段");
+      }
+      if ((await this.listPlugins()).some((plugin) => plugin.bundled && plugin.id === parsed.id)) {
+        throw new Error("插件 ID 与内置插件冲突");
+      }
+      const safeDirName = parsed.id.replace(/[^a-zA-Z0-9._-]+/g, "-");
+      if (!safeDirName || safeDirName === "." || safeDirName === "..") throw new Error("插件 ID 不合法");
+      const targetDir = join(this.configDir, "plugins", safeDirName);
+      await mkdir(dirname(targetDir), { recursive: true });
+      if (await this.dirExists(targetDir)) throw new Error("该插件已导入");
+      await cp(sourceDir, targetDir, { recursive: true, force: false, errorOnExist: true });
+      const state = await this.readPluginState();
+      state.enabled[parsed.id] = true;
+      await this.writePluginState(state);
+      return this.listPlugins();
     });
-    const parsed = JSON.parse(rawText) as Partial<RawPluginJson>;
-    if (!parsed.id || !parsed.name) {
-      throw new Error("plugin.json 缺少必填的 id 或 name 字段");
-    }
-    const safeDirName = parsed.id.replace(/[^a-zA-Z0-9._-]+/g, "-");
-    const targetDir = join(this.configDir, "plugins", safeDirName);
-    await mkdir(dirname(targetDir), { recursive: true });
-    await cp(sourceDir, targetDir, { recursive: true, force: true });
-    return this.togglePlugin(parsed.id, true);
   }
 
   async importSkillFromDir(sourceDir: string, projectPath?: string): Promise<SkillInfo[]> {
@@ -524,117 +758,285 @@ export class ConfigStore {
     return this.listSkills(projectPath);
   }
 
-  async listApiProfiles(): Promise<ApiProviderProfile[]> {
-    try {
-      const raw = await readFile(this.apiProvidersPath, "utf8");
-      const parsed = JSON.parse(raw) as { profiles?: ApiProviderProfile[] };
-      if (!Array.isArray(parsed.profiles)) return [];
-      let needsMigration = false;
-      const list = parsed.profiles
-        .filter((p) => p && typeof p.id === "string" && typeof p.name === "string")
-        .map((p) => {
-          const rawKey = String(p.apiKey ?? "");
-          if (rawKey && !rawKey.startsWith(ENCRYPTED_PREFIX) && this.isKeychainEncryptionActive()) {
-            needsMigration = true;
-          }
-          const { decrypted: headers, hadPlaintext } = this.decryptRecord(
-            p.headers && typeof p.headers === "object" ? p.headers : undefined
-          );
-          if (hadPlaintext && this.isKeychainEncryptionActive()) needsMigration = true;
-          return {
-            id: p.id,
-            name: p.name,
-            protocol:
-              p.protocol === "anthropic" || p.protocol === "gemini" ? p.protocol : "openai-compatible",
-            baseUrl: String(p.baseUrl ?? "").trim(),
-            apiKey: this.decryptSecret(rawKey),
-            defaultModel: String(p.defaultModel ?? "").trim(),
-            models: Array.isArray(p.models)
-              ? p.models.map((m) => String(m).trim()).filter(Boolean)
-              : [],
-            thoughtLevels: Array.isArray(p.thoughtLevels)
-              ? p.thoughtLevels.map((t) => String(t).trim()).filter(Boolean)
-              : undefined,
-            enabled: p.enabled !== false,
-            headers,
-          } satisfies ApiProviderProfile;
-        });
-      if (needsMigration) {
-        await this.saveApiProfiles(list).catch(() => {});
-      }
-      return list;
-    } catch {
-      return [];
+  /**
+   * Smart unified import: supports (1) standard plugin.json bundle, (2) single SKILL.md folder,
+   * or (3) a directory containing multiple SKILL.md subfolders (Skill pack), wrapping them
+   * into a unified local plugin under `<configDir>/plugins/`.
+   */
+  async importSmartPluginFromDir(sourceDir: string): Promise<{
+    kind: "plugin" | "skill-pack";
+    plugins: PluginManifest[];
+  }> {
+    const hasPluginJson = await stat(join(sourceDir, "plugin.json"))
+      .then((s) => s.isFile())
+      .catch(() => false);
+    if (hasPluginJson) {
+      const plugins = await this.importPluginFromDir(sourceDir);
+      return { kind: "plugin", plugins };
     }
+
+    return this.serialize(async () => {
+      const rootSkillPath = join(sourceDir, "SKILL.md");
+      const isSingleSkill = await stat(rootSkillPath)
+        .then((s) => s.isFile())
+        .catch(() => false);
+
+      const folderLabel = basename(sourceDir).trim() || `skills-${Date.now().toString(36)}`;
+      const slug = folderLabel
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]+/g, "-")
+        .replace(/^-+|-+$/g, "") || `skill-pack-${Date.now().toString(36)}`;
+      const pluginId = `local.skills.${slug}`;
+      const targetDir = join(this.configDir, "plugins", pluginId);
+      if (await this.dirExists(targetDir)) {
+        throw new Error(`插件「${pluginId}」已存在，请先移除或更换文件夹名`);
+      }
+
+      const skillsTargetRoot = join(targetDir, "skills");
+      const skillRelPaths: string[] = [];
+      let pluginName = folderLabel;
+      let pluginDesc = "";
+
+      if (isSingleSkill) {
+        const content = await readFile(rootSkillPath, "utf8");
+        const meta = parseSkillFrontmatter(content, folderLabel);
+        pluginName = meta.name || folderLabel;
+        pluginDesc = meta.description || `从本地导入的技能插件（${folderLabel}）`;
+        await mkdir(skillsTargetRoot, { recursive: true });
+        await cp(sourceDir, join(skillsTargetRoot, slug), { recursive: true, force: false, errorOnExist: true });
+        skillRelPaths.push(`skills/${slug}`);
+      } else {
+        const entries = await readdir(sourceDir, { withFileTypes: true }).catch(() => []);
+        const subSkills: string[] = [];
+        for (const entry of entries) {
+          if (!entry.isDirectory()) continue;
+          const ok = await stat(join(sourceDir, entry.name, "SKILL.md"))
+            .then((s) => s.isFile())
+            .catch(() => false);
+          if (ok) subSkills.push(entry.name);
+        }
+        if (subSkills.length === 0) {
+          throw new Error("所选目录未找到 plugin.json，也未找到 SKILL.md 或包含 SKILL.md 的技能子目录");
+        }
+        await mkdir(skillsTargetRoot, { recursive: true });
+        for (const sub of subSkills) {
+          await cp(join(sourceDir, sub), join(skillsTargetRoot, sub), {
+            recursive: true,
+            force: false,
+            errorOnExist: true,
+          });
+          skillRelPaths.push(`skills/${sub}`);
+        }
+        pluginDesc = `本地技能集群插件，包含 ${subSkills.length} 项标准 Skill（${subSkills.slice(0, 4).join("、")}${subSkills.length > 4 ? " 等" : ""}）。`;
+      }
+
+      const manifest: RawPluginJson = {
+        id: pluginId,
+        name: pluginName,
+        version: "1.0.0",
+        description: pluginDesc,
+        category: "external",
+        defaultEnabled: true,
+        skills: skillRelPaths,
+        mcpServers: [],
+      };
+      await writeStateJson(join(targetDir, "plugin.json"), manifest);
+      const state = await this.readPluginState();
+      state.enabled[pluginId] = true;
+      await this.writePluginState(state);
+      return { kind: "skill-pack", plugins: await this.listPlugins() };
+    });
   }
 
-  private async saveApiProfiles(profiles: ApiProviderProfile[]): Promise<ApiProviderProfile[]> {
-    await this.ensureDir();
+  async createOrUpdateCliPlugin(input: CliPluginCreateInput): Promise<PluginManifest[]> {
+    return this.serialize(async () => {
+      const cleanName = input.name.trim();
+      const cleanCmd = input.command.trim();
+      if (!cleanName) throw new Error("插件名称不能为空");
+      if (!cleanCmd || /[\r\n\0]/.test(cleanCmd)) throw new Error("请输入有效的本机 CLI 命令名称或路径");
+      const slug =
+        (input.id?.trim() ||
+          `local.cli.${cleanName
+            .toLowerCase()
+            .replace(/[^a-z0-9._-]+/g, "-")
+            .replace(/^-+|-+$/g, "") || randomUUID().slice(0, 6)}`)
+          .replace(/[^a-zA-Z0-9._-]+/g, "-");
+      if ((await this.listPlugins()).some((p) => p.bundled && p.id === slug)) {
+        throw new Error("插件 ID 与内置插件冲突");
+      }
+      const targetDir = join(this.configDir, "plugins", slug);
+      await mkdir(targetDir, { recursive: true });
+
+      const skillsRel: string[] = [];
+      const instructions = (input.instructions ?? "").trim();
+      if (instructions) {
+        const skillFolder = slug.replace(/^local\.cli\./, "") || "cli-guide";
+        const skillDir = join(targetDir, "skills", skillFolder);
+        await mkdir(skillDir, { recursive: true });
+        const skillMd = [
+          "---",
+          `name: ${skillFolder}`,
+          `description: ${(input.description.trim() || `本机 CLI 工具 ${cleanCmd} 使用规范`).replace(/\r?\n/g, " ")}`,
+          "---",
+          "",
+          `# ${cleanName}（\`${cleanCmd}\`）`,
+          "",
+          instructions,
+          "",
+        ].join("\n");
+        await writeFile(join(skillDir, "SKILL.md"), skillMd, "utf8");
+        skillsRel.push(`skills/${skillFolder}`);
+      }
+
+      const manifest: RawPluginJson = {
+        id: slug,
+        name: cleanName,
+        version: "1.0.0",
+        description: input.description.trim() || `本机 CLI 工具插件：${cleanCmd}`,
+        category: "connector",
+        defaultEnabled: true,
+        cli: {
+          command: cleanCmd,
+          versionArgs:
+            input.versionArgs && input.versionArgs.length > 0 ? input.versionArgs : ["--version"],
+          hint: `本机 CLI（${cleanCmd}）`,
+        },
+        skills: skillsRel,
+        mcpServers: [],
+      };
+      await writeStateJson(join(targetDir, "plugin.json"), manifest);
+      const state = await this.readPluginState();
+      state.enabled[slug] = true;
+      await this.writePluginState(state);
+      return this.listPlugins();
+    });
+  }
+
+  async deleteUserPlugin(id: string): Promise<PluginManifest[]> {
+    return this.serialize(async () => {
+      const plugins = await this.listPlugins();
+      const target = plugins.find((p) => p.id === id);
+      if (!target) return plugins;
+      if (target.bundled) throw new Error("内置插件不能删除，仅支持关闭停用");
+      const userPluginsRoot = resolve(join(this.configDir, "plugins"));
+      const pluginDir = resolve(dirname(target.path));
+      const rel = relative(userPluginsRoot, pluginDir);
+      if (!rel || rel === ".." || rel.startsWith(`..${sep}`)) {
+        throw new Error("目标插件路径超出用户插件目录范围");
+      }
+      await rm(pluginDir, { recursive: true, force: true });
+      const state = await this.readPluginState();
+      delete state.enabled[id];
+      delete state.settings[id];
+      await this.writePluginState(state);
+      return this.listPlugins();
+    });
+  }
+
+  listApiProfiles(): Promise<ApiProviderProfile[]> {
+    return this.serialize(() => this.readApiProfiles());
+  }
+
+  private async readApiProfiles(preserveSecrets = false): Promise<ApiProviderProfile[]> {
+    const parsed = await readJson<{ profiles?: ApiProviderProfile[] }>(this.apiProvidersPath);
+    if (!Array.isArray(parsed?.profiles)) return [];
+    const list = parsed.profiles
+      .filter((p) => p && typeof p.id === "string" && typeof p.name === "string")
+      .map((p): ApiProviderProfile => ({
+        id: p.id,
+        name: p.name,
+        protocol: p.protocol === "anthropic" || p.protocol === "gemini" ? p.protocol : "openai-compatible",
+        baseUrl: String(p.baseUrl ?? "").trim(),
+        apiKey: String(p.apiKey ?? ""),
+        defaultModel: String(p.defaultModel ?? "").trim(),
+        models: Array.isArray(p.models) ? p.models.map((m) => String(m).trim()).filter(Boolean) : [],
+        thoughtLevels: Array.isArray(p.thoughtLevels) ? p.thoughtLevels.map((t) => String(t).trim()).filter(Boolean) : undefined,
+        enabled: p.enabled !== false,
+        headers: p.headers && typeof p.headers === "object" ? p.headers : undefined,
+      }));
+    if (preserveSecrets) return list;
+    const decoded = list.map((profile) => ({
+      ...profile,
+      apiKey: this.decryptSecret(profile.apiKey),
+      headers: this.decryptRecord(profile.headers).decrypted,
+    }));
+    const hasPlaintext = list.some((profile) =>
+      [profile.apiKey, ...Object.values(profile.headers ?? {})].some((value) => value && !String(value).startsWith(ENCRYPTED_PREFIX)));
+    if (this.isKeychainEncryptionActive() && hasPlaintext) await this.saveApiProfiles(list).catch(() => {});
+    return decoded;
+  }
+
+  private async saveApiProfiles(profiles: ApiProviderProfile[]): Promise<void> {
     const persisted = profiles.map((p) => ({
       ...p,
       apiKey: this.encryptSecret(p.apiKey),
       headers: this.encryptRecord(p.headers),
     }));
-    await writeFile(this.apiProvidersPath, JSON.stringify({ profiles: persisted }, null, 2), {
-      encoding: "utf8",
-      mode: 0o600,
-    });
-    return profiles;
+    await writeStateJson(this.apiProvidersPath, { profiles: persisted });
   }
 
   async upsertApiProfile(input: ApiProviderProfile): Promise<ApiProviderProfile[]> {
-    const cleanId =
-      input.id
-        .trim()
-        .toLowerCase()
-        .replace(/^api:/, "")
-        .replace(/[^a-z0-9._-]+/g, "-")
-        .replace(/^-+|-+$/g, "") || `api-${randomUUID().slice(0, 6)}`;
-    const cleanName = input.name.trim() || cleanId;
-    const cleanModels = Array.from(
-      new Set(
-        [
-          ...(input.models ?? []).map((m) => m.trim()).filter(Boolean),
-          ...(input.defaultModel?.trim() ? [input.defaultModel.trim()] : []),
-        ]
-      )
-    );
-    const defaultModel = input.defaultModel?.trim() || cleanModels[0] || "";
-    const normalized: ApiProviderProfile = {
-      id: cleanId,
-      name: cleanName,
-      protocol:
-        input.protocol === "anthropic" || input.protocol === "gemini"
-          ? input.protocol
-          : "openai-compatible",
-      baseUrl: input.baseUrl.trim().replace(/\/+$/, ""),
-      apiKey: input.apiKey.trim(),
-      defaultModel,
-      models: cleanModels,
-      thoughtLevels: input.thoughtLevels?.map((t) => t.trim()).filter(Boolean),
-      enabled: input.enabled !== false,
-      headers: input.headers,
-    };
-    const list = await this.listApiProfiles();
-    const idx = list.findIndex((p) => p.id === cleanId);
-    if (idx >= 0) {
-      list[idx] = normalized;
-    } else {
-      list.push(normalized);
-    }
-    return this.saveApiProfiles(list);
+    return this.serialize(async () => {
+      const cleanId =
+        input.id
+          .trim()
+          .toLowerCase()
+          .replace(/^api:/, "")
+          .replace(/[^a-z0-9._-]+/g, "-")
+          .replace(/^-+|-+$/g, "") || `api-${randomUUID().slice(0, 6)}`;
+      const cleanName = input.name.trim() || cleanId;
+      const cleanModels = Array.from(
+        new Set(
+          [
+            ...(input.models ?? []).map((m) => m.trim()).filter(Boolean),
+            ...(input.defaultModel?.trim() ? [input.defaultModel.trim()] : []),
+          ]
+        )
+      );
+      const defaultModel = input.defaultModel?.trim() || cleanModels[0] || "";
+      const normalized: ApiProviderProfile = {
+        id: cleanId,
+        name: cleanName,
+        protocol:
+          input.protocol === "anthropic" || input.protocol === "gemini"
+            ? input.protocol
+            : "openai-compatible",
+        baseUrl: input.baseUrl.trim().replace(/\/+$/, ""),
+        apiKey: input.apiKey.trim(),
+        defaultModel,
+        models: cleanModels,
+        thoughtLevels: input.thoughtLevels?.map((t) => t.trim()).filter(Boolean),
+        enabled: input.enabled !== false,
+        headers: input.headers,
+      };
+      const list = await this.readApiProfiles(true);
+      const idx = list.findIndex((p) => p.id === cleanId);
+      if (idx >= 0) {
+        list[idx] = normalized;
+      } else {
+        list.push(normalized);
+      }
+      await this.saveApiProfiles(list);
+      return this.readApiProfiles();
+    });
   }
 
   async deleteApiProfile(id: string): Promise<ApiProviderProfile[]> {
-    const list = await this.listApiProfiles();
-    return this.saveApiProfiles(list.filter((p) => p.id !== id));
+    return this.serialize(async () => {
+      const list = await this.readApiProfiles(true);
+      await this.saveApiProfiles(list.filter((p) => p.id !== id));
+      return this.readApiProfiles();
+    });
   }
 
   async toggleApiProfile(id: string, enabled: boolean): Promise<ApiProviderProfile[]> {
-    const list = await this.listApiProfiles();
-    const target = list.find((p) => p.id === id);
-    if (target) target.enabled = enabled;
-    return this.saveApiProfiles(list);
+    return this.serialize(async () => {
+      const list = await this.readApiProfiles(true);
+      const target = list.find((p) => p.id === id);
+      if (target) target.enabled = enabled;
+      await this.saveApiProfiles(list);
+      return this.readApiProfiles();
+    });
   }
 
   async dirExists(p: string): Promise<boolean> {

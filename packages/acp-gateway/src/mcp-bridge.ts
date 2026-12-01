@@ -133,15 +133,9 @@ export class ExternalMcpBridge {
             return { srv, error: `不支持的传输方式: ${String(srv.transport)}` };
           }
 
-          const listed = await Promise.race([
-            (async () => {
-              await client.connect(transport!);
-              return client.listTools();
-            })(),
-            new Promise<never>((_, rej) =>
-              setTimeout(() => rej(new Error(`连接超时（${Math.round(connectTimeoutMs / 1000)}s）`)), connectTimeoutMs)
-            ),
-          ]);
+          const signal = AbortSignal.timeout(connectTimeoutMs);
+          await client.connect(transport, { timeout: connectTimeoutMs, signal });
+          const listed = await client.listTools(undefined, { timeout: connectTimeoutMs, signal });
 
           return {
             srv,
@@ -220,35 +214,28 @@ export class ExternalMcpBridge {
     serverId: string;
     serverName: string;
     originalToolName: string;
-    isReadOnly: boolean;
   } | null {
     const route = this.routes.get(exposedName);
     if (!route) return null;
-    const kind = inferToolKind(route.originalToolName);
     return {
       serverId: route.serverId,
       serverName: route.serverName,
       originalToolName: route.originalToolName,
-      isReadOnly: kind === "read" || kind === "search",
     };
   }
 
   async callTool(
     exposedName: string,
     args: Record<string, unknown>,
-    timeoutMs = 30_000
+    signal?: AbortSignal
   ): Promise<ApiToolExecResult> {
     const route = this.routes.get(exposedName);
     if (!route) {
       return { outputText: `未找到 MCP 工具：${exposedName}`, isError: true };
     }
     try {
-      const res = await Promise.race([
-        route.client.callTool({ name: route.originalToolName, arguments: args }),
-        new Promise<never>((_, rej) =>
-          setTimeout(() => rej(new Error(`MCP 工具调用超时（${Math.round(timeoutMs / 1000)}s）`)), timeoutMs)
-        ),
-      ]);
+      const res = await route.client.callTool(
+        { name: route.originalToolName, arguments: args }, undefined, { timeout: 30_000, signal });
       const outputText = formatMcpContentResult(res);
       const isError = Boolean((res as { isError?: boolean })?.isError);
       return { outputText, isError };

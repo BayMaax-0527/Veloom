@@ -19,6 +19,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { isPreviewableMediaExt } from "../../../shared/src/media-portals.js";
 import type { FileEntry, LoomOverview, PromptAttachment } from "../../../shared/src/types.js";
 
 interface RightContentCatalogProps {
@@ -54,7 +55,6 @@ interface CatalogSection {
   items: CatalogItem[];
 }
 
-const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"]);
 const OFFICE_EXTS = new Set([".pdf", ".docx", ".doc", ".pptx", ".ppt"]);
 const SHEET_EXTS = new Set([".xlsx", ".csv"]);
 const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -69,7 +69,7 @@ function classifyFile(entry: FileEntry): Exclude<CategoryKey, "loom"> {
   if (entry.ext === ".md") return "markdown";
   if (OFFICE_EXTS.has(entry.ext)) return "office";
   if (SHEET_EXTS.has(entry.ext)) return "spreadsheet";
-  if (IMAGE_EXTS.has(entry.ext)) return "media";
+  if (isPreviewableMediaExt(entry.ext)) return "media";
   return "other";
 }
 

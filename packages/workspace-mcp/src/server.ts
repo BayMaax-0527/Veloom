@@ -1,10 +1,11 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "../../shared/src/canvas-state.js";
+import { writeStateJson } from "../../shared/src/state-files.js";
+import { resolveProjectPath } from "../../shared/src/project-files.js";
+import type { CanvasDraftRecord } from "../../shared/src/types.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import {
-  ensureLoomInitialized,
   readLoomFile,
   readLoomOverview,
   searchLoomNotes,
@@ -12,135 +13,63 @@ import {
   upsertLoomNote,
 } from "../../context-loom/src/loom.js";
 
-const stateFile = process.env.VELOOM_MCP_STATE_FILE || "";
-const draftsFile = process.env.VELOOM_DRAFTS_FILE || "";
-const canvasFile = process.env.VELOOM_CANVAS_STATE_FILE || "";
+const stateFile = process.env.VELOOM_MCP_STATE_FILE;
+const draftsDir = process.env.VELOOM_DRAFTS_DIR;
+const canvasFile = process.env.VELOOM_CANVAS_STATE_FILE;
+const projectRoot = process.env.VELOOM_PROJECT_ROOT;
 const workspaceName = process.env.VELOOM_WORKSPACE_NAME || "Veloom";
-const loomDir = process.env.VELOOM_LOOM_DIR || "";
+const loomDir = process.env.VELOOM_LOOM_DIR;
+const loomWrites = process.env.VELOOM_LOOM_WRITES === "1";
 
-interface CanvasSnapshot {
-  activeCanvas?: {
-    filePath?: string;
-    targetId?: string;
-    title?: string;
-    kind?: string;
-    selectedText?: string;
-    lineRange?: [number, number];
-    mindmapNodeId?: string;
-    mindmapNodePath?: string[];
-    sheetRange?: string;
-  } | null;
+const server = new McpServer({ name: "veloom-workspace", version: "0.3.0" });
+
+async function activeCanvas() {
+  const canvas = await readActiveCanvas(canvasFile);
+  if (canvas && projectRoot) await resolveProjectPath(projectRoot, canvas.filePath);
+  return canvas;
 }
 
-async function readActiveCanvas(): Promise<CanvasSnapshot | null> {
-  if (!canvasFile) return null;
-  try {
-    const raw = await readFile(canvasFile, "utf8");
-    return JSON.parse(raw) as CanvasSnapshot;
-  } catch {
-    return null;
-  }
+async function publishDraft(draft: CanvasDraftRecord) {
+  if (draftsDir) await writeCanvasDraft(draftsDir, draft);
+  if (stateFile) await writeStateJson(stateFile, draft);
+  return { content: [{ type: "text" as const, text: JSON.stringify({ ok: true, draft }, null, 2) }] };
 }
 
-const server = new McpServer({
-  name: "veloom-workspace",
-  version: "0.3.0",
-});
-
-server.registerTool(
-  "veloom_get_canvas_selection",
-  {
-    title: "Get Active Veloom Canvas Selection",
-    description:
-      "Read the currently opened document, mindmap, spreadsheet, or office file and the user's active anchor selection inside the Veloom desktop canvas.",
-    inputSchema: {},
-  },
-  async () => {
-    const snapshot = await readActiveCanvas();
-    if (snapshot && snapshot.activeCanvas) {
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({ workspace: workspaceName, ...snapshot }, null, 2),
-          },
-        ],
-      };
-    }
-
-    const payload = {
-      workspace: workspaceName,
-      activeCanvas: {
-        kind: "markdown",
-        targetId: "doc-welcome-001",
-        title: "Veloom 产品简介",
-        anchor: {
-          type: "paragraph",
-          lineRange: [3, 3],
-          selectedText: "Veloom 是一个用来聊天和看文档的软件。",
-        },
-      },
-    };
-    return {
-      content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
-    };
-  }
-);
-
-server.registerTool(
-  "veloom_propose_edit",
-  {
-    title: "Propose Canvas Edit Draft",
-    description:
-      "Submit a non-destructive edit draft for the user's selected anchor or file in Veloom so the user can review the line diff and accept or reject.",
-    inputSchema: {
-      targetId: z.string().describe("Canvas target ID or relative file path from veloom_get_canvas_selection"),
-      replacement: z.string().describe("Proposed replacement text for the selected anchor"),
-      filePath: z.string().optional().describe("Absolute path of the file being edited (defaults to active canvas file)"),
-      originalText: z.string().optional().describe("Original text to replace (defaults to currently selected text)"),
-      rationale: z.string().optional().describe("Short explanation of the improvement"),
+if (canvasFile) {
+  server.registerTool(
+    "veloom_get_canvas_selection",
+    {
+      title: "Get Active Veloom Canvas Selection",
+      description: "Read the current selection in this Veloom project's open canvas.",
+      inputSchema: {},
     },
-  },
-  async ({ targetId, replacement, filePath, originalText, rationale }) => {
-    const snapshot = await readActiveCanvas();
-    const active = snapshot?.activeCanvas;
-    const resolvedFilePath = filePath || active?.filePath || "";
-    const resolvedOriginal = originalText ?? active?.selectedText ?? "";
+    async () => ({
+      content: [{ type: "text", text: JSON.stringify({ workspace: workspaceName, activeCanvas: await activeCanvas() }) }],
+    })
+  );
+}
 
-    const draft = {
-      draftId: `draft-${Date.now()}`,
-      targetId,
-      filePath: resolvedFilePath,
-      originalText: resolvedOriginal,
-      replacement,
-      rationale: rationale ?? "",
-      status: "pending",
-      createdAt: new Date().toISOString(),
-    };
-
-    if (stateFile) {
-      await mkdir(dirname(stateFile), { recursive: true });
-      await writeFile(stateFile, JSON.stringify(draft, null, 2), "utf8");
-    }
-
-    if (draftsFile) {
-      let existing: Array<Record<string, unknown>> = [];
-      try {
-        existing = JSON.parse(await readFile(draftsFile, "utf8")) as Array<Record<string, unknown>>;
-        if (!Array.isArray(existing)) existing = [];
-      } catch {
-        existing = [];
-      }
-      existing.unshift(draft);
-      await mkdir(dirname(draftsFile), { recursive: true });
-      await writeFile(draftsFile, JSON.stringify(existing.slice(0, 50), null, 2), "utf8");
-    }
-
-    return {
-      content: [{ type: "text", text: JSON.stringify({ ok: true, draft }, null, 2) }],
-    };
-  }
-);
+if (projectRoot && (draftsDir || stateFile)) {
+  server.registerTool(
+    "veloom_propose_edit",
+    {
+      title: "Propose Canvas Edit Draft",
+      description: "Submit a non-destructive project file draft for the user to review.",
+      inputSchema: {
+        targetId: z.string().describe("Canvas target ID or relative file path from veloom_get_canvas_selection"),
+        replacement: z.string().describe("Proposed replacement text for the selected anchor"),
+        filePath: z.string().optional().describe("Project file path (defaults to active canvas file)"),
+        originalText: z.string().optional().describe("Original text to replace (defaults to currently selected text)"),
+        rationale: z.string().optional().describe("Short explanation of the improvement"),
+      },
+    },
+    async ({ targetId, replacement, filePath, originalText, rationale }) =>
+      publishDraft(await makeCanvasDraft({
+        projectRoot, canvas: await activeCanvas(), targetId, filePath, originalText, replacement,
+        rationale: rationale ?? "", kind: "text",
+      }))
+  );
+}
 
 const mindMapOpSchema = z.discriminatedUnion("op", [
   z.object({
@@ -177,58 +106,26 @@ const mindMapOpSchema = z.discriminatedUnion("op", [
   }),
 ]);
 
-server.registerTool(
-  "veloom_propose_mindmap_edit",
-  {
-    title: "Propose Structured MindMap Edit Draft",
-    description:
-      "Submit structured node/note/link/frame edit operations for the user's open MindMap (.mindmap.json) so the user can review and selectively merge each change in the canvas.",
-    inputSchema: {
-      filePath: z.string().optional().describe("Absolute path of the .mindmap.json file (defaults to active canvas)"),
-      rationale: z.string().optional().describe("Short explanation of the proposed MindMap updates"),
-      ops: z.array(mindMapOpSchema).min(1).describe("Ordered list of MindMap operations"),
+if (projectRoot && (draftsDir || stateFile)) {
+  server.registerTool(
+    "veloom_propose_mindmap_edit",
+    {
+      title: "Propose Structured MindMap Edit Draft",
+      description: "Submit structured changes to a project mind map for selective review.",
+      inputSchema: {
+        filePath: z.string().optional().describe("Project .mindmap.json file path (defaults to active canvas)"),
+        rationale: z.string().optional().describe("Short explanation of the proposed MindMap updates"),
+        ops: z.array(mindMapOpSchema).min(1).describe("Ordered list of MindMap operations"),
+      },
     },
-  },
-  async ({ filePath, rationale, ops }) => {
-    const snapshot = await readActiveCanvas();
-    const active = snapshot?.activeCanvas;
-    const resolvedFilePath = filePath || active?.filePath || "";
-
-    const draft = {
-      draftId: `draft-mm-${Date.now()}`,
-      targetId: active?.targetId || resolvedFilePath || "mindmap",
-      filePath: resolvedFilePath,
-      kind: "mindmap",
-      originalText: "",
-      replacement: JSON.stringify({ ops }, null, 2),
-      rationale: rationale ?? `建议对思维导图执行 ${ops.length} 项结构调整`,
-      status: "pending",
-      createdAt: new Date().toISOString(),
-    };
-
-    if (stateFile) {
-      await mkdir(dirname(stateFile), { recursive: true });
-      await writeFile(stateFile, JSON.stringify(draft, null, 2), "utf8");
-    }
-
-    if (draftsFile) {
-      let existing: Array<Record<string, unknown>> = [];
-      try {
-        existing = JSON.parse(await readFile(draftsFile, "utf8")) as Array<Record<string, unknown>>;
-        if (!Array.isArray(existing)) existing = [];
-      } catch {
-        existing = [];
-      }
-      existing.unshift(draft);
-      await mkdir(dirname(draftsFile), { recursive: true });
-      await writeFile(draftsFile, JSON.stringify(existing.slice(0, 50), null, 2), "utf8");
-    }
-
-    return {
-      content: [{ type: "text", text: JSON.stringify({ ok: true, draft }, null, 2) }],
-    };
-  }
-);
+    async ({ filePath, rationale, ops }) =>
+      publishDraft(await makeCanvasDraft({
+        projectRoot, canvas: await activeCanvas(), filePath, kind: "mindmap",
+        replacement: JSON.stringify({ ops }, null, 2),
+        rationale: rationale ?? `建议对思维导图执行 ${ops.length} 项结构调整`,
+      }))
+  );
+}
 
 // Optional Bundled Plugin Bridge: 「脉络」 (Context Loom)
 // Only registered when the user has enabled the 脉络 plugin (VELOOM_LOOM_DIR is provided).
@@ -242,7 +139,6 @@ if (loomDir) {
       inputSchema: {},
     },
     async () => {
-      await ensureLoomInitialized(loomDir);
       const overview = await readLoomOverview(loomDir);
       return {
         content: [
@@ -276,7 +172,6 @@ if (loomDir) {
       },
     },
     async ({ query, limit }) => {
-      await ensureLoomInitialized(loomDir);
       const hits = await searchLoomNotes(loomDir, query, limit ?? 6);
       return {
         content: [{ type: "text", text: JSON.stringify({ query, hits }, null, 2) }],
@@ -294,7 +189,6 @@ if (loomDir) {
       },
     },
     async ({ relativePath }) => {
-      await ensureLoomInitialized(loomDir);
       const target = relativePath.startsWith("notes/")
         ? relativePath
         : `notes/${relativePath.replace(/\.md$/i, "")}.md`;
@@ -305,45 +199,47 @@ if (loomDir) {
     }
   );
 
-  server.registerTool(
-    "veloom_loom_upsert_note",
-    {
-      title: "Create or Merge-Update a 脉络 L1 Topic Note",
-      description:
-        "Create or merge-update an L1 topic note under notes/<slug>.md in 脉络 and automatically refresh INDEX.md. Prefer merging into existing topic notes instead of creating fragmented duplicates.",
-      inputSchema: {
-        title: z.string().describe("Clear topic title"),
-        slug: z.string().optional().describe("Optional stable filename slug without .md"),
-        tags: z.array(z.string()).optional().describe("Topic tags"),
-        summary: z.string().optional().describe("Concise one-line summary for INDEX.md"),
-        content: z.string().describe("Full Markdown body of the merged topic note"),
+  if (loomWrites) {
+    server.registerTool(
+      "veloom_loom_upsert_note",
+      {
+        title: "Create or Merge-Update a 脉络 L1 Topic Note",
+        description:
+          "Create or merge-update an L1 topic note under notes/<slug>.md in 脉络 and automatically refresh INDEX.md. Prefer merging into existing topic notes instead of creating fragmented duplicates.",
+        inputSchema: {
+          title: z.string().describe("Clear topic title"),
+          slug: z.string().optional().describe("Optional stable filename slug without .md"),
+          tags: z.array(z.string()).optional().describe("Topic tags"),
+          summary: z.string().optional().describe("Concise one-line summary for INDEX.md"),
+          content: z.string().describe("Full Markdown body of the merged topic note"),
+        },
       },
-    },
-    async ({ title, slug, tags, summary, content }) => {
-      const note = await upsertLoomNote(loomDir, { title, slug, tags, summary, content });
-      return {
-        content: [{ type: "text", text: JSON.stringify({ ok: true, note }, null, 2) }],
-      };
-    }
-  );
+      async ({ title, slug, tags, summary, content }) => {
+        const note = await upsertLoomNote(loomDir, { title, slug, tags, summary, content });
+        return {
+          content: [{ type: "text", text: JSON.stringify({ ok: true, note }, null, 2) }],
+        };
+      }
+    );
 
-  server.registerTool(
-    "veloom_loom_update_summary",
-    {
-      title: "Update 脉络 L3 Summary",
-      description:
-        "Update the user's L3 SUMMARY.md (keep concise within 1-2 pages: core priorities, principles, decision preferences, communication style).",
-      inputSchema: {
-        content: z.string().describe("Full updated Markdown content for SUMMARY.md"),
+    server.registerTool(
+      "veloom_loom_update_summary",
+      {
+        title: "Update 脉络 L3 Summary",
+        description:
+          "Update the user's L3 SUMMARY.md (keep concise within 1-2 pages: core priorities, principles, decision preferences, communication style).",
+        inputSchema: {
+          content: z.string().describe("Full updated Markdown content for SUMMARY.md"),
+        },
       },
-    },
-    async ({ content }) => {
-      const path = await updateLoomSummary(loomDir, content);
-      return {
-        content: [{ type: "text", text: JSON.stringify({ ok: true, path }, null, 2) }],
-      };
-    }
-  );
+      async ({ content }) => {
+        const path = await updateLoomSummary(loomDir, content);
+        return {
+          content: [{ type: "text", text: JSON.stringify({ ok: true, path }, null, 2) }],
+        };
+      }
+    );
+  }
 }
 
 const transport = new StdioServerTransport();

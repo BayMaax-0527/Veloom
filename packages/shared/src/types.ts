@@ -154,6 +154,11 @@ export type TimelineBlock =
 export interface UsageInfo {
   used: number;
   size: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  thoughtTokens?: number;
+  cachedTokens?: number;
+  totalTokens?: number;
   cost?: { amount: number; currency: string } | null;
 }
 
@@ -187,7 +192,202 @@ export interface AvailableCommandItem {
 
 export interface PermissionPolicy {
   autoApproveProjectReads: boolean;
+  autoApproveProjectWrites: boolean;
+  requireConfirmForShell: boolean;
   rememberSessionApprovals: boolean;
+}
+
+export type ThemePreference = "light" | "dark" | "system";
+export type EnterKeyMode = "enter" | "cmd_enter";
+export type CloseWindowBehavior = "tray" | "quit";
+export type ProxyMode = "system" | "manual" | "direct";
+
+export interface ProxySettings {
+  mode: ProxyMode;
+  url: string;
+  bypass: string;
+}
+
+export interface NotificationSettings {
+  chatCompletedInBackground: boolean;
+  scheduleCompleted: boolean;
+  permissionNeededInBackground: boolean;
+}
+
+export interface CliOverrideConfig {
+  cliPath?: string;
+}
+
+export interface AppPreferences {
+  theme: ThemePreference;
+  contentFontSize: number;
+  codeFontSize: number;
+  enterKeyMode: EnterKeyMode;
+  defaultProviderId: ProviderId | null;
+  defaultModelId: string | null;
+  defaultThoughtLevel: string | null;
+  proxy: ProxySettings;
+  closeBehavior: CloseWindowBehavior;
+  openAtLogin: boolean;
+  notifications: NotificationSettings;
+  cliOverrides: Record<string, CliOverrideConfig>;
+}
+
+export type AppPreferencesPatch = Partial<
+  Omit<AppPreferences, "proxy" | "notifications" | "cliOverrides">
+> & {
+  proxy?: Partial<ProxySettings>;
+  notifications?: Partial<NotificationSettings>;
+  cliOverrides?: Record<string, CliOverrideConfig | null>;
+};
+
+export interface CliTestResult {
+  ok: boolean;
+  providerId: AcpProviderId;
+  cliPath: string | null;
+  launchCommand: string | null;
+  version: string | null;
+  latencyMs: number;
+  error?: string;
+}
+
+export type UsageRange = "today" | "7d" | "30d" | "all";
+export type UsageSource = "chat" | "schedule";
+
+export interface UsageEventInput {
+  sessionId?: string | null;
+  projectId?: string | null;
+  source: UsageSource;
+  providerId: ProviderId;
+  modelId?: string | null;
+  inputTokens?: number;
+  outputTokens?: number;
+  thoughtTokens?: number;
+  cachedTokens?: number;
+  totalTokens?: number;
+  contextUsed?: number;
+  contextSize?: number;
+  costAmount?: number | null;
+  costCurrency?: string | null;
+  durationMs?: number;
+}
+
+export interface UsageProviderBreakdown {
+  providerId: ProviderId;
+  kind: "acp" | "api";
+  turns: number;
+  scheduleRuns: number;
+  inputTokens: number;
+  outputTokens: number;
+  thoughtTokens: number;
+  cachedTokens: number;
+  totalTokens: number;
+  maxContextUsed: number;
+  maxContextSize: number;
+  costAmount: number;
+  costCurrency: string | null;
+  avgDurationMs: number;
+  lastUsedAt: string | null;
+}
+
+export interface UsageModelBreakdown {
+  providerId: ProviderId;
+  modelId: string;
+  turns: number;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  costAmount: number;
+  costCurrency: string | null;
+  lastUsedAt: string | null;
+}
+
+export interface UsageDailyPoint {
+  date: string;
+  turns: number;
+  scheduleRuns: number;
+  totalTokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  costAmount: number;
+}
+
+export interface UsageStatsSummary {
+  range: UsageRange;
+  projectId: string | null;
+  totals: {
+    turns: number;
+    chatTurns: number;
+    scheduleRuns: number;
+    inputTokens: number;
+    outputTokens: number;
+    thoughtTokens: number;
+    cachedTokens: number;
+    totalTokens: number;
+    maxContextUsed: number;
+    maxContextSize: number;
+    costAmount: number;
+    costCurrency: string | null;
+    avgDurationMs: number;
+  };
+  cliOnlyTotals: {
+    turns: number;
+    totalTokens: number;
+    costAmount: number;
+  };
+  localActivity: {
+    totalSessions: number;
+    totalMessages: number;
+    assistantMessages: number;
+    totalScheduledRuns: number;
+    succeededScheduledRuns: number;
+    failedScheduledRuns: number;
+  };
+  byProvider: UsageProviderBreakdown[];
+  byModel: UsageModelBreakdown[];
+  daily: UsageDailyPoint[];
+  recentEvents: Array<{
+    id: string;
+    source: UsageSource;
+    providerId: ProviderId;
+    modelId: string | null;
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    contextUsed: number;
+    contextSize: number;
+    costAmount: number | null;
+    costCurrency: string | null;
+    durationMs: number;
+    createdAt: string;
+  }>;
+}
+
+export interface OfficialCliMetricItem {
+  label: string;
+  value: string;
+}
+
+export interface OfficialCliUsageProbe {
+  providerId: AcpProviderId;
+  label: string;
+  vendor: string;
+  installed: boolean;
+  ready: boolean;
+  cliPath: string | null;
+  version: string | null;
+  latencyMs: number;
+  authStatus: string | null;
+  modelsCount: number | null;
+  availableModels: string[];
+  savedConversations: number | null;
+  diskUsage: string | null;
+  healthStatus: "ok" | "warn" | "error" | "unknown";
+  healthSummary: string | null;
+  metrics: OfficialCliMetricItem[];
+  commandsExecuted: string[];
+  probedAt: string;
+  error?: string;
 }
 
 export interface McpTestResult {
@@ -287,7 +487,9 @@ export type StreamEvent =
   | { type: "draft_updated"; draft: CanvasDraftRecord }
   | { type: "file_changed"; filePath: string }
   | { type: "browser_open_url"; url: string }
-  | { type: "schedule_run_updated"; taskId: string; run: ScheduledTaskRunRecord };
+  | { type: "media_downloaded"; download: import("./media-portals.js").MediaDownloadNotice }
+  | { type: "schedule_run_updated"; taskId: string; run: ScheduledTaskRunRecord }
+  | { type: "theme_changed"; resolvedTheme: "light" | "dark" };
 
 export interface McpServerConfig {
   id: string;
@@ -308,6 +510,31 @@ export interface SkillInfo {
   scope: "global" | "project" | "plugin";
 }
 
+export type PluginCapability = "skill" | "mcp" | "cli";
+
+export interface PluginCliConfig {
+  command: string;
+  versionArgs?: string[];
+  hint?: string;
+}
+
+export interface CliProbeResult {
+  command: string;
+  installed: boolean;
+  cliPath: string | null;
+  version: string | null;
+  error?: string;
+}
+
+export interface CliPluginCreateInput {
+  id?: string;
+  name: string;
+  description: string;
+  command: string;
+  versionArgs?: string[];
+  instructions?: string;
+}
+
 export interface PluginManifest {
   id: string;
   name: string;
@@ -320,6 +547,11 @@ export interface PluginManifest {
   settings?: Record<string, string>;
   skillsCount: number;
   mcpServersCount: number;
+  capabilities?: PluginCapability[];
+  cli?: PluginCliConfig;
+  skills?: SkillInfo[];
+  mcpServers?: McpServerConfig[];
+  removable?: boolean;
 }
 
 export interface FileEntry {
@@ -329,6 +561,7 @@ export interface FileEntry {
   isDirectory: boolean;
   size: number;
   ext: string;
+  mtimeMs?: number;
 }
 
 export interface PdfRegionRect {
@@ -353,6 +586,7 @@ export interface ActiveCanvasState {
   paragraphIndex?: number;
   slideNumber?: number;
   slideBlockId?: string;
+  revision?: string;
 }
 
 export interface WordBlockPreview {
@@ -399,7 +633,21 @@ export interface CanvasDraftRecord {
   rationale: string;
   status: "pending" | "applied" | "rejected";
   createdAt: string;
+  baseRevision?: string;
+  projectRoot?: string;
 }
+
+export interface DraftResolutionInput {
+  draftId: string;
+  status: "applied" | "rejected";
+  projectRoot: string;
+  nextContent?: string;
+  expectedRevision?: string;
+}
+
+export type DraftResolution =
+  | { ok: true; updatedContent?: string; revision?: string }
+  | { ok: false; error: string };
 
 export interface SpreadsheetSheetPreview {
   name: string;
@@ -463,13 +711,36 @@ export interface LoomSearchHit {
   snippet: string;
 }
 
+export interface LoomTodoItem {
+  id: string;
+  text: string;
+  done: boolean;
+  relativePath: string;
+  noteTitle: string;
+  lineNumber: number;
+}
+
 export interface DingTalkConnectorStatus {
   installed: boolean;
   cliPath: string | null;
   version: string | null;
   skillsCount: number;
   ready: boolean;
+  profile: string | null;
+  profiles: Array<{ id: string; label: string }>;
+  error?: string;
 }
+
+export interface ScheduledTaskPermissions {
+  projectWrites: boolean;
+  commands: boolean;
+  externalMcp: boolean;
+  nativeAgent: boolean;
+  loomWrites: boolean;
+}
+
+export interface ScheduledLoomTarget { id: string; dir: string }
+export interface DingTalkScheduleSource { profile: string; groupId: string | null }
 
 export interface ScheduledTaskRecord {
   id: string;
@@ -484,6 +755,13 @@ export interface ScheduledTaskRecord {
   mindmapPath: string | null;
   docPaths: string[];
   externalPaths: string[];
+  permissions: ScheduledTaskPermissions;
+  loom: ScheduledLoomTarget | null;
+  dingtalk: DingTalkScheduleSource | null;
+  scheduleSince: string;
+  lastScheduledAt: string | null;
+  collectionCursor: string | null;
+  collectionPendingUntil: string | null;
   lastRunAt: string | null;
   lastRunStatus: "running" | "succeeded" | "failed" | null;
   createdAt: string;
@@ -503,6 +781,9 @@ export interface ScheduledTaskInput {
   mindmapPath?: string | null;
   docPaths?: string[];
   externalPaths?: string[];
+  permissions?: Partial<ScheduledTaskPermissions>;
+  loomId?: string | null;
+  dingtalk?: DingTalkScheduleSource;
 }
 
 export interface ScheduledTaskRunRecord {
@@ -512,6 +793,7 @@ export interface ScheduledTaskRunRecord {
   providerId: ProviderId;
   status: "running" | "succeeded" | "failed";
   startedAt: string;
+  scheduledAt: string | null;
   finishedAt: string | null;
   summary: string;
   output: string;
@@ -523,6 +805,7 @@ export interface VeloomApi {
   providers: {
     list: () => Promise<ProviderInfo[]>;
     getConfig: (providerId: ProviderId, sessionId?: string | null) => Promise<ProviderConfigState>;
+    testCli: (providerId: AcpProviderId, customPath?: string | null) => Promise<CliTestResult>;
     listApiProfiles: () => Promise<ApiProviderProfile[]>;
     upsertApiProfile: (profile: ApiProviderProfile) => Promise<ApiProviderProfile[]>;
     deleteApiProfile: (id: string) => Promise<ApiProviderProfile[]>;
@@ -541,14 +824,24 @@ export interface VeloomApi {
   files: {
     list: (dirPath: string, projectRoot: string, includeHidden?: boolean) => Promise<FileEntry[]>;
     listProjectFiles: (projectRoot: string, includeHidden?: boolean) => Promise<FileEntry[]>;
-    readText: (filePath: string, projectRoot: string) => Promise<{ content: string; truncated: boolean; size: number }>;
+    readText: (filePath: string, projectRoot: string) => Promise<import("./project-files.js").TextFileSnapshot>;
     readImageDataUrl: (
       filePath: string,
       projectRoot: string
     ) => Promise<{ dataUrl: string; size: number; mimeType: string }>;
-    writeText: (filePath: string, projectRoot: string, content: string) => Promise<{ ok: boolean }>;
+    writeText: (filePath: string, projectRoot: string, content: string, expectedRevision: string) => Promise<{ ok: true; revision: string }>;
+    createText: (filePath: string, projectRoot: string, content: string) => Promise<{ ok: true }>;
     createDir: (dirPath: string, projectRoot: string) => Promise<{ ok: boolean }>;
     renameItem: (oldPath: string, newName: string, projectRoot: string) => Promise<{ ok: boolean; newPath: string }>;
+    moveItems: (
+      sourcePaths: string[],
+      targetDir: string,
+      projectRoot: string
+    ) => Promise<{ moved: Array<{ from: string; to: string }> }>;
+    duplicateItem: (
+      sourcePath: string,
+      projectRoot: string
+    ) => Promise<{ ok: boolean; newPath: string }>;
     deleteItem: (targetPath: string, projectRoot: string) => Promise<{ ok: boolean }>;
     importFiles: (targetDir: string, projectRoot: string) => Promise<{ imported: string[] }>;
     revealInFinder: (targetPath: string, projectRoot: string) => Promise<{ ok: boolean }>;
@@ -567,16 +860,11 @@ export interface VeloomApi {
     readOfficePreview: (filePath: string, projectRoot: string) => Promise<OfficePreviewData>;
     watchFile: (filePath: string, projectRoot: string) => Promise<{ ok: boolean }>;
     unwatchFile: () => Promise<{ ok: boolean }>;
-    setActiveCanvas: (canvas: ActiveCanvasState | null) => Promise<{ ok: boolean }>;
-    listDrafts: () => Promise<CanvasDraftRecord[]>;
-    applyDraft: (draftId: string, projectRoot: string) => Promise<{ ok: boolean; error?: string; updatedContent?: string }>;
-    resolveDraft: (params: {
-      draftId: string;
-      status: "applied" | "rejected";
-      projectRoot?: string;
-      nextContent?: string;
-    }) => Promise<{ ok: boolean; error?: string; updatedContent?: string }>;
-    rejectDraft: (draftId: string) => Promise<{ ok: boolean }>;
+    setActiveCanvas: (projectRoot: string, canvas: ActiveCanvasState | null) => Promise<{ ok: boolean }>;
+    listDrafts: (projectRoot: string) => Promise<CanvasDraftRecord[]>;
+    applyDraft: (draftId: string, projectRoot: string) => Promise<DraftResolution>;
+    resolveDraft: (params: DraftResolutionInput) => Promise<DraftResolution>;
+    rejectDraft: (draftId: string, projectRoot: string) => Promise<DraftResolution>;
     pickExternalPaths: () => Promise<string[]>;
   };
   schedules: {
@@ -585,6 +873,8 @@ export interface VeloomApi {
     toggle: (taskId: string, enabled: boolean) => Promise<ScheduledTaskRecord>;
     delete: (taskId: string) => Promise<{ ok: boolean }>;
     runNow: (taskId: string) => Promise<{ ok: boolean; runId?: string; error?: string }>;
+    cancelRun: (taskId: string) => Promise<{ ok: boolean }>;
+    previewCron: (expression: string) => Promise<{ valid: boolean; error?: string; nextRunAt: string | null }>;
     listRuns: (taskId: string) => Promise<ScheduledTaskRunRecord[]>;
     listProjectRuns: (projectId: string) => Promise<Array<ScheduledTaskRunRecord & { taskName: string }>>;
   };
@@ -640,13 +930,41 @@ export interface VeloomApi {
     togglePlugin: (id: string, enabled: boolean) => Promise<PluginManifest[]>;
     updatePluginSetting: (id: string, key: string, value: string) => Promise<PluginManifest[]>;
     importPluginFolder: () => Promise<{ ok: boolean; plugins?: PluginManifest[]; error?: string }>;
+    importSmartPluginFolder: () => Promise<{
+      ok: boolean;
+      kind?: "plugin" | "skill-pack";
+      plugins?: PluginManifest[];
+      error?: string;
+    }>;
+    createCliPlugin: (
+      input: CliPluginCreateInput
+    ) => Promise<{ ok: boolean; plugins?: PluginManifest[]; error?: string }>;
+    deletePlugin: (id: string) => Promise<{ ok: boolean; plugins?: PluginManifest[]; error?: string }>;
+    probeCli: (command: string, versionArgs?: string[]) => Promise<CliProbeResult>;
+    revealExtensionPath: (targetPath: string) => Promise<{ ok: boolean }>;
     listSkills: (projectPath?: string) => Promise<SkillInfo[]>;
     importSkillFolder: () => Promise<{ ok: boolean; skills?: SkillInfo[]; error?: string }>;
-    probeDingtalk: () => Promise<DingTalkConnectorStatus>;
+    probeDingtalk: (profile?: string) => Promise<DingTalkConnectorStatus>;
   };
   settings: {
     getPermissionPolicy: () => Promise<PermissionPolicy>;
-    setPermissionPolicy: (policy: PermissionPolicy) => Promise<PermissionPolicy>;
+    setPermissionPolicy: (policy: Partial<PermissionPolicy>) => Promise<PermissionPolicy>;
+    clearSessionApprovals: () => Promise<{ ok: boolean; clearedSessions: number }>;
+    getPreferences: () => Promise<AppPreferences>;
+    setPreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences>;
+    pickCliExecutable: () => Promise<string | null>;
+    setThemeSource: (theme: ThemePreference) => Promise<{ ok: boolean; resolvedTheme: "light" | "dark" }>;
+    openDataDir: () => Promise<{ ok: boolean; path: string }>;
+  };
+  usage: {
+    getStats: (range: UsageRange, projectId?: string | null) => Promise<UsageStatsSummary>;
+    probeOfficialClis: () => Promise<OfficialCliUsageProbe[]>;
+  };
+  media: {
+    setPortalContext: (
+      context: import("./media-portals.js").MediaPortalContextPayload
+    ) => Promise<{ ok: boolean }>;
+    clearSessionData: () => Promise<{ ok: boolean }>;
   };
   search: {
     global: (projectId: string | null, query: string) => Promise<GlobalSearchItem[]>;
@@ -680,5 +998,7 @@ export interface VeloomApi {
     ) => Promise<{ note: LoomNoteMeta; overview: LoomOverview }>;
     deleteNote: (slug: string, loomId?: string) => Promise<LoomOverview>;
     search: (query: string, loomId?: string) => Promise<LoomSearchHit[]>;
+    rebuildIndex: (loomId?: string) => Promise<LoomOverview>;
+    scanTodos: (loomId?: string) => Promise<LoomTodoItem[]>;
   };
 }

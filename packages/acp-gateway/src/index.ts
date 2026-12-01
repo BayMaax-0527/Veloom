@@ -19,4 +19,9 @@ export {
   type RunApiTurnOptions,
 } from "./api-client.js";
 export { ExternalMcpBridge } from "./mcp-bridge.js";
-export { detectProviders, getProviderDefinitions } from "./registry.js";
+export {
+  detectProviders,
+  getProviderDefinitions,
+  probeOfficialCliUsage,
+  testSingleCliProvider,
+} from "./registry.js";

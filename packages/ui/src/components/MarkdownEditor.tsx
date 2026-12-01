@@ -41,16 +41,14 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import { applyTextReplacement } from "../../../shared/src/text-drafts.js";
 import type { CanvasDraftRecord } from "../../../shared/src/types.js";
 import { MarkdownView } from "./MarkdownView.js";
 import {
   RichMarkdownSurface,
   type RichMarkdownSurfaceHandle,
 } from "./markdown/RichMarkdownSurface.js";
-import {
-  exportMarkdownToFile,
-  type MarkdownExportFormat,
-} from "./markdown/export.js";
+import type { MarkdownExportFormat } from "./markdown/export.js";
 import {
   computeManualRevisions,
   replaceRevisionText,
@@ -380,10 +378,12 @@ export function MarkdownEditor({
       }
       setSavedTip(true);
       setTimeout(() => setSavedTip(false), 1600);
+    } catch (error) {
+      flashToast(error instanceof Error ? error.message : String(error));
     } finally {
       setSaving(false);
     }
-  }, [dirty, saving, onSave, draft, documentFilePath, revisionBase]);
+  }, [dirty, saving, onSave, draft, documentFilePath, revisionBase, flashToast]);
 
   const handleCopyMarkdown = useCallback(() => {
     void navigator.clipboard?.writeText(draft).then(() => {
@@ -464,6 +464,7 @@ export function MarkdownEditor({
       if (exporting) return;
       setExporting(true);
       try {
+        const { exportMarkdownToFile } = await import("./markdown/export.js");
         const res = await exportMarkdownToFile(documentTitle, draft, format, {
           documentFilePath,
           projectRoot,
@@ -481,6 +482,8 @@ export function MarkdownEditor({
         } else if (res.error) {
           flashToast(`导出失败：${res.error}`, 4000);
         }
+      } catch (error) {
+        flashToast(`导出失败：${error instanceof Error ? error.message : String(error)}`, 4000);
       } finally {
         setExporting(false);
       }
@@ -902,26 +905,22 @@ export function MarkdownEditor({
           onExitRevision={toggleRevisionMode}
           aiDrafts={aiDrafts}
           onAcceptAiDraft={async (aiDraft) => {
-            let nextContent = draft;
-            if (aiDraft.originalText && draft.includes(aiDraft.originalText)) {
-              nextContent = draft.replace(aiDraft.originalText, aiDraft.replacement);
-            } else if (!aiDraft.originalText) {
-              nextContent = aiDraft.replacement;
-            } else {
-              flashToast("正文已变更，无法自动匹配该 AI 修订原句，请核对后手动应用");
-              return;
+            try {
+              const nextContent = applyTextReplacement(draft, aiDraft.originalText, aiDraft.replacement);
+              if (onAcceptAiDraft) await onAcceptAiDraft(aiDraft, nextContent);
+              commitChange(nextContent, true);
+              flashToast("已采纳 AI 修订并写回文件");
+            } catch (error) {
+              flashToast(error instanceof Error ? error.message : String(error));
             }
-            commitChange(nextContent, true);
-            if (onAcceptAiDraft) {
-              await onAcceptAiDraft(aiDraft, nextContent);
-            }
-            flashToast("已采纳 AI 修订并写回文件");
           }}
           onRejectAiDraft={async (draftId) => {
-            if (onRejectAiDraft) {
-              await onRejectAiDraft(draftId);
+            try {
+              if (onRejectAiDraft) await onRejectAiDraft(draftId);
+              flashToast("已拒绝该条 AI 修订");
+            } catch (error) {
+              flashToast(error instanceof Error ? error.message : String(error));
             }
-            flashToast("已拒绝该条 AI 修订");
           }}
           onRefineAiDraft={onRefineAiDraft}
         />

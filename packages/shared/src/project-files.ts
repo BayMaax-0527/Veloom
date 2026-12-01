@@ -1,0 +1,181 @@
+import { createHash, randomUUID } from "node:crypto";
+import { type Stats, constants, linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
+import { lstat, open, realpath, rm } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+
+const MAX_EDITABLE_BYTES = 8 * 1024 * 1024;
+const noFollow = constants.O_NOFOLLOW ?? 0;
+
+export function isMissingFile(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException)?.code === "ENOENT";
+}
+
+export function isExistingFile(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException)?.code === "EEXIST";
+}
+
+export async function resolveProjectPath(rootPath: string, targetPath: string, allowMissing = false): Promise<string> {
+  const root = resolve(rootPath);
+  const target = resolve(root, targetPath);
+  const local = relative(root, target);
+  if (local === ".." || local.startsWith(`..${sep}`) || isAbsolute(local)) {
+    throw new Error("访问路径超出当前项目目录授权范围");
+  }
+  if (await realpath(root) !== root || !(await lstat(root)).isDirectory()) {
+    throw new Error("项目根目录已变更，请重新打开实际目录");
+  }
+  let current = root;
+  for (const part of local ? local.split(sep) : []) {
+    current = join(current, part);
+    try {
+      if ((await lstat(current)).isSymbolicLink()) {
+        throw new Error("项目文件操作不支持符号链接，请打开实际文件或目录");
+      }
+    } catch (error) {
+      if (allowMissing && isMissingFile(error)) break;
+      throw error;
+    }
+  }
+  return target;
+}
+
+export interface TextFileSnapshot {
+  content: string;
+  size: number;
+  revision: string;
+}
+
+function textBuffer(content: string): Buffer {
+  const buffer = Buffer.from(content, "utf8");
+  if (buffer.length > MAX_EDITABLE_BYTES) throw new Error("文本超过 8 MiB 编辑上限");
+  return buffer;
+}
+
+function revisionOf(buffer: Buffer): string {
+  return createHash("sha256").update(buffer).digest("hex");
+}
+
+function fileIdentity(info: Stats): string {
+  return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+}
+
+async function readSnapshot(filePath: string) {
+  const file = await open(filePath, constants.O_RDONLY | noFollow | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (!info.isFile()) throw new Error("只能编辑普通文件");
+    if (info.size > MAX_EDITABLE_BYTES) throw new Error("文件超过 8 MiB 编辑上限，请使用外部编辑器");
+    const buffer = Buffer.alloc(info.size);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (offset !== info.size || fileIdentity(info) !== fileIdentity(await file.stat())) {
+      throw new Error("磁盘文件正在变更，请重新读取");
+    }
+    const content = buffer.toString("utf8");
+    if (!Buffer.from(content, "utf8").equals(buffer) || content.includes("\0")) {
+      throw new Error("文件不是有效的 UTF-8 文本，请使用外部编辑器");
+    }
+    return { content, size: buffer.length, revision: revisionOf(buffer), info };
+  } finally {
+    await file.close();
+  }
+}
+
+export async function readEditableText(filePath: string): Promise<TextFileSnapshot> {
+  const { content, size, revision } = await readSnapshot(filePath);
+  return { content, size, revision };
+}
+
+export async function createTextFile(filePath: string, content: string): Promise<string> {
+  const data = textBuffer(content);
+  const handle = await open(filePath, "wx");
+  try {
+    await handle.writeFile(data);
+  } catch (error) {
+    const created = await handle.stat();
+    const current = await lstat(filePath).catch(() => null);
+    if (created.dev === current?.dev && created.ino === current.ino) await rm(filePath, { force: true });
+    throw error;
+  } finally {
+    await handle.close();
+  }
+  return revisionOf(data);
+}
+
+export async function saveEditableText(rootPath: string, filePath: string, content: string, expectedRevision: string): Promise<string> {
+  if (!expectedRevision) throw new Error("缺少文件版本，请重新读取后保存");
+  const target = await resolveProjectPath(rootPath, filePath);
+  const current = await readSnapshot(target);
+  const conflict = "磁盘文件已变更，请核对最新内容后再保存";
+  if (current.revision !== expectedRevision) throw new Error(conflict);
+  const bytes = textBuffer(content);
+  const revision = revisionOf(bytes);
+  if (current.revision === revision) return revision;
+  const temp = join(dirname(target), `.veloom-save-${randomUUID()}`);
+  const handle = await open(temp, "wx", current.info.mode & 0o777);
+  try {
+    try {
+      await handle.writeFile(bytes);
+      await handle.chmod(current.info.mode & 0o777);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    const safeFile = await resolveProjectPath(rootPath, filePath);
+    if (fileIdentity(lstatSync(safeFile)) !== fileIdentity(current.info)) throw new Error(conflict);
+    renameSync(temp, safeFile);
+    return revision;
+  } finally {
+    await rm(temp, { force: true });
+  }
+}
+
+export async function renameProjectItem(rootPath: string, sourcePath: string, newName: string): Promise<string> {
+  const source = await resolveProjectPath(rootPath, sourcePath);
+  if (source === resolve(rootPath)) throw new Error("不能重命名项目根目录");
+  const cleaned = newName.trim().replace(/[\\/:*?"<>|]/g, "-");
+  if (!cleaned || cleaned === "." || cleaned === "..") throw new Error("名称不合法");
+  const parent = dirname(source);
+  const destination = join(parent, cleaned);
+  if (source === destination) return source;
+
+  const oldInfo = lstatSync(source);
+  const newInfo = lstatSync(destination, { throwIfNoEntry: false });
+  if (newInfo) {
+    const sameEntry = oldInfo.dev === newInfo.dev && oldInfo.ino === newInfo.ino;
+    const oldName = basename(source).normalize("NFC");
+    const newSpelling = cleaned.normalize("NFC");
+    const actualNames = readdirSync(parent).map((name) => name.normalize("NFC"));
+    const caseOnly = oldName.toLowerCase() === newSpelling.toLowerCase() && !actualNames.includes(newSpelling);
+    if (!sameEntry || !caseOnly) throw new Error("目标名称已存在");
+    renameSync(source, destination);
+    return destination;
+  }
+
+  if (oldInfo.isDirectory()) {
+    // Reserve the destination exclusively before replacing our own empty directory.
+    mkdirSync(destination);
+    try {
+      renameSync(source, destination);
+    } catch (error) {
+      try { rmdirSync(destination); } catch { /* preserve anything added to the reservation */ }
+      throw error;
+    }
+  } else if (oldInfo.isFile()) {
+    linkSync(source, destination);
+    try {
+      unlinkSync(source);
+    } catch (error) {
+      const linked = lstatSync(destination, { throwIfNoEntry: false });
+      if (linked?.dev === oldInfo.dev && linked.ino === oldInfo.ino) unlinkSync(destination);
+      throw error;
+    }
+  } else {
+    throw new Error("只支持重命名普通文件和目录");
+  }
+  return destination;
+}

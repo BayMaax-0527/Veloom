@@ -24,7 +24,8 @@ import type {
   PromptAttachment,
 } from "../../../shared/src/types.js";
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
-import { MarkdownEditor, type MarkdownEditorMode } from "./MarkdownEditor.js";
+import { MarkdownEditor } from "./LazyDocumentEditors.js";
+import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { RightBrowserTab } from "./RightBrowserTab.js";
 import { RightContentCatalog } from "./RightContentCatalog.js";
 import { WorkspaceFileTree } from "./WorkspaceFileTree.js";
@@ -329,7 +330,6 @@ export function RightWorkbenchPane({
       return kept;
     });
     setDraftFeedback(null);
-    void window.veloom.files.setActiveCanvas(null);
   }, [projectRoot]);
 
   const openOrFocusGuide = useCallback(() => {
@@ -550,7 +550,12 @@ export function RightWorkbenchPane({
   }
 
   async function handleRejectDraft(draftId: string) {
-    await window.veloom.files.rejectDraft(draftId);
+    if (!projectRoot) return;
+    const res = await window.veloom.files.rejectDraft(draftId, projectRoot);
+    if (!res.ok) {
+      setDraftFeedback(res.error);
+      return;
+    }
     setDraftFeedback("已拒绝该修订草稿。");
     await onRefreshDrafts();
   }
@@ -937,7 +942,7 @@ export function RightWorkbenchPane({
                   projectRoot={projectRoot}
                   entry={tab.entry}
                   initialMode={tab.initialMode}
-                  active={activeTabId === tab.id}
+                  active={visible && activeTabId === tab.id}
                   fileChangedSignal={fileChangedSignal}
                   fileDrafts={tabDrafts}
                   onRefreshDrafts={onRefreshDrafts}

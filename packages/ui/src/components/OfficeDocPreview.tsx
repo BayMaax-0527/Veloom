@@ -15,7 +15,12 @@ import type {
   PptBlockPreview,
   WordBlockPreview,
 } from "../../../shared/src/types.js";
-import { PdfPreview } from "./PdfPreview.js";
+import type { ComponentProps } from "react";
+const LazyPdf = React.lazy(async () => ({ default: (await import("./PdfPreview.js")).PdfPreview }));
+
+function PdfPreview(props: ComponentProps<typeof LazyPdf>) {
+  return <React.Suspense fallback={<div className="dp-placeholder" role="status">正在加载 PDF…</div>}><LazyPdf {...props} /></React.Suspense>;
+}
 
 export interface OfficeAnchorPayload {
   kind: "pdf" | "word" | "ppt";

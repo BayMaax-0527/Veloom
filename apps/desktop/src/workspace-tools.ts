@@ -1,0 +1,484 @@
+import { execFile } from "node:child_process";
+import { mkdir, readdir, stat } from "node:fs/promises";
+import { basename, dirname, extname, join, relative } from "node:path";
+import { promisify } from "node:util";
+import { ExternalMcpBridge, type ApiToolDefinition, type ApiToolExecResult } from "../../../packages/acp-gateway/src/index.js";
+import { readLoomFile, readLoomOverview, searchLoomNotes, updateLoomSummary, upsertLoomNote } from "../../../packages/context-loom/src/loom.js";
+import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "../../../packages/shared/src/canvas-state.js";
+import { createTextFile, isMissingFile, readEditableText, resolveProjectPath, saveEditableText } from "../../../packages/shared/src/project-files.js";
+import type { FileEntry, McpServerConfig, ScheduledTaskRecord } from "../../../packages/shared/src/types.js";
+import { readExternalReference } from "./scheduled-context.js";
+import { allowsScheduledTool } from "./task-permissions.js";
+
+const execFileAsync = promisify(execFile);
+
+export interface ToolPermission {
+  kind: string;
+  title: string;
+  summary: string;
+  permKey: string;
+}
+
+interface WorkspaceToolsInput {
+  projectRoot: string;
+  projectName: string;
+  canvasFile?: string;
+  draftsDir: string;
+  loomDir?: string;
+  listMcpServers: () => Promise<McpServerConfig[]>;
+  authorize?: (permission: ToolPermission) => Promise<boolean>;
+  task?: ScheduledTaskRecord;
+  signal?: AbortSignal;
+  onDraft: () => Promise<void>;
+  onWrite: (path: string) => void;
+}
+
+export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
+  const { projectRoot, projectName, loomDir, canvasFile, task, signal } = input;
+  await resolveProjectPath(projectRoot, projectRoot);
+  const mcpBridge = new ExternalMcpBridge();
+  let mcpTools: ApiToolDefinition[] = [];
+  let mcpWarnings: string[] = [];
+  if (!task || (!task.dingtalk && task.permissions.externalMcp)) {
+    try {
+      const result = await mcpBridge.connectServers(await input.listMcpServers());
+      mcpTools = result.tools;
+      mcpWarnings = result.warnings;
+    } catch (error) {
+      mcpWarnings = [`加载外部 MCP 失败：${error instanceof Error ? error.message : String(error)}`];
+    }
+  }
+  const tools: ApiToolDefinition[] = [
+    {
+      name: "list_project_files",
+      kind: "search",
+      description: "List files in the current local Veloom project workspace (or a subdirectory).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          subdir: { type: "string", description: "Optional relative subdirectory path" },
+        },
+      },
+    },
+    {
+      name: "read_project_file",
+      kind: "read",
+      description: "Read UTF-8 text content of a file inside the current project directory.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative or absolute path inside the project" },
+        },
+        required: ["path"],
+      },
+    },
+    {
+      name: "write_project_file",
+      kind: "edit",
+      description: "Create or overwrite a UTF-8 text file inside the current project directory (requires user confirmation).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative or absolute path inside the project" },
+          content: { type: "string", description: "Full UTF-8 file content to write" },
+        },
+        required: ["path", "content"],
+      },
+    },
+    {
+      name: "veloom_run_command",
+      kind: "execute",
+      description:
+        "Run a shell command inside the current project workspace directory (e.g. git, npm, ls, grep, python3). Requires explicit user permission in interactive chats.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          command: { type: "string", description: "Shell command line to execute inside the project directory" },
+          cwd: { type: "string", description: "Optional relative subdirectory inside the project" },
+        },
+        required: ["command"],
+      },
+    },
+    {
+      name: "veloom_get_canvas_selection",
+      kind: "read",
+      description:
+        "Inspect the file, mindmap node, spreadsheet range, or document anchor currently opened by the user in Veloom's right workbench.",
+      inputSchema: { type: "object", properties: {} },
+    },
+    {
+      name: "veloom_propose_edit",
+      kind: "edit",
+      description:
+        "Submit a non-destructive edit draft for the user's open document so the user can review the inline diff and accept or reject.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          targetId: { type: "string", description: "Relative file path or target ID" },
+          filePath: { type: "string", description: "Absolute or relative file path" },
+          originalText: { type: "string", description: "Original text snippet to replace" },
+          replacement: { type: "string", description: "Proposed replacement text" },
+          rationale: { type: "string", description: "Brief explanation of the change" },
+        },
+        required: ["targetId", "replacement"],
+      },
+    },
+    {
+      name: "veloom_propose_mindmap_edit",
+      kind: "edit",
+      description:
+        "Submit structured node/note/link/frame edit operations for the user's open MindMap (.mindmap.json) so the user can selectively review and apply each change.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          filePath: { type: "string", description: "Optional .mindmap.json path (defaults to active canvas)" },
+          rationale: { type: "string", description: "Short summary of the MindMap update" },
+          ops: {
+            type: "array",
+            description: "List of MindMap ops: add_node, update_node, delete_node, add_link, add_frame",
+            items: {
+              type: "object",
+              properties: {
+                op: {
+                  type: "string",
+                  enum: ["add_node", "update_node", "delete_node", "add_link", "add_frame"],
+                },
+                parentId: { type: "string" },
+                nodeId: { type: "string" },
+                id: { type: "string" },
+                label: { type: "string" },
+                note: { type: "string" },
+                url: { type: "string" },
+                filePath: { type: "string" },
+                from: { type: "string" },
+                to: { type: "string" },
+                name: { type: "string" },
+                ids: { type: "array", items: { type: "string" } },
+              },
+              required: ["op"],
+            },
+          },
+        },
+        required: ["ops"],
+      },
+    },
+  ];
+
+  tools.push(...mcpTools);
+  if (task?.externalPaths.length) {
+    tools.push({
+      name: "read_external_reference",
+      kind: "read",
+      description: "Read a selected external reference by its absolute file path, within this task's authorized selection.",
+      inputSchema: {
+        type: "object",
+        properties: { path: { type: "string" } },
+        required: ["path"],
+      },
+    });
+  }
+
+  if (loomDir) {
+    tools.push(
+      {
+        name: "veloom_loom_read_summary",
+        kind: "read",
+        description: "Read the user's active 脉络 (Context Loom) L3 SUMMARY.md and L2 INDEX.md.",
+        inputSchema: { type: "object", properties: {} },
+      },
+      {
+        name: "veloom_loom_search",
+        kind: "search",
+        description: "Search the user's active 脉络 L1 topic notes by keyword.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            query: { type: "string", description: "Keywords to search" },
+          },
+          required: ["query"],
+        },
+      },
+      {
+        name: "veloom_loom_read_note",
+        kind: "read",
+        description: "Read a specific L1 topic note from 脉络 (e.g. notes/work-preferences.md).",
+        inputSchema: {
+          type: "object",
+          properties: {
+            relativePath: { type: "string", description: "Relative path or slug of the note" },
+          },
+          required: ["relativePath"],
+        },
+      },
+      {
+        name: "veloom_loom_upsert_note",
+        kind: "edit",
+        description: "Create or merge-update an L1 topic note in 脉络 and refresh INDEX.md.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            slug: { type: "string" },
+            tags: { type: "array", items: { type: "string" } },
+            summary: { type: "string" },
+            content: { type: "string" },
+          },
+          required: ["title", "content"],
+        },
+      },
+      {
+        name: "veloom_loom_update_summary",
+        kind: "edit",
+        description: "Update the L3 SUMMARY.md of the active 脉络.",
+        inputSchema: {
+          type: "object",
+          properties: { content: { type: "string" } },
+          required: ["content"],
+        },
+      }
+    );
+  }
+
+
+  const exposedTools = task ? tools.filter((tool) => allowsScheduledTool(task, tool.name, mcpBridge.hasTool(tool.name))) : tools;
+  const allowedNames = new Set(exposedTools.map((tool) => tool.name));
+  const resolveProjectTarget = (path: string, allowMissing = false) => resolveProjectPath(projectRoot, path, allowMissing);
+  const permit = (request: ToolPermission) => input.authorize ? input.authorize(request) : Promise.resolve(Boolean(task));
+  const denied = () => ({ outputText: "操作未获用户授权", isError: true });
+  const clipped = (text: string) => text.length > 24_000 ? `${text.slice(0, 24_000)}\n…（已截断）` : text;
+
+  const executeTool = async (name: string, args: Record<string, unknown>): Promise<ApiToolExecResult> => {
+    if (!allowedNames.has(name)) return denied();
+    try {
+      signal?.throwIfAborted();
+      if (name === "list_project_files") {
+        const sub = await resolveProjectTarget(typeof args.subdir === "string" ? args.subdir : ".");
+        const files = await walkProjectFiles(projectRoot, sub);
+        return { outputText: JSON.stringify(files.slice(0, 160).map((file) => ({ path: file.relativePath, size: file.size }))) };
+      }
+
+      if (name === "read_project_file") {
+        const path = await resolveProjectTarget(String(args.path ?? ""));
+        return { outputText: clipped((await readEditableText(path)).content), locations: [{ path }] };
+      }
+
+      if (name === "read_external_reference" && task) {
+        return { outputText: clipped(await readExternalReference(task.externalPaths, String(args.path ?? ""))) };
+      }
+
+      if (name === "write_project_file") {
+        if (typeof args.path !== "string" || !args.path.trim() || typeof args.content !== "string") {
+          return { outputText: "请提供文件路径和完整文本", isError: true };
+        }
+        const path = await resolveProjectTarget(args.path, true);
+        const previous = await readEditableText(path).catch((error: unknown) => {
+          if (isMissingFile(error)) return null;
+          throw error;
+        });
+        const label = relative(projectRoot, path);
+        if (!await permit({
+          kind: "edit", title: `写入文件：${label}`,
+          summary: `AI 请求写入项目文件「${label}」`,
+          permKey: `edit::${label}`,
+        })) return denied();
+        signal?.throwIfAborted();
+        if (previous) {
+          await saveEditableText(projectRoot, path, args.content, previous.revision);
+        } else {
+          await mkdir(dirname(path), { recursive: true });
+          await resolveProjectTarget(path, true);
+          await createTextFile(path, args.content);
+        }
+        input.onWrite(path);
+        return {
+          outputText: JSON.stringify({ ok: true, path, bytes: Buffer.byteLength(args.content) }),
+          locations: [{ path }],
+          diffs: [{ path, oldText: previous?.content.slice(0, 3000) ?? null, newText: args.content.slice(0, 3000) }],
+        };
+      }
+
+      if (name === "veloom_run_command") {
+        const command = String(args.command ?? "").trim();
+        if (!command) return { outputText: "命令不能为空", isError: true };
+        const runCwd =
+          typeof args.cwd === "string" && args.cwd.trim() ? await resolveProjectTarget(args.cwd.trim()) : projectRoot;
+        if (!await permit({
+          kind: "execute",
+          title: `执行命令：${command.slice(0, 72)}`,
+          summary: `AI 请求在「${relative(projectRoot, runCwd) || "."}」执行 Shell 命令：\n${command}`,
+          permKey: `execute::${command}`,
+        })) return denied();
+        signal?.throwIfAborted();
+        await resolveProjectPath(projectRoot, runCwd);
+        try {
+          const { stdout, stderr } = await execFileAsync("/bin/zsh", ["-lc", command], {
+            cwd: runCwd,
+            timeout: 30_000,
+            signal,
+            maxBuffer: 512 * 1024,
+            env: {
+              ...process.env,
+              PATH: `${process.env.PATH ?? ""}:/opt/homebrew/bin:/usr/local/bin`,
+            },
+          });
+          const merged = [stdout?.trim(), stderr?.trim() ? `[stderr]\n${stderr.trim()}` : ""]
+            .filter(Boolean)
+            .join("\n\n");
+          const clipped =
+            merged.length > 20_000 ? `${merged.slice(0, 20_000)}\n…（输出已截断，共 ${merged.length} 字符）` : merged;
+          return { outputText: clipped || "（命令执行成功，无输出）" };
+        } catch (err) {
+          const e = err as { stdout?: string; stderr?: string; message?: string; code?: number };
+          const combined = [
+            `命令执行退出码：${e.code ?? "error"}`,
+            e.stdout?.trim() ? `[stdout]\n${e.stdout.trim()}` : "",
+            e.stderr?.trim() ? `[stderr]\n${e.stderr.trim()}` : "",
+            !e.stdout && !e.stderr ? e.message ?? String(err) : "",
+          ]
+            .filter(Boolean)
+            .join("\n\n");
+          return { outputText: combined.slice(0, 16_000), isError: true };
+        }
+      }
+
+      if (name === "veloom_get_canvas_selection") {
+        const activeCanvas = await readActiveCanvas(canvasFile);
+        if (activeCanvas) await resolveProjectPath(projectRoot, activeCanvas.filePath);
+        return { outputText: JSON.stringify({ workspace: projectName, activeCanvas }) };
+      }
+
+      if (name === "veloom_propose_edit" || name === "veloom_propose_mindmap_edit") {
+        const mindmap = name === "veloom_propose_mindmap_edit";
+        if (mindmap && (!Array.isArray(args.ops) || args.ops.length === 0)) {
+          return { outputText: "请提供要调整的节点操作", isError: true };
+        }
+        if (!mindmap && typeof args.replacement !== "string") {
+          return { outputText: "请提供修订文本", isError: true };
+        }
+        const draft = await makeCanvasDraft({
+          projectRoot, canvas: await readActiveCanvas(canvasFile),
+          filePath: typeof args.filePath === "string" ? args.filePath : undefined,
+          targetId: typeof args.targetId === "string" ? args.targetId : undefined,
+          originalText: typeof args.originalText === "string" ? args.originalText : undefined,
+          replacement: mindmap ? JSON.stringify({ ops: args.ops }, null, 2) : String(args.replacement),
+          rationale: typeof args.rationale === "string" ? args.rationale : "",
+          kind: mindmap ? "mindmap" : "text",
+        });
+        await writeCanvasDraft(input.draftsDir, draft);
+        await input.onDraft();
+        return { outputText: JSON.stringify({ ok: true, draft }), locations: [{ path: draft.filePath }] };
+      }
+
+      const external = mcpBridge.describeTool(name);
+      if (external) {
+        if (!await permit({
+          kind: "other", title: `MCP 工具：${external.serverName} / ${external.originalToolName}`,
+          summary: `AI 请求调用外部服务「${external.serverName}」的「${external.originalToolName}」`,
+          permKey: `mcp::${external.serverName}::${external.originalToolName}`,
+        })) return denied();
+        signal?.throwIfAborted();
+        return mcpBridge.callTool(name, args, signal);
+      }
+
+      if (loomDir && name === "veloom_loom_read_summary") {
+        const overview = await readLoomOverview(loomDir);
+        return {
+          outputText: JSON.stringify(
+            {
+              dir: overview.dir,
+              summary: overview.summary.content,
+              index: overview.index.content,
+              notesCount: overview.notes.length,
+            },
+            null,
+            2
+          ),
+        };
+      }
+
+      if (loomDir && name === "veloom_loom_search") {
+        const hits = await searchLoomNotes(loomDir, String(args.query ?? ""), 6);
+        return { outputText: JSON.stringify({ hits }, null, 2) };
+      }
+
+      if (loomDir && name === "veloom_loom_read_note") {
+        const rel = String(args.relativePath ?? "");
+        const target = rel.startsWith("notes/") ? rel : `notes/${rel.replace(/\.md$/i, "")}.md`;
+        const res = await readLoomFile(loomDir, target);
+        return { outputText: res.content };
+      }
+
+      if (loomDir && name === "veloom_loom_upsert_note") {
+        if (!await permit({ kind: "edit", title: "写入脉络笔记", summary: String(args.title ?? ""), permKey: "loom::upsert_note" })) return denied();
+        signal?.throwIfAborted();
+        const note = await upsertLoomNote(loomDir, {
+          title: String(args.title ?? "未命名笔记"),
+          slug: typeof args.slug === "string" ? args.slug : undefined,
+          tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
+          summary: typeof args.summary === "string" ? args.summary : undefined,
+          content: String(args.content ?? ""),
+        });
+        return { outputText: JSON.stringify({ ok: true, note }, null, 2) };
+      }
+
+      if (loomDir && name === "veloom_loom_update_summary") {
+        if (!await permit({ kind: "edit", title: "更新脉络总纲", summary: "AI 请求写入当前脉络的 SUMMARY.md", permKey: "loom::update_summary" })) return denied();
+        signal?.throwIfAborted();
+        const savedPath = await updateLoomSummary(loomDir, String(args.content ?? ""));
+        return { outputText: JSON.stringify({ ok: true, path: savedPath }, null, 2) };
+      }
+
+      return { outputText: `未知工具：${name}`, isError: true };
+    } catch (error) {
+      return { outputText: `工具执行失败：${error instanceof Error ? error.message : String(error)}`, isError: true };
+    }
+  };
+  return { tools: exposedTools, executeTool, dispose: () => mcpBridge.dispose(), mcpWarnings };
+}
+
+export async function walkProjectFiles(
+  rootDir: string,
+  dirPath = rootDir,
+  depth = 0,
+  acc: FileEntry[] = [],
+  includeHidden = false
+): Promise<FileEntry[]> {
+  if (depth > 5 || acc.length >= 600) return acc;
+  let entries;
+  try {
+    entries = await readdir(dirPath, { withFileTypes: true });
+  } catch {
+    return acc;
+  }
+  for (const entry of entries) {
+    if (acc.length >= 600) break;
+    if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
+    if (!includeHidden && entry.name.startsWith(".")) continue;
+    const fullPath = join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      await walkProjectFiles(rootDir, fullPath, depth + 1, acc, includeHidden);
+    } else if (entry.isFile()) {
+      let size = 0;
+      let mtimeMs = 0;
+      try {
+        const info = await stat(fullPath);
+        size = info.size;
+        mtimeMs = info.mtimeMs;
+      } catch {
+        size = 0;
+        mtimeMs = 0;
+      }
+      acc.push({
+        name: entry.name,
+        path: fullPath,
+        relativePath: relative(rootDir, fullPath),
+        isDirectory: false,
+        size,
+        ext: extname(entry.name).toLowerCase(),
+        mtimeMs,
+      });
+    }
+  }
+  return acc;
+}
+

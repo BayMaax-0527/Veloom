@@ -953,6 +953,8 @@ function MindMapInner({
       await onSave(JSON.stringify(finalized, null, 2));
       setDirty(false);
       setNotice("思维导图已保存");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
     } finally {
       setSaving(false);
     }
@@ -1525,18 +1527,20 @@ function MindMapInner({
         nextDoc = parseMindMapJson(activeAiDraft.replacement, base.title);
       }
       const nextJson = JSON.stringify(nextDoc, null, 2);
-      commitDoc(nextDoc);
       if (onResolveAiDraft) {
         await onResolveAiDraft(activeAiDraft.draftId, true, nextJson);
       } else {
         await onSave(nextJson);
       }
+      commitDoc(nextDoc);
       setDirty(false);
       setNotice(
         parsedDiffItems.length > 0
           ? `已采纳 ${selectedDiffIds.size} 项导图修订并保存`
           : "已采纳 AI 导图修订并保存"
       );
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
     } finally {
       setApplyingDraft(false);
     }
@@ -1550,6 +1554,8 @@ function MindMapInner({
         await onResolveAiDraft(activeAiDraft.draftId, false);
       }
       setNotice("已拒绝该条 AI 导图修订建议");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
     } finally {
       setApplyingDraft(false);
     }

@@ -332,6 +332,14 @@ export function WorkspaceFileTree({
   }
 
   async function handleCreateItem() {
+    try {
+      await createItem();
+    } catch (error) {
+      showToast(`创建失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async function createItem() {
     if (!projectRoot || !creatingState) return;
     const { kind, parentDir } = creatingState;
     const raw =
@@ -357,7 +365,7 @@ export function WorkspaceFileTree({
       const relPath = fullPath.slice(normRoot.length + 1);
       const title = fileName.replace(/\.md$/i, "");
       const content = `# ${title}\n\n`;
-      await window.veloom.files.writeText(fullPath, projectRoot, content);
+      await window.veloom.files.createText(fullPath, projectRoot, content);
       setCreatingState(null);
       setNewItemName("");
       if (parentDir !== projectRoot) {
@@ -383,7 +391,7 @@ export function WorkspaceFileTree({
     const relPath = fullPath.slice(normRoot.length + 1);
     const title = fileName.replace(/\.mindmap\.json$/i, "");
     const rawJson = JSON.stringify(createDefaultMindMap(title), null, 2);
-    await window.veloom.files.writeText(fullPath, projectRoot, rawJson);
+    await window.veloom.files.createText(fullPath, projectRoot, rawJson);
     setCreatingState(null);
     setNewItemName("");
     if (parentDir !== projectRoot) {

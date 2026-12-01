@@ -7,6 +7,7 @@ import {
   FileText,
   FolderOpen,
   Layers,
+  LayoutDashboard,
   ListTree,
   Pencil,
   Plus,
@@ -14,7 +15,14 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { LoomOverview, LoomProfile, LoomRegistryState } from "../../../shared/src/types.js";
+import type {
+  LoomOverview,
+  LoomProfile,
+  LoomRegistryState,
+  LoomSearchHit,
+} from "../../../shared/src/types.js";
+
+export const LOOM_OVERVIEW_PATH = "__overview__";
 
 interface Props {
   enabled: boolean;
@@ -45,6 +53,8 @@ export function LoomSidebar({
 }: Props) {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [fullTextHits, setFullTextHits] = useState<LoomSearchHit[] | null>(null);
   const [creatingNote, setCreatingNote] = useState(false);
   const [newNoteTitle, setNewNoteTitle] = useState("");
   const [newNoteTags, setNewNoteTags] = useState("");
@@ -64,6 +74,36 @@ export function LoomSidebar({
   );
 
   useEffect(() => {
+    setSelectedTag(null);
+    setSearchQuery("");
+    setFullTextHits(null);
+  }, [activeLoom?.id]);
+
+  // Real backend full-text search across L1 notes when typing
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!enabled || !q) {
+      setFullTextHits(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void window.veloom.loom
+        .search(q, activeLoom?.id)
+        .then((hits) => {
+          if (!cancelled) setFullTextHits(hits);
+        })
+        .catch(() => {
+          if (!cancelled) setFullTextHits(null);
+        });
+    }, 160);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [enabled, searchQuery, activeLoom?.id]);
+
+  useEffect(() => {
     const onDown = (e: MouseEvent) => {
       if ((e.target as HTMLElement | null)?.closest("[data-loom-switcher]")) return;
       setSwitcherOpen(false);
@@ -79,17 +119,38 @@ export function LoomSidebar({
     };
   }, []);
 
+  const topTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const note of overview?.notes ?? []) {
+      for (const tag of note.tags) {
+        const clean = tag.trim();
+        if (clean) counts.set(clean, (counts.get(clean) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 12);
+  }, [overview]);
+
   const filteredNotes = useMemo(() => {
     const notes = overview?.notes ?? [];
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return notes;
-    return notes.filter(
-      (n) =>
+    return notes.filter((n) => {
+      if (selectedTag && !n.tags.includes(selectedTag)) return false;
+      if (!q) return true;
+      return (
         n.title.toLowerCase().includes(q) ||
         n.summary.toLowerCase().includes(q) ||
         n.tags.some((t) => t.toLowerCase().includes(q))
-    );
-  }, [overview, searchQuery]);
+      );
+    });
+  }, [overview, searchQuery, selectedTag]);
+
+  const displayedHits = useMemo(() => {
+    if (!fullTextHits) return null;
+    if (!selectedTag) return fullTextHits;
+    return fullTextHits.filter((h) => h.tags.includes(selectedTag));
+  }, [fullTextHits, selectedTag]);
 
   async function submitLoomModal() {
     if (!loomModal || !loomName.trim()) return;
@@ -176,7 +237,9 @@ export function LoomSidebar({
                       title="移出列表（保留本地文件）"
                       onClick={(e) => {
                         e.stopPropagation();
-                        void onRemoveLoom(loom.id);
+                        if (window.confirm(`确定将脉络「${loom.name}」移出列表吗？（本地文件夹保留不删除）`)) {
+                          void onRemoveLoom(loom.id);
+                        }
                       }}
                     >
                       <X size={12} />
@@ -265,6 +328,18 @@ export function LoomSidebar({
             <button
               type="button"
               className="vl-nav-row"
+              aria-current={selectedRelPath === LOOM_OVERVIEW_PATH ? "page" : undefined}
+              onClick={() => onSelectFile(LOOM_OVERVIEW_PATH)}
+            >
+              <LayoutDashboard size={15} />
+              <span className="vl-nav-label-flex">
+                <span>脉络总览</span>
+                <small>{overview?.notes.length ?? 0}</small>
+              </span>
+            </button>
+            <button
+              type="button"
+              className="vl-nav-row"
               aria-current={selectedRelPath === "SUMMARY.md" ? "page" : undefined}
               onClick={() => onSelectFile("SUMMARY.md")}
             >
@@ -289,15 +364,17 @@ export function LoomSidebar({
           </nav>
 
           <div className="vl-sidebar-section-heading" style={{ marginTop: 14, paddingBottom: 6 }}>
-            <span>L1 专题脉络 ({filteredNotes.length})</span>
+            <span>
+              L1 专题脉络 ({displayedHits ? displayedHits.length : filteredNotes.length})
+            </span>
           </div>
 
-          <div className="vl-sidebar-search" style={{ margin: "0 2px 8px" }}>
+          <div className="vl-sidebar-search" style={{ margin: "0 2px 6px" }}>
             <Search size={12} className="vl-search-icon" />
             <input
               className="vl-search-input"
               style={{ height: 28, fontSize: 12 }}
-              placeholder="筛选专题或标签…"
+              placeholder="全文检索专题、正文或标签…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -312,8 +389,50 @@ export function LoomSidebar({
             )}
           </div>
 
+          {topTags.length > 0 && (
+            <div className="loom-tag-filter-row">
+              {topTags.map(([tag, count]) => (
+                <button
+                  key={tag}
+                  type="button"
+                  className={`loom-tag-pill ${selectedTag === tag ? "active" : ""}`}
+                  onClick={() => setSelectedTag((cur) => (cur === tag ? null : tag))}
+                >
+                  #{tag}
+                  <span>{count}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="vl-session-list">
-            {filteredNotes.length === 0 ? (
+            {displayedHits ? (
+              displayedHits.length === 0 ? (
+                <p className="vl-sidebar-empty">未搜到匹配的专题正文</p>
+              ) : (
+                displayedHits.map((hit) => {
+                  const isSelected = selectedRelPath === hit.relativePath;
+                  return (
+                    <div
+                      className={`loom-note-row ${isSelected ? "active" : ""}`}
+                      key={hit.slug}
+                    >
+                      <button
+                        type="button"
+                        className="loom-note-open"
+                        onClick={() => onSelectFile(hit.relativePath)}
+                      >
+                        <FileText size={13} style={{ flexShrink: 0, marginTop: 2 }} />
+                        <span className="loom-note-meta">
+                          <strong>{hit.title}</strong>
+                          <small className="loom-hit-snippet">{hit.snippet || hit.updatedAt}</small>
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })
+              )
+            ) : filteredNotes.length === 0 ? (
               <p className="vl-sidebar-empty">暂无匹配专题</p>
             ) : (
               filteredNotes.map((note) => {
@@ -331,14 +450,21 @@ export function LoomSidebar({
                       <FileText size={13} style={{ flexShrink: 0, marginTop: 2 }} />
                       <span className="loom-note-meta">
                         <strong>{note.title}</strong>
-                        <small>{note.updatedAt}</small>
+                        <small>
+                          {note.updatedAt}
+                          {note.tags.length > 0 ? ` · ${note.tags.slice(0, 2).map((t) => `#${t}`).join(" ")}` : ""}
+                        </small>
                       </span>
                     </button>
                     <button
                       type="button"
                       className="loom-note-del"
-                      title="删除该专题"
-                      onClick={() => void onDeleteNote(note.slug, note.relativePath)}
+                      title="移至废纸篓"
+                      onClick={() => {
+                        if (window.confirm(`确定将专题「${note.title}」移至废纸篓吗？`)) {
+                          void onDeleteNote(note.slug, note.relativePath);
+                        }
+                      }}
                     >
                       <Trash2 size={12} />
                     </button>

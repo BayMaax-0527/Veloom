@@ -18,6 +18,7 @@ import {
   GitBranch,
   Globe,
   Info,
+  Layers,
   ListChecks,
   Loader2,
   Maximize2,
@@ -53,6 +54,7 @@ interface MessageTimelineProps {
   onOpenInSpace?: (filePath: string) => void;
   onRegenerate?: () => void;
   onExportToSpace?: () => void;
+  onDistillToLoom?: () => void;
 }
 
 interface DeliverableFileItem {
@@ -532,6 +534,7 @@ export function MessageTimeline({
   onOpenInSpace,
   onRegenerate,
   onExportToSpace,
+  onDistillToLoom,
 }: MessageTimelineProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
   const [copiedReply, setCopiedReply] = useState(false);
@@ -742,6 +745,17 @@ export function MessageTimeline({
             >
               <FileDown size={12} />
               <span>存为文档</span>
+            </button>
+          )}
+          {plainReplyText && onDistillToLoom && (
+            <button
+              type="button"
+              className="msg-action-btn"
+              title="让 AI 提炼本条回复的关键结论并归并到当前脉络"
+              onClick={onDistillToLoom}
+            >
+              <Layers size={12} />
+              <span>沉淀到脉络</span>
             </button>
           )}
           {onRegenerate && (

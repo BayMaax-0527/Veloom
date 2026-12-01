@@ -8,15 +8,20 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import {
+  buildLocalMediaUrl,
+  isImageMediaExt,
+  isVideoMediaExt,
+} from "../../../shared/src/media-portals.js";
 import type {
   CanvasDraftRecord,
   FileEntry,
   OfficePreviewData,
   SpreadsheetPreviewData,
 } from "../../../shared/src/types.js";
-import { MarkdownEditor, type MarkdownEditorMode } from "./MarkdownEditor.js";
-import { MindMapCanvas } from "./MindMapCanvas.js";
-import { OfficeDocPreview, type OfficeAnchorPayload } from "./OfficeDocPreview.js";
+import { MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
+import type { MarkdownEditorMode } from "./MarkdownEditor.js";
+import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 
 interface DocumentPreviewTabProps {
@@ -57,7 +62,6 @@ const TEXT_EXTS = new Set([
 ]);
 
 const OFFICE_DOC_EXTS = new Set([".pdf", ".docx", ".doc", ".pptx", ".ppt"]);
-const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"]);
 
 function isMindMapFile(name: string): boolean {
   const lower = name.toLowerCase();
@@ -73,7 +77,11 @@ function isOfficeDocFile(ext: string): boolean {
 }
 
 function isImageFile(ext: string): boolean {
-  return IMAGE_EXTS.has(ext);
+  return isImageMediaExt(ext);
+}
+
+function isVideoFile(ext: string): boolean {
+  return isVideoMediaExt(ext);
 }
 
 function formatSize(bytes: number): string {
@@ -99,6 +107,7 @@ export function DocumentPreviewTab({
   onRefreshDrafts,
 }: DocumentPreviewTabProps) {
   const [content, setContent] = useState("");
+  const [revision, setRevision] = useState("");
   const [spreadsheetData, setSpreadsheetData] = useState<SpreadsheetPreviewData | null>(null);
   const [officeData, setOfficeData] = useState<OfficePreviewData | null>(null);
   const [imageData, setImageData] = useState<{ dataUrl: string; size: number; mimeType: string } | null>(null);
@@ -113,7 +122,9 @@ export function DocumentPreviewTab({
   const isSheet = isSpreadsheetFile(entry.ext);
   const isOffice = isOfficeDocFile(entry.ext);
   const isImage = isImageFile(entry.ext);
-  const isTextEditable = !isMap && !isSheet && !isOffice && !isImage && (TEXT_EXTS.has(entry.ext) || entry.ext === "");
+  const isVideo = isVideoFile(entry.ext);
+  const isTextEditable =
+    !isMap && !isSheet && !isOffice && !isImage && !isVideo && (TEXT_EXTS.has(entry.ext) || entry.ext === "");
 
   const loadContent = useCallback(async () => {
     setLoading(true);
@@ -123,6 +134,7 @@ export function DocumentPreviewTab({
       if (isMap || isTextEditable) {
         const res = await window.veloom.files.readText(entry.path, projectRoot);
         setContent(res.content);
+        setRevision(res.revision);
         setSpreadsheetData(null);
         setOfficeData(null);
         setImageData(null);
@@ -141,6 +153,10 @@ export function DocumentPreviewTab({
         setImageData(data);
         setSpreadsheetData(null);
         setOfficeData(null);
+      } else if (isVideo) {
+        setSpreadsheetData(null);
+        setOfficeData(null);
+        setImageData(null);
       } else {
         setContent(
           `暂不支持直接预览该二进制格式（${entry.ext || "未知"}）。\n你可以点击右上角在访达中打开，或在对话中让 AI 读取处理：${entry.relativePath}`
@@ -151,7 +167,7 @@ export function DocumentPreviewTab({
     } finally {
       setLoading(false);
     }
-  }, [entry.path, entry.ext, entry.relativePath, isImage, isMap, isOffice, isSheet, isTextEditable, projectRoot]);
+  }, [entry.path, entry.ext, entry.relativePath, isImage, isMap, isOffice, isSheet, isTextEditable, isVideo, projectRoot]);
 
   useEffect(() => {
     void loadContent();
@@ -160,7 +176,15 @@ export function DocumentPreviewTab({
   // Sync active canvas state & file watcher whenever this preview tab becomes active
   useEffect(() => {
     if (!active) return;
-    void window.veloom.files.watchFile(entry.path, projectRoot);
+    void window.veloom.files.watchFile(entry.path, projectRoot).catch(() => {});
+    return () => {
+      void window.veloom.files.unwatchFile();
+      void window.veloom.files.setActiveCanvas(projectRoot, null).catch(() => {});
+    };
+  }, [active, entry.path, projectRoot]);
+
+  useEffect(() => {
+    if (!active || loading || errorText) return;
     const canvasKind = isMap
       ? "mindmap"
       : isSheet
@@ -172,13 +196,14 @@ export function DocumentPreviewTab({
             : isTextEditable
               ? "text"
               : "other";
-    void window.veloom.files.setActiveCanvas({
+    void window.veloom.files.setActiveCanvas(projectRoot, {
       filePath: entry.path,
       targetId: entry.relativePath,
       title: entry.name,
       kind: canvasKind,
-    });
-  }, [active, entry.path, entry.relativePath, entry.name, entry.ext, isMap, isOffice, isSheet, isTextEditable, officeData?.kind, projectRoot]);
+      revision: isMap || isTextEditable ? revision : undefined,
+    }).catch(() => {});
+  }, [active, loading, errorText, entry.path, entry.relativePath, entry.name, entry.ext, isMap, isOffice, isSheet, isTextEditable, officeData?.kind, projectRoot, revision]);
 
   // Handle external disk updates
   useEffect(() => {
@@ -203,20 +228,23 @@ export function DocumentPreviewTab({
 
   const handleTextSelection = useCallback(
     (selectedText: string) => {
-      void window.veloom.files.setActiveCanvas({
+      if (!active) return;
+      void window.veloom.files.setActiveCanvas(projectRoot, {
         filePath: entry.path,
         targetId: entry.relativePath,
         title: entry.name,
         kind: entry.ext === ".md" ? "markdown" : "text",
         selectedText: selectedText || undefined,
-      });
+        revision,
+      }).catch(() => {});
     },
-    [entry.path, entry.relativePath, entry.name, entry.ext]
+    [active, projectRoot, entry.path, entry.relativePath, entry.name, entry.ext, revision]
   );
 
   const handleMindMapAnchor = useCallback(
     (anchor: { nodeId: string; nodePath: string[]; summary: string } | null) => {
-      void window.veloom.files.setActiveCanvas({
+      if (!active) return;
+      void window.veloom.files.setActiveCanvas(projectRoot, {
         filePath: entry.path,
         targetId: entry.relativePath,
         title: entry.name,
@@ -224,28 +252,31 @@ export function DocumentPreviewTab({
         mindmapNodeId: anchor?.nodeId,
         mindmapNodePath: anchor?.nodePath,
         selectedText: anchor?.summary,
-      });
+        revision,
+      }).catch(() => {});
     },
-    [entry.path, entry.relativePath, entry.name]
+    [active, projectRoot, entry.path, entry.relativePath, entry.name, revision]
   );
 
   const handleSheetRange = useCallback(
     (anchor: { range: string; previewText: string } | null) => {
-      void window.veloom.files.setActiveCanvas({
+      if (!active) return;
+      void window.veloom.files.setActiveCanvas(projectRoot, {
         filePath: entry.path,
         targetId: entry.relativePath,
         title: entry.name,
         kind: "spreadsheet",
         sheetRange: anchor?.range,
         selectedText: anchor?.previewText,
-      });
+      }).catch(() => {});
     },
-    [entry.path, entry.relativePath, entry.name]
+    [active, projectRoot, entry.path, entry.relativePath, entry.name]
   );
 
   const handleOfficeAnchor = useCallback(
     (anchor: OfficeAnchorPayload | null) => {
-      void window.veloom.files.setActiveCanvas({
+      if (!active) return;
+      void window.veloom.files.setActiveCanvas(projectRoot, {
         filePath: entry.path,
         targetId: entry.relativePath,
         title: entry.name,
@@ -256,9 +287,9 @@ export function DocumentPreviewTab({
         slideNumber: anchor?.slideNumber,
         slideBlockId: anchor?.slideBlockId,
         selectedText: anchor?.selectedText,
-      });
+      }).catch(() => {});
     },
-    [entry.path, entry.relativePath, entry.name, officeData?.kind]
+    [active, projectRoot, entry.path, entry.relativePath, entry.name, officeData?.kind]
   );
 
   return (
@@ -357,15 +388,19 @@ export function DocumentPreviewTab({
                 status: accept ? "applied" : "rejected",
                 projectRoot,
                 nextContent: accept ? mergedJson : undefined,
+                expectedRevision: revision,
               });
-              if (res.ok && accept && mergedJson) {
+              if (!res.ok) throw new Error(res.error);
+              if (accept && mergedJson && res.revision) {
                 setContent(mergedJson);
+                setRevision(res.revision);
                 setExternalConflict(false);
               }
               await onRefreshDrafts?.();
             }}
             onSave={async (nextJson) => {
-              await window.veloom.files.writeText(entry.path, projectRoot, nextJson);
+              const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextJson, revision);
+              setRevision(saved.revision);
               setContent(nextJson);
               setExternalConflict(false);
             }}
@@ -422,6 +457,24 @@ export function DocumentPreviewTab({
               />
             </div>
           </div>
+        ) : isVideo ? (
+          <div className="dp-image-view">
+            <div className="dp-image-toolbar">
+              <span className="pill-tag">{entry.ext.replace(/^\./, "").toUpperCase() || "VIDEO"}</span>
+              {entry.size > 0 && <span className="pill-tag">{formatSize(entry.size)}</span>}
+              <div style={{ flex: 1 }} />
+            </div>
+            <div className="dp-video-stage">
+              <video
+                key={entry.path}
+                className="dp-video-player"
+                src={buildLocalMediaUrl(projectRoot, entry.path)}
+                controls
+                playsInline
+                preload="metadata"
+              />
+            </div>
+          </div>
         ) : isTextEditable ? (
           <MarkdownEditor
             key={entry.path}
@@ -434,18 +487,22 @@ export function DocumentPreviewTab({
             initialMode={initialMode}
             aiDrafts={fileDrafts}
             onAcceptAiDraft={async (aiDraft, nextContent) => {
-              await window.veloom.files.resolveDraft({
+              const res = await window.veloom.files.resolveDraft({
                 draftId: aiDraft.draftId,
                 status: "applied",
                 projectRoot,
                 nextContent,
+                expectedRevision: revision,
               });
+              if (!res.ok) throw new Error(res.error);
+              if (res.revision) setRevision(res.revision);
               setContent(nextContent);
               setExternalConflict(false);
               await onRefreshDrafts?.();
             }}
             onRejectAiDraft={async (draftId) => {
-              await window.veloom.files.resolveDraft({ draftId, status: "rejected" });
+              const res = await window.veloom.files.resolveDraft({ draftId, status: "rejected", projectRoot });
+              if (!res.ok) throw new Error(res.error);
               await onRefreshDrafts?.();
             }}
             onRefineAiDraft={(aiDraft, instruction) => {
@@ -454,7 +511,8 @@ export function DocumentPreviewTab({
               );
             }}
             onSave={async (nextContent) => {
-              await window.veloom.files.writeText(entry.path, projectRoot, nextContent);
+              const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextContent, revision);
+              setRevision(saved.revision);
               setContent(nextContent);
               setExternalConflict(false);
             }}

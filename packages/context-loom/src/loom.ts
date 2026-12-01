@@ -1,7 +1,9 @@
-import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
-import type { LoomNoteMeta, LoomOverview, LoomSearchHit } from "../../shared/src/types.js";
+import { isExistingFile, isMissingFile, resolveProjectPath } from "../../shared/src/project-files.js";
+import { writeFileAtomically } from "../../shared/src/state-files.js";
+import type { LoomNoteMeta, LoomOverview, LoomSearchHit, LoomTodoItem } from "../../shared/src/types.js";
 
 export const DEFAULT_LOOM_DIR = "~/Documents/VeloomLoom";
 
@@ -42,13 +44,8 @@ export function resolveLoomDir(rawPath?: string | null): string {
   return resolve(trimmed);
 }
 
-export function assertInsideLoom(loomDir: string, targetPath: string): string {
-  const root = resolve(loomDir);
-  const abs = resolve(root, targetPath);
-  if (abs !== root && !abs.startsWith(root + sep)) {
-    throw new Error("访问路径超出「脉络」本地目录范围");
-  }
-  return abs;
+function assertInsideLoom(dir: string, targetPath: string, allowMissing = false): Promise<string> {
+  return resolveProjectPath(dir, targetPath, allowMissing);
 }
 
 export function sanitizeSlug(input: string): string {
@@ -114,41 +111,55 @@ async function fileExists(path: string): Promise<boolean> {
   try {
     await stat(path);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (isMissingFile(error)) return false;
+    throw error;
+  }
+}
+
+async function seedFile(path: string, content: string): Promise<void> {
+  try {
+    await writeFile(path, content, { encoding: "utf8", flag: "wx" });
+  } catch (error) {
+    if (!isExistingFile(error)) throw error;
   }
 }
 
 export async function ensureLoomInitialized(rawLoomDir?: string | null): Promise<string> {
   const dir = resolveLoomDir(rawLoomDir);
-  const notesDir = join(dir, "notes");
-  await mkdir(notesDir, { recursive: true });
-
-  const summaryPath = join(dir, "SUMMARY.md");
-  if (!(await fileExists(summaryPath))) {
-    await writeFile(summaryPath, STARTER_SUMMARY, "utf8");
+  await mkdir(dir, { recursive: true });
+  const [notesDir, summaryPath, indexPath] = await Promise.all([
+    assertInsideLoom(dir, "notes", true),
+    assertInsideLoom(dir, "SUMMARY.md", true),
+    assertInsideLoom(dir, "INDEX.md", true),
+  ]);
+  const [hadSummary, hadIndex] = await Promise.all([fileExists(summaryPath), fileExists(indexPath)]);
+  let createdNotesDir = false;
+  try {
+    await mkdir(notesDir);
+    createdNotesDir = true;
+  } catch (error) {
+    if (!isExistingFile(error)) throw error;
   }
 
-  const existingNotes = (await readdir(notesDir)).filter((f) => f.endsWith(".md"));
-  if (existingNotes.length === 0) {
-    await writeFile(join(notesDir, `${STARTER_NOTE_SLUG}.md`), STARTER_NOTE, "utf8");
+  if (createdNotesDir && !hadSummary && !hadIndex) {
+    await seedFile(join(notesDir, `${STARTER_NOTE_SLUG}.md`), STARTER_NOTE);
   }
-
-  const indexPath = join(dir, "INDEX.md");
-  if (!(await fileExists(indexPath))) {
-    await rebuildLoomIndex(dir);
-  }
+  if (!hadSummary) await seedFile(summaryPath, STARTER_SUMMARY);
+  if (!hadIndex) await rebuildLoomIndex(dir);
   return dir;
 }
 
 export async function listLoomNotes(rawLoomDir?: string | null): Promise<LoomNoteMeta[]> {
   const dir = resolveLoomDir(rawLoomDir);
-  const notesDir = join(dir, "notes");
+  let notesDir: string;
   let entries;
   try {
+    notesDir = await assertInsideLoom(dir, "notes");
     entries = await readdir(notesDir, { withFileTypes: true });
-  } catch {
-    return [];
+  } catch (error) {
+    if (isMissingFile(error)) return [];
+    throw error;
   }
 
   const notes: LoomNoteMeta[] = [];
@@ -204,7 +215,8 @@ export async function rebuildLoomIndex(rawLoomDir?: string | null): Promise<stri
   }
 
   const content = `${lines.join("\n")}\n`;
-  await writeFile(join(dir, "INDEX.md"), content, "utf8");
+  const indexPath = await assertInsideLoom(dir, "INDEX.md", true);
+  await writeFileAtomically(indexPath, content);
   return content;
 }
 
@@ -212,11 +224,10 @@ export async function readLoomOverview(rawLoomDir?: string | null): Promise<Loom
   const dir = resolveLoomDir(rawLoomDir);
   const summaryPath = join(dir, "SUMMARY.md");
   const indexPath = join(dir, "INDEX.md");
-  const initialized = (await fileExists(summaryPath)) || (await fileExists(indexPath));
-
   const readSafe = async (p: string) => {
     try {
-      const [content, info] = await Promise.all([readFile(p, "utf8"), stat(p)]);
+      const safePath = await assertInsideLoom(dir, p);
+      const [content, info] = await Promise.all([readFile(safePath, "utf8"), stat(safePath)]);
       return { path: p, content, updatedAt: info.mtime.toISOString(), chars: content.length };
     } catch {
       return { path: p, content: "", updatedAt: null, chars: 0 };
@@ -231,7 +242,7 @@ export async function readLoomOverview(rawLoomDir?: string | null): Promise<Loom
 
   return {
     dir,
-    initialized,
+    initialized: summary.updatedAt !== null || index.updatedAt !== null,
     summary,
     index,
     notes,
@@ -240,15 +251,15 @@ export async function readLoomOverview(rawLoomDir?: string | null): Promise<Loom
 
 export async function readLoomFile(rawLoomDir: string, relativePath: string): Promise<{ path: string; content: string }> {
   const dir = resolveLoomDir(rawLoomDir);
-  const safePath = assertInsideLoom(dir, relativePath);
+  const safePath = await assertInsideLoom(dir, relativePath);
   const content = await readFile(safePath, "utf8");
   return { path: safePath, content };
 }
 
 export async function writeLoomFile(rawLoomDir: string, relativePath: string, content: string): Promise<void> {
   const dir = await ensureLoomInitialized(rawLoomDir);
-  const safePath = assertInsideLoom(dir, relativePath);
-  await writeFile(safePath, content, "utf8");
+  const safePath = await assertInsideLoom(dir, relativePath, true);
+  await writeFileAtomically(safePath, content);
   if (relative(dir, safePath).startsWith(`notes${sep}`)) {
     await rebuildLoomIndex(dir);
   }
@@ -262,7 +273,7 @@ export async function upsertLoomNote(
   const slug = sanitizeSlug(input.slug || input.title);
   const fileName = `${slug}.md`;
   const relPath = `notes/${fileName}`;
-  const fullPath = assertInsideLoom(dir, relPath);
+  const fullPath = await assertInsideLoom(dir, relPath, true);
   const today = new Date().toISOString().slice(0, 10);
   const tags = (input.tags ?? []).map((t) => t.trim()).filter(Boolean);
   const summary =
@@ -289,7 +300,7 @@ export async function upsertLoomNote(
         "",
       ].join("\n");
 
-  await writeFile(fullPath, finalContent, "utf8");
+  await writeFileAtomically(fullPath, finalContent);
   await rebuildLoomIndex(dir);
   const info = await stat(fullPath);
 
@@ -305,23 +316,23 @@ export async function upsertLoomNote(
   };
 }
 
-export async function deleteLoomNote(rawLoomDir: string, slugOrRelPath: string): Promise<void> {
+export async function deleteLoomNote(rawLoomDir: string, slugOrRelPath: string, remove: (path: string) => Promise<void>): Promise<void> {
   const dir = resolveLoomDir(rawLoomDir);
   const relPath = slugOrRelPath.startsWith("notes/")
     ? slugOrRelPath
     : `notes/${sanitizeSlug(slugOrRelPath)}.md`;
-  const safePath = assertInsideLoom(dir, relPath);
+  const safePath = await assertInsideLoom(dir, relPath);
   if (!relative(dir, safePath).startsWith(`notes${sep}`)) {
     throw new Error("仅允许删除 notes/ 目录下的专题脉络");
   }
-  await unlink(safePath);
+  await remove(safePath);
   await rebuildLoomIndex(dir);
 }
 
 export async function updateLoomSummary(rawLoomDir: string, content: string): Promise<string> {
   const dir = await ensureLoomInitialized(rawLoomDir);
-  const summaryPath = join(dir, "SUMMARY.md");
-  await writeFile(summaryPath, content.endsWith("\n") ? content : `${content}\n`, "utf8");
+  const summaryPath = await assertInsideLoom(dir, "SUMMARY.md", true);
+  await writeFileAtomically(summaryPath, content.endsWith("\n") ? content : `${content}\n`);
   return summaryPath;
 }
 
@@ -382,11 +393,54 @@ export async function searchLoomNotes(rawLoomDir: string, query: string, limit =
     .map((x) => x.hit);
 }
 
+export async function scanLoomTodos(rawLoomDir?: string | null): Promise<LoomTodoItem[]> {
+  const dir = resolveLoomDir(rawLoomDir);
+  const items: LoomTodoItem[] = [];
+  const targets: Array<{ relativePath: string; title: string }> = [
+    { relativePath: "SUMMARY.md", title: "L3 总纲" },
+  ];
+  const notes = await listLoomNotes(dir);
+  for (const n of notes) {
+    targets.push({ relativePath: n.relativePath, title: n.title || n.slug });
+  }
+  for (const target of targets) {
+    let content = "";
+    try {
+      content = (await readLoomFile(dir, target.relativePath)).content;
+    } catch {
+      continue;
+    }
+    const lines = content.split(/\r?\n/);
+    let inFence = false;
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (/^\s*```/.test(line)) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      const match = /^\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]\s+(.+)$/.exec(line);
+      if (!match) continue;
+      const done = match[1].toLowerCase() === "x";
+      const text = match[2].trim();
+      if (!text) continue;
+      items.push({
+        id: `${target.relativePath}:${i + 1}`,
+        text,
+        done,
+        relativePath: target.relativePath,
+        noteTitle: target.title,
+        lineNumber: i + 1,
+      });
+    }
+  }
+  return items;
+}
+
 export async function getLoomContextInjection(rawLoomDir?: string | null): Promise<string | null> {
   const dir = resolveLoomDir(rawLoomDir);
-  const summaryPath = join(dir, "SUMMARY.md");
   try {
-    const raw = (await readFile(summaryPath, "utf8")).trim();
+    const raw = (await readLoomFile(dir, "SUMMARY.md")).content.trim();
     if (!raw) return null;
     const truncated = raw.length > 3200 ? `${raw.slice(0, 3200)}\n…（已截断，完整内容请调用 veloom_loom_read_summary）` : raw;
     return [

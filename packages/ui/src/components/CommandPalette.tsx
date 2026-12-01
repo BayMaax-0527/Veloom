@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  BarChart3,
   Clock,
   FileText,
+  Film,
   FolderOpen,
+  Image as ImageIcon,
   Layers,
   MessageSquare,
   Moon,
@@ -18,7 +21,7 @@ export interface PaletteAction {
   label: string;
   subtitle: string;
   keywords: string;
-  icon: "new-chat" | "space" | "loom" | "schedules" | "settings" | "theme";
+  icon: "new-chat" | "space" | "images" | "videos" | "loom" | "schedules" | "usage" | "settings" | "theme";
   onRun: () => void;
 }
 
@@ -41,10 +44,16 @@ function ActionIcon({ icon, theme }: { icon: PaletteAction["icon"]; theme: "ligh
       return <Plus size={14} />;
     case "space":
       return <FolderOpen size={14} />;
+    case "images":
+      return <ImageIcon size={14} />;
+    case "videos":
+      return <Film size={14} />;
     case "loom":
       return <Layers size={14} />;
     case "schedules":
       return <Clock size={14} />;
+    case "usage":
+      return <BarChart3 size={14} />;
     case "settings":
       return <Settings size={14} />;
     case "theme":

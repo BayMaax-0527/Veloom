@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
+  AcpProviderId,
   ActiveCanvasState,
+  AppPreferencesPatch,
+  DraftResolutionInput,
   ApiProviderProfile,
   McpServerConfig,
   PermissionPolicy,
@@ -8,6 +11,8 @@ import type {
   ProviderId,
   ScheduledTaskInput,
   StreamEvent,
+  ThemePreference,
+  UsageRange,
   VeloomApi,
 } from "../../../packages/shared/src/types.js";
 
@@ -16,6 +21,8 @@ const api: VeloomApi = {
     list: () => ipcRenderer.invoke("veloom:providers:list"),
     getConfig: (providerId: ProviderId, sessionId?: string | null) =>
       ipcRenderer.invoke("veloom:providers:getConfig", providerId, sessionId ?? null),
+    testCli: (providerId: AcpProviderId, customPath?: string | null) =>
+      ipcRenderer.invoke("veloom:providers:testCli", providerId, customPath ?? null),
     listApiProfiles: () => ipcRenderer.invoke("veloom:providers:listApiProfiles"),
     upsertApiProfile: (profile: ApiProviderProfile) =>
       ipcRenderer.invoke("veloom:providers:upsertApiProfile", profile),
@@ -42,12 +49,18 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:files:readText", filePath, projectRoot),
     readImageDataUrl: (filePath: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:readImageDataUrl", filePath, projectRoot),
-    writeText: (filePath: string, projectRoot: string, content: string) =>
-      ipcRenderer.invoke("veloom:files:writeText", filePath, projectRoot, content),
+    writeText: (filePath: string, projectRoot: string, content: string, expectedRevision: string) =>
+      ipcRenderer.invoke("veloom:files:writeText", filePath, projectRoot, content, expectedRevision),
+    createText: (filePath: string, projectRoot: string, content: string) =>
+      ipcRenderer.invoke("veloom:files:createText", filePath, projectRoot, content),
     createDir: (dirPath: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:createDir", dirPath, projectRoot),
     renameItem: (oldPath: string, newName: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:renameItem", oldPath, newName, projectRoot),
+    moveItems: (sourcePaths: string[], targetDir: string, projectRoot: string) =>
+      ipcRenderer.invoke("veloom:files:moveItems", sourcePaths, targetDir, projectRoot),
+    duplicateItem: (sourcePath: string, projectRoot: string) =>
+      ipcRenderer.invoke("veloom:files:duplicateItem", sourcePath, projectRoot),
     deleteItem: (targetPath: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:deleteItem", targetPath, projectRoot),
     importFiles: (targetDir: string, projectRoot: string) =>
@@ -64,18 +77,13 @@ const api: VeloomApi = {
     watchFile: (filePath: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:watchFile", filePath, projectRoot),
     unwatchFile: () => ipcRenderer.invoke("veloom:files:unwatchFile"),
-    setActiveCanvas: (canvas: ActiveCanvasState | null) =>
-      ipcRenderer.invoke("veloom:files:setActiveCanvas", canvas),
-    listDrafts: () => ipcRenderer.invoke("veloom:files:listDrafts"),
+    setActiveCanvas: (projectRoot: string, canvas: ActiveCanvasState | null) =>
+      ipcRenderer.invoke("veloom:files:setActiveCanvas", projectRoot, canvas),
+    listDrafts: (projectRoot: string) => ipcRenderer.invoke("veloom:files:listDrafts", projectRoot),
     applyDraft: (draftId: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:applyDraft", draftId, projectRoot),
-    resolveDraft: (params: {
-      draftId: string;
-      status: "applied" | "rejected";
-      projectRoot?: string;
-      nextContent?: string;
-    }) => ipcRenderer.invoke("veloom:files:resolveDraft", params),
-    rejectDraft: (draftId: string) => ipcRenderer.invoke("veloom:files:rejectDraft", draftId),
+    resolveDraft: (params: DraftResolutionInput) => ipcRenderer.invoke("veloom:files:resolveDraft", params),
+    rejectDraft: (draftId: string, projectRoot: string) => ipcRenderer.invoke("veloom:files:rejectDraft", draftId, projectRoot),
     pickExternalPaths: () => ipcRenderer.invoke("veloom:files:pickExternalPaths"),
   },
   schedules: {
@@ -84,6 +92,8 @@ const api: VeloomApi = {
     toggle: (taskId: string, enabled: boolean) => ipcRenderer.invoke("veloom:schedules:toggle", taskId, enabled),
     delete: (taskId: string) => ipcRenderer.invoke("veloom:schedules:delete", taskId),
     runNow: (taskId: string) => ipcRenderer.invoke("veloom:schedules:runNow", taskId),
+    cancelRun: (taskId: string) => ipcRenderer.invoke("veloom:schedules:cancelRun", taskId),
+    previewCron: (expression: string) => ipcRenderer.invoke("veloom:schedules:previewCron", expression),
     listRuns: (taskId: string) => ipcRenderer.invoke("veloom:schedules:listRuns", taskId),
     listProjectRuns: (projectId: string) => ipcRenderer.invoke("veloom:schedules:listProjectRuns", projectId),
   },
@@ -145,14 +155,38 @@ const api: VeloomApi = {
     updatePluginSetting: (id: string, key: string, value: string) =>
       ipcRenderer.invoke("veloom:ext:updatePluginSetting", id, key, value),
     importPluginFolder: () => ipcRenderer.invoke("veloom:ext:importPlugin"),
+    importSmartPluginFolder: () => ipcRenderer.invoke("veloom:ext:importSmartPlugin"),
+    createCliPlugin: (input) => ipcRenderer.invoke("veloom:ext:createCliPlugin", input),
+    deletePlugin: (id: string) => ipcRenderer.invoke("veloom:ext:deletePlugin", id),
+    probeCli: (command: string, versionArgs?: string[]) =>
+      ipcRenderer.invoke("veloom:ext:probeCli", command, versionArgs),
+    revealExtensionPath: (targetPath: string) =>
+      ipcRenderer.invoke("veloom:ext:revealExtensionPath", targetPath),
     listSkills: (projectPath?: string) => ipcRenderer.invoke("veloom:ext:listSkills", projectPath),
     importSkillFolder: () => ipcRenderer.invoke("veloom:ext:importSkill"),
-    probeDingtalk: () => ipcRenderer.invoke("veloom:ext:probeDingtalk"),
+    probeDingtalk: (profile?: string) => ipcRenderer.invoke("veloom:ext:probeDingtalk", profile),
   },
   settings: {
     getPermissionPolicy: () => ipcRenderer.invoke("veloom:settings:getPermissionPolicy"),
-    setPermissionPolicy: (policy: PermissionPolicy) =>
+    setPermissionPolicy: (policy: Partial<PermissionPolicy>) =>
       ipcRenderer.invoke("veloom:settings:setPermissionPolicy", policy),
+    clearSessionApprovals: () => ipcRenderer.invoke("veloom:settings:clearSessionApprovals"),
+    getPreferences: () => ipcRenderer.invoke("veloom:settings:getPreferences"),
+    setPreferences: (patch: AppPreferencesPatch) =>
+      ipcRenderer.invoke("veloom:settings:setPreferences", patch),
+    pickCliExecutable: () => ipcRenderer.invoke("veloom:settings:pickCliExecutable"),
+    setThemeSource: (theme: ThemePreference) =>
+      ipcRenderer.invoke("veloom:settings:setThemeSource", theme),
+    openDataDir: () => ipcRenderer.invoke("veloom:settings:openDataDir"),
+  },
+  usage: {
+    getStats: (range: UsageRange, projectId?: string | null) =>
+      ipcRenderer.invoke("veloom:usage:getStats", range, projectId ?? null),
+    probeOfficialClis: () => ipcRenderer.invoke("veloom:usage:probeOfficialClis"),
+  },
+  media: {
+    setPortalContext: (context) => ipcRenderer.invoke("veloom:media:setPortalContext", context),
+    clearSessionData: () => ipcRenderer.invoke("veloom:media:clearSessionData"),
   },
   search: {
     global: (projectId: string | null, query: string) =>
@@ -177,6 +211,8 @@ const api: VeloomApi = {
     upsertNote: (input, loomId?: string) => ipcRenderer.invoke("veloom:loom:upsertNote", input, loomId),
     deleteNote: (slug: string, loomId?: string) => ipcRenderer.invoke("veloom:loom:deleteNote", slug, loomId),
     search: (query: string, loomId?: string) => ipcRenderer.invoke("veloom:loom:search", query, loomId),
+    rebuildIndex: (loomId?: string) => ipcRenderer.invoke("veloom:loom:rebuildIndex", loomId),
+    scanTodos: (loomId?: string) => ipcRenderer.invoke("veloom:loom:scanTodos", loomId),
   },
 };
 
