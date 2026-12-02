@@ -1569,19 +1569,31 @@ export function App() {
             <nav className="vl-window-breadcrumbs" aria-label="当前位置">
               <ol>
                 <li>
-                  <span>
-                    {navTab === "space"
-                      ? "项目空间"
-                      : navTab === "images"
-                        ? "图片创作"
-                        : navTab === "videos"
-                          ? "视频创作"
-                          : navTab === "schedules"
-                            ? "定时任务"
-                            : navTab === "plugins"
-                              ? "插件"
-                              : "脉络"}
-                  </span>
+                  {navTab === "plugins" &&
+                  (pluginsNavView.kind === "detail" ||
+                    (pluginsNavView.kind === "marketplace" && Boolean(pluginsNavView.category))) ? (
+                    <button
+                      type="button"
+                      className="vl-bc-link"
+                      onClick={() => setPluginsNavView({ kind: "marketplace", category: null })}
+                    >
+                      插件
+                    </button>
+                  ) : (
+                    <span>
+                      {navTab === "space"
+                        ? "项目空间"
+                        : navTab === "images"
+                          ? "图片创作"
+                          : navTab === "videos"
+                            ? "视频创作"
+                            : navTab === "schedules"
+                              ? "定时任务"
+                              : navTab === "plugins"
+                                ? "插件"
+                                : "脉络"}
+                    </span>
+                  )}
                 </li>
                 <li>
                   <ChevronRight size={13} className="vl-bc-sep" />
@@ -1601,7 +1613,7 @@ export function App() {
                                 ? installedPluginEntries.find((e) => e.key === pluginsNavView.itemKey)?.displayName ??
                                   marketplaceCatalog?.items.find((i) => i.id === pluginsNavView.itemKey)?.displayName ??
                                   "插件详情"
-                                : "插件市场"
+                                : pluginsNavView.category || "插件市场"
                             : activeLoomProfile?.name ?? "默认脉络"}
                   </span>
                 </li>

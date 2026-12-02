@@ -284,6 +284,10 @@ interface PluginsWorkbenchViewProps {
   onRunPromptInChat: (prompt: string) => void;
 }
 
+const HOME_SECTION_TOP_LIMIT = 6;
+const EXPANDED_PAGE_SIZE = 30;
+const HOT_CATEGORY_TITLE = "热门";
+
 const OPEN_CATEGORY_ORDER = [
   "知识与文档",
   "开发与代码",
@@ -295,9 +299,59 @@ const OPEN_CATEGORY_ORDER = [
   "其他工具",
 ];
 
+const CATEGORY_SUBTITLES: Record<string, string> = {
+  热门: "精选实用且值得关注的插件，按热度与品质综合排序。",
+  知识与文档: "连接文档库、知识图谱、笔记与检索增强工具。",
+  开发与代码: "代码仓库、调试测试、浏览器自动化与工程开发扩展。",
+  协作与办公: "邮件、日历、即时通讯、项目管理与日常办公协同。",
+  数据与数据库: "数据库查询、BI 分析、电子表格与金融数据接入。",
+  搜索与联网: "联网检索、网页抓取、实时资讯与地理信息工具。",
+  云服务与运维: "云基础设施、容器编排、监控告警与安全运维。",
+  设计与媒体: "界面设计、图像视频、音视频处理与创意工具。",
+  其他工具: "更多社区贡献与细分场景插件。",
+  "Developer Tools": "开发、代码仓库、自动化测试与工程效率插件。",
+  Productivity: "任务管理、日程文档与个人效率提升插件。",
+  Coding: "面向编码、重构与工程交付的官方插件。",
+  Engineering: "研发流程、问题追踪与工程协作工具。",
+  Design: "产品设计、原型与可视化创作插件。",
+  Communication: "消息沟通、邮件与团队协作插件。",
+  "Data & Analytics": "数据分析、指标洞察与数据库查询插件。",
+  Security: "安全审计、漏洞排查与权限治理插件。",
+};
+
+function categorySubtitle(title: string): string {
+  return CATEGORY_SUBTITLES[title] ?? `探索「${title}」分类下的全部插件，向下滚动自动加载更多。`;
+}
+
 function categorySortIndex(cat: string): number {
   const idx = OPEN_CATEGORY_ORDER.indexOf(cat);
   return idx >= 0 ? idx : OPEN_CATEGORY_ORDER.length;
+}
+
+function normalizeUnifiedCategory(rawCat: string): string {
+  const cat = (rawCat || "").trim();
+  if (OPEN_CATEGORY_ORDER.includes(cat)) return cat;
+  const low = cat.toLowerCase();
+  if (/doc|wiki|knowledge|note|research|education|writing/.test(low)) return "知识与文档";
+  if (/dev|code|coding|engineer|git|ide|terminal|build|test/.test(low)) return "开发与代码";
+  if (/productiv|comm|collab|office|mail|calendar|crm|sales|support|hr|legal|operat|business|market/.test(low)) {
+    return "协作与办公";
+  }
+  if (/data|analytic|database|sql|finance|payment|bi/.test(low)) return "数据与数据库";
+  if (/search|web|news|travel|map/.test(low)) return "搜索与联网";
+  if (/cloud|infra|devops|security|ops|monitor/.test(low)) return "云服务与运维";
+  if (/design|creative|media|image|video|audio|ui|ux|visual/.test(low)) return "设计与媒体";
+  return "其他工具";
+}
+
+function compareByPopularity(a: MarketplacePluginItem, b: MarketplacePluginItem): number {
+  const scoreDiff = (b.popularityScore ?? 0) - (a.popularityScore ?? 0);
+  if (scoreDiff !== 0) return scoreDiff;
+  const featDiff = (b.featured ? 1 : 0) - (a.featured ? 1 : 0);
+  if (featDiff !== 0) return featDiff;
+  const instDiff = (b.installed ? 1 : 0) - (a.installed ? 1 : 0);
+  if (instDiff !== 0) return instDiff;
+  return a.displayName.localeCompare(b.displayName);
 }
 
 export function PluginsWorkbenchView({
@@ -325,16 +379,27 @@ export function PluginsWorkbenchView({
   onRunPromptInChat,
 }: PluginsWorkbenchViewProps) {
   const [selectedSourceId, setSelectedSourceId] = useState<string>("all");
-  const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [marketSearch, setMarketSearch] = useState("");
   const [skillSearch, setSkillSearch] = useState("");
+  const [visibleCount, setVisibleCount] = useState(EXPANDED_PAGE_SIZE);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+  const [remotePaused, setRemotePaused] = useState(false);
   const [agyInstallTarget, setAgyInstallTarget] = useState("");
   const [installingAgyTarget, setInstallingAgyTarget] = useState(false);
   const [installingIds, setInstallingIds] = useState<Record<string, boolean>>({});
   const [checkingAuthKey, setCheckingAuthKey] = useState<string | null>(null);
   const [loggingInKey, setLoggingInKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+
+  const workbenchRef = useRef<HTMLDivElement | null>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const loadingMoreRef = useRef(false);
+  const emptyRemoteStreakRef = useRef(0);
+  const lastCursorRequestedRef = useRef<string | null>(null);
+  const prevActiveCountRef = useRef(0);
+  const lastLocalAdvanceTsRef = useRef(0);
+  const loadNextChunkRef = useRef<(forceManual?: boolean) => Promise<void>>(async () => {});
 
   // Detail-page ephemeral UI state
   const [showAllSkills, setShowAllSkills] = useState(false);
@@ -874,98 +939,263 @@ export function PluginsWorkbenchView({
     [catalog]
   );
 
-  // Available semantic categories within the currently selected marketplace source
-  const sourceCategories = useMemo(() => {
-    if (selectedSourceId !== "mcp-registry") return [];
-    const counts = new Map<string, number>();
-    for (const item of catalog?.items ?? []) {
-      if (item.sourceId !== "mcp-registry") continue;
-      counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
-    }
-    return [...counts.entries()]
-      .sort(([a], [b]) => categorySortIndex(a) - categorySortIndex(b))
-      .map(([name, count]) => ({ name, count }));
-  }, [catalog, selectedSourceId]);
+  // Active expanded category (when user clicked a category section heading on Market Home)
+  const expandedCategory = activeView.kind === "marketplace" ? (activeView.category ?? null) : null;
 
-  // Filtered & deduplicated marketplace items
-  const filteredMarketItems = useMemo(() => {
+  // Source-filtered, engine-filtered, deduplicated & popularity-ranked marketplace items
+  const baseMarketItems = useMemo(() => {
     const raw = catalog?.items ?? [];
-    const q = marketSearch.trim().toLowerCase();
     const list = raw.filter((item) => {
       if (selectedSourceId !== "all" && item.sourceId !== selectedSourceId) return false;
-      if (selectedSourceId === "mcp-registry" && selectedCategory !== "all" && item.category !== selectedCategory) {
-        return false;
-      }
       if (engineFilterOnlyCurrent && !matchesEngineScope(item.engineScope, activeProviderId)) return false;
-      if (!q) return true;
-      return (
-        item.displayName.toLowerCase().includes(q) ||
-        item.name.toLowerCase().includes(q) ||
-        item.shortDescription.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q) ||
-        (item.developer?.toLowerCase().includes(q) ?? false)
-      );
+      return true;
     });
 
-    if (selectedSourceId !== "all") return list;
+    if (selectedSourceId !== "all") {
+      return [...list].sort(compareByPopularity);
+    }
 
-    // Smart dedup in "全部" tab: prefer open cross-engine ("all") over host-exclusive duplicate names
+    // Smart dedup in "全部" tab: prefer open cross-engine ("all") or higher popularity over duplicate names
     const dedup = new Map<string, MarketplacePluginItem>();
     for (const item of list) {
       const canonical = item.name.trim().toLowerCase();
       const prev = dedup.get(canonical);
       if (!prev) {
         dedup.set(canonical, item);
-      } else if (prev.engineScope !== "all" && item.engineScope === "all") {
+      } else if (
+        (prev.engineScope !== "all" && item.engineScope === "all") ||
+        (prev.engineScope === item.engineScope && (item.popularityScore ?? 0) > (prev.popularityScore ?? 0))
+      ) {
         dedup.set(canonical, item);
       }
     }
-    return [...dedup.values()];
-  }, [catalog, selectedSourceId, selectedCategory, engineFilterOnlyCurrent, activeProviderId, marketSearch]);
+    return [...dedup.values()].sort(compareByPopularity);
+  }, [catalog, selectedSourceId, engineFilterOnlyCurrent, activeProviderId]);
 
-  // Group marketplace items into clean 2-column sections (1:1 Screenshot 2)
-  const marketSections = useMemo(() => {
-    if (marketSearch.trim()) {
-      return [{ id: "search", title: `搜索结果（${filteredMarketItems.length}）`, items: filteredMarketItems }];
-    }
-    if (selectedSourceId === "all") {
-      const featured = filteredMarketItems
-        .filter((i) => i.featured && i.engineScope === "all")
-        .sort((a, b) => (a.sourceKind === "mcp_registry" ? -1 : 1) - (b.sourceKind === "mcp_registry" ? -1 : 1))
-        .slice(0, 8);
-      const featuredIds = new Set(featured.map((i) => i.id));
-      const openCore = filteredMarketItems.filter(
-        (i) => !featuredIds.has(i.id) && i.sourceKind === "mcp_registry" && i.category !== "其他工具"
-      );
-      const codexItems = filteredMarketItems.filter(
-        (i) => !featuredIds.has(i.id) && i.sourceKind === "codex"
-      );
-      const openMisc = filteredMarketItems.filter(
-        (i) => !featuredIds.has(i.id) && i.sourceKind === "mcp_registry" && i.category === "其他工具"
-      );
-      const otherItems = filteredMarketItems.filter(
-        (i) => !featuredIds.has(i.id) && i.sourceKind !== "mcp_registry" && i.sourceKind !== "codex"
-      );
-      return [
-        ...(featured.length ? [{ id: "featured", title: "热门与精选", items: featured }] : []),
-        ...(openCore.length ? [{ id: "open-mcp", title: "开放标准 MCP · 办公与开发", items: openCore }] : []),
-        ...(codexItems.length ? [{ id: "codex", title: "Codex 官方目录", items: codexItems }] : []),
-        ...(otherItems.length ? [{ id: "other", title: "更多来源", items: otherItems }] : []),
-        ...(openMisc.length ? [{ id: "open-misc", title: "其他社区工具", items: openMisc }] : []),
-      ];
-    }
-
+  // Unified category sections for ALL markets (全部 / 开放市场 · MCP / Codex / Antigravity / custom / future):
+  // - Home displays ONLY the Top 6 items (by popularityScore) per category.
+  // - Clicking any category heading opens the Expanded Category View with full items + scroll auto-loading.
+  const allMarketSections = useMemo(() => {
     const byCat = new Map<string, MarketplacePluginItem[]>();
-    for (const item of filteredMarketItems) {
-      const cat = item.category || "全部";
+    for (const item of baseMarketItems) {
+      const cat =
+        selectedSourceId === "all"
+          ? normalizeUnifiedCategory(item.category)
+          : (item.category || "其他工具").trim();
       const arr = byCat.get(cat) ?? [];
       arr.push(item);
       byCat.set(cat, arr);
     }
-    return [...byCat.entries()]
-      .sort(([a], [b]) => categorySortIndex(a) - categorySortIndex(b))
-      .map(([title, items]) => ({ id: title, title, items }));
-  }, [filteredMarketItems, marketSearch, selectedSourceId]);
+
+    const grouped = [...byCat.entries()]
+      .map(([title, items]) => {
+        const sorted = [...items].sort(compareByPopularity);
+        const topScore = sorted[0]?.popularityScore ?? 0;
+        return { id: title, title, items: sorted, topScore };
+      })
+      .sort((a, b) => {
+        const aIdx = categorySortIndex(a.title);
+        const bIdx = categorySortIndex(b.title);
+        if (aIdx !== bIdx) return aIdx - bIdx;
+        const aIsMisc = a.title === "其他工具" || a.title === "其他";
+        const bIsMisc = b.title === "其他工具" || b.title === "其他";
+        if (aIsMisc !== bIsMisc) return aIsMisc ? 1 : -1;
+        if (b.items.length !== a.items.length) return b.items.length - a.items.length;
+        if (b.topScore !== a.topScore) return b.topScore - a.topScore;
+        return a.title.localeCompare(b.title);
+      });
+
+    const hasPaginatedSource = availableSources.some(
+      (s) => (selectedSourceId === "all" || s.id === selectedSourceId) && Boolean(s.hasMore)
+    );
+    const shouldPrependHot =
+      baseMarketItems.length > HOME_SECTION_TOP_LIMIT && (grouped.length >= 2 || hasPaginatedSource);
+
+    if (shouldPrependHot) {
+      return [
+        { id: "__hot__", title: HOT_CATEGORY_TITLE, items: baseMarketItems },
+        ...grouped.map(({ id, title, items }) => ({ id, title, items })),
+      ];
+    }
+    return grouped.map(({ id, title, items }) => ({ id, title, items }));
+  }, [baseMarketItems, selectedSourceId, availableSources]);
+
+  const matchesMarketQuery = useCallback((item: MarketplacePluginItem, q: string) => {
+    if (!q) return true;
+    return (
+      item.displayName.toLowerCase().includes(q) ||
+      item.name.toLowerCase().includes(q) ||
+      item.shortDescription.toLowerCase().includes(q) ||
+      item.category.toLowerCase().includes(q) ||
+      (item.developer?.toLowerCase().includes(q) ?? false)
+    );
+  }, []);
+
+  // Flat list of items when browsing an Expanded Category OR Search Results (both use infinite scroll)
+  const activeFlatItems = useMemo(() => {
+    const q = marketSearch.trim().toLowerCase();
+    if (expandedCategory) {
+      const sec = allMarketSections.find((s) => s.title === expandedCategory);
+      const sourceItems = sec?.items ?? [];
+      return q ? sourceItems.filter((item) => matchesMarketQuery(item, q)) : sourceItems;
+    }
+    if (q) {
+      return baseMarketItems.filter((item) => matchesMarketQuery(item, q));
+    }
+    return [];
+  }, [expandedCategory, allMarketSections, baseMarketItems, marketSearch, matchesMarketQuery]);
+
+  // Any remote paginated source matching current market tab (works for MCP Registry and any future remote market!)
+  const paginatedSource = useMemo(() => {
+    if (!onLoadMoreCatalog) return null;
+    return (
+      availableSources.find(
+        (s) =>
+          (selectedSourceId === "all" || s.id === selectedSourceId) &&
+          Boolean(s.hasMore) &&
+          Boolean(s.nextCursor)
+      ) ?? null
+    );
+  }, [availableSources, selectedSourceId, onLoadMoreCatalog]);
+
+  const isInfiniteListMode =
+    activeView.kind === "marketplace" && (Boolean(expandedCategory) || Boolean(marketSearch.trim()));
+
+  // Reset progressive slice, scroll position & remote auto-load guards when switching category / market / search
+  useEffect(() => {
+    setVisibleCount(EXPANDED_PAGE_SIZE);
+    setLoadMoreError(null);
+    setRemotePaused(false);
+    emptyRemoteStreakRef.current = 0;
+    lastCursorRequestedRef.current = null;
+    prevActiveCountRef.current = 0;
+    lastLocalAdvanceTsRef.current = 0;
+    workbenchRef.current?.scrollTo({ top: 0 });
+  }, [expandedCategory, selectedSourceId]);
+
+  useEffect(() => {
+    if (!marketSearch.trim()) return;
+    setVisibleCount(EXPANDED_PAGE_SIZE);
+    setLoadMoreError(null);
+    setRemotePaused(false);
+    emptyRemoteStreakRef.current = 0;
+    lastCursorRequestedRef.current = null;
+    prevActiveCountRef.current = 0;
+  }, [marketSearch]);
+
+  // Reset empty-remote streak whenever new items appear in the active list
+  useEffect(() => {
+    if (activeFlatItems.length > prevActiveCountRef.current) {
+      emptyRemoteStreakRef.current = 0;
+      setRemotePaused(false);
+    }
+    prevActiveCountRef.current = activeFlatItems.length;
+  }, [activeFlatItems.length]);
+
+  const visibleFlatItems = useMemo(
+    () => activeFlatItems.slice(0, visibleCount),
+    [activeFlatItems, visibleCount]
+  );
+
+  const hasMoreLocalItems = visibleCount < activeFlatItems.length;
+  const hasMoreRemoteItems = Boolean(paginatedSource?.hasMore && paginatedSource?.nextCursor);
+
+  const loadNextChunk = useCallback(
+    async (forceManual = false) => {
+      if (!isInfiniteListMode) return;
+      if (visibleCount < activeFlatItems.length) {
+        const now = Date.now();
+        if (!forceManual && now - lastLocalAdvanceTsRef.current < 80) return;
+        lastLocalAdvanceTsRef.current = now;
+        setVisibleCount((prev) => prev + EXPANDED_PAGE_SIZE);
+        return;
+      }
+      if (!paginatedSource || !paginatedSource.nextCursor || !onLoadMoreCatalog) return;
+      if (!forceManual && (remotePaused || loadMoreError)) return;
+      if (loadingMoreRef.current) return;
+
+      const queryStr = marketSearch.trim();
+      const cursorKey = `${paginatedSource.id}:${paginatedSource.nextCursor}:${queryStr}`;
+      if (!forceManual && lastCursorRequestedRef.current === cursorKey) return;
+
+      loadingMoreRef.current = true;
+      lastCursorRequestedRef.current = cursorKey;
+      setLoadingMore(true);
+      setLoadMoreError(null);
+
+      try {
+        const res = await onLoadMoreCatalog(paginatedSource.id, paginatedSource.nextCursor, queryStr || undefined);
+        if (!res.ok) {
+          setLoadMoreError(res.error || "加载更多插件失败");
+          return;
+        }
+        const q = queryStr.toLowerCase();
+        const newlyMatched = res.items.filter((item) => {
+          if (engineFilterOnlyCurrent && !matchesEngineScope(item.engineScope, activeProviderId)) return false;
+          if (expandedCategory && expandedCategory !== HOT_CATEGORY_TITLE) {
+            const cat =
+              selectedSourceId === "all"
+                ? normalizeUnifiedCategory(item.category)
+                : (item.category || "其他工具").trim();
+            if (cat !== expandedCategory) return false;
+          }
+          return matchesMarketQuery(item, q);
+        }).length;
+
+        if (newlyMatched > 0) {
+          emptyRemoteStreakRef.current = 0;
+          setRemotePaused(false);
+          setVisibleCount((prev) => Math.max(prev + EXPANDED_PAGE_SIZE, activeFlatItems.length + newlyMatched));
+        } else if (expandedCategory && expandedCategory !== HOT_CATEGORY_TITLE && res.hasMore) {
+          emptyRemoteStreakRef.current += 1;
+          if (emptyRemoteStreakRef.current >= 2) {
+            setRemotePaused(true);
+          }
+        }
+      } catch (err) {
+        setLoadMoreError(err instanceof Error ? err.message : String(err));
+      } finally {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
+    },
+    [
+      isInfiniteListMode,
+      visibleCount,
+      activeFlatItems.length,
+      paginatedSource,
+      onLoadMoreCatalog,
+      remotePaused,
+      loadMoreError,
+      marketSearch,
+      engineFilterOnlyCurrent,
+      activeProviderId,
+      expandedCategory,
+      selectedSourceId,
+      matchesMarketQuery,
+    ]
+  );
+
+  loadNextChunkRef.current = loadNextChunk;
+
+  // Automatic scroll-triggered infinite loading via stable IntersectionObserver (created once per view)
+  useEffect(() => {
+    if (!isInfiniteListMode) return;
+    const root = workbenchRef.current;
+    const sentinel = sentinelRef.current;
+    if (!root || !sentinel) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void loadNextChunkRef.current(false);
+        }
+      },
+      { root, rootMargin: "140px 0px", threshold: 0 }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [isInfiniteListMode, expandedCategory, selectedSourceId]);
 
   const activeSourceError = useMemo(() => {
     if (selectedSourceId === "all") return null;
@@ -984,6 +1214,184 @@ export function PluginsWorkbenchView({
       { title: "当前项目技能（.agents/skills）", items: list.filter((s) => s.scope === "project") },
     ].filter((g) => g.items.length > 0);
   }, [skills, skillSearch]);
+
+  // Shared top-right toolbar (used on both Market Home & Expanded Category View, 1:1 to Codex)
+  function renderMarketplaceToolbar() {
+    return (
+      <div className="vl-mp-header-actions">
+        <div className="vl-mp-search">
+          <Search size={14} />
+          <input
+            type="text"
+            value={marketSearch}
+            onChange={(e) => handleMarketSearchChange(e.target.value)}
+            placeholder={expandedCategory ? `搜索「${expandedCategory}」` : "搜索插件"}
+            aria-label="搜索插件"
+          />
+          {marketSearch && (
+            <button type="button" className="vl-input-clear" onClick={() => setMarketSearch("")}>
+              <X size={12} />
+            </button>
+          )}
+        </div>
+
+        <button
+          type="button"
+          className="vl-icon-button"
+          title="刷新全部市场目录"
+          aria-label="刷新插件市场"
+          disabled={loadingCatalog}
+          onClick={() => void onRefreshCatalog(true, marketSearch.trim() || undefined)}
+        >
+          <RefreshCw size={15} className={loadingCatalog ? "spin" : undefined} />
+        </button>
+
+        <button
+          type="button"
+          className="vl-icon-button"
+          title="管理市场源与刷新状态"
+          aria-label="管理市场源"
+          onClick={() => void handleOpenSourceManager()}
+        >
+          <Settings2 size={15} />
+        </button>
+
+        <ActionMenu
+          trigger={
+            <button type="button" className="vl-mp-add-btn">
+              <span>添加</span>
+              <ChevronDown size={13} />
+            </button>
+          }
+        >
+          {(close) => (
+            <>
+              <button
+                type="button"
+                className="vl-dropdown-item"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  void handleImportLocalPlugin();
+                }}
+              >
+                <FolderPlus size={14} />
+                <span>导入本地插件 / 技能文件夹</span>
+              </button>
+              <button
+                type="button"
+                className="vl-dropdown-item"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  void handleOpenSourceManager();
+                }}
+              >
+                <Globe size={14} />
+                <span>添加自定义市场源 (marketplace.json)</span>
+              </button>
+              <div className="vl-dropdown-sep" />
+              <button
+                type="button"
+                className="vl-dropdown-item"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  setMcpModalOpen(true);
+                }}
+              >
+                <Plug size={14} />
+                <span>新增 MCP 服务 (Remote / Stdio)</span>
+              </button>
+              <button
+                type="button"
+                className="vl-dropdown-item"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  setCliModalOpen(true);
+                }}
+              >
+                <Terminal size={14} />
+                <span>登记本机 CLI 工具</span>
+              </button>
+            </>
+          )}
+        </ActionMenu>
+      </div>
+    );
+  }
+
+  // Shared 2-column plugin card renderer
+  function renderPluginCard(item: MarketplacePluginItem) {
+    const installing = Boolean(installingIds[item.id]);
+    const installedMatch = installedEntries.find(
+      (e) =>
+        e.marketplaceItem?.id === item.id ||
+        (item.installedMcpId && e.mcpServer?.id === item.installedMcpId) ||
+        (item.installedPluginId && e.manifest?.id === item.installedPluginId)
+    );
+    const isInstalled = Boolean(item.installed || installedMatch);
+    const detailTargetKey = installedMatch ? installedMatch.key : item.id;
+
+    return (
+      <div
+        key={item.id}
+        className="vl-mp-card"
+        role="button"
+        tabIndex={0}
+        onClick={() => onSelectView({ kind: "detail", itemKey: detailTargetKey })}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onSelectView({ kind: "detail", itemKey: detailTargetKey });
+          }
+        }}
+      >
+        <PluginAvatar
+          name={item.displayName}
+          brandColor={item.brandColor}
+          logoUrl={item.logoUrl}
+          size={38}
+        />
+
+        <div className="vl-mp-card-body">
+          <div className="vl-mp-card-title-row">
+            <span className="vl-mp-card-title">{item.displayName}</span>
+            {item.engineScope !== "all" && (
+              <span className="vl-mp-scope-tag">{engineScopeLabel(item.engineScope)}</span>
+            )}
+          </div>
+          <p className="vl-mp-card-desc">{item.shortDescription}</p>
+        </div>
+
+        <div className="vl-mp-card-action" onClick={(e) => e.stopPropagation()}>
+          {isInstalled ? (
+            <button
+              type="button"
+              className="vl-mp-card-icon-btn installed"
+              title="已安装，点击查看详情与配置"
+              aria-label={`查看 ${item.displayName} 详情`}
+              onClick={() => onSelectView({ kind: "detail", itemKey: detailTargetKey })}
+            >
+              <MoreHorizontal size={16} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="vl-mp-card-icon-btn"
+              title={`一键安装 ${item.displayName}`}
+              aria-label={`安装 ${item.displayName}`}
+              disabled={installing}
+              onClick={() => void handleInstallMarketItem(item, true)}
+            >
+              {installing ? <Loader2 size={15} className="spin" /> : <Plus size={16} />}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   // Helper to resolve primary button state on Detail page
   function renderDetailPrimaryAction() {
@@ -1075,7 +1483,17 @@ export function PluginsWorkbenchView({
   }
 
   return (
-    <div className="vl-plugins-workbench">
+    <div
+      className="vl-plugins-workbench"
+      ref={workbenchRef}
+      onScroll={(e) => {
+        if (!isInfiniteListMode) return;
+        const el = e.currentTarget;
+        if (el.scrollHeight - el.scrollTop - el.clientHeight < 180) {
+          void loadNextChunkRef.current(false);
+        }
+      }}
+    >
       {notice && (
         <div className={`vl-plugins-toast ${notice.kind === "error" ? "is-error" : ""}`} role="status">
           <span>{notice.text}</span>
@@ -1086,391 +1504,287 @@ export function PluginsWorkbenchView({
       )}
 
       {/* =========================================================
-          MODE 1: MARKETPLACE DIRECTORY (1:1 Codex Screenshot 2)
+          MODE 1: MARKETPLACE (Home Top-6 per Category -> Expanded Category Infinite Scroll)
           ========================================================= */}
       {activeView.kind === "marketplace" && (
         <div className="vl-plugins-container">
-          <header className="vl-mp-header">
-            <div className="vl-mp-header-left">
-              <h1>插件</h1>
-              <p>连接开放标准与官方引擎插件，为脉络巡检与草稿回发扩展能力</p>
-            </div>
-
-            <div className="vl-mp-header-actions">
-              <div className="vl-mp-search">
-                <Search size={14} />
-                <input
-                  type="text"
-                  value={marketSearch}
-                  onChange={(e) => handleMarketSearchChange(e.target.value)}
-                  placeholder="搜索插件"
-                  aria-label="搜索插件"
-                />
-                {marketSearch && (
-                  <button type="button" className="vl-input-clear" onClick={() => setMarketSearch("")}>
-                    <X size={12} />
-                  </button>
-                )}
-              </div>
-
-              <button
-                type="button"
-                className="vl-icon-button"
-                title="刷新全部市场目录"
-                aria-label="刷新插件市场"
-                disabled={loadingCatalog}
-                onClick={() => void onRefreshCatalog(true, marketSearch.trim() || undefined)}
-              >
-                <RefreshCw size={15} className={loadingCatalog ? "spin" : undefined} />
-              </button>
-
-              <button
-                type="button"
-                className="vl-icon-button"
-                title="管理市场源与刷新状态"
-                aria-label="管理市场源"
-                onClick={() => void handleOpenSourceManager()}
-              >
-                <Settings2 size={15} />
-              </button>
-
-              <ActionMenu
-                trigger={
-                  <button type="button" className="vl-mp-add-btn">
-                    <span>添加</span>
-                    <ChevronDown size={13} />
-                  </button>
-                }
-              >
-                {(close) => (
-                  <>
-                    <button
-                      type="button"
-                      className="vl-dropdown-item"
-                      role="menuitem"
-                      onClick={() => {
-                        close();
-                        void handleImportLocalPlugin();
-                      }}
-                    >
-                      <FolderPlus size={14} />
-                      <span>导入本地插件 / 技能文件夹</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="vl-dropdown-item"
-                      role="menuitem"
-                      onClick={() => {
-                        close();
-                        void handleOpenSourceManager();
-                      }}
-                    >
-                      <Globe size={14} />
-                      <span>添加自定义市场源 (marketplace.json)</span>
-                    </button>
-                    <div className="vl-dropdown-sep" />
-                    <button
-                      type="button"
-                      className="vl-dropdown-item"
-                      role="menuitem"
-                      onClick={() => {
-                        close();
-                        setMcpModalOpen(true);
-                      }}
-                    >
-                      <Plug size={14} />
-                      <span>新增 MCP 服务 (Remote / Stdio)</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="vl-dropdown-item"
-                      role="menuitem"
-                      onClick={() => {
-                        close();
-                        setCliModalOpen(true);
-                      }}
-                    >
-                      <Terminal size={14} />
-                      <span>登记本机 CLI 工具</span>
-                    </button>
-                  </>
-                )}
-              </ActionMenu>
-            </div>
-          </header>
-
-          {/* Market Switcher Capsule Row (exact Codex "公开" pill slot!) */}
-          <div className="vl-mp-pill-bar">
-            <div className="vl-mp-source-pills" role="tablist" aria-label="市场来源切换">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={selectedSourceId === "all"}
-                className={`vl-mp-pill ${selectedSourceId === "all" ? "active" : ""}`}
-                onClick={() => {
-                  setSelectedSourceId("all");
-                  setSelectedCategory("all");
-                }}
-              >
-                全部
-              </button>
-              {availableSources.map((src) => (
+          {expandedCategory ? (
+            <>
+              {/* Expanded Category View (1:1 Codex Screenshot: 插件 > 热门) */}
+              <nav className="vl-detail-breadcrumb" aria-label="返回插件市场">
                 <button
-                  key={src.id}
                   type="button"
-                  role="tab"
-                  aria-selected={selectedSourceId === src.id}
-                  className={`vl-mp-pill ${selectedSourceId === src.id ? "active" : ""}`}
+                  className="vl-breadcrumb-link"
                   onClick={() => {
-                    setSelectedSourceId(src.id);
-                    setSelectedCategory("all");
+                    setMarketSearch("");
+                    onSelectView({ kind: "marketplace", category: null });
                   }}
                 >
-                  <span>{src.kind === "antigravity" ? `${src.name}（已装）` : src.name}</span>
-                  {src.count > 0 && (
-                    <span className="vl-mp-pill-count">
-                      {src.count}
-                      {src.hasMore ? "+" : ""}
-                    </span>
-                  )}
+                  ← 返回插件市场
                 </button>
-              ))}
-            </div>
+              </nav>
 
-            <button
-              type="button"
-              className={`vl-mp-engine-toggle ${engineFilterOnlyCurrent ? "active" : ""}`}
-              title="按当前所选引擎过滤不兼容的厂商专属插件"
-              onClick={() => onToggleEngineFilter(!engineFilterOnlyCurrent)}
-            >
-              {engineFilterOnlyCurrent ? `仅看 ${activeEngineLabel} 可用` : "全部引擎"}
-            </button>
-          </div>
+              <header className="vl-mp-header vl-mp-category-header">
+                <div className="vl-mp-header-left">
+                  <h1>{expandedCategory}</h1>
+                  <p>{categorySubtitle(expandedCategory)}</p>
+                </div>
+                {renderMarketplaceToolbar()}
+              </header>
 
-          {/* Semantic Category Filter Strip inside Open MCP Marketplace */}
-          {selectedSourceId === "mcp-registry" && sourceCategories.length > 1 && (
-            <div className="vl-mp-cat-bar" role="tablist" aria-label="按场景筛选">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={selectedCategory === "all"}
-                className={`vl-mp-cat-pill ${selectedCategory === "all" ? "active" : ""}`}
-                onClick={() => setSelectedCategory("all")}
-              >
-                全部场景
-              </button>
-              {sourceCategories.map((cat) => (
-                <button
-                  key={cat.name}
-                  type="button"
-                  role="tab"
-                  aria-selected={selectedCategory === cat.name}
-                  className={`vl-mp-cat-pill ${selectedCategory === cat.name ? "active" : ""}`}
-                  onClick={() => setSelectedCategory(cat.name)}
-                >
-                  <span>{cat.name}</span>
-                  <span className="vl-mp-pill-count">{cat.count}</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {activeSourceError && (
-            <div className="vl-mp-source-hint">
-              <AlertCircle size={14} />
-              <span>{activeSourceError}</span>
-            </div>
-          )}
-
-          {selectedSourceId === "antigravity" && (
-            <div className="vl-mp-agy-banner">
-              <div className="vl-mp-agy-banner-text">
-                <strong>Antigravity CLI（`agy`）目前仅开放已装插件列表与按标识安装</strong>
-                <span>官方 CLI 暂未暴露全量远程目录查询接口；可在此直接输入官方标识、Git 仓库或本地目录调用 `agy plugin install` 安装。</span>
-              </div>
-              <form
-                className="vl-mp-agy-install-form"
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const target = agyInstallTarget.trim();
-                  if (!target || installingAgyTarget) return;
-                  setInstallingAgyTarget(true);
-                  try {
-                    const res = await window.veloom.extensions.installMarketplaceItem({
-                      id: `agy:manual:${target}`,
-                      name: target,
-                      displayName: target,
-                      shortDescription: "Antigravity 插件",
-                      category: "Antigravity 插件",
-                      sourceId: "antigravity",
-                      sourceName: "Antigravity",
-                      sourceKind: "antigravity",
-                      engineScope: "antigravity",
-                      capabilities: ["skill"],
-                      installed: false,
-                      installSpec: { kind: "agy_plugin", target },
-                    });
-                    if (!res.ok) {
-                      showNotice(`安装 Antigravity 插件失败：${res.error || "未知错误"}`, "error");
-                      return;
-                    }
-                    setAgyInstallTarget("");
-                    await onReloadExtensions();
-                    await onRefreshCatalog(true);
-                    showNotice(`已通过 agy CLI 安装「${target}」。`);
-                  } finally {
-                    setInstallingAgyTarget(false);
-                  }
-                }}
-              >
-                <input
-                  type="text"
-                  value={agyInstallTarget}
-                  onChange={(e) => setAgyInstallTarget(e.target.value)}
-                  placeholder="如 plugin@marketplace 或本地/Git 路径"
-                />
-                <button
-                  type="submit"
-                  className="vl-mp-primary-btn"
-                  disabled={installingAgyTarget || !agyInstallTarget.trim()}
-                >
-                  {installingAgyTarget ? <Loader2 size={13} className="spin" /> : <Plus size={13} />}
-                  <span>安装</span>
-                </button>
-              </form>
-            </div>
-          )}
-
-          {loadingCatalog && filteredMarketItems.length === 0 ? (
-            <div className="vl-mp-empty">
-              <Loader2 size={20} className="spin" />
-              <span>正在拉取开放注册中心与已装官方 CLI 插件目录…</span>
-            </div>
-          ) : marketSections.length === 0 ? (
-            <div className="vl-mp-empty">
-              <Blocks size={22} />
-              <span>当前筛选条件下没有匹配的插件</span>
-            </div>
-          ) : (
-            <div className="vl-mp-sections">
-              {marketSections.map((sec) => (
-                <section className="vl-mp-section" key={sec.id}>
-                  <h2 className="vl-mp-section-title">
-                    <span>{sec.title}</span>
-                    <ChevronRight size={14} />
-                  </h2>
-
-                  <div className="vl-mp-grid">
-                    {sec.items.map((item) => {
-                      const installing = Boolean(installingIds[item.id]);
-                      const installedMatch = installedEntries.find(
-                        (e) =>
-                          e.marketplaceItem?.id === item.id ||
-                          (item.installedMcpId && e.mcpServer?.id === item.installedMcpId) ||
-                          (item.installedPluginId && e.manifest?.id === item.installedPluginId)
-                      );
-                      const isInstalled = Boolean(item.installed || installedMatch);
-                      const detailTargetKey = installedMatch ? installedMatch.key : item.id;
-
-                      return (
-                        <div
-                          key={item.id}
-                          className="vl-mp-card"
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => onSelectView({ kind: "detail", itemKey: detailTargetKey })}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              onSelectView({ kind: "detail", itemKey: detailTargetKey });
-                            }
-                          }}
-                        >
-                          <PluginAvatar
-                            name={item.displayName}
-                            brandColor={item.brandColor}
-                            logoUrl={item.logoUrl}
-                            size={38}
-                          />
-
-                          <div className="vl-mp-card-body">
-                            <div className="vl-mp-card-title-row">
-                              <span className="vl-mp-card-title">{item.displayName}</span>
-                              {item.engineScope !== "all" && (
-                                <span className="vl-mp-scope-tag">{engineScopeLabel(item.engineScope)}</span>
-                              )}
-                            </div>
-                            <p className="vl-mp-card-desc">{item.shortDescription}</p>
-                          </div>
-
-                          <div
-                            className="vl-mp-card-action"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {isInstalled ? (
-                              <button
-                                type="button"
-                                className="vl-mp-card-icon-btn installed"
-                                title="已安装，点击查看详情与配置"
-                                aria-label={`查看 ${item.displayName} 详情`}
-                                onClick={() => onSelectView({ kind: "detail", itemKey: detailTargetKey })}
-                              >
-                                <MoreHorizontal size={16} />
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className="vl-mp-card-icon-btn"
-                                title={`一键安装 ${item.displayName}`}
-                                aria-label={`安装 ${item.displayName}`}
-                                disabled={installing}
-                                onClick={() => void handleInstallMarketItem(item, true)}
-                              >
-                                {installing ? <Loader2 size={15} className="spin" /> : <Plus size={16} />}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              ))}
-
-              {/* Paginated Load-More Footer for Official MCP Registry */}
-              {(() => {
-                const mcpSrc = availableSources.find(
-                  (s) =>
-                    s.id === "mcp-registry" &&
-                    s.hasMore &&
-                    s.nextCursor &&
-                    (selectedSourceId === "all" || selectedSourceId === "mcp-registry")
-                );
-                if (!mcpSrc || !onLoadMoreCatalog || marketSearch.trim()) return null;
-                return (
-                  <div className="vl-mp-load-more">
+              {visibleFlatItems.length === 0 && !loadingMore ? (
+                <div className="vl-mp-empty">
+                  <Blocks size={22} />
+                  <span>
+                    {marketSearch.trim()
+                      ? `在「${expandedCategory}」中未找到匹配「${marketSearch.trim()}」的插件`
+                      : "当前分类下暂无可展示的插件"}
+                  </span>
+                  {marketSearch.trim() && (
                     <button
                       type="button"
                       className="vl-mp-secondary-btn"
-                      disabled={loadingMore}
-                      onClick={async () => {
-                        if (!mcpSrc.nextCursor) return;
-                        setLoadingMore(true);
-                        try {
-                          const res = await onLoadMoreCatalog(mcpSrc.id, mcpSrc.nextCursor);
-                          if (!res.ok && res.error) showNotice(res.error, "error");
-                        } finally {
-                          setLoadingMore(false);
-                        }
-                      }}
+                      onClick={() => onSelectView({ kind: "marketplace", category: null })}
                     >
-                      {loadingMore ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
-                      <span>{loadingMore ? "正在加载更多官方 MCP 插件…" : `加载更多开放市场插件（当前已载入 ${mcpSrc.count}+）`}</span>
+                      在全部市场中搜索
                     </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div className="vl-mp-grid">{visibleFlatItems.map((item) => renderPluginCard(item))}</div>
+
+                  <div ref={sentinelRef} className="vl-mp-scroll-sentinel" aria-live="polite">
+                    {loadingMore ? (
+                      <span className="vl-mp-scroll-status">
+                        <Loader2 size={14} className="spin" />
+                        <span>正在自动加载更多插件…</span>
+                      </span>
+                    ) : loadMoreError ? (
+                      <span className="vl-mp-scroll-status is-error">
+                        <AlertCircle size={14} />
+                        <span>{loadMoreError}</span>
+                        <button
+                          type="button"
+                          className="vl-inline-link"
+                          onClick={() => void loadNextChunk(true)}
+                        >
+                          重试
+                        </button>
+                      </span>
+                    ) : remotePaused && hasMoreRemoteItems ? (
+                      <span className="vl-mp-scroll-status">
+                        <span>
+                          已展示 {activeFlatItems.length} 个插件（已扫描 {paginatedSource?.count ?? 0} 项远程目录）
+                        </span>
+                        <button
+                          type="button"
+                          className="vl-inline-link"
+                          onClick={() => {
+                            emptyRemoteStreakRef.current = 0;
+                            setRemotePaused(false);
+                            void loadNextChunk(true);
+                          }}
+                        >
+                          继续向后扫描
+                        </button>
+                      </span>
+                    ) : hasMoreLocalItems || hasMoreRemoteItems ? (
+                      <span className="vl-mp-scroll-hint">向下滚动自动加载更多…</span>
+                    ) : (
+                      <span className="vl-mp-scroll-end">已展示全部 {activeFlatItems.length} 个插件</span>
+                    )}
                   </div>
-                );
-              })()}
-            </div>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              {/* Marketplace Home View: Clean Category Sections with Top-6 by Popularity */}
+              <header className="vl-mp-header">
+                <div className="vl-mp-header-left">
+                  <h1>插件</h1>
+                  <p>连接开放标准与官方引擎插件，为脉络巡检与草稿回发扩展能力</p>
+                </div>
+                {renderMarketplaceToolbar()}
+              </header>
+
+              {/* Market Switcher Capsule Row (exact Codex "公开" pill slot!) */}
+              <div className="vl-mp-pill-bar">
+                <div className="vl-mp-source-pills" role="tablist" aria-label="市场来源切换">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={selectedSourceId === "all"}
+                    className={`vl-mp-pill ${selectedSourceId === "all" ? "active" : ""}`}
+                    onClick={() => setSelectedSourceId("all")}
+                  >
+                    全部
+                  </button>
+                  {availableSources.map((src) => (
+                    <button
+                      key={src.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selectedSourceId === src.id}
+                      className={`vl-mp-pill ${selectedSourceId === src.id ? "active" : ""}`}
+                      onClick={() => setSelectedSourceId(src.id)}
+                    >
+                      <span>{src.kind === "antigravity" ? `${src.name}（已装）` : src.name}</span>
+                      {src.count > 0 && (
+                        <span className="vl-mp-pill-count">
+                          {src.count}
+                          {src.hasMore ? "+" : ""}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  className={`vl-mp-engine-toggle ${engineFilterOnlyCurrent ? "active" : ""}`}
+                  title="按当前所选引擎过滤不兼容的厂商专属插件"
+                  onClick={() => onToggleEngineFilter(!engineFilterOnlyCurrent)}
+                >
+                  {engineFilterOnlyCurrent ? `仅看 ${activeEngineLabel} 可用` : "全部引擎"}
+                </button>
+              </div>
+
+              {activeSourceError && (
+                <div className="vl-mp-source-hint">
+                  <AlertCircle size={14} />
+                  <span>{activeSourceError}</span>
+                </div>
+              )}
+
+              {selectedSourceId === "antigravity" && (
+                <div className="vl-mp-agy-banner">
+                  <div className="vl-mp-agy-banner-text">
+                    <strong>Antigravity CLI（`agy`）目前仅开放已装插件列表与按标识安装</strong>
+                    <span>
+                      官方 CLI 暂未暴露全量远程目录查询接口；可在此直接输入官方标识、Git 仓库或本地目录调用 `agy
+                      plugin install` 安装。
+                    </span>
+                  </div>
+                  <form
+                    className="vl-mp-agy-install-form"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const target = agyInstallTarget.trim();
+                      if (!target || installingAgyTarget) return;
+                      setInstallingAgyTarget(true);
+                      try {
+                        const res = await window.veloom.extensions.installMarketplaceItem({
+                          id: `agy:manual:${target}`,
+                          name: target,
+                          displayName: target,
+                          shortDescription: "Antigravity 插件",
+                          category: "Antigravity 插件",
+                          sourceId: "antigravity",
+                          sourceName: "Antigravity",
+                          sourceKind: "antigravity",
+                          engineScope: "antigravity",
+                          capabilities: ["skill"],
+                          installed: false,
+                          installSpec: { kind: "agy_plugin", target },
+                        });
+                        if (!res.ok) {
+                          showNotice(`安装 Antigravity 插件失败：${res.error || "未知错误"}`, "error");
+                          return;
+                        }
+                        setAgyInstallTarget("");
+                        await onReloadExtensions();
+                        await onRefreshCatalog(true);
+                        showNotice(`已通过 agy CLI 安装「${target}」。`);
+                      } finally {
+                        setInstallingAgyTarget(false);
+                      }
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={agyInstallTarget}
+                      onChange={(e) => setAgyInstallTarget(e.target.value)}
+                      placeholder="如 plugin@marketplace 或本地/Git 路径"
+                    />
+                    <button
+                      type="submit"
+                      className="vl-mp-primary-btn"
+                      disabled={installingAgyTarget || !agyInstallTarget.trim()}
+                    >
+                      {installingAgyTarget ? <Loader2 size={13} className="spin" /> : <Plus size={13} />}
+                      <span>安装</span>
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              {loadingCatalog && baseMarketItems.length === 0 ? (
+                <div className="vl-mp-empty">
+                  <Loader2 size={20} className="spin" />
+                  <span>正在拉取开放注册中心与已装官方 CLI 插件目录…</span>
+                </div>
+              ) : marketSearch.trim() ? (
+                visibleFlatItems.length === 0 ? (
+                  <div className="vl-mp-empty">
+                    <Blocks size={22} />
+                    <span>未找到匹配「{marketSearch.trim()}」的插件</span>
+                  </div>
+                ) : (
+                  <section className="vl-mp-section">
+                    <h2 className="vl-mp-section-title">
+                      <span>搜索结果</span>
+                      <span className="vl-mp-section-count">{activeFlatItems.length}</span>
+                    </h2>
+                    <div className="vl-mp-grid">{visibleFlatItems.map((item) => renderPluginCard(item))}</div>
+                    <div ref={sentinelRef} className="vl-mp-scroll-sentinel" aria-live="polite">
+                      {loadingMore ? (
+                        <span className="vl-mp-scroll-status">
+                          <Loader2 size={14} className="spin" />
+                          <span>正在加载更多匹配插件…</span>
+                        </span>
+                      ) : hasMoreLocalItems || hasMoreRemoteItems ? (
+                        <span className="vl-mp-scroll-hint">向下滚动自动加载更多…</span>
+                      ) : (
+                        <span className="vl-mp-scroll-end">已展示全部 {activeFlatItems.length} 个匹配插件</span>
+                      )}
+                    </div>
+                  </section>
+                )
+              ) : allMarketSections.length === 0 ? (
+                <div className="vl-mp-empty">
+                  <Blocks size={22} />
+                  <span>当前筛选条件下没有匹配的插件</span>
+                </div>
+              ) : (
+                <div className="vl-mp-sections">
+                  {allMarketSections.map((sec) => {
+                    const topSix = sec.items.slice(0, HOME_SECTION_TOP_LIMIT);
+                    return (
+                      <section className="vl-mp-section" key={sec.id}>
+                        <h2 className="vl-mp-section-heading">
+                          <button
+                            type="button"
+                            className="vl-mp-section-btn"
+                            aria-label={`展开分类 ${sec.title}`}
+                            onClick={() => {
+                              setMarketSearch("");
+                              onSelectView({ kind: "marketplace", category: sec.title });
+                            }}
+                          >
+                            <span>{sec.title}</span>
+                            <ChevronRight size={15} className="vl-mp-section-chevron" />
+                          </button>
+                        </h2>
+
+                        <div className="vl-mp-grid">{topSix.map((item) => renderPluginCard(item))}</div>
+                      </section>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
         </div>
       )}

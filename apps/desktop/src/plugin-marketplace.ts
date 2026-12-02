@@ -928,7 +928,24 @@ async function discoverCodexMarketplace(params: {
     byPluginId.set(item.installSpec.kind === "codex_plugin" ? item.installSpec.pluginId : item.id, item);
   }
 
-  const all = [...byPluginId.values()].sort((a, b) => a.displayName.localeCompare(b.displayName));
+  const all = [...byPluginId.values()]
+    .map((item) => ({
+      ...item,
+      popularityScore:
+        item.popularityScore ??
+        computePluginPopularityScore({
+          name: item.name,
+          displayName: item.displayName,
+          shortDescription: item.shortDescription,
+          category: item.category,
+          featured: item.featured,
+          installed: item.installed,
+          logoUrl: item.logoUrl,
+          homepageUrl: item.homepageUrl,
+          developer: item.developer,
+        }),
+    }))
+    .sort((a, b) => (b.popularityScore ?? 0) - (a.popularityScore ?? 0) || a.displayName.localeCompare(b.displayName));
   return {
     available: mpRes.ok || all.length > 0,
     items: all,
@@ -1176,6 +1193,56 @@ export function classifyMcpServerCategory(srv: Record<string, unknown>, rawName:
   return "其他工具";
 }
 
+const POPULAR_BRAND_PATTERN =
+  /\b(github|notion|linear|figma|atlassian|jira|confluence|cloudflare|context7|sentry|stripe|canva|slack|gmail|google[-_ ]?(?:drive|calendar|docs|sheets|maps)|outlook|teams|todoist|asana|trello|clickup|airtable|firecrawl|exa|tavily|brave|perplexity|playwright|puppeteer|chrome|postgres|postgresql|supabase|mongodb|redis|snowflake|bigquery|vercel|netlify|docker|kubernetes|datadog|aws|adobe|hubspot|salesforce|zendesk|dropbox|box|zoom|granola|plaud|obsidian|raycast|shopify)\b/i;
+
+export function computePluginPopularityScore(item: {
+  name: string;
+  displayName: string;
+  shortDescription: string;
+  category: string;
+  featured?: boolean;
+  installed?: boolean;
+  logoUrl?: string;
+  hasExplicitIcon?: boolean;
+  homepageUrl?: string;
+  isRemoteMcp?: boolean;
+  developer?: string;
+}): number {
+  let score = 0;
+  if (item.featured) score += 120;
+  if (item.installed) score += 35;
+  if (item.hasExplicitIcon) score += 28;
+  else if (item.logoUrl) score += 12;
+  if (item.isRemoteMcp) score += 22;
+  if (item.homepageUrl) score += 10;
+  if (item.shortDescription.length >= 36 && !item.shortDescription.endsWith("官方注册 MCP 服务")) score += 10;
+  if (item.category !== "其他工具") score += 20;
+  const hay = `${item.name} ${item.displayName} ${item.developer ?? ""}`;
+  if (POPULAR_BRAND_PATTERN.test(hay)) score += 45;
+  if (/^(?:com|dev|ai|io\.modelcontextprotocol)\./i.test(item.name)) score += 16;
+  return score;
+}
+
+function ensurePopularityScore(item: MarketplacePluginItem): MarketplacePluginItem {
+  if (typeof item.popularityScore === "number") return item;
+  return {
+    ...item,
+    popularityScore: computePluginPopularityScore({
+      name: item.name,
+      displayName: item.displayName,
+      shortDescription: item.shortDescription,
+      category: item.category,
+      featured: item.featured,
+      installed: item.installed,
+      logoUrl: item.logoUrl,
+      homepageUrl: item.homepageUrl,
+      isRemoteMcp: item.installSpec.kind === "mcp_http",
+      developer: item.developer,
+    }),
+  };
+}
+
 function mcpCategoryPriority(category: string): number {
   const idx = OPEN_MCP_CATEGORY_ORDER.indexOf(category as (typeof OPEN_MCP_CATEGORY_ORDER)[number]);
   return idx >= 0 ? idx : OPEN_MCP_CATEGORY_ORDER.length;
@@ -1254,16 +1321,30 @@ function parseOfficialMcpRegistryPayload(payload: unknown): {
         .join(" ");
     const repo = srv.repository as { url?: string } | undefined;
     const remoteUrl = installSpec.kind === "mcp_http" ? installSpec.url : undefined;
+    const hasExplicitIcon = Array.isArray(srv.icons) && srv.icons.length > 0;
     const logoUrl = resolveRegistryIconUrl(srv, remoteUrl);
     const description = cleanText(srv.description) || `${displayName} 官方注册 MCP 服务`;
     const category = classifyMcpServerCategory(srv, rawName, description);
+    const developer = rawName.includes("/") ? rawName.split("/")[0] : "MCP Registry";
+    const homepageUrl = cleanText(srv.websiteUrl) || cleanText(repo?.url) || undefined;
+    const popularityScore = computePluginPopularityScore({
+      name: rawName,
+      displayName,
+      shortDescription: description,
+      category,
+      logoUrl,
+      hasExplicitIcon,
+      homepageUrl,
+      isRemoteMcp: installSpec.kind === "mcp_http",
+      developer,
+    });
     items.push({
       id: `registry:${rawName}`,
       name: rawName,
       displayName,
       shortDescription: description,
       version: cleanText(srv.version) || undefined,
-      developer: rawName.includes("/") ? rawName.split("/")[0] : "MCP Registry",
+      developer,
       category,
       sourceId: "mcp-registry",
       sourceName: "开放市场 · MCP",
@@ -1273,7 +1354,8 @@ function parseOfficialMcpRegistryPayload(payload: unknown): {
       capabilityLabels: [installSpec.kind === "mcp_http" ? "Remote MCP" : "Local MCP (stdio)"],
       installed: false,
       logoUrl,
-      homepageUrl: cleanText(srv.websiteUrl) || cleanText(repo?.url) || undefined,
+      homepageUrl,
+      popularityScore,
       installSpec,
     });
   }
@@ -1297,7 +1379,7 @@ async function fetchOfficialMcpRegistryPage(params: {
     try {
       const res = await params.fetchImpl(url, {
         headers: { Accept: "application/json", "User-Agent": "Veloom-Desktop/0.1" },
-        signal: AbortSignal.timeout(5500),
+        signal: AbortSignal.timeout(12000),
       });
       if (!res.ok) {
         lastError = `HTTP ${res.status}`;
@@ -1445,6 +1527,12 @@ export function parseCustomMarketplaceJson(
       };
     }
 
+    const logoUrl = (() => {
+      const rawLogo = cleanText(iface.logo) || cleanText(entry.logo) || cleanText(entry.icon);
+      return rawLogo && isSafeRemoteOrDataIcon(rawLogo) ? rawLogo : undefined;
+    })();
+    const developer = cleanText(iface.developerName) || cleanText(doc.interface?.displayName) || source.name;
+    const category = cleanText(entry.category) || source.name;
     items.push({
       id: `custom:${source.id}:${name}`,
       name,
@@ -1452,19 +1540,27 @@ export function parseCustomMarketplaceJson(
       shortDescription,
       longDescription: cleanText(iface.longDescription) || cleanText(entry.description) || undefined,
       version: cleanText(entry.version) || undefined,
-      developer: cleanText(iface.developerName) || cleanText(doc.interface?.displayName) || source.name,
-      category: cleanText(entry.category) || source.name,
+      developer,
+      category,
       sourceId: source.id,
       sourceName: source.name,
       sourceKind: "custom_json",
       engineScope: "all",
       capabilities: installSpec.kind === "mcp_http" ? ["mcp"] : ["skill"],
       installed: false,
-      logoUrl: (() => {
-        const rawLogo = cleanText(iface.logo) || cleanText(entry.logo) || cleanText(entry.icon);
-        return rawLogo && isSafeRemoteOrDataIcon(rawLogo) ? rawLogo : undefined;
-      })(),
+      logoUrl,
       homepageUrl: repoUrl || undefined,
+      popularityScore: computePluginPopularityScore({
+        name,
+        displayName,
+        shortDescription,
+        category,
+        logoUrl,
+        hasExplicitIcon: Boolean(logoUrl),
+        homepageUrl: repoUrl || undefined,
+        isRemoteMcp: installSpec.kind === "mcp_http",
+        developer,
+      }),
       installSpec,
     });
   }
@@ -1481,7 +1577,7 @@ async function fetchCustomMarketplaceSource(
     if (/^https?:\/\//i.test(url)) {
       const res = await fetchImpl(url, {
         headers: { Accept: "application/json", "User-Agent": "Veloom-Desktop/0.1" },
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(10000),
       });
       if (!res.ok) return { items: [], error: `HTTP ${res.status}` };
       const json = (await res.json()) as unknown;
@@ -1635,6 +1731,18 @@ export async function aggregateMarketplaceCatalog(params: {
           sourceName: src.name,
           sourceKind: "mcp_registry",
           installed: false,
+          popularityScore: computePluginPopularityScore({
+            name: item.name,
+            displayName: item.displayName,
+            shortDescription: item.shortDescription,
+            category: item.category,
+            featured: item.featured,
+            logoUrl: item.logoUrl,
+            hasExplicitIcon: true,
+            homepageUrl: item.homepageUrl,
+            isRemoteMcp: item.installSpec.kind === "mcp_http",
+            developer: item.developer,
+          }),
         }));
 
         let liveItems: MarketplacePluginItem[] = [];
@@ -1674,23 +1782,17 @@ export async function aggregateMarketplaceCatalog(params: {
           merged.set(key, item);
         }
         for (const item of liveItems) {
-          const key = item.installSpec.kind === "mcp_http" ? normalizeUrl(item.installSpec.url) : item.id;
-          if (!merged.has(key)) merged.set(key, item);
+          const scored = ensurePopularityScore(item);
+          const key = scored.installSpec.kind === "mcp_http" ? normalizeUrl(scored.installSpec.url) : scored.id;
+          if (!merged.has(key)) merged.set(key, scored);
         }
 
         const list = [...merged.values()].sort((a, b) => {
-          const aFeat = a.featured ? 0 : 1;
-          const bFeat = b.featured ? 0 : 1;
-          if (aFeat !== bFeat) return aFeat - bFeat;
+          const scoreDiff = (b.popularityScore ?? 0) - (a.popularityScore ?? 0);
+          if (scoreDiff !== 0) return scoreDiff;
           const aCat = mcpCategoryPriority(a.category);
           const bCat = mcpCategoryPriority(b.category);
           if (aCat !== bCat) return aCat - bCat;
-          const aRemote = a.installSpec.kind === "mcp_http" ? 0 : 1;
-          const bRemote = b.installSpec.kind === "mcp_http" ? 0 : 1;
-          if (aRemote !== bRemote) return aRemote - bRemote;
-          const aLogo = a.logoUrl ? 0 : 1;
-          const bLogo = b.logoUrl ? 0 : 1;
-          if (aLogo !== bLogo) return aLogo - bLogo;
           return a.displayName.localeCompare(b.displayName);
         });
         allItems.push(...list);
@@ -1727,15 +1829,18 @@ export async function aggregateMarketplaceCatalog(params: {
           return;
         }
         if (cacheFresh && cached.items.length > 0) {
-          allItems.push(...cached.items);
-          discoveredInstalled.push(...cached.items.filter((i) => i.installed));
+          const scoredCached = cached.items
+            .map(ensurePopularityScore)
+            .sort((a, b) => (b.popularityScore ?? 0) - (a.popularityScore ?? 0) || a.displayName.localeCompare(b.displayName));
+          allItems.push(...scoredCached);
+          discoveredInstalled.push(...scoredCached.filter((i) => i.installed));
           sourceStatuses.push({
             id: src.id,
             name: src.name,
             kind: src.kind,
             available: true,
             enabled: true,
-            count: cached.items.length,
+            count: scoredCached.length,
             fetchedAt: cached.fetchedAt,
             fromCache: true,
             builtin: src.builtin,

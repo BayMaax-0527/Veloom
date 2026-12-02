@@ -7,6 +7,7 @@ import { ConfigStore, type SecretCodec } from "../packages/config-store/src/stor
 import {
   aggregateMarketplaceCatalog,
   classifyMcpServerCategory,
+  computePluginPopularityScore,
   isPluginCompatibleWithEngine,
   loadMoreOfficialMcpRegistry,
   parseCustomMarketplaceJson,
@@ -61,9 +62,25 @@ test("marketplace source registry enforces built-in protection, deduplicates URL
   const dir = await mkdtemp(join(tmpdir(), "veloom-mp-src-"));
   try {
     const store = new ConfigStore(dir, join(dir, "bundled"), createMockCodec());
+    // Seed a legacy marketplaces.json containing dingtalk to verify it is cleanly dropped
+    await writeFile(
+      join(dir, "marketplaces.json"),
+      JSON.stringify({
+        sources: [
+          { id: "mcp-registry", name: "开放市场 · MCP", kind: "mcp_registry", enabled: true, builtin: true },
+          { id: "dingtalk", name: "钉钉 (dws)", kind: "dingtalk", enabled: true, builtin: true },
+        ],
+      }),
+      "utf8"
+    );
     const initial = await store.listMarketplaceSources();
     assert.ok(initial.some((s) => s.id === "mcp-registry" && s.builtin));
     assert.ok(initial.some((s) => s.id === "codex" && s.builtin));
+    assert.equal(
+      initial.some((s) => s.id === "dingtalk" || s.kind === "dingtalk"),
+      false,
+      "DingTalk dws is a local built-in plugin and must NOT appear as a marketplace source"
+    );
 
     const added = await store.addMarketplaceSource({
       name: "团队插件源",
@@ -326,4 +343,39 @@ test("engine compatibility filter hides host-exclusive plugins across incompatib
   assert.equal(isPluginCompatibleWithEngine("codex", "api:openai"), false);
   assert.equal(isPluginCompatibleWithEngine("antigravity", "antigravity"), true);
   assert.equal(isPluginCompatibleWithEngine("antigravity", "codex"), false);
+});
+
+test("popularity scoring ranks official brands, explicit icons, and Remote MCP strictly above generic misc tools", () => {
+  const githubScore = computePluginPopularityScore({
+    name: "com.github/github-mcp",
+    displayName: "GitHub",
+    shortDescription: "Manage repositories, pull requests, issues, and CI workflows directly via MCP.",
+    category: "开发与代码",
+    featured: true,
+    logoUrl: "https://github.githubassets.com/favicons/favicon.svg",
+    hasExplicitIcon: true,
+    homepageUrl: "https://github.com",
+    isRemoteMcp: true,
+    developer: "GitHub",
+  });
+  const brandLiveScore = computePluginPopularityScore({
+    name: "com.stripe/mcp",
+    displayName: "Stripe",
+    shortDescription: "Official remote MCP server for querying payments, customers, and invoices.",
+    category: "数据与数据库",
+    logoUrl: "https://stripe.com/favicon.ico",
+    hasExplicitIcon: true,
+    homepageUrl: "https://stripe.com",
+    isRemoteMcp: true,
+    developer: "Stripe",
+  });
+  const miscScore = computePluginPopularityScore({
+    name: "io.random/compare-ac",
+    displayName: "Compare AC",
+    shortDescription: "Compare AC 官方注册 MCP 服务",
+    category: "其他工具",
+  });
+
+  assert.ok(githubScore > brandLiveScore, `featured brand (${githubScore}) should rank above non-featured (${brandLiveScore})`);
+  assert.ok(brandLiveScore > miscScore + 80, `official brand Remote MCP (${brandLiveScore}) should significantly outrank misc (${miscScore})`);
 });

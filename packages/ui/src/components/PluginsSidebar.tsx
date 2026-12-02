@@ -17,7 +17,7 @@ import type {
 } from "../../../shared/src/types.js";
 
 export type PluginsNavView =
-  | { kind: "marketplace" }
+  | { kind: "marketplace"; category?: string | null }
   | { kind: "skills" }
   | { kind: "detail"; itemKey: string };
 
@@ -247,7 +247,7 @@ export function PluginsSidebar({
           type="button"
           className={`vl-plugin-nav-row ${activeView.kind === "marketplace" ? "active" : ""}`}
           aria-current={activeView.kind === "marketplace" ? "page" : undefined}
-          onClick={() => onSelectView({ kind: "marketplace" })}
+          onClick={() => onSelectView({ kind: "marketplace", category: null })}
         >
           <span className="vl-plugin-nav-icon">
             <Compass size={15} />

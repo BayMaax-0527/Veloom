@@ -10245,6 +10245,24 @@ button:disabled {
   flex-shrink: 0;
 }
 
+.vl-window-breadcrumbs .vl-bc-link {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: 6px;
+  font: inherit;
+  color: var(--vl-ink-2);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.vl-window-breadcrumbs .vl-bc-link:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
 .vl-window-breadcrumbs .vl-bc-current {
   color: var(--vl-ink);
   font-weight: 500;
@@ -12705,42 +12723,6 @@ button.vl-capsule-identity:hover:not(:disabled) {
   font-variant-numeric: tabular-nums;
 }
 
-.vl-mp-cat-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-top: -12px;
-  margin-bottom: 20px;
-}
-
-.vl-mp-cat-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 11px;
-  border-radius: 999px;
-  border: var(--vl-border-width) solid var(--vl-border-l2);
-  background: transparent;
-  color: var(--vl-ink-2);
-  font-size: 12px;
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
-}
-
-.vl-mp-cat-pill:hover {
-  background: var(--vl-hover);
-  color: var(--vl-ink);
-}
-
-.vl-mp-cat-pill.active {
-  background: var(--vl-nav-active);
-  border-color: var(--vl-border-l3);
-  color: var(--vl-ink);
-  font-weight: 550;
-}
-
 .vl-mp-engine-toggle {
   height: 28px;
   padding: 0 11px;
@@ -12776,17 +12758,42 @@ button.vl-capsule-identity:hover:not(:disabled) {
   color: #fbbf24;
 }
 
-/* ── 2-Column Marketplace Grid (1:1 Screenshot 2) ── */
+/* ── 2-Column Marketplace Grid (1:1 Codex Home + Expanded Category) ── */
+.vl-mp-category-header {
+  margin-bottom: 22px;
+}
+
 .vl-mp-sections {
   display: flex;
   flex-direction: column;
   gap: 28px;
 }
 
-.vl-mp-load-more {
+.vl-mp-scroll-sentinel {
   display: flex;
+  align-items: center;
   justify-content: center;
-  padding-top: 6px;
+  min-height: 48px;
+  padding: 18px 0 10px;
+  font-size: 12.5px;
+  color: var(--vl-muted);
+}
+
+.vl-mp-scroll-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--vl-ink-2);
+}
+
+.vl-mp-scroll-status.is-error {
+  color: var(--vl-danger);
+}
+
+.vl-mp-scroll-hint,
+.vl-mp-scroll-end {
+  color: var(--vl-muted);
+  font-size: 12px;
 }
 
 .vl-mp-agy-banner {
@@ -12837,6 +12844,41 @@ button.vl-capsule-identity:hover:not(:disabled) {
   color: var(--vl-ink);
   font-size: 12.5px;
   outline: none;
+}
+
+.vl-mp-section-heading {
+  margin: 0 0 10px;
+}
+
+.vl-mp-section-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px 4px 2px;
+  margin-left: -2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--vl-ink);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.vl-mp-section-btn:hover {
+  background: var(--vl-subtle);
+}
+
+.vl-mp-section-chevron {
+  color: var(--vl-muted);
+  transition: transform 140ms ease, color 140ms ease;
+}
+
+.vl-mp-section-btn:hover .vl-mp-section-chevron {
+  color: var(--vl-ink);
+  transform: translateX(2px);
 }
 
 .vl-mp-section-title {

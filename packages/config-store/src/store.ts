@@ -53,13 +53,6 @@ const DEFAULT_MARKETPLACE_SOURCES: ReadonlyArray<MarketplaceSourceConfig> = [
     builtin: true,
   },
   {
-    id: "dingtalk",
-    name: "钉钉 (dws)",
-    kind: "dingtalk",
-    enabled: true,
-    builtin: true,
-  },
-  {
     id: "antigravity",
     name: "Antigravity",
     kind: "antigravity",

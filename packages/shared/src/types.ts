@@ -613,6 +613,7 @@ export interface MarketplacePluginItem {
   skills?: Array<{ name: string; description: string; path?: string }>;
   installSpec: MarketplaceInstallSpec;
   featured?: boolean;
+  popularityScore?: number;
   installPath?: string;
 }
 
