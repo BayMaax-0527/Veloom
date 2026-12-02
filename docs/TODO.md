@@ -1,49 +1,54 @@
 # Veloom 开发待办与路线清单（TODO）
 
-> **更新日期**：2026-12-01  
-> **当前基线**：分支 `audit/project-review`，已提交干净基线 `7bd9417`（`typecheck`、`build`、`audit-regression.test.ts` 15/15 全绿）。  
-> **唯一北极星**：`多源感知（文档/文件/导图/对话/授权插件定期巡检） → 证据化蒸馏入「脉络」 → 生成高信噪比待办、决策提醒与预制草稿 → 人工核对授权 → 通过对应「插件」发布回原途径 → 回执反哺脉络`。
+> **更新日期**：2026-12-02  
+> **当前基线**：分支 `audit/project-review`，已合并第二轮全链路审计基线 `5ea5af7`（`typecheck`、`build`、`npm run test:audit` 8 套 49/49 项回归测试 + 3 套 Electron E2E 全绿）。  
+> **唯一北极星**：`多源感知（文档/文件/导图/对话/授权插件定期巡检） → 脉络神经内核证据化蒸馏（6 类规则化语义关系） → 子图编译生成高信噪比待办、决策提醒与预制草稿 → 人工核对授权 → 通过对应「插件」发布回原途径 → 回执与改稿 Diff 反向反哺脉络`。
 
 ---
 
 ## 0. 开发守则（每次接续必读）
 
-1. **核心优先**：所有新增能力先问“是否服务于蒸馏 → 脉络 → 预制草稿 → 授权插件发布主闭环”，避免向重型编辑器/BI/泛商店膨胀。
-2. **合规底线**：用量统计与 CLI 集成**严禁**反代、抓包、偷读凭证或非官方配额接口；外部发布动作**必须** 100% 经过用户核对与明示点击授权。
+1. **核心优先**：所有新增能力先问“是否服务于蒸馏 → 脉络神经内核 → 预制草稿 → 授权插件发布主闭环”，避免向重型编辑器/BI/泛商店膨胀；不做 Obsidian 文件格式兼容，专注 AI 原生强类型关系图谱。
+2. **合规底线**：用量统计与 CLI 集成**严禁**反代、抓包、偷读凭证或非官方配额接口；外部发布动作**必须** 100% 经过用户核对与明示点击授权（并保留 `dispatchAttemptId` 持久化与 `unknown` 回执核对恢复机制）。
 3. **代码与测试红线**：100% TypeScript (ESM)、零 DSH 运行时；严禁修改 `/Users/baymax/HES/evercalc-next`；每次改动后必须保证：
    ```bash
-   npm run typecheck && npm run build && npx tsx --test scripts/audit-regression.test.ts
+   npm run typecheck && npm run build && npm run test:audit
    ```
 4. **视觉一致性**：沿用已对齐的 `evercalc-next` 视觉系统（明暗双色、超椭圆圆角、`0.5px` 描边、`36px` 悬浮胶囊工具栏、`28px` 弹层）。
 
 ---
 
-## 一、P0 — 贯通 Veloom 核心主闭环（M7，最高优先级）
+## 一、P0 — 贯通 Veloom 核心主闭环与脉络神经内核（M7，最高优先级）
 
-详细架构与数据模型草案见：[docs/proposals/core-review-dispatch-loop.md](proposals/core-review-dispatch-loop.md)。
+详细架构、6 类关系原语、确定性规则护栏、改稿 Diff 学习飞轮与数据模型见：[docs/proposals/core-review-dispatch-loop.md](proposals/core-review-dispatch-loop.md)。
 
-### P0-1：证据化蒸馏管线（升级「脉络」认知精度）
-- [ ] 决定是否先合入 `codex/loom-evidence-study`（`79c97de`）的研究文档与 `scripts/loom-study/` 实验套件作为回归参照。
-- [ ] 在 SQLite 与脉络存储层引入轻量**证据对象（Evidence Record）**：记录来源渠道（文档/导图/对话/钉钉等插件）、原件 ID、版本/时间、作者与负责人身份映射，避免跨渠道重复计数和“误把别人的任务当成我的待办”。
-- [ ] 升级定时巡检与手动蒸馏管线：将单轮增量输出结构化为 4 类产物：
-  1. **专题脉络增量**（静默归并进 L1/L2，不打扰用户）
-  2. **自动消警信号**（当原渠道已有明确回复或结论时，自动收起旧的待拍板提醒）
-  3. **待办 / 决策卡**（只保留真正需要用户本人拍板或行动的事项）
-  4. **预制草稿**（提前起草好回复正文/文档修改/待办创建内容，附原件引用）
+### P0-1：脉络神经内核（Loom Neural Graph Kernel，核心壁垒）
+- [ ] **离线评测参照**：先评估并吸收 `codex/loom-evidence-study`（`79c97de`）的研究场景与评测基座，建立 `scripts/loom-eval/` 离线回放评测集（量化归属误判率、旧结论回潮率、噪音打扰率、冲突漏报率、草稿高采纳率）。
+- [ ] **双层存储与 6 类强类型语义图谱（SQLite 真源 + Markdown/局部图谱投影）**：
+  - [ ] 在本地 `node:sqlite` 新增 `evidence_records`、`loom_nodes`、`loom_edges`、`user_preference_rules` 表；
+  - [ ] 实现 6 类核心关系原语：**演化**（`supersedes / refines / contradicts`）、**先后**（基于 `event_at` 的 `precedes / follows`）、**归属**（账号级 `owned_by / decided_by / involves`）、**主次**（`parent_of / part_of` + `salience_score` 时效衰减）、**因果与依赖**（`causes / blocks / depends_on`）、**口径与约束**（`governed_by`）。
+- [ ] **确定性规则裁决器（Graph Arbiter Guardrails）**：
+  - [ ] 落地 5 条代码级铁律：无 `evidence_id` 不立论、单调 `event_at` 防旧闻覆盖新决定、本人账号归属准入防他人任务误报、未解 `contradicts` 强制升级为决策卡、用户 `human_locked` 纠偏最高优先级。
+- [ ] **交互式局部关系图谱视图（借鉴 Obsidian 视觉体验，不兼容其文件语法）**：
+  - [ ] 在脉络工作台与行动卡旁提供「局部 1–2 跳上下文邻域图」与「活跃事项聚类总览图」，支持点击溯源原件、手工修正归属/标记方案已废弃并写入 `human_locked`。
+- [ ] **子图编译式蒸馏与预制草稿管线**：
+  - [ ] 将单轮巡检/蒸馏增量输出收敛为 4 类产物：静默脉络图谱增量、自动消警信号、待办/决策卡、基于 4 块精准子图（生效真相 / 因果卡点 / 干系人画像 / 口径红线）编译生成的**预制草稿**。
 
-### P0-2：「审阅中枢」（待办 · 决策提醒 · 预制草稿收件箱）
-- [ ] 在本地 SQLite 新增 `action_items`（待办/决策/草稿）与 `dispatch_receipts`（发布回执）表。
+### P0-2：「审阅中枢」与改稿 Diff 反向蒸馏学习飞轮
+- [ ] 在本地 SQLite 新增 `action_items`（含 `aiDraftPayload`、`draftPayload`、`compiledNodeIds`、`evidenceIds`、`fingerprint`）与 `dispatch_receipts`（含持久化 `dispatchAttemptId` 与 `unknown` 恢复态）表。
 - [ ] 构建极简高信噪比的「审阅中枢」视图（遵循 `evercalc-next` 列表 + 预览美学）：
   - [ ] 顶部状态胶囊筛选：`待处理 / 待发草稿 / 已发布 / 已忽略`；
-  - [ ] 每张行动卡清晰展示：**发生了什么（附原件出处）** → **需要你做什么取舍** → **AI 已为你预制好的草稿（支持就地编辑微调）** → **目标回发途径预览（通道、接收人/群/文件、将执行的插件动作）**；
-  - [ ] 支持一键「转入对话继续改稿」「标记忽略（记录指纹不再重复提醒）」「仅标记完成」。
+  - [ ] 每张行动卡清晰展示：**发生了什么（附原件与脉络关系图谱出处）** → **需要你做什么取舍** → **AI 已为你预制好的草稿（支持就地编辑微调）** → **目标回发途径预览（通道、接收人/群/文件、将执行的插件动作）**；
+  - [ ] 支持一键「转入对话继续改稿」「标记忽略（记录指纹并降权同类低价值来源）」「仅标记完成」。
+- [ ] **改稿 Diff 反向蒸馏（Draft-Diff Reverse Distillation）**：
+  - [ ] 用户修改草稿并批准发布后，后台轻量比对 `aiDraftPayload` vs 最终发送稿，提炼可复用风格/汇报结构/对外红线规则写入 `preference` 节点与 `governed_by` 边（对用户完全透明，可随时审阅、锁定或删除）。
 
 ### P0-3：用户明示授权 → 经原途径「插件」发布闭环（Approve & Dispatch）
-- [ ] 定义统一的**插件出站分发契约（Plugin Dispatch Contract）**：声明插件支持的发布动作、目标预览字段、入参校验与回执结构。
+- [ ] 定义统一的**插件出站分发契约（Plugin Dispatch Contract）**：声明插件支持的发布动作、目标预览字段、入参校验、幂等尝试号（`dispatchAttemptId`）与回执结构；修改目标或正文必须重新核对授权。
 - [ ] 打通首批 2 个标杆出站通道（跑通完整端到端闭环）：
   - [ ] **本地文档 / 思维导图通道**：复现并统一现有版本化 Diff 草稿采纳，将审阅中枢里的文档/导图草稿一键落盘。
-  - [ ] **钉钉 `dws` 插件通道**：将巡检钉钉生成的群回复/待办/文档草稿，在用户预览接收对象与正文并点击「授权发送」后，调用本机 `dws` CLI 发出，捕获返回回执 ID。
-- [ ] **回执自动反哺脉络**：发布成功后记录 `dispatch_receipts`，自动将“已拍板结论 + 已发送事实 + 回执 ID”写回对应 L1 专题脉络，并将该条行动卡自动归档为「已完成」。
+  - [ ] **钉钉 `dws` 插件通道**：将巡检钉钉生成的群回复/待办/文档草稿，在用户预览接收对象与正文并点击「授权发送」后，调用本机 `dws` CLI 发出，捕获返回回执 ID（断网/中断按 `unknown` 核对恢复）。
+- [ ] **回执自动反哺脉络**：发布成功后记录 `dispatch_receipts`，自动将“已拍板结论 + 已发送事实 + 回执 ID”写回脉络神经内核及 L1 专题投影，并将该条行动卡自动归档为「已完成」。
 
 ---
 
@@ -87,4 +92,5 @@
 - [x] M4：ChatGPT/Codex 代码审计 15 项高危修复与回归测试（`scripts/audit-regression.test.ts` 15/15 PASS）
 - [x] M5：图片/视频官方原生入口、空间/脉络/定时任务深化、统一插件体系（Skill + MCP + CLI）
 - [x] M6：`evercalc-next` 终版视觉 1:1 对齐、剩余 P0 设置项（跳过媒体设置）、100% 合规官方 CLI 用量统计底座
-- [x] Git 基线提交：`audit/project-review @ 7bd9417`
+- [x] M6.5：第二轮全链路集成审计修复（用量核算与多币种、定时外部 MCP 严格中继与 ACP 守卫、脉络并发锁与无损保存、钉钉分页与断点可恢复分片、文件批量移动原子预检、媒体按来源 webview 绑定项目；`npm run test:audit` 49/49 PASS + 3 套 Electron E2E PASS）
+- [x] Git 基线提交：`audit/project-review @ 5ea5af7`
