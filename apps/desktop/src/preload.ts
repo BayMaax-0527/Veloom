@@ -198,10 +198,6 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:usage:getStats", range, projectId ?? null),
     probeOfficialClis: () => ipcRenderer.invoke("veloom:usage:probeOfficialClis"),
   },
-  media: {
-    setPortalContext: (context) => ipcRenderer.invoke("veloom:media:setPortalContext", context),
-    clearSessionData: () => ipcRenderer.invoke("veloom:media:clearSessionData"),
-  },
   search: {
     global: (projectId: string | null, query: string) =>
       ipcRenderer.invoke("veloom:search:global", projectId, query),

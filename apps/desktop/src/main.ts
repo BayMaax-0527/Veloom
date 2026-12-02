@@ -107,13 +107,6 @@ import { lacksNativeAuthorization, nativeAuthorizationMessage, scheduledAcpPermi
 import { acpTurnEvent, apiTurnEvents } from "./turn-events.js";
 import { readSpreadsheetPreview } from "./spreadsheet.js";
 import {
-  MEDIA_PORTAL_PARTITION,
-  type MediaPortalContextPayload,
-} from "../../../packages/shared/src/media-portals.js";
-import {
-  attachMediaPortalGuestHandlers,
-  configureMediaPortalSession,
-  bindMediaPortalGuest,
   isAllowedGuestUrl,
   registerVeloomMediaProtocol,
   registerVeloomMediaSchemePrivileges,
@@ -131,9 +124,7 @@ import { MarketplaceActionIndex, agyModelsConfirmed, cliPluginArgument, codexLog
 
 registerVeloomMediaSchemePrivileges();
 
-const ALLOWED_WEBVIEW_PARTITIONS = new Set(["persist:veloom-browser", MEDIA_PORTAL_PARTITION]);
-
-let mediaChromeUserAgent = "";
+const ALLOWED_WEBVIEW_PARTITIONS = new Set(["persist:veloom-browser"]);
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(currentDir, "../..");
@@ -267,7 +258,6 @@ async function applyNetworkProxy(proxy: ProxySettings): Promise<void> {
   const proxyConfig = networkProxyConfig(proxy);
   const sessionsToConfigure = [
     session.defaultSession,
-    session.fromPartition(MEDIA_PORTAL_PARTITION),
     session.fromPartition("persist:veloom-browser"),
   ];
   await Promise.all(
@@ -3051,17 +3041,6 @@ function registerIpcHandlers(): void {
     )
   );
 
-  ipcMain.handle("veloom:media:setPortalContext", (event, context: MediaPortalContextPayload) => ({
-    ok: event.sender === mainWindow?.webContents && bindMediaPortalGuest(event.sender, context, registeredRoot),
-  }));
-
-  ipcMain.handle("veloom:media:clearSessionData", async () => {
-    const mediaSession = session.fromPartition(MEDIA_PORTAL_PARTITION);
-    await mediaSession.clearStorageData();
-    await mediaSession.clearCache();
-    return { ok: true };
-  });
-
   ipcMain.handle(
     "veloom:search:global",
     async (_e, projectId: string | null, query: string): Promise<GlobalSearchItem[]> => {
@@ -3377,14 +3356,6 @@ function createWindow(): void {
     guest.on("will-navigate", (e, url) => {
       if (!isAllowedGuestUrl(url)) e.preventDefault();
     });
-    if (guest.session === session.fromPartition(MEDIA_PORTAL_PARTITION)) {
-      attachMediaPortalGuestHandlers({
-        guest,
-        chromeUserAgent: mediaChromeUserAgent || guest.getUserAgent(),
-        getParentWindow: () => mainWindow,
-      });
-      return;
-    }
     guest.setWindowOpenHandler(({ url }) => {
       try {
         const parsed = new URL(url);
@@ -3742,15 +3713,6 @@ async function start() {
     },
   });
   registerVeloomMediaProtocol({ registeredRoot, assertInsideProject });
-  mediaChromeUserAgent = configureMediaPortalSession({
-    registeredRoot,
-    onDownloadCompleted: (download) => {
-      sendEvent({ type: "media_downloaded", download });
-    },
-    onFileChanged: (filePath) => {
-      sendEvent({ type: "file_changed", filePath });
-    },
-  }).chromeUserAgent;
   registerIpcHandlers();
   createWindow();
   ensureTray();

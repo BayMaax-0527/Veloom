@@ -489,7 +489,6 @@ export type StreamEvent =
   | { type: "draft_updated"; draft: CanvasDraftRecord }
   | { type: "file_changed"; filePath: string }
   | { type: "browser_open_url"; url: string }
-  | { type: "media_downloaded"; download: import("./media-portals.js").MediaDownloadNotice }
   | { type: "schedule_run_updated"; taskId: string; run: ScheduledTaskRunRecord }
   | { type: "theme_changed"; resolvedTheme: "light" | "dark" }
   | { type: "plugin_auth_changed"; result: PluginAuthProbeResult };
@@ -1174,12 +1173,6 @@ export interface VeloomApi {
   usage: {
     getStats: (range: UsageRange, projectId?: string | null) => Promise<UsageStatsSummary>;
     probeOfficialClis: () => Promise<OfficialCliUsageProbe[]>;
-  };
-  media: {
-    setPortalContext: (
-      context: import("./media-portals.js").MediaPortalContextPayload
-    ) => Promise<{ ok: boolean }>;
-    clearSessionData: () => Promise<{ ok: boolean }>;
   };
   search: {
     global: (projectId: string | null, query: string) => Promise<GlobalSearchItem[]>;

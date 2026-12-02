@@ -4,9 +4,7 @@ import {
   Blocks,
   Clock,
   FileText,
-  Film,
   FolderOpen,
-  Image as ImageIcon,
   Layers,
   MessageSquare,
   Moon,
@@ -22,7 +20,7 @@ export interface PaletteAction {
   label: string;
   subtitle: string;
   keywords: string;
-  icon: "new-chat" | "space" | "images" | "videos" | "loom" | "schedules" | "plugins" | "usage" | "settings" | "theme";
+  icon: "new-chat" | "space" | "loom" | "schedules" | "plugins" | "usage" | "settings" | "theme";
   onRun: () => void;
 }
 
@@ -54,10 +52,6 @@ function ActionIcon({ icon, theme }: { icon: PaletteAction["icon"]; theme: "ligh
       return <Plus size={14} />;
     case "space":
       return <FolderOpen size={14} />;
-    case "images":
-      return <ImageIcon size={14} />;
-    case "videos":
-      return <Film size={14} />;
     case "loom":
       return <Layers size={14} />;
     case "schedules":

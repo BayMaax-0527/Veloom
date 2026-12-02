@@ -10,24 +10,18 @@ import {
   ChevronRight,
   Clock,
   Copy,
-  ExternalLink,
   FileDown,
   FileText,
-  Film,
   FolderOpen,
   FolderKanban,
-  Home,
-  Image as ImageIcon,
   Layers,
   Loader2,
-  LogOut,
   MessageSquare,
   Minimize2,
   Moon,
   PanelLeft,
   PanelRight,
   Pencil,
-  RotateCw,
   Search,
   Settings,
   ShieldAlert,
@@ -35,17 +29,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import {
-  findMediaPortalById,
-  getMediaPortalsByKind,
-  isImageMediaExt,
-  isVideoMediaExt,
-  MEDIA_ARCHIVE_SUBDIRS,
-  MEDIA_PORTAL_PROVIDERS,
-  type MediaDownloadNotice,
-  type MediaPortalKind,
-  type MountedMediaPortal,
-} from "../../shared/src/media-portals.js";
+import { isImageMediaExt } from "../../shared/src/media-portals.js";
 import { applyStreamEventToBlocks, getRenderableBlocks } from "../../shared/src/timeline.js";
 import type {
   AppPreferences,
@@ -83,11 +67,6 @@ import { ContextLoomView } from "./components/ContextLoomView.js";
 import { ConversationSidebar } from "./components/ConversationSidebar.js";
 import { LOOM_OVERVIEW_PATH, LoomSidebar } from "./components/LoomSidebar.js";
 import type { MarkdownEditorMode } from "./components/MarkdownEditor.js";
-import { MediaStudioSidebar } from "./components/MediaStudioSidebar.js";
-import {
-  MediaStudioWorkbench,
-  type MediaStudioWorkbenchHandle,
-} from "./components/MediaStudioWorkbench.js";
 import { MessageTimeline } from "./components/MessageTimeline.js";
 import { COLLAPSE_WIDTH, workspaceColumns } from "./workspace-layout.js";
 import { RightWorkbenchPane, type WorkbenchTabs } from "./components/RightWorkbenchPane.js";
@@ -104,7 +83,7 @@ import type { SettingsSection } from "./components/SettingsView.js";
 import { SpaceSidebar } from "./components/SpaceSidebar.js";
 import { SpaceView, type SpaceCategory } from "./components/SpaceView.js";
 
-type NavTab = "chat" | "space" | "images" | "videos" | "loom" | "schedules" | "plugins";
+type NavTab = "chat" | "space" | "loom" | "schedules" | "plugins";
 
 interface SpaceLocation {
   path: string;
@@ -122,13 +101,10 @@ interface PageVisit {
   taskId: string | null;
   pluginView: PluginsNavView;
   catalogQuery: string;
-  mediaProvider: string;
-  mediaFile: FileEntry | null;
 }
 
 const NAV_LABEL: Record<NavTab, string> = {
-  chat: "对话", space: "项目空间", loom: "脉络", schedules: "定时任务",
-  plugins: "插件", images: "图片创作", videos: "视频创作",
+  chat: "对话", space: "项目空间", loom: "脉络", schedules: "定时任务", plugins: "插件",
 };
 
 const SPACE_LABEL: Record<SpaceCategory, string> = {
@@ -313,24 +289,6 @@ export function App() {
     taskId: string;
     run: ScheduledTaskRunRecord;
   } | null>(null);
-
-  // Media Studio Portals (Images & Videos — Google + Codex)
-  const [activeImageProviderId, setActiveImageProviderId] = useState<string>("google-image");
-  const [activeVideoProviderId, setActiveVideoProviderId] = useState<string>("google-video");
-  const [selectedPresetByProvider, setSelectedPresetByProvider] = useState<Record<string, string>>(() =>
-    Object.fromEntries(MEDIA_PORTAL_PROVIDERS.map((p) => [p.id, p.presets[0]?.id ?? ""]))
-  );
-  const [mountedPortals, setMountedPortals] = useState<MountedMediaPortal[]>([]);
-  const [mediaSessionGeneration, setMediaSessionGeneration] = useState(0);
-  const [loadingPortalIds, setLoadingPortalIds] = useState<string[]>([]);
-  const [assetList, setMediaAssets] = useState<{ root?: string; image: FileEntry[]; video: FileEntry[] }>({
-    image: [],
-    video: [],
-  });
-  const [assetPreview, setAssetPreview] = useState<{ root?: string; entry: FileEntry } | null>(null);
-  const [recentMediaDownload, setRecentMediaDownload] = useState<MediaDownloadNotice | null>(null);
-  const mediaWorkbenchRef = useRef<MediaStudioWorkbenchHandle | null>(null);
-  const mediaDownloadToastTimerRef = useRef<number | null>(null);
 
   const loomPlugin = useMemo(
     () => plugins.find((p) => p.id === "veloom.context-loom") ?? null,
@@ -551,15 +509,6 @@ export function App() {
   }, [activeProjectId]);
   const activeProjectPathRef = useRef(activeProjectPath);
   activeProjectPathRef.current = activeProjectPath;
-  const mediaAssets = assetList.root === activeProjectPath ? assetList : { image: [], video: [] };
-  const previewMediaAsset = assetPreview && assetPreview.root === activeProjectPath ? assetPreview.entry : null;
-  const setPreviewMediaAsset = (entry: FileEntry | null) => setAssetPreview(entry ? { root: activeProjectPath, entry } : null);
-  const portalProject = activeProjectPath ?? null;
-  const mountedPortalIds = mountedPortals.filter((portal) => portal.projectRoot === portalProject).map((portal) => portal.providerId);
-  const wakePortal = useCallback((providerId: string) => {
-    setMountedPortals((previous) => previous.some((portal) => portal.projectRoot === portalProject && portal.providerId === providerId)
-      ? previous : [...previous, { projectRoot: portalProject, providerId }]);
-  }, [portalProject]);
   useEffect(() => {
     setDrafts([]);
     if (activeProjectPath) void refreshDrafts().catch((error) => setErrorText(String(error)));
@@ -607,85 +556,6 @@ export function App() {
     void reloadExtensions().catch(() => {});
     return () => { extensionRequest.current += 1; };
   }, [activeProjectPath, reloadExtensions]);
-
-  const isMediaTab = navTab === "images" || navTab === "videos";
-  const activeMediaKind: MediaPortalKind = navTab === "videos" ? "video" : "image";
-  const activeMediaProviders = useMemo(
-    () => getMediaPortalsByKind(activeMediaKind),
-    [activeMediaKind]
-  );
-  const activeMediaPortalId = navTab === "videos" ? activeVideoProviderId : activeImageProviderId;
-  const activeMediaProvider = useMemo(
-    () => findMediaPortalById(activeMediaPortalId) ?? activeMediaProviders[0],
-    [activeMediaPortalId, activeMediaProviders]
-  );
-
-  const mediaPortalUrls = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const provider of MEDIA_PORTAL_PROVIDERS) {
-      const presetId = selectedPresetByProvider[provider.id];
-      const preset = provider.presets.find((p) => p.id === presetId) ?? provider.presets[0];
-      map[provider.id] = preset?.url ?? provider.defaultUrl;
-    }
-    return map;
-  }, [selectedPresetByProvider]);
-
-  const refreshProjectMediaAssets = useCallback(async () => {
-    const root = activeProject?.path;
-    if (!root) {
-      setMediaAssets({ image: [], video: [] });
-      return;
-    }
-    try {
-      const files = await window.veloom.files.listProjectFiles(root, false);
-      if (activeProjectPathRef.current !== root) return;
-      const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-      const sortAssets = (list: FileEntry[], preferredPrefix: string) =>
-        [...list].sort((a, b) => {
-          const aPref = a.relativePath.startsWith(`${preferredPrefix}/`) ? 0 : 1;
-          const bPref = b.relativePath.startsWith(`${preferredPrefix}/`) ? 0 : 1;
-          if (aPref !== bPref) return aPref - bPref;
-          return collator.compare(a.name, b.name);
-        });
-      setMediaAssets({
-        root,
-        image: sortAssets(
-          files.filter((f) => isImageMediaExt(f.ext)),
-          MEDIA_ARCHIVE_SUBDIRS.image
-        ),
-        video: sortAssets(
-          files.filter((f) => isVideoMediaExt(f.ext)),
-          MEDIA_ARCHIVE_SUBDIRS.video
-        ),
-      });
-    } catch {
-      if (activeProjectPathRef.current === root) setMediaAssets({ root, image: [], video: [] });
-    }
-  }, [activeProject?.path]);
-
-  useEffect(() => {
-    setPreviewMediaAsset(null);
-    void refreshProjectMediaAssets();
-  }, [refreshProjectMediaAssets]);
-
-  useEffect(() => {
-    if (!fileChangedSignal || !activeProject?.path) return;
-    if (fileChangedSignal.filePath.startsWith(activeProject.path)) {
-      void refreshProjectMediaAssets();
-    }
-  }, [fileChangedSignal?.seq, fileChangedSignal?.filePath, activeProject?.path, refreshProjectMediaAssets]);
-
-  useEffect(() => {
-    if (isMediaTab) wakePortal(activeMediaProvider.id);
-  }, [isMediaTab, activeMediaProvider.id, wakePortal]);
-
-  useEffect(() => {
-    return () => {
-      if (mediaDownloadToastTimerRef.current !== null) {
-        window.clearTimeout(mediaDownloadToastTimerRef.current);
-      }
-    };
-  }, []);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? null,
@@ -828,19 +698,6 @@ export function App() {
       if (ev.type === "plugin_auth_changed") {
         setPluginAuthProbes((prev) => ({ ...prev, [ev.result.pluginKey]: ev.result }));
         void reloadExtensions().catch(() => {});
-        return;
-      }
-
-      if (ev.type === "media_downloaded") {
-        if (ev.download.projectRoot !== (activeProjectPathRef.current ?? null)) return;
-        setRecentMediaDownload(ev.download);
-        if (mediaDownloadToastTimerRef.current !== null) {
-          window.clearTimeout(mediaDownloadToastTimerRef.current);
-        }
-        mediaDownloadToastTimerRef.current = window.setTimeout(() => {
-          setRecentMediaDownload(null);
-          mediaDownloadToastTimerRef.current = null;
-        }, 9000);
         return;
       }
 
@@ -1532,59 +1389,6 @@ export function App() {
     return true;
   }
 
-  function openMediaTab(tab: "images" | "videos", providerId?: string) {
-    const targetId = providerId ?? (tab === "videos" ? activeVideoProviderId : activeImageProviderId);
-    if (tab === "videos") {
-      setActiveVideoProviderId(targetId);
-    } else {
-      setActiveImageProviderId(targetId);
-    }
-    setPreviewMediaAsset(null);
-    wakePortal(targetId);
-    setNavTab(tab);
-  }
-
-  function handleSelectMediaProvider(providerId: string) {
-    const portal = findMediaPortalById(providerId);
-    if (!portal) return;
-    if (previewMediaAsset || activeMediaProvider.id !== providerId) recordVisit();
-    if (portal.kind === "video") {
-      setActiveVideoProviderId(providerId);
-    } else {
-      setActiveImageProviderId(providerId);
-    }
-    setPreviewMediaAsset(null);
-    wakePortal(providerId);
-  }
-
-  function handleHibernateMediaProvider(providerId: string) {
-    setMountedPortals((previous) => previous.filter((portal) => portal.projectRoot !== portalProject || portal.providerId !== providerId));
-    setLoadingPortalIds((prev) => prev.filter((id) => id !== providerId));
-  }
-
-  function handleSelectMediaPreset(providerId: string, presetId: string, url: string) {
-    setSelectedPresetByProvider((prev) => ({ ...prev, [providerId]: presetId }));
-    setPreviewMediaAsset(null);
-    if (mountedPortalIds.includes(providerId)) {
-      mediaWorkbenchRef.current?.navigate(providerId, url);
-    } else {
-      wakePortal(providerId);
-    }
-  }
-
-  async function handleClearMediaSession() {
-    if (
-      !window.confirm(
-        "确定清除所有图片/视频官方入口的本地登录态和缓存吗？清除后各供应商页面将重新加载并需要重新登录。"
-      )
-    ) {
-      return;
-    }
-    await window.veloom.media.clearSessionData();
-    setMountedPortals((previous) => previous.filter((portal) => portal.projectRoot === (activeProjectPathRef.current ?? null)));
-    setMediaSessionGeneration((value) => value + 1);
-  }
-
   async function handleAttachMediaAssetToChat(entry: FileEntry) {
     if (activeProject && isImageMediaExt(entry.ext) && entry.ext !== ".svg") {
       try {
@@ -1636,7 +1440,7 @@ export function App() {
   const currentPage: PageVisit = {
     tab: navTab, sessionId: activeSessionId, space: spaceLocation, category: spaceCategory,
     loomId: activeLoomProfile?.id ?? null, loomFile: loomSelectedFile, scheduleView,
-    taskId: selectedScheduleTaskId, pluginView: pluginsNavView, catalogQuery: marketplace.query, mediaProvider: activeMediaProvider.id, mediaFile: previewMediaAsset,
+    taskId: selectedScheduleTaskId, pluginView: pluginsNavView, catalogQuery: marketplace.query,
   };
   function recordVisit() {
     setVisits(previous => ({ before: [...previous.before.slice(-63), currentPage], after: [] }));
@@ -1755,9 +1559,6 @@ export function App() {
         setPluginNavigation(version => version + 1);
         void catalog.refresh(false, destination.catalogQuery);
       }
-    } else if (destination.tab === "images" || destination.tab === "videos") {
-      (destination.tab === "videos" ? setActiveVideoProviderId : setActiveImageProviderId)(destination.mediaProvider);
-      setPreviewMediaAsset(destination.mediaFile);
     }
   }
 
@@ -2126,21 +1927,19 @@ export function App() {
                 <li>
                   <ChevronRight size={13} className="vl-bc-sep" />
                   <span className="vl-bc-current">
-                    {navTab === "images" || navTab === "videos"
-                        ? previewMediaAsset?.name ?? activeMediaProvider.name
-                        : navTab === "schedules"
-                          ? scheduleView === "history"
-                            ? "运行记录"
-                            : activeProject?.name ?? "全部任务"
-                          : navTab === "plugins"
-                            ? pluginsNavView.kind === "skills"
-                              ? "技能"
-                              : pluginsNavView.kind === "detail"
-                                ? installedPluginEntries.find((e) => e.key === pluginsNavView.itemKey)?.displayName ??
-                                  marketplace.catalog?.items.find((i) => i.id === pluginsNavView.itemKey)?.displayName ??
-                                  "插件详情"
-                                : pluginsNavView.category || "插件市场"
-                            : activeLoomProfile?.name ?? "默认脉络"}
+                    {navTab === "schedules"
+                      ? scheduleView === "history"
+                        ? "运行记录"
+                        : activeProject?.name ?? "全部任务"
+                      : navTab === "plugins"
+                        ? pluginsNavView.kind === "skills"
+                          ? "技能"
+                          : pluginsNavView.kind === "detail"
+                            ? installedPluginEntries.find((e) => e.key === pluginsNavView.itemKey)?.displayName ??
+                              marketplace.catalog?.items.find((i) => i.id === pluginsNavView.itemKey)?.displayName ??
+                              "插件详情"
+                            : pluginsNavView.category || "插件市场"
+                        : activeLoomProfile?.name ?? "默认脉络"}
                   </span>
                 </li>
               </ol>
@@ -2151,96 +1950,6 @@ export function App() {
         <div className="vl-window-actions">
           {navTab !== "chat" && activeProject && (
             <button type="button" className="vl-icon-button" title="快捷对话" aria-expanded={quickVisible} onClick={() => setQuickOpen(v => !v)}><MessageSquare size={16} /></button>
-          )}
-          {isMediaTab && !previewMediaAsset && (
-            <div className="vl-media-chrome-group">
-              {activeMediaProvider.presets.length > 1 && (
-                <div className="vl-media-presets" role="group" aria-label="入口切换">
-                  {activeMediaProvider.presets.map((preset) => {
-                    const selectedId =
-                      selectedPresetByProvider[activeMediaProvider.id] ??
-                      activeMediaProvider.presets[0]?.id;
-                    const isActivePreset = selectedId === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        className="vl-media-preset-btn"
-                        aria-pressed={isActivePreset}
-                        title={preset.hint}
-                        onClick={() =>
-                          handleSelectMediaPreset(activeMediaProvider.id, preset.id, preset.url)
-                        }
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              <button
-                type="button"
-                className="vl-icon-button"
-                title={`回到 ${activeMediaProvider.name} 默认入口`}
-                onClick={() => {
-                  const targetUrl =
-                    mediaPortalUrls[activeMediaProvider.id] ?? activeMediaProvider.defaultUrl;
-                  if (mountedPortalIds.includes(activeMediaProvider.id)) {
-                    mediaWorkbenchRef.current?.navigate(activeMediaProvider.id, targetUrl);
-                  } else {
-                    wakePortal(activeMediaProvider.id);
-                  }
-                }}
-              >
-                <Home size={15} />
-              </button>
-              <button
-                type="button"
-                className="vl-icon-button"
-                title={
-                  loadingPortalIds.includes(activeMediaProvider.id) ? "停止加载" : "刷新当前入口"
-                }
-                onClick={() => {
-                  if (!mountedPortalIds.includes(activeMediaProvider.id)) {
-                    wakePortal(activeMediaProvider.id);
-                    return;
-                  }
-                  if (loadingPortalIds.includes(activeMediaProvider.id)) {
-                    mediaWorkbenchRef.current?.stop(activeMediaProvider.id);
-                  } else {
-                    mediaWorkbenchRef.current?.reload(activeMediaProvider.id);
-                  }
-                }}
-              >
-                {loadingPortalIds.includes(activeMediaProvider.id) ? (
-                  <X size={15} />
-                ) : (
-                  <RotateCw size={15} />
-                )}
-              </button>
-              <button
-                type="button"
-                className="vl-icon-button"
-                title="在系统默认浏览器中打开"
-                onClick={() => {
-                  const url =
-                    mediaWorkbenchRef.current?.getCurrentUrl(activeMediaProvider.id) ??
-                    mediaPortalUrls[activeMediaProvider.id] ??
-                    activeMediaProvider.defaultUrl;
-                  void window.veloom.files.openExternalUrl(url);
-                }}
-              >
-                <ExternalLink size={15} />
-              </button>
-              <button
-                type="button"
-                className="vl-icon-button"
-                title="清除图片/视频官方入口登录态"
-                onClick={() => void handleClearMediaSession()}
-              >
-                <LogOut size={15} />
-              </button>
-            </div>
           )}
           {navTab === "chat" && activeSessionId && messages.length > 0 && (
             <div className="vl-chat-ctx-group">
@@ -2334,24 +2043,6 @@ export function App() {
         <button
           type="button"
           className="vl-rail-button"
-          aria-current={navTab === "images" ? "page" : undefined}
-          title="图片（Google · Codex 官方生图）"
-          onClick={() => openMediaTab("images")}
-        >
-          <ImageIcon size={18} />
-        </button>
-        <button
-          type="button"
-          className="vl-rail-button"
-          aria-current={navTab === "videos" ? "page" : undefined}
-          title="视频（Google Flow / Veo 官方视频）"
-          onClick={() => openMediaTab("videos")}
-        >
-          <Film size={18} />
-        </button>
-        <button
-          type="button"
-          className="vl-rail-button"
           aria-current={navTab === "loom" ? "page" : undefined}
           title="脉络（个人三层记忆）"
           onClick={() => setNavTab("loom")}
@@ -2407,23 +2098,6 @@ export function App() {
               if (category !== spaceCategory || spaceLocation.path) recordVisit();
               browseDirectory("", category);
             }}
-          />
-        ) : isMediaTab ? (
-          <MediaStudioSidebar
-            kind={activeMediaKind}
-            providers={activeMediaProviders}
-            activeProviderId={activeMediaProvider.id}
-            mountedPortalIds={mountedPortalIds}
-            loadingPortalIds={loadingPortalIds}
-            project={activeProject}
-            assets={activeMediaKind === "video" ? mediaAssets.video : mediaAssets.image}
-            previewAssetPath={previewMediaAsset?.path ?? null}
-            onSelectProvider={handleSelectMediaProvider}
-            onHibernateProvider={handleHibernateMediaProvider}
-            onSelectAsset={entry => { if (entry.path !== previewMediaAsset?.path) recordVisit(); setPreviewMediaAsset(entry); }}
-            onAttachAssetToChat={(entry) => void handleAttachMediaAssetToChat(entry)}
-            onPickProject={() => void handlePickProject()}
-            onRefreshAssets={() => void refreshProjectMediaAssets()}
           />
         ) : navTab === "loom" ? (
           <LoomSidebar
@@ -2583,34 +2257,6 @@ export function App() {
       {/* Rounded White Workbench Card (1:1 evercalc-next style) */}
       <section className="vl-workbench">
         <main className="vl-main">
-          <MediaStudioWorkbench
-            key={mediaSessionGeneration}
-            ref={mediaWorkbenchRef}
-            visible={isMediaTab}
-            activePortalId={activeMediaProvider.id}
-            mountedPortals={mountedPortals}
-            portalUrls={mediaPortalUrls}
-            project={activeProject}
-            previewAsset={previewMediaAsset}
-            recentDownload={recentMediaDownload}
-            onClosePreviewAsset={() => setPreviewMediaAsset(null)}
-            onDismissDownload={() => setRecentMediaDownload(null)}
-            onPreviewDownloadedFile={(notice) => {
-              const dotIdx = notice.fileName.lastIndexOf(".");
-              setPreviewMediaAsset({
-                name: notice.fileName,
-                path: notice.filePath,
-                relativePath: notice.relativePath ?? notice.fileName,
-                isDirectory: false,
-                size: notice.size,
-                ext: dotIdx >= 0 ? notice.fileName.slice(dotIdx).toLowerCase() : "",
-              });
-            }}
-            onAttachAssetToChat={(entry) => void handleAttachMediaAssetToChat(entry)}
-            onOpenAssetInSpace={openSpaceFile}
-            onWakePortal={wakePortal}
-            onLoadingPortalIdsChange={setLoadingPortalIds}
-          />
           {visitedSpace && projectReady && (
             <div className="vl-preserved-page" hidden={navTab !== "space"}>
             <SpaceView
@@ -2879,22 +2525,6 @@ export function App() {
               keywords: "space files markdown mindmap 空间 文件",
               icon: "space",
               onRun: () => setNavTab("space"),
-            },
-            {
-              id: "open-images",
-              label: "打开图片创作",
-              subtitle: "直连 Google Gemini / Codex (ChatGPT) 官方生图入口",
-              keywords: "image studio google gemini whisk codex chatgpt 图片 生图 绘图",
-              icon: "images",
-              onRun: () => openMediaTab("images"),
-            },
-            {
-              id: "open-videos",
-              label: "打开视频创作",
-              subtitle: "直连 Google Flow (Veo) 官方视频创作工作台",
-              keywords: "video studio google flow veo gemini 视频 生视频",
-              icon: "videos",
-              onRun: () => openMediaTab("videos"),
             },
             {
               id: "open-loom",
