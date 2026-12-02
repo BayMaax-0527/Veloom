@@ -58,18 +58,18 @@ export function EnginePicker({
   const effectiveThought = selectedThoughtLevel ?? config?.currentThoughtLevel ?? null;
   const activeThought = config?.thoughtLevels.find((t) => t.value === effectiveThought);
 
-  const labelParts = [
+  const labelParts = [...new Set([
     activeProvider?.label ?? providerId,
     activeModel?.name ?? (loadingConfig ? "加载模型..." : null),
     activeThought?.name ?? null,
-  ].filter(Boolean);
+  ].filter(Boolean))];
 
   return (
     <div className="engine-picker" ref={wrapRef}>
       {open && (
         <div className="engine-popover" role="dialog" aria-label="引擎、模型与思考强度设置">
           <div className="engine-section">
-            <div className="engine-section-label">1. 供应商 · ACP 本地引擎</div>
+            <div className="engine-section-label">本地引擎</div>
             <div className="engine-provider-grid">
               {acpProviders.map((p) => {
                 const isSelected = p.id === providerId;
@@ -118,7 +118,7 @@ export function EnginePicker({
 
           <div className="engine-section">
             <div className="engine-section-label">
-              <span>2. 模型</span>
+              <span>模型</span>
               {loadingConfig && <Loader2 size={12} className="spin" />}
             </div>
             {loadingConfig && (!config || config.models.length === 0) ? (
@@ -149,7 +149,7 @@ export function EnginePicker({
           </div>
 
           <div className="engine-section">
-            <div className="engine-section-label">3. 思考强度</div>
+            <div className="engine-section-label">思考强度</div>
             {!config || config.thoughtLevels.length === 0 ? (
               <div className="engine-empty">当前模型不支持独立调节思考强度</div>
             ) : (
@@ -179,7 +179,9 @@ export function EnginePicker({
         className={`engine-trigger ${open ? "open" : ""}`}
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
-        title="切换 ACP 引擎 / 直连 API、模型与思考强度"
+        aria-label="选择引擎、模型与思考强度"
+        aria-expanded={open}
+        title={labelParts.join(" · ")}
       >
         {isApiActive ? <KeyRound size={13} /> : <Cpu size={13} />}
         <span className="engine-trigger-text">{labelParts.join(" · ")}</span>

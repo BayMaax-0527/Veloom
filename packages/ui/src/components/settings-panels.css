@@ -1,0 +1,73 @@
+.vl-settings-disclosure {
+  min-width: 0;
+  border-bottom: 1px solid var(--vl-border-l2);
+}
+
+.vl-settings-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 4px;
+  color: var(--vl-ink);
+  cursor: pointer;
+  list-style: none;
+}
+
+.vl-settings-disclosure > summary::-webkit-details-marker { display: none; }
+.vl-settings-disclosure > summary:hover { background: var(--vl-hover); }
+.vl-settings-disclosure > summary:focus-visible,
+.vl-settings-page :is(button, select, input, textarea):focus-visible {
+  outline: 2px solid var(--vl-accent-blue);
+  outline-offset: 1px;
+}
+
+.vl-settings-disclosure > summary > svg:last-child {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--vl-icon);
+}
+
+.vl-settings-disclosure[open] > summary > svg:last-child { transform: rotate(90deg); }
+.vl-engine-entry > summary strong { font-weight: 500; overflow-wrap: anywhere; }
+.vl-engine-entry > summary > svg:last-child { margin-inline-start: 0; }
+.vl-settings-disclosure small,
+.vl-settings-page .ext-card-title small,
+.vl-plugin-details > small,
+.vl-plugin-state,
+.vl-engine-state { color: var(--vl-ink-2); font-size: 12px; font-weight: 400; }
+.vl-engine-state { margin-inline-start: auto; white-space: nowrap; }
+
+.vl-settings-page .vl-provider-cards { gap: 0; margin-block: 8px 14px; }
+.vl-engine-details,
+.vl-plugin-details {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  padding: 6px 4px 12px;
+}
+
+.vl-engine-details > p, .vl-plugin-details > p { margin: 0; color: var(--vl-ink-2); }
+.vl-engine-details > p { font-size: 12px; }
+.vl-engine-path { font-family: var(--mono); overflow-wrap: anywhere; }
+.vl-settings-page .vl-settings-row p { color: var(--vl-ink-2); }
+.vl-engine-details input { min-width: 0; }
+.vl-engine-details .vl-field-label { margin-top: 3px; }
+.vl-plugin-details .plugin-action-bar { min-width: 0; }
+.vl-plugin-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.vl-settings-page .ext-card-title { min-width: 0; flex-wrap: wrap; }
+.vl-settings-page .plugin-filter-bar { flex-wrap: wrap; }
+.vl-settings-page .plugin-filter-pills { flex-wrap: wrap; }
+.vl-mcp-details, .vl-header-details { border: 0; }
+.vl-header-details { grid-column: 1 / -1; }
+.vl-header-details textarea { width: 100%; font-family: var(--mono); }
+.vl-proxy-details { margin-top: 6px; }
+.vl-proxy-details > summary > small { margin-inline-start: auto; }
+.vl-proxy-details > summary > svg:last-child { margin-inline-start: 0; }
+
+@media (max-width: 720px) {
+  .vl-settings-panel .vl-settings-options { padding-inline: 14px; }
+  .vl-settings-page .vl-settings-row { flex-wrap: wrap; gap: 8px; }
+  .vl-settings-page .vl-settings-select { min-width: min(165px, 100%); max-width: 100%; }
+  .vl-settings-page .vl-segmented-tab { padding-inline: 7px; }
+  .vl-settings-page .ext-card-top { flex-wrap: wrap; }
+}

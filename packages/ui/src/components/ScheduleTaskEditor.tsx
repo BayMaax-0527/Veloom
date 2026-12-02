@@ -1,0 +1,304 @@
+import React, { useEffect, useRef, useState } from "react";
+import { ChevronDown, FolderPlus, Layers, ShieldCheck, X } from "lucide-react";
+import type {
+  FileEntry, LoomProfile, ProjectRecord, ProviderConfigState, ProviderId, ProviderInfo,
+  ScheduledTaskInput, ScheduledTaskPermissions, ScheduledTaskRecord,
+} from "../../../shared/src/types.js";
+import { ScheduleTiming } from "./ScheduleTiming.js";
+
+const PERMISSIONS = [
+  { key: "projectWrites", label: "写入项目内文件", summary: "写入项目文件" },
+  { key: "commands", label: "以本机账号运行 Shell 命令，可访问本机文件和网络", summary: "本机 Shell（可访问文件和网络）" },
+  { key: "externalMcp", label: "调用外部 MCP 工具，只读工具可在首次确认时信任，其他操作每次确认", summary: "外部 MCP" },
+  { key: "loomWrites", label: "写入所选脉络", summary: "写回脉络" },
+] as const;
+
+const TEMPLATES = [
+  {
+    id: "daily", label: "每日归并工作进展", name: "每日项目进展归并到脉络", cron: "30 18 * * 1-5",
+    prompt: "检查当前项目今日变动的文档与记录，提炼关键进展、新决策与未解决卡点；先查 L2 索引避免重复建篇，将增量内容归并更新到对应 L1 专题脉络，最后输出一份简明更新清单。",
+  },
+  {
+    id: "weekly", label: "每周复盘并刷新总纲", name: "每周脉络复盘与总纲刷新", cron: "0 17 * * 5",
+    prompt: "回顾所关联脉络的 L2 索引与本周更新过的 L1 专题，识别重复或过时内容并整理合并，同步精简刷新 L3 总纲（SUMMARY.md，保持 1–2 页高密度），并在输出中列出下周最需要推进的 3 项待办。",
+  },
+  {
+    id: "mindmap", label: "按脑图剧本巡检", name: "按脑图剧本定时巡检", cron: "0 9 * * 1-5",
+    prompt: "严格按照所附思维导图的分支顺序逐步检查与执行任务；每步记录发现的问题、完成结果与需要人工确认的事项，最后汇总成清晰的行动报告。",
+  },
+];
+
+function isMindMap(entry: FileEntry) {
+  return /\.(mindmap|vmap|mm)\.json$/i.test(entry.name);
+}
+
+interface EditorProps {
+  project: ProjectRecord;
+  task?: ScheduledTaskRecord;
+  providers: ProviderInfo[];
+  defaultProviderId?: ProviderId | null;
+  defaultModelId?: string | null;
+  defaultThoughtLevel?: string | null;
+  loomEnabled: boolean;
+  onOpenLoom?: (id: string) => void;
+  onCancel: () => void;
+  onSaved: (saved: ScheduledTaskRecord) => void;
+  hidden: boolean;
+}
+
+export function ScheduleTaskEditor({
+  project, task, providers, defaultProviderId, defaultModelId, defaultThoughtLevel,
+  loomEnabled, onOpenLoom, onCancel, onSaved, hidden,
+}: EditorProps) {
+  const defaultReady = providers.find((item) => item.id === defaultProviderId && item.ready) ?? providers.find((item) => item.ready);
+  const [name, setName] = useState(task?.name ?? "");
+  const [prompt, setPrompt] = useState(task?.prompt ?? "");
+  const [cron, setCron] = useState(task?.cron ?? "0 9 * * 1-5");
+  const [validCron, setValidCron] = useState<string | null>(null);
+  const [timingVersion, setTimingVersion] = useState(0);
+  const [providerId, setProviderId] = useState<ProviderId>(task?.providerId ?? defaultReady?.id ?? "antigravity");
+  const [modelId, setModelId] = useState(task ? task.modelId ?? "" : providerId === defaultProviderId ? defaultModelId ?? "" : "");
+  const [thoughtLevel, setThoughtLevel] = useState(task ? task.thoughtLevel ?? "" : providerId === defaultProviderId ? defaultThoughtLevel ?? "" : "");
+  const [config, setConfig] = useState<ProviderConfigState | null>(null);
+  const [showEngine, setShowEngine] = useState(false);
+  const [permissions, setPermissions] = useState<Partial<ScheduledTaskPermissions>>(task?.permissions ?? {});
+  const [loomId, setLoomId] = useState(task?.loom?.id ?? "");
+  const [loomChanged, setLoomChanged] = useState(false);
+  const [looms, setLooms] = useState<LoomProfile[]>([]);
+  const [files, setFiles] = useState<FileEntry[]>([]);
+  const [mindmapPath, setMindmapPath] = useState(task?.mindmapPath ?? "");
+  const [docPaths, setDocPaths] = useState<string[]>(task?.docPaths ?? []);
+  const [externalPaths, setExternalPaths] = useState<string[]>(task?.externalPaths ?? []);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const savePending = useRef(false);
+  const mounted = useRef(true);
+  const permissionDetails = useRef<HTMLDetailsElement>(null);
+  const native = !providerId.startsWith("api:");
+  const dws = task?.dingtalk;
+  const loomName = looms.find((item) => item.id === loomId)?.name ?? loomId;
+  const mindmaps = files.filter(isMindMap);
+  const documents = files.filter((item) => !isMindMap(item));
+  const attachments = docPaths.length + externalPaths.length + Number(Boolean(mindmapPath));
+  const provider = providers.find((item) => item.id === providerId);
+  const needsNative = native && !permissions.nativeAgent && (task?.enabled ?? true);
+  const grantLabels = PERMISSIONS.filter((item) => permissions[item.key] && (item.key !== "loomWrites" || loomId))
+    .map((item) => item.key === "loomWrites" ? `写回「${loomName}」` : item.summary);
+  if (native && permissions.nativeAgent) grantLabels.unshift("本机引擎使用本机账号权限");
+  if (needsNative) grantLabels.unshift("启用前需授权本机引擎");
+  if (loomId && !permissions.loomWrites) grantLabels.push(`读取「${loomName}」`);
+  if (externalPaths.length) grantLabels.push(`读取 ${externalPaths.length} 项外部资料`);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
+    if (hidden) return;
+    let active = true;
+    void window.veloom.files.listProjectFiles(project.path)
+      .then((items) => { if (active) setFiles(items.filter((item) => !item.isDirectory)); })
+      .catch((reason) => { if (active) setError(`无法加载项目资料 · ${String(reason)}`); });
+    void window.veloom.loom.listProfiles()
+      .then((registry) => { if (active) setLooms(registry.looms); })
+      .catch((reason) => { if (active) setError(`无法加载脉络 · ${String(reason)}`); });
+    return () => { active = false; };
+  }, [hidden, project.path]);
+  useEffect(() => {
+    let active = true;
+    setConfig(null);
+    if (showEngine && !hidden && provider?.ready) {
+      void window.veloom.providers.getConfig(providerId, null)
+        .then((result) => { if (active) setConfig(result); })
+        .catch(() => { if (active) setConfig(null); });
+    }
+    return () => { active = false; };
+  }, [hidden, provider?.ready, providerId, showEngine]);
+
+  function changeLoom(value: string) {
+    setLoomId(value);
+    setLoomChanged(true);
+    if (!value) setPermissions((previous) => ({ ...previous, loomWrites: false }));
+  }
+
+  function applyTemplate(template: typeof TEMPLATES[number]) {
+    setName(template.name);
+    setPrompt(template.prompt);
+    setCron(template.cron);
+    setTimingVersion((previous) => previous + 1);
+    if (template.id === "mindmap") {
+      if (mindmaps[0]) setMindmapPath(mindmaps[0].relativePath);
+    } else {
+      const target = loomId || (loomEnabled ? looms[0]?.id : "");
+      if (target) {
+        changeLoom(target);
+        setPermissions((previous) => ({ ...previous, loomWrites: true }));
+      }
+    }
+  }
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    if (savePending.current || !canSave) return;
+    savePending.current = true;
+    setSaving(true);
+    setError("");
+    try {
+      const input: ScheduledTaskInput = {
+        id: task?.id, projectId: project.id, name: name.trim(), prompt: prompt.trim(), cron: cron.trim(),
+        enabled: task?.enabled ?? true, providerId, modelId: modelId || null, thoughtLevel: thoughtLevel || null,
+        permissions: { ...permissions, nativeAgent: native && Boolean(permissions.nativeAgent), loomWrites: Boolean(loomId && permissions.loomWrites) },
+        loomId: task?.loom && !loomChanged ? undefined : loomId || null,
+        mindmapPath: mindmapPath || null, docPaths, externalPaths,
+      };
+      const saved = await window.veloom.schedules.upsert(input);
+      onSaved(saved);
+    } catch (reason) {
+      if (mounted.current) setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      savePending.current = false;
+      if (mounted.current) setSaving(false);
+    }
+  }
+
+  async function pickExternal() {
+    try {
+      const picked = await window.veloom.files.pickExternalPaths();
+      if (mounted.current) setExternalPaths((previous) => Array.from(new Set([...previous, ...picked])));
+    } catch (reason) {
+      if (mounted.current) setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }
+
+  const canSave = Boolean(name.trim() && prompt.trim() && validCron === cron && !needsNative && (!dws || loomId)
+    && task?.lastRunStatus !== "running");
+  const dwsSummary = dws && `钉钉账号 ${dws.profile} 的待办与听记摘要${dws.groupId ? `、群聊 ${dws.groupId} 的消息` : ""}，交给所选模型整理并写入「${loomName || "请选择脉络"}」。`;
+
+  return (
+    <form className="schedule-form" onSubmit={(event) => void save(event)} hidden={hidden}>
+      <div className="schedule-form-scroll">
+        <label className="schedule-field">
+          <span>任务名称</span>
+          <input className="text-input" required autoFocus={!hidden && !task} value={name} placeholder="例如：每日阅读摘要" onChange={(event) => setName(event.target.value)} />
+        </label>
+        <label className="schedule-field">
+          <span>任务指令</span>
+          <textarea className="sched-textarea" required rows={4} value={prompt} placeholder="说明任务内容和预期结果" onChange={(event) => setPrompt(event.target.value)} />
+        </label>
+        <div className="schedule-rule">
+          <div className="schedule-rule-row">
+            <span>执行位置</span><span className="schedule-path" title={project.path}>{project.name}<small>{project.path}</small></span>
+          </div>
+        </div>
+        <ScheduleTiming key={timingVersion} cron={cron} onChange={setCron} onValidityChange={setValidCron} />
+        <div className="schedule-options">
+          <details ref={permissionDetails}>
+            <summary><span>{dws ? "钉钉采集与脉络" : "脉络与后台授权"}</span><ChevronDown size={15} /></summary>
+            <div className="schedule-option-body">
+              <label className="schedule-field">
+                <span>关联脉络</span>
+                <select className="text-input" value={loomId} onChange={(event) => changeLoom(event.target.value)}>
+                  <option value="">不关联脉络</option>
+                  {loomEnabled && looms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  {loomId && (!loomEnabled || !looms.some((item) => item.id === loomId)) && <option value={loomId}>{loomName}（当前不可用）</option>}
+                </select>
+              </label>
+              {task?.loom && onOpenLoom && <button type="button" className="schedule-text-action" onClick={() => onOpenLoom(task.loom!.id)}><Layers size={13} />查看已绑定的脉络</button>}
+              {dws ? <p>{dwsSummary}</p> : <>
+                {native && <label className="schedule-check">
+                  <input type="checkbox" checked={Boolean(permissions.nativeAgent)} onChange={(event) => setPermissions({ ...permissions, nativeAgent: event.target.checked })} />
+                  <span>允许 ACP 本机引擎后台启动，原生工具使用本机账号权限</span>
+                </label>}
+                {PERMISSIONS.map(({ key, label }) => <label key={key} className="schedule-check">
+                  <input type="checkbox" checked={Boolean(permissions[key])} disabled={key === "loomWrites" && !loomId}
+                    onChange={(event) => setPermissions({ ...permissions, [key]: event.target.checked })} />
+                  <span>{label}</span>
+                </label>)}
+              </>}
+            </div>
+          </details>
+          <details onToggle={(event) => setShowEngine(event.currentTarget.open)}>
+            <summary><span>执行引擎与模型</span><small>{provider?.label ?? providerId}</small><ChevronDown size={15} /></summary>
+            <div className="schedule-option-body">
+              <label className="schedule-field"><span>执行引擎</span>
+                <select className="text-input" value={providerId} onChange={(event) => {
+                  setProviderId(event.target.value as ProviderId); setModelId(""); setThoughtLevel("");
+                  setPermissions((previous) => ({ ...previous, nativeAgent: false }));
+                }}>
+                  {!provider && <option value={providerId} disabled>{providerId}（未就绪）</option>}
+                  {providers.filter((item) => !dws || item.id.startsWith("api:")).map((item) => (
+                    <option key={item.id} value={item.id} disabled={!item.ready}>{item.label}{item.ready ? "" : "（未就绪）"}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="schedule-field"><span>指定模型</span>
+                <select className="text-input" value={modelId} disabled={!config?.models.length} onChange={(event) => setModelId(event.target.value)}>
+                  <option value="">使用引擎默认模型</option>
+                  {modelId && !config?.models.some((item) => item.value === modelId) && <option value={modelId}>{modelId}</option>}
+                  {config?.models.map((item) => <option key={item.value} value={item.value}>{item.name}</option>)}
+                </select>
+              </label>
+              <label className="schedule-field"><span>思考强度</span>
+                <select className="text-input" value={thoughtLevel} disabled={!config?.thoughtLevels.length} onChange={(event) => setThoughtLevel(event.target.value)}>
+                  <option value="">默认思考强度</option>
+                  {thoughtLevel && !config?.thoughtLevels.some((item) => item.value === thoughtLevel) && <option value={thoughtLevel}>{thoughtLevel}</option>}
+                  {config?.thoughtLevels.map((item) => <option key={item.value} value={item.value}>{item.name}</option>)}
+                </select>
+              </label>
+            </div>
+          </details>
+          {!dws && <details>
+            <summary><span>挂载资料</span>{attachments > 0 && <small>{attachments} 项</small>}<ChevronDown size={15} /></summary>
+            <div className="schedule-option-body">
+              <label className="schedule-field"><span>思维导图</span>
+                <select className="text-input" value={mindmapPath} onChange={(event) => setMindmapPath(event.target.value)}>
+                  <option value="">不附带思维导图</option>
+                  {mindmapPath && !mindmaps.some((item) => item.relativePath === mindmapPath) && <option value={mindmapPath}>{mindmapPath}</option>}
+                  {mindmaps.map((item) => <option key={item.relativePath} value={item.relativePath}>{item.relativePath}</option>)}
+                </select>
+              </label>
+              <label className="schedule-field"><span>项目内文档</span>
+                <select className="text-input" value="" onChange={(event) => { if (event.target.value) setDocPaths([...docPaths, event.target.value]); }}>
+                  <option value="">{documents.length ? "选择要附带的文档" : "项目内暂无可选文档"}</option>
+                  {documents.filter((item) => !docPaths.includes(item.relativePath)).map((item) => <option key={item.relativePath} value={item.relativePath}>{item.relativePath}</option>)}
+                </select>
+              </label>
+              {docPaths.length > 0 && <PathList paths={docPaths} onRemove={(path) => setDocPaths(docPaths.filter((item) => item !== path))} />}
+              <button type="button" className="schedule-text-action" onClick={() => void pickExternal()}><FolderPlus size={14} />选择外部文件 / 目录</button>
+              {externalPaths.length > 0 && <PathList paths={externalPaths} onRemove={(path) => setExternalPaths(externalPaths.filter((item) => item !== path))} />}
+            </div>
+          </details>}
+          {!task && <details>
+            <summary><span>常用模板</span><ChevronDown size={15} /></summary>
+            <div className="schedule-option-body schedule-templates">
+              {TEMPLATES.map((template) => <button type="button" key={template.id} className="btn-ghost" onClick={() => applyTemplate(template)}>{template.label}</button>)}
+            </div>
+          </details>}
+        </div>
+      </div>
+      <footer className="schedule-editor-footer">
+        <div className="schedule-permission-summary">
+          <button type="button" className="schedule-text-action" onClick={() => {
+            const details = permissionDetails.current;
+            if (details) { details.open = true; details.scrollIntoView({ block: "start" }); details.querySelector("summary")?.focus({ preventScroll: true }); }
+          }}><ShieldCheck size={14} />授权范围</button>
+          <span>{dwsSummary || grantLabels.join("、") || "仅可读取项目"}</span>
+        </div>
+        {error && <p className="schedule-error" role="alert">{error}</p>}
+        {task?.lastRunStatus === "running" && <p className="schedule-feedback">本次运行结束后即可保存修改。</p>}
+        <div className="schedule-footer-actions">
+          <button type="button" className="btn-ghost" disabled={saving} onClick={onCancel}>取消</button>
+          <button type="submit" className="btn-primary" disabled={saving || !canSave}>{saving ? "保存中…" : task ? "保存修改" : "创建任务"}</button>
+        </div>
+      </footer>
+    </form>
+  );
+}
+
+function PathList({ paths, onRemove }: { paths: string[]; onRemove: (path: string) => void }) {
+  return <div className="sched-ext-list">{paths.map((path) => (
+    <span className="sched-ext-tag" key={path}>
+      <span title={path}>{path}</span><button type="button" aria-label={`移除 ${path}`} onClick={() => onRemove(path)}><X size={12} /></button>
+    </span>
+  ))}</div>;
+}

@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
+  ChevronLeft,
+  Expand,
+  Pin,
+  PinOff,
   BarChart3,
   Check,
   ChevronRight,
@@ -83,7 +87,8 @@ import {
   type MediaStudioWorkbenchHandle,
 } from "./components/MediaStudioWorkbench.js";
 import { MessageTimeline } from "./components/MessageTimeline.js";
-import { RightWorkbenchPane } from "./components/RightWorkbenchPane.js";
+import { COLLAPSE_WIDTH, workspaceColumns } from "./workspace-layout.js";
+import { RightWorkbenchPane, type WorkbenchTabs } from "./components/RightWorkbenchPane.js";
 import { SchedulesSidebar, type ScheduleSidebarView } from "./components/SchedulesSidebar.js";
 import { SchedulesView } from "./components/SchedulesView.js";
 import { SettingsModal } from "./components/SettingsModal.js";
@@ -98,6 +103,36 @@ import {
 import { UsageStatsView } from "./components/UsageStatsView.js";
 
 type NavTab = "chat" | "space" | "images" | "videos" | "loom" | "schedules" | "usage";
+
+interface SpaceLocation {
+  path: string;
+  directory: boolean;
+}
+
+interface PageVisit {
+  tab: NavTab;
+  sessionId: string | null;
+  space: SpaceLocation;
+  category: SpaceCategory;
+  loomId: string | null;
+  loomFile: string;
+  scheduleView: ScheduleSidebarView;
+  taskId: string | null;
+  usageTab: UsageSidebarTab;
+  usageScope: UsageScopeMode;
+  mediaProvider: string;
+  mediaFile: FileEntry | null;
+}
+
+const NAV_LABEL: Record<NavTab, string> = {
+  chat: "对话", space: "项目空间", loom: "脉络", schedules: "定时任务",
+  usage: "用量与统计", images: "图片创作", videos: "视频创作",
+};
+
+const SPACE_LABEL: Record<SpaceCategory, string> = {
+  all: "全部文件", markdown: "Markdown 文档", mindmap: "思维导图", office: "PDF / Word / PPT",
+  spreadsheet: "表格与数据", media: "图片与视频", other: "其他文件",
+};
 
 interface LiveTurnState {
   providerId: ProviderId;
@@ -164,12 +199,22 @@ export function App() {
   const themePreference: ThemePreference = preferences.theme;
   const theme: "light" | "dark" = themePreference === "system" ? systemTheme : themePreference;
 
-  const [navTab, setNavTab] = useState<NavTab>("chat");
+  const [navTab, selectTab] = useState<NavTab>("chat");
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickPinned, setQuickPinned] = useState(false);
+  const [visitedSpace, setVisitedSpace] = useState(false);
+  const [visitedLoom, setVisitedLoom] = useState(false);
+  const [spaceLocation, setSpaceLocation] = useState<SpaceLocation>({ path: "", directory: true });
+  const [directoryRequest, setDirectoryRequest] = useState<{ relativePath: string; seq: number } | null>(null);
+  const [visits, setVisits] = useState<{ before: PageVisit[]; after: PageVisit[] }>({ before: [], after: [] });
+  const navigationSequence = useRef(0);
+  const spacesByProject = useRef(new Map<string, { space: SpaceLocation; category: SpaceCategory }>());
+  const pendingSpaceVisit = useRef<{ page: PageVisit; history: typeof visits } | null>(null);
+  const replaySpace = useRef<SpaceLocation | null>(null);
+  const rightTabsByProject = useRef(new Map<string, WorkbenchTabs>());
+  const [messageTarget, setMessageTarget] = useState<{ sessionId: string; id: string; query: string } | null>(null);
   const [usageTab, setUsageTab] = useState<UsageSidebarTab>("overview");
   const [usageScope, setUsageScope] = useState<UsageScopeMode>("all");
-  const [usageCliReady, setUsageCliReady] = useState(0);
-  const [usageCliTotal, setUsageCliTotal] = useState(4);
-  const [usageTotalTurns, setUsageTotalTurns] = useState(0);
   const [spaceCategory, setSpaceCategory] = useState<SpaceCategory>("all");
   const [spaceCategoryCounts, setSpaceCategoryCounts] = useState<Record<SpaceCategory, number>>({
     all: 0,
@@ -188,8 +233,14 @@ export function App() {
   const [scheduleCreateSignal, setScheduleCreateSignal] = useState(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(240);
-  const [showRightPane, setShowRightPane] = useState(true);
-  const [rightWidth, setRightWidth] = useState(420);
+  const [showRightPane, setShowRightPane] = useState(false);
+  const [rightPreference, setRightPreference] = useState<number | null>(null);
+  const [viewport, setViewport] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const resize = () => setViewport(window.innerWidth);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
   const [rightFullscreen, setRightFullscreen] = useState(false);
   const [draggingSide, setDraggingSide] = useState<"left" | "right" | null>(null);
 
@@ -213,6 +264,12 @@ export function App() {
 
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
+  const [quickInput, setQuickInput] = useState("");
+  const [quickAttachments, setQuickAttachments] = useState<PromptAttachment[]>([]);
+  const [quickSources, setQuickSources] = useState<Array<{ label: string; text: string; reference?: PromptAttachment }>>([]);
+  const composerByProject = useRef(new Map<string, { input: string; attachments: PromptAttachment[]; quickInput: string; quickAttachments: PromptAttachment[]; quickSources: typeof quickSources }>());
+  const sending = useRef(new Set<string>());
+  const [sendingKey, setSendingKey] = useState<string | null>(null);
   const [skills, setSkills] = useState<SkillInfo[]>([]);
   const [commandsBySession, setCommandsBySession] = useState<Record<string, AvailableCommandItem[]>>({});
   const [fileChangedSignal, setFileChangedSignal] = useState<{ filePath: string; seq: number } | null>(null);
@@ -444,6 +501,44 @@ export function App() {
   );
 
   const activeProjectPath = activeProject?.path;
+  const displayedProjectId = useRef(activeProjectId);
+  React.useLayoutEffect(() => {
+    if (displayedProjectId.current === activeProjectId) return;
+    const previous = displayedProjectId.current;
+    if (previous && projects.some(project => project.id === previous)) composerByProject.current.set(previous, { input, attachments, quickInput, quickAttachments, quickSources });
+    const saved = activeProjectId ? composerByProject.current.get(activeProjectId) : undefined;
+    displayedProjectId.current = activeProjectId;
+    pendingSpaceVisit.current = null;
+    setVisits({ before: [], after: [] });
+    replaySpace.current = null;
+    setSpaceLocation({ path: "", directory: true });
+    setDirectoryRequest(null);
+    const savedSpace = activeProjectId ? spacesByProject.current.get(activeProjectId) : null;
+    if (savedSpace && activeProject?.path) {
+      setSpaceCategory(savedSpace.category);
+      setSpaceLocation(savedSpace.space);
+      replaySpace.current = savedSpace.space;
+      if (savedSpace.space.directory) setDirectoryRequest({ relativePath: savedSpace.space.path, seq: ++navigationSequence.current });
+      setRequestedSpaceFilePath(savedSpace.space.directory ? null : activeProject.path + "/" + savedSpace.space.path);
+    } else {
+      setSpaceCategory("all");
+      setRequestedSpaceFilePath(null);
+    }
+    setRequestedFilePath(null);
+    setRequestedWebUrl(null);
+    setQuickOpen(false);
+    setQuickPinned(false);
+    setQuickInput(saved?.quickInput ?? "");
+    setQuickAttachments(saved?.quickAttachments ?? []);
+    setQuickSources(saved?.quickSources ?? []);
+    setActiveSessionId(null);
+    setMessages([]);
+    setErrorText(null);
+    setSessionToast(null);
+    setSelectedScheduleTaskId(null);
+    setInput(saved?.input ?? "");
+    setAttachments(saved?.attachments ?? []);
+  }, [activeProjectId]);
   const activeProjectPathRef = useRef(activeProjectPath);
   activeProjectPathRef.current = activeProjectPath;
   const mediaAssets = assetList.root === activeProjectPath ? assetList : { image: [], video: [] };
@@ -613,8 +708,13 @@ export function App() {
     }
     stickToBottomRef.current = true;
     setShowJumpBottom(false);
-    void window.veloom.sessions.getMessages(activeSessionId).then(setMessages);
+    let live = true;
+    setMessages(previous => previous.filter(m => m.sessionId === activeSessionId));
+    void window.veloom.sessions.getMessages(activeSessionId).then(result => {
+      if (live && activeSessionRef.current === activeSessionId) setMessages(prev => result.length || !prev.some(m => m.id.startsWith("local-") && m.sessionId === activeSessionId) ? result : prev);
+    });
     setErrorText(null);
+    return () => { live = false; };
   }, [activeSessionId]);
 
   useEffect(() => {
@@ -670,7 +770,7 @@ export function App() {
       }
 
       if (ev.type === "browser_open_url") {
-        setNavTab("chat");
+        navigateRef.current("chat");
         setShowRightPane(true);
         setRequestedWebUrl(ev.url);
         return;
@@ -798,7 +898,7 @@ export function App() {
   }, [activeProjectId]);
 
   useEffect(() => {
-    if (!stickToBottomRef.current) return;
+    if (!stickToBottomRef.current || messageTarget?.sessionId === activeSessionId) return;
     chatEndRef.current?.scrollIntoView({ behavior: isStreaming ? "auto" : "smooth" });
   }, [messages, activeLiveTurn, pendingPermission, isStreaming]);
 
@@ -814,34 +914,58 @@ export function App() {
   function scrollToBottomNow() {
     stickToBottomRef.current = true;
     setShowJumpBottom(false);
+    setMessageTarget(null);
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }
 
+  useEffect(() => {
+    if (!messageTarget || navTab !== "chat" || messageTarget.sessionId !== activeSessionId) return;
+    const row = chatScrollRef.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageTarget.id)}"]`);
+    if (!row) return;
+    stickToBottomRef.current = false;
+    let target = row;
+    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    const needle = messageTarget.query.toLowerCase();
+    let textNode = walker.nextNode();
+    while (needle && textNode) {
+      const index = textNode.textContent?.toLowerCase().indexOf(needle) ?? -1;
+      if (index >= 0 && textNode.parentElement) {
+        const range = document.createRange();
+        range.setStart(textNode, index);
+        range.setEnd(textNode, index + messageTarget.query.length);
+        CSS.highlights.set("message-hit", new Highlight(range));
+        target = textNode.parentElement;
+        break;
+      }
+      textNode = walker.nextNode();
+    }
+    target.scrollIntoView({ block: "center" });
+    row.focus({ preventScroll: true });
+    return () => { CSS.highlights.delete("message-hit"); };
+  }, [messageTarget, messages, activeSessionId, navTab]);
+
   function startResize(side: "left" | "right", startX: number) {
     setDraggingSide(side);
-    const initial = side === "left" ? sidebarWidth : rightWidth;
+    const initial = side === "left" ? columns.left : columns.right;
     const onMove = (ev: MouseEvent) => {
       if (side === "left") {
         const next = initial + (ev.clientX - startX);
-        if (next < 170) {
+        if (next <= COLLAPSE_WIDTH) {
           setSidebarCollapsed(true);
         } else {
           setSidebarCollapsed(false);
-          setSidebarWidth(Math.min(380, Math.max(220, next)));
+          setSidebarWidth(Math.min(columns.leftMax, Math.max(240, next)));
         }
       } else {
         const next = initial - (ev.clientX - startX);
-        if (next < 200) {
+        if (next <= COLLAPSE_WIDTH) {
           setRightFullscreen(false);
-          setShowRightPane(false);
+          if (quickDocked) setQuickOpen(false);
+          else setShowRightPane(false);
         } else {
-          const maxRight = Math.max(
-            320,
-            window.innerWidth - 52 - (sidebarCollapsed ? 0 : sidebarWidth) - 340
-          );
-          setShowRightPane(true);
+          if (!quickDocked) setShowRightPane(true);
           setRightFullscreen(false);
-          setRightWidth(Math.min(maxRight, Math.max(280, next)));
+          setRightPreference(Math.min(columns.rightMax, Math.max(240, next)));
         }
       }
     };
@@ -872,6 +996,9 @@ export function App() {
 
   async function handleRemoveProject(projectId: string) {
     await window.veloom.projects.remove(projectId);
+    rightTabsByProject.current.delete(projectId);
+    spacesByProject.current.delete(projectId);
+    composerByProject.current.delete(projectId);
     const list = await window.veloom.projects.list();
     setProjects(list);
     if (activeProjectId === projectId) {
@@ -902,6 +1029,8 @@ export function App() {
       });
       finalSession = updated.session;
     }
+    if (navTab === "chat" && activeSessionId) recordVisit();
+    setMessageTarget(null);
     setSessions((prev) => [finalSession, ...prev]);
     setActiveSessionId(finalSession.id);
     setNavTab("chat");
@@ -953,54 +1082,75 @@ export function App() {
     }
   }
 
-  async function handleSend() {
-    const text = input.trim();
-    const sentAttachments = [...attachments];
-    if ((!text && sentAttachments.length === 0) || isStreaming) return;
-
+  async function handleSend(inline = false) {
+    const text = (inline ? quickPrompt() : input).trim();
+    const sentAttachments = inline ? quickSources.reduce((list, source) => addReference(list, source.reference), quickAttachments) : attachments;
+    const changeInput = inline ? setQuickInput : setInput;
+    const changeAttachments = inline ? setQuickAttachments : setAttachments;
+    const key = activeSessionId ?? "new:" + activeProjectId;
+    const projectId = activeProjectId;
+    if (!projectId || (!text && !sentAttachments.length) || isStreaming || sending.current.has(key)) return;
+    sending.current.add(key);
+    setSendingKey(key);
     let sessionId = activeSessionId;
-    if (!sessionId) {
-      if (!activeProjectId) {
-        setErrorText("请先在左侧打开一个本地项目文件夹。");
-        return;
+    let optimisticId: string | undefined;
+    try {
+      if (!sessionId) {
+        const created = await window.veloom.sessions.create(projectId, draftProviderId);
+        let finalSession = created;
+        if (draftModelId || draftThoughtLevel) {
+          const res = await window.veloom.sessions.updateConfig(created.id, {
+            modelId: draftModelId,
+            thoughtLevel: draftThoughtLevel,
+          });
+          finalSession = res.session;
+        }
+        if (displayedProjectId.current !== projectId || activeSessionRef.current !== null) return;
+        setSessions((prev) => [finalSession, ...prev]);
+        setActiveSessionId(finalSession.id);
+        activeSessionRef.current = finalSession.id;
+        sessionId = finalSession.id;
+        sending.current.add(sessionId);
+        setSendingKey(sessionId);
       }
-      const created = await window.veloom.sessions.create(activeProjectId, draftProviderId);
-      let finalSession = created;
-      if (draftModelId || draftThoughtLevel) {
-        const res = await window.veloom.sessions.updateConfig(created.id, {
-          modelId: draftModelId,
-          thoughtLevel: draftThoughtLevel,
-        });
-        finalSession = res.session;
-      }
-      setSessions((prev) => [finalSession, ...prev]);
-      setActiveSessionId(finalSession.id);
-      activeSessionRef.current = finalSession.id;
-      sessionId = finalSession.id;
-    }
 
-    const optimisticUser: MessageRecord = {
-      id: `local-${Date.now()}`,
-      sessionId,
-      role: "user",
-      content: text,
-      thought: "",
-      toolCalls: [],
-      attachments: sentAttachments.length > 0 ? sentAttachments : undefined,
-      providerId: currentProviderId,
-      createdAt: new Date().toISOString(),
-    };
-    setMessages((prev) => [...prev, optimisticUser]);
-    stickToBottomRef.current = true;
-    setShowJumpBottom(false);
-    setInput("");
-    setAttachments([]);
-    setErrorText(null);
-    await window.veloom.chat.send(
-      sessionId,
-      text,
-      sentAttachments.length > 0 ? sentAttachments : undefined
-    );
+      const optimisticUser: MessageRecord = {
+        id: `local-${Date.now()}`,
+        sessionId,
+        role: "user",
+        content: text,
+        thought: "",
+        toolCalls: [],
+        attachments: sentAttachments.length > 0 ? sentAttachments : undefined,
+        providerId: currentProviderId,
+        createdAt: new Date().toISOString(),
+      };
+      optimisticId = optimisticUser.id;
+      setMessages((prev) => [...prev, optimisticUser]);
+      setMessageTarget(null);
+      stickToBottomRef.current = true;
+      setShowJumpBottom(false);
+      changeInput("");
+      changeAttachments([]);
+      if (inline) setQuickSources([]);
+      setErrorText(null);
+      const result = await window.veloom.chat.send(sessionId, text, sentAttachments.length ? sentAttachments : undefined);
+      if (!result.ok) throw new Error(result.error || "发送失败");
+    } catch (error) {
+      if (displayedProjectId.current === projectId && activeSessionRef.current === sessionId) {
+        setErrorText(error instanceof Error ? error.message : String(error));
+        if (optimisticId) {
+          setMessages(previous => previous.filter(m => m.id !== optimisticId));
+          changeInput(previous => previous || (inline ? quickInput : text));
+          changeAttachments(previous => (inline ? quickAttachments : sentAttachments).reduce(addReference, previous));
+          if (inline) setQuickSources(previous => [...quickSources, ...previous.filter(item => !quickSources.some(source => source.text === item.text))]);
+        }
+      }
+    } finally {
+      sending.current.delete(key);
+      if (sessionId) sending.current.delete(sessionId);
+      setSendingKey(previous => previous === key || previous === sessionId ? null : previous);
+    }
   }
 
   async function handleRegenerate(messageId: string) {
@@ -1079,7 +1229,8 @@ export function App() {
       setErrorText(res.error || "导出 Markdown 失败");
       return;
     }
-    if (res.savedPath && activeProject && res.savedPath.startsWith(activeProject.path)) {
+    if (res.savedPath && activeProject && res.savedPath.startsWith(activeProject.path.replace(/\/$/, "") + "/")) {
+      setNavTab("chat");
       setShowRightPane(true);
       setRequestedFilePath(res.savedPath);
       flashSessionToast(messageId ? "已将该条回复存为空间文档" : "已将完整对话归档到空间");
@@ -1088,9 +1239,13 @@ export function App() {
     }
   }
 
-  async function handleOpenSearchItem(item: GlobalSearchItem) {
+  async function handleOpenSearchItem(item: GlobalSearchItem, query: string) {
     if (item.kind === "session" || item.kind === "message") {
       const targetSessionId = item.sessionId || item.targetId;
+      if (navTab === "chat" && targetSessionId !== activeSessionId) recordVisit();
+      setSearchQuery("");
+      setMessageTarget(item.kind === "message" && item.id.startsWith("message:")
+        ? { sessionId: targetSessionId, id: item.id.slice("message:".length), query } : null);
       if (item.projectId && item.projectId !== activeProjectId) {
         pendingJumpSessionIdRef.current = targetSessionId;
         setActiveProjectId(item.projectId);
@@ -1101,8 +1256,7 @@ export function App() {
       return;
     }
     if (item.kind === "file" && item.path) {
-      setRequestedSpaceFilePath(item.path);
-      setNavTab("space");
+      openSpaceFile(item.path);
       return;
     }
     if (item.kind === "loom_note") {
@@ -1175,11 +1329,13 @@ export function App() {
 
   async function handleSelectLoomFile(relPath: string, mode: MarkdownEditorMode = "preview") {
     if (loomSelection.current?.loomId !== activeLoomProfile?.id || !confirmDiscardLoomDirty()) return;
+    if (navTab === "loom" && relPath !== loomSelectedFile) recordVisit();
     await openLoomFile(activeLoomProfile?.id, relPath, mode);
   }
 
-  async function handleSelectLoom(loomId: string, file = LOOM_OVERVIEW_PATH) {
+  async function handleSelectLoom(loomId: string, file = LOOM_OVERVIEW_PATH, remember = true) {
     if (!confirmDiscardLoomDirty()) return;
+    if (remember && navTab === "loom" && (loomId !== activeLoomProfile?.id || file !== loomSelectedFile)) recordVisit();
     const request = ++loomProfileRequest.current;
     const selection = beginLoomSelection(loomId, file, "preview");
     try {
@@ -1332,6 +1488,7 @@ export function App() {
   function handleSelectMediaProvider(providerId: string) {
     const portal = findMediaPortalById(providerId);
     if (!portal) return;
+    if (previewMediaAsset || activeMediaProvider.id !== providerId) recordVisit();
     if (portal.kind === "video") {
       setActiveVideoProviderId(providerId);
     } else {
@@ -1417,14 +1574,393 @@ export function App() {
     setRequestedFilePath(entry.path);
   }
 
+  const currentPage: PageVisit = {
+    tab: navTab, sessionId: activeSessionId, space: spaceLocation, category: spaceCategory,
+    loomId: activeLoomProfile?.id ?? null, loomFile: loomSelectedFile, scheduleView,
+    taskId: selectedScheduleTaskId, usageTab, usageScope, mediaProvider: activeMediaProvider.id, mediaFile: previewMediaAsset,
+  };
+  function recordVisit() {
+    setVisits(previous => ({ before: [...previous.before.slice(-63), currentPage], after: [] }));
+  }
+
+  function setNavTab(tab: NavTab) {
+    if (tab === navTab) return;
+    recordVisit();
+    if (tab === "space") setVisitedSpace(true);
+    if (tab === "loom") setVisitedLoom(true);
+    if (tab !== "chat") setMessageTarget(null);
+    setQuickOpen(false);
+    selectTab(tab);
+  }
+  const navigateRef = useRef(setNavTab);
+  navigateRef.current = setNavTab;
+
+  function cancelSpaceNavigation() {
+    const pending = pendingSpaceVisit.current;
+    if (!pending) return;
+    pendingSpaceVisit.current = null;
+    replaySpace.current = pending.page.space;
+    setSpaceLocation(pending.page.space);
+    setSpaceCategory(pending.page.category);
+    setVisits(pending.history);
+    selectTab(pending.page.tab);
+  }
+
+  function openSpaceFile(filePath: string) {
+    const ref = projectReference(filePath);
+    if (!ref?.relativePath) return;
+    if (spaceLocation.directory || ref.relativePath !== spaceLocation.path) {
+      pendingSpaceVisit.current = { page: currentPage, history: visits };
+      replaySpace.current = { path: ref.relativePath, directory: false };
+      if (navTab === "space") recordVisit();
+      setRequestedSpaceFilePath(filePath);
+    }
+    setNavTab("space");
+  }
+
+  function browseDirectory(path: string, category: SpaceCategory = "all") {
+    pendingSpaceVisit.current = { page: currentPage, history: visits };
+    const location = { path, directory: true };
+    replaySpace.current = location;
+    setSpaceLocation(location);
+    setSpaceCategory(category);
+    setRequestedSpaceFilePath(null);
+    setDirectoryRequest({ relativePath: path, seq: ++navigationSequence.current });
+  }
+
+  function handleSpaceLocation(relativePath: string | null, isDirectory = false) {
+    if (!activeProjectId || navTab !== "space" || displayedProjectId.current !== activeProjectId) return;
+    const location = { path: relativePath ?? "", directory: isDirectory || !relativePath };
+    const expected = replaySpace.current;
+    if (expected && (expected.path !== location.path || expected.directory !== location.directory)) return;
+    replaySpace.current = null;
+    pendingSpaceVisit.current = null;
+    spacesByProject.current.set(activeProjectId, { space: location, category: spaceCategory });
+    if (location.path === spaceLocation.path && location.directory === spaceLocation.directory) return;
+    if (!expected) recordVisit();
+    setSpaceLocation(location);
+  }
+
+  function travel(back: boolean) {
+    const stack = back ? visits.before : visits.after;
+    const destination = stack.at(-1);
+    if (!destination) return;
+    if (destination.tab === "loom" && (destination.loomId !== activeLoomProfile?.id || destination.loomFile !== loomSelectedFile) && !confirmDiscardLoomDirty()) return;
+    setVisits(back
+      ? { before: visits.before.slice(0, -1), after: [...visits.after, currentPage] }
+      : { before: [...visits.before, currentPage], after: visits.after.slice(0, -1) });
+    setQuickOpen(false);
+    setMessageTarget(null);
+    selectTab(destination.tab);
+    if (destination.tab === "loom") setVisitedLoom(true);
+    if (destination.tab === "chat") {
+      setActiveSessionId(destination.sessionId);
+    } else if (destination.tab === "space") {
+      setVisitedSpace(true);
+      if (destination.category !== spaceCategory || destination.space.path !== spaceLocation.path || destination.space.directory !== spaceLocation.directory) {
+        if (destination.space.directory) browseDirectory(destination.space.path, destination.category);
+        else if (activeProject) {
+          pendingSpaceVisit.current = { page: currentPage, history: visits };
+          replaySpace.current = destination.space;
+          setSpaceCategory(destination.category);
+          setSpaceLocation(destination.space);
+          setRequestedSpaceFilePath(activeProject.path + "/" + destination.space.path);
+        }
+      }
+    } else if (destination.tab === "loom" && destination.loomId) {
+      if (destination.loomId !== activeLoomProfile?.id) void handleSelectLoom(destination.loomId, destination.loomFile, false);
+      else if (destination.loomFile !== loomSelectedFile) void openLoomFile(destination.loomId, destination.loomFile, "preview");
+    } else if (destination.tab === "schedules") {
+      setScheduleView(destination.scheduleView);
+      setSelectedScheduleTaskId(destination.taskId);
+    } else if (destination.tab === "usage") {
+      setUsageTab(destination.usageTab);
+      setUsageScope(destination.usageScope);
+    } else if (destination.tab === "images" || destination.tab === "videos") {
+      (destination.tab === "videos" ? setActiveVideoProviderId : setActiveImageProviderId)(destination.mediaProvider);
+      setPreviewMediaAsset(destination.mediaFile);
+    }
+  }
+
+  function projectReference(filePath?: string): PromptAttachment | undefined {
+    if (!activeProject || !filePath) return;
+    const prefix = activeProject.path.replace(/\/$/, "") + "/";
+    if (!filePath.startsWith(prefix)) return;
+    const relativePath = filePath.slice(prefix.length);
+    if (!relativePath || relativePath.split("/").includes("..")) return;
+    return { id: "file:" + filePath, kind: "file", name: relativePath.split("/").pop()!, path: filePath, relativePath };
+  }
+
+  function addReference(list: PromptAttachment[], reference?: PromptAttachment) {
+    return !reference || list.some(a => a.kind === reference.kind && a.path === reference.path)
+      ? list : [...list, reference];
+  }
+
+  function quickPrompt() {
+    return [quickInput.trim(), ...quickSources.map(source => source.text)].filter(Boolean).join("\n\n");
+  }
+
+  function askHere(prompt: string, reference?: PromptAttachment, label?: string) {
+    if (!activeProject) { flashSessionToast("请先选择一个项目"); return; }
+    const sourceLabel = reference?.relativePath || label || "当前页面";
+    setQuickSources(previous => [...previous.filter(s => s.label !== sourceLabel), { label: sourceLabel, text: prompt, reference }]);
+    setQuickOpen(true);
+  }
+
+  function moveToChat(prompt: string, filePath?: string) {
+    setInput(previous => [previous.trimEnd(), prompt].filter(Boolean).join("\n\n"));
+    setAttachments(previous => addReference(previous, projectReference(filePath)));
+    setNavTab("chat");
+    if (filePath) {
+      setShowRightPane(true);
+      setRequestedFilePath(filePath);
+    }
+  }
+
+  function expandQuickChat() {
+    moveToChat(quickPrompt());
+    setAttachments(previous => quickSources.reduce((list, source) => addReference(list, source.reference), quickAttachments.reduce(addReference, previous)));
+    setQuickInput("");
+    setQuickAttachments([]);
+    setQuickSources([]);
+  }
+
+  const saveRightTabs = useCallback((state: WorkbenchTabs) => {
+    if (activeProjectId) rightTabsByProject.current.set(activeProjectId, state);
+  }, [activeProjectId]);
+  const thisProjectDrafts = useMemo(() => drafts.filter(draft => draft.status === "pending" && activeProjectPath &&
+    (draft.projectRoot ? draft.projectRoot === activeProjectPath : draft.filePath?.startsWith(activeProjectPath.replace(/\/$/, "") + "/"))), [drafts, activeProjectPath]);
+
+  const projectReady = displayedProjectId.current === activeProjectId;
   const rightbarVisible = navTab === "chat" && showRightPane;
-  const rightbarDocked = rightbarVisible && !rightFullscreen;
-  const rightbarFullscreen = rightbarVisible && rightFullscreen;
+  const quickVisible = navTab !== "chat" && quickOpen && Boolean(activeProject);
+  const columns = workspaceColumns(viewport, sidebarCollapsed, sidebarWidth, rightPreference, rightbarVisible || quickVisible && quickPinned);
+  const rightbarFullscreen = rightbarVisible && (rightFullscreen || !columns.canDock);
+  const rightbarDocked = rightbarVisible && !rightbarFullscreen;
+  const quickDocked = quickVisible && quickPinned && columns.canDock;
 
   const shellStyle = {
-    "--vl-sidebar-width": sidebarCollapsed ? "0px" : `${sidebarWidth}px`,
-    "--vl-right-width": rightbarDocked ? `${rightWidth}px` : "0px",
+    "--vl-sidebar-width": `${columns.left}px`,
+    "--vl-right-width": rightbarDocked || quickDocked ? `${columns.right}px` : "0px",
   } as React.CSSProperties;
+
+  function renderComposer(inline: boolean, hero = false) {
+    return (
+      <Composer
+        variant={hero ? "hero" : "docked"}
+        value={inline ? quickInput : input}
+        onChange={inline ? setQuickInput : setInput}
+        attachments={inline ? quickAttachments : attachments}
+        onChangeAttachments={inline ? setQuickAttachments : setAttachments}
+        projectRoot={activeProject?.path ?? null}
+        projectName={activeProject?.name ?? null}
+        loomEnabled={loomEnabled}
+        loomOverview={loomOverview}
+        availableCommands={activeSessionId ? commandsBySession[activeSessionId] ?? [] : []}
+        skills={skills}
+        providers={providers}
+        providerId={currentProviderId}
+        config={currentProviderConfig}
+        selectedModelId={currentModelId}
+        selectedThoughtLevel={currentThoughtLevel}
+        loadingConfig={loadingConfig}
+        isStreaming={isStreaming}
+        hasContext={inline && quickSources.length > 0}
+        sending={sendingKey === (activeSessionId ?? "new:" + activeProjectId)}
+        enterKeyMode={preferences.enterKeyMode}
+        onSelectProvider={(id) => void handleSelectProvider(id)}
+        onSelectModel={(modelId) => void handleSelectModel(modelId)}
+        onSelectThoughtLevel={(level) => void handleSelectThoughtLevel(level)}
+        onSend={() => void handleSend(inline)}
+        onCancel={() => activeSessionId && void window.veloom.chat.cancel(activeSessionId)}
+      />
+    );
+  }
+
+  function renderTimeline() {
+    return (
+      <>
+        <div className="chat-scroll" ref={chatScrollRef} onScroll={handleChatScroll}>
+          <div className="chat-container">
+            {messages.map((m) =>
+              m.role === "user" ? (
+                  <div className="msg-row user" key={m.id} data-message-id={m.id} data-search-target={messageTarget?.id === m.id || undefined} tabIndex={0}>
+                    {editingUserMsgId === m.id ? (
+                      <div className="msg-user-edit-box">
+                        <textarea
+                          className="msg-user-edit-textarea"
+                          value={editingUserMsgText}
+                          onChange={(e) => setEditingUserMsgText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing) return;
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              void handleEditResend(m.id);
+                            } else if (e.key === "Escape") {
+                              setEditingUserMsgId(null);
+                            }
+                          }}
+                          autoFocus
+                        />
+                        <div className="msg-user-edit-actions">
+                          <button
+                            type="button"
+                            className="btn-ghost mm-tool-btn"
+                            onClick={() => setEditingUserMsgId(null)}
+                          >
+                            取消
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-primary mm-tool-btn"
+                            disabled={!editingUserMsgText.trim() || isStreaming}
+                            onClick={() => void handleEditResend(m.id)}
+                          >
+                            保存并重发
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        {m.attachments && m.attachments.length > 0 && (
+                          <div className="msg-user-attachments">
+                            {m.attachments.map((att) => (
+                              <div className="msg-user-att-chip" key={att.id}>
+                                {att.kind === "image" && att.dataBase64 ? (
+                                  <img
+                                    className="msg-user-att-img"
+                                    src={`data:${att.mimeType || "image/png"};base64,${att.dataBase64}`}
+                                    alt={att.name}
+                                  />
+                                ) : att.kind === "loom_note" ? (
+                                  <Layers size={12} />
+                                ) : (
+                                  <FileText size={12} />
+                                )}
+                                <span>{att.name}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {m.content && <div className="msg-bubble-user">{m.content}</div>}
+                        <div className="msg-actions-bar user-side">
+                          {m.content && (
+                            <button
+                              type="button"
+                              className="msg-action-btn"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(m.content).then(() => {
+                                  setCopiedUserMsgId(m.id);
+                                  setTimeout(() => setCopiedUserMsgId(null), 1400);
+                                });
+                              }}
+                            >
+                              {copiedUserMsgId === m.id ? <Check size={12} /> : <Copy size={12} />}
+                              <span>{copiedUserMsgId === m.id ? "已复制" : "复制"}</span>
+                            </button>
+                          )}
+                          {!isStreaming && (
+                            <button
+                              type="button"
+                              className="msg-action-btn"
+                              onClick={() => {
+                                setEditingUserMsgId(m.id);
+                                setEditingUserMsgText(m.content);
+                              }}
+                            >
+                              <Pencil size={12} />
+                              <span>编辑重发</span>
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <div className="msg-row" key={m.id} data-message-id={m.id} data-search-target={messageTarget?.id === m.id || undefined} tabIndex={0}>
+                    <MessageTimeline
+                      blocks={getRenderableBlocks(m)}
+                      providerLabel={m.role === "system" ? "上下文摘要" : getProviderLabel(m.providerId)}
+                      projectRoot={activeProject?.path ?? null}
+                      onOpenLocalFile={handleOpenLocalFile}
+                      onOpenWebUrl={handleOpenWebUrl}
+                      onOpenInSpace={openSpaceFile}
+                      onRegenerate={
+                        !isStreaming && m.role === "assistant" ? () => void handleRegenerate(m.id) : undefined
+                      }
+                      onExportToSpace={
+                        !isStreaming && m.role === "assistant"
+                          ? () => void handleExportConversation(m.id)
+                          : undefined
+                      }
+                      onDistillToLoom={
+                        loomEnabled && !isStreaming && m.role === "assistant"
+                          ? () => handleDistillContentToLoom(m.content, activeSession?.title || "对话回复")
+                          : undefined
+                      }
+                    />
+                  </div>
+                )
+              )}
+
+            {activeLiveTurn && (
+              <div className="msg-row">
+                <MessageTimeline
+                  blocks={activeLiveTurn.blocks}
+                  providerLabel={getProviderLabel(activeLiveTurn.providerId)}
+                  isStreaming
+                  stage={activeLiveTurn.stage}
+                  stageLabel={activeLiveTurn.stageLabel}
+                  startedAt={activeLiveTurn.startedAt}
+                  usage={activeUsage}
+                  projectRoot={activeProject?.path ?? null}
+                  onOpenLocalFile={handleOpenLocalFile}
+                  onOpenWebUrl={handleOpenWebUrl}
+                />
+              </div>
+            )}
+
+            {pendingPermission && (
+              <div className="perm-card">
+                <div className="perm-title">
+                  <ShieldAlert size={16} />
+                  <span>需要你的确认：{pendingPermission.title}</span>
+                </div>
+                <div className="perm-summary">{pendingPermission.summary}</div>
+                <div className="perm-actions">
+                  {pendingPermission.options.map((opt) => (
+                    <button
+                      key={opt.optionId}
+                      className={opt.kind.startsWith("allow") ? "btn-primary" : "btn-ghost"}
+                      onClick={() => void handlePermissionDecision(opt.optionId)}
+                    >
+                      {opt.name}
+                    </button>
+                  ))}
+                  <button className="btn-ghost" onClick={() => void handlePermissionDecision(null)}>
+                    取消本次
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {sessionToast && <div className="draft-feedback">{sessionToast}</div>}
+            {errorText && <div className="error-banner">{errorText}</div>}
+            <div ref={chatEndRef} />
+          </div>
+        </div>
+
+        {showJumpBottom && (
+          <div className="jump-bottom-wrap">
+            <button type="button" className="jump-bottom-btn" onClick={scrollToBottomNow}>
+              <ArrowDown size={13} />
+              <span>实时流式输出中 · 回到底部</span>
+            </button>
+          </div>
+        )}
+      </>
+    );
+  }
 
   return (
     <div
@@ -1455,7 +1991,8 @@ export function App() {
           >
             <PanelLeft size={16} />
           </button>
-          {sidebarCollapsed && <span className="vl-window-divider" />}
+          <button type="button" className="vl-icon-button" title="返回上一页" disabled={!visits.before.length} onClick={() => travel(true)}><ChevronLeft size={16} /></button>
+          <button type="button" className="vl-icon-button" title="前进一页" disabled={!visits.after.length} onClick={() => travel(false)}><ChevronRight size={16} /></button>
         </div>
 
         <div className="vl-window-location">
@@ -1463,30 +2000,29 @@ export function App() {
             <span className="vl-window-title">
               {activeSession?.title || "新对话"}
             </span>
+          ) : navTab === "space" ? (
+            <nav className="vl-window-breadcrumbs" aria-label="文件位置">
+              <ol>
+                <li><button title={activeProject?.path} onClick={() => { recordVisit(); browseDirectory(""); }}>{activeProject?.name ?? "项目空间"}</button></li>
+                <li><ChevronRight size={13} /><button onClick={() => { recordVisit(); browseDirectory("", spaceCategory); }}>{SPACE_LABEL[spaceCategory]}</button></li>
+                {spaceLocation.path.split("/").filter(Boolean).map((part, index, parts) => (
+                  <li key={index}><ChevronRight size={13} />{index === parts.length - 1
+                    ? <span className="vl-bc-current" title={spaceLocation.path}>{part}</span>
+                    : <button onClick={() => { recordVisit(); browseDirectory(parts.slice(0, index + 1).join("/")); }}>{part}</button>}
+                  </li>
+                ))}
+              </ol>
+            </nav>
           ) : (
             <nav className="vl-window-breadcrumbs" aria-label="当前位置">
               <ol>
                 <li>
-                  <span>
-                    {navTab === "space"
-                      ? "项目空间"
-                      : navTab === "images"
-                        ? "图片创作"
-                        : navTab === "videos"
-                          ? "视频创作"
-                          : navTab === "schedules"
-                            ? "定时任务"
-                            : navTab === "usage"
-                              ? "用量与统计"
-                              : "脉络"}
-                  </span>
+                  <span>{NAV_LABEL[navTab]}</span>
                 </li>
                 <li>
                   <ChevronRight size={13} className="vl-bc-sep" />
                   <span className="vl-bc-current">
-                    {navTab === "space"
-                      ? activeProject?.name ?? "未选择项目"
-                      : navTab === "images" || navTab === "videos"
+                    {navTab === "images" || navTab === "videos"
                         ? previewMediaAsset?.name ?? activeMediaProvider.name
                         : navTab === "schedules"
                           ? scheduleView === "history"
@@ -1507,6 +2043,9 @@ export function App() {
         </div>
 
         <div className="vl-window-actions">
+          {navTab !== "chat" && activeProject && (
+            <button type="button" className="vl-icon-button" title="快捷对话" aria-expanded={quickVisible} onClick={() => setQuickOpen(v => !v)}><MessageSquare size={16} /></button>
+          )}
           {isMediaTab && !previewMediaAsset && (
             <div className="vl-media-chrome-group">
               {activeMediaProvider.presets.length > 1 && (
@@ -1758,7 +2297,10 @@ export function App() {
               setSearchQuery("");
             }}
             onPickProject={() => void handlePickProject()}
-            onSelectCategory={setSpaceCategory}
+            onSelectCategory={category => {
+              if (category !== spaceCategory || spaceLocation.path) recordVisit();
+              browseDirectory("", category);
+            }}
           />
         ) : isMediaTab ? (
           <MediaStudioSidebar
@@ -1772,7 +2314,7 @@ export function App() {
             previewAssetPath={previewMediaAsset?.path ?? null}
             onSelectProvider={handleSelectMediaProvider}
             onHibernateProvider={handleHibernateMediaProvider}
-            onSelectAsset={(entry) => setPreviewMediaAsset(entry)}
+            onSelectAsset={entry => { if (entry.path !== previewMediaAsset?.path) recordVisit(); setPreviewMediaAsset(entry); }}
             onAttachAssetToChat={(entry) => void handleAttachMediaAssetToChat(entry)}
             onPickProject={() => void handlePickProject()}
             onRefreshAssets={() => void refreshProjectMediaAssets()}
@@ -1801,7 +2343,7 @@ export function App() {
                 },
                 selection.loomId
               );
-              if (loomSelection.current === selection) await openLoomFile(selection.loomId, note.relativePath, "split", nextOv);
+              if (loomSelection.current === selection) await openLoomFile(selection.loomId, note.relativePath, "rich", nextOv);
             }}
             onDeleteNote={async (slug, relPath) => {
               const selection = loomSelection.current;
@@ -1821,10 +2363,12 @@ export function App() {
             activeView={scheduleView}
             selectedTaskId={selectedScheduleTaskId}
             onSelectView={(view) => {
+              if (view !== scheduleView || selectedScheduleTaskId) recordVisit();
               setScheduleView(view);
               setSelectedScheduleTaskId(null);
             }}
             onSelectTask={(taskId) => {
+              if (taskId !== selectedScheduleTaskId || scheduleView === "history") recordVisit();
               if (scheduleView === "history") setScheduleView("all");
               setSelectedScheduleTaskId(taskId);
             }}
@@ -1837,13 +2381,10 @@ export function App() {
         ) : navTab === "usage" ? (
           <UsageStatsSidebar
             activeTab={usageTab}
-            onSelectTab={setUsageTab}
+            onSelectTab={tab => { if (tab !== usageTab) recordVisit(); setUsageTab(tab); }}
             scope={usageScope}
-            onSelectScope={setUsageScope}
+            onSelectScope={scope => { if (scope !== usageScope) recordVisit(); setUsageScope(scope); }}
             activeProject={activeProject}
-            readyCliCount={usageCliReady}
-            totalCliCount={usageCliTotal}
-            totalTurns={usageTotalTurns}
           />
         ) : (
           <ConversationSidebar
@@ -1863,6 +2404,8 @@ export function App() {
             onRemoveProject={(id) => void handleRemoveProject(id)}
             onNewSession={() => void handleNewSession()}
             onSelectSession={(id) => {
+              if (id !== activeSessionId && navTab === "chat") recordVisit();
+              setMessageTarget(null);
               setActiveSessionId(id);
               setNavTab("chat");
             }}
@@ -1955,16 +2498,18 @@ export function App() {
               });
             }}
             onAttachAssetToChat={(entry) => void handleAttachMediaAssetToChat(entry)}
-            onOpenAssetInSpace={(filePath) => {
-              setPreviewMediaAsset(null);
-              setRequestedSpaceFilePath(filePath);
-              setNavTab("space");
-            }}
+            onOpenAssetInSpace={openSpaceFile}
             onWakePortal={wakePortal}
             onLoadingPortalIdsChange={setLoadingPortalIds}
           />
-          {isMediaTab ? null : navTab === "space" ? (
+          {visitedSpace && projectReady && (
+            <div className="vl-preserved-page" hidden={navTab !== "space"}>
             <SpaceView
+              key={activeProjectId}
+              active={navTab === "space"}
+              onLocationChange={handleSpaceLocation}
+              onNavigationCancelled={cancelSpaceNavigation}
+              directoryRequest={directoryRequest}
               project={activeProject}
               category={spaceCategory}
               requestedFilePath={requestedSpaceFilePath}
@@ -1977,16 +2522,12 @@ export function App() {
               onAttachEntryToChat={(entry) => void handleAttachMediaAssetToChat(entry)}
               onCategoryCountsChange={setSpaceCategoryCounts}
               onPickProject={() => void handlePickProject()}
-              onAskAiInChat={(prompt, filePath) => {
-                setInput(prompt);
-                setNavTab("chat");
-                if (filePath) {
-                  setShowRightPane(true);
-                  setRequestedFilePath(filePath);
-                }
-              }}
+              onAskAiInChat={(prompt, filePath) => askHere(prompt, projectReference(filePath))}
+              onOpenFullChat={moveToChat}
             />
-          ) : navTab === "schedules" ? (
+            </div>
+          )}
+          {navTab === "schedules" && (
             <SchedulesView
               project={activeProject}
               providers={providers}
@@ -2013,8 +2554,19 @@ export function App() {
                 handleDistillContentToLoom(output, `定时任务「${taskName}」运行产出`)
               }
             />
-          ) : navTab === "loom" ? (
+          )}
+          {visitedLoom && (
+            <div className="vl-preserved-page" hidden={navTab !== "loom"}>
             <ContextLoomView
+              drafts={thisProjectDrafts}
+              onReviewDraft={draft => handleOpenLocalFile(draft.filePath)}
+              onAskHere={prompt => {
+                const path = loomDocument?.path;
+                const reference: PromptAttachment | undefined = path && activeLoomProfile
+                  ? { id: "loom:" + path, kind: "loom_note", path, relativePath: loomSelectedFile, name: loomOverview?.notes.find(n => n.relativePath === loomSelectedFile)?.title ?? loomSelectedFile }
+                  : undefined;
+                askHere(prompt, reference, activeLoomProfile?.name);
+              }}
               key={JSON.stringify([activeLoomProfile?.id, loomSelectedFile])}
               enabled={loomEnabled}
               activeProject={activeProject}
@@ -2036,283 +2588,73 @@ export function App() {
               }}
               onAskAiToTidyLoom={(prompt, autoSend) => void handleLoomDrivePrompt(prompt, autoSend)}
             />
-          ) : navTab === "usage" ? (
+            </div>
+          )}
+          {navTab === "usage" && (
             <UsageStatsView
               activeTab={usageTab}
               scope={usageScope}
               activeProject={activeProject}
               providers={providers}
-              onCliSummaryChange={(ready, total) => {
-                setUsageCliReady(ready);
-                setUsageCliTotal(total);
-              }}
-              onTurnsChange={setUsageTotalTurns}
             />
-          ) : messages.length === 0 && !isStreaming ? (
+          )}
+          {navTab === "chat" && (messages.length === 0 && !isStreaming ? (
             <div className="chat-hero-stage">
               <div className="chat-hero-stack">
                 <div className="empty-state hero">
-                  <h2>借各家之风，织你自己的工作台</h2>
-                  <p>
-                    {activeProject
-                      ? `当前项目：${activeProject.name}`
-                      : "先在左侧打开任意本地文件夹，即可在 Antigravity / Codex / Claude / Gemini 之间自由切换协作。"}
-                  </p>
-                  {!activeProject && (
-                    <button className="btn-primary" onClick={() => void handlePickProject()}>
+                  <h2>今天想推进什么？</h2>
+                  <div className="vl-context-sources">
+                    <label title={activeProject?.path ?? "选择本地项目"}>
                       <FolderOpen size={14} />
-                      选择本地项目文件夹
-                    </button>
-                  )}
+                      <select aria-label="当前项目" value={activeProjectId ?? ""} onChange={e => {
+                        if (e.target.value === "choose") void handlePickProject();
+                        else if (e.target.value) { setActiveProjectId(e.target.value); setSearchQuery(""); }
+                      }}>
+                        {!activeProject && <option value="">选择项目</option>}
+                        {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+                        <option value="choose">打开项目文件夹…</option>
+                      </select>
+                    </label>
+                    {loomEnabled && activeLoomProfile && (
+                      <button title="打开当前脉络" onClick={() => setNavTab("loom")}><Layers size={14} />{activeLoomProfile.name}</button>
+                    )}
+                  </div>
                 </div>
 
                 {sessionToast && <div className="draft-feedback">{sessionToast}</div>}
                 {errorText && <div className="error-banner">{errorText}</div>}
 
-                <Composer
-                  variant="hero"
-                  value={input}
-                  onChange={setInput}
-                  attachments={attachments}
-                  onChangeAttachments={setAttachments}
-                  projectRoot={activeProject?.path ?? null}
-                  projectName={activeProject?.name ?? null}
-                  loomEnabled={loomEnabled}
-                  loomOverview={loomOverview}
-                  availableCommands={activeSessionId ? commandsBySession[activeSessionId] ?? [] : []}
-                  skills={skills}
-                  providers={providers}
-                  providerId={currentProviderId}
-                  config={currentProviderConfig}
-                  selectedModelId={currentModelId}
-                  selectedThoughtLevel={currentThoughtLevel}
-                  loadingConfig={loadingConfig}
-                  isStreaming={isStreaming}
-                  enterKeyMode={preferences.enterKeyMode}
-                  onSelectProvider={(id) => void handleSelectProvider(id)}
-                  onSelectModel={(modelId) => void handleSelectModel(modelId)}
-                  onSelectThoughtLevel={(level) => void handleSelectThoughtLevel(level)}
-                  onSend={() => void handleSend()}
-                  onCancel={() => activeSessionId && void window.veloom.chat.cancel(activeSessionId)}
-                />
+                {renderComposer(false, true)}
               </div>
             </div>
           ) : (
             <>
-              <div className="chat-scroll" ref={chatScrollRef} onScroll={handleChatScroll}>
-                <div className="chat-container">
-                  {messages.map((m) =>
-                    m.role === "user" ? (
-                        <div className="msg-row user" key={m.id}>
-                          {editingUserMsgId === m.id ? (
-                            <div className="msg-user-edit-box">
-                              <textarea
-                                className="msg-user-edit-textarea"
-                                value={editingUserMsgText}
-                                onChange={(e) => setEditingUserMsgText(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.nativeEvent.isComposing) return;
-                                  if (e.key === "Enter" && !e.shiftKey) {
-                                    e.preventDefault();
-                                    void handleEditResend(m.id);
-                                  } else if (e.key === "Escape") {
-                                    setEditingUserMsgId(null);
-                                  }
-                                }}
-                                autoFocus
-                              />
-                              <div className="msg-user-edit-actions">
-                                <button
-                                  type="button"
-                                  className="btn-ghost mm-tool-btn"
-                                  onClick={() => setEditingUserMsgId(null)}
-                                >
-                                  取消
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-primary mm-tool-btn"
-                                  disabled={!editingUserMsgText.trim() || isStreaming}
-                                  onClick={() => void handleEditResend(m.id)}
-                                >
-                                  保存并重发
-                                </button>
-                              </div>
-                            </div>
-                          ) : (
-                            <>
-                              {m.attachments && m.attachments.length > 0 && (
-                                <div className="msg-user-attachments">
-                                  {m.attachments.map((att) => (
-                                    <div className="msg-user-att-chip" key={att.id}>
-                                      {att.kind === "image" && att.dataBase64 ? (
-                                        <img
-                                          className="msg-user-att-img"
-                                          src={`data:${att.mimeType || "image/png"};base64,${att.dataBase64}`}
-                                          alt={att.name}
-                                        />
-                                      ) : att.kind === "loom_note" ? (
-                                        <Layers size={12} />
-                                      ) : (
-                                        <FileText size={12} />
-                                      )}
-                                      <span>{att.name}</span>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                              {m.content && <div className="msg-bubble-user">{m.content}</div>}
-                              <div className="msg-actions-bar user-side">
-                                {m.content && (
-                                  <button
-                                    type="button"
-                                    className="msg-action-btn"
-                                    onClick={() => {
-                                      void navigator.clipboard?.writeText(m.content).then(() => {
-                                        setCopiedUserMsgId(m.id);
-                                        setTimeout(() => setCopiedUserMsgId(null), 1400);
-                                      });
-                                    }}
-                                  >
-                                    {copiedUserMsgId === m.id ? <Check size={12} /> : <Copy size={12} />}
-                                    <span>{copiedUserMsgId === m.id ? "已复制" : "复制"}</span>
-                                  </button>
-                                )}
-                                {!isStreaming && (
-                                  <button
-                                    type="button"
-                                    className="msg-action-btn"
-                                    onClick={() => {
-                                      setEditingUserMsgId(m.id);
-                                      setEditingUserMsgText(m.content);
-                                    }}
-                                  >
-                                    <Pencil size={12} />
-                                    <span>编辑重发</span>
-                                  </button>
-                                )}
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="msg-row" key={m.id}>
-                          <MessageTimeline
-                            blocks={getRenderableBlocks(m)}
-                            providerLabel={m.role === "system" ? "上下文摘要" : getProviderLabel(m.providerId)}
-                            projectRoot={activeProject?.path ?? null}
-                            onOpenLocalFile={handleOpenLocalFile}
-                            onOpenWebUrl={handleOpenWebUrl}
-                            onOpenInSpace={(filePath) => {
-                              setRequestedSpaceFilePath(filePath);
-                              setNavTab("space");
-                            }}
-                            onRegenerate={
-                              !isStreaming && m.role === "assistant" ? () => void handleRegenerate(m.id) : undefined
-                            }
-                            onExportToSpace={
-                              !isStreaming && m.role === "assistant"
-                                ? () => void handleExportConversation(m.id)
-                                : undefined
-                            }
-                            onDistillToLoom={
-                              loomEnabled && !isStreaming && m.role === "assistant"
-                                ? () => handleDistillContentToLoom(m.content, activeSession?.title || "对话回复")
-                                : undefined
-                            }
-                          />
-                        </div>
-                      )
-                    )}
-
-                  {activeLiveTurn && (
-                    <div className="msg-row">
-                      <MessageTimeline
-                        blocks={activeLiveTurn.blocks}
-                        providerLabel={getProviderLabel(activeLiveTurn.providerId)}
-                        isStreaming
-                        stage={activeLiveTurn.stage}
-                        stageLabel={activeLiveTurn.stageLabel}
-                        startedAt={activeLiveTurn.startedAt}
-                        usage={activeUsage}
-                        projectRoot={activeProject?.path ?? null}
-                        onOpenLocalFile={handleOpenLocalFile}
-                        onOpenWebUrl={handleOpenWebUrl}
-                      />
-                    </div>
-                  )}
-
-                  {pendingPermission && (
-                    <div className="perm-card">
-                      <div className="perm-title">
-                        <ShieldAlert size={16} />
-                        <span>需要你的确认：{pendingPermission.title}</span>
-                      </div>
-                      <div className="perm-summary">{pendingPermission.summary}</div>
-                      <div className="perm-actions">
-                        {pendingPermission.options.map((opt) => (
-                          <button
-                            key={opt.optionId}
-                            className={opt.kind.startsWith("allow") ? "btn-primary" : "btn-ghost"}
-                            onClick={() => void handlePermissionDecision(opt.optionId)}
-                          >
-                            {opt.name}
-                          </button>
-                        ))}
-                        <button className="btn-ghost" onClick={() => void handlePermissionDecision(null)}>
-                          取消本次
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {sessionToast && <div className="draft-feedback">{sessionToast}</div>}
-                  {errorText && <div className="error-banner">{errorText}</div>}
-                  <div ref={chatEndRef} />
-                </div>
-              </div>
-
-              {showJumpBottom && (
-                <div className="jump-bottom-wrap">
-                  <button type="button" className="jump-bottom-btn" onClick={scrollToBottomNow}>
-                    <ArrowDown size={13} />
-                    <span>实时流式输出中 · 回到底部</span>
-                  </button>
-                </div>
-              )}
-
-              <Composer
-                value={input}
-                onChange={setInput}
-                attachments={attachments}
-                onChangeAttachments={setAttachments}
-                projectRoot={activeProject?.path ?? null}
-                projectName={activeProject?.name ?? null}
-                loomEnabled={loomEnabled}
-                loomOverview={loomOverview}
-                availableCommands={activeSessionId ? commandsBySession[activeSessionId] ?? [] : []}
-                skills={skills}
-                providers={providers}
-                providerId={currentProviderId}
-                config={currentProviderConfig}
-                selectedModelId={currentModelId}
-                selectedThoughtLevel={currentThoughtLevel}
-                loadingConfig={loadingConfig}
-                isStreaming={isStreaming}
-                enterKeyMode={preferences.enterKeyMode}
-                onSelectProvider={(id) => void handleSelectProvider(id)}
-                onSelectModel={(modelId) => void handleSelectModel(modelId)}
-                onSelectThoughtLevel={(level) => void handleSelectThoughtLevel(level)}
-                onSend={() => void handleSend()}
-                onCancel={() => activeSessionId && void window.veloom.chat.cancel(activeSessionId)}
-              />
+              {renderTimeline()}
+              {renderComposer(false)}
             </>
-          )}
+          ))}
         </main>
 
-        {navTab === "chat" && (
-          <>
-            {rightbarDocked && (
+        {quickVisible && (
+          <aside className={quickDocked ? "vl-quick-panel is-pinned" : "vl-quick-panel"} aria-label="快捷对话">
+            <header className="vl-quick-header">
+              <MessageSquare size={15} />
+              <strong>{activeSession?.title || "快捷对话"}</strong>
+              <button type="button" className="vl-icon-button" title={quickPinned ? "取消固定" : "固定到右侧"} aria-pressed={quickPinned} onClick={() => setQuickPinned(v => !v)}>{quickPinned ? <PinOff size={14} /> : <Pin size={14} />}</button>
+              <button type="button" className="vl-icon-button" title="在完整对话中打开" onClick={expandQuickChat}><Expand size={14} /></button>
+              <button type="button" className="vl-icon-button" title="收起快捷对话" onClick={() => setQuickOpen(false)}><X size={15} /></button>
+            </header>
+            {renderTimeline()}
+            {!!quickSources.length && <div className="vl-quick-sources" aria-label="本次询问的来源">
+              {quickSources.map(source => <div className="vl-quick-source" key={source.label}>
+                <details><summary title={source.label}><FileText size={13} />{source.label}</summary><p>{source.text}</p></details>
+                <button type="button" className="vl-icon-button" title={"移除引用 " + source.label} onClick={() => setQuickSources(previous => previous.filter(s => s !== source))}><X size={12} /></button>
+              </div>)}
+            </div>}
+            {renderComposer(true)}
+          </aside>
+        )}
+            {(rightbarDocked || quickDocked) && (
               <div
                 className="vl-sidebar-divider"
                 data-side="right"
@@ -2320,7 +2662,10 @@ export function App() {
                 onMouseDown={(e) => startResize("right", e.clientX)}
               />
             )}
-            <RightWorkbenchPane
+            {projectReady && <RightWorkbenchPane
+              key={activeProjectId || "no-project"}
+              initialState={activeProjectId ? rightTabsByProject.current.get(activeProjectId) : undefined}
+              onTabsChange={saveRightTabs}
               visible={rightbarVisible}
               projectRoot={activeProject?.path ?? null}
               projectName={activeProject?.name ?? null}
@@ -2338,16 +2683,17 @@ export function App() {
               requestedWebUrl={requestedWebUrl}
               onConsumeRequestedWebUrl={() => setRequestedWebUrl(null)}
               fileChangedSignal={fileChangedSignal}
-              fullscreen={rightFullscreen}
+              fullscreen={rightbarFullscreen}
               onToggleFullscreen={() => setRightFullscreen((v) => !v)}
               onCollapse={() => {
                 setRightFullscreen(false);
                 setShowRightPane(false);
               }}
-              drafts={drafts}
+              drafts={thisProjectDrafts}
               onRefreshDrafts={refreshDrafts}
-              onAskAiForSelection={(prompt) => {
-                setInput(prompt);
+              onAskAiForSelection={(prompt, reference) => {
+                moveToChat(prompt);
+                setAttachments(previous => addReference(previous, reference));
                 if (rightFullscreen) setRightFullscreen(false);
               }}
               onAttachFileToChat={(att) => {
@@ -2360,19 +2706,16 @@ export function App() {
                 setAttachments((prev) => [...prev, att]);
                 if (rightFullscreen) setRightFullscreen(false);
               }}
-              onOpenInSpace={(filePath) => {
-                setRequestedSpaceFilePath(filePath);
-                setNavTab("space");
-              }}
-            />
-          </>
-        )}
+              onOpenInSpace={openSpaceFile}
+            />}
       </section>
 
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         projectId={activeProjectId}
+        projectName={activeProject?.name}
+        loomName={loomEnabled ? activeLoomProfile?.name : undefined}
         theme={theme}
         actions={
           [
@@ -2450,7 +2793,7 @@ export function App() {
             },
           ] satisfies PaletteAction[]
         }
-        onOpenSearchItem={(item) => void handleOpenSearchItem(item)}
+        onOpenSearchItem={(item, query) => void handleOpenSearchItem(item, query)}
       />
 
       <SettingsModal

@@ -87,6 +87,7 @@ export function MediaStudioSidebar({
                 type="button"
                 className="ms-provider-row"
                 aria-current={isCurrent ? "page" : undefined}
+                title={provider.subtitle}
                 onClick={() => onSelectProvider(provider.id)}
               >
                 <span className="ms-provider-badge" data-vendor={provider.vendor}>
@@ -94,7 +95,7 @@ export function MediaStudioSidebar({
                 </span>
                 <span className="ms-provider-copy">
                   <strong className="ms-provider-name">{provider.name}</strong>
-                  <span className="ms-provider-sub">{provider.subtitle}</span>
+                  <span className="ms-provider-sub">{isLoading ? "加载中" : isMounted ? "运行中" : "待唤醒"}</span>
                 </span>
                 <span className="ms-provider-status">
                   {isLoading ? (
@@ -157,7 +158,7 @@ export function MediaStudioSidebar({
               <div className="ms-asset-empty">
                 {isImage ? <ImageIcon size={16} /> : <Film size={16} />}
                 <span>
-                  暂无本地{heading}文件。在右侧官方入口生成并下载后会自动归档到这里。
+                  暂无项目{heading}。
                 </span>
               </div>
             ) : (
@@ -182,7 +183,7 @@ export function MediaStudioSidebar({
                         {isImg ? (
                           <img
                             src={buildLocalMediaUrl(project.path, entry.path)}
-                            alt={entry.name}
+                            alt=""
                             loading="lazy"
                           />
                         ) : (
@@ -225,9 +226,6 @@ export function MediaStudioSidebar({
         </div>
       )}
 
-      <p className="vl-sidebar-note">
-        直连官方 HTTPS 入口，复用已有订阅额度；切回对话时自动后台保活不中断任务。
-      </p>
     </aside>
   );
 }

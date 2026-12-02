@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { createDefaultMindMap } from "../../../shared/src/mindmap.js";
 import type { FileEntry, PromptAttachment } from "../../../shared/src/types.js";
+import { FileActionMenu, FileMenuButton, type FileMenuAnchor, type FileMenuItem } from "./FileActionMenu.js";
 
 interface WorkspaceFileTreeProps {
   projectRoot: string | null;
@@ -43,8 +44,7 @@ interface WorkspaceFileTreeProps {
 
 interface ContextMenuState {
   entry: FileEntry;
-  x: number;
-  y: number;
+  anchor: FileMenuAnchor;
 }
 
 const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"]);
@@ -147,6 +147,7 @@ export function WorkspaceFileTree({
   const [searchFocusIdx, setSearchFocusIdx] = useState(0);
   const [allFiles, setAllFiles] = useState<FileEntry[]>([]);
   const [loadingSearch, setLoadingSearch] = useState(false);
+  const [searchRevision, setSearchRevision] = useState(0);
 
   const [creatingState, setCreatingState] = useState<{
     kind: "markdown" | "mindmap" | "folder";
@@ -158,6 +159,7 @@ export function WorkspaceFileTree({
   const [renamingEntry, setRenamingEntry] = useState<FileEntry | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const renameFinished = useRef(false);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
@@ -272,28 +274,12 @@ export function WorkspaceFileTree({
     return () => {
       cancelled = true;
     };
-  }, [showSearch, projectRoot, showHidden]);
-
-  // Dismiss context menu on outside click / Escape
-  useEffect(() => {
-    if (!contextMenu) return;
-    const close = () => setContextMenu(null);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setContextMenu(null);
-    };
-    window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("resize", close);
-    return () => {
-      window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("resize", close);
-    };
-  }, [contextMenu]);
+  }, [showSearch, projectRoot, showHidden, searchRevision]);
 
   // Focus & select stem when inline rename starts
   useEffect(() => {
     if (!renamingEntry) return;
+    renameFinished.current = false;
     const input = renameInputRef.current;
     if (!input) return;
     input.focus();
@@ -352,6 +338,7 @@ export function WorkspaceFileTree({
     if (kind === "folder") {
       const targetDir = `${normParent}/${safe}`;
       await window.veloom.files.createDir(targetDir, projectRoot);
+      setSearchRevision((value) => value + 1);
       setCreatingState(null);
       setNewItemName("");
       setExpandedDirs((prev) => ({ ...prev, [parentDir]: true }));
@@ -366,6 +353,7 @@ export function WorkspaceFileTree({
       const title = fileName.replace(/\.md$/i, "");
       const content = `# ${title}\n\n`;
       await window.veloom.files.createText(fullPath, projectRoot, content);
+      setSearchRevision((value) => value + 1);
       setCreatingState(null);
       setNewItemName("");
       if (parentDir !== projectRoot) {
@@ -392,6 +380,7 @@ export function WorkspaceFileTree({
     const title = fileName.replace(/\.mindmap\.json$/i, "");
     const rawJson = JSON.stringify(createDefaultMindMap(title), null, 2);
     await window.veloom.files.createText(fullPath, projectRoot, rawJson);
+    setSearchRevision((value) => value + 1);
     setCreatingState(null);
     setNewItemName("");
     if (parentDir !== projectRoot) {
@@ -405,11 +394,12 @@ export function WorkspaceFileTree({
       isDirectory: false,
       size: rawJson.length,
       ext: ".json",
-    });
+    }, "edit");
   }
 
   async function handleCommitRename() {
-    if (!projectRoot || !renamingEntry) return;
+    if (!projectRoot || !renamingEntry || renameFinished.current) return;
+    renameFinished.current = true;
     const trimmed = renameDraft.trim();
     const target = renamingEntry;
     setRenamingEntry(null);
@@ -417,6 +407,7 @@ export function WorkspaceFileTree({
     try {
       const res = await window.veloom.files.renameItem(target.path, trimmed, projectRoot);
       if (res.ok) {
+        setSearchRevision((value) => value + 1);
         const parent = getParentDir(target.path);
         await loadDir(parent, showHidden);
         if (target.isDirectory && expandedDirs[target.path]) {
@@ -443,6 +434,7 @@ export function WorkspaceFileTree({
     try {
       const res = await window.veloom.files.deleteItem(entry.path, projectRoot);
       if (res.ok) {
+        setSearchRevision((value) => value + 1);
         const parent = getParentDir(entry.path);
         await loadDir(parent, showHidden);
         onFileDeleted?.(entry.path, entry.isDirectory);
@@ -457,6 +449,7 @@ export function WorkspaceFileTree({
     if (!projectRoot) return;
     const res = await window.veloom.files.importFiles(targetDir, projectRoot);
     if (res.imported.length > 0) {
+      setSearchRevision((value) => value + 1);
       if (targetDir !== projectRoot) {
         setExpandedDirs((prev) => ({ ...prev, [targetDir]: true }));
       }
@@ -465,12 +458,10 @@ export function WorkspaceFileTree({
     }
   }
 
-  function openMenuAt(entry: FileEntry, clientX: number, clientY: number) {
-    const menuWidth = 204;
-    const menuHeight = entry.isDirectory ? 276 : 252;
-    const x = Math.min(clientX, Math.max(8, window.innerWidth - menuWidth - 10));
-    const y = Math.min(clientY, Math.max(8, window.innerHeight - menuHeight - 10));
-    setContextMenu({ entry, x, y });
+  function openMenuAt(entry: FileEntry, event: React.MouseEvent<HTMLElement>) {
+    event.preventDefault();
+    const trigger = event.currentTarget.querySelector<HTMLElement>(".rft-row-more") ?? event.currentTarget;
+    setContextMenu({ entry, anchor: { trigger, point: { x: event.clientX, y: event.clientY } } });
   }
 
   const searchHits = useMemo(() => {
@@ -501,6 +492,30 @@ export function WorkspaceFileTree({
 
   const rootEntries = childrenByDir[projectRoot] ?? [];
 
+  function renameInput(entry: FileEntry) {
+    return <input ref={renameInputRef} className="rft-rename-input" aria-label={`重命名 ${entry.name}`}
+      value={renameDraft} onChange={(event) => setRenameDraft(event.target.value)}
+      onBlur={() => void handleCommitRename()}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          void handleCommitRename();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          renameFinished.current = true;
+          setRenamingEntry(null);
+        }
+      }} />;
+  }
+
+  function moreButton(entry: FileEntry) {
+    return <button type="button" className="rft-row-more" aria-haspopup="menu"
+      aria-expanded={contextMenu?.entry.path === entry.path} aria-label={`${entry.name} 更多操作`} title="更多操作"
+      onClick={(event) => setContextMenu(contextMenu?.entry.path === entry.path ? null : { entry, anchor: { trigger: event.currentTarget } })}>
+      <MoreHorizontal size={14} />
+    </button>;
+  }
+
   function renderNodes(entries: FileEntry[], depth: number): React.ReactNode {
     return entries.map((entry) => {
       const isExpanded = Boolean(expandedDirs[entry.path]);
@@ -524,22 +539,7 @@ export function WorkspaceFileTree({
               <span className="rft-icon">
                 <FileIcon entry={entry} expanded={isExpanded} />
               </span>
-              <input
-                ref={renameInputRef}
-                className="rft-rename-input"
-                value={renameDraft}
-                onChange={(e) => setRenameDraft(e.target.value)}
-                onBlur={() => void handleCommitRename()}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void handleCommitRename();
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    setRenamingEntry(null);
-                  }
-                }}
-              />
+              {renameInput(entry)}
             </div>
           ) : (
             <div
@@ -547,8 +547,7 @@ export function WorkspaceFileTree({
                 contextMenu?.entry.path === entry.path ? "menu-open" : ""
               }`}
               onContextMenu={(e) => {
-                e.preventDefault();
-                openMenuAt(entry, e.clientX, e.clientY);
+                openMenuAt(entry, e);
               }}
             >
               <button
@@ -577,19 +576,7 @@ export function WorkspaceFileTree({
                 <span className="rft-name">{entry.name}</span>
               </button>
 
-              <button
-                type="button"
-                className="rft-row-more"
-                aria-label={`${entry.name} 更多操作`}
-                title="更多操作（右键亦可打开）"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  openMenuAt(entry, rect.right - 180, rect.bottom + 4);
-                }}
-              >
-                <MoreHorizontal size={13} />
-              </button>
+              {moreButton(entry)}
             </div>
           )}
 
@@ -611,90 +598,61 @@ export function WorkspaceFileTree({
     });
   }
 
+  const rootPath = projectRoot;
+  function creationActions(directory: FileEntry | null): FileMenuItem[] {
+    return [
+      { label: "新建 Markdown 文档", icon: <FilePlus2 size={14} />, run: () => startCreate("markdown", directory) },
+      { label: "新建思维导图", icon: <GitBranch size={14} />, run: () => startCreate("mindmap", directory) },
+      { label: "新建文件夹", icon: <FolderPlus size={14} />, run: () => startCreate("folder", directory) },
+      { label: "导入本地文件…", icon: <Upload size={14} />, run: () => void handleImportFiles(directory?.path ?? rootPath) },
+    ];
+  }
+
+  const directoryActions: FileMenuItem[] = [
+    ...creationActions(null),
+    null,
+    { label: "显示隐藏文件", icon: showHidden ? <Eye size={14} /> : <EyeOff size={14} />, checked: showHidden,
+      run: () => setShowHidden((value) => !value) },
+    { label: "折叠全部目录", icon: <ChevronsDownUp size={14} />, disabled: !hasExpandedDirs, run: () => setExpandedDirs({}) },
+    { label: "在访达中打开根目录", icon: <FolderOpen size={14} />, run: () => void window.veloom.files.revealInFinder(rootPath, rootPath) },
+  ];
+
+  function entryActions(entry: FileEntry): FileMenuItem[] {
+    const actions: FileMenuItem[] = entry.isDirectory ? creationActions(entry) : [
+      { label: "在标签页打开", icon: <FileText size={14} />, run: () => onOpenFile(entry) },
+      ...(onOpenInSpace ? [{ label: "在空间中打开", icon: <Maximize2 size={14} />, run: () => onOpenInSpace(entry.path) }] : []),
+      ...(onAttachFileToChat ? [{ label: "引用到当前对话", icon: <AtSign size={14} />, run: () => {
+        onAttachFileToChat({ id: crypto.randomUUID(), kind: "file", name: entry.name, path: entry.path, relativePath: entry.relativePath });
+        showToast(`已引用到对话：${entry.name}`);
+      } }] : []),
+    ];
+    return [...actions, null,
+      { label: "重命名", icon: <Pencil size={14} />, run: () => { setRenamingEntry(entry); setRenameDraft(entry.name); } },
+      { label: "复制相对路径", icon: <Copy size={14} />,
+        run: () => void navigator.clipboard?.writeText(entry.relativePath).then(() => showToast("已复制相对路径")) },
+      { label: "在访达中显示", icon: <FolderOpen size={14} />, run: () => void window.veloom.files.revealInFinder(entry.path, rootPath) },
+      null,
+      { label: "移至废纸篓", icon: <Trash2 size={14} />, danger: true, run: () => void handleDeleteEntry(entry) },
+    ];
+  }
+
   return (
     <div className="rft-root">
-      <div className="rft-toolbar">
+      <div className="rft-toolbar" role="toolbar" aria-label="本地文件工具栏">
         <span className="rft-root-label" title={projectRoot}>
-          {projectName || projectRoot.split("/").pop() || "项目目录"}
+          <FolderOpen size={14} />
+          <span>{projectName || projectRoot.split("/").pop() || "项目目录"}</span>
         </span>
         <div className="rft-toolbar-actions">
-          <button
-            type="button"
-            className={`icon-btn-sm ${showSearch ? "active" : ""}`}
-            title="搜索工作区文件"
-            onClick={() => {
-              setShowSearch((v) => !v);
-              if (showSearch) setSearchQuery("");
-            }}
-          >
-            <Search size={13} />
+          <button type="button" className="icon-btn-sm" title="刷新目录树" aria-label="刷新目录树" onClick={() => void refreshTree()}>
+            <RefreshCw size={14} />
           </button>
-          <button
-            type="button"
-            className={`icon-btn-sm ${showHidden ? "active" : ""}`}
-            title={showHidden ? "隐藏以 . 开头的隐藏项" : "显示以 . 开头的隐藏项"}
-            onClick={() => setShowHidden((v) => !v)}
-          >
-            {showHidden ? <Eye size={13} /> : <EyeOff size={13} />}
+          <button type="button" className={`icon-btn-sm ${showSearch ? "active" : ""}`} title="搜索工作区文件"
+            aria-label="搜索工作区文件" aria-expanded={showSearch}
+            onClick={() => { setShowSearch((value) => !value); if (showSearch) setSearchQuery(""); }}>
+            <Search size={14} />
           </button>
-          {hasExpandedDirs && (
-            <button
-              type="button"
-              className="icon-btn-sm"
-              title="折叠全部已展开目录"
-              onClick={() => setExpandedDirs({})}
-            >
-              <ChevronsDownUp size={13} />
-            </button>
-          )}
-          <button
-            type="button"
-            className="icon-btn-sm"
-            title="在根目录新建 Markdown 文档"
-            onClick={() => startCreate("markdown")}
-          >
-            <FilePlus2 size={13} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn-sm"
-            title="在根目录新建思维导图"
-            onClick={() => startCreate("mindmap")}
-          >
-            <GitBranch size={13} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn-sm"
-            title="在根目录新建文件夹"
-            onClick={() => startCreate("folder")}
-          >
-            <FolderPlus size={13} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn-sm"
-            title="导入本地文件到根目录"
-            onClick={() => void handleImportFiles(projectRoot)}
-          >
-            <Upload size={13} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn-sm"
-            title="在访达中打开根目录"
-            onClick={() => void window.veloom.files.revealInFinder(projectRoot, projectRoot)}
-          >
-            <FolderOpen size={13} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn-sm"
-            title="刷新目录树"
-            onClick={() => void refreshTree()}
-          >
-            <RefreshCw size={13} />
-          </button>
+          <FileMenuButton label="更多目录操作" className="icon-btn-sm" items={directoryActions} />
         </div>
       </div>
 
@@ -703,7 +661,7 @@ export function WorkspaceFileTree({
           <Search size={13} className="rft-search-ico" />
           <input
             className="rft-search-input"
-            placeholder="搜索文件名或相对路径（↑↓ 导航，Enter 打开）…"
+            placeholder="搜索文件名或路径" aria-label="搜索文件名或路径"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -798,210 +756,37 @@ export function WorkspaceFileTree({
           ) : (
             <>
               <div className="rft-search-count">找到 {searchHits.length} 个匹配文件</div>
-              {searchHits.map((f, idx) => (
-                <button
-                  key={f.path}
-                  type="button"
-                  className={`rft-search-row ${
-                    activeFilePath === f.path || idx === searchFocusIdx ? "active" : ""
-                  }`}
-                  onMouseEnter={() => setSearchFocusIdx(idx)}
-                  onClick={() => onOpenFile(f)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    openMenuAt(f, e.clientX, e.clientY);
-                  }}
-                  title={f.relativePath}
-                >
-                  <span className="rft-icon">
-                    <FileIcon entry={f} />
-                  </span>
-                  <span className="rft-search-texts">
-                    <span className="rft-name">{highlightMatch(f.name, searchQuery.trim())}</span>
-                    <span className="rft-rel">
-                      {highlightMatch(f.relativePath, searchQuery.trim())}
-                    </span>
-                  </span>
-                </button>
+              {searchHits.map((entry, idx) => (
+                <div key={entry.path} className="rft-row-wrap" onContextMenu={(event) => openMenuAt(entry, event)}>
+                  {renamingEntry?.path === entry.path ? renameInput(entry) : (
+                    <>
+                      <button type="button" className={`rft-search-row ${activeFilePath === entry.path || idx === searchFocusIdx ? "active" : ""}`}
+                        title={entry.relativePath} onMouseEnter={() => setSearchFocusIdx(idx)} onClick={() => onOpenFile(entry)}>
+                        <span className="rft-icon"><FileIcon entry={entry} /></span>
+                        <span className="rft-search-texts">
+                          <span className="rft-name">{highlightMatch(entry.name, searchQuery.trim())}</span>
+                          <span className="rft-rel">{highlightMatch(entry.relativePath, searchQuery.trim())}</span>
+                        </span>
+                      </button>
+                      {moreButton(entry)}
+                    </>
+                  )}
+                </div>
               ))}
             </>
           )
         ) : loadingDirs[projectRoot] && rootEntries.length === 0 ? (
           <div className="rft-sub-note">读取目录中…</div>
         ) : rootEntries.length === 0 ? (
-          <div className="rft-sub-note">空目录（可点击上方图标新建文档、脑图或文件夹）</div>
+          <div className="rft-sub-note">目录为空</div>
         ) : (
           renderNodes(rootEntries, 0)
         )}
       </div>
 
-      {/* Floating File/Folder Context Menu */}
       {contextMenu && (
-        <div
-          className="vl-menu rft-ctx-menu"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          {contextMenu.entry.isDirectory ? (
-            <>
-              <button
-                type="button"
-                className="vl-menu-item"
-                onClick={() => {
-                  const target = contextMenu.entry;
-                  setContextMenu(null);
-                  startCreate("markdown", target);
-                }}
-              >
-                <FilePlus2 size={13} />
-                <span className="vl-menu-item-text">在此新建 Markdown</span>
-              </button>
-              <button
-                type="button"
-                className="vl-menu-item"
-                onClick={() => {
-                  const target = contextMenu.entry;
-                  setContextMenu(null);
-                  startCreate("mindmap", target);
-                }}
-              >
-                <GitBranch size={13} />
-                <span className="vl-menu-item-text">在此新建思维导图</span>
-              </button>
-              <button
-                type="button"
-                className="vl-menu-item"
-                onClick={() => {
-                  const target = contextMenu.entry;
-                  setContextMenu(null);
-                  startCreate("folder", target);
-                }}
-              >
-                <FolderPlus size={13} />
-                <span className="vl-menu-item-text">在此新建子文件夹</span>
-              </button>
-              <button
-                type="button"
-                className="vl-menu-item"
-                onClick={() => {
-                  const target = contextMenu.entry;
-                  setContextMenu(null);
-                  void handleImportFiles(target.path);
-                }}
-              >
-                <Upload size={13} />
-                <span className="vl-menu-item-text">导入文件到此目录</span>
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="vl-menu-item"
-                onClick={() => {
-                  const target = contextMenu.entry;
-                  setContextMenu(null);
-                  onOpenFile(target);
-                }}
-              >
-                <FileText size={13} />
-                <span className="vl-menu-item-text">在标签页打开</span>
-              </button>
-              {onOpenInSpace && (
-                <button
-                  type="button"
-                  className="vl-menu-item"
-                  onClick={() => {
-                    const target = contextMenu.entry;
-                    setContextMenu(null);
-                    onOpenInSpace(target.path);
-                  }}
-                >
-                  <Maximize2 size={13} />
-                  <span className="vl-menu-item-text">在「空间」全屏打开</span>
-                </button>
-              )}
-              {onAttachFileToChat && (
-                <button
-                  type="button"
-                  className="vl-menu-item"
-                  onClick={() => {
-                    const target = contextMenu.entry;
-                    setContextMenu(null);
-                    onAttachFileToChat({
-                      id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                      kind: "file",
-                      name: target.name,
-                      path: target.path,
-                      relativePath: target.relativePath,
-                    });
-                    showToast(`已引用到对话：${target.name}`);
-                  }}
-                >
-                  <AtSign size={13} />
-                  <span className="vl-menu-item-text">引用到当前对话</span>
-                </button>
-              )}
-            </>
-          )}
-
-          <div className="vl-menu-sep" />
-
-          <button
-            type="button"
-            className="vl-menu-item"
-            onClick={() => {
-              const target = contextMenu.entry;
-              setContextMenu(null);
-              setRenamingEntry(target);
-              setRenameDraft(target.name);
-            }}
-          >
-            <Pencil size={13} />
-            <span className="vl-menu-item-text">重命名</span>
-          </button>
-          <button
-            type="button"
-            className="vl-menu-item"
-            onClick={() => {
-              const target = contextMenu.entry;
-              setContextMenu(null);
-              void navigator.clipboard?.writeText(target.relativePath).then(() => {
-                showToast("已复制相对路径");
-              });
-            }}
-          >
-            <Copy size={13} />
-            <span className="vl-menu-item-text">复制相对路径</span>
-          </button>
-          <button
-            type="button"
-            className="vl-menu-item"
-            onClick={() => {
-              const target = contextMenu.entry;
-              setContextMenu(null);
-              void window.veloom.files.revealInFinder(target.path, projectRoot);
-            }}
-          >
-            <FolderOpen size={13} />
-            <span className="vl-menu-item-text">在访达中显示</span>
-          </button>
-
-          <div className="vl-menu-sep" />
-
-          <button
-            type="button"
-            className="vl-menu-item danger"
-            onClick={() => {
-              const target = contextMenu.entry;
-              setContextMenu(null);
-              void handleDeleteEntry(target);
-            }}
-          >
-            <Trash2 size={13} />
-            <span className="vl-menu-item-text">移至废纸篓</span>
-          </button>
-        </div>
+        <FileActionMenu label={contextMenu.entry.name} anchor={contextMenu.anchor}
+          items={entryActions(contextMenu.entry)} onClose={() => setContextMenu(null)} />
       )}
     </div>
   );

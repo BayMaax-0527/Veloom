@@ -5,6 +5,7 @@ import type { SpreadsheetPreviewData } from "../../../shared/src/types.js";
 interface Props {
   relativePath: string;
   data: SpreadsheetPreviewData;
+  askLabel?: string;
   onRangeSelected: (anchor: { range: string; previewText: string } | null) => void;
   onAskAiForRange: (promptText: string) => void;
 }
@@ -20,7 +21,7 @@ function colIndexToLetter(idx: number): string {
   return letters;
 }
 
-export function SpreadsheetPreview({ relativePath, data, onRangeSelected, onAskAiForRange }: Props) {
+export function SpreadsheetPreview({ relativePath, data, askLabel = "询问 AI", onRangeSelected, onAskAiForRange }: Props) {
   const [sheetIdx, setSheetIdx] = useState(0);
   const [startCell, setStartCell] = useState<{ r: number; c: number } | null>(null);
   const [endCell, setEndCell] = useState<{ r: number; c: number } | null>(null);
@@ -153,7 +154,7 @@ export function SpreadsheetPreview({ relativePath, data, onRangeSelected, onAskA
             }}
           >
             <Sparkles size={12} />
-            定点让 AI 处理选区
+            {askLabel}
           </button>
         </div>
       )}

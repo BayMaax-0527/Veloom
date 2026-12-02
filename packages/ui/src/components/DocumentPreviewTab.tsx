@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   FolderOpen,
   FolderTree,
@@ -22,6 +22,8 @@ import type {
 import { MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
+import { EditorMenu } from "./EditorTools.js";
+import { canReviewDraftFile } from "./editorDrafts.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 
 interface DocumentPreviewTabProps {
@@ -36,30 +38,11 @@ interface DocumentPreviewTabProps {
   onOpenFileTree?: () => void;
   onOpenCatalog?: () => void;
   onOpenInSpace?: (filePath: string) => void;
+  onAskHere?: (selectedText: string) => void;
   onAskAiForSelection: (promptText: string) => void;
   fileDrafts?: CanvasDraftRecord[];
   onRefreshDrafts?: () => Promise<void>;
 }
-
-const TEXT_EXTS = new Set([
-  ".md",
-  ".txt",
-  ".json",
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".css",
-  ".html",
-  ".yml",
-  ".yaml",
-  ".sql",
-  ".sh",
-  ".py",
-  ".toml",
-  ".xml",
-  ".env",
-]);
 
 const OFFICE_DOC_EXTS = new Set([".pdf", ".docx", ".doc", ".pptx", ".ppt"]);
 
@@ -90,7 +73,11 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function DocumentPreviewTab({
+export function DocumentPreviewTab(props: DocumentPreviewTabProps) {
+  return <DocumentPreviewFile key={JSON.stringify([props.projectRoot, props.entry.path])} {...props} />;
+}
+
+function DocumentPreviewFile({
   projectRoot,
   entry,
   initialMode = "preview",
@@ -103,6 +90,7 @@ export function DocumentPreviewTab({
   onOpenCatalog,
   onOpenInSpace,
   onAskAiForSelection,
+  onAskHere,
   fileDrafts = [],
   onRefreshDrafts,
 }: DocumentPreviewTabProps) {
@@ -117,6 +105,7 @@ export function DocumentPreviewTab({
   const [noticeText, setNoticeText] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [externalConflict, setExternalConflict] = useState(false);
+  const mapSelection = useRef("");
 
   const isMap = isMindMapFile(entry.name);
   const isSheet = isSpreadsheetFile(entry.ext);
@@ -124,15 +113,18 @@ export function DocumentPreviewTab({
   const isImage = isImageFile(entry.ext);
   const isVideo = isVideoFile(entry.ext);
   const isTextEditable =
-    !isMap && !isSheet && !isOffice && !isImage && !isVideo && (TEXT_EXTS.has(entry.ext) || entry.ext === "");
+    !isMap && !isSheet && !isOffice && !isImage && !isVideo && canReviewDraftFile(entry.ext);
 
+  const loadSequence = useRef(0);
   const loadContent = useCallback(async () => {
+    const sequence = ++loadSequence.current;
     setLoading(true);
     setErrorText(null);
     setExternalConflict(false);
     try {
       if (isMap || isTextEditable) {
         const res = await window.veloom.files.readText(entry.path, projectRoot);
+        if (sequence !== loadSequence.current) return;
         setContent(res.content);
         setRevision(res.revision);
         setSpreadsheetData(null);
@@ -140,16 +132,19 @@ export function DocumentPreviewTab({
         setImageData(null);
       } else if (isSheet) {
         const data = await window.veloom.files.readSpreadsheet(entry.path, projectRoot);
+        if (sequence !== loadSequence.current) return;
         setSpreadsheetData(data);
         setOfficeData(null);
         setImageData(null);
       } else if (isOffice) {
         const data = await window.veloom.files.readOfficePreview(entry.path, projectRoot);
+        if (sequence !== loadSequence.current) return;
         setOfficeData(data);
         setSpreadsheetData(null);
         setImageData(null);
       } else if (isImage) {
         const data = await window.veloom.files.readImageDataUrl(entry.path, projectRoot);
+        if (sequence !== loadSequence.current) return;
         setImageData(data);
         setSpreadsheetData(null);
         setOfficeData(null);
@@ -163,14 +158,16 @@ export function DocumentPreviewTab({
         );
       }
     } catch (err) {
+      if (sequence !== loadSequence.current) return;
       setErrorText(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (sequence === loadSequence.current) setLoading(false);
     }
   }, [entry.path, entry.ext, entry.relativePath, isImage, isMap, isOffice, isSheet, isTextEditable, isVideo, projectRoot]);
 
   useEffect(() => {
     void loadContent();
+    return () => { loadSequence.current++; };
   }, [loadContent]);
 
   // Sync active canvas state & file watcher whenever this preview tab becomes active
@@ -244,6 +241,7 @@ export function DocumentPreviewTab({
   const handleMindMapAnchor = useCallback(
     (anchor: { nodeId: string; nodePath: string[]; summary: string } | null) => {
       if (!active) return;
+      mapSelection.current = anchor?.summary ?? "";
       void window.veloom.files.setActiveCanvas(projectRoot, {
         filePath: entry.path,
         targetId: entry.relativePath,
@@ -292,62 +290,19 @@ export function DocumentPreviewTab({
     [active, projectRoot, entry.path, entry.relativePath, entry.name, officeData?.kind]
   );
 
+  const fileActions = <>
+    {onOpenInSpace && <button type="button" onClick={() => onOpenInSpace(entry.path)}><Maximize2 size={14} />在空间打开</button>}
+    {onOpenCatalog && <button type="button" onClick={onOpenCatalog}><Layers size={14} />项目内容索引</button>}
+    {onOpenFileTree && <button type="button" onClick={onOpenFileTree}><FolderTree size={14} />在文件树中定位</button>}
+    <button type="button" onClick={() => void window.veloom.files.revealInFinder(entry.path, projectRoot)}><FolderOpen size={14} />在访达中显示</button>
+    <button type="button" onClick={() => void loadContent()}><RefreshCw size={14} />从磁盘重新读取</button>
+  </>;
   return (
     <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
-      <div className="dp-subbar">
-        <span className="dp-path" title={entry.path}>
-          {entry.relativePath}
-          {dirty && <span className="dp-dirty-dot" title="有未保存修改">●</span>}
-        </span>
-        <div className="dp-subbar-actions">
-          {onOpenCatalog && (
-            <button
-              type="button"
-              className="icon-btn-sm"
-              title="切换到项目内容索引"
-              onClick={onOpenCatalog}
-            >
-              <Layers size={13} />
-            </button>
-          )}
-          {onOpenFileTree && (
-            <button
-              type="button"
-              className="icon-btn-sm"
-              title="在本地文件树中定位此文件"
-              onClick={onOpenFileTree}
-            >
-              <FolderTree size={13} />
-            </button>
-          )}
-          <button
-            type="button"
-            className="icon-btn-sm"
-            title="在访达中显示"
-            onClick={() => void window.veloom.files.revealInFinder(entry.path, projectRoot)}
-          >
-            <FolderOpen size={13} />
-          </button>
-          {onOpenInSpace && (
-            <button
-              type="button"
-              className="icon-btn-sm"
-              title="在「空间」全宽打开编辑"
-              onClick={() => onOpenInSpace(entry.path)}
-            >
-              <Maximize2 size={13} />
-            </button>
-          )}
-          <button
-            type="button"
-            className="icon-btn-sm"
-            title="从磁盘重新读取"
-            onClick={() => void loadContent()}
-          >
-            <RefreshCw size={13} />
-          </button>
-        </div>
-      </div>
+      {(!(isMap || isTextEditable) || errorText || loading) && <header className="editor-header">
+        <span className="editor-identity" title={entry.path}><strong>{entry.relativePath}</strong></span>
+        <EditorMenu label="更多文件操作">{fileActions}</EditorMenu>
+      </header>}
 
       {externalConflict && (
         <div className="disk-conflict-banner">
@@ -380,6 +335,8 @@ export function DocumentPreviewTab({
             relativePath={entry.relativePath}
             fileName={entry.name}
             rawContent={content}
+            fileActions={fileActions}
+            initialMode={initialMode === "preview" ? "read" : "edit"}
             compact
             aiDrafts={fileDrafts}
             onResolveAiDraft={async (draftId, accept, mergedJson) => {
@@ -407,6 +364,7 @@ export function DocumentPreviewTab({
             onDirtyChange={handleDirtyChange}
             onAnchorChange={handleMindMapAnchor}
             onAskAiForBranch={onAskAiForSelection}
+            onAskHere={onAskHere ? () => onAskHere(mapSelection.current) : undefined}
             onOpenLocalFile={onOpenLocalFile}
             onOpenWebUrl={onOpenWebUrl}
           />
@@ -485,6 +443,8 @@ export function DocumentPreviewTab({
             isMarkdown={entry.ext === ".md"}
             compact
             initialMode={initialMode}
+            fileActions={fileActions}
+            onAskHere={onAskHere}
             aiDrafts={fileDrafts}
             onAcceptAiDraft={async (aiDraft, nextContent) => {
               const res = await window.veloom.files.resolveDraft({

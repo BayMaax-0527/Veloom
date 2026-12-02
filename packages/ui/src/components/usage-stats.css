@@ -1,0 +1,38 @@
+.vl-usage-page .vl-floating-toolbar { gap: 8px; }
+.vl-usage-page .vl-floating-capsule, .vl-usage-scope-pill { min-width: 0; max-width: 100%; }
+.vl-usage-page .vl-usage-scope-pill { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.vl-usage-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-block: 1px solid var(--vl-border-l2);
+}
+
+.vl-usage-metric { display: grid; align-content: start; gap: 7px; padding: 17px 20px; }
+.vl-usage-metric + .vl-usage-metric { border-inline-start: 1px solid var(--vl-border-l2); }
+.vl-usage-page .vl-usage-kpi-head { justify-content: flex-start; gap: 6px; color: var(--vl-ink-2); }
+.vl-usage-source { color: var(--vl-ink-2); font-size: 12px; line-height: 1.6; }
+.vl-usage-source summary { width: fit-content; cursor: pointer; }
+.vl-usage-source summary:hover { color: var(--vl-ink); }
+.vl-usage-source p { margin: 5px 0 0; }
+.vl-usage-source summary:focus-visible, .vl-usage-page button:focus-visible {
+  outline: 2px solid var(--vl-accent-blue);
+  outline-offset: 2px;
+}
+.vl-usage-financials { border-bottom: 1px solid var(--vl-border-l2); padding: 0 8px 14px; }
+.vl-usage-financials dl { display: flex; align-items: flex-start; gap: 12px 36px; flex-wrap: wrap; margin-bottom: 0; }
+.vl-usage-financials dd { color: var(--vl-ink); margin: 4px 0 0; font-variant-numeric: tabular-nums; }
+.vl-usage-page .vl-usage-table { overflow-x: auto; }
+.vl-usage-page :is(.vl-usage-trow, .vl-usage-thead) { min-width: min-content; }
+.vl-usage-page .vl-usage-panel { min-width: 0; }
+.vl-usage-page .vl-usage-chart { overflow-x: auto; }
+.vl-usage-page .vl-usage-bar-col { min-width: 5px; }
+.vl-usage-page .vl-usage-panel-head { flex-wrap: wrap; }
+.vl-cli-archives { margin: 0; color: var(--vl-ink-2); font-size: 13px; }
+.vl-usage-page .vl-usage-bar-label,
+.vl-usage-page .vl-usage-empty-inline,
+.vl-usage-page .vl-usage-panel-head p { color: var(--vl-ink-2); }
+
+@media (max-width: 820px) {
+  .vl-usage-page .vl-floating-toolbar, .vl-usage-page .vl-usage-scroll { padding-inline: 12px; }
+  .vl-usage-metric { padding-inline: 12px; }
+}

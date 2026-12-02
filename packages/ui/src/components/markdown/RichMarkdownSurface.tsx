@@ -137,6 +137,8 @@ import {
 import { VeloomImageDialog, VeloomImageTools } from "./ImageControls.js";
 import { createVeloomLinkDialog } from "./LinkControls.js";
 import { VELOOM_CODE_LANGUAGES, VeloomCodeBlock } from "./CodeBlockSurface.js";
+import { EditorToolStrip } from "../EditorTools.js";
+import { MessageCircle } from "lucide-react";
 import { BlockActionsOverlay } from "./BlockActionsOverlay.js";
 
 export interface RichMarkdownSurfaceHandle {
@@ -158,6 +160,8 @@ interface RichMarkdownSurfaceProps {
   onSaveShortcut: () => void;
   onOpenFindShortcut: () => void;
   onSelectionChange?: (selectedText: string) => void;
+  toolbarHost: HTMLDivElement | null;
+  onAskHere?: (selectedText: string) => void;
   onAskAiForSelection?: (selectedText: string, instruction?: string) => void;
   onCopyBlockLink?: (anchor: string) => void;
   onOpenLocalFile?: (filePath: string) => void;
@@ -318,6 +322,8 @@ interface SurfaceBridge {
   showFind: boolean;
   onCloseFind: () => void;
   onSelectionChange?: (selectedText: string) => void;
+  toolbarHost: HTMLDivElement | null;
+  onAskHere?: (selectedText: string) => void;
   onAskAiForSelection?: (selectedText: string, instruction?: string) => void;
   onCopyBlockLink?: (anchor: string) => void;
 }
@@ -628,6 +634,13 @@ function RichEditorChrome() {
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
         if (draggingRef.current) return;
+        if (!bridge.containerRef.current?.getClientRects().length) {
+          setSelectionSnap(null);
+          setEmptyCaret(null);
+          setFloatMenu(null);
+          setSlashPoint(null);
+          return;
+        }
         const activeEl = document.activeElement;
         if (activeEl?.closest(".vl-selection-float")) return;
 
@@ -740,7 +753,9 @@ function RichEditorChrome() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
+      if (e.isComposing || !(e.target instanceof Node) || !bridge.containerRef.current?.getClientRects().length) return;
+      if (!bridge.containerRef.current.contains(e.target) && !floatBarRef.current?.contains(e.target)
+        && !bridge.toolbarHost?.contains(e.target)) return;
       if (e.key === "Escape") {
         if (painterFormatRef.current) {
           painterFormatRef.current = null;
@@ -788,6 +803,10 @@ function RichEditorChrome() {
     };
 
     const scroller = bridge.containerRef.current?.querySelector(".mdxeditor-root-contenteditable");
+    const visibility = new ResizeObserver(([entry]) => {
+      if (entry && (!entry.contentRect.width || !entry.contentRect.height)) refreshSelection();
+    });
+    if (bridge.containerRef.current) visibility.observe(bridge.containerRef.current);
     document.addEventListener("selectionchange", refreshSelection);
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("pointerup", onPointerUp);
@@ -795,6 +814,7 @@ function RichEditorChrome() {
     scroller?.addEventListener("scroll", refreshSelection, { passive: true });
     return () => {
       cancelAnimationFrame(raf);
+      visibility.disconnect();
       document.removeEventListener("selectionchange", refreshSelection);
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("pointerup", onPointerUp);
@@ -862,7 +882,7 @@ function RichEditorChrome() {
       <BlockActionsOverlay onCopyBlockLink={bridge.onCopyBlockLink} />
 
       {/* Top Rich Formatting Bar */}
-      <div className="mde-format-bar vl-rich-toolbar">
+      {bridge.toolbarHost && createPortal(<EditorToolStrip className="vl-rich-toolbar" label="更多文字格式">
         <button
           type="button"
           className="mde-fmt-btn"
@@ -1270,7 +1290,7 @@ function RichEditorChrome() {
             </button>
           </span>
         )}
-      </div>
+      </EditorToolStrip>, bridge.toolbarHost)}
 
       {/* Visual Find & Replace Bar */}
       {bridge.showFind && <VisualSearchBar onClose={bridge.onCloseFind} />}
@@ -1614,6 +1634,8 @@ function RichEditorChrome() {
                   <Eraser size={13} />
                 </button>
 
+                {bridge.onAskHere && <button type="button" className="vl-float-btn" title="在此询问"
+                  onMouseDown={preventFocusLoss} onClick={() => bridge.onAskHere?.(selectionSnap.text)}><MessageCircle size={14} />在此询问</button>}
                 {bridge.onAskAiForSelection && (
                   <>
                     <span className="mde-fmt-sep" />
@@ -1690,7 +1712,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
       onSaveShortcut,
       onOpenFindShortcut,
       onSelectionChange,
-      onAskAiForSelection,
+      toolbarHost, onAskHere, onAskAiForSelection,
       onCopyBlockLink,
       onOpenLocalFile,
       onOpenWebUrl,
@@ -1805,7 +1827,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
         showFind,
         onCloseFind,
         onSelectionChange,
-        onAskAiForSelection,
+        toolbarHost, onAskHere, onAskAiForSelection,
         onCopyBlockLink,
       }),
       [
@@ -1813,7 +1835,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
         showFind,
         onCloseFind,
         onSelectionChange,
-        onAskAiForSelection,
+        toolbarHost, onAskHere, onAskAiForSelection,
         onCopyBlockLink,
       ]
     );

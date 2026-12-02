@@ -1,0 +1,146 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Check, MoreHorizontal } from "lucide-react";
+import "./file-workspace.css";
+
+export type FileMenuItem = {
+  label: string;
+  icon?: React.ReactNode;
+  run: () => void;
+  checked?: boolean;
+  danger?: boolean;
+  disabled?: boolean;
+} | null;
+
+export interface FileMenuAnchor {
+  trigger: HTMLElement;
+  point?: { x: number; y: number };
+}
+
+interface FileActionMenuProps {
+  label: string;
+  items: FileMenuItem[];
+  anchor: FileMenuAnchor;
+  onClose: () => void;
+}
+
+export function FileActionMenu({ label, items, anchor, onClose }: FileActionMenuProps) {
+  const menu = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const element = menu.current;
+    if (!element) return;
+    const rect = anchor.trigger.getBoundingClientRect();
+    const { width, height } = element.getBoundingClientRect();
+    const left = anchor.point?.x ?? rect.right - width;
+    const below = anchor.point?.y ?? rect.bottom + 4;
+    const above = (anchor.point?.y ?? rect.top - 4) - height;
+    const top = below + height > window.innerHeight - 8 && above >= 8 ? above : below;
+    element.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`;
+    element.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
+    element.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
+  }, [anchor]);
+
+  useEffect(() => {
+    const outside = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && !menu.current?.contains(target) && !anchor.trigger.contains(target)) onClose();
+    };
+    const scrolled = (event: Event) => {
+      if (event.target instanceof Node && !menu.current?.contains(event.target)) onClose();
+    };
+    const visibility = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) onClose();
+    });
+    visibility.observe(anchor.trigger);
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("scroll", scrolled, true);
+    window.addEventListener("resize", onClose);
+    return () => {
+      visibility.disconnect();
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("scroll", scrolled, true);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [anchor, onClose]);
+
+  function closeToTrigger() {
+    onClose();
+    anchor.trigger.focus({ preventScroll: true });
+  }
+
+  return createPortal(
+    <div
+      className="vl-menu file-action-menu"
+      ref={menu}
+      role="menu"
+      aria-label={label}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" || event.key === "Tab") {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+          closeToTrigger();
+          return;
+        }
+        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+          : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+        buttons[next]?.focus();
+      }}
+    >
+      {items.map((item, index) => item ? (
+        <button
+          key={item.label}
+          type="button"
+          role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+          aria-checked={item.checked}
+          disabled={item.disabled}
+          tabIndex={-1}
+          className={`vl-menu-item${item.danger ? " danger" : ""}`}
+          onClick={() => { closeToTrigger(); item.run(); }}
+        >
+          {item.icon}
+          <span className="vl-menu-item-text">{item.label}</span>
+          {item.checked && <Check size={13} />}
+        </button>
+      ) : <div className="vl-menu-sep" role="separator" key={index} />)}
+    </div>,
+    document.body
+  );
+}
+
+export function FileMenuButton({ label, items, className, children }: {
+  label: string;
+  items: FileMenuItem[];
+  className: string;
+  children?: React.ReactNode;
+}) {
+  const [anchor, setAnchor] = useState<FileMenuAnchor | null>(null);
+  return (
+    <>
+      <button
+        type="button"
+        className={className}
+        title={label}
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={Boolean(anchor)}
+        onClick={(event) => setAnchor(anchor ? null : { trigger: event.currentTarget })}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            setAnchor({ trigger: event.currentTarget });
+          }
+        }}
+      >
+        {children ?? <MoreHorizontal size={16} />}
+      </button>
+      {anchor && <FileActionMenu anchor={anchor} label={label} items={items} onClose={() => setAnchor(null)} />}
+    </>
+  );
+}

@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlignCenter,
+  ArrowLeft,
   Bold,
   Check,
   CheckSquare,
@@ -12,8 +13,6 @@ import {
   Copy,
   Download,
   Edit3,
-  Eye,
-  FileCode2,
   FileDiff,
   FileText,
   Heading1,
@@ -35,6 +34,7 @@ import {
   Save,
   Search,
   Sparkles,
+  MessageCircle,
   Strikethrough,
   Table2,
   Underline,
@@ -55,6 +55,10 @@ import {
   type ManualRevision,
 } from "./markdown/revisions.js";
 import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
+import { EditorMenu, EditorToolStrip } from "./EditorTools.js";
+import { useEditorDraft, type DraftEditMode } from "./editorDrafts.js";
+
+const readingPositions = new Map<string, number>();
 
 export type MarkdownEditorMode = "preview" | "rich" | "edit" | "split";
 
@@ -64,13 +68,16 @@ interface Props {
   documentFilePath?: string;
   projectRoot?: string;
   isMarkdown?: boolean;
+  separateFrontmatter?: boolean;
   compact?: boolean;
+  fileActions?: React.ReactNode;
   initialMode?: MarkdownEditorMode;
   placeholder?: string;
   onSave: (nextContent: string) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
   onSelectionChange?: (selectedText: string) => void;
   onAskAiForSelection?: (selectedText: string, instruction?: string) => void;
+  onAskHere?: (selectedText: string) => void;
   onOpenLocalFile?: (filePath: string) => void;
   onOpenWebUrl?: (url: string) => void;
   aiDrafts?: CanvasDraftRecord[];
@@ -84,51 +91,6 @@ interface HeadingItem {
   text: string;
   line: number;
   offset: number;
-}
-
-interface StoredDraft {
-  content: string;
-  savedAt: number;
-}
-
-function draftStorageKey(filePath?: string): string | null {
-  return filePath ? `veloom:md-draft:${filePath}` : null;
-}
-
-function readStoredDraft(filePath?: string): StoredDraft | null {
-  const key = draftStorageKey(filePath);
-  if (!key) return null;
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredDraft>;
-    if (typeof parsed.content === "string" && typeof parsed.savedAt === "number") {
-      return { content: parsed.content, savedAt: parsed.savedAt };
-    }
-  } catch {
-    // ignore
-  }
-  return null;
-}
-
-function writeStoredDraft(filePath: string | undefined, content: string): void {
-  const key = draftStorageKey(filePath);
-  if (!key) return;
-  try {
-    window.localStorage.setItem(key, JSON.stringify({ content, savedAt: Date.now() }));
-  } catch {
-    // ignore quota errors
-  }
-}
-
-function clearStoredDraft(filePath?: string): void {
-  const key = draftStorageKey(filePath);
-  if (!key) return;
-  try {
-    window.localStorage.removeItem(key);
-  } catch {
-    // ignore
-  }
 }
 
 function extractHeadings(markdown: string): HeadingItem[] {
@@ -161,15 +123,38 @@ function extractHeadings(markdown: string): HeadingItem[] {
   return out;
 }
 
+// Textarea selection offsets count a CRLF pair as one character.
+function sourceOffset(source: string, displayOffset: number): number {
+  let rawOffset = displayOffset;
+  for (let i = 0; i < rawOffset; i++) {
+    if (source[i] === "\r" && source[i + 1] === "\n") { i++; rawOffset++; }
+  }
+  return rawOffset;
+}
+
+function applyTextareaChange(source: string, text: string): string {
+  if (!source.includes("\r")) return text;
+  const shown = source.replace(/\r\n?/g, "\n");
+  if (shown === text) return source;
+
+  // Keep the untouched prefix and suffix byte-for-byte, including mixed line endings.
+  let start = 0;
+  let oldEnd = shown.length;
+  let newEnd = text.length;
+  while (start < oldEnd && start < newEnd && shown[start] === text[start]) start++;
+  while (oldEnd > start && newEnd > start && shown[oldEnd - 1] === text[newEnd - 1]) { oldEnd--; newEnd--; }
+  const lineEnd = source.match(/\r\n|\r|\n/)?.[0] ?? "\n";
+  const inserted = text.slice(start, newEnd).replace(/\n/g, lineEnd);
+  return source.slice(0, sourceOffset(source, start)) + inserted + source.slice(sourceOffset(source, oldEnd));
+}
+
 function resolveMode(
   requested: MarkdownEditorMode,
-  isMarkdown: boolean,
-  compact: boolean
+  isMarkdown: boolean
 ): MarkdownEditorMode {
   if (!isMarkdown) {
     return requested === "preview" ? "preview" : "edit";
   }
-  if (compact && requested === "split") return "rich";
   return requested;
 }
 
@@ -181,19 +166,26 @@ function estimateReadingMinutes(text: string): number {
   return Math.max(1, Math.ceil((cjk + words) / 350));
 }
 
-export function MarkdownEditor({
+export function MarkdownEditor(props: Props) {
+  return <MarkdownEditorDocument key={props.documentFilePath ?? props.documentTitle} {...props} />;
+}
+
+function MarkdownEditorDocument({
   value,
   documentTitle = "未命名文档",
   documentFilePath,
   projectRoot,
   isMarkdown = true,
+  separateFrontmatter = false,
   compact = false,
+  fileActions,
   initialMode = "preview",
   placeholder = "开始编写 Markdown 内容…",
   onSave,
   onDirtyChange,
   onSelectionChange,
   onAskAiForSelection,
+  onAskHere,
   onOpenLocalFile,
   onOpenWebUrl,
   aiDrafts = [],
@@ -201,8 +193,8 @@ export function MarkdownEditor({
   onRejectAiDraft,
   onRefineAiDraft,
 }: Props) {
-  const [mode, setMode] = useState<MarkdownEditorMode>(() =>
-    resolveMode(initialMode, isMarkdown, compact)
+  const [requestedMode, setMode] = useState<MarkdownEditorMode>(() =>
+    resolveMode(initialMode, isMarkdown)
   );
   const [draft, setDraft] = useState(value);
   const [past, setPast] = useState<string[]>([]);
@@ -212,8 +204,13 @@ export function MarkdownEditor({
   const [copiedAll, setCopiedAll] = useState(false);
   const [selectedText, setSelectedText] = useState("");
 
-  // Auto-recovered unsaved draft banner
-  const [recoverableDraft, setRecoverableDraft] = useState<StoredDraft | null>(null);
+  const recovery = useEditorDraft(documentFilePath, "md", value);
+  const recoverableDraft = recovery.candidate?.content !== draft ? recovery.candidate : undefined;
+  const recoveryPending = !!recoverableDraft || (recovery.checking && draft === value);
+  const mode = recoveryPending ? "preview" : requestedMode;
+  const currentDraft = useRef(value);
+  const source = useRef(value);
+  const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
 
   // Track Changes (Revision Mode) state
   const [revisionBase, setRevisionBase] = useState<string | null>(null);
@@ -227,12 +224,39 @@ export function MarkdownEditor({
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
 
   // Export menu & toast
-  const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [toastText, setToastText] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const pane = previewRef.current;
+    if (!pane || !documentFilePath) return;
+    const key = (compact ? "side:" : "page:") + documentFilePath;
+    const position = readingPositions.get(key) ?? 0;
+    let restored = position === 0;
+    const restore = () => {
+      if (restored || !pane.clientHeight) return;
+      pane.scrollTop = position;
+      restored = true;
+    };
+    restore();
+    const observer = new ResizeObserver(restore);
+    if (!restored) observer.observe(pane);
+    const remember = () => {
+      if (!pane.clientHeight || !restored) return;
+      readingPositions.delete(key);
+      readingPositions.set(key, pane.scrollTop);
+      if (readingPositions.size > 128) readingPositions.delete(readingPositions.keys().next().value!);
+    };
+    pane.addEventListener("scroll", remember, { passive: true });
+    return () => {
+      remember();
+      observer.disconnect();
+      pane.removeEventListener("scroll", remember);
+    };
+  }, [documentFilePath, compact, mode]);
+
   const bodyHostRef = useRef<HTMLDivElement | null>(null);
   const richRef = useRef<RichMarkdownSurfaceHandle | null>(null);
   const fileImageInputRef = useRef<HTMLInputElement | null>(null);
@@ -245,57 +269,44 @@ export function MarkdownEditor({
     }, duration);
   }, []);
 
-  // Sync external file updates cleanly & detect recoverable draft
-  useEffect(() => {
+  // Keep edits entered while an earlier save is still awaiting the filesystem.
+  useLayoutEffect(() => {
+    if (value === source.current) return;
+    const previouslyClean = currentDraft.current === source.current;
+    source.current = value;
+    if (!previouslyClean && currentDraft.current !== value) return;
+    currentDraft.current = value;
     setDraft(value);
     setPast([]);
     setFuture([]);
     setSelectedText("");
-    setRevisionBase(null);
-    setRevisionExitModal(false);
-
-    const stored = readStoredDraft(documentFilePath);
-    if (stored && stored.content !== value) {
-      setRecoverableDraft(stored);
-    } else {
-      setRecoverableDraft(null);
-    }
-  }, [value, documentFilePath]);
+  }, [value]);
 
   useEffect(() => {
-    setMode(resolveMode(initialMode, isMarkdown, compact));
-  }, [initialMode, isMarkdown, compact]);
+    setMode(resolveMode(initialMode, isMarkdown));
+  }, [initialMode, isMarkdown]);
 
-  // Debounced auto-save draft to localStorage while dirty
   const dirty = draft !== value;
-  useEffect(() => {
-    if (!documentFilePath) return;
-    if (!dirty) {
-      clearStoredDraft(documentFilePath);
-      return;
-    }
-    const timer = setTimeout(() => {
-      writeStoredDraft(documentFilePath, draft);
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [documentFilePath, draft, dirty]);
+  const setLocalDraft = useCallback((next: string, editMode?: DraftEditMode) => {
+    const previous = currentDraft.current;
+    currentDraft.current = next;
+    if (next !== source.current) recovery.record(next, editMode ?? (mode === "preview" ? "edit" : mode));
+    else recovery.forget(previous);
+    setDraft(next);
+  }, [recovery.record, recovery.forget, mode]);
 
   useEffect(() => {
     onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
+  }, [dirty, value, onDirtyChange]);
 
-  // Close export popover when clicking outside
-  useEffect(() => {
-    if (!exportOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if ((e.target as HTMLElement | null)?.closest(".vl-md-export-wrap")) return;
-      setExportOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [exportOpen]);
-
-  const headings = useMemo(() => (isMarkdown ? extractHeadings(draft) : []), [draft, isMarkdown]);
+  // Slice the original file header verbatim, including custom YAML, comments, BOM and CRLFs.
+  const header = separateFrontmatter && isMarkdown
+    ? /^(?:\uFEFF)?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(draft)?.[0] ?? ""
+    : "";
+  const body = draft.slice(header.length);
+  const headings = useMemo(() => isMarkdown ? extractHeadings(body).map((h) => ({
+    ...h, offset: h.offset + header.length, line: h.line + (header.match(/\n/g)?.length ?? 0),
+  })) : [], [body, header, isMarkdown]);
   const minHeadingLevel = useMemo(
     () => (headings.length > 0 ? Math.min(...headings.map((h) => h.level)) : 1),
     [headings]
@@ -337,7 +348,7 @@ export function MarkdownEditor({
   );
 
   const commitChange = useCallback(
-    (next: string, forceHistory = false) => {
+    (next: string, forceHistory = false, editMode?: DraftEditMode) => {
       if (next === draft) return;
       const now = Date.now();
       if (forceHistory || now - lastPushAtRef.current > 700) {
@@ -345,9 +356,9 @@ export function MarkdownEditor({
         lastPushAtRef.current = now;
       }
       setFuture([]);
-      setDraft(next);
+      setLocalDraft(next, editMode);
     },
-    [draft]
+    [draft, setLocalDraft]
   );
 
   const handleUndo = useCallback(() => {
@@ -355,24 +366,23 @@ export function MarkdownEditor({
     const prev = past[past.length - 1];
     setPast((p) => p.slice(0, -1));
     setFuture((f) => [draft, ...f.slice(0, 59)]);
-    setDraft(prev);
-  }, [past, draft]);
+    setLocalDraft(prev);
+  }, [past, draft, setLocalDraft]);
 
   const handleRedo = useCallback(() => {
     if (future.length === 0) return;
     const next = future[0];
     setFuture((f) => f.slice(1));
     setPast((p) => [...p.slice(-59), draft]);
-    setDraft(next);
-  }, [future, draft]);
+    setLocalDraft(next);
+  }, [future, draft, setLocalDraft]);
 
   const handleSave = useCallback(async () => {
     if (!dirty || saving) return;
     setSaving(true);
     try {
       await onSave(draft);
-      clearStoredDraft(documentFilePath);
-      setRecoverableDraft(null);
+      if (currentDraft.current === draft) recovery.forget(draft);
       if (revisionBase !== null) {
         setRevisionBase(draft);
       }
@@ -383,7 +393,7 @@ export function MarkdownEditor({
     } finally {
       setSaving(false);
     }
-  }, [dirty, saving, onSave, draft, documentFilePath, revisionBase, flashToast]);
+  }, [dirty, saving, onSave, draft, recovery.forget, revisionBase, flashToast]);
 
   const handleCopyMarkdown = useCallback(() => {
     void navigator.clipboard?.writeText(draft).then(() => {
@@ -460,12 +470,11 @@ export function MarkdownEditor({
 
   const handleExport = useCallback(
     async (format: MarkdownExportFormat) => {
-      setExportOpen(false);
       if (exporting) return;
       setExporting(true);
       try {
         const { exportMarkdownToFile } = await import("./markdown/export.js");
-        const res = await exportMarkdownToFile(documentTitle, draft, format, {
+        const res = await exportMarkdownToFile(documentTitle, format === "markdown" ? draft : body, format, {
           documentFilePath,
           projectRoot,
         });
@@ -488,8 +497,12 @@ export function MarkdownEditor({
         setExporting(false);
       }
     },
-    [documentTitle, draft, exporting, documentFilePath, projectRoot, flashToast]
+    [documentTitle, draft, body, exporting, documentFilePath, projectRoot, flashToast]
   );
+
+  function changeSource(text: string, forceHistory = false) {
+    commitChange(applyTextareaChange(draft, text), forceHistory);
+  }
 
   function focusSelection(start: number, end: number) {
     requestAnimationFrame(() => {
@@ -503,42 +516,45 @@ export function MarkdownEditor({
   function applyWrap(prefix: string, suffix: string, fallback: string) {
     const el = textareaRef.current;
     if (!el) return;
+    const text = el.value;
     const start = el.selectionStart;
     const end = el.selectionEnd;
-    const selected = draft.slice(start, end);
+    const selected = text.slice(start, end);
     const body = selected || fallback;
-    const next = draft.slice(0, start) + prefix + body + suffix + draft.slice(end);
-    commitChange(next, true);
+    const next = text.slice(0, start) + prefix + body + suffix + text.slice(end);
+    changeSource(next, true);
     focusSelection(start + prefix.length, start + prefix.length + body.length);
   }
 
   function applyLinePrefix(prefix: string) {
     const el = textareaRef.current;
     if (!el) return;
+    const text = el.value;
     const start = el.selectionStart;
     const end = el.selectionEnd;
-    const lineStart = draft.lastIndexOf("\n", start - 1) + 1;
-    const lineEndIdx = draft.indexOf("\n", end);
-    const lineEnd = lineEndIdx === -1 ? draft.length : lineEndIdx;
-    const block = draft.slice(lineStart, lineEnd);
+    const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+    const lineEndIdx = text.indexOf("\n", end);
+    const lineEnd = lineEndIdx === -1 ? text.length : lineEndIdx;
+    const block = text.slice(lineStart, lineEnd);
     const transformed = block
       .split("\n")
       .map((line) => (line.startsWith(prefix) ? line.slice(prefix.length) : `${prefix}${line}`))
       .join("\n");
-    const next = draft.slice(0, lineStart) + transformed + draft.slice(lineEnd);
-    commitChange(next, true);
+    const next = text.slice(0, lineStart) + transformed + text.slice(lineEnd);
+    changeSource(next, true);
     focusSelection(lineStart, lineStart + transformed.length);
   }
 
   function insertSnippet(snippet: string) {
     const el = textareaRef.current;
     if (!el) return;
+    const text = el.value;
     const start = el.selectionStart;
     const end = el.selectionEnd;
-    const needLeadingNewline = start > 0 && draft[start - 1] !== "\n" ? "\n" : "";
+    const needLeadingNewline = start > 0 && text[start - 1] !== "\n" ? "\n" : "";
     const inserted = `${needLeadingNewline}${snippet}`;
-    const next = draft.slice(0, start) + inserted + draft.slice(end);
-    commitChange(next, true);
+    const next = text.slice(0, start) + inserted + text.slice(end);
+    changeSource(next, true);
     focusSelection(start + inserted.length, start + inserted.length);
   }
 
@@ -560,7 +576,7 @@ export function MarkdownEditor({
     reader.readAsDataURL(file);
   }
 
-  function jumpToOffset(offset: number, length = 0) {
+  function jumpToOffset(offset: number, length = 0, content = draft) {
     if (mode === "preview") {
       setMode("edit");
     }
@@ -568,8 +584,10 @@ export function MarkdownEditor({
       const el = textareaRef.current;
       if (!el) return;
       el.focus();
-      el.setSelectionRange(offset, offset + length);
-      const lineNum = draft.slice(0, offset).split("\n").length;
+      const before = content.slice(0, offset).replace(/\r\n?/g, "\n");
+      const match = content.slice(offset, offset + length).replace(/\r\n?/g, "\n");
+      el.setSelectionRange(before.length, before.length + match.length);
+      const lineNum = before.split("\n").length;
       el.scrollTop = Math.max(0, (lineNum - 4) * 22);
     });
   }
@@ -612,7 +630,7 @@ export function MarkdownEditor({
     const idx = matchOffsets[activeMatchIdx] ?? matchOffsets[0];
     const next = draft.slice(0, idx) + replaceQuery + draft.slice(idx + findQuery.length);
     commitChange(next, true);
-    jumpToOffset(idx, replaceQuery.length);
+    jumpToOffset(idx, replaceQuery.length, next);
   }
 
   function handleReplaceAll() {
@@ -669,8 +687,8 @@ export function MarkdownEditor({
       const el = e.currentTarget;
       const start = el.selectionStart;
       const end = el.selectionEnd;
-      const next = draft.slice(0, start) + "  " + draft.slice(end);
-      commitChange(next, false);
+      const next = el.value.slice(0, start) + "  " + el.value.slice(end);
+      changeSource(next);
       focusSelection(start + 2, start + 2);
     }
   }
@@ -682,253 +700,39 @@ export function MarkdownEditor({
     updateSelection(selected);
   }
 
-  function handlePreviewMouseUp() {
-    const selected = window.getSelection()?.toString() ?? "";
-    updateSelection(selected);
+  function currentPreviewSelection(fallback = "") {
+    const selected = window.getSelection();
+    if (!selected?.rangeCount || selected.isCollapsed) return fallback;
+    const preview = previewRef.current;
+    if (!preview?.contains(selected.anchorNode) || !preview.contains(selected.focusNode)) return "";
+    return selected.toString().trim();
   }
 
-  const lineCount = useMemo(() => (draft ? draft.split("\n").length : 0), [draft]);
-  const readingMinutes = useMemo(() => estimateReadingMinutes(draft), [draft]);
+  function syncPreviewSelection() {
+    updateSelection(currentPreviewSelection());
+  }
+
+  const lineCount = useMemo(() => (body ? body.split("\n").length : 0), [body]);
+  const readingMinutes = useMemo(() => estimateReadingMinutes(body), [body]);
   const isSourceEditing = mode === "edit" || mode === "split";
   const isRichMode = isMarkdown && mode === "rich";
   const revisionActive = revisionBase !== null;
 
   return (
-    <div className={`mde-root ${compact ? "compact" : ""}`}>
-      {/* Mode & Action Toolbar */}
-      <div className="mde-toolbar">
-        <div className="mde-mode-group">
-          <button
-            type="button"
-            className={`mde-mode-btn ${mode === "preview" ? "active" : ""}`}
-            onClick={() => setMode("preview")}
-            title="阅读预览"
-          >
-            <Eye size={12} />
-            <span>阅读</span>
-          </button>
-          {isMarkdown && (
-            <button
-              type="button"
-              className={`mde-mode-btn ${mode === "rich" ? "active" : ""}`}
-              onClick={() => setMode("rich")}
-              title="所见即所得富文本编辑"
-            >
-              <Edit3 size={12} />
-              <span>可视化</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className={`mde-mode-btn ${mode === "edit" ? "active" : ""}`}
-            onClick={() => setMode("edit")}
-            title={isMarkdown ? "Markdown 源码编辑" : "源码编辑"}
-          >
-            <Code2 size={12} />
-            <span>{isMarkdown ? "源码" : "编辑"}</span>
-          </button>
-          {!compact && isMarkdown && (
-            <button
-              type="button"
-              className={`mde-mode-btn ${mode === "split" ? "active" : ""}`}
-              onClick={() => setMode("split")}
-              title="左右分栏（源码 + 实时预览）"
-            >
-              <Columns2 size={12} />
-              <span>分栏</span>
-            </button>
-          )}
-        </div>
-
-        <div className="mde-toolbar-right">
-          {toastText && <span className="vl-md-export-toast">{toastText}</span>}
-
-          {isMarkdown && (
-            <button
-              type="button"
-              className={`icon-btn-sm ${revisionActive ? "active" : ""}`}
-              title={revisionActive ? "修订模式已开启（点击管理/关闭）" : "开启修订模式（追踪并逐条审阅改动）"}
-              onClick={toggleRevisionMode}
-            >
-              <FileDiff size={13} />
-            </button>
-          )}
-
-          {isMarkdown && (
-            <button
-              type="button"
-              className={`icon-btn-sm ${showOutline ? "active" : ""}`}
-              title="标题大纲"
-              onClick={() => setShowOutline((v) => !v)}
-            >
-              <ListTree size={13} />
-            </button>
-          )}
-
-          <button
-            type="button"
-            className={`icon-btn-sm ${showFind ? "active" : ""}`}
-            title="查找与替换 (Cmd+F)"
-            onClick={() => {
-              if (mode === "preview") setMode(isMarkdown ? "rich" : "edit");
-              setShowFind((v) => !v);
-            }}
-          >
-            <Search size={13} />
-          </button>
-
-          <button
-            type="button"
-            className="icon-btn-sm"
-            title={copiedAll ? "已复制全文" : "复制全文 Markdown"}
-            onClick={handleCopyMarkdown}
-          >
-            {copiedAll ? <Check size={13} /> : <Copy size={13} />}
-          </button>
-
-          {isMarkdown && (
-            <div className="vl-md-export-wrap">
-              <button
-                type="button"
-                className={`icon-btn-sm ${exportOpen ? "active" : ""}`}
-                title="导出与打印（Word / PDF / HTML / Markdown）"
-                disabled={exporting}
-                onClick={() => setExportOpen((v) => !v)}
-              >
-                <Download size={13} />
-              </button>
-              {exportOpen && (
-                <div className="vl-rich-popover vl-md-export-menu">
-                  <div className="vl-rich-menu-head">导出与打印</div>
-                  <button
-                    type="button"
-                    className="vl-rich-menu-item"
-                    onClick={() => void handleExport("docx")}
-                  >
-                    <FileText size={13} />
-                    <span>导出 Word (.docx)</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="vl-rich-menu-item"
-                    onClick={() => void handleExport("pdf")}
-                  >
-                    <FileText size={13} />
-                    <span>导出 PDF (.pdf)</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="vl-rich-menu-item"
-                    onClick={() => void handleExport("html")}
-                  >
-                    <FileCode2 size={13} />
-                    <span>导出网页 (.html)</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="vl-rich-menu-item"
-                    onClick={() => void handleExport("markdown")}
-                  >
-                    <Code2 size={13} />
-                    <span>另存 Markdown (.md)</span>
-                  </button>
-                  <div className="vl-rich-menu-sep" />
-                  <button
-                    type="button"
-                    className="vl-rich-menu-item"
-                    onClick={() => void handleExport("print")}
-                  >
-                    <Printer size={13} />
-                    <span>打印文档…</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          <button
-            type="button"
-            className={dirty ? "btn-primary mm-tool-btn" : "btn-ghost mm-tool-btn"}
-            disabled={!dirty || saving}
-            onClick={() => void handleSave()}
-            title="保存 (Cmd+S)"
-          >
-            <Save size={12} />
-            <span>{saving ? "保存中…" : savedTip ? "已保存" : dirty ? "保存" : "已保存"}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Auto-Recovered Unsaved Local Draft Banner */}
-      {recoverableDraft && (
-        <div className="vl-draft-recovery-banner">
-          <span>
-            检测到上次未保存的本地草稿（{new Date(recoverableDraft.savedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}）
-          </span>
-          <div style={{ display: "flex", gap: 6 }}>
-            <button
-              type="button"
-              className="btn-primary mm-tool-btn"
-              onClick={() => {
-                commitChange(recoverableDraft.content, true);
-                setRecoverableDraft(null);
-                flashToast("已恢复未保存草稿");
-              }}
-            >
-              <RotateCcw size={11} />
-              <span>恢复草稿</span>
-            </button>
-            <button
-              type="button"
-              className="btn-ghost mm-tool-btn"
-              onClick={() => {
-                clearStoredDraft(documentFilePath);
-                setRecoverableDraft(null);
-              }}
-            >
-              忽略
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Track Changes + Inline AI Draft Review Layer */}
-      {(revisionActive || aiDrafts.length > 0) && (
-        <RevisionReviewLayer
-          hostRef={bodyHostRef}
-          body={draft}
-          revisionActive={revisionActive}
-          revisions={manualRevisions}
-          onResolve={resolveSingleRevision}
-          onAcceptAll={acceptAllRevisions}
-          onRejectAll={rejectAllRevisions}
-          onExitRevision={toggleRevisionMode}
-          aiDrafts={aiDrafts}
-          onAcceptAiDraft={async (aiDraft) => {
-            try {
-              const nextContent = applyTextReplacement(draft, aiDraft.originalText, aiDraft.replacement);
-              if (onAcceptAiDraft) await onAcceptAiDraft(aiDraft, nextContent);
-              commitChange(nextContent, true);
-              flashToast("已采纳 AI 修订并写回文件");
-            } catch (error) {
-              flashToast(error instanceof Error ? error.message : String(error));
-            }
-          }}
-          onRejectAiDraft={async (draftId) => {
-            try {
-              if (onRejectAiDraft) await onRejectAiDraft(draftId);
-              flashToast("已拒绝该条 AI 修订");
-            } catch (error) {
-              flashToast(error instanceof Error ? error.message : String(error));
-            }
-          }}
-          onRefineAiDraft={onRefineAiDraft}
-        />
-      )}
-
-      {/* Formatting Toolbar (for Source / Split modes; Rich mode mounts its own MDXEditor toolbar) */}
-      {isSourceEditing && (
-        <div className="mde-format-bar">
+    <div className={`mde-root ${compact ? "compact" : ""}`} onKeyDownCapture={(event) => {
+      if (!event.nativeEvent.isComposing && event.currentTarget.getClientRects().length &&
+        (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        event.stopPropagation();
+        void handleSave();
+      }
+    }}>
+      <header className="editor-header" aria-label="文档工具栏">
+        {mode !== "preview" && <button type="button" className="editor-icon" title="返回阅读" aria-label="返回阅读"
+          onClick={() => setMode("preview")}><ArrowLeft size={16} /></button>}
+        <span className="editor-identity" title={documentTitle}><FileText size={15} /><strong>{documentTitle}</strong></span>
+        {isRichMode && <div className="editor-rich-seat" ref={setToolbarHost} />}
+        {isSourceEditing && <EditorToolStrip label="更多源码格式">
           <button
             type="button"
             className="mde-fmt-btn"
@@ -1077,16 +881,114 @@ export function MarkdownEditor({
               >
                 <Minus size={13} />
               </button>
-              <input
+
+            </>
+          )}
+        </EditorToolStrip>}
+        {mode === "preview" && <div className="editor-read-actions">
+          {onAskHere && <button className="editor-icon" type="button" title="在此询问" aria-label="在此询问"
+            onMouseDown={(e) => e.preventDefault()} onClick={() => onAskHere(currentPreviewSelection(selectedText))}><MessageCircle size={15} /></button>}
+          {isMarkdown && <button className="editor-icon" type="button" title="标题大纲" aria-label="标题大纲" aria-pressed={showOutline}
+            onClick={() => setShowOutline(!showOutline)}><ListTree size={15} /></button>}
+        </div>}
+        <EditorMenu label="更多文档操作">
+          {isMarkdown && mode !== "rich" && <button type="button" disabled={recoveryPending} onClick={() => setMode("rich")}><Edit3 size={14} />可视化编辑</button>}
+          {mode !== "edit" && <button type="button" disabled={recoveryPending} onClick={() => setMode("edit")}><Code2 size={14} />源码编辑</button>}
+          {isMarkdown && mode !== "split" && <button type="button" disabled={recoveryPending} onClick={() => setMode("split")}><Columns2 size={14} />分栏预览</button>}
+          {isMarkdown && mode !== "preview" && <button type="button" onClick={() => setShowOutline(!showOutline)}><ListTree size={14} />标题大纲</button>}
+          <button type="button" disabled={recoveryPending} onClick={() => {
+            if (mode === "preview") setMode(isMarkdown ? "rich" : "edit");
+            setShowFind(!showFind);
+          }}><Search size={14} />查找与替换</button>
+          {isMarkdown && <button type="button" disabled={recoveryPending} onClick={toggleRevisionMode}><FileDiff size={14} />{revisionActive ? "管理修订" : "开启修订"}</button>}
+          <button type="button" onClick={handleCopyMarkdown}>{copiedAll ? <Check size={14} /> : <Copy size={14} />}复制全文</button>
+          {isMarkdown && ([
+            ["docx", "导出 Word"], ["pdf", "导出 PDF"], ["html", "导出 HTML"], ["markdown", "另存 Markdown"], ["print", "打印文档"],
+          ] as const).map(([format, label]) => <button key={format} type="button" disabled={exporting} onClick={() => void handleExport(format)}>
+            {format === "print" ? <Printer size={14} /> : <Download size={14} />}{label}
+          </button>)}
+          {fileActions}
+        </EditorMenu>
+        {mode === "preview" && <button type="button" className="editor-primary" disabled={recoveryPending}
+          onClick={() => setMode(isMarkdown ? "rich" : "edit")}><Edit3 size={14} />编辑</button>}
+        {(mode !== "preview" || dirty) && <button type="button" className="editor-primary" disabled={!dirty || saving}
+          title="保存 (Cmd+S)" onClick={() => void handleSave()}><Save size={14} />{saving ? "保存中…" : savedTip ? "已保存" : "保存"}</button>}
+      </header>
+                    <input
                 ref={fileImageInputRef}
                 type="file"
                 accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
                 style={{ display: "none" }}
                 onChange={handleSourceImageUpload}
               />
-            </>
-          )}
+      {toastText && <div role="status" className="editor-notice">{toastText}</div>}
+      {recovery.error && <div role="alert" className="disk-conflict-banner">本地草稿空间不足，请保存文件以保留修改。</div>}
+
+      {/* Auto-Recovered Unsaved Local Draft Banner */}
+      {recoverableDraft && (
+        <div className="vl-draft-recovery-banner">
+          <span>
+            检测到上次未保存的本地草稿（{new Date(recoverableDraft.savedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}）
+          </span>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button
+              type="button"
+              className="btn-primary mm-tool-btn"
+              onClick={() => {
+                const restoredMode = isMarkdown ? recoverableDraft.mode ?? "edit" : "edit";
+                commitChange(recoverableDraft.content, true, restoredMode);
+                setMode(restoredMode);
+                flashToast("已恢复未保存草稿");
+              }}
+            >
+              <RotateCcw size={11} />
+              <span>恢复草稿</span>
+            </button>
+            <button
+              type="button"
+              className="btn-ghost mm-tool-btn"
+              onClick={() => {
+                recovery.forget(recoverableDraft.content);
+              }}
+            >
+              忽略
+            </button>
+          </div>
         </div>
+      )}
+
+      {/* Track Changes + Inline AI Draft Review Layer */}
+      {(revisionActive || aiDrafts.length > 0) && (
+        <RevisionReviewLayer
+          hostRef={bodyHostRef}
+          body={draft}
+          revisionActive={revisionActive}
+          revisions={manualRevisions}
+          onResolve={resolveSingleRevision}
+          onAcceptAll={acceptAllRevisions}
+          onRejectAll={rejectAllRevisions}
+          onExitRevision={toggleRevisionMode}
+          aiDrafts={aiDrafts}
+          onAcceptAiDraft={async (aiDraft) => {
+            try {
+              const nextContent = applyTextReplacement(draft, aiDraft.originalText, aiDraft.replacement);
+              if (onAcceptAiDraft) await onAcceptAiDraft(aiDraft, nextContent);
+              commitChange(nextContent, true);
+              flashToast("已采纳 AI 修订并写回文件");
+            } catch (error) {
+              flashToast(error instanceof Error ? error.message : String(error));
+            }
+          }}
+          onRejectAiDraft={async (draftId) => {
+            try {
+              if (onRejectAiDraft) await onRejectAiDraft(draftId);
+              flashToast("已拒绝该条 AI 修订");
+            } catch (error) {
+              flashToast(error instanceof Error ? error.message : String(error));
+            }
+          }}
+          onRefineAiDraft={onRefineAiDraft}
+        />
       )}
 
       {/* Source Find & Replace Bar (Rich mode uses MDXEditor's built-in visual search bar) */}
@@ -1197,14 +1099,19 @@ export function MarkdownEditor({
         {isRichMode && (
           <RichMarkdownSurface
             ref={richRef}
-            value={draft}
+            value={body}
+            toolbarHost={toolbarHost}
+            onAskHere={onAskHere}
             documentFilePath={documentFilePath}
             projectRoot={projectRoot}
             compact={compact}
             placeholder={placeholder}
             showFind={showFind}
             onCloseFind={() => setShowFind(false)}
-            onChange={(next) => commitChange(next, false)}
+            onChange={(next) => {
+              const separator = header && next && !header.endsWith("\n") ? (header.includes("\r\n") ? "\r\n" : "\n") : "";
+              commitChange(header + separator + next, false);
+            }}
             onSaveShortcut={() => void handleSave()}
             onOpenFindShortcut={() => setShowFind(true)}
             onSelectionChange={updateSelection}
@@ -1222,7 +1129,7 @@ export function MarkdownEditor({
             value={draft}
             placeholder={placeholder}
             spellCheck={false}
-            onChange={(e) => commitChange(e.target.value, false)}
+            onChange={(e) => changeSource(e.target.value)}
             onKeyDown={handleEditorKeyDown}
             onSelect={handleEditorSelect}
             onMouseUp={handleEditorSelect}
@@ -1230,10 +1137,10 @@ export function MarkdownEditor({
         )}
 
         {(mode === "preview" || mode === "split") && (
-          <div ref={previewRef} className="mde-preview" onMouseUp={handlePreviewMouseUp}>
+          <div ref={previewRef} className="mde-preview" tabIndex={0} onMouseUp={syncPreviewSelection} onKeyUp={syncPreviewSelection}>
             {isMarkdown ? (
               <MarkdownView
-                content={draft || "（空文档，切换到「可视化」或「源码」开始编写）"}
+                content={body || "（空文档）"}
                 documentFilePath={documentFilePath}
                 projectRoot={projectRoot}
                 onOpenLocalFile={onOpenLocalFile}
@@ -1247,26 +1154,28 @@ export function MarkdownEditor({
       </div>
 
       {/* Inline AI Anchor Selection Bar (in Preview / Source / Split; Rich mode has floating bar) */}
-      {selectedText && onAskAiForSelection && !isRichMode && (
+      {selectedText && (onAskAiForSelection || onAskHere) && !isRichMode && (
         <div className="selection-bar">
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             已选中 {selectedText.length} 字
           </span>
-          <button
+          {onAskHere && <button type="button" className="btn-ghost mm-tool-btn" onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onAskHere(mode === "preview" ? currentPreviewSelection(selectedText) : selectedText)}><MessageCircle size={12} />在此询问</button>}
+          {onAskAiForSelection && <button
             type="button"
             className="btn-primary mm-tool-btn"
             onClick={() => onAskAiForSelection(selectedText)}
           >
             <Sparkles size={12} />
             <span>定点让 AI 修改</span>
-          </button>
+          </button>}
         </div>
       )}
 
       {/* Subtle Footer Status Bar */}
       <div className="mde-statusbar">
         <span>
-          {lineCount} 行 · {draft.length} 字
+          {lineCount} 行 · {body.length} 字
           {isMarkdown && readingMinutes > 0 ? ` · 约 ${readingMinutes} 分钟阅读` : ""}
         </span>
         <span>

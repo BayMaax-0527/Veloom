@@ -3056,9 +3056,10 @@ function createWindow(): void {
   });
 
   mainWindow.on("close", (event) => {
+    if (shutdown && !shutdownComplete) { event.preventDefault(); return; }
     if (isQuitting || process.env.VELOOM_SMOKE_TEST === "1") return;
+    event.preventDefault();
     if (cachedPreferences.closeBehavior === "tray") {
-      event.preventDefault();
       mainWindow?.hide();
     } else {
       isQuitting = true;
@@ -3443,7 +3444,11 @@ app.on("before-quit", (event) => {
     controller.abort(new Error("应用正在退出"));
     clearTurnPermissions(id);
   }
-  shutdown = Promise.all([scheduler?.stop(), closeAllLiveSessions()]).then(async () => {
+  const renderer = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+  const flushDrafts = renderer && !renderer.isDestroyed() && !renderer.isCrashed() && renderer.getURL()
+    ? renderer.executeJavaScript("window.veloomFlushEditorDrafts?.()").catch(error => console.error("关闭前保存编辑器草稿失败", error))
+    : Promise.resolve();
+  shutdown = Promise.all([flushDrafts, scheduler?.stop(), closeAllLiveSessions()]).then(async () => {
     await canvasUpdates;
     await rm(canvasRuntimeDir, { force: true, recursive: true });
     db?.close();

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   ArrowDownUp,
@@ -23,6 +23,8 @@ import {
   Layers,
   LayoutGrid,
   List,
+  MessageSquare,
+  MoreHorizontal,
   Pencil,
   Plus,
   Presentation,
@@ -44,6 +46,7 @@ import {
 } from "../../../shared/src/media-portals.js";
 import { createDefaultMindMap } from "../../../shared/src/mindmap.js";
 import type {
+  ActiveCanvasState,
   CanvasDraftRecord,
   FileEntry,
   OfficePreviewData,
@@ -52,6 +55,8 @@ import type {
 } from "../../../shared/src/types.js";
 import { MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
+import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
+import { FileActionMenu, FileMenuButton, type FileMenuAnchor, type FileMenuItem } from "./FileActionMenu.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 
 export type SpaceCategory = "all" | "markdown" | "mindmap" | "office" | "spreadsheet" | "media" | "other";
@@ -59,6 +64,10 @@ export type SpaceCategory = "all" | "markdown" | "mindmap" | "office" | "spreads
 interface Props {
   project: ProjectRecord | null;
   category: SpaceCategory;
+  active?: boolean;
+  directoryRequest?: { relativePath: string; seq: number } | null;
+  onLocationChange?: (relativePath: string | null, isDirectory?: boolean) => void;
+  onNavigationCancelled?: () => void;
   requestedFilePath?: string | null;
   onConsumeRequestedFile?: () => void;
   fileChangedSignal?: { filePath: string; seq: number } | null;
@@ -70,6 +79,7 @@ interface Props {
   onCategoryCountsChange?: (counts: Record<SpaceCategory, number>) => void;
   onPickProject: () => void;
   onAskAiInChat: (promptText: string, filePath?: string) => void;
+  onOpenFullChat?: (promptText: string, filePath?: string) => void;
 }
 
 const TEXT_EDITABLE_EXTS = new Set([
@@ -124,9 +134,31 @@ function formatModifiedTime(mtimeMs?: number): string {
 
 const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
+type CanvasAnchor = Partial<Omit<ActiveCanvasState, "filePath" | "targetId" | "title" | "revision">>;
+
+function fileQuestion(file: FileEntry, anchor?: CanvasAnchor) {
+  const location = [
+    anchor?.sheetRange,
+    anchor?.mindmapNodePath?.join(" / "),
+    anchor?.mindmapNodeId && `节点 ID ${anchor.mindmapNodeId}`,
+    anchor?.pageNumber != null && `第 ${anchor.pageNumber} 页`,
+    anchor?.regionRect && `区域 ${JSON.stringify(anchor.regionRect)}`,
+    anchor?.paragraphIndex != null && `第 ${anchor.paragraphIndex} 段`,
+    anchor?.slideNumber != null && `幻灯片 ${anchor.slideNumber}`,
+    anchor?.slideBlockId && `内容块 ${anchor.slideBlockId}`,
+  ].filter(Boolean).join(" · ");
+  const selection = anchor?.selectedText?.trim();
+  if (!location && !selection) return `请查看项目文件 \`${file.relativePath}\`：`;
+  return `关于文件 \`${file.relativePath}\` 的选区${location ? `（${location}）` : ""}：${selection ? `\n> ${selection.slice(0, 600)}\n` : ""}`;
+}
+
 export function SpaceView({
   project,
   category,
+  active = true,
+  directoryRequest,
+  onLocationChange,
+  onNavigationCancelled,
   requestedFilePath,
   onConsumeRequestedFile,
   fileChangedSignal,
@@ -138,6 +170,7 @@ export function SpaceView({
   onCategoryCountsChange,
   onPickProject,
   onAskAiInChat,
+  onOpenFullChat,
 }: Props) {
   const [currentDir, setCurrentDir] = useState<string | null>(project?.path ?? null);
   const [dirEntries, setDirEntries] = useState<FileEntry[]>([]);
@@ -153,7 +186,7 @@ export function SpaceView({
   const [moveTargets, setMoveTargets] = useState<string[] | null>(null);
   const [moveDestination, setMoveDestination] = useState<string>("");
   const [moving, setMoving] = useState(false);
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: FileEntry } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ anchor: FileMenuAnchor; entry: FileEntry } | null>(null);
 
   // Opened file state
   const [openFile, setOpenFile] = useState<FileEntry | null>(null);
@@ -165,10 +198,14 @@ export function SpaceView({
   const [mediaZoom, setMediaZoom] = useState(1);
   const [editorDirty, setEditorDirty] = useState(false);
   const [externalConflict, setExternalConflict] = useState(false);
+  const readSequence = useRef(0);
+  const refreshSequence = useRef(0);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const selectedAnchor = useRef<{ filePath: string; value: CanvasAnchor } | null>(null);
+  const handledDirectory = useRef<number | undefined>(undefined);
 
   // Create / Rename modal
-  const [createMenuOpen, setCreateMenuOpen] = useState(false);
-  const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [createModal, setCreateModal] = useState<"markdown" | "mindmap" | "folder" | null>(null);
   const [createName, setCreateName] = useState("");
   const [renameTarget, setRenameTarget] = useState<FileEntry | null>(null);
@@ -176,8 +213,13 @@ export function SpaceView({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const projectRoot = project?.path ?? null;
+  const previousProject = useRef(projectRoot);
 
   useEffect(() => {
+    if (previousProject.current === projectRoot) return;
+    previousProject.current = projectRoot;
+    readSequence.current++;
+    selectedAnchor.current = null;
     setCurrentDir(projectRoot);
     setOpenFile(null);
     setFileContent("");
@@ -191,6 +233,7 @@ export function SpaceView({
   }, [projectRoot]);
 
   const refreshFiles = useCallback(async () => {
+    const sequence = ++refreshSequence.current;
     if (!projectRoot) {
       setDirEntries([]);
       setAllProjectFiles([]);
@@ -212,6 +255,7 @@ export function SpaceView({
         window.veloom.files.list(targetDir, projectRoot, showHidden),
         window.veloom.files.listProjectFiles(projectRoot, showHidden),
       ]);
+      if (sequence !== refreshSequence.current) return;
       setDirEntries(dirList);
       setAllProjectFiles(recursiveList);
       const nextCounts: Record<SpaceCategory, number> = {
@@ -228,9 +272,9 @@ export function SpaceView({
       }
       onCategoryCountsChange?.(nextCounts);
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : String(error));
+      if (sequence === refreshSequence.current) setStatusMessage(error instanceof Error ? error.message : String(error));
     } finally {
-      setLoading(false);
+      if (sequence === refreshSequence.current) setLoading(false);
     }
   }, [projectRoot, currentDir, showHidden, onCategoryCountsChange]);
 
@@ -238,43 +282,57 @@ export function SpaceView({
     void refreshFiles();
   }, [refreshFiles]);
 
-  // Close context menu / toolbar dropdowns on outside click / Escape
-  useEffect(() => {
-    if (!contextMenu && !createMenuOpen && !sortMenuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (contextMenu && !target?.closest(".space-ctx-menu")) {
-        setContextMenu(null);
-      }
-      if (createMenuOpen && !target?.closest(".space-create-anchor")) {
-        setCreateMenuOpen(false);
-      }
-      if (sortMenuOpen && !target?.closest(".space-sort-anchor")) {
-        setSortMenuOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setContextMenu(null);
-        setCreateMenuOpen(false);
-        setSortMenuOpen(false);
-      }
-    };
-    window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [contextMenu, createMenuOpen, sortMenuOpen]);
-
-  // If switching category while inspecting a file, return to list so the category change is obvious
-  useEffect(() => {
+  const returnToDirectory = useCallback((target?: string) => {
+    if (openFile && editorDirty && !window.confirm(`文件「${openFile.name}」有未保存的修改，确定放弃并返回吗？`)) return false;
+    readSequence.current++;
+    selectedAnchor.current = null;
     setOpenFile(null);
     setSpreadsheetData(null);
     setOfficeData(null);
-    setSelectedPaths([]);
+    setEditorDirty(false);
+    setExternalConflict(false);
+    setContextMenu(null);
+    if (target !== undefined) {
+      setCurrentDir(target);
+      setSearchQuery("");
+      setSelectedPaths([]);
+    }
+    return true;
+  }, [openFile, editorDirty]);
+
+  const previousCategory = useRef(category);
+  useEffect(() => {
+    if (previousCategory.current === category) return;
+    if (requestedFilePath || (directoryRequest && handledDirectory.current !== directoryRequest.seq)) return;
+    previousCategory.current = category;
+    if (returnToDirectory()) setSelectedPaths([]);
   }, [category]);
+
+  useEffect(() => {
+    if (!active || !projectRoot || !directoryRequest || handledDirectory.current === directoryRequest.seq) return;
+    handledDirectory.current = directoryRequest.seq;
+    const { relativePath } = directoryRequest;
+    if (relativePath.startsWith("/") || relativePath.split("/").includes("..")) return;
+    const target = relativePath ? `${projectRoot.replace(/\/$/, "")}/${relativePath}` : projectRoot;
+    if (returnToDirectory(category === "all" ? target : undefined)) {
+      previousCategory.current = category;
+    } else if (openFile) {
+      onNavigationCancelled?.();
+      onLocationChange?.(openFile.relativePath, false);
+    }
+  }, [active, projectRoot, category, directoryRequest, returnToDirectory, openFile, onLocationChange, onNavigationCancelled]);
+
+  const locationPath = openFile?.relativePath ?? (projectRoot && currentDir && category === "all"
+    ? currentDir.slice(projectRoot.length).replace(/^\/+/, "") : null);
+  const locationIsDirectory = !openFile;
+  useEffect(() => {
+    if (!active || (requestedFilePath && requestedFilePath !== openFile?.path)) return;
+    onLocationChange?.(locationPath, locationIsDirectory);
+  }, [active, locationPath, locationIsDirectory, requestedFilePath, openFile?.path, onLocationChange]);
+
+  useEffect(() => {
+    if (!active) setContextMenu(null);
+  }, [active]);
 
   const projectDirs = useMemo(() => {
     if (!projectRoot) return [];
@@ -325,14 +383,10 @@ export function SpaceView({
   }, [category, searchQuery, dirEntries, allProjectFiles, sortBy, sortDir]);
 
   const openEntry = useCallback(
-    async (entry: FileEntry, mode?: MarkdownEditorMode, forceReload = false) => {
+    async (entry: FileEntry, mode: MarkdownEditorMode = "preview", forceReload = false) => {
       if (!projectRoot) return;
-      if (entry.isDirectory) {
-        setCurrentDir(entry.path);
-        return;
-      }
-      const resolvedMode: MarkdownEditorMode =
-        mode ?? (entry.ext === ".md" ? "rich" : "preview");
+      if (entry.isDirectory) return returnToDirectory(entry.path);
+      if (openFile?.path === entry.path && !forceReload) return true;
       if (
         !forceReload &&
         openFile &&
@@ -340,9 +394,10 @@ export function SpaceView({
         editorDirty &&
         !window.confirm(`文件「${openFile.name}」有未保存的修改，确定放弃并切换吗？`)
       ) {
-        return;
+        return "cancelled";
       }
 
+      const sequence = ++readSequence.current;
       setStatusMessage(null);
       try {
         const kind = classifyFileEntry(entry);
@@ -352,49 +407,60 @@ export function SpaceView({
         const nextSpreadsheet = kind === "spreadsheet" ? await window.veloom.files.readSpreadsheet(entry.path, projectRoot) : null;
         const nextOffice = kind === "office" ? await window.veloom.files.readOfficePreview(entry.path, projectRoot) : null;
         const snapshot = text ? await window.veloom.files.readText(entry.path, projectRoot) : null;
+        if (sequence !== readSequence.current) return false;
+        if (!forceReload) selectedAnchor.current = null;
         setOpenFile(entry);
         setMediaZoom(1);
         setFileContent(snapshot?.content ?? "");
         setRevision(snapshot?.revision ?? "");
         setSpreadsheetData(nextSpreadsheet);
         setOfficeData(nextOffice);
-        setInitialEditorMode(resolvedMode);
+        setInitialEditorMode(mode);
         setExternalConflict(false);
         setEditorDirty(false);
         return true;
       } catch (error) {
-        setStatusMessage(`读取失败：${error instanceof Error ? error.message : String(error)}`);
+        if (sequence === readSequence.current) setStatusMessage(`读取失败：${error instanceof Error ? error.message : String(error)}`);
         return false;
       }
     },
-    [projectRoot, openFile, editorDirty]
+    [projectRoot, openFile, editorDirty, returnToDirectory]
   );
 
-  // Watch currently open file on disk for external changes
   useEffect(() => {
-    if (!openFile || !projectRoot) return;
+    if (!active || !openFile || !projectRoot) return;
     void window.veloom.files.watchFile(openFile.path, projectRoot).catch(() => {});
     return () => {
-      void window.veloom.files.unwatchFile();
+      void window.veloom.files.unwatchFile().catch(() => {});
       void window.veloom.files.setActiveCanvas(projectRoot, null).catch(() => {});
     };
-  }, [openFile?.path, projectRoot]);
+  }, [active, openFile?.path, projectRoot]);
 
-  useEffect(() => {
-    if (!openFile || !projectRoot) return;
+  const canvas = useMemo<ActiveCanvasState | null>(() => {
+    if (!openFile) return null;
     const category = classifyFileEntry(openFile);
     const kind = category === "mindmap" || category === "spreadsheet" ? category
       : category === "office" ? officeData?.kind ?? "office"
       : openFile.ext === ".md" ? "markdown"
       : TEXT_EDITABLE_EXTS.has(openFile.ext) ? "text" : "other";
-    void window.veloom.files.setActiveCanvas(projectRoot, {
-      filePath: openFile.path,
-      targetId: openFile.relativePath,
-      title: openFile.name,
-      kind,
-      revision: revision || undefined,
-    }).catch(() => {});
-  }, [openFile, projectRoot, revision, officeData?.kind]);
+    return { filePath: openFile.path, targetId: openFile.relativePath, title: openFile.name, kind, revision: revision || undefined };
+  }, [openFile, revision, officeData?.kind]);
+
+  const recordAnchor = useCallback((value: CanvasAnchor) => {
+    if (!canvas || !projectRoot) return;
+    selectedAnchor.current = { filePath: canvas.filePath, value };
+    if (activeRef.current) void window.veloom.files.setActiveCanvas(projectRoot, { ...canvas, ...value }).catch(() => {});
+  }, [canvas, projectRoot]);
+
+  const handleOfficeAnchor = useCallback((anchor: OfficeAnchorPayload | null) => {
+    recordAnchor(anchor ?? {});
+  }, [recordAnchor]);
+
+  useEffect(() => {
+    if (!active || !canvas || !projectRoot) return;
+    const anchor = selectedAnchor.current?.filePath === canvas.filePath ? selectedAnchor.current.value : {};
+    void window.veloom.files.setActiveCanvas(projectRoot, { ...canvas, ...anchor }).catch(() => {});
+  }, [active, projectRoot, canvas]);
 
   // React to live disk change notifications
   useEffect(() => {
@@ -409,24 +475,32 @@ export function SpaceView({
     });
   }, [fileChangedSignal?.seq]);
 
-  // Open file requested externally (e.g. "Maximize to Space" from chat right pane)
+  const handledFileRequest = useRef<string | null>(null);
   useEffect(() => {
-    if (!requestedFilePath || !projectRoot) return;
-    if (!requestedFilePath.startsWith(projectRoot)) {
+    if (!requestedFilePath) {
+      handledFileRequest.current = null;
+      return;
+    }
+    if (!active || !projectRoot || handledFileRequest.current === requestedFilePath) return;
+    handledFileRequest.current = requestedFilePath;
+    const prefix = `${projectRoot.replace(/\/$/, "")}/`;
+    if (!requestedFilePath.startsWith(prefix)) {
       onConsumeRequestedFile?.();
       return;
     }
-    const rel = requestedFilePath.slice(projectRoot.length).replace(/^\/+/, "");
+    const rel = requestedFilePath.slice(prefix.length);
     const name = rel.split("/").pop() || rel;
-    const dotIdx = name.lastIndexOf(".");
-    const ext = dotIdx >= 0 ? name.slice(dotIdx).toLowerCase() : "";
-    void openEntry(
-      { name, path: requestedFilePath, relativePath: rel, isDirectory: false, size: 0, ext },
-      ext === ".md" ? "rich" : "edit"
-    ).finally(() => {
+    const dot = name.lastIndexOf(".");
+    void openEntry({ name, path: requestedFilePath, relativePath: rel, isDirectory: false, size: 0,
+      ext: dot >= 0 ? name.slice(dot).toLowerCase() : "" }).then((result) => {
+      if (handledFileRequest.current !== requestedFilePath) return;
+      if (result === "cancelled" && openFile) {
+        onNavigationCancelled?.();
+        onLocationChange?.(openFile.relativePath, false);
+      } else if (result === true) previousCategory.current = category;
       onConsumeRequestedFile?.();
     });
-  }, [requestedFilePath, projectRoot, openEntry, onConsumeRequestedFile]);
+  }, [active, category, requestedFilePath, projectRoot, openEntry, openFile, onConsumeRequestedFile, onNavigationCancelled, onLocationChange]);
 
   async function handleCreateSubmit() {
     if (!projectRoot || !createModal) return;
@@ -480,7 +554,7 @@ export function SpaceView({
           isDirectory: false,
           size: rawJson.length,
           ext: ".json",
-        });
+        }, "edit");
       }
     } catch (error) {
       setStatusMessage(`创建失败：${error instanceof Error ? error.message : String(error)}`);
@@ -620,84 +694,48 @@ export function SpaceView({
     const editable = TEXT_EDITABLE_EXTS.has(openFile.ext) && kind !== "mindmap";
     const fileDrafts = drafts.filter((d) => d.status === "pending" && d.filePath === openFile.path);
 
+    const hasDocumentToolbar = kind === "mindmap" || editable;
+    function askAboutFile(handler: Props["onAskAiInChat"], selectedText?: string) {
+      if (!openFile) return;
+      const anchor = selectedAnchor.current?.filePath === openFile.path ? selectedAnchor.current.value : undefined;
+      handler(fileQuestion(openFile, selectedText ? { ...anchor, selectedText } : anchor), openFile.path);
+    }
+    const fileMenu: FileMenuItem[] = [
+      ...(onOpenFullChat ? [{ label: "在完整对话中打开", icon: <MessageSquare size={14} />, run: () => askAboutFile(onOpenFullChat) }] : []),
+      ...(loomEnabled && onDistillFileToLoom ? [{ label: "沉淀到脉络", icon: <Layers size={14} />, run: () => onDistillFileToLoom(openFile) }] : []),
+      { label: "在访达中显示", icon: <ExternalLink size={14} />, run: () => void window.veloom.files.revealInFinder(openFile.path, project.path) },
+      { label: "返回文件列表", icon: <ArrowLeft size={14} />, run: () => { returnToDirectory(); } },
+    ];
+    const fileActions = fileMenu.map((item) => item && (
+      <button key={item.label} type="button" className="vl-menu-item" role="menuitem" onClick={item.run}>
+        {item.icon}<span>{item.label}</span>
+      </button>
+    ));
+
     return (
       <div className="space-page space-editor-page">
-        <div className="vl-catalog-toolbar vl-asset-toolbar">
-          <div className="vl-catalog-start">
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title="返回空间"
-              aria-label="返回空间"
-              onClick={() => {
-                if (
-                  editorDirty &&
-                  !window.confirm(`文件「${openFile.name}」有未保存的修改，确定放弃并返回吗？`)
-                ) {
-                  return;
-                }
-                setOpenFile(null);
-                setSpreadsheetData(null);
-                setOfficeData(null);
-                setEditorDirty(false);
-                setExternalConflict(false);
-              }}
-            >
-              <ArrowLeft size={16} />
-            </button>
-            <div className="vl-capsule-pill vl-capsule-identity" title={openFile.relativePath}>
-              {kind === "mindmap" ? (
-                <GitBranch size={15} />
-              ) : kind === "spreadsheet" ? (
-                <FileSpreadsheet size={15} />
-              ) : kind === "media" ? (
-                isVideoMediaExt(openFile.ext) ? <Film size={15} /> : <ImageIcon size={15} />
-              ) : (
-                <FileText size={15} />
-              )}
-              <span className="vl-capsule-title">{openFile.name}</span>
-              {openFile.relativePath !== openFile.name && (
-                <span className="vl-capsule-count">{openFile.relativePath}</span>
-              )}
+        {!hasDocumentToolbar && (
+          <div className="vl-catalog-toolbar vl-asset-toolbar file-view-toolbar" key={String(active)}>
+            <div className="vl-catalog-start">
+              <button type="button" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+                title="返回文件列表" aria-label="返回文件列表" onClick={() => returnToDirectory()}>
+                <ArrowLeft size={15} />
+              </button>
+              <div className="vl-capsule-pill vl-capsule-identity" title={openFile.relativePath}>
+                {kind === "spreadsheet" ? <FileSpreadsheet size={15} />
+                  : kind === "media" ? (isVideoMediaExt(openFile.ext) ? <Film size={15} /> : <ImageIcon size={15} />)
+                  : <FileText size={15} />}
+                <span className="vl-capsule-title">{openFile.name}</span>
+              </div>
+            </div>
+            <div className="vl-catalog-actions">
+              <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={() => askAboutFile(onAskAiInChat)}>
+                <Sparkles size={14} /><span>在此询问</span>
+              </button>
+              <FileMenuButton label="更多文件操作" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon" items={fileMenu} />
             </div>
           </div>
-
-          <div className="vl-catalog-actions">
-            {loomEnabled && onDistillFileToLoom && (
-              <button
-                type="button"
-                className="vl-capsule-pill vl-capsule-neutral"
-                title="让 AI 将本文档核心结论沉淀到当前脉络"
-                onClick={() => onDistillFileToLoom(openFile)}
-              >
-                <Layers size={15} />
-                <span>沉淀到脉络</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral"
-              onClick={() => void window.veloom.files.revealInFinder(openFile.path, project.path)}
-            >
-              <ExternalLink size={15} />
-              <span>访达</span>
-            </button>
-
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-primary"
-              onClick={() =>
-                onAskAiInChat(
-                  `请查看项目文件 \`${openFile.relativePath}\`，帮我梳理要点或提出优化建议：`,
-                  openFile.path
-                )
-              }
-            >
-              <Sparkles size={15} />
-              <span>带入对话协作</span>
-            </button>
-          </div>
-        </div>
+        )}
 
         {externalConflict && (
           <div className="disk-conflict-banner">
@@ -726,6 +764,10 @@ export function SpaceView({
         <div className="space-canvas-host">
           {kind === "mindmap" ? (
             <MindMapCanvas
+              key={openFile.path}
+              initialMode={initialEditorMode === "preview" ? "read" : "edit"}
+              fileActions={fileActions}
+              onAskHere={() => askAboutFile(onAskAiInChat)}
               filePath={openFile.path}
               relativePath={openFile.relativePath}
               fileName={openFile.name}
@@ -756,18 +798,11 @@ export function SpaceView({
                 setStatusMessage("思维导图已保存");
               }}
               onDirtyChange={setEditorDirty}
-              onAnchorChange={(anchor) => {
-                void window.veloom.files.setActiveCanvas(project.path, {
-                  filePath: openFile.path,
-                  targetId: openFile.relativePath,
-                  title: openFile.name,
-                  kind: "mindmap",
-                  mindmapNodeId: anchor?.nodeId,
-                  mindmapNodePath: anchor?.nodePath,
-                  selectedText: anchor?.summary,
-                  revision,
-                }).catch(() => {});
-              }}
+              onAnchorChange={(anchor) => recordAnchor({
+                mindmapNodeId: anchor?.nodeId,
+                mindmapNodePath: anchor?.nodePath,
+                selectedText: anchor?.summary,
+              })}
               onAskAiForBranch={(prompt) => onAskAiInChat(prompt, openFile.path)}
               onOpenLocalFile={(p) => {
                 if (projectRoot && p.startsWith(projectRoot)) {
@@ -789,36 +824,16 @@ export function SpaceView({
             <OfficeDocPreview
               relativePath={openFile.relativePath}
               data={officeData}
-              onAnchorChange={(anchor) => {
-                void window.veloom.files.setActiveCanvas(project.path, {
-                  filePath: openFile.path,
-                  targetId: openFile.relativePath,
-                  title: openFile.name,
-                  kind: anchor?.kind ?? officeData.kind,
-                  pageNumber: anchor?.pageNumber,
-                  regionRect: anchor?.regionRect,
-                  paragraphIndex: anchor?.paragraphIndex,
-                  slideNumber: anchor?.slideNumber,
-                  slideBlockId: anchor?.slideBlockId,
-                  selectedText: anchor?.selectedText,
-                }).catch(() => {});
-              }}
+              onAnchorChange={handleOfficeAnchor}
               onAskAi={(prompt) => onAskAiInChat(prompt, openFile.path)}
             />
           ) : kind === "spreadsheet" && spreadsheetData ? (
             <SpreadsheetPreview
+              key={openFile.path}
               relativePath={openFile.relativePath}
               data={spreadsheetData}
-              onRangeSelected={(anchor) => {
-                void window.veloom.files.setActiveCanvas(project.path, {
-                  filePath: openFile.path,
-                  targetId: openFile.relativePath,
-                  title: openFile.name,
-                  kind: "spreadsheet",
-                  sheetRange: anchor?.range,
-                  selectedText: anchor?.previewText,
-                }).catch(() => {});
-              }}
+              askLabel="在此询问"
+              onRangeSelected={(anchor) => recordAnchor({ sheetRange: anchor?.range, selectedText: anchor?.previewText })}
               onAskAiForRange={(prompt) => onAskAiInChat(prompt, openFile.path)}
             />
           ) : kind === "media" ? (
@@ -873,6 +888,8 @@ export function SpaceView({
           ) : editable ? (
             <MarkdownEditor
               key={openFile.path}
+              fileActions={fileActions}
+              onAskHere={(selectedText: string) => askAboutFile(onAskAiInChat, selectedText)}
               value={fileContent}
               documentTitle={openFile.name}
               documentFilePath={openFile.path}
@@ -915,16 +932,7 @@ export function SpaceView({
                 await refreshFiles();
               }}
               onDirtyChange={setEditorDirty}
-              onSelectionChange={(selected) => {
-                void window.veloom.files.setActiveCanvas(project.path, {
-                  filePath: openFile.path,
-                  targetId: openFile.relativePath,
-                  title: openFile.name,
-                  kind: openFile.ext === ".md" ? "markdown" : "text",
-                  selectedText: selected || undefined,
-                  revision,
-                }).catch(() => {});
-              }}
+              onSelectionChange={(selected) => recordAnchor({ selectedText: selected || undefined })}
               onAskAiForSelection={(selected, instruction) => {
                 const request = instruction
                   ? `改写要求：${instruction}\n请直接按要求修订，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：`
@@ -972,7 +980,7 @@ export function SpaceView({
                   onClick={() => onAskAiInChat(`请帮我读取并分析项目文件 \`${openFile.relativePath}\`：`, openFile.path)}
                 >
                   <Sparkles size={13} />
-                  交给 AI 处理
+                  在此询问
                 </button>
               </div>
             </div>
@@ -998,259 +1006,132 @@ export function SpaceView({
     size: "大小",
   };
 
+  const createItems: FileMenuItem[] = [
+    ...(["markdown", "mindmap", "folder"] as const).map((kind) => ({
+      label: kind === "markdown" ? "新建 Markdown 文档" : kind === "mindmap" ? "新建思维导图" : "新建文件夹",
+      icon: kind === "markdown" ? <FilePlus2 size={14} /> : kind === "mindmap" ? <GitBranch size={14} /> : <FolderPlus size={14} />,
+      run: () => { setCreateName(""); setStatusMessage(null); setCreateModal(kind); },
+    })),
+    null,
+    { label: "导入本地文件…", icon: <Upload size={14} />, run: () => void handleImport() },
+  ];
+  const viewOptions: FileMenuItem[] = [
+    ...(["name", "mtime", "size"] as const).map((key) => ({
+      label: `按${sortLabels[key]}排序${sortBy === key ? (sortDir === "asc" ? " · 升序" : " · 降序") : ""}`,
+      icon: <ArrowDownUp size={14} />,
+      checked: sortBy === key,
+      run: () => {
+        if (sortBy === key) setSortDir((current) => current === "asc" ? "desc" : "asc");
+        else { setSortBy(key); setSortDir(key === "name" ? "asc" : "desc"); }
+      },
+    })),
+    null,
+    { label: "批量选择", icon: <CheckSquare size={14} />, checked: selectionMode,
+      run: () => { setSelectionMode((current) => !current); setSelectedPaths([]); } },
+    { label: "显示隐藏文件", icon: showHidden ? <Eye size={14} /> : <EyeOff size={14} />, checked: showHidden,
+      run: () => setShowHidden((current) => !current) },
+    { label: "刷新目录", icon: <RefreshCw size={14} />, run: () => void refreshFiles() },
+  ];
+
+  const catalogRoot = project.path;
+  function entryActions(entry: FileEntry): FileMenuItem[] {
+    return [
+      { label: entry.isDirectory ? "打开文件夹" : "打开文件", icon: <FolderOpen size={14} />, run: () => void openEntry(entry) },
+      ...(!entry.isDirectory && onAttachEntryToChat ? [
+        { label: "引用到对话", icon: <AtSign size={14} />, run: () => onAttachEntryToChat(entry) },
+      ] : []),
+      ...(!entry.isDirectory && loomEnabled && onDistillFileToLoom ? [
+        { label: "沉淀到脉络", icon: <Layers size={14} />, run: () => onDistillFileToLoom(entry) },
+      ] : []),
+      null,
+      { label: "重命名", icon: <Pencil size={14} />, run: () => {
+        setStatusMessage(null); setRenameTarget(entry); setRenameValue(entry.name);
+      } },
+      { label: "移动到目录…", icon: <FolderInput size={14} />, run: () => openMoveDialog([entry.path]) },
+      { label: "创建副本", icon: <Copy size={14} />, run: () => void handleDuplicate(entry) },
+      { label: "在访达中显示", icon: <ExternalLink size={14} />,
+        run: () => void window.veloom.files.revealInFinder(entry.path, catalogRoot) },
+      null,
+      { label: "移至废纸篓", icon: <Trash2 size={14} />, danger: true, run: () => void handleDelete(entry) },
+    ];
+  }
+
+  function entryMore(entry: FileEntry, grid = false) {
+    return (
+      <button type="button" className={`icon-btn-sm file-row-more${grid ? " space-grid-more" : ""}`}
+        title={`${entry.name} 更多操作`} aria-label={`${entry.name} 更多操作`}
+        aria-haspopup="menu" aria-expanded={contextMenu?.entry.path === entry.path}
+        onClick={(event) => setContextMenu(contextMenu?.entry.path === entry.path ? null : { entry, anchor: { trigger: event.currentTarget } })}>
+        <MoreHorizontal size={15} />
+      </button>
+    );
+  }
+
+  function entryContext(event: React.MouseEvent<HTMLElement>, entry: FileEntry) {
+    event.preventDefault();
+    setContextMenu({ entry, anchor: {
+      trigger: event.currentTarget.querySelector<HTMLElement>(".file-row-more") ?? event.currentTarget,
+      point: { x: event.clientX, y: event.clientY },
+    } });
+  }
+
+  const folder = category === "all" && breadcrumbs.length > 1 ? breadcrumbs[breadcrumbs.length - 1] : null;
   return (
-    <div className="space-page vl-management-page">
-      {/* Unified evercalc-next Capsule Catalog Toolbar */}
-      <div className="vl-catalog-toolbar">
+    <div className="space-page vl-management-page file-catalog">
+      <div className="vl-catalog-toolbar" role="toolbar" aria-label="文件目录" key={String(active)}>
         <div className="vl-catalog-start">
-          <div className="vl-capsule-pill vl-capsule-identity">
-            <Layers size={15} />
-            {category === "all" && breadcrumbs.length > 1 ? (
-              <div className="space-breadcrumbs">
-                {breadcrumbs.map((bc, idx) => (
-                  <React.Fragment key={bc.path}>
-                    {idx > 0 && <span className="space-bc-sep">/</span>}
-                    <button
-                      type="button"
-                      className={`space-bc-btn ${idx === breadcrumbs.length - 1 ? "current" : ""}`}
-                      onClick={() => setCurrentDir(bc.path)}
-                    >
-                      {bc.label}
-                    </button>
-                  </React.Fragment>
-                ))}
-              </div>
-            ) : (
-              <span className="vl-capsule-title">{categoryTitles[category]}</span>
-            )}
+          {folder && (
+            <button type="button" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              title="上一级文件夹" aria-label="上一级文件夹" onClick={() => returnToDirectory(breadcrumbs[breadcrumbs.length - 2].path)}>
+              <ArrowLeft size={15} />
+            </button>
+          )}
+          <div className="vl-capsule-pill vl-capsule-identity" title={folder?.path ?? project.path}>
+            {folder ? <FolderOpen size={15} /> : <Layers size={15} />}
+            <span className="vl-capsule-title">{folder?.label ?? categoryTitles[category]}</span>
             <span className="vl-capsule-count">{visibleEntries.length} 项</span>
           </div>
-
-          <div className="vl-popover-anchor space-sort-anchor">
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral"
-              aria-expanded={sortMenuOpen}
-              onClick={() => setSortMenuOpen((v) => !v)}
-            >
-              <ArrowDownUp size={14} />
-              <span>
-                {sortLabels[sortBy]} {sortDir === "asc" ? "↑" : "↓"}
-              </span>
-              <ChevronDown size={13} />
-            </button>
-            {sortMenuOpen && (
-              <div className="vl-menu" role="menu">
-                {(["name", "mtime", "size"] as const).map((key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    role="menuitem"
-                    className={`vl-menu-item ${sortBy === key ? "selected" : ""}`}
-                    onClick={() => {
-                      if (sortBy === key) {
-                        setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-                      } else {
-                        setSortBy(key);
-                        setSortDir(key === "mtime" || key === "size" ? "desc" : "asc");
-                      }
-                      setSortMenuOpen(false);
-                    }}
-                  >
-                    <span className="vl-menu-item-text">{sortLabels[key]}</span>
-                    {sortBy === key && <span className="vl-capsule-count">{sortDir === "asc" ? "升序 ↑" : "降序 ↓"}</span>}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {selectionMode && (
-            <div className="space-batch-bar">
-              <span className="vl-capsule-pill vl-capsule-neutral">
-                <span className="vl-capsule-count">已选 {selectedPaths.length}</span>
-              </span>
-              <button
-                type="button"
-                className="vl-capsule-pill vl-capsule-neutral"
-                onClick={() =>
-                  setSelectedPaths(
-                    selectedPaths.length === visibleEntries.length
-                      ? []
-                      : visibleEntries.map((e) => e.path)
-                  )
-                }
-              >
-                {selectedPaths.length === visibleEntries.length ? "全不选" : "全选"}
-              </button>
-              <button
-                type="button"
-                className="vl-capsule-pill vl-capsule-neutral"
-                disabled={selectedPaths.length === 0}
-                onClick={() => openMoveDialog(selectedPaths)}
-              >
-                <FolderInput size={14} />
-                <span>移动</span>
-              </button>
-              <button
-                type="button"
-                className="vl-capsule-pill vl-capsule-neutral"
-                disabled={selectedPaths.length === 0}
-                onClick={() => void handleBatchDelete()}
-              >
-                <Trash2 size={14} />
-                <span>废纸篓</span>
-              </button>
-            </div>
-          )}
         </div>
 
         <div className="vl-catalog-actions">
           <div className="vl-capsule-search">
             <Search size={15} className="vl-capsule-search-icon" />
-            <input
-              placeholder="搜索空间文件"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
+            <input placeholder="搜索空间文件" aria-label="搜索空间文件" value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)} />
             {searchQuery && (
-              <button
-                type="button"
-                className="vl-capsule-search-clear"
-                aria-label="清空搜索"
-                onClick={() => setSearchQuery("")}
-              >
+              <button type="button" className="vl-capsule-search-clear" aria-label="清空搜索" onClick={() => setSearchQuery("")}>
                 <X size={13} />
               </button>
             )}
           </div>
-
           <div className="vl-capsule-view" role="group" aria-label="视图模式">
-            <button
-              type="button"
-              className="vl-capsule-view-btn"
-              aria-pressed={viewMode === "list"}
-              title="列表视图"
-              onClick={() => setViewMode("list")}
-            >
-              <List size={15} />
-            </button>
-            <button
-              type="button"
-              className="vl-capsule-view-btn"
-              aria-pressed={viewMode === "grid"}
-              title="缩略图网格视图"
-              onClick={() => setViewMode("grid")}
-            >
-              <LayoutGrid size={15} />
-            </button>
+            <button type="button" className="vl-capsule-view-btn" aria-pressed={viewMode === "list"}
+              title="列表视图" aria-label="列表视图" onClick={() => setViewMode("list")}><List size={15} /></button>
+            <button type="button" className="vl-capsule-view-btn" aria-pressed={viewMode === "grid"}
+              title="网格视图" aria-label="网格视图" onClick={() => setViewMode("grid")}><LayoutGrid size={15} /></button>
           </div>
-
-          <button
-            type="button"
-            className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon ${selectionMode ? "is-active" : ""}`}
-            title={selectionMode ? "退出批量选择" : "批量管理"}
-            aria-pressed={selectionMode}
-            onClick={() => {
-              setSelectionMode((v) => !v);
-              setSelectedPaths([]);
-            }}
-          >
-            <CheckSquare size={15} />
-          </button>
-
-          <button
-            type="button"
-            className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon ${showHidden ? "is-active" : ""}`}
-            title={showHidden ? "隐藏以 . 开头的文件" : "显示隐藏文件"}
-            aria-pressed={showHidden}
-            onClick={() => setShowHidden((v) => !v)}
-          >
-            {showHidden ? <Eye size={15} /> : <EyeOff size={15} />}
-          </button>
-
-          <button
-            type="button"
-            className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-            title="刷新"
-            onClick={() => void refreshFiles()}
-          >
-            <RefreshCw size={15} />
-          </button>
-
-          <div className="vl-popover-anchor space-create-anchor">
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-primary"
-              aria-expanded={createMenuOpen}
-              onClick={() => setCreateMenuOpen((v) => !v)}
-            >
-              <Plus size={15} />
-              <span>创建</span>
-              <ChevronDown size={13} />
-            </button>
-            {createMenuOpen && (
-              <div className="vl-menu vl-menu-end" role="menu">
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="vl-menu-item"
-                  onClick={() => {
-                    setCreateMenuOpen(false);
-                    setCreateName("");
-                    setStatusMessage(null);
-                    setCreateModal("markdown");
-                  }}
-                >
-                  <FilePlus2 size={14} />
-                  <span>新建 Markdown 文档</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="vl-menu-item"
-                  onClick={() => {
-                    setCreateMenuOpen(false);
-                    setCreateName("");
-                    setStatusMessage(null);
-                    setCreateModal("mindmap");
-                  }}
-                >
-                  <GitBranch size={14} />
-                  <span>新建思维导图</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="vl-menu-item"
-                  onClick={() => {
-                    setCreateMenuOpen(false);
-                    setCreateName("");
-                    setStatusMessage(null);
-                    setCreateModal("folder");
-                  }}
-                >
-                  <FolderPlus size={14} />
-                  <span>新建文件夹</span>
-                </button>
-                <div className="vl-menu-sep" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="vl-menu-item"
-                  onClick={() => {
-                    setCreateMenuOpen(false);
-                    void handleImport();
-                  }}
-                >
-                  <Upload size={14} />
-                  <span>导入本地文件…</span>
-                </button>
-              </div>
-            )}
-          </div>
+          <FileMenuButton label="目录更多操作" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon" items={viewOptions} />
+          <FileMenuButton label="创建" className="vl-capsule-pill vl-capsule-primary" items={createItems}>
+            <Plus size={15} /><span>创建</span><ChevronDown size={13} />
+          </FileMenuButton>
         </div>
       </div>
+
+      {selectionMode && (
+        <div className="space-batch-bar" role="group" aria-label="批量管理">
+          <span className="vl-capsule-count">已选 {selectedPaths.length} 项</span>
+          <button type="button" className="vl-capsule-pill vl-capsule-neutral"
+            onClick={() => setSelectedPaths(selectedPaths.length === visibleEntries.length ? [] : visibleEntries.map((entry) => entry.path))}>
+            {selectedPaths.length === visibleEntries.length ? "全不选" : "全选"}
+          </button>
+          <button type="button" className="vl-capsule-pill vl-capsule-neutral" disabled={!selectedPaths.length}
+            onClick={() => openMoveDialog(selectedPaths)}><FolderInput size={13} />移动</button>
+          <button type="button" className="vl-capsule-pill vl-capsule-neutral" disabled={!selectedPaths.length}
+            onClick={() => void handleBatchDelete()}><Trash2 size={13} />废纸篓</button>
+          <button type="button" className="vl-capsule-pill vl-capsule-neutral"
+            onClick={() => { setSelectionMode(false); setSelectedPaths([]); }}>完成</button>
+        </div>
+      )}
 
       {statusMessage && <div className="draft-feedback">{statusMessage}</div>}
 
@@ -1274,10 +1155,7 @@ export function SpaceView({
                 <div
                   className={`space-grid-card ${isSelected ? "selected" : ""}`}
                   key={entry.path}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setContextMenu({ x: e.clientX, y: e.clientY, entry });
-                  }}
+                  onContextMenu={(event) => entryContext(event, entry)}
                 >
                   {selectionMode && (
                     <button
@@ -1326,6 +1204,7 @@ export function SpaceView({
                       </div>
                     )}
                   </button>
+                  {entryMore(entry, true)}
                   <div className="space-grid-meta">
                     <span className="space-grid-name" title={entry.relativePath}>
                       {entry.name}
@@ -1343,9 +1222,9 @@ export function SpaceView({
           <div className="space-table">
             <div className="space-table-columns" role="row">
               <span>名称</span>
-              <span>类型</span>
-              <span>最近更新</span>
-              <span>大小</span>
+              <span className="space-col-type">类型</span>
+              <span className="space-col-time">最近更新</span>
+              <span className="space-col-size">大小</span>
               <span className="space-col-actions">操作</span>
             </div>
             {visibleEntries.map((entry) => {
@@ -1355,10 +1234,7 @@ export function SpaceView({
                 <div
                   className={`space-row ${isSelected ? "selected" : ""}`}
                   key={entry.path}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setContextMenu({ x: e.clientX, y: e.clientY, entry });
-                  }}
+                  onContextMenu={(event) => entryContext(event, entry)}
                 >
                   <div className="space-row-cell-name">
                     {selectionMode && (
@@ -1433,56 +1309,13 @@ export function SpaceView({
                       <button
                         type="button"
                         className="icon-btn-sm"
-                        title="带入对话协作"
+                        title="引用到对话" aria-label={`引用 ${entry.name} 到对话`}
                         onClick={() => onAttachEntryToChat(entry)}
                       >
                         <AtSign size={13} />
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="icon-btn-sm"
-                      title="移动到其他目录"
-                      onClick={() => openMoveDialog([entry.path])}
-                    >
-                      <FolderInput size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn-sm"
-                      title="复制副本"
-                      onClick={() => void handleDuplicate(entry)}
-                    >
-                      <Copy size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn-sm"
-                      title="重命名"
-                      onClick={() => {
-                        setStatusMessage(null);
-                        setRenameTarget(entry);
-                        setRenameValue(entry.name);
-                      }}
-                    >
-                      <Pencil size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn-sm"
-                      title="在访达中显示"
-                      onClick={() => void window.veloom.files.revealInFinder(entry.path, project.path)}
-                    >
-                      <ExternalLink size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn-sm"
-                      title="移至废纸篓"
-                      onClick={() => void handleDelete(entry)}
-                    >
-                      <Trash2 size={13} />
-                    </button>
+                    {entryMore(entry)}
                   </div>
                 </div>
               );
@@ -1491,125 +1324,13 @@ export function SpaceView({
         )}
       </div>
 
-      {/* Right-click Context Menu */}
-      {contextMenu && (
-        <div
-          className="vl-menu space-ctx-menu"
-          style={{
-            position: "fixed",
-            left: Math.min(contextMenu.x, window.innerWidth - 200),
-            top: Math.min(contextMenu.y, window.innerHeight - 260),
-            zIndex: 80,
-          }}
-        >
-          <button
-            type="button"
-            className="vl-menu-item"
-            onClick={() => {
-              const target = contextMenu.entry;
-              setContextMenu(null);
-              void openEntry(target);
-            }}
-          >
-            <Eye size={13} />
-            <span>{contextMenu.entry.isDirectory ? "打开文件夹" : "打开预览 / 编辑"}</span>
-          </button>
-          {!contextMenu.entry.isDirectory && onAttachEntryToChat && (
-            <button
-              type="button"
-              className="vl-menu-item"
-              onClick={() => {
-                const target = contextMenu.entry;
-                setContextMenu(null);
-                onAttachEntryToChat(target);
-              }}
-            >
-              <AtSign size={13} />
-              <span>带入对话协作</span>
-            </button>
-          )}
-          {!contextMenu.entry.isDirectory && loomEnabled && onDistillFileToLoom && (
-            <button
-              type="button"
-              className="vl-menu-item"
-              onClick={() => {
-                const target = contextMenu.entry;
-                setContextMenu(null);
-                onDistillFileToLoom(target);
-              }}
-            >
-              <Layers size={13} />
-              <span>沉淀到脉络</span>
-            </button>
-          )}
-          <div className="vl-menu-sep" />
-          <button
-            type="button"
-            className="vl-menu-item"
-            onClick={() => {
-              const target = contextMenu.entry;
-              setContextMenu(null);
-              openMoveDialog([target.path]);
-            }}
-          >
-            <FolderInput size={13} />
-            <span>移动到目录…</span>
-          </button>
-          <button
-            type="button"
-            className="vl-menu-item"
-            onClick={() => {
-              const target = contextMenu.entry;
-              setContextMenu(null);
-              void handleDuplicate(target);
-            }}
-          >
-            <Copy size={13} />
-            <span>创建副本</span>
-          </button>
-          <button
-            type="button"
-            className="vl-menu-item"
-            onClick={() => {
-              const target = contextMenu.entry;
-              setContextMenu(null);
-              setRenameTarget(target);
-              setRenameValue(target.name);
-            }}
-          >
-            <Pencil size={13} />
-            <span>重命名</span>
-          </button>
-          <button
-            type="button"
-            className="vl-menu-item"
-            onClick={() => {
-              const target = contextMenu.entry;
-              setContextMenu(null);
-              void window.veloom.files.revealInFinder(target.path, project.path);
-            }}
-          >
-            <ExternalLink size={13} />
-            <span>在访达中显示</span>
-          </button>
-          <div className="vl-menu-sep" />
-          <button
-            type="button"
-            className="vl-menu-item danger"
-            onClick={() => {
-              const target = contextMenu.entry;
-              setContextMenu(null);
-              void handleDelete(target);
-            }}
-          >
-            <Trash2 size={13} />
-            <span>移至废纸篓</span>
-          </button>
-        </div>
+      {active && contextMenu && (
+        <FileActionMenu label={contextMenu.entry.name} anchor={contextMenu.anchor} items={entryActions(contextMenu.entry)}
+          onClose={() => setContextMenu(null)} />
       )}
 
       {/* Move to Directory Dialog */}
-      <Dialog.Root open={moveTargets !== null} onOpenChange={(o) => !o && !moving && setMoveTargets(null)}>
+      <Dialog.Root open={active && moveTargets !== null} onOpenChange={(o) => !o && !moving && setMoveTargets(null)}>
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content className="vl-dialog-content">
@@ -1655,7 +1376,7 @@ export function SpaceView({
       </Dialog.Root>
 
       {/* Create Markdown / MindMap / Folder dialog */}
-      <Dialog.Root open={createModal !== null} onOpenChange={(o) => !o && setCreateModal(null)}>
+      <Dialog.Root open={active && createModal !== null} onOpenChange={(o) => !o && setCreateModal(null)}>
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content className="vl-dialog-content">
@@ -1667,7 +1388,7 @@ export function SpaceView({
                   : "新建文件夹"}
             </Dialog.Title>
             <Dialog.Description className="vl-dialog-desc">
-              保存位置：{currentDir || project.path}
+              <span title={currentDir ?? project.path}>保存位置为 {breadcrumbs.map((item) => item.label).join(" / ") || project.name}</span>
             </Dialog.Description>
             <input
               className="text-input"
@@ -1704,7 +1425,7 @@ export function SpaceView({
       </Dialog.Root>
 
       {/* Rename dialog */}
-      <Dialog.Root open={renameTarget !== null} onOpenChange={(o) => !o && setRenameTarget(null)}>
+      <Dialog.Root open={active && renameTarget !== null} onOpenChange={(o) => !o && setRenameTarget(null)}>
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content className="vl-dialog-content">

@@ -52,7 +52,14 @@ type RightTabItem =
       dirty?: boolean;
     };
 
+export interface WorkbenchTabs {
+  tabs: RightTabItem[];
+  activeTabId: string;
+}
+
 interface RightWorkbenchPaneProps {
+  initialState?: WorkbenchTabs;
+  onTabsChange: (state: WorkbenchTabs) => void;
   visible: boolean;
   projectRoot: string | null;
   projectName?: string | null;
@@ -71,7 +78,7 @@ interface RightWorkbenchPaneProps {
   onCollapse: () => void;
   drafts: CanvasDraftRecord[];
   onRefreshDrafts: () => Promise<void>;
-  onAskAiForSelection: (promptText: string) => void;
+  onAskAiForSelection: (promptText: string, reference?: PromptAttachment) => void;
   onAttachFileToChat?: (attachment: PromptAttachment) => void;
   onAttachImageToChat?: (attachment: PromptAttachment) => void;
   onOpenInSpace?: (filePath: string) => void;
@@ -148,7 +155,7 @@ interface LoomNoteRightTabProps {
   onSaved?: () => Promise<void> | void;
   onOpenLoomView?: (relPath: string) => void;
   onOpenCatalog: () => void;
-  onAskAiForSelection: (promptText: string) => void;
+  onAskAiForSelection: (promptText: string, reference?: PromptAttachment) => void;
 }
 
 function LoomNoteRightTab({
@@ -234,9 +241,12 @@ function LoomNoteRightTab({
             key={`loom:${loomProfileId ?? "default"}:${relativePath}`}
             value={document.content}
             documentTitle={title}
+            documentFilePath={document.path}
             isMarkdown
             compact
             initialMode="preview"
+            separateFrontmatter={relativePath.startsWith("notes/")}
+            onAskHere={selection => onAskAiForSelection(`关于脉络文档「${title}」（${relativePath}）${selection ? "\n> " + selection : ""}`, { id: "loom:" + document.path, kind: "loom_note", name: title, path: document.path, relativePath })}
             onSave={async (nextContent) => {
               const request = readRequest.current;
               const saved = await window.veloom.loom.saveFile(document.path, nextContent, loomProfileId ?? undefined, document.revision);
@@ -262,6 +272,8 @@ function LoomNoteRightTab({
 }
 
 export function RightWorkbenchPane({
+  initialState,
+  onTabsChange,
   visible,
   projectRoot,
   projectName,
@@ -285,15 +297,18 @@ export function RightWorkbenchPane({
   onAttachImageToChat,
   onOpenInSpace,
 }: RightWorkbenchPaneProps) {
-  const initialGuide = useRef(createGuideTab());
-  const [tabs, setTabs] = useState<RightTabItem[]>([initialGuide.current]);
-  const [activeTabId, setActiveTabId] = useState<string>(initialGuide.current.id);
+  const [tabs, setTabs] = useState<RightTabItem[]>(() => initialState?.tabs.map(tab =>
+    tab.kind === "browser" ? { ...tab, initialUrl: tab.currentUrl } : tab
+  ) ?? [createGuideTab()]);
+  const [activeTabId, setActiveTabId] = useState(() => initialState?.activeTabId ?? tabs[0]?.id ?? "");
+  React.useLayoutEffect(() => {
+    onTabsChange({ tabs, activeTabId });
+  }, [tabs, activeTabId, onTabsChange]);
   const [draftFeedback, setDraftFeedback] = useState<string | null>(null);
 
   const tabsScrollRef = useRef<HTMLDivElement | null>(null);
   const [overflowLeft, setOverflowLeft] = useState(false);
   const [overflowRight, setOverflowRight] = useState(false);
-  const prevVisibleRef = useRef(visible);
 
   // Sync horizontal overflow fade indicators on the dockkit tab strip
   const syncTabOverflow = useCallback(() => {
@@ -314,29 +329,12 @@ export function RightWorkbenchPane({
 
   // Expanding an empty rightbar installs the default Start Page (Guide) automatically
   useEffect(() => {
-    const wasVisible = prevVisibleRef.current;
-    prevVisibleRef.current = visible;
-    if (!wasVisible && visible && tabs.length === 0) {
+    if (visible && tabs.length === 0) {
       const g = createGuideTab();
       setTabs([g]);
       setActiveTabId(g.id);
     }
   }, [visible, tabs.length]);
-
-  // Close project-scoped preview tabs when switching projects (keep browser/loom/catalog/files/guide)
-  useEffect(() => {
-    setTabs((prev) => {
-      const kept = prev.filter((t) => t.kind !== "preview");
-      if (kept.length === 0) {
-        const g = createGuideTab();
-        setActiveTabId(g.id);
-        return [g];
-      }
-      setActiveTabId((cur) => (kept.some((t) => t.id === cur) ? cur : kept[0].id));
-      return kept;
-    });
-    setDraftFeedback(null);
-  }, [projectRoot]);
 
   const openOrFocusGuide = useCallback(() => {
     setTabs((prev) => {
@@ -451,7 +449,7 @@ export function RightWorkbenchPane({
   // Open local file requested externally (chat diff card, deliverable card, file:// link)
   useEffect(() => {
     if (!requestedFilePath || !projectRoot) return;
-    if (requestedFilePath.startsWith(projectRoot)) {
+    if (requestedFilePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
       openFileInTab(buildFileEntryFromPath(requestedFilePath, projectRoot), "preview", true);
     }
     onConsumeRequestedFile?.();
@@ -464,6 +462,14 @@ export function RightWorkbenchPane({
     openBrowserTab(requestedWebUrl, onlyGuideId);
     onConsumeRequestedWebUrl?.();
   }, [requestedWebUrl, openBrowserTab, onConsumeRequestedWebUrl]);
+
+  function setTabDirty(tabId: string, dirty: boolean) {
+    setTabs(previous => {
+      const tab = previous.find(t => t.id === tabId);
+      if (!tab || (tab.kind !== "preview" && tab.kind !== "loom_note") || Boolean(tab.dirty) === dirty) return previous;
+      return previous.map(item => item === tab ? { ...tab, dirty } : item);
+    });
+  }
 
   function closeTab(tabId: string) {
     const target = tabs.find((t) => t.id === tabId);
@@ -552,7 +558,7 @@ export function RightWorkbenchPane({
     }
     setDraftFeedback(`已采纳修订并写回：${draft.targetId}`);
     await onRefreshDrafts();
-    if (draft.filePath && draft.filePath.startsWith(projectRoot)) {
+    if (draft.filePath && draft.filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
       openFileInTab(buildFileEntryFromPath(draft.filePath, projectRoot));
     }
   }
@@ -629,7 +635,7 @@ export function RightWorkbenchPane({
                         : tab.kind === "loom_note"
                           ? `脉络 · ${tab.relativePath}`
                           : tab.kind === "catalog"
-                            ? "项目内容索引（目录）"
+                            ? "项目内容索引"
                             : tab.kind === "files"
                               ? "工作区完整本地文件树"
                               : "右侧工作台新标签页"
@@ -712,7 +718,7 @@ export function RightWorkbenchPane({
                   </div>
                 )}
                 <div className="draft-actions">
-                  {draft.filePath && projectRoot && draft.filePath.startsWith(projectRoot) && (
+                  {draft.filePath && projectRoot && draft.filePath.startsWith(projectRoot.replace(/\/$/, "") + "/") && (
                     <button
                       type="button"
                       className="btn-primary mm-tool-btn"
@@ -760,16 +766,7 @@ export function RightWorkbenchPane({
                   style={{ display: activeTabId === tab.id ? "flex" : "none" }}
                 >
                   <div className="rp-guide-inner">
-                    <div className="rp-guide-hero">
-                      <Compass size={50} strokeWidth={1.35} className="rp-guide-watermark" />
-                      <h3 className="rp-guide-heading">右侧工作台</h3>
-                      <p className="rp-guide-sub">
-                        {projectName
-                          ? `当前项目：${projectName} · 选择一项视图开始协作`
-                          : "打开内容索引、本地文件树或内置浏览器，与对话并行工作"}
-                      </p>
-                    </div>
-
+                    <h3 className="rp-guide-heading">打开工作内容</h3>
                     <div className="rp-guide-list">
                       <button
                         type="button"
@@ -780,9 +777,9 @@ export function RightWorkbenchPane({
                           <Layers size={18} />
                         </span>
                         <span className="rp-guide-texts">
-                          <span className="rp-guide-title">内容索引（目录）</span>
+                          <span className="rp-guide-title">内容索引</span>
                           <span className="rp-guide-desc">
-                            按类型快速浏览 Markdown、思维导图、PDF/Word/PPT、表格与脉络
+                            按类型查找文档、导图和脉络
                           </span>
                         </span>
                         <ChevronRight size={15} className="rp-guide-arrow" />
@@ -799,7 +796,7 @@ export function RightWorkbenchPane({
                         <span className="rp-guide-texts">
                           <span className="rp-guide-title">本地文件</span>
                           <span className="rp-guide-desc">
-                            浏览完整目录树，支持搜索、新建、导入、重命名与引用到对话
+                            浏览与管理项目目录
                           </span>
                         </span>
                         <ChevronRight size={15} className="rp-guide-arrow" />
@@ -816,7 +813,7 @@ export function RightWorkbenchPane({
                         <span className="rp-guide-texts">
                           <span className="rp-guide-title">内置浏览器</span>
                           <span className="rp-guide-desc">
-                            预览本地服务与网页，支持正文提取、截图送入对话与书签收藏
+                            打开网页或本地服务
                           </span>
                         </span>
                         <ChevronRight size={15} className="rp-guide-arrow" />
@@ -836,7 +833,7 @@ export function RightWorkbenchPane({
                           <span className="rp-guide-texts">
                             <span className="rp-guide-title">脉络记忆</span>
                             <span className="rp-guide-desc">
-                              打开长期全局摘要（SUMMARY.md）与个人三层记忆笔记
+                              阅读当前脉络总纲
                             </span>
                           </span>
                           <ChevronRight size={15} className="rp-guide-arrow" />
@@ -926,14 +923,8 @@ export function RightWorkbenchPane({
                   relativePath={tab.relativePath}
                   title={tab.title}
                   loomProfileId={tab.loomId}
-                  active={activeTabId === tab.id}
-                  onDirtyChange={(dirty) => {
-                    setTabs((prev) =>
-                      prev.map((t) =>
-                        t.id === tab.id && t.kind === "loom_note" ? { ...t, dirty } : t
-                      )
-                    );
-                  }}
+                  active={isTabActive}
+                  onDirtyChange={dirty => setTabDirty(tab.id, dirty)}
                   onSaved={tab.loomId === loomProfileId ? onRefreshLoom : undefined}
                   onOpenLoomView={onOpenLoomView ? (relPath) => onOpenLoomView(relPath, tab.loomId) : undefined}
                   onOpenCatalog={() => openOrFocusCatalog()}
@@ -954,15 +945,9 @@ export function RightWorkbenchPane({
                   fileChangedSignal={fileChangedSignal}
                   fileDrafts={tabDrafts}
                   onRefreshDrafts={onRefreshDrafts}
-                  onDirtyChange={(dirty) => {
-                    setTabs((prev) =>
-                      prev.map((t) =>
-                        t.id === tab.id && t.kind === "preview" ? { ...t, dirty } : t
-                      )
-                    );
-                  }}
+                  onDirtyChange={dirty => setTabDirty(tab.id, dirty)}
                   onOpenLocalFile={(p) => {
-                    if (p.startsWith(projectRoot)) {
+                    if (p.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
                       openFileInTab(buildFileEntryFromPath(p, projectRoot));
                     }
                   }}
@@ -970,6 +955,7 @@ export function RightWorkbenchPane({
                   onOpenFileTree={() => openOrFocusFiles()}
                   onOpenCatalog={() => openOrFocusCatalog()}
                   onOpenInSpace={onOpenInSpace}
+                  onAskHere={selection => onAskAiForSelection(`关于文件「${tab.entry.relativePath}」${selection ? "\n> " + selection : ""}`, { id: "file:" + tab.entry.path, kind: "file", name: tab.entry.name, path: tab.entry.path, relativePath: tab.entry.relativePath })}
                   onAskAiForSelection={onAskAiForSelection}
                 />
               );

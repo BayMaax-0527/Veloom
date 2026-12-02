@@ -2,13 +2,17 @@ import React, {
   forwardRef,
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   useRef,
   useState,
 } from "react";
 import {
   ArrowLeft,
+  Ellipsis,
   ExternalLink,
+  FileImage,
+  Film,
   FolderOpen,
   Loader2,
   Maximize2,
@@ -31,6 +35,7 @@ import {
 } from "../../../shared/src/media-portals.js";
 import type { FileEntry, ProjectRecord } from "../../../shared/src/types.js";
 import type { ElectronWebviewElement } from "../global.d.js";
+import "./media-studio.css";
 
 export interface MediaStudioWorkbenchHandle {
   reload: (portalId: string) => void;
@@ -298,6 +303,88 @@ function MediaPortalFrame({
   );
 }
 
+interface AssetPreviewProps {
+  entry: FileEntry;
+  project: ProjectRecord;
+  providerName: string;
+  onBack: () => void;
+  onAttach: (entry: FileEntry) => void;
+  onOpenInSpace: (path: string) => void;
+}
+
+function MediaAssetPreview({ entry, project, providerName, onBack, onAttach, onOpenInSpace }: AssetPreviewProps) {
+  const optionsId = useId();
+  const [zoom, setZoom] = useState(1);
+  const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const isImage = isImageMediaExt(entry.ext);
+  const mediaUrl = buildLocalMediaUrl(project.path, entry.path);
+  const backLabel = `返回 ${providerName}`;
+  const fitWidth = dimensions && `min(${dimensions.width}px, (100cqw - 32px), (100cqh - 32px) * ${dimensions.width / dimensions.height})`;
+
+  return (
+    <div className="ms-asset-preview">
+      <header className="vl-catalog-toolbar ms-asset-toolbar" aria-label="媒体文件工具栏">
+        <div className="vl-catalog-start">
+          <button type="button" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon" aria-label={backLabel} title={backLabel} onClick={onBack}>
+            <ArrowLeft size={15} />
+          </button>
+          <h2 className="vl-capsule-pill vl-capsule-identity" title={entry.relativePath}>
+            {isImage ? <FileImage size={15} /> : <Film size={15} />}
+            <span className="vl-capsule-title">{entry.name}</span>
+          </h2>
+        </div>
+        <div className="vl-catalog-actions">
+          {isImage && !previewFailed && (
+            <div className="vl-capsule-view ms-asset-zoom" role="group" aria-label="图片缩放">
+              <button type="button" aria-label="缩小" title="缩小" disabled={zoom <= 0.25} onClick={() => setZoom((v) => Math.max(0.25, v - 0.25))}><ZoomOut size={14} /></button>
+              <button type="button" className="ms-zoom-number" aria-label={`缩放 ${zoom * 100}%，恢复适合窗口`} title="恢复适合窗口" onClick={() => setZoom(1)}>{zoom * 100}%</button>
+              <button type="button" aria-label="放大" title="放大" disabled={zoom >= 4} onClick={() => setZoom((v) => Math.min(4, v + 0.25))}><ZoomIn size={14} /></button>
+            </div>
+          )}
+          <button type="button" className="vl-capsule-pill vl-capsule-primary" onClick={() => onAttach(entry)}>
+            <Sparkles size={13} /><span>带入对话</span>
+          </button>
+          <button type="button" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon ms-asset-options-trigger" title="更多文件操作" aria-label="更多文件操作" popoverTarget={optionsId}>
+            <Ellipsis size={16} />
+          </button>
+        </div>
+        <div id={optionsId} popover="auto" className="ms-asset-options" role="group" aria-label="文件详情与操作">
+          <p>{entry.relativePath}</p>
+          <small>{formatBytes(entry.size) || "0 B"}</small>
+          <button type="button" popoverTarget={optionsId} popoverTargetAction="hide" onClick={() => onOpenInSpace(entry.path)}>
+            <Maximize2 size={14} />在项目空间打开
+          </button>
+          <button type="button" popoverTarget={optionsId} popoverTargetAction="hide" onClick={() => void window.veloom.files.revealInFinder(entry.path, project.path)}>
+            <FolderOpen size={14} />在访达中显示
+          </button>
+        </div>
+      </header>
+      <div className="ms-asset-preview-stage" aria-label="文件预览">
+        {previewFailed || (!isImage && !isVideoMediaExt(entry.ext)) ? (
+          <p className="ms-preview-unavailable" role="status">无法预览此文件，可从更多文件操作中打开。</p>
+        ) : isImage ? (
+          <div className="ms-image-canvas">
+            <img
+              className="ms-image-preview"
+              src={mediaUrl}
+              alt={entry.name}
+              style={fitWidth ? { width: `calc(${fitWidth} * ${zoom})` } : undefined}
+              onLoad={(event) => {
+                const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
+                if (width && height) setDimensions({ width, height });
+              }}
+              onError={() => setPreviewFailed(true)}
+            />
+          </div>
+        ) : (
+          <video className="ms-video-player" src={mediaUrl} controls playsInline preload="metadata" onError={() => setPreviewFailed(true)} />
+        )}
+      </div>
+    </div>
+  );
+}
+
 export const MediaStudioWorkbench = forwardRef<MediaStudioWorkbenchHandle, MediaStudioWorkbenchProps>(
   function MediaStudioWorkbench(
     {
@@ -320,12 +407,7 @@ export const MediaStudioWorkbench = forwardRef<MediaStudioWorkbenchHandle, Media
   ) {
     const webviewMapRef = useRef<Map<string, ElectronWebviewElement>>(new Map());
     const [loadingFrames, setLoadingFrames] = useState<Set<string>>(() => new Set());
-    const [imageZoom, setImageZoom] = useState(1);
     const projectRoot = project?.path ?? null;
-
-    useEffect(() => {
-      setImageZoom(1);
-    }, [previewAsset?.path]);
 
     const registerWebview = useCallback((frameKey: string, el: ElectronWebviewElement | null) => {
       if (el) {
@@ -419,7 +501,7 @@ export const MediaStudioWorkbench = forwardRef<MediaStudioWorkbenchHandle, Media
             <div className="ms-portal-error-card">
               <span className="ms-portal-loading-badge">{activeProvider.monogram}</span>
               <h3>{activeProvider.name} 已休眠</h3>
-              <p>已释放该官方入口的页面进程与内存，登录态仍安全保存在本地持久会话中。</p>
+              <p>唤醒后可继续使用此入口的本地登录会话。</p>
               <div className="ms-portal-error-actions">
                 <button
                   type="button"
@@ -436,95 +518,15 @@ export const MediaStudioWorkbench = forwardRef<MediaStudioWorkbenchHandle, Media
 
         {/* Native preview overlay when inspecting a local project image/video */}
         {visible && previewAsset && project && (
-          <div className="ms-asset-preview">
-            <div className="ms-asset-preview-bar">
-              <div className="ms-asset-preview-left">
-                <button
-                  type="button"
-                  className="btn-ghost mm-tool-btn"
-                  onClick={onClosePreviewAsset}
-                >
-                  <ArrowLeft size={13} />
-                  <span>返回 {activeProvider?.name ?? "创作台"}</span>
-                </button>
-                <span className="ms-asset-preview-name">{previewAsset.name}</span>
-                <span className="pill-tag" style={{ fontFamily: "var(--mono)" }}>
-                  {previewAsset.relativePath}
-                </span>
-                {previewAsset.size > 0 && (
-                  <span className="pill-tag">{formatBytes(previewAsset.size)}</span>
-                )}
-              </div>
-
-              <div className="ms-asset-preview-actions">
-                {isImageMediaExt(previewAsset.ext) && (
-                  <>
-                    <button
-                      type="button"
-                      className="icon-btn-sm"
-                      title="缩小"
-                      onClick={() => setImageZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
-                    >
-                      <ZoomOut size={13} />
-                    </button>
-                    <span className="dp-zoom-label">{Math.round(imageZoom * 100)}%</span>
-                    <button
-                      type="button"
-                      className="icon-btn-sm"
-                      title="放大"
-                      onClick={() => setImageZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
-                    >
-                      <ZoomIn size={13} />
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="btn-ghost mm-tool-btn"
-                  onClick={() => void window.veloom.files.revealInFinder(previewAsset.path, project.path)}
-                >
-                  <FolderOpen size={12} />
-                  <span>访达</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn-ghost mm-tool-btn"
-                  onClick={() => onOpenAssetInSpace(previewAsset.path)}
-                >
-                  <Maximize2 size={12} />
-                  <span>空间</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn-primary mm-tool-btn"
-                  onClick={() => onAttachAssetToChat(previewAsset)}
-                >
-                  <Sparkles size={12} />
-                  <span>带入对话</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="ms-asset-preview-stage">
-              {isVideoMediaExt(previewAsset.ext) ? (
-                <video
-                  key={previewAsset.path}
-                  className="ms-video-player"
-                  src={buildLocalMediaUrl(project.path, previewAsset.path)}
-                  controls
-                  playsInline
-                  preload="metadata"
-                />
-              ) : (
-                <img
-                  className="ms-image-preview"
-                  src={buildLocalMediaUrl(project.path, previewAsset.path)}
-                  alt={previewAsset.name}
-                  style={{ transform: `scale(${imageZoom})`, transformOrigin: "center top" }}
-                />
-              )}
-            </div>
-          </div>
+          <MediaAssetPreview
+            key={previewAsset.path}
+            entry={previewAsset}
+            project={project}
+            providerName={activeProvider?.name ?? "创作台"}
+            onBack={onClosePreviewAsset}
+            onAttach={onAttachAssetToChat}
+            onOpenInSpace={onOpenAssetInSpace}
+          />
         )}
 
         {/* Auto-archive download toast */}

@@ -1,16 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   BarChart3,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Clock,
   Cpu,
   Database,
   Loader2,
   RefreshCw,
-  ShieldCheck,
   Terminal,
   AlertTriangle,
   XCircle,
@@ -22,6 +20,7 @@ import type {
   UsageRange,
   UsageStatsSummary,
 } from "../../../shared/src/types.js";
+import "./usage-stats.css";
 import type { UsageScopeMode, UsageSidebarTab } from "./UsageStatsSidebar.js";
 
 interface UsageStatsViewProps {
@@ -29,8 +28,6 @@ interface UsageStatsViewProps {
   scope: UsageScopeMode;
   activeProject: ProjectRecord | null;
   providers: ProviderInfo[];
-  onCliSummaryChange?: (readyCount: number, totalCount: number) => void;
-  onTurnsChange?: (turns: number) => void;
 }
 
 const RANGE_OPTIONS: ReadonlyArray<{ id: UsageRange; label: string }> = [
@@ -48,8 +45,8 @@ function formatTokens(n: number): string {
 }
 
 function formatReportedTokens(n: number, group?: { turns: number; reportedTokenTurns: number }): string {
-  if (!group) return "—";
-  return group.turns > 0 && group.reportedTokenTurns === 0 ? "未上报" : formatTokens(n);
+  if (!group?.turns) return "—";
+  return group.reportedTokenTurns === 0 ? "未上报" : formatTokens(n);
 }
 
 function formatDuration(ms: number): string {
@@ -84,30 +81,63 @@ function formatDateTime(iso: string | null): string {
 }
 
 let cachedCliProbes: OfficialCliUsageProbe[] | null = null;
+let pendingCliProbes: Promise<OfficialCliUsageProbe[]> | null = null;
+
+function readCliProbes() {
+  if (!pendingCliProbes) {
+    pendingCliProbes = window.veloom.usage.probeOfficialClis()
+      .then((list) => {
+        cachedCliProbes = list;
+        return list;
+      })
+      .finally(() => { pendingCliProbes = null; });
+  }
+  return pendingCliProbes;
+}
 
 export function UsageStatsView({
   activeTab,
   scope,
   activeProject,
   providers,
-  onCliSummaryChange,
-  onTurnsChange,
 }: UsageStatsViewProps) {
   const [range, setRange] = useState<UsageRange>("7d");
   const [chartMetric, setChartMetric] = useState<"tokens" | "turns">("tokens");
-  const [stats, setStats] = useState<UsageStatsSummary | null>(null);
-  const [loadingStats, setLoadingStats] = useState(true);
-  const [cliProbes, setCliProbes] = useState<OfficialCliUsageProbe[]>(() => cachedCliProbes ?? []);
-  const [probingClis, setProbingClis] = useState(false);
+  const [refreshId, setRefreshId] = useState(0);
+  const [ledger, setLedger] = useState<{ key: string; stats?: UsageStatsSummary; error?: string } | null>(null);
+  const [cliProbes, setCliProbes] = useState<OfficialCliUsageProbe[] | null>(() => cachedCliProbes);
+  const [probeRequest, setProbeRequest] = useState(() => pendingCliProbes);
+  const probingClis = probeRequest !== null;
+  const [probeError, setProbeError] = useState<string | null>(null);
   const [expandedModelsByCli, setExpandedModelsByCli] = useState<Record<string, boolean>>({});
-  const [errorText, setErrorText] = useState<string | null>(null);
 
-  const onCliSummaryRef = useRef(onCliSummaryChange);
-  onCliSummaryRef.current = onCliSummaryChange;
-  const onTurnsRef = useRef(onTurnsChange);
-  onTurnsRef.current = onTurnsChange;
+  const showLedger = activeTab !== "clis";
+  const projectMissing = scope === "project" && !activeProject;
+  const effectiveProjectId = scope === "project" ? activeProject?.id ?? null : null;
+  const requestKey = JSON.stringify([effectiveProjectId, range, refreshId]);
+  const stats = ledger?.key === requestKey ? ledger.stats : undefined;
+  const ledgerError = ledger?.key === requestKey ? ledger.error : undefined;
+  const loadingStats = showLedger && !projectMissing && !stats && !ledgerError;
 
-  const effectiveProjectId = scope === "project" && activeProject ? activeProject.id : null;
+  useEffect(() => {
+    if (!showLedger || projectMissing) return;
+    let current = true;
+    void window.veloom.usage.getStats(range, effectiveProjectId).then(
+      (data) => { if (current) setLedger({ key: requestKey, stats: data }); },
+      (error) => { if (current) setLedger({ key: requestKey, error: String(error?.message || error || "读取失败") }); }
+    );
+    return () => { current = false; };
+  }, [showLedger, projectMissing, range, effectiveProjectId, requestKey]);
+
+  useEffect(() => {
+    if (!probeRequest) return;
+    let current = true;
+    void probeRequest.then(
+      (list) => { if (current) setCliProbes(list); },
+      (error) => { if (current) setProbeError(error instanceof Error ? error.message : String(error)); }
+    ).finally(() => { if (current) setProbeRequest(null); });
+    return () => { current = false; };
+  }, [probeRequest]);
 
   const providerLabelMap = useMemo(() => {
     const map: Record<string, string> = {
@@ -122,55 +152,9 @@ export function UsageStatsView({
     return map;
   }, [providers]);
 
-  const loadStats = useCallback(async () => {
-    setLoadingStats(true);
-    setErrorText(null);
-    try {
-      const res = await window.veloom.usage.getStats(range, effectiveProjectId);
-      setStats(res);
-      onTurnsRef.current?.(res.totals.turns || res.localActivity.assistantMessages);
-    } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoadingStats(false);
-    }
-  }, [range, effectiveProjectId]);
-
-  const probeClis = useCallback(async () => {
-    setProbingClis(true);
-    try {
-      const list = await window.veloom.usage.probeOfficialClis();
-      cachedCliProbes = list;
-      setCliProbes(list);
-      onCliSummaryRef.current?.(list.filter((c) => c.ready).length, list.length);
-    } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
-    } finally {
-      setProbingClis(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadStats();
-  }, [loadStats]);
-
-  useEffect(() => {
-    if (cachedCliProbes) {
-      onCliSummaryRef.current?.(
-        cachedCliProbes.filter((c) => c.ready).length,
-        cachedCliProbes.length
-      );
-      return;
-    }
-    void probeClis();
-  }, [probeClis]);
-
-  const readyCliCount = useMemo(() => cliProbes.filter((c) => c.ready).length, [cliProbes]);
-  const totalCliSavedConversations = useMemo(
-    () => cliProbes.reduce((acc, c) => acc + (c.savedConversations ?? 0), 0),
-    [cliProbes]
-  );
-
+  const readyCliCount = cliProbes?.filter((c) => c.ready).length ?? 0;
+  const archiveCounts = (cliProbes ?? []).map((probe) => probe.savedConversations)
+    .filter((count): count is number => typeof count === "number" && Number.isFinite(count) && count >= 0);
   const dailySeries = stats?.daily ?? [];
   const costSummary = Object.entries(stats?.totals.costsByCurrency ?? {})
     .sort(([a], [b]) => a.localeCompare(b))
@@ -193,7 +177,7 @@ export function UsageStatsView({
     return max || 1;
   }, [stats?.byProvider]);
 
-  const renderCliCard = (probe: OfficialCliUsageProbe, compact = false) => {
+  const renderCliCard = (probe: OfficialCliUsageProbe) => {
     const modelsExpanded = Boolean(expandedModelsByCli[probe.providerId]);
     return (
       <div className="vl-usage-cli-card" key={probe.providerId}>
@@ -237,7 +221,7 @@ export function UsageStatsView({
         </div>
 
         {probe.installed && probe.metrics.length > 0 && (
-          <div className={`vl-usage-cli-metrics ${compact ? "is-compact" : ""}`}>
+          <div className="vl-usage-cli-metrics">
             {probe.metrics.map((m) => (
               <div className="vl-usage-cli-metric" key={`${probe.providerId}:${m.label}`}>
                 <span className="vl-usage-cli-metric-label">{m.label}</span>
@@ -253,11 +237,12 @@ export function UsageStatsView({
           <div className="vl-usage-cli-summary">{probe.healthSummary}</div>
         )}
 
-        {!compact && probe.availableModels.length > 0 && (
+        {probe.availableModels.length > 0 && (
           <div className="vl-usage-cli-models">
             <button
               type="button"
               className="vl-usage-models-toggle"
+              aria-expanded={modelsExpanded}
               onClick={() =>
                 setExpandedModelsByCli((prev) => ({
                   ...prev,
@@ -307,131 +292,73 @@ export function UsageStatsView({
           </div>
           <span className="vl-floating-divider" />
           <span className="vl-usage-scope-pill">
-            {effectiveProjectId && activeProject ? `项目：${activeProject.name}` : "全部项目"}
+            {showLedger ? scope === "project" ? activeProject?.name || "未打开项目" : "全部项目" : "此设备"}
           </span>
         </div>
 
         <div className="vl-floating-capsule">
-          <div className="vl-floating-seg" role="tablist" aria-label="统计时间范围">
-            {RANGE_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                role="tab"
-                aria-selected={range === opt.id}
-                className={`vl-floating-seg-btn ${range === opt.id ? "active" : ""}`}
-                onClick={() => setRange(opt.id)}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-          <span className="vl-floating-divider" />
+          {showLedger && (
+            <>
+              <div className="vl-floating-seg" role="group" aria-label="统计时间范围">
+                {RANGE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={range === opt.id}
+                    className={`vl-floating-seg-btn ${range === opt.id ? "active" : ""}`}
+                    onClick={() => setRange(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <span className="vl-floating-divider" />
+            </>
+          )}
           <button
             type="button"
             className="vl-floating-btn"
-            disabled={probingClis || loadingStats}
+            disabled={showLedger ? loadingStats || projectMissing : probingClis}
             onClick={() => {
-              void loadStats();
-              void probeClis();
+              if (showLedger) {
+                setRefreshId((id) => id + 1);
+              } else {
+                setProbeError(null);
+                setProbeRequest(readCliProbes());
+              }
             }}
           >
-            <RefreshCw size={13} className={probingClis || loadingStats ? "spin" : ""} />
-            <span>{probingClis ? "探测中…" : "刷新 CLI 探测"}</span>
+            <RefreshCw size={13} className={(showLedger ? loadingStats : probingClis) ? "spin" : ""} />
+            <span>{showLedger ? "刷新账本" : probingClis ? "探测中…" : cliProbes ? "重新探测" : "探测本机 CLI"}</span>
           </button>
         </div>
       </div>
 
       <div className="vl-usage-scroll">
         <div className="vl-usage-container">
-          {/* Compliance Banner */}
-          <div className="vl-usage-compliance-banner">
-            <ShieldCheck size={15} className="vl-usage-compliance-icon" />
-            <div className="vl-usage-compliance-text">
-              <strong>纯官方 CLI 合规统计</strong>
-              <span>
-                实时诊断仅执行本机官方 CLI 原生命令（如 <code>agy conversations list</code>、<code>agy models</code>、<code>codex login status</code>、<code>codex doctor --json</code>）；Token 与轮次来自标准 ACP 协议及本地 SQLite 账本，绝不使用反代、抓包或非官方配额接口。
-              </span>
-            </div>
-          </div>
+          {showLedger && projectMissing && <p className="vl-usage-empty-inline">请先选择项目，或切换到全部项目。</p>}
+          {loadingStats && <div className="vl-usage-loading-box" role="status"><Loader2 size={16} className="spin" />正在读取账本…</div>}
+          {showLedger && ledgerError && <div className="error-banner" role="alert">无法读取账本。{ledgerError}</div>}
 
-          {errorText && <div className="error-banner">{errorText}</div>}
-
-          {/* KPI Cards (Always shown in overview, summarized cleanly) */}
-          {activeTab === "overview" && (
+          {activeTab === "overview" && stats && !projectMissing && (
             <>
-              <div className="vl-usage-kpi-grid">
-                <div className="vl-usage-kpi-card">
-                  <div className="vl-usage-kpi-head">
-                    <span>官方协议累计 Tokens</span>
-                    <Cpu size={14} />
-                  </div>
-                  <div className="vl-usage-kpi-value">
-                    {formatReportedTokens(stats?.totals.totalTokens ?? 0, stats?.totals)}
-                  </div>
-                  <div className="vl-usage-kpi-sub">
-                    {stats && stats.totals.reportedTokenTurns > 0 &&
-                      `输入 ${formatTokens(stats.totals.inputTokens)} · 输出 ${formatTokens(stats.totals.outputTokens)} `}
-                    {(stats?.totals.cachedTokens ?? 0) > 0
-                      ? ` · 缓存 ${formatTokens(stats?.totals.cachedTokens ?? 0)}`
-                      : ""}
-                    {stats && stats.totals.turns > stats.totals.reportedTokenTurns
-                      ? `（${stats.totals.turns - stats.totals.reportedTokenTurns} 轮未上报）`
-                      : ""}
-                  </div>
+              <div className="vl-usage-metrics">
+                <div className="vl-usage-metric">
+                  <div className="vl-usage-kpi-head"><span>累计 Tokens</span><Cpu size={14} /></div>
+                  <strong className="vl-usage-kpi-value">{formatReportedTokens(stats.totals.totalTokens, stats.totals)}</strong>
+                  <details className="vl-usage-source">
+                    <summary>引擎上报 · {stats.totals.reportedTokenTurns}/{stats.totals.turns} 轮</summary>
+                    <p>汇总当前范围内官方 CLI（ACP）与直连 API 返回的 Token 用量。</p>
+                    {stats.totals.reportedTokenTurns > 0 && <p>输入 {formatTokens(stats.totals.inputTokens)} · 输出 {formatTokens(stats.totals.outputTokens)} · 缓存 {formatTokens(stats.totals.cachedTokens)}</p>}
+                  </details>
                 </div>
-
-                <div className="vl-usage-kpi-card">
-                  <div className="vl-usage-kpi-head">
-                    <span>本地活跃轮次</span>
-                    <Activity size={14} />
-                  </div>
-                  <div className="vl-usage-kpi-value">
-                    {(stats?.totals.turns ?? 0) > 0
-                      ? (stats?.totals.turns ?? 0).toLocaleString()
-                      : (stats?.localActivity.assistantMessages ?? 0).toLocaleString()}
-                  </div>
-                  <div className="vl-usage-kpi-sub">
-                    {stats
-                      ? `账本 ${stats.totals.chatTurns} 对话 / ${stats.totals.scheduleRuns} 定时 · 历史 ${stats.localActivity.totalSessions} 会话`
-                      : "正在读取本地 SQLite…"}
-                  </div>
-                </div>
-
-                <div className="vl-usage-kpi-card">
-                  <div className="vl-usage-kpi-head">
-                    <span>本机就绪官方 CLI</span>
-                    <Terminal size={14} />
-                  </div>
-                  <div className="vl-usage-kpi-value">
-                    {probingClis && cliProbes.length === 0
-                      ? "…"
-                      : `${readyCliCount} / ${cliProbes.length || 4}`}
-                  </div>
-                  <div className="vl-usage-kpi-sub">
-                    {totalCliSavedConversations > 0
-                      ? `官方 CLI 累计本地归档 ${totalCliSavedConversations.toLocaleString()} 条会话`
-                      : "点击右上角刷新探测本机 CLI"}
-                  </div>
-                </div>
-
-                <div className="vl-usage-kpi-card">
-                  <div className="vl-usage-kpi-head">
-                    <span>上下文峰值 / 平均耗时</span>
-                    <Clock size={14} />
-                  </div>
-                  <div className="vl-usage-kpi-value">
-                    {(stats?.totals.maxContextUsed ?? 0) > 0
-                      ? formatTokens(stats!.totals.maxContextUsed)
-                      : formatDuration(stats?.totals.avgDurationMs ?? 0)}
-                  </div>
-                  <div className="vl-usage-kpi-sub">
-                    {costSummary
-                      ? `官方协议上报费用 ${costSummary}`
-                      : (stats?.totals.maxContextSize ?? 0) > 0
-                        ? `窗口上限 ${formatTokens(stats!.totals.maxContextSize)} · 均耗时 ${formatDuration(stats?.totals.avgDurationMs ?? 0)}`
-                        : `平均轮次耗时 ${formatDuration(stats?.totals.avgDurationMs ?? 0)}`}
-                  </div>
+                <div className="vl-usage-metric">
+                  <div className="vl-usage-kpi-head"><span>执行轮次</span><Activity size={14} /></div>
+                  <strong className="vl-usage-kpi-value">{stats.totals.turns.toLocaleString()}</strong>
+                  <details className="vl-usage-source">
+                    <summary>对话 {stats.totals.chatTurns} · 定时 {stats.totals.scheduleRuns}</summary>
+                    <p>每次执行在本地账本中计为一轮。本范围另有 {stats.localActivity.totalSessions} 个新会话、{stats.localActivity.assistantMessages} 条助理消息。</p>
+                  </details>
                 </div>
               </div>
 
@@ -440,7 +367,7 @@ export function UsageStatsView({
                 <div className="vl-usage-panel-head">
                   <div>
                     <h3>每日使用趋势</h3>
-                    <p>基于 Veloom 本地 SQLite 账本记录的每日官方协议用量与执行轮次。</p>
+                    <p>{RANGE_OPTIONS.find((opt) => opt.id === range)?.label} · 按本地日期</p>
                   </div>
                   <div className="vl-segmented" role="tablist" aria-label="趋势指标">
                     <button
@@ -468,15 +395,13 @@ export function UsageStatsView({
                   <div className="vl-usage-empty-chart">
                     <Database size={18} />
                     <div>
-                      <strong>所选时间范围内暂无新增协议用量记录</strong>
-                      <p>
-                        发起对话或运行定时任务后，Veloom 会自动记录每次官方 CLI（ACP 协议）与直连 API 返回的标准用量字段，并在此实时绘制每日趋势。
-                      </p>
+                      <strong>{stats.totals.turns ? "本范围的执行均未上报 Token 用量" : "本范围暂无执行记录"}</strong>
+                      {stats.totals.turns > 0 && <p>切换到执行轮次可查看每日活动。</p>}
                     </div>
                   </div>
                 ) : (
-                  <div className="vl-usage-chart" role="img" aria-label="每日用量柱状图">
-                    {dailySeries.map((day) => {
+                  <div className="vl-usage-chart" role="group" aria-label="每日用量柱状图">
+                    {dailySeries.map((day, index) => {
                       const val = chartMetric === "tokens" ? day.totalTokens : day.turns;
                       const pct = maxDailyValue > 0 ? Math.max(val > 0 ? 6 : 0, Math.round((val / maxDailyValue) * 100)) : 0;
                       const tokenParts = day.reportedTokenTurns > 0
@@ -489,14 +414,15 @@ export function UsageStatsView({
                       ].join("\n");
                       const showLabel =
                         dailySeries.length <= 10 ||
-                        day === dailySeries[0] ||
-                        day === dailySeries[dailySeries.length - 1] ||
-                        dailySeries.indexOf(day) % Math.ceil(dailySeries.length / 7) === 0;
+                        index === 0 || index === dailySeries.length - 1 ||
+                        index % Math.ceil(dailySeries.length / 7) === 0;
                       return (
                         <div
                           className="vl-usage-bar-col"
                           key={day.date}
                           title={tooltip}
+                          aria-label={tooltip}
+                          role="img"
                         >
                           <div className="vl-usage-bar-track">
                             <div
@@ -514,62 +440,48 @@ export function UsageStatsView({
                 )}
               </section>
 
-              {/* Official CLI Quick Grid inside Overview */}
-              <section className="vl-usage-section-block">
-                <div className="vl-usage-block-head">
-                  <h3>本机官方 CLI 实时快照</h3>
-                  <span className="vl-usage-block-meta">
-                    {probingClis
-                      ? "正在执行官方 CLI 探测…"
-                      : cliProbes[0]?.probedAt
-                        ? `更新于 ${formatDateTime(cliProbes[0].probedAt)}`
-                        : ""}
-                  </span>
-                </div>
-                {probingClis && cliProbes.length === 0 ? (
-                  <div className="vl-usage-loading-box">
-                    <Loader2 size={16} className="spin" />
-                    <span>正在调用本机官方 CLI 命令采集实时状态…</span>
-                  </div>
-                ) : (
-                  <div className="vl-usage-cli-grid">
-                    {cliProbes.map((probe) => renderCliCard(probe, true))}
-                  </div>
-                )}
-              </section>
+              <details className="vl-usage-financials vl-usage-source">
+                <summary>费用、上下文与耗时</summary>
+                <dl>
+                  <div><dt>上报费用</dt><dd>{costSummary || (stats.totals.turns ? "未上报" : "—")}</dd></div>
+                  <div><dt>上下文峰值</dt><dd>{stats.totals.maxContextUsed > 0 ? formatTokens(stats.totals.maxContextUsed) : "—"}</dd></div>
+                  <div><dt>上下文窗口上限</dt><dd>{stats.totals.maxContextSize > 0 ? formatTokens(stats.totals.maxContextSize) : "—"}</dd></div>
+                  <div><dt>平均每轮耗时</dt><dd>{formatDuration(stats.totals.avgDurationMs)}</dd></div>
+                </dl>
+              </details>
             </>
           )}
 
-          {/* Full Official CLI Diagnostics View */}
           {activeTab === "clis" && (
             <section className="vl-usage-section-block">
               <div className="vl-usage-block-head">
                 <div>
-                  <h3>官方 CLI 原生命令诊断（{readyCliCount} / {cliProbes.length || 4} 已就绪）</h3>
-                  <p>直接执行官方发行 CLI 的只读状态与体检子命令，完整展示每项命令来源与耗时。</p>
+                  <h3>{cliProbes?.length ? `${readyCliCount} / ${cliProbes.length} 个 CLI 已就绪` : "本机 CLI 状态"}</h3>
+                  <p>{cliProbes?.[0] ? `最近探测于 ${formatDateTime(cliProbes[0].probedAt)}` : "按需运行各官方 CLI 的本机状态命令。"}</p>
                 </div>
               </div>
-              {probingClis && cliProbes.length === 0 ? (
-                <div className="vl-usage-loading-box">
-                  <Loader2 size={16} className="spin" />
-                  <span>正在调用本机官方 CLI（agy / codex / gemini / claude）…</span>
-                </div>
-              ) : (
-                <div className="vl-usage-cli-stack">
-                  {cliProbes.map((probe) => renderCliCard(probe, false))}
-                </div>
+              {probeError && <div className="error-banner" role="alert">探测失败。{probeError}</div>}
+              {probingClis && <div className="vl-usage-loading-box" role="status"><Loader2 size={16} className="spin" />正在探测本机 CLI…</div>}
+              {cliProbes?.length ? (
+                <>
+                  <p className="vl-cli-archives">{archiveCounts.length
+                    ? `已上报的本地归档会话共 ${archiveCounts.reduce((sum, count) => sum + count, 0).toLocaleString()} 个（${archiveCounts.length}/${cliProbes.length} 个 CLI 上报）`
+                    : "本次探测未返回本地归档会话数。"}</p>
+                  <div className="vl-usage-cli-stack">{cliProbes.map(renderCliCard)}</div>
+                </>
+              ) : !probingClis && !probeError && (
+                <div className="vl-usage-empty-inline">{cliProbes ? "探测完成，未返回任何 CLI。" : "尚未探测。点击「探测本机 CLI」查看安装、登录与诊断状态。"}</div>
               )}
             </section>
           )}
 
           {/* Breakdown & Ledger View (also shows provider table if any in overview) */}
-          {(activeTab === "breakdown" || (activeTab === "overview" && (stats?.byProvider.length ?? 0) > 0)) && (
+          {stats && !projectMissing && (activeTab === "breakdown" || (activeTab === "overview" && stats.byProvider.length > 0)) && (
             <>
               <section className="vl-usage-panel">
                 <div className="vl-usage-panel-head">
                   <div>
                     <h3>按引擎分布</h3>
-                    <p>区分本机官方 ACP CLI 与直连 API 通道的 Token 消耗、上下文峰值与执行轮次。</p>
                   </div>
                 </div>
                 {(stats?.byProvider.length ?? 0) === 0 ? (
@@ -584,7 +496,7 @@ export function UsageStatsView({
                       <span className="num">总 Tokens</span>
                       <span className="num">均耗时</span>
                     </div>
-                    {stats!.byProvider.map((row) => {
+                    {stats.byProvider.map((row) => {
                       const ratio = Math.min(
                         100,
                         Math.round(
@@ -644,7 +556,7 @@ export function UsageStatsView({
                           <span className="num">总 Tokens</span>
                           <span className="num">最近使用</span>
                         </div>
-                        {stats!.byModel.map((m) => (
+                        {stats.byModel.map((m) => (
                           <div className="vl-usage-trow" key={`${m.providerId}:${m.modelId}`}>
                             <span className="mono">{m.modelId}</span>
                             <span className="muted">{providerLabelMap[m.providerId] || m.providerId}</span>
@@ -676,7 +588,7 @@ export function UsageStatsView({
                           <span className="num">上下文</span>
                           <span className="num">耗时</span>
                         </div>
-                        {stats!.recentEvents.map((ev) => (
+                        {stats.recentEvents.map((ev) => (
                           <div className="vl-usage-trow" key={ev.id}>
                             <span className="num muted">{formatDateTime(ev.createdAt)}</span>
                             <div>

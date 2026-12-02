@@ -43,6 +43,8 @@ interface ComposerProps {
   selectedThoughtLevel: string | null;
   loadingConfig: boolean;
   isStreaming: boolean;
+  sending?: boolean;
+  hasContext?: boolean;
   enterKeyMode?: EnterKeyMode;
   onSelectProvider: (id: ProviderId) => void;
   onSelectModel: (modelId: string) => void;
@@ -126,6 +128,8 @@ export function Composer({
   selectedThoughtLevel,
   loadingConfig,
   isStreaming,
+  sending = false,
+  hasContext = false,
   enterKeyMode = "enter",
   onSelectProvider,
   onSelectModel,
@@ -140,6 +144,26 @@ export function Composer({
   const [highlightIdx, setHighlightIdx] = useState(0);
   const [popoverDismissed, setPopoverDismissed] = useState(false);
   const [dragActive, setDragActive] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const addRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!addOpen) return;
+    const close = (event: PointerEvent) => {
+      if (!addRef.current?.contains(event.target as Node)) setAddOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setAddOpen(false);
+        addRef.current?.querySelector("button")?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [addOpen]);
 
   const atTrigger = useMemo(
     () => (popoverDismissed ? null : detectAtTrigger(value, caretPos)),
@@ -167,7 +191,9 @@ export function Composer({
 
   useEffect(() => {
     if (!atTrigger || !projectRoot) return;
-    void window.veloom.files.listProjectFiles(projectRoot).then(setProjectFiles);
+    let current = true;
+    void window.veloom.files.listProjectFiles(projectRoot).then(list => { if (current) setProjectFiles(list); });
+    return () => { current = false; };
   }, [Boolean(atTrigger), projectRoot]);
 
   const mentionOptions = useMemo<MentionOption[]>(() => {
@@ -384,7 +410,7 @@ export function Composer({
           : !e.shiftKey && !e.altKey;
       if (shouldSend) {
         e.preventDefault();
-        if (!isStreaming && (value.trim() || attachments.length > 0)) {
+        if (!sending && !isStreaming && (value.trim() || attachments.length > 0 || hasContext)) {
           onSend();
         }
       }
@@ -416,7 +442,7 @@ export function Composer({
     }
   }
 
-  const canSend = Boolean(projectRoot) && (Boolean(value.trim()) || attachments.length > 0);
+  const canSend = !sending && Boolean(projectRoot) && (Boolean(value.trim()) || attachments.length > 0 || hasContext);
 
   return (
     <div className={`composer-wrap ${variant === "hero" ? "is-hero" : ""}`}>
@@ -528,13 +554,8 @@ export function Composer({
         <textarea
           ref={textareaRef}
           className="composer-textarea"
-          placeholder={
-            projectRoot
-              ? enterKeyMode === "cmd_enter"
-                ? "输入你的任务（@ 引用文件/脉络，/ 唤起技能，支持粘贴或拖入图片，⌘+Enter 发送）..."
-                : "输入你的任务（@ 引用文件/脉络，/ 唤起技能，支持粘贴或拖入图片，Enter 发送）..."
-              : "先在左侧打开一个项目文件夹..."
-          }
+          aria-label="对话输入"
+          placeholder={projectRoot ? "描述任务，@ 引用文件，/ 选择技能…" : "选择项目后开始对话…"}
           value={value}
           onChange={(e) => {
             setPopoverDismissed(false);
@@ -564,16 +585,26 @@ export function Composer({
 
         <div className="composer-footer">
           <div className="composer-tools-left">
-            <button
+            <div className="composer-add" ref={addRef}>
+              <button
               type="button"
               className="composer-tool-btn is-primary-add"
-              title="添加图片（也支持直接粘贴截图或拖入）"
-              aria-label="添加图片"
+              title="添加附件、引用或技能"
+              aria-label="添加附件、引用或技能"
+              aria-expanded={addOpen}
               disabled={!projectRoot || isStreaming}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Plus size={15} />
-            </button>
+              onClick={() => setAddOpen(v => !v)}
+              >
+                <Plus size={15} />
+              </button>
+              {addOpen && (
+                <div className="composer-add-menu">
+                  <button type="button" onClick={() => { setAddOpen(false); fileInputRef.current?.click(); }}><Plus size={14} />添加图片</button>
+                  <button type="button" onClick={() => { setAddOpen(false); triggerShortcutPrefix("@"); }}><AtSign size={14} />引用文件或脉络</button>
+                  <button type="button" onClick={() => { setAddOpen(false); triggerShortcutPrefix("/"); }}><Slash size={14} />命令与技能</button>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               className="composer-tool-btn"

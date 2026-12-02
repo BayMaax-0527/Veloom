@@ -54,7 +54,7 @@ export function LoomSidebar({
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
-  const [fullTextHits, setFullTextHits] = useState<LoomSearchHit[] | null>(null);
+  const [searchResult, setSearchResult] = useState<{ query: string; loomId: string; hits: LoomSearchHit[] } | null>(null);
   const [creatingNote, setCreatingNote] = useState(false);
   const [newNoteTitle, setNewNoteTitle] = useState("");
   const [newNoteTags, setNewNoteTags] = useState("");
@@ -77,25 +77,30 @@ export function LoomSidebar({
   useEffect(() => {
     setSelectedTag(null);
     setSearchQuery("");
-    setFullTextHits(null);
+    setSearchResult(null);
+    setCreatingNote(false);
+    setNewNoteTitle("");
+    setNewNoteTags("");
+    setCreateNoteError(null);
   }, [activeLoom?.id]);
 
   // Real backend full-text search across L1 notes when typing
   useEffect(() => {
     const q = searchQuery.trim();
-    if (!enabled || !q) {
-      setFullTextHits(null);
+    const loomId = activeLoom?.id;
+    if (!enabled || !loomId || !q) {
+      setSearchResult(null);
       return;
     }
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void window.veloom.loom
-        .search(q, activeLoom?.id)
+        .search(q, loomId)
         .then((hits) => {
-          if (!cancelled) setFullTextHits(hits);
+          if (!cancelled) setSearchResult({ query: q, loomId, hits });
         })
         .catch(() => {
-          if (!cancelled) setFullTextHits(null);
+          if (!cancelled) setSearchResult(null);
         });
     }, 160);
     return () => {
@@ -148,10 +153,9 @@ export function LoomSidebar({
   }, [overview, searchQuery, selectedTag]);
 
   const displayedHits = useMemo(() => {
-    if (!fullTextHits) return null;
-    if (!selectedTag) return fullTextHits;
-    return fullTextHits.filter((h) => h.tags.includes(selectedTag));
-  }, [fullTextHits, selectedTag]);
+    if (!searchResult || searchResult.loomId !== activeLoom?.id || searchResult.query !== searchQuery.trim()) return null;
+    return selectedTag ? searchResult.hits.filter((hit) => hit.tags.includes(selectedTag)) : searchResult.hits;
+  }, [searchResult, activeLoom?.id, searchQuery, selectedTag]);
 
   async function submitLoomModal() {
     if (!loomModal || !loomName.trim()) return;
@@ -187,7 +191,7 @@ export function LoomSidebar({
   }
 
   return (
-    <aside className="vl-context" aria-label="脉络导航">
+    <aside className="vl-context loom-sidebar" aria-label="脉络导航">
       {/* Multi-Loom Switcher (matching ProjectSwitcher style) */}
       <div className="vl-context-project" data-loom-switcher>
         <button
@@ -276,30 +280,66 @@ export function LoomSidebar({
 
       {!enabled ? (
         <p className="vl-sidebar-note" style={{ marginTop: 4 }}>
-          「脉络」是随包内置的三层个人记忆体系（L3 总纲 · L2 索引 · L1 专题）。可在右侧一键开启，也可在此新建多个不同主题的独立脉络。
+          开启后可在这里切换脉络、创建和查找专题。
         </p>
       ) : (
         <>
-          <div className="vl-home-actions" style={{ marginBottom: 14 }}>
+          <nav className="vl-context-nav">
             <button
               type="button"
               className="vl-nav-row"
-              onClick={() => setCreatingNote((v) => !v)}
+              aria-current={selectedRelPath === LOOM_OVERVIEW_PATH ? "page" : undefined}
+              onClick={() => onSelectFile(LOOM_OVERVIEW_PATH)}
             >
-              <Plus size={16} />
-              <span>新建专题脉络</span>
+              <LayoutDashboard size={15} />
+              <span className="vl-nav-label-flex">
+                <span>脉络总览</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              className="vl-nav-row"
+              aria-current={selectedRelPath === "SUMMARY.md" ? "page" : undefined}
+              onClick={() => onSelectFile("SUMMARY.md")}
+            >
+              <BookOpen size={15} />
+              <span className="vl-nav-label-flex">
+                <span>L3 总纲</span>
+                <small>SUMMARY.md</small>
+              </span>
+            </button>
+            <button
+              type="button"
+              className="vl-nav-row"
+              aria-current={selectedRelPath === "INDEX.md" ? "page" : undefined}
+              onClick={() => onSelectFile("INDEX.md")}
+            >
+              <ListTree size={15} />
+              <span className="vl-nav-label-flex">
+                <span>L2 索引</span>
+                <small>INDEX.md</small>
+              </span>
+            </button>
+          </nav>
+
+          <div className="vl-sidebar-section-heading loom-topic-nav-heading">
+            <span>L1 专题 ({displayedHits ? displayedHits.length : filteredNotes.length})</span>
+            <button type="button" className="vl-icon-button" aria-label="新建专题" title="新建专题"
+              aria-expanded={creatingNote} onClick={() => setCreatingNote((open) => !open)}>
+              <Plus size={15} />
             </button>
           </div>
 
           {creatingNote && (
-            <div className="loom-create-box" style={{ marginBottom: 10 }}>
+            <div className="loom-create-box">
               <input
                 className="text-input mm-input"
-                placeholder="专题名称，如：产品路线共识"
+                aria-label="专题名称"
+                placeholder="专题名称"
                 value={newNoteTitle}
                 onChange={(e) => { setCreateNoteError(null); setNewNoteTitle(e.target.value); }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") void submitCreateNote();
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) void submitCreateNote();
                   if (e.key === "Escape") setCreatingNote(false);
                 }}
                 autoFocus
@@ -307,6 +347,7 @@ export function LoomSidebar({
               {createNoteError && <div role="alert" className="error-banner">{createNoteError}</div>}
               <input
                 className="text-input mm-input"
+                aria-label="专题标签"
                 placeholder="标签（可选，逗号分隔）"
                 value={newNoteTags}
                 onChange={(e) => setNewNoteTags(e.target.value)}
@@ -331,58 +372,13 @@ export function LoomSidebar({
             </div>
           )}
 
-          <div className="vl-sidebar-group">核心先验</div>
-          <nav className="vl-context-nav">
-            <button
-              type="button"
-              className="vl-nav-row"
-              aria-current={selectedRelPath === LOOM_OVERVIEW_PATH ? "page" : undefined}
-              onClick={() => onSelectFile(LOOM_OVERVIEW_PATH)}
-            >
-              <LayoutDashboard size={15} />
-              <span className="vl-nav-label-flex">
-                <span>脉络总览</span>
-                <small>{overview?.notes.length ?? 0}</small>
-              </span>
-            </button>
-            <button
-              type="button"
-              className="vl-nav-row"
-              aria-current={selectedRelPath === "SUMMARY.md" ? "page" : undefined}
-              onClick={() => onSelectFile("SUMMARY.md")}
-            >
-              <BookOpen size={15} />
-              <span className="vl-nav-label-flex">
-                <span>L3 总纲</span>
-                <small>SUMMARY</small>
-              </span>
-            </button>
-            <button
-              type="button"
-              className="vl-nav-row"
-              aria-current={selectedRelPath === "INDEX.md" ? "page" : undefined}
-              onClick={() => onSelectFile("INDEX.md")}
-            >
-              <ListTree size={15} />
-              <span className="vl-nav-label-flex">
-                <span>L2 索引</span>
-                <small>INDEX</small>
-              </span>
-            </button>
-          </nav>
-
-          <div className="vl-sidebar-section-heading" style={{ marginTop: 14, paddingBottom: 6 }}>
-            <span>
-              L1 专题脉络 ({displayedHits ? displayedHits.length : filteredNotes.length})
-            </span>
-          </div>
-
           <div className="vl-sidebar-search" style={{ margin: "0 2px 6px" }}>
             <Search size={12} className="vl-search-icon" />
             <input
               className="vl-search-input"
               style={{ height: 28, fontSize: 12 }}
-              placeholder="全文检索专题、正文或标签…"
+              aria-label="检索专题、正文或标签"
+              placeholder="检索专题、正文或标签…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -390,6 +386,7 @@ export function LoomSidebar({
               <button
                 type="button"
                 className="vl-search-clear"
+                aria-label="清除检索"
                 onClick={() => setSearchQuery("")}
               >
                 <X size={11} />
@@ -404,6 +401,7 @@ export function LoomSidebar({
                   key={tag}
                   type="button"
                   className={`loom-tag-pill ${selectedTag === tag ? "active" : ""}`}
+                  aria-pressed={selectedTag === tag}
                   onClick={() => setSelectedTag((cur) => (cur === tag ? null : tag))}
                 >
                   #{tag}
@@ -428,6 +426,7 @@ export function LoomSidebar({
                       <button
                         type="button"
                         className="loom-note-open"
+                        aria-current={isSelected ? "page" : undefined}
                         onClick={() => onSelectFile(hit.relativePath)}
                       >
                         <FileText size={13} style={{ flexShrink: 0, marginTop: 2 }} />
@@ -453,6 +452,7 @@ export function LoomSidebar({
                     <button
                       type="button"
                       className="loom-note-open"
+                      aria-current={isSelected ? "page" : undefined}
                       onClick={() => onSelectFile(note.relativePath)}
                     >
                       <FileText size={13} style={{ flexShrink: 0, marginTop: 2 }} />

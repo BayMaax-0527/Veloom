@@ -67,6 +67,7 @@ export function SpaceSidebar({
         <button
           type="button"
           className="vl-project-switcher"
+          title={activeProject?.path ?? "选择项目"}
           aria-expanded={switcherOpen}
           onClick={() => setSwitcherOpen((v) => !v)}
         >
@@ -78,7 +79,7 @@ export function SpaceSidebar({
         </button>
 
         {switcherOpen && (
-          <div className="vl-menu vl-menu-project">
+          <div className="vl-menu vl-menu-project file-project-options">
             <div className="vl-menu-label">切换本地项目</div>
             {projects.map((p) => {
               const isActive = p.id === activeProject?.id;
@@ -86,6 +87,7 @@ export function SpaceSidebar({
                 <button
                   key={p.id}
                   type="button"
+                  title={p.path}
                   className={`vl-menu-item ${isActive ? "selected" : ""}`}
                   onClick={() => {
                     setSwitcherOpen(false);
@@ -93,7 +95,10 @@ export function SpaceSidebar({
                   }}
                 >
                   <Folder size={14} />
-                  <span className="vl-menu-item-text">{p.name}</span>
+                  <span className="vl-menu-item-text file-project-option">
+                    <strong>{p.name}</strong>
+                    <small>{p.path}</small>
+                  </span>
                   {isActive && <Check size={13} />}
                 </button>
               );
@@ -133,11 +138,6 @@ export function SpaceSidebar({
         ))}
       </nav>
 
-      <p className="vl-sidebar-note" style={{ marginTop: "auto", paddingTop: 12 }}>
-        {activeProject
-          ? `目录：${activeProject.path}。支持排序、网格预览、复制、移动与批量整理。`
-          : "先打开一个本地项目文件夹，即可在这里新建、预览与管理全部项目资产。"}
-      </p>
     </aside>
   );
 }

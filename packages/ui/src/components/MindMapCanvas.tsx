@@ -94,16 +94,23 @@ import {
   type MindMapGeometry,
 } from "./mindmap/layout.js";
 
+import { ArrowLeft } from "lucide-react";
+import { EditorMenu, EditorToolStrip } from "./EditorTools.js";
+import { useEditorDraft } from "./editorDrafts.js";
+
 interface Props {
   filePath: string;
   relativePath: string;
   fileName: string;
   rawContent: string;
   compact?: boolean;
+  initialMode?: "read" | "edit";
+  fileActions?: React.ReactNode;
   onSave: (nextJson: string) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
   onAnchorChange: (anchor: { nodeId: string; nodePath: string[]; summary: string } | null) => void;
   onAskAiForBranch: (promptText: string) => void;
+  onAskHere?: () => void;
   onOpenLocalFile?: (filePath: string) => void;
   onOpenWebUrl?: (url: string) => void;
   aiDrafts?: CanvasDraftRecord[];
@@ -131,6 +138,7 @@ type ModalDialog =
   | null;
 
 interface CanvasApi {
+  editing: boolean;
   doc: MindMapDocument;
   selected: string[];
   typing: { id: string; text: string } | null;
@@ -146,7 +154,8 @@ interface CanvasApi {
   openNote: (id: string) => void;
   closeNote: () => void;
   changeNote: (id: string, text: string) => void;
-  finishCaption: (text?: string) => void;
+  changeCaption: (text: string) => void;
+  finishCaption: (cancel: boolean) => void;
   openUrl: (url: string) => void;
   openFileRef: (node: MindMapNode) => void;
   saveNow: () => void;
@@ -236,7 +245,7 @@ function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
       title={n.label}
       onDoubleClick={(e) => {
         e.stopPropagation();
-        if (!api.mode) api.startRename(n.id);
+        if (api.editing && !api.mode) api.startRename(n.id);
       }}
     >
       <Handle type="target" position={Position.Left} isConnectable={false} className="mm-port" />
@@ -327,11 +336,11 @@ function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
       )}
 
       {/* Corner Node Note Popover Trigger */}
-      {!api.mode && (
+      {!api.mode && (api.editing || n.note) && (
         <button
           type="button"
           className={`mm-note-trigger ${n.note ? "has-note" : ""} nodrag nopan`}
-          title={n.note ? "查看/编辑批注" : "添加批注"}
+          title={api.editing ? (n.note ? "编辑批注" : "添加批注") : "查看批注"}
           onPointerDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
           onClick={(e) => {
@@ -363,10 +372,11 @@ function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
             maxLength={MINDMAP_MAX_NOTE_LENGTH}
             placeholder="记录该节点的说明、依据或待办事项…"
             value={n.note ?? ""}
-            autoFocus
+            readOnly={!api.editing}
+            autoFocus={api.editing}
             onChange={(e) => api.changeNote(n.id, e.target.value)}
             onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s" && !e.nativeEvent.isComposing) {
+              if (api.editing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s" && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 api.saveNow();
               }
@@ -593,7 +603,8 @@ function CaptionFloatingInput({ api }: { api: CanvasApi }) {
         top: relation.point.y * zoom + y,
       }}
       onPointerDown={(e) => e.stopPropagation()}
-      onBlur={(e) => api.finishCaption(cancelledRef.current ? undefined : e.currentTarget.value)}
+      onChange={(e) => api.changeCaption(e.currentTarget.value)}
+      onBlur={() => api.finishCaption(cancelledRef.current)}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing) return;
         if (e.key === "Enter" || e.key === "Escape") {
@@ -740,10 +751,13 @@ function MindMapInner({
   fileName,
   rawContent,
   compact = false,
+  initialMode = "read",
+  fileActions,
   onSave,
   onDirtyChange,
   onAnchorChange,
   onAskAiForBranch,
+  onAskHere,
   onOpenLocalFile,
   onOpenWebUrl,
   aiDrafts = [],
@@ -753,17 +767,29 @@ function MindMapInner({
   const [doc, setDoc] = useState<MindMapDocument>(() =>
     parseMindMapJson(rawContent, fileName.replace(/\.(mindmap|vmap|mm)\.json$/i, ""))
   );
+  const [editMode, setEditMode] = useState(initialMode);
+  const recovery = useEditorDraft(filePath, "map", rawContent);
+  const recoveryPending = !!recovery.candidate || recovery.checking;
+  const editing = editMode === "edit" && !recoveryPending;
+  const liveDoc = useRef(doc);
+  const disk = useRef(rawContent);
+  const pendingSave = useRef<string | null>(null);
+  const [readFolds, setReadFolds] = useState<Record<string, boolean>>({});
   const [past, setPast] = useState<MindMapDocument[]>([]);
   const [future, setFuture] = useState<MindMapDocument[]>([]);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const [selected, setSelected] = useState<string[]>([doc.rootId]);
-  const [typing, setTyping] = useState<{ id: string; text: string; original?: MindMapNode; modified?: boolean } | null>(null);
+  const [typing, setTyping] = useState<{ id: string; text: string } | null>(null);
+  // One undo step for all keystrokes in a node name or relation caption.
+  const textStart = useRef<{ doc: MindMapDocument; dirty: boolean; future: MindMapDocument[] } | null>(null);
   const selectionRangeRef = useRef<{ start: number; end: number } | null>(null);
   const [noteId, setNoteId] = useState<string | null>(null);
   const noteChangedRef = useRef(false);
   const [relation, setRelation] = useState<RelationSelection | null>(null);
+  const inlineField = typing ? "node:" + typing.id : relation?.point ? relation.kind + ":" + relation.id : null;
+  useLayoutEffect(() => { textStart.current = null; }, [inlineField]);
   const [mode, setMode] = useState<InteractionMode>(null);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [dialog, setDialog] = useState<ModalDialog>(null);
@@ -794,8 +820,14 @@ function MindMapInner({
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const imageTargetIdRef = useRef<string | null>(null);
 
+  useEffect(() => { setEditMode(initialMode); }, [initialMode]);
   useEffect(() => {
-    const parsed = parseMindMapJson(rawContent, fileName.replace(/\.(mindmap|vmap|mm)\.json$/i, ""));
+    if (disk.current === rawContent) return;
+    disk.current = rawContent;
+    if (pendingSave.current === rawContent) return;
+    if (dirty) return;
+    const parsed = parseMindMapJson(rawContent, fileName);
+    liveDoc.current = parsed;
     setDoc(parsed);
     setPast([]);
     setFuture([]);
@@ -804,12 +836,12 @@ function MindMapInner({
     setNoteId(null);
     setRelation(null);
     setMode(null);
-    setDirty(false);
-  }, [filePath, rawContent, fileName]);
+    setReadFolds({});
+  }, [rawContent, fileName, dirty]);
 
   useEffect(() => {
     onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
+  }, [dirty, rawContent, onDirtyChange]);
 
   useEffect(() => {
     if (!notice) return;
@@ -841,17 +873,22 @@ function MindMapInner({
     onAnchorChange({ nodeId: primaryNode.id, nodePath: path, summary });
   }, [doc, primaryNode, selected, onAnchorChange]);
 
-  const commitDoc = useCallback((next: MindMapDocument, recordHistory = true) => {
-    setDoc((prev) => {
-      if (next === prev) return prev;
-      if (recordHistory) {
-        setPast((p) => [...p.slice(-29), prev]);
-        setFuture([]);
-      }
-      return { ...next, updatedAt: new Date().toISOString() };
-    });
+  const remember = useCallback((next: MindMapDocument) => {
+    liveDoc.current = next;
+    setDoc(next);
+    recovery.record(JSON.stringify(next, null, 2));
     setDirty(true);
-  }, []);
+  }, [recovery.record]);
+
+  const commitDoc = useCallback((next: MindMapDocument, recordHistory = true) => {
+    const previous = liveDoc.current;
+    if (next === previous) return;
+    if (recordHistory) {
+      setPast((p) => [...p.slice(-29), previous]);
+      setFuture([]);
+    }
+    remember({ ...next, updatedAt: new Date().toISOString() });
+  }, [remember]);
 
   const updateNode = useCallback(
     (base: MindMapDocument, nodeId: string, updater: (n: MindMapNode) => MindMapNode): MindMapDocument => {
@@ -867,6 +904,28 @@ function MindMapInner({
     []
   );
 
+  const changeInlineText = useCallback((next: MindMapDocument) => {
+    const first = !textStart.current;
+    if (first) textStart.current = { doc: liveDoc.current, dirty, future };
+    commitDoc(next, first);
+  }, [commitDoc, dirty, future]);
+
+  const cancelInlineText = useCallback(() => {
+    const start = textStart.current;
+    if (!start) return;
+    textStart.current = null;
+    setPast((history) => history[history.length - 1] === start.doc ? history.slice(0, -1) : history);
+    setFuture(start.future);
+    if (start.dirty) {
+      remember(start.doc);
+    } else {
+      recovery.forget(JSON.stringify(liveDoc.current, null, 2));
+      liveDoc.current = start.doc;
+      setDoc(start.doc);
+      setDirty(false);
+    }
+  }, [remember, recovery.forget]);
+
   const flushTypingToDoc = useCallback((): MindMapDocument => {
     if (!typing) return doc;
     const trimmed = typing.text.trim();
@@ -878,35 +937,27 @@ function MindMapInner({
   const finishTyping = useCallback(() => {
     if (!typing) return;
     const next = flushTypingToDoc();
-    if (next !== doc) commitDoc(next, !typing.modified);
+    if (next !== doc) changeInlineText(next);
+    textStart.current = null;
     setTyping(null);
-  }, [typing, flushTypingToDoc, doc, commitDoc]);
+  }, [typing, flushTypingToDoc, doc, changeInlineText]);
 
   const cancelTyping = useCallback(() => {
-    if (typing?.modified && typing.original) {
-      setDoc((prev) => updateNode(prev, typing.id, () => typing.original!));
-    }
+    if (typing) cancelInlineText();
     setTyping(null);
-  }, [typing, updateNode]);
+  }, [typing, cancelInlineText]);
 
   const setTypingText = useCallback(
     (id: string, text: string) => {
-      setTyping((cur) => {
-        if (!cur || cur.id !== id) return cur;
-        const original = cur.original ?? doc.nodes[id];
-        const trimmed = text.trim();
-        if (trimmed && doc.nodes[id] && doc.nodes[id].label !== trimmed) {
-          if (!cur.modified) {
-            setPast((p) => [...p.slice(-29), doc]);
-            setFuture([]);
-          }
-          setDoc((prev) => updateNode(prev, id, (n) => reviseMindMapText(n, trimmed)));
-          setDirty(true);
-        }
-        return { id, text, original, modified: true };
-      });
+      if (typing?.id !== id) return;
+      const base = liveDoc.current;
+      const trimmed = text.trim();
+      if (trimmed && base.nodes[id] && base.nodes[id].label !== trimmed) {
+        changeInlineText(updateNode(base, id, (n) => reviseMindMapText(n, trimmed)));
+      }
+      setTyping({ id, text });
     },
-    [doc, updateNode]
+    [typing, changeInlineText, updateNode]
   );
 
   const startRename = useCallback(
@@ -917,6 +968,7 @@ function MindMapInner({
       setRelation(null);
       setSelected([id]);
       selectionRangeRef.current = null;
+      textStart.current = null;
       setTyping({ id, text: target.label });
     },
     [doc.nodes]
@@ -927,38 +979,45 @@ function MindMapInner({
     const prev = past[past.length - 1];
     setPast((p) => p.slice(0, -1));
     setFuture((f) => [doc, ...f.slice(0, 29)]);
-    setDoc(prev);
+    remember(prev);
     setTyping(null);
     setRelation(null);
-    setDirty(true);
-  }, [past, doc]);
+  }, [past, doc, remember]);
 
   const handleRedo = useCallback(() => {
     if (future.length === 0) return;
     const next = future[0];
     setFuture((f) => f.slice(1));
     setPast((p) => [...p.slice(-29), doc]);
-    setDoc(next);
+    remember(next);
     setTyping(null);
     setRelation(null);
-    setDirty(true);
-  }, [future, doc]);
+  }, [future, doc, remember]);
 
   const saveNow = useCallback(async () => {
     const finalized = flushTypingToDoc();
-    if (finalized !== doc) setDoc(finalized);
+    if (!editing || !dirty || saving) return;
+    if (finalized !== doc) remember(finalized);
+    textStart.current = null;
     setTyping(null);
+    setRelation((current) => current?.point ? { ...current, point: null } : current);
     setSaving(true);
+    const saved = JSON.stringify(finalized, null, 2);
+    pendingSave.current = saved;
     try {
-      await onSave(JSON.stringify(finalized, null, 2));
-      setDirty(false);
+      await onSave(saved);
+      if (liveDoc.current === finalized) {
+        recovery.forget(saved);
+        setDirty(false);
+      }
       setNotice("思维导图已保存");
     } catch (error) {
+      pendingSave.current = null;
       setNotice(error instanceof Error ? error.message : String(error));
     } finally {
       setSaving(false);
     }
-  }, [flushTypingToDoc, doc, onSave]);
+  }, [flushTypingToDoc, doc, editing, dirty, saving, remember, onSave, recovery.forget]);
 
   const addNode = useCallback(
     (asSibling: boolean) => {
@@ -1028,13 +1087,17 @@ function MindMapInner({
       const base = flushTypingToDoc();
       const target = base.nodes[id];
       if (!target || target.children.length === 0) return;
+      if (!editing) {
+        setReadFolds((previous) => ({ ...previous, [id]: !(previous[id] ?? target.collapsed) }));
+        return;
+      }
       const hidden = collectBranchIds(base, [id]);
       hidden.delete(id);
       commitDoc(updateNode(base, id, (n) => ({ ...n, collapsed: !n.collapsed })));
       setTyping(null);
       setSelected((prev) => (prev.some((sid) => hidden.has(sid)) ? [id] : prev));
     },
-    [flushTypingToDoc, commitDoc, updateNode]
+    [flushTypingToDoc, commitDoc, updateNode, editing]
   );
 
   const paintMarks = useCallback(
@@ -1080,33 +1143,30 @@ function MindMapInner({
     [doc.nodes, flushTypingToDoc, commitDoc]
   );
 
-  const finishCaption = useCallback(
-    (text?: string) => {
-      if (!relation) return;
-      if (text !== undefined) {
-        const trimmed = text.trim().slice(0, 60);
-        if (relation.kind === "frame") {
-          commitDoc({
-            ...doc,
-            frames: doc.frames.map((f) => (f.id === relation.id ? { ...f, name: trimmed } : f)),
-          });
-        } else if (relation.kind === "link") {
-          commitDoc({
-            ...doc,
-            links: doc.links.map((l) =>
-              l.id === relation.id ? { ...l, label: trimmed || undefined } : l
-            ),
-          });
-        } else {
-          commitDoc(
-            updateNode(doc, relation.id, (n) => ({ ...n, branchLabel: trimmed || undefined }))
-          );
-        }
+  const changeCaption = useCallback((text: string) => {
+    if (!relation?.point) return;
+    const base = liveDoc.current;
+    const label = text.trim().slice(0, 60);
+    if (relation.kind === "frame") {
+      const frame = base.frames.find((f) => f.id === relation.id);
+      if (frame && frame.name !== label) {
+        changeInlineText({ ...base, frames: base.frames.map((f) => f === frame ? { ...f, name: label } : f) });
       }
-      setRelation((cur) => (cur?.id === relation.id ? { ...cur, point: null } : cur));
-    },
-    [relation, doc, commitDoc, updateNode]
-  );
+    } else if (relation.kind === "link") {
+      const link = base.links.find((l) => l.id === relation.id);
+      if (link && (link.label ?? "") !== label) {
+        changeInlineText({ ...base, links: base.links.map((l) => l === link ? { ...l, label: label || undefined } : l) });
+      }
+    } else if ((base.nodes[relation.id]?.branchLabel ?? "") !== label) {
+      changeInlineText(updateNode(base, relation.id, (n) => ({ ...n, branchLabel: label || undefined })));
+    }
+  }, [relation, changeInlineText, updateNode]);
+
+  const finishCaption = useCallback((cancel: boolean) => {
+    if (cancel) cancelInlineText();
+    textStart.current = null;
+    setRelation((current) => current ? { ...current, point: null } : current);
+  }, [cancelInlineText]);
 
   const removeActiveRelation = useCallback(() => {
     if (!relation || relation.kind === "branch") return;
@@ -1169,6 +1229,7 @@ function MindMapInner({
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.isComposing ||
+        !surfaceRef.current?.getClientRects().length ||
         !(e.target instanceof globalThis.Node) ||
         !surfaceRef.current?.contains(e.target)
       ) {
@@ -1194,7 +1255,7 @@ function MindMapInner({
         cancelTyping();
         return;
       }
-      if (inEditable) return;
+      if (inEditable || !editing) return;
 
       if (relation && (e.key === "Delete" || e.key === "Backspace")) {
         e.preventDefault();
@@ -1227,6 +1288,7 @@ function MindMapInner({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     dialog,
+    editing,
     saveNow,
     cancelTyping,
     relation,
@@ -1242,7 +1304,14 @@ function MindMapInner({
   ]);
 
   // Compute exact 5-layout geometry + ReactFlow nodes & custom SVG edges
-  const geometry = useMemo(() => layoutMindMap(doc), [doc]);
+  const geometry = useMemo(() => {
+    if (editing || !Object.keys(readFolds).length) return layoutMindMap(doc);
+    const nodes = { ...doc.nodes };
+    for (const [id, collapsed] of Object.entries(readFolds)) {
+      if (nodes[id]) nodes[id] = { ...nodes[id], collapsed };
+    }
+    return layoutMindMap({ ...doc, nodes });
+  }, [doc, editing, readFolds]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1348,7 +1417,7 @@ function MindMapInner({
   const handleEdgeClick = useCallback(
     (e: React.MouseEvent, edge: Edge<WireEdgeData>, editCaption: boolean) => {
       e.stopPropagation();
-      if (mode || !edge.data) return;
+      if (mode || !edge.data || !editing) return;
       finishTyping();
       setSelected([]);
       setOpenMenu(null);
@@ -1359,13 +1428,13 @@ function MindMapInner({
         point: editCaption ? mid : null,
       });
     },
-    [mode, finishTyping]
+    [mode, finishTyping, editing]
   );
 
   const handleFrameClick = useCallback(
     (e: React.MouseEvent, frameId: string, editCaption: boolean) => {
       e.stopPropagation();
-      if (mode) return;
+      if (mode || !editing) return;
       finishTyping();
       setSelected([]);
       setOpenMenu(null);
@@ -1377,12 +1446,12 @@ function MindMapInner({
         point: editCaption && b ? { x: b.x + b.w / 2, y: b.y - 20 } : null,
       });
     },
-    [mode, finishTyping, doc.frames, geometry.boxes]
+    [mode, finishTyping, doc.frames, geometry.boxes, editing]
   );
 
   const canvasApi = useMemo<CanvasApi>(
     () => ({
-      doc,
+      doc, editing,
       selected,
       typing,
       noteId,
@@ -1411,6 +1480,7 @@ function MindMapInner({
         );
         noteChangedRef.current = true;
       },
+      changeCaption,
       finishCaption,
       openUrl: (url) => {
         if (onOpenWebUrl) onOpenWebUrl(url);
@@ -1427,7 +1497,7 @@ function MindMapInner({
       saveNow: () => void saveNow(),
     }),
     [
-      doc,
+      doc, editing,
       selected,
       typing,
       noteId,
@@ -1440,6 +1510,7 @@ function MindMapInner({
       toggleFold,
       commitDoc,
       updateNode,
+      changeCaption,
       finishCaption,
       onOpenWebUrl,
       onOpenLocalFile,
@@ -1527,13 +1598,19 @@ function MindMapInner({
         nextDoc = parseMindMapJson(activeAiDraft.replacement, base.title);
       }
       const nextJson = JSON.stringify(nextDoc, null, 2);
+      const before = liveDoc.current;
+      pendingSave.current = nextJson;
       if (onResolveAiDraft) {
         await onResolveAiDraft(activeAiDraft.draftId, true, nextJson);
       } else {
         await onSave(nextJson);
       }
-      commitDoc(nextDoc);
-      setDirty(false);
+      if (liveDoc.current === before) {
+        recovery.forget(JSON.stringify(before, null, 2));
+        liveDoc.current = nextDoc;
+        setDoc(nextDoc);
+        setDirty(false);
+      }
       setNotice(
         parsedDiffItems.length > 0
           ? `已采纳 ${selectedDiffIds.size} 项导图修订并保存`
@@ -1561,6 +1638,13 @@ function MindMapInner({
     }
   }
 
+  function openAnalysis() {
+    finishTyping();
+    setAnalysisScope(selected.length > 0 && !selected.includes(doc.rootId) ? "branch" : "map");
+    setDialogValue("按导图结构梳理目标、关键路径与遗漏点，核对引用来源并给出可执行方案。");
+    setDialog({ kind: "analysis" });
+  }
+
   const CurrentLayoutIcon = LAYOUT_ICONS[doc.layout] ?? GitFork;
   const currentLayoutName = MINDMAP_LAYOUTS.find(([k]) => k === doc.layout)?.[1] ?? "思维导图";
   const nodeCount = Object.keys(doc.nodes).length;
@@ -1569,9 +1653,12 @@ function MindMapInner({
 
   return (
     <div ref={surfaceRef} tabIndex={-1} className="mm-wrap">
-      {/* Unified Top Toolbar aligned with evercalc-next */}
-      <div className="mm-toolbar" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="mm-toolbar-left">
+      <header className="editor-header" aria-label="脑图工具栏">
+        {editing && <button type="button" className="editor-icon" title="返回阅读" aria-label="返回阅读" onClick={() => {
+          finishTyping(); setMode(null); setRelation(null); setNoteId(null); setOpenMenu(null); setEditMode("read");
+        }}><ArrowLeft size={16} /></button>}
+        <span className="editor-identity" title={fileName}><GitFork size={15} /><strong>{fileName}</strong></span>
+        {editing ? <EditorToolStrip className="editor-map-tools" label="更多脑图编辑工具">
           <div className="mm-btn-group">
             <button
               type="button"
@@ -1782,8 +1869,7 @@ function MindMapInner({
           </div>
 
           {/* Attachments + Relations (hidden into follow bar if super narrow) */}
-          {!compact && (
-            <div className="mm-btn-group">
+          <div className="mm-btn-group">
               <button
                 type="button"
                 className="mm-ico-btn"
@@ -1849,52 +1935,29 @@ function MindMapInner({
                 <Group size={14} />
               </button>
             </div>
-          )}
-        </div>
-
-        <div className="mm-toolbar-right">
-          {/* 4-Format Export Dropdown */}
-          <div className="mm-dropdown-wrap">
-            <button
-              type="button"
-              className={`mm-pill-btn ${openMenu === "export" ? "open" : ""}`}
-              disabled={exporting}
-              title="导出思维导图（PNG / PDF / HTML / Markdown）"
-              onClick={() => setOpenMenu((m) => (m === "export" ? null : "export"))}
-            >
-              <Download size={13} />
-              {!compact && <span>{exporting ? "导出中…" : "导出"}</span>}
-            </button>
-            {openMenu === "export" && (
-              <div className="mm-menu-pop align-right">
-                <button type="button" className="mm-menu-item" onClick={() => void handleExport("png")}>
-                  <span>图片（PNG 高清）</span>
-                </button>
-                <button type="button" className="mm-menu-item" onClick={() => void handleExport("pdf")}>
-                  <span>PDF 文档（.pdf）</span>
-                </button>
-                <button type="button" className="mm-menu-item" onClick={() => void handleExport("html")}>
-                  <span>HTML 网页（.html）</span>
-                </button>
-                <button type="button" className="mm-menu-item" onClick={() => void handleExport("markdown")}>
-                  <span>Markdown 大纲（.md）</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            className="btn-primary mm-tool-btn"
-            disabled={!dirty || saving}
-            onClick={() => void saveNow()}
-          >
-            <Save size={12} />
-            <span>{saving ? "保存中…" : dirty ? "保存" : "已保存"}</span>
-          </button>
-        </div>
-      </div>
-
+        </EditorToolStrip> : <button type="button" className="editor-icon" title={onAskHere ? "在此询问" : "从导图开始分析"} aria-label={onAskHere ? "在此询问" : "从导图开始分析"} onClick={onAskHere ?? openAnalysis}>
+          <Sparkles size={15} /></button>}
+        <EditorMenu label="更多脑图操作">
+          {onAskHere && editing && <button type="button" onClick={onAskHere}><Sparkles size={14} />在此询问</button>}
+          {(["png", "pdf", "html", "markdown"] as const).map((format) => <button type="button" key={format} disabled={exporting}
+            onClick={() => void handleExport(format)}><Download size={14} />导出 {format === "markdown" ? "Markdown" : format.toUpperCase()}</button>)}
+          <button type="button" onClick={() => setDialog({ kind: "keys" })}><Keyboard size={14} />快捷键</button>
+          {fileActions}
+        </EditorMenu>
+        {editing ? <button type="button" className="editor-primary" title="保存 (Cmd+S)" disabled={!dirty || saving} onClick={() => void saveNow()}>
+          <Save size={14} />{saving ? "保存中…" : "保存"}</button> :
+          <button type="button" className="editor-primary" disabled={recoveryPending} onClick={() => setEditMode("edit")}><Pencil size={14} />编辑</button>}
+      </header>
+      {recovery.candidate && <div className="vl-draft-recovery-banner">
+        <span>检测到上次未保存的脑图草稿</span>
+        <button type="button" className="btn-primary mm-tool-btn" onClick={() => {
+          if (!recovery.candidate) return;
+          const restored = parseMindMapJson(recovery.candidate.content, fileName);
+          remember(restored); setSelected([restored.rootId]); setEditMode("edit");
+        }}>恢复草稿</button>
+        <button type="button" className="btn-ghost mm-tool-btn" onClick={() => recovery.candidate && recovery.forget(recovery.candidate.content)}>忽略</button>
+      </div>}
+      {recovery.error && <div role="alert" className="disk-conflict-banner">本地草稿空间不足，请保存脑图以保留修改。</div>}
       {/* Interactive Mode Hint Strip */}
       {mode && (
         <div className="mm-mode-banner">
@@ -1916,49 +1979,6 @@ function MindMapInner({
             )}
             <button type="button" className="btn-ghost mm-tool-btn" onClick={() => setMode(null)}>
               取消
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Selected Relation Action Strip */}
-      {relation && !relation.point && (
-        <div className="mm-mode-banner">
-          <span>
-            已选中
-            {relation.kind === "frame"
-              ? "外框分组"
-              : relation.kind === "link"
-                ? "跨节点连接线"
-                : "分支连线"}
-          </span>
-          <div style={{ display: "flex", gap: 6 }}>
-            <button
-              type="button"
-              className="btn-ghost mm-tool-btn"
-              onClick={() => {
-                if (relation.kind === "frame") {
-                  const f = doc.frames.find((x) => x.id === relation.id);
-                  const b = f ? frameBounds(f.ids, geometry.boxes) : null;
-                  if (b) setRelation({ ...relation, point: { x: b.x + b.w / 2, y: b.y - 20 } });
-                } else {
-                  const targetEdge = flowEdges.find((e) => e.data?.relationId === relation.id);
-                  const mid = targetEdge?.data ? pathMidpoint(targetEdge.data.path) : { x: 0, y: 0 };
-                  setRelation({ ...relation, point: mid });
-                }
-              }}
-            >
-              <Pencil size={11} />
-              <span>编辑标注</span>
-            </button>
-            {relation.kind !== "branch" && (
-              <button type="button" className="btn-ghost mm-tool-btn" onClick={removeActiveRelation}>
-                <Trash2 size={11} />
-                <span>删除</span>
-              </button>
-            )}
-            <button type="button" className="btn-ghost mm-tool-btn" onClick={() => setRelation(null)}>
-              关闭
             </button>
           </div>
         </div>
@@ -2106,6 +2126,48 @@ function MindMapInner({
             }
           }}
         >
+          {/* Selected Relation Action Strip */}
+          {editing && relation && !relation.point && (
+            <div className="mm-mode-banner mm-relation-tools">
+              <span>
+                已选中
+                {relation.kind === "frame"
+                  ? "外框分组"
+                  : relation.kind === "link"
+                    ? "跨节点连接线"
+                    : "分支连线"}
+              </span>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn-ghost mm-tool-btn"
+                  onClick={() => {
+                    if (relation.kind === "frame") {
+                      const f = doc.frames.find((x) => x.id === relation.id);
+                      const b = f ? frameBounds(f.ids, geometry.boxes) : null;
+                      if (b) setRelation({ ...relation, point: { x: b.x + b.w / 2, y: b.y - 20 } });
+                    } else {
+                      const targetEdge = flowEdges.find((e) => e.data?.relationId === relation.id);
+                      const mid = targetEdge?.data ? pathMidpoint(targetEdge.data.path) : { x: 0, y: 0 };
+                      setRelation({ ...relation, point: mid });
+                    }
+                  }}
+                >
+                  <Pencil size={11} />
+                  <span>编辑标注</span>
+                </button>
+                {relation.kind !== "branch" && (
+                  <button type="button" className="btn-ghost mm-tool-btn" onClick={removeActiveRelation}>
+                    <Trash2 size={11} />
+                    <span>删除</span>
+                  </button>
+                )}
+                <button type="button" className="btn-ghost mm-tool-btn" onClick={() => setRelation(null)}>
+                  关闭
+                </button>
+              </div>
+            </div>
+          )}
           <ReactFlow
             nodes={flowNodes}
             edges={flowEdges}
@@ -2183,10 +2245,10 @@ function MindMapInner({
               />
             )}
 
-            {relation?.point && <CaptionFloatingInput api={canvasApi} />}
+            {editing && relation?.point && <CaptionFloatingInput key={relation.kind + relation.id} api={canvasApi} />}
 
             {/* Smart Follow Toolbar on Selected Nodes */}
-            {!mode && selected.length > 0 && (
+            {editing && !mode && selected.length > 0 && (
               <FollowToolbarOverlay geometry={geometry} ids={selected} canvasRef={canvasRef}>
                 <button
                   type="button"
@@ -2352,7 +2414,7 @@ function MindMapInner({
       </CanvasApiContext.Provider>
 
       {/* Bottom Status Bar aligned with evercalc-next */}
-      <footer className="mm-statusbar">
+      <footer className="mm-statusbar editor-map-status">
         <div className="mm-status-left">
           <GitFork size={12} />
           <span>{currentLayoutName}</span>
@@ -2381,19 +2443,14 @@ function MindMapInner({
             <Keyboard size={12} />
             <span>快捷键</span>
           </button>
-          <button
+          {(editing || onAskHere) && <button
             type="button"
             className="mm-status-link primary"
-            onClick={() => {
-              finishTyping();
-              setAnalysisScope(selected.length > 0 && !selected.includes(doc.rootId) ? "branch" : "map");
-              setDialogValue("按导图结构梳理目标、关键路径与遗漏点，核对引用来源并给出可执行方案。");
-              setDialog({ kind: "analysis" });
-            }}
+            onClick={openAnalysis}
           >
             <Sparkles size={12} />
             <span>从导图开始分析</span>
-          </button>
+          </button>}
         </div>
       </footer>
 
@@ -2581,7 +2638,7 @@ function MindMapInner({
 
 export function MindMapCanvas(props: Props) {
   return (
-    <ReactFlowProvider>
+    <ReactFlowProvider key={props.filePath}>
       <MindMapInner {...props} />
     </ReactFlowProvider>
   );

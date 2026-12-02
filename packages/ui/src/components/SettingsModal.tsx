@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useLayoutEffect, useRef } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { BarChart3, Blocks, Cpu, ShieldCheck, SlidersHorizontal, X } from "lucide-react";
 import type {
@@ -59,6 +59,13 @@ export function SettingsModal({
   onJumpToSchedules,
   onOpenUsage,
 }: SettingsModalProps) {
+  const optionsRef = useRef<HTMLDivElement>(null);
+  const activeNavRef = useRef<HTMLButtonElement>(null);
+
+  useLayoutEffect(() => {
+    optionsRef.current?.scrollTo({ top: 0 });
+  }, [section]);
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -67,7 +74,10 @@ export function SettingsModal({
           className="vl-settings-panel"
           aria-describedby={undefined}
           onOpenAutoFocus={(e) => {
-            e.preventDefault();
+            if (activeNavRef.current) {
+              e.preventDefault();
+              activeNavRef.current.focus({ preventScroll: true });
+            }
           }}
         >
           <Dialog.Title className="vl-settings-nav-title">设置</Dialog.Title>
@@ -92,6 +102,7 @@ export function SettingsModal({
                 return (
                   <button
                     key={id}
+                    ref={active ? activeNavRef : undefined}
                     type="button"
                     className={`vl-settings-nav-cell ${active ? "active" : ""}`}
                     aria-current={active ? "page" : undefined}
@@ -120,10 +131,9 @@ export function SettingsModal({
                 <span className="vl-settings-nav-label">用量与统计</span>
               </button>
             )}
-            <p className="vl-settings-nav-foot">纯本地配置 · 零账号绑定</p>
           </nav>
 
-          <div className="vl-settings-options">
+          <div className="vl-settings-options" ref={optionsRef}>
             <SettingsView
               inModal
               section={section}
@@ -143,10 +153,6 @@ export function SettingsModal({
               onJumpToSchedules={() => {
                 onOpenChange(false);
                 onJumpToSchedules?.();
-              }}
-              onOpenUsage={() => {
-                onOpenChange(false);
-                onOpenUsage?.();
               }}
             />
           </div>

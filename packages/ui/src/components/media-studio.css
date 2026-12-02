@@ -1,0 +1,54 @@
+.ms-asset-preview .ms-asset-toolbar { gap: 8px; padding: 12px 16px; }
+.ms-asset-toolbar .vl-catalog-start { flex: 1 1 160px; flex-wrap: nowrap; }
+.ms-asset-toolbar .vl-catalog-start > button { flex: none; }
+.ms-asset-toolbar .vl-capsule-identity { margin: 0; }
+.ms-asset-toolbar .vl-capsule-title { white-space: nowrap; }
+.ms-asset-toolbar .vl-catalog-actions { max-width: 100%; flex-wrap: wrap; }
+.ms-asset-zoom { display: inline-flex; align-items: center; padding: 2px; color: var(--vl-ink); }
+.ms-asset-zoom button { display: grid; place-items: center; height: 100%; min-width: 27px; border-radius: inherit; }
+.ms-asset-zoom button:hover:not(:disabled),
+.ms-asset-options button:hover { background: var(--vl-hover); }
+.ms-asset-zoom button:disabled { opacity: .4; }
+.ms-asset-zoom .ms-zoom-number { min-width: 41px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.ms-asset-toolbar button:focus-visible { outline: 2px solid var(--vl-accent-blue); outline-offset: 1px; }
+.ms-asset-options-trigger { anchor-name: --ms-file-options; }
+.ms-asset-options[popover] {
+  position: fixed;
+  position-anchor: --ms-file-options;
+  inset: auto;
+  top: anchor(bottom);
+  right: anchor(right);
+  position-try-fallbacks: flip-block;
+  margin: 6px 0;
+  padding: 8px;
+  width: min(260px, calc(100vw - 32px));
+  background: var(--vl-layer-2);
+  color: var(--vl-ink);
+  border: 0;
+  border-radius: var(--vl-radius-lg);
+  box-shadow: var(--vl-elevation-prominent);
+}
+.ms-asset-options p { margin: 2px 6px; font: 12px/1.6 var(--mono); overflow-wrap: anywhere; }
+.ms-asset-options small { display: block; margin: 2px 6px 8px; color: var(--vl-ink-2); }
+.ms-asset-options button { width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px; border-radius: var(--vl-radius-sm); }
+.ms-asset-preview .ms-asset-preview-stage { display: block; position: relative; padding: 0; container-type: size; }
+.ms-image-canvas {
+  display: grid;
+  place-items: center;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: 16px;
+}
+.ms-image-canvas .ms-image-preview { display: block; max-width: none; max-height: none; height: auto; }
+.ms-asset-preview-stage .ms-video-player {
+  display: block;
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - 32px);
+}
+.ms-preview-unavailable { margin: 24px; color: var(--vl-ink-2); }
+.ms-sidebar .ms-provider-sub, .ms-sidebar .ms-asset-sub { color: var(--vl-ink-2); }
