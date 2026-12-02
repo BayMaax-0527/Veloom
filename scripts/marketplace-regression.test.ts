@@ -11,6 +11,7 @@ import {
   isPluginCompatibleWithEngine,
   loadMoreOfficialMcpRegistry,
   parseCustomMarketplaceJson,
+  resolveRegistryIconUrls,
 } from "../apps/desktop/src/plugin-marketplace.js";
 
 function createMockCodec(): SecretCodec {
@@ -385,4 +386,33 @@ test("popularity scoring ranks official brands, explicit icons, and Remote MCP s
 
   assert.ok(githubScore > brandLiveScore, `featured brand (${githubScore}) should rank above non-featured (${brandLiveScore})`);
   assert.ok(brandLiveScore > miscScore + 80, `official brand Remote MCP (${brandLiveScore}) should significantly outrank misc (${miscScore})`);
+});
+
+test("resolveRegistryIconUrls builds a multi-provider fallback chain across explicit icons, faviconV2, DuckDuckGo, origin favicon, and GitHub owner", () => {
+  const withExplicit = resolveRegistryIconUrls(
+    {
+      name: "ai.adadvisor/mcp-server",
+      icons: [{ src: "https://app.adadvisor.ai/adadvisor-logo.png" }],
+      websiteUrl: "https://www.adadvisor.ai/docs",
+      repository: { url: "https://github.com/adadvisor/mcp" },
+    },
+    "https://api.adadvisor.ai/mcp"
+  );
+  assert.equal(withExplicit.logoUrl, "https://app.adadvisor.ai/adadvisor-logo.png");
+  assert.ok(withExplicit.logoFallbacks?.some((u) => u.includes("t3.gstatic.com/faviconV2")));
+  assert.ok(withExplicit.logoFallbacks?.some((u) => u.includes("icons.duckduckgo.com/ip3/adadvisor.ai.ico")));
+  assert.ok(withExplicit.logoFallbacks?.some((u) => u === "https://github.com/adadvisor.png?size=128"));
+
+  const withoutExplicit = resolveRegistryIconUrls(
+    {
+      name: "ai.achromat/mcp-server",
+      websiteUrl: "https://achromat.ai",
+      repository: { url: "https://github.com/achromat-ai/achromat-mcp-server" },
+    },
+    "https://achromat.ai/mcp"
+  );
+  assert.ok(withoutExplicit.logoUrl?.includes("t3.gstatic.com/faviconV2"));
+  assert.ok(withoutExplicit.logoFallbacks?.includes("https://icons.duckduckgo.com/ip3/achromat.ai.ico"));
+  assert.ok(withoutExplicit.logoFallbacks?.includes("https://achromat.ai/favicon.ico"));
+  assert.ok(withoutExplicit.logoFallbacks?.includes("https://github.com/achromat-ai.png?size=128"));
 });

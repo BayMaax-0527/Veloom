@@ -1132,6 +1132,7 @@ export function PluginsWorkbenchView({
           name={item.displayName}
           brandColor={item.brandColor}
           logoUrl={item.logoUrl}
+          logoFallbacks={item.logoFallbacks}
           size={38}
         />
 
@@ -1617,6 +1618,7 @@ export function PluginsWorkbenchView({
             const longDesc = entry?.longDescription ?? market?.longDescription ?? shortDesc;
             const brandColor = entry?.brandColor ?? market?.brandColor;
             const logoUrl = entry?.logoUrl ?? market?.logoUrl;
+            const logoFallbacks = entry?.logoFallbacks ?? market?.logoFallbacks;
             const engineScope = entry?.engineScope ?? market?.engineScope ?? "all";
             const sourceName = entry?.sourceName ?? market?.sourceName ?? "";
             const developer = entry?.developer ?? market?.developer ?? "社区 / 官方";
@@ -1653,7 +1655,7 @@ export function PluginsWorkbenchView({
                 {/* Hero Row with In-Place Primary Action State Machine */}
                 <header className="vl-detail-hero">
                   <div className="vl-detail-hero-left">
-                    <PluginAvatar name={displayName} brandColor={brandColor} logoUrl={logoUrl} size={52} />
+                    <PluginAvatar name={displayName} brandColor={brandColor} logoUrl={logoUrl} logoFallbacks={logoFallbacks} size={52} />
                     <div className="vl-detail-hero-meta">
                       <div className="vl-detail-title-row">
                         <h1 tabIndex={-1}>{displayName}</h1>

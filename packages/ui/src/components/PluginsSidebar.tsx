@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Blocks,
   Compass,
@@ -40,6 +40,7 @@ export interface InstalledPluginEntry {
   authHint?: string;
   brandColor?: string;
   logoUrl?: string;
+  logoFallbacks?: string[];
   homepageUrl?: string;
   installPath?: string;
   defaultPrompts?: string[];
@@ -96,30 +97,90 @@ export function matchesEngineScope(
 const SAFE_AVATAR_URL =
   /^(?:https?:\/\/|data:image\/(?:png|jpeg|jpg|webp|svg\+xml|gif|x-icon);base64,)/i;
 
+function isGoogleFaviconPlaceholder(url: string, img: HTMLImageElement): boolean {
+  return (
+    (url.includes("google.com/s2/favicons") || url.includes("gstatic.com/faviconV2")) &&
+    img.naturalWidth <= 16 &&
+    img.naturalHeight <= 16
+  );
+}
+
 export function PluginAvatar({
   name,
   brandColor,
   logoUrl,
+  logoFallbacks,
   size = 20,
 }: {
   name: string;
   brandColor?: string;
   logoUrl?: string;
+  logoFallbacks?: string[];
   size?: number;
 }) {
-  const prevLogoRef = useRef(logoUrl);
+  const candidates = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of [logoUrl, ...(logoFallbacks ?? [])]) {
+      if (!raw || seen.has(raw) || !SAFE_AVATAR_URL.test(raw)) continue;
+      seen.add(raw);
+      out.push(raw);
+    }
+    return out;
+  }, [logoUrl, logoFallbacks]);
+
+  const candidatesKey = candidates.join("\n");
+  const prevKeyRef = useRef(candidatesKey);
+  const [candidateIdx, setCandidateIdx] = useState(0);
   const [imgState, setImgState] = useState<"loading" | "loaded" | "failed">("loading");
-  if (prevLogoRef.current !== logoUrl) {
-    prevLogoRef.current = logoUrl;
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  if (prevKeyRef.current !== candidatesKey) {
+    prevKeyRef.current = candidatesKey;
+    if (candidateIdx !== 0) setCandidateIdx(0);
     if (imgState !== "loading") setImgState("loading");
   }
+
+  const currentUrl = candidates[candidateIdx];
+  const isDataUri = Boolean(currentUrl?.startsWith("data:"));
+  const canTryImg = Boolean(currentUrl && imgState !== "failed");
+  const showLoadedImg = canTryImg && (isDataUri || imgState === "loaded");
+
+  const advanceOrFail = () => {
+    if (candidateIdx + 1 < candidates.length) {
+      setCandidateIdx((idx) => idx + 1);
+      setImgState("loading");
+    } else {
+      setImgState("failed");
+    }
+  };
+
+  // Hydrate synchronously cached images & advance past stalling hosts if another fallback exists.
+  useEffect(() => {
+    if (!currentUrl || isDataUri || imgState !== "loading") return;
+    const img = imgRef.current;
+    if (img && img.complete) {
+      if (img.naturalWidth > 0) {
+        if (isGoogleFaviconPlaceholder(currentUrl, img)) {
+          advanceOrFail();
+        } else {
+          setImgState("loaded");
+        }
+        return;
+      }
+      advanceOrFail();
+      return;
+    }
+    if (candidateIdx + 1 >= candidates.length) return;
+    const timer = window.setTimeout(() => {
+      setCandidateIdx((idx) => (idx === candidateIdx ? idx + 1 : idx));
+    }, 3800);
+    return () => window.clearTimeout(timer);
+  }, [currentUrl, isDataUri, imgState, candidateIdx, candidates.length]);
 
   const bg = pickPluginAccent(name, brandColor);
   const letter = (name.trim()[0] || "P").toUpperCase();
   const radius = size >= 44 ? 12 : size >= 34 ? 10 : 6;
-  const canTryImg = Boolean(logoUrl && imgState !== "failed" && SAFE_AVATAR_URL.test(logoUrl));
-  const isDataUri = Boolean(logoUrl?.startsWith("data:"));
-  const showLoadedImg = canTryImg && (isDataUri || imgState === "loaded");
   const pad = size >= 34 ? 6 : 2;
 
   return (
@@ -135,25 +196,26 @@ export function PluginAvatar({
       aria-hidden="true"
     >
       {!showLoadedImg && <span>{letter}</span>}
-      {canTryImg && (
+      {canTryImg && currentUrl && (
         <img
-          key={logoUrl}
-          src={logoUrl}
+          ref={imgRef}
+          key={currentUrl}
+          src={currentUrl}
           alt=""
           width={size - pad}
           height={size - pad}
+          referrerPolicy="no-referrer"
+          decoding="async"
           className={`vl-plugin-avatar-pic ${showLoadedImg ? "loaded" : ""}`}
           onLoad={(e) => {
             const img = e.currentTarget;
-            const isGoogleFavicon = Boolean(logoUrl?.includes("google.com/s2/favicons"));
-            // Google's favicon service returns a generic 16x16 globe when a domain has no real icon.
-            if (isGoogleFavicon && img.naturalWidth <= 16 && img.naturalHeight <= 16) {
-              setImgState("failed");
+            if (isGoogleFaviconPlaceholder(currentUrl, img)) {
+              advanceOrFail();
             } else {
               setImgState("loaded");
             }
           }}
-          onError={() => setImgState("failed")}
+          onError={advanceOrFail}
         />
       )}
     </span>
@@ -312,6 +374,7 @@ export function PluginsSidebar({
                   name={entry.displayName}
                   brandColor={entry.brandColor}
                   logoUrl={entry.logoUrl}
+                  logoFallbacks={entry.logoFallbacks}
                   size={20}
                 />
                 <span className="vl-plugin-nav-label">{entry.displayName}</span>

@@ -609,6 +609,7 @@ export interface MarketplacePluginItem {
   authHint?: string;
   authUrl?: string;
   logoUrl?: string;
+  logoFallbacks?: string[];
   brandColor?: string;
   homepageUrl?: string;
   defaultPrompts?: string[];

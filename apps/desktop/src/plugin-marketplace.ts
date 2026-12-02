@@ -62,7 +62,11 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "Remote MCP"],
     brandColor: "#1F2328",
-    logoUrl: "https://www.google.com/s2/favicons?domain=github.com&sz=128",
+    logoUrl: "https://github.githubassets.com/favicons/favicon.svg",
+    logoFallbacks: [
+      "https://github.com/github.png?size=128",
+      "https://icons.duckduckgo.com/ip3/github.com.ico",
+    ],
     homepageUrl: "https://github.com/github/github-mcp-server",
     defaultPrompts: ["汇总我本周需要审阅的 Pull Requests", "帮我起草这个 Issue 的回复草稿"],
     installSpec: {
@@ -496,26 +500,53 @@ function extractGithubOwnerFromUrl(rawUrl: string): string | null {
   }
 }
 
-function extractIconFromReverseDnsName(rawName: string): string | null {
+function faviconCandidatesForHost(brandHost: string): string[] {
+  const host = brandHost.trim().toLowerCase();
+  if (!host || host === "github.com" || host === "npmjs.com" || host === "pypi.org" || host === "github.io") {
+    return [];
+  }
+  return [
+    `https://t3.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=${encodeURIComponent(`https://${host}`)}&size=128`,
+    `https://icons.duckduckgo.com/ip3/${encodeURIComponent(host)}.ico`,
+    `https://${host}/favicon.ico`,
+  ];
+}
+
+function extractIconsFromReverseDnsName(rawName: string): string[] {
   const ns = rawName.split("/")[0]?.trim().toLowerCase() ?? "";
-  if (!ns || !ns.includes(".")) return null;
+  if (!ns || !ns.includes(".")) return [];
   // Standard MCP Registry GitHub namespace: io.github.<owner>/<repo>
   const ghMatch = /^(?:io|com)\.github\.([a-z0-9-]+)$/i.exec(ns);
   if (ghMatch?.[1]) {
-    return `https://github.com/${encodeURIComponent(ghMatch[1])}.png?size=128`;
+    return [`https://github.com/${encodeURIComponent(ghMatch[1])}.png?size=128`];
   }
   // Reverse-DNS vendor domain: com.notion -> notion.com, dev.sentry -> sentry.dev
   const parts = ns.split(".").filter(Boolean);
   if (parts.length >= 2 && parts[0].length >= 2 && parts[0].length <= 6) {
     const domain = parts.slice(0, 2).reverse().join(".");
-    if (!["github.io", "github.com", "npmjs.org", "pypi.org"].includes(domain)) {
-      return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`;
-    }
+    return faviconCandidatesForHost(domain);
   }
-  return null;
+  return [];
 }
 
-function resolveRegistryIconUrl(srv: Record<string, unknown>, remoteUrl?: string): string | undefined {
+function dedupeIconUrls(urls: Array<string | undefined | null>, max = 5): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of urls) {
+    const u = cleanText(raw);
+    if (!u || seen.has(u) || !isSafeRemoteOrDataIcon(u)) continue;
+    seen.add(u);
+    out.push(u);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+export function resolveRegistryIconUrls(srv: Record<string, unknown>, remoteUrl?: string): {
+  logoUrl?: string;
+  logoFallbacks?: string[];
+} {
+  const candidates: string[] = [];
   const icons = Array.isArray(srv.icons) ? (srv.icons as Array<Record<string, unknown>>) : [];
   // 1) Official `server.json` icons array (prefer light/neutral)
   const sortedIcons = [...icons].sort((a, b) => {
@@ -525,42 +556,79 @@ function resolveRegistryIconUrl(srv: Record<string, unknown>, remoteUrl?: string
   });
   for (const icon of sortedIcons) {
     const src = cleanText(icon?.src);
-    if (src && isSafeRemoteOrDataIcon(src)) return src;
+    if (src && isSafeRemoteOrDataIcon(src)) candidates.push(src);
   }
   const directIcon = cleanText(srv.icon) || cleanText(srv.logo);
-  if (directIcon && isSafeRemoteOrDataIcon(directIcon)) return directIcon;
+  if (directIcon && isSafeRemoteOrDataIcon(directIcon)) candidates.push(directIcon);
 
   const repo = srv.repository as { url?: string } | undefined;
   const websiteUrl = cleanText(srv.websiteUrl);
   const repoUrl = cleanText(repo?.url);
   const rawName = cleanText(srv.name);
 
-  // 2) Brand website or Remote MCP apex domain favicon
-  for (const raw of [websiteUrl, cleanText(remoteUrl)]) {
+  // 2) Brand website or Remote MCP apex domain multi-provider favicons (gstatic faviconV2 -> DuckDuckGo -> direct /favicon.ico)
+  const seenHosts = new Set<string>();
+  const ghOwners: string[] = [];
+  for (const raw of [websiteUrl, cleanText(remoteUrl), repoUrl]) {
     if (!raw || !/^https?:\/\//i.test(raw)) continue;
     const ghOwner = extractGithubOwnerFromUrl(raw);
-    if (ghOwner) return `https://github.com/${encodeURIComponent(ghOwner)}.png?size=128`;
+    if (ghOwner && !ghOwners.includes(ghOwner)) ghOwners.push(ghOwner);
     const brandHost = extractBrandHost(raw);
-    if (brandHost && brandHost !== "github.com" && brandHost !== "npmjs.com" && brandHost !== "pypi.org") {
-      return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(brandHost)}&sz=128`;
+    if (brandHost && !seenHosts.has(brandHost)) {
+      seenHosts.add(brandHost);
+      candidates.push(...faviconCandidatesForHost(brandHost));
     }
   }
 
-  // 3) GitHub repository organization/owner crisp 128px avatar (covers ~70% of open-source MCP servers)
-  if (repoUrl) {
-    const ghOwner = extractGithubOwnerFromUrl(repoUrl);
-    if (ghOwner) return `https://github.com/${encodeURIComponent(ghOwner)}.png?size=128`;
-    const repoHost = extractBrandHost(repoUrl);
-    if (repoHost && repoHost !== "github.com") {
-      return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(repoHost)}&sz=128`;
-    }
+  // 3) GitHub repository organization/owner crisp 128px avatar
+  for (const owner of ghOwners) {
+    candidates.push(`https://github.com/${encodeURIComponent(owner)}.png?size=128`);
   }
 
   // 4) Reverse-DNS server namespace (`io.github.<owner>/...` or `com.vendor/...`)
-  const nsIcon = extractIconFromReverseDnsName(rawName);
-  if (nsIcon) return nsIcon;
+  candidates.push(...extractIconsFromReverseDnsName(rawName));
 
-  return undefined;
+  const unique = dedupeIconUrls(candidates, 5);
+  return {
+    logoUrl: unique[0],
+    logoFallbacks: unique.length > 1 ? unique.slice(1) : undefined,
+  };
+}
+
+function ensureIconFallbacks(item: MarketplacePluginItem): MarketplacePluginItem {
+  if (item.logoUrl?.startsWith("data:")) return item;
+  const candidates: string[] = [];
+  const legacyGoogleDomain = item.logoUrl
+    ? /^https:\/\/www\.google\.com\/s2\/favicons\?domain=([^&]+)/i.exec(item.logoUrl)?.[1]
+    : undefined;
+  if (legacyGoogleDomain) {
+    try {
+      candidates.push(...faviconCandidatesForHost(decodeURIComponent(legacyGoogleDomain)));
+    } catch {
+      // ignore malformed encoded host
+    }
+  } else if (item.logoUrl) {
+    candidates.push(item.logoUrl);
+  }
+  if (Array.isArray(item.logoFallbacks)) {
+    candidates.push(...item.logoFallbacks);
+  }
+  const remoteUrl = item.installSpec.kind === "mcp_http" ? item.installSpec.url : undefined;
+  for (const raw of [item.homepageUrl, remoteUrl]) {
+    if (!raw || !/^https?:\/\//i.test(raw)) continue;
+    const ghOwner = extractGithubOwnerFromUrl(raw);
+    const brandHost = extractBrandHost(raw);
+    if (brandHost) candidates.push(...faviconCandidatesForHost(brandHost));
+    if (ghOwner) candidates.push(`https://github.com/${encodeURIComponent(ghOwner)}.png?size=128`);
+  }
+  candidates.push(...extractIconsFromReverseDnsName(item.name));
+  const unique = dedupeIconUrls(candidates, 5);
+  if (!unique.length) return item;
+  return {
+    ...item,
+    logoUrl: unique[0],
+    logoFallbacks: unique.length > 1 ? unique.slice(1) : undefined,
+  };
 }
 
 async function readResponseJson(response: Response): Promise<unknown> {
@@ -1458,7 +1526,7 @@ function parseOfficialMcpRegistryPayload(payload: unknown): {
     const repo = srv.repository as { url?: string } | undefined;
     const remoteUrl = installSpec.kind === "mcp_http" ? installSpec.url : undefined;
     const hasExplicitIcon = records(srv.icons).some(icon => isSafeRemoteOrDataIcon(cleanText(icon.src)));
-    const logoUrl = resolveRegistryIconUrl(srv, remoteUrl);
+    const { logoUrl, logoFallbacks } = resolveRegistryIconUrls(srv, remoteUrl);
     const description = cleanText(srv.description) || `${displayName} 官方注册 MCP 服务`;
     const category = classifyMcpServerCategory({ _meta: envelope._meta, ...srv }, rawName, description);
     const developer = rawName.includes("/") ? rawName.split("/")[0] : "MCP Registry";
@@ -1490,6 +1558,7 @@ function parseOfficialMcpRegistryPayload(payload: unknown): {
       capabilityLabels: [installSpec.kind === "mcp_http" ? "Remote MCP" : installSpec.kind === "mcp_stdio" ? "Local MCP (stdio)" : "手动配置 MCP"],
       installed: false,
       logoUrl,
+      logoFallbacks,
       homepageUrl,
       popularityScore,
       installSpec,
@@ -1957,7 +2026,7 @@ export async function aggregateMarketplaceCatalog(params: {
 
       const merged = mergeRegistryItems([
         ...curatedBaseline.filter(item => matchesQuery(item, q)), ...liveItems,
-      ]);
+      ]).map(ensureIconFallbacks);
       const list = merged.sort((a, b) => {
         const scoreDiff = (b.popularityScore ?? 0) - (a.popularityScore ?? 0);
         if (scoreDiff !== 0) return scoreDiff;
@@ -2163,7 +2232,7 @@ export async function aggregateMarketplaceCatalog(params: {
   ]);
   if (!q) await saveSourceChanges(cachePath, nextCacheBySource, requestTime).catch(() => {});
 
-  const decorated = decorateInstalledStatus(allItems, params.installedPlugins, params.installedMcpServers);
+  const decorated = decorateInstalledStatus(allItems.map(ensureIconFallbacks), params.installedPlugins, params.installedMcpServers);
   const decoratedInstalled = decorateInstalledStatus(
     discoveredInstalled,
     params.installedPlugins,
