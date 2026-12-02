@@ -1,0 +1,79 @@
+.vl-light-usage {
+  container: light-usage / inline-size;
+  min-width: 0;
+  color: var(--vl-ink);
+}
+.vl-light-usage :is(button, summary, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--vl-accent-blue);
+  outline-offset: 2px;
+}
+.vl-light-usage .vl-segmented-tab[aria-pressed="true"] {
+  color: var(--vl-ink);
+  background: var(--vl-layer-1);
+  box-shadow: var(--vl-elevation-soft);
+}
+.vl-light-usage .vl-segmented-tab:disabled { opacity: .48; }
+.vl-light-usage .vl-segmented { max-width: 100%; min-width: 0; }
+.vl-light-project { min-width: 0; max-width: 14em; }
+.vl-light-project span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.vl-light-usage .vl-light-usage-kpis {
+  margin: 0;
+  gap: 0;
+  border-block: 1px solid var(--vl-border-l2);
+}
+.vl-light-usage .vl-light-kpi {
+  min-width: 0;
+  padding: 12px 14px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+.vl-light-usage .vl-light-kpi + .vl-light-kpi { border-inline-start: 1px solid var(--vl-border-l2); }
+.vl-light-kpi dt, .vl-light-kpi small, .vl-light-source, .vl-light-engine small, .vl-light-disclosure summary small {
+  color: var(--vl-ink-2);
+  font-size: 12px;
+}
+.vl-light-kpi dd { margin: 0; font-size: 19px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.vl-light-distribution-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.vl-light-distribution-head h3 { margin: 0; font-size: 14px; font-weight: 550; }
+.vl-light-source { margin: 6px 0 10px; line-height: 1.6; }
+.vl-light-usage .vl-light-share-bar { gap: 0; margin: 8px 0; }
+.vl-light-usage .vl-light-share-seg { flex-shrink: 0; border-radius: 0; }
+.vl-light-engines { list-style: none; padding: 0; margin: 0; }
+.vl-light-engine { display: grid; grid-template-columns: 9px minmax(0,1fr) minmax(0,1fr) 50px; align-items: center; gap: 9px; padding: 9px 2px; border-bottom: 1px solid var(--vl-border-l2); }
+.vl-light-engine-name, .vl-light-engine-counts { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.vl-light-engine-name strong { font-weight: 550; }
+.vl-light-engine-counts { text-align: right; font-variant-numeric: tabular-nums; }
+.vl-light-disclosure { min-width: 0; border-bottom: 1px solid var(--vl-border-l2); }
+.vl-light-disclosure > summary { display: flex; align-items: center; gap: 7px; list-style: none; cursor: pointer; padding: 9px 3px; font-weight: 500; }
+.vl-light-disclosure > summary::-webkit-details-marker { display: none; }
+.vl-light-disclosure > summary:hover { background: var(--vl-hover); }
+.vl-light-disclosure[open] > summary > svg { transform: rotate(90deg); }
+.vl-light-disclosure > summary small { margin-inline-start: auto; }
+.vl-light-detail-panels { display: grid; min-width: 0; gap: 12px; }
+.vl-light-disclosure .vl-usage-panel { min-width: 0; padding: 12px 2px; border-radius: 0; background: none; box-shadow: none; }
+.vl-light-disclosure .vl-usage-panel-head, .vl-light-disclosure .vl-usage-cli-head { flex-wrap: wrap; }
+.vl-light-disclosure .vl-usage-table { overflow-x: auto; }
+.vl-light-disclosure :is(.vl-usage-trow, .vl-usage-thead) { min-width: min-content; }
+.vl-light-disclosure .vl-usage-chart { overflow-x: auto; }
+.vl-light-disclosure .vl-usage-bar-col { min-width: 5px; }
+.vl-light-disclosure .vl-usage-cli-path, .vl-light-disclosure .vl-usage-cli-summary, .vl-light-disclosure .vl-usage-cli-cmds { overflow-wrap: anywhere; }
+.vl-light-disclosure .vl-usage-cli-title, .vl-light-disclosure .vl-usage-cli-badges { min-width: 0; flex-wrap: wrap; }
+.vl-light-disclosure .vl-usage-section-block { padding-block: 5px 12px; }
+@container light-usage (max-width: 485px) {
+  .vl-light-usage .vl-light-kpi { padding: 8px; }
+  .vl-light-kpi dd { font-size: 16px; }
+  .vl-light-usage .vl-segmented-tab { padding-inline: 7px; }
+  .vl-light-engine { gap: 6px; }
+  .vl-light-disclosure .vl-usage-cli-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@container light-usage (max-width: 345px) {
+  .vl-light-usage .vl-light-usage-kpis { display: block; }
+  .vl-light-usage .vl-light-kpi { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 3px 8px; }
+  .vl-light-usage .vl-light-kpi + .vl-light-kpi { border-inline-start: 0; border-top: 1px solid var(--vl-border-l2); }
+  .vl-light-kpi dd { text-align: right; }
+  .vl-light-kpi small { grid-column: 1/-1; }
+  .vl-light-engine { grid-template-columns: 9px minmax(0,1fr) 44px; }
+  .vl-light-engine-counts { grid-column: 2; text-align: left; }
+  .vl-light-engine > .vl-light-share-pct { grid-column: 3; grid-row: 1/3; }
+}

@@ -6,6 +6,6 @@
 
 - 核心架构与产品边界：[docs/architecture.md](docs/architecture.md)
 - 开发待办与里程碑总表：[docs/TODO.md](docs/TODO.md)
-- 核心闭环方案草案（蒸馏 → 审阅 → 授权发布）：[docs/proposals/core-review-dispatch-loop.md](docs/proposals/core-review-dispatch-loop.md)
+- 核心闭环与脉络神经内核方案（语义图谱蒸馏 → 预制草稿 → 授权发布）：[docs/proposals/core-review-dispatch-loop.md](docs/proposals/core-review-dispatch-loop.md)
 - 插件市场与轻量统计对齐方案：[docs/proposals/plugin-marketplace-and-light-usage.md](docs/proposals/plugin-marketplace-and-light-usage.md)
 - 图片 / 视频官方入口方案：[docs/proposals/media-studio-portals.md](docs/proposals/media-studio-portals.md)

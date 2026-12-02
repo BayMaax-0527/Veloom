@@ -1,9 +1,88 @@
 import { createHash } from "node:crypto";
+import { delimiter } from "node:path";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { McpServerConfig } from "../../shared/src/types.js";
+import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { McpServerConfig, McpTestResult } from "../../shared/src/types.js";
 import type { ApiToolDefinition, ApiToolExecResult } from "./api-client.js";
+
+export function mcpConnectionError(error: unknown) {
+  if (error instanceof StreamableHTTPError && error.code) return `MCP 服务返回 HTTP ${error.code}`;
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function createMcpClientTransport(server: McpServerConfig, fetchImpl?: typeof fetch) {
+  if (server.transport === "http") {
+    if (!server.url?.trim()) throw new Error("缺少服务 URL");
+    const url = new URL(server.url);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("MCP 需要有效的 HTTP/S 服务地址");
+    return new StreamableHTTPClientTransport(url, {
+      fetch: fetchImpl,
+      requestInit: { headers: server.headers, credentials: "omit" },
+    });
+  }
+  if (server.transport !== "stdio" || !server.command?.trim()) throw new Error("缺少有效的 MCP 启动命令");
+  const env = getDefaultEnvironment();
+  if (process.platform !== "win32") {
+    env.PATH = [...new Set([...(env.PATH ?? "").split(delimiter).filter(Boolean), "/opt/homebrew/bin", "/usr/local/bin"])].join(delimiter);
+  }
+  return new StdioClientTransport({
+    command: server.command.trim(), args: server.args ?? [], env: { ...env, ...server.env }, stderr: "ignore",
+  });
+}
+
+export async function listMcpTools(client: McpClient, options: { timeout: number; signal: AbortSignal }) {
+  if (!client.getServerCapabilities()?.tools) return [];
+  const tools = [];
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await client.listTools(cursor ? { cursor } : undefined, options);
+    tools.push(...page.tools);
+    cursor = page.nextCursor;
+    if (cursor && cursors.has(cursor)) throw new Error("MCP 工具列表返回了重复游标");
+    if (cursor) cursors.add(cursor);
+  } while (cursor);
+  return tools;
+}
+
+export async function testMcpConnection(srv: McpServerConfig, fetchImpl?: typeof fetch): Promise<McpTestResult> {
+  const started = Date.now();
+  const client = new McpClient({ name: "veloom-mcp-tester", version: "0.1.0" });
+  let transport: ReturnType<typeof createMcpClientTransport> | undefined;
+  try {
+    transport = createMcpClientTransport(srv, fetchImpl);
+    const options = { timeout: 12_000, signal: AbortSignal.timeout(12_000) };
+    await client.connect(transport, options);
+    const tools = await listMcpTools(client, options);
+    return {
+      ok: true,
+      latencyMs: Date.now() - started,
+      tools: tools.map((t) => ({
+        name: t.name,
+        description: t.description,
+      })),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - started,
+      tools: [],
+      error: mcpConnectionError(err),
+    };
+  } finally {
+    try {
+      await client.close();
+    } catch {
+      // ignore close errors
+    }
+    try {
+      await transport?.close();
+    } catch {
+      // ignore transport close errors
+    }
+  }
+}
 
 interface ConnectedMcpServer {
   server: McpServerConfig;
@@ -91,12 +170,13 @@ function formatMcpContentResult(result: unknown): string {
  * tool-name sanitization, timeout protection, and clean teardown.
  */
 export class ExternalMcpBridge {
+  constructor(private readonly fetchImpl?: typeof fetch) {}
   private readonly connections: ConnectedMcpServer[] = [];
   private readonly routes = new Map<string, RoutedMcpTool>();
 
   async connectServers(
     servers: McpServerConfig[],
-    connectTimeoutMs = 10_000
+    connectTimeoutMs = 10_000, signal?: AbortSignal
   ): Promise<{ tools: ApiToolDefinition[]; warnings: string[] }> {
     const enabled = servers.filter((s) => s.enabled !== false);
     const tools: ApiToolDefinition[] = [];
@@ -108,42 +188,18 @@ export class ExternalMcpBridge {
         const client = new McpClient({ name: "veloom-api-mcp-bridge", version: "0.1.0" });
         let transport: StdioClientTransport | StreamableHTTPClientTransport | null = null;
         try {
-          if (srv.transport === "stdio") {
-            if (!srv.command?.trim()) {
-              return { srv, error: "缺少启动命令 (command)" };
-            }
-            const env: Record<string, string> = {};
-            for (const [k, v] of Object.entries(process.env)) {
-              if (typeof v === "string") env[k] = v;
-            }
-            env.PATH = `${env.PATH ?? ""}:/opt/homebrew/bin:/usr/local/bin`;
-            for (const [k, v] of Object.entries(srv.env ?? {})) {
-              env[k] = v;
-            }
-            transport = new StdioClientTransport({
-              command: srv.command.trim(),
-              args: srv.args ?? [],
-              env,
-              stderr: "pipe",
-            });
-          } else if (srv.transport === "http") {
-            if (!srv.url?.trim()) {
-              return { srv, error: "缺少服务 URL" };
-            }
-            transport = new StreamableHTTPClientTransport(new URL(srv.url.trim()));
-          } else {
-            return { srv, error: `不支持的传输方式: ${String(srv.transport)}` };
-          }
-
-          const signal = AbortSignal.timeout(connectTimeoutMs);
-          await client.connect(transport, { timeout: connectTimeoutMs, signal });
-          const listed = await client.listTools(undefined, { timeout: connectTimeoutMs, signal });
+          transport = createMcpClientTransport(srv, this.fetchImpl);
+          const deadline = AbortSignal.timeout(connectTimeoutMs);
+          const options = { timeout: connectTimeoutMs, signal: signal ? AbortSignal.any([signal, deadline]) : deadline };
+          options.signal.throwIfAborted();
+          await client.connect(transport, options);
+          const listed = await listMcpTools(client, options);
 
           return {
             srv,
             client,
             transport,
-            tools: listed.tools ?? [],
+            tools: listed,
           };
         } catch (err) {
           try {
@@ -158,7 +214,7 @@ export class ExternalMcpBridge {
           }
           return {
             srv,
-            error: err instanceof Error ? err.message : String(err),
+            error: mcpConnectionError(err),
           };
         }
       })

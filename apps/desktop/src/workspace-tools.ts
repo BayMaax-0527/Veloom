@@ -15,13 +15,15 @@ import { readSkillInstructions } from "./skill-context.js";
 const execFileAsync = promisify(execFile);
 
 interface WorkspaceToolsInput {
+  mcpFetch?: typeof fetch;
+  mcpSignal?: AbortSignal;
   projectRoot: string;
   projectName: string;
   canvasFile?: string;
   draftsDir: string;
   loomDir?: string;
   listMcpServers: () => Promise<McpServerConfig[]>;
-  authorize?: (permission: ToolPermission) => Promise<boolean>;
+  authorize?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
   confirmExternal?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
   skills?: SkillInfo[];
   task?: ScheduledTaskRecord;
@@ -33,15 +35,22 @@ interface WorkspaceToolsInput {
 export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   const { projectRoot, projectName, loomDir, canvasFile, task, signal } = input;
   await resolveProjectPath(projectRoot, projectRoot);
-  const mcpBridge = new ExternalMcpBridge();
+  const mcpBridge = new ExternalMcpBridge(input.mcpFetch);
+  const connectorSignal = input.mcpSignal && signal ? AbortSignal.any([input.mcpSignal, signal]) : input.mcpSignal ?? signal;
+  const closeConnectors = () => { void mcpBridge.dispose(); };
+  connectorSignal?.addEventListener("abort", closeConnectors, { once: true });
   let mcpTools: ApiToolDefinition[] = [];
   let mcpWarnings: string[] = [];
   if (!task || (!task.dingtalk && task.permissions.externalMcp)) {
     try {
-      const result = await mcpBridge.connectServers(await input.listMcpServers());
+      const configs = await input.listMcpServers();
+      connectorSignal?.throwIfAborted();
+      const result = await mcpBridge.connectServers(configs, 10_000, connectorSignal);
+      connectorSignal?.throwIfAborted();
       mcpTools = result.tools;
       mcpWarnings = result.warnings;
     } catch (error) {
+      await mcpBridge.dispose();
       mcpWarnings = [`加载外部 MCP 失败：${error instanceof Error ? error.message : String(error)}`];
     }
   }
@@ -257,7 +266,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       signal?.throwIfAborted();
       if (mcpBridge.hasTool(name)) {
         return await callExternalTool(mcpBridge, name, args, {
-          scheduled: Boolean(task), authorize: task ? input.confirmExternal : input.authorize, signal,
+          scheduled: Boolean(task), authorize: task ? input.confirmExternal : input.authorize, signal: connectorSignal,
         });
       }
       const canvasRead = name === "veloom_get_canvas_selection";
@@ -456,7 +465,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       return { outputText: `工具执行失败：${error instanceof Error ? error.message : String(error)}`, isError: true };
     }
   };
-  return { tools: exposedTools, executeTool, dispose: () => mcpBridge.dispose(), mcpWarnings };
+  return { tools: exposedTools, executeTool, dispose: () => {
+    connectorSignal?.removeEventListener("abort", closeConnectors);
+    return mcpBridge.dispose();
+  }, mcpWarnings };
 }
 
 export async function walkProjectFiles(

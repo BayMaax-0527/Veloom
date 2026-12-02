@@ -13,9 +13,10 @@ import { callExternalTool, type ToolPermission } from "./external-tool-permissio
 /** ACP engines use stdio. Keep the upstream clients and the per-call approval in the desktop process. */
 export async function openScheduledMcp(
   configs: McpServerConfig[], relayScript: string, signal: AbortSignal,
-  authorize: (request: ToolPermission, signal?: AbortSignal) => Promise<boolean>
+  authorize: (request: ToolPermission, signal?: AbortSignal) => Promise<boolean>,
+  mcpFetch?: typeof fetch
 ) {
-  const upstream = new ExternalMcpBridge();
+  const upstream = new ExternalMcpBridge(mcpFetch);
   const server = new Server({ name: "veloom-connectors", version: "1" }, { capabilities: { tools: {} } });
   const disconnected = new AbortController();
   let directory: string | undefined;
@@ -37,7 +38,7 @@ export async function openScheduledMcp(
     }
   }
   try {
-    const { tools, warnings } = await upstream.connectServers(configs);
+    const { tools, warnings } = await upstream.connectServers(configs, 10_000, signal);
     signal.throwIfAborted();
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: tools.map((tool) => ({

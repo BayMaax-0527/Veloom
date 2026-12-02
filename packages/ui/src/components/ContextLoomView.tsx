@@ -24,9 +24,9 @@ interface Props {
   onReviewDraft?: (draft: CanvasDraftRecord) => void;
   onAskHere?: (prompt: string) => void;
   onEnableLoom: () => Promise<void>;
-  onPickDir: () => Promise<void>;
+  onPickDir: () => Promise<boolean>;
   onRefresh: () => Promise<void>;
-  onRebuildIndex: () => Promise<void>;
+  onRebuildIndex: () => Promise<boolean>;
   onSelectFile: (relPath: string) => void;
   onSaveFile: (nextContent: string) => Promise<void>;
   onUpdateNoteMeta?: (input: LoomNoteMetadataUpdate) => Promise<void>;
@@ -84,8 +84,8 @@ export function ContextLoomView({
     setBusy(true);
     setNotice(null);
     try {
-      await action();
-      if (success) setNotice({ text: success });
+      const completed = await action();
+      if (success && completed !== false) setNotice({ text: success });
     } catch (error) {
       setNotice({ text: error instanceof Error ? error.message : String(error), error: true });
     } finally {

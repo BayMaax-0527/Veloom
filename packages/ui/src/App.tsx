@@ -5,7 +5,7 @@ import {
   Expand,
   Pin,
   PinOff,
-  BarChart3,
+  Blocks,
   Check,
   ChevronRight,
   Clock,
@@ -58,8 +58,10 @@ import type {
   LoomOverview,
   LoomNoteMetadataUpdate,
   LoomRegistryState,
+  McpServerConfig,
   MessageRecord,
   PermissionRequestPayload,
+  PluginAuthProbeResult,
   PluginManifest,
   ProjectRecord,
   PromptAttachment,
@@ -89,20 +91,20 @@ import {
 import { MessageTimeline } from "./components/MessageTimeline.js";
 import { COLLAPSE_WIDTH, workspaceColumns } from "./workspace-layout.js";
 import { RightWorkbenchPane, type WorkbenchTabs } from "./components/RightWorkbenchPane.js";
+import { PluginsSidebar, type PluginsNavView } from "./components/PluginsSidebar.js";
+import {
+  buildInstalledPluginEntries,
+  PluginsWorkbenchView,
+} from "./components/PluginsWorkbenchView.js";
+import { MarketplaceCatalog } from "./marketplace-catalog.js";
 import { SchedulesSidebar, type ScheduleSidebarView } from "./components/SchedulesSidebar.js";
 import { SchedulesView } from "./components/SchedulesView.js";
 import { SettingsModal } from "./components/SettingsModal.js";
 import type { SettingsSection } from "./components/SettingsView.js";
 import { SpaceSidebar } from "./components/SpaceSidebar.js";
 import { SpaceView, type SpaceCategory } from "./components/SpaceView.js";
-import {
-  UsageStatsSidebar,
-  type UsageScopeMode,
-  type UsageSidebarTab,
-} from "./components/UsageStatsSidebar.js";
-import { UsageStatsView } from "./components/UsageStatsView.js";
 
-type NavTab = "chat" | "space" | "images" | "videos" | "loom" | "schedules" | "usage";
+type NavTab = "chat" | "space" | "images" | "videos" | "loom" | "schedules" | "plugins";
 
 interface SpaceLocation {
   path: string;
@@ -118,15 +120,15 @@ interface PageVisit {
   loomFile: string;
   scheduleView: ScheduleSidebarView;
   taskId: string | null;
-  usageTab: UsageSidebarTab;
-  usageScope: UsageScopeMode;
+  pluginView: PluginsNavView;
+  catalogQuery: string;
   mediaProvider: string;
   mediaFile: FileEntry | null;
 }
 
 const NAV_LABEL: Record<NavTab, string> = {
   chat: "对话", space: "项目空间", loom: "脉络", schedules: "定时任务",
-  usage: "用量与统计", images: "图片创作", videos: "视频创作",
+  plugins: "插件", images: "图片创作", videos: "视频创作",
 };
 
 const SPACE_LABEL: Record<SpaceCategory, string> = {
@@ -213,8 +215,13 @@ export function App() {
   const replaySpace = useRef<SpaceLocation | null>(null);
   const rightTabsByProject = useRef(new Map<string, WorkbenchTabs>());
   const [messageTarget, setMessageTarget] = useState<{ sessionId: string; id: string; query: string } | null>(null);
-  const [usageTab, setUsageTab] = useState<UsageSidebarTab>("overview");
-  const [usageScope, setUsageScope] = useState<UsageScopeMode>("all");
+  const [catalog] = useState(() => new MarketplaceCatalog(window.veloom.extensions));
+  const marketplace = React.useSyncExternalStore(catalog.subscribe, catalog.getSnapshot);
+  const [pluginNavigation, setPluginNavigation] = useState(0);
+  const [pluginsNavView, setPluginsNavView] = useState<PluginsNavView>({ kind: "marketplace" });
+  const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
+  const [pluginAuthProbes, setPluginAuthProbes] = useState<Record<string, PluginAuthProbeResult>>({});
+  const [engineFilterOnlyCurrent, setEngineFilterOnlyCurrent] = useState(false);
   const [spaceCategory, setSpaceCategory] = useState<SpaceCategory>("all");
   const [spaceCategoryCounts, setSpaceCategoryCounts] = useState<Record<SpaceCategory, number>>({
     all: 0,
@@ -270,7 +277,10 @@ export function App() {
   const composerByProject = useRef(new Map<string, { input: string; attachments: PromptAttachment[]; quickInput: string; quickAttachments: PromptAttachment[]; quickSources: typeof quickSources }>());
   const sending = useRef(new Set<string>());
   const [sendingKey, setSendingKey] = useState<string | null>(null);
-  const [skills, setSkills] = useState<SkillInfo[]>([]);
+  const [skillList, setSkillList] = useState<{ root?: string; entries: SkillInfo[] }>({ entries: [] });
+  const [extensionError, setExtensionError] = useState<string | null>(null);
+  const extensionRequest = useRef(0);
+  const probeTargets = useRef(new Map<string, string>());
   const [commandsBySession, setCommandsBySession] = useState<Record<string, AvailableCommandItem[]>>({});
   const [fileChangedSignal, setFileChangedSignal] = useState<{ filePath: string; seq: number } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -409,10 +419,9 @@ export function App() {
 
   useEffect(() => {
     void (async () => {
-      const [provs, projs, pluginList, registry, savedPrefs] = await Promise.all([
+      const [provs, projs, registry, savedPrefs] = await Promise.all([
         window.veloom.providers.list(),
         window.veloom.projects.list(),
-        window.veloom.extensions.listPlugins(),
         window.veloom.loom.listProfiles(),
         window.veloom.settings.getPreferences().catch(() => DEFAULT_PREFERENCES),
       ]);
@@ -429,7 +438,6 @@ export function App() {
         setDraftThoughtLevel(savedPrefs.defaultThoughtLevel);
       }
       setProjects(projs);
-      setPlugins(pluginList);
       setLoomRegistry(registry);
       if (projs.length > 0) {
         setActiveProjectId(projs[0].id);
@@ -479,6 +487,7 @@ export function App() {
   useEffect(() => {
     if (!loomEnabled) {
       loomSelection.current = null;
+      loomDirtyRef.current = false;
       setLoomOverview(null);
       setLoomDocument(null);
     } else if (loomRegistry.activeLoomId && loomRegistry.activeLoomId !== loomSelection.current?.loomId) {
@@ -501,6 +510,7 @@ export function App() {
   );
 
   const activeProjectPath = activeProject?.path;
+  const skills = skillList.root === activeProjectPath ? skillList.entries : [];
   const displayedProjectId = useRef(activeProjectId);
   React.useLayoutEffect(() => {
     if (displayedProjectId.current === activeProjectId) return;
@@ -555,9 +565,48 @@ export function App() {
     if (activeProjectPath) void refreshDrafts().catch((error) => setErrorText(String(error)));
   }, [activeProjectPath]);
 
+  const reloadExtensions = useCallback(async () => {
+    const root = activeProjectPathRef.current;
+    const request = ++extensionRequest.current;
+    try {
+      const [nextPlugins, servers, entries] = await Promise.all([
+        window.veloom.extensions.listPlugins(),
+        window.veloom.extensions.listMcpServers(),
+        window.veloom.extensions.listSkills(root),
+      ]);
+      if (request !== extensionRequest.current || root !== activeProjectPathRef.current) return;
+      const previous = probeTargets.current;
+      const targets = new Map<string, string>();
+      for (const server of servers) {
+        targets.set(`mcp:${server.id}`, JSON.stringify([server.enabled, server.url, server.command, server.args, server.env, server.headers]));
+      }
+      for (const plugin of nextPlugins) {
+        targets.set(`veloom:${plugin.id}`, JSON.stringify([plugin.enabled, plugin.path, plugin.cli, plugin.settings?.cliCommand]));
+      }
+      probeTargets.current = targets;
+      setPluginAuthProbes(probes => {
+        const obsolete = Object.keys(probes).filter(key => previous.has(key) && previous.get(key) !== targets.get(key));
+        if (!obsolete.length) return probes;
+        const next = { ...probes };
+        for (const key of obsolete) delete next[key];
+        return next;
+      });
+      setPlugins(nextPlugins);
+      setMcpServers(servers);
+      setSkillList({ root, entries });
+      setExtensionError(null);
+    } catch (error) {
+      if (request === extensionRequest.current && root === activeProjectPathRef.current) {
+        setExtensionError(error instanceof Error ? error.message : String(error));
+      }
+      throw error;
+    }
+  }, []);
+
   useEffect(() => {
-    void window.veloom.extensions.listSkills(activeProject?.path).then(setSkills);
-  }, [activeProject?.path, plugins]);
+    void reloadExtensions().catch(() => {});
+    return () => { extensionRequest.current += 1; };
+  }, [activeProjectPath, reloadExtensions]);
 
   const isMediaTab = navTab === "images" || navTab === "videos";
   const activeMediaKind: MediaPortalKind = navTab === "videos" ? "video" : "image";
@@ -773,6 +822,12 @@ export function App() {
         navigateRef.current("chat");
         setShowRightPane(true);
         setRequestedWebUrl(ev.url);
+        return;
+      }
+
+      if (ev.type === "plugin_auth_changed") {
+        setPluginAuthProbes((prev) => ({ ...prev, [ev.result.pluginKey]: ev.result }));
+        void reloadExtensions().catch(() => {});
         return;
       }
 
@@ -1315,6 +1370,7 @@ export function App() {
   async function handleEnableLoom() {
     const updated = await window.veloom.extensions.togglePlugin("veloom.context-loom", true);
     setPlugins(updated);
+    void reloadExtensions().catch(() => {});
     const reg = await window.veloom.loom.listProfiles();
     setLoomRegistry(reg);
     await loadLoomData(reg.activeLoomId ?? undefined, LOOM_OVERVIEW_PATH);
@@ -1350,11 +1406,13 @@ export function App() {
 
   async function handleRebuildLoomIndex() {
     const selection = loomSelection.current;
-    if (!selection || (selection.file === "INDEX.md" && !confirmDiscardLoomDirty())) return;
+    if (!selection || (selection.file === "INDEX.md" && loomDirtyRef.current &&
+        !window.confirm("索引有未保存的修改，确定重建吗？"))) return false;
     const overview = await window.veloom.loom.rebuildIndex(selection.loomId);
-    if (loomSelection.current !== selection) return;
+    if (loomSelection.current !== selection) return false;
     if (selection.file === "INDEX.md") await openLoomFile(selection.loomId, selection.file, loomEditorMode, overview);
     else setLoomOverview(overview);
+    return true;
   }
 
   async function handleUpdateLoomNoteMeta(input: LoomNoteMetadataUpdate) {
@@ -1442,6 +1500,7 @@ export function App() {
       const updated = await window.veloom.extensions.togglePlugin("veloom.context-loom", true);
       if (request !== loomProfileRequest.current) return;
       setPlugins(updated);
+      void reloadExtensions().catch(() => {});
     }
     setLoomRegistry(res.registry);
     await openLoomFile(res.profile.id, "SUMMARY.md", "split", res.overview);
@@ -1463,14 +1522,14 @@ export function App() {
   }
 
   async function handlePickLoomDir() {
-    if (!confirmDiscardLoomDirty()) return;
+    if (loomDirtyRef.current && !window.confirm("当前脉络文档有未保存的修改，确定改用其他目录吗？")) return false;
     const request = ++loomProfileRequest.current;
     const loomId = activeLoomProfile?.id;
     const res = await window.veloom.loom.pickDir(loomId);
-    if (res.ok && request === loomProfileRequest.current) {
-      if (res.registry) setLoomRegistry(res.registry);
-      await openLoomFile(loomId, "SUMMARY.md", "preview", res.overview);
-    }
+    if (!res.ok || request !== loomProfileRequest.current) return false;
+    if (res.registry) setLoomRegistry(res.registry);
+    if (loomEnabled) await openLoomFile(loomId, "SUMMARY.md", "preview", res.overview);
+    return true;
   }
 
   function openMediaTab(tab: "images" | "videos", providerId?: string) {
@@ -1577,7 +1636,7 @@ export function App() {
   const currentPage: PageVisit = {
     tab: navTab, sessionId: activeSessionId, space: spaceLocation, category: spaceCategory,
     loomId: activeLoomProfile?.id ?? null, loomFile: loomSelectedFile, scheduleView,
-    taskId: selectedScheduleTaskId, usageTab, usageScope, mediaProvider: activeMediaProvider.id, mediaFile: previewMediaAsset,
+    taskId: selectedScheduleTaskId, pluginView: pluginsNavView, catalogQuery: marketplace.query, mediaProvider: activeMediaProvider.id, mediaFile: previewMediaAsset,
   };
   function recordVisit() {
     setVisits(previous => ({ before: [...previous.before.slice(-63), currentPage], after: [] }));
@@ -1594,6 +1653,23 @@ export function App() {
   }
   const navigateRef = useRef(setNavTab);
   navigateRef.current = setNavTab;
+
+  function openPluginView(view: PluginsNavView) {
+    const changed = view.kind !== pluginsNavView.kind ||
+      (view.kind === "detail" && pluginsNavView.kind === "detail" && view.itemKey !== pluginsNavView.itemKey) ||
+      (view.kind === "marketplace" && pluginsNavView.kind === "marketplace" &&
+        (view.categoryId ?? view.category ?? "") !== (pluginsNavView.categoryId ?? pluginsNavView.category ?? ""));
+    if (navTab !== "plugins") setNavTab("plugins");
+    else if (changed) recordVisit();
+    setPluginsNavView(view);
+  }
+
+  function openPluginHome() {
+    if (navTab === "plugins" && pluginsNavView.kind === "marketplace" && !pluginsNavView.category && marketplace.query) recordVisit();
+    openPluginView({ kind: "marketplace" });
+    setPluginNavigation(version => version + 1);
+    void catalog.refresh(false, "");
+  }
 
   function cancelSpaceNavigation() {
     const pending = pendingSpaceVisit.current;
@@ -1673,9 +1749,12 @@ export function App() {
     } else if (destination.tab === "schedules") {
       setScheduleView(destination.scheduleView);
       setSelectedScheduleTaskId(destination.taskId);
-    } else if (destination.tab === "usage") {
-      setUsageTab(destination.usageTab);
-      setUsageScope(destination.usageScope);
+    } else if (destination.tab === "plugins") {
+      setPluginsNavView(destination.pluginView);
+      if (marketplace.query !== destination.catalogQuery) {
+        setPluginNavigation(version => version + 1);
+        void catalog.refresh(false, destination.catalogQuery);
+      }
     } else if (destination.tab === "images" || destination.tab === "videos") {
       (destination.tab === "videos" ? setActiveVideoProviderId : setActiveImageProviderId)(destination.mediaProvider);
       setPreviewMediaAsset(destination.mediaFile);
@@ -1732,6 +1811,29 @@ export function App() {
     (draft.projectRoot ? draft.projectRoot === activeProjectPath : draft.filePath?.startsWith(activeProjectPath.replace(/\/$/, "") + "/"))), [drafts, activeProjectPath]);
 
   const projectReady = displayedProjectId.current === activeProjectId;
+  useEffect(() => {
+    if (navTab === "plugins") {
+      void catalog.ensureLoaded();
+      void reloadExtensions().catch(() => {});
+    }
+  }, [navTab, catalog, reloadExtensions]);
+
+  const installedPluginEntries = useMemo(
+    () =>
+      buildInstalledPluginEntries({
+        plugins,
+        mcpServers,
+        catalog: marketplace.installedCatalog,
+        authProbes: pluginAuthProbes,
+      }),
+    [plugins, mcpServers, marketplace.installedCatalog, pluginAuthProbes]
+  );
+
+  const activeEngineLabel = useMemo(() => {
+    const matched = providers.find((p) => p.id === currentProviderId);
+    return matched?.label ?? FALLBACK_PROVIDER_LABELS[currentProviderId] ?? currentProviderId;
+  }, [providers, currentProviderId]);
+
   const rightbarVisible = navTab === "chat" && showRightPane;
   const quickVisible = navTab !== "chat" && quickOpen && Boolean(activeProject);
   const columns = workspaceColumns(viewport, sidebarCollapsed, sidebarWidth, rightPreference, rightbarVisible || quickVisible && quickPinned);
@@ -2017,7 +2119,9 @@ export function App() {
             <nav className="vl-window-breadcrumbs" aria-label="当前位置">
               <ol>
                 <li>
-                  <span>{NAV_LABEL[navTab]}</span>
+                  {navTab === "plugins" && (pluginsNavView.kind !== "marketplace" || pluginsNavView.category) ? (
+                    <button type="button" onClick={openPluginHome}>插件</button>
+                  ) : <span>{NAV_LABEL[navTab]}</span>}
                 </li>
                 <li>
                   <ChevronRight size={13} className="vl-bc-sep" />
@@ -2028,12 +2132,14 @@ export function App() {
                           ? scheduleView === "history"
                             ? "运行记录"
                             : activeProject?.name ?? "全部任务"
-                          : navTab === "usage"
-                            ? usageTab === "clis"
-                              ? "官方 CLI 状态"
-                              : usageTab === "breakdown"
-                                ? "引擎与模型明细"
-                                : "总览与趋势"
+                          : navTab === "plugins"
+                            ? pluginsNavView.kind === "skills"
+                              ? "技能"
+                              : pluginsNavView.kind === "detail"
+                                ? installedPluginEntries.find((e) => e.key === pluginsNavView.itemKey)?.displayName ??
+                                  marketplace.catalog?.items.find((i) => i.id === pluginsNavView.itemKey)?.displayName ??
+                                  "插件详情"
+                                : pluginsNavView.category || "插件市场"
                             : activeLoomProfile?.name ?? "默认脉络"}
                   </span>
                 </li>
@@ -2264,11 +2370,11 @@ export function App() {
         <button
           type="button"
           className="vl-rail-button"
-          aria-current={navTab === "usage" ? "page" : undefined}
-          title="用量与统计（官方 CLI 与本地账本）"
-          onClick={() => setNavTab("usage")}
+          aria-current={navTab === "plugins" ? "page" : undefined}
+          title="插件与技能市场（开放 MCP · 官方引擎 · 本地 CLI）"
+          onClick={() => setNavTab("plugins")}
         >
-          <BarChart3 size={18} />
+          <Blocks size={18} />
         </button>
 
         <div className="vl-rail-spacer" />
@@ -2277,7 +2383,7 @@ export function App() {
           type="button"
           className="vl-rail-button"
           aria-expanded={settingsOpen}
-          title="设置（外观 · 模型引擎 · 插件 · 后台权限 · ⌘,）"
+          title="设置（外观 · 模型引擎 · 后台权限 · 用量统计 · ⌘,）"
           onClick={() => setSettingsOpen(true)}
         >
           <Settings size={18} />
@@ -2378,13 +2484,16 @@ export function App() {
               setScheduleCreateSignal((n) => n + 1);
             }}
           />
-        ) : navTab === "usage" ? (
-          <UsageStatsSidebar
-            activeTab={usageTab}
-            onSelectTab={tab => { if (tab !== usageTab) recordVisit(); setUsageTab(tab); }}
-            scope={usageScope}
-            onSelectScope={scope => { if (scope !== usageScope) recordVisit(); setUsageScope(scope); }}
-            activeProject={activeProject}
+        ) : navTab === "plugins" ? (
+          <PluginsSidebar
+            activeView={pluginsNavView}
+            onSelectView={view => view.kind === "marketplace" && !view.category ? openPluginHome() : openPluginView(view)}
+            installedEntries={installedPluginEntries}
+            skillsCount={skills.length}
+            activeProviderId={currentProviderId}
+            activeEngineLabel={activeEngineLabel}
+            engineFilterOnlyCurrent={engineFilterOnlyCurrent}
+            onToggleEngineFilter={setEngineFilterOnlyCurrent}
           />
         ) : (
           <ConversationSidebar
@@ -2590,12 +2699,48 @@ export function App() {
             />
             </div>
           )}
-          {navTab === "usage" && (
-            <UsageStatsView
-              activeTab={usageTab}
-              scope={usageScope}
-              activeProject={activeProject}
+          {navTab === "plugins" && extensionError && (
+            <div role="alert" className="error-banner">
+              本地扩展读取失败：{extensionError} <button onClick={() => void reloadExtensions().catch(() => {})}>重试</button>
+            </div>
+          )}
+          {navTab === "plugins" && (
+            <PluginsWorkbenchView
+              key={pluginNavigation}
+              activeLoom={activeLoomProfile}
+              onPickLoomDir={handlePickLoomDir}
+              onRebuildLoomIndex={handleRebuildLoomIndex}
+              confirmDisableLoom={() => !loomDirtyRef.current || window.confirm("当前脉络文档有未保存的修改，确定停用脉络吗？")}
+              activeView={pluginsNavView}
+              onSelectView={openPluginView}
+              catalog={marketplace.catalog}
+              resolvedCatalogQuery={marketplace.query}
+              loadingCatalog={marketplace.loading}
+              catalogError={marketplace.error}
+              onRefreshCatalog={catalog.refresh}
+              onLoadMoreCatalog={catalog.loadMore}
+              plugins={plugins}
+              mcpServers={mcpServers}
+              skills={skills}
+              installedEntries={installedPluginEntries}
+              authProbes={pluginAuthProbes}
+              getAuthProbeTarget={key => probeTargets.current.get(key)}
+              onUpdateAuthProbe={(probe, expected) => setPluginAuthProbes(previous => {
+                if (expected !== undefined && (previous[probe.pluginKey] ?? null) !== expected) return previous;
+                return { ...previous, [probe.pluginKey]: probe };
+              })}
+              onReloadExtensions={reloadExtensions}
+              project={activeProject}
               providers={providers}
+              activeProviderId={currentProviderId}
+              activeEngineLabel={activeEngineLabel}
+              engineFilterOnlyCurrent={engineFilterOnlyCurrent}
+              onToggleEngineFilter={setEngineFilterOnlyCurrent}
+              onOpenLoom={() => setNavTab("loom")}
+              onJumpToSchedules={() => setNavTab("schedules")}
+              onRunPromptInChat={(prompt) => {
+                moveToChat(prompt);
+              }}
             />
           )}
           {navTab === "chat" && (messages.length === 0 && !isStreaming ? (
@@ -2768,18 +2913,29 @@ export function App() {
               onRun: () => setNavTab("schedules"),
             },
             {
+              id: "open-plugins",
+              label: "打开插件市场",
+              subtitle: "浏览 MCP 和官方引擎插件，管理本地插件与技能",
+              keywords: "plugin marketplace mcp skill connector 插件 市场 技能",
+              icon: "plugins",
+              onRun: openPluginHome,
+            },
+            {
               id: "open-usage",
-              label: "打开用量与统计",
-              subtitle: "基于官方 CLI 原生命令与标准 ACP 协议查看统计与诊断",
+              label: "查看用量与统计",
+              subtitle: "查看所选范围的本地用量账本、模型明细和 CLI 状态",
               keywords: "usage stats tokens cli cost 用量 统计 账本",
               icon: "usage",
-              onRun: () => setNavTab("usage"),
+              onRun: () => {
+                setSettingsSection("usage");
+                setSettingsOpen(true);
+              },
             },
             {
               id: "open-settings",
               label: "打开设置",
-              subtitle: "管理外观、模型引擎、插件与后台权限 (⌘,)",
-              keywords: "settings config mcp plugin skill proxy 设置 权限 代理",
+              subtitle: "管理外观、模型引擎、后台权限与用量统计 (⌘,)",
+              keywords: "settings config proxy theme 设置 权限 代理",
               icon: "settings",
               onRun: () => setSettingsOpen(true),
             },
@@ -2809,10 +2965,7 @@ export function App() {
         providers={providers}
         onRefreshProviders={refreshProviders}
         onPickProject={handlePickProject}
-        onPluginsChanged={setPlugins}
-        onOpenLoom={() => setNavTab("loom")}
-        onJumpToSchedules={() => setNavTab("schedules")}
-        onOpenUsage={() => setNavTab("usage")}
+        onOpenPlugins={openPluginHome}
       />
     </div>
   );

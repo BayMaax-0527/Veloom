@@ -9,9 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, safeStorage, session, shell, Tray } from "electron";
 import type * as acp from "@agentclientprotocol/sdk";
-import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { testMcpConnection } from "../../../packages/acp-gateway/src/mcp-bridge.js";
 import {
   AcpGatewaySession,
   buildApiProviderConfigState,
@@ -68,11 +66,15 @@ import type {
   GlobalSearchItem,
   LoomNoteMetadataUpdate,
   LoomNoteWriteInput,
+  MarketplacePluginItem,
+  MarketplaceSourceKind,
   McpServerConfig,
   McpTestResult,
   MessageRecord,
   PermissionPolicy,
   PermissionRequestPayload,
+  PluginAuthProbeResult,
+  PluginAuthWindowOpenInput,
   PromptAttachment,
   ProviderConfigState,
   ProviderId,
@@ -116,6 +118,16 @@ import {
   registerVeloomMediaProtocol,
   registerVeloomMediaSchemePrivileges,
 } from "./media-session.js";
+import {
+  aggregateMarketplaceCatalog,
+  loadMoreOfficialMcpRegistry,
+  normalizeMarketplaceSourceName,
+  runExternalPluginCliAction,
+  marketplaceMcpIdentity, resolveMarketplaceLocalDirectory,
+} from "./plugin-marketplace.js";
+import { discoverRemoteMcpOAuth, PluginAuthWindowManager, refreshRemoteMcpGrant } from "./plugin-auth-window.js";
+
+import { MarketplaceActionIndex, agyModelsConfirmed, cliPluginArgument, codexLoginConfirmed, nativeMcpHeaderKey, registerMarketplaceMcp, systemCliProxy } from "./marketplace-actions.js";
 
 registerVeloomMediaSchemePrivileges();
 
@@ -136,6 +148,7 @@ const workspaceMcpScript = join(appRoot, "dist", "workspace-mcp", "server.js");
 const bundledPluginsDir = join(appRoot, "plugins");
 
 let mainWindow: BrowserWindow | null = null;
+let pluginAuthManager: PluginAuthWindowManager | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let db: VeloomDatabase;
@@ -152,6 +165,7 @@ let activeFileWatcher: {
 const recentlyWrittenByApp = new Map<string, number>();
 
 interface LiveSessionEntry {
+  mcpHeaderKey: string;
   providerId: ProviderId;
   providerLabel: string;
   projectPath: string;
@@ -168,6 +182,8 @@ interface LiveSessionEntry {
 }
 
 const liveSessions = new Map<string, LiveSessionEntry>();
+let liveSessionRevision = 0;
+let extensionConnections = new AbortController();
 const activeTurns = new Map<string, AbortController>();
 const apiSessionApprovedPermissions = new Map<string, Set<string>>();
 const pendingPermissions = new Map<string, { sessionId: string; resolve: (optionId: string | null) => void }>();
@@ -210,15 +226,28 @@ function buildCliSpawnEnv(
   return extra;
 }
 
-function engineSpawnEnv(provider: Pick<ProviderInfo, "id" | "cliPath">) {
-  const env = buildCliSpawnEnv(cachedPreferences.proxy, provider.cliPath);
+const providerProxyTargets: Record<string, string> = {
+  codex: "https://chatgpt.com", antigravity: "https://cloudcode-pa.googleapis.com",
+  gemini: "https://generativelanguage.googleapis.com", claude: "https://api.anthropic.com",
+};
+
+async function engineSpawnEnv(provider: Pick<ProviderInfo, "id" | "cliPath">) {
+  const proxy = cachedPreferences.proxy;
+  const env = buildCliSpawnEnv(proxy, provider.cliPath);
+  const destination = providerProxyTargets[provider.id];
+  const proxyKeys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"];
+  if (destination && proxy.mode === "system" && !proxyKeys.some((key) => process.env[key])) {
+    const pac = await session.defaultSession.resolveProxy(destination).catch(() => "");
+    const url = systemCliProxy(pac);
+    if (url) for (const key of proxyKeys) env[key] = url;
+  }
   if (provider.id === "codex" && cachedPreferences.cliOverrides.codex?.cliPath?.trim() && provider.cliPath) {
     env.CODEX_PATH = provider.cliPath;
   }
   return env;
 }
 
-async function applyNetworkProxy(proxy: ProxySettings): Promise<void> {
+function networkProxyConfig(proxy: ProxySettings): Electron.ProxyConfig {
   let proxyConfig: Electron.ProxyConfig;
   if (proxy.mode === "direct") {
     proxyConfig = { mode: "direct" };
@@ -231,6 +260,11 @@ async function applyNetworkProxy(proxy: ProxySettings): Promise<void> {
   } else {
     proxyConfig = { mode: "system" };
   }
+  return proxyConfig;
+}
+
+async function applyNetworkProxy(proxy: ProxySettings): Promise<void> {
+  const proxyConfig = networkProxyConfig(proxy);
   const sessionsToConfigure = [
     session.defaultSession,
     session.fromPartition(MEDIA_PORTAL_PARTITION),
@@ -325,7 +359,8 @@ function createElectronSecretCodec(): SecretCodec {
   return {
     isAvailable: () => {
       try {
-        return safeStorage.isEncryptionAvailable();
+        return safeStorage.isEncryptionAvailable() &&
+          (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text");
       } catch {
         return false;
       }
@@ -337,10 +372,11 @@ function createElectronSecretCodec(): SecretCodec {
 
 async function requestDirectPermission(
   sessionId: string,
-  params: ToolPermission
+  params: ToolPermission,
+  connectorSignal?: AbortSignal
 ): Promise<boolean> {
   const policy = await configStore.getPermissionPolicy();
-  if (activeTurns.get(sessionId)?.signal.aborted) return false;
+  if (activeTurns.get(sessionId)?.signal.aborted || connectorSignal?.aborted) return false;
   if (params.isReadOnly && policy.autoApproveProjectReads) {
     return true;
   }
@@ -379,7 +415,12 @@ async function requestDirectPermission(
   }
 
   const chosen = await new Promise<string | null>((resolveChoice) => {
-    pendingPermissions.set(requestId, { sessionId, resolve: resolveChoice });
+    const abort = () => { pendingPermissions.delete(requestId); resolveChoice(null); };
+    connectorSignal?.addEventListener("abort", abort, { once: true });
+    pendingPermissions.set(requestId, { sessionId, resolve: (value) => {
+      connectorSignal?.removeEventListener("abort", abort);
+      resolveChoice(value);
+    } });
   });
 
   if (chosen === "allow_once" || (!params.onceOnly && chosen === "allow_always")) {
@@ -625,77 +666,6 @@ async function buildPromptBlocks(params: {
   return blocks;
 }
 
-async function testMcpServerConfig(srv: McpServerConfig): Promise<McpTestResult> {
-  const started = Date.now();
-  const client = new McpClient({ name: "veloom-mcp-tester", version: "0.1.0" });
-  let transport: StdioClientTransport | StreamableHTTPClientTransport | null = null;
-  const timeoutMs = 12000;
-
-  try {
-    if (srv.transport === "stdio") {
-      if (!srv.command?.trim()) {
-        return { ok: false, latencyMs: Date.now() - started, tools: [], error: "缺少启动命令 (command)" };
-      }
-      const env: Record<string, string> = {};
-      for (const [k, v] of Object.entries(process.env)) {
-        if (typeof v === "string") env[k] = v;
-      }
-      env.PATH = `${env.PATH ?? ""}:/opt/homebrew/bin:/usr/local/bin`;
-      for (const [k, v] of Object.entries(srv.env ?? {})) {
-        env[k] = v;
-      }
-      transport = new StdioClientTransport({
-        command: srv.command.trim(),
-        args: srv.args ?? [],
-        env,
-        stderr: "pipe",
-      });
-    } else if (srv.transport === "http") {
-      if (!srv.url?.trim()) {
-        return { ok: false, latencyMs: Date.now() - started, tools: [], error: "缺少服务 URL" };
-      }
-      transport = new StreamableHTTPClientTransport(new URL(srv.url.trim()));
-    } else {
-      return { ok: false, latencyMs: Date.now() - started, tools: [], error: `不支持的传输方式: ${String(srv.transport)}` };
-    }
-
-    const res = await Promise.race([
-      (async () => {
-        await client.connect(transport!);
-        return client.listTools();
-      })(),
-      new Promise<never>((_, rej) => setTimeout(() => rej(new Error("连接超时（12 秒）")), timeoutMs)),
-    ]);
-
-    return {
-      ok: true,
-      latencyMs: Date.now() - started,
-      tools: (res.tools ?? []).map((t) => ({
-        name: t.name,
-        description: t.description,
-      })),
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      latencyMs: Date.now() - started,
-      tools: [],
-      error: err instanceof Error ? err.message : String(err),
-    };
-  } finally {
-    try {
-      await client.close();
-    } catch {
-      // ignore close errors
-    }
-    try {
-      await transport?.close();
-    } catch {
-      // ignore transport close errors
-    }
-  }
-}
-
 function createTrayIcon(): Electron.NativeImage {
   // 36x36 @2x (18pt) crisp monochrome geometric V-mark template icon
   const size = 36;
@@ -754,7 +724,7 @@ function refreshTrayMenu(): void {
     enabledCount = 0;
   }
   const menu = Menu.buildFromTemplate([
-    { label: `Veloom · 后台定时任务 (${enabledCount} 个运行中)`, enabled: false },
+    { label: `Veloom · 后台定时任务 (${enabledCount} 个已启用)`, enabled: false },
     { type: "separator" },
     { label: "打开 Veloom 主窗口", click: () => showMainWindow() },
     {
@@ -772,7 +742,7 @@ function refreshTrayMenu(): void {
       },
     },
   ]);
-  tray.setToolTip(`Veloom (${enabledCount} 个定时任务运行中)`);
+  tray.setToolTip(`Veloom (${enabledCount} 个定时任务已启用)`);
   tray.setContextMenu(menu);
 }
 
@@ -898,12 +868,20 @@ async function probeDingtalkConnector(profile?: string, auto = false): Promise<D
 }
 
 async function closeAllLiveSessions(): Promise<void> {
-  for (const id of Array.from(liveSessions.keys())) {
-    await closeLiveSession(id);
-  }
+  liveSessionRevision++;
+  await Promise.all([...liveSessions.keys()].map((id) => {
+    clearTurnPermissions(id);
+    return closeLiveSession(id);
+  }));
 }
 
-async function buildMcpServersForSession(project: { name: string; path: string }, loomDir?: string, task?: ScheduledTaskRecord): Promise<acp.McpServer[]> {
+async function revokeExtensionConnections() {
+  extensionConnections.abort(new Error("插件或 MCP 授权已变更，请重新运行以加载当前配置"));
+  extensionConnections = new AbortController();
+  await closeAllLiveSessions();
+}
+
+async function buildMcpServersForSession(project: { name: string; path: string }, loomDir?: string, task?: ScheduledTaskRecord, configuredServers?: McpServerConfig[]): Promise<acp.McpServer[]> {
   const workspaceEnv = [
     { name: "ELECTRON_RUN_AS_NODE", value: "1" },
     { name: "VELOOM_WORKSPACE_NAME", value: project.name },
@@ -919,7 +897,7 @@ async function buildMcpServersForSession(project: { name: string; path: string }
     : [];
   // Scheduled sessions receive the desktop-mediated connector separately.
   if (task) return servers;
-  for (const srv of await configStore.listMcpServers()) {
+  for (const srv of configuredServers ?? await configStore.listMcpServersWithAuth()) {
     if (!srv.enabled || srv.name === "veloom-workspace") continue;
     const name = srv.source === "plugin" ? srv.name.replace(/[^a-zA-Z0-9_-]+/g, "-") : srv.name;
     if (srv.transport === "stdio" && srv.command) {
@@ -930,7 +908,12 @@ async function buildMcpServersForSession(project: { name: string; path: string }
         env: Object.entries(srv.env ?? {}).map(([name, value]) => ({ name, value })),
       });
     } else if (srv.transport === "http" && srv.url) {
-      servers.push({ type: "http", name, url: srv.url, headers: [] });
+      servers.push({
+        type: "http",
+        name,
+        url: srv.url,
+        headers: Object.entries(srv.headers ?? {}).map(([name, value]) => ({ name, value })),
+      });
     }
   }
   return servers;
@@ -963,7 +946,7 @@ async function probeProviderConfig(providerId: ProviderId, cwd: string): Promise
       command: provider.launchCommand,
       args: provider.launchArgs,
       cwd,
-      env: engineSpawnEnv(provider),
+      env: await engineSpawnEnv(provider),
     });
     try {
       await probeClient.connect();
@@ -991,14 +974,18 @@ async function closeLiveSession(sessionId: string): Promise<void> {
 }
 
 async function ensureLiveSession(sessionId: string, emitStartupStages = false, staged = false): Promise<LiveSessionEntry> {
+  const revision = liveSessionRevision;
   const session = db.getSession(sessionId);
   if (!session) throw new Error("会话不存在");
   const project = db.getProject(session.projectId);
   if (!project) throw new Error("关联项目不存在");
 
   await resolveProjectPath(project.path, project.path);
+  const configuredServers = await configStore.listMcpServersWithAuth();
+  const mcpHeaderKey = nativeMcpHeaderKey(configuredServers);
+  if (revision !== liveSessionRevision) throw new Error("插件或会话配置已变更，请重新连接");
   const existing = liveSessions.get(sessionId);
-  if (existing && existing.providerId === session.providerId && existing.client.isConnected) {
+  if (existing && existing.providerId === session.providerId && existing.client.isConnected && existing.mcpHeaderKey === mcpHeaderKey) {
     return existing;
   }
   if (existing) {
@@ -1012,6 +999,7 @@ async function ensureLiveSession(sessionId: string, emitStartupStages = false, s
   }
 
   const entry: LiveSessionEntry = {
+    mcpHeaderKey,
     providerId: session.providerId,
     providerLabel: provider.label,
     projectPath: project.path,
@@ -1035,7 +1023,7 @@ async function ensureLiveSession(sessionId: string, emitStartupStages = false, s
     command: provider.launchCommand,
     args: provider.launchArgs,
     cwd: project.path,
-    env: engineSpawnEnv(provider),
+    env: await engineSpawnEnv(provider),
     onEvent: (ev) => {
       if (ev.type === "config_option_update") {
         entry.configState = extractProviderConfigState(entry.providerId, ev.configOptions);
@@ -1179,7 +1167,7 @@ async function ensureLiveSession(sessionId: string, emitStartupStages = false, s
     }
     const loom = await getLoomPluginState();
     if (loom.enabled) await ensureLoomInitialized(loom.dir);
-    const mcpServers = await buildMcpServersForSession(project, loom.enabled ? loom.dir : undefined);
+    const mcpServers = await buildMcpServersForSession(project, loom.enabled ? loom.dir : undefined, undefined, configuredServers);
     const installedSkills = await configStore.listSkills(project.path);
     const additionalDirectories = [...new Set([...(loom.enabled ? [loom.dir] : []), ...installedSkills.map((skill) => dirname(skill.path))])];
     const created = await client.createSession({
@@ -1212,6 +1200,7 @@ async function ensureLiveSession(sessionId: string, emitStartupStages = false, s
     }
 
     providerConfigCache.set(session.providerId, entry.configState);
+    if (revision !== liveSessionRevision) throw new Error("插件或会话配置已变更，请重新连接");
     if (!staged) db.updateSessionAcpId(sessionId, created.sessionId);
     liveSessions.set(sessionId, entry);
     sendEvent({ type: "config_updated", sessionId, config: entry.configState });
@@ -1270,6 +1259,7 @@ async function probeLocalCliCommand(command: string, versionArgs: string[] = ["-
 }
 
 function registerIpcHandlers(): void {
+  const marketIndex = new MarketplaceActionIndex();
   ipcMain.handle("veloom:providers:list", async () => {
     const [acpProviders, apiProfiles] = await Promise.all([
       detectProviders(appRoot, cachedPreferences.cliOverrides),
@@ -2193,14 +2183,15 @@ function registerIpcHandlers(): void {
         const loomInjection = loom.enabled && readPolicy.autoApproveProjectReads ? await getLoomContextInjection(loom.dir) : null;
         if (loom.enabled) await ensureLoomInitialized(loom.dir);
         const toolset = await buildApiWorkspaceToolset({
+          mcpFetch: electronFetch, mcpSignal: extensionConnections.signal,
           projectRoot: project.path,
           projectName: project.name,
           canvasFile: projectCanvasFile(canvasRuntimeDir, project.path),
           loomDir: loom.enabled ? loom.dir : undefined,
           draftsDir,
-          authorize: (permission) => requestDirectPermission(sessionId, permission),
+          authorize: (permission, connectorSignal) => requestDirectPermission(sessionId, permission, connectorSignal),
           skills: skillContext.skills,
-          listMcpServers: () => configStore.listMcpServers(),
+          listMcpServers: () => configStore.listMcpServersWithAuth(),
           onDraft: syncNewDraftsFromDisk,
           onWrite: markAppWritten,
           signal,
@@ -2507,33 +2498,35 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle("veloom:ext:listMcp", () => configStore.listMcpServers());
-  async function updateMcpRegistration(update: Promise<McpServerConfig[]>): Promise<McpServerConfig[]> {
+  async function updateMcpRegistration(id: string, update: Promise<McpServerConfig[]>, revoke = true): Promise<McpServerConfig[]> {
     const list = await update;
-    await closeAllLiveSessions();
+    marketIndex.registrationChanged("installedMcpId", id);
+    if (revoke) await revokeExtensionConnections(); else await closeAllLiveSessions();
     return list;
   }
   ipcMain.handle("veloom:ext:upsertMcp", (_e, srv: Omit<McpServerConfig, "source">) =>
-    updateMcpRegistration(configStore.upsertMcpServer(srv)));
+    updateMcpRegistration(srv.id, configStore.upsertMcpServer(srv)));
   ipcMain.handle("veloom:ext:deleteMcp", (_e, id: string) =>
-    updateMcpRegistration(configStore.deleteMcpServer(id)));
+    updateMcpRegistration(id, configStore.deleteMcpServer(id)));
   ipcMain.handle("veloom:ext:toggleMcp", (_e, id: string, enabled: boolean) =>
-    updateMcpRegistration(configStore.toggleMcpServer(id, enabled)));
+    updateMcpRegistration(id, configStore.toggleMcpServer(id, enabled), !enabled));
   ipcMain.handle("veloom:ext:testMcp", async (_e, id: string): Promise<McpTestResult> => {
-    const servers = await configStore.listMcpServers();
+    const servers = await configStore.listMcpServersWithAuth();
     const target = servers.find((s) => s.id === id);
     if (!target) {
       return { ok: false, latencyMs: 0, tools: [], error: "未找到该 MCP 服务配置" };
     }
-    return testMcpServerConfig(target);
+    return testMcpConnection(target, electronFetch);
   });
   ipcMain.handle("veloom:ext:listPlugins", () => configStore.listPlugins());
   ipcMain.handle("veloom:ext:togglePlugin", async (_e, id: string, enabled: boolean) => {
     const updated = await configStore.togglePlugin(id, enabled);
+    marketIndex.registrationChanged("installedPluginId", id);
     if (id === "veloom.context-loom" && enabled) {
       const loom = await getLoomPluginState();
       await ensureLoomInitialized(loom.dir);
     }
-    await closeAllLiveSessions();
+    if (enabled) await closeAllLiveSessions(); else await revokeExtensionConnections();
     return updated;
   });
   ipcMain.handle("veloom:ext:updatePluginSetting", async (_e, id: string, key: string, value: string) => {
@@ -2591,7 +2584,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle("veloom:ext:deletePlugin", async (_e, id: string) => {
     try {
       const plugins = await configStore.deleteUserPlugin(id);
-      await closeAllLiveSessions();
+      marketIndex.registrationChanged("installedPluginId", id);
+      await revokeExtensionConnections();
       return { ok: true, plugins };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -2611,6 +2605,10 @@ function registerIpcHandlers(): void {
       resolve(bundledPluginsDir),
       resolve(dataDir),
       resolve(join(homedir(), ".agents", "skills")),
+      resolve(join(homedir(), ".codex", "plugins")),
+      resolve(join(homedir(), ".codex", ".tmp", "bundled-marketplaces")),
+      resolve(join(homedir(), ".cache", "codex-runtimes")),
+      resolve(join(homedir(), ".gemini", "config", "plugins")),
       ...db.listProjects().map((p) => resolve(p.path)),
     ];
     const allowed = allowedRoots.some((root) => {
@@ -2639,6 +2637,336 @@ function registerIpcHandlers(): void {
     }
   });
   ipcMain.handle("veloom:ext:probeDingtalk", (_e, profile?: string, auto?: boolean) => probeDingtalkConnector(profile, auto));
+
+  async function officialPluginCli(id: "codex" | "antigravity") {
+    const cliPath = cachedPreferences.cliOverrides[id]?.cliPath?.trim() || null;
+    const env = await engineSpawnEnv({ id, cliPath });
+    const detected = await testSingleCliProvider(id, appRoot, cliPath, env);
+    return { command: detected.cliPath, env };
+  }
+
+  async function probePluginAuthState(input: {
+    pluginKey: string;
+    targetKind: "mcp_oauth" | "dingtalk" | "codex_plugin" | "agy_plugin" | "cli";
+    mcpServerId?: string;
+    mcpUrl?: string;
+    cliCommand?: string;
+    cliVersionArgs?: string[];
+    cliProfile?: string;
+  }): Promise<PluginAuthProbeResult> {
+    if (input.targetKind === "mcp_oauth") {
+      const servers = await configStore.listMcpServersWithAuth();
+      const identity = !input.mcpServerId && input.mcpUrl ? marketplaceMcpIdentity({ kind: "mcp_http", url: input.mcpUrl }) : null;
+      const candidates = identity ? servers.filter((server) => marketplaceMcpIdentity(server) === identity) : [];
+      const target = input.mcpServerId ? servers.find((server) => server.id === input.mcpServerId) : candidates.length === 1 ? candidates[0] : undefined;
+      if (!target) {
+        return { pluginKey: input.pluginKey, state: "needs_config", detail: "尚未登记该 MCP 服务" };
+      }
+      if (!target.enabled) {
+        return { pluginKey: input.pluginKey, state: "disabled", detail: "已停用" };
+      }
+      if (target.transport === "http" && target.url) {
+        const tested = await testMcpConnection(target, electronFetch);
+        if (tested.ok) return { pluginKey: input.pluginKey, state: "ready", detail: `已连接，可用工具 ${tested.tools.length} 项（${tested.latencyMs}ms）` };
+        if (!/\b(?:401|403)\b|unauthoriz|forbidden/i.test(tested.error ?? "")) {
+          return { pluginKey: input.pluginKey, state: "error", detail: tested.error || "连接失败" };
+        }
+        const disc = await discoverRemoteMcpOAuth(target.url, electronFetch, undefined, target.headers);
+        if (disc.unavailable) return { pluginKey: input.pluginKey, state: "error", detail: disc.detail };
+        return {
+          pluginKey: input.pluginKey, state: disc.oauth ? "needs_login" : "needs_config",
+          detail: disc.detail || "请核对该服务要求的授权或请求头",
+          authUrl: disc.oauth?.authorizationEndpoint, canOpenLoginWindow: Boolean(disc.oauth),
+        };
+      }
+      const tested = await testMcpConnection(target, electronFetch);
+      return tested.ok
+        ? {
+            pluginKey: input.pluginKey,
+            state: "ready",
+            detail: `本机 MCP 已就绪，可用工具 ${tested.tools.length} 项`,
+          }
+        : {
+            pluginKey: input.pluginKey,
+            state: "needs_config",
+            detail: tested.error || "本机 MCP 启动失败，请检查命令或环境变量",
+          };
+    }
+
+    if (input.targetKind === "dingtalk") {
+      const plugin = await dingtalkPlugin();
+      if (!plugin?.enabled) return { pluginKey: input.pluginKey, state: "disabled", detail: "钉钉连接器已停用" };
+      const status = await probeDingtalkConnector(input.cliProfile, false);
+      if (!status.installed) {
+        return {
+          pluginKey: input.pluginKey,
+          state: "needs_config",
+          detail: "本机未找到 dws 命令，请先安装钉钉官方 CLI 并在下方配置路径",
+        };
+      }
+      if (!status.ready) {
+        return {
+          pluginKey: input.pluginKey,
+          state: "needs_login",
+          detail: status.error || "dws 尚未登录，请在终端执行 dws login 或通过登录页完成授权",
+          canOpenLoginWindow: true,
+        };
+      }
+      return {
+        pluginKey: input.pluginKey,
+        state: "ready",
+        accountLabel: status.profile || "默认组织",
+        detail: `已登录钉钉 CLI${status.version ? ` (${status.version})` : ""}`,
+      };
+    }
+
+    if (input.targetKind === "codex_plugin" || input.targetKind === "agy_plugin") {
+      const codex = input.targetKind === "codex_plugin";
+      const cli = await officialPluginCli(codex ? "codex" : "antigravity");
+      const label = codex ? "Codex" : "Antigravity";
+      if (!cli.command) return { pluginKey: input.pluginKey, state: "needs_config", detail: `本机未找到 ${label} CLI` };
+      try {
+        const result = await execFileAsync(cli.command, codex ? ["login", "status"] : ["models"], { timeout: 8000, maxBuffer: 256 * 1024, env: { ...process.env, ...cli.env } });
+        const output = (result.stdout || result.stderr).replace(/\x1b\[[0-9;]*m/g, "").trim();
+        const loggedIn = codex ? codexLoginConfirmed(output) : agyModelsConfirmed(output);
+        if (loggedIn) return { pluginKey: input.pluginKey, state: "ready", detail: `${label} 宿主已就绪，具体连接器授权可在宿主中查看` };
+        if (!/not logged|unauthenticat|not authenticated|log.?in|登录/i.test(output)) {
+          return { pluginKey: input.pluginKey, state: "error", detail: `${label} CLI 未返回可验证的宿主登录状态` };
+        }
+      } catch (reason) {
+        const details = reason as { stderr?: string; stdout?: string; message?: string };
+        if (!/not logged|unauthenticat|not authenticated|log.?in|登录|\b401\b/i.test(`${details.stderr ?? ""} ${details.stdout ?? ""}`)) {
+          return { pluginKey: input.pluginKey, state: "error", detail: `无法检测 ${label} 宿主状态，请检查 CLI 与网络` };
+        }
+      }
+      return { pluginKey: input.pluginKey, state: "needs_login", detail: codex ? "请在终端执行 codex login 登录宿主账号" : "请先在 Antigravity CLI 登录宿主账号", canOpenLoginWindow: false };
+    }
+
+    const plugin = (await configStore.listPlugins()).find((p) => `veloom:${p.id}` === input.pluginKey);
+    if (!plugin?.cli) return { pluginKey: input.pluginKey, state: "needs_config", detail: "未找到该本机 CLI 插件" };
+    if (!plugin.enabled) return { pluginKey: input.pluginKey, state: "disabled", detail: "已停用" };
+    const cmd = plugin.cli.command;
+    const probed = await probeLocalCliCommand(cmd, plugin.cli.versionArgs);
+    return probed.installed
+      ? {
+          pluginKey: input.pluginKey,
+          state: "ready",
+          detail: `${probed.cliPath ?? cmd}${probed.version ? ` (${probed.version})` : ""}`,
+        }
+      : {
+          pluginKey: input.pluginKey,
+          state: "needs_config",
+          detail: probed.error || `本机未找到 ${cmd} 命令`,
+        };
+  }
+
+  pluginAuthManager = new PluginAuthWindowManager({
+    getParentWindow: () => mainWindow,
+    fetchImpl: electronFetch,
+    configureAuthSession: (authSession) => authSession.setProxy(networkProxyConfig(cachedPreferences.proxy)),
+    saveMcpToken: async (mcpServerId, grant, binding) => {
+      await configStore.setMcpOAuthGrant(mcpServerId, grant, binding);
+      await revokeExtensionConnections();
+    },
+    probeAuth: (input) => probePluginAuthState(input),
+    onAuthChanged: (result) => sendEvent({ type: "plugin_auth_changed", result }),
+  });
+
+  ipcMain.handle("veloom:ext:listMarketplace", async (_e, opts?: { forceRefresh?: boolean; query?: string }) => {
+    const query = opts?.query?.trim() ?? "";
+    const request = marketIndex.begin(JSON.stringify(["catalog", query]), !query && opts?.forceRefresh === true);
+    const [sources, installedPlugins, installedMcpServers] = await Promise.all([
+      configStore.listMarketplaceSources(), configStore.listPlugins(), configStore.listMcpServersForMarketplace(),
+    ]);
+    const [codex, agy] = await Promise.all((["codex", "antigravity"] as const).map((id) =>
+      sources.some((source) => source.kind === id && source.enabled) ? officialPluginCli(id) : null));
+    const catalog = await aggregateMarketplaceCatalog({
+      configDir: dataDir, sources, installedPlugins, installedMcpServers,
+      codexCommand: codex?.command, agyCommand: agy?.command, cliEnv: codex?.env, agyCliEnv: agy?.env,
+      fetchImpl: electronFetch, forceRefresh: Boolean(opts?.forceRefresh), query: opts?.query,
+    });
+    const complete = query ? [] : catalog.sources.filter((source) => source.enabled && source.available && !source.hasMore && !source.error && !source.fromCache).map((source) => source.id);
+    marketIndex.remember(request, [...catalog.items, ...catalog.discoveredInstalled], complete);
+    return catalog;
+  });
+
+  ipcMain.handle("veloom:ext:loadMoreMarketplace", async (_e, input: { sourceId: string; cursor: string; query?: string }) => {
+    const request = marketIndex.begin(JSON.stringify(["page", input.sourceId, input.query?.trim() ?? "", input.cursor]));
+    const source = (await configStore.listMarketplaceSources()).find((s) => s.id === input.sourceId);
+    if (!source?.enabled || source.kind !== "mcp_registry" || typeof input.cursor !== "string" || !input.cursor.trim()) {
+      return { ok: false, items: [], nextCursor: null, hasMore: false, error: "市场源已停用或不支持该分页请求" };
+    }
+    const [installedPlugins, installedMcpServers] = await Promise.all([configStore.listPlugins(), configStore.listMcpServersForMarketplace()]);
+    const page = await loadMoreOfficialMcpRegistry({ cursor: input.cursor, query: input.query, installedPlugins, installedMcpServers, fetchImpl: electronFetch });
+    if (!marketIndex.remember(request, page.items)) return { ok: false, items: [], nextCursor: null, hasMore: false, error: "市场设置已变更，请刷新" };
+    return page;
+  });
+
+  ipcMain.handle("veloom:ext:listMarketplaceSources", () => configStore.listMarketplaceSources());
+
+  ipcMain.handle("veloom:ext:addMarketplaceSource", async (_e, input: { name?: string; url: string }) => {
+    try {
+      const name = normalizeMarketplaceSourceName(input.url, input.name);
+      const sources = await configStore.addMarketplaceSource({ name, url: input.url });
+      return { ok: true, sources };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle("veloom:ext:toggleMarketplaceSource", async (_e, id: string, enabled: boolean) => {
+    const sources = await configStore.toggleMarketplaceSource(id, enabled);
+    marketIndex.invalidate(id);
+    return sources;
+  });
+
+  ipcMain.handle("veloom:ext:removeMarketplaceSource", async (_e, id: string) => {
+    const sources = await configStore.removeMarketplaceSource(id);
+    marketIndex.invalidate(id);
+    return sources;
+  });
+
+  async function officialPluginAction(id: "codex" | "antigravity", verb: string, value: string, confirm: () => Promise<void>) {
+    const argument = cliPluginArgument(value);
+    const cli = await officialPluginCli(id);
+    if (!cli.command) throw new Error(`本机未找到 ${id} CLI`);
+    await confirm();
+    const result = await runExternalPluginCliAction({ command: cli.command, args: ["plugin", verb, argument], env: cli.env });
+    if (!result.ok) throw new Error(result.error || "官方 CLI 插件操作失败");
+  }
+
+  ipcMain.handle("veloom:ext:installAntigravityPlugin", async (_e, raw: string) => {
+    try {
+      const confirm = async () => {
+        const sources = await configStore.listMarketplaceSources();
+        if (!sources.some((s) => s.id === "antigravity" && s.kind === "antigravity" && s.enabled)) throw new Error("请先启用 Antigravity 市场");
+      };
+      await confirm();
+      const target = cliPluginArgument(typeof raw === "string" ? raw.trim() : "");
+      await officialPluginAction("antigravity", "install", target, confirm);
+      marketIndex.invalidate("antigravity");
+      await closeAllLiveSessions();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle("veloom:ext:installMarketplaceItem", async (_e, request: Pick<MarketplacePluginItem, "id" | "sourceId">) => {
+    try {
+      const { item, source } = marketIndex.installItem(request, await configStore.listMarketplaceSources());
+      const confirm = async () => marketIndex.confirmInstall(item, source, await configStore.listMarketplaceSources());
+      const spec = item.installSpec;
+      if (spec.kind === "mcp_http" || spec.kind === "mcp_stdio") {
+        const { server, created } = await registerMarketplaceMcp(spec, item.displayName, configStore, confirm);
+        marketIndex.itemChanged(item);
+        if (created) await closeAllLiveSessions();
+        const missing = spec.kind === "mcp_stdio" ? spec.envKeys?.filter((key) => !server.env?.[key]) : undefined;
+        const authProbe: PluginAuthProbeResult = !server.enabled
+          ? { pluginKey: item.id, state: "disabled", detail: "已登记该 MCP 服务，保留已有停用设置" }
+          : missing?.length ? { pluginKey: item.id, state: "needs_config", detail: `需要填写环境变量：${missing.join("、")}`, missingConfigKeys: missing }
+          : await probePluginAuthState({ pluginKey: item.id, targetKind: "mcp_oauth", mcpServerId: server.id })
+            .catch((error): PluginAuthProbeResult => ({ pluginKey: item.id, state: "error", detail: String(error) }));
+        return { ok: true, installedMcpId: server.id, authProbe };
+      }
+      if (spec.kind === "codex_plugin" || spec.kind === "agy_plugin") {
+        const codex = spec.kind === "codex_plugin";
+        await officialPluginAction(codex ? "codex" : "antigravity", codex ? "add" : "install", codex ? spec.pluginId : spec.target, confirm);
+        marketIndex.itemChanged(item);
+        await closeAllLiveSessions();
+        const authProbe = await probePluginAuthState({ pluginKey: item.id, targetKind: codex ? "codex_plugin" : "agy_plugin" })
+          .catch((error): PluginAuthProbeResult => ({ pluginKey: item.id, state: "error", detail: String(error) }));
+        return { ok: true, authProbe };
+      }
+      if (spec.kind === "local_dir" && source.kind === "custom_json" && source.url) {
+        const directory = await resolveMarketplaceLocalDirectory(source.url, spec.dirPath);
+        await confirm();
+        const imported = await configStore.importSmartPluginFromDir(directory, directory);
+        marketIndex.itemChanged(item);
+        await closeAllLiveSessions();
+        return { ok: true, installedPluginId: imported.importedPluginId, authProbe: { pluginKey: item.id, state: "ready", detail: "已导入并启用" } };
+      }
+      return { ok: false, error: spec.kind === "manual" ? spec.reason : "不支持此安装方式" };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle("veloom:ext:uninstallExternalPlugin", async (_e, input: {
+    sourceKind: MarketplaceSourceKind; pluginId: string; installedMcpId?: string; installedPluginId?: string;
+  }) => {
+    try {
+      if (input.installedMcpId) {
+        const found = (await configStore.listMcpServers()).some((server) => server.id === input.installedMcpId && server.source === "user");
+        if (!found) throw new Error("不存在此用户登记的 MCP 服务");
+        await configStore.deleteMcpServer(input.installedMcpId);
+        marketIndex.registrationChanged("installedMcpId", input.installedMcpId);
+      } else if (input.installedPluginId) {
+        await configStore.deleteUserPlugin(input.installedPluginId);
+        marketIndex.registrationChanged("installedPluginId", input.installedPluginId);
+      } else {
+        const item = marketIndex.externalPlugin(input.sourceKind, input.pluginId);
+        const codex = input.sourceKind === "codex";
+        await officialPluginAction(codex ? "codex" : "antigravity", codex ? "remove" : "uninstall", input.pluginId, async () => {
+          marketIndex.externalPlugin(input.sourceKind, input.pluginId);
+        });
+        marketIndex.itemChanged(item);
+      }
+      await revokeExtensionConnections();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle("veloom:ext:toggleExternalPlugin", async (_e, input: { sourceKind: "codex" | "antigravity"; pluginId: string; enabled: boolean }) => {
+    try {
+      if (input.sourceKind !== "antigravity") return { ok: false, error: "Codex CLI 暂不支持单独停用，请通过卸载或安装管理" };
+      const item = marketIndex.externalPlugin(input.sourceKind, input.pluginId);
+      await officialPluginAction(input.sourceKind, input.enabled ? "enable" : "disable", input.pluginId, async () => {
+        marketIndex.externalPlugin(input.sourceKind, input.pluginId);
+      });
+      marketIndex.itemChanged(item);
+      if (input.enabled) await closeAllLiveSessions(); else await revokeExtensionConnections();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle(
+    "veloom:ext:probePluginAuth",
+    (
+      _e,
+      input: {
+        pluginKey: string;
+        targetKind: "mcp_oauth" | "dingtalk" | "codex_plugin" | "agy_plugin" | "cli";
+        mcpServerId?: string;
+        mcpUrl?: string;
+        cliCommand?: string;
+        cliVersionArgs?: string[];
+        cliProfile?: string;
+      }
+    ) => probePluginAuthState(input)
+  );
+
+  ipcMain.handle("veloom:ext:openPluginAuthWindow", async (_e, input: PluginAuthWindowOpenInput) => {
+    try {
+      if (!pluginAuthManager) throw new Error("登录窗口管理器尚未就绪");
+      if (input.targetKind !== "mcp_oauth") return await pluginAuthManager.openLoginAndMonitor(input);
+      if (!input.mcpServerId) throw new Error("请先登记需要授权的 HTTP MCP 服务");
+      const binding = await configStore.getMcpAuthBinding(input.mcpServerId);
+      return await pluginAuthManager.openLoginAndMonitor({ ...input, mcpUrl: binding.url }, binding);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle("veloom:ext:clearMcpAuthToken", async (_e, mcpServerId: string) => {
+    await configStore.clearMcpAuthToken(mcpServerId);
+    await revokeExtensionConnections();
+    return { ok: true };
+  });
 
   ipcMain.handle("veloom:settings:getPermissionPolicy", () => configStore.getPermissionPolicy());
   ipcMain.handle("veloom:settings:setPermissionPolicy", async (_e, policy: Partial<PermissionPolicy>) => {
@@ -3234,8 +3562,9 @@ async function runScheduledTask(context: ScheduledRunContext): Promise<void> {
       allowCommands: task.permissions.commands, allowExternalMcp: task.permissions.externalMcp, allowLoom: Boolean(loomDir),
     });
     const toolset = await buildApiWorkspaceToolset({
+      mcpFetch: electronFetch, mcpSignal: extensionConnections.signal,
       projectRoot: project.path, projectName: project.name, task, loomDir, draftsDir, signal,
-      listMcpServers: () => configStore.listMcpServers(),
+      listMcpServers: () => configStore.listMcpServersWithAuth(),
       confirmExternal: (request, callSignal) => confirmScheduledExternal(task, request, callSignal ?? signal),
       skills: skillContext.skills,
       onDraft: syncNewDraftsFromDisk, onWrite: markAppWritten,
@@ -3277,7 +3606,7 @@ async function runScheduledTask(context: ScheduledRunContext): Promise<void> {
   const relayGuard = createScheduledAcpRelayGuard(task.providerId);
   const client = new AcpGatewaySession({
     command: provider.launchCommand, args: provider.launchArgs, cwd: project.path,
-    env: engineSpawnEnv(provider),
+    env: await engineSpawnEnv(provider),
     onPermission: async (params) => signal.aborted ? { outcome: { outcome: "cancelled" } }
       : relayGuard.permission(params) ?? scheduledAcpPermission(task, project.path, params),
     onEvent: (event, update) => {
@@ -3296,10 +3625,12 @@ async function runScheduledTask(context: ScheduledRunContext): Promise<void> {
     const servers = await buildMcpServersForSession(project, loomDir, task);
     const workspaceServer = servers[0];
     if (task.permissions.externalMcp) {
-      const configs = (await configStore.listMcpServers()).filter((server) => server.enabled);
+      const connectorSignal = AbortSignal.any([signal, extensionConnections.signal]);
+      const configs = (await configStore.listMcpServersWithAuth()).filter((server) => server.enabled);
+      connectorSignal.throwIfAborted();
       if (configs.length) {
-        guardedMcp = await openScheduledMcp(configs, join(dirname(workspaceMcpScript), "relay.js"), signal,
-          (request, callSignal) => confirmScheduledExternal(task, request, callSignal ?? signal));
+        guardedMcp = await openScheduledMcp(configs, join(dirname(workspaceMcpScript), "relay.js"), connectorSignal,
+          (request, callSignal) => confirmScheduledExternal(task, request, callSignal ?? signal), electronFetch);
         servers.push(guardedMcp.definition);
         if (guardedMcp.warnings.length) emit({ type: "notice", sessionId: run.id, severity: "warning",
           title: "部分外部 MCP 未连接", description: guardedMcp.warnings.join("；") });
@@ -3363,7 +3694,8 @@ else {
 async function start() {
   await mkdir(dataDir, { recursive: true });
   db = new VeloomDatabase(dbPath);
-  configStore = new ConfigStore(join(dataDir, "config"), bundledPluginsDir, createElectronSecretCodec());
+  configStore = new ConfigStore(join(dataDir, "config"), bundledPluginsDir, createElectronSecretCodec(),
+    (grant) => refreshRemoteMcpGrant(grant, electronFetch));
   cachedPreferences = await configStore.getAppPreferences();
   await applyPreferencesSideEffects(cachedPreferences);
   nativeTheme.on("updated", () => {
@@ -3435,6 +3767,7 @@ app.on("before-quit", (event) => {
   event.preventDefault();
   if (shutdown) return;
   isQuitting = true;
+  pluginAuthManager?.dispose();
   stopActiveFileWatcher();
   if (tray && !tray.isDestroyed()) {
     tray.destroy();

@@ -491,7 +491,8 @@ export type StreamEvent =
   | { type: "browser_open_url"; url: string }
   | { type: "media_downloaded"; download: import("./media-portals.js").MediaDownloadNotice }
   | { type: "schedule_run_updated"; taskId: string; run: ScheduledTaskRunRecord }
-  | { type: "theme_changed"; resolvedTheme: "light" | "dark" };
+  | { type: "theme_changed"; resolvedTheme: "light" | "dark" }
+  | { type: "plugin_auth_changed"; result: PluginAuthProbeResult };
 
 export interface McpServerConfig {
   id: string;
@@ -500,6 +501,9 @@ export interface McpServerConfig {
   command?: string;
   args?: string[];
   url?: string;
+  headers?: Record<string, string>;
+  hasAuthToken?: boolean;
+  hasOAuthToken?: boolean;
   env?: Record<string, string>;
   enabled: boolean;
   source: "user" | "plugin";
@@ -510,9 +514,139 @@ export interface SkillInfo {
   description: string;
   path: string;
   scope: "global" | "project" | "plugin";
+  sourceName?: string;
 }
 
 export type PluginCapability = "skill" | "mcp" | "cli";
+export type PluginEngineScope = "all" | "antigravity" | "codex" | "claude" | "gemini";
+export type PluginAuthState = "ready" | "needs_login" | "needs_config" | "disabled" | "checking" | "error";
+export type MarketplaceSourceKind = "mcp_registry" | "codex" | "dingtalk" | "antigravity" | "custom_json";
+
+export interface MarketplaceSourceConfig {
+  id: string;
+  name: string;
+  kind: MarketplaceSourceKind;
+  url?: string;
+  enabled: boolean;
+  builtin: boolean;
+}
+
+export interface MarketplaceSourceStatus {
+  id: string;
+  name: string;
+  kind: MarketplaceSourceKind;
+  available: boolean;
+  enabled: boolean;
+  count: number;
+  hasMore?: boolean;
+  nextCursor?: string | null;
+  fetchedAt: string | null;
+  error?: string;
+  fromCache?: boolean;
+  url?: string;
+  builtin?: boolean;
+}
+
+export type MarketplaceInstallSpec =
+  | { kind: "manual"; reason: string }
+  | {
+      kind: "mcp_http";
+      url: string;
+      headers?: Record<string, string>;
+      authRequired?: boolean;
+      serverName?: string;
+    }
+  | {
+      kind: "mcp_stdio";
+      command: string;
+      args: string[];
+      envKeys?: string[];
+      serverName?: string;
+    }
+  | {
+      kind: "codex_plugin";
+      pluginId: string;
+      marketplaceName?: string;
+    }
+  | {
+      kind: "agy_plugin";
+      target: string;
+    }
+  | {
+      kind: "dws_skill";
+      skillId: string;
+      name: string;
+    }
+  | {
+      kind: "local_dir";
+      dirPath: string;
+    }
+  | {
+      kind: "builtin";
+      pluginId: string;
+    };
+
+export interface MarketplacePluginItem {
+  id: string;
+  name: string;
+  displayName: string;
+  shortDescription: string;
+  longDescription?: string;
+  version?: string;
+  developer?: string;
+  category: string;
+  sourceId: string;
+  sourceName: string;
+  sourceKind: MarketplaceSourceKind;
+  engineScope: PluginEngineScope;
+  capabilities: PluginCapability[];
+  capabilityLabels?: string[];
+  installed: boolean;
+  enabled?: boolean;
+  installedPluginId?: string;
+  installedMcpId?: string;
+  authState?: PluginAuthState;
+  authHint?: string;
+  authUrl?: string;
+  logoUrl?: string;
+  brandColor?: string;
+  homepageUrl?: string;
+  defaultPrompts?: string[];
+  skills?: Array<{ name: string; description: string; path?: string }>;
+  installSpec: MarketplaceInstallSpec;
+  featured?: boolean;
+  popularityScore?: number;
+  installPath?: string;
+}
+
+export interface MarketplaceCatalogResponse {
+  sources: MarketplaceSourceStatus[];
+  items: MarketplacePluginItem[];
+  discoveredInstalled: MarketplacePluginItem[];
+  fetchedAt: string;
+}
+
+export interface PluginAuthProbeResult {
+  pluginKey: string;
+  state: PluginAuthState;
+  detail?: string;
+  accountLabel?: string;
+  authUrl?: string;
+  canOpenLoginWindow?: boolean;
+  missingConfigKeys?: string[];
+}
+
+export interface PluginAuthWindowOpenInput {
+  pluginKey: string;
+  title: string;
+  targetKind: "mcp_oauth" | "dingtalk" | "codex_plugin" | "agy_plugin" | "web_url";
+  mcpServerId?: string;
+  mcpUrl?: string;
+  authUrl?: string;
+  cliCommand?: string;
+  cliProfile?: string;
+  openExternal?: boolean;
+}
 
 export interface PluginCliConfig {
   command: string;
@@ -550,6 +684,7 @@ export interface PluginManifest {
   skillsCount: number;
   mcpServersCount: number;
   capabilities?: PluginCapability[];
+  engineScope?: PluginEngineScope;
   cli?: PluginCliConfig;
   skills?: SkillInfo[];
   mcpServers?: McpServerConfig[];
@@ -970,6 +1105,60 @@ export interface VeloomApi {
     listSkills: (projectPath?: string) => Promise<SkillInfo[]>;
     importSkillFolder: () => Promise<{ ok: boolean; skills?: SkillInfo[]; error?: string }>;
     probeDingtalk: (profile?: string, auto?: boolean) => Promise<DingTalkConnectorStatus>;
+    listMarketplace: (opts?: { forceRefresh?: boolean; query?: string }) => Promise<MarketplaceCatalogResponse>;
+    loadMoreMarketplace: (input: {
+      sourceId: string;
+      cursor: string;
+      query?: string;
+    }) => Promise<{
+      ok: boolean;
+      items: MarketplacePluginItem[];
+      nextCursor: string | null;
+      hasMore: boolean;
+      error?: string;
+    }>;
+    listMarketplaceSources: () => Promise<MarketplaceSourceConfig[]>;
+    addMarketplaceSource: (input: { name?: string; url: string }) => Promise<{
+      ok: boolean;
+      sources?: MarketplaceSourceConfig[];
+      error?: string;
+    }>;
+    toggleMarketplaceSource: (id: string, enabled: boolean) => Promise<MarketplaceSourceConfig[]>;
+    removeMarketplaceSource: (id: string) => Promise<MarketplaceSourceConfig[]>;
+    installMarketplaceItem: (item: Pick<MarketplacePluginItem, "id" | "sourceId">) => Promise<{
+      ok: boolean;
+      installedPluginId?: string;
+      installedMcpId?: string;
+      authProbe?: PluginAuthProbeResult;
+      error?: string;
+    }>;
+    installAntigravityPlugin: (target: string) => Promise<{ ok: boolean; error?: string }>;
+    uninstallExternalPlugin: (input: {
+      sourceKind: MarketplaceSourceKind;
+      pluginId: string;
+      installedMcpId?: string;
+      installedPluginId?: string;
+    }) => Promise<{ ok: boolean; error?: string }>;
+    toggleExternalPlugin: (input: {
+      sourceKind: "codex" | "antigravity";
+      pluginId: string;
+      enabled: boolean;
+    }) => Promise<{ ok: boolean; error?: string }>;
+    probePluginAuth: (input: {
+      pluginKey: string;
+      targetKind: "mcp_oauth" | "dingtalk" | "codex_plugin" | "agy_plugin" | "cli";
+      mcpServerId?: string;
+      mcpUrl?: string;
+      cliCommand?: string;
+      cliVersionArgs?: string[];
+      cliProfile?: string;
+    }) => Promise<PluginAuthProbeResult>;
+    openPluginAuthWindow: (input: PluginAuthWindowOpenInput) => Promise<{
+      ok: boolean;
+      result?: PluginAuthProbeResult;
+      error?: string;
+    }>;
+    clearMcpAuthToken: (mcpServerId: string) => Promise<{ ok: boolean }>;
   };
   settings: {
     getPermissionPolicy: () => Promise<PermissionPolicy>;

@@ -4,7 +4,6 @@ import { BarChart3, Blocks, Cpu, ShieldCheck, SlidersHorizontal, X } from "lucid
 import type {
   AppPreferences,
   AppPreferencesPatch,
-  PluginManifest,
   ProjectRecord,
   ProviderInfo,
   ThemePreference,
@@ -24,10 +23,7 @@ interface SettingsModalProps {
   providers: ProviderInfo[];
   onRefreshProviders: () => Promise<void>;
   onPickProject?: () => Promise<void>;
-  onPluginsChanged?: (plugins: PluginManifest[]) => void;
-  onOpenLoom?: () => void;
-  onJumpToSchedules?: () => void;
-  onOpenUsage?: () => void;
+  onOpenPlugins?: () => void;
 }
 
 const NAV_ITEMS: ReadonlyArray<{
@@ -37,8 +33,8 @@ const NAV_ITEMS: ReadonlyArray<{
 }> = [
   { id: "general", label: "通用与外观", Icon: SlidersHorizontal },
   { id: "engines", label: "模型与引擎", Icon: Cpu },
-  { id: "plugins", label: "插件", Icon: Blocks },
   { id: "background", label: "后台与权限", Icon: ShieldCheck },
+  { id: "usage", label: "用量与统计", Icon: BarChart3 },
 ];
 
 export function SettingsModal({
@@ -54,10 +50,7 @@ export function SettingsModal({
   providers,
   onRefreshProviders,
   onPickProject,
-  onPluginsChanged,
-  onOpenLoom,
-  onJumpToSchedules,
-  onOpenUsage,
+  onOpenPlugins,
 }: SettingsModalProps) {
   const optionsRef = useRef<HTMLDivElement>(null);
   const activeNavRef = useRef<HTMLButtonElement>(null);
@@ -116,19 +109,19 @@ export function SettingsModal({
                 );
               })}
             </div>
-            {onOpenUsage && (
+            {onOpenPlugins && (
               <button
                 type="button"
                 className="vl-settings-nav-cell vl-settings-nav-shortcut"
                 onClick={() => {
                   onOpenChange(false);
-                  onOpenUsage();
+                  onOpenPlugins();
                 }}
               >
                 <span className="vl-settings-nav-icon">
-                  <BarChart3 size={15} />
+                  <Blocks size={15} />
                 </span>
-                <span className="vl-settings-nav-label">用量与统计</span>
+                <span className="vl-settings-nav-label">插件与技能市场</span>
               </button>
             )}
           </nav>
@@ -145,15 +138,7 @@ export function SettingsModal({
               providers={providers}
               onRefreshProviders={onRefreshProviders}
               onPickProject={onPickProject}
-              onPluginsChanged={onPluginsChanged}
-              onOpenLoom={() => {
-                onOpenChange(false);
-                onOpenLoom?.();
-              }}
-              onJumpToSchedules={() => {
-                onOpenChange(false);
-                onJumpToSchedules?.();
-              }}
+              onOpenUsage={() => onChangeSection("usage")}
             />
           </div>
         </Dialog.Content>
