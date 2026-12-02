@@ -1374,54 +1374,52 @@ export function PluginsWorkbenchView({
                 {renderMarketplaceToolbar()}
               </header>
 
-              {/* Market Switcher Capsule Row (exact Codex "公开" pill slot!) */}
-              <div className="vl-mp-pill-bar">
-                <div className="vl-mp-source-pills" role="group" aria-label="市场来源切换">
+              {/* Market Switcher Capsule Row: only render when multiple sources or host-scoped filters exist */}
+              {(availableSources.length > 1 || (catalog?.items ?? []).some((item) => item.engineScope !== "all")) && (
+                <div className="vl-mp-pill-bar">
                   {availableSources.length > 1 && (
+                    <div className="vl-mp-source-pills" role="group" aria-label="市场来源切换">
+                      <button
+                        type="button"
+                        aria-pressed={selectedSourceId === "all"}
+                        className={`vl-mp-pill ${selectedSourceId === "all" ? "active" : ""}`}
+                        onClick={() => setSelectedSourceId("all")}
+                      >
+                        全部
+                      </button>
+                      {availableSources.map((src) => (
+                        <button
+                          key={src.id}
+                          type="button"
+                          aria-pressed={selectedSourceId === src.id}
+                          className={`vl-mp-pill ${selectedSourceId === src.id ? "active" : ""}`}
+                          onClick={() => setSelectedSourceId(src.id)}
+                        >
+                          <span>{src.kind === "antigravity" ? `${src.name}（已装）` : src.name}</span>
+                          {src.count > 0 && (
+                            <span className="vl-mp-pill-count">
+                              {src.count}
+                              {src.hasMore ? "+" : ""}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {(catalog?.items ?? []).some((item) => item.engineScope !== "all") && (
                     <button
                       type="button"
-                      aria-pressed={selectedSourceId === "all"}
-                      className={`vl-mp-pill ${selectedSourceId === "all" ? "active" : ""}`}
-                      onClick={() => setSelectedSourceId("all")}
+                      aria-pressed={engineFilterOnlyCurrent}
+                      className={`vl-mp-engine-toggle ${engineFilterOnlyCurrent ? "active" : ""}`}
+                      title="按当前所选引擎过滤不兼容的厂商专属插件"
+                      onClick={() => onToggleEngineFilter(!engineFilterOnlyCurrent)}
                     >
-                      全部
+                      {engineFilterOnlyCurrent ? `仅看 ${activeEngineLabel} 可用` : "全部引擎"}
                     </button>
                   )}
-                  {availableSources.map((src) => {
-                    const isSingle = availableSources.length === 1;
-                    const active = isSingle || selectedSourceId === src.id;
-                    return (
-                      <button
-                        key={src.id}
-                        type="button"
-                        aria-pressed={active}
-                        className={`vl-mp-pill ${active ? "active" : ""}`}
-                        onClick={() => setSelectedSourceId(isSingle ? "all" : src.id)}
-                      >
-                        <span>{src.kind === "antigravity" ? `${src.name}（已装）` : src.name}</span>
-                        {src.count > 0 && (
-                          <span className="vl-mp-pill-count">
-                            {src.count}
-                            {src.hasMore ? "+" : ""}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
                 </div>
-
-                {(catalog?.items ?? []).some((item) => item.engineScope !== "all") && (
-                  <button
-                    type="button"
-                    aria-pressed={engineFilterOnlyCurrent}
-                    className={`vl-mp-engine-toggle ${engineFilterOnlyCurrent ? "active" : ""}`}
-                    title="按当前所选引擎过滤不兼容的厂商专属插件"
-                    onClick={() => onToggleEngineFilter(!engineFilterOnlyCurrent)}
-                  >
-                    {engineFilterOnlyCurrent ? `仅看 ${activeEngineLabel} 可用` : "全部引擎"}
-                  </button>
-                )}
-              </div>
+              )}
 
               {activeSourceError && (
                 <div className="vl-mp-source-hint">
