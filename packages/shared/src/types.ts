@@ -269,10 +269,19 @@ export interface UsageEventInput {
   contextSize?: number;
   costAmount?: number | null;
   costCurrency?: string | null;
+  cumulativeCostSessionId?: string | null;
+  tokensReported?: boolean;
   durationMs?: number;
 }
 
-export interface UsageProviderBreakdown {
+export interface UsageRollup {
+  reportedTokenTurns: number;
+  costsByCurrency: Record<string, number>;
+  costAmount: number | null;
+  costCurrency: string | null;
+}
+
+export interface UsageProviderBreakdown extends UsageRollup {
   providerId: ProviderId;
   kind: "acp" | "api";
   turns: number;
@@ -284,38 +293,33 @@ export interface UsageProviderBreakdown {
   totalTokens: number;
   maxContextUsed: number;
   maxContextSize: number;
-  costAmount: number;
-  costCurrency: string | null;
   avgDurationMs: number;
   lastUsedAt: string | null;
 }
 
-export interface UsageModelBreakdown {
+export interface UsageModelBreakdown extends UsageRollup {
   providerId: ProviderId;
   modelId: string;
   turns: number;
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
-  costAmount: number;
-  costCurrency: string | null;
   lastUsedAt: string | null;
 }
 
-export interface UsageDailyPoint {
+export interface UsageDailyPoint extends UsageRollup {
   date: string;
   turns: number;
   scheduleRuns: number;
   totalTokens: number;
   inputTokens: number;
   outputTokens: number;
-  costAmount: number;
 }
 
 export interface UsageStatsSummary {
   range: UsageRange;
   projectId: string | null;
-  totals: {
+  totals: UsageRollup & {
     turns: number;
     chatTurns: number;
     scheduleRuns: number;
@@ -326,14 +330,11 @@ export interface UsageStatsSummary {
     totalTokens: number;
     maxContextUsed: number;
     maxContextSize: number;
-    costAmount: number;
-    costCurrency: string | null;
     avgDurationMs: number;
   };
-  cliOnlyTotals: {
+  cliOnlyTotals: UsageRollup & {
     turns: number;
     totalTokens: number;
-    costAmount: number;
   };
   localActivity: {
     totalSessions: number;
@@ -347,6 +348,7 @@ export interface UsageStatsSummary {
   byModel: UsageModelBreakdown[];
   daily: UsageDailyPoint[];
   recentEvents: Array<{
+    tokensReported: boolean;
     id: string;
     source: UsageSource;
     providerId: ProviderId;
@@ -661,7 +663,30 @@ export interface SpreadsheetPreviewData {
   truncated: boolean;
 }
 
+export interface LoomNoteFields {
+  title: string;
+  tags: string[];
+  summary: string;
+}
+
+export interface LoomNoteWriteInput {
+  slug?: string;
+  title: string;
+  tags?: string[];
+  summary?: string;
+  content: string;
+  mode?: "append" | "replace" | "create";
+  expectedRevision?: string;
+}
+
+export interface LoomNoteMetadataUpdate {
+  slug: string;
+  base: LoomNoteFields;
+  changes: Partial<LoomNoteFields>;
+}
+
 export interface LoomFileSnapshot {
+  revision: string | null;
   path: string;
   content: string;
   updatedAt: string | null;
@@ -837,7 +862,7 @@ export interface VeloomApi {
       sourcePaths: string[],
       targetDir: string,
       projectRoot: string
-    ) => Promise<{ moved: Array<{ from: string; to: string }> }>;
+    ) => Promise<{ moved: Array<{ from: string; to: string }>; error?: string }>;
     duplicateItem: (
       sourcePath: string,
       projectRoot: string
@@ -940,11 +965,11 @@ export interface VeloomApi {
       input: CliPluginCreateInput
     ) => Promise<{ ok: boolean; plugins?: PluginManifest[]; error?: string }>;
     deletePlugin: (id: string) => Promise<{ ok: boolean; plugins?: PluginManifest[]; error?: string }>;
-    probeCli: (command: string, versionArgs?: string[]) => Promise<CliProbeResult>;
+    probeCli: (command: string, versionArgs?: string[], autoPluginId?: string) => Promise<CliProbeResult>;
     revealExtensionPath: (targetPath: string) => Promise<{ ok: boolean }>;
     listSkills: (projectPath?: string) => Promise<SkillInfo[]>;
     importSkillFolder: () => Promise<{ ok: boolean; skills?: SkillInfo[]; error?: string }>;
-    probeDingtalk: (profile?: string) => Promise<DingTalkConnectorStatus>;
+    probeDingtalk: (profile?: string, auto?: boolean) => Promise<DingTalkConnectorStatus>;
   };
   settings: {
     getPermissionPolicy: () => Promise<PermissionPolicy>;
@@ -984,16 +1009,14 @@ export interface VeloomApi {
     pickDir: (loomId?: string) => Promise<{ ok: boolean; dir?: string; registry?: LoomRegistryState; overview?: LoomOverview }>;
     pickNewLoomDir: () => Promise<string | null>;
     openInFinder: (loomId?: string) => Promise<{ ok: boolean }>;
-    readFile: (relativePath: string, loomId?: string) => Promise<{ path: string; content: string }>;
-    saveFile: (relativePath: string, content: string, loomId?: string) => Promise<LoomOverview>;
+    readFile: (relativePath: string, loomId?: string) => Promise<{ path: string; content: string; revision: string }>;
+    saveFile: (relativePath: string, content: string, loomId: string | undefined, expectedRevision: string) => Promise<LoomOverview & { revision: string }>;
+    updateNoteMetadata: (input: LoomNoteMetadataUpdate, loomId?: string) => Promise<{
+      overview: LoomOverview;
+      file: { path: string; content: string; revision: string };
+    }>;
     upsertNote: (
-      input: {
-        slug?: string;
-        title: string;
-        tags?: string[];
-        summary?: string;
-        content: string;
-      },
+      input: LoomNoteWriteInput,
       loomId?: string
     ) => Promise<{ note: LoomNoteMeta; overview: LoomOverview }>;
     deleteNote: (slug: string, loomId?: string) => Promise<LoomOverview>;

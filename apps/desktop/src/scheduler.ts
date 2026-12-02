@@ -1,5 +1,6 @@
 import { applyStreamEventToBlocks, extractLegacySummaryFromBlocks } from "../../../packages/shared/src/timeline.js";
 import type { ProjectRecord, ScheduledTaskRecord, ScheduledTaskRunRecord, StreamEvent } from "../../../packages/shared/src/types.js";
+import { lacksNativeAuthorization, nativeAuthorizationMessage } from "./task-permissions.js";
 import { latestCronSlot } from "./cron.js";
 import type { VeloomDatabase } from "./database.js";
 
@@ -39,6 +40,9 @@ export class TaskScheduler {
   start(): void {
     if (this.timer) return;
     this.deps.db.recoverInterruptedTaskRuns();
+    for (const task of this.deps.db.listAllEnabledScheduledTasks()) {
+      if (lacksNativeAuthorization(task)) this.deps.db.toggleScheduledTask(task.id, false);
+    }
     this.timer = setInterval(() => this.tick(), 30_000);
     this.tick();
   }
@@ -76,6 +80,7 @@ export class TaskScheduler {
     const project = task && this.deps.db.getProject(task.projectId);
     if (!task || !project) return { ok: false, error: "未找到定时任务或关联项目" };
 
+    if (lacksNativeAuthorization(task)) return { ok: false, error: nativeAuthorizationMessage };
     const window = collectionWindow(task, now);
     const run = this.deps.db.createTaskRun(task, scheduledAt, window?.until ?? null);
     if (!run) return { ok: false, error: "该次计划已经登记或任务正在执行" };

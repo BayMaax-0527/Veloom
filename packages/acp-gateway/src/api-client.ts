@@ -45,7 +45,10 @@ export interface ApiTurnCallbacks {
     locations?: ToolCallLocationItem[];
     diffs?: ToolCallDiffPreview[];
   }) => void;
+  /** The last reported usage snapshot for each independent model request. */
   onUsage?: (usage: UsageInfo) => void;
+  /** Live cumulative samples for the context meter, prior to the request's receipt. */
+  onUsageProgress?: (usage: UsageInfo) => void;
 }
 
 export interface RunApiTurnOptions {
@@ -115,6 +118,44 @@ export function buildApiProviderConfigState(profile: ApiProviderProfile): Provid
     thoughtConfigId: levels.length > 0 ? "thought_level" : null,
     currentThoughtLevel: levels.length > 0 ? levels[0] : null,
     thoughtLevels: levels.map((lvl) => ({ value: lvl, name: lvl })),
+  };
+}
+
+interface OpenAiUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  completion_tokens_details?: { reasoning_tokens?: number };
+  prompt_tokens_details?: { cached_tokens?: number };
+}
+
+interface AnthropicUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+}
+
+function anthropicUsage(raw: AnthropicUsage): UsageInfo | undefined {
+  if (typeof raw.input_tokens !== "number" && typeof raw.output_tokens !== "number") return undefined;
+  const cached = raw.cache_read_input_tokens ?? 0;
+  const input = (raw.input_tokens ?? 0) + cached + (raw.cache_creation_input_tokens ?? 0);
+  const output = raw.output_tokens ?? 0;
+  return { used: input + output, size: 200000, totalTokens: input + output,
+    inputTokens: input, outputTokens: output, cachedTokens: cached };
+}
+
+function openAiUsage(raw?: OpenAiUsage | null): UsageInfo | undefined {
+  if (!raw) return undefined;
+  const { prompt_tokens: inputTokens, completion_tokens: outputTokens } = raw;
+  const total = raw.total_tokens ?? (
+    inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined
+  );
+  if (typeof total !== "number" || !Number.isFinite(total) || total < 0) return undefined;
+  return {
+    used: total, size: 128000, totalTokens: total, inputTokens, outputTokens,
+    thoughtTokens: raw.completion_tokens_details?.reasoning_tokens,
+    cachedTokens: raw.prompt_tokens_details?.cached_tokens,
   };
 }
 
@@ -405,6 +446,7 @@ async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promise<{ st
 
   const maxRounds = options.maxToolRounds ?? 8;
   let stopReason = "end_turn";
+  let includeStreamUsage = true;
 
   for (let round = 0; round <= maxRounds; round += 1) {
     if (signal?.aborted) return { stopReason: "cancelled" };
@@ -415,6 +457,7 @@ async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promise<{ st
       messages: apiMessages,
       stream: true,
     };
+    if (includeStreamUsage) body.stream_options = { include_usage: true };
     if (toolDefs.length > 0 && round < maxRounds) {
       body.tools = toolDefs;
       body.tool_choice = "auto";
@@ -427,17 +470,29 @@ async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promise<{ st
     }
 
     const fetchImpl = options.fetchImpl ?? fetch;
-    const res = await fetchImpl(url, {
+    const sendRequest = () => fetchImpl(url, {
       method: "POST",
       headers,
       body: JSON.stringify(body),
       signal,
     });
+    let res = await sendRequest();
+    if (includeStreamUsage && (res.status === 400 || res.status === 422)) {
+      const detail = await readErrorBody(res);
+      if (!/\b(stream_options|include_usage)\b/i.test(detail)) {
+        throw new Error(`${profile.name} 请求失败 (${res.status})：${detail}`);
+      }
+      // Some compatible endpoints explicitly reject this optional protocol field.
+      includeStreamUsage = false;
+      delete body.stream_options;
+      res = await sendRequest();
+    }
     if (!res.ok) {
       throw new Error(`${profile.name} 请求失败 (${res.status})：${await readErrorBody(res)}`);
     }
 
     let assistantText = "";
+    let roundUsage: UsageInfo | undefined;
     const toolCallsByIndex = new Map<
       number,
       { id: string; name: string; argumentsText: string }
@@ -455,13 +510,7 @@ async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promise<{ st
           };
           finish_reason?: string;
         }>;
-        usage?: {
-          prompt_tokens?: number;
-          completion_tokens?: number;
-          total_tokens?: number;
-          completion_tokens_details?: { reasoning_tokens?: number };
-          prompt_tokens_details?: { cached_tokens?: number };
-        };
+        usage?: OpenAiUsage;
       };
       const choice = json.choices?.[0];
       if (choice?.message?.reasoning_content) {
@@ -478,17 +527,7 @@ async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promise<{ st
           argumentsText: tc.function?.arguments || "{}",
         });
       });
-      if (json.usage?.total_tokens) {
-        callbacks?.onUsage?.({
-          used: json.usage.total_tokens,
-          size: 128000,
-          inputTokens: json.usage.prompt_tokens,
-          outputTokens: json.usage.completion_tokens,
-          thoughtTokens: json.usage.completion_tokens_details?.reasoning_tokens,
-          cachedTokens: json.usage.prompt_tokens_details?.cached_tokens,
-          totalTokens: json.usage.total_tokens,
-        });
-      }
+      roundUsage = openAiUsage(json.usage);
       stopReason = choice?.finish_reason || "end_turn";
     } else {
       for await (const ev of iterateSseEvents(res.body, signal)) {
@@ -499,25 +538,10 @@ async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promise<{ st
         } catch {
           continue;
         }
-        const usage = parsed.usage as
-          | {
-              prompt_tokens?: number;
-              completion_tokens?: number;
-              total_tokens?: number;
-              completion_tokens_details?: { reasoning_tokens?: number };
-              prompt_tokens_details?: { cached_tokens?: number };
-            }
-          | undefined;
-        if (usage?.total_tokens) {
-          callbacks?.onUsage?.({
-            used: usage.total_tokens,
-            size: 128000,
-            inputTokens: usage.prompt_tokens,
-            outputTokens: usage.completion_tokens,
-            thoughtTokens: usage.completion_tokens_details?.reasoning_tokens,
-            cachedTokens: usage.prompt_tokens_details?.cached_tokens,
-            totalTokens: usage.total_tokens,
-          });
+        const sample = openAiUsage(parsed.usage as OpenAiUsage | undefined);
+        if (sample) {
+          roundUsage = sample;
+          callbacks?.onUsageProgress?.(sample);
         }
         const choices = parsed.choices as Array<{
           delta?: {
@@ -565,6 +589,7 @@ async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promise<{ st
       }
     }
 
+    if (roundUsage) callbacks?.onUsage?.(roundUsage);
     const pendingTools = Array.from(toolCallsByIndex.values()).filter((t) => t.name);
     if (pendingTools.length === 0 || !options.executeTool || round >= maxRounds) {
       break;
@@ -688,8 +713,7 @@ async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ stopReaso
       number,
       { type: string; id?: string; name?: string; text: string; inputJson: string }
     >();
-    let anthropicInputTokens = 0;
-    let anthropicCachedTokens = 0;
+    let snapshot: AnthropicUsage = {};
 
     if (!res.body) break;
     for await (const ev of iterateSseEvents(res.body, signal)) {
@@ -701,11 +725,8 @@ async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ stopReaso
       }
       const type = String(parsed.type ?? ev.event ?? "");
       if (type === "message_start") {
-        const msg = parsed.message as
-          | { usage?: { input_tokens?: number; cache_read_input_tokens?: number } }
-          | undefined;
-        if (msg?.usage?.input_tokens) anthropicInputTokens = msg.usage.input_tokens;
-        if (msg?.usage?.cache_read_input_tokens) anthropicCachedTokens = msg.usage.cache_read_input_tokens;
+        const msg = parsed.message as { usage?: AnthropicUsage } | undefined;
+        snapshot = { ...snapshot, ...msg?.usage };
       } else if (type === "content_block_start") {
         const index = Number(parsed.index ?? 0);
         const cb = (parsed.content_block ?? {}) as Record<string, unknown>;
@@ -735,23 +756,14 @@ async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ stopReaso
       } else if (type === "message_delta") {
         const delta = parsed.delta as { stop_reason?: string } | undefined;
         if (delta?.stop_reason) stopReason = delta.stop_reason;
-        const usage = parsed.usage as { output_tokens?: number; input_tokens?: number } | undefined;
-        if (usage?.output_tokens || usage?.input_tokens) {
-          const inp = usage.input_tokens ?? anthropicInputTokens;
-          const out = usage.output_tokens ?? 0;
-          const total = inp + out;
-          callbacks?.onUsage?.({
-            used: total,
-            size: 200000,
-            inputTokens: inp,
-            outputTokens: out,
-            cachedTokens: anthropicCachedTokens || undefined,
-            totalTokens: total,
-          });
-        }
+        snapshot = { ...snapshot, ...parsed.usage as AnthropicUsage | undefined };
+        const sample = anthropicUsage(snapshot);
+        if (sample) callbacks?.onUsageProgress?.(sample);
       }
     }
 
+    const roundUsage = anthropicUsage(snapshot);
+    if (roundUsage) callbacks?.onUsage?.(roundUsage);
     const toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }> = [];
     for (const [, st] of Array.from(blockState.entries()).sort((a, b) => a[0] - b[0])) {
       if (st.type === "text" && st.text) {
@@ -868,6 +880,7 @@ async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopReason: 
 
     const modelParts: Array<Record<string, unknown>> = [];
     const calls: Array<{ id: string; name: string; args: Record<string, unknown> }> = [];
+    let roundUsage: UsageInfo | undefined;
 
     if (!res.body) break;
     for await (const ev of iterateSseEvents(res.body, signal)) {
@@ -886,8 +899,8 @@ async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopReason: 
             totalTokenCount?: number;
           }
         | undefined;
-      if (usageMeta?.totalTokenCount) {
-        callbacks?.onUsage?.({
+      if (typeof usageMeta?.totalTokenCount === "number" && usageMeta.totalTokenCount >= 0) {
+        roundUsage = {
           used: usageMeta.totalTokenCount,
           size: 1_000_000,
           inputTokens: usageMeta.promptTokenCount,
@@ -895,7 +908,8 @@ async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopReason: 
           thoughtTokens: usageMeta.thoughtsTokenCount,
           cachedTokens: usageMeta.cachedContentTokenCount,
           totalTokens: usageMeta.totalTokenCount,
-        });
+        };
+        callbacks?.onUsageProgress?.(roundUsage);
       }
       const candidates = parsed.candidates as Array<{
         content?: { parts?: Array<Record<string, unknown>> };
@@ -926,6 +940,7 @@ async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopReason: 
       }
     }
 
+    if (roundUsage) callbacks?.onUsage?.(roundUsage);
     if (calls.length === 0 || !options.executeTool || round >= maxRounds) {
       break;
     }

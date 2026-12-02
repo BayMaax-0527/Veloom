@@ -6,18 +6,13 @@ import { ExternalMcpBridge, type ApiToolDefinition, type ApiToolExecResult } fro
 import { readLoomFile, readLoomOverview, searchLoomNotes, updateLoomSummary, upsertLoomNote } from "../../../packages/context-loom/src/loom.js";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "../../../packages/shared/src/canvas-state.js";
 import { createTextFile, isMissingFile, readEditableText, resolveProjectPath, saveEditableText } from "../../../packages/shared/src/project-files.js";
-import type { FileEntry, McpServerConfig, ScheduledTaskRecord } from "../../../packages/shared/src/types.js";
+import type { FileEntry, McpServerConfig, ScheduledTaskRecord, SkillInfo } from "../../../packages/shared/src/types.js";
 import { readExternalReference } from "./scheduled-context.js";
 import { allowsScheduledTool } from "./task-permissions.js";
+import { callExternalTool, type ToolPermission } from "./external-tool-permissions.js";
+import { readSkillInstructions } from "./skill-context.js";
 
 const execFileAsync = promisify(execFile);
-
-export interface ToolPermission {
-  kind: string;
-  title: string;
-  summary: string;
-  permKey: string;
-}
 
 interface WorkspaceToolsInput {
   projectRoot: string;
@@ -27,6 +22,8 @@ interface WorkspaceToolsInput {
   loomDir?: string;
   listMcpServers: () => Promise<McpServerConfig[]>;
   authorize?: (permission: ToolPermission) => Promise<boolean>;
+  confirmExternal?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
+  skills?: SkillInfo[];
   task?: ScheduledTaskRecord;
   signal?: AbortSignal;
   onDraft: () => Promise<void>;
@@ -165,6 +162,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   ];
 
   tools.push(...mcpTools);
+  if (input.skills?.length) tools.push({
+    name: "veloom_read_skill", kind: "read", description: "Read the instructions of an enabled skill by its catalog name.",
+    inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+  });
   if (task?.externalPaths.length) {
     tools.push({
       name: "read_external_reference",
@@ -213,7 +214,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       {
         name: "veloom_loom_upsert_note",
         kind: "edit",
-        description: "Create or merge-update an L1 topic note in 脉络 and refresh INDEX.md.",
+        description: "Append new facts to a topic note by default. To replace its full body, first read the note and pass its revision. Create mode requires a new slug.",
         inputSchema: {
           type: "object",
           properties: {
@@ -222,6 +223,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
             tags: { type: "array", items: { type: "string" } },
             summary: { type: "string" },
             content: { type: "string" },
+            mode: { type: "string", enum: ["append", "replace", "create"] },
+            expectedRevision: { type: "string" },
           },
           required: ["title", "content"],
         },
@@ -232,8 +235,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         description: "Update the L3 SUMMARY.md of the active 脉络.",
         inputSchema: {
           type: "object",
-          properties: { content: { type: "string" } },
-          required: ["content"],
+          properties: { content: { type: "string" }, expectedRevision: { type: "string", description: "summaryRevision from veloom_loom_read_summary" } },
+          required: ["content", "expectedRevision"],
         },
       }
     );
@@ -241,16 +244,42 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
 
 
   const exposedTools = task ? tools.filter((tool) => allowsScheduledTool(task, tool.name, mcpBridge.hasTool(tool.name))) : tools;
-  const allowedNames = new Set(exposedTools.map((tool) => tool.name));
+  const allowedTools = new Map(exposedTools.map((tool) => [tool.name, tool]));
   const resolveProjectTarget = (path: string, allowMissing = false) => resolveProjectPath(projectRoot, path, allowMissing);
   const permit = (request: ToolPermission) => input.authorize ? input.authorize(request) : Promise.resolve(Boolean(task));
   const denied = () => ({ outputText: "操作未获用户授权", isError: true });
   const clipped = (text: string) => text.length > 24_000 ? `${text.slice(0, 24_000)}\n…（已截断）` : text;
 
   const executeTool = async (name: string, args: Record<string, unknown>): Promise<ApiToolExecResult> => {
-    if (!allowedNames.has(name)) return denied();
+    const tool = allowedTools.get(name);
+    if (!tool) return denied();
     try {
       signal?.throwIfAborted();
+      if (mcpBridge.hasTool(name)) {
+        return await callExternalTool(mcpBridge, name, args, {
+          scheduled: Boolean(task), authorize: task ? input.confirmExternal : input.authorize, signal,
+        });
+      }
+      const canvasRead = name === "veloom_get_canvas_selection";
+      const canvas = canvasRead ? await readActiveCanvas(canvasFile) : null;
+      if (!task && (tool.kind === "read" || tool.kind === "search")) {
+        let source = projectRoot;
+        if (name.startsWith("veloom_loom_") && loomDir) source = loomDir;
+        else if (canvas) source = await resolveProjectTarget(canvas.filePath);
+        else if (name === "veloom_read_skill") {
+          source = input.skills?.find((skill) => skill.name.toLowerCase() === String(args.name).toLowerCase())?.path ?? projectRoot;
+        }
+        const approved = await permit({
+          kind: tool.kind, title: `读取工作区 · ${name}`,
+          summary: `来源：${source}\n${JSON.stringify(args, null, 2)}`,
+          permKey: JSON.stringify(["read", projectRoot, source, name, args]), isReadOnly: true, onceOnly: canvasRead,
+        });
+        if (!approved) return denied();
+        signal?.throwIfAborted();
+      }
+      if (name === "veloom_read_skill") {
+        return { outputText: await readSkillInstructions(input.skills ?? [], String(args.name ?? "")) };
+      }
       if (name === "list_project_files") {
         const sub = await resolveProjectTarget(typeof args.subdir === "string" ? args.subdir : ".");
         const files = await walkProjectFiles(projectRoot, sub);
@@ -341,10 +370,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         }
       }
 
-      if (name === "veloom_get_canvas_selection") {
-        const activeCanvas = await readActiveCanvas(canvasFile);
-        if (activeCanvas) await resolveProjectPath(projectRoot, activeCanvas.filePath);
-        return { outputText: JSON.stringify({ workspace: projectName, activeCanvas }) };
+      if (canvasRead) {
+        return { outputText: JSON.stringify({ workspace: projectName, activeCanvas: canvas }) };
       }
 
       if (name === "veloom_propose_edit" || name === "veloom_propose_mindmap_edit") {
@@ -366,18 +393,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         });
         await writeCanvasDraft(input.draftsDir, draft);
         await input.onDraft();
-        return { outputText: JSON.stringify({ ok: true, draft }), locations: [{ path: draft.filePath }] };
-      }
-
-      const external = mcpBridge.describeTool(name);
-      if (external) {
-        if (!await permit({
-          kind: "other", title: `MCP 工具：${external.serverName} / ${external.originalToolName}`,
-          summary: `AI 请求调用外部服务「${external.serverName}」的「${external.originalToolName}」`,
-          permKey: `mcp::${external.serverName}::${external.originalToolName}`,
-        })) return denied();
-        signal?.throwIfAborted();
-        return mcpBridge.callTool(name, args, signal);
+        return { outputText: JSON.stringify({ ok: true, draft: { draftId: draft.draftId, kind: draft.kind, status: draft.status } }) };
       }
 
       if (loomDir && name === "veloom_loom_read_summary") {
@@ -387,6 +403,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
             {
               dir: overview.dir,
               summary: overview.summary.content,
+              summaryRevision: overview.summary.revision,
               index: overview.index.content,
               notesCount: overview.notes.length,
             },
@@ -405,26 +422,32 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         const rel = String(args.relativePath ?? "");
         const target = rel.startsWith("notes/") ? rel : `notes/${rel.replace(/\.md$/i, "")}.md`;
         const res = await readLoomFile(loomDir, target);
-        return { outputText: res.content };
+        return { outputText: JSON.stringify(res) };
       }
 
       if (loomDir && name === "veloom_loom_upsert_note") {
-        if (!await permit({ kind: "edit", title: "写入脉络笔记", summary: String(args.title ?? ""), permKey: "loom::upsert_note" })) return denied();
+        if (!await permit({ kind: "edit", title: "写入脉络笔记", summary: `${loomDir}\n${String(args.title ?? "")}`,
+          permKey: JSON.stringify(["loom", loomDir, "upsert_note"]) })) return denied();
         signal?.throwIfAborted();
+        const mode = args.mode ?? "append";
+        if (mode !== "append" && mode !== "create" && mode !== "replace") throw new Error("无效的专题写入方式");
         const note = await upsertLoomNote(loomDir, {
+          mode,
+          expectedRevision: typeof args.expectedRevision === "string" ? args.expectedRevision : undefined,
           title: String(args.title ?? "未命名笔记"),
           slug: typeof args.slug === "string" ? args.slug : undefined,
           tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
           summary: typeof args.summary === "string" ? args.summary : undefined,
           content: String(args.content ?? ""),
         });
-        return { outputText: JSON.stringify({ ok: true, note }, null, 2) };
+        return { outputText: JSON.stringify({ ok: true, note: { relativePath: note.relativePath } }) };
       }
 
       if (loomDir && name === "veloom_loom_update_summary") {
-        if (!await permit({ kind: "edit", title: "更新脉络总纲", summary: "AI 请求写入当前脉络的 SUMMARY.md", permKey: "loom::update_summary" })) return denied();
+        if (!await permit({ kind: "edit", title: "更新脉络总纲", summary: join(loomDir, "SUMMARY.md"),
+          permKey: JSON.stringify(["loom", loomDir, "update_summary"]) })) return denied();
         signal?.throwIfAborted();
-        const savedPath = await updateLoomSummary(loomDir, String(args.content ?? ""));
+        const savedPath = await updateLoomSummary(loomDir, String(args.content ?? ""), String(args.expectedRevision ?? ""));
         return { outputText: JSON.stringify({ ok: true, path: savedPath }, null, 2) };
       }
 

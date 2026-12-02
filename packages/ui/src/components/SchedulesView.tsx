@@ -57,7 +57,7 @@ interface Props {
 const TASK_PERMISSIONS: Array<{ key: keyof ScheduledTaskPermissions; label: string }> = [
   { key: "projectWrites", label: "写入项目内文件" },
   { key: "commands", label: "以本机账号运行 Shell 命令，可访问本机文件和网络" },
-  { key: "externalMcp", label: "调用启用的外部 MCP 服务" },
+  { key: "externalMcp", label: "使用外部 MCP 工具。只读工具可在首次确认时信任，其他操作每次确认" },
   { key: "loomWrites", label: "写入所选脉络" },
 ];
 
@@ -1012,6 +1012,7 @@ export function SchedulesView({
                           {providerLabelById.get(task.providerId) ?? task.providerId}
                           {task.modelId ? ` · ${task.modelId}` : ""}
                         </span>
+                        {!task.providerId.startsWith("api:") && !task.permissions.nativeAgent && <span className="pill-tag">待授权本机引擎</span>}
                         {task.dingtalk && (
                           <span className="pill-tag">钉钉 · {task.dingtalk.profile}</span>
                         )}

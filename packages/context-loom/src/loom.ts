@@ -1,9 +1,11 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { basename, join, relative, resolve, sep } from "node:path";
-import { isExistingFile, isMissingFile, resolveProjectPath } from "../../shared/src/project-files.js";
+import { createTextFile, isExistingFile, isMissingFile, readEditableText, resolveProjectPath, saveEditableText } from "../../shared/src/project-files.js";
 import { writeFileAtomically } from "../../shared/src/state-files.js";
-import type { LoomNoteMeta, LoomOverview, LoomSearchHit, LoomTodoItem } from "../../shared/src/types.js";
+import type { LoomNoteFields, LoomNoteMeta, LoomNoteMetadataUpdate, LoomNoteWriteInput, LoomOverview, LoomSearchHit, LoomTodoItem } from "../../shared/src/types.js";
 
 export const DEFAULT_LOOM_DIR = "~/Documents/VeloomLoom";
 
@@ -59,6 +61,12 @@ export function sanitizeSlug(input: string): string {
   return cleaned || `note-${Date.now().toString(36)}`;
 }
 
+const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+
+function excerpt(body: string): string {
+  return body.replace(/^#.*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
 function parseNoteFrontmatter(raw: string, fallbackTitle: string): {
   title: string;
   tags: string[];
@@ -66,7 +74,7 @@ function parseNoteFrontmatter(raw: string, fallbackTitle: string): {
   updatedAt: string;
   body: string;
 } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw);
+  const match = frontmatter.exec(raw);
   if (!match) {
     const firstHeading = /^#\s+(.+)$/m.exec(raw)?.[1]?.trim();
     const firstPara = raw
@@ -84,19 +92,29 @@ function parseNoteFrontmatter(raw: string, fallbackTitle: string): {
     };
   }
   const fm = match[1];
-  const body = match[2] ?? "";
-  const titleMatch = /^title:\s*(.+)$/m.exec(fm);
-  const summaryMatch = /^summary:\s*(.+)$/m.exec(fm);
-  const updatedMatch = /^updatedAt:\s*(.+)$/m.exec(fm);
-  const tagsMatch = /^tags:\s*\[([^\]]*)\]/m.exec(fm);
+  const body = raw.slice(match[0].length);
+  const titleMatch = /^title:[ \t]*(.*)$/m.exec(fm);
+  const summaryMatch = /^summary:[ \t]*(.*)$/m.exec(fm);
+  const updatedMatch = /^updatedAt:[ \t]*(.*)$/m.exec(fm);
+  const tagsMatch = /^tags:[ \t]*(\[[^\r\n]*\])[ \t]*$/m.exec(fm);
 
-  const clean = (s?: string) => (s ?? "").trim().replace(/^["']|["']$/g, "");
-  const tags = tagsMatch
-    ? tagsMatch[1]
-        .split(",")
-        .map((t) => clean(t))
-        .filter(Boolean)
-    : [];
+  const clean = (s?: string) => {
+    const value = (s ?? "").trim();
+    if (value.startsWith('"') && value.endsWith('"')) {
+      try { return String(JSON.parse(value)); } catch { /* an existing YAML scalar */ }
+    }
+    return value.replace(/^["']|["']$/g, "");
+  };
+  let tags: string[] = [];
+  if (tagsMatch) {
+    try {
+      const parsed: unknown = JSON.parse(tagsMatch[1]);
+      if (Array.isArray(parsed) && parsed.every((tag) => typeof tag === "string")) tags = parsed;
+      else tags = tagsMatch[1].slice(1, -1).split(",").map(clean).filter(Boolean);
+    } catch {
+      tags = tagsMatch[1].slice(1, -1).split(",").map(clean).filter(Boolean);
+    }
+  }
 
   return {
     title: clean(titleMatch?.[1]) || fallbackTitle,
@@ -170,18 +188,11 @@ export async function listLoomNotes(rawLoomDir?: string | null): Promise<LoomNot
       const [raw, info] = await Promise.all([readFile(fullPath, "utf8"), stat(fullPath)]);
       const slug = entry.name.replace(/\.md$/i, "");
       const meta = parseNoteFrontmatter(raw, slug);
-      const excerpt =
-        meta.summary ||
-        meta.body
-          .replace(/^#.*$/gm, "")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 120);
       notes.push({
         slug,
         title: meta.title,
         tags: meta.tags,
-        summary: excerpt,
+        summary: meta.summary || excerpt(meta.body),
         path: fullPath,
         relativePath: `notes/${entry.name}`,
         updatedAt: meta.updatedAt || info.mtime.toISOString().slice(0, 10),
@@ -194,8 +205,35 @@ export async function listLoomNotes(rawLoomDir?: string | null): Promise<LoomNot
   return notes.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.title.localeCompare(b.title));
 }
 
+// The desktop host and ACP MCP servers run in separate processes. SQLite releases
+// this advisory writer lock on process exit, including after an interrupted write.
+const lockFilename = ".veloom-write-lock.sqlite";
+
+async function withLoomWrite<T>(dir: string, write: () => Promise<T>): Promise<T> {
+  const lock = new DatabaseSync(await assertInsideLoom(dir, lockFilename, true));
+  try {
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      try {
+        lock.exec("BEGIN IMMEDIATE");
+        break;
+      } catch (error) {
+        if ((error as { errcode?: number }).errcode !== 5 || Date.now() >= deadline) throw error;
+        await delay(20);
+      }
+    }
+    return await write();
+  } finally {
+    lock.close();
+  }
+}
+
 export async function rebuildLoomIndex(rawLoomDir?: string | null): Promise<string> {
   const dir = resolveLoomDir(rawLoomDir);
+  return withLoomWrite(dir, () => writeLoomIndex(dir));
+}
+
+async function writeLoomIndex(dir: string): Promise<string> {
   const notes = await listLoomNotes(dir);
   const lines: string[] = [
     "# 脉络索引（L2）",
@@ -227,10 +265,10 @@ export async function readLoomOverview(rawLoomDir?: string | null): Promise<Loom
   const readSafe = async (p: string) => {
     try {
       const safePath = await assertInsideLoom(dir, p);
-      const [content, info] = await Promise.all([readFile(safePath, "utf8"), stat(safePath)]);
-      return { path: p, content, updatedAt: info.mtime.toISOString(), chars: content.length };
+      const [{ content, revision }, info] = await Promise.all([readEditableText(safePath, Infinity), stat(safePath)]);
+      return { path: p, content, revision, updatedAt: info.mtime.toISOString(), chars: content.length };
     } catch {
-      return { path: p, content: "", updatedAt: null, chars: 0 };
+      return { path: p, content: "", revision: null, updatedAt: null, chars: 0 };
     }
   };
 
@@ -249,71 +287,155 @@ export async function readLoomOverview(rawLoomDir?: string | null): Promise<Loom
   };
 }
 
-export async function readLoomFile(rawLoomDir: string, relativePath: string): Promise<{ path: string; content: string }> {
+export async function readLoomFile(rawLoomDir: string, relativePath: string) {
   const dir = resolveLoomDir(rawLoomDir);
-  const safePath = await assertInsideLoom(dir, relativePath);
-  const content = await readFile(safePath, "utf8");
-  return { path: safePath, content };
+  const path = await assertInsideLoom(dir, relativePath);
+  const { content, revision } = await readEditableText(path, Infinity);
+  return { path, content, revision };
 }
 
-export async function writeLoomFile(rawLoomDir: string, relativePath: string, content: string): Promise<void> {
+export async function writeLoomFile(rawLoomDir: string, relativePath: string, content: string, expectedRevision: string): Promise<string> {
   const dir = await ensureLoomInitialized(rawLoomDir);
-  const safePath = await assertInsideLoom(dir, relativePath, true);
-  await writeFileAtomically(safePath, content);
-  if (relative(dir, safePath).startsWith(`notes${sep}`)) {
-    await rebuildLoomIndex(dir);
+  const path = await assertInsideLoom(dir, relativePath);
+  if (path === join(dir, lockFilename)) throw new Error("这是脉络内部文件");
+  return withLoomWrite(dir, async () => {
+    const revision = await saveEditableText(dir, path, content, expectedRevision, Infinity);
+    if (relative(dir, path).startsWith(`notes${sep}`)) await writeLoomIndex(dir);
+    return revision;
+  });
+}
+
+function noteFields(raw: string, slug: string): LoomNoteFields {
+  const meta = parseNoteFrontmatter(raw, slug);
+  return { title: meta.title, tags: meta.tags, summary: meta.summary || excerpt(meta.body) };
+}
+
+// Only replace the managed keys. Keep the author's other frontmatter, line
+// endings and Markdown body intact, including for notes created outside Veloom.
+function patchHeader(raw: string, fields: Partial<LoomNoteFields>): string {
+  const existing = frontmatter.exec(raw);
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  let header = existing?.[1] ?? "";
+  const simpleText = /^[\p{L}\p{N} _.-]+$/u;
+  const keys = ["title", "tags", "summary", "updatedAt"] as const;
+  for (const key of keys) {
+    const value = key === "updatedAt" ? new Date().toISOString().slice(0, 10) : fields[key];
+    if (value === undefined) continue;
+    const values = Array.isArray(value) ? value : [value];
+    if (values.some((field) => /[\r\n]/.test(field))) throw new Error("专题元信息必须使用单行文本");
+    let text: string;
+    if (Array.isArray(value)) {
+      const tags = value.map((tag) => tag.trim()).filter(Boolean);
+      text = tags.every((tag) => simpleText.test(tag)) ? `[${tags.join(", ")}]` : JSON.stringify(tags);
+    } else {
+      text = simpleText.test(value) ? value : JSON.stringify(value);
+    }
+    const line = `${key}: ${text}`;
+    const pattern = new RegExp(`^${key}:[^\\r\\n]*(?:\\r?\\n(?:[ \\t]+|-[ \\t]+)[^\\r\\n]*)*`, "m");
+    if (pattern.test(header)) header = header.replace(pattern, () => line);
+    else header += (header ? eol : "") + line;
   }
+  const body = existing ? raw.slice(existing[0].length) : eol + raw;
+  return `---${eol}${header}${eol}---${eol}${body}`;
 }
 
-export async function upsertLoomNote(
-  rawLoomDir: string,
-  input: { slug?: string; title: string; tags?: string[]; summary?: string; content: string }
-): Promise<LoomNoteMeta> {
+function renderNewNote(input: LoomNoteWriteInput): string {
+  const body = input.content.trim();
+  if (frontmatter.test(body)) return body + "\n";
+  const title = input.title.trim();
+  const withHeading = body.startsWith("#") ? body : `# ${title}\n\n${body}`;
+  return patchHeader(withHeading + "\n", {
+    title, tags: input.tags ?? [], summary: input.summary?.trim() || excerpt(body),
+  });
+}
+
+function mergeNote(raw: string, slug: string, input: LoomNoteWriteInput): string {
+  const previous = parseNoteFrontmatter(raw, slug);
+  const supplied = parseNoteFrontmatter(input.content.trim(), slug);
+  const fields: Partial<LoomNoteFields> = {};
+  if (input.mode === "replace") {
+    if (frontmatter.test(input.content.trim())) return input.content.trim() + "\n";
+    const header = frontmatter.exec(raw)?.[0] ?? "";
+    return patchHeader(header + (header ? "\n" : "") + input.content.trim() + "\n", {
+      title: input.title.trim(), tags: input.tags ?? previous.tags, summary: input.summary ?? previous.summary,
+    });
+  }
+  if (!frontmatter.test(raw)) Object.assign(fields, noteFields(raw, slug));
+  const incomingTags = input.tags ?? supplied.tags;
+  if (incomingTags.some((tag) => !previous.tags.includes(tag))) {
+    fields.tags = [...new Set([...previous.tags, ...incomingTags])];
+  }
+  if (!previous.summary && input.summary) fields.summary = input.summary;
+  const currentBody = previous.body.trim().replace(/\r\n/g, "\n");
+  let delta = supplied.body.trim().replace(/\r\n/g, "\n");
+  if (delta.startsWith(currentBody + "\n")) delta = delta.slice(currentBody.length).trimStart();
+  const alreadyAdded = (`\n\n${currentBody}\n\n`).includes(`\n\n${delta}\n\n`);
+  if ((!delta || alreadyAdded) && Object.keys(fields).length === 0) return raw;
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  let content = raw;
+  if (delta && !alreadyAdded) {
+    if (!content.endsWith(eol)) content += eol;
+    if (!content.endsWith(eol + eol)) content += eol;
+    content += delta.replace(/\n/g, eol) + eol;
+  }
+  return patchHeader(content, fields);
+}
+
+export async function upsertLoomNote(rawLoomDir: string, input: LoomNoteWriteInput): Promise<LoomNoteMeta> {
   const dir = await ensureLoomInitialized(rawLoomDir);
-  const slug = sanitizeSlug(input.slug || input.title);
-  const fileName = `${slug}.md`;
-  const relPath = `notes/${fileName}`;
-  const fullPath = await assertInsideLoom(dir, relPath, true);
-  const today = new Date().toISOString().slice(0, 10);
-  const tags = (input.tags ?? []).map((t) => t.trim()).filter(Boolean);
-  const summary =
-    (input.summary ?? "").trim() ||
-    input.content
-      .replace(/^#.*$/gm, "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 120);
+  const mode = input.mode ?? "append";
+  if (!["append", "create", "replace"].includes(mode)) throw new Error("未知的专题更新方式");
+  if (mode === "replace" && !input.expectedRevision) throw new Error("替换专题前请先读取全文与版本");
+  return withLoomWrite(dir, async () => {
+    // User-authored Markdown can have a filename that differs from a Veloom-generated slug.
+    const requested = (input.slug || input.title).trim();
+    let slug = sanitizeSlug(requested);
+    if (requested !== slug && !/[\/\\\0]/.test(requested)) {
+      const filenames = await readdir(await assertInsideLoom(dir, "notes"));
+      if (filenames.includes(`${requested}.md`)) slug = requested;
+    }
+    const relativePath = `notes/${slug}.md`;
+    const path = await assertInsideLoom(dir, relativePath, true);
+    const previous = await readEditableText(path, Infinity).catch((error: unknown) => {
+      if (isMissingFile(error)) return null;
+      throw error;
+    });
+    if (mode === "create" && previous) throw new Error("同名专题已存在，请使用其他名称");
+    if (input.expectedRevision && previous?.revision !== input.expectedRevision) {
+      throw new Error("专题已变更，请重新读取后再保存");
+    }
+    const content = previous ? mergeNote(previous.content, slug, input) : renderNewNote(input);
+    if (previous) await saveEditableText(dir, path, content, previous.revision, Infinity);
+    else await createTextFile(path, content, Infinity);
+    await writeLoomIndex(dir);
+    const info = await stat(path);
+    const parsed = parseNoteFrontmatter(content, slug);
+    return { slug, ...noteFields(content, slug), relativePath, path, updatedAt: parsed.updatedAt || info.mtime.toISOString().slice(0, 10), size: info.size };
+  });
+}
 
-  const trimmedBody = input.content.trim();
-  const hasFrontmatter = /^---\r?\n[\s\S]*?\r?\n---/.test(trimmedBody);
-  const finalContent = hasFrontmatter
-    ? `${trimmedBody}\n`
-    : [
-        "---",
-        `title: ${input.title.trim()}`,
-        `tags: [${tags.join(", ")}]`,
-        `summary: ${summary}`,
-        `updatedAt: ${today}`,
-        "---",
-        "",
-        trimmedBody.startsWith("#") ? trimmedBody : `# ${input.title.trim()}\n\n${trimmedBody}`,
-        "",
-      ].join("\n");
-
-  await writeFileAtomically(fullPath, finalContent);
-  await rebuildLoomIndex(dir);
-  const info = await stat(fullPath);
-
-  return {
-    slug,
-    title: input.title.trim(),
-    tags,
-    summary,
-    path: fullPath,
-    relativePath: relPath,
-    updatedAt: today,
-    size: info.size,
-  };
+export async function updateLoomNoteMetadata(rawLoomDir: string, input: LoomNoteMetadataUpdate) {
+  const dir = await ensureLoomInitialized(rawLoomDir);
+  const slug = input.slug;
+  if (!slug || /[\/\\\0]/.test(slug)) throw new Error("无效的专题文件名");
+  const path = await assertInsideLoom(dir, `notes/${slug}.md`);
+  return withLoomWrite(dir, async () => {
+    const current = await readEditableText(path, Infinity);
+    const fields = noteFields(current.content, slug);
+    const changes = input.changes;
+    if (changes.title !== undefined && !changes.title.trim()) throw new Error("专题标题不能为空");
+    for (const key of ["title", "tags", "summary"] as const) {
+      if (changes[key] === undefined) continue;
+      const actual = JSON.stringify(fields[key]);
+      if (actual !== JSON.stringify(input.base[key]) && actual !== JSON.stringify(changes[key])) {
+        throw new Error("专题元信息已变更，请重新打开元信息后再保存");
+      }
+    }
+    const content = patchHeader(current.content, frontmatter.test(current.content) ? changes : { ...fields, ...changes });
+    const revision = await saveEditableText(dir, path, content, current.revision, Infinity);
+    await writeLoomIndex(dir);
+    return { path, content, revision };
+  });
 }
 
 export async function deleteLoomNote(rawLoomDir: string, slugOrRelPath: string, remove: (path: string) => Promise<void>): Promise<void> {
@@ -325,15 +447,16 @@ export async function deleteLoomNote(rawLoomDir: string, slugOrRelPath: string, 
   if (!relative(dir, safePath).startsWith(`notes${sep}`)) {
     throw new Error("仅允许删除 notes/ 目录下的专题脉络");
   }
-  await remove(safePath);
-  await rebuildLoomIndex(dir);
+  await withLoomWrite(dir, async () => {
+    await remove(safePath);
+    await writeLoomIndex(dir);
+  });
 }
 
-export async function updateLoomSummary(rawLoomDir: string, content: string): Promise<string> {
-  const dir = await ensureLoomInitialized(rawLoomDir);
-  const summaryPath = await assertInsideLoom(dir, "SUMMARY.md", true);
-  await writeFileAtomically(summaryPath, content.endsWith("\n") ? content : `${content}\n`);
-  return summaryPath;
+export async function updateLoomSummary(rawLoomDir: string, content: string, expectedRevision: string): Promise<string> {
+  const dir = resolveLoomDir(rawLoomDir);
+  await writeLoomFile(dir, "SUMMARY.md", content.endsWith("\n") ? content : `${content}\n`, expectedRevision);
+  return join(dir, "SUMMARY.md");
 }
 
 export async function searchLoomNotes(rawLoomDir: string, query: string, limit = 6): Promise<LoomSearchHit[]> {

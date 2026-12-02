@@ -212,7 +212,7 @@ export interface AcpGatewayOptions {
   args?: string[];
   cwd?: string;
   env?: Record<string, string | undefined>;
-  onEvent?: (event: NormalizedAcpEvent) => void;
+  onEvent?: (event: NormalizedAcpEvent, raw?: acp.SessionNotification) => void;
   onPermission?: (params: acp.RequestPermissionRequest) => Promise<acp.RequestPermissionResponse>;
   onStderr?: (chunk: string) => void;
 }
@@ -392,7 +392,7 @@ export class AcpGatewaySession {
   private readonly args: string[];
   private readonly cwd: string;
   private readonly env: Record<string, string | undefined>;
-  private readonly onEvent: (event: NormalizedAcpEvent) => void;
+  private readonly onEvent: (event: NormalizedAcpEvent, raw?: acp.SessionNotification) => void;
   private readonly onPermission?: (params: acp.RequestPermissionRequest) => Promise<acp.RequestPermissionResponse>;
   private readonly onStderr: (chunk: string) => void;
 
@@ -445,7 +445,7 @@ export class AcpGatewaySession {
     const app = acp
       .client({ name: "veloom" })
       .onNotification(acp.methods.client.session.update, (context) => {
-        this.onEvent(normalizeUpdate(context.params));
+        this.onEvent(normalizeUpdate(context.params), context.params);
       })
       .onRequest(acp.methods.client.session.requestPermission, async (context) => {
         const params = context.params;

@@ -12,12 +12,19 @@ export function taskPermissions(input?: Partial<ScheduledTaskPermissions> | null
   };
 }
 
+export function lacksNativeAuthorization(task: Pick<ScheduledTaskRecord, "providerId" | "permissions">): boolean {
+  return !task.providerId.startsWith("api:") && !task.permissions.nativeAgent;
+}
+
+export const nativeAuthorizationMessage = "请在任务配置中明确授权 ACP 本机引擎";
+
 export function allowsScheduledTool(task: ScheduledTaskRecord, name: string, external = false): boolean {
   if (external) return !task.dingtalk && task.permissions.externalMcp;
   if (task.dingtalk) return false;
   switch (name) {
     case "list_project_files":
     case "read_project_file":
+    case "veloom_read_skill":
       return true;
     case "read_external_reference":
       return task.externalPaths.length > 0;

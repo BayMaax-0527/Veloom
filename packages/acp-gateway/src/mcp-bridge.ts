@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -15,6 +16,7 @@ interface RoutedMcpTool {
   serverId: string;
   serverName: string;
   originalToolName: string;
+  readTrustKey?: string;
   client: McpClient;
 }
 
@@ -190,6 +192,9 @@ export class ExternalMcpBridge {
           serverId: item.srv.id,
           serverName: item.srv.name || item.srv.id,
           originalToolName: tool.name,
+          readTrustKey: tool.annotations?.readOnlyHint === true && tool.annotations?.destructiveHint !== true
+            ? createHash("sha256").update(JSON.stringify([item.srv, item.client.getServerVersion(), tool])).digest("hex")
+            : undefined,
           client: item.client,
         });
 
@@ -214,6 +219,7 @@ export class ExternalMcpBridge {
     serverId: string;
     serverName: string;
     originalToolName: string;
+    readTrustKey?: string;
   } | null {
     const route = this.routes.get(exposedName);
     if (!route) return null;
@@ -221,6 +227,7 @@ export class ExternalMcpBridge {
       serverId: route.serverId,
       serverName: route.serverName,
       originalToolName: route.originalToolName,
+      readTrustKey: route.readTrustKey,
     };
   }
 

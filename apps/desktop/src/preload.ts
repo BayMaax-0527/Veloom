@@ -158,13 +158,13 @@ const api: VeloomApi = {
     importSmartPluginFolder: () => ipcRenderer.invoke("veloom:ext:importSmartPlugin"),
     createCliPlugin: (input) => ipcRenderer.invoke("veloom:ext:createCliPlugin", input),
     deletePlugin: (id: string) => ipcRenderer.invoke("veloom:ext:deletePlugin", id),
-    probeCli: (command: string, versionArgs?: string[]) =>
-      ipcRenderer.invoke("veloom:ext:probeCli", command, versionArgs),
+    probeCli: (command: string, versionArgs?: string[], autoPluginId?: string) =>
+      ipcRenderer.invoke("veloom:ext:probeCli", command, versionArgs, autoPluginId),
     revealExtensionPath: (targetPath: string) =>
       ipcRenderer.invoke("veloom:ext:revealExtensionPath", targetPath),
     listSkills: (projectPath?: string) => ipcRenderer.invoke("veloom:ext:listSkills", projectPath),
     importSkillFolder: () => ipcRenderer.invoke("veloom:ext:importSkill"),
-    probeDingtalk: (profile?: string) => ipcRenderer.invoke("veloom:ext:probeDingtalk", profile),
+    probeDingtalk: (profile?: string, auto?: boolean) => ipcRenderer.invoke("veloom:ext:probeDingtalk", profile, auto),
   },
   settings: {
     getPermissionPolicy: () => ipcRenderer.invoke("veloom:settings:getPermissionPolicy"),
@@ -206,8 +206,9 @@ const api: VeloomApi = {
     openInFinder: (loomId?: string) => ipcRenderer.invoke("veloom:loom:openInFinder", loomId),
     readFile: (relativePath: string, loomId?: string) =>
       ipcRenderer.invoke("veloom:loom:readFile", relativePath, loomId),
-    saveFile: (relativePath: string, content: string, loomId?: string) =>
-      ipcRenderer.invoke("veloom:loom:saveFile", relativePath, content, loomId),
+    saveFile: (relativePath: string, content: string, loomId: string | undefined, expectedRevision: string) =>
+      ipcRenderer.invoke("veloom:loom:saveFile", relativePath, content, loomId, expectedRevision),
+    updateNoteMetadata: (input, loomId?: string) => ipcRenderer.invoke("veloom:loom:updateNoteMetadata", input, loomId),
     upsertNote: (input, loomId?: string) => ipcRenderer.invoke("veloom:loom:upsertNote", input, loomId),
     deleteNote: (slug: string, loomId?: string) => ipcRenderer.invoke("veloom:loom:deleteNote", slug, loomId),
     search: (query: string, loomId?: string) => ipcRenderer.invoke("veloom:loom:search", query, loomId),

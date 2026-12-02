@@ -152,6 +152,7 @@ export function SpaceView({
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [moveTargets, setMoveTargets] = useState<string[] | null>(null);
   const [moveDestination, setMoveDestination] = useState<string>("");
+  const [moving, setMoving] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: FileEntry } | null>(null);
 
   // Opened file state
@@ -184,6 +185,9 @@ export function SpaceView({
     setOfficeData(null);
     setSearchQuery("");
     setStatusMessage(null);
+    setSelectedPaths([]);
+    setMoveTargets(null);
+    setSelectionMode(false);
   }, [projectRoot]);
 
   const refreshFiles = useCallback(async () => {
@@ -526,16 +530,26 @@ export function SpaceView({
   }
 
   async function handleMoveConfirm() {
-    if (!projectRoot || !moveTargets || moveTargets.length === 0 || !moveDestination) return;
+    if (moving || !projectRoot || !moveTargets?.length || !moveDestination) return;
+    setMoving(true);
     try {
       const res = await window.veloom.files.moveItems(moveTargets, moveDestination, projectRoot);
-      setMoveTargets(null);
-      setSelectedPaths([]);
-      setSelectionMode(false);
-      setStatusMessage(`已移动 ${res.moved.length} 项到目标目录`);
-      await refreshFiles();
+      if (res.error) {
+        const completed = new Set(res.moved.map((item) => item.from));
+        setSelectedPaths((paths) => paths.filter((path) => !completed.has(path)));
+        const destinations = res.moved.map((item) => item.to.slice(projectRoot.length + 1)).join("、");
+        setStatusMessage(`已移动 ${res.moved.length} 项（${destinations}）。其余项目移动中断：${res.error}`);
+      } else {
+        setSelectedPaths([]);
+        setSelectionMode(false);
+        setStatusMessage(`已移动 ${res.moved.length} 项到目标目录`);
+      }
     } catch (error) {
       setStatusMessage(`移动失败：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setMoveTargets(null);
+      setMoving(false);
+      await refreshFiles();
     }
   }
 
@@ -1595,7 +1609,7 @@ export function SpaceView({
       )}
 
       {/* Move to Directory Dialog */}
-      <Dialog.Root open={moveTargets !== null} onOpenChange={(o) => !o && setMoveTargets(null)}>
+      <Dialog.Root open={moveTargets !== null} onOpenChange={(o) => !o && !moving && setMoveTargets(null)}>
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content className="vl-dialog-content">
@@ -1607,6 +1621,7 @@ export function SpaceView({
             </Dialog.Description>
             <div className="space-move-dir-list">
               {projectDirs.map((dir) => {
+                const insideSelection = moveTargets?.some((source) => dir === source || dir.startsWith(`${source}/`));
                 const rel =
                   dir === project.path
                     ? `${project.name}（根目录）`
@@ -1617,6 +1632,8 @@ export function SpaceView({
                     type="button"
                     className={`vl-nav-row ${moveDestination === dir ? "active" : ""}`}
                     aria-current={moveDestination === dir ? "page" : undefined}
+                    disabled={moving || insideSelection}
+                    title={insideSelection ? "不能将文件夹移入自身或子目录" : undefined}
                     onClick={() => setMoveDestination(dir)}
                   >
                     <Folder size={14} />
@@ -1626,11 +1643,11 @@ export function SpaceView({
               })}
             </div>
             <div className="vl-dialog-footer">
-              <button type="button" className="btn-ghost" onClick={() => setMoveTargets(null)}>
+              <button type="button" className="btn-ghost" disabled={moving} onClick={() => setMoveTargets(null)}>
                 取消
               </button>
-              <button type="button" className="btn-primary" onClick={() => void handleMoveConfirm()}>
-                确认移动
+              <button type="button" className="btn-primary" disabled={moving} onClick={() => void handleMoveConfirm()}>
+                {moving ? "正在移动…" : "确认移动"}
               </button>
             </div>
           </Dialog.Content>

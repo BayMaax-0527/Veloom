@@ -32,7 +32,7 @@ async function activeCanvas() {
 async function publishDraft(draft: CanvasDraftRecord) {
   if (draftsDir) await writeCanvasDraft(draftsDir, draft);
   if (stateFile) await writeStateJson(stateFile, draft);
-  return { content: [{ type: "text" as const, text: JSON.stringify({ ok: true, draft }, null, 2) }] };
+  return { content: [{ type: "text" as const, text: JSON.stringify({ ok: true, draft: { draftId: draft.draftId, kind: draft.kind, status: draft.status } }) }] };
 }
 
 if (canvasFile) {
@@ -148,6 +148,7 @@ if (loomDir) {
               {
                 dir: overview.dir,
                 summary: overview.summary.content,
+                summaryRevision: overview.summary.revision,
                 index: overview.index.content,
                 notesCount: overview.notes.length,
               },
@@ -183,7 +184,7 @@ if (loomDir) {
     "veloom_loom_read_note",
     {
       title: "Read a 脉络 L1 Topic Note",
-      description: "Read the full Markdown content of a specific L1 note inside 脉络 (e.g. notes/work-preferences.md).",
+      description: "Read a 脉络 L1 note and its revision before replacing the full Markdown (e.g. notes/work-preferences.md).",
       inputSchema: {
         relativePath: z.string().describe("Relative path such as notes/work-preferences.md or note slug"),
       },
@@ -194,7 +195,7 @@ if (loomDir) {
         : `notes/${relativePath.replace(/\.md$/i, "")}.md`;
       const result = await readLoomFile(loomDir, target);
       return {
-        content: [{ type: "text", text: result.content }],
+        content: [{ type: "text", text: JSON.stringify({ content: result.content, revision: result.revision }) }],
       };
     }
   );
@@ -203,19 +204,21 @@ if (loomDir) {
     server.registerTool(
       "veloom_loom_upsert_note",
       {
-        title: "Create or Merge-Update a 脉络 L1 Topic Note",
+        title: "Add facts to a 脉络 L1 Topic Note",
         description:
-          "Create or merge-update an L1 topic note under notes/<slug>.md in 脉络 and automatically refresh INDEX.md. Prefer merging into existing topic notes instead of creating fragmented duplicates.",
+          "Append new facts to an existing topic by default; existing text and tags are preserved. Use create for a new title, or replace with the revision returned by veloom_loom_read_note for a full rewrite. INDEX.md is refreshed automatically.",
         inputSchema: {
           title: z.string().describe("Clear topic title"),
           slug: z.string().optional().describe("Optional stable filename slug without .md"),
           tags: z.array(z.string()).optional().describe("Topic tags"),
           summary: z.string().optional().describe("Concise one-line summary for INDEX.md"),
-          content: z.string().describe("Full Markdown body of the merged topic note"),
+          content: z.string().describe("New Markdown facts for append, or the complete Markdown for replace"),
+          mode: z.enum(["append", "create", "replace"]).optional(),
+          expectedRevision: z.string().optional().describe("Revision returned by read_note; required for replace"),
         },
       },
-      async ({ title, slug, tags, summary, content }) => {
-        const note = await upsertLoomNote(loomDir, { title, slug, tags, summary, content });
+      async (input) => {
+        const note = await upsertLoomNote(loomDir, input);
         return {
           content: [{ type: "text", text: JSON.stringify({ ok: true, note }, null, 2) }],
         };
@@ -230,10 +233,11 @@ if (loomDir) {
           "Update the user's L3 SUMMARY.md (keep concise within 1-2 pages: core priorities, principles, decision preferences, communication style).",
         inputSchema: {
           content: z.string().describe("Full updated Markdown content for SUMMARY.md"),
+          expectedRevision: z.string().describe("summaryRevision returned by veloom_loom_read_summary"),
         },
       },
-      async ({ content }) => {
-        const path = await updateLoomSummary(loomDir, content);
+      async ({ content, expectedRevision }) => {
+        const path = await updateLoomSummary(loomDir, content, expectedRevision);
         return {
           content: [{ type: "text", text: JSON.stringify({ ok: true, path }, null, 2) }],
         };

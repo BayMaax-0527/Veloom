@@ -20,6 +20,8 @@ import {
 } from "lucide-react";
 import type {
   LoomOverview,
+  LoomNoteFields,
+  LoomNoteMetadataUpdate,
   LoomProfile,
   LoomTodoItem,
   ProjectRecord,
@@ -89,7 +91,8 @@ interface Props {
   activeProfile: LoomProfile | null;
   overview: LoomOverview | null;
   selectedRelPath: string;
-  fileContent: string;
+  fileContent: string | null;
+  fileError: string | null;
   editorMode: MarkdownEditorMode;
   onEnableLoom: () => Promise<void>;
   onPickDir: () => Promise<void>;
@@ -97,7 +100,7 @@ interface Props {
   onRebuildIndex: () => Promise<void>;
   onSelectFile: (relPath: string) => void;
   onSaveFile: (nextContent: string) => Promise<void>;
-  onUpdateNoteMeta?: (input: { slug: string; title: string; tags: string[]; summary: string }) => Promise<void>;
+  onUpdateNoteMeta?: (input: LoomNoteMetadataUpdate) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
   onAskAiToTidyLoom: (prompt: string, autoSend?: boolean) => void;
 }
@@ -144,6 +147,7 @@ export function ContextLoomView({
   overview,
   selectedRelPath,
   fileContent,
+  fileError,
   editorMode,
   onEnableLoom,
   onPickDir,
@@ -167,7 +171,8 @@ export function ContextLoomView({
   const [driveExtra, setDriveExtra] = useState("");
 
   // Inline L1 metadata editor
-  const [editingMeta, setEditingMeta] = useState(false);
+  const [metaBase, setMetaBase] = useState<LoomNoteFields | null>(null);
+  const [savingMeta, setSavingMeta] = useState(false);
   const [metaTitle, setMetaTitle] = useState("");
   const [metaTags, setMetaTags] = useState("");
   const [metaSummary, setMetaSummary] = useState("");
@@ -180,7 +185,7 @@ export function ContextLoomView({
   useEffect(() => {
     setDirty(false);
     onDirtyChange?.(false);
-    setEditingMeta(false);
+    setMetaBase(null);
   }, [activeProfile?.id, selectedRelPath]);
 
   useEffect(() => {
@@ -188,10 +193,11 @@ export function ContextLoomView({
       setTodos([]);
       return;
     }
-    void window.veloom.loom
-      .scanTodos(activeProfile?.id)
-      .then(setTodos)
-      .catch(() => setTodos([]));
+    let current = true;
+    void window.veloom.loom.scanTodos(activeProfile?.id)
+      .then((items) => { if (current) setTodos(items); })
+      .catch(() => { if (current) setTodos([]); });
+    return () => { current = false; };
   }, [enabled, activeProfile?.id, overview]);
 
   if (!enabled) {
@@ -286,24 +292,28 @@ export function ContextLoomView({
     setMetaTitle(currentNote.title);
     setMetaTags(currentNote.tags.join(", "));
     setMetaSummary(currentNote.summary);
-    setEditingMeta(true);
+    setMetaBase({ title: currentNote.title, tags: currentNote.tags, summary: currentNote.summary });
+    setStatusNotice(null);
   }
 
   async function saveMeta() {
-    if (!currentNote || !onUpdateNoteMeta || !metaTitle.trim()) return;
-    const tags = metaTags
-      .split(/[,，]+/)
-      .map((t) => t.trim())
-      .filter(Boolean);
-    await onUpdateNoteMeta({
-      slug: currentNote.slug,
-      title: metaTitle.trim(),
-      tags,
-      summary: metaSummary.trim(),
-    });
-    setEditingMeta(false);
-    setStatusNotice("已更新专题标题、标签与摘要");
-    window.setTimeout(() => setStatusNotice(null), 2400);
+    if (!currentNote || !metaBase || !onUpdateNoteMeta || !metaTitle.trim() || savingMeta || dirty) return;
+    const tags = metaTags.split(/[,，]+/).map((t) => t.trim()).filter(Boolean);
+    const changes: Partial<LoomNoteFields> = {};
+    if (metaTitle.trim() !== metaBase.title) changes.title = metaTitle.trim();
+    if (JSON.stringify(tags) !== JSON.stringify(metaBase.tags)) changes.tags = tags;
+    if (metaSummary.trim() !== metaBase.summary) changes.summary = metaSummary.trim();
+    setSavingMeta(true);
+    try {
+      if (Object.keys(changes).length) await onUpdateNoteMeta({ slug: currentNote.slug, base: metaBase, changes });
+      setMetaBase(null);
+      setStatusNotice("已保存专题元信息");
+      window.setTimeout(() => setStatusNotice(null), 2400);
+    } catch (error) {
+      setStatusNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSavingMeta(false);
+    }
   }
 
   return (
@@ -336,9 +346,10 @@ export function ContextLoomView({
           {currentNote && onUpdateNoteMeta && (
             <button
               type="button"
-              className={`vl-capsule-pill vl-capsule-neutral ${editingMeta ? "is-active" : ""}`}
+              className={`vl-capsule-pill vl-capsule-neutral ${metaBase ? "is-active" : ""}`}
+              disabled={fileContent === null || dirty || savingMeta}
               title="编辑当前专题的标题、标签与摘要"
-              onClick={() => (editingMeta ? setEditingMeta(false) : startEditMeta())}
+              onClick={() => (metaBase ? setMetaBase(null) : startEditMeta())}
             >
               <Tag size={14} />
               <span>元信息</span>
@@ -396,10 +407,11 @@ export function ContextLoomView({
         </div>
       </div>
 
+      {fileError && <div role="alert" className="error-banner">{fileError}</div>}
       {statusNotice && <div className="draft-feedback">{statusNotice}</div>}
 
       {/* Inline Metadata Editor Bar for L1 Notes */}
-      {editingMeta && currentNote && (
+      {metaBase && currentNote && (
         <div className="loom-meta-bar">
           <div className="form-grid" style={{ flex: 1 }}>
             <input
@@ -423,10 +435,10 @@ export function ContextLoomView({
             />
           </div>
           <div style={{ display: "flex", gap: 6, alignSelf: "flex-end" }}>
-            <button type="button" className="btn-ghost mm-tool-btn" onClick={() => setEditingMeta(false)}>
+            <button type="button" className="btn-ghost mm-tool-btn" onClick={() => setMetaBase(null)}>
               取消
             </button>
-            <button type="button" className="btn-primary mm-tool-btn" onClick={() => void saveMeta()}>
+            <button type="button" className="btn-primary mm-tool-btn" disabled={dirty || savingMeta} onClick={() => void saveMeta()}>
               保存元信息
             </button>
           </div>
@@ -434,7 +446,7 @@ export function ContextLoomView({
       )}
 
       {/* L1 Tag Chips strip (read-only quick glance) */}
-      {!editingMeta && currentNote && currentNote.tags.length > 0 && (
+      {!metaBase && currentNote && currentNote.tags.length > 0 && (
         <div className="loom-note-tags-strip">
           {currentNote.tags.map((tag) => (
             <span className="pill-tag" key={tag}>
@@ -609,6 +621,8 @@ export function ContextLoomView({
             </div>
           </div>
         </div>
+      ) : fileContent === null ? (
+        <div className="dp-placeholder">{fileError ? "可使用刷新重新读取" : "正在读取专题…"}</div>
       ) : (
         <MarkdownEditor
           key={`${activeProfile?.id ?? "default"}:${selectedRelPath}`}

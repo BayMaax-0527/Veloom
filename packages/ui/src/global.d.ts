@@ -10,6 +10,7 @@ export interface ElectronWebviewElement extends HTMLElement {
   goForward(): void;
   canGoBack(): boolean;
   canGoForward(): boolean;
+  getWebContentsId(): number;
   getURL(): string;
   getTitle(): string;
   executeJavaScript<T = unknown>(code: string, userGesture?: boolean): Promise<T>;

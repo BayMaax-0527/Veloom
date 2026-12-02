@@ -20,14 +20,17 @@ export interface MediaPortalProvider {
   presets: MediaPortalPreset[];
 }
 
-export interface MediaPortalContextPayload {
+export interface MountedMediaPortal {
   projectRoot: string | null;
-  kind: MediaPortalKind;
   providerId: string;
-  providerLabel: string;
+}
+
+export interface MediaPortalContextPayload extends MountedMediaPortal {
+  guestId: number;
 }
 
 export interface MediaDownloadNotice {
+  projectRoot: string | null;
   filePath: string;
   relativePath: string | null;
   fileName: string;

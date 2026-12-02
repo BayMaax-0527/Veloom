@@ -22,7 +22,12 @@ function successfulPayload(value: unknown): unknown {
       (wrapper.outcome && wrapper.outcome !== "success")) {
     throw new Error("DWS 返回失败或结果不完整");
   }
-  return wrapper.data ?? wrapper.result ?? value;
+  const payload = wrapper.data ?? wrapper.result ?? value;
+  const pagination = asRecord(asRecord(wrapper.meta).pagination);
+  if (payload && typeof payload === "object" && !Array.isArray(payload) && typeof pagination.next_token === "string") {
+    return { ...asRecord(payload), nextPageToken: pagination.next_token };
+  }
+  return payload;
 }
 
 export function createDwsReader(cliPath: string): DwsRead {
@@ -94,21 +99,11 @@ export async function probeDws(command: string, requestedProfile?: string): Prom
   }
 }
 
-function completeRows(label: string, payload: unknown, key: string): unknown[] {
-  const data = asRecord(payload);
-  const rows = data[key];
-  if (data.complete !== true || data.hasMore === true || !Array.isArray(rows) ||
-      (Array.isArray(data.failures) && data.failures.length > 0)) {
-    throw new Error(`${label}返回不完整，已保留原采集进度`);
-  }
-  return rows;
-}
-
 function safeText(value: unknown): string {
   return typeof value === "string" ? value.replace(/https?:\/\/[^\s<>"\]]+(?:[?&](?:x-(?:oss|amz)-[^=]+|signature|access_token)=[^\s<>"\]]*)/gi, "[签名链接已省略]") : "";
 }
 
-function projectTodo(raw: unknown): JsonRecord {
+function projectTodo(raw: unknown) {
   const value = asRecord(raw);
   const todo = asRecord(value.todoTask);
   const fields = Object.keys(todo).length ? todo : value;
@@ -119,7 +114,7 @@ function projectTodo(raw: unknown): JsonRecord {
   };
 }
 
-function projectChat(raw: unknown): JsonRecord {
+function projectChat(raw: unknown) {
   const value = asRecord(raw);
   const content = asRecord(value.content);
   const text = asRecord(content.text);
@@ -129,36 +124,118 @@ function projectChat(raw: unknown): JsonRecord {
   };
 }
 
+// The digest worker uses this to resume from acknowledged pages and summaries.
+export type DwsCheckpoint = <T>(key: string, load: () => Promise<T>) => Promise<T>;
+type CollectionWindow = { from: string; until: string };
+
+interface DwsPage<T> {
+  rows: T[];
+  next: string | null;
+}
+
+async function collectPages<T extends { id: unknown }>(options: {
+  key: string;
+  scope?: string;
+  label: string;
+  read: (cursor: string) => Promise<unknown>;
+  project: (value: unknown) => T;
+  checkpoint: DwsCheckpoint;
+  signal?: AbortSignal;
+  numbered?: boolean;
+}): Promise<T[]> {
+  const rows: T[] = [];
+  const ids = new Set<unknown>();
+  const cursors = new Set<string>();
+  let cursor: string | null = options.numbered ? "1" : "";
+  while (cursor !== null) {
+    options.signal?.throwIfAborted();
+    const current = cursor;
+    if (cursors.has(current)) throw new Error(`${options.label}分页游标重复，已保留原采集进度`);
+    cursors.add(current);
+
+    const loadPage = async (): Promise<DwsPage<T>> => {
+      const data = asRecord(await options.read(current));
+      const items = data[options.key];
+      if (!Array.isArray(items) || (Array.isArray(data.failures) && data.failures.length)) {
+        throw new Error(`${options.label}返回不完整，已保留原采集进度`);
+      }
+      let next: string | null = null;
+      if (options.numbered && data.hasMore === true) {
+        if (items.length === 0 || (data.page != null && String(data.page) !== current)) {
+          throw new Error(`${options.label}页码异常，已保留原采集进度`);
+        }
+        next = String(Number(current) + 1);
+      } else if (!(data.complete === true && data.hasMore !== true) &&
+          !(options.numbered && data.hasMore === false && data.complete !== false)) {
+        const token = data.nextPageToken ?? data.nextToken;
+        if (options.numbered || data.hasMore === false || typeof token !== "string" || !token) {
+          throw new Error(`${options.label}返回不完整，已保留原采集进度`);
+        }
+        next = token;
+      }
+      if (next !== null && cursors.has(next)) throw new Error(`${options.label}分页游标重复，已保留原采集进度`);
+      return { rows: items.map(options.project), next };
+    };
+    // Confirm the bound account can still read this source when resuming. Keep the
+    // original page snapshot and its continuation even if the live list has changed.
+    const firstPage = cursors.size === 1 ? await loadPage() : undefined;
+    const page: DwsPage<T> = await options.checkpoint(`page:${options.key}:${options.scope ?? ""}:${current}`, () =>
+      firstPage ? Promise.resolve(firstPage) : loadPage()
+    );
+    for (const row of page.rows) {
+      if (row.id != null && ids.has(row.id)) continue;
+      ids.add(row.id);
+      rows.push(row);
+    }
+    cursor = page.next;
+  }
+  return rows;
+}
+
 export async function collectDingtalk(read: DwsRead, source: DingTalkScheduleSource,
-    window: { from: string; until: string }, signal?: AbortSignal) {
+    window: CollectionWindow, signal?: AbortSignal, checkpoint: DwsCheckpoint = (_key, load) => load()) {
+  // Re-check the actual account even when every data page is already on disk.
   await verifyDwsProfile(read, source.profile, signal);
   const scoped = (args: string[]) => read([...args, "--profile", source.profile], signal);
   const dates = ["--start", window.from, "--end", window.until];
-  // Pending to-dos are a current snapshot. Meeting and message data use the saved time window.
-  const [todos, minutes, chats] = await Promise.all([
-    scoped(["todo", "+get-my-tasks", "--status", "false", "--all"]).then((value) => completeRows("待办", value, "todos")),
-    scoped(["minutes", "+search", "--scope", "all", ...dates, "--page-all"]).then((value) => completeRows("听记", value, "minutes")),
-    source.groupId
-      ? scoped(["chat", "+chat-messages", "--group", source.groupId, ...dates, "--page-all", "--no-reactions"])
-          .then((value) => completeRows("群聊", value, "messages"))
-      : Promise.resolve(null),
-  ]);
-  const minuteSummaries = [];
-  const seen = new Set<string>();
-  for (const raw of minutes) {
-    const row = asRecord(raw);
-    const id = row.taskUuid;
-    if (typeof id !== "string" || !id.trim()) throw new Error("听记列表缺少可验证的任务 ID");
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const data = await scoped(["minutes", "get", "summary", "--id", id]);
-    const record = asRecord(data);
-    const summary = typeof data === "string" ? data : record.fullSummary ?? record.summary ?? record.content;
-    if (typeof summary !== "string") throw new Error("听记返回缺少可验证的摘要");
-    minuteSummaries.push({ id, title: safeText(row.title), summary: safeText(summary) });
+  const pendingTodos = await collectPages({
+    key: "todos", label: "待办", numbered: true, checkpoint, signal,
+    read: (page) => scoped(["todo", "+get-my-tasks", "--status", "false", "--page", page]),
+    project: projectTodo,
+  });
+  // DWS "all" in single-page mode is a preview; the complete accessible set
+  // is the union of mine and shared. Keep their opaque cursors independent.
+  const minutes = new Map<string, { id: string; title: string }>();
+  for (const scope of ["mine", "shared"]) {
+    const entries = await collectPages({
+      key: "minutes", scope, label: "听记", checkpoint, signal,
+      read: (cursor) => scoped(["minutes", "+search", "--scope", scope, ...dates, ...(cursor ? ["--cursor", cursor] : [])]),
+      project: (raw) => {
+        const row = asRecord(raw);
+        const id = row.taskUuid;
+        if (typeof id !== "string" || !id.trim()) throw new Error("听记列表缺少可验证的任务 ID");
+        return { id, title: safeText(row.title) };
+      },
+    });
+    for (const entry of entries) if (!minutes.has(entry.id)) minutes.set(entry.id, entry);
   }
-  return {
-    window, pendingTodos: todos.map(projectTodo), minuteSummaries,
-    groupMessages: chats?.map(projectChat) ?? null,
-  };
+  const groupId = source.groupId;
+  const groupMessages = groupId ? await collectPages({
+    key: "messages", label: "群聊", checkpoint, signal,
+    read: (token) => scoped(["chat", "+chat-messages", "--group", groupId, ...dates, "--no-reactions", ...(token ? ["--page-token", token] : [])]),
+    project: projectChat,
+  }) : null;
+  const minuteSummaries = [];
+  for (const minute of minutes.values()) {
+    signal?.throwIfAborted();
+    const summary = await checkpoint(`minute:${minute.id}`, async () => {
+      const data = await scoped(["minutes", "get", "summary", "--id", minute.id]);
+      const record = asRecord(data);
+      const value = typeof data === "string" ? data : record.fullSummary ?? record.summary ?? record.content;
+      if (typeof value !== "string") throw new Error("听记返回缺少可验证的摘要");
+      return safeText(value);
+    });
+    minuteSummaries.push({ ...minute, summary });
+  }
+  return { window, pendingTodos, minuteSummaries, groupMessages };
 }

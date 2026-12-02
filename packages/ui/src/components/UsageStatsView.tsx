@@ -47,15 +47,19 @@ function formatTokens(n: number): string {
   return n.toLocaleString();
 }
 
+function formatReportedTokens(n: number, group?: { turns: number; reportedTokenTurns: number }): string {
+  if (!group) return "—";
+  return group.turns > 0 && group.reportedTokenTurns === 0 ? "未上报" : formatTokens(n);
+}
+
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "—";
   if (ms < 1000) return `${Math.round(ms)} ms`;
   return `${(ms / 1000).toFixed(1)} s`;
 }
 
-function formatCost(amount: number | null, currency: string | null): string {
-  if (amount == null || amount <= 0) return "—";
-  const prefix = !currency || currency.toUpperCase() === "USD" ? "$" : `${currency} `;
+function formatCost(amount: number, currency: string): string {
+  const prefix = currency === "USD" ? "$" : `${currency} `;
   return `${prefix}${amount < 0.01 ? amount.toFixed(4) : amount.toFixed(2)}`;
 }
 
@@ -168,6 +172,10 @@ export function UsageStatsView({
   );
 
   const dailySeries = stats?.daily ?? [];
+  const costSummary = Object.entries(stats?.totals.costsByCurrency ?? {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([currency, amount]) => formatCost(amount, currency))
+    .join(" · ");
   const maxDailyValue = useMemo(() => {
     let max = 0;
     for (const d of dailySeries) {
@@ -180,8 +188,7 @@ export function UsageStatsView({
   const maxProviderTokens = useMemo(() => {
     let max = 0;
     for (const p of stats?.byProvider ?? []) {
-      const v = p.totalTokens > 0 ? p.totalTokens : p.turns;
-      if (v > max) max = v;
+      if (p.totalTokens > max) max = p.totalTokens;
     }
     return max || 1;
   }, [stats?.byProvider]);
@@ -360,13 +367,16 @@ export function UsageStatsView({
                     <Cpu size={14} />
                   </div>
                   <div className="vl-usage-kpi-value">
-                    {formatTokens(stats?.totals.totalTokens ?? 0)}
+                    {formatReportedTokens(stats?.totals.totalTokens ?? 0, stats?.totals)}
                   </div>
                   <div className="vl-usage-kpi-sub">
-                    输入 {formatTokens(stats?.totals.inputTokens ?? 0)} · 输出{" "}
-                    {formatTokens(stats?.totals.outputTokens ?? 0)}
+                    {stats && stats.totals.reportedTokenTurns > 0 &&
+                      `输入 ${formatTokens(stats.totals.inputTokens)} · 输出 ${formatTokens(stats.totals.outputTokens)} `}
                     {(stats?.totals.cachedTokens ?? 0) > 0
                       ? ` · 缓存 ${formatTokens(stats?.totals.cachedTokens ?? 0)}`
+                      : ""}
+                    {stats && stats.totals.turns > stats.totals.reportedTokenTurns
+                      ? `（${stats.totals.turns - stats.totals.reportedTokenTurns} 轮未上报）`
                       : ""}
                   </div>
                 </div>
@@ -416,8 +426,8 @@ export function UsageStatsView({
                       : formatDuration(stats?.totals.avgDurationMs ?? 0)}
                   </div>
                   <div className="vl-usage-kpi-sub">
-                    {(stats?.totals.costAmount ?? 0) > 0
-                      ? `官方协议上报费用 ${formatCost(stats!.totals.costAmount, stats!.totals.costCurrency)}`
+                    {costSummary
+                      ? `官方协议上报费用 ${costSummary}`
                       : (stats?.totals.maxContextSize ?? 0) > 0
                         ? `窗口上限 ${formatTokens(stats!.totals.maxContextSize)} · 均耗时 ${formatDuration(stats?.totals.avgDurationMs ?? 0)}`
                         : `平均轮次耗时 ${formatDuration(stats?.totals.avgDurationMs ?? 0)}`}
@@ -454,7 +464,7 @@ export function UsageStatsView({
                   </div>
                 </div>
 
-                {dailySeries.length === 0 || maxDailyValue === 0 ? (
+                {!dailySeries.some((day) => chartMetric === "tokens" ? day.reportedTokenTurns > 0 : day.turns > 0) ? (
                   <div className="vl-usage-empty-chart">
                     <Database size={18} />
                     <div>
@@ -469,6 +479,14 @@ export function UsageStatsView({
                     {dailySeries.map((day) => {
                       const val = chartMetric === "tokens" ? day.totalTokens : day.turns;
                       const pct = maxDailyValue > 0 ? Math.max(val > 0 ? 6 : 0, Math.round((val / maxDailyValue) * 100)) : 0;
+                      const tokenParts = day.reportedTokenTurns > 0
+                        ? `（输入 ${formatTokens(day.inputTokens)} / 输出 ${formatTokens(day.outputTokens)}）`
+                        : "";
+                      const tooltip = [
+                        day.date,
+                        `Tokens ${formatReportedTokens(day.totalTokens, day)}${tokenParts}`,
+                        `用量已上报 ${day.reportedTokenTurns}/${day.turns} 轮（含定时 ${day.scheduleRuns}）`,
+                      ].join("\n");
                       const showLabel =
                         dailySeries.length <= 10 ||
                         day === dailySeries[0] ||
@@ -478,7 +496,7 @@ export function UsageStatsView({
                         <div
                           className="vl-usage-bar-col"
                           key={day.date}
-                          title={`${day.date}\nTokens: ${day.totalTokens.toLocaleString()} (输入 ${day.inputTokens.toLocaleString()} / 输出 ${day.outputTokens.toLocaleString()})\n轮次: ${day.turns}（含定时 ${day.scheduleRuns}）`}
+                          title={tooltip}
                         >
                           <div className="vl-usage-bar-track">
                             <div
@@ -570,7 +588,7 @@ export function UsageStatsView({
                       const ratio = Math.min(
                         100,
                         Math.round(
-                          ((row.totalTokens > 0 ? row.totalTokens : row.turns) / maxProviderTokens) * 100
+                          (row.totalTokens / maxProviderTokens) * 100
                         )
                       );
                       return (
@@ -593,9 +611,11 @@ export function UsageStatsView({
                             {row.scheduleRuns > 0 ? ` (${row.scheduleRuns} 定时)` : ""}
                           </span>
                           <span className="num muted">
-                            {formatTokens(row.inputTokens)} / {formatTokens(row.outputTokens)}
+                            {row.reportedTokenTurns > 0
+                              ? `${formatTokens(row.inputTokens)} / ${formatTokens(row.outputTokens)}`
+                              : "未上报"}
                           </span>
-                          <span className="num strong">{formatTokens(row.totalTokens)}</span>
+                          <span className="num strong" title={`用量已上报 ${row.reportedTokenTurns}/${row.turns} 轮`}>{formatReportedTokens(row.totalTokens, row)}</span>
                           <span className="num muted">{formatDuration(row.avgDurationMs)}</span>
                         </div>
                       );
@@ -629,7 +649,7 @@ export function UsageStatsView({
                             <span className="mono">{m.modelId}</span>
                             <span className="muted">{providerLabelMap[m.providerId] || m.providerId}</span>
                             <span className="num">{m.turns}</span>
-                            <span className="num strong">{formatTokens(m.totalTokens)}</span>
+                            <span className="num strong" title={`用量已上报 ${m.reportedTokenTurns}/${m.turns} 轮`}>{formatReportedTokens(m.totalTokens, m)}</span>
                             <span className="num muted">{formatDateTime(m.lastUsedAt)}</span>
                           </div>
                         ))}
@@ -668,7 +688,7 @@ export function UsageStatsView({
                               <span>{providerLabelMap[ev.providerId] || ev.providerId}</span>
                               {ev.modelId && <span className="mono muted">{ev.modelId}</span>}
                             </div>
-                            <span className="num strong">{formatTokens(ev.totalTokens)}</span>
+                            <span className="num strong">{ev.tokensReported ? formatTokens(ev.totalTokens) : "未上报"}</span>
                             <span className="num muted">
                               {ev.contextUsed > 0 ? formatTokens(ev.contextUsed) : "—"}
                             </span>

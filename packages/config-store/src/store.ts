@@ -1,9 +1,9 @@
-import { randomUUID } from "node:crypto";
-import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { writeStateJson } from "../../shared/src/state-files.js";
-import { isMissingFile } from "../../shared/src/project-files.js";
+import { isExistingFile, isMissingFile, moveProjectEntryExclusive, resolveProjectPath } from "../../shared/src/project-files.js";
 import type {
   ApiProviderProfile,
   AppPreferences,
@@ -49,7 +49,15 @@ interface RawPluginJson {
   settings?: Record<string, string>;
   cli?: PluginCliConfig;
   skills?: string[];
+  /** Directory of the guide published by the local CLI editor, relative to the manifest. */
+  cliGuide?: string | null;
   mcpServers?: unknown[];
+}
+
+function isLocalCliManifest(manifest: RawPluginJson): boolean {
+  if (!manifest.cli) return false;
+  return manifest.cliGuide !== undefined ||
+    (manifest.category === "connector" && manifest.cli.hint === `本机 CLI（${manifest.cli.command}）`);
 }
 
 function parseSkillFrontmatter(markdown: string, fallbackName: string): { name: string; description: string } {
@@ -417,7 +425,11 @@ export class ConfigStore {
         if (!raw.id || !raw.name) return null;
         const enabled = state.enabled[raw.id] ?? Boolean(raw.defaultEnabled);
         const mergedSettings = { ...(raw.settings ?? {}), ...(state.settings[raw.id] ?? {}) };
-        const scannedSkills = await scanSkillsDir(join(dirname(filePath), "skills"), "plugin");
+        const pluginDir = dirname(filePath);
+        const discovered = await scanSkillsDir(join(pluginDir, "skills"), "plugin");
+        const scannedSkills = !isLocalCliManifest(raw) ? discovered : discovered.filter((skill) =>
+          raw.skills?.includes(relative(pluginDir, dirname(skill.path)).split(sep).join("/"))
+        );
         const cliConfig: PluginCliConfig | undefined = raw.cli?.command
           ? {
               command: raw.cli.command.trim(),
@@ -502,11 +514,8 @@ export class ConfigStore {
       dirs.push({ dir: join(projectPath, ".agents", "skills"), scope: "project" });
     }
     const plugins = await this.listPlugins();
-    for (const plugin of plugins) {
-      if (!plugin.enabled) continue;
-      dirs.push({ dir: join(dirname(plugin.path), "skills"), scope: "plugin" });
-    }
     const lists = await Promise.all(dirs.map(({ dir, scope }) => scanSkillsDir(dir, scope)));
+    lists.push(...plugins.filter((plugin) => plugin.enabled).map((plugin) => plugin.skills ?? []));
     const seen = new Set<string>();
     const merged: SkillInfo[] = [];
     for (const list of lists) {
@@ -854,60 +863,97 @@ export class ConfigStore {
       const cleanCmd = input.command.trim();
       if (!cleanName) throw new Error("插件名称不能为空");
       if (!cleanCmd || /[\r\n\0]/.test(cleanCmd)) throw new Error("请输入有效的本机 CLI 命令名称或路径");
-      const slug =
-        (input.id?.trim() ||
-          `local.cli.${cleanName
-            .toLowerCase()
-            .replace(/[^a-z0-9._-]+/g, "-")
-            .replace(/^-+|-+$/g, "") || randomUUID().slice(0, 6)}`)
-          .replace(/[^a-zA-Z0-9._-]+/g, "-");
-      if ((await this.listPlugins()).some((p) => p.bundled && p.id === slug)) {
-        throw new Error("插件 ID 与内置插件冲突");
-      }
-      const targetDir = join(this.configDir, "plugins", slug);
-      await mkdir(targetDir, { recursive: true });
+      const nameKey = cleanName.normalize("NFKC").toLowerCase();
+      const asciiSlug = nameKey.replace(/[^a-z0-9._-]+/g, "-").replace(/^[._-]+|[._-]+$/g, "");
+      const needsHash = !asciiSlug || /[^\x00-\x7f]/.test(nameKey);
+      const suffix = needsHash ? createHash("sha256").update(nameKey).digest("hex").slice(0, 12) : "";
+      const requestedId = input.id?.trim();
+      const id = requestedId || `local.cli.${[asciiSlug, suffix].filter(Boolean).join("-")}`;
+      if (!/^[a-zA-Z0-9._-]+$/.test(id) || id === "." || id === "..") throw new Error("插件 ID 不合法");
 
-      const skillsRel: string[] = [];
+      const plugins = await this.listPlugins();
+      const existing = plugins.find((plugin) => plugin.id === id);
+      if (existing?.bundled) throw new Error("插件 ID 与内置插件冲突");
+      if ((!requestedId && existing) || plugins.some((plugin) =>
+        plugin.id !== id && plugin.name.trim().normalize("NFKC").toLowerCase() === nameKey
+      )) throw new Error("该插件名称或 ID 已存在，请更换名称");
+
+      const pluginsDir = join(this.configDir, "plugins");
+      const targetDir = join(pluginsDir, id);
+      if (existing && dirname(existing.path) !== targetDir) throw new Error("插件 ID 已被其他目录占用");
+      const previous = existing ? await readJson<RawPluginJson>(existing.path) : null;
+      // Older CLI editor manifests predate cliGuide but have the same generated command hint.
+      if (existing && (!previous || !isLocalCliManifest(previous))) {
+        throw new Error("该 ID 已被其他插件占用");
+      }
+
+      const guideSuffix = id.replace(/^local\.cli\./, "");
+      const guideName = guideSuffix && guideSuffix !== "." && guideSuffix !== ".." ? guideSuffix : "cli-guide";
+      const previousGuide = previous?.cliGuide === undefined ? `skills/${guideName}` : previous.cliGuide;
+      const description = input.description.trim() || `本机 CLI 工具插件：${cleanCmd}`;
       const instructions = (input.instructions ?? "").trim();
-      if (instructions) {
-        const skillFolder = slug.replace(/^local\.cli\./, "") || "cli-guide";
-        const skillDir = join(targetDir, "skills", skillFolder);
-        await mkdir(skillDir, { recursive: true });
-        const skillMd = [
-          "---",
-          `name: ${skillFolder}`,
-          `description: ${(input.description.trim() || `本机 CLI 工具 ${cleanCmd} 使用规范`).replace(/\r?\n/g, " ")}`,
-          "---",
-          "",
-          `# ${cleanName}（\`${cleanCmd}\`）`,
-          "",
-          instructions,
-          "",
-        ].join("\n");
-        await writeFile(join(skillDir, "SKILL.md"), skillMd, "utf8");
-        skillsRel.push(`skills/${skillFolder}`);
-      }
-
+      const guideText = [
+        "---", `name: ${guideName}`, `description: ${description.replace(/\r?\n/g, " ")}`, "---", "",
+        `# ${cleanName}（\`${cleanCmd}\`）`, "", instructions, "",
+      ].join("\n");
+      const digest = createHash("sha256").update(guideText).digest("hex").slice(0, 16);
+      const guide = instructions ? `skills/${guideName}-${digest}` : null;
+      const retainedSkills = (previous?.skills ?? []).filter((entry) => entry !== previousGuide);
       const manifest: RawPluginJson = {
-        id: slug,
-        name: cleanName,
-        version: "1.0.0",
-        description: input.description.trim() || `本机 CLI 工具插件：${cleanCmd}`,
-        category: "connector",
-        defaultEnabled: true,
+        ...previous,
+        id, name: cleanName, description,
+        version: previous?.version ?? "1.0.0",
+        category: previous?.category ?? "connector",
+        defaultEnabled: previous?.defaultEnabled ?? true,
         cli: {
           command: cleanCmd,
-          versionArgs:
-            input.versionArgs && input.versionArgs.length > 0 ? input.versionArgs : ["--version"],
+          versionArgs: input.versionArgs?.length ? input.versionArgs : ["--version"],
           hint: `本机 CLI（${cleanCmd}）`,
         },
-        skills: skillsRel,
-        mcpServers: [],
+        skills: guide ? [...retainedSkills, guide] : retainedSkills,
+        cliGuide: guide,
+        mcpServers: previous?.mcpServers ?? [],
       };
-      await writeStateJson(join(targetDir, "plugin.json"), manifest);
-      const state = await this.readPluginState();
-      state.enabled[slug] = true;
-      await this.writePluginState(state);
+      await mkdir(pluginsDir, { recursive: true });
+      const workDir = existing ? targetDir : await mkdtemp(join(this.configDir, ".cli-install-"));
+      try {
+        if (guide) {
+          const file = await resolveProjectPath(await realpath(workDir), join(guide, "SKILL.md"), true);
+          await mkdir(dirname(file), { recursive: true });
+          try {
+            await writeFile(file, guideText, { flag: "wx" });
+          } catch (error) {
+            if (!isExistingFile(error) || await readFile(file, "utf8") !== guideText) throw error;
+          }
+        }
+        // Publishing the manifest switches the command and its immutable guide together.
+        await writeStateJson(join(workDir, "plugin.json"), manifest);
+        if (!existing) {
+          try {
+            moveProjectEntryExclusive(workDir, targetDir);
+          } catch (error) {
+            if (isExistingFile(error)) throw new Error("该插件名称或 ID 已存在，请更换名称");
+            throw error;
+          }
+        }
+      } finally {
+        if (!existing) await rm(workDir, { recursive: true, force: true });
+      }
+
+      const legacyGuide = `skills/${guideName}`;
+      const ownedGuide = previousGuide === legacyGuide || (previousGuide?.startsWith(legacyGuide + "-") &&
+        /^[a-f0-9]{16}$/.test(previousGuide.slice(legacyGuide.length + 1)));
+      if (previous && previousGuide && ownedGuide && previousGuide !== guide) {
+        // Only the generated guide file belongs to the editor; preserve other files in its directory.
+        try {
+          const old = await resolveProjectPath(await realpath(targetDir), join(previousGuide, "SKILL.md"), true);
+          await rm(old, { force: true });
+          await rmdir(dirname(old));
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code !== "ENOTEMPTY" && code !== "ENOENT") console.warn("旧的 CLI 插件说明已停用，清理失败", error);
+        }
+      }
       return this.listPlugins();
     });
   }

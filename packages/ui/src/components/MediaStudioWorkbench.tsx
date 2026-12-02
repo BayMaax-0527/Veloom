@@ -24,8 +24,10 @@ import {
   isImageMediaExt,
   isVideoMediaExt,
   MEDIA_PORTAL_PARTITION,
+  MEDIA_PORTAL_PROVIDERS,
   type MediaDownloadNotice,
   type MediaPortalProvider,
+  type MountedMediaPortal,
 } from "../../../shared/src/media-portals.js";
 import type { FileEntry, ProjectRecord } from "../../../shared/src/types.js";
 import type { ElectronWebviewElement } from "../global.d.js";
@@ -40,7 +42,7 @@ export interface MediaStudioWorkbenchHandle {
 interface MediaStudioWorkbenchProps {
   visible: boolean;
   activePortalId: string;
-  mountedPortalIds: string[];
+  mountedPortals: MountedMediaPortal[];
   portalUrls: Record<string, string>;
   project: ProjectRecord | null;
   previewAsset: FileEntry | null;
@@ -56,10 +58,15 @@ interface MediaStudioWorkbenchProps {
 
 interface PortalFrameProps {
   provider: MediaPortalProvider;
+  projectRoot: string | null;
   initialUrl: string;
   active: boolean;
-  registerWebview: (portalId: string, el: ElectronWebviewElement | null) => void;
-  onLoadingChange: (portalId: string, loading: boolean) => void;
+  registerWebview: (frameKey: string, el: ElectronWebviewElement | null) => void;
+  onLoadingChange: (frameKey: string, loading: boolean) => void;
+}
+
+function portalFrameKey(projectRoot: string | null, providerId: string): string {
+  return JSON.stringify([projectRoot, providerId]);
 }
 
 function getHostnameLabel(rawUrl: string): string {
@@ -79,50 +86,99 @@ function formatBytes(bytes: number): string {
 
 function MediaPortalFrame({
   provider,
+  projectRoot,
   initialUrl,
   active,
   registerWebview,
   onLoadingChange,
 }: PortalFrameProps) {
   const webviewRef = useRef<ElectronWebviewElement | null>(null);
-  const committedInitialUrlRef = useRef<string>(initialUrl);
+  const initialUrlRef = useRef(initialUrl);
+  initialUrlRef.current = initialUrl;
+  const retryBindingRef = useRef<(() => void) | null>(null);
+  const frameKey = portalFrameKey(projectRoot, provider.id);
   const [loading, setLoading] = useState(true);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [currentUrl, setCurrentUrl] = useState<string>(initialUrl);
 
-  const attachRef = useCallback(
-    (el: HTMLElement | null) => {
-      const typed = el as unknown as ElectronWebviewElement | null;
-      webviewRef.current = typed;
-      registerWebview(provider.id, typed);
-    },
-    [provider.id, registerWebview]
-  );
+  const attachRef = useCallback((el: HTMLElement | null) => {
+    webviewRef.current = el as ElectronWebviewElement | null;
+    if (el && !el.hasAttribute("src")) {
+      // React drops Electron's nonstandard boolean attribute. Set it before creating the guest.
+      el.setAttribute("allowpopups", "");
+      el.setAttribute("src", "about:blank");
+    }
+  }, []);
 
   useEffect(() => {
     const wv = webviewRef.current;
     if (!wv) return;
 
-    const handleStartLoading = () => {
-      setLoading(true);
-      setErrorMsg(null);
-      onLoadingChange(provider.id, true);
-    };
-    const handleStopLoading = () => {
-      setLoading(false);
-      setHasLoadedOnce(true);
-      onLoadingChange(provider.id, false);
+    let disposed = false;
+    let binding = false;
+    let bound = false;
+    const bindAndNavigate = async () => {
+      if (disposed || binding || bound) return;
+      let guestId: number;
       try {
-        const nextUrl = wv.getURL();
-        if (nextUrl && nextUrl !== "about:blank") {
-          setCurrentUrl(nextUrl);
-        }
+        guestId = wv.getWebContentsId();
       } catch {
-        // ignore webview readiness errors
+        return; // Electron retries via did-attach or dom-ready once the guest exists.
+      }
+      if (guestId <= 0) return;
+      binding = true;
+      try {
+        const result = await window.veloom.media.setPortalContext({ guestId, projectRoot, providerId: provider.id });
+        if (disposed) return;
+        if (!result.ok) throw new Error("此入口未能关联到所选项目");
+        bound = true;
+        retryBindingRef.current = null;
+        registerWebview(frameKey, wv);
+        await wv.loadURL(initialUrlRef.current);
+      } catch (error) {
+        if (!disposed && (error as { code?: string }).code !== "ERR_ABORTED") {
+          setLoading(false);
+          setHasLoadedOnce(true);
+          setErrorMsg(error instanceof Error ? error.message : "无法连接媒体入口");
+          onLoadingChange(frameKey, false);
+        }
+      } finally {
+        binding = false;
       }
     };
+    const onAttach = () => { void bindAndNavigate(); };
+    retryBindingRef.current = onAttach;
+    const handleStartLoading = () => {
+      if (!bound) return;
+      setLoading(true);
+      setErrorMsg(null);
+      onLoadingChange(frameKey, true);
+    };
+    const handleStopLoading = () => {
+      if (!bound) return;
+      try {
+        const nextUrl = wv.getURL();
+        if (!nextUrl || nextUrl === "about:blank") return;
+        setCurrentUrl(nextUrl);
+      } catch {
+        return;
+      }
+      setLoading(false);
+      setHasLoadedOnce(true);
+      onLoadingChange(frameKey, false);
+    };
     const handleDomReady = () => {
+      if (!bound) {
+        onAttach();
+        return;
+      }
+      try {
+        const nextUrl = wv.getURL();
+        if (!nextUrl || nextUrl === "about:blank") return;
+      } catch {
+        return;
+      }
       setHasLoadedOnce(true);
     };
     const handleNavigate = (ev: Event) => {
@@ -140,7 +196,7 @@ function MediaPortalFrame({
       if (detail.isMainFrame === false || detail.errorCode === -3) return;
       setLoading(false);
       setHasLoadedOnce(true);
-      onLoadingChange(provider.id, false);
+      onLoadingChange(frameKey, false);
       setErrorMsg(
         detail.errorDescription
           ? `连接失败（${detail.errorDescription}）`
@@ -148,15 +204,21 @@ function MediaPortalFrame({
       );
     };
 
+    wv.addEventListener("did-attach", onAttach);
     wv.addEventListener("did-start-loading", handleStartLoading);
     wv.addEventListener("did-stop-loading", handleStopLoading);
     wv.addEventListener("dom-ready", handleDomReady);
     wv.addEventListener("did-navigate", handleNavigate);
     wv.addEventListener("did-navigate-in-page", handleNavigate);
     wv.addEventListener("did-fail-load", handleFailLoad);
+    onAttach();
 
     return () => {
-      onLoadingChange(provider.id, false);
+      disposed = true;
+      retryBindingRef.current = null;
+      registerWebview(frameKey, null);
+      onLoadingChange(frameKey, false);
+      wv.removeEventListener("did-attach", onAttach);
       wv.removeEventListener("did-start-loading", handleStartLoading);
       wv.removeEventListener("did-stop-loading", handleStopLoading);
       wv.removeEventListener("dom-ready", handleDomReady);
@@ -164,7 +226,7 @@ function MediaPortalFrame({
       wv.removeEventListener("did-navigate-in-page", handleNavigate);
       wv.removeEventListener("did-fail-load", handleFailLoad);
     };
-  }, [provider.id, onLoadingChange]);
+  }, [projectRoot, provider.id, frameKey, onLoadingChange, registerWebview]);
 
   return (
     <div
@@ -175,9 +237,7 @@ function MediaPortalFrame({
       <webview
         ref={attachRef}
         className="ms-portal-webview"
-        src={committedInitialUrlRef.current}
         partition={MEDIA_PORTAL_PARTITION}
-        allowpopups
       />
 
       {!hasLoadedOnce && !errorMsg && (
@@ -207,6 +267,10 @@ function MediaPortalFrame({
                 onClick={() => {
                   setErrorMsg(null);
                   setLoading(true);
+                  if (retryBindingRef.current) {
+                    retryBindingRef.current();
+                    return;
+                  }
                   const wv = webviewRef.current;
                   if (wv) {
                     void wv.loadURL(currentUrl).catch(() => wv.reload());
@@ -239,7 +303,7 @@ export const MediaStudioWorkbench = forwardRef<MediaStudioWorkbenchHandle, Media
     {
       visible,
       activePortalId,
-      mountedPortalIds,
+      mountedPortals,
       portalUrls,
       project,
       previewAsset,
@@ -255,55 +319,58 @@ export const MediaStudioWorkbench = forwardRef<MediaStudioWorkbenchHandle, Media
     ref
   ) {
     const webviewMapRef = useRef<Map<string, ElectronWebviewElement>>(new Map());
-    const loadingSetRef = useRef<Set<string>>(new Set());
+    const [loadingFrames, setLoadingFrames] = useState<Set<string>>(() => new Set());
     const [imageZoom, setImageZoom] = useState(1);
+    const projectRoot = project?.path ?? null;
 
     useEffect(() => {
       setImageZoom(1);
     }, [previewAsset?.path]);
 
-    const registerWebview = useCallback((portalId: string, el: ElectronWebviewElement | null) => {
+    const registerWebview = useCallback((frameKey: string, el: ElectronWebviewElement | null) => {
       if (el) {
-        webviewMapRef.current.set(portalId, el);
+        webviewMapRef.current.set(frameKey, el);
       } else {
-        webviewMapRef.current.delete(portalId);
+        webviewMapRef.current.delete(frameKey);
       }
     }, []);
 
-    const handlePortalLoadingChange = useCallback(
-      (portalId: string, isLoading: boolean) => {
-        const next = loadingSetRef.current;
-        const had = next.has(portalId);
-        if (isLoading && !had) {
-          next.add(portalId);
-          onLoadingPortalIdsChange(Array.from(next));
-        } else if (!isLoading && had) {
-          next.delete(portalId);
-          onLoadingPortalIdsChange(Array.from(next));
-        }
-      },
-      [onLoadingPortalIdsChange]
-    );
+    const handlePortalLoadingChange = useCallback((frameKey: string, isLoading: boolean) => {
+      setLoadingFrames((previous) => {
+        if (previous.has(frameKey) === isLoading) return previous;
+        const next = new Set(previous);
+        if (isLoading) next.add(frameKey);
+        else next.delete(frameKey);
+        return next;
+      });
+    }, []);
+
+    useEffect(() => {
+      const loading = MEDIA_PORTAL_PROVIDERS.filter((provider) =>
+        loadingFrames.has(portalFrameKey(projectRoot, provider.id))
+      );
+      onLoadingPortalIdsChange(loading.map((provider) => provider.id));
+    }, [projectRoot, loadingFrames, onLoadingPortalIdsChange]);
 
     useImperativeHandle(
       ref,
       () => ({
         reload(portalId: string) {
-          const wv = webviewMapRef.current.get(portalId);
+          const wv = webviewMapRef.current.get(portalFrameKey(projectRoot, portalId));
           if (wv) wv.reload();
         },
         stop(portalId: string) {
-          const wv = webviewMapRef.current.get(portalId);
+          const wv = webviewMapRef.current.get(portalFrameKey(projectRoot, portalId));
           if (wv) wv.stop();
         },
         navigate(portalId: string, url: string) {
-          const wv = webviewMapRef.current.get(portalId);
+          const wv = webviewMapRef.current.get(portalFrameKey(projectRoot, portalId));
           if (wv) {
             void wv.loadURL(url).catch(() => {});
           }
         },
         getCurrentUrl(portalId: string) {
-          const wv = webviewMapRef.current.get(portalId);
+          const wv = webviewMapRef.current.get(portalFrameKey(projectRoot, portalId));
           if (!wv) return null;
           try {
             const url = wv.getURL();
@@ -313,11 +380,13 @@ export const MediaStudioWorkbench = forwardRef<MediaStudioWorkbenchHandle, Media
           }
         },
       }),
-      []
+      [projectRoot]
     );
 
     const activeProvider = findMediaPortalById(activePortalId);
-    const activePortalMounted = mountedPortalIds.includes(activePortalId);
+    const activePortalMounted = mountedPortals.some((portal) =>
+      portal.projectRoot === projectRoot && portal.providerId === activePortalId
+    );
 
     return (
       <div
@@ -326,15 +395,16 @@ export const MediaStudioWorkbench = forwardRef<MediaStudioWorkbenchHandle, Media
         aria-hidden={!visible}
       >
         {/* Mounted official portals stay alive in the background across tabs & provider switches */}
-        {mountedPortalIds.map((portalId) => {
-          const provider = findMediaPortalById(portalId);
+        {mountedPortals.map((portal) => {
+          const provider = findMediaPortalById(portal.providerId);
           if (!provider) return null;
-          const initialUrl = portalUrls[portalId] ?? provider.defaultUrl;
-          const isActivePortal = visible && !previewAsset && activePortalId === portalId;
+          const initialUrl = portalUrls[portal.providerId] ?? provider.defaultUrl;
+          const isActivePortal = visible && !previewAsset && projectRoot === portal.projectRoot && activePortalId === provider.id;
           return (
             <MediaPortalFrame
-              key={portalId}
+              key={portalFrameKey(portal.projectRoot, provider.id)}
               provider={provider}
+              projectRoot={portal.projectRoot}
               initialUrl={initialUrl}
               active={isActivePortal}
               registerWebview={registerWebview}
@@ -458,7 +528,7 @@ export const MediaStudioWorkbench = forwardRef<MediaStudioWorkbenchHandle, Media
         )}
 
         {/* Auto-archive download toast */}
-        {visible && recentDownload && (
+        {visible && recentDownload && recentDownload.projectRoot === projectRoot && (
           <div className="ms-download-toast" role="status">
             <span className="ms-download-toast-text">
               {recentDownload.archivedToProject && recentDownload.relativePath

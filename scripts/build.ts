@@ -30,8 +30,8 @@ await Promise.all([
     sourcemap: true,
   }),
   build({
-    entryPoints: [join(root, "packages/workspace-mcp/src/server.ts")],
-    outfile: join(root, "dist/workspace-mcp/server.js"),
+    entryPoints: ["server", "relay"].map((name) => join(root, `packages/workspace-mcp/src/${name}.ts`)),
+    outdir: join(root, "dist/workspace-mcp"),
     bundle: true,
     platform: "node",
     format: "esm",

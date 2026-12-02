@@ -23,6 +23,7 @@ import type {
   UsageModelBreakdown,
   UsageProviderBreakdown,
   UsageRange,
+  UsageRollup,
   UsageSource,
   UsageStatsSummary,
 } from "../../../packages/shared/src/types.js";
@@ -49,6 +50,25 @@ export interface MessageInput {
   blocks?: TimelineBlock[];
   attachments?: PromptAttachment[];
   providerId?: ProviderId | null;
+}
+
+function emptyUsageRollup(): UsageRollup {
+  return {
+    reportedTokenTurns: 0,
+    costsByCurrency: Object.create(null),
+    costAmount: null,
+    costCurrency: null,
+  };
+}
+
+function addUsageReceipt(rollup: UsageRollup, tokensReported: boolean, amount: number | null, currency: string | null) {
+  if (tokensReported) rollup.reportedTokenTurns += 1;
+  if (amount === null || !currency) return;
+  const sums = rollup.costsByCurrency;
+  sums[currency] = (sums[currency] ?? 0) + amount;
+  const singleCurrency = Object.keys(sums).length === 1;
+  rollup.costCurrency = singleCurrency ? currency : null;
+  rollup.costAmount = singleCurrency ? sums[currency] : null;
 }
 
 function buildExcerptSnippet(text: string, query: string, maxLen = 110): string {
@@ -157,6 +177,12 @@ export class VeloomDatabase {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS scheduled_mcp_read_grants (
+        task_id TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+        tool_key TEXT NOT NULL,
+        PRIMARY KEY (task_id, tool_key)
+      );
+
       CREATE TABLE IF NOT EXISTS scheduled_task_runs (
         id TEXT PRIMARY KEY,
         task_id TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
@@ -190,6 +216,9 @@ export class VeloomDatabase {
         context_size INTEGER NOT NULL DEFAULT 0,
         cost_amount REAL,
         cost_currency TEXT,
+        cumulative_cost_session_id TEXT,
+        cumulative_cost_amount REAL,
+        tokens_reported INTEGER,
         duration_ms INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL
       );
@@ -197,6 +226,14 @@ export class VeloomDatabase {
       CREATE INDEX IF NOT EXISTS idx_usage_events_created ON usage_events(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_usage_events_project ON usage_events(project_id, created_at DESC);
     `);
+
+    const usageColumns = new Set((this.db.prepare("PRAGMA table_info(usage_events)").all() as Array<{ name: string }>).map((col) => col.name));
+    if (!usageColumns.has("tokens_reported")) this.db.exec("ALTER TABLE usage_events ADD COLUMN tokens_reported INTEGER");
+    if (!usageColumns.has("cumulative_cost_session_id")) this.db.exec("ALTER TABLE usage_events ADD COLUMN cumulative_cost_session_id TEXT");
+    if (!usageColumns.has("cumulative_cost_amount")) this.db.exec("ALTER TABLE usage_events ADD COLUMN cumulative_cost_amount REAL");
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_usage_session_cost
+      ON usage_events(provider_id, cumulative_cost_session_id, cost_currency, cumulative_cost_amount)
+      WHERE cumulative_cost_session_id IS NOT NULL`);
 
     const cols = this.db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>;
     const colNames = new Set(cols.map((c) => c.name));
@@ -222,6 +259,10 @@ export class VeloomDatabase {
     for (const column of ["permissions_json", "loom_json", "dingtalk_json", "schedule_since", "last_scheduled_at", "collection_cursor", "collection_pending_until"]) {
       if (!taskColumns.has(column)) this.db.exec(`ALTER TABLE scheduled_tasks ADD COLUMN ${column} TEXT`);
     }
+    // Saving a task's configuration or disabling it revokes its connector grants in the same transaction.
+    this.db.exec(`CREATE TRIGGER IF NOT EXISTS revoke_scheduled_read_grants
+      AFTER UPDATE OF prompt, permissions_json, enabled ON scheduled_tasks
+      BEGIN DELETE FROM scheduled_mcp_read_grants WHERE task_id = NEW.id; END`);
     const runColumns = this.db.prepare("PRAGMA table_info(scheduled_task_runs)").all() as Array<{ name: string }>;
     if (!runColumns.some((col) => col.name === "scheduled_at")) {
       this.db.exec("ALTER TABLE scheduled_task_runs ADD COLUMN scheduled_at TEXT");
@@ -1012,6 +1053,14 @@ export class VeloomDatabase {
     return updated;
   }
 
+  hasScheduledReadGrant(taskId: string, toolKey: string): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM scheduled_mcp_read_grants WHERE task_id = ? AND tool_key = ?").get(taskId, toolKey));
+  }
+
+  grantScheduledRead(taskId: string, toolKey: string): void {
+    this.db.prepare("INSERT OR IGNORE INTO scheduled_mcp_read_grants(task_id, tool_key) VALUES (?, ?)").run(taskId, toolKey);
+  }
+
   deleteScheduledTask(taskId: string): void {
     this.db.prepare("DELETE FROM scheduled_tasks WHERE id = ?").run(taskId);
   }
@@ -1098,51 +1147,49 @@ export class VeloomDatabase {
   recordUsageEvent(input: UsageEventInput, createdAtOverride?: string): string {
     const id = randomUUID();
     const createdAt = createdAtOverride ?? new Date().toISOString();
-    const safeInt = (n?: number | null): number =>
-      typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+    const validCount = (n?: number | null): n is number =>
+      typeof n === "number" && Number.isFinite(n) && n >= 0;
+    const safeInt = (n?: number | null): number => validCount(n) ? Math.round(n) : 0;
     const inputTokens = safeInt(input.inputTokens);
     const outputTokens = safeInt(input.outputTokens);
     const thoughtTokens = safeInt(input.thoughtTokens);
     const cachedTokens = safeInt(input.cachedTokens);
-    const computedTotal = inputTokens + outputTokens + thoughtTokens;
-    const totalTokens = Math.max(safeInt(input.totalTokens), computedTotal);
+    const totalTokens = validCount(input.totalTokens) ? safeInt(input.totalTokens) : inputTokens + outputTokens + thoughtTokens;
+    const reported = input.tokensReported ?? [
+      input.totalTokens, input.inputTokens, input.outputTokens, input.thoughtTokens, input.cachedTokens,
+    ].some(validCount);
     const contextUsed = safeInt(input.contextUsed);
     const contextSize = safeInt(input.contextSize);
     const durationMs = safeInt(input.durationMs);
-    const costAmount =
+    const reportedCost =
       typeof input.costAmount === "number" && Number.isFinite(input.costAmount) && input.costAmount >= 0
         ? input.costAmount
         : null;
-    const costCurrency = costAmount !== null ? (input.costCurrency?.trim() || "USD") : null;
+    const costCurrency = reportedCost !== null ? (input.costCurrency?.trim() || "USD").toUpperCase() : null;
+    const cumulativeSession = reportedCost !== null ? input.cumulativeCostSessionId || null : null;
 
-    this.db
-      .prepare(
-        `INSERT INTO usage_events (
+    return this.transaction(() => {
+      let costAmount = reportedCost;
+      if (cumulativeSession && costCurrency && reportedCost !== null) {
+        const previous = this.db.prepare(`SELECT MAX(cumulative_cost_amount) AS amount FROM usage_events
+          WHERE provider_id = ? AND cumulative_cost_session_id = ? AND cost_currency = ?`)
+          .get(input.providerId, cumulativeSession, costCurrency) as { amount: number | null };
+        costAmount = Math.max(0, reportedCost - (previous.amount ?? 0));
+      }
+      this.db.prepare(`INSERT INTO usage_events (
            id, session_id, project_id, source, provider_id, model_id,
-           input_tokens, output_tokens, thought_tokens, cached_tokens, total_tokens,
-           context_used, context_size, cost_amount, cost_currency, duration_ms, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        id,
-        input.sessionId ?? null,
-        input.projectId ?? null,
-        input.source === "schedule" ? "schedule" : "chat",
-        input.providerId,
-        input.modelId?.trim() || null,
-        inputTokens,
-        outputTokens,
-        thoughtTokens,
-        cachedTokens,
-        totalTokens,
-        contextUsed,
-        contextSize,
-        costAmount,
-        costCurrency,
-        durationMs,
-        createdAt
-      );
-    return id;
+           input_tokens, output_tokens, thought_tokens, cached_tokens, total_tokens, tokens_reported,
+           context_used, context_size, cost_amount, cost_currency, cumulative_cost_session_id,
+           cumulative_cost_amount, duration_ms, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(
+          id, input.sessionId ?? null, input.projectId ?? null, input.source === "schedule" ? "schedule" : "chat", input.providerId,
+          input.modelId?.trim() || null, inputTokens, outputTokens, thoughtTokens, cachedTokens,
+          totalTokens, Number(reported), contextUsed, contextSize, costAmount, costCurrency,
+          cumulativeSession, cumulativeSession ? reportedCost : null, durationMs, createdAt
+        );
+      return id;
+    });
   }
 
   getUsageStats(range: UsageRange, projectId?: string | null): UsageStatsSummary {
@@ -1175,6 +1222,7 @@ export class VeloomDatabase {
       .prepare(
         `SELECT id, session_id, project_id, source, provider_id, model_id,
                 input_tokens, output_tokens, thought_tokens, cached_tokens, total_tokens,
+                COALESCE(tokens_reported, total_tokens > 0 OR input_tokens > 0 OR output_tokens > 0) AS tokens_reported,
                 context_used, context_size, cost_amount, cost_currency, duration_ms, created_at
          FROM usage_events
          ${whereClause}
@@ -1193,14 +1241,13 @@ export class VeloomDatabase {
       totalTokens: 0,
       maxContextUsed: 0,
       maxContextSize: 0,
-      costAmount: 0,
-      costCurrency: null as string | null,
+      ...emptyUsageRollup(),
       avgDurationMs: 0,
     };
     const cliOnlyTotals = {
       turns: 0,
       totalTokens: 0,
-      costAmount: 0,
+      ...emptyUsageRollup(),
     };
     let totalDurationMs = 0;
 
@@ -1221,7 +1268,7 @@ export class VeloomDatabase {
           totalTokens: 0,
           inputTokens: 0,
           outputTokens: 0,
-          costAmount: 0,
+          ...emptyUsageRollup(),
         });
       }
     }
@@ -1238,8 +1285,9 @@ export class VeloomDatabase {
       const totalTokens = Number(r.total_tokens ?? 0);
       const contextUsed = Number(r.context_used ?? 0);
       const contextSize = Number(r.context_size ?? 0);
-      const costAmount = r.cost_amount != null ? Number(r.cost_amount) : 0;
-      const costCurrency = r.cost_currency ? String(r.cost_currency) : null;
+      const reported = Boolean(r.tokens_reported);
+      const costAmount = r.cost_amount != null ? Number(r.cost_amount) : null;
+      const costCurrency = r.cost_currency ? String(r.cost_currency).toUpperCase() : null;
       const durationMs = Number(r.duration_ms ?? 0);
       const createdAt = String(r.created_at);
 
@@ -1255,16 +1303,13 @@ export class VeloomDatabase {
         totals.maxContextUsed = contextUsed;
         totals.maxContextSize = contextSize;
       }
-      if (costAmount > 0) {
-        totals.costAmount += costAmount;
-        if (!totals.costCurrency && costCurrency) totals.costCurrency = costCurrency;
-      }
+      addUsageReceipt(totals, reported, costAmount, costCurrency);
       totalDurationMs += durationMs;
 
       if (!isApi) {
         cliOnlyTotals.turns += 1;
         cliOnlyTotals.totalTokens += totalTokens;
-        cliOnlyTotals.costAmount += costAmount;
+        addUsageReceipt(cliOnlyTotals, reported, costAmount, costCurrency);
       }
 
       const pItem = providerMap.get(providerId) ?? {
@@ -1279,8 +1324,7 @@ export class VeloomDatabase {
         totalTokens: 0,
         maxContextUsed: 0,
         maxContextSize: 0,
-        costAmount: 0,
-        costCurrency: null,
+        ...emptyUsageRollup(),
         avgDurationMs: 0,
         lastUsedAt: null,
         _durationSum: 0,
@@ -1296,8 +1340,7 @@ export class VeloomDatabase {
         pItem.maxContextUsed = contextUsed;
         pItem.maxContextSize = contextSize;
       }
-      pItem.costAmount += costAmount;
-      if (!pItem.costCurrency && costCurrency) pItem.costCurrency = costCurrency;
+      addUsageReceipt(pItem, reported, costAmount, costCurrency);
       pItem._durationSum += durationMs;
       if (!pItem.lastUsedAt || createdAt > pItem.lastUsedAt) pItem.lastUsedAt = createdAt;
       providerMap.set(providerId, pItem);
@@ -1310,16 +1353,14 @@ export class VeloomDatabase {
         inputTokens: 0,
         outputTokens: 0,
         totalTokens: 0,
-        costAmount: 0,
-        costCurrency: null,
+        ...emptyUsageRollup(),
         lastUsedAt: null,
       };
       mItem.turns += 1;
       mItem.inputTokens += inputTokens;
       mItem.outputTokens += outputTokens;
       mItem.totalTokens += totalTokens;
-      mItem.costAmount += costAmount;
-      if (!mItem.costCurrency && costCurrency) mItem.costCurrency = costCurrency;
+      addUsageReceipt(mItem, reported, costAmount, costCurrency);
       if (!mItem.lastUsedAt || createdAt > mItem.lastUsedAt) mItem.lastUsedAt = createdAt;
       modelMap.set(mKey, mItem);
 
@@ -1332,14 +1373,14 @@ export class VeloomDatabase {
         totalTokens: 0,
         inputTokens: 0,
         outputTokens: 0,
-        costAmount: 0,
+        ...emptyUsageRollup(),
       };
       dItem.turns += 1;
       if (source === "schedule") dItem.scheduleRuns += 1;
       dItem.totalTokens += totalTokens;
       dItem.inputTokens += inputTokens;
       dItem.outputTokens += outputTokens;
-      dItem.costAmount += costAmount;
+      addUsageReceipt(dItem, reported, costAmount, costCurrency);
       dailyMap.set(dayKey, dItem);
     }
 
@@ -1415,6 +1456,7 @@ export class VeloomDatabase {
 
     const recentEvents = rows.slice(0, 30).map((r) => ({
       id: String(r.id),
+      tokensReported: Boolean(r.tokens_reported),
       source: (String(r.source) === "schedule" ? "schedule" : "chat") as UsageSource,
       providerId: String(r.provider_id) as ProviderId,
       modelId: r.model_id ? String(r.model_id) : null,

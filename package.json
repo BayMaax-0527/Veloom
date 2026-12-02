@@ -14,7 +14,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test:audit": "tsx --test scripts/audit-regression.test.ts",
+    "test:audit": "tsx --test scripts/*regression.test.ts",
     "build:backend": "tsx scripts/build.ts",
     "build:ui": "vite build --config packages/ui/vite.config.ts",
     "build": "npm run build:backend && npm run build:ui",

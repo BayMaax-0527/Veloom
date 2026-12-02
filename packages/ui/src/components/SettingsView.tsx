@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import {
   Activity,
@@ -375,7 +375,18 @@ export function SettingsView({
   const [draftApiTestResult, setDraftApiTestResult] = useState<ApiTestResult | null>(null);
   const [keychainEncrypted, setKeychainEncrypted] = useState<boolean>(false);
 
+  const pluginListVersion = useRef(0);
+  const probeConfigurations = useRef(new Map<string, string>());
+  const probeRequests = useRef(new Map<string, symbol>());
+
+  function publishPlugins(next: PluginManifest[]) {
+    pluginListVersion.current += 1;
+    setPlugins(next);
+    onPluginsChanged?.(next);
+  }
+
   async function refreshExtensions() {
+    const version = ++pluginListVersion.current;
     const [p, m, s, policy, apis, sec, registry] = await Promise.all([
       window.veloom.extensions.listPlugins(),
       window.veloom.extensions.listMcpServers(),
@@ -385,7 +396,7 @@ export function SettingsView({
       window.veloom.providers.getSecurityStatus(),
       window.veloom.loom.listProfiles(),
     ]);
-    setPlugins(p);
+    if (version === pluginListVersion.current) publishPlugins(p);
     setMcpServers(m);
     setSkills(s);
     setDingtalkRegistry(registry);
@@ -393,25 +404,6 @@ export function SettingsView({
     setPermissionPolicy(policy);
     setApiProfiles(apis);
     setKeychainEncrypted(Boolean(sec?.keychainEncrypted));
-    onPluginsChanged?.(p);
-
-    // Probe DingTalk & custom local CLI plugins asynchronously so Settings renders instantaneously
-    void window.veloom.extensions
-      .probeDingtalk()
-      .then(setDingtalkStatus)
-      .catch(() => {});
-
-    const cliTargets = p.filter((item) => item.cli?.command && item.id !== "veloom.connector.dingtalk");
-    if (cliTargets.length > 0) {
-      void Promise.all(
-        cliTargets.map(async (item) => [
-          item.id,
-          await window.veloom.extensions.probeCli(item.cli!.command, item.cli!.versionArgs),
-        ] as const)
-      )
-        .then((results) => setCliProbes((prev) => ({ ...prev, ...Object.fromEntries(results) })))
-        .catch(() => {});
-    }
   }
 
   useEffect(() => {
@@ -419,6 +411,38 @@ export function SettingsView({
       setNotice(error instanceof Error ? error.message : String(error))
     );
   }, [project?.path]);
+
+  useEffect(() => {
+    const next = new Map<string, string>();
+    const changed = new Set(probeConfigurations.current.keys());
+    for (const plugin of plugins) {
+      if (!plugin.cli?.command && plugin.id !== "veloom.connector.dingtalk") continue;
+      const signature = JSON.stringify([plugin.enabled, plugin.cli, plugin.settings?.cliCommand]);
+      next.set(plugin.id, signature);
+      if (signature === probeConfigurations.current.get(plugin.id)) changed.delete(plugin.id);
+      else changed.add(plugin.id);
+    }
+    probeConfigurations.current = next;
+    if (!changed.size) return;
+    for (const id of changed) probeRequests.current.delete(id);
+    setCliProbes((prior) => Object.fromEntries(Object.entries(prior).filter(([id]) => !changed.has(id))));
+    setProbingCliId((id) => id && changed.has(id) ? null : id);
+    if (changed.has("veloom.connector.dingtalk")) {
+      setDingtalkStatus(null);
+      setCheckingDingtalk(false);
+    }
+    for (const plugin of plugins) {
+      if (!plugin.enabled || !changed.has(plugin.id)) continue;
+      if (plugin.id === "veloom.connector.dingtalk") void checkDingtalk(undefined, true);
+      else if (plugin.cli?.command) void handleProbeCliPlugin(plugin, true);
+    }
+  }, [plugins]);
+
+  useEffect(() => () => {
+    probeRequests.current.clear();
+    probeConfigurations.current.clear();
+    pluginListVersion.current += 1;
+  }, []);
 
   function toggleCardExpanded(id: string) {
     setExpandedCards((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -688,10 +712,9 @@ export function SettingsView({
       instructions: cliInstructions.trim(),
     });
     if (res.ok && res.plugins) {
-      setPlugins(res.plugins);
-      onPluginsChanged?.(res.plugins);
+      publishPlugins(res.plugins);
       setSkills(await window.veloom.extensions.listSkills(project?.path));
-      setNotice(`已创建并启用本机 CLI 插件「${cliName.trim()}」。`);
+      setNotice(`已创建本机 CLI 插件「${cliName.trim()}」。`);
       setCliName("");
       setCliCommand("");
       setCliVersionArgs("--version");
@@ -715,17 +738,26 @@ export function SettingsView({
     }
   }
 
-  async function handleProbeCliPlugin(plugin: PluginManifest) {
+  async function handleProbeCliPlugin(plugin: PluginManifest, automatic = false) {
     if (!plugin.cli?.command) return;
-    setProbingCliId(plugin.id);
+    const request = Symbol();
+    probeRequests.current.set(plugin.id, request);
+    if (!automatic) setProbingCliId(plugin.id);
     try {
       const result = await window.veloom.extensions.probeCli(
-        plugin.cli.command,
-        plugin.cli.versionArgs
+        plugin.cli.command, plugin.cli.versionArgs, automatic ? plugin.id : undefined
       );
-      setCliProbes((prev) => ({ ...prev, [plugin.id]: result }));
+      if (result && probeRequests.current.get(plugin.id) === request) {
+        setCliProbes((prev) => ({ ...prev, [plugin.id]: result }));
+      }
+    } catch (error) {
+      if (!automatic && probeRequests.current.get(plugin.id) === request) {
+        setNotice(error instanceof Error ? error.message : String(error));
+      }
     } finally {
-      setProbingCliId(null);
+      if (!automatic && probeRequests.current.get(plugin.id) === request) {
+        setProbingCliId((id) => id === plugin.id ? null : id);
+      }
     }
   }
 
@@ -733,8 +765,7 @@ export function SettingsView({
     setNotice(null);
     const res = await window.veloom.extensions.importSmartPluginFolder();
     if (res.ok && res.plugins) {
-      setPlugins(res.plugins);
-      onPluginsChanged?.(res.plugins);
+      publishPlugins(res.plugins);
       setSkills(await window.veloom.extensions.listSkills(project?.path));
       setMcpServers(await window.veloom.extensions.listMcpServers());
       setNotice(
@@ -749,8 +780,7 @@ export function SettingsView({
 
   async function handleTogglePlugin(pluginId: string, checked: boolean) {
     const updated = await window.veloom.extensions.togglePlugin(pluginId, checked);
-    setPlugins(updated);
-    onPluginsChanged?.(updated);
+    publishPlugins(updated);
     const [nextSkills, nextServers] = await Promise.all([
       window.veloom.extensions.listSkills(project?.path),
       window.veloom.extensions.listMcpServers(),
@@ -765,8 +795,7 @@ export function SettingsView({
     }
     const res = await window.veloom.extensions.deletePlugin(plugin.id);
     if (res.ok && res.plugins) {
-      setPlugins(res.plugins);
-      onPluginsChanged?.(res.plugins);
+      publishPlugins(res.plugins);
       const [nextSkills, nextServers] = await Promise.all([
         window.veloom.extensions.listSkills(project?.path),
         window.veloom.extensions.listMcpServers(),
@@ -785,14 +814,20 @@ export function SettingsView({
     : dingtalkModels[0]?.id;
   const loomEnabled = plugins.some((plugin) => plugin.id === "veloom.context-loom" && plugin.enabled);
 
-  async function checkDingtalk(profile?: string) {
+  async function checkDingtalk(profile?: string, automatic = false) {
+    const id = "veloom.connector.dingtalk";
+    const request = Symbol();
+    probeRequests.current.set(id, request);
     setCheckingDingtalk(true);
     try {
-      setDingtalkStatus(await window.veloom.extensions.probeDingtalk(profile));
+      const result = await window.veloom.extensions.probeDingtalk(profile, automatic);
+      if (probeRequests.current.get(id) === request) setDingtalkStatus(result);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : String(error));
+      if (!automatic && probeRequests.current.get(id) === request) {
+        setNotice(error instanceof Error ? error.message : String(error));
+      }
     } finally {
-      setCheckingDingtalk(false);
+      if (probeRequests.current.get(id) === request) setCheckingDingtalk(false);
     }
   }
 
@@ -2057,7 +2092,7 @@ export function SettingsView({
                         <span className="plugin-path-pill">
                           {dingtalkStatus?.installed
                             ? `${dingtalkStatus.cliPath}${dingtalkStatus.version ? ` (${dingtalkStatus.version})` : ""}`
-                            : "本机未找到 dws 命令，请先安装并登录钉钉 CLI"}
+                            : dingtalkStatus ? "本机未找到 dws 命令，请先安装并登录钉钉 CLI" : "尚未检测 dws"}
                         </span>
                         <button
                           type="button"

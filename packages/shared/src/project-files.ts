@@ -45,9 +45,9 @@ export interface TextFileSnapshot {
   revision: string;
 }
 
-function textBuffer(content: string): Buffer {
+function textBuffer(content: string, maxBytes: number): Buffer {
   const buffer = Buffer.from(content, "utf8");
-  if (buffer.length > MAX_EDITABLE_BYTES) throw new Error("文本超过 8 MiB 编辑上限");
+  if (buffer.length > maxBytes) throw new Error(`文本超过 ${maxBytes / (1024 * 1024)} MiB 编辑上限`);
   return buffer;
 }
 
@@ -59,12 +59,12 @@ function fileIdentity(info: Stats): string {
   return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
 }
 
-async function readSnapshot(filePath: string) {
+async function readSnapshot(filePath: string, maxBytes: number) {
   const file = await open(filePath, constants.O_RDONLY | noFollow | constants.O_NONBLOCK);
   try {
     const info = await file.stat();
     if (!info.isFile()) throw new Error("只能编辑普通文件");
-    if (info.size > MAX_EDITABLE_BYTES) throw new Error("文件超过 8 MiB 编辑上限，请使用外部编辑器");
+    if (info.size > maxBytes) throw new Error(`文件超过 ${maxBytes / (1024 * 1024)} MiB 编辑上限，请使用外部编辑器`);
     const buffer = Buffer.alloc(info.size);
     let offset = 0;
     while (offset < buffer.length) {
@@ -85,13 +85,13 @@ async function readSnapshot(filePath: string) {
   }
 }
 
-export async function readEditableText(filePath: string): Promise<TextFileSnapshot> {
-  const { content, size, revision } = await readSnapshot(filePath);
+export async function readEditableText(filePath: string, maxBytes = MAX_EDITABLE_BYTES): Promise<TextFileSnapshot> {
+  const { content, size, revision } = await readSnapshot(filePath, maxBytes);
   return { content, size, revision };
 }
 
-export async function createTextFile(filePath: string, content: string): Promise<string> {
-  const data = textBuffer(content);
+export async function createTextFile(filePath: string, content: string, maxBytes = MAX_EDITABLE_BYTES): Promise<string> {
+  const data = textBuffer(content, maxBytes);
   const handle = await open(filePath, "wx");
   try {
     await handle.writeFile(data);
@@ -106,13 +106,15 @@ export async function createTextFile(filePath: string, content: string): Promise
   return revisionOf(data);
 }
 
-export async function saveEditableText(rootPath: string, filePath: string, content: string, expectedRevision: string): Promise<string> {
+export async function saveEditableText(
+  rootPath: string, filePath: string, content: string, expectedRevision: string, maxBytes = MAX_EDITABLE_BYTES
+): Promise<string> {
   if (!expectedRevision) throw new Error("缺少文件版本，请重新读取后保存");
   const target = await resolveProjectPath(rootPath, filePath);
-  const current = await readSnapshot(target);
+  const current = await readSnapshot(target, maxBytes);
   const conflict = "磁盘文件已变更，请核对最新内容后再保存";
   if (current.revision !== expectedRevision) throw new Error(conflict);
-  const bytes = textBuffer(content);
+  const bytes = textBuffer(content, maxBytes);
   const revision = revisionOf(bytes);
   if (current.revision === revision) return revision;
   const temp = join(dirname(target), `.veloom-save-${randomUUID()}`);
@@ -143,9 +145,9 @@ export async function renameProjectItem(rootPath: string, sourcePath: string, ne
   const destination = join(parent, cleaned);
   if (source === destination) return source;
 
-  const oldInfo = lstatSync(source);
   const newInfo = lstatSync(destination, { throwIfNoEntry: false });
   if (newInfo) {
+    const oldInfo = lstatSync(source);
     const sameEntry = oldInfo.dev === newInfo.dev && oldInfo.ino === newInfo.ino;
     const oldName = basename(source).normalize("NFC");
     const newSpelling = cleaned.normalize("NFC");
@@ -156,6 +158,13 @@ export async function renameProjectItem(rootPath: string, sourcePath: string, ne
     return destination;
   }
 
+  moveProjectEntryExclusive(source, destination);
+  return destination;
+}
+
+// Callers validate both parents before entering this synchronous no-overwrite operation.
+export function moveProjectEntryExclusive(source: string, destination: string): void {
+  const oldInfo = lstatSync(source);
   if (oldInfo.isDirectory()) {
     // Reserve the destination exclusively before replacing our own empty directory.
     mkdirSync(destination);
@@ -175,7 +184,6 @@ export async function renameProjectItem(rootPath: string, sourcePath: string, ne
       throw error;
     }
   } else {
-    throw new Error("只支持重命名普通文件和目录");
+    throw new Error("仅支持移动或重命名普通文件和目录");
   }
-  return destination;
 }

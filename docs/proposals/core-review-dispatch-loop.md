@@ -45,10 +45,13 @@ Veloom 要反转这个方向：
 
 ### 2.3 发布回执（`dispatch_receipts`）
 - `id` / `actionItemId` / `pluginId` / `actionName`
+- `dispatchAttemptId` 在发起调用前持久化，绑定 `actionItemId`、插件、实际接收对象和用户批准的草稿版本。修改目标或正文须重新核对授权。
 - `approvedAt`: 用户点击明示授权的时间戳
-- `executedAt` / `status`: `"succeeded" | "failed"`
+- `executedAt` / `status`: `"succeeded" | "failed" | "unknown"`
 - `externalReceiptId`: 外部插件返回的真实回执（如钉钉消息 ID / 创建的待办 ID / 本地文件新 revision）
 - `loomBackfillNote`: 反哺写回脉络的专题路径
+
+调用已发出但连接中断，或应用在回执落库前退出时，恢复为 `unknown`。支持服务端幂等键的插件沿用同一 `dispatchAttemptId` 核对或重试。其余插件先查询原途径；无法确定是否已送达时，卡片保留待核对状态，由用户查看原件后决定是否重新发送。已取得的回执可单独重试写入脉络。
 
 ---
 

@@ -46,6 +46,7 @@ type RightTabItem =
   | {
       id: string;
       kind: "loom_note";
+      loomId: string;
       title: string;
       relativePath: string;
       dirty?: boolean;
@@ -59,7 +60,7 @@ interface RightWorkbenchPaneProps {
   loomProfileId?: string | null;
   loomOverview?: LoomOverview | null;
   onRefreshLoom?: () => Promise<void> | void;
-  onOpenLoomView?: (relativePath?: string) => void;
+  onOpenLoomView?: (relativePath?: string, loomId?: string) => void;
   requestedFilePath?: string | null;
   onConsumeRequestedFile?: () => void;
   requestedWebUrl?: string | null;
@@ -161,26 +162,29 @@ function LoomNoteRightTab({
   onOpenCatalog,
   onAskAiForSelection,
 }: LoomNoteRightTabProps) {
-  const [content, setContent] = useState("");
+  const [document, setDocument] = useState<{path: string; content: string; revision: string} | null>(null);
+  const readRequest = useRef(0);
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
 
   const loadNote = useCallback(async () => {
+    const request = ++readRequest.current;
     setLoading(true);
     setErrorText(null);
     try {
       const res = await window.veloom.loom.readFile(relativePath, loomProfileId ?? undefined);
-      setContent(res.content);
+      if (request === readRequest.current) setDocument(res);
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
+      if (request === readRequest.current) setErrorText(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (request === readRequest.current) setLoading(false);
     }
   }, [relativePath, loomProfileId]);
 
   useEffect(() => {
     void loadNote();
+    return () => { readRequest.current++; };
   }, [loadNote]);
 
   return (
@@ -213,7 +217,7 @@ function LoomNoteRightTab({
             type="button"
             className="icon-btn-sm"
             title="重新读取脉络笔记"
-            onClick={() => void loadNote()}
+            onClick={() => { if (!dirty || window.confirm("重新读取会放弃未保存的修改，继续吗？")) void loadNote(); }}
           >
             <RefreshCw size={13} />
           </button>
@@ -223,19 +227,21 @@ function LoomNoteRightTab({
       <div className="dp-body">
         {loading ? (
           <div className="dp-placeholder">正在读取脉络笔记…</div>
-        ) : errorText ? (
+        ) : errorText || !document ? (
           <div className="dp-placeholder">读取失败：{errorText}</div>
         ) : (
           <MarkdownEditor
             key={`loom:${loomProfileId ?? "default"}:${relativePath}`}
-            value={content}
+            value={document.content}
             documentTitle={title}
             isMarkdown
             compact
             initialMode="preview"
             onSave={async (nextContent) => {
-              await window.veloom.loom.saveFile(relativePath, nextContent, loomProfileId ?? undefined);
-              setContent(nextContent);
+              const request = readRequest.current;
+              const saved = await window.veloom.loom.saveFile(document.path, nextContent, loomProfileId ?? undefined, document.revision);
+              if (request !== readRequest.current) return;
+              setDocument({ ...document, content: nextContent, revision: saved.revision });
               await onSaved?.();
             }}
             onDirtyChange={(nextDirty) => {
@@ -390,7 +396,8 @@ export function RightWorkbenchPane({
 
   const openLoomFileInTab = useCallback(
     (relativePath: string, title?: string, replaceGuideId?: string) => {
-      const tabId = `loom:${relativePath}`;
+      if (!loomProfileId) return;
+      const tabId = JSON.stringify(["loom", loomProfileId, relativePath]);
       const cleanTitle = title || relativePath.replace(/^notes\//, "");
       setTabs((prev) => {
         const existing = prev.find((t) => t.id === tabId);
@@ -401,6 +408,7 @@ export function RightWorkbenchPane({
         const nextTab: RightTabItem = {
           id: tabId,
           kind: "loom_note",
+          loomId: loomProfileId,
           title: cleanTitle,
           relativePath,
           dirty: false,
@@ -412,7 +420,7 @@ export function RightWorkbenchPane({
         return [...prev, nextTab];
       });
     },
-    []
+    [loomProfileId]
   );
 
   const openFileInTab = useCallback(
@@ -563,7 +571,7 @@ export function RightWorkbenchPane({
   const pendingDrafts = drafts.filter((d) => d.status === "pending");
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const activePreviewPath = activeTab?.kind === "preview" ? activeTab.entry.path : null;
-  const activeLoomRelPath = activeTab?.kind === "loom_note" ? activeTab.relativePath : null;
+  const activeLoomRelPath = activeTab?.kind === "loom_note" && activeTab.loomId === loomProfileId ? activeTab.relativePath : null;
   const externalDrafts = pendingDrafts.filter(
     (d) => !activePreviewPath || d.filePath !== activePreviewPath
   );
@@ -917,7 +925,7 @@ export function RightWorkbenchPane({
                   key={tab.id}
                   relativePath={tab.relativePath}
                   title={tab.title}
-                  loomProfileId={loomProfileId}
+                  loomProfileId={tab.loomId}
                   active={activeTabId === tab.id}
                   onDirtyChange={(dirty) => {
                     setTabs((prev) =>
@@ -926,8 +934,8 @@ export function RightWorkbenchPane({
                       )
                     );
                   }}
-                  onSaved={onRefreshLoom}
-                  onOpenLoomView={onOpenLoomView}
+                  onSaved={tab.loomId === loomProfileId ? onRefreshLoom : undefined}
+                  onOpenLoomView={onOpenLoomView ? (relPath) => onOpenLoomView(relPath, tab.loomId) : undefined}
                   onOpenCatalog={() => openOrFocusCatalog()}
                   onAskAiForSelection={onAskAiForSelection}
                 />

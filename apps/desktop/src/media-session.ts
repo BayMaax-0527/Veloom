@@ -2,8 +2,9 @@ import { createReadStream, existsSync, lstatSync, mkdirSync, realpathSync } from
 import { stat } from "node:fs/promises";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
-import { BrowserWindow, protocol, session, shell, type WebContents } from "electron";
+import { BrowserWindow, protocol, session, shell, webContents, type WebContents } from "electron";
 import {
+  findMediaPortalById,
   isImageMediaExt,
   isVideoMediaExt,
   MEDIA_ARCHIVE_SUBDIRS,
@@ -137,7 +138,8 @@ export function sanitizeDownloadFilename(
 export function resolveSyncMediaArchiveTarget(
   projectRoot: string,
   kind: MediaPortalKind,
-  filename: string
+  filename: string,
+  reserved?: ReadonlySet<string>
 ): { fullPath: string; relativePath: string } | null {
   try {
     const root = resolve(projectRoot);
@@ -164,7 +166,7 @@ export function resolveSyncMediaArchiveTarget(
     const stem = ext ? filename.slice(0, -ext.length) : filename;
     let candidate = join(current, filename);
     let suffix = 1;
-    while (lstatSync(candidate, { throwIfNoEntry: false }) !== undefined) {
+    while (reserved?.has(reservationKey(candidate)) || lstatSync(candidate, { throwIfNoEntry: false }) !== undefined) {
       candidate = join(current, `${stem}-${suffix}${ext}`);
       suffix += 1;
     }
@@ -285,8 +287,48 @@ export function registerVeloomMediaProtocol(params: {
 
 let mediaSessionConfigured = false;
 
+function reservationKey(filePath: string): string {
+  // Overlapping downloads must also be distinct on case-insensitive and Unicode-normalizing volumes.
+  return filePath.normalize("NFC").toLowerCase();
+}
+
+interface GuestMediaContext {
+  projectRoot: string | null;
+  kind: MediaPortalKind;
+  providerId: string;
+  providerLabel: string;
+}
+
+const guestMediaContexts = new WeakMap<WebContents, GuestMediaContext>();
+
+export function bindMediaPortalGuest(
+  host: WebContents,
+  binding: MediaPortalContextPayload,
+  registeredRoot: (projectRoot: string) => string
+): boolean {
+  if (!binding || !Number.isSafeInteger(binding.guestId)) return false;
+  const guest = webContents.fromId(binding.guestId);
+  const provider = findMediaPortalById(binding.providerId);
+  if (!guest || !provider || guest.hostWebContents !== host || guest.getType() !== "webview" ||
+      guest.session !== session.fromPartition(MEDIA_PORTAL_PARTITION)) return false;
+  if (binding.projectRoot !== null && (typeof binding.projectRoot !== "string" || !binding.projectRoot)) return false;
+  const projectRoot = binding.projectRoot === null ? null : registeredRoot(binding.projectRoot);
+  const previous = guestMediaContexts.get(guest);
+  if (previous) return previous.projectRoot === projectRoot && previous.providerId === provider.id;
+  guestMediaContexts.set(guest, { projectRoot, providerId: provider.id, providerLabel: provider.name, kind: provider.kind });
+  return true;
+}
+
+function inheritPopupContext(parent: WebContents): void {
+  parent.on("did-create-window", (childWindow) => {
+    const context = guestMediaContexts.get(parent);
+    if (!context) return;
+    guestMediaContexts.set(childWindow.webContents, context);
+    inheritPopupContext(childWindow.webContents);
+  });
+}
+
 export function configureMediaPortalSession(params: {
-  getContext: () => MediaPortalContextPayload;
   registeredRoot: (projectRoot: string) => string;
   onDownloadCompleted: (notice: MediaDownloadNotice) => void;
   onFileChanged: (filePath: string) => void;
@@ -297,22 +339,25 @@ export function configureMediaPortalSession(params: {
 
   if (!mediaSessionConfigured) {
     mediaSessionConfigured = true;
-    mediaSession.on("will-download", (_event, item) => {
-      const ctx = params.getContext();
+    const reserved = new Set<string>();
+    mediaSession.on("will-download", (_event, item, source) => {
+      const ctx = guestMediaContexts.get(source);
+      if (!ctx) return;
       const mimeType = item.getMimeType() || "";
       const mediaKind = classifyDownloadMediaKind(item.getFilename(), mimeType, ctx.kind);
       const safeName = sanitizeDownloadFilename(item.getFilename(), mimeType, mediaKind);
 
       let targetRelPath: string | null = null;
-      let archivedToProject = false;
+      let reservation: string | null = null;
       if (ctx.projectRoot) {
         try {
           const validRoot = params.registeredRoot(ctx.projectRoot);
-          const resolved = resolveSyncMediaArchiveTarget(validRoot, mediaKind, safeName);
+          const resolved = resolveSyncMediaArchiveTarget(validRoot, mediaKind, safeName, reserved);
           if (resolved) {
             item.setSavePath(resolved.fullPath);
+            reservation = reservationKey(resolved.fullPath);
+            reserved.add(reservation);
             targetRelPath = resolved.relativePath;
-            archivedToProject = true;
           }
         } catch {
           // Project root not registered; fall back to Electron default save dialog
@@ -320,10 +365,12 @@ export function configureMediaPortalSession(params: {
       }
 
       item.once("done", (_doneEvent, state) => {
+        if (reservation !== null) reserved.delete(reservation);
         if (state !== "completed") return;
         const savedPath = item.getSavePath();
         if (!savedPath) return;
         params.onDownloadCompleted({
+          projectRoot: ctx.projectRoot,
           filePath: savedPath,
           relativePath: targetRelPath,
           fileName: basename(savedPath),
@@ -331,9 +378,9 @@ export function configureMediaPortalSession(params: {
           providerId: ctx.providerId,
           providerLabel: ctx.providerLabel,
           size: item.getReceivedBytes() || item.getTotalBytes() || 0,
-          archivedToProject,
+          archivedToProject: targetRelPath !== null,
         });
-        if (archivedToProject) {
+        if (targetRelPath !== null) {
           params.onFileChanged(savedPath);
         }
       });
@@ -350,6 +397,7 @@ export function attachMediaPortalGuestHandlers(params: {
 }): void {
   const { guest, chromeUserAgent, getParentWindow } = params;
   guest.setUserAgent(chromeUserAgent);
+  inheritPopupContext(guest);
 
   guest.setWindowOpenHandler(({ url, disposition }) => {
     if (shouldAllowMediaAuthPopup(url, disposition)) {

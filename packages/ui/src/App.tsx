@@ -40,6 +40,7 @@ import {
   MEDIA_PORTAL_PROVIDERS,
   type MediaDownloadNotice,
   type MediaPortalKind,
+  type MountedMediaPortal,
 } from "../../shared/src/media-portals.js";
 import { applyStreamEventToBlocks, getRenderableBlocks } from "../../shared/src/timeline.js";
 import type {
@@ -51,6 +52,7 @@ import type {
   FileEntry,
   GlobalSearchItem,
   LoomOverview,
+  LoomNoteMetadataUpdate,
   LoomRegistryState,
   MessageRecord,
   PermissionRequestPayload,
@@ -230,9 +232,13 @@ export function App() {
   const [loomRegistry, setLoomRegistry] = useState<LoomRegistryState>({ activeLoomId: null, looms: [] });
   const [loomOverview, setLoomOverview] = useState<LoomOverview | null>(null);
   const [loomSelectedFile, setLoomSelectedFile] = useState<string>(LOOM_OVERVIEW_PATH);
-  const [loomFileContent, setLoomFileContent] = useState<string>("");
+  const [loomDocument, setLoomDocument] = useState<{ path: string; content: string; revision: string } | null>(null);
+  const [loomReadError, setLoomReadError] = useState<string | null>(null);
+  const loomSelection = useRef<{ loomId: string; file: string } | null>(null);
+  const loomProfileRequest = useRef(0);
   const [loomEditorMode, setLoomEditorMode] = useState<MarkdownEditorMode>("preview");
   const loomDirtyRef = useRef(false);
+  const displayedLoomSelection = loomSelection.current;
   const [requestedFilePath, setRequestedFilePath] = useState<string | null>(null);
   const [requestedWebUrl, setRequestedWebUrl] = useState<string | null>(null);
   const [requestedSpaceFilePath, setRequestedSpaceFilePath] = useState<string | null>(null);
@@ -247,13 +253,14 @@ export function App() {
   const [selectedPresetByProvider, setSelectedPresetByProvider] = useState<Record<string, string>>(() =>
     Object.fromEntries(MEDIA_PORTAL_PROVIDERS.map((p) => [p.id, p.presets[0]?.id ?? ""]))
   );
-  const [mountedPortalIds, setMountedPortalIds] = useState<string[]>([]);
+  const [mountedPortals, setMountedPortals] = useState<MountedMediaPortal[]>([]);
+  const [mediaSessionGeneration, setMediaSessionGeneration] = useState(0);
   const [loadingPortalIds, setLoadingPortalIds] = useState<string[]>([]);
-  const [mediaAssets, setMediaAssets] = useState<{ image: FileEntry[]; video: FileEntry[] }>({
+  const [assetList, setMediaAssets] = useState<{ root?: string; image: FileEntry[]; video: FileEntry[] }>({
     image: [],
     video: [],
   });
-  const [previewMediaAsset, setPreviewMediaAsset] = useState<FileEntry | null>(null);
+  const [assetPreview, setAssetPreview] = useState<{ root?: string; entry: FileEntry } | null>(null);
   const [recentMediaDownload, setRecentMediaDownload] = useState<MediaDownloadNotice | null>(null);
   const mediaWorkbenchRef = useRef<MediaStudioWorkbenchHandle | null>(null);
   const mediaDownloadToastTimerRef = useRef<number | null>(null);
@@ -373,29 +380,53 @@ export function App() {
     })();
   }, []);
 
-  const loadLoomData = async (loomId?: string, fileToOpen?: string, mode: MarkdownEditorMode = "preview") => {
-    const ov = await window.veloom.loom.init(loomId);
-    setLoomOverview(ov);
-    const targetFile = fileToOpen ?? LOOM_OVERVIEW_PATH;
-    setLoomSelectedFile(targetFile);
+  function beginLoomSelection(loomId: string, file: string, mode: MarkdownEditorMode) {
+    const selection = { loomId, file };
+    if (loomSelection.current?.loomId !== loomId) setLoomOverview(null);
+    loomSelection.current = selection;
+    loomDirtyRef.current = false;
+    setLoomSelectedFile(file);
     setLoomEditorMode(mode);
-    if (targetFile === LOOM_OVERVIEW_PATH) {
-      setLoomFileContent("");
-      return;
-    }
+    setLoomDocument(null);
+    setLoomReadError(null);
+    return selection;
+  }
+
+  async function openLoomFile(loomId: string | undefined, file: string, mode: MarkdownEditorMode, overview?: Promise<LoomOverview> | LoomOverview) {
+    if (!loomId) return;
+    const selection = beginLoomSelection(loomId, file, mode);
     try {
-      const res = await window.veloom.loom.readFile(targetFile, loomId);
-      setLoomFileContent(res.content);
-    } catch {
-      const fallback = await window.veloom.loom.readFile("SUMMARY.md", loomId);
-      setLoomSelectedFile("SUMMARY.md");
-      setLoomFileContent(fallback.content);
+      const [nextOverview, snapshot] = await Promise.all([
+        overview ?? (file === LOOM_OVERVIEW_PATH ? window.veloom.loom.getOverview(loomId) : null),
+        file === LOOM_OVERVIEW_PATH ? null : window.veloom.loom.readFile(file, loomId),
+      ]);
+      if (loomSelection.current !== selection) return;
+      if (nextOverview) setLoomOverview(nextOverview);
+      setLoomDocument(snapshot);
+    } catch (error) {
+      if (loomSelection.current === selection) setLoomReadError(error instanceof Error ? error.message : String(error));
     }
-  };
+  }
+
+  async function loadLoomData(loomId?: string, file = LOOM_OVERVIEW_PATH, mode: MarkdownEditorMode = "preview") {
+    if (loomId) await openLoomFile(loomId, file, mode, window.veloom.loom.init(loomId));
+  }
+
+  async function refreshLoomOverview() {
+    const selection = loomSelection.current;
+    if (!selection) return;
+    const overview = await window.veloom.loom.getOverview(selection.loomId);
+    if (loomSelection.current === selection) setLoomOverview(overview);
+  }
 
   useEffect(() => {
-    if (!loomEnabled) return;
-    void loadLoomData(loomRegistry.activeLoomId ?? undefined, LOOM_OVERVIEW_PATH);
+    if (!loomEnabled) {
+      loomSelection.current = null;
+      setLoomOverview(null);
+      setLoomDocument(null);
+    } else if (loomRegistry.activeLoomId && loomRegistry.activeLoomId !== loomSelection.current?.loomId) {
+      void loadLoomData(loomRegistry.activeLoomId);
+    }
   }, [loomEnabled, loomRegistry.activeLoomId]);
 
   useEffect(() => {
@@ -415,6 +446,15 @@ export function App() {
   const activeProjectPath = activeProject?.path;
   const activeProjectPathRef = useRef(activeProjectPath);
   activeProjectPathRef.current = activeProjectPath;
+  const mediaAssets = assetList.root === activeProjectPath ? assetList : { image: [], video: [] };
+  const previewMediaAsset = assetPreview && assetPreview.root === activeProjectPath ? assetPreview.entry : null;
+  const setPreviewMediaAsset = (entry: FileEntry | null) => setAssetPreview(entry ? { root: activeProjectPath, entry } : null);
+  const portalProject = activeProjectPath ?? null;
+  const mountedPortalIds = mountedPortals.filter((portal) => portal.projectRoot === portalProject).map((portal) => portal.providerId);
+  const wakePortal = useCallback((providerId: string) => {
+    setMountedPortals((previous) => previous.some((portal) => portal.projectRoot === portalProject && portal.providerId === providerId)
+      ? previous : [...previous, { projectRoot: portalProject, providerId }]);
+  }, [portalProject]);
   useEffect(() => {
     setDrafts([]);
     if (activeProjectPath) void refreshDrafts().catch((error) => setErrorText(String(error)));
@@ -454,6 +494,7 @@ export function App() {
     }
     try {
       const files = await window.veloom.files.listProjectFiles(root, false);
+      if (activeProjectPathRef.current !== root) return;
       const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
       const sortAssets = (list: FileEntry[], preferredPrefix: string) =>
         [...list].sort((a, b) => {
@@ -463,6 +504,7 @@ export function App() {
           return collator.compare(a.name, b.name);
         });
       setMediaAssets({
+        root,
         image: sortAssets(
           files.filter((f) => isImageMediaExt(f.ext)),
           MEDIA_ARCHIVE_SUBDIRS.image
@@ -473,7 +515,7 @@ export function App() {
         ),
       });
     } catch {
-      setMediaAssets({ image: [], video: [] });
+      if (activeProjectPathRef.current === root) setMediaAssets({ root, image: [], video: [] });
     }
   }, [activeProject?.path]);
 
@@ -490,15 +532,8 @@ export function App() {
   }, [fileChangedSignal?.seq, fileChangedSignal?.filePath, activeProject?.path, refreshProjectMediaAssets]);
 
   useEffect(() => {
-    void window.veloom.media
-      .setPortalContext({
-        projectRoot: activeProject?.path ?? null,
-        kind: activeMediaKind,
-        providerId: activeMediaProvider.id,
-        providerLabel: activeMediaProvider.name,
-      })
-      .catch(() => {});
-  }, [activeProject?.path, activeMediaKind, activeMediaProvider.id, activeMediaProvider.name]);
+    if (isMediaTab) wakePortal(activeMediaProvider.id);
+  }, [isMediaTab, activeMediaProvider.id, wakePortal]);
 
   useEffect(() => {
     return () => {
@@ -604,10 +639,7 @@ export function App() {
       if (ev.type === "schedule_run_updated") {
         setLatestScheduleRun({ taskId: ev.taskId, run: ev.run });
         if (ev.run.status === "succeeded") {
-          void window.veloom.loom
-            .getOverview()
-            .then((ov) => setLoomOverview(ov))
-            .catch(() => {});
+          void refreshLoomOverview().catch(() => {});
         }
         return;
       }
@@ -645,6 +677,7 @@ export function App() {
       }
 
       if (ev.type === "media_downloaded") {
+        if (ev.download.projectRoot !== (activeProjectPathRef.current ?? null)) return;
         setRecentMediaDownload(ev.download);
         if (mediaDownloadToastTimerRef.current !== null) {
           window.clearTimeout(mediaDownloadToastTimerRef.current);
@@ -1074,14 +1107,7 @@ export function App() {
     }
     if (item.kind === "loom_note") {
       setNavTab("loom");
-      setLoomSelectedFile(item.targetId);
-      setLoomEditorMode("preview");
-      try {
-        const res = await window.veloom.loom.readFile(item.targetId, activeLoomProfile?.id);
-        setLoomFileContent(res.content);
-      } catch {
-        // ignore read error
-      }
+      await handleSelectLoomFile(item.targetId);
     }
   }
 
@@ -1148,63 +1174,56 @@ export function App() {
   }
 
   async function handleSelectLoomFile(relPath: string, mode: MarkdownEditorMode = "preview") {
-    if (relPath !== loomSelectedFile && !confirmDiscardLoomDirty()) return;
-    setLoomSelectedFile(relPath);
-    setLoomEditorMode(mode);
-    if (relPath === LOOM_OVERVIEW_PATH) {
-      setLoomFileContent("");
-      const ov = await window.veloom.loom.getOverview(activeLoomProfile?.id);
-      setLoomOverview(ov);
-      return;
-    }
-    try {
-      const res = await window.veloom.loom.readFile(relPath, activeLoomProfile?.id);
-      setLoomFileContent(res.content);
-    } catch {
-      setLoomFileContent("");
-    }
+    if (loomSelection.current?.loomId !== activeLoomProfile?.id || !confirmDiscardLoomDirty()) return;
+    await openLoomFile(activeLoomProfile?.id, relPath, mode);
   }
 
-  async function handleSelectLoom(loomId: string) {
+  async function handleSelectLoom(loomId: string, file = LOOM_OVERVIEW_PATH) {
     if (!confirmDiscardLoomDirty()) return;
-    const res = await window.veloom.loom.selectActiveProfile(loomId);
-    setLoomRegistry(res.registry);
-    setLoomOverview(res.overview);
-    setLoomSelectedFile(LOOM_OVERVIEW_PATH);
-    setLoomEditorMode("preview");
-    setLoomFileContent("");
+    const request = ++loomProfileRequest.current;
+    const selection = beginLoomSelection(loomId, file, "preview");
+    try {
+      const res = await window.veloom.loom.selectActiveProfile(loomId);
+      if (request !== loomProfileRequest.current) return;
+      setLoomRegistry(res.registry);
+      if (loomSelection.current === selection) await openLoomFile(loomId, file, "preview", res.overview);
+    } catch (error) {
+      if (loomSelection.current === selection) setLoomReadError(error instanceof Error ? error.message : String(error));
+    }
   }
 
   async function handleRebuildLoomIndex() {
-    const updated = await window.veloom.loom.rebuildIndex(activeLoomProfile?.id);
-    setLoomOverview(updated);
-    if (loomSelectedFile === "INDEX.md") {
-      const res = await window.veloom.loom.readFile("INDEX.md", activeLoomProfile?.id);
-      setLoomFileContent(res.content);
-    }
+    const selection = loomSelection.current;
+    if (!selection || (selection.file === "INDEX.md" && !confirmDiscardLoomDirty())) return;
+    const overview = await window.veloom.loom.rebuildIndex(selection.loomId);
+    if (loomSelection.current !== selection) return;
+    if (selection.file === "INDEX.md") await openLoomFile(selection.loomId, selection.file, loomEditorMode, overview);
+    else setLoomOverview(overview);
   }
 
-  async function handleUpdateLoomNoteMeta(input: {
-    slug: string;
-    title: string;
-    tags: string[];
-    summary: string;
-  }) {
-    const currentText = loomFileContent;
-    const bodyWithoutFm = currentText.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, "");
-    const { overview: nextOv } = await window.veloom.loom.upsertNote(
-      {
-        slug: input.slug,
-        title: input.title,
-        tags: input.tags,
-        summary: input.summary,
-        content: bodyWithoutFm,
-      },
-      activeLoomProfile?.id
-    );
-    setLoomOverview(nextOv);
-    const refreshed = await window.veloom.loom.readFile(`notes/${input.slug}.md`, activeLoomProfile?.id);
-    setLoomFileContent(refreshed.content);
+  async function handleUpdateLoomNoteMeta(input: LoomNoteMetadataUpdate) {
+    const selection = loomSelection.current;
+    if (!selection || selection.file !== `notes/${input.slug}.md` || !loomDocument || loomDirtyRef.current) {
+      throw new Error("请先保存当前正文，再编辑专题元信息");
+    }
+    const { overview, file } = await window.veloom.loom.updateNoteMetadata(input, selection.loomId).catch(async (error) => {
+      if (loomSelection.current === selection) await refreshLoomOverview().catch(() => {});
+      throw error;
+    });
+    if (loomSelection.current !== selection) return;
+    setLoomOverview(overview);
+    if (!loomDirtyRef.current) setLoomDocument(file);
+  }
+
+  async function handleSaveLoomFile(content: string) {
+    const selection = loomSelection.current;
+    if (!selection || selection.file !== loomSelectedFile || selection.loomId !== activeLoomProfile?.id || !loomDocument) {
+      throw new Error("请先重新读取要保存的脉络文档");
+    }
+    const saved = await window.veloom.loom.saveFile(loomDocument.path, content, selection.loomId, loomDocument.revision);
+    if (loomSelection.current !== selection) return;
+    setLoomOverview(saved);
+    setLoomDocument({ path: loomDocument.path, content, revision: saved.revision });
   }
 
   async function handleLoomDrivePrompt(promptText: string, autoSend = false) {
@@ -1259,40 +1278,42 @@ export function App() {
   }
 
   async function handleCreateLoom(input: { name: string; description?: string; dir?: string }) {
+    if (!confirmDiscardLoomDirty()) return;
+    const request = ++loomProfileRequest.current;
     const res = await window.veloom.loom.createProfile(input);
-    setLoomRegistry(res.registry);
-    setLoomOverview(res.overview);
+    if (request !== loomProfileRequest.current) return;
     if (!loomEnabled) {
       const updated = await window.veloom.extensions.togglePlugin("veloom.context-loom", true);
+      if (request !== loomProfileRequest.current) return;
       setPlugins(updated);
     }
-    setLoomSelectedFile("SUMMARY.md");
-    setLoomEditorMode("split");
-    const fileRes = await window.veloom.loom.readFile("SUMMARY.md", res.profile.id);
-    setLoomFileContent(fileRes.content);
+    setLoomRegistry(res.registry);
+    await openLoomFile(res.profile.id, "SUMMARY.md", "split", res.overview);
   }
 
   async function handleRenameLoom(loomId: string, name: string, description?: string) {
+    const request = loomProfileRequest.current;
     const nextReg = await window.veloom.loom.renameProfile(loomId, name, description);
-    setLoomRegistry(nextReg);
+    if (request === loomProfileRequest.current) setLoomRegistry(nextReg);
   }
 
   async function handleRemoveLoom(loomId: string) {
+    if (!confirmDiscardLoomDirty()) return;
+    const request = ++loomProfileRequest.current;
     const nextReg = await window.veloom.loom.removeProfile(loomId);
+    if (request !== loomProfileRequest.current) return;
     setLoomRegistry(nextReg);
-    if (loomEnabled && nextReg.activeLoomId) {
-      await loadLoomData(nextReg.activeLoomId, "SUMMARY.md");
-    }
+    if (loomEnabled && nextReg.activeLoomId) await loadLoomData(nextReg.activeLoomId, "SUMMARY.md");
   }
 
   async function handlePickLoomDir() {
-    const res = await window.veloom.loom.pickDir(activeLoomProfile?.id);
-    if (res.ok) {
+    if (!confirmDiscardLoomDirty()) return;
+    const request = ++loomProfileRequest.current;
+    const loomId = activeLoomProfile?.id;
+    const res = await window.veloom.loom.pickDir(loomId);
+    if (res.ok && request === loomProfileRequest.current) {
       if (res.registry) setLoomRegistry(res.registry);
-      if (res.overview) setLoomOverview(res.overview);
-      const fileRes = await window.veloom.loom.readFile("SUMMARY.md", activeLoomProfile?.id);
-      setLoomSelectedFile("SUMMARY.md");
-      setLoomFileContent(fileRes.content);
+      await openLoomFile(loomId, "SUMMARY.md", "preview", res.overview);
     }
   }
 
@@ -1304,7 +1325,7 @@ export function App() {
       setActiveImageProviderId(targetId);
     }
     setPreviewMediaAsset(null);
-    setMountedPortalIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
+    wakePortal(targetId);
     setNavTab(tab);
   }
 
@@ -1317,16 +1338,12 @@ export function App() {
       setActiveImageProviderId(providerId);
     }
     setPreviewMediaAsset(null);
-    setMountedPortalIds((prev) => (prev.includes(providerId) ? prev : [...prev, providerId]));
+    wakePortal(providerId);
   }
 
   function handleHibernateMediaProvider(providerId: string) {
-    setMountedPortalIds((prev) => prev.filter((id) => id !== providerId));
+    setMountedPortals((previous) => previous.filter((portal) => portal.projectRoot !== portalProject || portal.providerId !== providerId));
     setLoadingPortalIds((prev) => prev.filter((id) => id !== providerId));
-  }
-
-  function handleWakeMediaProvider(providerId: string) {
-    setMountedPortalIds((prev) => (prev.includes(providerId) ? prev : [...prev, providerId]));
   }
 
   function handleSelectMediaPreset(providerId: string, presetId: string, url: string) {
@@ -1335,7 +1352,7 @@ export function App() {
     if (mountedPortalIds.includes(providerId)) {
       mediaWorkbenchRef.current?.navigate(providerId, url);
     } else {
-      setMountedPortalIds((prev) => [...prev, providerId]);
+      wakePortal(providerId);
     }
   }
 
@@ -1348,18 +1365,15 @@ export function App() {
       return;
     }
     await window.veloom.media.clearSessionData();
-    for (const id of mountedPortalIds) {
-      const targetUrl = mediaPortalUrls[id] ?? findMediaPortalById(id)?.defaultUrl;
-      if (targetUrl) {
-        mediaWorkbenchRef.current?.navigate(id, targetUrl);
-      }
-    }
+    setMountedPortals((previous) => previous.filter((portal) => portal.projectRoot === (activeProjectPathRef.current ?? null)));
+    setMediaSessionGeneration((value) => value + 1);
   }
 
   async function handleAttachMediaAssetToChat(entry: FileEntry) {
     if (activeProject && isImageMediaExt(entry.ext) && entry.ext !== ".svg") {
       try {
         const img = await window.veloom.files.readImageDataUrl(entry.path, activeProject.path);
+        if (activeProjectPathRef.current !== activeProject.path) return;
         const commaIdx = img.dataUrl.indexOf(",");
         const dataBase64 = commaIdx >= 0 ? img.dataUrl.slice(commaIdx + 1) : "";
         if (dataBase64) {
@@ -1383,6 +1397,7 @@ export function App() {
       }
     }
 
+    if (activeProjectPathRef.current !== activeProject?.path) return;
     setAttachments((prev) =>
       prev.some((a) => a.kind === "file" && a.path === entry.path)
         ? prev
@@ -1528,7 +1543,7 @@ export function App() {
                   if (mountedPortalIds.includes(activeMediaProvider.id)) {
                     mediaWorkbenchRef.current?.navigate(activeMediaProvider.id, targetUrl);
                   } else {
-                    handleWakeMediaProvider(activeMediaProvider.id);
+                    wakePortal(activeMediaProvider.id);
                   }
                 }}
               >
@@ -1542,7 +1557,7 @@ export function App() {
                 }
                 onClick={() => {
                   if (!mountedPortalIds.includes(activeMediaProvider.id)) {
-                    handleWakeMediaProvider(activeMediaProvider.id);
+                    wakePortal(activeMediaProvider.id);
                     return;
                   }
                   if (loadingPortalIds.includes(activeMediaProvider.id)) {
@@ -1775,28 +1790,28 @@ export function App() {
             onSelectFile={(relPath) => void handleSelectLoomFile(relPath)}
             onCreateNote={async ({ title, tags }) => {
               if (!confirmDiscardLoomDirty()) return;
+              const selection = loomSelection.current;
+              if (!selection) return;
               const { note, overview: nextOv } = await window.veloom.loom.upsertNote(
                 {
+                  mode: "create",
                   title,
                   tags,
                   content: `# ${title}\n\n- （在此记录关键背景、结论与长期口径，或直接让 AI 帮你沉淀更新。）\n`,
                 },
-                activeLoomProfile?.id
+                selection.loomId
               );
-              setLoomOverview(nextOv);
-              setLoomSelectedFile(note.relativePath);
-              setLoomEditorMode("split");
-              const res = await window.veloom.loom.readFile(note.relativePath, activeLoomProfile?.id);
-              setLoomFileContent(res.content);
+              if (loomSelection.current === selection) await openLoomFile(selection.loomId, note.relativePath, "split", nextOv);
             }}
             onDeleteNote={async (slug, relPath) => {
-              const nextOv = await window.veloom.loom.deleteNote(slug, activeLoomProfile?.id);
-              setLoomOverview(nextOv);
-              if (loomSelectedFile === relPath) {
+              const selection = loomSelection.current;
+              if (!selection) return;
+              const nextOv = await window.veloom.loom.deleteNote(slug, selection.loomId);
+              if (loomSelection.current !== selection) return;
+              if (selection.file === relPath) {
                 loomDirtyRef.current = false;
-                setLoomSelectedFile(LOOM_OVERVIEW_PATH);
-                setLoomFileContent("");
-              }
+                await openLoomFile(selection.loomId, LOOM_OVERVIEW_PATH, "preview", nextOv);
+              } else setLoomOverview(nextOv);
             }}
           />
         ) : navTab === "schedules" ? (
@@ -1917,10 +1932,11 @@ export function App() {
       <section className="vl-workbench">
         <main className="vl-main">
           <MediaStudioWorkbench
+            key={mediaSessionGeneration}
             ref={mediaWorkbenchRef}
             visible={isMediaTab}
             activePortalId={activeMediaProvider.id}
-            mountedPortalIds={mountedPortalIds}
+            mountedPortals={mountedPortals}
             portalUrls={mediaPortalUrls}
             project={activeProject}
             previewAsset={previewMediaAsset}
@@ -1944,7 +1960,7 @@ export function App() {
               setRequestedSpaceFilePath(filePath);
               setNavTab("space");
             }}
-            onWakePortal={handleWakeMediaProvider}
+            onWakePortal={wakePortal}
             onLoadingPortalIdsChange={setLoadingPortalIds}
           />
           {isMediaTab ? null : navTab === "space" ? (
@@ -1990,7 +2006,7 @@ export function App() {
                 if (id && id !== activeLoomProfile?.id) {
                   void handleSelectLoom(id);
                 } else if (loomEnabled) {
-                  void loadLoomData(activeLoomProfile?.id, LOOM_OVERVIEW_PATH);
+                  void handleSelectLoomFile(LOOM_OVERVIEW_PATH);
                 }
               }}
               onDistillRunToLoom={(taskName, output) =>
@@ -1999,30 +2015,24 @@ export function App() {
             />
           ) : navTab === "loom" ? (
             <ContextLoomView
+              key={JSON.stringify([activeLoomProfile?.id, loomSelectedFile])}
               enabled={loomEnabled}
               activeProject={activeProject}
               activeProfile={activeLoomProfile}
               overview={loomOverview}
               selectedRelPath={loomSelectedFile}
-              fileContent={loomFileContent}
+              fileContent={loomDocument?.content ?? null}
+              fileError={loomReadError}
               editorMode={loomEditorMode}
               onEnableLoom={handleEnableLoom}
               onPickDir={handlePickLoomDir}
-              onRefresh={() => loadLoomData(activeLoomProfile?.id, loomSelectedFile, loomEditorMode)}
+              onRefresh={async () => { if (confirmDiscardLoomDirty()) await loadLoomData(activeLoomProfile?.id, loomSelectedFile, loomEditorMode); }}
               onRebuildIndex={handleRebuildLoomIndex}
               onSelectFile={(relPath) => void handleSelectLoomFile(relPath)}
-              onSaveFile={async (nextContent) => {
-                const updatedOv = await window.veloom.loom.saveFile(
-                  loomSelectedFile,
-                  nextContent,
-                  activeLoomProfile?.id
-                );
-                setLoomOverview(updatedOv);
-                setLoomFileContent(nextContent);
-              }}
+              onSaveFile={handleSaveLoomFile}
               onUpdateNoteMeta={handleUpdateLoomNoteMeta}
               onDirtyChange={(dirty) => {
-                loomDirtyRef.current = dirty;
+                if (loomSelection.current === displayedLoomSelection) loomDirtyRef.current = dirty;
               }}
               onAskAiToTidyLoom={(prompt, autoSend) => void handleLoomDrivePrompt(prompt, autoSend)}
             />
@@ -2317,14 +2327,11 @@ export function App() {
               loomEnabled={loomEnabled}
               loomProfileId={activeLoomProfile?.id ?? null}
               loomOverview={loomOverview}
-              onRefreshLoom={() =>
-                loadLoomData(activeLoomProfile?.id, loomSelectedFile, loomEditorMode)
-              }
-              onOpenLoomView={(relPath) => {
+              onRefreshLoom={refreshLoomOverview}
+              onOpenLoomView={(relPath, loomId) => {
                 setNavTab("loom");
-                if (relPath) {
-                  void loadLoomData(activeLoomProfile?.id, relPath, "preview");
-                }
+                if (loomId && loomId !== activeLoomProfile?.id) void handleSelectLoom(loomId, relPath);
+                else if (relPath) void handleSelectLoomFile(relPath);
               }}
               requestedFilePath={requestedFilePath}
               onConsumeRequestedFile={() => setRequestedFilePath(null)}

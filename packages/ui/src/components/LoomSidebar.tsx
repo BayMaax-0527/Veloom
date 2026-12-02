@@ -58,6 +58,7 @@ export function LoomSidebar({
   const [creatingNote, setCreatingNote] = useState(false);
   const [newNoteTitle, setNewNoteTitle] = useState("");
   const [newNoteTags, setNewNoteTags] = useState("");
+  const [createNoteError, setCreateNoteError] = useState<string | null>(null);
 
   // Create / Rename Loom dialog
   const [loomModal, setLoomModal] = useState<{ mode: "create" | "edit"; target?: LoomProfile } | null>(null);
@@ -173,7 +174,13 @@ export function LoomSidebar({
       .split(/[,，\s]+/)
       .map((t) => t.trim())
       .filter(Boolean);
-    await onCreateNote({ title, tags });
+    try {
+      await onCreateNote({ title, tags });
+    } catch (error) {
+      setCreateNoteError(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    setCreateNoteError(null);
     setCreatingNote(false);
     setNewNoteTitle("");
     setNewNoteTags("");
@@ -290,13 +297,14 @@ export function LoomSidebar({
                 className="text-input mm-input"
                 placeholder="专题名称，如：产品路线共识"
                 value={newNoteTitle}
-                onChange={(e) => setNewNoteTitle(e.target.value)}
+                onChange={(e) => { setCreateNoteError(null); setNewNoteTitle(e.target.value); }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") void submitCreateNote();
                   if (e.key === "Escape") setCreatingNote(false);
                 }}
                 autoFocus
               />
+              {createNoteError && <div role="alert" className="error-banner">{createNoteError}</div>}
               <input
                 className="text-input mm-input"
                 placeholder="标签（可选，逗号分隔）"
