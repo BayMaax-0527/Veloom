@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
-  BarChart3,
+  Blocks,
   Check,
   ChevronRight,
   Clock,
@@ -54,8 +54,11 @@ import type {
   LoomOverview,
   LoomNoteMetadataUpdate,
   LoomRegistryState,
+  MarketplaceCatalogResponse,
+  McpServerConfig,
   MessageRecord,
   PermissionRequestPayload,
+  PluginAuthProbeResult,
   PluginManifest,
   ProjectRecord,
   PromptAttachment,
@@ -83,6 +86,11 @@ import {
   type MediaStudioWorkbenchHandle,
 } from "./components/MediaStudioWorkbench.js";
 import { MessageTimeline } from "./components/MessageTimeline.js";
+import { PluginsSidebar, type PluginsNavView } from "./components/PluginsSidebar.js";
+import {
+  buildInstalledPluginEntries,
+  PluginsWorkbenchView,
+} from "./components/PluginsWorkbenchView.js";
 import { RightWorkbenchPane } from "./components/RightWorkbenchPane.js";
 import { SchedulesSidebar, type ScheduleSidebarView } from "./components/SchedulesSidebar.js";
 import { SchedulesView } from "./components/SchedulesView.js";
@@ -90,14 +98,8 @@ import { SettingsModal } from "./components/SettingsModal.js";
 import type { SettingsSection } from "./components/SettingsView.js";
 import { SpaceSidebar } from "./components/SpaceSidebar.js";
 import { SpaceView, type SpaceCategory } from "./components/SpaceView.js";
-import {
-  UsageStatsSidebar,
-  type UsageScopeMode,
-  type UsageSidebarTab,
-} from "./components/UsageStatsSidebar.js";
-import { UsageStatsView } from "./components/UsageStatsView.js";
 
-type NavTab = "chat" | "space" | "images" | "videos" | "loom" | "schedules" | "usage";
+type NavTab = "chat" | "space" | "images" | "videos" | "loom" | "schedules" | "plugins";
 
 interface LiveTurnState {
   providerId: ProviderId;
@@ -165,11 +167,12 @@ export function App() {
   const theme: "light" | "dark" = themePreference === "system" ? systemTheme : themePreference;
 
   const [navTab, setNavTab] = useState<NavTab>("chat");
-  const [usageTab, setUsageTab] = useState<UsageSidebarTab>("overview");
-  const [usageScope, setUsageScope] = useState<UsageScopeMode>("all");
-  const [usageCliReady, setUsageCliReady] = useState(0);
-  const [usageCliTotal, setUsageCliTotal] = useState(4);
-  const [usageTotalTurns, setUsageTotalTurns] = useState(0);
+  const [pluginsNavView, setPluginsNavView] = useState<PluginsNavView>({ kind: "marketplace" });
+  const [marketplaceCatalog, setMarketplaceCatalog] = useState<MarketplaceCatalogResponse | null>(null);
+  const [loadingMarketplace, setLoadingMarketplace] = useState(false);
+  const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
+  const [pluginAuthProbes, setPluginAuthProbes] = useState<Record<string, PluginAuthProbeResult>>({});
+  const [engineFilterOnlyCurrent, setEngineFilterOnlyCurrent] = useState(false);
   const [spaceCategory, setSpaceCategory] = useState<SpaceCategory>("all");
   const [spaceCategoryCounts, setSpaceCategoryCounts] = useState<Record<SpaceCategory, number>>({
     all: 0,
@@ -352,10 +355,11 @@ export function App() {
 
   useEffect(() => {
     void (async () => {
-      const [provs, projs, pluginList, registry, savedPrefs] = await Promise.all([
+      const [provs, projs, pluginList, mcpList, registry, savedPrefs] = await Promise.all([
         window.veloom.providers.list(),
         window.veloom.projects.list(),
         window.veloom.extensions.listPlugins(),
+        window.veloom.extensions.listMcpServers(),
         window.veloom.loom.listProfiles(),
         window.veloom.settings.getPreferences().catch(() => DEFAULT_PREFERENCES),
       ]);
@@ -373,6 +377,7 @@ export function App() {
       }
       setProjects(projs);
       setPlugins(pluginList);
+      setMcpServers(mcpList);
       setLoomRegistry(registry);
       if (projs.length > 0) {
         setActiveProjectId(projs[0].id);
@@ -673,6 +678,15 @@ export function App() {
         setNavTab("chat");
         setShowRightPane(true);
         setRequestedWebUrl(ev.url);
+        return;
+      }
+
+      if (ev.type === "plugin_auth_changed") {
+        setPluginAuthProbes((prev) => ({ ...prev, [ev.result.pluginKey]: ev.result }));
+        if (ev.result.state === "ready") {
+          void window.veloom.extensions.listMcpServers().then(setMcpServers).catch(() => {});
+          void window.veloom.extensions.listPlugins().then(setPlugins).catch(() => {});
+        }
         return;
       }
 
@@ -1417,6 +1431,53 @@ export function App() {
     setRequestedFilePath(entry.path);
   }
 
+  const reloadExtensions = useCallback(async () => {
+    const [nextPlugins, nextMcp, nextSkills] = await Promise.all([
+      window.veloom.extensions.listPlugins(),
+      window.veloom.extensions.listMcpServers(),
+      window.veloom.extensions.listSkills(activeProject?.path),
+    ]);
+    setPlugins(nextPlugins);
+    setMcpServers(nextMcp);
+    setSkills(nextSkills);
+  }, [activeProject?.path]);
+
+  const refreshMarketplace = useCallback(async (forceRefresh = false, query?: string) => {
+    setLoadingMarketplace(true);
+    try {
+      const res = await window.veloom.extensions.listMarketplace({ forceRefresh, query });
+      setMarketplaceCatalog(res);
+    } catch {
+      // keep existing catalog on transient error
+    } finally {
+      setLoadingMarketplace(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (navTab !== "plugins") return;
+    void reloadExtensions();
+    if (!marketplaceCatalog && !loadingMarketplace) {
+      void refreshMarketplace(false);
+    }
+  }, [navTab, reloadExtensions, refreshMarketplace, marketplaceCatalog, loadingMarketplace]);
+
+  const installedPluginEntries = useMemo(
+    () =>
+      buildInstalledPluginEntries({
+        plugins,
+        mcpServers,
+        catalog: marketplaceCatalog,
+        authProbes: pluginAuthProbes,
+      }),
+    [plugins, mcpServers, marketplaceCatalog, pluginAuthProbes]
+  );
+
+  const activeEngineLabel = useMemo(() => {
+    const matched = providers.find((p) => p.id === currentProviderId);
+    return matched?.label ?? FALLBACK_PROVIDER_LABELS[currentProviderId] ?? currentProviderId;
+  }, [providers, currentProviderId]);
+
   const rightbarVisible = navTab === "chat" && showRightPane;
   const rightbarDocked = rightbarVisible && !rightFullscreen;
   const rightbarFullscreen = rightbarVisible && rightFullscreen;
@@ -1476,8 +1537,8 @@ export function App() {
                           ? "视频创作"
                           : navTab === "schedules"
                             ? "定时任务"
-                            : navTab === "usage"
-                              ? "用量与统计"
+                            : navTab === "plugins"
+                              ? "插件"
                               : "脉络"}
                   </span>
                 </li>
@@ -1492,12 +1553,14 @@ export function App() {
                           ? scheduleView === "history"
                             ? "运行记录"
                             : activeProject?.name ?? "全部任务"
-                          : navTab === "usage"
-                            ? usageTab === "clis"
-                              ? "官方 CLI 状态"
-                              : usageTab === "breakdown"
-                                ? "引擎与模型明细"
-                                : "总览与趋势"
+                          : navTab === "plugins"
+                            ? pluginsNavView.kind === "skills"
+                              ? "技能"
+                              : pluginsNavView.kind === "detail"
+                                ? installedPluginEntries.find((e) => e.key === pluginsNavView.itemKey)?.displayName ??
+                                  marketplaceCatalog?.items.find((i) => i.id === pluginsNavView.itemKey)?.displayName ??
+                                  "插件详情"
+                                : "插件市场"
                             : activeLoomProfile?.name ?? "默认脉络"}
                   </span>
                 </li>
@@ -1725,11 +1788,11 @@ export function App() {
         <button
           type="button"
           className="vl-rail-button"
-          aria-current={navTab === "usage" ? "page" : undefined}
-          title="用量与统计（官方 CLI 与本地账本）"
-          onClick={() => setNavTab("usage")}
+          aria-current={navTab === "plugins" ? "page" : undefined}
+          title="插件与技能市场（开放 MCP · 官方引擎 · 本地 CLI）"
+          onClick={() => setNavTab("plugins")}
         >
-          <BarChart3 size={18} />
+          <Blocks size={18} />
         </button>
 
         <div className="vl-rail-spacer" />
@@ -1738,7 +1801,7 @@ export function App() {
           type="button"
           className="vl-rail-button"
           aria-expanded={settingsOpen}
-          title="设置（外观 · 模型引擎 · 插件 · 后台权限 · ⌘,）"
+          title="设置（外观 · 模型引擎 · 后台权限 · 用量统计 · ⌘,）"
           onClick={() => setSettingsOpen(true)}
         >
           <Settings size={18} />
@@ -1834,16 +1897,16 @@ export function App() {
               setScheduleCreateSignal((n) => n + 1);
             }}
           />
-        ) : navTab === "usage" ? (
-          <UsageStatsSidebar
-            activeTab={usageTab}
-            onSelectTab={setUsageTab}
-            scope={usageScope}
-            onSelectScope={setUsageScope}
-            activeProject={activeProject}
-            readyCliCount={usageCliReady}
-            totalCliCount={usageCliTotal}
-            totalTurns={usageTotalTurns}
+        ) : navTab === "plugins" ? (
+          <PluginsSidebar
+            activeView={pluginsNavView}
+            onSelectView={setPluginsNavView}
+            installedEntries={installedPluginEntries}
+            skillsCount={skills.length}
+            activeProviderId={currentProviderId}
+            activeEngineLabel={activeEngineLabel}
+            engineFilterOnlyCurrent={engineFilterOnlyCurrent}
+            onToggleEngineFilter={setEngineFilterOnlyCurrent}
           />
         ) : (
           <ConversationSidebar
@@ -2036,17 +2099,34 @@ export function App() {
               }}
               onAskAiToTidyLoom={(prompt, autoSend) => void handleLoomDrivePrompt(prompt, autoSend)}
             />
-          ) : navTab === "usage" ? (
-            <UsageStatsView
-              activeTab={usageTab}
-              scope={usageScope}
-              activeProject={activeProject}
+          ) : navTab === "plugins" ? (
+            <PluginsWorkbenchView
+              activeView={pluginsNavView}
+              onSelectView={setPluginsNavView}
+              catalog={marketplaceCatalog}
+              loadingCatalog={loadingMarketplace}
+              onRefreshCatalog={refreshMarketplace}
+              plugins={plugins}
+              mcpServers={mcpServers}
+              skills={skills}
+              installedEntries={installedPluginEntries}
+              authProbes={pluginAuthProbes}
+              onUpdateAuthProbe={(probe) =>
+                setPluginAuthProbes((prev) => ({ ...prev, [probe.pluginKey]: probe }))
+              }
+              onReloadExtensions={reloadExtensions}
+              project={activeProject}
               providers={providers}
-              onCliSummaryChange={(ready, total) => {
-                setUsageCliReady(ready);
-                setUsageCliTotal(total);
+              activeProviderId={currentProviderId}
+              activeEngineLabel={activeEngineLabel}
+              engineFilterOnlyCurrent={engineFilterOnlyCurrent}
+              onToggleEngineFilter={setEngineFilterOnlyCurrent}
+              onOpenLoom={() => setNavTab("loom")}
+              onJumpToSchedules={() => setNavTab("schedules")}
+              onRunPromptInChat={(prompt) => {
+                setInput(prompt);
+                setNavTab("chat");
               }}
-              onTurnsChange={setUsageTotalTurns}
             />
           ) : messages.length === 0 && !isStreaming ? (
             <div className="chat-hero-stage">
@@ -2425,18 +2505,32 @@ export function App() {
               onRun: () => setNavTab("schedules"),
             },
             {
+              id: "open-plugins",
+              label: "打开插件市场",
+              subtitle: "浏览开放 MCP、Codex、钉钉与本地技能插件并一键安装登录",
+              keywords: "plugin marketplace mcp skill connector 插件 市场 技能",
+              icon: "plugins",
+              onRun: () => {
+                setPluginsNavView({ kind: "marketplace" });
+                setNavTab("plugins");
+              },
+            },
+            {
               id: "open-usage",
-              label: "打开用量与统计",
-              subtitle: "基于官方 CLI 原生命令与标准 ACP 协议查看统计与诊断",
+              label: "查看用量与统计",
+              subtitle: "在设置中查看已登录 CLI 与启用 API 的用量与占比",
               keywords: "usage stats tokens cli cost 用量 统计 账本",
               icon: "usage",
-              onRun: () => setNavTab("usage"),
+              onRun: () => {
+                setSettingsSection("usage");
+                setSettingsOpen(true);
+              },
             },
             {
               id: "open-settings",
               label: "打开设置",
-              subtitle: "管理外观、模型引擎、插件与后台权限 (⌘,)",
-              keywords: "settings config mcp plugin skill proxy 设置 权限 代理",
+              subtitle: "管理外观、模型引擎、后台权限与用量统计 (⌘,)",
+              keywords: "settings config proxy theme 设置 权限 代理",
               icon: "settings",
               onRun: () => setSettingsOpen(true),
             },
@@ -2469,7 +2563,7 @@ export function App() {
         onPluginsChanged={setPlugins}
         onOpenLoom={() => setNavTab("loom")}
         onJumpToSchedules={() => setNavTab("schedules")}
-        onOpenUsage={() => setNavTab("usage")}
+        onOpenPlugins={() => setNavTab("plugins")}
       />
     </div>
   );

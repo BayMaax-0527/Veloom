@@ -59,6 +59,7 @@ import type {
   SkillInfo,
   ThemePreference,
 } from "../../../shared/src/types.js";
+import { LightUsageSection } from "./LightUsageSection.js";
 
 const API_PRESETS: Array<{
   id: string;
@@ -137,7 +138,7 @@ const API_PRESETS: Array<{
   },
 ];
 
-export type SettingsSection = "general" | "engines" | "plugins" | "background";
+export type SettingsSection = "general" | "engines" | "plugins" | "background" | "usage";
 type PluginFilter = "all" | "enabled" | "skill" | "mcp" | "cli" | "bundled";
 type CreatePluginMode = "mcp" | "cli";
 
@@ -2653,6 +2654,8 @@ export function SettingsView({
             </section>
           </div>
         )}
+
+        {section === "usage" && <LightUsageSection project={project} providers={providers} />}
       </div>
     </div>
   );

@@ -68,11 +68,15 @@ import type {
   GlobalSearchItem,
   LoomNoteMetadataUpdate,
   LoomNoteWriteInput,
+  MarketplacePluginItem,
+  MarketplaceSourceKind,
   McpServerConfig,
   McpTestResult,
   MessageRecord,
   PermissionPolicy,
   PermissionRequestPayload,
+  PluginAuthProbeResult,
+  PluginAuthWindowOpenInput,
   PromptAttachment,
   ProviderConfigState,
   ProviderId,
@@ -116,6 +120,12 @@ import {
   registerVeloomMediaProtocol,
   registerVeloomMediaSchemePrivileges,
 } from "./media-session.js";
+import {
+  aggregateMarketplaceCatalog,
+  normalizeMarketplaceSourceName,
+  runExternalPluginCliAction,
+} from "./plugin-marketplace.js";
+import { discoverRemoteMcpOAuth, PluginAuthWindowManager } from "./plugin-auth-window.js";
 
 registerVeloomMediaSchemePrivileges();
 
@@ -136,6 +146,7 @@ const workspaceMcpScript = join(appRoot, "dist", "workspace-mcp", "server.js");
 const bundledPluginsDir = join(appRoot, "plugins");
 
 let mainWindow: BrowserWindow | null = null;
+let pluginAuthManager: PluginAuthWindowManager | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let db: VeloomDatabase;
@@ -919,7 +930,7 @@ async function buildMcpServersForSession(project: { name: string; path: string }
     : [];
   // Scheduled sessions receive the desktop-mediated connector separately.
   if (task) return servers;
-  for (const srv of await configStore.listMcpServers()) {
+  for (const srv of await configStore.listMcpServersWithAuth()) {
     if (!srv.enabled || srv.name === "veloom-workspace") continue;
     const name = srv.source === "plugin" ? srv.name.replace(/[^a-zA-Z0-9_-]+/g, "-") : srv.name;
     if (srv.transport === "stdio" && srv.command) {
@@ -930,7 +941,12 @@ async function buildMcpServersForSession(project: { name: string; path: string }
         env: Object.entries(srv.env ?? {}).map(([name, value]) => ({ name, value })),
       });
     } else if (srv.transport === "http" && srv.url) {
-      servers.push({ type: "http", name, url: srv.url, headers: [] });
+      servers.push({
+        type: "http",
+        name,
+        url: srv.url,
+        headers: Object.entries(srv.headers ?? {}).map(([name, value]) => ({ name, value })),
+      });
     }
   }
   return servers;
@@ -2200,7 +2216,7 @@ function registerIpcHandlers(): void {
           draftsDir,
           authorize: (permission) => requestDirectPermission(sessionId, permission),
           skills: skillContext.skills,
-          listMcpServers: () => configStore.listMcpServers(),
+          listMcpServers: () => configStore.listMcpServersWithAuth(),
           onDraft: syncNewDraftsFromDisk,
           onWrite: markAppWritten,
           signal,
@@ -2519,7 +2535,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("veloom:ext:toggleMcp", (_e, id: string, enabled: boolean) =>
     updateMcpRegistration(configStore.toggleMcpServer(id, enabled)));
   ipcMain.handle("veloom:ext:testMcp", async (_e, id: string): Promise<McpTestResult> => {
-    const servers = await configStore.listMcpServers();
+    const servers = await configStore.listMcpServersWithAuth();
     const target = servers.find((s) => s.id === id);
     if (!target) {
       return { ok: false, latencyMs: 0, tools: [], error: "未找到该 MCP 服务配置" };
@@ -2611,6 +2627,10 @@ function registerIpcHandlers(): void {
       resolve(bundledPluginsDir),
       resolve(dataDir),
       resolve(join(homedir(), ".agents", "skills")),
+      resolve(join(homedir(), ".codex", "plugins")),
+      resolve(join(homedir(), ".codex", ".tmp", "bundled-marketplaces")),
+      resolve(join(homedir(), ".cache", "codex-runtimes")),
+      resolve(join(homedir(), ".gemini", "config", "plugins")),
       ...db.listProjects().map((p) => resolve(p.path)),
     ];
     const allowed = allowedRoots.some((root) => {
@@ -2639,6 +2659,491 @@ function registerIpcHandlers(): void {
     }
   });
   ipcMain.handle("veloom:ext:probeDingtalk", (_e, profile?: string, auto?: boolean) => probeDingtalkConnector(profile, auto));
+
+  async function resolveOfficialCliPaths(): Promise<{
+    codexCommand: string | null;
+    agyCommand: string | null;
+    dwsCommand: string | null;
+    cliEnv: Record<string, string | undefined>;
+  }> {
+    const [providers, dtPlugin] = await Promise.all([
+      detectProviders(appRoot, cachedPreferences.cliOverrides),
+      dingtalkPlugin(),
+    ]);
+    const codexProv = providers.find((p) => p.id === "codex" && p.cliInstalled);
+    const agyProv = providers.find((p) => p.id === "antigravity" && p.cliInstalled);
+    const dwsCmd = await findDws(dtPlugin?.settings?.cliCommand?.trim() || "dws");
+    return {
+      codexCommand: codexProv?.cliPath || (codexProv ? "codex" : null),
+      agyCommand: agyProv?.cliPath || (agyProv ? "agy" : null),
+      dwsCommand: dwsCmd,
+      cliEnv: buildCliSpawnEnv(cachedPreferences.proxy),
+    };
+  }
+
+  async function probePluginAuthState(input: {
+    pluginKey: string;
+    targetKind: "mcp_oauth" | "dingtalk" | "codex_plugin" | "agy_plugin" | "cli";
+    mcpServerId?: string;
+    mcpUrl?: string;
+    cliCommand?: string;
+    cliVersionArgs?: string[];
+    cliProfile?: string;
+  }): Promise<PluginAuthProbeResult> {
+    if (input.targetKind === "mcp_oauth") {
+      const servers = await configStore.listMcpServersWithAuth();
+      const target =
+        (input.mcpServerId ? servers.find((s) => s.id === input.mcpServerId) : undefined) ??
+        (input.mcpUrl
+          ? servers.find((s) => s.url?.replace(/\/+$/, "").toLowerCase() === input.mcpUrl?.replace(/\/+$/, "").toLowerCase())
+          : undefined);
+      if (!target) {
+        return { pluginKey: input.pluginKey, state: "needs_config", detail: "尚未登记该 MCP 服务" };
+      }
+      if (!target.enabled) {
+        return { pluginKey: input.pluginKey, state: "disabled", detail: "已停用" };
+      }
+      if (target.transport === "http" && target.url) {
+        if (target.hasAuthToken) {
+          const tested = await testMcpServerConfig(target);
+          if (tested.ok) {
+            return {
+              pluginKey: input.pluginKey,
+              state: "ready",
+              detail: `已连接，可用工具 ${tested.tools.length} 项（${tested.latencyMs}ms）`,
+            };
+          }
+          if (/\b401\b|\b403\b|unauthoriz|forbidden|token/i.test(tested.error ?? "")) {
+            return {
+              pluginKey: input.pluginKey,
+              state: "needs_login",
+              detail: "授权令牌已失效，请重新登录",
+              canOpenLoginWindow: true,
+            };
+          }
+          return { pluginKey: input.pluginKey, state: "error", detail: tested.error || "连接失败" };
+        }
+        const disc = await discoverRemoteMcpOAuth(target.url, electronFetch);
+        if (disc.requiresAuth) {
+          return {
+            pluginKey: input.pluginKey,
+            state: disc.oauth ? "needs_login" : "needs_config",
+            detail: disc.detail || "需要完成 OAuth 2.1 登录授权",
+            authUrl: disc.oauth?.authorizationEndpoint,
+            canOpenLoginWindow: Boolean(disc.oauth),
+          };
+        }
+        const tested = await testMcpServerConfig(target);
+        return tested.ok
+          ? {
+              pluginKey: input.pluginKey,
+              state: "ready",
+              detail: `已连接，可用工具 ${tested.tools.length} 项（${tested.latencyMs}ms）`,
+            }
+          : {
+              pluginKey: input.pluginKey,
+              state: /\b401\b|\b403\b|unauthoriz/i.test(tested.error ?? "") ? "needs_login" : "error",
+              detail: tested.error || "连接测试失败",
+              canOpenLoginWindow: /\b401\b|\b403\b|unauthoriz/i.test(tested.error ?? ""),
+            };
+      }
+      const tested = await testMcpServerConfig(target);
+      return tested.ok
+        ? {
+            pluginKey: input.pluginKey,
+            state: "ready",
+            detail: `本机 MCP 已就绪，可用工具 ${tested.tools.length} 项`,
+          }
+        : {
+            pluginKey: input.pluginKey,
+            state: "needs_config",
+            detail: tested.error || "本机 MCP 启动失败，请检查命令或环境变量",
+          };
+    }
+
+    if (input.targetKind === "dingtalk") {
+      const status = await probeDingtalkConnector(input.cliProfile, false);
+      if (!status.installed) {
+        return {
+          pluginKey: input.pluginKey,
+          state: "needs_config",
+          detail: "本机未找到 dws 命令，请先安装钉钉官方 CLI 并在下方配置路径",
+        };
+      }
+      if (!status.ready) {
+        return {
+          pluginKey: input.pluginKey,
+          state: "needs_login",
+          detail: status.error || "dws 尚未登录，请在终端执行 dws login 或通过登录页完成授权",
+          canOpenLoginWindow: true,
+        };
+      }
+      return {
+        pluginKey: input.pluginKey,
+        state: "ready",
+        accountLabel: status.profile || "默认组织",
+        detail: `已登录钉钉 CLI${status.version ? ` (${status.version})` : ""}`,
+      };
+    }
+
+    if (input.targetKind === "codex_plugin") {
+      const probes = await probeOfficialCliUsage(
+        appRoot,
+        cachedPreferences.cliOverrides,
+        buildCliSpawnEnv(cachedPreferences.proxy)
+      );
+      const codex = probes.find((p) => p.providerId === "codex");
+      if (!codex?.installed) {
+        return { pluginKey: input.pluginKey, state: "needs_config", detail: "本机未检测到 codex CLI" };
+      }
+      if (codex.authStatus && /logged in|authenticated|已登录/i.test(codex.authStatus)) {
+        return {
+          pluginKey: input.pluginKey,
+          state: "ready",
+          accountLabel: codex.authStatus,
+          detail: "Codex 账号已就绪，可通过 Codex 引擎调用此插件",
+          canOpenLoginWindow: true,
+        };
+      }
+      return {
+        pluginKey: input.pluginKey,
+        state: "needs_login",
+        detail: codex.authStatus || "尚未登录 Codex / ChatGPT 账号",
+        authUrl: "https://chatgpt.com/",
+        canOpenLoginWindow: true,
+      };
+    }
+
+    if (input.targetKind === "agy_plugin") {
+      const probes = await probeOfficialCliUsage(
+        appRoot,
+        cachedPreferences.cliOverrides,
+        buildCliSpawnEnv(cachedPreferences.proxy)
+      );
+      const agy = probes.find((p) => p.providerId === "antigravity");
+      return agy?.ready
+        ? {
+            pluginKey: input.pluginKey,
+            state: "ready",
+            detail: "Antigravity CLI 已就绪，可在 Antigravity 引擎下直接调用",
+          }
+        : {
+            pluginKey: input.pluginKey,
+            state: "needs_login",
+            detail: "请先完成 Antigravity (agy) 登录",
+            canOpenLoginWindow: true,
+          };
+    }
+
+    // Generic local CLI plugin probe
+    const cmd = input.cliCommand?.trim();
+    if (!cmd) return { pluginKey: input.pluginKey, state: "needs_config", detail: "尚未填写 CLI 命令" };
+    const probed = await probeLocalCliCommand(cmd, input.cliVersionArgs);
+    return probed.installed
+      ? {
+          pluginKey: input.pluginKey,
+          state: "ready",
+          detail: `${probed.cliPath ?? cmd}${probed.version ? ` (${probed.version})` : ""}`,
+        }
+      : {
+          pluginKey: input.pluginKey,
+          state: "needs_config",
+          detail: probed.error || `本机未找到 ${cmd} 命令`,
+        };
+  }
+
+  pluginAuthManager = new PluginAuthWindowManager({
+    getParentWindow: () => mainWindow,
+    fetchImpl: electronFetch,
+    saveMcpToken: async (mcpServerId, token) => {
+      await configStore.setMcpAuthToken(mcpServerId, token);
+      await closeAllLiveSessions();
+    },
+    probeAuth: (input) => probePluginAuthState(input),
+    onAuthChanged: (result) => sendEvent({ type: "plugin_auth_changed", result }),
+  });
+
+  ipcMain.handle("veloom:ext:listMarketplace", async (_e, opts?: { forceRefresh?: boolean; query?: string }) => {
+    const [sources, installedPlugins, installedMcpServers, cliPaths] = await Promise.all([
+      configStore.listMarketplaceSources(),
+      configStore.listPlugins(),
+      configStore.listMcpServers(),
+      resolveOfficialCliPaths(),
+    ]);
+    return aggregateMarketplaceCatalog({
+      configDir: dataDir,
+      sources,
+      installedPlugins,
+      installedMcpServers,
+      codexCommand: cliPaths.codexCommand,
+      agyCommand: cliPaths.agyCommand,
+      dwsCommand: cliPaths.dwsCommand,
+      cliEnv: cliPaths.cliEnv,
+      fetchImpl: electronFetch,
+      forceRefresh: Boolean(opts?.forceRefresh),
+      query: opts?.query,
+    });
+  });
+
+  ipcMain.handle("veloom:ext:listMarketplaceSources", () => configStore.listMarketplaceSources());
+
+  ipcMain.handle("veloom:ext:addMarketplaceSource", async (_e, input: { name?: string; url: string }) => {
+    try {
+      const name = normalizeMarketplaceSourceName(input.url, input.name);
+      const sources = await configStore.addMarketplaceSource({ name, url: input.url });
+      return { ok: true, sources };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle("veloom:ext:toggleMarketplaceSource", (_e, id: string, enabled: boolean) =>
+    configStore.toggleMarketplaceSource(id, enabled)
+  );
+
+  ipcMain.handle("veloom:ext:removeMarketplaceSource", (_e, id: string) =>
+    configStore.removeMarketplaceSource(id)
+  );
+
+  ipcMain.handle("veloom:ext:installMarketplaceItem", async (_e, item: MarketplacePluginItem) => {
+    try {
+      const spec = item.installSpec;
+      if (spec.kind === "mcp_http") {
+        const cleanId =
+          (spec.serverName || item.name || item.displayName)
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9._-]+/g, "-")
+            .replace(/^-+|-+$/g, "") || `mcp-${randomUUID().slice(0, 6)}`;
+        await configStore.upsertMcpServer({
+          id: cleanId,
+          name: spec.serverName || item.displayName,
+          transport: "http",
+          url: spec.url,
+          headers: spec.headers,
+          enabled: true,
+        });
+        await closeAllLiveSessions();
+        const authProbe = await probePluginAuthState({
+          pluginKey: item.id,
+          targetKind: "mcp_oauth",
+          mcpServerId: cleanId,
+          mcpUrl: spec.url,
+        });
+        return { ok: true, installedMcpId: cleanId, authProbe };
+      }
+
+      if (spec.kind === "mcp_stdio") {
+        const cleanId =
+          (spec.serverName || item.name || item.displayName)
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9._-]+/g, "-")
+            .replace(/^-+|-+$/g, "") || `mcp-${randomUUID().slice(0, 6)}`;
+        const env: Record<string, string> = {};
+        for (const k of spec.envKeys ?? []) env[k] = "";
+        await configStore.upsertMcpServer({
+          id: cleanId,
+          name: spec.serverName || item.displayName,
+          transport: "stdio",
+          command: spec.command,
+          args: spec.args,
+          env: Object.keys(env).length > 0 ? env : undefined,
+          enabled: true,
+        });
+        await closeAllLiveSessions();
+        const authProbe: PluginAuthProbeResult =
+          spec.envKeys && spec.envKeys.length > 0
+            ? {
+                pluginKey: item.id,
+                state: "needs_config",
+                detail: `需要填写环境变量：${spec.envKeys.join("、")}`,
+                missingConfigKeys: spec.envKeys,
+              }
+            : await probePluginAuthState({
+                pluginKey: item.id,
+                targetKind: "mcp_oauth",
+                mcpServerId: cleanId,
+              });
+        return { ok: true, installedMcpId: cleanId, authProbe };
+      }
+
+      if (spec.kind === "codex_plugin") {
+        const { codexCommand, cliEnv } = await resolveOfficialCliPaths();
+        if (!codexCommand) return { ok: false, error: "本机未找到 codex CLI，无法安装 Codex 插件" };
+        const res = await runExternalPluginCliAction({
+          command: codexCommand,
+          args: ["plugin", "add", spec.pluginId],
+          env: cliEnv,
+        });
+        if (!res.ok) return { ok: false, error: res.error || "Codex 插件安装失败" };
+        await closeAllLiveSessions();
+        const authProbe = await probePluginAuthState({
+          pluginKey: item.id,
+          targetKind: "codex_plugin",
+        });
+        return { ok: true, authProbe };
+      }
+
+      if (spec.kind === "agy_plugin") {
+        const { agyCommand, cliEnv } = await resolveOfficialCliPaths();
+        if (!agyCommand) return { ok: false, error: "本机未找到 agy CLI，无法安装 Antigravity 插件" };
+        const res = await runExternalPluginCliAction({
+          command: agyCommand,
+          args: ["plugin", "install", spec.target],
+          env: cliEnv,
+        });
+        if (!res.ok) return { ok: false, error: res.error || "Antigravity 插件安装失败" };
+        await closeAllLiveSessions();
+        const authProbe = await probePluginAuthState({
+          pluginKey: item.id,
+          targetKind: "agy_plugin",
+        });
+        return { ok: true, authProbe };
+      }
+
+      if (spec.kind === "dws_skill") {
+        const { dwsCommand, cliEnv } = await resolveOfficialCliPaths();
+        if (!dwsCommand) return { ok: false, error: "本机未找到 dws CLI" };
+        const targetDir = join(homedir(), ".agents", "skills");
+        await mkdir(targetDir, { recursive: true });
+        const res = await runExternalPluginCliAction({
+          command: dwsCommand,
+          args: ["skill", "install", spec.skillId, "--dir", targetDir],
+          env: cliEnv,
+        });
+        if (!res.ok) return { ok: false, error: res.error || "钉钉技能安装失败" };
+        await closeAllLiveSessions();
+        return {
+          ok: true,
+          authProbe: {
+            pluginKey: item.id,
+            state: "ready",
+            detail: "已安装到全局技能目录，全引擎可用",
+          },
+        };
+      }
+
+      if (spec.kind === "local_dir") {
+        const imported = await configStore.importSmartPluginFromDir(spec.dirPath);
+        await closeAllLiveSessions();
+        const first = imported.plugins[imported.plugins.length - 1];
+        return {
+          ok: true,
+          installedPluginId: first?.id,
+          authProbe: { pluginKey: item.id, state: "ready", detail: "已导入并启用" },
+        };
+      }
+
+      return { ok: false, error: "不支持的安装方式" };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle(
+    "veloom:ext:uninstallExternalPlugin",
+    async (
+      _e,
+      input: {
+        sourceKind: MarketplaceSourceKind;
+        pluginId: string;
+        installedMcpId?: string;
+        installedPluginId?: string;
+      }
+    ) => {
+      try {
+        if (input.installedMcpId) {
+          await configStore.deleteMcpServer(input.installedMcpId);
+          await closeAllLiveSessions();
+          return { ok: true };
+        }
+        if (input.installedPluginId) {
+          await configStore.deleteUserPlugin(input.installedPluginId);
+          await closeAllLiveSessions();
+          return { ok: true };
+        }
+        if (input.sourceKind === "codex") {
+          const { codexCommand, cliEnv } = await resolveOfficialCliPaths();
+          if (!codexCommand) return { ok: false, error: "本机未找到 codex CLI" };
+          const res = await runExternalPluginCliAction({
+            command: codexCommand,
+            args: ["plugin", "remove", input.pluginId],
+            env: cliEnv,
+          });
+          if (!res.ok) return { ok: false, error: res.error || "卸载 Codex 插件失败" };
+          await closeAllLiveSessions();
+          return { ok: true };
+        }
+        if (input.sourceKind === "antigravity") {
+          const { agyCommand, cliEnv } = await resolveOfficialCliPaths();
+          if (!agyCommand) return { ok: false, error: "本机未找到 agy CLI" };
+          const res = await runExternalPluginCliAction({
+            command: agyCommand,
+            args: ["plugin", "uninstall", input.pluginId],
+            env: cliEnv,
+          });
+          if (!res.ok) return { ok: false, error: res.error || "卸载 Antigravity 插件失败" };
+          await closeAllLiveSessions();
+          return { ok: true };
+        }
+        return { ok: false, error: "无法卸载该插件类型" };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:ext:toggleExternalPlugin",
+    async (_e, input: { sourceKind: "codex" | "antigravity"; pluginId: string; enabled: boolean }) => {
+      try {
+        if (input.sourceKind === "antigravity") {
+          const { agyCommand, cliEnv } = await resolveOfficialCliPaths();
+          if (!agyCommand) return { ok: false, error: "本机未找到 agy CLI" };
+          const res = await runExternalPluginCliAction({
+            command: agyCommand,
+            args: ["plugin", input.enabled ? "enable" : "disable", input.pluginId],
+            env: cliEnv,
+          });
+          if (!res.ok) return { ok: false, error: res.error };
+          await closeAllLiveSessions();
+          return { ok: true };
+        }
+        return { ok: false, error: "Codex CLI 暂不支持单独停用，请通过卸载/安装管理" };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:ext:probePluginAuth",
+    (
+      _e,
+      input: {
+        pluginKey: string;
+        targetKind: "mcp_oauth" | "dingtalk" | "codex_plugin" | "agy_plugin" | "cli";
+        mcpServerId?: string;
+        mcpUrl?: string;
+        cliCommand?: string;
+        cliVersionArgs?: string[];
+        cliProfile?: string;
+      }
+    ) => probePluginAuthState(input)
+  );
+
+  ipcMain.handle("veloom:ext:openPluginAuthWindow", (_e, input: PluginAuthWindowOpenInput) =>
+    pluginAuthManager
+      ? pluginAuthManager.openLoginAndMonitor(input)
+      : Promise.resolve({ ok: false, error: "登录窗口管理器尚未就绪" })
+  );
+
+  ipcMain.handle("veloom:ext:clearMcpAuthToken", async (_e, mcpServerId: string) => {
+    await configStore.clearMcpAuthToken(mcpServerId);
+    await closeAllLiveSessions();
+    return { ok: true };
+  });
 
   ipcMain.handle("veloom:settings:getPermissionPolicy", () => configStore.getPermissionPolicy());
   ipcMain.handle("veloom:settings:setPermissionPolicy", async (_e, policy: Partial<PermissionPolicy>) => {
@@ -3234,7 +3739,7 @@ async function runScheduledTask(context: ScheduledRunContext): Promise<void> {
     });
     const toolset = await buildApiWorkspaceToolset({
       projectRoot: project.path, projectName: project.name, task, loomDir, draftsDir, signal,
-      listMcpServers: () => configStore.listMcpServers(),
+      listMcpServers: () => configStore.listMcpServersWithAuth(),
       confirmExternal: (request, callSignal) => confirmScheduledExternal(task, request, callSignal ?? signal),
       skills: skillContext.skills,
       onDraft: syncNewDraftsFromDisk, onWrite: markAppWritten,
@@ -3295,7 +3800,7 @@ async function runScheduledTask(context: ScheduledRunContext): Promise<void> {
     const servers = await buildMcpServersForSession(project, loomDir, task);
     const workspaceServer = servers[0];
     if (task.permissions.externalMcp) {
-      const configs = (await configStore.listMcpServers()).filter((server) => server.enabled);
+      const configs = (await configStore.listMcpServersWithAuth()).filter((server) => server.enabled);
       if (configs.length) {
         guardedMcp = await openScheduledMcp(configs, join(dirname(workspaceMcpScript), "relay.js"), signal,
           (request, callSignal) => confirmScheduledExternal(task, request, callSignal ?? signal));
@@ -3434,6 +3939,7 @@ app.on("before-quit", (event) => {
   event.preventDefault();
   if (shutdown) return;
   isQuitting = true;
+  pluginAuthManager?.dispose();
   stopActiveFileWatcher();
   if (tray && !tray.isDestroyed()) {
     tray.destroy();

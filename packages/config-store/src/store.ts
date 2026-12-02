@@ -12,6 +12,7 @@ import type {
   CliPluginCreateInput,
   LoomProfile,
   LoomRegistryState,
+  MarketplaceSourceConfig,
   McpServerConfig,
   PermissionPolicy,
   PluginCapability,
@@ -28,11 +29,44 @@ interface PersistedMcpFile {
       command?: string;
       args?: string[];
       url?: string;
+      headers?: Record<string, string>;
       env?: Record<string, string>;
       enabled?: boolean;
     }
   >;
 }
+
+const DEFAULT_MARKETPLACE_SOURCES: ReadonlyArray<MarketplaceSourceConfig> = [
+  {
+    id: "mcp-registry",
+    name: "开放市场 · MCP",
+    kind: "mcp_registry",
+    url: "https://registry.modelcontextprotocol.io",
+    enabled: true,
+    builtin: true,
+  },
+  {
+    id: "codex",
+    name: "Codex",
+    kind: "codex",
+    enabled: true,
+    builtin: true,
+  },
+  {
+    id: "dingtalk",
+    name: "钉钉 (dws)",
+    kind: "dingtalk",
+    enabled: true,
+    builtin: true,
+  },
+  {
+    id: "antigravity",
+    name: "Antigravity",
+    kind: "antigravity",
+    enabled: true,
+    builtin: true,
+  },
+];
 
 interface PersistedPluginState {
   enabled: Record<string, boolean>;
@@ -65,11 +99,33 @@ function parseSkillFrontmatter(markdown: string, fallbackName: string): { name: 
   if (!match) return { name: fallbackName, description: "" };
   const body = match[1];
   const nameMatch = /^name:\s*(.+)$/m.exec(body);
-  const descMatch = /^description:\s*(.+)$/m.exec(body);
   const clean = (s?: string) => (s ?? "").trim().replace(/^["']|["']$/g, "");
+  let description = "";
+  const lines = body.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const descLine = /^description:\s*(.*)$/.exec(lines[i]);
+    if (!descLine) continue;
+    const inline = descLine[1].trim();
+    if (inline && !/^[>|][-+]?$/.test(inline)) {
+      description = clean(inline);
+    } else {
+      const folded: string[] = [];
+      for (let j = i + 1; j < lines.length; j += 1) {
+        if (/^[ \t]+/.test(lines[j])) {
+          folded.push(lines[j].trim());
+        } else if (lines[j].trim() === "") {
+          continue;
+        } else {
+          break;
+        }
+      }
+      description = folded.join(" ").trim();
+    }
+    break;
+  }
   return {
     name: clean(nameMatch?.[1]) || fallbackName,
-    description: clean(descMatch?.[1]) || "",
+    description,
   };
 }
 
@@ -250,6 +306,8 @@ export class ConfigStore {
   private readonly permissionPolicyPath: string;
   private readonly preferencesPath: string;
   private readonly apiProvidersPath: string;
+  private readonly mcpTokensPath: string;
+  private readonly marketplacesPath: string;
   private readonly secretCodec?: SecretCodec;
 
   constructor(configDir: string, bundledPluginsDir: string, secretCodec?: SecretCodec) {
@@ -262,6 +320,8 @@ export class ConfigStore {
     this.permissionPolicyPath = join(configDir, "permission-policy.json");
     this.preferencesPath = join(configDir, "preferences.json");
     this.apiProvidersPath = join(configDir, "api-providers.json");
+    this.mcpTokensPath = join(configDir, "mcp-tokens.json");
+    this.marketplacesPath = join(configDir, "plugin-marketplaces.json");
   }
 
   isKeychainEncryptionActive(): boolean {
@@ -328,10 +388,34 @@ export class ConfigStore {
     for (const [key, cfg] of Object.entries(data.mcpServers)) {
       encryptedServers[key] = {
         ...cfg,
+        ...(cfg.headers && Object.keys(cfg.headers).length ? { headers: this.encryptRecord(cfg.headers) } : {}),
         ...(cfg.env && Object.keys(cfg.env).length ? { env: this.encryptRecord(cfg.env) } : {}),
       };
     }
     await writeStateJson(this.mcpFilePath, { mcpServers: encryptedServers });
+  }
+
+  private async readMcpTokens(): Promise<Record<string, string>> {
+    const parsed = await readJson<{ tokens?: Record<string, string> }>(this.mcpTokensPath);
+    return parsed?.tokens && typeof parsed.tokens === "object" ? parsed.tokens : {};
+  }
+
+  async setMcpAuthToken(serverId: string, token: string): Promise<void> {
+    return this.serialize(async () => {
+      const tokens = await this.readMcpTokens();
+      tokens[serverId] = this.encryptSecret(token.trim());
+      await writeStateJson(this.mcpTokensPath, { tokens });
+    });
+  }
+
+  async clearMcpAuthToken(serverId: string): Promise<void> {
+    return this.serialize(async () => {
+      const tokens = await this.readMcpTokens();
+      if (serverId in tokens) {
+        delete tokens[serverId];
+        await writeStateJson(this.mcpTokensPath, { tokens });
+      }
+    });
   }
 
   private async readPluginState(): Promise<PersistedPluginState> {
@@ -344,15 +428,28 @@ export class ConfigStore {
   }
 
   listMcpServers(): Promise<McpServerConfig[]> {
-    return this.serialize(() => this.readRegisteredMcpServers());
+    return this.serialize(() => this.readRegisteredMcpServers(false));
   }
 
-  private async readRegisteredMcpServers(): Promise<McpServerConfig[]> {
-    const file = await this.readMcpFile();
+  listMcpServersWithAuth(): Promise<McpServerConfig[]> {
+    return this.serialize(() => this.readRegisteredMcpServers(true));
+  }
+
+  private async readRegisteredMcpServers(includeAuthHeaders: boolean): Promise<McpServerConfig[]> {
+    const [file, tokens] = await Promise.all([this.readMcpFile(), this.readMcpTokens()]);
     let needsMigration = false;
     const list: McpServerConfig[] = Object.entries(file.mcpServers).map(([id, cfg]) => {
-      const { decrypted, hadPlaintext } = this.decryptRecord(cfg.env);
-      if (hadPlaintext && this.isKeychainEncryptionActive()) needsMigration = true;
+      const envRes = this.decryptRecord(cfg.env);
+      const hdrRes = this.decryptRecord(cfg.headers);
+      if ((envRes.hadPlaintext || hdrRes.hadPlaintext) && this.isKeychainEncryptionActive()) needsMigration = true;
+      const storedToken = tokens[id] ? this.decryptSecret(tokens[id]) : "";
+      const mergedHeaders =
+        includeAuthHeaders && (hdrRes.decrypted || storedToken)
+          ? {
+              ...(hdrRes.decrypted ?? {}),
+              ...(storedToken ? { Authorization: `Bearer ${storedToken}` } : {}),
+            }
+          : hdrRes.decrypted;
       return {
         id,
         name: id,
@@ -360,7 +457,9 @@ export class ConfigStore {
         command: cfg.command,
         args: cfg.args ?? [],
         url: cfg.url,
-        env: decrypted ?? {},
+        headers: includeAuthHeaders ? mergedHeaders : hdrRes.decrypted,
+        hasAuthToken: Boolean(storedToken || hdrRes.decrypted?.Authorization || hdrRes.decrypted?.authorization),
+        env: envRes.decrypted ?? {},
         enabled: cfg.enabled !== false,
         source: "user",
       };
@@ -384,12 +483,15 @@ export class ConfigStore {
         transport: server.transport,
         ...(server.transport === "stdio"
           ? { command: server.command ?? "", args: server.args ?? [] }
-          : { url: server.url ?? "" }),
+          : {
+              url: server.url ?? "",
+              ...(server.headers && Object.keys(server.headers).length ? { headers: server.headers } : {}),
+            }),
         ...(server.env && Object.keys(server.env).length ? { env: server.env } : {}),
         enabled: server.enabled,
       };
       await this.writeMcpFile(file);
-      return this.readRegisteredMcpServers();
+      return this.readRegisteredMcpServers(false);
     });
   }
 
@@ -398,7 +500,12 @@ export class ConfigStore {
       const file = await this.readMcpFile();
       delete file.mcpServers[id];
       await this.writeMcpFile(file);
-      return this.readRegisteredMcpServers();
+      const tokens = await this.readMcpTokens();
+      if (id in tokens) {
+        delete tokens[id];
+        await writeStateJson(this.mcpTokensPath, { tokens });
+      }
+      return this.readRegisteredMcpServers(false);
     });
   }
 
@@ -409,7 +516,7 @@ export class ConfigStore {
         file.mcpServers[id].enabled = enabled;
         await this.writeMcpFile(file);
       }
-      return this.readRegisteredMcpServers();
+      return this.readRegisteredMcpServers(false);
     });
   }
 
@@ -1082,6 +1189,80 @@ export class ConfigStore {
       if (target) target.enabled = enabled;
       await this.saveApiProfiles(list);
       return this.readApiProfiles();
+    });
+  }
+
+  async listMarketplaceSources(): Promise<MarketplaceSourceConfig[]> {
+    return this.serialize(() => this.readMarketplaceSources());
+  }
+
+  private async readMarketplaceSources(): Promise<MarketplaceSourceConfig[]> {
+    const parsed = await readJson<{ sources?: MarketplaceSourceConfig[] }>(this.marketplacesPath);
+    const saved = Array.isArray(parsed?.sources) ? parsed.sources : [];
+    const byId = new Map<string, MarketplaceSourceConfig>();
+    for (const base of DEFAULT_MARKETPLACE_SOURCES) {
+      byId.set(base.id, { ...base });
+    }
+    for (const item of saved) {
+      if (!item || typeof item.id !== "string") continue;
+      const existing = byId.get(item.id);
+      if (existing) {
+        existing.enabled = item.enabled !== false;
+      } else if (item.kind === "custom_json" && typeof item.url === "string" && item.url.trim()) {
+        byId.set(item.id, {
+          id: item.id,
+          name: (item.name || "自定义市场").trim(),
+          kind: "custom_json",
+          url: item.url.trim(),
+          enabled: item.enabled !== false,
+          builtin: false,
+        });
+      }
+    }
+    return [...byId.values()];
+  }
+
+  async addMarketplaceSource(input: { name: string; url: string }): Promise<MarketplaceSourceConfig[]> {
+    return this.serialize(async () => {
+      const cleanUrl = input.url.trim();
+      if (!cleanUrl) throw new Error("市场源地址不能为空");
+      const list = await this.readMarketplaceSources();
+      if (list.some((s) => s.url?.toLowerCase() === cleanUrl.toLowerCase())) {
+        throw new Error("该市场源地址已存在");
+      }
+      const next: MarketplaceSourceConfig = {
+        id: `custom:${randomUUID().slice(0, 8)}`,
+        name: input.name.trim() || "自定义市场",
+        kind: "custom_json",
+        url: cleanUrl,
+        enabled: true,
+        builtin: false,
+      };
+      list.push(next);
+      await writeStateJson(this.marketplacesPath, { sources: list });
+      return list;
+    });
+  }
+
+  async toggleMarketplaceSource(id: string, enabled: boolean): Promise<MarketplaceSourceConfig[]> {
+    return this.serialize(async () => {
+      const list = await this.readMarketplaceSources();
+      for (const item of list) {
+        if (item.id === id) item.enabled = enabled;
+      }
+      await writeStateJson(this.marketplacesPath, { sources: list });
+      return list;
+    });
+  }
+
+  async removeMarketplaceSource(id: string): Promise<MarketplaceSourceConfig[]> {
+    return this.serialize(async () => {
+      const list = await this.readMarketplaceSources();
+      const target = list.find((s) => s.id === id);
+      if (target?.builtin) throw new Error("内置官方市场源不可删除，仅支持关闭停用");
+      const next = list.filter((s) => s.id !== id);
+      await writeStateJson(this.marketplacesPath, { sources: next });
+      return next;
     });
   }
 

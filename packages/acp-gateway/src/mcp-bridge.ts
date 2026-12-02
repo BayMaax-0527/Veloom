@@ -130,7 +130,14 @@ export class ExternalMcpBridge {
             if (!srv.url?.trim()) {
               return { srv, error: "缺少服务 URL" };
             }
-            transport = new StreamableHTTPClientTransport(new URL(srv.url.trim()));
+            const requestInit =
+              srv.headers && Object.keys(srv.headers).length > 0
+                ? { headers: srv.headers }
+                : undefined;
+            transport = new StreamableHTTPClientTransport(
+              new URL(srv.url.trim()),
+              requestInit ? { requestInit } : undefined
+            );
           } else {
             return { srv, error: `不支持的传输方式: ${String(srv.transport)}` };
           }

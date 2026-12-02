@@ -1,0 +1,201 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ConfigStore, type SecretCodec } from "../packages/config-store/src/store.js";
+import {
+  aggregateMarketplaceCatalog,
+  isPluginCompatibleWithEngine,
+  parseCustomMarketplaceJson,
+} from "../apps/desktop/src/plugin-marketplace.js";
+
+function createMockCodec(): SecretCodec {
+  return {
+    isAvailable: () => true,
+    encrypt: (plain) => Buffer.from(plain, "utf8").toString("base64"),
+    decrypt: (stored) => Buffer.from(stored, "base64").toString("utf8"),
+  };
+}
+
+test("MCP OAuth tokens stay encrypted at rest, hidden from renderer list, hydrated for main-process connections, and purged on delete", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "veloom-mp-tok-"));
+  try {
+    const store = new ConfigStore(dir, join(dir, "bundled"), createMockCodec());
+    await store.upsertMcpServer({
+      id: "notion",
+      name: "Notion",
+      transport: "http",
+      url: "https://mcp.notion.com/mcp",
+      enabled: true,
+    });
+    await store.setMcpAuthToken("notion", "secret_oauth_token_123");
+
+    const rendererList = await store.listMcpServers();
+    assert.equal(rendererList.length, 1);
+    assert.equal(rendererList[0].hasAuthToken, true);
+    assert.equal(rendererList[0].headers?.Authorization, undefined, "renderer list must not expose raw bearer token");
+
+    const mainList = await store.listMcpServersWithAuth();
+    assert.equal(mainList[0].headers?.Authorization, "Bearer secret_oauth_token_123");
+
+    await store.deleteMcpServer("notion");
+    await store.upsertMcpServer({
+      id: "notion",
+      name: "Notion",
+      transport: "http",
+      url: "https://mcp.notion.com/mcp",
+      enabled: true,
+    });
+    const afterReadd = await store.listMcpServersWithAuth();
+    assert.equal(afterReadd[0].hasAuthToken, false, "deleting MCP server must purge stored OAuth token");
+    assert.equal(afterReadd[0].headers?.Authorization, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("marketplace source registry enforces built-in protection, deduplicates URLs, and toggles cleanly", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "veloom-mp-src-"));
+  try {
+    const store = new ConfigStore(dir, join(dir, "bundled"), createMockCodec());
+    const initial = await store.listMarketplaceSources();
+    assert.ok(initial.some((s) => s.id === "mcp-registry" && s.builtin));
+    assert.ok(initial.some((s) => s.id === "codex" && s.builtin));
+
+    const added = await store.addMarketplaceSource({
+      name: "团队插件源",
+      url: "https://example.com/team/marketplace.json",
+    });
+    const custom = added.find((s) => s.kind === "custom_json");
+    assert.ok(custom);
+    assert.equal(custom.name, "团队插件源");
+
+    await assert.rejects(
+      () => store.addMarketplaceSource({ name: "重复源", url: "https://example.com/team/marketplace.json" }),
+      /已存在/
+    );
+    await assert.rejects(() => store.removeMarketplaceSource("mcp-registry"), /不可删除/);
+
+    const disabled = await store.toggleMarketplaceSource(custom.id, false);
+    assert.equal(disabled.find((s) => s.id === custom.id)?.enabled, false);
+
+    const removed = await store.removeMarketplaceSource(custom.id);
+    assert.equal(removed.some((s) => s.id === custom.id), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("aggregator merges Official MCP Registry, offline fallback, custom marketplace.json, and marks installed servers", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "veloom-mp-agg-"));
+  try {
+    const customFile = join(dir, "custom-marketplace.json");
+    await writeFile(
+      customFile,
+      JSON.stringify({
+        name: "team-plugins",
+        interface: { displayName: "Team Catalog" },
+        plugins: [
+          {
+            name: "internal-wiki",
+            description: "Query internal engineering docs",
+            mcpUrl: "https://wiki.internal.example/mcp",
+            category: "知识库",
+          },
+        ],
+      }),
+      "utf8"
+    );
+
+    const store = new ConfigStore(dir, join(dir, "bundled"), createMockCodec());
+    await store.upsertMcpServer({
+      id: "github",
+      name: "GitHub",
+      transport: "http",
+      url: "https://api.githubcopilot.com/mcp/",
+      enabled: true,
+    });
+    const sources = await store.addMarketplaceSource({ name: "内部市场", url: customFile });
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("registry.modelcontextprotocol.io")) {
+        return new Response(
+          JSON.stringify({
+            servers: [
+              {
+                server: {
+                  name: "io.acme/search-mcp",
+                  title: "Acme Search",
+                  description: "Fast live search over web and docs",
+                  version: "1.2.0",
+                  remotes: [{ url: "https://mcp.acme.example/mcp" }],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const result = await aggregateMarketplaceCatalog({
+      configDir: dir,
+      sources,
+      installedPlugins: [],
+      installedMcpServers: await store.listMcpServers(),
+      codexCommand: null,
+      agyCommand: null,
+      dwsCommand: null,
+      fetchImpl: fakeFetch,
+      forceRefresh: true,
+    });
+
+    const gh = result.items.find((i) => i.id === "mcp:github");
+    assert.ok(gh, "curated GitHub MCP should be present");
+    assert.equal(gh.installed, true, "installed GitHub MCP should be decorated as installed");
+    assert.equal(gh.authState, "needs_login", "auth-required HTTP MCP without token should show needs_login");
+
+    const acme = result.items.find((i) => i.name === "io.acme/search-mcp");
+    assert.ok(acme, "live Official MCP Registry entry should be parsed");
+    assert.equal(acme.displayName, "Acme Search");
+    assert.equal(acme.engineScope, "all");
+
+    const wiki = result.items.find((i) => i.name === "internal-wiki");
+    assert.ok(wiki, "local custom marketplace.json entry should be loaded");
+    assert.equal(wiki.sourceKind, "custom_json");
+    assert.equal(wiki.installSpec.kind, "mcp_http");
+
+    // Verify custom parser also handles Claude/Codex nested interface metadata
+    const parsedDirect = parseCustomMarketplaceJson(
+      {
+        name: "demo",
+        plugins: [
+          {
+            name: "alpha",
+            interface: { displayName: "Alpha Tool", shortDescription: "Short summary", developerName: "Veloom" },
+            mcpUrl: "https://alpha.example/mcp",
+          },
+        ],
+      },
+      { id: "c1", name: "Demo", kind: "custom_json", url: "https://example.com/mp.json", enabled: true, builtin: false }
+    );
+    assert.equal(parsedDirect[0]?.displayName, "Alpha Tool");
+    assert.equal(parsedDirect[0]?.developer, "Veloom");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("engine compatibility filter hides host-exclusive plugins across incompatible engines while keeping open standards visible", () => {
+  assert.equal(isPluginCompatibleWithEngine("all", "codex"), true);
+  assert.equal(isPluginCompatibleWithEngine("all", "antigravity"), true);
+  assert.equal(isPluginCompatibleWithEngine("all", "api:deepseek"), true);
+  assert.equal(isPluginCompatibleWithEngine("codex", "codex"), true);
+  assert.equal(isPluginCompatibleWithEngine("codex", "antigravity"), false);
+  assert.equal(isPluginCompatibleWithEngine("codex", "api:openai"), false);
+  assert.equal(isPluginCompatibleWithEngine("antigravity", "antigravity"), true);
+  assert.equal(isPluginCompatibleWithEngine("antigravity", "codex"), false);
+});

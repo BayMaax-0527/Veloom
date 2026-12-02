@@ -27,7 +27,7 @@ interface SettingsModalProps {
   onPluginsChanged?: (plugins: PluginManifest[]) => void;
   onOpenLoom?: () => void;
   onJumpToSchedules?: () => void;
-  onOpenUsage?: () => void;
+  onOpenPlugins?: () => void;
 }
 
 const NAV_ITEMS: ReadonlyArray<{
@@ -37,8 +37,8 @@ const NAV_ITEMS: ReadonlyArray<{
 }> = [
   { id: "general", label: "通用与外观", Icon: SlidersHorizontal },
   { id: "engines", label: "模型与引擎", Icon: Cpu },
-  { id: "plugins", label: "插件", Icon: Blocks },
   { id: "background", label: "后台与权限", Icon: ShieldCheck },
+  { id: "usage", label: "用量与统计", Icon: BarChart3 },
 ];
 
 export function SettingsModal({
@@ -57,7 +57,7 @@ export function SettingsModal({
   onPluginsChanged,
   onOpenLoom,
   onJumpToSchedules,
-  onOpenUsage,
+  onOpenPlugins,
 }: SettingsModalProps) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -105,19 +105,19 @@ export function SettingsModal({
                 );
               })}
             </div>
-            {onOpenUsage && (
+            {onOpenPlugins && (
               <button
                 type="button"
                 className="vl-settings-nav-cell vl-settings-nav-shortcut"
                 onClick={() => {
                   onOpenChange(false);
-                  onOpenUsage();
+                  onOpenPlugins();
                 }}
               >
                 <span className="vl-settings-nav-icon">
-                  <BarChart3 size={15} />
+                  <Blocks size={15} />
                 </span>
-                <span className="vl-settings-nav-label">用量与统计</span>
+                <span className="vl-settings-nav-label">插件与技能市场</span>
               </button>
             )}
             <p className="vl-settings-nav-foot">纯本地配置 · 零账号绑定</p>
@@ -144,10 +144,7 @@ export function SettingsModal({
                 onOpenChange(false);
                 onJumpToSchedules?.();
               }}
-              onOpenUsage={() => {
-                onOpenChange(false);
-                onOpenUsage?.();
-              }}
+              onOpenUsage={() => onChangeSection("usage")}
             />
           </div>
         </Dialog.Content>
