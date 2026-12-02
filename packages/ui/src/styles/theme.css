@@ -12439,6 +12439,7 @@ button.vl-capsule-identity:hover:not(:disabled) {
 }
 
 .vl-plugin-avatar {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -12451,13 +12452,22 @@ button.vl-capsule-identity:hover:not(:disabled) {
 }
 
 .vl-plugin-avatar-img {
-  background: var(--vl-subtle);
+  background: #ffffff;
   box-shadow: inset 0 0 0 0.5px var(--vl-border-l2);
+  overflow: hidden;
 }
 
-.vl-plugin-avatar-img img {
+.vl-plugin-avatar-pic {
+  position: absolute;
   object-fit: contain;
   display: block;
+  border-radius: 3px;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.vl-plugin-avatar-pic.loaded {
+  opacity: 1;
 }
 
 /* ── Main Workbench Area ── */

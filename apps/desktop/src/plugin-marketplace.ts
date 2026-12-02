@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { writeStateJson } from "../../../packages/shared/src/state-files.js";
 import type {
@@ -55,6 +55,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "Remote MCP"],
     brandColor: "#1F2328",
+    logoUrl: "https://www.google.com/s2/favicons?domain=github.com&sz=128",
     homepageUrl: "https://github.com/github/github-mcp-server",
     defaultPrompts: ["汇总我本周需要审阅的 Pull Requests", "帮我起草这个 Issue 的回复草稿"],
     installSpec: {
@@ -78,6 +79,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
     brandColor: "#191919",
+    logoUrl: "https://www.google.com/s2/favicons?domain=notion.so&sz=128",
     homepageUrl: "https://developers.notion.com/docs/mcp",
     defaultPrompts: ["检索 Notion 中关于本季度路线图的最新结论", "把刚才的讨论整理成 Notion 会议纪要草稿"],
     installSpec: {
@@ -101,6 +103,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
     brandColor: "#5E6AD2",
+    logoUrl: "https://www.google.com/s2/favicons?domain=linear.app&sz=128",
     homepageUrl: "https://linear.app/docs/mcp",
     defaultPrompts: ["梳理我负责的高优先级阻塞任务", "根据进展起草本周迭代同步草稿"],
     installSpec: {
@@ -124,6 +127,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Interactive", "OAuth 2.1"],
     brandColor: "#A259FF",
+    logoUrl: "https://www.google.com/s2/favicons?domain=figma.com&sz=128",
     homepageUrl: "https://help.figma.com/hc/en-us/articles/32132100833559",
     defaultPrompts: ["提取这份 Figma 设计稿的配色与间距规范", "汇总设计稿中的未解决评论"],
     installSpec: {
@@ -147,6 +151,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
     brandColor: "#0052CC",
+    logoUrl: "https://www.google.com/s2/favicons?domain=atlassian.com&sz=128",
     homepageUrl: "https://support.atlassian.com/rovo/docs/getting-started-with-the-atlassian-remote-mcp-server/",
     defaultPrompts: ["汇总 Jira 中分配给我的待处理工单", "对照 Confluence 架构文档核对当前需求差异"],
     installSpec: {
@@ -170,6 +175,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Remote MCP"],
     brandColor: "#F38020",
+    logoUrl: "https://www.google.com/s2/favicons?domain=cloudflare.com&sz=128",
     homepageUrl: "https://developers.cloudflare.com/agents/model-context-protocol/",
     defaultPrompts: ["查询 Cloudflare Workers 定时触发器的最新配置写法"],
     installSpec: {
@@ -193,6 +199,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Remote MCP"],
     brandColor: "#10B981",
+    logoUrl: "https://www.google.com/s2/favicons?domain=context7.com&sz=128",
     homepageUrl: "https://context7.com",
     defaultPrompts: ["查阅 Electron 35 WebContents 下载事件的官方最新用法"],
     installSpec: {
@@ -216,6 +223,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "OAuth 2.1"],
     brandColor: "#362D59",
+    logoUrl: "https://www.google.com/s2/favicons?domain=sentry.io&sz=128",
     homepageUrl: "https://docs.sentry.io/product/sentry-mcp/",
     defaultPrompts: ["列出最近 24 小时新增的高频异常并给出排查建议"],
     installSpec: {
@@ -238,6 +246,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "OAuth 2.1"],
     brandColor: "#635BFF",
+    logoUrl: "https://www.google.com/s2/favicons?domain=stripe.com&sz=128",
     homepageUrl: "https://docs.stripe.com/mcp",
     installSpec: {
       kind: "mcp_http",
@@ -259,6 +268,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
     brandColor: "#00C4CC",
+    logoUrl: "https://www.google.com/s2/favicons?domain=canva.com&sz=128",
     homepageUrl: "https://www.canva.dev/docs/connect/",
     installSpec: {
       kind: "mcp_http",
@@ -307,6 +317,84 @@ function parseSkillFrontmatter(markdown: string, fallbackName: string): { name: 
     name: strip(nameMatch?.[1]) || fallbackName,
     description,
   };
+}
+
+const ICON_MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".gif": "image/gif",
+};
+
+const MAX_LOCAL_ICON_BYTES = 256 * 1024;
+
+function isSafeRemoteOrDataIcon(raw: string): boolean {
+  if (/^https?:\/\//i.test(raw)) return true;
+  if (/^data:image\/(?:png|jpeg|jpg|webp|svg\+xml|gif|x-icon);base64,[a-z0-9+/=]+$/i.test(raw)) {
+    return raw.length <= MAX_LOCAL_ICON_BYTES * 2;
+  }
+  return false;
+}
+
+async function resolvePluginLogoUrl(
+  pluginDir: string,
+  candidates: Array<string | undefined>
+): Promise<string | undefined> {
+  const root = resolve(pluginDir);
+  for (const rawCandidate of candidates) {
+    const candidate = cleanText(rawCandidate);
+    if (!candidate) continue;
+    if (isSafeRemoteOrDataIcon(candidate)) return candidate;
+    const target = resolve(root, candidate);
+    const rel = relative(root, target);
+    if (!rel || rel.startsWith("..") || isAbsolute(rel)) continue;
+    const mime = ICON_MIME_BY_EXT[extname(target).toLowerCase()];
+    if (!mime) continue;
+    try {
+      const info = await stat(target);
+      if (!info.isFile() || info.size === 0 || info.size > MAX_LOCAL_ICON_BYTES) continue;
+      const buf = await readFile(target);
+      return `data:${mime};base64,${buf.toString("base64")}`;
+    } catch {
+      // try next candidate
+    }
+  }
+  return undefined;
+}
+
+function resolveRegistryIconUrl(srv: Record<string, unknown>, remoteUrl?: string): string | undefined {
+  const icons = Array.isArray(srv.icons) ? (srv.icons as Array<Record<string, unknown>>) : [];
+  // Prefer light/neutral SVG or PNG icons from the official server.json `icons` array
+  const sortedIcons = [...icons].sort((a, b) => {
+    const aLight = a?.theme === "light" || !a?.theme ? 0 : 1;
+    const bLight = b?.theme === "light" || !b?.theme ? 0 : 1;
+    return aLight - bLight;
+  });
+  for (const icon of sortedIcons) {
+    const src = cleanText(icon?.src);
+    if (src && isSafeRemoteOrDataIcon(src)) return src;
+  }
+  const directIcon = cleanText(srv.icon) || cleanText(srv.logo);
+  if (directIcon && isSafeRemoteOrDataIcon(directIcon)) return directIcon;
+
+  const repo = srv.repository as { url?: string } | undefined;
+  const fallbackUrls = [cleanText(srv.websiteUrl), cleanText(remoteUrl), cleanText(repo?.url)];
+  for (const raw of fallbackUrls) {
+    if (!raw || !/^https?:\/\//i.test(raw)) continue;
+    try {
+      const host = new URL(raw).hostname.replace(/^www\./i, "");
+      if (!host || host === "localhost" || host === "127.0.0.1") continue;
+      // Avoid generic github.com favicon unless it's actually GitHub's own official server
+      if (host === "github.com" && !cleanText(srv.name).toLowerCase().includes("github")) continue;
+      return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=128`;
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  return undefined;
 }
 
 async function readJsonSafe<T>(filePath: string): Promise<T | null> {
@@ -404,6 +492,8 @@ interface RawCodexPluginJson {
     defaultPrompt?: string[];
     brandColor?: string;
     websiteURL?: string;
+    logo?: string;
+    composerIcon?: string;
   };
 }
 
@@ -452,6 +542,10 @@ async function inspectCodexPluginDir(params: {
   const longDescription = cleanText(manifest.interface?.longDescription) || cleanText(manifest.description);
   const developer = cleanText(manifest.interface?.developerName) || cleanText(manifest.author?.name) || "OpenAI";
   const category = cleanText(manifest.interface?.category) || cleanText(params.category) || "Codex 插件";
+  const logoUrl = await resolvePluginLogoUrl(pluginDir, [
+    manifest.interface?.logo,
+    manifest.interface?.composerIcon,
+  ]);
 
   return {
     id: `codex:${pluginId}`,
@@ -476,6 +570,7 @@ async function inspectCodexPluginDir(params: {
     enabled: installed ? enabled !== false : undefined,
     authState: installed ? (enabled === false ? "disabled" : hasAppJson ? "needs_login" : "ready") : undefined,
     authHint: hasAppJson ? "依赖 Codex / ChatGPT 账号托管授权" : undefined,
+    logoUrl,
     brandColor: cleanText(manifest.interface?.brandColor) || undefined,
     homepageUrl: cleanText(manifest.interface?.websiteURL) || cleanText(manifest.homepage) || undefined,
     defaultPrompts: Array.isArray(manifest.interface?.defaultPrompt)
@@ -678,6 +773,9 @@ async function discoverAntigravityPlugins(params: {
 
     const displayName = cleanText(manifest?.displayName) || entry.name;
     const shortDescription = cleanText(manifest?.description) || `${displayName}（Antigravity 插件）`;
+    const logoUrl = dir
+      ? await resolvePluginLogoUrl(dir, [cleanText(manifest?.logo), cleanText(manifest?.icon)])
+      : cleanText(manifest?.logo) || undefined;
     items.push({
       id: `agy:${entry.name}`,
       name: entry.name,
@@ -695,7 +793,7 @@ async function discoverAntigravityPlugins(params: {
       installed: true,
       enabled: entry.enabled !== false,
       authState: entry.enabled === false ? "disabled" : "ready",
-      logoUrl: cleanText(manifest?.logo) || undefined,
+      logoUrl,
       defaultPrompts: Array.isArray(manifest?.suggestedPrompts)
         ? (manifest.suggestedPrompts as unknown[]).filter((s): s is string => typeof s === "string").slice(0, 4)
         : undefined,
@@ -858,6 +956,8 @@ function parseOfficialMcpRegistryPayload(payload: unknown): MarketplacePluginIte
         .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ""))
         .join(" ");
     const repo = srv.repository as { url?: string } | undefined;
+    const remoteUrl = installSpec.kind === "mcp_http" ? installSpec.url : undefined;
+    const logoUrl = resolveRegistryIconUrl(srv, remoteUrl);
     items.push({
       id: `registry:${rawName}`,
       name: rawName,
@@ -873,6 +973,7 @@ function parseOfficialMcpRegistryPayload(payload: unknown): MarketplacePluginIte
       capabilities: ["mcp"],
       capabilityLabels: [installSpec.kind === "mcp_http" ? "Remote MCP" : "Local MCP (stdio)"],
       installed: false,
+      logoUrl,
       homepageUrl: cleanText(srv.websiteUrl) || cleanText(repo?.url) || undefined,
       installSpec,
     });
@@ -971,6 +1072,10 @@ export function parseCustomMarketplaceJson(
       engineScope: "all",
       capabilities: installSpec.kind === "mcp_http" ? ["mcp"] : ["skill"],
       installed: false,
+      logoUrl: (() => {
+        const rawLogo = cleanText(iface.logo) || cleanText(entry.logo) || cleanText(entry.icon);
+        return rawLogo && isSafeRemoteOrDataIcon(rawLogo) ? rawLogo : undefined;
+      })(),
       homepageUrl: repoUrl || undefined,
       installSpec,
     });

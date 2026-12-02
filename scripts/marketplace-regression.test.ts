@@ -130,6 +130,7 @@ test("aggregator merges Official MCP Registry, offline fallback, custom marketpl
                   title: "Acme Search",
                   description: "Fast live search over web and docs",
                   version: "1.2.0",
+                  icons: [{ src: "https://acme.example/icon.png", mimeType: "image/png", theme: "light" }],
                   remotes: [{ url: "https://mcp.acme.example/mcp" }],
                 },
               },
@@ -161,6 +162,7 @@ test("aggregator merges Official MCP Registry, offline fallback, custom marketpl
     const acme = result.items.find((i) => i.name === "io.acme/search-mcp");
     assert.ok(acme, "live Official MCP Registry entry should be parsed");
     assert.equal(acme.displayName, "Acme Search");
+    assert.equal(acme.logoUrl, "https://acme.example/icon.png");
     assert.equal(acme.engineScope, "all");
 
     const wiki = result.items.find((i) => i.name === "internal-wiki");

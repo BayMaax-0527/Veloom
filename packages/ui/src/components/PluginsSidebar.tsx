@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Blocks,
   Compass,
@@ -93,6 +93,9 @@ export function matchesEngineScope(
   return scope === activeProviderId;
 }
 
+const SAFE_AVATAR_URL =
+  /^(?:https?:\/\/|data:image\/(?:png|jpeg|jpg|webp|svg\+xml|gif|x-icon);base64,)/i;
+
 export function PluginAvatar({
   name,
   brandColor,
@@ -105,40 +108,48 @@ export function PluginAvatar({
   size?: number;
 }) {
   const [imgFailed, setImgFailed] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(false);
+  useEffect(() => {
+    setImgFailed(false);
+    setImgLoaded(false);
+  }, [logoUrl]);
   const bg = pickPluginAccent(name, brandColor);
   const letter = (name.trim()[0] || "P").toUpperCase();
   const radius = size >= 44 ? 12 : size >= 34 ? 10 : 6;
-
-  if (logoUrl && !imgFailed && /^https?:\/\//i.test(logoUrl)) {
-    return (
-      <span
-        className="vl-plugin-avatar vl-plugin-avatar-img"
-        style={{ width: size, height: size, borderRadius: radius }}
-      >
-        <img
-          src={logoUrl}
-          alt=""
-          width={size - 4}
-          height={size - 4}
-          onError={() => setImgFailed(true)}
-        />
-      </span>
-    );
-  }
+  const canTryImg = Boolean(logoUrl && !imgFailed && SAFE_AVATAR_URL.test(logoUrl));
+  const pad = size >= 34 ? 6 : 2;
 
   return (
     <span
-      className="vl-plugin-avatar"
+      className={`vl-plugin-avatar ${canTryImg && imgLoaded ? "vl-plugin-avatar-img" : ""}`}
       style={{
         width: size,
         height: size,
         borderRadius: radius,
-        backgroundColor: bg,
+        backgroundColor: canTryImg && imgLoaded ? undefined : bg,
         fontSize: Math.max(10, Math.round(size * 0.46)),
       }}
       aria-hidden="true"
     >
-      {letter}
+      {(!canTryImg || !imgLoaded) && <span>{letter}</span>}
+      {canTryImg && (
+        <img
+          src={logoUrl}
+          alt=""
+          width={size - pad}
+          height={size - pad}
+          className={`vl-plugin-avatar-pic ${imgLoaded ? "loaded" : ""}`}
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            if (img.naturalWidth < 16 || img.naturalHeight < 16) {
+              setImgFailed(true);
+            } else {
+              setImgLoaded(true);
+            }
+          }}
+          onError={() => setImgFailed(true)}
+        />
+      )}
     </span>
   );
 }
