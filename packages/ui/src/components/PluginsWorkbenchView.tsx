@@ -1183,8 +1183,50 @@ export function PluginsWorkbenchView({
     if (activeDetail.kind === "market") {
       const item = activeDetail.market;
       const busy = busyKeys.has("install:" + item.id);
-      if (manualReason(item.installSpec)) return <button type="button" className="vl-mp-secondary-btn"
-        onClick={() => { setNewMcpName(item.displayName); openDialog(() => setMcpModalOpen(true)); }}><SlidersHorizontal size={14}/>手动配置 MCP</button>;
+      if (manualReason(item.installSpec)) {
+        if (item.sourceKind === "codex") {
+          return (
+            <div className="vl-mp-action-cluster">
+              <button
+                type="button"
+                className="vl-mp-secondary-btn"
+                onClick={() => {
+                  setSelectedSourceId("mcp-registry");
+                  onSelectView({ kind: "marketplace", category: null });
+                  setMarketSearch(item.displayName);
+                  void onRefreshCatalog(false, item.displayName);
+                }}
+              >
+                <Search size={14} />
+                <span>在开放市场查找通用版</span>
+              </button>
+              {item.homepageUrl && (
+                <button
+                  type="button"
+                  className="vl-mp-secondary-btn"
+                  onClick={() => void window.veloom.files.openExternalUrl(item.homepageUrl!)}
+                >
+                  <ExternalLink size={13} />
+                  <span>查看主页</span>
+                </button>
+              )}
+            </div>
+          );
+        }
+        return (
+          <button
+            type="button"
+            className="vl-mp-secondary-btn"
+            onClick={() => {
+              setNewMcpName(item.displayName);
+              openDialog(() => setMcpModalOpen(true));
+            }}
+          >
+            <SlidersHorizontal size={14} />
+            <span>手动配置 MCP</span>
+          </button>
+        );
+      }
       return (
         <button
           type="button"

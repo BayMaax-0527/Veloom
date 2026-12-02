@@ -620,7 +620,7 @@ async function execCliJson<T>(
   args: string[],
   timeoutMs: number,
   extraEnv?: Record<string, string | undefined>
-): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+): Promise<{ ok: true; data: T } | { ok: false; error: string; timedOut?: boolean }> {
   try {
     const { stdout } = await execFileAsync(command, args, {
       timeout: timeoutMs,
@@ -631,13 +631,14 @@ async function execCliJson<T>(
     if (!text) return { ok: false, error: "命令未返回数据" };
     return { ok: true, data: JSON.parse(text) as T };
   } catch (err) {
-    const msg =
-      err && typeof err === "object" && "stderr" in err && typeof (err as { stderr?: unknown }).stderr === "string"
-        ? (err as { stderr: string }).stderr.trim() || (err instanceof Error ? err.message : String(err))
-        : err instanceof Error
-          ? err.message
-          : String(err);
-    return { ok: false, error: msg.slice(0, 260) };
+    const rec = err && typeof err === "object" ? (err as { stderr?: unknown; killed?: boolean; signal?: string; code?: string }) : null;
+    const stderr = typeof rec?.stderr === "string" ? rec.stderr.trim() : "";
+    const timedOut = Boolean(rec && ((rec.killed && rec.signal === "SIGTERM") || rec.code === "ETIMEDOUT"));
+    if (timedOut && !stderr) {
+      return { ok: false, timedOut: true, error: "命令执行超时" };
+    }
+    const msg = stderr || (err instanceof Error ? err.message : String(err));
+    return { ok: false, timedOut, error: msg.slice(0, 260) };
   }
 }
 
@@ -863,16 +864,23 @@ async function discoverCodexMarketplace(params: {
 }) {
   const { codexCommand, fetchImpl, env, cached } = params;
   const [markets, global, publicItems] = await Promise.all([
-    cached ? Promise.resolve(null) : execCliJson<{ marketplaces?: CodexMarketplace[] }>(
+    execCliJson<{ marketplaces?: CodexMarketplace[] }>(
       codexCommand, ["plugin", "marketplace", "list", "--json"], 4000, env),
     execCliJson<CodexListing>(codexCommand,
-      cached ? ["plugin", "list", "--json"] : ["plugin", "list", "--available", "--json"], 6500, env),
+      cached ? ["plugin", "list", "--json"] : ["plugin", "list", "--available", "--json"], cached ? 3000 : 4500, env),
     cached ? Promise.resolve([]) : fetchOpenAiPublicCodexCatalog(fetchImpl),
   ]);
-  const registered = markets?.ok && Array.isArray(markets.data?.marketplaces) ? markets.data.marketplaces : [];
+  const registered = markets.ok && Array.isArray(markets.data?.marketplaces) ? markets.data.marketplaces : [];
   const listings = await Promise.all(registered.filter(m => cleanText(m?.name)).map(async market => ({
     market,
-    result: await execCliJson<CodexListing>(codexCommand, ["plugin", "list", "--marketplace", market.name, "--available", "--json"], 4500, env),
+    result: await execCliJson<CodexListing>(
+      codexCommand,
+      cached
+        ? ["plugin", "list", "--marketplace", market.name, "--json"]
+        : ["plugin", "list", "--marketplace", market.name, "--available", "--json"],
+      4500,
+      env
+    ),
   })));
   const entries = new Map<string, { entry: CodexListingEntry; installed: boolean; market?: CodexMarketplace }>();
   const errors: string[] = [];
@@ -889,8 +897,11 @@ async function discoverCodexMarketplace(params: {
       }
     }
   }
+  const localListingOk = listings.some(({ result }) => result.ok);
   if (global.ok) collect(global.data);
-  else errors.push(global.error);
+  else if (!(global.timedOut && (localListingOk || (cached ? cached.length > 0 : publicItems.length > 0)))) {
+    errors.push(global.timedOut ? "Codex 远端插件目录同步超时" : global.error);
+  }
   for (const { market, result } of listings) {
     if (result.ok) collect(result.data, market);
     else errors.push(`${market.name}: ${result.error}`);
@@ -901,7 +912,10 @@ async function discoverCodexMarketplace(params: {
     let basis = displayOnly(item);
     const spec = item.installSpec;
     if (!cached && spec.kind === "codex_plugin" && !entries.has(spec.pluginId) && !registered.some(m => m.name === spec.marketplaceName)) {
-      basis = { ...basis, installSpec: { kind: "manual", reason: "请先在 Codex 中注册发布者的市场，再从该市场安装插件。" } };
+      const reason = spec.marketplaceName === "openai-curated"
+        ? "该插件来自 OpenAI 公开精选目录（openai-curated）。本机 Codex CLI 暂未同步远端目录，请在 Codex App 中安装，或在「开放市场 · MCP」搜索全引擎通用版。"
+        : `请先在 Codex 中注册「${spec.marketplaceName}」市场，再从该市场安装插件。`;
+      basis = { ...basis, installSpec: { kind: "manual", reason } };
     }
     byId.set(item.id, basis);
   }

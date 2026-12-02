@@ -228,3 +228,47 @@ test("local directory aliases resolve within the configured repository, and only
   assert.equal(result.items.find(i => i.name === "alias")?.installedPluginId, "stable");
   assert.equal(result.items.find(i => i.name === "outside")?.installSpec.kind, "manual");
 });
+
+test("Codex tolerates global remote list timeout when local registered marketplaces succeed and keeps cached installed state fresh", async t => {
+  const dir = await fixture(t);
+  const cli = join(dir, "codex-timeout-fixture.cjs");
+  await writeFile(
+    cli,
+    `#!${process.execPath}
+const a = process.argv.slice(2);
+if (a.includes("marketplace") && a.includes("list")) {
+  console.log(JSON.stringify({ marketplaces: [{ name: "openai-bundled" }] }));
+  process.exit(0);
+}
+if (a.includes("--marketplace")) {
+  console.log(JSON.stringify({
+    installed: [{ name: "browser", pluginId: "browser@openai-bundled", enabled: true }],
+    available: [{ name: "chrome", pluginId: "chrome@openai-bundled" }],
+  }));
+  process.exit(0);
+}
+// Simulate global \`codex plugin list [--available] --json\` hanging on remote sync
+setTimeout(() => {}, 30000);
+`,
+    { mode: 0o700 }
+  );
+  const codex: MarketplaceSourceConfig = { id: "codex", name: "Codex", kind: "codex", enabled: true, builtin: true };
+  const fakeFetch: typeof fetch = async () =>
+    Response.json({
+      name: "openai-curated",
+      plugins: [{ name: "cloudflare", category: "Developer Tools", source: { path: "./plugins/cloudflare" } }],
+    });
+
+  const cold = await catalog(dir, fakeFetch, { sources: [codex], codexCommand: cli });
+  assert.equal(cold.sources[0]?.error, undefined, "local marketplace success should suppress non-fatal global timeout banner");
+  assert.deepEqual(cold.discoveredInstalled.map((i) => i.id), ["codex:browser@openai-bundled"]);
+  const cf = cold.items.find((i) => i.name === "cloudflare");
+  assert.equal(cf?.installSpec.kind, "manual");
+  assert.match(cf?.installSpec.kind === "manual" ? cf.installSpec.reason : "", /openai-curated/);
+
+  // Warm cached refresh must still refresh local installed plugins cleanly without error
+  const warm = await catalog(dir, async () => { throw new Error("should use cache"); }, { sources: [codex], codexCommand: cli });
+  assert.equal(warm.sources[0]?.error, undefined);
+  assert.equal(warm.sources[0]?.fromCache, true);
+  assert.deepEqual(warm.discoveredInstalled.map((i) => i.id), ["codex:browser@openai-bundled"]);
+});
