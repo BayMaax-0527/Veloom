@@ -122,6 +122,7 @@ import {
 } from "./media-session.js";
 import {
   aggregateMarketplaceCatalog,
+  loadMoreOfficialMcpRegistry,
   normalizeMarketplaceSourceName,
   runExternalPluginCliAction,
 } from "./plugin-marketplace.js";
@@ -2884,6 +2885,26 @@ function registerIpcHandlers(): void {
       query: opts?.query,
     });
   });
+
+  ipcMain.handle(
+    "veloom:ext:loadMoreMarketplace",
+    async (_e, input: { sourceId: string; cursor: string; query?: string }) => {
+      if (input.sourceId !== "mcp-registry" || !input.cursor) {
+        return { ok: false, items: [], nextCursor: null, hasMore: false, error: "当前市场源不支持更多分页" };
+      }
+      const [installedPlugins, installedMcpServers] = await Promise.all([
+        configStore.listPlugins(),
+        configStore.listMcpServers(),
+      ]);
+      return loadMoreOfficialMcpRegistry({
+        cursor: input.cursor,
+        query: input.query,
+        installedPlugins,
+        installedMcpServers,
+        fetchImpl: electronFetch,
+      });
+    }
+  );
 
   ipcMain.handle("veloom:ext:listMarketplaceSources", () => configStore.listMarketplaceSources());
 

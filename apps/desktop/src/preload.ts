@@ -166,6 +166,7 @@ const api: VeloomApi = {
     importSkillFolder: () => ipcRenderer.invoke("veloom:ext:importSkill"),
     probeDingtalk: (profile?: string, auto?: boolean) => ipcRenderer.invoke("veloom:ext:probeDingtalk", profile, auto),
     listMarketplace: (opts) => ipcRenderer.invoke("veloom:ext:listMarketplace", opts),
+    loadMoreMarketplace: (input) => ipcRenderer.invoke("veloom:ext:loadMoreMarketplace", input),
     listMarketplaceSources: () => ipcRenderer.invoke("veloom:ext:listMarketplaceSources"),
     addMarketplaceSource: (input) => ipcRenderer.invoke("veloom:ext:addMarketplaceSource", input),
     toggleMarketplaceSource: (id: string, enabled: boolean) =>

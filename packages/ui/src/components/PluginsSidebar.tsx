@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   Blocks,
   Compass,
@@ -107,47 +107,53 @@ export function PluginAvatar({
   logoUrl?: string;
   size?: number;
 }) {
-  const [imgFailed, setImgFailed] = useState(false);
-  const [imgLoaded, setImgLoaded] = useState(false);
-  useEffect(() => {
-    setImgFailed(false);
-    setImgLoaded(false);
-  }, [logoUrl]);
+  const prevLogoRef = useRef(logoUrl);
+  const [imgState, setImgState] = useState<"loading" | "loaded" | "failed">("loading");
+  if (prevLogoRef.current !== logoUrl) {
+    prevLogoRef.current = logoUrl;
+    if (imgState !== "loading") setImgState("loading");
+  }
+
   const bg = pickPluginAccent(name, brandColor);
   const letter = (name.trim()[0] || "P").toUpperCase();
   const radius = size >= 44 ? 12 : size >= 34 ? 10 : 6;
-  const canTryImg = Boolean(logoUrl && !imgFailed && SAFE_AVATAR_URL.test(logoUrl));
+  const canTryImg = Boolean(logoUrl && imgState !== "failed" && SAFE_AVATAR_URL.test(logoUrl));
+  const isDataUri = Boolean(logoUrl?.startsWith("data:"));
+  const showLoadedImg = canTryImg && (isDataUri || imgState === "loaded");
   const pad = size >= 34 ? 6 : 2;
 
   return (
     <span
-      className={`vl-plugin-avatar ${canTryImg && imgLoaded ? "vl-plugin-avatar-img" : ""}`}
+      className={`vl-plugin-avatar ${showLoadedImg ? "vl-plugin-avatar-img" : ""}`}
       style={{
         width: size,
         height: size,
         borderRadius: radius,
-        backgroundColor: canTryImg && imgLoaded ? undefined : bg,
+        backgroundColor: showLoadedImg ? undefined : bg,
         fontSize: Math.max(10, Math.round(size * 0.46)),
       }}
       aria-hidden="true"
     >
-      {(!canTryImg || !imgLoaded) && <span>{letter}</span>}
+      {!showLoadedImg && <span>{letter}</span>}
       {canTryImg && (
         <img
+          key={logoUrl}
           src={logoUrl}
           alt=""
           width={size - pad}
           height={size - pad}
-          className={`vl-plugin-avatar-pic ${imgLoaded ? "loaded" : ""}`}
+          className={`vl-plugin-avatar-pic ${showLoadedImg ? "loaded" : ""}`}
           onLoad={(e) => {
             const img = e.currentTarget;
-            if (img.naturalWidth < 16 || img.naturalHeight < 16) {
-              setImgFailed(true);
+            const isGoogleFavicon = Boolean(logoUrl?.includes("google.com/s2/favicons"));
+            // Google's favicon service returns a generic 16x16 globe when a domain has no real icon.
+            if (isGoogleFavicon && img.naturalWidth <= 16 && img.naturalHeight <= 16) {
+              setImgState("failed");
             } else {
-              setImgLoaded(true);
+              setImgState("loaded");
             }
           }}
-          onError={() => setImgFailed(true)}
+          onError={() => setImgState("failed")}
         />
       )}
     </span>

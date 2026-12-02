@@ -7,6 +7,7 @@ import { ConfigStore, type SecretCodec } from "../packages/config-store/src/stor
 import {
   aggregateMarketplaceCatalog,
   isPluginCompatibleWithEngine,
+  loadMoreOfficialMcpRegistry,
   parseCustomMarketplaceJson,
 } from "../apps/desktop/src/plugin-marketplace.js";
 
@@ -186,6 +187,107 @@ test("aggregator merges Official MCP Registry, offline fallback, custom marketpl
     );
     assert.equal(parsedDirect[0]?.displayName, "Alpha Tool");
     assert.equal(parsedDirect[0]?.developer, "Veloom");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Official MCP Registry uses version=latest, supports pypi/uvx, and paginates nextCursor", async () => {
+  const seenUrls: string[] = [];
+  const fakeFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    seenUrls.push(url);
+    if (!url.includes("cursor=")) {
+      return new Response(
+        JSON.stringify({
+          servers: [
+            {
+              server: {
+                name: "io.py/mcp-fetch",
+                title: "Py Fetch",
+                description: "Python uvx MCP server",
+                packages: [{ registryType: "pypi", identifier: "mcp-server-fetch" }],
+              },
+            },
+          ],
+          metadata: { nextCursor: "cursor_page_2" },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (url.includes("cursor=cursor_page_2")) {
+      return new Response(
+        JSON.stringify({
+          servers: [
+            {
+              server: {
+                name: "io.web/page-two",
+                title: "Page Two Server",
+                description: "Second paginated page item",
+                remotes: [{ url: "https://page2.example/mcp" }],
+              },
+            },
+          ],
+          metadata: { nextCursor: "cursor_page_3" },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        servers: [
+          {
+            server: {
+              name: "io.web/page-three",
+              title: "Page Three Server",
+              description: "Third paginated page item",
+              remotes: [{ url: "https://page3.example/mcp" }],
+            },
+          },
+        ],
+        metadata: { nextCursor: "cursor_page_4" },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+
+  const more = await loadMoreOfficialMcpRegistry({
+    cursor: "cursor_page_2",
+    installedPlugins: [],
+    installedMcpServers: [],
+    fetchImpl: fakeFetch,
+  });
+
+  assert.equal(more.ok, true);
+  assert.ok(seenUrls[0].includes("version=latest"));
+  assert.ok(seenUrls[0].includes("cursor=cursor_page_2"));
+  assert.equal(more.hasMore, true);
+  assert.equal(more.nextCursor, "cursor_page_4");
+  assert.equal(more.items[0]?.name, "io.web/page-two");
+  assert.equal(more.items[1]?.name, "io.web/page-three");
+
+  // Verify pypi package maps cleanly to uvx on initial fetch
+  const dir = await mkdtemp(join(tmpdir(), "veloom-mp-pypi-"));
+  try {
+    const store = new ConfigStore(dir, join(dir, "bundled"), createMockCodec());
+    const catalog = await aggregateMarketplaceCatalog({
+      configDir: dir,
+      sources: (await store.listMarketplaceSources()).filter((s) => s.id === "mcp-registry"),
+      installedPlugins: [],
+      installedMcpServers: [],
+      fetchImpl: fakeFetch,
+      forceRefresh: true,
+    });
+    const py = catalog.items.find((i) => i.name === "io.py/mcp-fetch");
+    assert.ok(py);
+    assert.equal(py.installSpec.kind, "mcp_stdio");
+    if (py.installSpec.kind === "mcp_stdio") {
+      assert.equal(py.installSpec.command, "uvx");
+      assert.deepEqual(py.installSpec.args, ["mcp-server-fetch"]);
+    }
+    const mcpStatus = catalog.sources.find((s) => s.id === "mcp-registry");
+    assert.equal(mcpStatus?.hasMore, true);
+    assert.equal(mcpStatus?.nextCursor, "cursor_page_3");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

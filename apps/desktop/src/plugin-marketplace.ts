@@ -17,9 +17,9 @@ import type {
 
 const execFileAsync = promisify(execFile);
 
-const MCP_REGISTRY_ENDPOINTS = [
-  "https://registry.modelcontextprotocol.io/v0.1/servers?limit=48",
-  "https://registry.modelcontextprotocol.io/v0/servers?limit=48",
+const MCP_REGISTRY_BASES = [
+  "https://registry.modelcontextprotocol.io/v0.1/servers",
+  "https://registry.modelcontextprotocol.io/v0/servers",
 ];
 
 const CACHE_TTL_MS = 15 * 60 * 1000;
@@ -31,6 +31,8 @@ interface MarketplaceCacheFile {
     {
       fetchedAt: string;
       items: MarketplacePluginItem[];
+      nextCursor?: string | null;
+      hasMore?: boolean;
       error?: string;
     }
   >;
@@ -365,9 +367,60 @@ async function resolvePluginLogoUrl(
   return undefined;
 }
 
+const TECHNICAL_SUBDOMAIN_PREFIX = /^(?:www|mcp|docs|api|app|sse|server|remote|cloud|dev|beta|staging)\./i;
+
+function extractBrandHost(rawUrl: string): string | null {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    if (!host || host === "localhost" || host === "127.0.0.1" || /^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+      return null;
+    }
+    let clean = host;
+    while (TECHNICAL_SUBDOMAIN_PREFIX.test(clean) && clean.split(".").length > 2) {
+      clean = clean.replace(TECHNICAL_SUBDOMAIN_PREFIX, "");
+    }
+    return clean;
+  } catch {
+    return null;
+  }
+}
+
+function extractGithubOwnerFromUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (!/^(?:www\.)?github\.com$/i.test(parsed.hostname)) return null;
+    const owner = parsed.pathname.split("/").filter(Boolean)[0];
+    if (!owner || ["orgs", "topics", "marketplace", "apps", "features"].includes(owner.toLowerCase())) {
+      return null;
+    }
+    return owner;
+  } catch {
+    return null;
+  }
+}
+
+function extractIconFromReverseDnsName(rawName: string): string | null {
+  const ns = rawName.split("/")[0]?.trim().toLowerCase() ?? "";
+  if (!ns || !ns.includes(".")) return null;
+  // Standard MCP Registry GitHub namespace: io.github.<owner>/<repo>
+  const ghMatch = /^(?:io|com)\.github\.([a-z0-9-]+)$/i.exec(ns);
+  if (ghMatch?.[1]) {
+    return `https://github.com/${encodeURIComponent(ghMatch[1])}.png?size=128`;
+  }
+  // Reverse-DNS vendor domain: com.notion -> notion.com, dev.sentry -> sentry.dev
+  const parts = ns.split(".").filter(Boolean);
+  if (parts.length >= 2 && parts[0].length >= 2 && parts[0].length <= 6) {
+    const domain = parts.slice(0, 2).reverse().join(".");
+    if (!["github.io", "github.com", "npmjs.org", "pypi.org"].includes(domain)) {
+      return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`;
+    }
+  }
+  return null;
+}
+
 function resolveRegistryIconUrl(srv: Record<string, unknown>, remoteUrl?: string): string | undefined {
   const icons = Array.isArray(srv.icons) ? (srv.icons as Array<Record<string, unknown>>) : [];
-  // Prefer light/neutral SVG or PNG icons from the official server.json `icons` array
+  // 1) Official `server.json` icons array (prefer light/neutral)
   const sortedIcons = [...icons].sort((a, b) => {
     const aLight = a?.theme === "light" || !a?.theme ? 0 : 1;
     const bLight = b?.theme === "light" || !b?.theme ? 0 : 1;
@@ -381,19 +434,35 @@ function resolveRegistryIconUrl(srv: Record<string, unknown>, remoteUrl?: string
   if (directIcon && isSafeRemoteOrDataIcon(directIcon)) return directIcon;
 
   const repo = srv.repository as { url?: string } | undefined;
-  const fallbackUrls = [cleanText(srv.websiteUrl), cleanText(remoteUrl), cleanText(repo?.url)];
-  for (const raw of fallbackUrls) {
+  const websiteUrl = cleanText(srv.websiteUrl);
+  const repoUrl = cleanText(repo?.url);
+  const rawName = cleanText(srv.name);
+
+  // 2) Brand website or Remote MCP apex domain favicon
+  for (const raw of [websiteUrl, cleanText(remoteUrl)]) {
     if (!raw || !/^https?:\/\//i.test(raw)) continue;
-    try {
-      const host = new URL(raw).hostname.replace(/^www\./i, "");
-      if (!host || host === "localhost" || host === "127.0.0.1") continue;
-      // Avoid generic github.com favicon unless it's actually GitHub's own official server
-      if (host === "github.com" && !cleanText(srv.name).toLowerCase().includes("github")) continue;
-      return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=128`;
-    } catch {
-      // ignore invalid URL
+    const ghOwner = extractGithubOwnerFromUrl(raw);
+    if (ghOwner) return `https://github.com/${encodeURIComponent(ghOwner)}.png?size=128`;
+    const brandHost = extractBrandHost(raw);
+    if (brandHost && brandHost !== "github.com" && brandHost !== "npmjs.com" && brandHost !== "pypi.org") {
+      return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(brandHost)}&sz=128`;
     }
   }
+
+  // 3) GitHub repository organization/owner crisp 128px avatar (covers ~70% of open-source MCP servers)
+  if (repoUrl) {
+    const ghOwner = extractGithubOwnerFromUrl(repoUrl);
+    if (ghOwner) return `https://github.com/${encodeURIComponent(ghOwner)}.png?size=128`;
+    const repoHost = extractBrandHost(repoUrl);
+    if (repoHost && repoHost !== "github.com") {
+      return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(repoHost)}&sz=128`;
+    }
+  }
+
+  // 4) Reverse-DNS server namespace (`io.github.<owner>/...` or `com.vendor/...`)
+  const nsIcon = extractIconFromReverseDnsName(rawName);
+  if (nsIcon) return nsIcon;
+
   return undefined;
 }
 
@@ -587,8 +656,90 @@ async function inspectCodexPluginDir(params: {
   };
 }
 
+const OPENAI_PUBLIC_MARKETPLACE_URL =
+  "https://raw.githubusercontent.com/openai/plugins/main/.agents/plugins/marketplace.json";
+
+async function fetchOpenAiPublicCodexCatalog(fetchImpl: typeof fetch): Promise<MarketplacePluginItem[]> {
+  try {
+    const res = await fetchImpl(OPENAI_PUBLIC_MARKETPLACE_URL, {
+      headers: { Accept: "application/json", "User-Agent": "Veloom-Desktop/0.1" },
+      signal: AbortSignal.timeout(5500),
+    });
+    if (!res.ok) return [];
+    const doc = (await res.json()) as {
+      name?: string;
+      plugins?: Array<{
+        name?: string;
+        category?: string;
+        source?: { path?: string };
+        policy?: { authentication?: string };
+        interface?: {
+          displayName?: string;
+          shortDescription?: string;
+          longDescription?: string;
+          developerName?: string;
+          logo?: string;
+          brandColor?: string;
+          capabilities?: string[];
+        };
+      }>;
+    };
+    const mpName = cleanText(doc.name, "openai-curated");
+    const plugins = Array.isArray(doc.plugins) ? doc.plugins : [];
+    const out: MarketplacePluginItem[] = [];
+    for (const p of plugins) {
+      const name = cleanText(p?.name);
+      if (!name) continue;
+      const iface = p.interface ?? {};
+      const displayName =
+        cleanText(iface.displayName) ||
+        name
+          .split(/[-_]+/)
+          .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ""))
+          .join(" ");
+      const rawPath = cleanText(p.source?.path, `./plugins/${name}`).replace(/^\.\//, "");
+      const rawLogo = cleanText(iface.logo);
+      const logoUrl = rawLogo
+        ? /^https?:\/\//i.test(rawLogo)
+          ? rawLogo
+          : `https://raw.githubusercontent.com/openai/plugins/main/${rawPath}/${rawLogo.replace(/^\.\//, "")}`
+        : `https://www.google.com/s2/favicons?domain=${encodeURIComponent(`${name}.com`)}&sz=128`;
+      const pluginId = `${name}@${mpName}`;
+      out.push({
+        id: `codex:${pluginId}`,
+        name,
+        displayName,
+        shortDescription: cleanText(iface.shortDescription) || `${displayName}（OpenAI 官方精选插件）`,
+        longDescription: cleanText(iface.longDescription) || undefined,
+        developer: cleanText(iface.developerName) || "OpenAI",
+        category: cleanText(p.category) || "OpenAI 精选",
+        sourceId: "codex",
+        sourceName: "Codex 官方市场",
+        sourceKind: "codex",
+        engineScope: "codex",
+        capabilities: ["skill", "mcp"],
+        capabilityLabels: Array.isArray(iface.capabilities) ? iface.capabilities : ["Codex 插件"],
+        installed: false,
+        logoUrl,
+        brandColor: cleanText(iface.brandColor) || undefined,
+        homepageUrl: `https://github.com/openai/plugins/tree/main/${rawPath}`,
+        installSpec: {
+          kind: "codex_plugin",
+          pluginId,
+          marketplaceName: mpName,
+        },
+        featured: false,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 async function discoverCodexMarketplace(params: {
   codexCommand: string;
+  fetchImpl: typeof fetch;
   env?: Record<string, string | undefined>;
 }): Promise<{
   available: boolean;
@@ -596,7 +747,7 @@ async function discoverCodexMarketplace(params: {
   installedItems: MarketplacePluginItem[];
   error?: string;
 }> {
-  const { codexCommand, env } = params;
+  const { codexCommand, fetchImpl, env } = params;
   const mpRes = await execCliJson<{
     marketplaces?: Array<{ name: string; root?: string; marketplaceSource?: { sourceType?: string; source?: string } }>;
   }>(codexCommand, ["plugin", "marketplace", "list", "--json"], 4000, env);
@@ -717,6 +868,64 @@ async function discoverCodexMarketplace(params: {
     }
   } catch {
     // cache directory optional
+  }
+
+  // 3) Also merge OpenAI's official public GitHub curated marketplace (`github.com/openai/plugins`)
+  // and remote `codex plugin list --available --json` (best-effort with bounded timeout)
+  const existingNames = new Set([...byPluginId.values()].map((i) => i.name.toLowerCase()));
+  const [publicGithubItems, remoteCliList] = await Promise.all([
+    fetchOpenAiPublicCodexCatalog(fetchImpl),
+    execCliJson<{
+      available?: Array<{
+        pluginId: string;
+        name: string;
+        marketplaceName?: string;
+        version?: string;
+        category?: string;
+        description?: string;
+        displayName?: string;
+      }>;
+    }>(codexCommand, ["plugin", "list", "--available", "--json"], 6500, env),
+  ]);
+
+  if (remoteCliList.ok) {
+    for (const entry of remoteCliList.data.available ?? []) {
+      if (!entry.pluginId || !entry.name) continue;
+      if (byPluginId.has(entry.pluginId) || existingNames.has(entry.name.toLowerCase())) continue;
+      existingNames.add(entry.name.toLowerCase());
+      const displayName =
+        cleanText(entry.displayName) ||
+        entry.name
+          .split(/[-_]+/)
+          .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ""))
+          .join(" ");
+      byPluginId.set(entry.pluginId, {
+        id: `codex:${entry.pluginId}`,
+        name: entry.name,
+        displayName,
+        shortDescription: cleanText(entry.description) || `${displayName}（Codex 公开市场插件）`,
+        version: cleanText(entry.version) || undefined,
+        developer: "OpenAI",
+        category: cleanText(entry.category) || "Codex 公开市场",
+        sourceId: "codex",
+        sourceName: "Codex 官方市场",
+        sourceKind: "codex",
+        engineScope: "codex",
+        capabilities: ["skill", "mcp"],
+        installed: false,
+        installSpec: {
+          kind: "codex_plugin",
+          pluginId: entry.pluginId,
+          marketplaceName: entry.marketplaceName ?? "openai-curated",
+        },
+      });
+    }
+  }
+
+  for (const item of publicGithubItems) {
+    if (existingNames.has(item.name.toLowerCase())) continue;
+    existingNames.add(item.name.toLowerCase());
+    byPluginId.set(item.installSpec.kind === "codex_plugin" ? item.installSpec.pluginId : item.id, item);
   }
 
   const all = [...byPluginId.values()].sort((a, b) => a.displayName.localeCompare(b.displayName));
@@ -895,9 +1104,17 @@ async function discoverDingtalkMarketplace(params: {
   return { available: true, items };
 }
 
-function parseOfficialMcpRegistryPayload(payload: unknown): MarketplacePluginItem[] {
-  if (!payload || typeof payload !== "object") return [];
-  const rec = payload as { servers?: unknown[] };
+function parseOfficialMcpRegistryPayload(payload: unknown): {
+  items: MarketplacePluginItem[];
+  nextCursor: string | null;
+} {
+  if (!payload || typeof payload !== "object") return { items: [], nextCursor: null };
+  const rec = payload as {
+    servers?: unknown[];
+    metadata?: { nextCursor?: string; next_cursor?: string };
+  };
+  const nextCursor =
+    cleanText(rec.metadata?.nextCursor) || cleanText(rec.metadata?.next_cursor) || null;
   const rows = Array.isArray(rec.servers) ? rec.servers : Array.isArray(payload) ? payload : [];
   const items: MarketplacePluginItem[] = [];
   const seen = new Set<string>();
@@ -928,17 +1145,20 @@ function parseOfficialMcpRegistryPayload(payload: unknown): MarketplacePluginIte
       };
     } else {
       const npmPkg = packages.find((p) => p?.registryType === "npm" || p?.registry_name === "npm");
-      const pkgName = cleanText(npmPkg?.identifier) || cleanText(npmPkg?.name);
-      if (pkgName) {
-        const envList = Array.isArray(npmPkg?.environmentVariables)
-          ? (npmPkg.environmentVariables as Array<Record<string, unknown>>)
+      const pypiPkg = packages.find((p) => p?.registryType === "pypi" || p?.registry_name === "pypi");
+      const chosenPkg = npmPkg ?? pypiPkg;
+      const pkgName = cleanText(chosenPkg?.identifier) || cleanText(chosenPkg?.name);
+      if (chosenPkg && pkgName) {
+        const envList = Array.isArray(chosenPkg?.environmentVariables)
+          ? (chosenPkg.environmentVariables as Array<Record<string, unknown>>)
               .map((e) => cleanText(e?.name))
               .filter(Boolean)
           : [];
+        const isPypi = chosenPkg === pypiPkg && !npmPkg;
         installSpec = {
           kind: "mcp_stdio",
-          command: "npx",
-          args: ["-y", pkgName],
+          command: isPypi ? "uvx" : "npx",
+          args: isPypi ? [pkgName] : ["-y", pkgName],
           envKeys: envList.length > 0 ? envList : undefined,
           serverName: rawName.split("/").pop() || rawName,
         };
@@ -978,33 +1198,122 @@ function parseOfficialMcpRegistryPayload(payload: unknown): MarketplacePluginIte
       installSpec,
     });
   }
-  return items;
+  return { items, nextCursor };
 }
 
-async function fetchOfficialMcpRegistry(params: {
+async function fetchOfficialMcpRegistryPage(params: {
   fetchImpl: typeof fetch;
   query?: string;
-}): Promise<{ items: MarketplacePluginItem[]; error?: string }> {
+  cursor?: string | null;
+  limit?: number;
+}): Promise<{ items: MarketplacePluginItem[]; nextCursor: string | null; error?: string }> {
   const q = (params.query ?? "").trim();
+  const limit = params.limit ?? 100;
   let lastError = "";
-  for (const base of MCP_REGISTRY_ENDPOINTS) {
-    const url = q ? `${base}&search=${encodeURIComponent(q)}` : base;
+  for (const base of MCP_REGISTRY_BASES) {
+    const qs = new URLSearchParams({ version: "latest", limit: String(limit) });
+    if (q) qs.set("search", q);
+    if (params.cursor) qs.set("cursor", params.cursor);
+    const url = `${base}?${qs.toString()}`;
     try {
       const res = await params.fetchImpl(url, {
         headers: { Accept: "application/json", "User-Agent": "Veloom-Desktop/0.1" },
-        signal: AbortSignal.timeout(4500),
+        signal: AbortSignal.timeout(5500),
       });
       if (!res.ok) {
         lastError = `HTTP ${res.status}`;
         continue;
       }
       const data = (await res.json()) as unknown;
-      return { items: parseOfficialMcpRegistryPayload(data) };
+      return parseOfficialMcpRegistryPayload(data);
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
     }
   }
-  return { items: [], error: lastError || "连接 MCP 官方注册中心超时" };
+  return { items: [], nextCursor: null, error: lastError || "连接 MCP 官方注册中心超时" };
+}
+
+export async function fetchOfficialMcpRegistry(params: {
+  fetchImpl: typeof fetch;
+  query?: string;
+  cursor?: string | null;
+  maxPages?: number;
+}): Promise<{ items: MarketplacePluginItem[]; nextCursor: string | null; hasMore: boolean; error?: string }> {
+  const maxPages = params.maxPages ?? (params.query?.trim() ? 1 : 2);
+  const collected: MarketplacePluginItem[] = [];
+  const seenIds = new Set<string>();
+  let cursor: string | null = params.cursor ?? null;
+  let lastError: string | undefined;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const res = await fetchOfficialMcpRegistryPage({
+      fetchImpl: params.fetchImpl,
+      query: params.query,
+      cursor,
+      limit: 100,
+    });
+    if (res.error && collected.length === 0) {
+      return { items: [], nextCursor: null, hasMore: false, error: res.error };
+    }
+    if (res.error) {
+      lastError = res.error;
+      break;
+    }
+    for (const item of res.items) {
+      if (!seenIds.has(item.id)) {
+        seenIds.add(item.id);
+        collected.push(item);
+      }
+    }
+    if (!res.nextCursor || res.nextCursor === cursor) {
+      cursor = null;
+      break;
+    }
+    cursor = res.nextCursor;
+  }
+
+  return {
+    items: collected,
+    nextCursor: cursor,
+    hasMore: Boolean(cursor),
+    error: lastError,
+  };
+}
+
+export async function loadMoreOfficialMcpRegistry(params: {
+  cursor: string;
+  query?: string;
+  installedPlugins: PluginManifest[];
+  installedMcpServers: McpServerConfig[];
+  fetchImpl: typeof fetch;
+}): Promise<{
+  ok: boolean;
+  items: MarketplacePluginItem[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  error?: string;
+}> {
+  const res = await fetchOfficialMcpRegistry({
+    fetchImpl: params.fetchImpl,
+    query: params.query,
+    cursor: params.cursor,
+    maxPages: 2,
+  });
+  if (res.error && res.items.length === 0) {
+    return { ok: false, items: [], nextCursor: params.cursor, hasMore: true, error: res.error };
+  }
+  const decorated = decorateInstalledStatus(
+    res.items,
+    params.installedPlugins,
+    params.installedMcpServers
+  );
+  return {
+    ok: true,
+    items: decorated,
+    nextCursor: res.nextCursor,
+    hasMore: res.hasMore,
+    error: res.error,
+  };
 }
 
 export function parseCustomMarketplaceJson(
@@ -1250,22 +1559,30 @@ export async function aggregateMarketplaceCatalog(params: {
         }));
 
         let liveItems: MarketplacePluginItem[] = [];
+        let nextCursor: string | null = null;
+        let hasMore = false;
         let error: string | undefined;
         let fromCache = false;
         let fetchedAt = new Date().toISOString();
 
         if (cacheFresh) {
           liveItems = cached.items;
+          nextCursor = cached.nextCursor ?? null;
+          hasMore = Boolean(cached.hasMore ?? cached.nextCursor);
           fromCache = true;
           fetchedAt = cached.fetchedAt;
         } else {
           const live = await fetchOfficialMcpRegistry({ fetchImpl: params.fetchImpl, query: q });
           liveItems = live.items;
+          nextCursor = live.nextCursor;
+          hasMore = live.hasMore;
           error = live.error;
           if (liveItems.length > 0 && !q) {
-            nextCacheBySource[src.id] = { fetchedAt, items: liveItems };
+            nextCacheBySource[src.id] = { fetchedAt, items: liveItems, nextCursor, hasMore };
           } else if (liveItems.length === 0 && cached?.items?.length) {
             liveItems = cached.items;
+            nextCursor = cached.nextCursor ?? null;
+            hasMore = Boolean(cached.hasMore ?? cached.nextCursor);
             fromCache = true;
             fetchedAt = cached.fetchedAt;
           }
@@ -1291,6 +1608,8 @@ export async function aggregateMarketplaceCatalog(params: {
           available: true,
           enabled: true,
           count: list.length,
+          hasMore,
+          nextCursor,
           fetchedAt,
           error: error ? `官方目录暂不可达（已展示精选离线目录）：${error}` : undefined,
           fromCache,
@@ -1314,8 +1633,25 @@ export async function aggregateMarketplaceCatalog(params: {
           });
           return;
         }
+        if (cacheFresh && cached.items.length > 0) {
+          allItems.push(...cached.items);
+          discoveredInstalled.push(...cached.items.filter((i) => i.installed));
+          sourceStatuses.push({
+            id: src.id,
+            name: src.name,
+            kind: src.kind,
+            available: true,
+            enabled: true,
+            count: cached.items.length,
+            fetchedAt: cached.fetchedAt,
+            fromCache: true,
+            builtin: src.builtin,
+          });
+          return;
+        }
         const codex = await discoverCodexMarketplace({
           codexCommand: params.codexCommand,
+          fetchImpl: params.fetchImpl,
           env: params.cliEnv,
         });
         const fetchedAt = new Date().toISOString();

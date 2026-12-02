@@ -1446,12 +1446,53 @@ export function App() {
     setLoadingMarketplace(true);
     try {
       const res = await window.veloom.extensions.listMarketplace({ forceRefresh, query });
-      setMarketplaceCatalog(res);
+      if (query?.trim()) {
+        // Merge remote search hits into existing catalog so clearing search keeps full loaded list
+        setMarketplaceCatalog((prev) => {
+          if (!prev) return res;
+          const byId = new Map(prev.items.map((item) => [item.id, item]));
+          for (const item of res.items) byId.set(item.id, item);
+          return {
+            ...prev,
+            items: [...byId.values()],
+            fetchedAt: res.fetchedAt,
+          };
+        });
+      } else {
+        setMarketplaceCatalog(res);
+      }
     } catch {
       // keep existing catalog on transient error
     } finally {
       setLoadingMarketplace(false);
     }
+  }, []);
+
+  const loadMoreMarketplace = useCallback(async (sourceId: string, cursor: string, query?: string) => {
+    const res = await window.veloom.extensions.loadMoreMarketplace({ sourceId, cursor, query });
+    if (!res.ok) return res;
+    setMarketplaceCatalog((prev) => {
+      if (!prev) return prev;
+      const seen = new Set(prev.items.map((i) => i.id));
+      const appended = res.items.filter((i) => !seen.has(i.id));
+      const nextItems = [...prev.items, ...appended];
+      const nextSources = prev.sources.map((src) =>
+        src.id === sourceId
+          ? {
+              ...src,
+              count: src.count + appended.length,
+              nextCursor: res.nextCursor,
+              hasMore: res.hasMore,
+            }
+          : src
+      );
+      return {
+        ...prev,
+        items: nextItems,
+        sources: nextSources,
+      };
+    });
+    return res;
   }, []);
 
   useEffect(() => {
@@ -2106,6 +2147,7 @@ export function App() {
               catalog={marketplaceCatalog}
               loadingCatalog={loadingMarketplace}
               onRefreshCatalog={refreshMarketplace}
+              onLoadMoreCatalog={loadMoreMarketplace}
               plugins={plugins}
               mcpServers={mcpServers}
               skills={skills}

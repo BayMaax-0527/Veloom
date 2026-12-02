@@ -12747,6 +12747,62 @@ button.vl-capsule-identity:hover:not(:disabled) {
   gap: 28px;
 }
 
+.vl-mp-load-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 6px;
+}
+
+.vl-mp-agy-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 13px 16px;
+  margin-bottom: 20px;
+  border-radius: 14px;
+  background: var(--vl-subtle);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+}
+
+.vl-mp-agy-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.vl-mp-agy-banner-text strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vl-ink);
+}
+
+.vl-mp-agy-banner-text span {
+  font-size: 12px;
+  color: var(--vl-ink-2);
+}
+
+.vl-mp-agy-install-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vl-mp-agy-install-form input {
+  width: 240px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: var(--vl-border-width) solid var(--vl-border-l3);
+  background: var(--vl-input-major);
+  color: var(--vl-ink);
+  font-size: 12.5px;
+  outline: none;
+}
+
 .vl-mp-section-title {
   display: inline-flex;
   align-items: center;

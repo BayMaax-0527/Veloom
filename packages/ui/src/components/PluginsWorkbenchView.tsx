@@ -261,6 +261,11 @@ interface PluginsWorkbenchViewProps {
   catalog: MarketplaceCatalogResponse | null;
   loadingCatalog: boolean;
   onRefreshCatalog: (forceRefresh?: boolean, query?: string) => Promise<void>;
+  onLoadMoreCatalog?: (
+    sourceId: string,
+    cursor: string,
+    query?: string
+  ) => Promise<{ ok: boolean; items: MarketplacePluginItem[]; nextCursor: string | null; hasMore: boolean; error?: string }>;
   plugins: PluginManifest[];
   mcpServers: McpServerConfig[];
   skills: SkillInfo[];
@@ -285,6 +290,7 @@ export function PluginsWorkbenchView({
   catalog,
   loadingCatalog,
   onRefreshCatalog,
+  onLoadMoreCatalog,
   plugins,
   mcpServers,
   skills,
@@ -305,6 +311,9 @@ export function PluginsWorkbenchView({
   const [selectedSourceId, setSelectedSourceId] = useState<string>("all");
   const [marketSearch, setMarketSearch] = useState("");
   const [skillSearch, setSkillSearch] = useState("");
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [agyInstallTarget, setAgyInstallTarget] = useState("");
+  const [installingAgyTarget, setInstallingAgyTarget] = useState(false);
   const [installingIds, setInstallingIds] = useState<Record<string, boolean>>({});
   const [checkingAuthKey, setCheckingAuthKey] = useState<string | null>(null);
   const [loggingInKey, setLoggingInKey] = useState<string | null>(null);
@@ -501,7 +510,7 @@ export function PluginsWorkbenchView({
         return;
       }
       await onReloadExtensions();
-      await onRefreshCatalog(false);
+      void onRefreshCatalog(item.sourceKind === "codex" || item.sourceKind === "antigravity");
 
       const nextKey = res.installedMcpId
         ? `mcp:${res.installedMcpId}`
@@ -1172,8 +1181,13 @@ export function PluginsWorkbenchView({
                   className={`vl-mp-pill ${selectedSourceId === src.id ? "active" : ""}`}
                   onClick={() => setSelectedSourceId(src.id)}
                 >
-                  <span>{src.name}</span>
-                  {src.count > 0 && <span className="vl-mp-pill-count">{src.count}</span>}
+                  <span>{src.kind === "antigravity" ? `${src.name}（已装）` : src.name}</span>
+                  {src.count > 0 && (
+                    <span className="vl-mp-pill-count">
+                      {src.count}
+                      {src.hasMore ? "+" : ""}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -1192,6 +1206,65 @@ export function PluginsWorkbenchView({
             <div className="vl-mp-source-hint">
               <AlertCircle size={14} />
               <span>{activeSourceError}</span>
+            </div>
+          )}
+
+          {selectedSourceId === "antigravity" && (
+            <div className="vl-mp-agy-banner">
+              <div className="vl-mp-agy-banner-text">
+                <strong>Antigravity CLI（`agy`）目前仅开放已装插件列表与按标识安装</strong>
+                <span>官方 CLI 暂未暴露全量远程目录查询接口；可在此直接输入官方标识、Git 仓库或本地目录调用 `agy plugin install` 安装。</span>
+              </div>
+              <form
+                className="vl-mp-agy-install-form"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const target = agyInstallTarget.trim();
+                  if (!target || installingAgyTarget) return;
+                  setInstallingAgyTarget(true);
+                  try {
+                    const res = await window.veloom.extensions.installMarketplaceItem({
+                      id: `agy:manual:${target}`,
+                      name: target,
+                      displayName: target,
+                      shortDescription: "Antigravity 插件",
+                      category: "Antigravity 插件",
+                      sourceId: "antigravity",
+                      sourceName: "Antigravity",
+                      sourceKind: "antigravity",
+                      engineScope: "antigravity",
+                      capabilities: ["skill"],
+                      installed: false,
+                      installSpec: { kind: "agy_plugin", target },
+                    });
+                    if (!res.ok) {
+                      showNotice(`安装 Antigravity 插件失败：${res.error || "未知错误"}`, "error");
+                      return;
+                    }
+                    setAgyInstallTarget("");
+                    await onReloadExtensions();
+                    await onRefreshCatalog(true);
+                    showNotice(`已通过 agy CLI 安装「${target}」。`);
+                  } finally {
+                    setInstallingAgyTarget(false);
+                  }
+                }}
+              >
+                <input
+                  type="text"
+                  value={agyInstallTarget}
+                  onChange={(e) => setAgyInstallTarget(e.target.value)}
+                  placeholder="如 plugin@marketplace 或本地/Git 路径"
+                />
+                <button
+                  type="submit"
+                  className="vl-mp-primary-btn"
+                  disabled={installingAgyTarget || !agyInstallTarget.trim()}
+                >
+                  {installingAgyTarget ? <Loader2 size={13} className="spin" /> : <Plus size={13} />}
+                  <span>安装</span>
+                </button>
+              </form>
             </div>
           )}
 
@@ -1290,6 +1363,40 @@ export function PluginsWorkbenchView({
                   </div>
                 </section>
               ))}
+
+              {/* Paginated Load-More Footer for Official MCP Registry */}
+              {(() => {
+                const mcpSrc = availableSources.find(
+                  (s) =>
+                    s.id === "mcp-registry" &&
+                    s.hasMore &&
+                    s.nextCursor &&
+                    (selectedSourceId === "all" || selectedSourceId === "mcp-registry")
+                );
+                if (!mcpSrc || !onLoadMoreCatalog || marketSearch.trim()) return null;
+                return (
+                  <div className="vl-mp-load-more">
+                    <button
+                      type="button"
+                      className="vl-mp-secondary-btn"
+                      disabled={loadingMore}
+                      onClick={async () => {
+                        if (!mcpSrc.nextCursor) return;
+                        setLoadingMore(true);
+                        try {
+                          const res = await onLoadMoreCatalog(mcpSrc.id, mcpSrc.nextCursor);
+                          if (!res.ok && res.error) showNotice(res.error, "error");
+                        } finally {
+                          setLoadingMore(false);
+                        }
+                      }}
+                    >
+                      {loadingMore ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
+                      <span>{loadingMore ? "正在加载更多官方 MCP 插件…" : `加载更多开放市场插件（当前已载入 ${mcpSrc.count}+）`}</span>
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>

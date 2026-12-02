@@ -537,6 +537,8 @@ export interface MarketplaceSourceStatus {
   available: boolean;
   enabled: boolean;
   count: number;
+  hasMore?: boolean;
+  nextCursor?: string | null;
   fetchedAt: string | null;
   error?: string;
   fromCache?: boolean;
@@ -1101,6 +1103,17 @@ export interface VeloomApi {
     importSkillFolder: () => Promise<{ ok: boolean; skills?: SkillInfo[]; error?: string }>;
     probeDingtalk: (profile?: string, auto?: boolean) => Promise<DingTalkConnectorStatus>;
     listMarketplace: (opts?: { forceRefresh?: boolean; query?: string }) => Promise<MarketplaceCatalogResponse>;
+    loadMoreMarketplace: (input: {
+      sourceId: string;
+      cursor: string;
+      query?: string;
+    }) => Promise<{
+      ok: boolean;
+      items: MarketplacePluginItem[];
+      nextCursor: string | null;
+      hasMore: boolean;
+      error?: string;
+    }>;
     listMarketplaceSources: () => Promise<MarketplaceSourceConfig[]>;
     addMarketplaceSource: (input: { name?: string; url: string }) => Promise<{
       ok: boolean;
