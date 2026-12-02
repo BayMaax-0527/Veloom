@@ -2674,11 +2674,34 @@ function registerIpcHandlers(): void {
     const codexProv = providers.find((p) => p.id === "codex" && p.cliInstalled);
     const agyProv = providers.find((p) => p.id === "antigravity" && p.cliInstalled);
     const dwsCmd = await findDws(dtPlugin?.settings?.cliCommand?.trim() || "dws");
+    const cliEnv = buildCliSpawnEnv(cachedPreferences.proxy);
+    if (cachedPreferences.proxy.mode === "system" && !cliEnv.HTTPS_PROXY && !process.env.HTTPS_PROXY) {
+      try {
+        const resolved = await session.defaultSession.resolveProxy("https://chatgpt.com");
+        const proxyMatch = /\b(?:HTTPS|PROXY)\s+([^\s;]+)/i.exec(resolved);
+        const socksMatch = /\bSOCKS5?\s+([^\s;]+)/i.exec(resolved);
+        const proxyUrl = proxyMatch
+          ? `http://${proxyMatch[1]}`
+          : socksMatch
+            ? `socks5://${socksMatch[1]}`
+            : null;
+        if (proxyUrl) {
+          cliEnv.HTTP_PROXY = proxyUrl;
+          cliEnv.HTTPS_PROXY = proxyUrl;
+          cliEnv.ALL_PROXY = proxyUrl;
+          cliEnv.http_proxy = proxyUrl;
+          cliEnv.https_proxy = proxyUrl;
+          cliEnv.all_proxy = proxyUrl;
+        }
+      } catch {
+        // ignore system proxy resolution error
+      }
+    }
     return {
       codexCommand: codexProv?.cliPath || (codexProv ? "codex" : null),
       agyCommand: agyProv?.cliPath || (agyProv ? "agy" : null),
       dwsCommand: dwsCmd,
-      cliEnv: buildCliSpawnEnv(cachedPreferences.proxy),
+      cliEnv,
     };
   }
 

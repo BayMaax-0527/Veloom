@@ -52,7 +52,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     longDescription:
       "GitHub 官方 Remote MCP 服务，支持检索仓库、阅读与创建 Issues/PR、分析代码变更并接入 Veloom 脉络巡检与草稿回发。",
     developer: "GitHub",
-    category: "开发工具",
+    category: "开发与代码",
     engineScope: "all",
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "Remote MCP"],
@@ -100,7 +100,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     longDescription:
       "Linear 官方 Remote MCP 服务，支持标准 OAuth 2.1 登录，用于巡检分配给你的 Issues、梳理依赖阻塞并预制评论或项目更新草稿。",
     developer: "Linear",
-    category: "项目管理",
+    category: "协作与办公",
     engineScope: "all",
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
@@ -124,7 +124,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     longDescription:
       "Figma 官方 Remote MCP 服务，直接把画布节点、样式变量与评审评论引入对话与本地开发任务。",
     developer: "Figma",
-    category: "设计与创意",
+    category: "设计与媒体",
     engineScope: "all",
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Interactive", "OAuth 2.1"],
@@ -148,7 +148,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     longDescription:
       "Atlassian 官方 Remote MCP 服务，支持标准 OAuth 2.1 授权访问 Jira 与 Confluence，适合巡检工单变更与编写评审回复。",
     developer: "Atlassian",
-    category: "项目管理",
+    category: "协作与办公",
     engineScope: "all",
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
@@ -196,7 +196,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     longDescription:
       "Context7 Remote MCP 服务，按库名与版本实时拉取最新文档片段，避免模型使用过时 API。",
     developer: "Upstash",
-    category: "开发工具",
+    category: "知识与文档",
     engineScope: "all",
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Remote MCP"],
@@ -243,7 +243,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     shortDescription: "查询支付文档、账单对象与集成接口定义",
     longDescription: "Stripe 官方 Remote MCP 服务，支持标准 OAuth 2.1 授权查询与调试 Stripe 集成。",
     developer: "Stripe",
-    category: "商业与支付",
+    category: "数据与数据库",
     engineScope: "all",
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "OAuth 2.1"],
@@ -265,7 +265,7 @@ const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<Omit<MarketplacePluginItem, "insta
     shortDescription: "检索、审阅与整理 Canva 设计稿与演示素材",
     longDescription: "Canva 官方 Remote MCP 服务，通过标准 OAuth 2.1 授权后跨引擎协作处理演示与视觉稿。",
     developer: "Canva",
-    category: "设计与创意",
+    category: "设计与媒体",
     engineScope: "all",
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
@@ -1104,6 +1104,83 @@ async function discoverDingtalkMarketplace(params: {
   return { available: true, items };
 }
 
+export const OPEN_MCP_CATEGORY_ORDER = [
+  "知识与文档",
+  "开发与代码",
+  "协作与办公",
+  "数据与数据库",
+  "搜索与联网",
+  "云服务与运维",
+  "设计与媒体",
+  "其他工具",
+] as const;
+
+const CATEGORY_RULES: ReadonlyArray<{ category: (typeof OPEN_MCP_CATEGORY_ORDER)[number]; pattern: RegExp }> = [
+  {
+    category: "协作与办公",
+    pattern:
+      /\b(slack|teams|discord|email|gmail|outlook|mail|calendar|jira|linear|asana|trello|clickup|todo|task|issue|ticket|meeting|crm|hubspot|salesforce|zendesk|intercom|feishu|lark|dingtalk|whatsapp|telegram|messaging|workspace|office|hr|recruiting)\b/i,
+  },
+  {
+    category: "知识与文档",
+    pattern:
+      /\b(docs?|documentation|wiki|notion|confluence|obsidian|memory|knowledge|notes?|notebook|pdf|markdown|manual|guide|reference|rag|context|library|book|readwise|zotero|paper|research|study)\b/i,
+  },
+  {
+    category: "开发与代码",
+    pattern:
+      /\b(github|gitlab|bitbucket|git|code|coding|repo|repository|ide|editor|sdk|api|graphql|openapi|swagger|debug|test|testing|playwright|puppeteer|browser|chrome|devtools|terminal|shell|cli|npm|pypi|typescript|python|rust|java|go|swift|xcode|android|ios|frontend|backend|refactor|lint|ci|cd|developer)\b/i,
+  },
+  {
+    category: "数据与数据库",
+    pattern:
+      /\b(sql|postgres|postgresql|mysql|sqlite|mongodb|mongo|redis|clickhouse|supabase|snowflake|bigquery|duckdb|database|db|analytics|bi|metric|chart|graph|dashboard|spreadsheet|excel|sheet|csv|finance|financial|stock|crypto|trading|stripe|payment|billing|invoice|accounting|erp)\b/i,
+  },
+  {
+    category: "云服务与运维",
+    pattern:
+      /\b(cloud|cloudflare|aws|gcp|azure|vercel|netlify|heroku|fly\.io|railway|docker|kubernetes|k8s|terraform|ansible|sentry|datadog|grafana|prometheus|opentelemetry|log|logging|monitor|monitoring|observability|alert|incident|deploy|deployment|infra|infrastructure|devops|security|auth|oauth|iam|vault|dns|cdn|server)\b/i,
+  },
+  {
+    category: "搜索与联网",
+    pattern:
+      /\b(search|web|scrape|scraping|crawler?|fetch|http|rss|news|exa|tavily|brave|perplexity|google|bing|arxiv|scholar|maps?|geo|location|weather|flight|hotel|travel)\b/i,
+  },
+  {
+    category: "设计与媒体",
+    pattern:
+      /\b(figma|canva|design|ui|ux|image|photo|picture|video|movie|audio|voice|tts|speech|music|podcast|3d|blender|svg|canvas|draw|diagram|mermaid|youtube|spotify|media|creative)\b/i,
+  },
+];
+
+export function classifyMcpServerCategory(srv: Record<string, unknown>, rawName: string, description: string): string {
+  // 1) Honor official optional publisher-provided metadata if present
+  const meta = srv._meta as Record<string, unknown> | undefined;
+  const pubMeta = (meta?.["io.modelcontextprotocol.registry/publisher-provided"] ??
+    meta?.publisher ??
+    meta) as Record<string, unknown> | undefined;
+  const pubHints = [
+    cleanText(pubMeta?.category),
+    ...(Array.isArray(pubMeta?.tags) ? pubMeta.tags.map((t) => cleanText(t)) : []),
+    ...(Array.isArray(pubMeta?.categories) ? pubMeta.categories.map((t) => cleanText(t)) : []),
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const haystack = `${pubHints} ${rawName} ${cleanText(srv.title)} ${description}`.trim();
+  for (const rule of CATEGORY_RULES) {
+    if (rule.pattern.test(haystack)) {
+      return rule.category;
+    }
+  }
+  return "其他工具";
+}
+
+function mcpCategoryPriority(category: string): number {
+  const idx = OPEN_MCP_CATEGORY_ORDER.indexOf(category as (typeof OPEN_MCP_CATEGORY_ORDER)[number]);
+  return idx >= 0 ? idx : OPEN_MCP_CATEGORY_ORDER.length;
+}
+
 function parseOfficialMcpRegistryPayload(payload: unknown): {
   items: MarketplacePluginItem[];
   nextCursor: string | null;
@@ -1178,14 +1255,16 @@ function parseOfficialMcpRegistryPayload(payload: unknown): {
     const repo = srv.repository as { url?: string } | undefined;
     const remoteUrl = installSpec.kind === "mcp_http" ? installSpec.url : undefined;
     const logoUrl = resolveRegistryIconUrl(srv, remoteUrl);
+    const description = cleanText(srv.description) || `${displayName} 官方注册 MCP 服务`;
+    const category = classifyMcpServerCategory(srv, rawName, description);
     items.push({
       id: `registry:${rawName}`,
       name: rawName,
       displayName,
-      shortDescription: cleanText(srv.description) || `${displayName} 官方注册 MCP 服务`,
+      shortDescription: description,
       version: cleanText(srv.version) || undefined,
       developer: rawName.includes("/") ? rawName.split("/")[0] : "MCP Registry",
-      category: installSpec.kind === "mcp_http" ? "开放 Remote MCP" : "开放本地 MCP",
+      category,
       sourceId: "mcp-registry",
       sourceName: "开放市场 · MCP",
       sourceKind: "mcp_registry",
@@ -1599,7 +1678,21 @@ export async function aggregateMarketplaceCatalog(params: {
           if (!merged.has(key)) merged.set(key, item);
         }
 
-        const list = [...merged.values()];
+        const list = [...merged.values()].sort((a, b) => {
+          const aFeat = a.featured ? 0 : 1;
+          const bFeat = b.featured ? 0 : 1;
+          if (aFeat !== bFeat) return aFeat - bFeat;
+          const aCat = mcpCategoryPriority(a.category);
+          const bCat = mcpCategoryPriority(b.category);
+          if (aCat !== bCat) return aCat - bCat;
+          const aRemote = a.installSpec.kind === "mcp_http" ? 0 : 1;
+          const bRemote = b.installSpec.kind === "mcp_http" ? 0 : 1;
+          if (aRemote !== bRemote) return aRemote - bRemote;
+          const aLogo = a.logoUrl ? 0 : 1;
+          const bLogo = b.logoUrl ? 0 : 1;
+          if (aLogo !== bLogo) return aLogo - bLogo;
+          return a.displayName.localeCompare(b.displayName);
+        });
         allItems.push(...list);
         sourceStatuses.push({
           id: src.id,

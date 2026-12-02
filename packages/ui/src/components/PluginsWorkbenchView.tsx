@@ -284,6 +284,22 @@ interface PluginsWorkbenchViewProps {
   onRunPromptInChat: (prompt: string) => void;
 }
 
+const OPEN_CATEGORY_ORDER = [
+  "知识与文档",
+  "开发与代码",
+  "协作与办公",
+  "数据与数据库",
+  "搜索与联网",
+  "云服务与运维",
+  "设计与媒体",
+  "其他工具",
+];
+
+function categorySortIndex(cat: string): number {
+  const idx = OPEN_CATEGORY_ORDER.indexOf(cat);
+  return idx >= 0 ? idx : OPEN_CATEGORY_ORDER.length;
+}
+
 export function PluginsWorkbenchView({
   activeView,
   onSelectView,
@@ -309,6 +325,7 @@ export function PluginsWorkbenchView({
   onRunPromptInChat,
 }: PluginsWorkbenchViewProps) {
   const [selectedSourceId, setSelectedSourceId] = useState<string>("all");
+  const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [marketSearch, setMarketSearch] = useState("");
   const [skillSearch, setSkillSearch] = useState("");
   const [loadingMore, setLoadingMore] = useState(false);
@@ -857,12 +874,28 @@ export function PluginsWorkbenchView({
     [catalog]
   );
 
+  // Available semantic categories within the currently selected marketplace source
+  const sourceCategories = useMemo(() => {
+    if (selectedSourceId !== "mcp-registry") return [];
+    const counts = new Map<string, number>();
+    for (const item of catalog?.items ?? []) {
+      if (item.sourceId !== "mcp-registry") continue;
+      counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort(([a], [b]) => categorySortIndex(a) - categorySortIndex(b))
+      .map(([name, count]) => ({ name, count }));
+  }, [catalog, selectedSourceId]);
+
   // Filtered & deduplicated marketplace items
   const filteredMarketItems = useMemo(() => {
     const raw = catalog?.items ?? [];
     const q = marketSearch.trim().toLowerCase();
     const list = raw.filter((item) => {
       if (selectedSourceId !== "all" && item.sourceId !== selectedSourceId) return false;
+      if (selectedSourceId === "mcp-registry" && selectedCategory !== "all" && item.category !== selectedCategory) {
+        return false;
+      }
       if (engineFilterOnlyCurrent && !matchesEngineScope(item.engineScope, activeProviderId)) return false;
       if (!q) return true;
       return (
@@ -888,7 +921,7 @@ export function PluginsWorkbenchView({
       }
     }
     return [...dedup.values()];
-  }, [catalog, selectedSourceId, engineFilterOnlyCurrent, activeProviderId, marketSearch]);
+  }, [catalog, selectedSourceId, selectedCategory, engineFilterOnlyCurrent, activeProviderId, marketSearch]);
 
   // Group marketplace items into clean 2-column sections (1:1 Screenshot 2)
   const marketSections = useMemo(() => {
@@ -901,20 +934,24 @@ export function PluginsWorkbenchView({
         .sort((a, b) => (a.sourceKind === "mcp_registry" ? -1 : 1) - (b.sourceKind === "mcp_registry" ? -1 : 1))
         .slice(0, 8);
       const featuredIds = new Set(featured.map((i) => i.id));
-      const openMcp = filteredMarketItems.filter(
-        (i) => !featuredIds.has(i.id) && i.sourceKind === "mcp_registry"
+      const openCore = filteredMarketItems.filter(
+        (i) => !featuredIds.has(i.id) && i.sourceKind === "mcp_registry" && i.category !== "其他工具"
       );
       const codexItems = filteredMarketItems.filter(
         (i) => !featuredIds.has(i.id) && i.sourceKind === "codex"
+      );
+      const openMisc = filteredMarketItems.filter(
+        (i) => !featuredIds.has(i.id) && i.sourceKind === "mcp_registry" && i.category === "其他工具"
       );
       const otherItems = filteredMarketItems.filter(
         (i) => !featuredIds.has(i.id) && i.sourceKind !== "mcp_registry" && i.sourceKind !== "codex"
       );
       return [
         ...(featured.length ? [{ id: "featured", title: "热门与精选", items: featured }] : []),
-        ...(openMcp.length ? [{ id: "open-mcp", title: "开放标准 MCP（全引擎通用）", items: openMcp }] : []),
+        ...(openCore.length ? [{ id: "open-mcp", title: "开放标准 MCP · 办公与开发", items: openCore }] : []),
         ...(codexItems.length ? [{ id: "codex", title: "Codex 官方目录", items: codexItems }] : []),
         ...(otherItems.length ? [{ id: "other", title: "更多来源", items: otherItems }] : []),
+        ...(openMisc.length ? [{ id: "open-misc", title: "其他社区工具", items: openMisc }] : []),
       ];
     }
 
@@ -925,7 +962,9 @@ export function PluginsWorkbenchView({
       arr.push(item);
       byCat.set(cat, arr);
     }
-    return [...byCat.entries()].map(([title, items]) => ({ id: title, title, items }));
+    return [...byCat.entries()]
+      .sort(([a], [b]) => categorySortIndex(a) - categorySortIndex(b))
+      .map(([title, items]) => ({ id: title, title, items }));
   }, [filteredMarketItems, marketSearch, selectedSourceId]);
 
   const activeSourceError = useMemo(() => {
@@ -1168,7 +1207,10 @@ export function PluginsWorkbenchView({
                 role="tab"
                 aria-selected={selectedSourceId === "all"}
                 className={`vl-mp-pill ${selectedSourceId === "all" ? "active" : ""}`}
-                onClick={() => setSelectedSourceId("all")}
+                onClick={() => {
+                  setSelectedSourceId("all");
+                  setSelectedCategory("all");
+                }}
               >
                 全部
               </button>
@@ -1179,7 +1221,10 @@ export function PluginsWorkbenchView({
                   role="tab"
                   aria-selected={selectedSourceId === src.id}
                   className={`vl-mp-pill ${selectedSourceId === src.id ? "active" : ""}`}
-                  onClick={() => setSelectedSourceId(src.id)}
+                  onClick={() => {
+                    setSelectedSourceId(src.id);
+                    setSelectedCategory("all");
+                  }}
                 >
                   <span>{src.kind === "antigravity" ? `${src.name}（已装）` : src.name}</span>
                   {src.count > 0 && (
@@ -1201,6 +1246,34 @@ export function PluginsWorkbenchView({
               {engineFilterOnlyCurrent ? `仅看 ${activeEngineLabel} 可用` : "全部引擎"}
             </button>
           </div>
+
+          {/* Semantic Category Filter Strip inside Open MCP Marketplace */}
+          {selectedSourceId === "mcp-registry" && sourceCategories.length > 1 && (
+            <div className="vl-mp-cat-bar" role="tablist" aria-label="按场景筛选">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedCategory === "all"}
+                className={`vl-mp-cat-pill ${selectedCategory === "all" ? "active" : ""}`}
+                onClick={() => setSelectedCategory("all")}
+              >
+                全部场景
+              </button>
+              {sourceCategories.map((cat) => (
+                <button
+                  key={cat.name}
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedCategory === cat.name}
+                  className={`vl-mp-cat-pill ${selectedCategory === cat.name ? "active" : ""}`}
+                  onClick={() => setSelectedCategory(cat.name)}
+                >
+                  <span>{cat.name}</span>
+                  <span className="vl-mp-pill-count">{cat.count}</span>
+                </button>
+              ))}
+            </div>
+          )}
 
           {activeSourceError && (
             <div className="vl-mp-source-hint">

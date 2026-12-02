@@ -12705,6 +12705,42 @@ button.vl-capsule-identity:hover:not(:disabled) {
   font-variant-numeric: tabular-nums;
 }
 
+.vl-mp-cat-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: -12px;
+  margin-bottom: 20px;
+}
+
+.vl-mp-cat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  background: transparent;
+  color: var(--vl-ink-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.vl-mp-cat-pill:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+.vl-mp-cat-pill.active {
+  background: var(--vl-nav-active);
+  border-color: var(--vl-border-l3);
+  color: var(--vl-ink);
+  font-weight: 550;
+}
+
 .vl-mp-engine-toggle {
   height: 28px;
   padding: 0 11px;

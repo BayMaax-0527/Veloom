@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { ConfigStore, type SecretCodec } from "../packages/config-store/src/store.js";
 import {
   aggregateMarketplaceCatalog,
+  classifyMcpServerCategory,
   isPluginCompatibleWithEngine,
   loadMoreOfficialMcpRegistry,
   parseCustomMarketplaceJson,
@@ -291,6 +292,29 @@ test("Official MCP Registry uses version=latest, supports pypi/uvx, and paginate
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("semantic MCP categorizer honors publisher metadata and maps community servers into work categories with misc demoted", () => {
+  assert.equal(
+    classifyMcpServerCategory(
+      { _meta: { "io.modelcontextprotocol.registry/publisher-provided": { tags: ["postgres", "sql"] } } },
+      "io.example/data",
+      "Generic tool"
+    ),
+    "数据与数据库"
+  );
+  assert.equal(
+    classifyMcpServerCategory({}, "io.docs/tandem", "Remote MCP server for documentation and guides"),
+    "知识与文档"
+  );
+  assert.equal(
+    classifyMcpServerCategory({}, "com.slack/mcp", "Read and send messages in Slack channels"),
+    "协作与办公"
+  );
+  assert.equal(
+    classifyMcpServerCategory({}, "io.misc/compare-ac", "US air conditioners, heat pumps and space heaters"),
+    "其他工具"
+  );
 });
 
 test("engine compatibility filter hides host-exclusive plugins across incompatible engines while keeping open standards visible", () => {
