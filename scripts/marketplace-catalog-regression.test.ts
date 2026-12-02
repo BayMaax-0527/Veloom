@@ -272,3 +272,72 @@ setTimeout(() => {}, 30000);
   assert.equal(warm.sources[0]?.fromCache, true);
   assert.deepEqual(warm.discoveredInstalled.map((i) => i.id), ["codex:browser@openai-bundled"]);
 });
+
+test("Open-only marketplace still discovers installed Codex plugins into discoveredInstalled and resolves large (>256KB) and bundled runtime icons", async t => {
+  const dir = await fixture(t);
+  const mpRoot = join(dir, "openai-bundled");
+  const cuDir = join(mpRoot, "plugins", "computer-use");
+  const appToolsDir = join(mpRoot, "plugins", "codex-app-tools");
+  const ucuDir = join(mpRoot, "plugins", "unified-computer-use");
+  await mkdir(join(cuDir, ".codex-plugin"), { recursive: true });
+  await mkdir(join(cuDir, "assets"), { recursive: true });
+  await mkdir(join(appToolsDir, ".codex-plugin"), { recursive: true });
+  await mkdir(join(ucuDir, ".codex-plugin"), { recursive: true });
+  // Write a 320 KB PNG (> old 256 KB cap) to confirm large icons load & resize cleanly
+  await writeFile(join(cuDir, "assets", "app-icon.png"), Buffer.alloc(320 * 1024, 0x42));
+  await writeFile(
+    join(cuDir, ".codex-plugin", "plugin.json"),
+    JSON.stringify({ name: "computer-use", version: "1.0.0", interface: { displayName: "Computer Use", logo: "./assets/app-icon.png" } })
+  );
+  await writeFile(
+    join(appToolsDir, ".codex-plugin", "plugin.json"),
+    JSON.stringify({ name: "codex-app-tools", version: "1.0.0", description: "App tools" })
+  );
+  await writeFile(
+    join(ucuDir, ".codex-plugin", "plugin.json"),
+    JSON.stringify({ name: "unified-computer-use", version: "1.0.0", description: "Unified CUA" })
+  );
+
+  const cli = join(dir, "codex-installed-only.cjs");
+  await writeFile(
+    cli,
+    `#!${process.execPath}
+const a = process.argv.slice(2);
+if (a.includes("marketplace") && a.includes("list")) {
+  console.log(JSON.stringify({ marketplaces: [{ name: "openai-bundled", root: ${JSON.stringify(mpRoot)} }] }));
+  process.exit(0);
+}
+if (a.includes("--marketplace")) {
+  console.log(JSON.stringify({
+    installed: [
+      { name: "computer-use", pluginId: "computer-use@openai-bundled", enabled: true },
+      { name: "codex-app-tools", pluginId: "codex-app-tools@openai-bundled", enabled: true },
+      { name: "unified-computer-use", pluginId: "unified-computer-use@openai-bundled", enabled: true }
+    ]
+  }));
+  process.exit(0);
+}
+console.log(JSON.stringify({ installed: [] }));
+`,
+    { mode: 0o700 }
+  );
+
+  let resizeCalled = false;
+  const out = await catalog(dir, async () => response([row("org.open/docs", "https://docs.example/mcp")]), {
+    sources: [registry],
+    codexCommand: cli,
+    resizeIconPng: (buf) => {
+      resizeCalled = true;
+      return Buffer.from("resized-" + buf.length);
+    },
+  });
+
+  assert.deepEqual(out.sources.map((s) => s.id), ["mcp-registry"], "Marketplace tabs must contain only Open MCP");
+  assert.ok(!out.items.some((i) => i.sourceKind === "codex"), "Codex plugins must not pollute Open MCP marketplace items");
+  assert.equal(out.discoveredInstalled.length, 3, "Installed Codex plugins must still be discovered for the Installed sidebar");
+  assert.equal(resizeCalled, true, "Large local PNG icon should invoke resizeIconPng");
+  for (const name of ["computer-use", "codex-app-tools", "unified-computer-use"]) {
+    const item = out.discoveredInstalled.find((i) => i.name === name);
+    assert.ok(item?.logoUrl?.startsWith("data:image/"), `${name} must have a resolved data:image/ logoUrl`);
+  }
+});

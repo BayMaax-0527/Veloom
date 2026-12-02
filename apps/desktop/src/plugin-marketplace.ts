@@ -387,7 +387,42 @@ const ICON_MIME_BY_EXT: Record<string, string> = {
   ".gif": "image/gif",
 };
 
-const MAX_LOCAL_ICON_BYTES = 256 * 1024;
+const MAX_LOCAL_ICON_BYTES = 2 * 1024 * 1024;
+const INLINE_ICON_RESIZE_THRESHOLD = 64 * 1024;
+
+export type IconResizer = (buf: Buffer, mime: string) => Buffer | null;
+
+function svgDataUri(svg: string): string {
+  return `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
+}
+
+// Crisp fallback vector marks for OpenAI bundled runtime plugins that ship without an image asset.
+const BUILTIN_HOST_PLUGIN_ICONS: Record<string, string> = {
+  "codex-app-tools": svgDataUri(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+      <rect width="64" height="64" rx="16" fill="#18181B"/>
+      <rect x="13" y="15" width="38" height="34" rx="7" stroke="#F4F4F5" stroke-width="3.2"/>
+      <path d="M13 24.5h38" stroke="#F4F4F5" stroke-width="2.6"/>
+      <circle cx="19.5" cy="19.8" r="1.6" fill="#A1A1AA"/>
+      <circle cx="25" cy="19.8" r="1.6" fill="#A1A1AA"/>
+      <path d="M22 33.5l5 4.2-5 4.2M31 41.5h11" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>`
+  ),
+  "unified-computer-use": svgDataUri(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+      <defs>
+        <linearGradient id="ucu" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#2563EB"/>
+          <stop offset="1" stop-color="#4F46E5"/>
+        </linearGradient>
+      </defs>
+      <rect width="64" height="64" rx="16" fill="url(#ucu)"/>
+      <rect x="12" y="15" width="40" height="27" rx="5" stroke="#FFFFFF" stroke-width="3.2"/>
+      <path d="M24 49h16M32 42v7" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/>
+      <path d="M28 24l11 4.5-4.6 1.8-1.9 4.7L28 24z" fill="#FFFFFF"/>
+    </svg>`
+  ),
+};
 
 function isSafeRemoteOrDataIcon(raw: string): boolean {
   if (/^https?:\/\//i.test(raw)) return true;
@@ -399,7 +434,8 @@ function isSafeRemoteOrDataIcon(raw: string): boolean {
 
 async function resolvePluginLogoUrl(
   pluginDir: string,
-  candidates: Array<string | undefined>
+  candidates: Array<string | undefined>,
+  resizeIconPng?: IconResizer
 ): Promise<string | undefined> {
   const root = resolve(pluginDir);
   for (const rawCandidate of candidates) {
@@ -414,6 +450,12 @@ async function resolvePluginLogoUrl(
     try {
       const buf = await readBoundedFile(target, MAX_LOCAL_ICON_BYTES, pluginDir);
       if (!buf.length) continue;
+      if (resizeIconPng && mime !== "image/svg+xml" && buf.length > INLINE_ICON_RESIZE_THRESHOLD) {
+        const resized = resizeIconPng(buf, mime);
+        if (resized && resized.length > 0) {
+          return `data:image/png;base64,${resized.toString("base64")}`;
+        }
+      }
       return `data:${mime};base64,${buf.toString("base64")}`;
     } catch {
       // try next candidate
@@ -676,8 +718,9 @@ async function inspectCodexPluginDir(params: {
   version?: string;
   sourceId: string;
   sourceName: string;
+  resizeIconPng?: IconResizer;
 }): Promise<MarketplacePluginItem> {
-  const { pluginDir, pluginId, fallbackName, marketplaceName, installed, enabled, sourceId, sourceName } = params;
+  const { pluginDir, pluginId, fallbackName, marketplaceName, installed, enabled, sourceId, sourceName, resizeIconPng } = params;
   const manifest =
     (await readJsonSafe<RawCodexPluginJson>(join(pluginDir, ".codex-plugin", "plugin.json"), pluginDir)) ??
     (await readJsonSafe<RawCodexPluginJson>(join(pluginDir, "plugin.json"), pluginDir)) ??
@@ -708,14 +751,17 @@ async function inspectCodexPluginDir(params: {
   const longDescription = cleanText(manifest.interface?.longDescription) || cleanText(manifest.description);
   const developer = cleanText(manifest.interface?.developerName) || cleanText(manifest.author?.name) || marketplaceName;
   const category = cleanText(manifest.interface?.category) || cleanText(params.category) || "Codex 插件";
-  const logoUrl = await resolvePluginLogoUrl(pluginDir, [
-    manifest.interface?.logo,
-    manifest.interface?.composerIcon,
-  ]);
+  const resolvedName = cleanText(manifest.name, fallbackName);
+  const logoUrl =
+    (await resolvePluginLogoUrl(
+      pluginDir,
+      [manifest.interface?.logo, manifest.interface?.composerIcon, "./assets/app-icon.png", "./assets/logo.png", "./assets/logo.svg"],
+      resizeIconPng
+    )) ?? BUILTIN_HOST_PLUGIN_ICONS[resolvedName.toLowerCase()];
 
   return {
     id: `codex:${pluginId}`,
-    name: cleanText(manifest.name, fallbackName),
+    name: resolvedName,
     displayName,
     shortDescription,
     longDescription: longDescription || undefined,
@@ -861,21 +907,24 @@ async function discoverCodexMarketplace(params: {
   fetchImpl: typeof fetch;
   env?: Record<string, string | undefined>;
   cached?: MarketplacePluginItem[];
+  installedOnly?: boolean;
+  resizeIconPng?: IconResizer;
 }) {
-  const { codexCommand, fetchImpl, env, cached } = params;
+  const { codexCommand, fetchImpl, env, cached, installedOnly, resizeIconPng } = params;
+  const skipCatalog = Boolean(installedOnly || cached);
   const [markets, global, publicItems] = await Promise.all([
     execCliJson<{ marketplaces?: CodexMarketplace[] }>(
       codexCommand, ["plugin", "marketplace", "list", "--json"], 4000, env),
     execCliJson<CodexListing>(codexCommand,
-      cached ? ["plugin", "list", "--json"] : ["plugin", "list", "--available", "--json"], cached ? 3000 : 4500, env),
-    cached ? Promise.resolve([]) : fetchOpenAiPublicCodexCatalog(fetchImpl),
+      skipCatalog ? ["plugin", "list", "--json"] : ["plugin", "list", "--available", "--json"], skipCatalog ? 2500 : 4500, env),
+    skipCatalog ? Promise.resolve([]) : fetchOpenAiPublicCodexCatalog(fetchImpl),
   ]);
   const registered = markets.ok && Array.isArray(markets.data?.marketplaces) ? markets.data.marketplaces : [];
   const listings = await Promise.all(registered.filter(m => cleanText(m?.name)).map(async market => ({
     market,
     result: await execCliJson<CodexListing>(
       codexCommand,
-      cached
+      skipCatalog
         ? ["plugin", "list", "--marketplace", market.name, "--json"]
         : ["plugin", "list", "--marketplace", market.name, "--available", "--json"],
       4500,
@@ -885,7 +934,8 @@ async function discoverCodexMarketplace(params: {
   const entries = new Map<string, { entry: CodexListingEntry; installed: boolean; market?: CodexMarketplace }>();
   const errors: string[] = [];
   function collect(list: CodexListing, market?: CodexMarketplace) {
-    for (const key of ["available", "installed"] as const) {
+    const keys = installedOnly ? (["installed"] as const) : (["available", "installed"] as const);
+    for (const key of keys) {
       if (!Array.isArray(list?.[key])) continue;
       for (const entry of list[key]) {
         if (!cleanText(entry?.name) || !cleanText(entry?.pluginId)) continue;
@@ -908,16 +958,18 @@ async function discoverCodexMarketplace(params: {
   }
 
   const byId = new Map<string, MarketplacePluginItem>();
-  for (const item of cached ?? publicItems) {
-    let basis = displayOnly(item);
-    const spec = item.installSpec;
-    if (!cached && spec.kind === "codex_plugin" && !entries.has(spec.pluginId) && !registered.some(m => m.name === spec.marketplaceName)) {
-      const reason = spec.marketplaceName === "openai-curated"
-        ? "该插件来自 OpenAI 公开精选目录（openai-curated）。本机 Codex CLI 暂未同步远端目录，请在 Codex App 中安装，或在「开放市场 · MCP」搜索全引擎通用版。"
-        : `请先在 Codex 中注册「${spec.marketplaceName}」市场，再从该市场安装插件。`;
-      basis = { ...basis, installSpec: { kind: "manual", reason } };
+  if (!installedOnly) {
+    for (const item of cached ?? publicItems) {
+      let basis = displayOnly(item);
+      const spec = item.installSpec;
+      if (!cached && spec.kind === "codex_plugin" && !entries.has(spec.pluginId) && !registered.some(m => m.name === spec.marketplaceName)) {
+        const reason = spec.marketplaceName === "openai-curated"
+          ? "该插件来自 OpenAI 公开精选目录（openai-curated）。本机 Codex CLI 暂未同步远端目录，请在 Codex App 中安装，或在「开放市场 · MCP」搜索全引擎通用版。"
+          : `请先在 Codex 中注册「${spec.marketplaceName}」市场，再从该市场安装插件。`;
+        basis = { ...basis, installSpec: { kind: "manual", reason } };
+      }
+      byId.set(item.id, basis);
     }
-    byId.set(item.id, basis);
   }
 
   const cacheRoot = join(env?.CODEX_HOME || process.env.CODEX_HOME || join(homedir(), ".codex"), "plugins", "cache");
@@ -954,14 +1006,15 @@ async function discoverCodexMarketplace(params: {
         if (!(await pathExists(path))) continue;
         item = await inspectCodexPluginDir({ pluginDir: path, pluginId: entry.pluginId, fallbackName: entry.name,
           marketplaceName, installed, enabled: entry.enabled, category: entry.category, version: entry.version,
-          sourceId: "codex", sourceName: "Codex 官方市场" });
+          sourceId: "codex", sourceName: "Codex 本机已装", resizeIconPng });
         break;
       }
     }
     const fallback: MarketplacePluginItem = {
       id, name: entry.name, displayName: cleanText(entry.displayName) || entry.name,
       shortDescription: cleanText(entry.description) || `${entry.name}（Codex 插件）`, category: cleanText(entry.category) || "Codex 插件",
-      sourceId: "codex", sourceName: "Codex 官方市场", sourceKind: "codex", engineScope: "codex",
+      sourceId: "codex", sourceName: "Codex 本机已装", sourceKind: "codex", engineScope: "codex",
+      logoUrl: BUILTIN_HOST_PLUGIN_ICONS[entry.name.toLowerCase()],
       capabilities: [], installed, installSpec: { kind: "codex_plugin", pluginId: entry.pluginId, marketplaceName },
     };
     const detail = item ?? fallback;
@@ -987,6 +1040,7 @@ interface RawAgyPluginEntry {
 async function discoverAntigravityPlugins(params: {
   agyCommand: string;
   env?: Record<string, string | undefined>;
+  resizeIconPng?: IconResizer;
 }): Promise<{
   available: boolean;
   items: MarketplacePluginItem[];
@@ -1022,7 +1076,7 @@ async function discoverAntigravityPlugins(params: {
     const displayName = cleanText(manifest?.displayName) || entry.name;
     const shortDescription = cleanText(manifest?.description) || `${displayName}（Antigravity 插件）`;
     const logoUrl = dir
-      ? await resolvePluginLogoUrl(dir, [cleanText(manifest?.logo), cleanText(manifest?.icon)])
+      ? await resolvePluginLogoUrl(dir, [cleanText(manifest?.logo), cleanText(manifest?.icon)], params.resizeIconPng)
       : cleanText(manifest?.logo) || undefined;
     items.push({
       id: `agy:${entry.name}`,
@@ -1033,7 +1087,7 @@ async function discoverAntigravityPlugins(params: {
       developer: entry.source?.includes("official") ? "Google Antigravity" : entry.source || "Antigravity",
       category: "Antigravity 插件",
       sourceId: "antigravity",
-      sourceName: "Antigravity",
+      sourceName: "Antigravity 本机已装",
       sourceKind: "antigravity",
       engineScope,
       capabilities,
@@ -1058,6 +1112,101 @@ async function discoverAntigravityPlugins(params: {
   }
 
   return { available: true, items, installedItems: items };
+}
+
+async function discoverClaudeInstalledPlugins(resizeIconPng?: IconResizer): Promise<MarketplacePluginItem[]> {
+  const pluginsRoot = join(homedir(), ".claude", "plugins");
+  const raw = await readJsonSafe<Record<string, unknown>>(join(pluginsRoot, "installed_plugins.json"), pluginsRoot);
+  if (!raw || typeof raw !== "object") return [];
+  const pluginMap = (raw.plugins && typeof raw.plugins === "object" ? raw.plugins : raw) as Record<string, unknown>;
+  const items: MarketplacePluginItem[] = [];
+  for (const [pluginKey, val] of Object.entries(pluginMap)) {
+    const records = Array.isArray(val) ? val : val && typeof val === "object" ? [val] : [];
+    const latest = records.find((r): r is Record<string, unknown> => Boolean(r && typeof r === "object" && cleanText((r as Record<string, unknown>).installPath)));
+    if (!latest) continue;
+    const installPath = cleanText(latest.installPath);
+    if (!installPath || !(await pathExists(installPath))) continue;
+    const manifest =
+      (await readJsonSafe<Record<string, unknown>>(join(installPath, ".claude-plugin", "plugin.json"), installPath)) ??
+      (await readJsonSafe<Record<string, unknown>>(join(installPath, "plugin.json"), installPath)) ??
+      {};
+    const baseName = cleanText(manifest.name) || pluginKey.split("@")[0] || pluginKey;
+    const displayName = cleanText(manifest.displayName) || baseName;
+    const skills = await scanSkillsInsideDir(installPath);
+    const hasMcpJson = (await pathExists(join(installPath, ".mcp.json"))) || (await pathExists(join(installPath, "mcp.json")));
+    const logoUrl = await resolvePluginLogoUrl(
+      installPath,
+      [cleanText(manifest.logo), cleanText(manifest.icon), "./assets/logo.png", "./assets/logo.svg"],
+      resizeIconPng
+    );
+    items.push({
+      id: `claude:${pluginKey}`,
+      name: baseName,
+      displayName,
+      shortDescription: cleanText(manifest.description) || `${displayName}（Claude Code 已装插件）`,
+      version: cleanText(latest.version) || cleanText(manifest.version) || undefined,
+      developer: cleanText((manifest.author as { name?: string } | undefined)?.name) || "Claude Code",
+      category: "Claude Code 插件",
+      sourceId: "claude",
+      sourceName: "Claude Code 本机已装",
+      sourceKind: "claude",
+      engineScope: "claude",
+      capabilities: [...(skills.length ? (["skill"] as const) : []), ...(hasMcpJson ? (["mcp"] as const) : [])],
+      capabilityLabels: ["Claude Code 插件"],
+      installed: true,
+      enabled: latest.enabled !== false,
+      authState: latest.enabled === false ? "disabled" : "ready",
+      logoUrl,
+      installPath,
+      skills: skills.length > 0 ? skills : undefined,
+      installSpec: { kind: "manual", reason: "该插件由 Claude Code CLI 管理" },
+    });
+  }
+  return items;
+}
+
+async function discoverGeminiInstalledPlugins(resizeIconPng?: IconResizer): Promise<MarketplacePluginItem[]> {
+  const extRoot = join(homedir(), ".gemini", "extensions");
+  const entries = await readdir(extRoot, { withFileTypes: true }).catch(() => []);
+  const items: MarketplacePluginItem[] = [];
+  for (const dirEntry of entries) {
+    if (!dirEntry.isDirectory() || dirEntry.name.startsWith(".")) continue;
+    const extDir = join(extRoot, dirEntry.name);
+    const manifest = await readJsonSafe<Record<string, unknown>>(join(extDir, "gemini-extension.json"), extDir);
+    if (!manifest) continue;
+    const name = cleanText(manifest.name, dirEntry.name);
+    const displayName = cleanText(manifest.displayName) || name;
+    const skills = await scanSkillsInsideDir(extDir);
+    const hasMcp = Boolean(manifest.mcpServers && typeof manifest.mcpServers === "object" && Object.keys(manifest.mcpServers).length > 0);
+    const logoUrl = await resolvePluginLogoUrl(
+      extDir,
+      [cleanText(manifest.logo), cleanText(manifest.icon), "./assets/logo.png", "./assets/logo.svg"],
+      resizeIconPng
+    );
+    items.push({
+      id: `gemini:${name}`,
+      name,
+      displayName,
+      shortDescription: cleanText(manifest.description) || `${displayName}（Gemini CLI 已装扩展）`,
+      version: cleanText(manifest.version) || undefined,
+      developer: "Gemini CLI",
+      category: "Gemini CLI 扩展",
+      sourceId: "gemini",
+      sourceName: "Gemini CLI 本机已装",
+      sourceKind: "gemini",
+      engineScope: "gemini",
+      capabilities: [...(skills.length ? (["skill"] as const) : []), ...(hasMcp ? (["mcp"] as const) : [])],
+      capabilityLabels: ["Gemini CLI 扩展"],
+      installed: true,
+      enabled: true,
+      authState: "ready",
+      logoUrl,
+      installPath: extDir,
+      skills: skills.length > 0 ? skills : undefined,
+      installSpec: { kind: "manual", reason: "该扩展由 Gemini CLI 管理" },
+    });
+  }
+  return items;
 }
 
 export const OPEN_MCP_CATEGORY_ORDER = [
@@ -1717,6 +1866,8 @@ export async function aggregateMarketplaceCatalog(params: {
   dwsCommand?: string | null;
   cliEnv?: Record<string, string | undefined>;
   agyCliEnv?: Record<string, string | undefined>;
+  discoverHostClis?: boolean;
+  resizeIconPng?: IconResizer;
   fetchImpl: typeof fetch;
   forceRefresh?: boolean;
   query?: string;
@@ -1853,6 +2004,7 @@ export async function aggregateMarketplaceCatalog(params: {
         fetchImpl: params.fetchImpl,
         env: params.cliEnv,
         cached: cacheFresh ? cached.items : undefined,
+        resizeIconPng: params.resizeIconPng,
       });
       const fetchedAt = new Date().toISOString();
       if (!cacheFresh && codex.available && !codex.error) {
@@ -1894,6 +2046,7 @@ export async function aggregateMarketplaceCatalog(params: {
       const agy = await discoverAntigravityPlugins({
         agyCommand: params.agyCommand,
         env: params.agyCliEnv ?? params.cliEnv,
+        resizeIconPng: params.resizeIconPng,
       });
       const fetchedAt = new Date().toISOString();
       const scoped = agy.items.filter(item => matchesQuery(item, q));
@@ -1951,15 +2104,63 @@ export async function aggregateMarketplaceCatalog(params: {
     });
   }
 
-  await Promise.all(params.sources.filter(src => src.kind !== "dingtalk" && src.id !== "dingtalk").map(async src => {
-    try {
-      await loadSource(src);
-    } catch (error) {
-      sourceStatuses.push({ id: src.id, kind: src.kind, name: src.name, builtin: src.builtin, url: src.url,
-        available: false, enabled: src.enabled, count: 0, fetchedAt: null,
-        error: error instanceof Error ? error.message : String(error) });
-    }
-  }));
+  const hasCodexSource = params.sources.some((s) => s.kind === "codex" && s.enabled);
+  const hasAgySource = params.sources.some((s) => s.kind === "antigravity" && s.enabled);
+
+  await Promise.all([
+    ...params.sources.filter(src => src.kind !== "dingtalk" && src.id !== "dingtalk").map(async src => {
+      try {
+        await loadSource(src);
+      } catch (error) {
+        sourceStatuses.push({ id: src.id, kind: src.kind, name: src.name, builtin: src.builtin, url: src.url,
+          available: false, enabled: src.enabled, count: 0, fetchedAt: null,
+          error: error instanceof Error ? error.message : String(error) });
+      }
+    }),
+    // Discover installed host-CLI plugins independently of marketplace tabs so the Installed sidebar stays aware of each CLI.
+    ...(!hasCodexSource && params.codexCommand
+      ? [
+          discoverCodexMarketplace({
+            codexCommand: params.codexCommand,
+            fetchImpl: params.fetchImpl,
+            env: params.cliEnv,
+            installedOnly: true,
+            resizeIconPng: params.resizeIconPng,
+          })
+            .then((res) => {
+              discoveredInstalled.push(...res.installedItems);
+            })
+            .catch(() => {}),
+        ]
+      : []),
+    ...(!hasAgySource && params.agyCommand
+      ? [
+          discoverAntigravityPlugins({
+            agyCommand: params.agyCommand,
+            env: params.agyCliEnv ?? params.cliEnv,
+            resizeIconPng: params.resizeIconPng,
+          })
+            .then((res) => {
+              discoveredInstalled.push(...res.installedItems);
+            })
+            .catch(() => {}),
+        ]
+      : []),
+    ...(params.discoverHostClis
+      ? [
+          discoverClaudeInstalledPlugins(params.resizeIconPng)
+            .then((items) => {
+              discoveredInstalled.push(...items);
+            })
+            .catch(() => {}),
+          discoverGeminiInstalledPlugins(params.resizeIconPng)
+            .then((items) => {
+              discoveredInstalled.push(...items);
+            })
+            .catch(() => {}),
+        ]
+      : []),
+  ]);
   if (!q) await saveSourceChanges(cachePath, nextCacheBySource, requestTime).catch(() => {});
 
   const decorated = decorateInstalledStatus(allItems, params.installedPlugins, params.installedMcpServers);

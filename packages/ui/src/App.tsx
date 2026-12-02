@@ -221,7 +221,7 @@ export function App() {
   const [pluginsNavView, setPluginsNavView] = useState<PluginsNavView>({ kind: "marketplace" });
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
   const [pluginAuthProbes, setPluginAuthProbes] = useState<Record<string, PluginAuthProbeResult>>({});
-  const [engineFilterOnlyCurrent, setEngineFilterOnlyCurrent] = useState(false);
+  const [engineFilterOnlyCurrent, setEngineFilterOnlyCurrent] = useState(true);
   const [spaceCategory, setSpaceCategory] = useState<SpaceCategory>("all");
   const [spaceCategoryCounts, setSpaceCategoryCounts] = useState<Record<SpaceCategory, number>>({
     all: 0,

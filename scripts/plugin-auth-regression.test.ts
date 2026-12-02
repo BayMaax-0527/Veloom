@@ -253,12 +253,12 @@ test("migrates only the registered legacy token and preserves disabled sources, 
   assert.equal((await store.listMcpServersWithAuth())[0].headers?.Authorization, "Bearer old-fixture");
   assert.ok(!(await readFile(join(dir, "mcp-tokens.json"), "utf8")).includes("old-fixture"));
   await writeFile(join(dir, "marketplaces.json"), JSON.stringify({ sources: [
-    { id: "codex", enabled: false }, { id: "dingtalk", kind: "dingtalk", builtin: true },
+    { id: "mcp-registry", enabled: false }, { id: "codex", enabled: false }, { id: "dingtalk", kind: "dingtalk", builtin: true },
     { id: "custom:a", kind: "custom_json", url: "https://example.test/Team.json", name: "Team" },
   ] }));
   const sources = await store.addMarketplaceSource({ name: "Other", url: "https://example.test/team.json" });
-  assert.equal(sources.find(item => item.id === "codex")?.enabled, false);
-  assert.ok(!sources.some(item => item.kind === "dingtalk"));
+  assert.equal(sources.find(item => item.id === "mcp-registry")?.enabled, false);
+  assert.ok(!sources.some(item => item.kind === "dingtalk" || item.kind === "codex"));
   assert.ok(sources.some(item => item.url?.endsWith("/Team.json")));
   const file = join(dir, "team.json");
   await writeFile(file, "{}");

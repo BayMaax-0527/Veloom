@@ -46,20 +46,6 @@ const DEFAULT_MARKETPLACE_SOURCES: ReadonlyArray<MarketplaceSourceConfig> = [
     enabled: true,
     builtin: true,
   },
-  {
-    id: "codex",
-    name: "Codex",
-    kind: "codex",
-    enabled: true,
-    builtin: true,
-  },
-  {
-    id: "antigravity",
-    name: "Antigravity",
-    kind: "antigravity",
-    enabled: true,
-    builtin: true,
-  },
 ];
 
 interface PersistedPluginState {

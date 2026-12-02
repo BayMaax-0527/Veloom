@@ -62,25 +62,26 @@ test("marketplace source registry enforces built-in protection, deduplicates URL
   const dir = await mkdtemp(join(tmpdir(), "veloom-mp-src-"));
   try {
     const store = new ConfigStore(dir, join(dir, "bundled"), createMockCodec());
-    // Seed the persisted source configuration with an old DingTalk entry to verify it is cleanly dropped
+    // Seed the persisted source configuration with retired built-in entries to verify only Open MCP remains builtin
     await writeFile(
       join(dir, "plugin-marketplaces.json"),
       JSON.stringify({
         sources: [
           { id: "mcp-registry", name: "开放市场 · MCP", kind: "mcp_registry", enabled: false, builtin: true },
+          { id: "codex", name: "Codex", kind: "codex", enabled: true, builtin: true },
+          { id: "antigravity", name: "Antigravity", kind: "antigravity", enabled: true, builtin: true },
           { id: "dingtalk", name: "钉钉 (dws)", kind: "dingtalk", enabled: true, builtin: true },
         ],
       }),
       "utf8"
     );
     const initial = await store.listMarketplaceSources();
-    assert.ok(initial.some((s) => s.id === "mcp-registry" && s.builtin && !s.enabled), "saved settings must be loaded");
-    assert.ok(initial.some((s) => s.id === "codex" && s.builtin));
-    assert.equal(
-      initial.some((s) => s.id === "dingtalk" || s.kind === "dingtalk"),
-      false,
-      "DingTalk dws is a local built-in plugin and must NOT appear as a marketplace source"
+    assert.deepEqual(
+      initial.map((s) => s.id),
+      ["mcp-registry"],
+      "Default marketplace must contain only Open MCP Registry; host CLIs are discovered for Installed sidebar"
     );
+    assert.ok(initial.some((s) => s.id === "mcp-registry" && s.builtin && !s.enabled), "saved settings must be loaded");
 
     const added = await store.addMarketplaceSource({
       name: "团队插件源",

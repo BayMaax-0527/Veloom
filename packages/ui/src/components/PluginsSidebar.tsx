@@ -31,7 +31,7 @@ export interface InstalledPluginEntry {
   developer?: string;
   category: string;
   sourceName: string;
-  sourceKind: "veloom" | "mcp" | "codex" | "antigravity" | "dingtalk" | "custom_json";
+  sourceKind: "veloom" | "mcp" | "codex" | "antigravity" | "claude" | "gemini" | "dingtalk" | "custom_json";
   engineScope: PluginEngineScope;
   capabilities: PluginCapability[];
   capabilityLabels?: string[];

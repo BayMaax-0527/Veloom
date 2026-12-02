@@ -2778,11 +2778,26 @@ function registerIpcHandlers(): void {
     const [sources, installedPlugins, installedMcpServers] = await Promise.all([
       configStore.listMarketplaceSources(), configStore.listPlugins(), configStore.listMcpServersForMarketplace(),
     ]);
-    const [codex, agy] = await Promise.all((["codex", "antigravity"] as const).map((id) =>
-      sources.some((source) => source.kind === id && source.enabled) ? officialPluginCli(id) : null));
+    const [codex, agy] = await Promise.all([
+      officialPluginCli("codex").catch(() => null),
+      officialPluginCli("antigravity").catch(() => null),
+    ]);
+    const resizeIconPng = (buf: Buffer): Buffer | null => {
+      try {
+        const img = nativeImage.createFromBuffer(buf);
+        if (img.isEmpty()) return null;
+        const size = img.getSize();
+        if (size.width <= 128 && size.height <= 128) return null;
+        const resized = img.resize({ width: 128, height: 128, quality: "best" });
+        return resized.isEmpty() ? null : resized.toPNG();
+      } catch {
+        return null;
+      }
+    };
     const catalog = await aggregateMarketplaceCatalog({
       configDir: dataDir, sources, installedPlugins, installedMcpServers,
       codexCommand: codex?.command, agyCommand: agy?.command, cliEnv: codex?.env, agyCliEnv: agy?.env,
+      discoverHostClis: true, resizeIconPng,
       fetchImpl: electronFetch, forceRefresh: Boolean(opts?.forceRefresh), query: opts?.query,
     });
     const complete = query ? [] : catalog.sources.filter((source) => source.enabled && source.available && !source.hasMore && !source.error && !source.fromCache).map((source) => source.id);
