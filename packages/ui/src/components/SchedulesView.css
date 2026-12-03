@@ -100,21 +100,25 @@
 .schedule-empty h3 { margin: 0; color: var(--vl-ink); font-size: 16px; font-weight: 550; }
 .schedule-empty p { margin: 0; }
 .schedule-empty .btn-ghost { border: 1px solid var(--vl-border); }
-.schedule-detail { --schedule-gutter: 24px; border-inline-start: 1px solid var(--vl-border); background: var(--vl-bg); overflow: hidden; }
+.schedule-detail { --schedule-gutter: 20px; border-inline-start: 0.5px solid var(--vl-border-l2); background: var(--vl-bg); overflow: hidden; }
 .schedule-detail-header {
-  flex: none;
-  min-height: 50px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px var(--schedule-gutter);
-  border-bottom: 1px solid var(--vl-border-l2);
+  flex-wrap: nowrap;
+  padding: 14px var(--schedule-gutter) 10px;
 }
-.schedule-detail-header h2 { flex: 1; min-width: 0; margin: 0; font-size: 14px; line-height: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.schedule-detail-header .icon-btn-sm { flex: none; }
-.schedule-tabs { display: flex; flex: none; align-items: center; gap: 18px; padding: 0 var(--schedule-gutter); border-bottom: 1px solid var(--vl-border-l2); }
-.schedule-tabs button { height: 36px; border-block-end: 2px solid transparent; color: var(--vl-ink-2); font-size: 13px; }
-.schedule-tabs button[aria-current="page"] { border-block-end-color: var(--vl-ink); color: var(--vl-ink); }
+.schedule-detail-header .vl-catalog-start {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+.schedule-detail-header .vl-capsule-identity {
+  max-width: 100%;
+}
+.schedule-tabs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 2px var(--schedule-gutter) 10px;
+}
 .schedule-form { flex: 1; }
 .schedule-form[hidden] { display: none; }
 .schedule-form-scroll { padding: 22px var(--schedule-gutter) 28px; }
@@ -181,9 +185,10 @@
 .schedule-page .sched-ext-tag > button { flex: none; }
 
 @container schedule-list (max-width: 660px) {
-  .schedule-toolbar { padding-inline: 12px; }
-  .schedule-toolbar .vl-capsule-search { width: min(100%, 170px); }
-  .schedule-rows { padding-inline: 8px; }
+  .schedule-toolbar { padding-inline: 16px; }
+  .schedule-toolbar .vl-catalog-actions { flex: 1 1 100%; margin-inline-start: 0; }
+  .schedule-toolbar .vl-capsule-search { flex: 1 1 120px; width: auto; }
+  .schedule-rows { padding-inline: 10px; }
   .schedule-row-actions { gap: 0; padding-right: 4px; }
 }
 

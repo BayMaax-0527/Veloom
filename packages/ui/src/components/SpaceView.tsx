@@ -765,9 +765,38 @@ export function SpaceView({
                   : kind === "media" ? (isVideoMediaExt(openFile.ext) ? <Film size={15} /> : <ImageIcon size={15} />)
                   : <FileText size={15} />}
                 <span className="vl-capsule-title">{openFile.name}</span>
+                {kind === "media" && (
+                  <span className="vl-capsule-count">
+                    {openFile.ext.replace(/^\./, "").toUpperCase()}
+                    {openFile.size > 0 ? ` · ${formatBytes(openFile.size)}` : ""}
+                  </span>
+                )}
               </div>
             </div>
             <div className="vl-catalog-actions">
+              {kind === "media" && isImageMediaExt(openFile.ext) && (
+                <div className="vl-capsule-view" role="group" aria-label="图片缩放">
+                  <button
+                    type="button"
+                    className="vl-capsule-view-btn"
+                    title="缩小"
+                    aria-label="缩小"
+                    onClick={() => setMediaZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
+                  >
+                    <ZoomOut size={14} />
+                  </button>
+                  <span className="dp-zoom-label">{Math.round(mediaZoom * 100)}%</span>
+                  <button
+                    type="button"
+                    className="vl-capsule-view-btn"
+                    title="放大"
+                    aria-label="放大"
+                    onClick={() => setMediaZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
+                  >
+                    <ZoomIn size={14} />
+                  </button>
+                </div>
+              )}
               <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={() => askAboutFile(onAskAiInChat)}>
                 <Sparkles size={14} /><span>在此询问</span>
               </button>
@@ -800,12 +829,13 @@ export function SpaceView({
 
         {statusMessage && <div className="draft-feedback">{statusMessage}</div>}
 
-        <div className="space-canvas-host">
+        <div className={`space-canvas-host${hasDocumentToolbar ? " is-doc-editor" : ""}`}>
           {kind === "mindmap" ? (
             <MindMapCanvas
               key={openFile.path}
               initialMode={initialEditorMode === "preview" ? "read" : "edit"}
               fileActions={fileActions}
+              onBack={() => { void returnToDirectory(); }}
               onAskHere={() => askAboutFile(onAskAiInChat)}
               filePath={openFile.path}
               relativePath={openFile.relativePath}
@@ -877,32 +907,6 @@ export function SpaceView({
             />
           ) : kind === "media" ? (
             <div className="dp-image-view">
-              <div className="dp-image-toolbar">
-                <span className="pill-tag">{openFile.ext.replace(/^\./, "").toUpperCase()}</span>
-                {openFile.size > 0 && <span className="pill-tag">{formatBytes(openFile.size)}</span>}
-                <div style={{ flex: 1 }} />
-                {isImageMediaExt(openFile.ext) && (
-                  <>
-                    <button
-                      type="button"
-                      className="icon-btn-sm"
-                      title="缩小"
-                      onClick={() => setMediaZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
-                    >
-                      <ZoomOut size={13} />
-                    </button>
-                    <span className="dp-zoom-label">{Math.round(mediaZoom * 100)}%</span>
-                    <button
-                      type="button"
-                      className="icon-btn-sm"
-                      title="放大"
-                      onClick={() => setMediaZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
-                    >
-                      <ZoomIn size={13} />
-                    </button>
-                  </>
-                )}
-              </div>
               {isVideoMediaExt(openFile.ext) ? (
                 <div className="dp-video-stage">
                   <video
@@ -928,6 +932,7 @@ export function SpaceView({
             <MarkdownEditor
               key={openFile.path}
               fileActions={fileActions}
+              onBack={() => { void returnToDirectory(); }}
               onAskHere={(selectedText: string) => askAboutFile(onAskAiInChat, selectedText)}
               value={fileContent}
               documentTitle={openFile.name}

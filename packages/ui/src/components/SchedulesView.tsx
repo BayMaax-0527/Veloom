@@ -320,15 +320,62 @@ function ScheduleWorkspace({
           </div>
         </div>
         {hasPanel && <aside className="schedule-detail" aria-label={activeRun ? "运行详情" : activeTask ? "任务详情" : "新建定时任务"}>
-          <header className="schedule-detail-header">
-            <h2 title={activeRun?.taskName ?? activeTask?.name}>{activeRun?.taskName ?? activeTask?.name ?? "新建定时任务"}</h2>
-            {activeTask && <button type="button" className="icon-btn-sm" disabled={busyIds.has(activeTask.id)} aria-label="删除定时任务" title="删除定时任务" onClick={() => void taskAction(activeTask, "delete")}><Trash2 size={15} /></button>}
-            <button ref={closeButton} type="button" className="icon-btn-sm" aria-label="关闭详情，返回列表" title="关闭详情" onClick={closePanel}><X size={17} /></button>
+          <header className="vl-catalog-toolbar schedule-detail-header">
+            <div className="vl-catalog-start">
+              <h2 className="vl-capsule-pill vl-capsule-identity" title={activeRun?.taskName ?? activeTask?.name}>
+                {activeRun ? <History size={15} /> : <CalendarClock size={15} />}
+                <span className="vl-capsule-title">{activeRun?.taskName ?? activeTask?.name ?? "新建定时任务"}</span>
+              </h2>
+            </div>
+            <div className="vl-catalog-actions">
+              {activeTask && (
+                <button
+                  type="button"
+                  className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+                  disabled={busyIds.has(activeTask.id)}
+                  aria-label="删除定时任务"
+                  title="删除定时任务"
+                  onClick={() => void taskAction(activeTask, "delete")}
+                >
+                  <Trash2 size={15} />
+                </button>
+              )}
+              <button
+                ref={closeButton}
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+                aria-label="关闭详情，返回列表"
+                title="关闭详情"
+                onClick={closePanel}
+              >
+                <X size={15} />
+              </button>
+            </div>
           </header>
-          {activeTask && panel?.kind === "task" && <nav className="schedule-tabs" aria-label="任务详情">
-            <button type="button" aria-current={panel.tab === "edit" ? "page" : undefined} onClick={() => setPanel({ ...panel, tab: "edit" })}>任务配置</button>
-            <button type="button" aria-current={panel.tab === "runs" ? "page" : undefined} onClick={() => setPanel({ ...panel, tab: "runs" })}>运行记录</button>
-          </nav>}
+          {activeTask && panel?.kind === "task" && (
+            <nav className="schedule-tabs" aria-label="任务详情">
+              <div className="vl-capsule-view">
+                <button
+                  type="button"
+                  className="vl-capsule-tab"
+                  aria-current={panel.tab === "edit" ? "page" : undefined}
+                  aria-pressed={panel.tab === "edit"}
+                  onClick={() => setPanel({ ...panel, tab: "edit" })}
+                >
+                  任务配置
+                </button>
+                <button
+                  type="button"
+                  className="vl-capsule-tab"
+                  aria-current={panel.tab === "runs" ? "page" : undefined}
+                  aria-pressed={panel.tab === "runs"}
+                  onClick={() => setPanel({ ...panel, tab: "runs" })}
+                >
+                  运行记录
+                </button>
+              </div>
+            </nav>
+          )}
           {(panel?.kind === "new" || activeTask) && <ScheduleTaskEditor key={activeTask?.id ?? "new"}
             task={activeTask} project={project} providers={providers} defaultProviderId={defaultProviderId} defaultModelId={defaultModelId} defaultThoughtLevel={defaultThoughtLevel}
             loomEnabled={loomEnabled} onOpenLoom={onOpenLoom} hidden={panel?.kind === "task" && panel.tab === "runs"}

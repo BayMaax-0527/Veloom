@@ -71,6 +71,8 @@ interface Props {
   separateFrontmatter?: boolean;
   compact?: boolean;
   fileActions?: React.ReactNode;
+  onBack?: () => void;
+  backLabel?: string;
   initialMode?: MarkdownEditorMode;
   placeholder?: string;
   onSave: (nextContent: string) => Promise<void>;
@@ -179,6 +181,8 @@ function MarkdownEditorDocument({
   separateFrontmatter = false,
   compact = false,
   fileActions,
+  onBack,
+  backLabel = "返回文件列表",
   initialMode = "preview",
   placeholder = "开始编写 Markdown 内容…",
   onSave,
@@ -728,9 +732,34 @@ function MarkdownEditorDocument({
       }
     }}>
       <header className="editor-header" aria-label="文档工具栏">
-        {mode !== "preview" && <button type="button" className="editor-icon" title="返回阅读" aria-label="返回阅读"
-          onClick={() => setMode("preview")}><ArrowLeft size={16} /></button>}
-        <span className="editor-identity" title={documentTitle}><FileText size={15} /><strong>{documentTitle}</strong></span>
+        <div className="editor-header-start">
+          {mode !== "preview" ? (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              title="返回阅读"
+              aria-label="返回阅读"
+              onClick={() => setMode("preview")}
+            >
+              <ArrowLeft size={15} />
+            </button>
+          ) : onBack ? (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              title={backLabel}
+              aria-label={backLabel}
+              onClick={onBack}
+            >
+              <ArrowLeft size={15} />
+            </button>
+          ) : null}
+          <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={documentTitle}>
+            <FileText size={14} />
+            <strong>{documentTitle}</strong>
+            {dirty && <span className="dp-dirty-dot" title="有未保存修改">●</span>}
+          </span>
+        </div>
         {isRichMode && <div className="editor-rich-seat" ref={setToolbarHost} />}
         {isSourceEditing && <EditorToolStrip label="更多源码格式">
           <button
@@ -885,34 +914,73 @@ function MarkdownEditorDocument({
             </>
           )}
         </EditorToolStrip>}
-        {mode === "preview" && <div className="editor-read-actions">
-          {onAskHere && <button className="editor-icon" type="button" title="在此询问" aria-label="在此询问"
-            onMouseDown={(e) => e.preventDefault()} onClick={() => onAskHere(currentPreviewSelection(selectedText))}><MessageCircle size={15} /></button>}
-          {isMarkdown && <button className="editor-icon" type="button" title="标题大纲" aria-label="标题大纲" aria-pressed={showOutline}
-            onClick={() => setShowOutline(!showOutline)}><ListTree size={15} /></button>}
-        </div>}
-        <EditorMenu label="更多文档操作">
-          {isMarkdown && mode !== "rich" && <button type="button" disabled={recoveryPending} onClick={() => setMode("rich")}><Edit3 size={14} />可视化编辑</button>}
-          {mode !== "edit" && <button type="button" disabled={recoveryPending} onClick={() => setMode("edit")}><Code2 size={14} />源码编辑</button>}
-          {isMarkdown && mode !== "split" && <button type="button" disabled={recoveryPending} onClick={() => setMode("split")}><Columns2 size={14} />分栏预览</button>}
-          {isMarkdown && mode !== "preview" && <button type="button" onClick={() => setShowOutline(!showOutline)}><ListTree size={14} />标题大纲</button>}
-          <button type="button" disabled={recoveryPending} onClick={() => {
-            if (mode === "preview") setMode(isMarkdown ? "rich" : "edit");
-            setShowFind(!showFind);
-          }}><Search size={14} />查找与替换</button>
-          {isMarkdown && <button type="button" disabled={recoveryPending} onClick={toggleRevisionMode}><FileDiff size={14} />{revisionActive ? "管理修订" : "开启修订"}</button>}
-          <button type="button" onClick={handleCopyMarkdown}>{copiedAll ? <Check size={14} /> : <Copy size={14} />}复制全文</button>
-          {isMarkdown && ([
-            ["docx", "导出 Word"], ["pdf", "导出 PDF"], ["html", "导出 HTML"], ["markdown", "另存 Markdown"], ["print", "打印文档"],
-          ] as const).map(([format, label]) => <button key={format} type="button" disabled={exporting} onClick={() => void handleExport(format)}>
-            {format === "print" ? <Printer size={14} /> : <Download size={14} />}{label}
-          </button>)}
-          {fileActions}
-        </EditorMenu>
-        {mode === "preview" && <button type="button" className="editor-primary" disabled={recoveryPending}
-          onClick={() => setMode(isMarkdown ? "rich" : "edit")}><Edit3 size={14} />编辑</button>}
-        {(mode !== "preview" || dirty) && <button type="button" className="editor-primary" disabled={!dirty || saving}
-          title="保存 (Cmd+S)" onClick={() => void handleSave()}><Save size={14} />{saving ? "保存中…" : savedTip ? "已保存" : "保存"}</button>}
+        <div className="editor-header-actions">
+          {mode === "preview" && onAskHere && (
+            <button
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              type="button"
+              title="在此询问"
+              aria-label="在此询问"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onAskHere(currentPreviewSelection(selectedText))}
+            >
+              <MessageCircle size={15} />
+            </button>
+          )}
+          {mode === "preview" && isMarkdown && (
+            <button
+              className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon${showOutline ? " is-active" : ""}`}
+              type="button"
+              title="标题大纲"
+              aria-label="标题大纲"
+              aria-pressed={showOutline}
+              onClick={() => setShowOutline(!showOutline)}
+            >
+              <ListTree size={15} />
+            </button>
+          )}
+          <EditorMenu label="更多文档操作">
+            {isMarkdown && mode !== "rich" && <button type="button" disabled={recoveryPending} onClick={() => setMode("rich")}><Edit3 size={14} />可视化编辑</button>}
+            {mode !== "edit" && <button type="button" disabled={recoveryPending} onClick={() => setMode("edit")}><Code2 size={14} />源码编辑</button>}
+            {isMarkdown && mode !== "split" && <button type="button" disabled={recoveryPending} onClick={() => setMode("split")}><Columns2 size={14} />分栏预览</button>}
+            {isMarkdown && mode !== "preview" && <button type="button" onClick={() => setShowOutline(!showOutline)}><ListTree size={14} />标题大纲</button>}
+            <button type="button" disabled={recoveryPending} onClick={() => {
+              if (mode === "preview") setMode(isMarkdown ? "rich" : "edit");
+              setShowFind(!showFind);
+            }}><Search size={14} />查找与替换</button>
+            {isMarkdown && <button type="button" disabled={recoveryPending} onClick={toggleRevisionMode}><FileDiff size={14} />{revisionActive ? "管理修订" : "开启修订"}</button>}
+            <button type="button" onClick={handleCopyMarkdown}>{copiedAll ? <Check size={14} /> : <Copy size={14} />}复制全文</button>
+            {isMarkdown && ([
+              ["docx", "导出 Word"], ["pdf", "导出 PDF"], ["html", "导出 HTML"], ["markdown", "另存 Markdown"], ["print", "打印文档"],
+            ] as const).map(([format, label]) => <button key={format} type="button" disabled={exporting} onClick={() => void handleExport(format)}>
+              {format === "print" ? <Printer size={14} /> : <Download size={14} />}{label}
+            </button>)}
+            {fileActions}
+          </EditorMenu>
+          {mode === "preview" && (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-primary"
+              disabled={recoveryPending}
+              onClick={() => setMode(isMarkdown ? "rich" : "edit")}
+            >
+              <Edit3 size={14} />
+              <span>编辑</span>
+            </button>
+          )}
+          {(mode !== "preview" || dirty) && (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-primary"
+              disabled={!dirty || saving}
+              title="保存 (Cmd+S)"
+              onClick={() => void handleSave()}
+            >
+              <Save size={14} />
+              <span>{saving ? "保存中…" : savedTip ? "已保存" : "保存"}</span>
+            </button>
+          )}
+        </div>
       </header>
                     <input
                 ref={fileImageInputRef}

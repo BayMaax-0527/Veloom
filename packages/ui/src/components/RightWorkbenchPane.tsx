@@ -197,16 +197,18 @@ function LoomNoteRightTab({
 
   return (
     <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
-      <div className="dp-subbar">
-        <span className="dp-path" title={`脉络 · ${relativePath}`}>
-          脉络 · {relativePath}
+      <div className="rp-subtoolbar" role="toolbar" aria-label="脉络笔记操作">
+        <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={`脉络 · ${relativePath}`}>
+          <Sparkles size={13} />
+          <strong>{title || relativePath}</strong>
           {dirty && <span className="dp-dirty-dot" title="有未保存修改">●</span>}
         </span>
-        <div className="dp-subbar-actions">
+        <div className="rp-subtoolbar-actions">
           <button
             type="button"
-            className="icon-btn-sm"
+            className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
             title="返回内容索引"
+            aria-label="返回内容索引"
             onClick={onOpenCatalog}
           >
             <Layers size={13} />
@@ -214,8 +216,9 @@ function LoomNoteRightTab({
           {onOpenLoomView && (
             <button
               type="button"
-              className="icon-btn-sm"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               title="在「脉络」主视图打开"
+              aria-label="在脉络主视图打开"
               onClick={() => onOpenLoomView(relativePath)}
             >
               <Maximize2 size={13} />
@@ -223,8 +226,9 @@ function LoomNoteRightTab({
           )}
           <button
             type="button"
-            className="icon-btn-sm"
+            className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
             title="重新读取脉络笔记"
+            aria-label="重新读取脉络笔记"
             onClick={() => {
               void (async () => {
                 if (

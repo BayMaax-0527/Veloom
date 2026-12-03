@@ -648,59 +648,80 @@ export function WorkspaceFileTree({
 
   return (
     <div className="rft-root">
-      <div className="rft-toolbar" role="toolbar" aria-label="本地文件工具栏">
-        <span className="rft-root-label" title={projectRoot}>
-          <FolderOpen size={14} />
-          <span>{projectName || projectRoot.split("/").pop() || "项目目录"}</span>
+      <div className="rp-subtoolbar rft-toolbar" role="toolbar" aria-label="本地文件工具栏">
+        <span className="vl-capsule-pill vl-capsule-identity rft-identity" title={projectRoot}>
+          <FolderOpen size={13} />
+          <span className="vl-capsule-title">{projectName || projectRoot.split("/").pop() || "项目目录"}</span>
         </span>
-        <div className="rft-toolbar-actions">
-          <button type="button" className="icon-btn-sm" title="刷新目录树" aria-label="刷新目录树" onClick={() => void refreshTree()}>
-            <RefreshCw size={14} />
+        <div className="rp-subtoolbar-actions">
+          <button
+            type="button"
+            className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+            title="刷新目录树"
+            aria-label="刷新目录树"
+            onClick={() => void refreshTree()}
+          >
+            <RefreshCw size={13} />
           </button>
-          <button type="button" className={`icon-btn-sm ${showSearch ? "active" : ""}`} title="搜索工作区文件"
-            aria-label="搜索工作区文件" aria-expanded={showSearch}
-            onClick={() => { setShowSearch((value) => !value); if (showSearch) setSearchQuery(""); }}>
-            <Search size={14} />
+          <button
+            type="button"
+            className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon${showSearch ? " is-active" : ""}`}
+            title="搜索工作区文件"
+            aria-label="搜索工作区文件"
+            aria-expanded={showSearch}
+            onClick={() => {
+              setShowSearch((value) => !value);
+              if (showSearch) setSearchQuery("");
+            }}
+          >
+            <Search size={13} />
           </button>
-          <FileMenuButton label="更多目录操作" className="icon-btn-sm" items={directoryActions} />
+          <FileMenuButton
+            label="更多目录操作"
+            className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+            items={directoryActions}
+          />
         </div>
       </div>
 
       {showSearch && (
         <div className="rft-search-bar">
-          <Search size={13} className="rft-search-ico" />
-          <input
-            className="rft-search-input"
-            placeholder="搜索文件名或路径" aria-label="搜索文件名或路径"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                setSearchQuery("");
-                setShowSearch(false);
-              } else if (e.key === "ArrowDown" && searchHits.length > 0) {
-                e.preventDefault();
-                setSearchFocusIdx((idx) => (idx + 1) % searchHits.length);
-              } else if (e.key === "ArrowUp" && searchHits.length > 0) {
-                e.preventDefault();
-                setSearchFocusIdx((idx) => (idx - 1 + searchHits.length) % searchHits.length);
-              } else if (e.key === "Enter" && searchHits[searchFocusIdx]) {
-                e.preventDefault();
-                onOpenFile(searchHits[searchFocusIdx]);
-              }
-            }}
-            autoFocus
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              className="icon-btn-sm"
-              onClick={() => setSearchQuery("")}
-              aria-label="清空搜索"
-            >
-              <X size={12} />
-            </button>
-          )}
+          <div className="vl-capsule-search rft-search-capsule">
+            <Search size={13} className="vl-capsule-search-icon" />
+            <input
+              className="rft-search-input"
+              placeholder="搜索文件名或路径"
+              aria-label="搜索文件名或路径"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setSearchQuery("");
+                  setShowSearch(false);
+                } else if (e.key === "ArrowDown" && searchHits.length > 0) {
+                  e.preventDefault();
+                  setSearchFocusIdx((idx) => (idx + 1) % searchHits.length);
+                } else if (e.key === "ArrowUp" && searchHits.length > 0) {
+                  e.preventDefault();
+                  setSearchFocusIdx((idx) => (idx - 1 + searchHits.length) % searchHits.length);
+                } else if (e.key === "Enter" && searchHits[searchFocusIdx]) {
+                  e.preventDefault();
+                  onOpenFile(searchHits[searchFocusIdx]);
+                }
+              }}
+              autoFocus
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="vl-capsule-search-clear"
+                onClick={() => setSearchQuery("")}
+                aria-label="清空搜索"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
         </div>
       )}
 

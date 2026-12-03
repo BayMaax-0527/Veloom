@@ -106,6 +106,8 @@ interface Props {
   compact?: boolean;
   initialMode?: "read" | "edit";
   fileActions?: React.ReactNode;
+  onBack?: () => void;
+  backLabel?: string;
   onSave: (nextJson: string) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
   onAnchorChange: (anchor: { nodeId: string; nodePath: string[]; summary: string } | null) => void;
@@ -753,6 +755,8 @@ function MindMapInner({
   compact = false,
   initialMode = "read",
   fileActions,
+  onBack,
+  backLabel = "返回文件列表",
   onSave,
   onDirtyChange,
   onAnchorChange,
@@ -1652,13 +1656,44 @@ function MindMapInner({
   const isMultiSelected = selected.length > 1;
 
   return (
-    <div ref={surfaceRef} tabIndex={-1} className="mm-wrap">
+    <div ref={surfaceRef} tabIndex={-1} className={compact ? "mm-wrap compact" : "mm-wrap"}>
       <header className="editor-header" aria-label="脑图工具栏">
-        {editing && <button type="button" className="editor-icon" title="返回阅读" aria-label="返回阅读" onClick={() => {
-          finishTyping(); setMode(null); setRelation(null); setNoteId(null); setOpenMenu(null); setEditMode("read");
-        }}><ArrowLeft size={16} /></button>}
-        <span className="editor-identity" title={fileName}><GitFork size={15} /><strong>{fileName}</strong></span>
-        {editing ? <EditorToolStrip className="editor-map-tools" label="更多脑图编辑工具">
+        <div className="editor-header-start">
+          {editing ? (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              title="返回阅读"
+              aria-label="返回阅读"
+              onClick={() => {
+                finishTyping();
+                setMode(null);
+                setRelation(null);
+                setNoteId(null);
+                setOpenMenu(null);
+                setEditMode("read");
+              }}
+            >
+              <ArrowLeft size={15} />
+            </button>
+          ) : onBack ? (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              title={backLabel}
+              aria-label={backLabel}
+              onClick={onBack}
+            >
+              <ArrowLeft size={15} />
+            </button>
+          ) : null}
+          <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={fileName}>
+            <GitFork size={14} />
+            <strong>{fileName}</strong>
+            {dirty && <span className="dp-dirty-dot" title="有未保存修改">●</span>}
+          </span>
+        </div>
+        {editing && <EditorToolStrip className="editor-map-tools" label="更多脑图编辑工具">
           <div className="mm-btn-group">
             <button
               type="button"
@@ -1935,18 +1970,49 @@ function MindMapInner({
                 <Group size={14} />
               </button>
             </div>
-        </EditorToolStrip> : <button type="button" className="editor-icon" title={onAskHere ? "在此询问" : "从导图开始分析"} aria-label={onAskHere ? "在此询问" : "从导图开始分析"} onClick={onAskHere ?? openAnalysis}>
-          <Sparkles size={15} /></button>}
-        <EditorMenu label="更多脑图操作">
-          {onAskHere && editing && <button type="button" onClick={onAskHere}><Sparkles size={14} />在此询问</button>}
-          {(["png", "pdf", "html", "markdown"] as const).map((format) => <button type="button" key={format} disabled={exporting}
-            onClick={() => void handleExport(format)}><Download size={14} />导出 {format === "markdown" ? "Markdown" : format.toUpperCase()}</button>)}
-          <button type="button" onClick={() => setDialog({ kind: "keys" })}><Keyboard size={14} />快捷键</button>
-          {fileActions}
-        </EditorMenu>
-        {editing ? <button type="button" className="editor-primary" title="保存 (Cmd+S)" disabled={!dirty || saving} onClick={() => void saveNow()}>
-          <Save size={14} />{saving ? "保存中…" : "保存"}</button> :
-          <button type="button" className="editor-primary" disabled={recoveryPending} onClick={() => setEditMode("edit")}><Pencil size={14} />编辑</button>}
+        </EditorToolStrip>}
+        <div className="editor-header-actions">
+          {!editing && (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              title={onAskHere ? "在此询问" : "从导图开始分析"}
+              aria-label={onAskHere ? "在此询问" : "从导图开始分析"}
+              onClick={onAskHere ?? openAnalysis}
+            >
+              <Sparkles size={15} />
+            </button>
+          )}
+          <EditorMenu label="更多脑图操作">
+            {onAskHere && editing && <button type="button" onClick={onAskHere}><Sparkles size={14} />在此询问</button>}
+            {(["png", "pdf", "html", "markdown"] as const).map((format) => <button type="button" key={format} disabled={exporting}
+              onClick={() => void handleExport(format)}><Download size={14} />导出 {format === "markdown" ? "Markdown" : format.toUpperCase()}</button>)}
+            <button type="button" onClick={() => setDialog({ kind: "keys" })}><Keyboard size={14} />快捷键</button>
+            {fileActions}
+          </EditorMenu>
+          {editing ? (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-primary"
+              title="保存 (Cmd+S)"
+              disabled={!dirty || saving}
+              onClick={() => void saveNow()}
+            >
+              <Save size={14} />
+              <span>{saving ? "保存中…" : "保存"}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-primary"
+              disabled={recoveryPending}
+              onClick={() => setEditMode("edit")}
+            >
+              <Pencil size={14} />
+              <span>编辑</span>
+            </button>
+          )}
+        </div>
       </header>
       {recovery.candidate && <div className="vl-draft-recovery-banner">
         <span>检测到上次未保存的脑图草稿</span>

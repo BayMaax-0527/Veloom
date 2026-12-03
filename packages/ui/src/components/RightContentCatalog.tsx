@@ -278,15 +278,16 @@ export function RightContentCatalog({
 
   return (
     <div className="rcat-root">
-      <div className="rcat-toolbar">
-        <span className="rcat-project-name" title={projectRoot || "脉络记忆"}>
+      <div className="rp-subtoolbar rcat-toolbar" role="toolbar" aria-label="内容索引工具栏">
+        <span className="vl-capsule-pill vl-capsule-identity rcat-identity" title={projectRoot || "脉络记忆"}>
           <Folder size={13} />
-          <span>{projectName || (projectRoot ? projectRoot.split("/").pop() : "内容索引")}</span>
+          <span className="vl-capsule-title">{projectName || (projectRoot ? projectRoot.split("/").pop() : "内容索引")}</span>
         </span>
-        <div className="rcat-search-box">
-          <Search size={12} className="rft-search-ico" />
+        <div className="vl-capsule-search rcat-search-capsule">
+          <Search size={13} className="vl-capsule-search-icon" />
           <input
             className="rcat-search-input"
+            aria-label="筛选内容目录"
             placeholder="筛选内容目录…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -297,20 +298,21 @@ export function RightContentCatalog({
           {query && (
             <button
               type="button"
-              className="rcat-search-clear"
+              className="vl-capsule-search-clear"
               aria-label="清空筛选"
               onClick={() => setQuery("")}
             >
-              <X size={11} />
+              <X size={12} />
             </button>
           )}
         </div>
-        <div className="rcat-toolbar-actions">
+        <div className="rp-subtoolbar-actions">
           {sections.length > 0 && (
             <button
               type="button"
-              className="icon-btn-sm"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               title={allCollapsed ? "展开全部分类" : "折叠全部分类"}
+              aria-label={allCollapsed ? "展开全部分类" : "折叠全部分类"}
               onClick={toggleAllCategories}
             >
               {allCollapsed ? <ChevronsUpDown size={13} /> : <ChevronsDownUp size={13} />}
@@ -318,8 +320,9 @@ export function RightContentCatalog({
           )}
           <button
             type="button"
-            className="icon-btn-sm"
+            className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
             title="刷新内容索引"
+            aria-label="刷新内容索引"
             onClick={() => void handleRefresh()}
           >
             <RefreshCw size={13} className={loading ? "spin" : undefined} />

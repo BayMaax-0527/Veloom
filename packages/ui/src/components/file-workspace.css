@@ -116,8 +116,7 @@
 
 .space-editor-page .file-view-toolbar {
   flex-wrap: nowrap;
-  min-height: 42px;
-  padding: 6px 12px;
+  padding: 14px 20px 10px;
 }
 
 .file-view-toolbar .vl-catalog-start,
@@ -125,13 +124,12 @@
   flex-wrap: nowrap;
 }
 
-.file-view-toolbar .vl-capsule-pill {
-  height: 30px;
+.space-editor-page .space-canvas-host {
+  padding: 0 20px 14px;
 }
 
-.file-view-toolbar .vl-capsule-icon {
-  width: 30px;
-  min-width: 30px;
+.space-editor-page .space-canvas-host.is-doc-editor {
+  padding: 0;
 }
 
 .file-project-options .vl-menu-item > svg { flex: none; }
@@ -153,19 +151,6 @@
 }
 .file-project-option strong { font-weight: 500; }
 
-.rft-root .rft-toolbar {
-  min-width: 0;
-  padding-inline: 10px 6px;
-}
-.rft-toolbar .rft-root-label {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-.rft-root-label > svg { flex: none; color: var(--vl-icon); }
-.rft-root-label > span { overflow: hidden; text-overflow: ellipsis; }
-.rft-root .rft-toolbar-actions { gap: 2px; }
 .rft-root .rft-create-target > span { min-width: 0; overflow-wrap: anywhere; }
 .rft-root .create-map-bar input { min-width: 0; }
 .rft-row-wrap .rft-search-row { padding-inline-end: 30px; }

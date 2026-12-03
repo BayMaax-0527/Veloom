@@ -1,7 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  FileSpreadsheet,
+  FileText,
+  Film,
   FolderOpen,
   FolderTree,
+  Image as ImageIcon,
   Layers,
   Maximize2,
   RefreshCw,
@@ -297,12 +301,49 @@ function DocumentPreviewFile({
     <button type="button" onClick={() => void window.veloom.files.revealInFinder(entry.path, projectRoot)}><FolderOpen size={14} />在访达中显示</button>
     <button type="button" onClick={() => void loadContent()}><RefreshCw size={14} />从磁盘重新读取</button>
   </>;
+  const mediaMeta = isImage && imageData
+    ? `${imageData.mimeType.replace(/^image\//, "").toUpperCase()} · ${formatSize(imageData.size)}`
+    : isVideo
+      ? `${entry.ext.replace(/^\./, "").toUpperCase() || "VIDEO"}${entry.size > 0 ? ` · ${formatSize(entry.size)}` : ""}`
+      : null;
+
   return (
     <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
-      {(!(isMap || isTextEditable) || errorText || loading) && <header className="editor-header">
-        <span className="editor-identity" title={entry.path}><strong>{entry.relativePath}</strong></span>
-        <EditorMenu label="更多文件操作">{fileActions}</EditorMenu>
-      </header>}
+      {(!(isMap || isTextEditable) || errorText || loading) && (
+        <header className="rp-subtoolbar" role="toolbar" aria-label="文件预览操作">
+          <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={entry.path}>
+            {isSheet ? <FileSpreadsheet size={13} /> : isVideo ? <Film size={13} /> : isImage ? <ImageIcon size={13} /> : <FileText size={13} />}
+            <strong>{entry.name}</strong>
+            {mediaMeta && <span className="vl-capsule-count">{mediaMeta}</span>}
+          </span>
+          <div className="rp-subtoolbar-actions">
+            {isImage && imageData && !loading && !errorText && (
+              <div className="vl-capsule-view" role="group" aria-label="图片缩放">
+                <button
+                  type="button"
+                  className="vl-capsule-view-btn"
+                  title="缩小"
+                  aria-label="缩小"
+                  onClick={() => setImageZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
+                >
+                  <ZoomOut size={13} />
+                </button>
+                <span className="dp-zoom-label">{Math.round(imageZoom * 100)}%</span>
+                <button
+                  type="button"
+                  className="vl-capsule-view-btn"
+                  title="放大"
+                  aria-label="放大"
+                  onClick={() => setImageZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
+                >
+                  <ZoomIn size={13} />
+                </button>
+              </div>
+            )}
+            <EditorMenu label="更多文件操作">{fileActions}</EditorMenu>
+          </div>
+        </header>
+      )}
 
       {externalConflict && (
         <div className="disk-conflict-banner">
@@ -385,28 +426,6 @@ function DocumentPreviewFile({
           />
         ) : isImage && imageData ? (
           <div className="dp-image-view">
-            <div className="dp-image-toolbar">
-              <span className="pill-tag">{imageData.mimeType}</span>
-              <span className="pill-tag">{formatSize(imageData.size)}</span>
-              <div style={{ flex: 1 }} />
-              <button
-                type="button"
-                className="icon-btn-sm"
-                title="缩小"
-                onClick={() => setImageZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
-              >
-                <ZoomOut size={13} />
-              </button>
-              <span className="dp-zoom-label">{Math.round(imageZoom * 100)}%</span>
-              <button
-                type="button"
-                className="icon-btn-sm"
-                title="放大"
-                onClick={() => setImageZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
-              >
-                <ZoomIn size={13} />
-              </button>
-            </div>
             <div className="dp-image-stage">
               <img
                 src={imageData.dataUrl}
@@ -417,11 +436,6 @@ function DocumentPreviewFile({
           </div>
         ) : isVideo ? (
           <div className="dp-image-view">
-            <div className="dp-image-toolbar">
-              <span className="pill-tag">{entry.ext.replace(/^\./, "").toUpperCase() || "VIDEO"}</span>
-              {entry.size > 0 && <span className="pill-tag">{formatSize(entry.size)}</span>}
-              <div style={{ flex: 1 }} />
-            </div>
             <div className="dp-video-stage">
               <video
                 key={entry.path}

@@ -2835,11 +2835,15 @@ export function App() {
         {quickVisible && (
           <aside className={quickDocked ? "vl-quick-panel is-pinned" : "vl-quick-panel"} aria-label="快捷对话">
             <header className="vl-quick-header">
-              <MessageSquare size={15} />
-              <strong>{activeSession?.title || "快捷对话"}</strong>
-              <button type="button" className="vl-icon-button" title={quickPinned ? "取消固定" : "固定到右侧"} aria-pressed={quickPinned} onClick={() => setQuickPinned(v => !v)}>{quickPinned ? <PinOff size={14} /> : <Pin size={14} />}</button>
-              <button type="button" className="vl-icon-button" title="在完整对话中打开" onClick={expandQuickChat}><Expand size={14} /></button>
-              <button type="button" className="vl-icon-button" title="收起快捷对话" onClick={() => setQuickOpen(false)}><X size={15} /></button>
+              <span className="vl-capsule-pill vl-capsule-identity" title={activeSession?.title || "快捷对话"}>
+                <MessageSquare size={13} />
+                <span className="vl-capsule-title">{activeSession?.title || "快捷对话"}</span>
+              </span>
+              <div className="vl-quick-header-actions">
+                <button type="button" className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon${quickPinned ? " is-active" : ""}`} title={quickPinned ? "取消固定" : "固定到右侧"} aria-label={quickPinned ? "取消固定" : "固定到右侧"} aria-pressed={quickPinned} onClick={() => setQuickPinned(v => !v)}>{quickPinned ? <PinOff size={13} /> : <Pin size={13} />}</button>
+                <button type="button" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon" title="在完整对话中打开" aria-label="在完整对话中打开" onClick={expandQuickChat}><Expand size={13} /></button>
+                <button type="button" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon" title="收起快捷对话" aria-label="收起快捷对话" onClick={() => setQuickOpen(false)}><X size={13} /></button>
+              </div>
             </header>
             {renderTimeline()}
             {!!quickSources.length && <div className="vl-quick-sources" aria-label="本次询问的来源">

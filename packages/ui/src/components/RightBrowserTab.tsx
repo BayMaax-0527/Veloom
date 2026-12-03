@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import type { PromptAttachment } from "../../../shared/src/types.js";
 import type { ElectronWebviewElement } from "../global.d.js";
+import { EditorMenu } from "./EditorTools.js";
 
 interface RightBrowserTabProps {
   initialUrl?: string;
@@ -428,33 +429,51 @@ export function RightBrowserTab({
     );
   }, [history, historyFilter]);
 
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const [narrowToolbar, setNarrowToolbar] = useState(false);
+
+  useEffect(() => {
+    const el = toolbarRef.current;
+    if (!el) return;
+    const sync = () => setNarrowToolbar(el.clientWidth < 520);
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const foldRightTools = narrowToolbar && Boolean(committedUrl);
+
   return (
     <div className="rb-root" style={{ display: active ? "flex" : "none" }}>
-      <div className="rb-toolbar">
-        <div className="rb-nav-group">
+      <div className="rp-subtoolbar rb-toolbar" ref={toolbarRef} role="toolbar" aria-label="内置浏览器工具栏">
+        <div className="vl-capsule-view rb-nav-capsule" role="group" aria-label="浏览器导航">
           <button
             type="button"
-            className="icon-btn-sm"
+            className="vl-capsule-view-btn"
             disabled={!canGoBack}
             title="后退"
+            aria-label="后退"
             onClick={() => webviewRef.current?.goBack()}
           >
             <ArrowLeft size={13} />
           </button>
           <button
             type="button"
-            className="icon-btn-sm"
+            className="vl-capsule-view-btn"
             disabled={!canGoForward}
             title="前进"
+            aria-label="前进"
             onClick={() => webviewRef.current?.goForward()}
           >
             <ArrowRight size={13} />
           </button>
           <button
             type="button"
-            className="icon-btn-sm"
+            className="vl-capsule-view-btn"
             disabled={!committedUrl}
             title={loading ? "停止加载" : "刷新"}
+            aria-label={loading ? "停止加载" : "刷新"}
             onClick={() => (loading ? webviewRef.current?.stop() : webviewRef.current?.reload())}
           >
             {loading ? <X size={13} /> : <RotateCw size={13} />}
@@ -462,16 +481,17 @@ export function RightBrowserTab({
         </div>
 
         <form
-          className="rb-address-form"
+          className="vl-capsule-search rb-address-capsule"
           onSubmit={(e) => {
             e.preventDefault();
             navigateTo(addressInput);
           }}
         >
-          {loading ? <Loader2 size={12} className="spin rb-addr-ico" /> : <Globe size={12} className="rb-addr-ico" />}
+          {loading ? <Loader2 size={13} className="spin vl-capsule-search-icon" /> : <Globe size={13} className="vl-capsule-search-icon" />}
           <input
             className="rb-address-input"
-            placeholder="输入网址（支持 http(s):// 与 localhost:端口）或搜索词…"
+            aria-label="网页地址或搜索词"
+            placeholder="输入网址或搜索词…"
             value={addressInput}
             onChange={(e) => setAddressInput(e.target.value)}
             onFocus={(e) => e.currentTarget.select()}
@@ -481,6 +501,7 @@ export function RightBrowserTab({
               type="button"
               className={`rb-star-btn ${isBookmarked ? "starred" : ""}`}
               title={isBookmarked ? "取消收藏此网页" : "收藏此网页"}
+              aria-label={isBookmarked ? "取消收藏此网页" : "收藏此网页"}
               onClick={toggleBookmark}
             >
               <Star size={12} fill={isBookmarked ? "currentColor" : "none"} />
@@ -488,54 +509,83 @@ export function RightBrowserTab({
           )}
         </form>
 
-        <div className="rb-nav-group rb-popover-host">
+        <div className="rp-subtoolbar-actions rb-popover-host">
           {committedUrl && onSendPageToChat && (
             <button
               type="button"
-              className="icon-btn-sm"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               disabled={extracting}
               title="提取网页正文 / 选中内容发给 AI"
+              aria-label="提取网页内容发给 AI"
               onClick={() => void handleExtractPageToChat()}
             >
               {extracting ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
             </button>
           )}
-          {committedUrl && onAttachImageToChat && (
+          {!foldRightTools && committedUrl && onAttachImageToChat && (
             <button
               type="button"
-              className="icon-btn-sm"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               disabled={capturing}
               title="截取当前网页并作为图片附件加入输入框"
+              aria-label="截取当前网页"
               onClick={() => void handleCapturePageToChat()}
             >
               {capturing ? <Loader2 size={13} className="spin" /> : <Camera size={13} />}
             </button>
           )}
-          <button
-            type="button"
-            className={`icon-btn-sm ${openPopover === "bookmarks" ? "active" : ""}`}
-            title="收藏夹"
-            onClick={() => setOpenPopover((cur) => (cur === "bookmarks" ? null : "bookmarks"))}
-          >
-            <Bookmark size={13} />
-          </button>
-          <button
-            type="button"
-            className={`icon-btn-sm ${openPopover === "history" ? "active" : ""}`}
-            title="浏览历史"
-            onClick={() => setOpenPopover((cur) => (cur === "history" ? null : "history"))}
-          >
-            <History size={13} />
-          </button>
-          {committedUrl && (
+          {!foldRightTools && (
             <button
               type="button"
-              className="icon-btn-sm"
+              className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon${openPopover === "bookmarks" ? " is-active" : ""}`}
+              title="收藏夹"
+              aria-label="收藏夹"
+              onClick={() => setOpenPopover((cur) => (cur === "bookmarks" ? null : "bookmarks"))}
+            >
+              <Bookmark size={13} />
+            </button>
+          )}
+          {!foldRightTools && (
+            <button
+              type="button"
+              className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon${openPopover === "history" ? " is-active" : ""}`}
+              title="浏览历史"
+              aria-label="浏览历史"
+              onClick={() => setOpenPopover((cur) => (cur === "history" ? null : "history"))}
+            >
+              <History size={13} />
+            </button>
+          )}
+          {!foldRightTools && committedUrl && (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               title="在系统默认浏览器中打开"
+              aria-label="在系统默认浏览器中打开"
               onClick={() => void window.veloom.files.openExternalUrl(addressInput || committedUrl)}
             >
               <ExternalLink size={13} />
             </button>
+          )}
+          {foldRightTools && (
+            <EditorMenu label="更多浏览器操作">
+              {onAttachImageToChat && (
+                <button type="button" disabled={capturing} onClick={() => void handleCapturePageToChat()}>
+                  <Camera size={14} />截取当前网页发给 AI
+                </button>
+              )}
+              <button type="button" onClick={() => setOpenPopover((cur) => (cur === "bookmarks" ? null : "bookmarks"))}>
+                <Bookmark size={14} />网页收藏夹 ({bookmarks.length})
+              </button>
+              <button type="button" onClick={() => setOpenPopover((cur) => (cur === "history" ? null : "history"))}>
+                <History size={14} />浏览历史 ({history.length})
+              </button>
+              {committedUrl && (
+                <button type="button" onClick={() => void window.veloom.files.openExternalUrl(addressInput || committedUrl)}>
+                  <ExternalLink size={14} />在系统浏览器打开
+                </button>
+              )}
+            </EditorMenu>
           )}
 
           {openPopover === "bookmarks" && (
