@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { watch as fsWatch, type FSWatcher } from "node:fs";
 import { constants } from "node:fs";
 import { copyFile, cp, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -80,6 +80,7 @@ import type {
   GlobalSearchItem,
   LoomNoteMetadataUpdate,
   LoomNoteWriteInput,
+  LoomProducedArtifact,
   MarketplacePluginItem,
   MarketplaceSourceKind,
   McpServerConfig,
@@ -202,6 +203,165 @@ async function buildLoomRunnerForProvider(params: {
 function notifyLoom2Updated(projectId: string, reason: string): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send("veloom:loom2:updated", { projectId, reason });
+  }
+}
+
+const PLAN_SNAPSHOT_SKIP_DIRS = new Set([
+  ".git",
+  "node_modules",
+  "dist",
+  "build",
+  ".next",
+  ".turbo",
+  ".cache",
+  "__pycache__",
+  ".venv",
+]);
+
+async function snapshotProjectFiles(
+  projectRoot: string
+): Promise<Map<string, { size: number; mtimeMs: number }>> {
+  const result = new Map<string, { size: number; mtimeMs: number }>();
+  const MAX_FILES = 4000;
+  const MAX_DEPTH = 8;
+
+  async function walk(dir: string, depth: number): Promise<void> {
+    if (depth > MAX_DEPTH || result.size >= MAX_FILES) return;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (result.size >= MAX_FILES) break;
+      if (entry.name.startsWith(".") || PLAN_SNAPSHOT_SKIP_DIRS.has(entry.name)) continue;
+      const fullPath = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(fullPath, depth + 1);
+      } else if (entry.isFile()) {
+        try {
+          const info = await stat(fullPath);
+          const rel = relative(projectRoot, fullPath).replace(/\\/g, "/");
+          if (rel && !rel.startsWith("..")) {
+            result.set(rel, { size: info.size, mtimeMs: info.mtimeMs });
+          }
+        } catch {
+          // ignore transient file disappearing
+        }
+      }
+    }
+  }
+
+  await walk(projectRoot, 0);
+  return result;
+}
+
+async function diffProducedArtifacts(
+  projectRoot: string,
+  before: Map<string, { size: number; mtimeMs: number }>,
+  explicitRelPaths: string[]
+): Promise<LoomProducedArtifact[]> {
+  const after = await snapshotProjectFiles(projectRoot);
+  const changedPaths = new Set<string>();
+  for (const [rel, cur] of after) {
+    const prev = before.get(rel);
+    if (!prev || prev.size !== cur.size || Math.abs(prev.mtimeMs - cur.mtimeMs) > 0.5) {
+      changedPaths.add(rel);
+    }
+  }
+  for (const rawRel of explicitRelPaths) {
+    const rel = rawRel.replace(/\\/g, "/").trim();
+    if (rel && !rel.startsWith("..") && after.has(rel)) {
+      changedPaths.add(rel);
+    }
+  }
+
+  const now = new Date().toISOString();
+  const artifacts: LoomProducedArtifact[] = [];
+  const MAX_HASH_BYTES = 25 * 1024 * 1024;
+  for (const rel of [...changedPaths].sort().slice(0, 40)) {
+    const absPath = join(projectRoot, rel);
+    try {
+      const info = await stat(absPath);
+      if (!info.isFile()) continue;
+      let contentHash: string;
+      if (info.size <= MAX_HASH_BYTES) {
+        const buf = await readFile(absPath);
+        contentHash = createHash("sha256").update(buf).digest("hex");
+      } else {
+        contentHash = createHash("sha256").update(`${rel}:${info.size}:${info.mtimeMs}`).digest("hex");
+      }
+      artifacts.push({
+        relativePath: rel,
+        sizeBytes: info.size,
+        contentHash,
+        producedAt: now,
+      });
+    } catch {
+      // skip if removed
+    }
+  }
+  return artifacts;
+}
+
+function beginLinkedPlanTurn(projectId: string, actionId: string, sessionId: string): boolean {
+  const kernel = new LoomKernel({ dataRoot: dataDir, projectId });
+  try {
+    const action = kernel.getAction(actionId);
+    if (!action || action.actionKind !== "plan") return false;
+    if (
+      action.status === "completed" ||
+      action.status === "deleted" ||
+      action.status === "dismissed" ||
+      action.status === "rejected_as_wrong"
+    ) {
+      return false;
+    }
+    if (action.status !== "executing" || action.linkedSessionId !== sessionId) {
+      kernel.startPlanExecution({ actionId, sessionId });
+      notifyLoom2Updated(projectId, "plan_executing");
+    }
+    return true;
+  } catch {
+    return false;
+  } finally {
+    kernel.close();
+  }
+}
+
+function completeLinkedPlanTurn(
+  projectId: string,
+  actionId: string,
+  sessionId: string,
+  summary: string,
+  producedArtifacts: LoomProducedArtifact[]
+): void {
+  const kernel = new LoomKernel({ dataRoot: dataDir, projectId });
+  try {
+    kernel.recordPlanExecutionTurnResult({
+      actionId,
+      sessionId,
+      summary: summary.slice(0, 800),
+      producedArtifacts,
+    });
+    notifyLoom2Updated(projectId, "plan_turn_completed");
+  } catch (err) {
+    console.error("记录执行方案产出物失败", err);
+  } finally {
+    kernel.close();
+  }
+}
+
+function abortLinkedPlanTurn(projectId: string, actionId: string, errorMessage?: string): void {
+  const kernel = new LoomKernel({ dataRoot: dataDir, projectId });
+  try {
+    kernel.revertPlanExecutionOnAbort({ actionId, errorMessage });
+    notifyLoom2Updated(projectId, "plan_turn_aborted");
+  } catch {
+    // ignore revert error
+  } finally {
+    kernel.close();
   }
 }
 
@@ -2008,7 +2168,13 @@ function registerIpcHandlers(): void {
     async (
       _e,
       sessionId: string,
-      patch: { providerId?: ProviderId; modelId?: string | null; thoughtLevel?: string | null; loomReferenceEnabled?: boolean }
+      patch: {
+        providerId?: ProviderId;
+        modelId?: string | null;
+        thoughtLevel?: string | null;
+        loomReferenceEnabled?: boolean;
+        linkedActionId?: string | null;
+      }
     ) => {
       const current = db.getSession(sessionId);
       if (!current) throw new Error("会话不存在");
@@ -2316,6 +2482,12 @@ function registerIpcHandlers(): void {
     const turnStartedAt = Date.now();
     sendEvent({ type: "turn_started", sessionId, providerId: session.providerId, startedAt: turnStartedAt });
 
+    const activeLinkedPlanId =
+      session.linkedActionId && beginLinkedPlanTurn(project.id, session.linkedActionId, sessionId)
+        ? session.linkedActionId
+        : null;
+    const planBeforeFiles = activeLinkedPlanId ? await snapshotProjectFiles(project.path) : null;
+
     // Direct LLM API provider execution path
     if (isApiProviderId(session.providerId)) {
       const profileId = extractApiProfileId(session.providerId);
@@ -2487,6 +2659,10 @@ function registerIpcHandlers(): void {
           stopReason: result.stopReason,
           message: saved,
         });
+        if (activeLinkedPlanId && planBeforeFiles) {
+          const producedArtifacts = await diffProducedArtifacts(project.path, planBeforeFiles, turnWrittenFiles);
+          completeLinkedPlanTurn(project.id, activeLinkedPlanId, sessionId, saved.content, producedArtifacts);
+        }
         if (sessionLoomRef) {
           const allMsgs = db.listMessages(sessionId);
           postChatDistiller.scheduleAfterTurn({
@@ -2524,10 +2700,12 @@ function registerIpcHandlers(): void {
             blocks,
             providerId: session.providerId,
           });
+          if (activeLinkedPlanId) abortLinkedPlanTurn(project.id, activeLinkedPlanId, "已手动停止生成");
           sendEvent({ type: "turn_completed", sessionId, stopReason: "cancelled", message: saved });
           return { ok: true };
         }
         const message = error instanceof Error ? error.message : String(error);
+        if (activeLinkedPlanId) abortLinkedPlanTurn(project.id, activeLinkedPlanId, message);
         sendEvent({ type: "turn_error", sessionId, error: message });
         return { ok: false, error: message };
       } finally {
@@ -2606,6 +2784,10 @@ function registerIpcHandlers(): void {
         stopReason: result.stopReason,
         message: saved,
       });
+      if (activeLinkedPlanId && planBeforeFiles) {
+        const producedArtifacts = await diffProducedArtifacts(project.path, planBeforeFiles, [...entry.turnWrittenFiles]);
+        completeLinkedPlanTurn(project.id, activeLinkedPlanId, sessionId, saved.content, producedArtifacts);
+      }
       if (session.loomReferenceEnabled) {
         const allMsgs = db.listMessages(sessionId);
         const acpWrittenFiles = [...entry.turnWrittenFiles];
@@ -2635,6 +2817,7 @@ function registerIpcHandlers(): void {
     } catch (error) {
       if (entry) entry.inTurn = false;
       const message = error instanceof Error ? error.message : String(error);
+      if (activeLinkedPlanId) abortLinkedPlanTurn(project.id, activeLinkedPlanId, message);
       sendEvent({ type: "turn_error", sessionId, error: message });
       return { ok: false, error: message };
     }
@@ -3507,10 +3690,12 @@ function registerIpcHandlers(): void {
   registerLoom2Ipc({
     ipcMain,
     dataDir,
+    draftsDir,
     getDb: () => db,
     configStore,
     fetchImpl: electronFetch,
     onWorkspaceFileWritten: markAppWritten,
+    onDraftsChanged: syncNewDraftsFromDisk,
     onLoomUpdated: notifyLoom2Updated,
     buildRunner: ({ providerId, project, modelId }) =>
       buildLoomRunnerForProvider({ providerId, project, modelId }),

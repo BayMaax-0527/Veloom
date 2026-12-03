@@ -75,6 +75,7 @@ export interface SessionRecord {
   pinned: boolean;
   archived: boolean;
   loomReferenceEnabled?: boolean;
+  linkedActionId?: string | null;
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
@@ -1079,7 +1080,13 @@ export interface VeloomApi {
     removeGroup: (projectId: string, groupId: string) => Promise<ConversationOrganization>;
     updateConfig: (
       sessionId: string,
-      patch: { providerId?: ProviderId; modelId?: string | null; thoughtLevel?: string | null; loomReferenceEnabled?: boolean }
+      patch: {
+        providerId?: ProviderId;
+        modelId?: string | null;
+        thoughtLevel?: string | null;
+        loomReferenceEnabled?: boolean;
+        linkedActionId?: string | null;
+      }
     ) => Promise<{ session: SessionRecord; config: ProviderConfigState | null }>;
     flushLoom: (sessionId: string) => Promise<{ ok: boolean; triggered: boolean }>;
     getMessages: (sessionId: string) => Promise<MessageRecord[]>;
@@ -1307,6 +1314,53 @@ export interface VeloomApi {
       actionId: string,
       draftText: string
     ) => Promise<import("./loom-types.js").LoomActionItem>;
+    savePlanEdit: (
+      projectId: string,
+      actionId: string,
+      executionPlan: import("./loom-types.js").LoomExecutionPlanSpec
+    ) => Promise<import("./loom-types.js").LoomActionItem>;
+    escalateDraftToPlan: (
+      projectId: string,
+      params: {
+        actionId: string;
+        category?: import("./loom-types.js").LoomExecutionPlanCategory;
+        reason?: string;
+      }
+    ) => Promise<import("./loom-types.js").LoomActionItem>;
+    approveAndStartPlan: (
+      projectId: string,
+      params: {
+        actionId: string;
+        providerId?: ProviderId;
+        modelId?: string | null;
+        thoughtLevel?: string | null;
+      }
+    ) => Promise<{
+      action: import("./loom-types.js").LoomActionItem;
+      session: SessionRecord;
+      promptText: string;
+    }>;
+    acceptPlanArtifacts: (
+      projectId: string,
+      params: {
+        actionId: string;
+        note?: string;
+        createFollowUpDraft?: {
+          title?: string;
+          draftText?: string;
+          channelLabel?: string;
+          targetLabel?: string;
+        };
+      }
+    ) => Promise<{
+      action: import("./loom-types.js").LoomActionItem;
+      clearedBlockingEdgeIds: string[];
+      followUpDraftAction: import("./loom-types.js").LoomActionItem | null;
+    }>;
+    stageDraftToWorkspaceRevision: (
+      projectId: string,
+      actionId: string
+    ) => Promise<{ ok: boolean; draftId?: string; filePath?: string; error?: string }>;
     authorizeAndDispatch: (
       projectId: string,
       actionId: string,

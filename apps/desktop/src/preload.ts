@@ -122,7 +122,13 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:sessions:removeGroup", projectId, groupId),
     updateConfig: (
       sessionId: string,
-      patch: { providerId?: ProviderId; modelId?: string | null; thoughtLevel?: string | null; loomReferenceEnabled?: boolean }
+      patch: {
+        providerId?: ProviderId;
+        modelId?: string | null;
+        thoughtLevel?: string | null;
+        loomReferenceEnabled?: boolean;
+        linkedActionId?: string | null;
+      }
     ) => ipcRenderer.invoke("veloom:sessions:updateConfig", sessionId, patch),
     flushLoom: (sessionId: string) => ipcRenderer.invoke("veloom:sessions:flushLoom", sessionId),
     getMessages: (sessionId: string) => ipcRenderer.invoke("veloom:sessions:getMessages", sessionId),
@@ -248,6 +254,16 @@ const api: VeloomApi = {
     decideAction: (projectId: string, params) => ipcRenderer.invoke("veloom:loom2:decideAction", projectId, params),
     saveDraftEdit: (projectId: string, actionId: string, draftText: string) =>
       ipcRenderer.invoke("veloom:loom2:saveDraftEdit", projectId, actionId, draftText),
+    savePlanEdit: (projectId: string, actionId: string, executionPlan) =>
+      ipcRenderer.invoke("veloom:loom2:savePlanEdit", projectId, actionId, executionPlan),
+    escalateDraftToPlan: (projectId: string, params) =>
+      ipcRenderer.invoke("veloom:loom2:escalateDraftToPlan", projectId, params),
+    approveAndStartPlan: (projectId: string, params) =>
+      ipcRenderer.invoke("veloom:loom2:approveAndStartPlan", projectId, params),
+    acceptPlanArtifacts: (projectId: string, params) =>
+      ipcRenderer.invoke("veloom:loom2:acceptPlanArtifacts", projectId, params),
+    stageDraftToWorkspaceRevision: (projectId: string, actionId: string) =>
+      ipcRenderer.invoke("veloom:loom2:stageDraftToWorkspaceRevision", projectId, actionId),
     authorizeAndDispatch: (projectId: string, actionId: string, providedApprovalHash: string) =>
       ipcRenderer.invoke("veloom:loom2:authorizeAndDispatch", projectId, actionId, providedApprovalHash),
     reconcileDispatch: (projectId: string, params) =>

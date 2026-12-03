@@ -37,6 +37,7 @@ const GROUP_META: Record<
   { name: string; light: string; dark: string; tierHint: LoomStarMapEffectiveTier }
 > = {
   decision: { name: "决策建议", light: "#6d4aff", dark: "#9b82ff", tierHint: "core" },
+  plan: { name: "执行方案", light: "#2563eb", dark: "#60a5fa", tierHint: "core" },
   output: { name: "预制草稿", light: "#109469", dark: "#34d399", tierHint: "core" },
   inference: { name: "推断结论", light: "#3b6fe0", dark: "#6fa0ff", tierHint: "star" },
   conflict: { name: "冲突与风险", light: "#dc3b3b", dark: "#f87171", tierHint: "star" },
@@ -717,9 +718,10 @@ export function LoomStarMapCanvas({
 
   const legendGroups: LoomStarMapGroup[] =
     mode === "panorama"
-      ? ["decision", "output", "inference", "conflict", "experience", ...(showComets ? (["comet"] as const) : [])]
+      ? ["decision", "plan", "output", "inference", "conflict", "experience", ...(showComets ? (["comet"] as const) : [])]
       : [
           "decision",
+          "plan",
           "output",
           "inference",
           "conflict",

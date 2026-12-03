@@ -10,6 +10,7 @@ import {
   LOOM_MAX_DOCS,
   LOOM_RULE_GENERALIZE_MIN_SAMPLES,
   type LoomActionItem,
+  type LoomActionStatus,
   type LoomClaim,
   type LoomClusterRecord,
   type LoomConsolidateOptions,
@@ -24,12 +25,15 @@ import {
   type LoomDocSummaryCard,
   type LoomEdgeKind,
   type LoomEvidenceRecord,
+  type LoomExecutionPlanCategory,
+  type LoomExecutionPlanSpec,
   type LoomFeedbackEntry,
   type LoomInferenceAnchorRef,
   type LoomInferenceEdge,
   type LoomInferenceNode,
   type LoomIngestCursor,
   type LoomLifecycle,
+  type LoomProducedArtifact,
   type LoomProposeRuleInput,
   type LoomReasoningView,
   type LoomSectionAnchor,
@@ -74,8 +78,16 @@ import {
 } from "./markdown-sections.js";
 import { type LoomSpacePaths, openLoomDatabase, runImmediateTx } from "./schema.js";
 
-const ACTIVE_ACTION_STATUSES = new Set(["pending", "draft_saved", "issued", "unknown"]);
-const PENDING_STALE_STATUSES = new Set(["pending", "draft_saved"]);
+const ACTIVE_ACTION_STATUSES = new Set([
+  "pending",
+  "draft_saved",
+  "plan_saved",
+  "issued",
+  "executing",
+  "awaiting_review",
+  "unknown",
+]);
+const PENDING_STALE_STATUSES = new Set(["pending", "draft_saved", "plan_saved"]);
 
 function writeFileAtomicallySync(filePath: string, content: string): void {
   const temp = `${filePath}.${randomUUID()}.tmp`;
@@ -1664,7 +1676,7 @@ export class LoomKernel {
       .prepare(
         `SELECT audience, channel, doc_kind, COUNT(*) AS cnt
          FROM loom_feedback_ledger
-         WHERE project_id = ? AND fact_only = 0 AND kind IN ('draft_diff', 'dismiss', 'rejection', 'human_edit')
+         WHERE project_id = ? AND fact_only = 0 AND kind IN ('draft_diff', 'plan_diff', 'dismiss', 'rejection', 'human_edit')
          GROUP BY audience, channel, doc_kind
          HAVING COUNT(*) >= ?`
       )
@@ -1724,7 +1736,7 @@ export class LoomKernel {
     const dupRow = this.db
       .prepare(
         `SELECT action_id FROM loom_actions
-         WHERE project_id = ? AND fingerprint = ? AND status IN ('pending', 'draft_saved', 'issued', 'unknown')`
+         WHERE project_id = ? AND fingerprint = ? AND status IN ('pending', 'draft_saved', 'plan_saved', 'executing', 'awaiting_review', 'issued', 'unknown')`
       )
       .get(this.projectId, input.fingerprint) as { action_id: string } | undefined;
     if (dupRow) {
@@ -1737,9 +1749,9 @@ export class LoomKernel {
       cycleActionCount: cycleCount,
     });
 
-    // Guardrail #4: Precise Claim-Level Conflict Blocking for drafts!
-    // Only blocks drafts that actually depend on an unresolved conflict slot/inference; unrelated drafts pass!
-    if (input.actionKind === "draft") {
+    // Guardrail #4: Precise Claim-Level Conflict Blocking for drafts & execution plans!
+    // Only blocks drafts/plans that actually depend on an unresolved conflict slot/inference; unrelated items pass!
+    if (input.actionKind === "draft" || input.actionKind === "plan") {
       const blockingConflict = this.findUnresolvedConflictBlockingDraft(
         input.compiledInferenceIds,
         input.conflictSlotKey ?? null
@@ -1747,10 +1759,17 @@ export class LoomKernel {
       if (blockingConflict) {
         throw new LoomGuardrailError(
           "CONFLICT_BLOCKS_DRAFT",
-          `铁律 #4 精确拦截：草稿「${input.title}」依赖尚未拍板的冲突槽位「${blockingConflict.slotKey ?? blockingConflict.title}」，请先推送决策建议卡交由用户裁决`,
+          `铁律 #4 精确拦截：${input.actionKind === "plan" ? "执行方案" : "草稿"}「${input.title}」依赖尚未拍板的冲突槽位「${blockingConflict.slotKey ?? blockingConflict.title}」，请先推送决策建议卡交由用户裁决`,
           { conflictInferenceId: blockingConflict.id, slotKey: blockingConflict.slotKey }
         );
       }
+    }
+
+    if (input.actionKind === "plan" && !input.executionPlan) {
+      throw new LoomGuardrailError(
+        "MISSING_EXECUTION_PLAN",
+        `提交执行方案「${input.title}」时必须附带结构化 executionPlan（包含分类、产物清单与分步计划）`
+      );
     }
 
     // Surface any soft-protected human-edit conflict notes transparently in reasoningView
@@ -1779,6 +1798,8 @@ export class LoomKernel {
           })
         : null;
 
+    const planJson = input.executionPlan ? JSON.stringify(input.executionPlan) : null;
+
     runImmediateTx(this.db, () => {
       this.db
         .prepare(
@@ -1787,9 +1808,10 @@ export class LoomKernel {
             reasoning_view_json, compiled_anchor_ids_json, compiled_inference_ids_json,
             compiled_rule_ids_json, evidence_version_ids_json, conflict_slot_key, thread_key,
             fingerprint, cycle_run_id, stale_needs_refresh, stale_reason, approval_hash,
-            ai_draft_text, draft_text, dispatch_preview_json, decision_options_json,
-            chosen_option_id, chosen_summary, created_at, updated_at
-          ) VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`
+            ai_draft_text, draft_text, dispatch_preview_json,
+            ai_execution_plan_json, execution_plan_json, linked_session_id, execution_summary, produced_artifacts_json,
+            decision_options_json, chosen_option_id, chosen_summary, created_at, updated_at
+          ) VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, NULL, NULL, '[]', ?, NULL, NULL, ?, ?)`
         )
         .run(
           this.projectId,
@@ -1811,6 +1833,8 @@ export class LoomKernel {
           input.aiDraftText ?? null,
           draftText,
           input.dispatchPreview ? JSON.stringify(input.dispatchPreview) : null,
+          planJson,
+          planJson,
           JSON.stringify(input.decisionOptions ?? []),
           now,
           now
@@ -1893,7 +1917,7 @@ export class LoomKernel {
         const downstream = this.db
           .prepare(
             `SELECT action_id FROM loom_actions
-             WHERE project_id = ? AND action_id != ? AND conflict_slot_key = ? AND status IN ('pending', 'draft_saved')`
+             WHERE project_id = ? AND action_id != ? AND conflict_slot_key = ? AND status IN ('pending', 'draft_saved', 'plan_saved')`
           )
           .all(this.projectId, action.actionId, action.conflictSlotKey) as Array<{ action_id: string }>;
         for (const row of downstream) {
@@ -2127,7 +2151,7 @@ export class LoomKernel {
           .prepare(
             `UPDATE loom_actions
              SET status = 'completed_manually', approval_hash = NULL, stale_reason = ?, updated_at = ?
-             WHERE project_id = ? AND thread_key = ? AND action_id != ? AND status IN ('pending', 'draft_saved')`
+             WHERE project_id = ? AND thread_key = ? AND action_id != ? AND status IN ('pending', 'draft_saved', 'plan_saved')`
           )
           .run(`同线程已通过回执 ${params.receiptId} 完成外发，自动消警`, now, this.projectId, action.threadKey, action.actionId);
       }
@@ -2507,6 +2531,365 @@ export class LoomKernel {
   }
 
   // -------------------------------------------------------------------------
+  // Execution Plan Lifecycle (Approve -> Background Execute -> Review -> Accept)
+  // -------------------------------------------------------------------------
+
+  /** Temp-save edits to an execution plan (ZERO reverse impact to docs/rules). */
+  savePlanEdit(params: { actionId: string; executionPlan: LoomExecutionPlanSpec }): LoomActionItem {
+    const action = this.getAction(params.actionId);
+    if (!action) throw new Error(`找不到行动卡：${params.actionId}`);
+    if (action.actionKind !== "plan") throw new Error("仅执行方案类待办支持方案编辑暂存");
+    const now = new Date().toISOString();
+    runImmediateTx(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE loom_actions
+           SET execution_plan_json = ?, status = 'plan_saved', stale_needs_refresh = 0, stale_reason = NULL, updated_at = ?
+           WHERE project_id = ? AND action_id = ?`
+        )
+        .run(JSON.stringify(params.executionPlan), now, this.projectId, action.actionId);
+    });
+    return this.getAction(action.actionId)!;
+  }
+
+  /** Escalate a draft card into a full Execution Plan without losing anchors, inferences, or evidence. */
+  escalateDraftToPlan(params: {
+    actionId: string;
+    category?: LoomExecutionPlanCategory;
+    reason?: string;
+  }): LoomActionItem {
+    const action = this.getAction(params.actionId);
+    if (!action) throw new Error(`找不到行动卡：${params.actionId}`);
+    if (action.actionKind !== "draft") throw new Error("仅预制草稿支持转为执行方案");
+    const now = new Date().toISOString();
+    const targetPath =
+      action.dispatchPreview?.adapterKind === "local_workspace"
+        ? String(
+            action.dispatchPreview.payload.relativePath ??
+              action.dispatchPreview.payload.filePath ??
+              action.dispatchPreview.targetLabel ??
+              ""
+          ).trim()
+        : "";
+    const inferredCategory: LoomExecutionPlanCategory =
+      params.category ??
+      (/\.(ts|tsx|js|jsx|py|go|rs|java|c|cpp|h|css|scss|sql|sh)$/i.test(targetPath)
+        ? "code"
+        : /\.(pptx|docx|xlsx|pdf)$/i.test(targetPath)
+          ? "office"
+          : /\.(png|jpg|jpeg|webp|svg|gif)$/i.test(targetPath)
+            ? "media"
+            : "document");
+    const synthesizedPlan: LoomExecutionPlanSpec = {
+      category: inferredCategory,
+      summary: params.reason?.trim()
+        ? `${action.reasoningView.goal || action.title}（${params.reason.trim()}）`
+        : action.reasoningView.goal || action.title,
+      deliverables: targetPath
+        ? [{ path: targetPath, description: action.title }]
+        : [{ path: "待确定产出路径", description: action.title }],
+      steps: [
+        "核对关联脉络文档与项目现有文件上下文",
+        action.draftText?.trim()
+          ? `基于原有草稿方向完善并产出完整内容：${action.draftText.trim().slice(0, 120)}`
+          : `完成「${action.title}」所需的全部文件编写与修改`,
+        "自检产出物是否符合用户亲定规则与验收标准",
+      ],
+      expectedTools: ["项目文件读写", "脉络只读查阅"],
+      acceptanceCriteria: ["产出物已落盘至项目空间且内容完整可预览"],
+      followUpHint:
+        action.dispatchPreview && action.dispatchPreview.adapterKind !== "local_workspace"
+          ? {
+              channelLabel: action.dispatchPreview.channelLabel,
+              targetLabel: action.dispatchPreview.targetLabel,
+            }
+          : null,
+    };
+    const planJson = JSON.stringify(synthesizedPlan);
+    runImmediateTx(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE loom_actions
+           SET action_kind = 'plan', status = 'pending', approval_hash = NULL,
+               ai_execution_plan_json = ?, execution_plan_json = ?, updated_at = ?
+           WHERE project_id = ? AND action_id = ?`
+        )
+        .run(planJson, planJson, now, this.projectId, action.actionId);
+    });
+    return this.getAction(action.actionId)!;
+  }
+
+  /** Mark an Execution Plan as actively running in its bound background/quick-panel session. */
+  startPlanExecution(params: { actionId: string; sessionId: string }): LoomActionItem {
+    const action = this.getAction(params.actionId);
+    if (!action) throw new Error(`找不到行动卡：${params.actionId}`);
+    if (action.actionKind !== "plan") throw new Error("仅执行方案类待办支持启动托管执行");
+    const now = new Date().toISOString();
+    runImmediateTx(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE loom_actions
+           SET status = 'executing', linked_session_id = ?, stale_needs_refresh = 0, stale_reason = NULL, updated_at = ?
+           WHERE project_id = ? AND action_id = ?`
+        )
+        .run(params.sessionId, now, this.projectId, action.actionId);
+    });
+    return this.getAction(action.actionId)!;
+  }
+
+  /** Record completed turn output & produced workspace artifacts -> transitions plan into awaiting_review. */
+  recordPlanExecutionTurnResult(params: {
+    actionId: string;
+    sessionId: string;
+    summary: string;
+    producedArtifacts: LoomProducedArtifact[];
+  }): LoomActionItem {
+    const action = this.getAction(params.actionId);
+    if (!action) throw new Error(`找不到行动卡：${params.actionId}`);
+    if (action.actionKind !== "plan") throw new Error("目标行动卡不是执行方案");
+    const now = new Date().toISOString();
+    const mergedMap = new Map<string, LoomProducedArtifact>();
+    for (const prev of action.producedArtifacts) mergedMap.set(prev.relativePath, prev);
+    for (const art of params.producedArtifacts) mergedMap.set(art.relativePath, art);
+    const mergedArtifacts = [...mergedMap.values()];
+
+    runImmediateTx(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE loom_actions
+           SET status = 'awaiting_review', linked_session_id = ?, execution_summary = ?,
+               produced_artifacts_json = ?, updated_at = ?
+           WHERE project_id = ? AND action_id = ?`
+        )
+        .run(
+          params.sessionId,
+          params.summary.trim().slice(0, 2000),
+          JSON.stringify(mergedArtifacts),
+          now,
+          this.projectId,
+          action.actionId
+        );
+    });
+    return this.getAction(action.actionId)!;
+  }
+
+  /** Safely revert an executing plan if the underlying model turn failed or was cancelled. */
+  revertPlanExecutionOnAbort(params: { actionId: string; errorMessage?: string }): LoomActionItem | null {
+    const action = this.getAction(params.actionId);
+    if (!action || action.actionKind !== "plan" || action.status !== "executing") return action;
+    const now = new Date().toISOString();
+    const fallbackStatus: LoomActionStatus =
+      action.producedArtifacts.length > 0 || Boolean(action.executionSummary) ? "awaiting_review" : "plan_saved";
+    const summaryNote = params.errorMessage?.trim()
+      ? action.executionSummary
+        ? `${action.executionSummary}\n\n（最近一次执行中断：${params.errorMessage.trim().slice(0, 240)}）`
+        : `执行中断：${params.errorMessage.trim().slice(0, 240)}`
+      : action.executionSummary;
+    runImmediateTx(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE loom_actions
+           SET status = ?, execution_summary = ?, updated_at = ?
+           WHERE project_id = ? AND action_id = ?`
+        )
+        .run(fallbackStatus, summaryNote ?? null, now, this.projectId, action.actionId);
+    });
+    return this.getAction(action.actionId);
+  }
+
+  /** Accept plan artifacts -> write immutable completion evidence + matter progress + optional follow-up dispatch draft! */
+  acceptPlanArtifacts(params: {
+    actionId: string;
+    note?: string;
+    createFollowUpDraft?: {
+      title?: string;
+      draftText?: string;
+      channelLabel?: string;
+      targetLabel?: string;
+    };
+  }): {
+    action: LoomActionItem;
+    evidence: LoomEvidenceRecord;
+    clearedBlockingEdgeIds: string[];
+    followUpDraftAction: LoomActionItem | null;
+  } {
+    const action = this.getAction(params.actionId);
+    if (!action) throw new Error(`找不到行动卡：${params.actionId}`);
+    if (action.actionKind !== "plan") throw new Error("仅执行方案支持产物验收");
+    const now = new Date().toISOString();
+    const artifactSummary =
+      action.producedArtifacts.length > 0
+        ? action.producedArtifacts.map((a) => `${a.relativePath} (${a.contentHash.slice(0, 8)})`).join("、")
+        : "无新增文件";
+
+    const { record: evidence } = this.recordEvidence({
+      sourceKind: "plan_completed",
+      sourceLocator: `plan:${action.actionId}`,
+      channelId: "veloom_todo",
+      isolationKey: `plan:${action.actionId}`,
+      eventAt: now,
+      actorPrincipal: this.getSelfAnchor()?.ownerPrincipal ?? action.ownerPrincipal,
+      isOwnerAction: true,
+      excerpt: `已验收通过执行方案「${action.title}」，空间产出物：${artifactSummary}${params.note ? `；备注：${params.note}` : ""}`,
+      metadata: {
+        actionId: action.actionId,
+        linkedSessionId: action.linkedSessionId,
+        producedArtifacts: action.producedArtifacts,
+      },
+    });
+
+    const planEdited =
+      Boolean(action.aiExecutionPlan && action.executionPlan) &&
+      JSON.stringify(action.aiExecutionPlan) !== JSON.stringify(action.executionPlan);
+
+    const clearedBlockingEdgeIds: string[] = [];
+    runImmediateTx(this.db, () => {
+      this.db
+        .prepare(`UPDATE loom_actions SET status = 'completed', updated_at = ? WHERE project_id = ? AND action_id = ?`)
+        .run(now, this.projectId, action.actionId);
+
+      for (const infId of action.compiledInferenceIds) {
+        const blocking = this.db
+          .prepare(`SELECT id FROM loom_inference_edges WHERE project_id = ? AND source_id = ? AND edge_kind = 'blocks'`)
+          .all(this.projectId, infId) as Array<{ id: string }>;
+        for (const e of blocking) {
+          this.db.prepare(`DELETE FROM loom_inference_edges WHERE project_id = ? AND id = ?`).run(this.projectId, e.id);
+          clearedBlockingEdgeIds.push(e.id);
+        }
+      }
+
+      this.appendFeedbackTx({
+        kind: planEdited ? "plan_diff" : "zero_edit_accept",
+        audience: "通用",
+        channel: action.executionPlan?.category ?? "plan",
+        docKind: "plan",
+        summary: planEdited
+          ? `用户调整执行方案「${action.title}」并验收通过（步骤数 ${action.executionPlan?.steps.length ?? 0}，产出 ${action.producedArtifacts.length} 个文件）`
+          : `用户原样采纳执行方案「${action.title}」并验收通过`,
+        factOnly: false,
+        actionId: action.actionId,
+        evidenceVersionId: evidence.versionId,
+      });
+    });
+
+    // Write verified completion summary + workspace pointers back to linked matter doc (NEVER copy raw files into Loom!)
+    const anchorMap = this.getAllSectionAnchorsMap();
+    const candidateDocIds = [
+      ...new Set(
+        action.compiledAnchorIds
+          .map((aid) => anchorMap.get(aid)?.docId)
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
+    for (const did of candidateDocIds) {
+      const candidate = this.readDoc(did, "full");
+      if (!candidate || candidate.index.role !== "matter") continue;
+      const line = `- [${now.slice(0, 16)}] 执行方案「${action.title}」已验收通过，空间产物：${artifactSummary}${params.note ? `（${params.note}）` : ""}`;
+      const heading = "## 推进与回执记录";
+      const nextBody = candidate.body.includes(heading)
+        ? `${candidate.body.trimEnd()}\n${line}\n`
+        : `${candidate.body.trimEnd()}\n\n${heading}\n${line}\n`;
+      if (nextBody.length <= LOOM_MAX_DOC_CHARS) {
+        const parsed = parseMarkdownSections(candidate.index.docId, nextBody, candidate.index.title);
+        const mergedAnchors = parsed.sections.map((s) => {
+          const old = candidate.semantics.sectionAnchors.find((a) => a.anchorId === s.anchorId);
+          return old
+            ? {
+                ...old,
+                paragraphHash: s.paragraphHash,
+                excerpt: s.excerpt,
+                evidenceVersionIds: [...new Set([...old.evidenceVersionIds, evidence.versionId])],
+              }
+            : {
+                anchorId: s.anchorId,
+                docId: candidate.index.docId,
+                sectionHeading: s.sectionHeading,
+                paragraphHash: s.paragraphHash,
+                excerpt: s.excerpt,
+                evidenceVersionIds: [evidence.versionId],
+                humanEditedAt: null,
+                conflictHitCount: 0,
+                conflictEvidenceIds: [],
+              };
+        });
+        const bodyHash = sha256Hex(parsed.cleanBody);
+        const nextEvIds = [...new Set([...candidate.index.evidenceIds, evidence.versionId])];
+        writeFileAtomicallySync(join(this.paths.docsDir, `${candidate.index.slug}.md`), parsed.cleanBody);
+        runImmediateTx(this.db, () => {
+          this.db
+            .prepare(
+              `UPDATE loom_doc_index
+               SET body_hash = ?, body_char_count = ?, evidence_ids_json = ?, updated_at = ?
+               WHERE project_id = ? AND doc_id = ?`
+            )
+            .run(bodyHash, parsed.cleanBody.length, JSON.stringify(nextEvIds), now, this.projectId, candidate.index.docId);
+          this.db
+            .prepare(`UPDATE loom_doc_semantics SET section_anchors_json = ?, updated_at = ? WHERE project_id = ? AND doc_id = ?`)
+            .run(JSON.stringify(mergedAnchors), now, this.projectId, candidate.index.docId);
+        });
+      }
+      break;
+    }
+
+    // Optional follow-up notification / dispatch draft (user explicitly opted in!)
+    let followUpDraftAction: LoomActionItem | null = null;
+    if (params.createFollowUpDraft) {
+      const f = params.createFollowUpDraft;
+      const channelLabel = f.channelLabel || action.executionPlan?.followUpHint?.channelLabel || "复制终稿手动发送";
+      const targetLabel = f.targetLabel || action.executionPlan?.followUpHint?.targetLabel || "相关干系人";
+      const draftBody =
+        f.draftText?.trim() ||
+        [
+          `已完成「${action.title}」。`,
+          action.executionSummary ? `\n要点：${action.executionSummary.slice(0, 320)}` : "",
+          action.producedArtifacts.length > 0
+            ? `\n相关产出文件：${action.producedArtifacts.map((a) => a.relativePath).join("、")}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("");
+      followUpDraftAction = this.submitAction({
+        actionKind: "draft",
+        title: f.title?.trim() || `同步成果：${action.title}`,
+        shortLabel: `同步：${action.shortLabel}`,
+        ownerPrincipal: action.ownerPrincipal,
+        reasoningView: {
+          origin: `执行方案「${action.title}」已验收通过`,
+          goal: `将最终产出与进展同步给 ${targetLabel}`,
+          considerations: "基于已验收的真实产物生成通知草稿，待你核对后决定是否发出。",
+          appliedRules: action.reasoningView.appliedRules,
+          risks: [],
+          simulationCheck: "仅生成待审批草稿，未触发任何自动外发。",
+        },
+        compiledAnchorIds: action.compiledAnchorIds,
+        compiledInferenceIds: [],
+        compiledRuleIds: action.compiledRuleIds,
+        evidenceVersionIds: [evidence.versionId],
+        fingerprint: `followup:${action.actionId}:${now.slice(0, 19)}`,
+        aiDraftText: draftBody,
+        dispatchPreview: {
+          adapterKind: "manual_copy",
+          channelLabel,
+          targetLabel,
+          actionName: "copy",
+          payload: { text: draftBody },
+          readableFields: [
+            { label: "同步对象", value: targetLabel },
+            { label: "附带产物", value: artifactSummary },
+          ],
+        },
+      });
+    }
+
+    return {
+      action: this.getAction(action.actionId)!,
+      evidence,
+      clearedBlockingEdgeIds,
+      followUpDraftAction,
+    };
+  }
+
+  // -------------------------------------------------------------------------
   // Dynamic Two-Level Star Map Projection (Planet & Comet = SAME Doc Anchors!)
   // -------------------------------------------------------------------------
 
@@ -2588,7 +2971,7 @@ export class LoomKernel {
       entityId: act.actionId,
       entityKind: "action",
       effectiveTier: "core",
-      group: act.actionKind === "decision" ? "decision" : "output",
+      group: act.actionKind === "decision" ? "decision" : act.actionKind === "plan" ? "plan" : "output",
       label: act.title,
       shortLabel: act.shortLabel,
       status: act.staleNeedsRefresh ? "需刷新" : act.status,
@@ -3351,6 +3734,11 @@ export class LoomKernel {
       aiDraftText: row.ai_draft_text !== null ? String(row.ai_draft_text) : null,
       draftText: row.draft_text !== null ? String(row.draft_text) : null,
       dispatchPreview: parseJson<LoomDispatchPreview | null>(row.dispatch_preview_json, null),
+      aiExecutionPlan: parseJson<LoomExecutionPlanSpec | null>(row.ai_execution_plan_json, null),
+      executionPlan: parseJson<LoomExecutionPlanSpec | null>(row.execution_plan_json, null),
+      linkedSessionId: row.linked_session_id ? String(row.linked_session_id) : null,
+      executionSummary: row.execution_summary ? String(row.execution_summary) : null,
+      producedArtifacts: parseJson<LoomProducedArtifact[]>(row.produced_artifacts_json, []),
       decisionOptions: parseJson<LoomDecisionOption[]>(row.decision_options_json, []),
       chosenOptionId: row.chosen_option_id ? String(row.chosen_option_id) : null,
       chosenSummary: row.chosen_summary ? String(row.chosen_summary) : null,

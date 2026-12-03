@@ -1,21 +1,30 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  ArrowUpRight,
   Check,
   CheckCircle2,
   ClipboardCopy,
   Compass,
   EyeOff,
+  FileDiff,
   FilePenLine,
+  FileText,
   FolderOpen,
+  ListChecks,
   MessageSquare,
+  Pin,
+  Play,
+  Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   Send,
   ShieldAlert,
   Sparkles,
   Trash2,
+  X,
   XCircle,
 } from "lucide-react";
 import type {
@@ -23,25 +32,51 @@ import type {
   LoomActionKind,
   LoomActionStatus,
   LoomDispatchAuditRecord,
+  LoomExecutionPlanCategory,
+  LoomExecutionPlanDeliverable,
+  LoomExecutionPlanSpec,
   ProjectRecord,
+  ProviderId,
+  ProviderInfo,
 } from "../../../shared/src/types.js";
 
 export type TodoFilterTab = "open" | "closed" | "all";
 
-const OPEN_STATUSES = new Set<LoomActionStatus>(["pending", "draft_saved", "unknown", "issued"]);
+const OPEN_STATUSES = new Set<LoomActionStatus>([
+  "pending",
+  "draft_saved",
+  "plan_saved",
+  "executing",
+  "awaiting_review",
+  "unknown",
+  "issued",
+]);
 
 const KIND_LABEL: Record<LoomActionKind, string> = {
   decision: "决策建议",
   draft: "预制草稿",
+  plan: "执行方案",
   todo: "人工待办",
+};
+
+const PLAN_CATEGORY_LABEL: Record<LoomExecutionPlanCategory, string> = {
+  code: "代码修改",
+  office: "办公文件",
+  document: "长文档与脑图",
+  media: "图片与视觉",
+  multi_step: "多步骤任务",
 };
 
 const STATUS_LABEL: Record<LoomActionStatus, string> = {
   pending: "待处理",
   draft_saved: "草稿已暂存",
+  plan_saved: "方案已暂存",
   decided: "已拍板",
   issued: "执行中",
   dispatched: "已执行",
+  executing: "后台执行中",
+  awaiting_review: "待验收",
+  completed: "已验收",
   unknown: "结果待核验",
   completed_manually: "已完成",
   dismissed: "已忽略",
@@ -49,6 +84,13 @@ const STATUS_LABEL: Record<LoomActionStatus, string> = {
   cancelled_source_deleted: "来源已删除",
   deleted: "已删除",
 };
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 function isOpenStatus(status: LoomActionStatus): boolean {
   return OPEN_STATUSES.has(status);
@@ -198,6 +240,8 @@ export function TodoSidebar({
                 <div className="lv2-list-item-title">{item.title}</div>
                 <div className="lv2-list-item-meta">
                   <span>{STATUS_LABEL[item.status]}</span>
+                  {item.status === "executing" && <span className="lv2-badge tone-blue">后台运行中</span>}
+                  {item.status === "awaiting_review" && <span className="lv2-badge tone-success">待验收</span>}
                   {item.staleNeedsRefresh && <span className="lv2-badge tone-warn">依据已变动</span>}
                   {item.status === "unknown" && <span className="lv2-badge tone-danger">待核验</span>}
                   {Boolean(item.reasoningView.humanEditConflictNotes?.length) && (
@@ -220,34 +264,52 @@ export function TodoSidebar({
 export interface TodoReviewHubViewProps {
   project: ProjectRecord | null;
   action: LoomActionItem | null;
+  providers: ProviderInfo[];
+  defaultProviderId: ProviderId | null;
   runningCycle: boolean;
   cycleFeedback?: { tone: "info" | "error"; text: string } | null;
   onClearCycleFeedback?: () => void;
   onPickProject: () => void;
   onRefresh: () => Promise<void>;
   onRunFastCycle: () => Promise<void>;
+  onSelectAction?: (actionId: string) => void;
   onInspectStarMap: (actionId: string) => void;
   onOpenLoomDoc: (docId: string, anchorId?: string | null) => void;
   onOpenLoomPanorama: () => void;
-  onContinueInChat: (prompt: string) => void;
+  onOpenSpaceFile: (relOrAbsPath: string) => void;
+  onApproveAndRunPlan: (actionId: string, providerId?: ProviderId) => Promise<void>;
+  onOpenPlanQuickPanel: (sessionId: string, pinned?: boolean) => void;
+  onStageDraftToRevision: (actionId: string) => Promise<void>;
+  onOpenQuickChatPrompt: (prompt: string) => void;
 }
 
 export function TodoReviewHubView({
   project,
   action,
+  providers,
+  defaultProviderId,
   runningCycle,
   cycleFeedback,
   onClearCycleFeedback,
   onPickProject,
   onRefresh,
   onRunFastCycle,
+  onSelectAction,
   onInspectStarMap,
   onOpenLoomDoc,
   onOpenLoomPanorama,
-  onContinueInChat,
+  onOpenSpaceFile,
+  onApproveAndRunPlan,
+  onOpenPlanQuickPanel,
+  onStageDraftToRevision,
+  onOpenQuickChatPrompt,
 }: TodoReviewHubViewProps) {
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ text: string; docLink?: { docId: string; anchorId?: string } } | null>(null);
+  const [notice, setNotice] = useState<{
+    text: string;
+    docLink?: { docId: string; anchorId?: string };
+    actionLinkId?: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Decision inputs
@@ -258,6 +320,16 @@ export function TodoReviewHubView({
   // Draft inputs
   const [draftBuffer, setDraftBuffer] = useState<string>("");
   const [draftDirty, setDraftDirty] = useState(false);
+
+  // Execution Plan inputs
+  const [planCategory, setPlanCategory] = useState<LoomExecutionPlanCategory>("document");
+  const [planSummary, setPlanSummary] = useState<string>("");
+  const [planDeliverables, setPlanDeliverables] = useState<LoomExecutionPlanDeliverable[]>([]);
+  const [planStepsText, setPlanStepsText] = useState<string>("");
+  const [planAcceptanceText, setPlanAcceptanceText] = useState<string>("");
+  const [planDirty, setPlanDirty] = useState(false);
+  const [selectedPlanProvider, setSelectedPlanProvider] = useState<string>("");
+  const [acceptNote, setAcceptNote] = useState<string>("");
 
   // Manual todo input
   const [completionNote, setCompletionNote] = useState<string>("");
@@ -273,6 +345,8 @@ export function TodoReviewHubView({
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
 
+  const readyProviders = useMemo(() => providers.filter((p) => p.ready), [providers]);
+
   useEffect(() => {
     setError(null);
     setDismissOpen(false);
@@ -280,6 +354,7 @@ export function TodoReviewHubView({
     setRejectOpen(false);
     setRejectReason("");
     setCompletionNote("");
+    setAcceptNote("");
     setReconcileReceiptId("");
     setUnknownAttempt(null);
 
@@ -289,6 +364,11 @@ export function TodoReviewHubView({
       setDecisionRationale("");
       setDraftBuffer("");
       setDraftDirty(false);
+      setPlanSummary("");
+      setPlanDeliverables([]);
+      setPlanStepsText("");
+      setPlanAcceptanceText("");
+      setPlanDirty(false);
       return;
     }
 
@@ -297,6 +377,29 @@ export function TodoReviewHubView({
     setDecisionRationale("");
     setDraftBuffer(action.draftText ?? action.aiDraftText ?? "");
     setDraftDirty(false);
+
+    const activePlan = action.executionPlan ?? action.aiExecutionPlan;
+    if (activePlan) {
+      setPlanCategory(activePlan.category);
+      setPlanSummary(activePlan.summary);
+      setPlanDeliverables(activePlan.deliverables.map((d) => ({ ...d })));
+      setPlanStepsText(activePlan.steps.join("\n"));
+      setPlanAcceptanceText((activePlan.acceptanceCriteria ?? []).join("\n"));
+    } else {
+      setPlanCategory("document");
+      setPlanSummary(action.reasoningView.goal || action.title);
+      setPlanDeliverables([]);
+      setPlanStepsText("");
+      setPlanAcceptanceText("");
+    }
+    setPlanDirty(false);
+    setSelectedPlanProvider(
+      (prev) =>
+        prev ||
+        defaultProviderId ||
+        readyProviders[0]?.id ||
+        ""
+    );
     setSuppressStatement(`不再自动推送类似「${action.shortLabel || action.title}」的提醒`);
 
     if (project && action.status === "unknown") {
@@ -305,7 +408,7 @@ export function TodoReviewHubView({
         .then((attempt) => setUnknownAttempt(attempt))
         .catch(() => setUnknownAttempt(null));
     }
-  }, [project?.id, action?.actionId, action?.updatedAt, action?.status]);
+  }, [project?.id, action?.actionId, action?.updatedAt, action?.status, defaultProviderId, readyProviders]);
 
   if (!project) {
     return (
@@ -538,6 +641,115 @@ export function TodoReviewHubView({
     }
   };
 
+  const buildEditedPlanSpec = (): LoomExecutionPlanSpec => {
+    const basePlan = action.executionPlan ?? action.aiExecutionPlan;
+    const steps = planStepsText
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const acceptanceCriteria = planAcceptanceText
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const deliverables = planDeliverables
+      .map((d) => ({
+        path: d.path.trim(),
+        description: d.description.trim(),
+        format: d.format,
+      }))
+      .filter((d) => d.path || d.description);
+    return {
+      category: planCategory,
+      summary: planSummary.trim() || action.title,
+      deliverables: deliverables.length > 0 ? deliverables : [{ path: "待确定产出路径", description: action.title }],
+      steps: steps.length > 0 ? steps : ["核对上下文并完成目标产出"],
+      expectedTools: basePlan?.expectedTools,
+      acceptanceCriteria: acceptanceCriteria.length > 0 ? acceptanceCriteria : undefined,
+      followUpHint: basePlan?.followUpHint ?? null,
+    };
+  };
+
+  const handleSavePlanEdit = () => {
+    void runAction(async () => {
+      await window.veloom.loom2.savePlanEdit(project.id, action.actionId, buildEditedPlanSpec());
+      setPlanDirty(false);
+      setNotice({ text: "执行方案修改已暂存（不会提前触发执行，也不会改动脉络规则）。" });
+    });
+  };
+
+  const handleApproveAndRunPlan = () => {
+    void runAction(async () => {
+      if (planDirty) {
+        await window.veloom.loom2.savePlanEdit(project.id, action.actionId, buildEditedPlanSpec());
+        setPlanDirty(false);
+      }
+      const chosen = (selectedPlanProvider || defaultProviderId || readyProviders[0]?.id || undefined) as
+        | ProviderId
+        | undefined;
+      await onApproveAndRunPlan(action.actionId, chosen);
+      setNotice({
+        text: "已在后台启动执行方案，并在右下角打开执行进度（你可以固定到右侧、展开查看，或收起后继续处理其他待办）。",
+      });
+    });
+  };
+
+  const handleAcceptPlan = (withFollowUpDraft: boolean) => {
+    void runAction(async () => {
+      const followUpHint = (action.executionPlan ?? action.aiExecutionPlan)?.followUpHint;
+      const res = await window.veloom.loom2.acceptPlanArtifacts(project.id, {
+        actionId: action.actionId,
+        note: acceptNote.trim() || undefined,
+        createFollowUpDraft: withFollowUpDraft
+          ? {
+              channelLabel: followUpHint?.channelLabel || undefined,
+              targetLabel: followUpHint?.targetLabel || undefined,
+            }
+          : undefined,
+      });
+      if (res.followUpDraftAction) {
+        setNotice({
+          text: `已验收通过并沉淀进展，已为你生成待审批的通知草稿「${res.followUpDraftAction.title}」。`,
+          actionLinkId: res.followUpDraftAction.actionId,
+        });
+      } else {
+        setNotice({
+          text: `已验收通过，进展摘要与文件位置已回写脉络${
+            res.clearedBlockingEdgeIds.length ? `，并解除 ${res.clearedBlockingEdgeIds.length} 条阻塞关联` : ""
+          }。`,
+        });
+      }
+    });
+  };
+
+  const handleEscalateDraftToPlan = () => {
+    void runAction(async () => {
+      await window.veloom.loom2.escalateDraftToPlan(project.id, { actionId: action.actionId });
+      setNotice({ text: "已将该草稿升级为执行方案，原有来龙去脉与文档依据已完整保留。你可以补充产出清单与步骤后启动后台执行。" });
+    });
+  };
+
+  const handleStageDraftRevision = () => {
+    void runAction(async () => {
+      if (draftDirty) {
+        await window.veloom.loom2.saveDraftEdit(project.id, action.actionId, draftBuffer);
+        setDraftDirty(false);
+      }
+      await onStageDraftToRevision(action.actionId);
+    });
+  };
+
+  const isLocalWorkspaceDraft = action.actionKind === "draft" && action.dispatchPreview?.adapterKind === "local_workspace";
+  const isLocalPatchDraft = isLocalWorkspaceDraft && action.dispatchPreview?.actionName === "patch_file";
+  const patchOriginalText = isLocalPatchDraft ? String(action.dispatchPreview?.payload?.originalText ?? "") : "";
+  const isPlanExecuting = action.actionKind === "plan" && action.status === "executing";
+  const isPlanAwaitingReview = action.actionKind === "plan" && action.status === "awaiting_review";
+  const showPlanArtifactsCard =
+    action.actionKind === "plan" &&
+    (isPlanAwaitingReview ||
+      action.status === "completed" ||
+      action.producedArtifacts.length > 0 ||
+      Boolean(action.executionSummary));
+
   return (
     <div className="lv2-page">
       <header className="lv2-topbar">
@@ -577,6 +789,19 @@ export function TodoReviewHubView({
             <div className="lv2-toast" role="status">
               <span>{notice.text}</span>
               <div className="lv2-action-group">
+                {notice.actionLinkId && onSelectAction && (
+                  <button
+                    type="button"
+                    className="lv2-btn sm accent"
+                    onClick={() => {
+                      const targetId = notice.actionLinkId!;
+                      setNotice(null);
+                      onSelectAction(targetId);
+                    }}
+                  >
+                    去查看通知草稿
+                  </button>
+                )}
                 {notice.docLink && (
                   <button
                     type="button"
@@ -791,9 +1016,22 @@ export function TodoReviewHubView({
           {action.actionKind === "draft" && (
             <section className="lv2-card" aria-label="预制草稿与授权执行">
               <div className="lv2-card-title">
-                <span>预制终稿（可直接编辑微调）</span>
+                <span>{isLocalPatchDraft ? "局部修订对比（可直接微调修订后内容）" : "预制终稿（可直接编辑微调）"}</span>
                 {draftDirty && <span className="lv2-badge tone-warn">有未暂存改动</span>}
               </div>
+
+              {isLocalPatchDraft && patchOriginalText && (
+                <div className="lv2-diff-box" aria-label="局部修订对比预览">
+                  <div className="lv2-diff-block is-old">
+                    <span className="lv2-diff-tag">原文（将被替换）</span>
+                    <div>{patchOriginalText}</div>
+                  </div>
+                  <div className="lv2-diff-block is-new">
+                    <span className="lv2-diff-tag">修订为</span>
+                    <div>{draftBuffer || "（删除该段原文）"}</div>
+                  </div>
+                </div>
+              )}
 
               <textarea
                 className="lv2-textarea"
@@ -831,18 +1069,41 @@ export function TodoReviewHubView({
                     <ClipboardCopy size={13} />
                     一键复制终稿
                   </button>
+                  {isLocalWorkspaceDraft && !isClosed && (
+                    <button
+                      type="button"
+                      className="lv2-btn sm"
+                      disabled={busy}
+                      onClick={handleStageDraftRevision}
+                    >
+                      <FileDiff size={13} />
+                      在空间查看修订
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="lv2-btn sm"
                     onClick={() =>
-                      onContinueInChat(
+                      onOpenQuickChatPrompt(
                         `请帮我继续润色下面这份草稿（事项：${action.title}）：\n\n${draftBuffer}`
                       )
                     }
                   >
                     <MessageSquare size={13} />
-                    转入对话继续改稿
+                    在右下角对话改稿
                   </button>
+                  {!isClosed && (
+                    <button
+                      type="button"
+                      className="lv2-btn sm"
+                      disabled={busy}
+                      title="若这项工作涉及多文件、代码、PPT/Word/Excel 或更复杂步骤，可升级为执行方案"
+                      onClick={handleEscalateDraftToPlan}
+                    >
+                      <ListChecks size={13} />
+                      转为执行方案
+                    </button>
+                  )}
                 </div>
 
                 {!isClosed && (
@@ -878,13 +1139,321 @@ export function TodoReviewHubView({
                         onClick={handleAuthorizeDispatch}
                       >
                         <Send size={14} />
-                        {busy ? "正在执行…" : `授权执行 · ${action.dispatchPreview.channelLabel}`}
+                        {busy
+                          ? "正在执行…"
+                          : isLocalPatchDraft
+                          ? "授权应用局部修订"
+                          : `授权执行 · ${action.dispatchPreview.channelLabel}`}
                       </button>
                     )}
                   </div>
                 )}
               </div>
             </section>
+          )}
+
+          {action.actionKind === "plan" && (
+            <>
+              {isPlanExecuting && (
+                <div className="lv2-callout info" role="status">
+                  <Sparkles size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <div className="lv2-callout-body">
+                    <strong>正在后台执行本方案</strong>
+                    <span>
+                      你可以留在当前页面继续处理其他待办；如需实时查看执行过程、处理工具确认或中途追问，可随时打开右下角 AI 对话弹窗。
+                    </span>
+                    {action.linkedSessionId && (
+                      <div className="lv2-action-group" style={{ marginTop: 4 }}>
+                        <button
+                          type="button"
+                          className="lv2-btn sm primary"
+                          onClick={() => onOpenPlanQuickPanel(action.linkedSessionId!, false)}
+                        >
+                          <MessageSquare size={13} />
+                          打开右下角执行进度
+                        </button>
+                        <button
+                          type="button"
+                          className="lv2-btn sm"
+                          onClick={() => onOpenPlanQuickPanel(action.linkedSessionId!, true)}
+                        >
+                          <Pin size={13} />
+                          固定到右侧查看
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <section className="lv2-card" aria-label="执行方案审核与配置">
+                <div className="lv2-card-title">
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <span>执行方案</span>
+                    <span className="lv2-badge kind-plan">{PLAN_CATEGORY_LABEL[planCategory]}</span>
+                  </div>
+                  {planDirty && <span className="lv2-badge tone-warn">有未暂存修改</span>}
+                </div>
+
+                <label className="lv2-field">
+                  <span>方案摘要</span>
+                  <input
+                    className="lv2-input"
+                    disabled={isClosed || isPlanExecuting}
+                    value={planSummary}
+                    onChange={(e) => {
+                      setPlanSummary(e.target.value);
+                      setPlanDirty(true);
+                    }}
+                  />
+                </label>
+
+                <div className="lv2-field">
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                    <span>预计产出物（落盘至当前项目空间）</span>
+                    {!isClosed && !isPlanExecuting && (
+                      <button
+                        type="button"
+                        className="lv2-btn sm subtle"
+                        onClick={() => {
+                          setPlanDeliverables((prev) => [...prev, { path: "", description: "" }]);
+                          setPlanDirty(true);
+                        }}
+                      >
+                        <Plus size={12} />
+                        添加产出物
+                      </button>
+                    )}
+                  </div>
+                  <div className="lv2-plan-deliverables">
+                    {planDeliverables.map((item, idx) => (
+                      <div key={idx} className="lv2-plan-deliverable-row">
+                        <input
+                          className="lv2-input"
+                          style={{ fontFamily: "var(--mono)", fontSize: 12 }}
+                          disabled={isClosed || isPlanExecuting}
+                          placeholder="相对路径，如 docs/report.pptx"
+                          value={item.path}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPlanDeliverables((prev) =>
+                              prev.map((d, i) => (i === idx ? { ...d, path: val } : d))
+                            );
+                            setPlanDirty(true);
+                          }}
+                        />
+                        <input
+                          className="lv2-input"
+                          disabled={isClosed || isPlanExecuting}
+                          placeholder="产出说明"
+                          value={item.description}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPlanDeliverables((prev) =>
+                              prev.map((d, i) => (i === idx ? { ...d, description: val } : d))
+                            );
+                            setPlanDirty(true);
+                          }}
+                        />
+                        {!isClosed && !isPlanExecuting && planDeliverables.length > 1 && (
+                          <button
+                            type="button"
+                            className="vl-icon-button"
+                            title="移除该产出物"
+                            onClick={() => {
+                              setPlanDeliverables((prev) => prev.filter((_, i) => i !== idx));
+                              setPlanDirty(true);
+                            }}
+                          >
+                            <X size={13} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="lv2-field">
+                  <span>执行步骤（每行一步，可直接增删改顺序）</span>
+                  <textarea
+                    className="lv2-textarea"
+                    style={{ minHeight: 112 }}
+                    disabled={isClosed || isPlanExecuting}
+                    value={planStepsText}
+                    onChange={(e) => {
+                      setPlanStepsText(e.target.value);
+                      setPlanDirty(true);
+                    }}
+                  />
+                </label>
+
+                <label className="lv2-field">
+                  <span>验收标准（可选，每行一条）</span>
+                  <textarea
+                    className="lv2-textarea"
+                    style={{ minHeight: 68 }}
+                    disabled={isClosed || isPlanExecuting}
+                    placeholder="例如：单测通过；图表数据与最新周报一致"
+                    value={planAcceptanceText}
+                    onChange={(e) => {
+                      setPlanAcceptanceText(e.target.value);
+                      setPlanDirty(true);
+                    }}
+                  />
+                </label>
+
+                {!isClosed && !isPlanExecuting && (
+                  <div className="lv2-action-bar">
+                    <div className="lv2-action-group">
+                      {readyProviders.length > 0 && (
+                        <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--vl-muted)" }}>
+                          <span>执行引擎</span>
+                          <select
+                            className="lv2-select"
+                            aria-label="执行引擎"
+                            value={selectedPlanProvider}
+                            onChange={(e) => setSelectedPlanProvider(e.target.value)}
+                          >
+                            {readyProviders.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      <button
+                        type="button"
+                        className="lv2-btn"
+                        disabled={busy || !planDirty}
+                        onClick={handleSavePlanEdit}
+                      >
+                        <Save size={14} />
+                        暂存方案修改
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="lv2-btn accent"
+                      disabled={busy}
+                      onClick={handleApproveAndRunPlan}
+                    >
+                      <Play size={14} />
+                      {busy
+                        ? "正在启动…"
+                        : isPlanAwaitingReview
+                        ? "按修订方案重新执行"
+                        : "批准并后台执行"}
+                    </button>
+                  </div>
+                )}
+              </section>
+
+              {showPlanArtifactsCard && (
+                <section className="lv2-card" aria-label="产出物与验收">
+                  <div className="lv2-card-title">
+                    <span>产出物与验收</span>
+                    {action.linkedSessionId && (
+                      <button
+                        type="button"
+                        className="lv2-btn sm subtle"
+                        onClick={() => onOpenPlanQuickPanel(action.linkedSessionId!, false)}
+                      >
+                        <MessageSquare size={13} />
+                        查看执行对话
+                      </button>
+                    )}
+                  </div>
+
+                  {action.executionSummary && (
+                    <div className="lv2-thought-block">
+                      <span className="lv2-thought-label">执行汇报摘要</span>
+                      <div className="lv2-thought-text">{action.executionSummary}</div>
+                    </div>
+                  )}
+
+                  {action.producedArtifacts.length > 0 ? (
+                    <div className="lv2-field">
+                      <span>空间内已生成 / 修改的文件（点击在空间中预览与审阅）</span>
+                      <div className="lv2-artifact-list">
+                        {action.producedArtifacts.map((art) => (
+                          <div key={art.relativePath} className="lv2-artifact-row">
+                            <div className="lv2-artifact-meta" title={art.relativePath}>
+                              <FileText size={14} style={{ flexShrink: 0, color: "var(--vl-muted)" }} />
+                              <span className="lv2-artifact-path">{art.relativePath}</span>
+                              <span className="lv2-artifact-size">{formatBytes(art.sizeBytes)}</span>
+                            </div>
+                            <button
+                              type="button"
+                              className="lv2-btn sm"
+                              onClick={() => onOpenSpaceFile(art.relativePath)}
+                            >
+                              <ArrowUpRight size={13} />
+                              在空间打开预览
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 12.5, color: "var(--vl-muted)" }}>
+                      本次执行未检测到新的空间文件变更，你可以打开执行对话查看详细输出或直接验收。
+                    </div>
+                  )}
+
+                  {isPlanAwaitingReview && (
+                    <>
+                      <label className="lv2-field">
+                        <span>验收备注（可选，会随成果指针回写到关联事项文档）</span>
+                        <input
+                          className="lv2-input"
+                          placeholder="例如：已核对全部数据与格式，可对外同步"
+                          value={acceptNote}
+                          onChange={(e) => setAcceptNote(e.target.value)}
+                        />
+                      </label>
+
+                      <div className="lv2-action-bar">
+                        <div className="lv2-action-group">
+                          {action.linkedSessionId && (
+                            <button
+                              type="button"
+                              className="lv2-btn"
+                              disabled={busy}
+                              onClick={() => onOpenPlanQuickPanel(action.linkedSessionId!, false)}
+                            >
+                              <RotateCcw size={14} />
+                              继续返工
+                            </button>
+                          )}
+                        </div>
+                        <div className="lv2-action-group">
+                          <button
+                            type="button"
+                            className="lv2-btn"
+                            disabled={busy}
+                            onClick={() => handleAcceptPlan(false)}
+                          >
+                            <CheckCircle2 size={14} />
+                            验收通过
+                          </button>
+                          <button
+                            type="button"
+                            className="lv2-btn primary"
+                            disabled={busy}
+                            onClick={() => handleAcceptPlan(true)}
+                          >
+                            <Send size={14} />
+                            验收通过并生成通知草稿
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </section>
+              )}
+            </>
           )}
 
           {action.actionKind === "todo" && (

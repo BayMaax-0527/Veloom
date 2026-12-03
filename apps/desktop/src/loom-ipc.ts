@@ -12,8 +12,12 @@ import {
   upsertExternalSource,
   type LoomPhaseRunner,
 } from "../../../packages/context-loom/src/index.js";
+import { makeCanvasDraft, writeCanvasDraft } from "../../../packages/shared/src/canvas-state.js";
+import { isMissingFile, readEditableText, resolveProjectPath } from "../../../packages/shared/src/project-files.js";
 import type {
   LoomActionItem,
+  LoomExecutionPlanCategory,
+  LoomExecutionPlanSpec,
   LoomExternalSourceConfig,
   LoomStarMapProjection,
   ProviderId,
@@ -21,13 +25,71 @@ import type {
 import type { VeloomDatabase } from "./database.js";
 import { collectOptedInExternalSources } from "./loom-external-sense.js";
 
+const PLAN_CATEGORY_LABEL: Record<LoomExecutionPlanCategory, string> = {
+  code: "代码修改",
+  office: "办公文件",
+  document: "长文档与脑图",
+  media: "图片与视觉",
+  multi_step: "多步骤任务",
+};
+
+function buildPlanExecutionPrompt(params: {
+  action: LoomActionItem;
+  plan: LoomExecutionPlanSpec;
+  enabledRules: Array<{ strength: string; statement: string }>;
+}): string {
+  const { action, plan, enabledRules } = params;
+  const lines: string[] = [
+    `请按以下已批准的执行方案，在当前工作空间内完成任务「${action.title}」。`,
+    "",
+    `### 任务类型：${PLAN_CATEGORY_LABEL[plan.category] ?? plan.category}`,
+    `### 核心目标`,
+    plan.summary || action.reasoningView.goal || action.title,
+  ];
+  if (action.reasoningView.origin) {
+    lines.push("", "### 背景来龙去脉", action.reasoningView.origin);
+  }
+  if (plan.deliverables.length > 0) {
+    lines.push("", "### 目标产出物");
+    for (const d of plan.deliverables) {
+      lines.push(`- \`${d.path}\`：${d.description}${d.format ? `（格式：${d.format}）` : ""}`);
+    }
+  }
+  if (plan.steps.length > 0) {
+    lines.push("", "### 执行步骤");
+    plan.steps.forEach((step, idx) => {
+      lines.push(`${idx + 1}. ${step}`);
+    });
+  }
+  if (plan.acceptanceCriteria && plan.acceptanceCriteria.length > 0) {
+    lines.push("", "### 验收标准");
+    for (const c of plan.acceptanceCriteria) lines.push(`- ${c}`);
+  }
+  if (enabledRules.length > 0) {
+    lines.push("", "### 需遵守的用户规则");
+    for (const r of enabledRules.slice(0, 8)) {
+      lines.push(`- [${r.strength === "hard" ? "硬性约束" : "偏好"}] ${r.statement}`);
+    }
+  }
+  lines.push(
+    "",
+    "### 执行要求",
+    "1. 请直接依托当前空间文件与脉络只读工具完成制作、修改与必要校验（代码类请同步运行相关类型检查或测试）。",
+    "2. 将最终产出物保存到项目空间内对应路径，不要擅自执行对外发送（邮件/消息等外发动作由用户验收后再确认）。",
+    "3. 完成后请用简洁中文汇报：做了哪些变更、最终生成/修改了哪些相对路径文件、自检结果以及仍需用户注意的要点。"
+  );
+  return lines.join("\n");
+}
+
 export interface RegisterLoom2IpcDeps {
   ipcMain: IpcMain;
   dataDir: string;
+  draftsDir: string;
   getDb: () => VeloomDatabase;
   configStore: ConfigStore;
   fetchImpl: typeof fetch;
   onWorkspaceFileWritten: (absPath: string) => void;
+  onDraftsChanged?: () => Promise<void> | void;
   onLoomUpdated?: (projectId: string, reason: string) => void;
   buildRunner: (params: {
     providerId: ProviderId;
@@ -57,7 +119,18 @@ async function withKernelAsync<T>(dataDir: string, projectId: string, fn: (kerne
 }
 
 export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
-  const { ipcMain, dataDir, getDb, configStore, fetchImpl, onWorkspaceFileWritten, onLoomUpdated, buildRunner } = deps;
+  const {
+    ipcMain,
+    dataDir,
+    draftsDir,
+    getDb,
+    configStore,
+    fetchImpl,
+    onWorkspaceFileWritten,
+    onDraftsChanged,
+    onLoomUpdated,
+    buildRunner,
+  } = deps;
 
   ipcMain.handle("veloom:loom2:getWorkspaceState", async (_e, projectId: string) => {
     const [plugins, mcpServers] = await Promise.all([
@@ -67,7 +140,15 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     return withKernel(dataDir, projectId, (kernel) => {
       const docs = kernel.listAllDocs();
       const actions = kernel.listActions();
-      const pendingActionCount = actions.filter((a) => a.status === "pending" || a.status === "draft_saved" || a.status === "unknown").length;
+      const pendingActionCount = actions.filter(
+        (a) =>
+          a.status === "pending" ||
+          a.status === "draft_saved" ||
+          a.status === "plan_saved" ||
+          a.status === "executing" ||
+          a.status === "awaiting_review" ||
+          a.status === "unknown"
+      ).length;
       return {
         projectId,
         spaceDir: kernel.paths.spaceDir,
@@ -169,6 +250,154 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     "veloom:loom2:saveDraftEdit",
     async (_e, projectId: string, actionId: string, draftText: string) => {
       return withKernel(dataDir, projectId, (kernel) => kernel.saveDraftEdit({ actionId, draftText }));
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:loom2:savePlanEdit",
+    async (_e, projectId: string, actionId: string, executionPlan: LoomExecutionPlanSpec) => {
+      return withKernel(dataDir, projectId, (kernel) => kernel.savePlanEdit({ actionId, executionPlan }));
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:loom2:escalateDraftToPlan",
+    async (
+      _e,
+      projectId: string,
+      params: { actionId: string; category?: LoomExecutionPlanCategory; reason?: string }
+    ) => {
+      const updated = withKernel(dataDir, projectId, (kernel) => kernel.escalateDraftToPlan(params));
+      onLoomUpdated?.(projectId, "escalated_to_plan");
+      return updated;
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:loom2:approveAndStartPlan",
+    async (
+      _e,
+      projectId: string,
+      params: {
+        actionId: string;
+        providerId?: ProviderId;
+        modelId?: string | null;
+        thoughtLevel?: string | null;
+      }
+    ) => {
+      const db = getDb();
+      const project = db.getProject(projectId);
+      if (!project) throw new Error("未找到对应的项目空间");
+
+      const prefs = await configStore.getAppPreferences();
+      return withKernel(dataDir, projectId, (kernel) => {
+        const action = kernel.getAction(params.actionId);
+        if (!action) throw new Error(`找不到行动卡：${params.actionId}`);
+        if (action.actionKind !== "plan") throw new Error("仅执行方案类待办支持启动后台执行");
+        const plan = action.executionPlan ?? action.aiExecutionPlan;
+        if (!plan) throw new Error("该执行方案缺少结构化步骤说明");
+
+        let session = action.linkedSessionId ? db.getSession(action.linkedSessionId) : null;
+        if (session && session.projectId !== projectId) session = null;
+
+        const chosenProviderId: ProviderId | null =
+          params.providerId ?? session?.providerId ?? prefs.defaultProviderId ?? null;
+        if (!chosenProviderId) {
+          throw new Error("请先在设置或方案页选择一个可用的模型引擎");
+        }
+
+        if (!session) {
+          session = db.createSession(projectId, chosenProviderId, `执行：${action.shortLabel.slice(0, 22)}`);
+        }
+        session = db.updateSessionConfig(session.id, {
+          providerId: chosenProviderId,
+          modelId: params.modelId !== undefined ? params.modelId : session.modelId,
+          thoughtLevel: params.thoughtLevel !== undefined ? params.thoughtLevel : session.thoughtLevel,
+          loomReferenceEnabled: true,
+          linkedActionId: action.actionId,
+        });
+
+        const startedAction = kernel.startPlanExecution({
+          actionId: action.actionId,
+          sessionId: session.id,
+        });
+        const enabledRules = kernel.listRules({ includeDisabled: false, includeSuppressed: false });
+        const promptText = buildPlanExecutionPrompt({
+          action: startedAction,
+          plan,
+          enabledRules,
+        });
+        onLoomUpdated?.(projectId, "plan_started");
+        return { action: startedAction, session, promptText };
+      });
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:loom2:acceptPlanArtifacts",
+    async (
+      _e,
+      projectId: string,
+      params: Parameters<LoomKernel["acceptPlanArtifacts"]>[0]
+    ) => {
+      const res = withKernel(dataDir, projectId, (kernel) => kernel.acceptPlanArtifacts(params));
+      onLoomUpdated?.(projectId, "plan_accepted");
+      return {
+        action: res.action,
+        clearedBlockingEdgeIds: res.clearedBlockingEdgeIds,
+        followUpDraftAction: res.followUpDraftAction,
+      };
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:loom2:stageDraftToWorkspaceRevision",
+    async (_e, projectId: string, actionId: string) => {
+      const db = getDb();
+      const project = db.getProject(projectId);
+      if (!project) return { ok: false, error: "未找到对应的项目空间" };
+      const action = withKernel(dataDir, projectId, (kernel) => kernel.getAction(actionId));
+      if (!action) return { ok: false, error: "未找到对应的待办草稿" };
+      const preview = action.dispatchPreview;
+      if (!preview || preview.adapterKind !== "local_workspace") {
+        return { ok: false, error: "仅本地文档修订草稿支持推送至空间修订对比" };
+      }
+      const relPath = String(preview.payload.relativePath ?? preview.payload.filePath ?? preview.targetLabel ?? "").trim();
+      if (!relPath) return { ok: false, error: "该草稿缺少目标文件路径" };
+
+      try {
+        const absPath = await resolveProjectPath(project.path, relPath, false);
+        let originalText = "";
+        let replacement = "";
+        if (preview.actionName === "patch_file") {
+          originalText = String(preview.payload.originalText ?? "");
+          replacement = action.draftText ?? String(preview.payload.replacement ?? "");
+          if (!originalText) {
+            return { ok: false, error: "该局部修订草稿缺少原文锚点片段" };
+          }
+        } else {
+          const existing = await readEditableText(absPath);
+          originalText = existing.content;
+          replacement = action.draftText ?? String(preview.payload.content ?? "");
+        }
+        const draft = await makeCanvasDraft({
+          projectRoot: project.path,
+          canvas: null,
+          filePath: absPath,
+          originalText,
+          replacement,
+          rationale: action.reasoningView.goal || action.title,
+          kind: "text",
+        });
+        await writeCanvasDraft(draftsDir, draft);
+        await onDraftsChanged?.();
+        return { ok: true, draftId: draft.draftId, filePath: draft.filePath };
+      } catch (err) {
+        if (isMissingFile(err)) {
+          return { ok: false, error: "目标文件尚未在空间中创建，可直接点击「批准并写入工作区」新建文件" };
+        }
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
     }
   );
 

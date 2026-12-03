@@ -338,7 +338,14 @@ export function App() {
       setSelectedTodoActionId((prev) => {
         if (prev && nonDeleted.some((a) => a.actionId === prev)) return prev;
         const firstOpen = nonDeleted.find(
-          (a) => a.status === "pending" || a.status === "draft_saved" || a.status === "unknown" || a.status === "issued"
+          (a) =>
+            a.status === "pending" ||
+            a.status === "draft_saved" ||
+            a.status === "plan_saved" ||
+            a.status === "executing" ||
+            a.status === "awaiting_review" ||
+            a.status === "unknown" ||
+            a.status === "issued"
         );
         return firstOpen?.actionId ?? nonDeleted[0]?.actionId ?? null;
       });
@@ -470,7 +477,13 @@ export function App() {
     () =>
       loom2Snapshot?.pendingActionCount ??
       loom2Actions.filter(
-        (a) => a.status === "pending" || a.status === "draft_saved" || a.status === "unknown"
+        (a) =>
+          a.status === "pending" ||
+          a.status === "draft_saved" ||
+          a.status === "plan_saved" ||
+          a.status === "executing" ||
+          a.status === "awaiting_review" ||
+          a.status === "unknown"
       ).length,
     [loom2Snapshot?.pendingActionCount, loom2Actions]
   );
@@ -1799,6 +1812,64 @@ export function App() {
     setQuickOpen(true);
   }
 
+  function handleOpenArtifactInSpace(relOrAbsPath: string) {
+    if (!activeProject || !relOrAbsPath.trim()) return;
+    const trimmed = relOrAbsPath.trim();
+    const absPath = trimmed.startsWith("/")
+      ? trimmed
+      : `${activeProject.path.replace(/\/$/, "")}/${trimmed.replace(/^\/+/, "")}`;
+    openSpaceFile(absPath);
+  }
+
+  function handleOpenPlanQuickPanel(sessionId: string, pinned = false) {
+    if (!activeProject) return;
+    if (!sessions.some((s) => s.id === sessionId)) {
+      void refreshSessions();
+    }
+    activeSessionRef.current = sessionId;
+    setActiveSessionId(sessionId);
+    setQuickOpen(true);
+    if (pinned) setQuickPinned(true);
+  }
+
+  async function handleApproveAndRunPlan(actionId: string, providerId?: ProviderId) {
+    if (!activeProjectId) throw new Error("请先打开一个项目空间");
+    const res = await window.veloom.loom2.approveAndStartPlan(activeProjectId, {
+      actionId,
+      providerId,
+    });
+    setSessions((prev) => [res.session, ...prev.filter((s) => s.id !== res.session.id)]);
+    activeSessionRef.current = res.session.id;
+    setActiveSessionId(res.session.id);
+    setQuickOpen(true);
+    void refreshLoom2State(activeProjectId);
+    setLoom2RefreshSignal((n) => n + 1);
+
+    // Fire the background turn inside the bound quick-panel session without jumping away from Todo
+    void window.veloom.chat.send(res.session.id, res.promptText).then((sendRes) => {
+      if (!sendRes.ok && sendRes.error) {
+        setErrorText(sendRes.error);
+        setLoom2Feedback({ tone: "error", text: `方案后台执行中断：${sendRes.error}` });
+      }
+      void refreshLoom2State(activeProjectId);
+    }).catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorText(msg);
+      setLoom2Feedback({ tone: "error", text: `方案后台执行出错：${msg}` });
+      void refreshLoom2State(activeProjectId);
+    });
+  }
+
+  async function handleStageDraftToRevision(actionId: string) {
+    if (!activeProjectId) throw new Error("请先打开一个项目空间");
+    const res = await window.veloom.loom2.stageDraftToWorkspaceRevision(activeProjectId, actionId);
+    if (!res.ok || !res.filePath) {
+      throw new Error(res.error || "无法将草稿推送至空间修订视图");
+    }
+    await refreshDrafts();
+    openSpaceFile(res.filePath);
+  }
+
   function moveToChat(prompt: string, filePath?: string) {
     setInput(previous => [previous.trimEnd(), prompt].filter(Boolean).join("\n\n"));
     setAttachments(previous => addReference(previous, projectReference(filePath)));
@@ -2545,6 +2616,8 @@ export function App() {
             <TodoReviewHubView
               project={activeProject}
               action={selectedTodoAction}
+              providers={providers}
+              defaultProviderId={preferences.defaultProviderId}
               runningCycle={loom2RunningCycle}
               cycleFeedback={loom2Feedback}
               onClearCycleFeedback={() => setLoom2Feedback(null)}
@@ -2554,6 +2627,10 @@ export function App() {
                 setLoom2RefreshSignal((n) => n + 1);
               }}
               onRunFastCycle={handleRunLoom2FastCycle}
+              onSelectAction={(actionId) => {
+                setTodoFilter("open");
+                setSelectedTodoActionId(actionId);
+              }}
               onInspectStarMap={(actionId) => {
                 setLoomSubView("graph");
                 setLoomStarMapMode("focus");
@@ -2572,8 +2649,12 @@ export function App() {
                 setLoomFocusedCoreId(null);
                 setNavTab("loom");
               }}
-              onContinueInChat={(prompt) => {
-                moveToChat(prompt);
+              onOpenSpaceFile={handleOpenArtifactInSpace}
+              onApproveAndRunPlan={handleApproveAndRunPlan}
+              onOpenPlanQuickPanel={handleOpenPlanQuickPanel}
+              onStageDraftToRevision={handleStageDraftToRevision}
+              onOpenQuickChatPrompt={(prompt) => {
+                askHere(prompt, undefined, "草稿改写");
               }}
             />
           )}
@@ -2606,6 +2687,9 @@ export function App() {
                   target &&
                   target.status !== "pending" &&
                   target.status !== "draft_saved" &&
+                  target.status !== "plan_saved" &&
+                  target.status !== "executing" &&
+                  target.status !== "awaiting_review" &&
                   target.status !== "unknown" &&
                   target.status !== "issued"
                 ) {

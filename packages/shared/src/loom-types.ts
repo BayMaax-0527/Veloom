@@ -64,22 +64,55 @@ export type LoomEvidenceSourceKind =
   | "human_edit"
   | "human_marked_done"
   | "dispatch_receipt"
+  | "plan_completed"
   | "legacy_migration";
 
-export type LoomActionKind = "decision" | "draft" | "todo";
+export type LoomActionKind = "decision" | "draft" | "plan" | "todo";
 
 export type LoomActionStatus =
   | "pending"
   | "draft_saved"
+  | "plan_saved"
   | "decided"
   | "issued"
   | "dispatched"
+  | "executing"
+  | "awaiting_review"
+  | "completed"
   | "unknown"
   | "completed_manually"
   | "dismissed"
   | "rejected_as_wrong"
   | "cancelled_source_deleted"
   | "deleted";
+
+export type LoomExecutionPlanCategory = "code" | "office" | "document" | "media" | "multi_step";
+
+export interface LoomExecutionPlanDeliverable {
+  path: string;
+  description: string;
+  format?: string;
+}
+
+export interface LoomExecutionPlanSpec {
+  category: LoomExecutionPlanCategory;
+  summary: string;
+  deliverables: LoomExecutionPlanDeliverable[];
+  steps: string[];
+  expectedTools?: string[];
+  acceptanceCriteria?: string[];
+  followUpHint?: {
+    channelLabel?: string;
+    targetLabel?: string;
+  } | null;
+}
+
+export interface LoomProducedArtifact {
+  relativePath: string;
+  sizeBytes: number;
+  contentHash: string;
+  producedAt: string;
+}
 
 export type LoomDispatchAdapterKind = "local_workspace" | "generic_mcp" | "declared_cli" | "manual_copy";
 
@@ -91,6 +124,7 @@ export type LoomRuleStrength = "hard" | "soft";
 
 export type LoomFeedbackKind =
   | "draft_diff"
+  | "plan_diff"
   | "zero_edit_accept"
   | "decision"
   | "dismiss"
@@ -365,6 +399,11 @@ export interface LoomActionItem {
   aiDraftText: string | null;
   draftText: string | null;
   dispatchPreview: LoomDispatchPreview | null;
+  aiExecutionPlan: LoomExecutionPlanSpec | null;
+  executionPlan: LoomExecutionPlanSpec | null;
+  linkedSessionId: string | null;
+  executionSummary: string | null;
+  producedArtifacts: LoomProducedArtifact[];
   decisionOptions: LoomDecisionOption[];
   chosenOptionId: string | null;
   chosenSummary: string | null;
@@ -431,6 +470,7 @@ export type LoomStarMapEffectiveTier = "core" | "star" | "planet" | "satellite" 
 export type LoomStarMapGroup =
   | "decision"
   | "output"
+  | "plan"
   | "inference"
   | "conflict"
   | "experience"
@@ -610,6 +650,7 @@ export interface LoomSubmitActionInput {
   fingerprint: string;
   aiDraftText?: string | null;
   dispatchPreview?: LoomDispatchPreview | null;
+  executionPlan?: LoomExecutionPlanSpec | null;
   decisionOptions?: LoomDecisionOption[];
   /** Run cycle identifier to enforce LOOM_MAX_ACTIONS_PER_CYCLE. */
   cycleRunId?: string;

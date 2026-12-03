@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-export const LOOM_SCHEMA_VERSION = 1;
+export const LOOM_SCHEMA_VERSION = 2;
 
 export interface LoomSpacePaths {
   spaceDir: string;
@@ -267,13 +267,14 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
     );
     CREATE INDEX IF NOT EXISTS idx_loom_rules_bucket ON loom_user_rules(project_id, origin, enabled, suppressed);
 
-    -- Foreground Todo / Decision / Pre-built Draft Actions (1:1 Star Map Core truth)
+    -- Foreground Todo / Decision / Pre-built Draft / Execution Plan Actions (1:1 Star Map Core truth)
     CREATE TABLE IF NOT EXISTS loom_actions (
       project_id TEXT NOT NULL,
       action_id TEXT NOT NULL,
-      action_kind TEXT NOT NULL CHECK (action_kind IN ('decision', 'draft', 'todo')),
+      action_kind TEXT NOT NULL CHECK (action_kind IN ('decision', 'draft', 'plan', 'todo')),
       status TEXT NOT NULL CHECK (status IN (
-        'pending', 'draft_saved', 'decided', 'issued', 'dispatched',
+        'pending', 'draft_saved', 'plan_saved', 'decided', 'issued', 'dispatched',
+        'executing', 'awaiting_review', 'completed',
         'unknown', 'completed_manually', 'dismissed', 'rejected_as_wrong',
         'cancelled_source_deleted', 'deleted'
       )),
@@ -295,6 +296,11 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
       ai_draft_text TEXT,
       draft_text TEXT,
       dispatch_preview_json TEXT,
+      ai_execution_plan_json TEXT,
+      execution_plan_json TEXT,
+      linked_session_id TEXT,
+      execution_summary TEXT,
+      produced_artifacts_json TEXT NOT NULL DEFAULT '[]',
       decision_options_json TEXT NOT NULL DEFAULT '[]',
       chosen_option_id TEXT,
       chosen_summary TEXT,
@@ -339,6 +345,93 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
   db.prepare(
     `INSERT OR IGNORE INTO loom_meta (project_id, schema_version, created_at, updated_at) VALUES (?, ?, ?, ?)`
   ).run(projectId, LOOM_SCHEMA_VERSION, now, now);
+
+  // Seamless v1 -> v2 migration for existing single-space Loom databases (adds 'plan' kind & statuses + columns)
+  const metaRow = db
+    .prepare(`SELECT schema_version FROM loom_meta WHERE project_id = ?`)
+    .get(projectId) as { schema_version?: number } | undefined;
+  const actionCols = new Set(
+    (db.prepare(`PRAGMA table_info(loom_actions)`).all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if ((metaRow?.schema_version ?? 1) < 2 || !actionCols.has("execution_plan_json")) {
+    db.exec(`PRAGMA foreign_keys = OFF;`);
+    try {
+      db.exec(`
+        BEGIN IMMEDIATE;
+        CREATE TABLE loom_actions_v2 (
+          project_id TEXT NOT NULL,
+          action_id TEXT NOT NULL,
+          action_kind TEXT NOT NULL CHECK (action_kind IN ('decision', 'draft', 'plan', 'todo')),
+          status TEXT NOT NULL CHECK (status IN (
+            'pending', 'draft_saved', 'plan_saved', 'decided', 'issued', 'dispatched',
+            'executing', 'awaiting_review', 'completed',
+            'unknown', 'completed_manually', 'dismissed', 'rejected_as_wrong',
+            'cancelled_source_deleted', 'deleted'
+          )),
+          title TEXT NOT NULL,
+          short_label TEXT NOT NULL,
+          owner_principal TEXT NOT NULL,
+          reasoning_view_json TEXT NOT NULL,
+          compiled_anchor_ids_json TEXT NOT NULL DEFAULT '[]',
+          compiled_inference_ids_json TEXT NOT NULL DEFAULT '[]',
+          compiled_rule_ids_json TEXT NOT NULL DEFAULT '[]',
+          evidence_version_ids_json TEXT NOT NULL DEFAULT '[]',
+          conflict_slot_key TEXT,
+          thread_key TEXT,
+          fingerprint TEXT NOT NULL,
+          cycle_run_id TEXT,
+          stale_needs_refresh INTEGER NOT NULL DEFAULT 0,
+          stale_reason TEXT,
+          approval_hash TEXT,
+          ai_draft_text TEXT,
+          draft_text TEXT,
+          dispatch_preview_json TEXT,
+          ai_execution_plan_json TEXT,
+          execution_plan_json TEXT,
+          linked_session_id TEXT,
+          execution_summary TEXT,
+          produced_artifacts_json TEXT NOT NULL DEFAULT '[]',
+          decision_options_json TEXT NOT NULL DEFAULT '[]',
+          chosen_option_id TEXT,
+          chosen_summary TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (project_id, action_id)
+        );
+        INSERT INTO loom_actions_v2 (
+          project_id, action_id, action_kind, status, title, short_label, owner_principal,
+          reasoning_view_json, compiled_anchor_ids_json, compiled_inference_ids_json,
+          compiled_rule_ids_json, evidence_version_ids_json, conflict_slot_key, thread_key,
+          fingerprint, cycle_run_id, stale_needs_refresh, stale_reason, approval_hash,
+          ai_draft_text, draft_text, dispatch_preview_json, decision_options_json,
+          chosen_option_id, chosen_summary, created_at, updated_at
+        )
+        SELECT
+          project_id, action_id, action_kind, status, title, short_label, owner_principal,
+          reasoning_view_json, compiled_anchor_ids_json, compiled_inference_ids_json,
+          compiled_rule_ids_json, evidence_version_ids_json, conflict_slot_key, thread_key,
+          fingerprint, cycle_run_id, stale_needs_refresh, stale_reason, approval_hash,
+          ai_draft_text, draft_text, dispatch_preview_json, decision_options_json,
+          chosen_option_id, chosen_summary, created_at, updated_at
+        FROM loom_actions;
+        DROP TABLE loom_actions;
+        ALTER TABLE loom_actions_v2 RENAME TO loom_actions;
+        CREATE INDEX IF NOT EXISTS idx_loom_actions_status ON loom_actions(project_id, status, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_loom_actions_fp ON loom_actions(project_id, fingerprint);
+        UPDATE loom_meta SET schema_version = ${LOOM_SCHEMA_VERSION}, updated_at = '${now}' WHERE project_id = '${projectId.replace(/'/g, "''")}';
+        COMMIT;
+      `);
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK;");
+      } catch {
+        // ignore
+      }
+      throw err;
+    } finally {
+      db.exec(`PRAGMA foreign_keys = ON;`);
+    }
+  }
 }
 
 export function runImmediateTx<T>(db: DatabaseSync, fn: () => T): T {

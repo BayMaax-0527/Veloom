@@ -138,6 +138,7 @@ export class VeloomDatabase {
         pinned INTEGER NOT NULL DEFAULT 0,
         archived INTEGER NOT NULL DEFAULT 0,
         loom_reference_enabled INTEGER NOT NULL DEFAULT 0,
+        linked_action_id TEXT,
         sort_order INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -245,6 +246,9 @@ export class VeloomDatabase {
     if (!colNames.has("archived")) this.db.exec("ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;");
     if (!colNames.has("loom_reference_enabled")) {
       this.db.exec("ALTER TABLE sessions ADD COLUMN loom_reference_enabled INTEGER NOT NULL DEFAULT 0;");
+    }
+    if (!colNames.has("linked_action_id")) {
+      this.db.exec("ALTER TABLE sessions ADD COLUMN linked_action_id TEXT;");
     }
     if (!colNames.has("sort_order")) {
       this.db.exec("ALTER TABLE sessions ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;");
@@ -385,6 +389,7 @@ export class VeloomDatabase {
       pinned: Boolean(Number(r.pinned ?? 0)),
       archived: Boolean(Number(r.archived ?? 0)),
       loomReferenceEnabled: Boolean(Number(r.loom_reference_enabled ?? 0)),
+      linkedActionId: r.linked_action_id ? String(r.linked_action_id) : null,
       sortOrder: Number(r.sort_order ?? 0),
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
@@ -453,7 +458,7 @@ export class VeloomDatabase {
       const rows = this.db
         .prepare(
           `SELECT id, project_id, provider_id, model_id, thought_level, acp_session_id, title,
-                  group_id, pinned, archived, loom_reference_enabled, sort_order, created_at, updated_at
+                  group_id, pinned, archived, loom_reference_enabled, linked_action_id, sort_order, created_at, updated_at
            FROM sessions WHERE project_id = ? ORDER BY sort_order ASC, updated_at DESC`
         )
         .all(projectId) as Array<Record<string, unknown>>;
@@ -464,7 +469,7 @@ export class VeloomDatabase {
     const rows = this.db
       .prepare(
         `SELECT DISTINCT s.id, s.project_id, s.provider_id, s.model_id, s.thought_level, s.acp_session_id, s.title,
-                s.group_id, s.pinned, s.archived, s.loom_reference_enabled, s.sort_order, s.created_at, s.updated_at
+                s.group_id, s.pinned, s.archived, s.loom_reference_enabled, s.linked_action_id, s.sort_order, s.created_at, s.updated_at
          FROM sessions s
          LEFT JOIN messages m ON m.session_id = s.id
          WHERE s.project_id = ? AND (s.title LIKE ? OR m.content LIKE ?)
@@ -478,7 +483,7 @@ export class VeloomDatabase {
     const r = this.db
       .prepare(
         `SELECT id, project_id, provider_id, model_id, thought_level, acp_session_id, title,
-                group_id, pinned, archived, loom_reference_enabled, sort_order, created_at, updated_at
+                group_id, pinned, archived, loom_reference_enabled, linked_action_id, sort_order, created_at, updated_at
          FROM sessions WHERE id = ?`
       )
       .get(sessionId) as Record<string, unknown> | undefined;
@@ -632,6 +637,7 @@ export class VeloomDatabase {
       modelId?: string | null;
       thoughtLevel?: string | null;
       loomReferenceEnabled?: boolean;
+      linkedActionId?: string | null;
       resetAcp?: boolean;
     }
   ): SessionRecord {
@@ -645,13 +651,15 @@ export class VeloomDatabase {
       patch.thoughtLevel !== undefined ? patch.thoughtLevel : providerChanged ? null : current.thoughtLevel;
     const nextLoomRef =
       patch.loomReferenceEnabled !== undefined ? patch.loomReferenceEnabled : Boolean(current.loomReferenceEnabled);
+    const nextLinkedActionId =
+      patch.linkedActionId !== undefined ? patch.linkedActionId : current.linkedActionId ?? null;
     const nextAcpId = providerChanged || patch.resetAcp ? null : current.acpSessionId;
 
     this.db
       .prepare(
-        "UPDATE sessions SET provider_id = ?, model_id = ?, thought_level = ?, loom_reference_enabled = ?, acp_session_id = ?, updated_at = ? WHERE id = ?"
+        "UPDATE sessions SET provider_id = ?, model_id = ?, thought_level = ?, loom_reference_enabled = ?, linked_action_id = ?, acp_session_id = ?, updated_at = ? WHERE id = ?"
       )
-      .run(nextProvider, nextModel, nextThought, nextLoomRef ? 1 : 0, nextAcpId, now, sessionId);
+      .run(nextProvider, nextModel, nextThought, nextLoomRef ? 1 : 0, nextLinkedActionId, nextAcpId, now, sessionId);
     return this.getSession(sessionId)!;
   }
 

@@ -233,6 +233,15 @@
   color: #34d399;
 }
 
+.lv2-badge.kind-plan {
+  background: rgba(37, 99, 235, 0.10);
+  border-color: rgba(37, 99, 235, 0.25);
+  color: #2563eb;
+}
+[data-theme="dark"] .lv2-badge.kind-plan {
+  color: #60a5fa;
+}
+
 .lv2-badge.kind-todo {
   background: var(--vl-accent-blue-soft);
   border-color: rgba(65, 118, 230, 0.24);
@@ -984,8 +993,121 @@
   color: var(--vl-ink);
 }
 
+/* ── Patch Revision Diff & Execution Plan Surfaces ── */
+.lv2-diff-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: var(--vl-radius-sm);
+  border: 0.5px solid var(--vl-border-l2);
+  background: var(--vl-bg);
+  padding: 10px 12px;
+}
+
+.lv2-diff-block {
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.lv2-diff-block.is-old {
+  background: rgba(239, 68, 68, 0.08);
+  border: 0.5px solid rgba(239, 68, 68, 0.22);
+  color: var(--vl-ink);
+}
+
+.lv2-diff-block.is-new {
+  background: rgba(16, 185, 129, 0.09);
+  border: 0.5px solid rgba(16, 185, 129, 0.24);
+  color: var(--vl-ink);
+}
+
+.lv2-diff-tag {
+  display: inline-block;
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 600;
+  margin-bottom: 4px;
+  color: var(--vl-muted);
+}
+
+.lv2-plan-deliverables {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lv2-plan-deliverable-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 0.9fr) minmax(200px, 1.4fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.lv2-select {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--vl-radius-sm);
+  border: 0.5px solid var(--vl-border-l3);
+  background: var(--vl-input-major);
+  color: var(--vl-ink);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.lv2-select:focus {
+  border-color: var(--vl-accent-blue);
+}
+
+.lv2-artifact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lv2-artifact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: var(--vl-radius-sm);
+  border: 0.5px solid var(--vl-border-l2);
+  background: var(--vl-bg);
+}
+
+.lv2-artifact-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--vl-ink);
+}
+
+.lv2-artifact-path {
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lv2-artifact-size {
+  font-size: 11.5px;
+  color: var(--vl-muted);
+  flex-shrink: 0;
+}
+
 @media (max-width: 960px) {
   .lv2-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .lv2-plan-deliverable-row {
     grid-template-columns: 1fr;
   }
   .lv2-inspector {

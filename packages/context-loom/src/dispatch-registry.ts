@@ -13,6 +13,7 @@ import {
   resolveProjectPath,
   saveEditableText,
 } from "../../shared/src/project-files.js";
+import { applyTextReplacement } from "../../shared/src/text-drafts.js";
 import { LoomGuardrailError, sha256Hex } from "./guardrails.js";
 import type { LoomKernel } from "./kernel.js";
 
@@ -63,9 +64,16 @@ export function buildAvailableDispatchChannels(params: {
   const channels: LoomAvailableDispatchChannel[] = [
     {
       adapterKind: "local_workspace",
+      channelLabel: "本地文档局部修订",
+      actionName: "patch_file",
+      description: "对已有空间文本/Markdown 做局部精确修订（展示红绿 Diff，不覆写整篇）",
+      requiredParams: ["relativePath", "originalText", "replacement"],
+    },
+    {
+      adapterKind: "local_workspace",
       channelLabel: "本地空间文档",
       actionName: "write_file",
-      description: "将修订后的 Markdown、文本或思维导图原子落盘到本空间指定相对路径",
+      description: "新建简短 Markdown 或纯文本文件到本空间指定相对路径（复杂长文/代码/办公文件请改用 plan）",
       requiredParams: ["relativePath", "content"],
     },
   ];
@@ -280,9 +288,45 @@ export class DispatchRegistry {
     if (!relPath) {
       throw new LoomGuardrailError("MISSING_TARGET_PATH", "本地空间落盘缺少目标文件路径");
     }
-    const content = action.draftText ?? String(preview.payload.content ?? "");
     const absPath = await resolveProjectPath(context.projectRoot, relPath, true);
 
+    if (preview.actionName === "patch_file") {
+      const originalText = String(preview.payload.originalText ?? "");
+      const replacement = action.draftText ?? String(preview.payload.replacement ?? "");
+      if (!originalText) {
+        throw new LoomGuardrailError("MISSING_PATCH_ORIGINAL", "局部修订缺少原文片段（originalText）");
+      }
+      const existing = await readEditableText(absPath);
+      const expectedRev =
+        typeof preview.payload.expectedRevision === "string" && preview.payload.expectedRevision
+          ? preview.payload.expectedRevision
+          : existing.revision;
+      let patched: string;
+      try {
+        patched = applyTextReplacement(existing.content, originalText, replacement);
+      } catch (err) {
+        throw new LoomGuardrailError(
+          "PATCH_ORIGINAL_MISMATCH",
+          err instanceof Error ? err.message : "局部修订原文无法唯一匹配当前文档内容"
+        );
+      }
+      const writtenRevision = await saveEditableText(context.projectRoot, absPath, patched, expectedRev);
+      context.onWorkspaceFileWritten?.(absPath);
+      const receiptId = `local-patch:${writtenRevision.slice(0, 16)}`;
+      return kernel.completeDispatchAttempt({
+        attemptId: attempt.attemptId,
+        outcome: "dispatched",
+        receiptId,
+        receiptPayload: {
+          mode: "patch_file",
+          relativePath: relPath,
+          revision: writtenRevision,
+          sha256: sha256Hex(patched),
+        },
+      });
+    }
+
+    const content = action.draftText ?? String(preview.payload.content ?? "");
     let writtenRevision: string;
     try {
       const existing = await readEditableText(absPath);

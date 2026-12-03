@@ -125,7 +125,7 @@ const EDGE_KINDS = [
   "governed_by",
 ] as const satisfies readonly LoomEdgeKind[];
 const INF_KINDS = ["conclusion", "conflict", "risk", "hypothesis"] as const satisfies readonly LoomInferenceKind[];
-const ACTION_KINDS = ["decision", "draft", "todo"] as const satisfies readonly LoomActionKind[];
+const ACTION_KINDS = ["decision", "draft", "plan", "todo"] as const satisfies readonly LoomActionKind[];
 const RULE_STRENGTHS = ["hard", "soft"] as const satisfies readonly LoomRuleStrength[];
 
 export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
@@ -404,8 +404,9 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
   },
   loom_submit_action: {
     name: "loom_submit_action",
-    title: "Submit Todo, Decision Proposal, or Pre-built Draft",
-    description: "Submit a high-signal decision proposal, pre-built draft, or todo into the foreground Todo Hub (enforces Already-Handled gate, conflict blocking, owner accountability, and cycle cap; zero direct external send).",
+    title: "Submit Decision Proposal, Pre-built Draft, Execution Plan, or Todo",
+    description:
+      "Submit a high-signal decision, lightweight pre-built draft (message/email/single short text/patch_file), structured execution plan (code, PPT/Word/Excel/PDF, images, >=2 files, or heavy docs), or manual todo into the foreground Todo Hub.",
     zodShape: {
       actionKind: z.enum(ACTION_KINDS),
       title: z.string(),
@@ -429,6 +430,42 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
       threadLastActorIsOwner: z.boolean().optional(),
       fingerprint: z.string(),
       aiDraftText: z.string().optional(),
+      dispatchPreview: z
+        .object({
+          adapterKind: z.enum(["local_workspace", "generic_mcp", "declared_cli", "manual_copy"]),
+          channelLabel: z.string(),
+          targetLabel: z.string(),
+          actionName: z.string(),
+          payload: z.record(z.string(), z.unknown()),
+          readableFields: z.array(z.object({ label: z.string(), value: z.string() })),
+          pluginId: z.string().optional(),
+          serverName: z.string().optional(),
+          toolName: z.string().optional(),
+        })
+        .optional(),
+      executionPlan: z
+        .object({
+          category: z.enum(["code", "office", "document", "media", "multi_step"]),
+          summary: z.string(),
+          deliverables: z.array(
+            z.object({
+              path: z.string(),
+              description: z.string(),
+              format: z.string().optional(),
+            })
+          ),
+          steps: z.array(z.string()),
+          expectedTools: z.array(z.string()).optional(),
+          acceptanceCriteria: z.array(z.string()).optional(),
+          followUpHint: z
+            .object({
+              channelLabel: z.string().optional(),
+              targetLabel: z.string().optional(),
+            })
+            .nullable()
+            .optional(),
+        })
+        .optional(),
       decisionOptions: z.array(z.object({
         optionId: z.string(),
         label: z.string(),
@@ -454,6 +491,8 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
         threadLastActorIsOwner: { type: "boolean" },
         fingerprint: { type: "string" },
         aiDraftText: { type: "string" },
+        dispatchPreview: { type: "object" },
+        executionPlan: { type: "object" },
         decisionOptions: { type: "array", items: { type: "object" } },
       },
       required: ["actionKind", "title", "ownerPrincipal", "reasoningView", "compiledAnchorIds", "compiledInferenceIds", "evidenceVersionIds", "fingerprint"],
@@ -606,6 +645,14 @@ export function executeLoomPrimitive(
         threadLastActorIsOwner: args.threadLastActorIsOwner === true,
         fingerprint: String(args.fingerprint ?? ""),
         aiDraftText: typeof args.aiDraftText === "string" ? args.aiDraftText : null,
+        dispatchPreview:
+          args.dispatchPreview && typeof args.dispatchPreview === "object"
+            ? (args.dispatchPreview as Parameters<LoomKernel["submitAction"]>[0]["dispatchPreview"])
+            : null,
+        executionPlan:
+          args.executionPlan && typeof args.executionPlan === "object"
+            ? (args.executionPlan as Parameters<LoomKernel["submitAction"]>[0]["executionPlan"])
+            : null,
         decisionOptions: Array.isArray(args.decisionOptions) ? (args.decisionOptions as Parameters<LoomKernel["submitAction"]>[0]["decisionOptions"]) : undefined,
         cycleRunId: ctx.cycleRunId,
       });
