@@ -435,6 +435,30 @@ export function TodoReviewHubView({
   if (!action) {
     return (
       <div className="lv2-page">
+        <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办工作台">
+          <div className="vl-catalog-start">
+            <div className="vl-capsule-pill vl-capsule-identity">
+              <CheckCircle2 size={15} />
+              <span className="vl-capsule-title">决策待办</span>
+              <span className="vl-capsule-count">0 项待处理</span>
+            </div>
+          </div>
+          <div className="vl-catalog-actions">
+            <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onOpenLoomPanorama}>
+              <Compass size={15} />
+              <span>前往脉络</span>
+            </button>
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-primary"
+              disabled={runningCycle}
+              onClick={() => void onRunFastCycle()}
+            >
+              <Sparkles size={15} />
+              <span>{runningCycle ? "正在检查更新…" : "立即检查更新"}</span>
+            </button>
+          </div>
+        </div>
         {cycleFeedback && (
           <div style={{ padding: "12px 20px 0", flexShrink: 0 }}>
             <div className={cycleFeedback.tone === "error" ? "lv2-callout danger" : "lv2-toast"} role="status">
@@ -759,33 +783,38 @@ export function TodoReviewHubView({
 
   return (
     <div className="lv2-page">
-      <header className="lv2-topbar">
-        <div className="lv2-topbar-left">
-          <span className={`lv2-badge kind-${action.actionKind}`}>{KIND_LABEL[action.actionKind]}</span>
-          <span
-            className={`lv2-badge ${
-              action.status === "unknown"
-                ? "tone-danger"
-                : action.status === "awaiting_review" || isClosed
-                ? "tone-success"
-                : "tone-blue"
-            }`}
-          >
-            {STATUS_LABEL[action.status]}
-          </span>
-          <span className="lv2-meta-time">更新于 {formatShortTime(action.updatedAt)}</span>
+      <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办操作">
+        <div className="vl-catalog-start">
+          <div className="vl-capsule-pill vl-capsule-identity">
+            <span className={`lv2-kind-dot kind-${action.actionKind}`} aria-hidden="true" />
+            <span className="vl-capsule-title">{KIND_LABEL[action.actionKind]}</span>
+            <span
+              className={`vl-capsule-count ${
+                action.status === "unknown"
+                  ? "lv2-status-tone-danger"
+                  : action.status === "awaiting_review" || isClosed
+                  ? "lv2-status-tone-success"
+                  : action.status === "executing"
+                  ? "lv2-status-tone-blue"
+                  : ""
+              }`}
+            >
+              {STATUS_LABEL[action.status]}
+            </span>
+            <span className="vl-capsule-count">· 更新于 {formatShortTime(action.updatedAt)}</span>
+          </div>
         </div>
-        <div className="lv2-topbar-actions">
+        <div className="vl-catalog-actions">
           <button
             type="button"
-            className="lv2-btn pill"
+            className="vl-capsule-pill vl-capsule-neutral"
             onClick={() => onInspectStarMap(action.actionId)}
           >
-            <Compass size={13} />
-            查看来龙去脉
+            <Compass size={15} />
+            <span>查看来龙去脉</span>
           </button>
         </div>
-      </header>
+      </div>
 
       <div className="lv2-scroll-body">
         <div className="lv2-center-column">

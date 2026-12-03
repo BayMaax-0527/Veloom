@@ -206,16 +206,64 @@ function ScheduleWorkspace({
         if (hasPanel && event.key === "Escape" && !event.defaultPrevented && !(event.target instanceof HTMLSelectElement)) closePanel();
       }}>
         <div className="schedule-list-pane">
-          <div className="schedule-toolbar">
-            <h2 ref={heading} tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">{title}</h2>
-            {!history && <div className="vl-capsule-view schedule-filters" role="group" aria-label="任务状态">
-              {Object.entries(FILTERS).map(([key, label]) => <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key as StatusFilter)}>{label}</button>)}
-            </div>}
-            <label className="vl-capsule-search schedule-search">
-              <Search size={14} aria-hidden="true" /><input type="search" aria-label={history ? "搜索运行记录" : "搜索任务"} placeholder={history ? "搜索运行记录" : "搜索任务"} value={search} onChange={(event) => setSearch(event.target.value)} />
-            </label>
-            <button type="button" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon schedule-refresh" aria-label="刷新任务列表" title="刷新任务列表" onClick={() => void refresh()}><RefreshCw size={14} /></button>
-            <button type="button" className="vl-capsule-pill vl-capsule-primary schedule-new" onClick={openNew}><Plus size={15} />新建</button>
+          <div className="vl-catalog-toolbar schedule-toolbar" role="toolbar" aria-label={title}>
+            <div className="vl-catalog-start">
+              <h2 ref={heading} tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
+                {history ? <History size={15} /> : <CalendarClock size={15} />}
+                <span className="vl-capsule-title">{title}</span>
+                <span className="vl-capsule-count">{(history ? visibleRuns : visibleTasks).length} 项</span>
+              </h2>
+              {!history && (
+                <div className="vl-capsule-view schedule-filters" role="group" aria-label="任务状态">
+                  {Object.entries(FILTERS).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className="vl-capsule-tab"
+                      aria-pressed={filter === key}
+                      onClick={() => setFilter(key as StatusFilter)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="vl-catalog-actions">
+              <div className="vl-capsule-search schedule-search">
+                <Search size={15} className="vl-capsule-search-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label={history ? "搜索运行记录" : "搜索任务"}
+                  placeholder={history ? "搜索运行记录" : "搜索任务"}
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+                {search && (
+                  <button
+                    type="button"
+                    className="vl-capsule-search-clear"
+                    aria-label="清空搜索"
+                    onClick={() => setSearch("")}
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon schedule-refresh"
+                aria-label="刷新任务列表"
+                title="刷新任务列表"
+                onClick={() => void refresh()}
+              >
+                <RefreshCw size={15} />
+              </button>
+              <button type="button" className="vl-capsule-pill vl-capsule-primary schedule-new" onClick={openNew}>
+                <Plus size={15} />
+                <span>新建</span>
+              </button>
+            </div>
           </div>
           {loadError && <div className="schedule-alert schedule-error" role="alert"><span>加载失败 · {loadError}</span><button type="button" className="schedule-text-action" onClick={() => void refresh()}>重试</button></div>}
           <div className="schedule-list-scroll">

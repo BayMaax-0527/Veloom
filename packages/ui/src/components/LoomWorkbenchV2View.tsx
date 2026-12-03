@@ -517,64 +517,66 @@ export function LoomWorkbenchV2View({
 
   return (
     <div className="lv2-page">
-      {/* Top Calibration Bar */}
-      <header className="lv2-topbar">
-        <div className="lv2-topbar-left">
-          <div className="lv2-capsule-tabs" role="tablist" aria-label="脉络工作台视图">
+      {/* Unified Space-style Capsule Toolbar */}
+      <div className="vl-catalog-toolbar" role="toolbar" aria-label="空间脉络">
+        <div className="vl-catalog-start">
+          <div className="vl-capsule-view" role="tablist" aria-label="脉络工作台视图">
             <button
               type="button"
               role="tab"
+              className="vl-capsule-tab"
               aria-selected={subView === "graph"}
               onClick={() => onSubViewChange("graph")}
             >
               <Compass size={14} />
-              脉络星图
+              <span>脉络星图</span>
             </button>
             <button
               type="button"
               role="tab"
+              className="vl-capsule-tab"
               aria-selected={subView === "situation"}
               onClick={() => onSubViewChange("situation")}
             >
               <SlidersHorizontal size={14} />
-              规则与来源
+              <span>规则与来源</span>
             </button>
           </div>
         </div>
 
-        <div className="lv2-topbar-actions">
+        <div className="vl-catalog-actions">
           <button
             type="button"
-            className="lv2-btn pill"
+            className="vl-capsule-pill vl-capsule-neutral"
             disabled={busy || runningCycle}
             onClick={() => void handleMigrateLegacy()}
             title="从旧版脉络目录无损导入 Markdown 笔记"
           >
-            <FolderInput size={13} />
-            导入旧脉络
+            <FolderInput size={14} />
+            <span>导入旧脉络</span>
           </button>
           <button
             type="button"
-            className="lv2-btn pill"
+            className="vl-capsule-pill vl-capsule-neutral"
             disabled={busy || runningCycle}
             onClick={() => void onRunSlowGardener()}
             title="清理长期未活跃内容、合并重复文档，并从近期审阅记录中提炼习惯"
           >
-            <Wand2 size={13} />
-            整理归档
+            <Wand2 size={14} />
+            <span>整理归档</span>
           </button>
           <button
             type="button"
-            className="lv2-btn pill primary"
+            className="vl-capsule-pill vl-capsule-primary"
             disabled={busy || runningCycle}
             onClick={() => void onRunFastCycle()}
             title="扫描最新对话、文件与已启用外部来源，更新脉络并生成待办"
           >
-            <Sparkles size={13} />
-            {runningCycle ? "正在更新…" : "立即更新"}
+            <Sparkles size={14} />
+            <span>{runningCycle ? "正在更新…" : "立即更新"}</span>
           </button>
         </div>
-      </header>
+      </div>
 
       {(cycleFeedback || notice || error) && (
         <div style={{ padding: "10px 20px 0", flexShrink: 0, display: "flex", flexDirection: "column", gap: 8 }}>

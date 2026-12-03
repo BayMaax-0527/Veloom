@@ -3,6 +3,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   Blocks,
   CalendarPlus,
@@ -1009,9 +1010,9 @@ export function PluginsWorkbenchView({
   // Shared top-right toolbar (used on both Market Home & Expanded Category View)
   function renderMarketplaceToolbar() {
     return (
-      <div className="vl-mp-header-actions">
-        <div className="vl-mp-search">
-          <Search size={14} />
+      <div className="vl-catalog-actions">
+        <div className="vl-capsule-search">
+          <Search size={15} className="vl-capsule-search-icon" />
           <input
             type="text"
             value={marketSearch}
@@ -1020,15 +1021,15 @@ export function PluginsWorkbenchView({
             aria-label="搜索插件"
           />
           {marketSearch && (
-            <button type="button" className="vl-input-clear" aria-label="清除插件搜索" onClick={() => handleMarketSearchChange("")}>
-              <X size={12} />
+            <button type="button" className="vl-capsule-search-clear" aria-label="清除插件搜索" onClick={() => handleMarketSearchChange("")}>
+              <X size={13} />
             </button>
           )}
         </div>
 
         <button
           type="button"
-          className="vl-icon-button"
+          className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
           title="刷新全部市场目录"
           aria-label="刷新插件市场"
           disabled={loadingCatalog}
@@ -1039,7 +1040,7 @@ export function PluginsWorkbenchView({
 
         <button
           type="button"
-          className="vl-icon-button"
+          className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
           title="管理市场源与刷新状态"
           aria-label="管理市场源"
           onClick={() => void handleOpenSourceManager()}
@@ -1049,9 +1050,9 @@ export function PluginsWorkbenchView({
 
         <ActionMenu
           trigger={
-            <button type="button" className="vl-mp-add-btn">
+            <button type="button" className="vl-capsule-pill vl-capsule-primary">
               <span>添加</span>
-              <ChevronDown size={13} />
+              <ChevronDown size={14} />
             </button>
           }
         >
@@ -1337,43 +1338,36 @@ export function PluginsWorkbenchView({
           MODE 1: MARKETPLACE (Home Top-6 per Category -> Expanded Category Infinite Scroll)
           ========================================================= */}
       {activeView.kind === "marketplace" && (
-        <div className="vl-plugins-container">
-          {expandedCategory ? (
-            <>
-              <div className="vl-market-sticky">
-              <nav className="vl-detail-breadcrumb" aria-label="返回插件市场">
+        <>
+          <div className="vl-catalog-toolbar" role="toolbar" aria-label={expandedCategory ?? "插件市场"}>
+            <div className="vl-catalog-start">
+              {expandedCategory && (
                 <button
                   type="button"
-                  className="vl-breadcrumb-link"
+                  className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+                  title="返回插件市场"
+                  aria-label="返回插件市场"
                   onClick={() => {
                     if (query) handleMarketSearchChange("");
                     onSelectView({ kind: "marketplace", category: null });
                   }}
                 >
-                  ← 返回插件市场
+                  <ArrowLeft size={15} />
                 </button>
-              </nav>
+              )}
+              <h1 tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
+                <Blocks size={15} />
+                <span className="vl-capsule-title">{expandedCategory ?? "插件市场"}</span>
+              </h1>
+            </div>
+            {renderMarketplaceToolbar()}
+          </div>
 
-              <header className="vl-mp-header vl-mp-category-header">
-                <div className="vl-mp-header-left">
-                  <h1 tabIndex={-1}>{expandedCategory}</h1>
-
-                </div>
-                {renderMarketplaceToolbar()}
-              </header>
-              </div>
-              {renderResults()}
-            </>
-          ) : (
-            <>
-              {/* Marketplace Home View: Clean Category Sections with Top-6 by Popularity */}
-              <header className="vl-mp-header vl-market-sticky">
-                <div className="vl-mp-header-left">
-                  <h1>插件市场</h1>
-
-                </div>
-                {renderMarketplaceToolbar()}
-              </header>
+          <div className="vl-plugins-container">
+            {expandedCategory ? (
+              renderResults()
+            ) : (
+              <>
 
               {/* Market Switcher Capsule Row: only render when multiple sources or host-scoped filters exist */}
               {(availableSources.length > 1 || (catalog?.items ?? []).some((item) => item.engineScope !== "all")) && (
@@ -1530,35 +1524,51 @@ export function PluginsWorkbenchView({
                   })}
                 </div>
               )}
-            </>
-          )}
-        </div>
+              </>
+            )}
+          </div>
+        </>
       )}
 
       {/* =========================================================
           MODE 2: SKILLS DIRECTORY
           ========================================================= */}
       {activeView.kind === "skills" && (
-        <div className="vl-plugins-container">
-          <header className="vl-mp-header">
-            <div className="vl-mp-header-left">
-              <h1>技能</h1>
-
+        <>
+          <div className="vl-catalog-toolbar" role="toolbar" aria-label="技能目录">
+            <div className="vl-catalog-start">
+              <h1 tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
+                <Sparkles size={15} />
+                <span className="vl-capsule-title">技能</span>
+                <span className="vl-capsule-count">{skills.length} 项</span>
+              </h1>
             </div>
-            <div className="vl-mp-header-actions">
-              <div className="vl-mp-search">
-                <Search size={14} />
+            <div className="vl-catalog-actions">
+              <div className="vl-capsule-search">
+                <Search size={15} className="vl-capsule-search-icon" />
                 <input
                   type="text"
                   value={skillSearch}
                   onChange={(e) => setSkillSearch(e.target.value)}
-                  aria-label="搜索技能" placeholder="搜索技能"
+                  aria-label="搜索技能"
+                  placeholder="搜索技能"
                 />
+                {skillSearch && (
+                  <button
+                    type="button"
+                    className="vl-capsule-search-clear"
+                    aria-label="清除技能搜索"
+                    onClick={() => setSkillSearch("")}
+                  >
+                    <X size={13} />
+                  </button>
+                )}
               </div>
               <button
                 type="button"
-                className="vl-mp-add-btn"
-                disabled={busyKeys.has("import-skill")} onClick={() => void runAction("import-skill", async () => {
+                className="vl-capsule-pill vl-capsule-primary"
+                disabled={busyKeys.has("import-skill")}
+                onClick={() => void runAction("import-skill", async () => {
                   const res = await window.veloom.extensions.importSkillFolder();
                   if (res.ok) {
                     await onReloadExtensions();
@@ -1568,11 +1578,13 @@ export function PluginsWorkbenchView({
                   }
                 })}
               >
-                <FolderPlus size={14} />
+                <FolderPlus size={15} />
                 <span>导入技能</span>
               </button>
             </div>
-          </header>
+          </div>
+
+          <div className="vl-plugins-container">
 
           {groupedSkills.length === 0 ? (
             <div className="vl-mp-empty">
@@ -1612,14 +1624,33 @@ export function PluginsWorkbenchView({
               ))}
             </div>
           )}
-        </div>
+          </div>
+        </>
       )}
 
       {/* =========================================================
           MODE 3: PLUGIN DETAIL VIEW
           ========================================================= */}
       {activeView.kind === "detail" && activeDetail && (
-        <div className="vl-plugins-container vl-plugin-detail-container">
+        <>
+          <div className="vl-catalog-toolbar" role="toolbar" aria-label="插件详情">
+            <div className="vl-catalog-start">
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral"
+                onClick={() => onSelectView(returnView.current)}
+              >
+                <ArrowLeft size={15} />
+                <span>
+                  {returnView.current.kind === "marketplace" && returnView.current.category
+                    ? returnView.current.category
+                    : "返回插件市场"}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div className="vl-plugins-container vl-plugin-detail-container">
           {(() => {
             const isInstalled = activeDetail.kind === "installed";
             const entry = activeDetail.entry;
@@ -1652,16 +1683,6 @@ export function PluginsWorkbenchView({
 
             return (
               <>
-                {/* Back Bar (avoiding duplicate breadcrumb with window chrome) */}
-                <nav className="vl-detail-breadcrumb" aria-label="返回插件市场">
-                  <button
-                    type="button"
-                    className="vl-breadcrumb-link"
-                    onClick={() => onSelectView(returnView.current)}
-                  >
-                    ← {returnView.current.kind === "marketplace" && returnView.current.category ? returnView.current.category : "返回插件市场"}
-                  </button>
-                </nav>
 
                 {/* Hero Row with In-Place Primary Action State Machine */}
                 <header className="vl-detail-hero">
@@ -2201,7 +2222,8 @@ export function PluginsWorkbenchView({
               </>
             );
           })()}
-        </div>
+          </div>
+        </>
       )}
 
       {activeView.kind === "detail" && !activeDetail && (

@@ -9732,6 +9732,14 @@ textarea {
   min-width: 0;
   max-width: 420px;
   padding-inline: 14px;
+  margin: 0;
+  font-size: var(--vl-capsule-font-size);
+  line-height: var(--vl-capsule-line-height);
+  font-weight: 500;
+}
+
+.vl-capsule-identity:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .vl-capsule-identity > svg {
@@ -9860,6 +9868,33 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .vl-capsule-view-btn[aria-pressed="true"] {
   background: var(--vl-hover);
   color: var(--vl-icon-active);
+}
+
+.vl-capsule-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 14px;
+  corner-shape: round;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--vl-ink-2);
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.vl-capsule-tab:hover {
+  color: var(--vl-ink);
+}
+
+.vl-capsule-tab[aria-pressed="true"],
+.vl-capsule-tab[aria-selected="true"] {
+  background: var(--vl-hover-solid);
+  color: var(--vl-ink);
+  font-weight: 500;
 }
 
 .loom-dir-capsule {
@@ -11229,7 +11264,7 @@ button.vl-capsule-identity:hover:not(:disabled) {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  background: var(--vl-surface);
+  background: var(--vl-bg);
   position: relative;
 }
 
@@ -11261,12 +11296,12 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .vl-plugins-container {
   max-width: 960px;
   margin: 0 auto;
-  padding: 28px 36px 56px;
+  padding: 8px 36px 56px;
 }
 
 .vl-plugin-detail-container {
   max-width: 760px;
-  padding-top: 20px;
+  padding-top: 8px;
 }
 
 /* ── Marketplace Header (1:1 Codex Screenshot 2) ── */
@@ -11389,7 +11424,7 @@ button.vl-capsule-identity:hover:not(:disabled) {
   border-radius: 999px;
   border: var(--vl-border-width) solid rgba(34, 197, 94, 0.35);
   background: var(--vl-success-soft);
-  color: #15803d;
+  color: var(--vl-success-ink);
   font-size: 12.5px;
   font-weight: 550;
   cursor: pointer;
