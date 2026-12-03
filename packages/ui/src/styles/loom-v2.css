@@ -25,13 +25,13 @@
   pointer-events: none;
 }
 
-/* ── Shared Sidebar Shell (Todo & Loom V2) ── */
+/* ── Shared Sidebar Shell (Todo & Loom V2 — aligned with Schedules/Plugins sidebars) ── */
 .lv2-sidebar {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: 12px 10px;
+  padding: 14px 12px 12px;
   gap: 10px;
   color: var(--vl-ink);
 }
@@ -52,12 +52,13 @@
 }
 
 .lv2-sidebar-title {
-  font-size: 13.5px;
+  font-size: 16px;
   font-weight: 600;
+  letter-spacing: -0.015em;
   color: var(--vl-ink);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
 }
 
 .lv2-sidebar-sub {
@@ -95,12 +96,18 @@
 
 .lv2-segmented button {
   height: 26px;
+  padding: 0 4px;
   border: none;
   border-radius: 6px;
   background: transparent;
   color: var(--vl-ink-2);
   font-size: 12px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   transition: background 140ms var(--vl-ease), color 140ms var(--vl-ease);
 }
@@ -216,30 +223,21 @@
 }
 
 .lv2-badge.kind-decision {
-  background: rgba(109, 74, 255, 0.10);
-  border-color: rgba(109, 74, 255, 0.24);
-  color: #6d4aff;
-}
-[data-theme="dark"] .lv2-badge.kind-decision {
-  color: #a992ff;
+  background: var(--vl-loom-decision-soft);
+  border-color: var(--vl-loom-decision-border);
+  color: var(--vl-loom-decision);
 }
 
 .lv2-badge.kind-draft {
-  background: rgba(16, 148, 105, 0.10);
-  border-color: rgba(16, 148, 105, 0.24);
-  color: #0f8a62;
-}
-[data-theme="dark"] .lv2-badge.kind-draft {
-  color: #34d399;
+  background: var(--vl-loom-draft-soft);
+  border-color: var(--vl-loom-draft-border);
+  color: var(--vl-loom-draft);
 }
 
 .lv2-badge.kind-plan {
-  background: rgba(37, 99, 235, 0.10);
-  border-color: rgba(37, 99, 235, 0.25);
-  color: #2563eb;
-}
-[data-theme="dark"] .lv2-badge.kind-plan {
-  color: #60a5fa;
+  background: var(--vl-loom-plan-soft);
+  border-color: var(--vl-loom-plan-border);
+  color: var(--vl-loom-plan);
 }
 
 .lv2-badge.kind-todo {
@@ -263,10 +261,7 @@
 .lv2-badge.tone-success {
   background: var(--vl-success-soft);
   border-color: rgba(34, 197, 94, 0.28);
-  color: #15803d;
-}
-[data-theme="dark"] .lv2-badge.tone-success {
-  color: #4ade80;
+  color: var(--vl-success-ink);
 }
 
 .lv2-badge.tone-blue {
@@ -291,8 +286,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 20px;
-  border-bottom: 0.5px solid var(--vl-border-l2);
+  padding: 12px 24px 10px;
+  border-bottom: 0.5px solid var(--vl-border-l1);
   background: var(--vl-bg);
   flex-shrink: 0;
   flex-wrap: wrap;
@@ -352,7 +347,8 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 20px 28px 36px;
+  padding: 16px 26px 32px;
+  container-type: inline-size;
 }
 
 .lv2-center-column {
@@ -360,7 +356,7 @@
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 /* ── Buttons ── */
@@ -422,6 +418,16 @@
   background: var(--vl-danger-soft);
 }
 
+.lv2-btn.danger-solid {
+  background: var(--vl-danger);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.lv2-btn.danger-solid:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+
 .lv2-btn.subtle {
   background: transparent;
   border-color: transparent;
@@ -434,9 +440,38 @@
 }
 
 .lv2-btn.sm {
-  height: 27px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 11px;
   font-size: 12px;
+}
+
+.lv2-btn.pill {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+
+.lv2-btn:focus-visible,
+.lv2-list-item:focus-visible,
+.lv2-option-card:focus-visible,
+.lv2-segmented button:focus-visible,
+.lv2-capsule-tabs button:focus-visible,
+.lv2-legend-chip:focus-visible,
+.lv2-role-pill:focus-visible,
+.lv2-collapsible-summary:focus-visible {
+  outline: 2px solid var(--vl-accent-blue);
+  outline-offset: 2px;
+}
+
+.lv2-input:focus-visible,
+.lv2-textarea:focus-visible,
+.lv2-select:focus-visible,
+.lv2-diff-textarea:focus-visible,
+.lv2-search-box:focus-within {
+  border-color: var(--vl-accent-blue);
+  box-shadow: 0 0 0 2px var(--vl-accent-blue-soft);
 }
 
 /* ── Cards & Callouts ── */
@@ -586,8 +621,6 @@
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--vl-ink-2);
-  border-left: 2px solid var(--vl-border-l3);
-  padding-left: 8px;
 }
 
 .lv2-textarea {
@@ -821,7 +854,8 @@
   height: 100%;
   border-radius: 999px;
   background: var(--vl-accent-blue);
-  transition: width 200ms var(--vl-ease);
+  transform-origin: left center;
+  transition: transform 200ms var(--vl-ease), opacity 200ms var(--vl-ease);
 }
 
 .lv2-quota-fill.is-high {
@@ -993,6 +1027,221 @@
   color: var(--vl-ink);
 }
 
+/* ── Compact Flat Thought-Chain Brief & New Todo Polish Primitives ── */
+.lv2-action-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lv2-page-h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.38;
+  color: var(--vl-ink);
+}
+
+.lv2-item-time,
+.lv2-meta-time {
+  font-size: 11.5px;
+  color: var(--vl-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lv2-brief {
+  padding: 11px 14px;
+  border-radius: var(--vl-radius-md);
+  background: var(--vl-subtle);
+  border: 0.5px solid var(--vl-border-l2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lv2-brief-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lv2-brief-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--vl-ink-2);
+}
+
+.lv2-brief-provenance {
+  font-size: 11.5px;
+  color: var(--vl-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lv2-brief-line {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--vl-ink);
+}
+
+.lv2-brief-sub {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--vl-ink-2);
+}
+
+.lv2-brief-check {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--vl-muted);
+}
+
+.lv2-brief-check summary {
+  cursor: pointer;
+  user-select: none;
+  font-weight: 500;
+  width: fit-content;
+}
+
+.lv2-brief-check p {
+  margin: 4px 0 0;
+  color: var(--vl-ink-2);
+  line-height: 1.5;
+}
+
+.lv2-title-cluster {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lv2-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lv2-mono-input {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.lv2-textarea-compact {
+  min-height: 96px;
+}
+
+.lv2-textarea-mini {
+  min-height: 62px;
+}
+
+.lv2-inline-select-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--vl-muted);
+}
+
+.lv2-callout-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.lv2-muted-icon {
+  flex-shrink: 0;
+  color: var(--vl-muted);
+}
+
+.lv2-muted-note {
+  font-size: 12px;
+  color: var(--vl-muted);
+}
+
+.lv2-exec-summary {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--vl-radius-sm);
+  background: var(--vl-subtle);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--vl-ink);
+  white-space: pre-wrap;
+}
+
+.lv2-collapsible-card {
+  padding: 0;
+}
+
+.lv2-collapsible-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 18px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--vl-ink);
+}
+
+.lv2-collapsible-summary::-webkit-details-marker {
+  display: none;
+}
+
+.lv2-collapsible-hint {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--vl-muted);
+}
+
+.lv2-collapsible-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 18px 16px;
+  border-top: 0.5px solid var(--vl-border-l2);
+  padding-top: 12px;
+}
+
+.lv2-secondary-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--vl-radius-md);
+  border: 0.5px solid var(--vl-border-l2);
+  background: var(--vl-subtle);
+}
+
+.lv2-secondary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lv2-inline-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--vl-radius-sm);
+  background: var(--vl-danger-soft);
+  border: 0.5px solid rgba(236, 19, 19, 0.24);
+  font-size: 12.5px;
+  color: var(--vl-ink);
+}
+
 /* ── Patch Revision Diff & Execution Plan Surfaces ── */
 .lv2-diff-box {
   display: flex;
@@ -1005,6 +1254,9 @@
 }
 
 .lv2-diff-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   border-radius: 6px;
   padding: 8px 10px;
   font-family: var(--mono);
@@ -1026,12 +1278,26 @@
   color: var(--vl-ink);
 }
 
+.lv2-diff-textarea {
+  width: 100%;
+  min-height: 64px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 0.5px solid rgba(16, 185, 129, 0.28);
+  background: var(--vl-input-major);
+  color: var(--vl-ink);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: vertical;
+  outline: none;
+}
+
 .lv2-diff-tag {
   display: inline-block;
   font-family: var(--sans);
   font-size: 11px;
   font-weight: 600;
-  margin-bottom: 4px;
   color: var(--vl-muted);
 }
 
@@ -1043,9 +1309,22 @@
 
 .lv2-plan-deliverable-row {
   display: grid;
-  grid-template-columns: minmax(160px, 0.9fr) minmax(200px, 1.4fr) auto;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.35fr) auto;
   gap: 8px;
   align-items: center;
+}
+
+.lv2-plan-deliverable-row > .lv2-input {
+  min-width: 0;
+}
+
+@container (max-width: 560px) {
+  .lv2-plan-deliverable-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .lv2-plan-deliverable-row > .lv2-input:first-child {
+    grid-column: 1 / -1;
+  }
 }
 
 .lv2-select {

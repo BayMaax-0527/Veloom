@@ -152,7 +152,7 @@ interface PluginsWorkbenchViewProps {
   activeLoom?: LoomProfile | null;
   onPickLoomDir?: () => Promise<boolean>;
   onRebuildLoomIndex?: () => Promise<boolean>;
-  confirmDisableLoom?: () => boolean;
+  confirmDisableLoom?: () => boolean | Promise<boolean>;
   onJumpToSchedules: () => void;
   onRunPromptInChat: (prompt: string) => void;
 }
@@ -601,7 +601,7 @@ export function PluginsWorkbenchView({
   }
 
   async function handleToggleEnabled(entry: InstalledPluginEntry, nextEnabled: boolean) {
-    if (entry.manifest?.id === "veloom.context-loom" && !nextEnabled && confirmDisableLoom && !confirmDisableLoom()) return;
+    if (entry.manifest?.id === "veloom.context-loom" && !nextEnabled && confirmDisableLoom && !(await confirmDisableLoom())) return;
     invalidateAuth(entry.key);
     if (entry.manifest) {
       await window.veloom.extensions.togglePlugin(entry.manifest.id, nextEnabled);
@@ -1479,9 +1479,20 @@ export function PluginsWorkbenchView({
               )}
 
               {loadingCatalog && !query && baseMarketItems.length === 0 ? (
-                <div className="vl-mp-empty">
-                  <Loader2 size={20} className="spin" />
-                  <span>正在拉取开放注册中心与已装官方 CLI 插件目录…</span>
+                <div className="vl-mp-skeleton-stage" role="status" aria-label="正在加载插件目录">
+                  <div className="vl-mp-skeleton-caption">正在同步开放注册中心与已装官方 CLI 插件目录…</div>
+                  <div className="vl-mp-skeleton-grid" aria-hidden="true">
+                    {Array.from({ length: 6 }).map((_, idx) => (
+                      <div key={idx} className="vl-mp-skeleton-card">
+                        <div className="vl-mp-skeleton-avatar" />
+                        <div className="vl-mp-skeleton-lines">
+                          <div className="vl-mp-skeleton-line is-title" />
+                          <div className="vl-mp-skeleton-line is-body" />
+                          <div className="vl-mp-skeleton-line is-short" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ) : marketSearch.trim() ? (
                 renderResults()

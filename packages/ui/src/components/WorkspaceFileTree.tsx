@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { createDefaultMindMap } from "../../../shared/src/mindmap.js";
 import type { FileEntry, PromptAttachment } from "../../../shared/src/types.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { FileActionMenu, FileMenuButton, type FileMenuAnchor, type FileMenuItem } from "./FileActionMenu.js";
 
 interface WorkspaceFileTreeProps {
@@ -430,7 +431,16 @@ export function WorkspaceFileTree({
   async function handleDeleteEntry(entry: FileEntry) {
     if (!projectRoot) return;
     const label = entry.isDirectory ? `文件夹「${entry.name}」及其内容` : `文件「${entry.name}」`;
-    if (!window.confirm(`确定将${label}移至废纸篓吗？`)) return;
+    if (
+      !(await confirmAction({
+        title: "移至废纸篓？",
+        description: `确定将${label}移至系统废纸篓吗？`,
+        confirmLabel: "移至废纸篓",
+        tone: "danger",
+      }))
+    ) {
+      return;
+    }
     try {
       const res = await window.veloom.files.deleteItem(entry.path, projectRoot);
       if (res.ok) {

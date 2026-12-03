@@ -65,8 +65,8 @@ import type {
 } from "../../shared/src/types.js";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette.js";
 import { Composer } from "./components/Composer.js";
+import { ConfirmDialogHost, confirmAction } from "./components/ConfirmDialog.js";
 import { ConversationSidebar } from "./components/ConversationSidebar.js";
-import { LOOM_OVERVIEW_PATH } from "./components/LoomSidebar.js";
 import {
   LoomSidebarV2,
   LoomWorkbenchV2View,
@@ -94,6 +94,8 @@ import { SettingsModal } from "./components/SettingsModal.js";
 import type { SettingsSection } from "./components/SettingsView.js";
 import { SpaceSidebar } from "./components/SpaceSidebar.js";
 import { SpaceView, type SpaceCategory } from "./components/SpaceView.js";
+
+const LOOM_OVERVIEW_PATH = "SUMMARY.md";
 
 type NavTab = "chat" | "todo" | "space" | "loom" | "schedules" | "plugins";
 
@@ -1462,21 +1464,26 @@ export function App() {
     await loadLoomData(reg.activeLoomId ?? undefined, LOOM_OVERVIEW_PATH);
   }
 
-  function confirmDiscardLoomDirty(): boolean {
+  async function confirmDiscardLoomDirty(): Promise<boolean> {
     if (!loomDirtyRef.current) return true;
-    const ok = window.confirm("当前脉络文档有未保存的修改，确定放弃并切换吗？");
+    const ok = await confirmAction({
+      title: "放弃未保存的修改？",
+      description: "当前脉络文档有尚未保存的更改，切换后会丢失这些改动。",
+      confirmLabel: "放弃并切换",
+      tone: "danger",
+    });
     if (ok) loomDirtyRef.current = false;
     return ok;
   }
 
   async function handleSelectLoomFile(relPath: string, mode: MarkdownEditorMode = "preview") {
-    if (loomSelection.current?.loomId !== activeLoomProfile?.id || !confirmDiscardLoomDirty()) return;
+    if (loomSelection.current?.loomId !== activeLoomProfile?.id || !(await confirmDiscardLoomDirty())) return;
     if (navTab === "loom" && relPath !== loomSelectedFile) recordVisit();
     await openLoomFile(activeLoomProfile?.id, relPath, mode);
   }
 
   async function handleSelectLoom(loomId: string, file = LOOM_OVERVIEW_PATH, remember = true) {
-    if (!confirmDiscardLoomDirty()) return;
+    if (!(await confirmDiscardLoomDirty())) return;
     if (remember && navTab === "loom" && (loomId !== activeLoomProfile?.id || file !== loomSelectedFile)) recordVisit();
     const request = ++loomProfileRequest.current;
     const selection = beginLoomSelection(loomId, file, "preview");
@@ -1492,8 +1499,19 @@ export function App() {
 
   async function handleRebuildLoomIndex() {
     const selection = loomSelection.current;
-    if (!selection || (selection.file === "INDEX.md" && loomDirtyRef.current &&
-        !window.confirm("索引有未保存的修改，确定重建吗？"))) return false;
+    if (!selection) return false;
+    if (
+      selection.file === "INDEX.md" &&
+      loomDirtyRef.current &&
+      !(await confirmAction({
+        title: "重建脉络索引？",
+        description: "索引文档当前有未保存的修改，重建会覆盖这些更改。",
+        confirmLabel: "仍要重建",
+        tone: "danger",
+      }))
+    ) {
+      return false;
+    }
     const overview = await window.veloom.loom.rebuildIndex(selection.loomId);
     if (loomSelection.current !== selection) return false;
     if (selection.file === "INDEX.md") await openLoomFile(selection.loomId, selection.file, loomEditorMode, overview);
@@ -1574,7 +1592,7 @@ export function App() {
   }
 
   async function handleCreateLoom(input: { name: string; description?: string; dir?: string }) {
-    if (!confirmDiscardLoomDirty()) return;
+    if (!(await confirmDiscardLoomDirty())) return;
     const request = ++loomProfileRequest.current;
     const res = await window.veloom.loom.createProfile(input);
     if (request !== loomProfileRequest.current) return;
@@ -1595,7 +1613,7 @@ export function App() {
   }
 
   async function handleRemoveLoom(loomId: string) {
-    if (!confirmDiscardLoomDirty()) return;
+    if (!(await confirmDiscardLoomDirty())) return;
     const request = ++loomProfileRequest.current;
     const nextReg = await window.veloom.loom.removeProfile(loomId);
     if (request !== loomProfileRequest.current) return;
@@ -1604,7 +1622,17 @@ export function App() {
   }
 
   async function handlePickLoomDir() {
-    if (loomDirtyRef.current && !window.confirm("当前脉络文档有未保存的修改，确定改用其他目录吗？")) return false;
+    if (
+      loomDirtyRef.current &&
+      !(await confirmAction({
+        title: "改用其他脉络目录？",
+        description: "当前脉络文档有未保存的修改，切换目录后会放弃这些更改。",
+        confirmLabel: "继续切换",
+        tone: "danger",
+      }))
+    ) {
+      return false;
+    }
     const request = ++loomProfileRequest.current;
     const loomId = activeLoomProfile?.id;
     const res = await window.veloom.loom.pickDir(loomId);
@@ -1746,11 +1774,11 @@ export function App() {
     setSpaceLocation(location);
   }
 
-  function travel(back: boolean) {
+  async function travel(back: boolean) {
     const stack = back ? visits.before : visits.after;
     const destination = stack.at(-1);
     if (!destination) return;
-    if (destination.tab === "loom" && (destination.loomId !== activeLoomProfile?.id || destination.loomFile !== loomSelectedFile) && !confirmDiscardLoomDirty()) return;
+    if (destination.tab === "loom" && (destination.loomId !== activeLoomProfile?.id || destination.loomFile !== loomSelectedFile) && !(await confirmDiscardLoomDirty())) return;
     setVisits(back
       ? { before: visits.before.slice(0, -1), after: [...visits.after, currentPage] }
       : { before: [...visits.before, currentPage], after: visits.after.slice(0, -1) });
@@ -2717,7 +2745,15 @@ export function App() {
               activeLoom={activeLoomProfile}
               onPickLoomDir={handlePickLoomDir}
               onRebuildLoomIndex={handleRebuildLoomIndex}
-              confirmDisableLoom={() => !loomDirtyRef.current || window.confirm("当前脉络文档有未保存的修改，确定停用脉络吗？")}
+              confirmDisableLoom={async () =>
+                !loomDirtyRef.current ||
+                confirmAction({
+                  title: "停用脉络插件？",
+                  description: "当前脉络文档有未保存的修改，停用后会放弃这些更改。",
+                  confirmLabel: "停用",
+                  tone: "danger",
+                })
+              }
               activeView={pluginsNavView}
               onSelectView={openPluginView}
               catalog={marketplace.catalog}
@@ -2975,6 +3011,8 @@ export function App() {
         onPickProject={handlePickProject}
         onOpenPlugins={openPluginHome}
       />
+
+      <ConfirmDialogHost />
     </div>
   );
 }

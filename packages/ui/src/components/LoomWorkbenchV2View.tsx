@@ -51,6 +51,36 @@ const ROLE_LABEL: Record<LoomDocRole, string> = {
   playbook: "方法与套路",
 };
 
+const FEEDBACK_KIND_LABEL: Record<string, string> = {
+  draft_diff: "改稿调整",
+  plan_diff: "方案微调",
+  zero_edit_accept: "直接采纳",
+  decision: "拍板决定",
+  dismiss: "忽略事项",
+  rejection: "推演纠偏",
+  human_edit: "文档修订",
+};
+
+function formatRuleScope(value: string): string {
+  const clean = value.trim();
+  if (!clean || clean.toLowerCase() === "all") return "全部";
+  return clean;
+}
+
+function stripLeadingDuplicateHeading(body: string, title: string): string {
+  const normalizedTitle = title.trim();
+  if (!normalizedTitle) return body;
+  const lines = body.replace(/^\uFEFF/, "").split(/\r?\n/);
+  let firstIdx = 0;
+  while (firstIdx < lines.length && lines[firstIdx].trim() === "") firstIdx++;
+  const firstLine = lines[firstIdx]?.trim() ?? "";
+  const headingMatch = firstLine.match(/^#\s+(.+?)\s*#*$/);
+  if (headingMatch && headingMatch[1].trim() === normalizedTitle) {
+    return lines.slice(firstIdx + 1).join("\n").replace(/^\s+/, "");
+  }
+  return body;
+}
+
 function formatDate(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -250,6 +280,7 @@ export function LoomWorkbenchV2View({
   const [docBodyBuf, setDocBodyBuf] = useState("");
   const [docDirty, setDocDirty] = useState(false);
   const [showLensDrawer, setShowLensDrawer] = useState(false);
+  const [docDeleteConfirmOpen, setDocDeleteConfirmOpen] = useState(false);
 
   // Sync Self Anchor & external source drafts from snapshot
   useEffect(() => {
@@ -284,6 +315,7 @@ export function LoomWorkbenchV2View({
       setDocBodyBuf(full?.body ?? "");
       setDocDirty(false);
       setDocViewMode("preview");
+      setDocDeleteConfirmOpen(false);
       if (highlightedAnchorId) setShowLensDrawer(true);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -449,16 +481,10 @@ export function LoomWorkbenchV2View({
 
   const handleDeletePureDoc = () => {
     if (!activeDoc) return;
-    if (
-      !window.confirm(
-        `确定删除脉络文档「${activeDoc.index.title}」吗？\n删除后，引用该文档的推演会被标记来源缺失，依赖它的待授权草稿将自动失效（不可撤回）。`
-      )
-    ) {
-      return;
-    }
     const deletingId = activeDoc.index.docId;
     void withBusy(async () => {
       const res = await window.veloom.loom2.deleteDoc(project.id, deletingId);
+      setDocDeleteConfirmOpen(false);
       setActiveDoc(null);
       onSelectDoc(null, null);
       onSubViewChange("graph");
@@ -519,7 +545,7 @@ export function LoomWorkbenchV2View({
         <div className="lv2-topbar-actions">
           <button
             type="button"
-            className="lv2-btn sm"
+            className="lv2-btn pill"
             disabled={busy || runningCycle}
             onClick={() => void handleMigrateLegacy()}
             title="从旧版脉络目录无损导入 Markdown 笔记"
@@ -529,7 +555,7 @@ export function LoomWorkbenchV2View({
           </button>
           <button
             type="button"
-            className="lv2-btn sm"
+            className="lv2-btn pill"
             disabled={busy || runningCycle}
             onClick={() => void onRunSlowGardener()}
             title="清理长期未活跃内容、合并重复文档，并从近期审阅记录中提炼习惯"
@@ -539,7 +565,7 @@ export function LoomWorkbenchV2View({
           </button>
           <button
             type="button"
-            className="lv2-btn sm primary"
+            className="lv2-btn pill primary"
             disabled={busy || runningCycle}
             onClick={() => void onRunFastCycle()}
             title="扫描最新对话、文件与已启用外部来源，更新脉络并生成待办"
@@ -773,8 +799,8 @@ export function LoomWorkbenchV2View({
                             亲定不可改
                           </span>
                           <span className="lv2-badge">{rule.strength === "hard" ? "硬红线" : "软偏好"}</span>
-                          <span className="lv2-badge">对象：{rule.audience}</span>
-                          <span className="lv2-badge">渠道：{rule.channel}</span>
+                          <span className="lv2-badge">对象：{formatRuleScope(rule.audience)}</span>
+                          <span className="lv2-badge">渠道：{formatRuleScope(rule.channel)}</span>
                         </div>
                         <button
                           type="button"
@@ -810,8 +836,8 @@ export function LoomWorkbenchV2View({
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
                         <div className="lv2-chip-row">
                           <span className="lv2-badge tone-blue">AI 归纳 · {rule.observationCount} 次样本</span>
-                          <span className="lv2-badge">对象：{rule.audience}</span>
-                          <span className="lv2-badge">渠道：{rule.channel}</span>
+                          <span className="lv2-badge">对象：{formatRuleScope(rule.audience)}</span>
+                          <span className="lv2-badge">渠道：{formatRuleScope(rule.channel)}</span>
                         </div>
                         <div className="lv2-action-group">
                           <button
@@ -963,7 +989,7 @@ export function LoomWorkbenchV2View({
                       <tr key={entry.feedbackId}>
                         <td style={{ whiteSpace: "nowrap", color: "var(--vl-muted)" }}>{formatDate(entry.createdAt)}</td>
                         <td style={{ whiteSpace: "nowrap" }}>
-                          <span className="lv2-badge">{entry.kind}</span>
+                          <span className="lv2-badge">{FEEDBACK_KIND_LABEL[entry.kind] ?? entry.kind}</span>
                           {entry.factOnly && (
                             <span className="lv2-badge" style={{ marginLeft: 4 }}>
                               仅事实调整
@@ -1024,7 +1050,7 @@ export function LoomWorkbenchV2View({
                       type="button"
                       className="lv2-btn sm danger"
                       disabled={busy}
-                      onClick={handleDeletePureDoc}
+                      onClick={() => setDocDeleteConfirmOpen((v) => !v)}
                     >
                       <Trash2 size={13} />
                       删除文档
@@ -1060,11 +1086,27 @@ export function LoomWorkbenchV2View({
                   </div>
                 </div>
 
+                {docDeleteConfirmOpen && (
+                  <div className="lv2-inline-confirm">
+                    <span>
+                      确定删除「{activeDoc.index.title}」吗？引用该文档的推演会标为来源缺失，依赖它的待授权草稿将自动失效。
+                    </span>
+                    <div className="lv2-action-group">
+                      <button type="button" className="lv2-btn sm" onClick={() => setDocDeleteConfirmOpen(false)}>
+                        取消
+                      </button>
+                      <button type="button" className="lv2-btn sm danger" disabled={busy} onClick={handleDeletePureDoc}>
+                        确认删除
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {docViewMode === "preview" ? (
                   <article className="lv2-doc-reader">
                     <h1 className="lv2-doc-title">{docTitleBuf || activeDoc.index.title}</h1>
                     <MarkdownView
-                      content={docBodyBuf}
+                      content={stripLeadingDuplicateHeading(docBodyBuf, docTitleBuf || activeDoc.index.title)}
                       className="lv2-doc-markdown"
                       projectRoot={project.path}
                     />

@@ -3006,6 +3006,11 @@ export class LoomKernel {
       isHardRule: rule.origin === "human_authored",
     });
 
+    const clipLabel = (raw: string, max: number): string => {
+      const clean = raw.trim();
+      return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+    };
+
     const makeAnchorNode = (anchor: LoomSectionAnchor, asComet: boolean): LoomStarMapNode => {
       const doc = docsMap.get(anchor.docId);
       const adoptedCores = [...(anchorAdoptedByCores.get(anchor.anchorId) ?? [])];
@@ -3016,7 +3021,7 @@ export class LoomKernel {
         effectiveTier: asComet ? "comet" : "planet",
         group: asComet ? "comet" : "doc",
         label: `${doc?.title ?? anchor.docId} · ${anchor.sectionHeading}`,
-        shortLabel: `${doc?.title?.slice(0, 8) ?? anchor.docId} § ${anchor.sectionHeading.slice(0, 8)}`,
+        shortLabel: `${clipLabel(doc?.title ?? anchor.docId, 8)} · ${clipLabel(anchor.sectionHeading, 8)}`,
         status: asComet ? "本次未采纳（彗星）" : "已采纳段落（行星）",
         summary: anchor.excerpt,
         docId: anchor.docId,

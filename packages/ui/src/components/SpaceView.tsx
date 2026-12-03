@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
+import { confirmAction } from "./ConfirmDialog.js";
 import {
   ArrowDownUp,
   ArrowLeft,
@@ -282,8 +283,19 @@ export function SpaceView({
     void refreshFiles();
   }, [refreshFiles]);
 
-  const returnToDirectory = useCallback((target?: string) => {
-    if (openFile && editorDirty && !window.confirm(`文件「${openFile.name}」有未保存的修改，确定放弃并返回吗？`)) return false;
+  const returnToDirectory = useCallback(async (target?: string): Promise<boolean> => {
+    if (
+      openFile &&
+      editorDirty &&
+      !(await confirmAction({
+        title: `放弃对「${openFile.name}」的修改？`,
+        description: "当前文件有尚未保存的更改，返回列表后会丢失这些修改。",
+        confirmLabel: "放弃并返回",
+        tone: "danger",
+      }))
+    ) {
+      return false;
+    }
     readSequence.current++;
     selectedAnchor.current = null;
     setOpenFile(null);
@@ -305,7 +317,13 @@ export function SpaceView({
     if (previousCategory.current === category) return;
     if (requestedFilePath || (directoryRequest && handledDirectory.current !== directoryRequest.seq)) return;
     previousCategory.current = category;
-    if (returnToDirectory()) setSelectedPaths([]);
+    let cancelled = false;
+    void returnToDirectory().then((ok) => {
+      if (!cancelled && ok) setSelectedPaths([]);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [category]);
 
   useEffect(() => {
@@ -314,12 +332,19 @@ export function SpaceView({
     const { relativePath } = directoryRequest;
     if (relativePath.startsWith("/") || relativePath.split("/").includes("..")) return;
     const target = relativePath ? `${projectRoot.replace(/\/$/, "")}/${relativePath}` : projectRoot;
-    if (returnToDirectory(category === "all" ? target : undefined)) {
-      previousCategory.current = category;
-    } else if (openFile) {
-      onNavigationCancelled?.();
-      onLocationChange?.(openFile.relativePath, false);
-    }
+    let cancelled = false;
+    void returnToDirectory(category === "all" ? target : undefined).then((ok) => {
+      if (cancelled) return;
+      if (ok) {
+        previousCategory.current = category;
+      } else if (openFile) {
+        onNavigationCancelled?.();
+        onLocationChange?.(openFile.relativePath, false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [active, projectRoot, category, directoryRequest, returnToDirectory, openFile, onLocationChange, onNavigationCancelled]);
 
   const locationPath = openFile?.relativePath ?? (projectRoot && currentDir && category === "all"
@@ -392,7 +417,12 @@ export function SpaceView({
         openFile &&
         openFile.path !== entry.path &&
         editorDirty &&
-        !window.confirm(`文件「${openFile.name}」有未保存的修改，确定放弃并切换吗？`)
+        !(await confirmAction({
+          title: `放弃对「${openFile.name}」的修改？`,
+          description: "当前文件有尚未保存的更改，切换文件后会丢失这些修改。",
+          confirmLabel: "放弃并切换",
+          tone: "danger",
+        }))
       ) {
         return "cancelled";
       }
@@ -629,7 +659,16 @@ export function SpaceView({
 
   async function handleBatchDelete() {
     if (!projectRoot || selectedPaths.length === 0) return;
-    if (!window.confirm(`确定将选中的 ${selectedPaths.length} 项移至废纸篓吗？`)) return;
+    if (
+      !(await confirmAction({
+        title: `移至废纸篓？`,
+        description: `确定将选中的 ${selectedPaths.length} 项移至系统废纸篓吗？`,
+        confirmLabel: "移至废纸篓",
+        tone: "danger",
+      }))
+    ) {
+      return;
+    }
     for (const target of selectedPaths) {
       await window.veloom.files.deleteItem(target, projectRoot);
     }
@@ -704,7 +743,7 @@ export function SpaceView({
       ...(onOpenFullChat ? [{ label: "在完整对话中打开", icon: <MessageSquare size={14} />, run: () => askAboutFile(onOpenFullChat) }] : []),
       ...(loomEnabled && onDistillFileToLoom ? [{ label: "沉淀到脉络", icon: <Layers size={14} />, run: () => onDistillFileToLoom(openFile) }] : []),
       { label: "在访达中显示", icon: <ExternalLink size={14} />, run: () => void window.veloom.files.revealInFinder(openFile.path, project.path) },
-      { label: "返回文件列表", icon: <ArrowLeft size={14} />, run: () => { returnToDirectory(); } },
+      { label: "返回文件列表", icon: <ArrowLeft size={14} />, run: () => { void returnToDirectory(); } },
     ];
     const fileActions = fileMenu.map((item) => item && (
       <button key={item.label} type="button" className="vl-menu-item" role="menuitem" onClick={item.run}>
@@ -718,7 +757,7 @@ export function SpaceView({
           <div className="vl-catalog-toolbar vl-asset-toolbar file-view-toolbar" key={String(active)}>
             <div className="vl-catalog-start">
               <button type="button" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-                title="返回文件列表" aria-label="返回文件列表" onClick={() => returnToDirectory()}>
+                title="返回文件列表" aria-label="返回文件列表" onClick={() => { void returnToDirectory(); }}>
                 <ArrowLeft size={15} />
               </button>
               <div className="vl-capsule-pill vl-capsule-identity" title={openFile.relativePath}>
@@ -1082,7 +1121,7 @@ export function SpaceView({
         <div className="vl-catalog-start">
           {folder && (
             <button type="button" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title="上一级文件夹" aria-label="上一级文件夹" onClick={() => returnToDirectory(breadcrumbs[breadcrumbs.length - 2].path)}>
+              title="上一级文件夹" aria-label="上一级文件夹" onClick={() => { void returnToDirectory(breadcrumbs[breadcrumbs.length - 2].path); }}>
               <ArrowLeft size={15} />
             </button>
           )}

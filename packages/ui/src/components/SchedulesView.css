@@ -86,6 +86,38 @@
 .schedule-error,
 .schedule-next-run [data-invalid] { color: var(--vl-danger); }
 .schedule-status[data-status="running"] { color: var(--vl-accent-blue); }
+.schedule-state-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  height: 19px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--vl-subtle);
+  color: var(--vl-muted);
+  border: 0.5px solid var(--vl-border-l2);
+}
+.schedule-state-pill.is-on {
+  background: var(--vl-success-soft);
+  color: #15803d;
+  border-color: rgba(34, 197, 94, 0.28);
+}
+[data-theme="dark"] .schedule-state-pill.is-on {
+  color: #4ade80;
+}
+.schedule-warn-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  height: 19px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--vl-warn-soft);
+  color: var(--vl-warn-label);
+  border: 0.5px solid rgba(245, 158, 11, 0.28);
+}
 .schedule-empty { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 26px 16px; text-align: center; color: var(--vl-ink-2); }
 .schedule-empty > svg { color: var(--vl-icon); }
 .schedule-empty h2,

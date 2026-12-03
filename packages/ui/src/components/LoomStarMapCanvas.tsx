@@ -37,7 +37,7 @@ const GROUP_META: Record<
   { name: string; light: string; dark: string; tierHint: LoomStarMapEffectiveTier }
 > = {
   decision: { name: "决策建议", light: "#6d4aff", dark: "#9b82ff", tierHint: "core" },
-  plan: { name: "执行方案", light: "#2563eb", dark: "#60a5fa", tierHint: "core" },
+  plan: { name: "执行方案", light: "#0d9488", dark: "#2dd4bf", tierHint: "core" },
   output: { name: "预制草稿", light: "#109469", dark: "#34d399", tierHint: "core" },
   inference: { name: "推断结论", light: "#3b6fe0", dark: "#6fa0ff", tierHint: "star" },
   conflict: { name: "冲突与风险", light: "#dc3b3b", dark: "#f87171", tierHint: "star" },
@@ -278,14 +278,14 @@ export function LoomStarMapCanvas({
       }
 
       const curMode = modeRef.current;
-      const repStrength = curMode === "focus" ? 3100 : 4600;
+      const repStrength = curMode === "focus" ? 3800 : 6800;
       for (let i = 0; i < nodes.length; i++) {
         for (let j = i + 1; j < nodes.length; j++) {
           const a = pos.get(nodes[i].id)!;
           const b = pos.get(nodes[j].id)!;
           const dx = b.x - a.x;
           const dy = b.y - a.y;
-          const distSq = dx * dx + dy * dy + 18;
+          const distSq = dx * dx + dy * dy + 24;
           const dist = Math.sqrt(distSq);
           const force = (repStrength / distSq) * sim.alpha;
           const fx = (dx / dist) * force;
@@ -297,7 +297,7 @@ export function LoomStarMapCanvas({
         }
       }
 
-      const restLen = curMode === "focus" ? 86 : 114;
+      const restLen = curMode === "focus" ? 96 : 142;
       for (const e of edges) {
         const a = pos.get(e.source);
         const b = pos.get(e.target);
@@ -383,11 +383,11 @@ export function LoomStarMapCanvas({
 
       const dark = isDarkMode();
       const fg = dark ? "#f3f4f6" : "#0f1115";
-      const muted = dark ? "#9ca3af" : "#61666b";
-      const edgeBase = dark ? "rgba(235, 240, 248, 0.14)" : "rgba(15, 17, 21, 0.14)";
-      const edgeDim = dark ? "rgba(235, 240, 248, 0.035)" : "rgba(15, 17, 21, 0.035)";
-      const edgeHi = dark ? "rgba(235, 240, 248, 0.52)" : "rgba(15, 17, 21, 0.45)";
-      const ringStroke = dark ? "rgba(255, 255, 255, 0.06)" : "rgba(15, 17, 21, 0.06)";
+      const muted = dark ? "#a8b0bc" : "#5a6068";
+      const edgeBase = dark ? "rgba(235, 240, 248, 0.24)" : "rgba(15, 17, 21, 0.16)";
+      const edgeDim = dark ? "rgba(235, 240, 248, 0.05)" : "rgba(15, 17, 21, 0.04)";
+      const edgeHi = dark ? "rgba(235, 240, 248, 0.65)" : "rgba(15, 17, 21, 0.48)";
+      const ringStroke = dark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 17, 21, 0.06)";
 
       const { nodes, edges } = visibleGraphRef.current;
 
@@ -470,8 +470,13 @@ export function LoomStarMapCanvas({
         }
       }
 
-      // Nodes
+      // Nodes (track placed label boxes to eliminate overlapping text!)
       const selectedId = selectedNodeIdRef.current;
+      const placedLabels: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+      const clipCanvasText = (raw: string, maxChars: number): string => {
+        const clean = raw.trim();
+        return clean.length > maxChars ? `${clean.slice(0, maxChars - 1)}…` : clean;
+      };
       for (const n of nodes) {
         const p = sim.positions.get(n.id);
         if (!p) continue;
@@ -527,7 +532,7 @@ export function LoomStarMapCanvas({
           ctx.stroke();
         }
 
-        // Label
+        // Label (concise truncation at rest + collision avoidance so labels never overlap)
         const showLabel =
           n.effectiveTier === "core" ||
           n.effectiveTier === "star" ||
@@ -535,15 +540,39 @@ export function LoomStarMapCanvas({
           isSelected ||
           sim.zoom >= 0.92;
         if (showLabel) {
-          const text = n.shortLabel || n.label;
+          const rawText = n.shortLabel || n.label;
+          const restCometBase = (n.label || rawText).split(" · ")[0].replace(/[…\s]+$/, "");
+          const text =
+            isHovered || isSelected
+              ? clipCanvasText(n.label || rawText, 26)
+              : n.effectiveTier === "core"
+              ? clipCanvasText(rawText, 13)
+              : n.effectiveTier === "comet"
+              ? clipCanvasText(restCometBase, 10)
+              : clipCanvasText(rawText, 12);
           ctx.font =
             n.effectiveTier === "core"
               ? '600 12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif'
               : '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+          const tw = ctx.measureText(text).width;
+          const lh = n.effectiveTier === "core" ? 16 : 15;
+          let ly = s.y + r + 6;
+          const lx1 = s.x - tw / 2 - 4;
+          const lx2 = s.x + tw / 2 + 4;
+          if (!isHovered && !isSelected) {
+            for (let attempt = 0; attempt < 3; attempt++) {
+              const hit = placedLabels.some(
+                (b) => !(lx2 < b.x1 || lx1 > b.x2 || ly + lh < b.y1 || ly > b.y2)
+              );
+              if (!hit) break;
+              ly += lh + 2;
+            }
+          }
+          placedLabels.push({ x1: lx1, y1: ly, x2: lx2, y2: ly + lh });
           ctx.textAlign = "center";
           ctx.textBaseline = "top";
           ctx.fillStyle = isHovered || isSelected || n.effectiveTier === "core" ? fg : muted;
-          ctx.fillText(text, s.x, s.y + r + 5);
+          ctx.fillText(text, s.x, ly);
         }
 
         ctx.restore();

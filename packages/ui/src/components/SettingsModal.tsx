@@ -53,7 +53,7 @@ export function SettingsModal({
   onOpenPlugins,
 }: SettingsModalProps) {
   const optionsRef = useRef<HTMLDivElement>(null);
-  const activeNavRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     optionsRef.current?.scrollTo({ top: 0 });
@@ -64,12 +64,14 @@ export function SettingsModal({
       <Dialog.Portal>
         <Dialog.Overlay className="vl-settings-mask" />
         <Dialog.Content
+          ref={panelRef}
+          tabIndex={-1}
           className="vl-settings-panel"
           aria-describedby={undefined}
           onOpenAutoFocus={(e) => {
-            if (activeNavRef.current) {
+            if (panelRef.current) {
               e.preventDefault();
-              activeNavRef.current.focus({ preventScroll: true });
+              panelRef.current.focus({ preventScroll: true });
             }
           }}
         >
@@ -95,7 +97,6 @@ export function SettingsModal({
                 return (
                   <button
                     key={id}
-                    ref={active ? activeNavRef : undefined}
                     type="button"
                     className={`vl-settings-nav-cell ${active ? "active" : ""}`}
                     aria-current={active ? "page" : undefined}

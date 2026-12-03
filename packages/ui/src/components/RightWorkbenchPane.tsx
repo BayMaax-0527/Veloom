@@ -24,6 +24,7 @@ import type {
   PromptAttachment,
 } from "../../../shared/src/types.js";
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { MarkdownEditor } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { RightBrowserTab } from "./RightBrowserTab.js";
@@ -224,7 +225,21 @@ function LoomNoteRightTab({
             type="button"
             className="icon-btn-sm"
             title="重新读取脉络笔记"
-            onClick={() => { if (!dirty || window.confirm("重新读取会放弃未保存的修改，继续吗？")) void loadNote(); }}
+            onClick={() => {
+              void (async () => {
+                if (
+                  !dirty ||
+                  (await confirmAction({
+                    title: "重新读取脉络笔记？",
+                    description: "重新读取会放弃当前未保存的修改。",
+                    confirmLabel: "放弃并重载",
+                    tone: "danger",
+                  }))
+                ) {
+                  await loadNote();
+                }
+              })();
+            }}
           >
             <RefreshCw size={13} />
           </button>
@@ -471,13 +486,18 @@ export function RightWorkbenchPane({
     });
   }
 
-  function closeTab(tabId: string) {
+  async function closeTab(tabId: string) {
     const target = tabs.find((t) => t.id === tabId);
     if (!target) return;
     if (
       (target.kind === "preview" || target.kind === "loom_note") &&
       target.dirty &&
-      !window.confirm(`「${target.title}」有未保存的修改，确定关闭此标签页吗？`)
+      !(await confirmAction({
+        title: `关闭「${target.title}」？`,
+        description: "当前标签页有尚未保存的修改，关闭后会丢失这些改动。",
+        confirmLabel: "放弃并关闭",
+        tone: "danger",
+      }))
     ) {
       return;
     }

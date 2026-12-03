@@ -192,7 +192,7 @@ export function TodoSidebar({
 
       <div className="lv2-segmented" role="tablist" aria-label="待办筛选">
         <button type="button" aria-pressed={filter === "open"} onClick={() => onFilterChange("open")}>
-          待处理 ({openCount})
+          待处理{openCount > 0 ? ` ${openCount}` : ""}
         </button>
         <button type="button" aria-pressed={filter === "closed"} onClick={() => onFilterChange("closed")}>
           已闭环
@@ -235,15 +235,20 @@ export function TodoSidebar({
               >
                 <div className="lv2-list-item-top">
                   <span className={`lv2-badge kind-${item.actionKind}`}>{KIND_LABEL[item.actionKind]}</span>
-                  <span style={{ fontSize: 11, color: "var(--vl-muted)" }}>{formatShortTime(item.updatedAt)}</span>
+                  <span className="lv2-item-time">{formatShortTime(item.updatedAt)}</span>
                 </div>
                 <div className="lv2-list-item-title">{item.title}</div>
                 <div className="lv2-list-item-meta">
-                  <span>{STATUS_LABEL[item.status]}</span>
-                  {item.status === "executing" && <span className="lv2-badge tone-blue">后台运行中</span>}
-                  {item.status === "awaiting_review" && <span className="lv2-badge tone-success">待验收</span>}
+                  {item.status === "executing" ? (
+                    <span className="lv2-badge tone-blue">后台执行中</span>
+                  ) : item.status === "awaiting_review" ? (
+                    <span className="lv2-badge tone-success">待验收</span>
+                  ) : item.status === "unknown" ? (
+                    <span className="lv2-badge tone-danger">结果待核验</span>
+                  ) : (
+                    <span>{STATUS_LABEL[item.status]}</span>
+                  )}
                   {item.staleNeedsRefresh && <span className="lv2-badge tone-warn">依据已变动</span>}
-                  {item.status === "unknown" && <span className="lv2-badge tone-danger">待核验</span>}
                   {Boolean(item.reasoningView.humanEditConflictNotes?.length) && (
                     <span className="lv2-badge tone-warn">含改写冲突</span>
                   )}
@@ -338,12 +343,13 @@ export function TodoReviewHubView({
   const [unknownAttempt, setUnknownAttempt] = useState<LoomDispatchAuditRecord | null>(null);
   const [reconcileReceiptId, setReconcileReceiptId] = useState<string>("");
 
-  // Inline popovers for Dismiss & Reject
+  // Inline confirmations for Dismiss, Reject & Delete
   const [dismissOpen, setDismissOpen] = useState(false);
   const [suppressCategory, setSuppressCategory] = useState(false);
   const [suppressStatement, setSuppressStatement] = useState("");
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const readyProviders = useMemo(() => providers.filter((p) => p.ready), [providers]);
 
@@ -353,6 +359,7 @@ export function TodoReviewHubView({
     setSuppressCategory(false);
     setRejectOpen(false);
     setRejectReason("");
+    setDeleteConfirmOpen(false);
     setCompletionNote("");
     setAcceptNote("");
     setReconcileReceiptId("");
@@ -625,9 +632,9 @@ export function TodoReviewHubView({
   };
 
   const handleDelete = () => {
-    if (!window.confirm("确定删除此条待办吗？删除待办不会修改你的脉络文档或规则。")) return;
     void runAction(async () => {
       await window.veloom.loom2.deleteAction(project.id, action.actionId);
+      setDeleteConfirmOpen(false);
       setNotice({ text: "已删除该条待办。" });
     });
   };
@@ -755,15 +762,23 @@ export function TodoReviewHubView({
       <header className="lv2-topbar">
         <div className="lv2-topbar-left">
           <span className={`lv2-badge kind-${action.actionKind}`}>{KIND_LABEL[action.actionKind]}</span>
-          <span className={`lv2-badge ${action.status === "unknown" ? "tone-danger" : isClosed ? "tone-success" : "tone-blue"}`}>
+          <span
+            className={`lv2-badge ${
+              action.status === "unknown"
+                ? "tone-danger"
+                : action.status === "awaiting_review" || isClosed
+                ? "tone-success"
+                : "tone-blue"
+            }`}
+          >
             {STATUS_LABEL[action.status]}
           </span>
-          <span style={{ fontSize: 12, color: "var(--vl-muted)" }}>更新于 {formatShortTime(action.updatedAt)}</span>
+          <span className="lv2-meta-time">更新于 {formatShortTime(action.updatedAt)}</span>
         </div>
         <div className="lv2-topbar-actions">
           <button
             type="button"
-            className="lv2-btn sm"
+            className="lv2-btn pill"
             onClick={() => onInspectStarMap(action.actionId)}
           >
             <Compass size={13} />
@@ -825,9 +840,46 @@ export function TodoReviewHubView({
             </div>
           )}
 
-          <div>
-            <h2 style={{ margin: 0, fontSize: 19, fontWeight: 600, lineHeight: 1.4 }}>{action.title}</h2>
-          </div>
+          <header className="lv2-action-heading">
+            <h2 className="lv2-page-h2">{action.title}</h2>
+          </header>
+
+          {/* Compact Flat Thought-Chain Brief (no nested cards; keeps primary action above the fold) */}
+          <section className="lv2-brief" aria-label="推演脉络说明">
+            <div className="lv2-brief-head">
+              <span className="lv2-brief-title">起因与目的</span>
+              <span className="lv2-brief-provenance">
+                采纳 {action.compiledAnchorIds.length} 处文档段落 · {action.evidenceVersionIds.length} 条事实来源
+              </span>
+            </div>
+            <p className="lv2-brief-line">
+              {action.reasoningView.origin}
+              {action.reasoningView.goal ? ` — ${action.reasoningView.goal}` : ""}
+            </p>
+            {action.reasoningView.considerations && (
+              <p className="lv2-brief-sub">{action.reasoningView.considerations}</p>
+            )}
+            {(action.reasoningView.appliedRules.length > 0 || action.reasoningView.risks.length > 0) && (
+              <div className="lv2-chip-row">
+                {action.reasoningView.appliedRules.map((rule, i) => (
+                  <span key={`r-${i}`} className="lv2-badge tone-blue">
+                    遵循规则：{rule}
+                  </span>
+                ))}
+                {action.reasoningView.risks.map((risk, i) => (
+                  <span key={`k-${i}`} className="lv2-badge tone-warn">
+                    风险：{risk}
+                  </span>
+                ))}
+              </div>
+            )}
+            {action.reasoningView.simulationCheck && (
+              <details className="lv2-brief-check">
+                <summary>生成前自检</summary>
+                <p>{action.reasoningView.simulationCheck}</p>
+              </details>
+            )}
+          </section>
 
           {/* Stale Source Warning */}
           {action.staleNeedsRefresh && (
@@ -892,56 +944,6 @@ export function TodoReviewHubView({
               </div>
             </div>
           )}
-
-          {/* Human Thought-Chain Summary */}
-          <section className="lv2-card" aria-label="推演脉络说明">
-            <div className="lv2-card-title">
-              <span>为什么需要你处理</span>
-              <span style={{ fontSize: 11.5, fontWeight: 400, color: "var(--vl-muted)" }}>
-                采纳 {action.compiledAnchorIds.length} 处文档段落 · {action.evidenceVersionIds.length} 条事实来源
-              </span>
-            </div>
-
-            <div className="lv2-thought-grid">
-              <div className="lv2-thought-block">
-                <span className="lv2-thought-label">起因与目的</span>
-                <div className="lv2-thought-text">
-                  {action.reasoningView.origin}
-                  {action.reasoningView.goal ? `\n目的：${action.reasoningView.goal}` : ""}
-                </div>
-              </div>
-
-              <div className="lv2-thought-block">
-                <span className="lv2-thought-label">考量与依据</span>
-                <div className="lv2-thought-text">{action.reasoningView.considerations}</div>
-                {action.reasoningView.appliedRules.length > 0 && (
-                  <div className="lv2-chip-row">
-                    {action.reasoningView.appliedRules.map((rule, i) => (
-                      <span key={i} className="lv2-badge tone-blue">
-                        遵循规则：{rule}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {action.reasoningView.risks.length > 0 && (
-                  <div className="lv2-chip-row">
-                    {action.reasoningView.risks.map((risk, i) => (
-                      <span key={i} className="lv2-badge tone-warn">
-                        风险：{risk}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {action.reasoningView.simulationCheck && (
-                <div className="lv2-thought-block">
-                  <span className="lv2-thought-label">生成前自检</span>
-                  <div className="lv2-thought-text">{action.reasoningView.simulationCheck}</div>
-                </div>
-              )}
-            </div>
-          </section>
 
           {/* Interactive Work Surface by Action Kind */}
           {action.actionKind === "decision" && (
@@ -1020,28 +1022,38 @@ export function TodoReviewHubView({
                 {draftDirty && <span className="lv2-badge tone-warn">有未暂存改动</span>}
               </div>
 
-              {isLocalPatchDraft && patchOriginalText && (
-                <div className="lv2-diff-box" aria-label="局部修订对比预览">
+              {isLocalPatchDraft && patchOriginalText ? (
+                <div className="lv2-diff-box" aria-label="局部修订对比编辑器">
                   <div className="lv2-diff-block is-old">
                     <span className="lv2-diff-tag">原文（将被替换）</span>
                     <div>{patchOriginalText}</div>
                   </div>
-                  <div className="lv2-diff-block is-new">
-                    <span className="lv2-diff-tag">修订为</span>
-                    <div>{draftBuffer || "（删除该段原文）"}</div>
-                  </div>
+                  <label className="lv2-diff-block is-new">
+                    <span className="lv2-diff-tag">修订为（可直接微调）</span>
+                    <textarea
+                      className="lv2-diff-textarea"
+                      disabled={isClosed}
+                      rows={3}
+                      value={draftBuffer}
+                      placeholder="留空表示删除该段原文"
+                      onChange={(e) => {
+                        setDraftBuffer(e.target.value);
+                        setDraftDirty(true);
+                      }}
+                    />
+                  </label>
                 </div>
+              ) : (
+                <textarea
+                  className="lv2-textarea"
+                  disabled={isClosed}
+                  value={draftBuffer}
+                  onChange={(e) => {
+                    setDraftBuffer(e.target.value);
+                    setDraftDirty(true);
+                  }}
+                />
               )}
-
-              <textarea
-                className="lv2-textarea"
-                disabled={isClosed}
-                value={draftBuffer}
-                onChange={(e) => {
-                  setDraftBuffer(e.target.value);
-                  setDraftDirty(true);
-                }}
-              />
 
               {/* Generic Outbound Channel Preview — 100% driven by action.dispatchPreview, zero hardcoded vendors */}
               {action.dispatchPreview && (
@@ -1152,49 +1164,113 @@ export function TodoReviewHubView({
             </section>
           )}
 
-          {action.actionKind === "plan" && (
-            <>
-              {isPlanExecuting && (
-                <div className="lv2-callout info" role="status">
-                  <Sparkles size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-                  <div className="lv2-callout-body">
-                    <strong>正在后台执行本方案</strong>
-                    <span>
-                      你可以留在当前页面继续处理其他待办；如需实时查看执行过程、处理工具确认或中途追问，可随时打开右下角 AI 对话弹窗。
-                    </span>
-                    {action.linkedSessionId && (
-                      <div className="lv2-action-group" style={{ marginTop: 4 }}>
-                        <button
-                          type="button"
-                          className="lv2-btn sm primary"
-                          onClick={() => onOpenPlanQuickPanel(action.linkedSessionId!, false)}
-                        >
-                          <MessageSquare size={13} />
-                          打开右下角执行进度
-                        </button>
-                        <button
-                          type="button"
-                          className="lv2-btn sm"
-                          onClick={() => onOpenPlanQuickPanel(action.linkedSessionId!, true)}
-                        >
-                          <Pin size={13} />
-                          固定到右侧查看
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              <section className="lv2-card" aria-label="执行方案审核与配置">
+          {action.actionKind === "plan" && (() => {
+            const artifactsCard = showPlanArtifactsCard ? (
+              <section className="lv2-card" aria-label="产出物与验收">
                 <div className="lv2-card-title">
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <span>执行方案</span>
+                  <div className="lv2-title-cluster">
+                    <span>产出物与验收</span>
                     <span className="lv2-badge kind-plan">{PLAN_CATEGORY_LABEL[planCategory]}</span>
                   </div>
-                  {planDirty && <span className="lv2-badge tone-warn">有未暂存修改</span>}
+                  {action.linkedSessionId && (
+                    <button
+                      type="button"
+                      className="lv2-btn sm subtle"
+                      onClick={() => onOpenPlanQuickPanel(action.linkedSessionId!, false)}
+                    >
+                      <MessageSquare size={13} />
+                      查看执行对话
+                    </button>
+                  )}
                 </div>
 
+                {action.executionSummary && (
+                  <p className="lv2-exec-summary">{action.executionSummary}</p>
+                )}
+
+                {action.producedArtifacts.length > 0 ? (
+                  <div className="lv2-field">
+                    <span>空间内已生成 / 修改的文件（点击在空间中预览与审阅）</span>
+                    <div className="lv2-artifact-list">
+                      {action.producedArtifacts.map((art) => (
+                        <div key={art.relativePath} className="lv2-artifact-row">
+                          <div className="lv2-artifact-meta" title={art.relativePath}>
+                            <FileText size={14} className="lv2-muted-icon" />
+                            <span className="lv2-artifact-path">{art.relativePath}</span>
+                            <span className="lv2-artifact-size">{formatBytes(art.sizeBytes)}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="lv2-btn sm"
+                            onClick={() => onOpenSpaceFile(art.relativePath)}
+                          >
+                            <ArrowUpRight size={13} />
+                            在空间打开预览
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="lv2-muted-note">
+                    本次执行未检测到新的空间文件变更，你可以打开执行对话查看详细输出或直接验收。
+                  </div>
+                )}
+
+                {isPlanAwaitingReview && (
+                  <>
+                    <label className="lv2-field">
+                      <span>验收备注（可选，会随成果指针回写到关联事项文档）</span>
+                      <input
+                        className="lv2-input"
+                        placeholder="例如：已核对全部数据与格式，可对外同步"
+                        value={acceptNote}
+                        onChange={(e) => setAcceptNote(e.target.value)}
+                      />
+                    </label>
+
+                    <div className="lv2-action-bar">
+                      <div className="lv2-action-group">
+                        {action.linkedSessionId && (
+                          <button
+                            type="button"
+                            className="lv2-btn"
+                            disabled={busy}
+                            onClick={() => onOpenPlanQuickPanel(action.linkedSessionId!, false)}
+                          >
+                            <RotateCcw size={14} />
+                            继续返工
+                          </button>
+                        )}
+                      </div>
+                      <div className="lv2-action-group">
+                        <button
+                          type="button"
+                          className="lv2-btn"
+                          disabled={busy}
+                          onClick={() => handleAcceptPlan(false)}
+                        >
+                          <CheckCircle2 size={14} />
+                          验收通过
+                        </button>
+                        <button
+                          type="button"
+                          className="lv2-btn primary"
+                          disabled={busy}
+                          onClick={() => handleAcceptPlan(true)}
+                        >
+                          <Send size={14} />
+                          验收通过并生成通知草稿
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </section>
+            ) : null;
+
+            const planEditorBody = (
+              <>
                 <label className="lv2-field">
                   <span>方案摘要</span>
                   <input
@@ -1209,7 +1285,7 @@ export function TodoReviewHubView({
                 </label>
 
                 <div className="lv2-field">
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <div className="lv2-field-head">
                     <span>预计产出物（落盘至当前项目空间）</span>
                     {!isClosed && !isPlanExecuting && (
                       <button
@@ -1229,8 +1305,7 @@ export function TodoReviewHubView({
                     {planDeliverables.map((item, idx) => (
                       <div key={idx} className="lv2-plan-deliverable-row">
                         <input
-                          className="lv2-input"
-                          style={{ fontFamily: "var(--mono)", fontSize: 12 }}
+                          className="lv2-input lv2-mono-input"
                           disabled={isClosed || isPlanExecuting}
                           placeholder="相对路径，如 docs/report.pptx"
                           value={item.path}
@@ -1260,6 +1335,7 @@ export function TodoReviewHubView({
                             type="button"
                             className="vl-icon-button"
                             title="移除该产出物"
+                            aria-label="移除该产出物"
                             onClick={() => {
                               setPlanDeliverables((prev) => prev.filter((_, i) => i !== idx));
                               setPlanDirty(true);
@@ -1276,8 +1352,7 @@ export function TodoReviewHubView({
                 <label className="lv2-field">
                   <span>执行步骤（每行一步，可直接增删改顺序）</span>
                   <textarea
-                    className="lv2-textarea"
-                    style={{ minHeight: 112 }}
+                    className="lv2-textarea lv2-textarea-compact"
                     disabled={isClosed || isPlanExecuting}
                     value={planStepsText}
                     onChange={(e) => {
@@ -1290,8 +1365,7 @@ export function TodoReviewHubView({
                 <label className="lv2-field">
                   <span>验收标准（可选，每行一条）</span>
                   <textarea
-                    className="lv2-textarea"
-                    style={{ minHeight: 68 }}
+                    className="lv2-textarea lv2-textarea-mini"
                     disabled={isClosed || isPlanExecuting}
                     placeholder="例如：单测通过；图表数据与最新周报一致"
                     value={planAcceptanceText}
@@ -1306,7 +1380,7 @@ export function TodoReviewHubView({
                   <div className="lv2-action-bar">
                     <div className="lv2-action-group">
                       {readyProviders.length > 0 && (
-                        <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--vl-muted)" }}>
+                        <label className="lv2-inline-select-label">
                           <span>执行引擎</span>
                           <select
                             className="lv2-select"
@@ -1348,113 +1422,74 @@ export function TodoReviewHubView({
                     </button>
                   </div>
                 )}
-              </section>
+              </>
+            );
 
-              {showPlanArtifactsCard && (
-                <section className="lv2-card" aria-label="产出物与验收">
-                  <div className="lv2-card-title">
-                    <span>产出物与验收</span>
-                    {action.linkedSessionId && (
-                      <button
-                        type="button"
-                        className="lv2-btn sm subtle"
-                        onClick={() => onOpenPlanQuickPanel(action.linkedSessionId!, false)}
-                      >
-                        <MessageSquare size={13} />
-                        查看执行对话
-                      </button>
-                    )}
+            return (
+              <>
+                {isPlanExecuting && (
+                  <div className="lv2-callout info" role="status">
+                    <Sparkles size={16} className="lv2-callout-icon" />
+                    <div className="lv2-callout-body">
+                      <strong>正在后台执行本方案</strong>
+                      <span>
+                        你可以留在当前页面继续处理其他待办；如需实时查看执行过程、处理工具确认或中途追问，可随时打开右下角 AI 对话弹窗。
+                      </span>
+                      {action.linkedSessionId && (
+                        <div className="lv2-action-group" style={{ marginTop: 4 }}>
+                          <button
+                            type="button"
+                            className="lv2-btn sm primary"
+                            onClick={() => onOpenPlanQuickPanel(action.linkedSessionId!, false)}
+                          >
+                            <MessageSquare size={13} />
+                            打开右下角执行进度
+                          </button>
+                          <button
+                            type="button"
+                            className="lv2-btn sm"
+                            onClick={() => onOpenPlanQuickPanel(action.linkedSessionId!, true)}
+                          >
+                            <Pin size={13} />
+                            固定到右侧查看
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
+                )}
 
-                  {action.executionSummary && (
-                    <div className="lv2-thought-block">
-                      <span className="lv2-thought-label">执行汇报摘要</span>
-                      <div className="lv2-thought-text">{action.executionSummary}</div>
-                    </div>
-                  )}
-
-                  {action.producedArtifacts.length > 0 ? (
-                    <div className="lv2-field">
-                      <span>空间内已生成 / 修改的文件（点击在空间中预览与审阅）</span>
-                      <div className="lv2-artifact-list">
-                        {action.producedArtifacts.map((art) => (
-                          <div key={art.relativePath} className="lv2-artifact-row">
-                            <div className="lv2-artifact-meta" title={art.relativePath}>
-                              <FileText size={14} style={{ flexShrink: 0, color: "var(--vl-muted)" }} />
-                              <span className="lv2-artifact-path">{art.relativePath}</span>
-                              <span className="lv2-artifact-size">{formatBytes(art.sizeBytes)}</span>
-                            </div>
-                            <button
-                              type="button"
-                              className="lv2-btn sm"
-                              onClick={() => onOpenSpaceFile(art.relativePath)}
-                            >
-                              <ArrowUpRight size={13} />
-                              在空间打开预览
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ) : (
-                    <div style={{ fontSize: 12.5, color: "var(--vl-muted)" }}>
-                      本次执行未检测到新的空间文件变更，你可以打开执行对话查看详细输出或直接验收。
-                    </div>
-                  )}
-
-                  {isPlanAwaitingReview && (
-                    <>
-                      <label className="lv2-field">
-                        <span>验收备注（可选，会随成果指针回写到关联事项文档）</span>
-                        <input
-                          className="lv2-input"
-                          placeholder="例如：已核对全部数据与格式，可对外同步"
-                          value={acceptNote}
-                          onChange={(e) => setAcceptNote(e.target.value)}
-                        />
-                      </label>
-
-                      <div className="lv2-action-bar">
-                        <div className="lv2-action-group">
-                          {action.linkedSessionId && (
-                            <button
-                              type="button"
-                              className="lv2-btn"
-                              disabled={busy}
-                              onClick={() => onOpenPlanQuickPanel(action.linkedSessionId!, false)}
-                            >
-                              <RotateCcw size={14} />
-                              继续返工
-                            </button>
-                          )}
+                {/* When awaiting review or completed, promote Artifacts & Acceptance ABOVE the fold! */}
+                {showPlanArtifactsCard ? (
+                  <>
+                    {artifactsCard}
+                    <details className="lv2-card lv2-collapsible-card" aria-label="执行方案审核与配置">
+                      <summary className="lv2-collapsible-summary">
+                        <div className="lv2-title-cluster">
+                          <span>执行方案详情</span>
+                          <span className="lv2-badge kind-plan">{PLAN_CATEGORY_LABEL[planCategory]}</span>
+                          {planDirty && <span className="lv2-badge tone-warn">有未暂存修改</span>}
                         </div>
-                        <div className="lv2-action-group">
-                          <button
-                            type="button"
-                            className="lv2-btn"
-                            disabled={busy}
-                            onClick={() => handleAcceptPlan(false)}
-                          >
-                            <CheckCircle2 size={14} />
-                            验收通过
-                          </button>
-                          <button
-                            type="button"
-                            className="lv2-btn primary"
-                            disabled={busy}
-                            onClick={() => handleAcceptPlan(true)}
-                          >
-                            <Send size={14} />
-                            验收通过并生成通知草稿
-                          </button>
-                        </div>
+                        <span className="lv2-collapsible-hint">展开查看或修订后重新执行</span>
+                      </summary>
+                      <div className="lv2-collapsible-body">{planEditorBody}</div>
+                    </details>
+                  </>
+                ) : (
+                  <section className="lv2-card" aria-label="执行方案审核与配置">
+                    <div className="lv2-card-title">
+                      <div className="lv2-title-cluster">
+                        <span>执行方案</span>
+                        <span className="lv2-badge kind-plan">{PLAN_CATEGORY_LABEL[planCategory]}</span>
                       </div>
-                    </>
-                  )}
-                </section>
-              )}
-            </>
-          )}
+                      {planDirty && <span className="lv2-badge tone-warn">有未暂存修改</span>}
+                    </div>
+                    {planEditorBody}
+                  </section>
+                )}
+              </>
+            );
+          })()}
 
           {action.actionKind === "todo" && (
             <section className="lv2-card" aria-label="人工待办完成">
@@ -1486,9 +1521,9 @@ export function TodoReviewHubView({
           )}
 
           {/* Secondary Calibration Bar: Dismiss / Reject as Wrong / Delete */}
-          <section className="lv2-card" style={{ gap: 10 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-              <span style={{ fontSize: 12, color: "var(--vl-muted)" }}>其他操作</span>
+          <section className="lv2-secondary-bar">
+            <div className="lv2-secondary-row">
+              <span className="lv2-muted-note">其他操作</span>
               <div className="lv2-action-group">
                 {!isClosed && (
                   <>
@@ -1499,6 +1534,7 @@ export function TodoReviewHubView({
                       onClick={() => {
                         setDismissOpen((v) => !v);
                         setRejectOpen(false);
+                        setDeleteConfirmOpen(false);
                       }}
                     >
                       <EyeOff size={13} />
@@ -1511,6 +1547,7 @@ export function TodoReviewHubView({
                       onClick={() => {
                         setRejectOpen((v) => !v);
                         setDismissOpen(false);
+                        setDeleteConfirmOpen(false);
                       }}
                     >
                       <XCircle size={13} />
@@ -1518,12 +1555,35 @@ export function TodoReviewHubView({
                     </button>
                   </>
                 )}
-                <button type="button" className="lv2-btn sm danger" disabled={busy} onClick={handleDelete}>
+                <button
+                  type="button"
+                  className="lv2-btn sm danger"
+                  disabled={busy}
+                  onClick={() => {
+                    setDeleteConfirmOpen((v) => !v);
+                    setDismissOpen(false);
+                    setRejectOpen(false);
+                  }}
+                >
                   <Trash2 size={13} />
                   删除
                 </button>
               </div>
             </div>
+
+            {deleteConfirmOpen && (
+              <div className="lv2-inline-confirm">
+                <span>确定删除此条待办吗？删除待办不会修改你的脉络文档或规则。</span>
+                <div className="lv2-action-group">
+                  <button type="button" className="lv2-btn sm" onClick={() => setDeleteConfirmOpen(false)}>
+                    取消
+                  </button>
+                  <button type="button" className="lv2-btn sm danger" disabled={busy} onClick={handleDelete}>
+                    确认删除
+                  </button>
+                </div>
+              </div>
+            )}
 
             {dismissOpen && (
               <div className="lv2-thought-block" style={{ gap: 8 }}>

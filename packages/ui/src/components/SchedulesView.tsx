@@ -6,6 +6,7 @@ import { ScheduleRunDetails, ScheduleTaskHistory, RUN_LABELS, formatScheduleTime
 import { ScheduleTaskEditor } from "./ScheduleTaskEditor.js";
 import { scheduleFrequencyLabel } from "./ScheduleTiming.js";
 import type { ScheduleSidebarView } from "./SchedulesSidebar.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import "./SchedulesView.css";
 
 interface Props {
@@ -138,7 +139,17 @@ function ScheduleWorkspace({
   }
   async function taskAction(task: ScheduledTaskRecord, action: "run" | "stop" | "toggle" | "delete") {
     if (activeActions.current.has(task.id)) return;
-    if (action === "delete" && !window.confirm(`确定删除定时任务「${task.name}」及其运行记录吗？`)) return;
+    if (
+      action === "delete" &&
+      !(await confirmAction({
+        title: `删除定时任务「${task.name}」？`,
+        description: "该定时任务及其历史运行记录将被一并移除，无法撤销。",
+        confirmLabel: "删除任务",
+        tone: "danger",
+      }))
+    ) {
+      return;
+    }
     activeActions.current.add(task.id);
     setBusyIds(new Set(activeActions.current));
     setFeedback(null);
@@ -235,9 +246,15 @@ function ScheduleWorkspace({
                       onClick={(event) => openPanel({ kind: "task", id: task.id, tab: "edit" }, event.currentTarget)}>
                       <Clock size={18} />
                       <span className="schedule-row-copy"><strong>{task.name}</strong>
-                        <span className="schedule-row-meta"><span>{task.enabled ? "已启用" : "已暂停"}</span><span>{scheduleFrequencyLabel(task.cron)}</span>{task.dingtalk && <span>钉钉 · {task.dingtalk.profile}</span>}</span>
+                        <span className="schedule-row-meta">
+                          <span className={task.enabled ? "schedule-state-pill is-on" : "schedule-state-pill"}>
+                            {task.enabled ? "已启用" : "已暂停"}
+                          </span>
+                          <span>{scheduleFrequencyLabel(task.cron)}</span>
+                          {task.dingtalk && <span>钉钉 · {task.dingtalk.profile}</span>}
+                        </span>
                         <span className="schedule-row-meta"><span>最近运行 {formatScheduleTime(task.lastRunAt)}</span>{task.lastRunStatus && <span className="schedule-status" data-status={task.lastRunStatus}>{RUN_LABELS[task.lastRunStatus]}</span>}
-                          {!task.providerId.startsWith("api:") && !task.permissions.nativeAgent && <span>待授权本机引擎</span>}
+                          {!task.providerId.startsWith("api:") && !task.permissions.nativeAgent && <span className="schedule-warn-pill">待授权本机引擎</span>}
                         </span>
                       </span>
                     </button>

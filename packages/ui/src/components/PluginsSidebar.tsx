@@ -255,6 +255,10 @@ export function PluginsSidebar({
   const visibleInstalled = useMemo(() => {
     const q = query.trim().toLowerCase();
     return installedEntries.filter((entry) => {
+      // Built-in single-space Loom is now native; hide the retired legacy Loom plugin when disabled
+      if (entry.manifest?.id === "veloom.context-loom" && !entry.enabled) {
+        return false;
+      }
       if (engineFilterOnlyCurrent && !matchesEngineScope(entry.engineScope, activeProviderId)) {
         return false;
       }
