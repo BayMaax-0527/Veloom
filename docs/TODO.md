@@ -20,37 +20,28 @@
 
 ---
 
-## 一、P0 — 贯通 Veloom 核心主闭环与脉络神经内核（M7，最高优先级）
+## 一、P0 — 贯通 Veloom 核心主闭环与脉络推理引擎（M7 ✅ 已落地）
 
-详细架构、6 类关系原语、确定性规则护栏、改稿 Diff 学习飞轮与数据模型见：[docs/proposals/core-review-dispatch-loop.md](proposals/core-review-dispatch-loop.md)。
+详细架构、4 层 CoALA 运行时、5 类正交记忆文档 + `self` + `rules`、动态行星↔彗星投影、7 文档级联与 8 态反影响契约见：[docs/proposals/loom-reasoning-engine.md](proposals/loom-reasoning-engine.md)。
 
-### P0-1：脉络神经内核（Loom Neural Graph Kernel，核心壁垒）
-- [ ] **离线评测参照**：先评估并吸收 `codex/loom-evidence-study`（`79c97de`）的研究场景与评测基座，建立 `scripts/loom-eval/` 离线回放评测集（量化归属误判率、旧结论回潮率、噪音打扰率、冲突漏报率、草稿高采纳率）。
-- [ ] **双层存储与 6 类强类型语义图谱（SQLite 真源 + Markdown/局部图谱投影）**：
-  - [ ] 在本地 `node:sqlite` 新增 `evidence_records`、`loom_nodes`、`loom_edges`、`user_preference_rules` 表；
-  - [ ] 实现 6 类核心关系原语：**演化**（`supersedes / refines / contradicts`）、**先后**（基于 `event_at` 的 `precedes / follows`）、**归属**（账号级 `owned_by / decided_by / involves`）、**主次**（`parent_of / part_of` + `salience_score` 时效衰减）、**因果与依赖**（`causes / blocks / depends_on`）、**口径与约束**（`governed_by`）。
-- [ ] **确定性规则裁决器（Graph Arbiter Guardrails）**：
-  - [ ] 落地 5 条代码级铁律：无 `evidence_id` 不立论、单调 `event_at` 防旧闻覆盖新决定、本人账号归属准入防他人任务误报、未解 `contradicts` 强制升级为决策卡、用户 `human_locked` 纠偏最高优先级。
-- [ ] **交互式局部关系图谱视图（借鉴 Obsidian 视觉体验，不兼容其文件语法）**：
-  - [ ] 在脉络工作台与行动卡旁提供「局部 1–2 跳上下文邻域图」与「活跃事项聚类总览图」，支持点击溯源原件、手工修正归属/标记方案已废弃并写入 `human_locked`。
-- [ ] **子图编译式蒸馏与预制草稿管线**：
-  - [ ] 将单轮巡检/蒸馏增量输出收敛为 4 类产物：静默脉络图谱增量、自动消警信号、待办/决策卡、基于 4 块精准子图（生效真相 / 因果卡点 / 干系人画像 / 口径红线）编译生成的**预制草稿**。
+### M7-1：L2 确定性记忆与护栏内核 + 离线评测基座
+- [x] 建立 `scripts/loom-eval/loom-eval.test.ts`（`npm run test:loom-eval`）离线基准测试集，量化 9 条硬护栏、3 次改写碰撞软保护、双轨 Diff 弃权与 8 态反影响闭环。
+- [x] 落地单空间隔离 SQLite + 纯净 Markdown 内核（`packages/context-loom/src/kernel.ts`、`schema.ts`、`guardrails.ts`、`markdown-sections.ts`）：≤100 篇、≤20,000 字上限、5 类正交角色 + `self` + 外置 `rules`、7 类文档变更级联、8 态行动反影响与旧脉络无损迁移（`migrate-legacy.ts`）。
 
-### P0-2：「审阅中枢」与改稿 Diff 反向蒸馏学习飞轮
-- [ ] 在本地 SQLite 新增 `action_items`（含 `aiDraftPayload`、`draftPayload`、`compiledNodeIds`、`evidenceIds`、`fingerprint`）与 `dispatch_receipts`（含持久化 `dispatchAttemptId` 与 `unknown` 恢复态）表。
-- [ ] 构建极简高信噪比的「审阅中枢」视图（遵循 `evercalc-next` 列表 + 预览美学）：
-  - [ ] 顶部状态胶囊筛选：`待处理 / 待发草稿 / 已发布 / 已忽略`；
-  - [ ] 每张行动卡清晰展示：**发生了什么（附原件与脉络关系图谱出处）** → **需要你做什么取舍** → **AI 已为你预制好的草稿（支持就地编辑微调）** → **目标回发途径预览（通道、接收人/群/文件、将执行的插件动作）**；
-  - [ ] 支持一键「转入对话继续改稿」「标记忽略（记录指纹并降权同类低价值来源）」「仅标记完成」。
-- [ ] **改稿 Diff 反向蒸馏（Draft-Diff Reverse Distillation）**：
-  - [ ] 用户修改草稿并批准发布后，后台轻量比对 `aiDraftPayload` vs 最终发送稿，提炼可复用风格/汇报结构/对外红线规则写入 `preference` 节点与 `governed_by` 边（对用户完全透明，可随时审阅、锁定或删除）。
+### M7-2：L1 入站感知 + L3 阶段化动作空间路由
+- [x] 落地 `packages/context-loom/src/phase-tools.ts`（`chat_read / distill / reason / consolidate` 4 阶段硬过滤，直连 API 与 `workspace-mcp`/ACP 100% 共用）并移除交互聊天强制全量预注入。
+- [x] 落地 `packages/context-loom/src/sense-collector.ts`：对话游标增量采集（含衍生文件分离记录）、本空间文档文本提取（MD/脑图/PDF/DOCX/XLSX/PPTX，自动跳过音视频）及每空间外部只读源配置。
 
-### P0-3：用户明示授权 → 经原途径「插件」发布闭环（Approve & Dispatch）
-- [ ] 定义统一的**插件出站分发契约（Plugin Dispatch Contract）**：声明插件支持的发布动作、目标预览字段、入参校验、幂等尝试号（`dispatchAttemptId`）与回执结构；修改目标或正文必须重新核对授权。
-- [ ] 打通首批 2 个标杆出站通道（跑通完整端到端闭环）：
-  - [ ] **本地文档 / 思维导图通道**：复现并统一现有版本化 Diff 草稿采纳，将审阅中枢里的文档/导图草稿一键落盘。
-  - [ ] **钉钉 `dws` 插件通道**：将巡检钉钉生成的群回复/待办/文档草稿，在用户预览接收对象与正文并点击「授权发送」后，调用本机 `dws` CLI 发出，捕获返回回执 ID（断网/中断按 `unknown` 核对恢复）。
-- [ ] **回执自动反哺脉络**：发布成功后记录 `dispatch_receipts`，自动将“已拍板结论 + 已发送事实 + 回执 ID”写回脉络神经内核及 L1 专题投影，并将该条行动卡自动归档为「已完成」。
+### M7-3：L3 CoALA 认知运行时 + 双触发调度与对话后自动沉淀
+- [x] 落地 `packages/context-loom/src/coala-runtime.ts` 与 `apps/desktop/src/loom-runner.ts`：单空间串行锁、`Stage 0 0-Token` 短路、两阶段快循环（单源蒸馏防串味 → 簇级推理与自检）、慢循环园丁整理（45 天降冷、合并重指、100 篇体检与规则泛化）、定时任务 `fast`/`slow` 循环及开启「脉络引用」对话后的自动防抖沉淀。
+
+### M7-4：L1 厂商中立出站 `DispatchRegistry` + 完整 `loom2` IPC
+- [x] 落地 `packages/context-loom/src/dispatch-registry.ts`、`apps/desktop/src/loom-ipc.ts`、`plugin.json` `dispatchActions` 声明式校验（无 Shell 拼接）与 `window.veloom.loom2` 全量桥接；核心/IPC/UI 零厂商硬编码。
+
+### M7-5：L4 人类投影层 UI（前台「待办」+ 后台「脉络」星图工作台）
+- [x] 左侧常驻「待办」入口（含未处理角标）与「人类思维链」审阅台（`TodoReviewHubView.tsx`）：拍板采纳、草稿暂存/授权执行/`unknown` 防重发核验、人工完成、忽略压制、推演纠偏跳原文档与删除。
+- [x] 后台单空间「脉络」工作台（`LoomWorkbenchV2View.tsx` + `LoomStarMapCanvas.tsx`）：Canvas 力导向 2 层动态星图（全景 ↔ 单事项 4 层聚焦、行星↔彗星同源动态切换、悬停 1 跳聚光灯与右侧溯源抽屉）、`self`/亲定规则/外部只读源校准台、5 类角色纯净文档编辑器（3 次软保护说明 + 默认收起的「脉络理解透视」抽屉）。
+- [x] 「定时任务」编辑器原生支持本空间「脉络快循环 / 园丁慢循环」一键模板。
 
 ---
 

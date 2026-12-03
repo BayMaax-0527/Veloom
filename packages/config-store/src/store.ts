@@ -18,6 +18,7 @@ import type {
   PermissionPolicy,
   PluginCapability,
   PluginCliConfig,
+  PluginDispatchActionSpec,
   PluginManifest,
   SkillInfo,
 } from "../../shared/src/types.js";
@@ -62,6 +63,7 @@ interface RawPluginJson {
   defaultEnabled?: boolean;
   settings?: Record<string, string>;
   cli?: PluginCliConfig;
+  dispatchActions?: PluginDispatchActionSpec[];
   skills?: string[];
   /** Directory of the guide published by the local CLI editor, relative to the manifest. */
   cliGuide?: string | null;
@@ -723,11 +725,18 @@ export class ConfigStore {
         if (baseManifest.skillsCount > 0 || scannedSkills.length > 0) capabilities.push("skill");
         if (parsedMcp.length > 0 || raw.id === "veloom.context-loom") capabilities.push("mcp");
         if (cliConfig) capabilities.push("cli");
+        const dispatchActions: PluginDispatchActionSpec[] | undefined = Array.isArray(raw.dispatchActions)
+          ? raw.dispatchActions.filter(
+              (a): a is PluginDispatchActionSpec =>
+                Boolean(a && typeof a.actionName === "string" && Array.isArray(a.argsTemplate) && typeof a.receiptPath === "string")
+            )
+          : undefined;
         return {
           ...baseManifest,
           mcpServersCount: parsedMcp.length,
           capabilities,
           cli: cliConfig,
+          dispatchActions,
           skills: scannedSkills,
           mcpServers: includeMcpSecrets ? parsedMcp : parsedMcp.map(server => ({ ...server, env: maskRecord(server.env), headers: maskRecord(server.headers) })),
           removable: !bundled,

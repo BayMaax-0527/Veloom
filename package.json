@@ -14,6 +14,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "test:loom-eval": "tsx --test scripts/loom-eval/*.test.ts",
     "test:audit": "tsx --test scripts/*regression.test.ts",
     "build:backend": "tsx scripts/build.ts",
     "build:ui": "vite build --config packages/ui/vite.config.ts",

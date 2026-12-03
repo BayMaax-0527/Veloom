@@ -13,6 +13,30 @@
     "versionArgs": ["--version"],
     "hint": "钉钉官方 CLI（dws）"
   },
+  "dispatchActions": [
+    {
+      "actionName": "send_group_message",
+      "label": "发送钉钉群消息",
+      "description": "向指定钉钉群发送经用户审阅确认的回复文本",
+      "params": [
+        { "name": "chatId", "type": "string", "required": true, "pattern": "^[A-Za-z0-9._:+/=-]{2,128}$", "label": "目标群 ID" },
+        { "name": "text", "type": "string", "required": true, "maxLength": 4000, "label": "消息正文" }
+      ],
+      "argsTemplate": ["chat", "message", "send-by-cid", "--cid", "{{chatId}}", "--text", "{{text}}", "-f", "json"],
+      "receiptPath": "data.messageId"
+    },
+    {
+      "actionName": "create_todo",
+      "label": "创建钉钉待办",
+      "description": "在钉钉待办中创建经用户确认的待办任务",
+      "params": [
+        { "name": "title", "type": "string", "required": true, "maxLength": 200, "label": "待办标题" },
+        { "name": "description", "type": "string", "required": false, "maxLength": 2000, "label": "待办详情" }
+      ],
+      "argsTemplate": ["todo", "create", "--subject", "{{title}}", "--description", "{{description}}", "-f", "json"],
+      "receiptPath": "data.id"
+    }
+  ],
   "skills": [
     "skills/dingtalk-distill"
   ],

@@ -1,0 +1,369 @@
+import { mkdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+export const LOOM_SCHEMA_VERSION = 1;
+
+export interface LoomSpacePaths {
+  spaceDir: string;
+  docsDir: string;
+  archiveDir: string;
+  dbPath: string;
+}
+
+export function sanitizeProjectDirName(projectId: string): string {
+  const cleaned = projectId.trim().replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
+  if (!cleaned) throw new Error("无效的 projectId，无法定位单空间脉络目录");
+  return cleaned;
+}
+
+export function resolveLoomSpacePaths(dataRoot: string, projectId: string): LoomSpacePaths {
+  const spaceDir = join(resolve(dataRoot), "looms", sanitizeProjectDirName(projectId));
+  return {
+    spaceDir,
+    docsDir: join(spaceDir, "docs"),
+    archiveDir: join(spaceDir, ".archive"),
+    dbPath: join(spaceDir, "loom.sqlite"),
+  };
+}
+
+export function openLoomDatabase(dataRoot: string, projectId: string): { db: DatabaseSync; paths: LoomSpacePaths } {
+  const paths = resolveLoomSpacePaths(dataRoot, projectId);
+  mkdirSync(paths.docsDir, { recursive: true });
+  mkdirSync(paths.archiveDir, { recursive: true });
+
+  const db = new DatabaseSync(paths.dbPath);
+  db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA foreign_keys = ON;");
+  db.exec("PRAGMA busy_timeout = 5000;");
+
+  initializeLoomSchema(db, projectId);
+  return { db, paths };
+}
+
+export function initializeLoomSchema(db: DatabaseSync, projectId: string): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS loom_meta (
+      project_id TEXT PRIMARY KEY,
+      schema_version INTEGER NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    -- Singleton self-positioning anchor per space (injected with Owner Block)
+    CREATE TABLE IF NOT EXISTS loom_self_anchor (
+      project_id TEXT PRIMARY KEY,
+      owner_principal TEXT NOT NULL,
+      owner_name TEXT NOT NULL,
+      owner_aliases_json TEXT NOT NULL DEFAULT '[]',
+      role TEXT NOT NULL DEFAULT '',
+      goal TEXT NOT NULL DEFAULT '',
+      bias TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+
+    -- Shared ingest cursors between Scheduled Fast Cycle and Post-Chat Auto-Distillation
+    CREATE TABLE IF NOT EXISTS loom_ingest_cursors (
+      project_id TEXT NOT NULL,
+      source_key TEXT NOT NULL,
+      cursor_value TEXT NOT NULL,
+      content_hash TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, source_key)
+    );
+
+    -- Per-space external plugin read-only sources (explicitly opted-in by user)
+    CREATE TABLE IF NOT EXISTS loom_external_sources (
+      project_id TEXT NOT NULL,
+      source_id TEXT NOT NULL,
+      plugin_id TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      source_type TEXT NOT NULL CHECK (source_type IN ('mcp', 'cli')),
+      enabled INTEGER NOT NULL DEFAULT 0,
+      scope_instruction TEXT NOT NULL DEFAULT '',
+      allowed_read_tools_json TEXT NOT NULL DEFAULT '[]',
+      enhanced_collector_id TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, source_id)
+    );
+
+    -- Episodic Memory: immutable raw evidence slices with cross-channel mirror dedup
+    CREATE TABLE IF NOT EXISTS loom_evidence (
+      project_id TEXT NOT NULL,
+      version_id TEXT NOT NULL,
+      source_kind TEXT NOT NULL,
+      source_locator TEXT NOT NULL,
+      channel_id TEXT NOT NULL,
+      isolation_key TEXT NOT NULL,
+      mirror_fingerprint TEXT NOT NULL,
+      event_at TEXT NOT NULL,
+      captured_at TEXT NOT NULL,
+      actor_principal TEXT,
+      is_owner_action INTEGER NOT NULL DEFAULT 0,
+      excerpt TEXT NOT NULL,
+      content_hash TEXT NOT NULL,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      PRIMARY KEY (project_id, version_id),
+      UNIQUE (project_id, mirror_fingerprint)
+    );
+    CREATE INDEX IF NOT EXISTS idx_loom_evidence_event ON loom_evidence(project_id, event_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_loom_evidence_source ON loom_evidence(project_id, source_kind, channel_id);
+
+    -- Episodic Feedback Ledger (recent ~20 Few-Shot samples + generalization source)
+    CREATE TABLE IF NOT EXISTS loom_feedback_ledger (
+      project_id TEXT NOT NULL,
+      feedback_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      audience TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      doc_kind TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      fact_only INTEGER NOT NULL DEFAULT 0,
+      action_id TEXT,
+      evidence_version_id TEXT,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, feedback_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_loom_feedback_bucket ON loom_feedback_ledger(project_id, audience, channel, doc_kind, created_at DESC);
+
+    -- Hidden Index Layer for <=100 Loom Docs (5 orthogonal roles: entity/matter/domain/case/playbook)
+    CREATE TABLE IF NOT EXISTS loom_doc_index (
+      project_id TEXT NOT NULL,
+      doc_id TEXT NOT NULL,
+      slug TEXT NOT NULL,
+      title TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('entity', 'matter', 'domain', 'case', 'playbook')),
+      lifecycle TEXT NOT NULL CHECK (lifecycle IN ('active', 'disputed', 'superseded', 'hypothesis')),
+      temperature TEXT NOT NULL CHECK (temperature IN ('hot', 'warm', 'cold')),
+      entity_keys_json TEXT NOT NULL DEFAULT '[]',
+      tags_json TEXT NOT NULL DEFAULT '[]',
+      keywords_text TEXT NOT NULL DEFAULT '',
+      event_at TEXT NOT NULL,
+      valid_from TEXT,
+      valid_until TEXT,
+      owner_principal TEXT,
+      decider_principal TEXT,
+      body_hash TEXT NOT NULL,
+      body_char_count INTEGER NOT NULL,
+      semantic_stale INTEGER NOT NULL DEFAULT 0,
+      salience_score REAL NOT NULL DEFAULT 0.5,
+      last_human_edit_at TEXT,
+      evidence_ids_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, doc_id),
+      UNIQUE (project_id, slug)
+    );
+    CREATE INDEX IF NOT EXISTS idx_loom_doc_role_temp ON loom_doc_index(project_id, temperature, role, salience_score DESC);
+
+    -- Hidden Semantic Layer (summary, paragraph anchors with 3-hit soft protection, atomic claims)
+    CREATE TABLE IF NOT EXISTS loom_doc_semantics (
+      project_id TEXT NOT NULL,
+      doc_id TEXT NOT NULL,
+      semantic_summary TEXT NOT NULL,
+      section_anchors_json TEXT NOT NULL DEFAULT '[]',
+      claims_json TEXT NOT NULL DEFAULT '[]',
+      open_questions_json TEXT NOT NULL DEFAULT '[]',
+      audience_scope TEXT NOT NULL DEFAULT 'internal',
+      sensitivity TEXT NOT NULL DEFAULT 'internal',
+      embedding_blob BLOB,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, doc_id),
+      FOREIGN KEY (project_id, doc_id) REFERENCES loom_doc_index(project_id, doc_id) ON DELETE CASCADE
+    );
+
+    -- FTS5 index synchronized atomically with loom_doc_index + loom_doc_semantics
+    CREATE VIRTUAL TABLE IF NOT EXISTS loom_doc_fts USING fts5(
+      project_id UNINDEXED,
+      doc_id UNINDEXED,
+      title,
+      tags_text,
+      entity_keys_text,
+      keywords_text,
+      semantic_summary
+    );
+
+    -- Inference Star Graph Nodes (composite PK prevents cross-space linking)
+    CREATE TABLE IF NOT EXISTS loom_inferences (
+      project_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('conclusion', 'conflict', 'risk', 'hypothesis')),
+      title TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      lifecycle TEXT NOT NULL CHECK (lifecycle IN ('active', 'disputed', 'superseded', 'hypothesis')),
+      slot_key TEXT,
+      scope_domain TEXT,
+      event_at TEXT NOT NULL,
+      confidence REAL NOT NULL DEFAULT 0.7,
+      owner_principal TEXT,
+      anchor_refs_json TEXT NOT NULL DEFAULT '[]',
+      evidence_version_ids_json TEXT NOT NULL DEFAULT '[]',
+      human_edit_conflict_note TEXT,
+      rejected_by_human INTEGER NOT NULL DEFAULT 0,
+      resolved_by_human INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_loom_inf_slot ON loom_inferences(project_id, slot_key, scope_domain);
+
+    -- Typed Directed Inference Edges (composite FKs physically block cross-space edges!)
+    CREATE TABLE IF NOT EXISTS loom_inference_edges (
+      project_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      source_id TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      edge_kind TEXT NOT NULL CHECK (edge_kind IN (
+        'supersedes', 'refines', 'contradicts',
+        'precedes',
+        'owned_by', 'decided_by', 'involves',
+        'parent_of',
+        'causes', 'blocks', 'depends_on',
+        'governed_by'
+      )),
+      label TEXT NOT NULL DEFAULT '',
+      evidence_version_ids_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, id),
+      FOREIGN KEY (project_id, source_id) REFERENCES loom_inferences(project_id, id) ON DELETE CASCADE,
+      FOREIGN KEY (project_id, target_id) REFERENCES loom_inferences(project_id, id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_loom_edges_src ON loom_inference_edges(project_id, source_id);
+    CREATE INDEX IF NOT EXISTS idx_loom_edges_dst ON loom_inference_edges(project_id, target_id);
+
+    -- Dynamic Macro Clusters (5-8 active theme clusters)
+    CREATE TABLE IF NOT EXISTS loom_clusters (
+      project_id TEXT NOT NULL,
+      cluster_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      salience_score REAL NOT NULL DEFAULT 0.5,
+      doc_ids_json TEXT NOT NULL DEFAULT '[]',
+      inference_ids_json TEXT NOT NULL DEFAULT '[]',
+      action_ids_json TEXT NOT NULL DEFAULT '[]',
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, cluster_id)
+    );
+
+    -- External Procedural Rules (ONLY origin='human_authored' is physically immutable by AI)
+    CREATE TABLE IF NOT EXISTS loom_user_rules (
+      project_id TEXT NOT NULL,
+      rule_id TEXT NOT NULL,
+      origin TEXT NOT NULL CHECK (origin IN ('human_authored', 'ai_learned')),
+      strength TEXT NOT NULL CHECK (strength IN ('hard', 'soft')),
+      audience TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      doc_kind TEXT NOT NULL,
+      statement TEXT NOT NULL,
+      source_doc_id TEXT,
+      source_anchor_id TEXT,
+      enabled INTEGER NOT NULL DEFAULT 0,
+      suppressed INTEGER NOT NULL DEFAULT 0,
+      observation_count INTEGER NOT NULL DEFAULT 1,
+      evidence_version_ids_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, rule_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_loom_rules_bucket ON loom_user_rules(project_id, origin, enabled, suppressed);
+
+    -- Foreground Todo / Decision / Pre-built Draft Actions (1:1 Star Map Core truth)
+    CREATE TABLE IF NOT EXISTS loom_actions (
+      project_id TEXT NOT NULL,
+      action_id TEXT NOT NULL,
+      action_kind TEXT NOT NULL CHECK (action_kind IN ('decision', 'draft', 'todo')),
+      status TEXT NOT NULL CHECK (status IN (
+        'pending', 'draft_saved', 'decided', 'issued', 'dispatched',
+        'unknown', 'completed_manually', 'dismissed', 'rejected_as_wrong',
+        'cancelled_source_deleted', 'deleted'
+      )),
+      title TEXT NOT NULL,
+      short_label TEXT NOT NULL,
+      owner_principal TEXT NOT NULL,
+      reasoning_view_json TEXT NOT NULL,
+      compiled_anchor_ids_json TEXT NOT NULL DEFAULT '[]',
+      compiled_inference_ids_json TEXT NOT NULL DEFAULT '[]',
+      compiled_rule_ids_json TEXT NOT NULL DEFAULT '[]',
+      evidence_version_ids_json TEXT NOT NULL DEFAULT '[]',
+      conflict_slot_key TEXT,
+      thread_key TEXT,
+      fingerprint TEXT NOT NULL,
+      cycle_run_id TEXT,
+      stale_needs_refresh INTEGER NOT NULL DEFAULT 0,
+      stale_reason TEXT,
+      approval_hash TEXT,
+      ai_draft_text TEXT,
+      draft_text TEXT,
+      dispatch_preview_json TEXT,
+      decision_options_json TEXT NOT NULL DEFAULT '[]',
+      chosen_option_id TEXT,
+      chosen_summary TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, action_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_loom_actions_status ON loom_actions(project_id, status, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_loom_actions_fp ON loom_actions(project_id, fingerprint);
+
+    -- Sticky Ignore Fingerprints & Deletion Tombstones (prevents re-bothering / immediate recreation)
+    CREATE TABLE IF NOT EXISTS loom_sticky_dismissals (
+      project_id TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      reason_kind TEXT NOT NULL CHECK (reason_kind IN ('dismissed', 'deleted_tombstone', 'deleted_doc')),
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, fingerprint)
+    );
+
+    -- Outbound Dispatch Audit Log (Approval Hash binding + unknown lock anti-double-send)
+    CREATE TABLE IF NOT EXISTS loom_dispatch_audit (
+      project_id TEXT NOT NULL,
+      attempt_id TEXT NOT NULL,
+      action_id TEXT NOT NULL,
+      approval_hash TEXT NOT NULL,
+      adapter_kind TEXT NOT NULL,
+      channel_label TEXT NOT NULL,
+      preview_json TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('issued', 'dispatched', 'failed', 'unknown', 'reconciled')),
+      receipt_id TEXT,
+      receipt_json TEXT,
+      error_message TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, attempt_id),
+      FOREIGN KEY (project_id, action_id) REFERENCES loom_actions(project_id, action_id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_loom_dispatch_action ON loom_dispatch_audit(project_id, action_id, created_at DESC);
+  `);
+
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT OR IGNORE INTO loom_meta (project_id, schema_version, created_at, updated_at) VALUES (?, ?, ?, ?)`
+  ).run(projectId, LOOM_SCHEMA_VERSION, now, now);
+}
+
+export function runImmediateTx<T>(db: DatabaseSync, fn: () => T): T {
+  const maxAttempts = 25;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      db.exec("BEGIN IMMEDIATE");
+      break;
+    } catch (error) {
+      const code = (error as { errcode?: number }).errcode;
+      if (code !== 5 || attempt === maxAttempts - 1) throw error;
+      // Busy backoff via synchronous Atomics.wait on a throwaway buffer
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+  try {
+    const result = fn();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // ignore rollback errors
+    }
+    throw error;
+  }
+}

@@ -15,6 +15,7 @@ import type {
   AvailableCommandItem,
   EnterKeyMode,
   FileEntry,
+  LoomDocSummaryCard,
   LoomOverview,
   PromptAttachment,
   ProviderConfigState,
@@ -34,6 +35,10 @@ interface ComposerProps {
   projectName: string | null;
   loomEnabled: boolean;
   loomOverview: LoomOverview | null;
+  loomSpaceDir?: string | null;
+  loomDocs?: LoomDocSummaryCard[];
+  loomReferenceEnabled?: boolean;
+  onToggleLoomReference?: () => void;
   availableCommands: AvailableCommandItem[];
   skills: SkillInfo[];
   providers: ProviderInfo[];
@@ -119,6 +124,10 @@ export function Composer({
   projectName,
   loomEnabled,
   loomOverview,
+  loomSpaceDir = null,
+  loomDocs = [],
+  loomReferenceEnabled = false,
+  onToggleLoomReference,
   availableCommands,
   skills,
   providers,
@@ -201,7 +210,22 @@ export function Composer({
     const q = atTrigger.query.trim().toLowerCase();
     const out: MentionOption[] = [];
 
-    if (loomEnabled && loomOverview) {
+    if (loomDocs.length > 0 && loomSpaceDir) {
+      for (const doc of loomDocs) {
+        const rel = `docs/${doc.slug}.md`;
+        const fullPath = `${loomSpaceDir}/${rel}`;
+        if (!q || doc.title.toLowerCase().includes(q) || doc.slug.toLowerCase().includes(q)) {
+          out.push({
+            id: `loom2:${doc.docId}`,
+            kind: "loom_note",
+            name: doc.title,
+            subtitle: `本空间脉络 · ${doc.role}`,
+            path: fullPath,
+            relativePath: rel,
+          });
+        }
+      }
+    } else if (loomEnabled && loomOverview) {
       const loomCandidates: MentionOption[] = [
         {
           id: "loom:SUMMARY.md",
@@ -251,7 +275,7 @@ export function Composer({
     }
 
     return out.slice(0, 12);
-  }, [atTrigger, loomEnabled, loomOverview, projectFiles]);
+  }, [atTrigger, loomDocs, loomSpaceDir, loomEnabled, loomOverview, projectFiles]);
 
   const slashOptions = useMemo<SlashOption[]>(() => {
     if (!slashTrigger) return [];
@@ -625,6 +649,23 @@ export function Composer({
             >
               <Slash size={13} />
             </button>
+            {onToggleLoomReference && (
+              <button
+                type="button"
+                className={`lv2-composer-loom-pill${loomReferenceEnabled ? " is-active" : ""}`}
+                aria-pressed={loomReferenceEnabled}
+                disabled={!projectRoot || isStreaming}
+                title={
+                  loomReferenceEnabled
+                    ? "已开启「脉络引用」：本会话按需只读查阅空间脉络，对话结束后自动将新增记录与衍生品摘要沉淀进脉络"
+                    : "点击开启「脉络引用」：当前为纯临时对话，不查脉络也不自动沉淀"
+                }
+                onClick={onToggleLoomReference}
+              >
+                <Layers size={12.5} />
+                <span>脉络引用</span>
+              </button>
+            )}
             {dragActive && <span className="composer-path">松开鼠标以附加图片</span>}
           </div>
 

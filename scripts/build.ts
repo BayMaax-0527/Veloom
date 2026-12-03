@@ -16,7 +16,7 @@ await Promise.all([
     platform: "node",
     format: "esm",
     target: "node24",
-    external: ["electron", "@agentclientprotocol/sdk", "@modelcontextprotocol/sdk", "zod", "exceljs", "mammoth", "jszip"],
+    external: ["electron", "@agentclientprotocol/sdk", "@modelcontextprotocol/sdk", "zod", "exceljs", "mammoth", "jszip", "pdfjs-dist"],
     sourcemap: true,
   }),
   build({

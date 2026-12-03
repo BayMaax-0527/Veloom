@@ -74,6 +74,7 @@ export interface SessionRecord {
   groupId: string | null;
   pinned: boolean;
   archived: boolean;
+  loomReferenceEnabled?: boolean;
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
@@ -671,6 +672,25 @@ export interface CliPluginCreateInput {
   instructions?: string;
 }
 
+export interface PluginDispatchParamSpec {
+  name: string;
+  type: "string" | "number" | "boolean";
+  required?: boolean;
+  pattern?: string;
+  maxLength?: number;
+  label?: string;
+}
+
+export interface PluginDispatchActionSpec {
+  actionName: string;
+  label: string;
+  description?: string;
+  params: PluginDispatchParamSpec[];
+  argsTemplate: string[];
+  receiptPath: string;
+  reconcileArgsTemplate?: string[];
+}
+
 export interface PluginManifest {
   id: string;
   name: string;
@@ -686,6 +706,7 @@ export interface PluginManifest {
   capabilities?: PluginCapability[];
   engineScope?: PluginEngineScope;
   cli?: PluginCliConfig;
+  dispatchActions?: PluginDispatchActionSpec[];
   skills?: SkillInfo[];
   mcpServers?: McpServerConfig[];
   removable?: boolean;
@@ -899,7 +920,7 @@ export interface ScheduledTaskPermissions {
   loomWrites: boolean;
 }
 
-export interface ScheduledLoomTarget { id: string; dir: string }
+export interface ScheduledLoomTarget { id: string; dir: string; cycleMode?: "fast" | "slow" }
 export interface DingTalkScheduleSource { profile: string; groupId: string | null }
 
 export interface ScheduledTaskRecord {
@@ -943,6 +964,7 @@ export interface ScheduledTaskInput {
   externalPaths?: string[];
   permissions?: Partial<ScheduledTaskPermissions>;
   loomId?: string | null;
+  loomCycleMode?: "fast" | "slow" | null;
   dingtalk?: DingTalkScheduleSource;
 }
 
@@ -1057,8 +1079,9 @@ export interface VeloomApi {
     removeGroup: (projectId: string, groupId: string) => Promise<ConversationOrganization>;
     updateConfig: (
       sessionId: string,
-      patch: { providerId?: ProviderId; modelId?: string | null; thoughtLevel?: string | null }
+      patch: { providerId?: ProviderId; modelId?: string | null; thoughtLevel?: string | null; loomReferenceEnabled?: boolean }
     ) => Promise<{ session: SessionRecord; config: ProviderConfigState | null }>;
+    flushLoom: (sessionId: string) => Promise<{ ok: boolean; triggered: boolean }>;
     getMessages: (sessionId: string) => Promise<MessageRecord[]>;
     compact: (
       sessionId: string
@@ -1207,4 +1230,135 @@ export interface VeloomApi {
     rebuildIndex: (loomId?: string) => Promise<LoomOverview>;
     scanTodos: (loomId?: string) => Promise<LoomTodoItem[]>;
   };
+  loom2: {
+    getWorkspaceState: (projectId: string) => Promise<{
+      projectId: string;
+      spaceDir: string;
+      selfAnchor: import("./loom-types.js").LoomSelfAnchor | null;
+      docs: import("./loom-types.js").LoomDocSummaryCard[];
+      rules: import("./loom-types.js").LoomUserRule[];
+      feedbackLedger: import("./loom-types.js").LoomFeedbackEntry[];
+      externalSources: import("./loom-types.js").LoomExternalSourceConfig[];
+      availablePlugins: Array<{ pluginId: string; displayName: string; sourceType: "mcp" | "cli"; hasDispatchActions: boolean }>;
+      availableMcpServers: Array<{ id: string; name: string }>;
+      clusters: import("./loom-types.js").LoomClusterRecord[];
+      docCount: number;
+      maxDocs: number;
+      pendingActionCount: number;
+    }>;
+    projectStarMap: (
+      projectId: string,
+      mode: "panorama" | "focus",
+      focusedCoreId?: string | null,
+      includeComets?: boolean
+    ) => Promise<import("./loom-types.js").LoomStarMapProjection>;
+    setSelfAnchor: (
+      projectId: string,
+      input: { ownerPrincipal: string; ownerName: string; ownerAliases?: string[]; role?: string; goal?: string; bias?: string }
+    ) => Promise<import("./loom-types.js").LoomSelfAnchor>;
+    readDoc: (
+      projectId: string,
+      docIdOrSlug: string,
+      layer?: "semantic" | "body" | "full"
+    ) => Promise<import("./loom-types.js").LoomDocFullRecord | null>;
+    humanEditDoc: (
+      projectId: string,
+      docId: string,
+      body: string,
+      title?: string
+    ) => Promise<{
+      doc: import("./loom-types.js").LoomDocFullRecord;
+      modifiedAnchors: string[];
+      deletedAnchors: string[];
+      invalidatedActionIds: string[];
+    }>;
+    deleteDoc: (
+      projectId: string,
+      docId: string
+    ) => Promise<{ deleted: boolean; detachedInferenceIds: string[]; cancelledActionIds: string[] }>;
+    setHumanRule: (
+      projectId: string,
+      input: {
+        ruleId?: string;
+        strength: import("./loom-types.js").LoomRuleStrength;
+        audience: string;
+        channel: string;
+        docKind: string;
+        statement: string;
+        enabled?: boolean;
+      }
+    ) => Promise<import("./loom-types.js").LoomUserRule>;
+    toggleRule: (projectId: string, ruleId: string, enabled: boolean) => Promise<import("./loom-types.js").LoomUserRule | null>;
+    suppressRule: (projectId: string, ruleId: string) => Promise<import("./loom-types.js").LoomUserRule | null>;
+    upsertExternalSource: (
+      projectId: string,
+      input: Omit<import("./loom-types.js").LoomExternalSourceConfig, "projectId" | "updatedAt">
+    ) => Promise<import("./loom-types.js").LoomExternalSourceConfig>;
+    listActions: (
+      projectId: string,
+      statusFilter?: import("./loom-types.js").LoomActionStatus[]
+    ) => Promise<import("./loom-types.js").LoomActionItem[]>;
+    decideAction: (
+      projectId: string,
+      params: { actionId: string; chosenOptionId?: string | null; chosenSummary: string; targetMatterDocId?: string | null; rationale?: string }
+    ) => Promise<{ action: import("./loom-types.js").LoomActionItem; resolvedInferenceIds: string[]; unlockedActionIds: string[]; updatedDocId: string | null }>;
+    saveDraftEdit: (
+      projectId: string,
+      actionId: string,
+      draftText: string
+    ) => Promise<import("./loom-types.js").LoomActionItem>;
+    authorizeAndDispatch: (
+      projectId: string,
+      actionId: string,
+      providedApprovalHash: string
+    ) => Promise<{
+      attempt: import("./loom-types.js").LoomDispatchAuditRecord;
+      action: import("./loom-types.js").LoomActionItem;
+      diffFeedback: { changed: boolean; factOnly: boolean; summary: string } | null;
+    }>;
+    reconcileDispatch: (
+      projectId: string,
+      params: { attemptId: string; resolvedStatus: "dispatched" | "failed"; receiptId?: string | null; note?: string }
+    ) => Promise<{ attempt: import("./loom-types.js").LoomDispatchAuditRecord; action: import("./loom-types.js").LoomActionItem }>;
+    getActiveUnknownAttempt: (
+      projectId: string,
+      actionId: string
+    ) => Promise<import("./loom-types.js").LoomDispatchAuditRecord | null>;
+    completeActionManually: (
+      projectId: string,
+      actionId: string,
+      note?: string
+    ) => Promise<{ action: import("./loom-types.js").LoomActionItem; clearedBlockingEdgeIds: string[] }>;
+    dismissAction: (
+      projectId: string,
+      params: {
+        actionId: string;
+        suppressCategory?: { audience: string; channel: string; docKind: string; statement: string };
+      }
+    ) => Promise<{ action: import("./loom-types.js").LoomActionItem; createdRule: import("./loom-types.js").LoomUserRule | null }>;
+    rejectActionAsWrong: (
+      projectId: string,
+      params: { actionId: string; reason: string; wrongInferenceIds?: string[] }
+    ) => Promise<{
+      action: import("./loom-types.js").LoomActionItem;
+      rejectedInferenceIds: string[];
+      affectedSiblingActionIds: string[];
+      rootDocAnchorRefs: Array<{ docId: string; anchorId: string }>;
+    }>;
+    rejectInference: (
+      projectId: string,
+      params: { inferenceId: string; reason: string }
+    ) => Promise<{
+      inference: import("./loom-types.js").LoomInferenceNode;
+      affectedActionIds: string[];
+      rootDocAnchorRefs: Array<{ docId: string; anchorId: string }>;
+    }>;
+    deleteAction: (projectId: string, actionId: string) => Promise<{ deleted: boolean }>;
+    runFastCycleNow: (projectId: string) => Promise<unknown>;
+    runSlowGardenerNow: (projectId: string) => Promise<unknown>;
+    migrateLegacy: (projectId: string, legacyDir: string) => Promise<unknown>;
+    onUpdated: (listener: (payload: { projectId: string; reason: string }) => void) => () => void;
+  };
 }
+
+export * from "./loom-types.js";

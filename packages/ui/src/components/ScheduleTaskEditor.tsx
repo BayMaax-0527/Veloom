@@ -15,12 +15,18 @@ const PERMISSIONS = [
 
 const TEMPLATES = [
   {
-    id: "daily", label: "每日归并工作进展", name: "每日项目进展归并到脉络", cron: "30 18 * * 1-5",
-    prompt: "检查当前项目今日变动的文档与记录，提炼关键进展、新决策与未解决卡点；先查 L2 索引避免重复建篇，将增量内容归并更新到对应 L1 专题脉络，最后输出一份简明更新清单。",
+    id: "loom_fast", label: "定时更新脉络与待办", name: "定时更新脉络与待办", cron: "0 */4 * * *",
+    prompt: "检查近期开启脉络引用的对话、空间文档变更与已启用外部来源，沉淀更新脉络文档并生成需要处理的待办（无新变化时自动跳过）。",
+    cycleMode: "fast" as const,
   },
   {
-    id: "weekly", label: "每周复盘并刷新总纲", name: "每周脉络复盘与总纲刷新", cron: "0 17 * * 5",
-    prompt: "回顾所关联脉络的 L2 索引与本周更新过的 L1 专题，识别重复或过时内容并整理合并，同步精简刷新 L3 总纲（SUMMARY.md，保持 1–2 页高密度），并在输出中列出下周最需要推进的 3 项待办。",
+    id: "loom_slow", label: "定期整理归档脉络", name: "每周整理归档脉络", cron: "0 18 * * 5",
+    prompt: "清理超过 45 天未活跃内容、合并重复碎片文档，并从近期审阅记录中归纳个人偏好。",
+    cycleMode: "slow" as const,
+  },
+  {
+    id: "daily", label: "每日归并工作进展", name: "每日项目进展归并到脉络", cron: "30 18 * * 1-5",
+    prompt: "检查当前项目今日变动的文档与记录，提炼关键进展、新决策与未解决卡点；将增量内容整理成清晰摘要。",
   },
   {
     id: "mindmap", label: "按脑图剧本巡检", name: "按脑图剧本定时巡检", cron: "0 9 * * 1-5",
@@ -62,7 +68,8 @@ export function ScheduleTaskEditor({
   const [config, setConfig] = useState<ProviderConfigState | null>(null);
   const [showEngine, setShowEngine] = useState(false);
   const [permissions, setPermissions] = useState<Partial<ScheduledTaskPermissions>>(task?.permissions ?? {});
-  const [loomId, setLoomId] = useState(task?.loom?.id ?? "");
+  const [loomCycleMode, setLoomCycleMode] = useState<"" | "fast" | "slow">(task?.loom?.cycleMode ?? "");
+  const [loomId, setLoomId] = useState(task?.loom?.cycleMode ? "" : task?.loom?.id ?? "");
   const [loomChanged, setLoomChanged] = useState(false);
   const [looms, setLooms] = useState<LoomProfile[]>([]);
   const [files, setFiles] = useState<FileEntry[]>([]);
@@ -126,9 +133,14 @@ export function ScheduleTaskEditor({
     setPrompt(template.prompt);
     setCron(template.cron);
     setTimingVersion((previous) => previous + 1);
-    if (template.id === "mindmap") {
+    if ("cycleMode" in template && template.cycleMode) {
+      setLoomCycleMode(template.cycleMode);
+      changeLoom("");
+    } else if (template.id === "mindmap") {
+      setLoomCycleMode("");
       if (mindmaps[0]) setMindmapPath(mindmaps[0].relativePath);
     } else {
+      setLoomCycleMode("");
       const target = loomId || (loomEnabled ? looms[0]?.id : "");
       if (target) {
         changeLoom(target);
@@ -147,8 +159,9 @@ export function ScheduleTaskEditor({
       const input: ScheduledTaskInput = {
         id: task?.id, projectId: project.id, name: name.trim(), prompt: prompt.trim(), cron: cron.trim(),
         enabled: task?.enabled ?? true, providerId, modelId: modelId || null, thoughtLevel: thoughtLevel || null,
-        permissions: { ...permissions, nativeAgent: native && Boolean(permissions.nativeAgent), loomWrites: Boolean(loomId && permissions.loomWrites) },
-        loomId: task?.loom && !loomChanged ? undefined : loomId || null,
+        permissions: { ...permissions, nativeAgent: native && Boolean(permissions.nativeAgent), loomWrites: Boolean(!loomCycleMode && loomId && permissions.loomWrites) },
+        loomId: loomCycleMode ? null : (task?.loom && !task.loom.cycleMode && !loomChanged ? undefined : loomId || null),
+        loomCycleMode: loomCycleMode || null,
         mindmapPath: mindmapPath || null, docPaths, externalPaths,
       };
       const saved = await window.veloom.schedules.upsert(input);
@@ -195,14 +208,34 @@ export function ScheduleTaskEditor({
           <details ref={permissionDetails}>
             <summary><span>{dws ? "钉钉采集与脉络" : "脉络与后台授权"}</span><ChevronDown size={15} /></summary>
             <div className="schedule-option-body">
-              <label className="schedule-field">
-                <span>关联脉络</span>
-                <select className="text-input" value={loomId} onChange={(event) => changeLoom(event.target.value)}>
-                  <option value="">不关联脉络</option>
-                  {loomEnabled && looms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                  {loomId && (!loomEnabled || !looms.some((item) => item.id === loomId)) && <option value={loomId}>{loomName}（当前不可用）</option>}
-                </select>
-              </label>
+              {!dws && (
+                <label className="schedule-field">
+                  <span>本空间脉络自动循环</span>
+                  <select
+                    className="text-input"
+                    value={loomCycleMode}
+                    onChange={(event) => {
+                      const mode = event.target.value as "" | "fast" | "slow";
+                      setLoomCycleMode(mode);
+                      if (mode) changeLoom("");
+                    }}
+                  >
+                    <option value="">不启用（普通定时任务）</option>
+                    <option value="fast">定时更新脉络与待办（扫描新内容并更新待办，无变化自动跳过）</option>
+                    <option value="slow">定期整理归档（清理不活跃内容、合并重复文档与归纳习惯）</option>
+                  </select>
+                </label>
+              )}
+              {!loomCycleMode && (
+                <label className="schedule-field">
+                  <span>关联脉络</span>
+                  <select className="text-input" value={loomId} onChange={(event) => changeLoom(event.target.value)}>
+                    <option value="">不关联脉络</option>
+                    {loomEnabled && looms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                    {loomId && (!loomEnabled || !looms.some((item) => item.id === loomId)) && <option value={loomId}>{loomName}（当前不可用）</option>}
+                  </select>
+                </label>
+              )}
               {task?.loom && onOpenLoom && <button type="button" className="schedule-text-action" onClick={() => onOpenLoom(task.loom!.id)}><Layers size={13} />查看已绑定的脉络</button>}
               {dws ? <p>{dwsSummary}</p> : <>
                 {native && <label className="schedule-check">

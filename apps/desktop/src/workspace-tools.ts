@@ -4,9 +4,11 @@ import { basename, dirname, extname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import { ExternalMcpBridge, type ApiToolDefinition, type ApiToolExecResult } from "../../../packages/acp-gateway/src/index.js";
 import { readLoomFile, readLoomOverview, searchLoomNotes, updateLoomSummary, upsertLoomNote } from "../../../packages/context-loom/src/loom.js";
+import { LoomKernel } from "../../../packages/context-loom/src/kernel.js";
+import { executeLoomPrimitive, getAllowedToolsForPhase, isToolAllowedInPhase, LOOM_TOOL_SPECS } from "../../../packages/context-loom/src/phase-tools.js";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "../../../packages/shared/src/canvas-state.js";
 import { createTextFile, isMissingFile, readEditableText, resolveProjectPath, saveEditableText } from "../../../packages/shared/src/project-files.js";
-import type { FileEntry, McpServerConfig, ScheduledTaskRecord, SkillInfo } from "../../../packages/shared/src/types.js";
+import type { FileEntry, LoomPhase, McpServerConfig, ScheduledTaskRecord, SkillInfo } from "../../../packages/shared/src/types.js";
 import { readExternalReference } from "./scheduled-context.js";
 import { allowsScheduledTool } from "./task-permissions.js";
 import { callExternalTool, type ToolPermission } from "./external-tool-permissions.js";
@@ -22,6 +24,14 @@ interface WorkspaceToolsInput {
   canvasFile?: string;
   draftsDir: string;
   loomDir?: string;
+  loomKernel?: {
+    dataRoot: string;
+    projectId: string;
+    phase: LoomPhase;
+    allowExplicitChatWrites?: boolean;
+    forcedIsolationKey?: string;
+    cycleRunId?: string;
+  };
   listMcpServers: () => Promise<McpServerConfig[]>;
   authorize?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
   confirmExternal?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
@@ -188,7 +198,27 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     });
   }
 
-  if (loomDir) {
+  const activeLoomKernel = input.loomKernel
+    ? new LoomKernel({ dataRoot: input.loomKernel.dataRoot, projectId: input.loomKernel.projectId })
+    : null;
+
+  if (activeLoomKernel && input.loomKernel) {
+    const allowedLoomTools = getAllowedToolsForPhase(input.loomKernel.phase, {
+      allowExplicitChatWrites: input.loomKernel.allowExplicitChatWrites,
+    });
+    for (const toolName of allowedLoomTools) {
+      const spec = LOOM_TOOL_SPECS[toolName];
+      const isRead = toolName === "loom_list_clusters" || toolName === "loom_search_docs" ||
+        toolName === "loom_read_doc" || toolName === "loom_traverse_inferences" ||
+        toolName === "loom_get_user_context" || toolName === "loom_read_evidence" || toolName === "loom_sense_delta";
+      tools.push({
+        name: spec.name,
+        kind: isRead ? (toolName === "loom_search_docs" ? "search" : "read") : "edit",
+        description: spec.description,
+        inputSchema: spec.jsonSchema,
+      });
+    }
+  } else if (loomDir) {
     tools.push(
       {
         name: "veloom_loom_read_summary",
@@ -273,7 +303,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       const canvas = canvasRead ? await readActiveCanvas(canvasFile) : null;
       if (!task && (tool.kind === "read" || tool.kind === "search")) {
         let source = projectRoot;
-        if (name.startsWith("veloom_loom_") && loomDir) source = loomDir;
+        if (name.startsWith("loom_") && activeLoomKernel) source = activeLoomKernel.paths.spaceDir;
+        else if (name.startsWith("veloom_loom_") && loomDir) source = loomDir;
         else if (canvas) source = await resolveProjectTarget(canvas.filePath);
         else if (name === "veloom_read_skill") {
           source = input.skills?.find((skill) => skill.name.toLowerCase() === String(args.name).toLowerCase())?.path ?? projectRoot;
@@ -405,6 +436,19 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         return { outputText: JSON.stringify({ ok: true, draft: { draftId: draft.draftId, kind: draft.kind, status: draft.status } }) };
       }
 
+      if (activeLoomKernel && input.loomKernel && name.startsWith("loom_")) {
+        if (!isToolAllowedInPhase(input.loomKernel.phase, name, { allowExplicitChatWrites: input.loomKernel.allowExplicitChatWrites })) {
+          return { outputText: `当前 CoALA 阶段（${input.loomKernel.phase}）禁止调用 ${name}`, isError: true };
+        }
+        const result = executeLoomPrimitive(activeLoomKernel, name, args, {
+          phase: input.loomKernel.phase,
+          allowExplicitChatWrites: input.loomKernel.allowExplicitChatWrites,
+          forcedIsolationKey: input.loomKernel.forcedIsolationKey,
+          cycleRunId: input.loomKernel.cycleRunId,
+        });
+        return { outputText: JSON.stringify(result, null, 2) };
+      }
+
       if (loomDir && name === "veloom_loom_read_summary") {
         const overview = await readLoomOverview(loomDir);
         return {
@@ -465,9 +509,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       return { outputText: `工具执行失败：${error instanceof Error ? error.message : String(error)}`, isError: true };
     }
   };
-  return { tools: exposedTools, executeTool, dispose: () => {
+  return { tools: exposedTools, executeTool, dispose: async () => {
     connectorSignal?.removeEventListener("abort", closeConnectors);
-    return mcpBridge.dispose();
+    activeLoomKernel?.close();
+    await mcpBridge.dispose();
   }, mcpWarnings };
 }
 

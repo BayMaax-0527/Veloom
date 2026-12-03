@@ -35,9 +35,22 @@ export function allowsScheduledTool(task: ScheduledTaskRecord, name: string, ext
     case "veloom_loom_read_summary":
     case "veloom_loom_search":
     case "veloom_loom_read_note":
+    case "loom_sense_delta":
+    case "loom_list_clusters":
+    case "loom_search_docs":
+    case "loom_read_doc":
+    case "loom_traverse_inferences":
+    case "loom_get_user_context":
+    case "loom_read_evidence":
       return Boolean(task.loom);
     case "veloom_loom_upsert_note":
     case "veloom_loom_update_summary":
+    case "loom_record_evidence":
+    case "loom_upsert_doc":
+    case "loom_upsert_inference":
+    case "loom_propose_user_rule":
+    case "loom_consolidate_loom":
+    case "loom_submit_action":
       return Boolean(task.loom) && task.permissions.loomWrites;
     default:
       return false;

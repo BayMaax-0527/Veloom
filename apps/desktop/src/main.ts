@@ -43,6 +43,20 @@ import {
   writeLoomFile,
 } from "../../../packages/context-loom/src/loom.js";
 import {
+  buildAvailableDispatchChannels,
+  LoomKernel,
+  PostChatDistillationManager,
+  runCoalaFastCycle,
+  runCoalaSlowGardener,
+  type LoomPhaseRunner,
+} from "../../../packages/context-loom/src/index.js";
+import {
+  createAcpLoomPhaseRunner,
+  createDirectApiLoomPhaseRunner,
+} from "./loom-runner.js";
+import { collectOptedInExternalSources } from "./loom-external-sense.js";
+import { registerLoom2Ipc } from "./loom-ipc.js";
+import {
   applyStreamEventToBlocks,
   extractLegacySummaryFromBlocks,
 } from "../../../packages/shared/src/timeline.js";
@@ -143,6 +157,94 @@ let pluginAuthManager: PluginAuthWindowManager | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let db: VeloomDatabase;
+
+async function buildLoomRunnerForProvider(params: {
+  providerId: ProviderId;
+  project: { id: string; name: string; path: string };
+  modelId?: string | null;
+  thoughtLevel?: string | null;
+  signal?: AbortSignal;
+  onUsage?: (usage: UsageInfo) => void;
+  onTextDelta?: (text: string) => void;
+}): Promise<LoomPhaseRunner | null> {
+  if (isApiProviderId(params.providerId)) {
+    const profileId = extractApiProfileId(params.providerId);
+    const profile = (await configStore.listApiProfiles()).find((p) => p.id === profileId && p.enabled);
+    if (!profile) return null;
+    return createDirectApiLoomPhaseRunner({
+      profile,
+      modelId: params.modelId,
+      thoughtLevel: params.thoughtLevel,
+      fetchImpl: electronFetch,
+      signal: params.signal,
+      onUsage: params.onUsage,
+      onTextDelta: params.onTextDelta,
+    });
+  }
+  const providers = await detectProviders(appRoot, cachedPreferences.cliOverrides);
+  const provider = providers.find((p) => p.id === params.providerId && p.cliInstalled && p.launchCommand);
+  if (!provider || !provider.launchCommand) return null;
+  return createAcpLoomPhaseRunner({
+    providerId: params.providerId,
+    command: provider.launchCommand,
+    args: provider.launchArgs ?? [],
+    projectId: params.project.id,
+    projectName: params.project.name,
+    projectRoot: params.project.path,
+    dataRoot: dataDir,
+    workspaceMcpScript,
+    env: await engineSpawnEnv(provider),
+    signal: params.signal,
+    onTextDelta: params.onTextDelta,
+  });
+}
+
+function notifyLoom2Updated(projectId: string, reason: string): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("veloom:loom2:updated", { projectId, reason });
+  }
+}
+
+const postChatDistiller = new PostChatDistillationManager({
+  debounceMs: 150_000,
+  onTrigger: async (snap) => {
+    const project = db?.getProject(snap.projectId);
+    if (!project) return null;
+    const prefs = await configStore.getAppPreferences();
+    const providerId = prefs.defaultProviderId;
+    if (!providerId) return null;
+    const runner = await buildLoomRunnerForProvider({
+      providerId,
+      project,
+      modelId: null,
+    });
+    if (!runner) return null;
+    const [plugins, mcpServers] = await Promise.all([
+      configStore.listPlugins(),
+      configStore.listMcpServers(),
+    ]);
+    const availableDispatchChannels = buildAvailableDispatchChannels({ plugins, mcpServers });
+    const kernel = new LoomKernel({ dataRoot: dataDir, projectId: project.id });
+    try {
+      const report = await runCoalaFastCycle({
+        kernel,
+        projectRoot: project.path,
+        runner,
+        chatSessions: [{ sessionId: snap.sessionId, sessionTitle: snap.sessionTitle, messages: snap.messages }],
+        onlyWorkspaceRelativePaths: snap.writtenWorkspaceFiles,
+        availableDispatchChannels,
+        triggerSource: "post_chat",
+      });
+      if (!report.skippedZeroToken) notifyLoom2Updated(project.id, "post_chat");
+      return report;
+    } catch (error) {
+      console.error("对话收尾脉络自动沉淀失败", error);
+      return null;
+    } finally {
+      kernel.close();
+    }
+  },
+});
 let configStore: ConfigStore;
 let scheduler: TaskScheduler;
 const knownDraftIds = new Set<string>();
@@ -157,6 +259,7 @@ const recentlyWrittenByApp = new Map<string, number>();
 
 interface LiveSessionEntry {
   mcpHeaderKey: string;
+  loomReferenceEnabled: boolean;
   providerId: ProviderId;
   providerLabel: string;
   projectPath: string;
@@ -168,6 +271,7 @@ interface LiveSessionEntry {
   approvedPermissionKeys: Set<string>;
   nativeCommands: Set<string>;
   currentBlocks: TimelineBlock[];
+  turnWrittenFiles: Set<string>;
   lastStageKey: string | null;
   lastTurnUsage: UsageInfo | null;
 }
@@ -586,6 +690,7 @@ async function buildPromptBlocks(params: {
   text: string;
   attachments?: PromptAttachment[];
   projectRoot: string;
+  projectId?: string;
   loomInjection?: string | null;
   handoff?: string | null;
 }): Promise<acp.ContentBlock[]> {
@@ -628,7 +733,20 @@ async function buildPromptBlocks(params: {
       );
     } else if (att.kind === "loom_note") {
       let snippet = att.previewText ?? "";
-      if (!snippet && att.relativePath) {
+      if (!snippet && att.id.startsWith("loom2:") && params.projectId) {
+        const docId = att.id.slice("loom2:".length);
+        const kernel = new LoomKernel({ dataRoot: dataDir, projectId: params.projectId });
+        try {
+          const doc = kernel.readDoc(docId, "body");
+          if (doc?.body) {
+            snippet = doc.body.length > 5000 ? `${doc.body.slice(0, 5000)}\n…（已截断）` : doc.body;
+          }
+        } catch {
+          snippet = "";
+        } finally {
+          kernel.close();
+        }
+      } else if (!snippet && att.relativePath) {
         try {
           const loom = await getLoomPluginState();
           const res = await readLoomFile(loom.dir, att.relativePath);
@@ -871,7 +989,14 @@ async function revokeExtensionConnections() {
   await closeAllLiveSessions();
 }
 
-async function buildMcpServersForSession(project: { name: string; path: string }, loomDir?: string, task?: ScheduledTaskRecord, configuredServers?: McpServerConfig[]): Promise<acp.McpServer[]> {
+async function buildMcpServersForSession(
+  project: { id?: string; name: string; path: string },
+  loomDir?: string,
+  task?: ScheduledTaskRecord,
+  configuredServers?: McpServerConfig[],
+  loomPhaseConfig?: { phase: "chat_read" | "distill" | "reason" | "consolidate"; isolationKey?: string; cycleRunId?: string }
+): Promise<acp.McpServer[]> {
+  const useSingleSpaceLoom = Boolean(loomPhaseConfig && project.id);
   const workspaceEnv = [
     { name: "ELECTRON_RUN_AS_NODE", value: "1" },
     { name: "VELOOM_WORKSPACE_NAME", value: project.name },
@@ -879,10 +1004,15 @@ async function buildMcpServersForSession(project: { name: string; path: string }
     { name: "VELOOM_CANVAS_STATE_FILE", value: task ? "" : projectCanvasFile(canvasRuntimeDir, project.path) },
     { name: "VELOOM_DRAFTS_DIR", value: task ? "" : draftsDir },
     { name: "VELOOM_MCP_STATE_FILE", value: "" },
-    { name: "VELOOM_LOOM_DIR", value: loomDir ?? "" },
+    { name: "VELOOM_LOOM_DIR", value: useSingleSpaceLoom ? "" : (loomDir ?? "") },
     { name: "VELOOM_LOOM_WRITES", value: !task || task.permissions.loomWrites ? "1" : "0" },
+    { name: "VELOOM_LOOM_DATA_ROOT", value: useSingleSpaceLoom ? dataDir : "" },
+    { name: "VELOOM_PROJECT_ID", value: useSingleSpaceLoom ? (project.id ?? "") : "" },
+    { name: "VELOOM_LOOM_PHASE", value: useSingleSpaceLoom ? loomPhaseConfig!.phase : "" },
+    { name: "VELOOM_LOOM_ISOLATION_KEY", value: loomPhaseConfig?.isolationKey ?? "" },
+    { name: "VELOOM_LOOM_CYCLE_ID", value: loomPhaseConfig?.cycleRunId ?? "" },
   ];
-  const servers: acp.McpServer[] = !task || loomDir
+  const servers: acp.McpServer[] = !task || loomDir || useSingleSpaceLoom
     ? [{ name: task ? `veloom-ws-${randomUUID().slice(0, 12)}` : "veloom-workspace", command: process.execPath, args: [workspaceMcpScript], env: workspaceEnv }]
     : [];
   // Scheduled sessions receive the desktop-mediated connector separately.
@@ -974,8 +1104,15 @@ async function ensureLiveSession(sessionId: string, emitStartupStages = false, s
   const configuredServers = await configStore.listMcpServersWithAuth();
   const mcpHeaderKey = nativeMcpHeaderKey(configuredServers);
   if (revision !== liveSessionRevision) throw new Error("插件或会话配置已变更，请重新连接");
+  const wantLoomRef = Boolean(session.loomReferenceEnabled);
   const existing = liveSessions.get(sessionId);
-  if (existing && existing.providerId === session.providerId && existing.client.isConnected && existing.mcpHeaderKey === mcpHeaderKey) {
+  if (
+    existing &&
+    existing.providerId === session.providerId &&
+    existing.client.isConnected &&
+    existing.mcpHeaderKey === mcpHeaderKey &&
+    existing.loomReferenceEnabled === wantLoomRef
+  ) {
     return existing;
   }
   if (existing) {
@@ -990,6 +1127,7 @@ async function ensureLiveSession(sessionId: string, emitStartupStages = false, s
 
   const entry: LiveSessionEntry = {
     mcpHeaderKey,
+    loomReferenceEnabled: wantLoomRef,
     providerId: session.providerId,
     providerLabel: provider.label,
     projectPath: project.path,
@@ -1001,6 +1139,7 @@ async function ensureLiveSession(sessionId: string, emitStartupStages = false, s
     approvedPermissionKeys: new Set(),
     nativeCommands: new Set(),
     currentBlocks: [],
+    turnWrittenFiles: new Set(),
     lastStageKey: null,
     lastTurnUsage: null,
   };
@@ -1062,6 +1201,16 @@ async function ensureLiveSession(sessionId: string, emitStartupStages = false, s
 
       if (entry.inTurn) {
         entry.currentBlocks = applyStreamEventToBlocks(entry.currentBlocks, streamEvent);
+        if ((ev.type === "tool_call" || ev.type === "tool_call_update") && ev.kind === "edit" && Array.isArray(ev.locations)) {
+          for (const loc of ev.locations) {
+            if (loc?.path) {
+              const rel = relative(project.path, loc.path);
+              if (rel && !rel.startsWith("..") && !rel.startsWith("/")) {
+                entry.turnWrittenFiles.add(rel);
+              }
+            }
+          }
+        }
       }
       sendEvent(streamEvent);
 
@@ -1155,11 +1304,16 @@ async function ensureLiveSession(sessionId: string, emitStartupStages = false, s
     if (emitStartupStages) {
       emitStage(sessionId, entry, "creating_session", "正在建立 ACP 会话与挂载 MCP…");
     }
-    const loom = await getLoomPluginState();
-    if (loom.enabled) await ensureLoomInitialized(loom.dir);
-    const mcpServers = await buildMcpServersForSession(project, loom.enabled ? loom.dir : undefined, undefined, configuredServers);
+    // M7-2: Interactive chat exposes phase='chat_read' ONLY when per-session「脉络引用」is enabled!
+    const mcpServers = await buildMcpServersForSession(
+      project,
+      undefined,
+      undefined,
+      configuredServers,
+      wantLoomRef ? { phase: "chat_read" } : undefined
+    );
     const installedSkills = await configStore.listSkills(project.path);
-    const additionalDirectories = [...new Set([...(loom.enabled ? [loom.dir] : []), ...installedSkills.map((skill) => dirname(skill.path))])];
+    const additionalDirectories = [...new Set(installedSkills.map((skill) => dirname(skill.path)))];
     const created = await client.createSession({
       cwd: project.path,
       mcpServers,
@@ -1687,9 +1841,12 @@ function registerIpcHandlers(): void {
     const permissions = taskPermissions(input.permissions);
     if (input.enabled && lacksNativeAuthorization({ providerId: input.providerId, permissions })) throw new Error(nativeAuthorizationMessage);
     const dingtalk = input.dingtalk ?? existing?.dingtalk ?? undefined;
+    const loomCycleMode = input.loomCycleMode !== undefined ? input.loomCycleMode : existing?.loom?.cycleMode ?? null;
     const loomId = input.loomId !== undefined ? input.loomId : existing?.loom?.id;
     let loom: ScheduledTaskRecord["loom"] = null;
-    if (loomId) {
+    if (loomCycleMode === "fast" || loomCycleMode === "slow") {
+      loom = { id: project.id, dir: join(dataDir, "looms", project.id), cycleMode: loomCycleMode };
+    } else if (loomId) {
       const state = await getLoomPluginState(loomId);
       if (!state.enabled) throw new Error("请先启用脉络插件");
       const unchanged = existing?.loom?.id === loomId && input.loomId === undefined;
@@ -1781,6 +1938,10 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle("veloom:sessions:delete", async (_e, sessionId: string) => {
+    const sess = db.getSession(sessionId);
+    if (sess) {
+      await postChatDistiller.flushSession(sess.projectId, sessionId).catch(() => {});
+    }
     apiSessionApprovedPermissions.delete(sessionId);
     await closeLiveSession(sessionId);
     db.deleteSession(sessionId);
@@ -1797,8 +1958,21 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle("veloom:sessions:setArchived", async (_e, sessionId: string, archived: boolean) => {
-    if (archived) await closeLiveSession(sessionId);
+    if (archived) {
+      const sess = db.getSession(sessionId);
+      if (sess) {
+        void postChatDistiller.flushSession(sess.projectId, sessionId).catch(() => {});
+      }
+      await closeLiveSession(sessionId);
+    }
     return db.setSessionArchived(sessionId, archived);
+  });
+
+  ipcMain.handle("veloom:sessions:flushLoom", async (_e, sessionId: string) => {
+    const sess = db.getSession(sessionId);
+    if (!sess) return { ok: true, triggered: false };
+    const report = await postChatDistiller.flushSession(sess.projectId, sessionId);
+    return { ok: true, triggered: Boolean(report && !report.skippedZeroToken) };
   });
 
   ipcMain.handle("veloom:sessions:moveToGroup", (_e, sessionId: string, groupId: string | null) =>
@@ -1834,12 +2008,15 @@ function registerIpcHandlers(): void {
     async (
       _e,
       sessionId: string,
-      patch: { providerId?: ProviderId; modelId?: string | null; thoughtLevel?: string | null }
+      patch: { providerId?: ProviderId; modelId?: string | null; thoughtLevel?: string | null; loomReferenceEnabled?: boolean }
     ) => {
       const current = db.getSession(sessionId);
       if (!current) throw new Error("会话不存在");
       const providerChanged = Boolean(patch.providerId && patch.providerId !== current.providerId);
-      if (providerChanged) {
+      const loomRefChanged =
+        patch.loomReferenceEnabled !== undefined &&
+        patch.loomReferenceEnabled !== Boolean(current.loomReferenceEnabled);
+      if (providerChanged || loomRefChanged) {
         await closeLiveSession(sessionId);
       }
 
@@ -2165,25 +2342,25 @@ function registerIpcHandlers(): void {
 
       try {
         sendEvent({ type: "turn_stage", sessionId, stage: "connecting", label: `正在连接 ${profile.name} 与扩展工具…` });
-        const [loom, skillContext, readPolicy] = await Promise.all([
-          getLoomPluginState(),
-          loadSkillContext(configStore, project.path, trimmed, { allowCommands: true }),
-          configStore.getPermissionPolicy(),
-        ]);
-        const loomInjection = loom.enabled && readPolicy.autoApproveProjectReads ? await getLoomContextInjection(loom.dir) : null;
-        if (loom.enabled) await ensureLoomInitialized(loom.dir);
+        const skillContext = await loadSkillContext(configStore, project.path, trimmed, { allowCommands: true });
+        const turnWrittenFiles: string[] = [];
+        const sessionLoomRef = Boolean(session.loomReferenceEnabled);
+        // M7-2: Zero forced Loom prompt pre-injection; expose phase='chat_read' tools ONLY when per-session「脉络引用」is ON
         const toolset = await buildApiWorkspaceToolset({
           mcpFetch: electronFetch, mcpSignal: extensionConnections.signal,
           projectRoot: project.path,
           projectName: project.name,
           canvasFile: projectCanvasFile(canvasRuntimeDir, project.path),
-          loomDir: loom.enabled ? loom.dir : undefined,
+          loomKernel: sessionLoomRef ? { dataRoot: dataDir, projectId: project.id, phase: "chat_read" } : undefined,
           draftsDir,
           authorize: (permission, connectorSignal) => requestDirectPermission(sessionId, permission, connectorSignal),
           skills: skillContext.skills,
           listMcpServers: () => configStore.listMcpServersWithAuth(),
           onDraft: syncNewDraftsFromDisk,
-          onWrite: markAppWritten,
+          onWrite: (writtenPath) => {
+            markAppWritten(writtenPath);
+            turnWrittenFiles.push(relative(project.path, writtenPath));
+          },
           signal,
         });
         disposeToolset = toolset.dispose;
@@ -2204,7 +2381,6 @@ function registerIpcHandlers(): void {
           `你是 Veloom 本地工作台中的 AI 助手。当前项目名称：${project.name}，项目根目录：${project.path}。`,
           "请尽量直接给出结构清晰的 Markdown 回复；需要查看/修改项目文件或运行命令时可调用内置工作区与 MCP 工具；修改用户正在查看的文档时请优先调用 veloom_propose_edit 提交可对比采纳的草稿，修改思维导图 (.mindmap.json) 时优先调用 veloom_propose_mindmap_edit 提交可逐项勾选的修订。",
         ];
-        if (loomInjection) systemParts.push(loomInjection);
         if (skillContext.prompt) systemParts.push(skillContext.prompt);
 
         const priorMsgs = prior.slice(-18);
@@ -2218,6 +2394,7 @@ function registerIpcHandlers(): void {
           text: trimmed,
           attachments: safeAttachments,
           projectRoot: project.path,
+          projectId: project.id,
         });
         const currentText = promptBlocks
           .filter((b): b is Extract<acp.ContentBlock, { type: "text" }> => b.type === "text")
@@ -2310,6 +2487,24 @@ function registerIpcHandlers(): void {
           stopReason: result.stopReason,
           message: saved,
         });
+        if (sessionLoomRef) {
+          const allMsgs = db.listMessages(sessionId);
+          postChatDistiller.scheduleAfterTurn({
+            projectId: project.id,
+            projectRoot: project.path,
+            sessionId,
+            sessionTitle: session.title || "未命名对话",
+            loomReferenceEnabled: true,
+            messages: allMsgs.map((m, idx) => ({
+              id: m.id,
+              role: m.role,
+              content: m.content,
+              createdAt: m.createdAt,
+              writtenWorkspaceFiles: idx === allMsgs.length - 1 ? turnWrittenFiles : undefined,
+            })),
+            writtenWorkspaceFiles: turnWrittenFiles,
+          });
+        }
         if (
           cachedPreferences.notifications.chatCompletedInBackground &&
           (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isFocused())
@@ -2348,20 +2543,15 @@ function registerIpcHandlers(): void {
       signal.throwIfAborted();
       entry.inTurn = true;
       entry.currentBlocks = [];
+      entry.turnWrittenFiles.clear();
       entry.lastStageKey = null;
       entry.lastTurnUsage = null;
       emitStage(sessionId, entry, "waiting_response", "等待模型响应…");
 
       const commandName = /^\/([^\s/]+)/u.exec(trimmed)?.[1].toLowerCase();
       const nativeCommand = Boolean(commandName && entry.nativeCommands.has(commandName));
-      let loomInjection: string | null = null;
-      if (!nativeCommand && !entry.loomInjected) {
-        const loom = await getLoomPluginState();
-        if (loom.enabled && (await configStore.getPermissionPolicy()).autoApproveProjectReads) {
-          loomInjection = await getLoomContextInjection(loom.dir);
-        }
-        entry.loomInjected = true;
-      }
+      // M7-2: Zero forced Loom pre-injection on interactive ACP chat; Loom is invoked on demand via phase='chat_read' MCP tools
+      entry.loomInjected = true;
 
       let handoff: string | null = null;
       if (!nativeCommand && !entry.handoffInjected) {
@@ -2374,7 +2564,8 @@ function registerIpcHandlers(): void {
         text: trimmed,
         attachments: safeAttachments,
         projectRoot: project.path,
-        loomInjection: [loomInjection, skillContext?.prompt].filter(Boolean).join("\n\n"),
+        projectId: project.id,
+        loomInjection: skillContext?.prompt ?? "",
         handoff,
       });
 
@@ -2415,6 +2606,25 @@ function registerIpcHandlers(): void {
         stopReason: result.stopReason,
         message: saved,
       });
+      if (session.loomReferenceEnabled) {
+        const allMsgs = db.listMessages(sessionId);
+        const acpWrittenFiles = [...entry.turnWrittenFiles];
+        postChatDistiller.scheduleAfterTurn({
+          projectId: project.id,
+          projectRoot: project.path,
+          sessionId,
+          sessionTitle: session.title || "未命名对话",
+          loomReferenceEnabled: true,
+          messages: allMsgs.map((m, idx) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            createdAt: m.createdAt,
+            writtenWorkspaceFiles: idx === allMsgs.length - 1 ? acpWrittenFiles : undefined,
+          })),
+          writtenWorkspaceFiles: acpWrittenFiles,
+        });
+      }
       if (
         cachedPreferences.notifications.chatCompletedInBackground &&
         (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isFocused())
@@ -3101,37 +3311,27 @@ function registerIpcHandlers(): void {
         }
       }
 
-      try {
-        const loom = await getLoomPluginState();
-        if (loom.enabled) {
-          if (q) {
-            const hits = await searchLoomNotes(loom.dir, query.trim());
-            for (const hit of hits.slice(0, 8)) {
-              results.push({
-                id: `loom:${hit.relativePath}`,
-                kind: "loom_note",
-                title: hit.title,
-                subtitle: `脉络 (${loom.loomName}) · ${hit.relativePath}`,
-                targetId: hit.relativePath,
-                path: hit.relativePath,
-              });
-            }
-          } else {
-            const overview = await readLoomOverview(loom.dir);
-            for (const note of overview.notes.slice(0, 6)) {
-              results.push({
-                id: `loom:${note.relativePath}`,
-                kind: "loom_note",
-                title: note.title,
-                subtitle: `脉络 (${loom.loomName}) · ${note.relativePath}`,
-                targetId: note.relativePath,
-                path: note.relativePath,
-              });
-            }
+      if (projectId) {
+        const kernel = new LoomKernel({ dataRoot: dataDir, projectId });
+        try {
+          const docs = q
+            ? kernel.searchDocs({ query: query.trim(), includeCold: true, limit: 8 })
+            : kernel.listAllDocs().slice(0, 6);
+          for (const doc of docs) {
+            results.push({
+              id: `loom2:${doc.docId}`,
+              kind: "loom_note",
+              title: doc.title,
+              subtitle: `本空间脉络 · ${doc.role} · ${doc.bodyCharCount} 字`,
+              targetId: doc.docId,
+              path: `docs/${doc.slug}.md`,
+            });
           }
+        } catch {
+          // ignore uninitialized space loom
+        } finally {
+          kernel.close();
         }
-      } catch {
-        // ignore loom search errors if uninitialized
       }
 
       return results;
@@ -3303,6 +3503,18 @@ function registerIpcHandlers(): void {
     const loom = await getLoomPluginState(loomId);
     return scanLoomTodos(loom.dir);
   });
+
+  registerLoom2Ipc({
+    ipcMain,
+    dataDir,
+    getDb: () => db,
+    configStore,
+    fetchImpl: electronFetch,
+    onWorkspaceFileWritten: markAppWritten,
+    onLoomUpdated: notifyLoom2Updated,
+    buildRunner: ({ providerId, project, modelId }) =>
+      buildLoomRunnerForProvider({ providerId, project, modelId }),
+  });
 }
 
 function createWindow(): void {
@@ -3426,6 +3638,108 @@ async function runScheduledTask(context: ScheduledRunContext): Promise<void> {
   const runStartedAt = Date.now();
   if (!task.dingtalk && task.prompt.startsWith(LEGACY_DINGTALK_PROMPT)) {
     throw new Error("请在设置的钉钉连接器中重新绑定账号和脉络");
+  }
+
+  // M7-3: Native CoALA Fast / Slow Loom Cycle execution (works identically with Direct API or ACP official CLI!)
+  if (task.loom?.cycleMode === "fast" || task.loom?.cycleMode === "slow") {
+    let tokensReported = false;
+    let accInput = 0, accOutput = 0, accThought = 0, accCached = 0, accTotal = 0;
+    const runner = await buildLoomRunnerForProvider({
+      providerId: task.providerId,
+      project,
+      modelId: task.modelId,
+      thoughtLevel: task.thoughtLevel,
+      signal,
+      onUsage: (u) => {
+        tokensReported = true;
+        if (u.inputTokens) accInput += u.inputTokens;
+        if (u.outputTokens) accOutput += u.outputTokens;
+        if (u.thoughtTokens) accThought += u.thoughtTokens;
+        if (u.cachedTokens) accCached += u.cachedTokens;
+        if (u.totalTokens) accTotal += u.totalTokens;
+      },
+      onTextDelta: (text) => emit({ type: "text_delta", sessionId: run.id, text }),
+    });
+    if (!runner) throw new Error(`未找到可用的模型引擎（${task.providerId}）`);
+
+    const kernel = new LoomKernel({ dataRoot: dataDir, projectId: project.id });
+    try {
+      if (task.loom.cycleMode === "fast") {
+        const [plugins, mcpServers] = await Promise.all([
+          configStore.listPlugins(),
+          configStore.listMcpServers(),
+        ]);
+        const availableDispatchChannels = buildAvailableDispatchChannels({ plugins, mcpServers });
+        const projectSessions = db
+          .listSessions(project.id)
+          .filter((s) => Boolean(s.loomReferenceEnabled))
+          .slice(0, 20)
+          .map((s) => ({
+            sessionId: s.id,
+            sessionTitle: s.title,
+            messages: db.listMessages(s.id).map((m) => ({
+              id: m.id,
+              role: m.role,
+              content: m.content,
+              createdAt: m.createdAt,
+            })),
+          }));
+        const externalPluginItems = await collectOptedInExternalSources({
+          kernel,
+          configStore,
+          fetchImpl: electronFetch,
+          signal,
+        });
+        const report = await runCoalaFastCycle({
+          kernel,
+          projectRoot: project.path,
+          runner,
+          chatSessions: projectSessions,
+          externalPluginItems,
+          availableDispatchChannels,
+          triggerSource: "scheduled_fast",
+        });
+        if (!report.skippedZeroToken) notifyLoom2Updated(project.id, "scheduled_fast");
+        emit({
+          type: "text_delta",
+          sessionId: run.id,
+          text: report.skippedZeroToken
+            ? "本轮脉络快循环未检测到新增量与脏文档，已 0-Token 跳过。"
+            : `本轮脉络快循环完成：增量切片 ${report.stage0DeltaCount} 条，单源蒸馏 ${report.stage1DistillRuns} 次，更新文档 ${report.touchedDocIds.length} 篇，提交高信噪比行动卡 ${report.submittedActionIds.length} 条。`,
+        });
+      } else {
+        const report = await runCoalaSlowGardener({
+          kernel,
+          runner,
+          allowColdEviction: true,
+        });
+        notifyLoom2Updated(project.id, "scheduled_slow");
+        emit({
+          type: "text_delta",
+          sessionId: run.id,
+          text: `本轮脉络慢循环园丁整理完成：降冷休眠 ${report.deterministicReport.dormantCooledDocIds.length} 篇，归并 ${report.deterministicReport.mergedDocIds.length} 篇，刷新聚落 ${report.deterministicReport.clustersRebuilt} 个，当前容量 ${report.deterministicReport.docCountAfter}/100 篇。`,
+        });
+      }
+      if (tokensReported) {
+        db.recordUsageEvent({
+          sessionId: run.id,
+          projectId: project.id,
+          source: "schedule",
+          providerId: task.providerId,
+          modelId: task.modelId ?? null,
+          tokensReported: true,
+          inputTokens: accInput,
+          outputTokens: accOutput,
+          thoughtTokens: accThought,
+          cachedTokens: accCached,
+          totalTokens: accTotal,
+          durationMs: Date.now() - runStartedAt,
+        });
+      }
+    } finally {
+      kernel.close();
+    }
+    return;
   }
   const loomDir = await resolveScheduledLoom(task);
   if (isApiProviderId(task.providerId)) {
@@ -3758,7 +4072,13 @@ app.on("before-quit", (event) => {
   const flushDrafts = renderer && !renderer.isDestroyed() && !renderer.isCrashed() && renderer.getURL()
     ? renderer.executeJavaScript("window.veloomFlushEditorDrafts?.()").catch(error => console.error("关闭前保存编辑器草稿失败", error))
     : Promise.resolve();
-  shutdown = Promise.all([flushDrafts, scheduler?.stop(), closeAllLiveSessions()]).then(async () => {
+  const flushLoomBeforeQuit = Promise.race([
+    postChatDistiller.flushAll().catch((error) => console.error("退出前沉淀脉络失败", error)),
+    new Promise<void>((resolveWait) => setTimeout(resolveWait, 4000)),
+  ]).finally(() => {
+    postChatDistiller.dispose();
+  });
+  shutdown = Promise.all([flushDrafts, flushLoomBeforeQuit, scheduler?.stop(), closeAllLiveSessions()]).then(async () => {
     await canvasUpdates;
     await rm(canvasRuntimeDir, { force: true, recursive: true });
     db?.close();

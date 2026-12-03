@@ -7,6 +7,7 @@ import {
   PinOff,
   Blocks,
   Check,
+  CheckSquare,
   ChevronRight,
   Clock,
   Copy,
@@ -39,6 +40,7 @@ import type {
   ConversationOrganization,
   FileEntry,
   GlobalSearchItem,
+  LoomActionItem,
   LoomOverview,
   LoomNoteMetadataUpdate,
   LoomRegistryState,
@@ -63,9 +65,19 @@ import type {
 } from "../../shared/src/types.js";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette.js";
 import { Composer } from "./components/Composer.js";
-import { ContextLoomView } from "./components/ContextLoomView.js";
 import { ConversationSidebar } from "./components/ConversationSidebar.js";
-import { LOOM_OVERVIEW_PATH, LoomSidebar } from "./components/LoomSidebar.js";
+import { LOOM_OVERVIEW_PATH } from "./components/LoomSidebar.js";
+import {
+  LoomSidebarV2,
+  LoomWorkbenchV2View,
+  type LoomSubView,
+  type LoomWorkspaceSnapshot,
+} from "./components/LoomWorkbenchV2View.js";
+import {
+  TodoReviewHubView,
+  TodoSidebar,
+  type TodoFilterTab,
+} from "./components/TodoReviewHubView.js";
 import type { MarkdownEditorMode } from "./components/MarkdownEditor.js";
 import { MessageTimeline } from "./components/MessageTimeline.js";
 import { COLLAPSE_WIDTH, workspaceColumns } from "./workspace-layout.js";
@@ -83,7 +95,7 @@ import type { SettingsSection } from "./components/SettingsView.js";
 import { SpaceSidebar } from "./components/SpaceSidebar.js";
 import { SpaceView, type SpaceCategory } from "./components/SpaceView.js";
 
-type NavTab = "chat" | "space" | "loom" | "schedules" | "plugins";
+type NavTab = "chat" | "todo" | "space" | "loom" | "schedules" | "plugins";
 
 interface SpaceLocation {
   path: string;
@@ -104,7 +116,7 @@ interface PageVisit {
 }
 
 const NAV_LABEL: Record<NavTab, string> = {
-  chat: "对话", space: "项目空间", loom: "脉络", schedules: "定时任务", plugins: "插件",
+  chat: "对话", todo: "待办", space: "项目空间", loom: "脉络", schedules: "定时任务", plugins: "插件",
 };
 
 const SPACE_LABEL: Record<SpaceCategory, string> = {
@@ -242,6 +254,7 @@ export function App() {
   const [draftProviderId, setDraftProviderId] = useState<ProviderId>("antigravity");
   const [draftModelId, setDraftModelId] = useState<string | null>(null);
   const [draftThoughtLevel, setDraftThoughtLevel] = useState<string | null>(null);
+  const [draftLoomRef, setDraftLoomRef] = useState<boolean>(false);
   const [providerConfigs, setProviderConfigs] = useState<Partial<Record<ProviderId, ProviderConfigState>>>({});
   const [loadingConfig, setLoadingConfig] = useState(false);
 
@@ -290,6 +303,126 @@ export function App() {
     run: ScheduledTaskRunRecord;
   } | null>(null);
 
+  // M7 Single-Space Loom & Foreground Todo Review Hub State
+  const [loom2Snapshot, setLoom2Snapshot] = useState<LoomWorkspaceSnapshot | null>(null);
+  const [loom2Actions, setLoom2Actions] = useState<LoomActionItem[]>([]);
+  const [loom2Loading, setLoom2Loading] = useState(false);
+  const [loom2RunningCycle, setLoom2RunningCycle] = useState(false);
+  const [loom2RefreshSignal, setLoom2RefreshSignal] = useState(0);
+  const [todoFilter, setTodoFilter] = useState<TodoFilterTab>("open");
+  const [selectedTodoActionId, setSelectedTodoActionId] = useState<string | null>(null);
+  const [loomSubView, setLoomSubView] = useState<LoomSubView>("graph");
+  const [loomStarMapMode, setLoomStarMapMode] = useState<"panorama" | "focus">("panorama");
+  const [loomFocusedCoreId, setLoomFocusedCoreId] = useState<string | null>(null);
+  const [loomSelectedDocId, setLoomSelectedDocId] = useState<string | null>(null);
+  const [loomHighlightedAnchorId, setLoomHighlightedAnchorId] = useState<string | null>(null);
+
+  const refreshLoom2State = useCallback(async (projectIdOverride?: string | null) => {
+    const pid = projectIdOverride !== undefined ? projectIdOverride : activeProjectId;
+    if (!pid || !window.veloom?.loom2) {
+      setLoom2Snapshot(null);
+      setLoom2Actions([]);
+      setSelectedTodoActionId(null);
+      return;
+    }
+    setLoom2Loading(true);
+    try {
+      const [snap, actions] = await Promise.all([
+        window.veloom.loom2.getWorkspaceState(pid),
+        window.veloom.loom2.listActions(pid),
+      ]);
+      setLoom2Snapshot(snap);
+      const nonDeleted = actions.filter((a) => a.status !== "deleted");
+      setLoom2Actions(nonDeleted);
+      setSelectedTodoActionId((prev) => {
+        if (prev && nonDeleted.some((a) => a.actionId === prev)) return prev;
+        const firstOpen = nonDeleted.find(
+          (a) => a.status === "pending" || a.status === "draft_saved" || a.status === "unknown" || a.status === "issued"
+        );
+        return firstOpen?.actionId ?? nonDeleted[0]?.actionId ?? null;
+      });
+    } catch {
+      // Keep previous snapshot silently on transient refresh failure
+    } finally {
+      setLoom2Loading(false);
+    }
+  }, [activeProjectId]);
+
+  useEffect(() => {
+    setLoomSelectedDocId(null);
+    setLoomHighlightedAnchorId(null);
+    setLoomFocusedCoreId(null);
+    setLoomStarMapMode("panorama");
+    void refreshLoom2State(activeProjectId);
+  }, [activeProjectId, refreshLoom2State]);
+
+  useEffect(() => {
+    if (navTab === "todo" || navTab === "loom") {
+      void refreshLoom2State(activeProjectId);
+    }
+  }, [navTab, activeProjectId, refreshLoom2State]);
+
+  useEffect(() => {
+    if (!window.veloom?.loom2?.onUpdated) return;
+    return window.veloom.loom2.onUpdated(({ projectId }) => {
+      if (projectId && projectId === activeProjectId) {
+        void refreshLoom2State(projectId);
+        setLoom2RefreshSignal((n) => n + 1);
+      }
+    });
+  }, [activeProjectId, refreshLoom2State]);
+
+  const handleRunLoom2FastCycle = useCallback(async () => {
+    if (!activeProjectId || loom2RunningCycle) return;
+    setLoom2RunningCycle(true);
+    try {
+      await window.veloom.loom2.runFastCycleNow(activeProjectId);
+      await refreshLoom2State(activeProjectId);
+      setLoom2RefreshSignal((n) => n + 1);
+    } catch (reason) {
+      setErrorText(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setLoom2RunningCycle(false);
+    }
+  }, [activeProjectId, loom2RunningCycle, refreshLoom2State]);
+
+  const handleRunLoom2SlowGardener = useCallback(async () => {
+    if (!activeProjectId || loom2RunningCycle) return;
+    setLoom2RunningCycle(true);
+    try {
+      await window.veloom.loom2.runSlowGardenerNow(activeProjectId);
+      await refreshLoom2State(activeProjectId);
+      setLoom2RefreshSignal((n) => n + 1);
+    } catch (reason) {
+      setErrorText(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setLoom2RunningCycle(false);
+    }
+  }, [activeProjectId, loom2RunningCycle, refreshLoom2State]);
+
+  const selectedTodoAction = useMemo(
+    () => loom2Actions.find((a) => a.actionId === selectedTodoActionId) ?? null,
+    [loom2Actions, selectedTodoActionId]
+  );
+
+  const prevActiveSessionRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prev = prevActiveSessionRef.current;
+    if (prev && prev !== activeSessionId) {
+      void window.veloom.sessions.flushLoom(prev).catch(() => {});
+    }
+    prevActiveSessionRef.current = activeSessionId;
+  }, [activeSessionId]);
+
+  const pendingTodoCount = useMemo(
+    () =>
+      loom2Snapshot?.pendingActionCount ??
+      loom2Actions.filter(
+        (a) => a.status === "pending" || a.status === "draft_saved" || a.status === "unknown"
+      ).length,
+    [loom2Snapshot?.pendingActionCount, loom2Actions]
+  );
+
   const loomPlugin = useMemo(
     () => plugins.find((p) => p.id === "veloom.context-loom") ?? null,
     [plugins]
@@ -313,6 +446,29 @@ export function App() {
 
   const activeLiveTurn = activeSessionId ? liveTurns[activeSessionId] ?? null : null;
   const isStreaming = activeLiveTurn !== null;
+
+  const handleToggleLoomReference = useCallback(async () => {
+    if (isStreaming) return;
+    if (!activeSessionId) {
+      setDraftLoomRef((v) => !v);
+      return;
+    }
+    const current = sessions.find((s) => s.id === activeSessionId);
+    const next = !Boolean(current?.loomReferenceEnabled);
+    try {
+      const res = await window.veloom.sessions.updateConfig(activeSessionId, {
+        loomReferenceEnabled: next,
+      });
+      setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
+      setSessionToast(
+        next
+          ? "已为本会话开启「脉络引用」：将按需只读查脉络，并在对话结束后自动沉淀新增内容与衍生品摘要。"
+          : "已关闭本会话「脉络引用」：恢复为临时对话。"
+      );
+    } catch (reason) {
+      setErrorText(reason instanceof Error ? reason.message : String(reason));
+    }
+  }, [activeSessionId, isStreaming, sessions]);
   const streamingSessionId = useMemo(() => Object.keys(liveTurns)[0] ?? null, [liveTurns]);
   const pendingPermission = activeSessionId ? pendingPermissionsBySession[activeSessionId] ?? null : null;
   const activeUsage = activeSessionId ? sessionUsages[activeSessionId] ?? null : null;
@@ -1010,10 +1166,11 @@ export function App() {
       if (!sessionId) {
         const created = await window.veloom.sessions.create(projectId, draftProviderId);
         let finalSession = created;
-        if (draftModelId || draftThoughtLevel) {
+        if (draftModelId || draftThoughtLevel || draftLoomRef) {
           const res = await window.veloom.sessions.updateConfig(created.id, {
             modelId: draftModelId,
             thoughtLevel: draftThoughtLevel,
+            loomReferenceEnabled: draftLoomRef,
           });
           finalSession = res.session;
         }
@@ -1172,6 +1329,13 @@ export function App() {
       return;
     }
     if (item.kind === "loom_note") {
+      if (item.id.startsWith("loom2:")) {
+        setLoomSelectedDocId(item.targetId);
+        setLoomHighlightedAnchorId(null);
+        setLoomSubView("docs");
+        setNavTab("loom");
+        return;
+      }
       setNavTab("loom");
       await handleSelectLoomFile(item.targetId);
     }
@@ -1340,12 +1504,8 @@ export function App() {
   }
 
   function handleDistillFileToLoom(entry: FileEntry) {
-    const loomLabel = activeLoomProfile?.name ?? "当前脉络";
-    const promptText = `请读取当前项目文件 \`${entry.relativePath}\`，提炼其中的核心结论、关键决策、约束与待办，先检索脉络「${loomLabel}」避免重复建篇，再通过 veloom_loom_upsert_note 归并沉淀到合适的 L1 专题中。`;
-    setInput(promptText);
-    setNavTab("chat");
-    setShowRightPane(true);
-    setRequestedFilePath(entry.path);
+    setSessionToast(`正在扫描并整理「${entry.name}」进脉络（原文件保留在项目空间，不复制搬运）…`);
+    void handleRunLoom2FastCycle();
   }
 
   async function handleCreateLoom(input: { name: string; description?: string; dir?: string }) {
@@ -1659,6 +1819,10 @@ export function App() {
         projectName={activeProject?.name ?? null}
         loomEnabled={loomEnabled}
         loomOverview={loomOverview}
+        loomSpaceDir={loom2Snapshot?.spaceDir ?? null}
+        loomDocs={loom2Snapshot?.docs ?? []}
+        loomReferenceEnabled={activeSession ? Boolean(activeSession.loomReferenceEnabled) : draftLoomRef}
+        onToggleLoomReference={() => void handleToggleLoomReference()}
         availableCommands={activeSessionId ? commandsBySession[activeSessionId] ?? [] : []}
         skills={skills}
         providers={providers}
@@ -1931,6 +2095,8 @@ export function App() {
                       ? scheduleView === "history"
                         ? "运行记录"
                         : activeProject?.name ?? "全部任务"
+                      : navTab === "todo"
+                        ? activeProject?.name ?? "决策与执行待办"
                       : navTab === "plugins"
                         ? pluginsNavView.kind === "skills"
                           ? "技能"
@@ -1939,7 +2105,13 @@ export function App() {
                               marketplace.catalog?.items.find((i) => i.id === pluginsNavView.itemKey)?.displayName ??
                               "插件详情"
                             : pluginsNavView.category || "插件市场"
-                        : activeLoomProfile?.name ?? "默认脉络"}
+                        : `${activeProject?.name ?? "当前空间"} · ${
+                            loomSubView === "graph"
+                              ? "脉络星图"
+                              : loomSubView === "situation"
+                                ? "规则与来源"
+                                : loom2Snapshot?.docs.find((d) => d.docId === loomSelectedDocId)?.title ?? "文档"
+                          }`}
                   </span>
                 </li>
               </ol>
@@ -2034,6 +2206,20 @@ export function App() {
         <button
           type="button"
           className="vl-rail-button"
+          aria-current={navTab === "todo" ? "page" : undefined}
+          title="待办（决策拍板 · 预制草稿授权 · 人工待办）"
+          onClick={() => setNavTab("todo")}
+        >
+          <CheckSquare size={18} />
+          {pendingTodoCount > 0 && (
+            <span className="vl-rail-badge" aria-label={`${pendingTodoCount} 条待处理待办`}>
+              {pendingTodoCount > 99 ? "99+" : pendingTodoCount}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          className="vl-rail-button"
           aria-current={navTab === "space" ? "page" : undefined}
           title="空间（Markdown · 思维导图 · 文件管理）"
           onClick={() => setNavTab("space")}
@@ -2044,7 +2230,7 @@ export function App() {
           type="button"
           className="vl-rail-button"
           aria-current={navTab === "loom" ? "page" : undefined}
-          title="脉络（个人三层记忆）"
+          title="脉络（脉络星图 · 规则与文档）"
           onClick={() => setNavTab("loom")}
         >
           <Layers size={18} />
@@ -2083,7 +2269,20 @@ export function App() {
 
       {/* Left Context Sidebar — Dedicated Sidebar per Permanent Entry */}
       <div className="vl-context-track" aria-hidden={sidebarCollapsed}>
-        {navTab === "space" ? (
+        {navTab === "todo" ? (
+          <TodoSidebar
+            project={activeProject}
+            actions={loom2Actions}
+            selectedActionId={selectedTodoActionId}
+            filter={todoFilter}
+            loading={loom2Loading}
+            runningCycle={loom2RunningCycle}
+            onFilterChange={setTodoFilter}
+            onSelectAction={setSelectedTodoActionId}
+            onRefresh={() => void refreshLoom2State(activeProjectId)}
+            onRunFastCycle={() => void handleRunLoom2FastCycle()}
+          />
+        ) : navTab === "space" ? (
           <SpaceSidebar
             projects={projects}
             activeProject={activeProject}
@@ -2100,40 +2299,20 @@ export function App() {
             }}
           />
         ) : navTab === "loom" ? (
-          <LoomSidebar
-            enabled={loomEnabled}
-            registry={loomRegistry}
-            overview={loomOverview}
-            selectedRelPath={loomSelectedFile}
-            onSelectLoom={handleSelectLoom}
-            onCreateLoom={handleCreateLoom}
-            onRenameLoom={handleRenameLoom}
-            onRemoveLoom={handleRemoveLoom}
-            onSelectFile={(relPath) => void handleSelectLoomFile(relPath)}
-            onCreateNote={async ({ title, tags }) => {
-              if (!confirmDiscardLoomDirty()) return;
-              const selection = loomSelection.current;
-              if (!selection) return;
-              const { note, overview: nextOv } = await window.veloom.loom.upsertNote(
-                {
-                  mode: "create",
-                  title,
-                  tags,
-                  content: `# ${title}\n\n- （在此记录关键背景、结论与长期口径，或直接让 AI 帮你沉淀更新。）\n`,
-                },
-                selection.loomId
-              );
-              if (loomSelection.current === selection) await openLoomFile(selection.loomId, note.relativePath, "rich", nextOv);
+          <LoomSidebarV2
+            project={activeProject}
+            snapshot={loom2Snapshot}
+            subView={loomSubView}
+            selectedDocId={loomSelectedDocId}
+            loading={loom2Loading}
+            onSelectDoc={(docId) => {
+              setLoomSelectedDocId(docId);
+              setLoomHighlightedAnchorId(null);
+              setLoomSubView("docs");
             }}
-            onDeleteNote={async (slug, relPath) => {
-              const selection = loomSelection.current;
-              if (!selection) return;
-              const nextOv = await window.veloom.loom.deleteNote(slug, selection.loomId);
-              if (loomSelection.current !== selection) return;
-              if (selection.file === relPath) {
-                loomDirtyRef.current = false;
-                await openLoomFile(selection.loomId, LOOM_OVERVIEW_PATH, "preview", nextOv);
-              } else setLoomOverview(nextOv);
+            onRefresh={() => {
+              void refreshLoom2State(activeProjectId);
+              setLoom2RefreshSignal((n) => n + 1);
             }}
           />
         ) : navTab === "schedules" ? (
@@ -2272,7 +2451,7 @@ export function App() {
               fileChangedSignal={fileChangedSignal}
               drafts={drafts}
               onRefreshDrafts={refreshDrafts}
-              loomEnabled={loomEnabled}
+              loomEnabled={Boolean(activeProject)}
               onDistillFileToLoom={handleDistillFileToLoom}
               onAttachEntryToChat={(entry) => void handleAttachMediaAssetToChat(entry)}
               onCategoryCountsChange={setSpaceCategoryCounts}
@@ -2310,40 +2489,82 @@ export function App() {
               }
             />
           )}
-          {visitedLoom && (
-            <div className="vl-preserved-page" hidden={navTab !== "loom"}>
-            <ContextLoomView
-              drafts={thisProjectDrafts}
-              onReviewDraft={draft => handleOpenLocalFile(draft.filePath)}
-              onAskHere={prompt => {
-                const path = loomDocument?.path;
-                const reference: PromptAttachment | undefined = path && activeLoomProfile
-                  ? { id: "loom:" + path, kind: "loom_note", path, relativePath: loomSelectedFile, name: loomOverview?.notes.find(n => n.relativePath === loomSelectedFile)?.title ?? loomSelectedFile }
-                  : undefined;
-                askHere(prompt, reference, activeLoomProfile?.name);
+          {navTab === "todo" && (
+            <TodoReviewHubView
+              project={activeProject}
+              action={selectedTodoAction}
+              runningCycle={loom2RunningCycle}
+              onPickProject={() => void handlePickProject()}
+              onRefresh={async () => {
+                await refreshLoom2State(activeProjectId);
+                setLoom2RefreshSignal((n) => n + 1);
               }}
-              key={JSON.stringify([activeLoomProfile?.id, loomSelectedFile])}
-              enabled={loomEnabled}
-              activeProject={activeProject}
-              activeProfile={activeLoomProfile}
-              overview={loomOverview}
-              selectedRelPath={loomSelectedFile}
-              fileContent={loomDocument?.content ?? null}
-              fileError={loomReadError}
-              editorMode={loomEditorMode}
-              onEnableLoom={handleEnableLoom}
-              onPickDir={handlePickLoomDir}
-              onRefresh={async () => { if (confirmDiscardLoomDirty()) await loadLoomData(activeLoomProfile?.id, loomSelectedFile, loomEditorMode); }}
-              onRebuildIndex={handleRebuildLoomIndex}
-              onSelectFile={(relPath) => void handleSelectLoomFile(relPath)}
-              onSaveFile={handleSaveLoomFile}
-              onUpdateNoteMeta={handleUpdateLoomNoteMeta}
-              onDirtyChange={(dirty) => {
-                if (loomSelection.current === displayedLoomSelection) loomDirtyRef.current = dirty;
+              onRunFastCycle={handleRunLoom2FastCycle}
+              onInspectStarMap={(actionId) => {
+                setLoomSubView("graph");
+                setLoomStarMapMode("focus");
+                setLoomFocusedCoreId(actionId);
+                setNavTab("loom");
               }}
-              onAskAiToTidyLoom={(prompt, autoSend) => void handleLoomDrivePrompt(prompt, autoSend)}
+              onOpenLoomDoc={(docId, anchorId) => {
+                setLoomSelectedDocId(docId);
+                setLoomHighlightedAnchorId(anchorId ?? null);
+                setLoomSubView("docs");
+                setNavTab("loom");
+              }}
+              onOpenLoomPanorama={() => {
+                setLoomSubView("graph");
+                setLoomStarMapMode("panorama");
+                setLoomFocusedCoreId(null);
+                setNavTab("loom");
+              }}
+              onContinueInChat={(prompt) => {
+                moveToChat(prompt);
+              }}
             />
-            </div>
+          )}
+          {navTab === "loom" && (
+            <LoomWorkbenchV2View
+              project={activeProject}
+              snapshot={loom2Snapshot}
+              subView={loomSubView}
+              starMapMode={loomStarMapMode}
+              focusedCoreId={loomFocusedCoreId}
+              selectedDocId={loomSelectedDocId}
+              highlightedAnchorId={loomHighlightedAnchorId}
+              refreshSignal={loom2RefreshSignal}
+              runningCycle={loom2RunningCycle}
+              onPickProject={() => void handlePickProject()}
+              onSubViewChange={(view) => setLoomSubView(view)}
+              onStarMapModeChange={(mode, coreId) => {
+                setLoomStarMapMode(mode);
+                setLoomFocusedCoreId(coreId ?? null);
+              }}
+              onSelectDoc={(docId, anchorId) => {
+                setLoomSelectedDocId(docId);
+                setLoomHighlightedAnchorId(anchorId ?? null);
+              }}
+              onOpenTodoAction={(actionId) => {
+                const target = loom2Actions.find((a) => a.actionId === actionId);
+                if (
+                  target &&
+                  target.status !== "pending" &&
+                  target.status !== "draft_saved" &&
+                  target.status !== "unknown" &&
+                  target.status !== "issued"
+                ) {
+                  setTodoFilter("all");
+                }
+                setSelectedTodoActionId(actionId);
+                setNavTab("todo");
+              }}
+              onRefreshAll={async () => {
+                await refreshLoom2State(activeProjectId);
+                setLoom2RefreshSignal((n) => n + 1);
+              }}
+              onRunFastCycle={handleRunLoom2FastCycle}
+              onRunSlowGardener={handleRunLoom2SlowGardener}
+            />
           )}
           {navTab === "plugins" && extensionError && (
             <div role="alert" className="error-banner">
@@ -2406,8 +2627,17 @@ export function App() {
                         <option value="choose">打开项目文件夹…</option>
                       </select>
                     </label>
-                    {loomEnabled && activeLoomProfile && (
-                      <button title="打开当前脉络" onClick={() => setNavTab("loom")}><Layers size={14} />{activeLoomProfile.name}</button>
+                    {activeProject && (
+                      <button title="打开当前空间的脉络与文档" onClick={() => setNavTab("loom")}>
+                        <Layers size={14} />
+                        空间脉络
+                      </button>
+                    )}
+                    {activeProject && pendingTodoCount > 0 && (
+                      <button title="打开当前空间待办" onClick={() => setNavTab("todo")}>
+                        <CheckSquare size={14} />
+                        待办 ({pendingTodoCount})
+                      </button>
                     )}
                   </div>
                 </div>
@@ -2519,6 +2749,14 @@ export function App() {
               onRun: () => void handleNewSession(),
             },
             {
+              id: "open-todo",
+              label: "打开待办",
+              subtitle: "审阅当前空间的决策建议、预制草稿与人工待办",
+              keywords: "todo action decision draft 待办 决策 草稿 审批",
+              icon: "loom",
+              onRun: () => setNavTab("todo"),
+            },
+            {
               id: "open-space",
               label: "打开空间",
               subtitle: "管理与全屏编辑 Markdown、思维导图、PDF/Word/PPT",
@@ -2529,8 +2767,8 @@ export function App() {
             {
               id: "open-loom",
               label: "打开脉络",
-              subtitle: "查看与维护个人三层长期记忆（L3 / L2 / L1）",
-              keywords: "loom memory summary 脉络 记忆",
+              subtitle: "浏览脉络星图、管理自我定位与亲定规则、修订脉络文档",
+              keywords: "loom memory starmap rules 脉络 星图 规则 文档",
               icon: "loom",
               onRun: () => setNavTab("loom"),
             },

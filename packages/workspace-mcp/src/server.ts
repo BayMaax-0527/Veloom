@@ -12,6 +12,13 @@ import {
   updateLoomSummary,
   upsertLoomNote,
 } from "../../context-loom/src/loom.js";
+import { LoomKernel } from "../../context-loom/src/kernel.js";
+import {
+  executeLoomPrimitive,
+  getAllowedToolsForPhase,
+  LOOM_TOOL_SPECS,
+} from "../../context-loom/src/phase-tools.js";
+import type { LoomPhase } from "../../shared/src/loom-types.js";
 
 const stateFile = process.env.VELOOM_MCP_STATE_FILE;
 const draftsDir = process.env.VELOOM_DRAFTS_DIR;
@@ -20,6 +27,14 @@ const projectRoot = process.env.VELOOM_PROJECT_ROOT;
 const workspaceName = process.env.VELOOM_WORKSPACE_NAME || "Veloom";
 const loomDir = process.env.VELOOM_LOOM_DIR;
 const loomWrites = process.env.VELOOM_LOOM_WRITES === "1";
+const loomDataRoot = process.env.VELOOM_LOOM_DATA_ROOT;
+const loomProjectId = process.env.VELOOM_PROJECT_ID;
+const rawPhase = process.env.VELOOM_LOOM_PHASE;
+const loomPhase: LoomPhase =
+  rawPhase === "distill" || rawPhase === "reason" || rawPhase === "consolidate" ? rawPhase : "chat_read";
+const loomExplicitWrites = process.env.VELOOM_LOOM_EXPLICIT_WRITES === "1";
+const loomIsolationKey = process.env.VELOOM_LOOM_ISOLATION_KEY || undefined;
+const loomCycleRunId = process.env.VELOOM_LOOM_CYCLE_ID || undefined;
 
 const server = new McpServer({ name: "veloom-workspace", version: "0.3.0" });
 
@@ -127,9 +142,35 @@ if (projectRoot && (draftsDir || stateFile)) {
   );
 }
 
-// Optional Bundled Plugin Bridge: 「脉络」 (Context Loom)
-// Only registered when the user has enabled the 脉络 plugin (VELOOM_LOOM_DIR is provided).
-if (loomDir) {
+// M7 Single-Space CoALA Phase-Scoped Loom Primitives (100% same contract as Direct API)
+if (loomDataRoot && loomProjectId) {
+  const kernel = new LoomKernel({ dataRoot: loomDataRoot, projectId: loomProjectId });
+  const allowedTools = getAllowedToolsForPhase(loomPhase, { allowExplicitChatWrites: loomExplicitWrites });
+
+  for (const toolName of allowedTools) {
+    const spec = LOOM_TOOL_SPECS[toolName];
+    server.registerTool(
+      spec.name,
+      {
+        title: spec.title,
+        description: spec.description,
+        inputSchema: spec.zodShape,
+      },
+      async (input) => {
+        const result = executeLoomPrimitive(kernel, spec.name, (input ?? {}) as Record<string, unknown>, {
+          phase: loomPhase,
+          allowExplicitChatWrites: loomExplicitWrites,
+          forcedIsolationKey: loomIsolationKey,
+          cycleRunId: loomCycleRunId,
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+        };
+      }
+    );
+  }
+} else if (loomDir) {
+  // Legacy L3/L2/L1 bridge retained temporarily for backward-compatible regression suites until M7-5 UI cutover
   server.registerTool(
     "veloom_loom_read_summary",
     {
