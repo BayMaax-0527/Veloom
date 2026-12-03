@@ -180,6 +180,7 @@
 .schedule-output { padding: 8px 12px; border-radius: 8px; background: var(--vl-subtle); overflow-wrap: anywhere; overflow-x: auto; }
 .schedule-run-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; }
 .schedule-page :is(button, input, select, textarea, summary):focus-visible { outline: 2px solid var(--vl-accent-blue); outline-offset: 1px; }
+.schedule-page .vl-capsule-search input:focus-visible { outline: none; }
 .schedule-page button:disabled { opacity: 0.5; cursor: default; }
 .schedule-page .sched-ext-tag { min-width: 0; }
 .schedule-page .sched-ext-tag > button { flex: none; }

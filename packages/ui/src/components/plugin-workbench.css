@@ -14,6 +14,7 @@
 .vl-plugins-workbench .vl-mp-scroll-sentinel { min-height: 40px; }
 .vl-plugins-workbench .vl-detail-config-actions { flex-wrap: wrap; }
 .vl-plugins-workbench :focus-visible, .vl-plugins-sidebar :focus-visible { outline: 2px solid var(--vl-accent-blue); outline-offset: 2px; }
+.vl-plugins-workbench .vl-capsule-search input:focus-visible { outline: none; }
 @container (max-width: 740px) {
   .vl-plugins-workbench .vl-mp-grid { grid-template-columns: minmax(0, 1fr); }
   .vl-plugins-workbench .vl-mp-card { padding: 7px 10px; }

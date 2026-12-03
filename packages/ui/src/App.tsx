@@ -13,7 +13,6 @@ import {
   Copy,
   FileDown,
   FileText,
-  FolderOpen,
   FolderKanban,
   Layers,
   Loader2,
@@ -1962,12 +1961,14 @@ export function App() {
     return (
       <Composer
         variant={hero ? "hero" : "docked"}
+        showContextBar={!inline}
         value={inline ? quickInput : input}
         onChange={inline ? setQuickInput : setInput}
         attachments={inline ? quickAttachments : attachments}
         onChangeAttachments={inline ? setQuickAttachments : setAttachments}
         projectRoot={activeProject?.path ?? null}
         projectName={activeProject?.name ?? null}
+        onPickProject={() => void handlePickProject()}
         loomEnabled={loomEnabled}
         loomOverview={loomOverview}
         loomSpaceDir={loom2Snapshot?.spaceDir ?? null}
@@ -2791,31 +2792,6 @@ export function App() {
               <div className="chat-hero-stack">
                 <div className="empty-state hero">
                   <h2>今天想推进什么？</h2>
-                  <div className="vl-context-sources">
-                    <label title={activeProject?.path ?? "选择本地项目"}>
-                      <FolderOpen size={14} />
-                      <select aria-label="当前项目" value={activeProjectId ?? ""} onChange={e => {
-                        if (e.target.value === "choose") void handlePickProject();
-                        else if (e.target.value) { setActiveProjectId(e.target.value); setSearchQuery(""); }
-                      }}>
-                        {!activeProject && <option value="">选择项目</option>}
-                        {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-                        <option value="choose">打开项目文件夹…</option>
-                      </select>
-                    </label>
-                    {activeProject && (
-                      <button title="打开当前空间的脉络与文档" onClick={() => setNavTab("loom")}>
-                        <Layers size={14} />
-                        空间脉络
-                      </button>
-                    )}
-                    {activeProject && pendingTodoCount > 0 && (
-                      <button title="打开当前空间待办" onClick={() => setNavTab("todo")}>
-                        <CheckSquare size={14} />
-                        待办 ({pendingTodoCount})
-                      </button>
-                    )}
-                  </div>
                 </div>
 
                 {sessionToast && <div className="draft-feedback">{sessionToast}</div>}
