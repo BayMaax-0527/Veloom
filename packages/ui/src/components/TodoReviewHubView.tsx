@@ -221,6 +221,8 @@ export interface TodoReviewHubViewProps {
   project: ProjectRecord | null;
   action: LoomActionItem | null;
   runningCycle: boolean;
+  cycleFeedback?: { tone: "info" | "error"; text: string } | null;
+  onClearCycleFeedback?: () => void;
   onPickProject: () => void;
   onRefresh: () => Promise<void>;
   onRunFastCycle: () => Promise<void>;
@@ -234,6 +236,8 @@ export function TodoReviewHubView({
   project,
   action,
   runningCycle,
+  cycleFeedback,
+  onClearCycleFeedback,
   onPickProject,
   onRefresh,
   onRunFastCycle,
@@ -321,6 +325,18 @@ export function TodoReviewHubView({
   if (!action) {
     return (
       <div className="lv2-page">
+        {cycleFeedback && (
+          <div style={{ padding: "12px 20px 0", flexShrink: 0 }}>
+            <div className={cycleFeedback.tone === "error" ? "lv2-callout danger" : "lv2-toast"} role="status">
+              <div className="lv2-callout-body">{cycleFeedback.text}</div>
+              {onClearCycleFeedback && (
+                <button type="button" className="lv2-btn sm subtle" onClick={onClearCycleFeedback}>
+                  知道了
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         <div className="lv2-empty-stage">
           <CheckCircle2 size={28} />
           <h3>当前空间没有待审阅事项</h3>
@@ -546,6 +562,17 @@ export function TodoReviewHubView({
 
       <div className="lv2-scroll-body">
         <div className="lv2-center-column">
+          {cycleFeedback && (
+            <div className={cycleFeedback.tone === "error" ? "lv2-callout danger" : "lv2-toast"} role="status">
+              <div className="lv2-callout-body">{cycleFeedback.text}</div>
+              {onClearCycleFeedback && (
+                <button type="button" className="lv2-btn sm subtle" onClick={onClearCycleFeedback}>
+                  知道了
+                </button>
+              )}
+            </div>
+          )}
+
           {notice && (
             <div className="lv2-toast" role="status">
               <span>{notice.text}</span>

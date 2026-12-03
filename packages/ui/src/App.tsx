@@ -308,6 +308,7 @@ export function App() {
   const [loom2Actions, setLoom2Actions] = useState<LoomActionItem[]>([]);
   const [loom2Loading, setLoom2Loading] = useState(false);
   const [loom2RunningCycle, setLoom2RunningCycle] = useState(false);
+  const [loom2Feedback, setLoom2Feedback] = useState<{ tone: "info" | "error"; text: string } | null>(null);
   const [loom2RefreshSignal, setLoom2RefreshSignal] = useState(0);
   const [todoFilter, setTodoFilter] = useState<TodoFilterTab>("open");
   const [selectedTodoActionId, setSelectedTodoActionId] = useState<string | null>(null);
@@ -353,6 +354,7 @@ export function App() {
     setLoomHighlightedAnchorId(null);
     setLoomFocusedCoreId(null);
     setLoomStarMapMode("panorama");
+    setLoom2Feedback(null);
     void refreshLoom2State(activeProjectId);
   }, [activeProjectId, refreshLoom2State]);
 
@@ -375,12 +377,33 @@ export function App() {
   const handleRunLoom2FastCycle = useCallback(async () => {
     if (!activeProjectId || loom2RunningCycle) return;
     setLoom2RunningCycle(true);
+    setLoom2Feedback(null);
     try {
-      await window.veloom.loom2.runFastCycleNow(activeProjectId);
+      const report = (await window.veloom.loom2.runFastCycleNow(activeProjectId)) as {
+        skippedZeroToken?: boolean;
+        stage0DeltaCount?: number;
+        touchedDocIds?: string[];
+        submittedActionIds?: string[];
+      } | null;
       await refreshLoom2State(activeProjectId);
       setLoom2RefreshSignal((n) => n + 1);
+      if (report?.skippedZeroToken) {
+        setLoom2Feedback({
+          tone: "info",
+          text: "已是最新：未检测到新的对话、文件或外部变更，已跳过更新。",
+        });
+      } else {
+        const deltas = report?.stage0DeltaCount ?? 0;
+        const docs = report?.touchedDocIds?.length ?? 0;
+        const actions = report?.submittedActionIds?.length ?? 0;
+        setLoom2Feedback({
+          tone: "info",
+          text: `更新完成：处理 ${deltas} 条新内容，更新 ${docs} 篇文档，新增 ${actions} 条待办。`,
+        });
+      }
     } catch (reason) {
-      setErrorText(reason instanceof Error ? reason.message : String(reason));
+      const msg = reason instanceof Error ? reason.message : String(reason);
+      setLoom2Feedback({ tone: "error", text: `更新失败：${msg}` });
     } finally {
       setLoom2RunningCycle(false);
     }
@@ -389,12 +412,41 @@ export function App() {
   const handleRunLoom2SlowGardener = useCallback(async () => {
     if (!activeProjectId || loom2RunningCycle) return;
     setLoom2RunningCycle(true);
+    setLoom2Feedback(null);
     try {
-      await window.veloom.loom2.runSlowGardenerNow(activeProjectId);
+      const report = (await window.veloom.loom2.runSlowGardenerNow(activeProjectId)) as {
+        llmConsolidationRan?: boolean;
+        deterministicReport?: {
+          dormantCooledDocIds?: string[];
+          mergedDocIds?: string[];
+          evictedDocIds?: string[];
+        };
+      } | null;
       await refreshLoom2State(activeProjectId);
       setLoom2RefreshSignal((n) => n + 1);
+      const det = report?.deterministicReport;
+      const cooled = det?.dormantCooledDocIds?.length ?? 0;
+      const merged = det?.mergedDocIds?.length ?? 0;
+      const evicted = det?.evictedDocIds?.length ?? 0;
+      if (cooled === 0 && merged === 0 && evicted === 0 && !report?.llmConsolidationRan) {
+        setLoom2Feedback({
+          tone: "info",
+          text: "整理完成：当前脉络状态良好，没有需要归并或归档的内容。",
+        });
+      } else {
+        const parts: string[] = [];
+        if (cooled > 0) parts.push(`归档休眠 ${cooled} 篇`);
+        if (merged > 0) parts.push(`合并 ${merged} 篇`);
+        if (evicted > 0) parts.push(`清理过期 ${evicted} 篇`);
+        if (report?.llmConsolidationRan) parts.push("已完成偏好归纳与语义刷新");
+        setLoom2Feedback({
+          tone: "info",
+          text: `整理归档完成：${parts.join("，")}。`,
+        });
+      }
     } catch (reason) {
-      setErrorText(reason instanceof Error ? reason.message : String(reason));
+      const msg = reason instanceof Error ? reason.message : String(reason);
+      setLoom2Feedback({ tone: "error", text: `整理归档失败：${msg}` });
     } finally {
       setLoom2RunningCycle(false);
     }
@@ -2494,6 +2546,8 @@ export function App() {
               project={activeProject}
               action={selectedTodoAction}
               runningCycle={loom2RunningCycle}
+              cycleFeedback={loom2Feedback}
+              onClearCycleFeedback={() => setLoom2Feedback(null)}
               onPickProject={() => void handlePickProject()}
               onRefresh={async () => {
                 await refreshLoom2State(activeProjectId);
@@ -2534,6 +2588,8 @@ export function App() {
               highlightedAnchorId={loomHighlightedAnchorId}
               refreshSignal={loom2RefreshSignal}
               runningCycle={loom2RunningCycle}
+              cycleFeedback={loom2Feedback}
+              onClearCycleFeedback={() => setLoom2Feedback(null)}
               onPickProject={() => void handlePickProject()}
               onSubViewChange={(view) => setLoomSubView(view)}
               onStarMapModeChange={(mode, coreId) => {

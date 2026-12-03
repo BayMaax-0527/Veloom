@@ -4,9 +4,11 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
+  Eye,
   FolderInput,
   FolderOpen,
   Lock,
+  Pencil,
   Plus,
   RefreshCw,
   Save,
@@ -27,6 +29,7 @@ import type {
 } from "../../../shared/src/types.js";
 import { LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD, LOOM_MAX_DOC_CHARS } from "../../../shared/src/types.js";
 import { LoomStarMapCanvas } from "./LoomStarMapCanvas.js";
+import { MarkdownView } from "./MarkdownView.js";
 
 export type LoomSubView = "graph" | "situation" | "docs";
 export type LoomWorkspaceSnapshot = Awaited<ReturnType<VeloomApi["loom2"]["getWorkspaceState"]>>;
@@ -182,6 +185,8 @@ export interface LoomWorkbenchV2ViewProps {
   highlightedAnchorId: string | null;
   refreshSignal: number;
   runningCycle: boolean;
+  cycleFeedback?: { tone: "info" | "error"; text: string } | null;
+  onClearCycleFeedback?: () => void;
   onPickProject: () => void;
   onSubViewChange: (view: LoomSubView) => void;
   onStarMapModeChange: (mode: "panorama" | "focus", coreId?: string | null) => void;
@@ -202,6 +207,8 @@ export function LoomWorkbenchV2View({
   highlightedAnchorId,
   refreshSignal,
   runningCycle,
+  cycleFeedback,
+  onClearCycleFeedback,
   onPickProject,
   onSubViewChange,
   onStarMapModeChange,
@@ -238,6 +245,7 @@ export function LoomWorkbenchV2View({
 
   // Pure Doc editor state
   const [activeDoc, setActiveDoc] = useState<LoomDocFullRecord | null>(null);
+  const [docViewMode, setDocViewMode] = useState<"preview" | "edit">("preview");
   const [docTitleBuf, setDocTitleBuf] = useState("");
   const [docBodyBuf, setDocBodyBuf] = useState("");
   const [docDirty, setDocDirty] = useState(false);
@@ -275,6 +283,7 @@ export function LoomWorkbenchV2View({
       setDocTitleBuf(full?.index.title ?? "");
       setDocBodyBuf(full?.body ?? "");
       setDocDirty(false);
+      setDocViewMode("preview");
       if (highlightedAnchorId) setShowLensDrawer(true);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -429,6 +438,7 @@ export function LoomWorkbenchV2View({
       );
       setActiveDoc(res.doc);
       setDocDirty(false);
+      setDocViewMode("preview");
       setNotice(
         `已保存正文修订：更新 ${res.modifiedAnchors.length} 处段落锚点并进入 3 次碰撞软保护${
           res.invalidatedActionIds.length ? `，已同步标记 ${res.invalidatedActionIds.length} 条关联待办需刷新` : ""
@@ -540,8 +550,18 @@ export function LoomWorkbenchV2View({
         </div>
       </header>
 
-      {(notice || error) && (
+      {(cycleFeedback || notice || error) && (
         <div style={{ padding: "10px 20px 0", flexShrink: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+          {cycleFeedback && (
+            <div className={cycleFeedback.tone === "error" ? "lv2-callout danger" : "lv2-toast"} role="status">
+              <div className="lv2-callout-body">{cycleFeedback.text}</div>
+              {onClearCycleFeedback && (
+                <button type="button" className="lv2-btn sm subtle" onClick={onClearCycleFeedback}>
+                  知道了
+                </button>
+              )}
+            </div>
+          )}
           {notice && (
             <div className="lv2-toast" role="status">
               <span>{notice}</span>
@@ -967,8 +987,28 @@ export function LoomWorkbenchV2View({
           <div className="lv2-center-column">
             <section className="lv2-card">
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-                  <div className="lv2-chip-row">
+                  <div className="lv2-chip-row" style={{ alignItems: "center" }}>
                     <span className="lv2-badge tone-blue">{ROLE_LABEL[activeDoc.index.role]}</span>
+                    <div className="lv2-segmented" role="group" aria-label="文档阅读或编辑模式" style={{ width: "auto" }}>
+                      <button
+                        type="button"
+                        aria-pressed={docViewMode === "preview"}
+                        style={{ padding: "0 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                        onClick={() => setDocViewMode("preview")}
+                      >
+                        <Eye size={12} />
+                        阅读
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={docViewMode === "edit"}
+                        style={{ padding: "0 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                        onClick={() => setDocViewMode("edit")}
+                      >
+                        <Pencil size={12} />
+                        编辑
+                      </button>
+                    </div>
                   </div>
 
                   <div className="lv2-action-group">
@@ -989,44 +1029,76 @@ export function LoomWorkbenchV2View({
                       <Trash2 size={13} />
                       删除文档
                     </button>
-                    <button
-                      type="button"
-                      className="lv2-btn sm primary"
-                      disabled={busy || !docDirty}
-                      onClick={handleSavePureDoc}
-                    >
-                      <Save size={13} />
-                      保存正文修订
-                    </button>
+                    {docViewMode === "edit" && (
+                      <>
+                        {docDirty && (
+                          <button
+                            type="button"
+                            className="lv2-btn sm"
+                            disabled={busy}
+                            onClick={() => {
+                              setDocTitleBuf(activeDoc.index.title);
+                              setDocBodyBuf(activeDoc.body);
+                              setDocDirty(false);
+                              setDocViewMode("preview");
+                            }}
+                          >
+                            取消
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="lv2-btn sm primary"
+                          disabled={busy || !docDirty}
+                          onClick={handleSavePureDoc}
+                        >
+                          <Save size={13} />
+                          保存正文修订
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
-                <input
-                  className="lv2-input"
-                  style={{ fontSize: 15, fontWeight: 600, height: 38 }}
-                  value={docTitleBuf}
-                  onChange={(e) => {
-                    setDocTitleBuf(e.target.value);
-                    setDocDirty(true);
-                  }}
-                />
+                {docViewMode === "preview" ? (
+                  <article className="lv2-doc-reader">
+                    <h1 className="lv2-doc-title">{docTitleBuf || activeDoc.index.title}</h1>
+                    <MarkdownView
+                      content={docBodyBuf}
+                      className="lv2-doc-markdown"
+                      projectRoot={project.path}
+                    />
+                  </article>
+                ) : (
+                  <>
+                    <input
+                      className="lv2-input"
+                      style={{ fontSize: 15, fontWeight: 600, height: 38 }}
+                      value={docTitleBuf}
+                      onChange={(e) => {
+                        setDocTitleBuf(e.target.value);
+                        setDocDirty(true);
+                      }}
+                    />
 
-                <div className="lv2-callout">
-                  <div className="lv2-callout-body">
-                    <span>
-                      此处呈现纯净 Markdown 正文（不含机器元数据头）。你手工修订后的段落将进入 {LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD} 次证据碰撞软保护：新证据冲突 ≤ {LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD} 次时保留你的原文并在推演中明示冲突，超过 {LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD} 次允许 AI 按最新事实更新。
-                    </span>
-                  </div>
-                </div>
+                    <div className="lv2-callout">
+                      <div className="lv2-callout-body">
+                        <span>
+                          你手工修订后的段落将进入 {LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD} 次证据碰撞软保护：新证据冲突 ≤ {LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD} 次时保留你的原文并在推演中明示冲突，超过 {LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD} 次允许 AI 按最新事实更新。
+                        </span>
+                      </div>
+                    </div>
 
-                <textarea
-                  className="lv2-textarea mono"
-                  value={docBodyBuf}
-                  onChange={(e) => {
-                    setDocBodyBuf(e.target.value);
-                    setDocDirty(true);
-                  }}
-                />
+                    <textarea
+                      className="lv2-textarea mono"
+                      value={docBodyBuf}
+                      onChange={(e) => {
+                        setDocBodyBuf(e.target.value);
+                        setDocDirty(true);
+                      }}
+                    />
+                  </>
+                )}
 
                 {/* Default-collapsed Hidden Semantic & Index Layer Lens */}
                 {showLensDrawer && (
