@@ -10,7 +10,7 @@ import type {
   Table as MdastTable,
 } from "mdast";
 import type { MdxJsxFlowElement, MdxJsxTextElement } from "mdast-util-mdx-jsx";
-import { formatAttachmentKindLabel } from "../../../shared/src/attachment-types.js";
+import { formatAttachmentKindLabel } from "../../../shared/src/AttachmentTypes.js";
 import { AttachmentKindIcon } from "./WorkspaceAttachmentPicker.js";
 import {
   isBlockAnchor,
@@ -21,7 +21,7 @@ import {
   parseInlineCssObject,
   parseRichMarkdownAst,
   resolveDocumentImagePreviewUrl,
-} from "./markdown/richFormatting.js";
+} from "./markdown/RichFormatting.js";
 
 interface MarkdownViewProps {
   content: string;

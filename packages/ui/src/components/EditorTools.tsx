@@ -1,6 +1,6 @@
 import React, { Children, Fragment, isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Ellipsis } from "lucide-react";
-import "./editor-tools.css";
+import "./EditorTools.css";
 
 const MENU_HOST_SELECTOR =
   ".mde-root, .mm-wrap, .dp-root, .rb-root, .rcat-root, .rft-root, .office-wrap, .pdf-wrap, .space-page, .lv2-page";

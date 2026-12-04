@@ -57,8 +57,8 @@ import { php } from "@codemirror/lang-php";
 import { vue } from "@codemirror/lang-vue";
 import { sass } from "@codemirror/lang-sass";
 import { less } from "@codemirror/lang-less";
-import { applyTextReplacement } from "../../../shared/src/text-drafts.js";
-import type { CanvasDraftRecord } from "../../../shared/src/types.js";
+import { applyTextReplacement } from "../../../shared/src/TextDrafts.js";
+import type { CanvasDraftRecord } from "../../../shared/src/Types.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
 

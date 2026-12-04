@@ -28,7 +28,7 @@ import type {
   ProviderId,
   ProviderInfo,
   SkillInfo,
-} from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
 import { ChatDropOverlay, ComposerAttachmentRail, installDocumentDropEvents } from "./ChatAttachments.js";
 import { EnginePicker } from "./EnginePicker.js";
 

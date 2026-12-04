@@ -13,7 +13,7 @@ import {
   Settings,
   Sun,
 } from "lucide-react";
-import type { GlobalSearchItem } from "../../../shared/src/types.js";
+import type { GlobalSearchItem } from "../../../shared/src/Types.js";
 
 export interface PaletteAction {
   id: string;

@@ -31,8 +31,8 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { isImageMediaExt } from "../../shared/src/media-portals.js";
-import { applyStreamEventToBlocks, getRenderableBlocks } from "../../shared/src/timeline.js";
+import { isImageMediaExt } from "../../shared/src/MediaPortals.js";
+import { applyStreamEventToBlocks, getRenderableBlocks } from "../../shared/src/Timeline.js";
 import type {
   AppPreferences,
   AppPreferencesPatch,
@@ -63,7 +63,7 @@ import type {
   TimelineBlock,
   TurnStage,
   UsageInfo,
-} from "../../shared/src/types.js";
+} from "../../shared/src/Types.js";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette.js";
 import {
   AttachmentImageLightbox,
@@ -91,14 +91,14 @@ import {
 import type { MarkdownEditorMode } from "./components/MarkdownEditor.js";
 import { MessageTimeline } from "./components/MessageTimeline.js";
 import { ChatTurnNavigator, type ChatTurnRailItem } from "./components/ChatTurnNavigator.js";
-import { COLLAPSE_WIDTH, workspaceColumns } from "./workspace-layout.js";
+import { COLLAPSE_WIDTH, workspaceColumns } from "./WorkspaceLayout.js";
 import { RightWorkbenchPane, type ArtifactPreviewRequest, type WorkbenchTabs } from "./components/RightWorkbenchPane.js";
 import { PluginsSidebar, type PluginsNavView } from "./components/PluginsSidebar.js";
 import {
   buildInstalledPluginEntries,
   PluginsWorkbenchView,
 } from "./components/PluginsWorkbenchView.js";
-import { MarketplaceCatalog } from "./marketplace-catalog.js";
+import { MarketplaceCatalog } from "./MarketplaceCatalog.js";
 import { SchedulesSidebar, type ScheduleSidebarView } from "./components/SchedulesSidebar.js";
 import { SchedulesView } from "./components/SchedulesView.js";
 import { SettingsModal } from "./components/SettingsModal.js";

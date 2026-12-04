@@ -1,0 +1,584 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { Readable, Writable } from "node:stream";
+import * as acp from "@agentclientprotocol/sdk";
+import type {
+  AvailableCommandItem,
+  PlanEntryItem,
+  ProviderConfigState,
+  ProviderId,
+  SelectOption,
+  ToolCallDiffPreview,
+  ToolCallLocationItem,
+  UsageInfo,
+} from "../../shared/src/Types.js";
+
+const MAX_INPUT_PREVIEW_CHARS = 700;
+const MAX_OUTPUT_PREVIEW_CHARS = 2600;
+const MAX_DIFF_TEXT_CHARS = 4000;
+
+function truncate(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  return `${text.slice(0, maxChars)}\n…（已截断，共 ${text.length} 字符）`;
+}
+
+function flattenSelectOptions(options: unknown): SelectOption[] {
+  if (!Array.isArray(options)) return [];
+  const out: SelectOption[] = [];
+  for (const item of options) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    if (Array.isArray(rec.options)) {
+      out.push(...flattenSelectOptions(rec.options));
+    } else if (typeof rec.value === "string") {
+      out.push({
+        value: rec.value,
+        name: typeof rec.name === "string" ? rec.name : rec.value,
+        description: typeof rec.description === "string" ? rec.description : undefined,
+      });
+    }
+  }
+  return out;
+}
+
+export function extractProviderConfigState(
+  providerId: ProviderId,
+  configOptions?: acp.SessionConfigOption[] | null
+): ProviderConfigState {
+  const list = Array.isArray(configOptions) ? configOptions : [];
+  const modelOpt = list.find((o) => o.type === "select" && (o.category === "model" || o.id === "model"));
+  const thoughtOpt = list.find(
+    (o) =>
+      o.type === "select" &&
+      (o.category === "thought_level" || o.id === "thought_level" || o.id === "reasoning_effort")
+  );
+  return {
+    providerId,
+    modelConfigId: modelOpt?.id ?? null,
+    currentModelId: modelOpt && modelOpt.type === "select" ? modelOpt.currentValue : null,
+    models: modelOpt && modelOpt.type === "select" ? flattenSelectOptions(modelOpt.options) : [],
+    thoughtConfigId: thoughtOpt?.id ?? null,
+    currentThoughtLevel: thoughtOpt && thoughtOpt.type === "select" ? thoughtOpt.currentValue : null,
+    thoughtLevels: thoughtOpt && thoughtOpt.type === "select" ? flattenSelectOptions(thoughtOpt.options) : [],
+  };
+}
+
+function extractContentBlockText(block?: acp.ContentBlock | null): string {
+  if (!block || typeof block !== "object") return "";
+  if (block.type === "text") return block.text ?? "";
+  if (block.type === "resource_link") {
+    return `[资源：${block.name || block.uri}]`;
+  }
+  if (block.type === "resource") {
+    const res = block.resource as { text?: string; uri?: string } | undefined;
+    if (typeof res?.text === "string" && res.text.trim()) return res.text;
+    return `[嵌入资源：${res?.uri ?? "resource"}]`;
+  }
+  if (block.type === "image") return "[图片]";
+  if (block.type === "audio") return "[音频]";
+  return "";
+}
+
+function extractLocations(locations?: acp.ToolCallLocation[] | null): ToolCallLocationItem[] | undefined {
+  if (!Array.isArray(locations) || locations.length === 0) return undefined;
+  const result: ToolCallLocationItem[] = [];
+  for (const loc of locations) {
+    if (loc && typeof loc.path === "string" && loc.path.trim()) {
+      result.push({ path: loc.path, line: loc.line ?? null });
+    }
+  }
+  return result.length > 0 ? result : undefined;
+}
+
+function formatCompactUnknown(value: unknown, maxChars: number): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed ? truncate(trimmed, maxChars) : undefined;
+  }
+  try {
+    const serialized = JSON.stringify(value, null, 2);
+    if (!serialized || serialized === "{}" || serialized === "[]") return undefined;
+    return truncate(serialized, maxChars);
+  } catch {
+    return truncate(String(value), maxChars);
+  }
+}
+
+function extractToolOutputs(
+  content?: acp.ToolCallContent[] | null,
+  rawOutput?: unknown
+): { outputPreview?: string; diffs?: ToolCallDiffPreview[] } {
+  const textParts: string[] = [];
+  const diffs: ToolCallDiffPreview[] = [];
+
+  if (Array.isArray(content)) {
+    for (const item of content) {
+      if (!item || typeof item !== "object") continue;
+      if (item.type === "content") {
+        const text = extractContentBlockText(item.content);
+        if (text.trim()) textParts.push(text.trim());
+      } else if (item.type === "diff") {
+        diffs.push({
+          path: item.path,
+          oldText: item.oldText != null ? truncate(item.oldText, MAX_DIFF_TEXT_CHARS) : null,
+          newText: truncate(item.newText ?? "", MAX_DIFF_TEXT_CHARS),
+        });
+      } else if (item.type === "terminal") {
+        textParts.push(`[终端输出 #${item.terminalId}]`);
+      }
+    }
+  }
+
+  let outputPreview: string | undefined;
+  if (textParts.length > 0) {
+    outputPreview = truncate(textParts.join("\n\n"), MAX_OUTPUT_PREVIEW_CHARS);
+  } else {
+    outputPreview = formatCompactUnknown(rawOutput, MAX_OUTPUT_PREVIEW_CHARS);
+  }
+
+  return {
+    outputPreview,
+    diffs: diffs.length > 0 ? diffs : undefined,
+  };
+}
+
+function normalizePlanEntries(entries?: acp.PlanEntry[] | null): PlanEntryItem[] {
+  if (!Array.isArray(entries)) return [];
+  return entries.map((e) => ({
+    content: e.content,
+    status: e.status === "completed" || e.status === "in_progress" ? e.status : "pending",
+    priority: e.priority,
+  }));
+}
+
+export type NormalizedAcpEvent =
+  | { type: "text_delta"; sessionId: string; text: string }
+  | { type: "thought_delta"; sessionId: string; text: string }
+  | {
+      type: "tool_call";
+      sessionId: string;
+      toolCallId: string;
+      title: string;
+      name?: string;
+      kind: string;
+      status: string;
+      locations?: ToolCallLocationItem[];
+      inputPreview?: string;
+      outputPreview?: string;
+      diffs?: ToolCallDiffPreview[];
+    }
+  | {
+      type: "tool_call_update";
+      sessionId: string;
+      toolCallId: string;
+      title?: string;
+      name?: string;
+      kind?: string;
+      status?: string;
+      locations?: ToolCallLocationItem[];
+      inputPreview?: string;
+      outputPreview?: string;
+      diffs?: ToolCallDiffPreview[];
+    }
+  | {
+      type: "plan_update";
+      sessionId: string;
+      planId: string;
+      format: "items" | "markdown";
+      entries?: PlanEntryItem[];
+      markdown?: string;
+      path?: string | null;
+    }
+  | { type: "plan_removed"; sessionId: string; planId: string }
+  | { type: "config_option_update"; sessionId: string; configOptions: acp.SessionConfigOption[] }
+  | { type: "available_commands_update"; sessionId: string; commands: AvailableCommandItem[] }
+  | { type: "session_info_update"; sessionId: string; title?: string | null; updatedAt?: string | null }
+  | { type: "usage_update"; sessionId: string; usage: UsageInfo }
+  | { type: "notice"; sessionId: string; severity: string; title: string; description?: string }
+  | {
+      type: "compaction_update";
+      sessionId: string;
+      compactionId: string;
+      status: string;
+      summary?: string;
+      summaryDelta?: string;
+      error?: string;
+    }
+  | { type: "permission_request"; sessionId: string; params: acp.RequestPermissionRequest }
+  | { type: "other"; sessionId: string; kind: string; raw: unknown };
+
+export interface AcpGatewayOptions {
+  command: string;
+  args?: string[];
+  cwd?: string;
+  env?: Record<string, string | undefined>;
+  onEvent?: (event: NormalizedAcpEvent, raw?: acp.SessionNotification) => void;
+  onPermission?: (params: acp.RequestPermissionRequest) => Promise<acp.RequestPermissionResponse>;
+  onStderr?: (chunk: string) => void;
+}
+
+function normalizeUpdate(params: acp.SessionNotification): NormalizedAcpEvent {
+  const update = params?.update;
+  const sessionId = params?.sessionId ?? "";
+  if (!update || typeof update !== "object") {
+    return { type: "other", sessionId, kind: "unknown", raw: params };
+  }
+
+  switch (update.sessionUpdate) {
+    case "agent_message_chunk":
+      return {
+        type: "text_delta",
+        sessionId,
+        text: extractContentBlockText(update.content),
+      };
+
+    case "agent_thought_chunk":
+      return {
+        type: "thought_delta",
+        sessionId,
+        text: extractContentBlockText(update.content),
+      };
+
+    case "tool_call": {
+      const { outputPreview, diffs } = extractToolOutputs(update.content, update.rawOutput);
+      return {
+        type: "tool_call",
+        sessionId,
+        toolCallId: update.toolCallId,
+        title: update.title || update.name || "执行工具",
+        name: update.name ?? undefined,
+        kind: update.kind ?? "other",
+        status: update.status ?? "in_progress",
+        locations: extractLocations(update.locations),
+        inputPreview: formatCompactUnknown(update.rawInput, MAX_INPUT_PREVIEW_CHARS),
+        outputPreview,
+        diffs,
+      };
+    }
+
+    case "tool_call_update": {
+      const { outputPreview, diffs } = extractToolOutputs(update.content, update.rawOutput);
+      return {
+        type: "tool_call_update",
+        sessionId,
+        toolCallId: update.toolCallId,
+        title: update.title ?? undefined,
+        name: update.name ?? undefined,
+        kind: update.kind ?? undefined,
+        status: update.status ?? undefined,
+        locations: extractLocations(update.locations),
+        inputPreview: formatCompactUnknown(update.rawInput, MAX_INPUT_PREVIEW_CHARS),
+        outputPreview,
+        diffs,
+      };
+    }
+
+    case "plan":
+      return {
+        type: "plan_update",
+        sessionId,
+        planId: "default",
+        format: "items",
+        entries: normalizePlanEntries(update.entries),
+      };
+
+    case "plan_update":
+      if (update.plan.type === "items") {
+        return {
+          type: "plan_update",
+          sessionId,
+          planId: update.plan.planId,
+          format: "items",
+          entries: normalizePlanEntries(update.plan.entries),
+        };
+      }
+      return {
+        type: "plan_update",
+        sessionId,
+        planId: update.plan.planId,
+        format: "markdown",
+        markdown: update.plan.content,
+        path: update.plan.path ?? null,
+      };
+
+    case "plan_removed":
+      return {
+        type: "plan_removed",
+        sessionId,
+        planId: update.planId,
+      };
+
+    case "config_option_update":
+      return {
+        type: "config_option_update",
+        sessionId,
+        configOptions: update.configOptions ?? [],
+      };
+
+    case "available_commands_update":
+      return {
+        type: "available_commands_update",
+        sessionId,
+        commands: (update.availableCommands ?? []).map((cmd) => ({
+          name: cmd.name,
+          description: cmd.description ?? "",
+          hint: cmd.input?.hint,
+        })),
+      };
+
+    case "session_info_update":
+      return {
+        type: "session_info_update",
+        sessionId,
+        title: update.title,
+        updatedAt: update.updatedAt,
+      };
+
+    case "usage_update":
+      return {
+        type: "usage_update",
+        sessionId,
+        usage: {
+          used: update.used,
+          size: update.size,
+          cost: update.cost ? { amount: update.cost.amount, currency: update.cost.currency } : null,
+        },
+      };
+
+    case "notice":
+      return {
+        type: "notice",
+        sessionId,
+        severity: update.severity,
+        title: update.title,
+        description: update.description ?? undefined,
+      };
+
+    case "compaction_update": {
+      const summary = Array.isArray(update.summary)
+        ? update.summary.map((b) => extractContentBlockText(b)).filter(Boolean).join("\n")
+        : undefined;
+      return {
+        type: "compaction_update",
+        sessionId,
+        compactionId: update.compactionId,
+        status: update.status,
+        summary,
+        error: update.error ?? undefined,
+      };
+    }
+
+    case "compaction_summary_chunk":
+      return {
+        type: "compaction_update",
+        sessionId,
+        compactionId: update.compactionId,
+        status: "in_progress",
+        summaryDelta: extractContentBlockText(update.content),
+      };
+
+    default:
+      return {
+        type: "other",
+        sessionId,
+        kind: update.sessionUpdate,
+        raw: update,
+      };
+  }
+}
+
+export class AcpGatewaySession {
+  private readonly command: string;
+  private readonly args: string[];
+  private readonly cwd: string;
+  private readonly env: Record<string, string | undefined>;
+  private readonly onEvent: (event: NormalizedAcpEvent, raw?: acp.SessionNotification) => void;
+  private readonly onPermission?: (params: acp.RequestPermissionRequest) => Promise<acp.RequestPermissionResponse>;
+  private readonly onStderr: (chunk: string) => void;
+
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private connection: acp.ClientConnection | null = null;
+  private lifecycle: AbortController | null = null;
+  public initializeResult: acp.InitializeResponse | null = null;
+  public sessionId: string | null = null;
+
+  constructor(options: AcpGatewayOptions) {
+    this.command = options.command;
+    this.args = options.args ?? [];
+    this.cwd = options.cwd ?? process.cwd();
+    this.env = options.env ?? {};
+    this.onEvent = options.onEvent ?? (() => {});
+    this.onPermission = options.onPermission;
+    this.onStderr = options.onStderr ?? (() => {});
+  }
+
+  get isConnected(): boolean {
+    return Boolean(this.connection && this.child && !this.lifecycle?.signal.aborted);
+  }
+
+  async connect(): Promise<acp.InitializeResponse> {
+    if (this.child) throw new Error("ACP connection already started");
+    const lifecycle = new AbortController();
+    this.lifecycle = lifecycle;
+    const childEnv: NodeJS.ProcessEnv = { ...process.env };
+    for (const [k, v] of Object.entries(this.env)) {
+      if (v === undefined) delete childEnv[k];
+      else childEnv[k] = v;
+    }
+    const child = spawn(this.command, this.args, {
+      cwd: this.cwd,
+      env: childEnv,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    this.child = child;
+    child.on("error", (error) => lifecycle.abort(error));
+    child.once("exit", (code, signal) => lifecycle.abort(new Error(`ACP process exited (${signal ?? code})`)));
+    child.stdin.on("error", (error) => lifecycle.abort(error));
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => this.onStderr(chunk));
+
+    const stream = acp.ndJsonStream(
+      Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
+      Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>
+    );
+
+    const app = acp
+      .client({ name: "veloom" })
+      .onNotification(acp.methods.client.session.update, (context) => {
+        this.onEvent(normalizeUpdate(context.params), context.params);
+      })
+      .onRequest(acp.methods.client.session.requestPermission, async (context) => {
+        const params = context.params;
+        this.onEvent({
+          type: "permission_request",
+          sessionId: params.sessionId,
+          params,
+        });
+        if (this.onPermission) {
+          return await this.onPermission(params);
+        }
+        return { outcome: { outcome: "cancelled" } };
+      });
+
+    this.connection = app.connect(stream);
+    try {
+      this.initializeResult = await this.waitForRequest(this.connection.agent.request(acp.methods.agent.initialize, {
+        protocolVersion: acp.PROTOCOL_VERSION,
+        clientInfo: { name: "veloom", version: "0.1.0" },
+        clientCapabilities: {
+          plan: {},
+          session: { notices: {}, compaction: {} },
+        },
+      }), "ACP initialize", 15_000);
+      return this.initializeResult;
+    } catch (error) {
+      await this.close();
+      throw error;
+    }
+  }
+
+  private async waitForRequest<T>(request: Promise<T>, label: string, timeoutMs?: number): Promise<T> {
+    const signal = this.lifecycle?.signal;
+    let onAbort: (() => void) | undefined;
+    let timer: NodeJS.Timeout | undefined;
+    const interrupted = new Promise<never>((_, reject) => {
+      onAbort = () => reject(signal?.reason ?? new Error("ACP connection closed"));
+      if (!signal || signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+      if (timeoutMs) timer = setTimeout(() => reject(new Error(`${label} timed out`)), timeoutMs);
+    });
+    try {
+      return await Promise.race([interrupted, request]);
+    } finally {
+      if (onAbort) signal?.removeEventListener("abort", onAbort);
+      clearTimeout(timer);
+    }
+  }
+
+  async createSession(
+    params: {
+      cwd?: string;
+      mcpServers?: acp.McpServer[];
+      additionalDirectories?: string[];
+    } = {}
+  ): Promise<acp.NewSessionResponse> {
+    if (!this.connection) throw new Error("ACP connection not started");
+    const req: acp.NewSessionRequest = {
+      cwd: params.cwd ?? this.cwd,
+      mcpServers: params.mcpServers ?? [],
+    };
+    if (params.additionalDirectories?.length) {
+      req.additionalDirectories = params.additionalDirectories;
+    }
+    const result = await this.waitForRequest(this.connection.agent.request(acp.methods.agent.session.new, req), "ACP session creation", 20_000);
+    this.sessionId = result.sessionId;
+    return result;
+  }
+
+  async setConfigOption(configId: string, value: string): Promise<acp.SetSessionConfigOptionResponse> {
+    if (!this.connection || !this.sessionId) {
+      throw new Error("ACP session not created");
+    }
+    return await this.waitForRequest(this.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+      sessionId: this.sessionId,
+      configId,
+      value,
+    }), "ACP session configuration", 10_000);
+  }
+
+  async prompt(content: string | acp.ContentBlock[]): Promise<acp.PromptResponse> {
+    if (!this.connection || !this.sessionId) {
+      throw new Error("ACP session not created");
+    }
+    const blocks: acp.ContentBlock[] =
+      typeof content === "string" ? [{ type: "text", text: content }] : content;
+    return await this.waitForRequest(this.connection.agent.request(acp.methods.agent.session.prompt, {
+      sessionId: this.sessionId,
+      prompt: blocks,
+    }), "ACP prompt");
+  }
+
+  async cancel(): Promise<void> {
+    if (!this.connection || !this.sessionId) return;
+    await this.connection.agent.notify(acp.methods.agent.session.cancel, {
+      sessionId: this.sessionId,
+    });
+  }
+
+  async close(): Promise<void> {
+    this.lifecycle?.abort(new Error("ACP connection closed"));
+    this.lifecycle = null;
+    this.sessionId = null;
+    this.initializeResult = null;
+    try {
+      this.connection?.close();
+    } catch {
+      // ignore teardown errors
+    }
+    this.connection = null;
+    const child = this.child;
+    this.child = null;
+    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+        resolve();
+      }, 3000);
+      child.once("exit", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      try {
+        child.stdin.end();
+        child.kill("SIGTERM");
+      } catch {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+  }
+}

@@ -7,7 +7,7 @@ import type {
   ProjectRecord,
   ProviderInfo,
   ThemePreference,
-} from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
 import { SettingsView, type SettingsSection } from "./SettingsView.js";
 
 interface SettingsModalProps {

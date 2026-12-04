@@ -14,7 +14,7 @@ import type {
   PluginEngineScope,
   PluginManifest,
   ProviderId,
-} from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
 
 export type PluginsNavView =
   | { kind: "marketplace"; category?: string | null; categoryId?: string }

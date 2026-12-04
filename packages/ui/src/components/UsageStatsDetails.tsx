@@ -1,8 +1,8 @@
 import React, { useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Database, Loader2, RefreshCw, Terminal, XCircle } from "lucide-react";
-import type { OfficialCliUsageProbe, ProviderInfo, UsageStatsSummary } from "../../../shared/src/types.js";
-import { formatCosts, formatReportedTokens, formatTokens, providerNames, RANGE_OPTIONS, refreshOfficialClis, useOfficialCliUsage } from "./usage-data.js";
-import "./usage-stats.css";
+import type { OfficialCliUsageProbe, ProviderInfo, UsageStatsSummary } from "../../../shared/src/Types.js";
+import { formatCosts, formatReportedTokens, formatTokens, providerNames, RANGE_OPTIONS, refreshOfficialClis, useOfficialCliUsage } from "./UsageData.js";
+import "./UsageStats.css";
 
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "—";

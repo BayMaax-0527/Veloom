@@ -1,0 +1,48 @@
+import type { ConfigStore } from "../../../packages/config-store/src/Store.js";
+import type { SkillInfo } from "../../../packages/shared/src/Types.js";
+import { readEditableText } from "../../../packages/shared/src/ProjectFiles.js";
+
+export async function readSkillInstructions(skills: SkillInfo[], name: string): Promise<string> {
+  const skill = skills.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
+  if (!skill) throw new Error(`未找到已启用的技能「${name}」`);
+  return (await readEditableText(skill.path)).content;
+}
+
+export async function loadSkillContext(
+  store: Pick<ConfigStore, "listSkills" | "listPlugins">,
+  projectRoot: string,
+  text: string,
+  options: { allowCommands: boolean; allowExternalMcp?: boolean; allowLoom?: boolean; native?: boolean }
+): Promise<{ skills: SkillInfo[]; prompt: string | null }> {
+  const [available, plugins] = await Promise.all([store.listSkills(projectRoot), store.listPlugins()]);
+  const scopeOrder = { project: 0, plugin: 1, global: 2 };
+  const unavailable = new Set<string>();
+  for (const plugin of plugins) {
+    const needsCli = Boolean(plugin.cli?.command);
+    const needsMcp = plugin.mcpServersCount > 0;
+    const usable = plugin.id === "veloom.context-loom"
+      ? options.allowLoom !== false
+      : (!needsCli && !needsMcp) || (needsCli && options.allowCommands) || (needsMcp && options.allowExternalMcp !== false);
+    if (!plugin.enabled || !usable) for (const skill of plugin.skills ?? []) unavailable.add(skill.path);
+  }
+  const seen = new Set<string>();
+  const skills = [...available].sort((a, b) => scopeOrder[a.scope] - scopeOrder[b.scope]).filter((skill) => {
+    const name = skill.name.toLowerCase();
+    if (unavailable.has(skill.path) || seen.has(name)) return false;
+    seen.add(name);
+    return true;
+  });
+  const cli = options.allowCommands ? plugins.filter((plugin) => plugin.enabled && plugin.cli?.command) : [];
+  if (!skills.length && !cli.length) return { skills, prompt: null };
+  const lines = ["<veloom_active_skills>"];
+  for (const plugin of cli) lines.push(`CLI · ${plugin.name} (${plugin.cli!.command}) · ${plugin.description}`);
+  if (skills.length) {
+    lines.push(options.native ? "下列已启用技能可按所列路径读取规则。" : "使用 veloom_read_skill 按名称读取对应的完整规则。");
+    for (const skill of skills) lines.push(`- ${skill.name} · ${skill.description}${options.native ? ` · ${skill.path}` : ""}`);
+    const selectedName = /^\s*\/([^\s/]+)/u.exec(text)?.[1];
+    const selected = selectedName && skills.find((skill) => skill.name.toLowerCase() === selectedName.toLowerCase());
+    if (selected) lines.push(`当前选用技能「${selected.name}」`, await readSkillInstructions(skills, selected.name));
+  }
+  lines.push("</veloom_active_skills>");
+  return { skills, prompt: lines.join("\n") };
+}

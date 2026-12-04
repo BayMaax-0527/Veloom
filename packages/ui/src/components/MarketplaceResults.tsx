@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AlertCircle, Blocks, Loader2 } from "lucide-react";
-import type { MarketplacePluginItem, MarketplaceSourceStatus } from "../../../shared/src/types.js";
+import type { MarketplacePluginItem, MarketplaceSourceStatus } from "../../../shared/src/Types.js";
 
 export type LoadMarketplacePage = (sourceId: string, cursor: string, query?: string) => Promise<{
   ok: boolean; items: MarketplacePluginItem[]; nextCursor: string | null; hasMore: boolean; error?: string;

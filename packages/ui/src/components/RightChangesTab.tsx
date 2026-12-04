@@ -19,7 +19,7 @@ import type {
   GitDiffResult,
   GitFileChange,
   GitStatusResult,
-} from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 

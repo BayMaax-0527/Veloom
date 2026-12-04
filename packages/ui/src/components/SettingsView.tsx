@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
-import "./settings-panels.css";
+import "./SettingsPanels.css";
 import {
   Activity,
   BarChart3,
@@ -40,7 +40,7 @@ import type {
   ProviderInfo,
   ProxyMode,
   ThemePreference,
-} from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
 import { LightUsageSection } from "./LightUsageSection.js";
 
 const API_PRESETS: Array<{

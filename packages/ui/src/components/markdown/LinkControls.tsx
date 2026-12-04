@@ -14,7 +14,7 @@ import {
   type PreviewLinkDialog,
 } from "@mdxeditor/editor";
 import { Check, Copy, ExternalLink, Pencil, Unlink } from "lucide-react";
-import { isSafeDocumentUrl } from "./richFormatting.js";
+import { isSafeDocumentUrl } from "./RichFormatting.js";
 
 export interface LinkActionsCallbacks {
   onOpenWebUrl?: (url: string) => void;

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { FileDown, Layers, Sparkles } from "lucide-react";
-import type { ScheduledTaskRecord, ScheduledTaskRunRecord } from "../../../shared/src/types.js";
+import type { ScheduledTaskRecord, ScheduledTaskRunRecord } from "../../../shared/src/Types.js";
 import { MarkdownView } from "./MarkdownView.js";
 
 export const RUN_LABELS = { running: "运行中", succeeded: "已完成", failed: "失败" };

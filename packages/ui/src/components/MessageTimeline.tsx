@@ -36,7 +36,7 @@ import type {
   ToolCallItem,
   TurnStage,
   UsageInfo,
-} from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
 import { MarkdownView } from "./MarkdownView.js";
 
 interface MessageTimelineProps {

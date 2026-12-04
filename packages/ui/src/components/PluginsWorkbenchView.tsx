@@ -47,7 +47,7 @@ import type {
   ProviderId,
   ProviderInfo,
   SkillInfo,
-} from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
 import {
   engineScopeLabel,
   matchesEngineScope,
@@ -56,11 +56,11 @@ import {
   type PluginsNavView,
 } from "./PluginsSidebar.js";
 
-import { categorySortIndex, findDwsSchedule, normalizeUnifiedCategory, readArgs } from "./pluginPresentation.js";
-export { buildInstalledPluginEntries } from "./pluginPresentation.js";
+import { categorySortIndex, findDwsSchedule, normalizeUnifiedCategory, readArgs } from "./PluginPresentation.js";
+export { buildInstalledPluginEntries } from "./PluginPresentation.js";
 import { BundleService, LoomPluginTools } from "./PluginBundleTools.js";
 import { MarketplaceResults } from "./MarketplaceResults.js";
-import "./plugin-workbench.css";
+import "./PluginWorkbench.css";
 
 function manualReason(spec: MarketplacePluginItem["installSpec"]) {
   return spec.kind === "manual" ? spec.reason : null;

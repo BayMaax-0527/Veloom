@@ -1,6 +1,6 @@
 import React from "react";
 import { Clock, History, Plus } from "lucide-react";
-import type { ProjectRecord, ScheduledTaskRecord } from "../../../shared/src/types.js";
+import type { ProjectRecord, ScheduledTaskRecord } from "../../../shared/src/Types.js";
 
 export type ScheduleSidebarView = "all" | "enabled" | "paused" | "history";
 

@@ -23,7 +23,7 @@ import type {
   ConversationOrganization,
   ProjectRecord,
   SessionRecord,
-} from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
 
 interface Props {
   projects: ProjectRecord[];

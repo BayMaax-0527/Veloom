@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import type { PdfRegionRect } from "../../../shared/src/types.js";
+import type { PdfRegionRect } from "../../../shared/src/Types.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;

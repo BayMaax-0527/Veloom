@@ -26,8 +26,8 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { createDefaultMindMap } from "../../../shared/src/mindmap.js";
-import type { FileEntry, PromptAttachment } from "../../../shared/src/types.js";
+import { createDefaultMindMap } from "../../../shared/src/Mindmap.js";
+import type { FileEntry, PromptAttachment } from "../../../shared/src/Types.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { FileActionMenu, FileMenuButton, type FileMenuAnchor, type FileMenuItem } from "./FileActionMenu.js";
 

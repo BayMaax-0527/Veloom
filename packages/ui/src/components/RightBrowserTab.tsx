@@ -13,8 +13,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { PromptAttachment } from "../../../shared/src/types.js";
-import type { ElectronWebviewElement } from "../global.d.js";
+import type { PromptAttachment } from "../../../shared/src/Types.js";
+import type { ElectronWebviewElement } from "../Global.d.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 
 interface RightBrowserTabProps {

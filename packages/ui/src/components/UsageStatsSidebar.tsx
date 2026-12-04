@@ -6,7 +6,7 @@ import {
   Globe,
   Terminal,
 } from "lucide-react";
-import type { ProjectRecord } from "../../../shared/src/types.js";
+import type { ProjectRecord } from "../../../shared/src/Types.js";
 
 export type UsageSidebarTab = "overview" | "clis" | "breakdown";
 export type UsageScopeMode = "all" | "project";

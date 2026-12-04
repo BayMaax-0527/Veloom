@@ -65,8 +65,8 @@ import {
   Waypoints,
   X,
 } from "lucide-react";
-import { formatAttachmentKindLabel } from "../../../shared/src/attachment-types.js";
-import { buildLocalMediaUrl } from "../../../shared/src/media-portals.js";
+import { formatAttachmentKindLabel } from "../../../shared/src/AttachmentTypes.js";
+import { buildLocalMediaUrl } from "../../../shared/src/MediaPortals.js";
 import {
   MINDMAP_LAYOUTS,
   MINDMAP_MAX_NOTE_LENGTH,
@@ -84,13 +84,13 @@ import {
   type MindMapLayout,
   type MindMapNode,
   type MindMapRef,
-} from "../../../shared/src/mindmap.js";
-import type { CanvasDraftRecord } from "../../../shared/src/types.js";
+} from "../../../shared/src/Mindmap.js";
+import type { CanvasDraftRecord } from "../../../shared/src/Types.js";
 import {
   exportMindMapToFile,
   resolveMindMapImageAbsPath,
   type MindMapExportFormat,
-} from "./mindmap/export.js";
+} from "./mindmap/Export.js";
 import {
   AttachmentKindIcon,
   WorkspaceAttachmentPicker,
@@ -107,13 +107,13 @@ import {
   pathMidpoint,
   type MindMapBox,
   type MindMapGeometry,
-} from "./mindmap/layout.js";
+} from "./mindmap/Layout.js";
 
 import { ArrowLeft } from "lucide-react";
 import { EditorToolStrip, ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { DocumentAiStatusCapsule, type DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { InlineAiRewritePopover } from "./InlineAiRewritePopover.js";
-import { useEditorDraft } from "./editorDrafts.js";
+import { useEditorDraft } from "./EditorDrafts.js";
 
 const MINDMAP_TOOL_PRIORITY = [
   "layout",

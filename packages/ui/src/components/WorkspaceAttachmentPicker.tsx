@@ -23,9 +23,9 @@ import {
   classifyAttachmentPickerCategory,
   formatAttachmentKindLabel,
   type AttachmentPickerCategory,
-} from "../../../shared/src/attachment-types.js";
-import { isImageMediaExt } from "../../../shared/src/media-portals.js";
-import type { FileEntry } from "../../../shared/src/types.js";
+} from "../../../shared/src/AttachmentTypes.js";
+import { isImageMediaExt } from "../../../shared/src/MediaPortals.js";
+import type { FileEntry } from "../../../shared/src/Types.js";
 
 export interface PickedAttachmentItem {
   kind: "file" | "loom_note";

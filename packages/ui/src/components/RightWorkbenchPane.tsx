@@ -31,7 +31,7 @@ import type {
   LoomDocSummaryCard,
   LoomOverview,
   PromptAttachment,
-} from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { confirmAction } from "./ConfirmDialog.js";

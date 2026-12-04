@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { CalendarClock, CheckCircle2, Clock, History, Play, Plus, RefreshCw, Search, Square, Trash2, X, XCircle } from "lucide-react";
-import type { ProjectRecord, ProviderId, ProviderInfo, ScheduledTaskRecord, ScheduledTaskRunRecord } from "../../../shared/src/types.js";
+import type { ProjectRecord, ProviderId, ProviderInfo, ScheduledTaskRecord, ScheduledTaskRunRecord } from "../../../shared/src/Types.js";
 import { ScheduleRunDetails, ScheduleTaskHistory, RUN_LABELS, formatScheduleTime } from "./ScheduleRunDetails.js";
 import { ScheduleTaskEditor } from "./ScheduleTaskEditor.js";
 import { scheduleFrequencyLabel } from "./ScheduleTiming.js";

@@ -16,7 +16,7 @@ import {
   Presentation,
   X,
 } from "lucide-react";
-import type { PromptAttachment } from "../../../shared/src/types.js";
+import type { PromptAttachment } from "../../../shared/src/Types.js";
 
 const WHEEL_LINE_PX = 16;
 

@@ -45,14 +45,14 @@ import {
   isOfficeDocExt,
   isSpreadsheetExt,
   isTextReviewableExt,
-} from "../../../shared/src/attachment-types.js";
+} from "../../../shared/src/AttachmentTypes.js";
 import {
   buildLocalMediaUrl,
   isImageMediaExt,
   isPreviewableMediaExt,
   isVideoMediaExt,
-} from "../../../shared/src/media-portals.js";
-import { createDefaultMindMap } from "../../../shared/src/mindmap.js";
+} from "../../../shared/src/MediaPortals.js";
+import { createDefaultMindMap } from "../../../shared/src/Mindmap.js";
 import type {
   ActiveCanvasState,
   CanvasDraftRecord,
@@ -60,9 +60,9 @@ import type {
   OfficePreviewData,
   ProjectRecord,
   SpreadsheetPreviewData,
-} from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
 import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
-import { canReviewDraftFile } from "./editorDrafts.js";
+import { canReviewDraftFile } from "./EditorDrafts.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import { FileActionMenu, FileMenuButton, type FileMenuAnchor, type FileMenuItem } from "./FileActionMenu.js";

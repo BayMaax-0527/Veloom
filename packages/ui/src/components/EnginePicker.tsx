@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Cpu, KeyRound, Loader2 } from "lucide-react";
-import type { ProviderConfigState, ProviderId, ProviderInfo } from "../../../shared/src/types.js";
+import type { ProviderConfigState, ProviderId, ProviderInfo } from "../../../shared/src/Types.js";
 
 interface Props {
   providers: ProviderInfo[];

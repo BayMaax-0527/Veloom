@@ -43,23 +43,23 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { applyTextReplacement } from "../../../shared/src/text-drafts.js";
-import type { CanvasDraftRecord } from "../../../shared/src/types.js";
+import { applyTextReplacement } from "../../../shared/src/TextDrafts.js";
+import type { CanvasDraftRecord } from "../../../shared/src/Types.js";
 import { MarkdownView } from "./MarkdownView.js";
 import {
   RichMarkdownSurface,
   type RichMarkdownSurfaceHandle,
 } from "./markdown/RichMarkdownSurface.js";
-import type { MarkdownExportFormat } from "./markdown/export.js";
+import type { MarkdownExportFormat } from "./markdown/Export.js";
 import {
   computeManualRevisions,
   replaceRevisionText,
   type ManualRevision,
-} from "./markdown/revisions.js";
+} from "./markdown/Revisions.js";
 import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
 import { EditorToolStrip, ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { DocumentAiStatusCapsule, type DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { useEditorDraft, type DraftEditMode } from "./editorDrafts.js";
+import { useEditorDraft, type DraftEditMode } from "./EditorDrafts.js";
 import {
   WorkspaceAttachmentPicker,
   type PickedAttachmentItem,
@@ -582,7 +582,7 @@ function MarkdownEditorDocument({
       if (exporting) return;
       setExporting(true);
       try {
-        const { exportMarkdownToFile } = await import("./markdown/export.js");
+        const { exportMarkdownToFile } = await import("./markdown/Export.js");
         const res = await exportMarkdownToFile(documentTitle, format === "markdown" ? draft : body, format, {
           documentFilePath,
           projectRoot,

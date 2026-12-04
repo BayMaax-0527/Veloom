@@ -1,0 +1,55 @@
+import type { ExternalMcpBridge, ApiToolExecResult } from "../../../packages/acp-gateway/src/Index.js";
+
+export interface ToolPermission {
+  kind: string;
+  title: string;
+  summary: string;
+  permKey: string;
+  isReadOnly?: boolean;
+  onceOnly?: boolean;
+  readTrustKey?: string;
+}
+
+interface ScheduledReadGrants {
+  hasScheduledReadGrant(taskId: string, toolKey: string): boolean;
+  grantScheduledRead(taskId: string, toolKey: string): void;
+}
+
+export async function approveScheduledExternal(
+  grants: ScheduledReadGrants, taskId: string, request: ToolPermission, signal: AbortSignal,
+  ask: () => Promise<"deny" | "once" | "trust">
+): Promise<boolean> {
+  if (signal.aborted) return false;
+  const key = request.readTrustKey;
+  if (key && grants.hasScheduledReadGrant(taskId, key)) return true;
+  const choice = await ask();
+  if (signal.aborted) return false;
+  if (choice === "once") return true;
+  if (choice !== "trust" || !key) return false;
+  grants.grantScheduledRead(taskId, key);
+  return true;
+}
+
+export async function callExternalTool(
+  bridge: Pick<ExternalMcpBridge, "describeTool" | "callTool">,
+  name: string,
+  args: Record<string, unknown>,
+  options: { scheduled: boolean; authorize?: (request: ToolPermission, signal?: AbortSignal) => Promise<boolean>; signal?: AbortSignal }
+): Promise<ApiToolExecResult> {
+  const route = bridge.describeTool(name);
+  if (!route) return { outputText: "外部工具不可用", isError: true };
+  options.signal?.throwIfAborted();
+  // The reviewed arguments are also the arguments dispatched after approval.
+  const payload = structuredClone(args);
+  const approved = await options.authorize?.({
+    kind: "other",
+    title: `${route.serverName} / ${route.originalToolName}`,
+    summary: JSON.stringify(payload, null, 2),
+    permKey: JSON.stringify(["mcp", route.serverId, route.originalToolName, route.readTrustKey]),
+    onceOnly: !route.readTrustKey,
+    readTrustKey: options.scheduled ? route.readTrustKey : undefined,
+  }, options.signal);
+  if (!approved) return { outputText: "本次外部操作未获授权", isError: true };
+  options.signal?.throwIfAborted();
+  return bridge.callTool(name, payload, options.signal);
+}

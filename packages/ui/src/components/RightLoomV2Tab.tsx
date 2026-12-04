@@ -14,7 +14,7 @@ import type {
   LoomActionItem,
   LoomDocFullRecord,
   LoomDocRole,
-} from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { MarkdownView } from "./MarkdownView.js";
 

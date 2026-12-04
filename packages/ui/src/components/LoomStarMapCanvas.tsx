@@ -22,7 +22,7 @@ import type {
   LoomStarMapGroup,
   LoomStarMapNode,
   LoomStarMapProjection,
-} from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
 
 const DOC_ROLE_LABEL: Record<LoomDocRole, string> = {
   entity: "人物与组织",

@@ -9,7 +9,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import type { ProjectContentSearchResult } from "../../../shared/src/types.js";
+import type { ProjectContentSearchResult } from "../../../shared/src/Types.js";
 
 interface RightSearchTabProps {
   projectRoot: string | null;

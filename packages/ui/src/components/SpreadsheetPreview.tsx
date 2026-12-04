@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Search, Sparkles, X } from "lucide-react";
-import type { SpreadsheetPreviewData } from "../../../shared/src/types.js";
+import type { SpreadsheetPreviewData } from "../../../shared/src/Types.js";
 
 interface Props {
   relativePath: string;

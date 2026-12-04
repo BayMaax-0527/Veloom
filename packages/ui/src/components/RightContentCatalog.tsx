@@ -20,7 +20,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { isPreviewableMediaExt } from "../../../shared/src/media-portals.js";
+import { isPreviewableMediaExt } from "../../../shared/src/MediaPortals.js";
 import type {
   FileEntry,
   LoomActionItem,
@@ -28,7 +28,7 @@ import type {
   LoomDocSummaryCard,
   LoomOverview,
   PromptAttachment,
-} from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
 
 const LOOM2_ROLE_LABEL: Record<LoomDocRole, string> = {
   entity: "人物与组织",

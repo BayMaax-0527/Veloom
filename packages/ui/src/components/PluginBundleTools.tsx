@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { FolderOpen, Layers, RefreshCw } from "lucide-react";
-import type { LoomProfile, McpServerConfig, McpTestResult } from "../../../shared/src/types.js";
+import type { LoomProfile, McpServerConfig, McpTestResult } from "../../../shared/src/Types.js";
 
 export function BundleService({ server, enabled }: { server: McpServerConfig; enabled: boolean }) {
   const [busy, setBusy] = useState(false);

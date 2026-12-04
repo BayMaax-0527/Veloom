@@ -1,15 +1,15 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, CheckCheck, FileDiff, RotateCcw, Send, Sparkles, X } from "lucide-react";
-import type { CanvasDraftRecord } from "../../../../shared/src/types.js";
+import type { CanvasDraftRecord } from "../../../../shared/src/Types.js";
 import { MarkdownView } from "../MarkdownView.js";
-import { parseRichMarkdownAst } from "./richFormatting.js";
+import { parseRichMarkdownAst } from "./RichFormatting.js";
 import {
   computeInlineWordDiff,
   isFormatOnlyRevision,
   locateRevisionSnippet,
   type ManualRevision,
-} from "./revisions.js";
+} from "./Revisions.js";
 
 interface RevisionReviewLayerProps {
   hostRef: React.RefObject<HTMLDivElement | null>;

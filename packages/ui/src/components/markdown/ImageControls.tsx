@@ -15,7 +15,7 @@ import {
 } from "@mdxeditor/editor";
 import { $getNodeByKey, getNearestEditorFromDOMNode } from "lexical";
 import { ImagePlus, Pencil, Trash2, X } from "lucide-react";
-import { isAcceptedDocumentImageSource } from "./richFormatting.js";
+import { isAcceptedDocumentImageSource } from "./RichFormatting.js";
 
 function ImageModalForm({
   initial,

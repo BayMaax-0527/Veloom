@@ -160,7 +160,7 @@ import {
   resolveDocumentImagePreviewUrl,
   richMarkdownPlugin,
   type InlineFormatState,
-} from "./richFormatting.js";
+} from "./RichFormatting.js";
 import { VeloomImageDialog, VeloomImageTools } from "./ImageControls.js";
 import { createVeloomLinkDialog } from "./LinkControls.js";
 import { VELOOM_CODE_LANGUAGES, VeloomCodeBlock } from "./CodeBlockSurface.js";

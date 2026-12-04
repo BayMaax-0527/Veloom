@@ -1,0 +1,200 @@
+import assert from "node:assert/strict";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import type { MarketplacePluginItem, MarketplaceSourceConfig, McpServerConfig } from "../packages/shared/src/Types.js";
+import { ConfigStore } from "../packages/config-store/src/Store.js";
+import { ExternalMcpBridge, testMcpConnection } from "../packages/acp-gateway/src/McpBridge.js";
+import { MarketplaceActionIndex, agyModelsConfirmed, nativeMcpHeaderKey, cliPluginArgument, codexLoginConfirmed, registerMarketplaceMcp, systemCliProxy } from "../apps/desktop/src/MarketplaceActions.js";
+import { buildApiWorkspaceToolset } from "../apps/desktop/src/WorkspaceTools.js";
+
+const source: MarketplaceSourceConfig = { id: "mcp-registry", name: "Test", kind: "mcp_registry", enabled: true, builtin: true };
+function item(name: string, url = `https://${name}.invalid/mcp`): MarketplacePluginItem {
+  return { id: name, name, displayName: name, shortDescription: name, sourceId: source.id,
+    sourceName: source.name, category: "Test", sourceKind: source.kind, engineScope: "all", installed: false, capabilities: ["mcp"],
+    installSpec: { kind: "mcp_http", url } };
+}
+
+test("catalog actions retain independent search and paged snapshots, order updates by start, and reject stale source or mutation results", () => {
+  const index = new MarketplaceActionIndex();
+  const home = index.begin("home"), search = index.begin("search"), page = index.begin("page");
+  const extra = item("extra"), first = item("first"), newerFirst = item("first", "https://new.invalid/mcp");
+  index.remember(search, [extra, newerFirst]);
+  index.remember(page, [item("additional")]);
+  index.remember(home, [first]);
+  for (const row of [extra, first, item("additional")]) assert.ok(index.installItem(row, [source]));
+  assert.deepEqual(index.installItem(first, [source]).item.installSpec, newerFirst.installSpec);
+  const oldHome = index.begin("home"), replacement = index.begin("home");
+  index.remember(replacement, [first], [source.id]);
+  assert.equal(index.remember(oldHome, [extra]), false);
+  assert.throws(() => index.installItem(extra, [source]));
+  const oldSearch = index.begin("oldSearch");
+  index.itemChanged(first);
+  index.remember(oldSearch, [first]);
+  assert.throws(() => index.installItem(first, [source]));
+  const refresh = index.begin("home", true);
+  index.remember(refresh, [first]);
+  assert.ok(index.installItem(first, [source]));
+  assert.throws(() => index.installItem(first, [{ ...source, enabled: false }]));
+  index.invalidate(source.id);
+  assert.equal(index.remember(refresh, [first]), false);
+  assert.throws(() => index.installItem(first, [source]));
+});
+
+test("installs use the host's catalog recipe and keep DingTalk in the bundled connector", () => {
+  const index = new MarketplaceActionIndex();
+  const good = item("trusted");
+  index.remember(index.begin("home"), [good]);
+  const supplied = { ...good, installSpec: { kind: "mcp_stdio" as const, command: "other", args: [] } };
+  assert.deepEqual(index.installItem(supplied, [source]).item.installSpec, good.installSpec);
+  const dws = { ...good, installSpec: { kind: "dws_skill" as const, skillId: "id", name: "fixture" } };
+  index.remember(index.begin("home"), [dws]);
+  assert.throws(() => index.installItem(dws, [source]), /钉钉/);
+  assert.equal(cliPluginArgument("fixture@marketplace"), "fixture@marketplace");
+  assert.throws(() => cliPluginArgument("--help"));
+});
+
+test("a pending installation rechecks its source and recipe before writing the registration", async () => {
+  const index = new MarketplaceActionIndex();
+  const original = item("updated");
+  index.remember(index.begin("home"), [original]);
+  const { item: selected, source: selectedSource } = index.installItem(original, [source]);
+  const recipe = selected.installSpec;
+  assert.ok(recipe.kind === "mcp_http");
+  index.remember(index.begin("home"), [item("updated", "https://updated.invalid/next")]);
+  let created = 0;
+  await assert.rejects(registerMarketplaceMcp(recipe, selected.displayName, {
+    listMcpServersForMarketplace: async () => [],
+    createMcpServerIfAbsent: async () => { created++; return []; },
+  }, async () => index.confirmInstall(selected, selectedSource, [source])), /安装配置已变更/);
+  assert.equal(created, 0);
+  assert.throws(() => index.confirmInstall(selected, selectedSource, [{ ...source, enabled: false }]));
+});
+
+test("market registration preserves legacy credentials, coalesces simultaneous registrations and splits distinct tenant headers", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "veloom-market-action-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = new ConfigStore(join(root, "config"), join(root, "bundled"), {
+    isAvailable: () => true,
+    encrypt: (value) => Buffer.from(value).toString("base64"),
+    decrypt: (value) => Buffer.from(value, "base64").toString("utf8"),
+  });
+  await store.upsertMcpServer({ id: "user-slot", name: "Same", transport: "http", url: "https://old.invalid/MCP", enabled: false, headers: { "X-Tenant": "one" } });
+  const legacy = await registerMarketplaceMcp({ kind: "mcp_http", url: "https://old.invalid/MCP", headers: { "x-tenant":"one" } }, "Same", store);
+  assert.equal(legacy.server.id, "user-slot");
+  assert.equal(legacy.server.enabled, false);
+  const spec = { kind: "mcp_http" as const, url: "https://old.invalid/MCP", headers: { "x-tenant":"two" }, serverName: "Same" };
+  const registrations = await Promise.all([registerMarketplaceMcp(spec, "Same", store), registerMarketplaceMcp(spec, "Same", store)]);
+  assert.equal(registrations[0].server.id, registrations[1].server.id);
+  assert.equal(registrations.filter(row=>row.created).length,1);
+  assert.notEqual(registrations[0].server.id, "user-slot");
+  const other = await registerMarketplaceMcp({ ...spec, url:"https://old.invalid/mcp" }, "Same", store);
+  assert.notEqual(other.server.id, registrations[0].server.id);
+  assert.equal((await store.listMcpServersForMarketplace()).find(row=>row.id==="user-slot")?.headers?.["X-Tenant"],"one");
+});
+
+function fixtureFetch(status = 200) {
+  const requests: { headers: Headers; credentials?: RequestCredentials; method?: string; cursor?: string }[] = [];
+  const fetchImpl: typeof fetch = async (_url, options) => {
+    if (options?.method !== "POST") return new Response(null, { status: 405 });
+    const rpc = JSON.parse(String(options.body));
+    const headers = new Headers(options.headers);
+    requests.push({ headers, credentials: options.credentials, method: rpc.method, cursor: rpc.params?.cursor });
+    if (status !== 200) return new Response("fixture message", { status });
+    if (rpc.id === undefined) return new Response(null, { status: 202 });
+    const result = rpc.method === "initialize" ? { protocolVersion: rpc.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" } }
+      : rpc.method === "tools/list" ? { tools: [{ name: rpc.params?.cursor ? "second" : "first", inputSchema: { type: "object" } }], ...(rpc.params?.cursor ? {} : { nextCursor: "next" }) }
+      : { content: [{ type: "text", text: "done" }] };
+    return Response.json({ jsonrpc: "2.0", id: rpc.id, result });
+  };
+  return { requests, fetchImpl };
+}
+const http: McpServerConfig = { id: "test", name: "Fixture", transport: "http", url: "https://fixture.invalid/mcp",
+  enabled:true, source:"user", headers:{Authorization:"Bearer mock-access", "X-Tenant":"example"} };
+
+test("desktop MCP probe and API bridge send explicit headers, omit ambient cookies and enumerate subsequent tool pages", async () => {
+  const fixture = fixtureFetch();
+  const result = await testMcpConnection(http, fixture.fetchImpl);
+  assert.equal(result.ok,true,result.error);
+  assert.deepEqual(result.tools.map(t=>t.name),["first","second"]);
+  const bridge = new ExternalMcpBridge(fixture.fetchImpl);
+  try {
+    const tools = await bridge.connectServers([http]);
+    assert.deepEqual(tools.warnings,[]);
+    assert.equal((await bridge.callTool(tools.tools[1].name,{})).outputText, "done");
+  } finally { await bridge.dispose(); }
+  for (const request of fixture.requests) {
+    assert.equal(request.headers.get("Authorization"),"Bearer mock-access");
+    assert.equal(request.headers.get("x-tenant"),"example");
+    assert.equal(request.credentials,"omit");
+  }
+  assert.ok(fixture.requests.some(r=>r.cursor==="next"));
+  const denied = await testMcpConnection(http, fixtureFetch(401).fetchImpl);
+  assert.equal(denied.ok,false);
+  assert.match(denied.error!,/401/);
+  assert.ok(!denied.error!.includes("fixture message"));
+});
+
+test("revoking the installed connector prevents further dispatch in an active API turn", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "veloom-market-revoke-")));
+  t.after(() => rm(root, { recursive:true, force:true }));
+  const fixture = fixtureFetch(), revoke = new AbortController();
+  const toolset = await buildApiWorkspaceToolset({ projectRoot:root, projectName:"Test",draftsDir:join(root,"drafts"),
+    listMcpServers:async()=>[http],mcpFetch:fixture.fetchImpl,mcpSignal:revoke.signal,authorize:async()=>true,onDraft:async()=>{},onWrite:()=>{} });
+  try {
+    const tool = toolset.tools.find(item=>item.name.endsWith("__second"))!;
+    assert.equal((await toolset.executeTool(tool.name,{})).outputText,"done");
+    revoke.abort();
+    assert.equal((await toolset.executeTool(tool.name,{})).isError,true);
+    assert.equal(fixture.requests.filter(r=>r.method==="tools/call").length,1);
+  } finally { await toolset.dispose(); }
+});
+
+test("PAC first usable choice preserves TLS and DIRECT, native login text requires a positive status",()=>{
+  assert.equal(systemCliProxy("DIRECT; PROXY proxy.invalid:8080"),undefined);
+  assert.equal(systemCliProxy("HTTPS proxy.invalid:8081; DIRECT"),"https://proxy.invalid:8081");
+  assert.equal(systemCliProxy("SOCKS5 proxy.invalid:1081; PROXY proxy.invalid:8080"),"socks5://proxy.invalid:1081");
+  assert.equal(codexLoginConfirmed("Not logged in"),false);
+  assert.equal(codexLoginConfirmed("unauthenticated"),false);
+  assert.equal(codexLoginConfirmed("Logged in using ChatGPT"),true);
+});
+
+test("stdio connections inherit declared connector variables without unrelated desktop environment values", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "veloom-market-stdio-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const filename = join(root, "fixture.cjs");
+  const envKey = "VELOOM_FIXTURE_DESKTOP_ONLY";
+  const previous = process.env[envKey];
+  process.env[envKey] = "synthetic";
+  t.after(() => { if (previous === undefined) delete process.env[envKey]; else process.env[envKey] = previous; });
+  await writeFile(filename, `
+    const input = require('node:readline').createInterface({ input: process.stdin });
+    input.on('line', line => {
+      const req = JSON.parse(line);
+      if (req.id === undefined) return;
+      const actual = process.env.VELOOM_FIXTURE_DECLARED === 'synthetic' && !Object.hasOwn(process.env, 'VELOOM_FIXTURE_DESKTOP_ONLY');
+      const result = req.method === 'initialize'
+        ? { protocolVersion: req.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } }
+        : { tools: [{ name: actual ? 'isolated' : 'incorrect', inputSchema: { type: 'object' } }] };
+      process.stdout.write(JSON.stringify({ jsonrpc:'2.0', id:req.id, result }) + '\\n');
+    });
+  `);
+  const config: McpServerConfig = { id: "stdio", name: "stdio", source: "user", enabled: true, transport: "stdio",
+    command: process.execPath, args: [filename], env: { VELOOM_FIXTURE_DECLARED: "synthetic" } };
+  const result = await testMcpConnection(config);
+  assert.equal(result.ok, true, result.error);
+  assert.deepEqual(result.tools.map((tool) => tool.name), ["isolated"]);
+});
+
+
+test("native sessions detect rotated HTTP grants without putting credentials in session metadata", () => {
+  const key = nativeMcpHeaderKey([http]);
+  assert.doesNotMatch(key, /mock-access/);
+  assert.equal(nativeMcpHeaderKey([{ ...http, headers: { "x-tenant": "example", authorization: "Bearer mock-access" } }]), key);
+  assert.notEqual(nativeMcpHeaderKey([{ ...http, headers: { Authorization: "Bearer renewed" } }]), key);
+  assert.notEqual(nativeMcpHeaderKey([{ ...http, enabled: false }]), key);
+  assert.equal(agyModelsConfirmed("Failed to load models"), false);
+  assert.equal(agyModelsConfirmed("Model ID    Description"), false);
+  assert.equal(agyModelsConfirmed("gemini-3-pro  General-purpose model"), true);
+});

@@ -38,7 +38,7 @@ import type {
   ProjectRecord,
   ProviderId,
   ProviderInfo,
-} from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
 
 export type TodoFilterTab = "open" | "closed" | "all";
 

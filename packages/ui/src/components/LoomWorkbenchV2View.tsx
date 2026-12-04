@@ -26,8 +26,8 @@ import type {
   LoomRuleStrength,
   ProjectRecord,
   VeloomApi,
-} from "../../../shared/src/types.js";
-import { LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD, LOOM_MAX_DOC_CHARS } from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
+import { LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD, LOOM_MAX_DOC_CHARS } from "../../../shared/src/Types.js";
 import { LoomStarMapCanvas } from "./LoomStarMapCanvas.js";
 import { MarkdownView } from "./MarkdownView.js";
 

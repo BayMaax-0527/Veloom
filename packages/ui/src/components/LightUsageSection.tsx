@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from "react";
 import { ChevronRight, Loader2, RefreshCw } from "lucide-react";
-import type { ProjectRecord, ProviderId, ProviderInfo, UsageRange, UsageStatsSummary } from "../../../shared/src/types.js";
+import type { ProjectRecord, ProviderId, ProviderInfo, UsageRange, UsageStatsSummary } from "../../../shared/src/Types.js";
 import { OfficialCliDiagnostics, UsageLedgerDetails, UsagePerformance, UsageTrend } from "./UsageStatsDetails.js";
-import { formatCosts, formatReportedTokens, formatTokens, providerNames, RANGE_OPTIONS, useUsageLedger } from "./usage-data.js";
-import "./light-usage.css";
+import { formatCosts, formatReportedTokens, formatTokens, providerNames, RANGE_OPTIONS, useUsageLedger } from "./UsageData.js";
+import "./LightUsage.css";
 
 const ENGINE_COLORS: Record<string, string> = {
   antigravity: "#3B82F6", codex: "#10B981", claude: "#D97706", gemini: "#8B5CF6",

@@ -17,24 +17,24 @@ import {
   isMindMapFileName,
   isOfficeDocExt,
   isSpreadsheetExt,
-} from "../../../shared/src/attachment-types.js";
+} from "../../../shared/src/AttachmentTypes.js";
 import {
   buildLocalMediaUrl,
   isImageMediaExt,
   isVideoMediaExt,
-} from "../../../shared/src/media-portals.js";
+} from "../../../shared/src/MediaPortals.js";
 import type {
   CanvasDraftRecord,
   FileEntry,
   OfficePreviewData,
   SpreadsheetPreviewData,
-} from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
 import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { canReviewDraftFile } from "./editorDrafts.js";
+import { canReviewDraftFile } from "./EditorDrafts.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 
 interface DocumentPreviewTabProps {

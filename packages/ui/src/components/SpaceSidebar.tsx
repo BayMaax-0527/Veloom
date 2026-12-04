@@ -11,7 +11,7 @@ import {
   Plus,
   Presentation,
 } from "lucide-react";
-import type { ProjectRecord } from "../../../shared/src/types.js";
+import type { ProjectRecord } from "../../../shared/src/Types.js";
 import type { SpaceCategory } from "./SpaceView.js";
 
 interface SpaceSidebarProps {

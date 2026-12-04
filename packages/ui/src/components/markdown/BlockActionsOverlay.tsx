@@ -48,7 +48,7 @@ import {
   Repeat2,
   Trash2,
 } from "lucide-react";
-import { blockAnchor } from "./richFormatting.js";
+import { blockAnchor } from "./RichFormatting.js";
 
 const HEADING_TAGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 const LIST_TAGS = ["bullet", "number", "check"] as const;

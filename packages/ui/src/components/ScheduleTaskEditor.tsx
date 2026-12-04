@@ -3,7 +3,7 @@ import { ChevronDown, FolderPlus, Layers, ShieldCheck, X } from "lucide-react";
 import type {
   FileEntry, LoomProfile, ProjectRecord, ProviderConfigState, ProviderId, ProviderInfo,
   ScheduledTaskInput, ScheduledTaskPermissions, ScheduledTaskRecord,
-} from "../../../shared/src/types.js";
+} from "../../../shared/src/Types.js";
 import { ScheduleTiming } from "./ScheduleTiming.js";
 
 const PERMISSIONS = [
