@@ -458,3 +458,96 @@ export async function readOfficePreviewData(filePath: string, cacheDir: string):
 
   throw new Error(`不支持的文档预览格式：${ext || "未知"}`);
 }
+
+async function extractPdfPlainText(filePath: string, maxChars: number): Promise<string | null> {
+  try {
+    const info = await stat(filePath);
+    if (info.size <= 0 || info.size > MAX_PDF_BYTES) return null;
+    const buf = await readFile(filePath);
+    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const loadingTask = pdfjs.getDocument({
+      data: new Uint8Array(buf),
+      useSystemFonts: true,
+      verbosity: 0,
+    });
+    const doc = await loadingTask.promise;
+    try {
+      const pageCount = Math.min(doc.numPages, 20);
+      const pages: string[] = [];
+      let total = 0;
+      for (let p = 1; p <= pageCount; p += 1) {
+        const page = await doc.getPage(p);
+        const content = await page.getTextContent();
+        const line = content.items
+          .map((item) => ("str" in item && typeof item.str === "string" ? item.str : ""))
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (!line) continue;
+        const chunk = `[第 ${p} 页] ${line}`;
+        if (total + chunk.length > maxChars) {
+          const remain = maxChars - total;
+          if (remain > 60) pages.push(`${chunk.slice(0, remain)}…`);
+          break;
+        }
+        pages.push(chunk);
+        total += chunk.length + 1;
+      }
+      if (pages.length === 0) return null;
+      const suffix = doc.numPages > pageCount ? `\n…（共 ${doc.numPages} 页，已摘录前 ${pageCount} 页）` : "";
+      return `${pages.join("\n")}${suffix}`;
+    } finally {
+      await loadingTask.destroy();
+    }
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Lightweight, fast in-process text extraction for PDF / Word / PPT attachments
+ * (never launches LibreOffice), bounded cleanly for prompt compilation.
+ */
+export async function extractOfficePlainText(
+  filePath: string,
+  maxChars = 2800
+): Promise<{ kind: "pdf" | "word" | "ppt"; text: string } | null> {
+  const ext = extname(filePath).toLowerCase();
+  try {
+    if (ext === ".pdf") {
+      const text = await extractPdfPlainText(filePath, maxChars);
+      return text ? { kind: "pdf", text } : null;
+    }
+    if (ext === ".docx" || ext === ".doc") {
+      const { blocks } = await readWordBlocks(filePath);
+      if (blocks.length === 0) return null;
+      const lines = blocks.map((b) =>
+        b.type === "heading" ? `${"#".repeat(Math.min(4, Math.max(1, b.level ?? 2)))} ${b.text}` : b.text
+      );
+      const joined = lines.join("\n").trim();
+      if (!joined) return null;
+      return {
+        kind: "word",
+        text: joined.length > maxChars ? `${joined.slice(0, maxChars)}\n…（正文已截断）` : joined,
+      };
+    }
+    if (ext === ".pptx") {
+      const { slides } = await readPptxSlides(filePath);
+      if (slides.length === 0) return null;
+      const parts = slides.map((slide) => {
+        const body = slide.blocks.map((b) => b.text).filter(Boolean).join("\n");
+        const noteLine = slide.notes ? `\n演讲备注：${slide.notes}` : "";
+        return `### 第 ${slide.slideNumber} 页：${slide.title}${body ? `\n${body}` : ""}${noteLine}`;
+      });
+      const joined = parts.join("\n\n").trim();
+      if (!joined) return null;
+      return {
+        kind: "ppt",
+        text: joined.length > maxChars ? `${joined.slice(0, maxChars)}\n…（其余幻灯片已截断）` : joined,
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}

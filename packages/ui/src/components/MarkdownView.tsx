@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Check, Copy, Eye, FileText } from "lucide-react";
+import { Check, Copy, Eye } from "lucide-react";
 import type {
   Code as MdastCode,
   Heading as MdastHeading,
@@ -10,6 +10,8 @@ import type {
   Table as MdastTable,
 } from "mdast";
 import type { MdxJsxFlowElement, MdxJsxTextElement } from "mdast-util-mdx-jsx";
+import { formatAttachmentKindLabel } from "../../../shared/src/attachment-types.js";
+import { AttachmentKindIcon } from "./WorkspaceAttachmentPicker.js";
 import {
   isBlockAnchor,
   isRelativeDocumentImage,
@@ -251,6 +253,7 @@ function renderInlineNodes(
         const localTarget = parseFileHref(href, ctx.documentFilePath, ctx.projectRoot);
         const children = renderInlineNodes(link.children as Nodes[], key, ctx) || href;
         if (localTarget && ctx.onOpenLocalFile) {
+          const kindBadge = formatAttachmentKindLabel(localTarget.path);
           return (
             <button
               type="button"
@@ -259,8 +262,9 @@ function renderInlineNodes(
               title={localTarget.line ? `${localTarget.path}:${localTarget.line}` : localTarget.path}
               onClick={() => ctx.onOpenLocalFile?.(localTarget.path, localTarget.line)}
             >
-              <FileText className="md-link-icon" aria-hidden="true" />
-              {children}
+              <AttachmentKindIcon nameOrPath={localTarget.path} size={13} className="md-link-icon" />
+              <span>{children}</span>
+              <span className="md-file-link-kind">{kindBadge}</span>
             </button>
           );
         }

@@ -40,6 +40,13 @@ import {
   ZoomOut,
 } from "lucide-react";
 import {
+  isMarkdownExt,
+  isMindMapFileName,
+  isOfficeDocExt,
+  isSpreadsheetExt,
+  isTextReviewableExt,
+} from "../../../shared/src/attachment-types.js";
+import {
   buildLocalMediaUrl,
   isImageMediaExt,
   isPreviewableMediaExt,
@@ -89,31 +96,13 @@ interface Props {
   onOpenFullChat?: (promptText: string, filePath?: string) => void;
 }
 
-const TEXT_EDITABLE_EXTS = new Set([
-  ".md",
-  ".txt",
-  ".json",
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".css",
-  ".html",
-  ".yml",
-  ".yaml",
-  ".sql",
-]);
-
-const OFFICE_DOC_EXTS = new Set([".pdf", ".docx", ".doc", ".pptx", ".ppt"]);
-
 export function classifyFileEntry(entry: FileEntry): Exclude<SpaceCategory, "all"> {
-  const lower = entry.name.toLowerCase();
-  if (lower.endsWith(".mindmap.json") || lower.endsWith(".vmap.json") || lower.endsWith(".mm.json")) {
+  if (isMindMapFileName(entry.name)) {
     return "mindmap";
   }
-  if (entry.ext === ".md") return "markdown";
-  if (OFFICE_DOC_EXTS.has(entry.ext)) return "office";
-  if (entry.ext === ".xlsx" || entry.ext === ".csv") return "spreadsheet";
+  if (isMarkdownExt(entry.ext)) return "markdown";
+  if (isOfficeDocExt(entry.ext)) return "office";
+  if (isSpreadsheetExt(entry.ext)) return "spreadsheet";
   if (isPreviewableMediaExt(entry.ext)) return "media";
   return "other";
 }
@@ -440,7 +429,7 @@ export function SpaceView({
         const isSvg = entry.ext.toLowerCase() === ".svg";
         const text =
           kind === "mindmap" ||
-          (kind !== "spreadsheet" && kind !== "office" && (isSvg || kind !== "media") && (canReviewDraftFile(entry.ext) || TEXT_EDITABLE_EXTS.has(entry.ext)));
+          (kind !== "spreadsheet" && kind !== "office" && (isSvg || kind !== "media") && (canReviewDraftFile(entry.ext) || isTextReviewableExt(entry.ext)));
         const nextSpreadsheet = kind === "spreadsheet" ? await window.veloom.files.readSpreadsheet(entry.path, projectRoot) : null;
         const nextOffice = kind === "office" ? await window.veloom.files.readOfficePreview(entry.path, projectRoot) : null;
         const snapshot = text ? await window.veloom.files.readText(entry.path, projectRoot) : null;
@@ -478,8 +467,8 @@ export function SpaceView({
     const category = classifyFileEntry(openFile);
     const kind = category === "mindmap" || category === "spreadsheet" ? category
       : category === "office" ? officeData?.kind ?? "office"
-      : openFile.ext === ".md" ? "markdown"
-      : canReviewDraftFile(openFile.ext) || TEXT_EDITABLE_EXTS.has(openFile.ext) ? "text" : "other";
+      : isMarkdownExt(openFile.ext) ? "markdown"
+      : canReviewDraftFile(openFile.ext) || isTextReviewableExt(openFile.ext) ? "text" : "other";
     return { filePath: openFile.path, targetId: openFile.relativePath, title: openFile.name, kind, revision: revision || undefined };
   }, [openFile, revision, officeData?.kind]);
 
@@ -738,8 +727,8 @@ export function SpaceView({
   if (openFile) {
     const kind = classifyFileEntry(openFile);
     const isSvg = openFile.ext.toLowerCase() === ".svg";
-    const editable = (canReviewDraftFile(openFile.ext) || TEXT_EDITABLE_EXTS.has(openFile.ext)) && kind !== "mindmap" && kind !== "office" && kind !== "spreadsheet" && (isSvg || kind !== "media");
-    const isMarkdownFile = editable && openFile.ext.toLowerCase() === ".md";
+    const editable = (canReviewDraftFile(openFile.ext) || isTextReviewableExt(openFile.ext)) && kind !== "mindmap" && kind !== "office" && kind !== "spreadsheet" && (isSvg || kind !== "media");
+    const isMarkdownFile = editable && isMarkdownExt(openFile.ext);
     const fileDrafts = drafts.filter((d) => d.status === "pending" && d.filePath === openFile.path);
 
     const hasDocumentToolbar = kind === "mindmap" || editable || (kind === "office" && Boolean(officeData));

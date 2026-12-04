@@ -2,28 +2,30 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   Check,
   FileArchive,
+  FileAudio,
   FileCode2,
   FileImage,
   FileSpreadsheet,
   FileText,
+  Film,
   FolderOpen,
   GitBranch,
+  Globe,
   Layers,
   Paperclip,
+  Presentation,
   Search,
   X,
 } from "lucide-react";
-import { isImageMediaExt, isPreviewableMediaExt } from "../../../shared/src/media-portals.js";
+import {
+  ATTACHMENT_PICKER_CATEGORIES,
+  classifyAttachmentKind,
+  classifyAttachmentPickerCategory,
+  formatAttachmentKindLabel,
+  type AttachmentPickerCategory,
+} from "../../../shared/src/attachment-types.js";
+import { isImageMediaExt } from "../../../shared/src/media-portals.js";
 import type { FileEntry } from "../../../shared/src/types.js";
-
-export type WorkspaceFileCategory =
-  | "all"
-  | "markdown"
-  | "mindmap"
-  | "office"
-  | "spreadsheet"
-  | "media"
-  | "other";
 
 export interface PickedAttachmentItem {
   kind: "file" | "loom_note";
@@ -52,38 +54,6 @@ interface WorkspaceAttachmentPickerProps {
   onPickItems?: (items: PickedAttachmentItem[]) => void;
 }
 
-const OFFICE_EXTS = new Set([".pdf", ".docx", ".doc", ".pptx", ".ppt"]);
-const CODE_EXTS = new Set([
-  ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs",
-  ".java", ".kt", ".swift", ".c", ".cpp", ".h", ".json", ".yaml", ".yml",
-  ".toml", ".html", ".htm", ".css", ".scss", ".sql", ".sh",
-]);
-const ARCHIVE_EXTS = new Set([".zip", ".tar", ".gz", ".tgz", ".rar", ".7z"]);
-
-const CATEGORY_DEFS: ReadonlyArray<{ id: WorkspaceFileCategory; label: string }> = [
-  { id: "all", label: "全部" },
-  { id: "markdown", label: "Markdown" },
-  { id: "mindmap", label: "思维导图" },
-  { id: "office", label: "PDF / Office" },
-  { id: "spreadsheet", label: "表格数据" },
-  { id: "media", label: "图片 / 视频" },
-  { id: "other", label: "其他文件" },
-];
-
-export function classifyWorkspaceFile(entry: FileEntry): Exclude<WorkspaceFileCategory, "all"> {
-  const lower = entry.name.toLowerCase();
-  if (lower.endsWith(".mindmap.json") || lower.endsWith(".vmap.json") || lower.endsWith(".mm.json") || lower.endsWith(".vmap")) {
-    return "mindmap";
-  }
-  if (entry.ext === ".md" || entry.ext === ".markdown") return "markdown";
-  if (OFFICE_EXTS.has(entry.ext)) return "office";
-  if (entry.ext === ".xlsx" || entry.ext === ".xls" || entry.ext === ".csv" || entry.ext === ".tsv") {
-    return "spreadsheet";
-  }
-  if (isPreviewableMediaExt(entry.ext)) return "media";
-  return "other";
-}
-
 function formatSize(bytes?: number): string {
   if (!bytes || bytes <= 0) return "";
   if (bytes < 1024) return `${bytes} B`;
@@ -91,24 +61,49 @@ function formatSize(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function FileKindIcon({ entry }: { entry: FileEntry }) {
-  const cat = classifyWorkspaceFile(entry);
-  if (cat === "mindmap") return <GitBranch size={13} />;
-  if (cat === "spreadsheet") return <FileSpreadsheet size={13} />;
-  if (cat === "media") return <FileImage size={13} />;
-  if (CODE_EXTS.has(entry.ext)) return <FileCode2 size={13} />;
-  if (ARCHIVE_EXTS.has(entry.ext)) return <FileArchive size={13} />;
-  return <FileText size={13} />;
+export function AttachmentKindIcon({
+  nameOrPath,
+  size = 13,
+  className,
+}: {
+  nameOrPath: string;
+  size?: number;
+  className?: string;
+}) {
+  const kind = classifyAttachmentKind(nameOrPath);
+  switch (kind) {
+    case "mindmap":
+      return <GitBranch size={size} className={className} aria-hidden="true" />;
+    case "ppt":
+      return <Presentation size={size} className={className} aria-hidden="true" />;
+    case "spreadsheet":
+      return <FileSpreadsheet size={size} className={className} aria-hidden="true" />;
+    case "html":
+      return <Globe size={size} className={className} aria-hidden="true" />;
+    case "code":
+      return <FileCode2 size={size} className={className} aria-hidden="true" />;
+    case "image":
+      return <FileImage size={size} className={className} aria-hidden="true" />;
+    case "video":
+      return <Film size={size} className={className} aria-hidden="true" />;
+    case "archive":
+      return <FileArchive size={size} className={className} aria-hidden="true" />;
+    case "audio":
+      return <FileAudio size={size} className={className} aria-hidden="true" />;
+    default:
+      return <FileText size={size} className={className} aria-hidden="true" />;
+  }
 }
 
 function entryToPickedItem(file: FileEntry): PickedAttachmentItem {
+  const isSvg = file.ext.toLowerCase() === ".svg";
   return {
     kind: "file",
     label: file.name,
     target: file.relativePath,
     absPath: file.path,
     isExternal: false,
-    isImage: isImageMediaExt(file.ext),
+    isImage: !isSvg && isImageMediaExt(file.ext),
     size: file.size,
   };
 }
@@ -127,7 +122,7 @@ export function WorkspaceAttachmentPicker({
 }: WorkspaceAttachmentPickerProps) {
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(false);
-  const [category, setCategory] = useState<WorkspaceFileCategory>("all");
+  const [category, setCategory] = useState<AttachmentPickerCategory>("all");
   const [query, setQuery] = useState("");
   const [draftSelection, setDraftSelection] = useState<PickedAttachmentItem[]>([]);
   const [pickingExternal, setPickingExternal] = useState(false);
@@ -179,17 +174,18 @@ export function WorkspaceAttachmentPicker({
   }, [open, onClose]);
 
   const countsByCategory = useMemo(() => {
-    const counts: Record<WorkspaceFileCategory, number> = {
+    const counts: Record<AttachmentPickerCategory, number> = {
       all: files.length,
       markdown: 0,
       mindmap: 0,
       office: 0,
       spreadsheet: 0,
+      code: 0,
       media: 0,
       other: 0,
     };
     for (const f of files) {
-      counts[classifyWorkspaceFile(f)] += 1;
+      counts[classifyAttachmentPickerCategory(f.name)] += 1;
     }
     return counts;
   }, [files]);
@@ -198,14 +194,16 @@ export function WorkspaceAttachmentPicker({
     const q = query.trim().toLowerCase();
     return files
       .filter((f) => {
-        if (category !== "all" && classifyWorkspaceFile(f) !== category) return false;
+        if (category !== "all" && classifyAttachmentPickerCategory(f.name) !== category) return false;
         if (!q) return true;
+        const kindLabel = formatAttachmentKindLabel(f.name).toLowerCase();
         return (
           f.name.toLowerCase().includes(q) ||
-          f.relativePath.toLowerCase().includes(q)
+          f.relativePath.toLowerCase().includes(q) ||
+          kindLabel.includes(q)
         );
       })
-      .slice(0, 120);
+      .slice(0, 150);
   }, [files, category, query]);
 
   if (!open) return null;
@@ -251,13 +249,14 @@ export function WorkspaceAttachmentPicker({
           const target = !isExternal && a.relativePath ? a.relativePath : a.path || a.relativePath || a.name;
           const dotIdx = a.name.lastIndexOf(".");
           const ext = dotIdx >= 0 ? a.name.slice(dotIdx).toLowerCase() : "";
+          const isSvg = ext === ".svg";
           return {
             kind: "file" as const,
             label: a.name,
             target,
             absPath: a.path,
             isExternal,
-            isImage: a.kind === "image" || isImageMediaExt(ext),
+            isImage: !isSvg && (a.kind === "image" || isImageMediaExt(ext)),
             size: a.size,
           };
         });
@@ -327,30 +326,38 @@ export function WorkspaceAttachmentPicker({
               </div>
               {mountedItems.length > 0 ? (
                 <div className="mm-ref-chips">
-                  {mountedItems.map((item) => (
-                    <div key={`${item.kind}:${item.target}`} className="mm-ref-chip">
-                      {item.kind === "loom_note" ? <Layers size={12} /> : <FileText size={12} />}
-                      <span className="mm-ref-chip-label" title={item.target}>
-                        {item.label}
-                      </span>
-                      <span className="mm-ref-chip-path" title={item.target}>
-                        {item.target}
-                      </span>
-                      {item.isExternal && <span className="vl-att-ext-tag">外部</span>}
-                      <button
-                        type="button"
-                        className="icon-btn-sm"
-                        title="移除挂载"
-                        onClick={() => onToggleItem?.(item)}
-                      >
-                        <X size={11} />
-                      </button>
-                    </div>
-                  ))}
+                  {mountedItems.map((item) => {
+                    const kindBadge = item.kind === "loom_note" ? "脉络" : formatAttachmentKindLabel(item.target || item.label);
+                    return (
+                      <div key={`${item.kind}:${item.target}`} className="mm-ref-chip">
+                        {item.kind === "loom_note" ? (
+                          <Layers size={12} />
+                        ) : (
+                          <AttachmentKindIcon nameOrPath={item.target || item.label} size={12} />
+                        )}
+                        <span className="mm-ref-chip-label" title={item.target}>
+                          {item.label}
+                        </span>
+                        <span className="vl-att-kind-tag">{kindBadge}</span>
+                        <span className="mm-ref-chip-path" title={item.target}>
+                          {item.target}
+                        </span>
+                        {item.isExternal && <span className="vl-att-ext-tag">外部</span>}
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          title="移除挂载"
+                          onClick={() => onToggleItem?.(item)}
+                        >
+                          <X size={11} />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="mm-ref-empty">
-                  暂未挂载文件；在下方分类列表点选项目文件，或点击右上角从电脑选择本地文件。
+                  暂未挂载文件；支持 PDF、Word、PPT、Excel/CSV、HTML、代码、文档、导图及图片等项目内或本地文件。
                 </div>
               )}
             </div>
@@ -364,7 +371,7 @@ export function WorkspaceAttachmentPicker({
                 <input
                   className="mm-ref-search-input"
                   autoFocus
-                  placeholder="搜索项目内的文档、导图、表格、PDF 或图片…"
+                  placeholder="搜索文件名、目录或类型（如 PDF、PPT、Word、Excel、HTML、TS）…"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={(e) => {
@@ -392,7 +399,7 @@ export function WorkspaceAttachmentPicker({
               </div>
 
               <div className="vl-att-cat-tabs" role="tablist" aria-label="项目文件分类">
-                {CATEGORY_DEFS.map((cat) => {
+                {ATTACHMENT_PICKER_CATEGORIES.map((cat) => {
                   const count = countsByCategory[cat.id];
                   if (cat.id !== "all" && count === 0) return null;
                   const active = category === cat.id;
@@ -428,6 +435,7 @@ export function WorkspaceAttachmentPicker({
                       ? file.relativePath.slice(0, file.relativePath.lastIndexOf("/"))
                       : "项目根目录";
                     const sizeText = formatSize(file.size);
+                    const kindBadge = formatAttachmentKindLabel(file.name);
                     return (
                       <button
                         key={file.path}
@@ -441,8 +449,9 @@ export function WorkspaceAttachmentPicker({
                             : `${file.relativePath}（点击切换挂载）`
                         }
                       >
-                        <FileKindIcon entry={file} />
+                        <AttachmentKindIcon nameOrPath={file.name} size={13} />
                         <span className="mm-ref-picker-name">{file.name}</span>
+                        <span className="vl-att-kind-tag">{kindBadge}</span>
                         <span className="mm-ref-picker-rel">{folderPart}</span>
                         {sizeText && <span className="vl-att-picker-size">{sizeText}</span>}
                         {selected && <Check size={13} className="mm-ref-picker-check" />}
@@ -486,7 +495,7 @@ export function WorkspaceAttachmentPicker({
           ) : (
             <>
               <span className="vl-att-picker-foot-hint">
-                以此创作时会自动带入已挂载附件与链接
+                以此创作时会自动摘录 PDF / Office / 表格 / HTML / 代码并提取图片
               </span>
               <button type="button" className="btn-primary" onClick={onClose}>
                 完成

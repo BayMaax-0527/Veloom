@@ -8,7 +8,16 @@ import {
   compileLoomNoteForPrompt,
   saveImageAssetToProject,
 } from "../apps/desktop/src/document-prompt-compiler.js";
+import {
+  classifyAttachmentKind,
+  classifyAttachmentPickerCategory,
+  formatAttachmentKindLabel,
+  isPreviewableAttachment,
+} from "../packages/shared/src/attachment-types.js";
 import { parseMindMapJson, type MindMapDocument } from "../packages/shared/src/mindmap.js";
+import ExcelJS from "exceljs";
+import JSZip from "jszip";
+import { Document, Packer, Paragraph } from "docx";
 
 const TINY_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -196,9 +205,10 @@ test("compileFileAttachmentForPrompt compiles MindMap with local + base64 images
     assert.ok(whole.textRef.includes("[视觉图片 #3: legacy-slide.png]"));
     assert.ok(whole.textRef.includes("创作模式说明"));
     assert.ok(whole.textRef.includes("<linked_files>"));
-    assert.ok(whole.textRef.includes("[空间文件] budget.csv"));
-    assert.ok(whole.textRef.includes("[已授权本地文件] client-deck.pdf"));
-    assert.ok(whole.textRef.includes("[外部路径提示]"));
+    assert.ok(whole.textRef.includes("[空间文件 · CSV] budget.csv"));
+    assert.ok(whole.textRef.includes("infra | 1000"), "CSV linked attachment should include structured table excerpt");
+    assert.ok(whole.textRef.includes("[已授权本地文件 · PDF] client-deck.pdf"));
+    assert.ok(whole.textRef.includes("[外部路径提示 · 图片]"));
     assert.ok(whole.textRef.includes("<linked_loom_notes>"));
     assert.ok(whole.textRef.includes("品牌语气规范"));
     assert.ok(whole.textRef.includes("<linked_urls>"));
@@ -300,9 +310,9 @@ test("compileFileAttachmentForPrompt compiles Markdown with relative + base64 im
     assert.ok(compiled.textRef.includes("[文内图片 #2: 内嵌原型]"));
     assert.ok(compiled.textRef.includes("TAIL_SENTINEL_MUST_SURVIVE_COMPILATION"));
     assert.ok(compiled.textRef.includes("创作模式说明"));
-    assert.ok(compiled.textRef.includes("[空间文件] Q3 财报"));
-    assert.ok(compiled.textRef.includes("[已授权本地文件] Q3 报价表.xlsx"), "authorized file:// link with spaces & CJK must compile cleanly");
-    assert.ok(compiled.textRef.includes("[外部路径提示] 未授权合同"), "unauthorized file:// link must remain safely isolated");
+    assert.ok(compiled.textRef.includes("[空间文件 · PDF] Q3 财报"));
+    assert.ok(compiled.textRef.includes("[已授权本地文件 · Excel] Q3 报价表.xlsx"), "authorized file:// link with spaces & CJK must compile cleanly");
+    assert.ok(compiled.textRef.includes("[外部路径提示 · PDF] 未授权合同"), "unauthorized file:// link must remain safely isolated");
     const urlsBlock = /<linked_urls>([\s\S]*?)<\/linked_urls>/.exec(compiled.textRef)?.[1] ?? "";
     assert.ok(urlsBlock.includes("https://veloom.example/docs"));
     assert.ok(!urlsBlock.includes("https://ignored.example/in-code"), "URLs inside fenced code blocks must not enter linked_urls");
@@ -324,6 +334,145 @@ test("compileFileAttachmentForPrompt compiles Markdown with relative + base64 im
     assert.equal(loomCompiled.images.length, 1);
     assert.ok(loomCompiled.textRef.includes("[文内图片 #1: 草图]"));
     assert.ok(!loomCompiled.textRef.includes("data:image/png;base64"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("unified attachment registry and prompt compiler support Word, PPT, Excel, TSV, HTML, Code, and MindMap image refs", async () => {
+  // 1) Verify canonical classification & previewability across all key formats
+  const cases: Array<[string, string, string, string]> = [
+    ["spec.pdf", "pdf", "office", "PDF"],
+    ["proposal.docx", "word", "office", "Word"],
+    ["pitch.pptx", "ppt", "office", "PPT"],
+    ["budget.xlsx", "spreadsheet", "spreadsheet", "Excel"],
+    ["metrics.csv", "spreadsheet", "spreadsheet", "CSV"],
+    ["metrics.tsv", "spreadsheet", "spreadsheet", "TSV"],
+    ["landing.html", "html", "code", "HTML"],
+    ["engine.ts", "code", "code", "TS"],
+    ["script.py", "code", "code", "PY"],
+    ["brief.markdown", "markdown", "markdown", "Markdown"],
+    ["plan.vmap", "mindmap", "mindmap", "思维导图"],
+    ["hero.png", "image", "media", "图片"],
+    ["demo.mp4", "video", "media", "视频"],
+  ];
+  for (const [name, kind, cat, label] of cases) {
+    assert.equal(classifyAttachmentKind(name), kind, `${name} kind`);
+    assert.equal(classifyAttachmentPickerCategory(name), cat, `${name} picker category`);
+    assert.equal(formatAttachmentKindLabel(name), label, `${name} badge label`);
+    assert.equal(isPreviewableAttachment(name), true, `${name} previewable`);
+  }
+
+  // 2) Build real Word (.docx), PPT (.pptx), Excel (.xlsx), TSV, HTML, Code (.ts), and ref-attached Image
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "veloom-allfmt-compile-")));
+  try {
+    mkdirSync(join(root, "assets"), { recursive: true });
+    mkdirSync(join(root, "files"), { recursive: true });
+
+    // Real DOCX
+    const docxDoc = new Document({
+      sections: [{ children: [new Paragraph("WORD_SENTINEL_架构综述：多端协同引擎")] }],
+    });
+    const docxPath = join(root, "files", "spec.docx");
+    writeFileSync(docxPath, await Packer.toBuffer(docxDoc));
+
+    // Real PPTX (minimal valid OOXML slide + notes)
+    const pptZip = new JSZip();
+    pptZip.file(
+      "ppt/slides/slide1.xml",
+      `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>PPT_SENTINEL_发布节奏</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:cNvPr id="3" name="Body"/><p:nvPr/></p:nvSpPr><p:txBody><a:p><a:r><a:t>Q3 完成全格式附件统一</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`
+    );
+    const pptxPath = join(root, "files", "deck.pptx");
+    writeFileSync(pptxPath, await pptZip.generateAsync({ type: "nodebuffer" }));
+
+    // Real XLSX
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("预算汇总");
+    ws.addRow(["科目", "金额"]);
+    ws.addRow(["XLSX_SENTINEL_算力", 88000]);
+    const xlsxPath = join(root, "files", "budget.xlsx");
+    await wb.xlsx.writeFile(xlsxPath);
+
+    // Real TSV, HTML, Code (.ts), and Image ref
+    writeFileSync(join(root, "files", "kpi.tsv"), "metric\tvalue\nTSV_SENTINEL_留存\t94%\n", "utf8");
+    writeFileSync(
+      join(root, "files", "landing.html"),
+      "<!doctype html><html><body><h1>HTML_SENTINEL_落地页原型</h1></body></html>",
+      "utf8"
+    );
+    writeFileSync(
+      join(root, "files", "service.ts"),
+      "export function calcTotal() { return 'CODE_SENTINEL_OK'; }\n",
+      "utf8"
+    );
+    writeFileSync(join(root, "assets", "ref-only-visual.png"), RED_PNG);
+
+    const mapDoc: MindMapDocument = {
+      version: 1,
+      title: "全格式附件统一验证",
+      rootId: "root",
+      layout: "mind",
+      edgeStyle: "curve",
+      rainbow: true,
+      nodes: {
+        root: {
+          id: "root",
+          label: "全格式附件统一验证",
+          parentId: null,
+          children: ["n1"],
+        },
+        n1: {
+          id: "n1",
+          label: "所有已支持预览格式附件",
+          parentId: "root",
+          children: [],
+          refs: [
+            { kind: "file", label: "spec.docx", target: "files/spec.docx" },
+            { kind: "file", label: "deck.pptx", target: "files/deck.pptx" },
+            { kind: "file", label: "budget.xlsx", target: "files/budget.xlsx" },
+            { kind: "file", label: "kpi.tsv", target: "files/kpi.tsv" },
+            { kind: "file", label: "landing.html", target: "files/landing.html" },
+            { kind: "file", label: "service.ts", target: "files/service.ts" },
+            { kind: "file", label: "ref-only-visual.png", target: "assets/ref-only-visual.png" },
+          ],
+        },
+      },
+      links: [],
+      frames: [],
+      updatedAt: new Date().toISOString(),
+    };
+    const mapPath = join(root, "all-formats.mindmap.json");
+    writeFileSync(mapPath, JSON.stringify(mapDoc, null, 2));
+
+    const compiled = await compileFileAttachmentForPrompt({
+      attachment: {
+        id: `file:${mapPath}`,
+        kind: "file",
+        name: "all-formats.mindmap.json",
+        path: mapPath,
+        relativePath: "all-formats.mindmap.json",
+        promptIntent: "create",
+      },
+      projectRoot: root,
+      authorizedLocalPaths: new Set(),
+      assertInsideProject: mockAssertInsideProject,
+    });
+
+    assert.equal(compiled.images.length, 1, "image attached via MindMap node.refs must be extracted as multimodal visual block");
+    assert.equal(compiled.images[0].data, RED_PNG.toString("base64"));
+    assert.ok(compiled.textRef.includes("[空间文件 · Word] spec.docx"));
+    assert.ok(compiled.textRef.includes("WORD_SENTINEL_架构综述"));
+    assert.ok(compiled.textRef.includes("[空间文件 · PPT] deck.pptx"));
+    assert.ok(compiled.textRef.includes("PPT_SENTINEL_发布节奏"));
+    assert.ok(compiled.textRef.includes("[空间文件 · Excel] budget.xlsx"));
+    assert.ok(compiled.textRef.includes("XLSX_SENTINEL_算力"));
+    assert.ok(compiled.textRef.includes("[空间文件 · TSV] kpi.tsv"));
+    assert.ok(compiled.textRef.includes("TSV_SENTINEL_留存"));
+    assert.ok(compiled.textRef.includes("[空间文件 · HTML] landing.html"));
+    assert.ok(compiled.textRef.includes("HTML_SENTINEL_落地页原型"));
+    assert.ok(compiled.textRef.includes("[空间文件 · TS] service.ts"));
+    assert.ok(compiled.textRef.includes("CODE_SENTINEL_OK"));
+    assert.ok(compiled.textRef.includes("已附带视觉图片 #1"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

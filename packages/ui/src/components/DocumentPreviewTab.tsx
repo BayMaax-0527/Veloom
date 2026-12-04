@@ -13,6 +13,12 @@ import {
   ZoomOut,
 } from "lucide-react";
 import {
+  isMarkdownExt,
+  isMindMapFileName,
+  isOfficeDocExt,
+  isSpreadsheetExt,
+} from "../../../shared/src/attachment-types.js";
+import {
   buildLocalMediaUrl,
   isImageMediaExt,
   isVideoMediaExt,
@@ -48,19 +54,16 @@ interface DocumentPreviewTabProps {
   onRefreshDrafts?: () => Promise<void>;
 }
 
-const OFFICE_DOC_EXTS = new Set([".pdf", ".docx", ".doc", ".pptx", ".ppt"]);
-
 function isMindMapFile(name: string): boolean {
-  const lower = name.toLowerCase();
-  return lower.endsWith(".mindmap.json") || lower.endsWith(".vmap.json") || lower.endsWith(".mm.json");
+  return isMindMapFileName(name);
 }
 
 function isSpreadsheetFile(ext: string): boolean {
-  return ext === ".xlsx" || ext === ".csv";
+  return isSpreadsheetExt(ext);
 }
 
 function isOfficeDocFile(ext: string): boolean {
-  return OFFICE_DOC_EXTS.has(ext);
+  return isOfficeDocExt(ext);
 }
 
 function isImageFile(ext: string): boolean {
@@ -119,7 +122,7 @@ function DocumentPreviewFile({
   const isVideo = isVideoFile(entry.ext);
   const isTextEditable =
     !isMap && !isSheet && !isOffice && !isImage && !isVideo && canReviewDraftFile(entry.ext);
-  const isMarkdownDoc = isTextEditable && entry.ext.toLowerCase() === ".md";
+  const isMarkdownDoc = isTextEditable && isMarkdownExt(entry.ext);
 
   const loadSequence = useRef(0);
   const loadContent = useCallback(async () => {
@@ -194,7 +197,7 @@ function DocumentPreviewFile({
         ? "spreadsheet"
         : isOffice
           ? officeData?.kind ?? "office"
-          : entry.ext === ".md"
+          : isMarkdownExt(entry.ext)
             ? "markdown"
             : isTextEditable
               ? "text"
@@ -236,7 +239,7 @@ function DocumentPreviewFile({
         filePath: entry.path,
         targetId: entry.relativePath,
         title: entry.name,
-        kind: entry.ext === ".md" ? "markdown" : "text",
+        kind: isMarkdownExt(entry.ext) ? "markdown" : "text",
         selectedText: selectedText || undefined,
         revision,
       }).catch(() => {});

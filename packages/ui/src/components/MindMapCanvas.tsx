@@ -64,6 +64,7 @@ import {
   Waypoints,
   X,
 } from "lucide-react";
+import { formatAttachmentKindLabel } from "../../../shared/src/attachment-types.js";
 import { buildLocalMediaUrl } from "../../../shared/src/media-portals.js";
 import {
   MINDMAP_LAYOUTS,
@@ -90,6 +91,7 @@ import {
   type MindMapExportFormat,
 } from "./mindmap/export.js";
 import {
+  AttachmentKindIcon,
   WorkspaceAttachmentPicker,
   type PickedAttachmentItem,
 } from "./WorkspaceAttachmentPicker.js";
@@ -2821,21 +2823,28 @@ function MindMapInner({
                 <>
                   <div className="mm-ref-view-title">{dialog.nodeName}</div>
                   <div className="mm-ref-view-list">
-                    {dialog.refs.map((ref) => (
-                      <div key={`${ref.kind}:${ref.target}`} className="mm-ref-view-item">
-                        <div className="mm-ref-view-meta">
-                          <strong>{ref.label}</strong>
-                          <code>{ref.target}</code>
+                    {dialog.refs.map((ref) => {
+                      const kindBadge = ref.kind === "loom_note" ? "脉络" : formatAttachmentKindLabel(ref.target || ref.label);
+                      return (
+                        <div key={`${ref.kind}:${ref.target}`} className="mm-ref-view-item">
+                          <AttachmentKindIcon nameOrPath={ref.target || ref.label} size={15} />
+                          <div className="mm-ref-view-meta">
+                            <div className="mm-ref-view-name-row">
+                              <strong>{ref.label}</strong>
+                              <span className="vl-att-kind-tag">{kindBadge}</span>
+                            </div>
+                            <code>{ref.target}</code>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn-ghost mm-tool-btn"
+                            onClick={() => openSingleRef(ref)}
+                          >
+                            {ref.kind === "file" && onOpenLocalFile ? "打开" : "复制"}
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          className="btn-ghost mm-tool-btn"
-                          onClick={() => openSingleRef(ref)}
-                        >
-                          {ref.kind === "file" && onOpenLocalFile ? "打开" : "复制"}
-                        </button>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </>
               )}

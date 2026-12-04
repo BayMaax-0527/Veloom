@@ -6,7 +6,7 @@ import type { SpreadsheetPreviewData, SpreadsheetSheetPreview } from "../../../p
 const MAX_ROWS = 200;
 const MAX_COLS = 40;
 
-function parseCsvRows(text: string): string[][] {
+function parseDelimitedRows(text: string, delimiter: "," | "\t" = ","): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -30,7 +30,7 @@ function parseCsvRows(text: string): string[][] {
 
     if (ch === '"') {
       inQuotes = true;
-    } else if (ch === ",") {
+    } else if (ch === delimiter) {
       row.push(field);
       field = "";
     } else if (ch === "\r" && next === "\n") {
@@ -86,9 +86,9 @@ function formatExcelCell(cell: ExcelJS.Cell): string {
 export async function readSpreadsheetPreview(filePath: string): Promise<SpreadsheetPreviewData> {
   const ext = extname(filePath).toLowerCase();
 
-  if (ext === ".csv") {
+  if (ext === ".csv" || ext === ".tsv") {
     const raw = await readFile(filePath, "utf8");
-    const parsed = parseCsvRows(raw);
+    const parsed = parseDelimitedRows(raw, ext === ".tsv" ? "\t" : ",");
     const totalRows = parsed.length;
     const totalCols = parsed.reduce((max, r) => Math.max(max, r.length), 0);
     const truncated = totalRows > MAX_ROWS || totalCols > MAX_COLS;
@@ -99,7 +99,7 @@ export async function readSpreadsheetPreview(filePath: string): Promise<Spreadsh
       return out;
     });
     return {
-      sheets: [{ name: "CSV", rows: sliced, totalRows, totalCols }],
+      sheets: [{ name: ext === ".tsv" ? "TSV" : "CSV", rows: sliced, totalRows, totalCols }],
       truncated,
     };
   }
@@ -136,4 +136,48 @@ export async function readSpreadsheetPreview(filePath: string): Promise<Spreadsh
   }
 
   return { sheets, truncated };
+}
+
+/**
+ * Format a compact, bounded Markdown-friendly table preview of an Excel / CSV / TSV file
+ * for inclusion in prompt compilation.
+ */
+export async function formatSpreadsheetExcerpt(
+  filePath: string,
+  maxChars = 2800
+): Promise<string | null> {
+  try {
+    const data = await readSpreadsheetPreview(filePath);
+    if (!data.sheets.length) return null;
+    const parts: string[] = [];
+    let budget = maxChars;
+
+    for (const sheet of data.sheets.slice(0, 3)) {
+      const head = `工作表「${sheet.name}」（共 ${sheet.totalRows} 行 × ${sheet.totalCols} 列）`;
+      const rowLines: string[] = [head];
+      const previewRows = sheet.rows.slice(0, 25);
+      for (const row of previewRows) {
+        const cleaned = row.slice(0, 14).map((c) => String(c ?? "").replace(/[\r\n|]+/g, " ").trim());
+        if (cleaned.every((c) => !c)) continue;
+        rowLines.push(`| ${cleaned.join(" | ")} |`);
+      }
+      if (sheet.totalRows > previewRows.length) {
+        rowLines.push(`…（其余 ${sheet.totalRows - previewRows.length} 行省略）`);
+      }
+      const block = rowLines.join("\n");
+      if (block.length <= budget) {
+        parts.push(block);
+        budget -= block.length + 2;
+      } else if (budget > 120) {
+        parts.push(`${block.slice(0, budget)}…`);
+        break;
+      } else {
+        break;
+      }
+    }
+
+    return parts.length > 0 ? parts.join("\n\n") : null;
+  } catch {
+    return null;
+  }
 }

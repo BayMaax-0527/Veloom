@@ -4,6 +4,15 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { fileURLToPath } from "node:url";
 import type { PromptAttachment } from "../../../packages/shared/src/types.js";
 import {
+  extractLowerExt,
+  formatAttachmentKindLabel,
+  isMarkdownExt,
+  isMindMapFileName,
+  isOfficeDocExt,
+  isSpreadsheetExt,
+  isTextReviewableExt,
+} from "../../../packages/shared/src/attachment-types.js";
+import {
   collectBranchIds,
   parseMindMapJson,
   serializeMindMapToPlaybook,
@@ -16,11 +25,15 @@ import {
   formatHomeShortPath,
   inferImageMimeType,
 } from "./chat-attachments.js";
+import { extractOfficePlainText } from "./office-preview.js";
+import { formatSpreadsheetExcerpt } from "./spreadsheet.js";
 
 export const MAX_ASSET_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_EXTRACTED_DOC_IMAGES = 8;
 export const MAX_EXTRACTED_DOC_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_DOC_PROMPT_TEXT_CHARS = 16_000;
+const MAX_LINKED_FILE_EXCERPT_CHARS = 2_800;
+const MAX_TOTAL_LINKED_EXCERPT_CHARS = 10_000;
 const MAX_SOURCE_FILE_BYTES = 25 * 1024 * 1024;
 
 export interface CompiledPromptImage {
@@ -46,18 +59,11 @@ const SAVEABLE_IMAGE_EXT_BY_MIME: Record<string, string> = {
 const MODEL_VISION_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
 export function isMindMapFilePath(filePath: string): boolean {
-  const lower = filePath.toLowerCase();
-  return (
-    lower.endsWith(".mindmap.json") ||
-    lower.endsWith(".vmap") ||
-    lower.endsWith(".vmap.json") ||
-    lower.endsWith(".mm.json")
-  );
+  return isMindMapFileName(filePath);
 }
 
 export function isMarkdownFilePath(filePath: string): boolean {
-  const lower = filePath.toLowerCase();
-  return lower.endsWith(".md") || lower.endsWith(".markdown");
+  return isMarkdownExt(extractLowerExt(filePath));
 }
 
 function toPosix(p: string): string {
@@ -184,10 +190,13 @@ interface ImageCollector {
 interface LinkedFileInfo {
   label: string;
   target: string;
+  kindLabel: string;
   resolvedPath?: string;
   displayPath: string;
   status: "inside_project" | "authorized_external" | "missing" | "unauthorized_external";
   size?: number;
+  attachedImageIndex?: number;
+  excerpt?: string;
 }
 
 interface LinkedLoomNoteInfo {
@@ -327,6 +336,50 @@ async function resolveAuthorizedReadableFile(params: {
   return null;
 }
 
+async function extractLinkedFileExcerpt(
+  filePath: string,
+  maxChars: number
+): Promise<string | undefined> {
+  if (maxChars < 120) return undefined;
+  try {
+    const info = await stat(filePath);
+    if (!info.isFile() || info.size <= 0 || info.size > MAX_SOURCE_FILE_BYTES) {
+      return undefined;
+    }
+
+    if (isMindMapFilePath(filePath)) {
+      const raw = await readFile(filePath, "utf8");
+      const doc = parseMindMapJson(raw, basename(filePath));
+      const outline = serializeMindMapToPlaybook(doc, undefined, { includeImageData: false }).trim();
+      if (!outline) return undefined;
+      return outline.length > maxChars ? `${outline.slice(0, maxChars)}\n…（已截断）` : outline;
+    }
+
+    const ext = extractLowerExt(filePath);
+    if (isOfficeDocExt(ext)) {
+      const office = await extractOfficePlainText(filePath, maxChars);
+      return office?.text || undefined;
+    }
+
+    if (isSpreadsheetExt(ext)) {
+      return (await formatSpreadsheetExcerpt(filePath, maxChars)) ?? undefined;
+    }
+
+    if (ext && isTextReviewableExt(ext)) {
+      const raw = await readFile(filePath, "utf8");
+      // Strip inline base64 data URIs so HTML/Markdown/SVG excerpts stay crisp and informative
+      const cleaned = raw
+        .replace(/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]{80,}/gi, "[内嵌图片已省略]")
+        .trim();
+      if (!cleaned) return undefined;
+      return cleaned.length > maxChars ? `${cleaned.slice(0, maxChars)}\n…（已截断）` : cleaned;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 async function inspectLinkedFileRef(params: {
   rawTarget: string;
   label: string;
@@ -334,8 +387,11 @@ async function inspectLinkedFileRef(params: {
   projectRoot?: string | null;
   authorizedLocalPaths: Set<string>;
   assertInsideProject?: (targetPath: string, projectRoot: string) => Promise<string>;
+  imageCollector?: ImageCollector;
+  excerptBudget?: { remaining: number };
 }): Promise<LinkedFileInfo> {
   const cleaned = stripUrlQueryAndHash(params.rawTarget);
+  const kindLabel = formatAttachmentKindLabel(cleaned || params.label);
   const resolved = await resolveAuthorizedReadableFile({
     rawTarget: cleaned,
     baseDir: params.baseDir,
@@ -356,13 +412,37 @@ async function inspectLinkedFileRef(params: {
       resolved.insideProject && params.projectRoot
         ? toPosix(relative(params.projectRoot, resolved.readablePath)) || basename(resolved.readablePath)
         : formatHomeShortPath(resolved.readablePath);
+
+    let attachedImageIndex: number | undefined;
+    const imgMime = inferImageMimeType(resolved.readablePath);
+    if (imgMime && params.imageCollector) {
+      const idx = await params.imageCollector.addLocalPath(
+        resolved.readablePath,
+        params.label || basename(resolved.readablePath),
+        params.baseDir
+      );
+      if (idx !== null) attachedImageIndex = idx;
+    }
+
+    let excerpt: string | undefined;
+    if (!imgMime && params.excerptBudget && params.excerptBudget.remaining >= 160) {
+      const sliceLimit = Math.min(MAX_LINKED_FILE_EXCERPT_CHARS, params.excerptBudget.remaining);
+      excerpt = await extractLinkedFileExcerpt(resolved.readablePath, sliceLimit);
+      if (excerpt) {
+        params.excerptBudget.remaining = Math.max(0, params.excerptBudget.remaining - excerpt.length);
+      }
+    }
+
     return {
       label: params.label || basename(resolved.readablePath),
       target: params.rawTarget,
+      kindLabel: formatAttachmentKindLabel(resolved.readablePath),
       resolvedPath: resolved.readablePath,
       displayPath,
       status: resolved.insideProject ? "inside_project" : "authorized_external",
       size,
+      attachedImageIndex,
+      excerpt,
     };
   }
 
@@ -370,6 +450,7 @@ async function inspectLinkedFileRef(params: {
     return {
       label: params.label || basename(cleaned) || cleaned,
       target: params.rawTarget,
+      kindLabel,
       displayPath: formatHomeShortPath(cleaned),
       status: "unauthorized_external",
     };
@@ -378,6 +459,7 @@ async function inspectLinkedFileRef(params: {
   return {
     label: params.label || basename(cleaned) || cleaned,
     target: params.rawTarget,
+    kindLabel,
     displayPath: cleaned,
     status: "missing",
   };
@@ -403,16 +485,22 @@ function formatManifestSections(params: {
   if (params.linkedFiles.length > 0) {
     const lines = params.linkedFiles.map((f) => {
       const sizeText = typeof f.size === "number" ? ` · ${formatByteSize(f.size)}` : "";
+      const imgSuffix = f.attachedImageIndex ? ` · 已附带视觉图片 #${f.attachedImageIndex}` : "";
+      const kindTag = f.kindLabel ? ` · ${f.kindLabel}` : "";
+      let headerLine: string;
       if (f.status === "inside_project" && f.resolvedPath) {
-        return `- [空间文件] ${f.label}：\`${f.displayPath}\` (${f.resolvedPath}${sizeText})`;
+        headerLine = `- [空间文件${kindTag}] ${f.label}：\`${f.displayPath}\` (${f.resolvedPath}${sizeText}${imgSuffix})`;
+      } else if (f.status === "authorized_external" && f.resolvedPath) {
+        headerLine = `- [已授权本地文件${kindTag}] ${f.label}：\`${f.displayPath}\` (${f.resolvedPath}${sizeText}${imgSuffix})`;
+      } else if (f.status === "unauthorized_external") {
+        headerLine = `- [外部路径提示${kindTag}] ${f.label}：\`${f.displayPath}\`（位于当前工作区外，未自动读取内容）`;
+      } else {
+        headerLine = `- [引用路径${kindTag}] ${f.label}：\`${f.displayPath}\`（未在当前工作区找到对应文件）`;
       }
-      if (f.status === "authorized_external" && f.resolvedPath) {
-        return `- [已授权本地文件] ${f.label}：\`${f.displayPath}\` (${f.resolvedPath}${sizeText})`;
+      if (f.excerpt) {
+        return `${headerLine}\n  内容摘录：\n\`\`\`\n${f.excerpt}\n\`\`\``;
       }
-      if (f.status === "unauthorized_external") {
-        return `- [外部路径提示] ${f.label}：\`${f.displayPath}\`（位于当前工作区外，未自动读取内容）`;
-      }
-      return `- [引用路径] ${f.label}：\`${f.displayPath}\`（未在当前工作区找到对应文件）`;
+      return headerLine;
     });
     sections.push(`<linked_files>\n${lines.join("\n")}\n</linked_files>`);
   }
@@ -518,6 +606,7 @@ async function compileMindMapAttachment(params: {
   const seenFiles = new Set<string>();
   const seenLoom = new Set<string>();
   const seenUrls = new Set<string>();
+  const excerptBudget = { remaining: MAX_TOTAL_LINKED_EXCERPT_CHARS };
 
   for (const node of scopedNodes) {
     if (node.image) {
@@ -570,6 +659,8 @@ async function compileMindMapAttachment(params: {
           projectRoot,
           authorizedLocalPaths: params.authorizedLocalPaths,
           assertInsideProject: params.assertInsideProject,
+          imageCollector: collector,
+          excerptBudget,
         })
       );
     }
@@ -670,6 +761,7 @@ async function compileMarkdownContent(params: {
   const linkedUrls: LinkedUrlInfo[] = [];
   const seenFiles = new Set<string>();
   const seenUrls = new Set<string>();
+  const excerptBudget = { remaining: MAX_TOTAL_LINKED_EXCERPT_CHARS };
 
   const lines = params.rawMarkdown.split(/\r?\n/);
   const processedLines: string[] = [];
@@ -776,6 +868,8 @@ async function compileMarkdownContent(params: {
             projectRoot: params.projectRoot,
             authorizedLocalPaths: params.authorizedLocalPaths,
             assertInsideProject: params.assertInsideProject,
+            imageCollector: collector,
+            excerptBudget,
           })
         );
       }

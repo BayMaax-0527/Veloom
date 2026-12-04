@@ -1,14 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-
-const REVIEWABLE_EXTENSIONS = new Set([
-  "", ".md", ".txt", ".json", ".jsonc", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
-  ".css", ".scss", ".sass", ".less", ".html", ".htm", ".svg", ".yml", ".yaml", ".sql", ".sh", ".zsh", ".bash",
-  ".py", ".go", ".rs", ".java", ".c", ".cpp", ".cc", ".h", ".hpp", ".php", ".vue", ".rb", ".swift", ".kt",
-  ".toml", ".xml", ".env", ".ini", ".conf", ".graphql", ".prisma", ".log",
-]);
+import { isTextReviewableExt } from "../../../shared/src/attachment-types.js";
 
 export function canReviewDraftFile(ext: string): boolean {
-  return REVIEWABLE_EXTENSIONS.has(ext.toLowerCase());
+  return isTextReviewableExt(ext);
 }
 
 export type DraftEditMode = "rich" | "edit" | "split";
