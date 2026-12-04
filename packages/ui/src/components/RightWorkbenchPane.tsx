@@ -14,9 +14,10 @@ import {
   Globe,
   Layers,
   Loader2,
+  Maximize,
   Maximize2,
-  Minimize2,
-  PanelRightClose,
+  Minimize,
+  PanelRight,
   Plus,
   RefreshCw,
   Search,
@@ -1016,20 +1017,20 @@ export function RightWorkbenchPane({
           <button
             type="button"
             className="vl-icon-button"
-            title={fullscreen ? "恢复分栏" : "最大化右栏"}
-            aria-label={fullscreen ? "恢复分栏" : "最大化右栏"}
-            onClick={onToggleFullscreen}
-          >
-            {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-          </button>
-          <button
-            type="button"
-            className="vl-icon-button"
             title="收起右侧栏"
             aria-label="收起右侧栏"
             onClick={onCollapse}
           >
-            <PanelRightClose size={16} />
+            <PanelRight size={16} />
+          </button>
+          <button
+            type="button"
+            className="vl-icon-button"
+            title={fullscreen ? "恢复分栏" : "放大右栏"}
+            aria-label={fullscreen ? "恢复分栏" : "放大右栏"}
+            onClick={onToggleFullscreen}
+          >
+            {fullscreen ? <Minimize size={15} /> : <Maximize size={15} />}
           </button>
         </div>
       </div>

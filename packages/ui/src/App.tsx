@@ -2687,24 +2687,27 @@ export function App() {
       {/* Unified 48px Frameless Titlebar */}
       <header className="vl-window-chrome">
         <div className="vl-window-leading">
+          <button
+            type="button"
+            className="vl-icon-button"
+            title={sidebarCollapsed ? "展开左侧栏" : "收起左侧栏"}
+            aria-label={sidebarCollapsed ? "展开左侧栏" : "收起左侧栏"}
+            aria-expanded={!sidebarCollapsed}
+            onClick={() => setSidebarCollapsed((v) => !v)}
+          >
+            <PanelLeft size={16} />
+          </button>
           {sidebarCollapsed && !rightbarFullscreen && navTab === "chat" && activeProject && (
             <button
               type="button"
               className="vl-icon-button"
               title="新建对话"
+              aria-label="新建对话"
               onClick={() => void handleNewSession()}
             >
               <SquarePen size={16} />
             </button>
           )}
-          <button
-            type="button"
-            className="vl-icon-button"
-            title={sidebarCollapsed ? "展开左侧栏" : "收起左侧栏"}
-            onClick={() => setSidebarCollapsed((v) => !v)}
-          >
-            <PanelLeft size={16} />
-          </button>
           <button type="button" className="vl-icon-button" title="返回上一页" disabled={!visits.before.length} onClick={() => travel(true)}><ChevronLeft size={16} /></button>
           <button type="button" className="vl-icon-button" title="前进一页" disabled={!visits.after.length} onClick={() => travel(false)}><ChevronRight size={16} /></button>
         </div>
@@ -2820,19 +2823,26 @@ export function App() {
           >
             {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
           </button>
-          {navTab === "chat" && !showRightPane && (
-            <button
-              type="button"
-              className="vl-icon-button"
-              title="展开右侧工作台"
-              onClick={() => {
-                setRightFullscreen(false);
-                setShowRightPane(true);
-              }}
-            >
-              <PanelRight size={16} />
-            </button>
-          )}
+          <button
+            type="button"
+            className="vl-icon-button"
+            title={
+              navTab === "chat"
+                ? showRightPane
+                  ? "收起右侧栏"
+                  : "展开右侧栏"
+                : "返回对话后使用右侧栏"
+            }
+            aria-label={showRightPane ? "收起右侧栏" : "展开右侧栏"}
+            aria-expanded={navTab === "chat" && showRightPane}
+            disabled={navTab !== "chat"}
+            onClick={() => {
+              setRightFullscreen(false);
+              setShowRightPane((v) => !v);
+            }}
+          >
+            <PanelRight size={16} />
+          </button>
         </div>
       </header>
 
