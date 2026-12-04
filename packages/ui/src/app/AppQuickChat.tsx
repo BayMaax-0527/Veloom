@@ -1,0 +1,306 @@
+import React from "react";
+import {
+  ChevronRight,
+  Expand,
+  FileText,
+  Minimize2,
+  PanelRightOpen,
+  Pin,
+  PinOff,
+  Wand2,
+  X,
+} from "lucide-react";
+import type {
+  ProviderConfigState,
+  ProviderId,
+  ProviderInfo,
+  SessionRecord,
+} from "../../../shared/src/Types.js";
+import { QuickConversationOptions } from "../components/QuickConversationOptions.js";
+import { VeloomBrandMark } from "../components/VeloomBrandMark.js";
+import type { QuickSourceItem } from "./AppTypes.js";
+
+export interface AppQuickChatProps {
+  quickRootRef: React.RefObject<HTMLDivElement | null>;
+  quickLauncherRef: React.RefObject<HTMLButtonElement | null>;
+  quickVisible: boolean;
+  quickTranscriptActive: boolean;
+  quickDocked: boolean;
+  canDock: boolean;
+  isStreaming: boolean;
+  hasAnyInlineAiRunning: boolean;
+  hasTranscript: boolean;
+  quickSources: QuickSourceItem[];
+  sessions: SessionRecord[];
+  activeSession: SessionRecord | null;
+  activeSessionId: string | null;
+  providers: ProviderInfo[];
+  currentProviderId: ProviderId;
+  currentProviderConfig: ProviderConfigState | null;
+  currentModelId: string | null;
+  currentThoughtLevel: string | null;
+  loomReferenceEnabled: boolean;
+  onRememberQuickFocus: () => void;
+  onOpenQuick: () => void;
+  onCollapseQuick: () => void;
+  onShowTranscript: (show: boolean) => void;
+  onTogglePinned: () => void;
+  onExpandFullChat: () => void;
+  onRemoveQuickSource: (source: QuickSourceItem) => void;
+  onSelectSession: (id: string) => void;
+  onCreateNewSession: () => void;
+  onSelectProvider: (id: ProviderId) => void;
+  onSelectModel: (modelId: string) => void;
+  onSelectThoughtLevel: (level: string) => void;
+  onToggleLoomReference: () => void;
+  renderComposer: (
+    inline: boolean,
+    hero?: boolean,
+    quickMode?: "bar" | "panel",
+    quickSlots?: { sources?: React.ReactNode; options?: React.ReactNode; collapse?: React.ReactNode }
+  ) => React.ReactNode;
+  renderTimeline: (inline: boolean) => React.ReactNode;
+}
+
+export function AppQuickChat(props: AppQuickChatProps) {
+  const {
+    quickRootRef,
+    quickLauncherRef,
+    quickVisible,
+    quickTranscriptActive,
+    quickDocked,
+    canDock,
+    isStreaming,
+    hasAnyInlineAiRunning,
+    hasTranscript,
+    quickSources,
+    sessions,
+    activeSession,
+    activeSessionId,
+    providers,
+    currentProviderId,
+    currentProviderConfig,
+    currentModelId,
+    currentThoughtLevel,
+    loomReferenceEnabled,
+    onRememberQuickFocus,
+    onOpenQuick,
+    onCollapseQuick,
+    onShowTranscript,
+    onTogglePinned,
+    onExpandFullChat,
+    onRemoveQuickSource,
+    onSelectSession,
+    onCreateNewSession,
+    onSelectProvider,
+    onSelectModel,
+    onSelectThoughtLevel,
+    onToggleLoomReference,
+    renderComposer,
+    renderTimeline,
+  } = props;
+
+  const renderQuickSources = (compactBar = false) => {
+    if (!quickSources.length) return null;
+    return (
+      <div className={`vl-quick-sources${compactBar ? " is-bar" : ""}`} aria-label="本次询问的来源">
+        {quickSources.map((source) => {
+          const isCreate = source.reference?.promptIntent === "create" && !source.text;
+          return (
+            <div
+              className={`vl-quick-source${isCreate ? " is-create" : ""}`}
+              key={source.reference?.path || source.label}
+            >
+              {isCreate ? (
+                <div className="vl-quick-create-body">
+                  <div className="vl-quick-create-head" title={source.label}>
+                    <Wand2 size={13} />
+                    <span className="vl-quick-create-title">{source.label}</span>
+                    <span className="vl-quick-create-tag">创作素材</span>
+                  </div>
+                  <div className="vl-quick-create-hint">
+                    自动编译正文、文内图片与挂载附件；直接输入想生成的目标产物即可
+                  </div>
+                </div>
+              ) : (
+                <details>
+                  <summary title={source.label}>
+                    <FileText size={13} />
+                    <span>{source.label}</span>
+                  </summary>
+                  <p>{source.text}</p>
+                </details>
+              )}
+              <button
+                type="button"
+                className="vl-quick-source-remove"
+                title={"移除引用 " + source.label}
+                aria-label={"移除引用 " + source.label}
+                onClick={() => onRemoveQuickSource(source)}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  return (
+    <div
+      ref={quickRootRef}
+      className="vl-quick-chat"
+      data-expanded={quickVisible || undefined}
+      data-transcript={quickTranscriptActive || undefined}
+      data-pinned={quickDocked || undefined}
+      onPointerDownCapture={onRememberQuickFocus}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || e.defaultPrevented || !quickVisible) return;
+        e.stopPropagation();
+        onCollapseQuick();
+      }}
+    >
+      {!quickVisible ? (
+        <button
+          ref={quickLauncherRef}
+          type="button"
+          className={`vl-quick-launcher${isStreaming || hasAnyInlineAiRunning ? " is-busy" : ""}`}
+          aria-label="展开快捷对话"
+          aria-controls="vl-quick-conversation"
+          aria-expanded={false}
+          title="快捷对话"
+          onClick={() => {
+            onRememberQuickFocus();
+            onOpenQuick();
+          }}
+        >
+          <VeloomBrandMark size={24} className="vl-quick-launcher-mark" />
+        </button>
+      ) : !quickTranscriptActive ? (
+        <section
+          id="vl-quick-conversation"
+          className="vl-quick-bar-shell"
+          aria-label="快捷对话"
+        >
+          {renderComposer(true, false, "bar", {
+            sources: renderQuickSources(true),
+            options: (
+              <>
+                {hasTranscript && (
+                  <button
+                    type="button"
+                    className="vl-quick-bar-icon-btn"
+                    title="展开对话记录"
+                    aria-label="展开对话记录"
+                    onClick={() => onShowTranscript(true)}
+                  >
+                    <PanelRightOpen size={15} />
+                  </button>
+                )}
+                <QuickConversationOptions
+                  sessions={sessions}
+                  activeSessionId={activeSessionId}
+                  providers={providers}
+                  providerId={currentProviderId}
+                  config={currentProviderConfig}
+                  selectedModelId={currentModelId}
+                  selectedThoughtLevel={currentThoughtLevel}
+                  loomReferenceEnabled={loomReferenceEnabled}
+                  hasTranscript={hasTranscript}
+                  disabled={isStreaming}
+                  onSelectSession={onSelectSession}
+                  onCreateNewSession={onCreateNewSession}
+                  onSelectProvider={onSelectProvider}
+                  onSelectModel={onSelectModel}
+                  onSelectThoughtLevel={onSelectThoughtLevel}
+                  onToggleLoomReference={onToggleLoomReference}
+                  onOpenTranscript={() => onShowTranscript(true)}
+                  onOpenFullChat={onExpandFullChat}
+                />
+              </>
+            ),
+            collapse: (
+              <button
+                type="button"
+                className="vl-quick-bar-icon-btn vl-quick-bar-collapse"
+                title="收起快捷对话 (Esc)"
+                aria-label="收起快捷对话"
+                onClick={onCollapseQuick}
+              >
+                <ChevronRight size={15} />
+              </button>
+            ),
+          })}
+        </section>
+      ) : (
+        <aside
+          id="vl-quick-conversation"
+          className={quickDocked ? "vl-quick-panel is-pinned" : "vl-quick-panel"}
+          aria-label="快捷对话"
+        >
+          <header className="vl-quick-header">
+            <span className="vl-quick-title">
+              <VeloomBrandMark size={15} />
+              <strong>快捷对话</strong>
+            </span>
+            <span
+              className="vl-quick-source-name"
+              title={quickSources[0]?.label || activeSession?.title || "新对话"}
+            >
+              {quickSources[0]?.label || activeSession?.title || "新对话"}
+            </span>
+            <div className="vl-quick-header-actions">
+              {!quickDocked && (
+                <button
+                  type="button"
+                  className="vl-icon-button"
+                  title="切回紧凑输入条"
+                  aria-label="切回紧凑输入条"
+                  onClick={() => onShowTranscript(false)}
+                >
+                  <Minimize2 size={14} />
+                </button>
+              )}
+              {canDock && (
+                <button
+                  type="button"
+                  className={`vl-icon-button${quickDocked ? " is-active" : ""}`}
+                  title={quickDocked ? "取消固定" : "固定到右侧"}
+                  aria-label={quickDocked ? "取消固定" : "固定到右侧"}
+                  aria-pressed={quickDocked}
+                  onClick={onTogglePinned}
+                >
+                  {quickDocked ? <PinOff size={14} /> : <Pin size={14} />}
+                </button>
+              )}
+              <button
+                type="button"
+                className="vl-icon-button"
+                title="在完整对话中打开"
+                aria-label="在完整对话中打开"
+                onClick={onExpandFullChat}
+              >
+                <Expand size={14} />
+              </button>
+              <button
+                type="button"
+                className="vl-icon-button"
+                title="收起快捷对话 (Esc)"
+                aria-label="收起快捷对话"
+                onClick={onCollapseQuick}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </header>
+          {renderTimeline(true)}
+          {renderQuickSources(false)}
+          <div className="vl-quick-composer-seat">
+            {renderComposer(true, false, "panel")}
+          </div>
+        </aside>
+      )}
+    </div>
+  );
+}

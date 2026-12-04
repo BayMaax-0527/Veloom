@@ -1,0 +1,394 @@
+import React, { useCallback, useMemo, useRef, useState } from "react";
+import { ArrowDown, Check, Copy, Pencil, ShieldAlert } from "lucide-react";
+import { getRenderableBlocks } from "../../../shared/src/Timeline.js";
+import type {
+  MessageRecord,
+  PermissionRequestPayload,
+  ProjectRecord,
+  ProviderId,
+  SessionRecord,
+  UsageInfo,
+} from "../../../shared/src/Types.js";
+import {
+  AttachmentTypeGlyph,
+  attachmentCategory,
+  attachmentMetaText,
+} from "../components/ChatAttachments.js";
+import { ChatTurnNavigator, type ChatTurnRailItem } from "../components/ChatTurnNavigator.js";
+import { MessageTimeline } from "../components/MessageTimeline.js";
+import { VeloomBrandMark } from "../components/VeloomBrandMark.js";
+import { buildChatTurnRailItems, type LiveTurnState } from "./AppTypes.js";
+
+export interface AppChatTimelineProps {
+  inline?: boolean;
+  messages: MessageRecord[];
+  activeLiveTurn: LiveTurnState | null;
+  activeUsage: UsageInfo | null;
+  activeProject: ProjectRecord | null;
+  activeSession: SessionRecord | null;
+  pendingPermission: PermissionRequestPayload | null;
+  isStreaming: boolean;
+  loomEnabled: boolean;
+  sessionToast: string | null;
+  errorText: string | null;
+  showJumpBottom: boolean;
+  messageTargetId: string | null;
+  chatScrollRef: React.RefObject<HTMLDivElement | null>;
+  chatEndRef: React.RefObject<HTMLDivElement | null>;
+  stickToBottomRef: React.MutableRefObject<boolean>;
+  getProviderLabel: (providerId: ProviderId | null | undefined) => string;
+  onScroll: () => void;
+  onScrollToBottom: () => void;
+  onPreviewMessageImage: (img: { src: string; alt: string }) => void;
+  onOpenLocalFile: (filePath: string, line?: number) => void;
+  onOpenWebUrl: (url: string) => void;
+  onOpenInSpace: (filePath: string) => void;
+  onPreviewArtifact: (lang: "html" | "svg", code: string) => void;
+  onRegenerate: (messageId: string) => void;
+  onEditResend: (messageId: string, nextText: string) => Promise<boolean>;
+  onExportMessageToSpace: (messageId: string) => void;
+  onDistillToLoom: (content: string, title: string) => void;
+  onPermissionDecision: (optionId: string | null) => void;
+}
+
+export function AppChatTimeline(props: AppChatTimelineProps) {
+  const {
+    inline = false,
+    messages,
+    activeLiveTurn,
+    activeUsage,
+    activeProject,
+    activeSession,
+    pendingPermission,
+    isStreaming,
+    loomEnabled,
+    sessionToast,
+    errorText,
+    showJumpBottom,
+    messageTargetId,
+    chatScrollRef,
+    chatEndRef,
+    stickToBottomRef,
+    getProviderLabel,
+    onScroll,
+    onScrollToBottom,
+    onPreviewMessageImage,
+    onOpenLocalFile,
+    onOpenWebUrl,
+    onOpenInSpace,
+    onPreviewArtifact,
+    onRegenerate,
+    onEditResend,
+    onExportMessageToSpace,
+    onDistillToLoom,
+    onPermissionDecision,
+  } = props;
+
+  const [editingUserMsgId, setEditingUserMsgId] = useState<string | null>(null);
+  const [editingUserMsgText, setEditingUserMsgText] = useState("");
+  const [copiedUserMsgId, setCopiedUserMsgId] = useState<string | null>(null);
+  const [flashedTurnMsgId, setFlashedTurnMsgId] = useState<string | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
+
+  const turnRailItems = useMemo<ChatTurnRailItem[]>(
+    () => buildChatTurnRailItems(messages, activeLiveTurn),
+    [messages, activeLiveTurn]
+  );
+
+  const handleJumpToTurn = useCallback(
+    (item: ChatTurnRailItem) => {
+      stickToBottomRef.current = false;
+      setFlashedTurnMsgId(item.messageId);
+      if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = window.setTimeout(() => {
+        setFlashedTurnMsgId((cur) => (cur === item.messageId ? null : cur));
+      }, 900);
+    },
+    [stickToBottomRef]
+  );
+
+  const submitEditResend = async (messageId: string) => {
+    const ok = await onEditResend(messageId, editingUserMsgText);
+    if (ok) {
+      setEditingUserMsgId(null);
+      setEditingUserMsgText("");
+    }
+  };
+
+  let lastUserIdx = -1;
+  let lastAssistantIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (lastUserIdx < 0 && messages[i].role === "user") lastUserIdx = i;
+    if (lastAssistantIdx < 0 && messages[i].role !== "user") lastAssistantIdx = i;
+    if (lastUserIdx >= 0 && lastAssistantIdx >= 0) break;
+  }
+
+  return (
+    <div className="chat-transcript-frame">
+      <div className="chat-scroll" ref={chatScrollRef} onScroll={onScroll}>
+        <div className="chat-container">
+          {inline && messages.length === 0 && !activeLiveTurn && (
+            <div className="vl-quick-empty">
+              <VeloomBrandMark size={22} className="vl-quick-empty-mark" />
+              <div className="vl-quick-empty-title">随时发起快捷对话</div>
+              <div className="vl-quick-empty-sub">支持当前页面上下文、@ 引用空间文件或 / 调用技能</div>
+            </div>
+          )}
+          {messages.map((m, idx) =>
+            m.role === "user" ? (
+              <div
+                className="msg-row user"
+                key={m.id}
+                data-message-id={m.id}
+                data-turn-anchor={m.id}
+                data-turn-flash={flashedTurnMsgId === m.id ? "true" : undefined}
+                data-actions-reveal={idx === lastUserIdx ? "always" : "hover"}
+                data-search-target={messageTargetId === m.id || undefined}
+                tabIndex={0}
+              >
+                {editingUserMsgId === m.id ? (
+                  <div className="msg-user-edit-box">
+                    <textarea
+                      className="msg-user-edit-textarea"
+                      value={editingUserMsgText}
+                      onChange={(e) => setEditingUserMsgText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing) return;
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          void submitEditResend(m.id);
+                        } else if (e.key === "Escape") {
+                          setEditingUserMsgId(null);
+                        }
+                      }}
+                      autoFocus
+                    />
+                    <div className="msg-user-edit-actions">
+                      <button
+                        type="button"
+                        className="btn-ghost mm-tool-btn"
+                        onClick={() => setEditingUserMsgId(null)}
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-primary mm-tool-btn"
+                        disabled={!editingUserMsgText.trim() || isStreaming}
+                        onClick={() => void submitEditResend(m.id)}
+                      >
+                        保存并重发
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {m.attachments && m.attachments.length > 0 && (
+                      <div className="msg-user-attachments">
+                        {m.attachments.map((att) => {
+                          if (att.kind === "image" && att.dataBase64) {
+                            const src = `data:${att.mimeType || "image/png"};base64,${att.dataBase64}`;
+                            return (
+                              <button
+                                type="button"
+                                className="msg-user-att-thumb"
+                                key={att.id}
+                                title={`${att.name} · 点击查看原图`}
+                                aria-label={`${att.name}，点击查看原图`}
+                                onClick={() => onPreviewMessageImage({ src, alt: att.name })}
+                              >
+                                <img src={src} alt={att.name} />
+                              </button>
+                            );
+                          }
+                          const cat = attachmentCategory(att);
+                          const displayTitle = att.isDirectory ? `${att.name}/` : att.name;
+                          const meta = attachmentMetaText(att);
+                          const canOpen = Boolean(att.path && activeProject);
+                          const handleOpenAtt = () => {
+                            if (!att.path || !activeProject) return;
+                            if (att.isExternal || att.isDirectory) {
+                              void window.veloom.files.revealInFinder(att.path, activeProject.path).catch(() => {});
+                            } else {
+                              onOpenLocalFile(att.path);
+                            }
+                          };
+                          return canOpen ? (
+                            <button
+                              type="button"
+                              className="msg-user-att-card is-clickable"
+                              key={att.id}
+                              title={att.path || att.relativePath || att.name}
+                              onClick={handleOpenAtt}
+                            >
+                              <span className={`vl-att-file-icon is-${cat}`} aria-hidden="true">
+                                <AttachmentTypeGlyph attachment={att} size={15} />
+                              </span>
+                              <span className="msg-user-att-body">
+                                <span className="msg-user-att-name">{displayTitle}</span>
+                                <span className="msg-user-att-meta">{meta}</span>
+                              </span>
+                            </button>
+                          ) : (
+                            <div
+                              className="msg-user-att-card"
+                              key={att.id}
+                              title={att.path || att.relativePath || att.name}
+                            >
+                              <span className={`vl-att-file-icon is-${cat}`} aria-hidden="true">
+                                <AttachmentTypeGlyph attachment={att} size={15} />
+                              </span>
+                              <span className="msg-user-att-body">
+                                <span className="msg-user-att-name">{displayTitle}</span>
+                                <span className="msg-user-att-meta">{meta}</span>
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {m.content && <div className="msg-bubble-user">{m.content}</div>}
+                    <div className="msg-actions-bar user-side">
+                      {m.content && (
+                        <button
+                          type="button"
+                          className="msg-icon-action"
+                          title={copiedUserMsgId === m.id ? "已复制" : "复制"}
+                          aria-label={copiedUserMsgId === m.id ? "已复制" : "复制"}
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(m.content).then(() => {
+                              setCopiedUserMsgId(m.id);
+                              setTimeout(() => setCopiedUserMsgId(null), 1400);
+                            });
+                          }}
+                        >
+                          {copiedUserMsgId === m.id ? <Check size={14} /> : <Copy size={14} />}
+                        </button>
+                      )}
+                      {!isStreaming && (
+                        <button
+                          type="button"
+                          className="msg-icon-action"
+                          title="编辑并重发"
+                          aria-label="编辑重发"
+                          onClick={() => {
+                            setEditingUserMsgId(m.id);
+                            setEditingUserMsgText(m.content);
+                          }}
+                        >
+                          <Pencil size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div
+                className="msg-row"
+                key={m.id}
+                data-message-id={m.id}
+                data-search-target={messageTargetId === m.id || undefined}
+                tabIndex={0}
+              >
+                <MessageTimeline
+                  blocks={getRenderableBlocks(m)}
+                  providerLabel={m.role === "system" ? "上下文摘要" : getProviderLabel(m.providerId)}
+                  isLatest={idx === lastAssistantIdx && !activeLiveTurn}
+                  projectRoot={activeProject?.path ?? null}
+                  onOpenLocalFile={onOpenLocalFile}
+                  onOpenWebUrl={onOpenWebUrl}
+                  onOpenInSpace={onOpenInSpace}
+                  onPreviewArtifact={onPreviewArtifact}
+                  onRegenerate={
+                    !isStreaming && m.role === "assistant" ? () => onRegenerate(m.id) : undefined
+                  }
+                  onExportToSpace={
+                    !isStreaming && m.role === "assistant"
+                      ? () => onExportMessageToSpace(m.id)
+                      : undefined
+                  }
+                  onDistillToLoom={
+                    loomEnabled && !isStreaming && m.role === "assistant"
+                      ? () => onDistillToLoom(m.content, activeSession?.title || "对话回复")
+                      : undefined
+                  }
+                />
+              </div>
+            )
+          )}
+
+          {activeLiveTurn && (
+            <div className="msg-row">
+              <MessageTimeline
+                blocks={activeLiveTurn.blocks}
+                providerLabel={getProviderLabel(activeLiveTurn.providerId)}
+                isStreaming
+                isLatest
+                stage={activeLiveTurn.stage}
+                stageLabel={activeLiveTurn.stageLabel}
+                startedAt={activeLiveTurn.startedAt}
+                usage={activeUsage}
+                projectRoot={activeProject?.path ?? null}
+                onOpenLocalFile={onOpenLocalFile}
+                onOpenWebUrl={onOpenWebUrl}
+                onPreviewArtifact={onPreviewArtifact}
+              />
+            </div>
+          )}
+
+          {pendingPermission && (
+            <div className="perm-card">
+              <div className="perm-title">
+                <ShieldAlert size={16} />
+                <span>需要你的确认：{pendingPermission.title}</span>
+              </div>
+              <div className="perm-summary">{pendingPermission.summary}</div>
+              <div className="perm-actions">
+                {pendingPermission.options.map((opt) => (
+                  <button
+                    key={opt.optionId}
+                    className={opt.kind.startsWith("allow") ? "btn-primary" : "btn-ghost"}
+                    onClick={() => onPermissionDecision(opt.optionId)}
+                  >
+                    {opt.name}
+                  </button>
+                ))}
+                <button className="btn-ghost" onClick={() => onPermissionDecision(null)}>
+                  取消本次
+                </button>
+              </div>
+            </div>
+          )}
+
+          {sessionToast && <div className="draft-feedback">{sessionToast}</div>}
+          {errorText && <div className="error-banner">{errorText}</div>}
+          <div ref={chatEndRef} />
+        </div>
+      </div>
+
+      {!inline && (
+        <ChatTurnNavigator
+          items={turnRailItems}
+          scrollContainerRef={chatScrollRef}
+          onJumpToTurn={handleJumpToTurn}
+        />
+      )}
+
+      {showJumpBottom && (
+        <div className="jump-bottom-wrap">
+          <button
+            type="button"
+            className={`jump-bottom-btn${isStreaming ? " is-streaming-pill" : ""}`}
+            title="回到底部"
+            aria-label="回到底部"
+            onClick={onScrollToBottom}
+          >
+            <ArrowDown size={15} />
+            {isStreaming && <span>回到底部</span>}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

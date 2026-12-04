@@ -1,0 +1,196 @@
+import React from "react";
+import {
+  ClipboardCopy,
+  FileDiff,
+  ListChecks,
+  MessageSquare,
+  Save,
+  Send,
+} from "lucide-react";
+import type { LoomActionItem } from "../../../shared/src/Types.js";
+
+export interface TodoDraftCardLabels {
+  stageDraftRevision: string;
+  escalateDraftToPlan: string;
+}
+
+interface TodoReviewHubDraftCardProps {
+  action: LoomActionItem;
+  isClosed: boolean;
+  busy: boolean;
+  draftBuffer: string;
+  draftDirty: boolean;
+  isLocalWorkspaceDraft: boolean;
+  isLocalPatchDraft: boolean;
+  patchOriginalText: string;
+  labels: TodoDraftCardLabels;
+  onChangeDraft: (value: string) => void;
+  onCopyDraft: () => void;
+  onStageDraftRevision: () => void;
+  onOpenQuickChatPrompt: (prompt: string) => void;
+  onEscalateDraftToPlan: () => void;
+  onSaveDraft: () => void;
+  onAuthorizeDispatch: () => void;
+}
+
+export function TodoReviewHubDraftCard({
+  action,
+  isClosed,
+  busy,
+  draftBuffer,
+  draftDirty,
+  isLocalWorkspaceDraft,
+  isLocalPatchDraft,
+  patchOriginalText,
+  labels,
+  onChangeDraft,
+  onCopyDraft,
+  onStageDraftRevision,
+  onOpenQuickChatPrompt,
+  onEscalateDraftToPlan,
+  onSaveDraft,
+  onAuthorizeDispatch,
+}: TodoReviewHubDraftCardProps) {
+  return (
+    <section className="lv2-card" aria-label="预制草稿与授权执行">
+      <div className="lv2-card-title">
+        <span>{isLocalPatchDraft ? "局部修订对比（可直接微调修订后内容）" : "预制终稿（可直接编辑微调）"}</span>
+        {draftDirty && <span className="lv2-badge tone-warn">有未暂存改动</span>}
+      </div>
+
+      {isLocalPatchDraft && patchOriginalText ? (
+        <div className="lv2-diff-box" aria-label="局部修订对比编辑器">
+          <div className="lv2-diff-block is-old">
+            <span className="lv2-diff-tag">原文（将被替换）</span>
+            <div>{patchOriginalText}</div>
+          </div>
+          <label className="lv2-diff-block is-new">
+            <span className="lv2-diff-tag">修订为（可直接微调）</span>
+            <textarea
+              className="lv2-diff-textarea"
+              disabled={isClosed}
+              rows={3}
+              value={draftBuffer}
+              placeholder="留空表示删除该段原文"
+              onChange={(e) => onChangeDraft(e.target.value)}
+            />
+          </label>
+        </div>
+      ) : (
+        <textarea
+          className="lv2-textarea"
+          disabled={isClosed}
+          value={draftBuffer}
+          onChange={(e) => onChangeDraft(e.target.value)}
+        />
+      )}
+
+      {/* Generic Outbound Channel Preview — driven by action.dispatchPreview */}
+      {action.dispatchPreview && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12.5 }}>
+            <strong>即将执行的通道预览：{action.dispatchPreview.channelLabel}</strong>
+            <span style={{ color: "var(--vl-muted)" }}>目标：{action.dispatchPreview.targetLabel}</span>
+          </div>
+          {action.dispatchPreview.readableFields.length > 0 && (
+            <div className="lv2-preview-table">
+              {action.dispatchPreview.readableFields.map((field, idx) => (
+                <React.Fragment key={idx}>
+                  <span className="lv2-preview-key">{field.label}</span>
+                  <span className="lv2-preview-val">{field.value}</span>
+                </React.Fragment>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="lv2-action-bar">
+        <div className="lv2-action-group">
+          <button type="button" className="lv2-btn sm" onClick={onCopyDraft}>
+            <ClipboardCopy size={13} />
+            一键复制终稿
+          </button>
+          {isLocalWorkspaceDraft && !isClosed && (
+            <button
+              type="button"
+              className="lv2-btn sm"
+              disabled={busy}
+              onClick={onStageDraftRevision}
+            >
+              <FileDiff size={13} />
+              {labels.stageDraftRevision}
+            </button>
+          )}
+          <button
+            type="button"
+            className="lv2-btn sm"
+            onClick={() =>
+              onOpenQuickChatPrompt(
+                `请帮我继续润色下面这份草稿（事项：${action.title}）：\n\n${draftBuffer}`
+              )
+            }
+          >
+            <MessageSquare size={13} />
+            在右下角对话改稿
+          </button>
+          {!isClosed && (
+            <button
+              type="button"
+              className="lv2-btn sm"
+              disabled={busy}
+              title="若这项工作涉及多文件、代码、PPT/Word/Excel 或更复杂步骤，可升级为执行方案"
+              onClick={onEscalateDraftToPlan}
+            >
+              <ListChecks size={13} />
+              {labels.escalateDraftToPlan}
+            </button>
+          )}
+        </div>
+
+        {!isClosed && (
+          <div className="lv2-action-group">
+            <button
+              type="button"
+              className="lv2-btn"
+              disabled={busy || (!draftDirty && Boolean(action.approvalHash) && !action.staleNeedsRefresh)}
+              onClick={onSaveDraft}
+            >
+              <Save size={14} />
+              {action.staleNeedsRefresh || !action.approvalHash ? "确认终稿并锁定授权" : "暂存修改"}
+            </button>
+
+            {action.dispatchPreview && action.dispatchPreview.adapterKind !== "manual_copy" && (
+              <button
+                type="button"
+                className="lv2-btn accent"
+                disabled={
+                  busy ||
+                  draftDirty ||
+                  !action.approvalHash ||
+                  action.staleNeedsRefresh ||
+                  action.status === "unknown"
+                }
+                title={
+                  draftDirty
+                    ? "请先暂存修改以刷新授权校验摘要"
+                    : !action.approvalHash || action.staleNeedsRefresh
+                    ? "请先点击「确认终稿并锁定授权」"
+                    : undefined
+                }
+                onClick={onAuthorizeDispatch}
+              >
+                <Send size={14} />
+                {busy
+                  ? "正在执行…"
+                  : isLocalPatchDraft
+                  ? "授权应用局部修订"
+                  : `授权执行 · ${action.dispatchPreview.channelLabel}`}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

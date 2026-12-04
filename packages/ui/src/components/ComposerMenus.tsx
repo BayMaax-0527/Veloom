@@ -1,0 +1,542 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AtSign,
+  Check,
+  ChevronDown,
+  FileText,
+  FolderOpen,
+  GitBranch,
+  Layers,
+  Paperclip,
+  Plus,
+  Search,
+  Slash,
+  Sparkles,
+  X,
+} from "lucide-react";
+import type { PromptAttachment } from "../../../shared/src/Types.js";
+import type { MentionOption, SlashOption } from "./ComposerHelpers.js";
+
+export interface ComposerContextBarProps {
+  variant: "hero" | "docked";
+  projectRoot: string | null;
+  projectName: string | null;
+  onPickProject?: () => void;
+  isStreaming: boolean;
+  attachments: PromptAttachment[];
+  onChangeAttachments: (next: PromptAttachment[]) => void;
+  allLoomCandidates: MentionOption[];
+  allFileCandidates: MentionOption[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onBeforeOpen: () => void;
+}
+
+export function ComposerContextBar({
+  variant,
+  projectRoot,
+  projectName,
+  onPickProject,
+  isStreaming,
+  attachments,
+  onChangeAttachments,
+  allLoomCandidates,
+  allFileCandidates,
+  open,
+  onOpenChange,
+  onBeforeOpen,
+}: ComposerContextBarProps) {
+  const [refQuery, setRefQuery] = useState("");
+  const [refCategory, setRefCategory] = useState<"all" | "file" | "loom_note">("all");
+  const refMenuRef = useRef<HTMLDivElement>(null);
+  const refSearchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setRefQuery("");
+      setRefCategory("all");
+      return;
+    }
+    const close = (event: PointerEvent) => {
+      if (!refMenuRef.current?.contains(event.target as Node)) onOpenChange(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onOpenChange(false);
+        refMenuRef.current?.querySelector<HTMLButtonElement>(".vl-context-chip")?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open, onOpenChange]);
+
+  const refAttachments = useMemo(
+    () => attachments.filter((a) => !a.isExternal && (a.kind === "file" || a.kind === "loom_note")),
+    [attachments]
+  );
+
+  const referenceSummary = useMemo(() => {
+    if (refAttachments.length === 0) return "引用来源";
+    if (refAttachments.length === 1) return refAttachments[0].name;
+    return `${refAttachments[0].name} 等 ${refAttachments.length} 项`;
+  }, [refAttachments]);
+
+  const filteredRefLoom = useMemo(() => {
+    if (refCategory === "file") return [];
+    const q = refQuery.trim().toLowerCase();
+    if (!q) return allLoomCandidates;
+    return allLoomCandidates.filter(
+      (item) => item.name.toLowerCase().includes(q) || item.relativePath.toLowerCase().includes(q)
+    );
+  }, [allLoomCandidates, refCategory, refQuery]);
+
+  const filteredRefFiles = useMemo(() => {
+    if (refCategory === "loom_note") return [];
+    const q = refQuery.trim().toLowerCase();
+    if (!q) return allFileCandidates.slice(0, 80);
+    return allFileCandidates
+      .filter((item) => item.name.toLowerCase().includes(q) || item.relativePath.toLowerCase().includes(q))
+      .slice(0, 80);
+  }, [allFileCandidates, refCategory, refQuery]);
+
+  const totalRefCandidates = allLoomCandidates.length + allFileCandidates.length;
+
+  function isReferenceSelected(opt: MentionOption): boolean {
+    return attachments.some((a) => a.kind === opt.kind && a.path === opt.path);
+  }
+
+  function handleToggleReference(opt: MentionOption) {
+    const exists = isReferenceSelected(opt);
+    if (exists) {
+      onChangeAttachments(attachments.filter((a) => !(a.kind === opt.kind && a.path === opt.path)));
+    } else {
+      onChangeAttachments([
+        ...attachments,
+        {
+          id: opt.id,
+          kind: opt.kind,
+          name: opt.name,
+          path: opt.path,
+          relativePath: opt.relativePath,
+        },
+      ]);
+    }
+  }
+
+  function handleClearReferences() {
+    onChangeAttachments(attachments.filter((a) => a.kind === "image" || Boolean(a.isExternal)));
+  }
+
+  return (
+    <div className="vl-composer-context">
+      {!projectRoot ? (
+        <button
+          type="button"
+          className="vl-context-chip"
+          onClick={onPickProject}
+          disabled={!onPickProject}
+        >
+          <FolderOpen size={15} />
+          <span className="vl-context-chip-label">选择空间…</span>
+          <ChevronDown size={12} className="vl-context-chevron" />
+        </button>
+      ) : (
+        <div className="vl-ref-anchor" ref={refMenuRef}>
+          <button
+            type="button"
+            className={`vl-context-chip${refAttachments.length > 0 ? " has-selection" : ""}`}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-label={refAttachments.length > 0 ? `引用来源：${referenceSummary}` : "选择引用来源"}
+            title={
+              refAttachments.length > 0
+                ? `已选引用来源：${refAttachments.map((a) => a.name).join("、")}`
+                : projectName
+                  ? `从「${projectName}」选择要引用的文件或脉络文档`
+                  : "选择引用来源"
+            }
+            disabled={isStreaming}
+            onClick={() => {
+              onBeforeOpen();
+              const next = !open;
+              onOpenChange(next);
+              if (next && totalRefCandidates > 6) {
+                requestAnimationFrame(() => refSearchInputRef.current?.focus());
+              }
+            }}
+          >
+            <FolderOpen size={15} />
+            <span className="vl-context-chip-label">{referenceSummary}</span>
+            <ChevronDown size={12} className="vl-context-chevron" />
+          </button>
+
+          {open && (
+            <div
+              className={`vl-ref-menu ${variant === "hero" ? "is-below" : "is-above"}`}
+              role="menu"
+              aria-label="选择引用来源"
+            >
+              <div className="vl-ref-menu-head">
+                <span>引用来源 · 可多选</span>
+                {refAttachments.length > 0 && (
+                  <span className="vl-ref-menu-badge">已选 {refAttachments.length} 项</span>
+                )}
+              </div>
+
+              {totalRefCandidates > 6 && (
+                <div className="vl-ref-menu-search">
+                  <Search size={13} className="vl-ref-menu-search-ico" />
+                  <input
+                    ref={refSearchInputRef}
+                    type="text"
+                    value={refQuery}
+                    onChange={(e) => setRefQuery(e.target.value)}
+                    placeholder="筛选空间文件或脉络文档…"
+                    aria-label="筛选引用来源"
+                  />
+                  {refQuery && (
+                    <button
+                      type="button"
+                      className="vl-ref-menu-search-clear"
+                      aria-label="清除筛选"
+                      onClick={() => setRefQuery("")}
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {allLoomCandidates.length > 0 && allFileCandidates.length > 0 && (
+                <div className="vl-ref-menu-tabs" role="tablist" aria-label="来源分类">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={refCategory === "all"}
+                    className={refCategory === "all" ? "is-active" : undefined}
+                    onClick={() => setRefCategory("all")}
+                  >
+                    全部
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={refCategory === "file"}
+                    className={refCategory === "file" ? "is-active" : undefined}
+                    onClick={() => setRefCategory("file")}
+                  >
+                    空间文件 ({allFileCandidates.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={refCategory === "loom_note"}
+                    className={refCategory === "loom_note" ? "is-active" : undefined}
+                    onClick={() => setRefCategory("loom_note")}
+                  >
+                    脉络文档 ({allLoomCandidates.length})
+                  </button>
+                </div>
+              )}
+
+              <div className="vl-ref-menu-list">
+                {filteredRefLoom.length === 0 && filteredRefFiles.length === 0 ? (
+                  <div className="vl-ref-menu-empty">
+                    {refQuery.trim()
+                      ? "没有匹配的文件或脉络文档"
+                      : "当前空间暂无可引用的文件或脉络文档"}
+                  </div>
+                ) : (
+                  <>
+                    {filteredRefLoom.length > 0 && (
+                      <>
+                        {refCategory === "all" && filteredRefFiles.length > 0 && (
+                          <div className="vl-ref-menu-group">脉络文档</div>
+                        )}
+                        {filteredRefLoom.map((opt) => {
+                          const checked = isReferenceSelected(opt);
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="menuitemcheckbox"
+                              aria-checked={checked}
+                              className={`vl-ref-menu-item${checked ? " is-selected" : ""}`}
+                              onClick={() => handleToggleReference(opt)}
+                            >
+                              <span className="vl-ref-menu-ico">
+                                <Layers size={13} />
+                              </span>
+                              <span className="vl-ref-menu-texts">
+                                <span className="vl-ref-menu-title">{opt.name}</span>
+                                <span className="vl-ref-menu-sub">{opt.subtitle}</span>
+                              </span>
+                              <span className="vl-ref-menu-check" aria-hidden="true">
+                                {checked && <Check size={14} />}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </>
+                    )}
+                    {filteredRefFiles.length > 0 && (
+                      <>
+                        {refCategory === "all" && filteredRefLoom.length > 0 && (
+                          <div className="vl-ref-menu-group">空间文件</div>
+                        )}
+                        {filteredRefFiles.map((opt) => {
+                          const checked = isReferenceSelected(opt);
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="menuitemcheckbox"
+                              aria-checked={checked}
+                              className={`vl-ref-menu-item${checked ? " is-selected" : ""}`}
+                              onClick={() => handleToggleReference(opt)}
+                            >
+                              <span className="vl-ref-menu-ico">
+                                {opt.name.endsWith(".vmap") ? (
+                                  <GitBranch size={13} />
+                                ) : (
+                                  <FileText size={13} />
+                                )}
+                              </span>
+                              <span className="vl-ref-menu-texts">
+                                <span className="vl-ref-menu-title">{opt.name}</span>
+                                <span className="vl-ref-menu-sub">{opt.relativePath}</span>
+                              </span>
+                              <span className="vl-ref-menu-check" aria-hidden="true">
+                                {checked && <Check size={14} />}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+
+              <div className="vl-ref-menu-footer">
+                <button
+                  type="button"
+                  className="vl-ref-footer-btn"
+                  disabled={refAttachments.length === 0}
+                  onClick={handleClearReferences}
+                >
+                  清除引用
+                </button>
+                <button
+                  type="button"
+                  className="vl-ref-footer-btn is-done"
+                  onClick={() => onOpenChange(false)}
+                >
+                  {refAttachments.length > 0 ? `完成（${refAttachments.length} 项）` : "完成"}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export interface ComposerAutocompletePopoverProps {
+  mode: "at" | "slash";
+  mentionOptions: MentionOption[];
+  slashOptions: SlashOption[];
+  highlightIdx: number;
+  onHighlightChange: (idx: number) => void;
+  onSelectMention: (opt: MentionOption) => void;
+  onSelectSlash: (opt: SlashOption) => void;
+}
+
+export function ComposerAutocompletePopover({
+  mode,
+  mentionOptions,
+  slashOptions,
+  highlightIdx,
+  onHighlightChange,
+  onSelectMention,
+  onSelectSlash,
+}: ComposerAutocompletePopoverProps) {
+  return (
+    <div className="composer-popover" role="listbox">
+      <div className="composer-popover-head">
+        {mode === "at"
+          ? "引用空间文件或脉络笔记（↑↓ 选择，Enter 确认）"
+          : "执行 ACP 命令或 Agent Skill（↑↓ 选择，Enter 确认）"}
+      </div>
+      <div className="composer-popover-list">
+        {mode === "at" ? (
+          mentionOptions.length > 0 ? (
+            mentionOptions.map((opt, idx) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`composer-popover-item ${idx === highlightIdx ? "active" : ""}`}
+                onMouseEnter={() => onHighlightChange(idx)}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onSelectMention(opt);
+                }}
+              >
+                <span className="composer-popover-icon">
+                  {opt.kind === "loom_note" ? (
+                    <Layers size={13} />
+                  ) : opt.name.endsWith(".vmap") ? (
+                    <GitBranch size={13} />
+                  ) : (
+                    <FileText size={13} />
+                  )}
+                </span>
+                <span className="composer-popover-texts">
+                  <span className="composer-popover-title">{opt.name}</span>
+                  <span className="composer-popover-sub">{opt.subtitle}</span>
+                </span>
+              </button>
+            ))
+          ) : (
+            <div className="composer-popover-empty">当前空间暂无匹配的文件或脉络文档</div>
+          )
+        ) : slashOptions.length > 0 ? (
+          slashOptions.map((opt, idx) => (
+            <button
+              key={opt.name}
+              type="button"
+              className={`composer-popover-item ${idx === highlightIdx ? "active" : ""}`}
+              onMouseEnter={() => onHighlightChange(idx)}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                onSelectSlash(opt);
+              }}
+            >
+              <span className="composer-popover-icon">
+                <Sparkles size={13} />
+              </span>
+              <span className="composer-popover-texts">
+                <span className="composer-popover-title">/{opt.name}</span>
+                <span className="composer-popover-sub">{opt.description}</span>
+              </span>
+              <span className="composer-popover-tag">
+                {opt.source === "acp" ? "命令" : "Skill"}
+              </span>
+            </button>
+          ))
+        ) : (
+          <div className="composer-popover-empty">当前引擎暂无匹配的技能或命令</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export interface ComposerAddMenuProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onBeforeOpen: () => void;
+  disabled: boolean;
+  buttonClassName: string;
+  iconSize: number;
+  onPickLocalFiles: () => void;
+  onTriggerShortcut: (prefix: "@" | "/") => void;
+}
+
+export function ComposerAddMenu({
+  open,
+  onOpenChange,
+  onBeforeOpen,
+  disabled,
+  buttonClassName,
+  iconSize,
+  onPickLocalFiles,
+  onTriggerShortcut,
+}: ComposerAddMenuProps) {
+  const addRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: PointerEvent) => {
+      if (!addRef.current?.contains(event.target as Node)) onOpenChange(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onOpenChange(false);
+        addRef.current?.querySelector("button")?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open, onOpenChange]);
+
+  return (
+    <div className="composer-add" ref={addRef}>
+      <button
+        type="button"
+        className={buttonClassName}
+        title="添加文件或调用指令"
+        aria-label="添加文件或调用指令"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => {
+          onBeforeOpen();
+          onOpenChange(!open);
+        }}
+      >
+        <Plus size={iconSize} />
+      </button>
+      {open && (
+        <div className="composer-add-menu" role="menu" aria-label="添加内容">
+          <div className="composer-add-section">添加</div>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onOpenChange(false);
+              onPickLocalFiles();
+            }}
+          >
+            <Paperclip size={14} />
+            <span>添加本地文件或图片</span>
+          </button>
+          <div className="composer-add-section">快捷入口</div>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onOpenChange(false);
+              onTriggerShortcut("@");
+            }}
+          >
+            <AtSign size={14} />
+            <span>引用空间文件或脉络</span>
+            <kbd>@</kbd>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onOpenChange(false);
+              onTriggerShortcut("/");
+            }}
+          >
+            <Slash size={14} />
+            <span>选择技能或命令</span>
+            <kbd>/</kbd>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

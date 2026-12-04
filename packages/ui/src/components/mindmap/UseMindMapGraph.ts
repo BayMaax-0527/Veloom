@@ -1,0 +1,471 @@
+import React, { useCallback, useEffect, useMemo } from "react";
+import { useReactFlow, type Edge, type Node } from "@xyflow/react";
+import { buildLocalMediaUrl } from "../../../../shared/src/MediaPortals.js";
+import type { MindMapDocument, MindMapNode, MindMapRef } from "../../../../shared/src/Mindmap.js";
+import type { PickedAttachmentItem } from "../WorkspaceAttachmentPicker.js";
+import { resolveMindMapImageAbsPath } from "./Export.js";
+import {
+  branchColor,
+  branchPath,
+  crossPath,
+  frameBounds,
+  layoutMindMap,
+  pathMidpoint,
+} from "./Layout.js";
+import {
+  getNodeFileRefs,
+  makeId,
+  withNodeFileRefs,
+  type CanvasApi,
+  type InteractionMode,
+  type ModalDialog,
+  type RelationSelection,
+  type TopicNodeData,
+  type WireEdgeData,
+} from "./MindMapTypes.js";
+
+export interface UseMindMapGraphParams {
+  doc: MindMapDocument;
+  filePath: string;
+  projectRoot: string | null;
+  editing: boolean;
+  readFolds: Record<string, boolean>;
+  selected: string[];
+  primaryNode: MindMapNode | null;
+  typing: { id: string; text: string } | null;
+  noteId: string | null;
+  relation: RelationSelection | null;
+  mode: InteractionMode;
+  dialog: ModalDialog;
+  dialogValue: string;
+  selectionRangeRef: React.MutableRefObject<{ start: number; end: number } | null>;
+  noteChangedRef: React.MutableRefObject<boolean>;
+  setSelected: React.Dispatch<React.SetStateAction<string[]>>;
+  setTyping: React.Dispatch<React.SetStateAction<{ id: string; text: string } | null>>;
+  setNoteId: React.Dispatch<React.SetStateAction<string | null>>;
+  setRelation: React.Dispatch<React.SetStateAction<RelationSelection | null>>;
+  setMode: React.Dispatch<React.SetStateAction<InteractionMode>>;
+  setOpenMenu: (menu: string | null) => void;
+  setDialog: React.Dispatch<React.SetStateAction<ModalDialog>>;
+  setDialogValue: (v: string) => void;
+  setDialogError: (v: string) => void;
+  setNotice: (msg: string | null) => void;
+  commitDoc: (next: MindMapDocument, recordHistory?: boolean) => void;
+  updateNode: (base: MindMapDocument, nodeId: string, updater: (n: MindMapNode) => MindMapNode) => MindMapDocument;
+  flushTypingToDoc: () => MindMapDocument;
+  setTypingText: (id: string, text: string) => void;
+  finishTyping: () => void;
+  cancelTyping: () => void;
+  startRename: (id: string) => void;
+  toggleFold: (id: string) => void;
+  changeCaption: (text: string) => void;
+  finishCaption: (cancel: boolean) => void;
+  saveNow: () => Promise<void>;
+  onOpenLocalFile?: (filePath: string) => void;
+  onOpenWebUrl?: (url: string) => void;
+}
+
+export function useMindMapGraph(params: UseMindMapGraphParams) {
+  const {
+    doc,
+    filePath,
+    projectRoot,
+    editing,
+    readFolds,
+    selected,
+    primaryNode,
+    typing,
+    noteId,
+    relation,
+    mode,
+    dialog,
+    dialogValue,
+    selectionRangeRef,
+    noteChangedRef,
+    setSelected,
+    setTyping,
+    setNoteId,
+    setRelation,
+    setMode,
+    setOpenMenu,
+    setDialog,
+    setDialogValue,
+    setDialogError,
+    setNotice,
+    commitDoc,
+    updateNode,
+    flushTypingToDoc,
+    setTypingText,
+    finishTyping,
+    cancelTyping,
+    startRename,
+    toggleFold,
+    changeCaption,
+    finishCaption,
+    saveNow,
+    onOpenLocalFile,
+    onOpenWebUrl,
+  } = params;
+
+  const flow = useReactFlow();
+
+  // Compute exact 5-layout geometry + ReactFlow nodes & custom SVG edges
+  const geometry = useMemo(() => {
+    if (editing || !Object.keys(readFolds).length) return layoutMindMap(doc);
+    const nodes = { ...doc.nodes };
+    for (const [id, collapsed] of Object.entries(readFolds)) {
+      if (nodes[id]) nodes[id] = { ...nodes[id], collapsed };
+    }
+    return layoutMindMap({ ...doc, nodes });
+  }, [doc, editing, readFolds]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void flow.fitView({ padding: 0.2, minZoom: 0.2, maxZoom: 1.15, duration: 160 });
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [doc.layout, filePath, flow]);
+
+  const flowNodes = useMemo<Node<TopicNodeData>[]>(() => {
+    return Array.from(geometry.boxes.values()).map((box) => ({
+      id: box.node.id,
+      type: "topic",
+      position: { x: box.x - box.w / 2, y: box.y - box.h / 2 },
+      width: box.w,
+      height: box.h,
+      initialWidth: box.w,
+      initialHeight: box.h,
+      selected: false,
+      draggable: false,
+      selectable: false,
+      data: { box },
+    }));
+  }, [geometry]);
+
+  const flowEdges = useMemo<Edge<WireEdgeData>[]>(() => {
+    const list: Edge<WireEdgeData>[] = geometry.branches.map((edge) => ({
+      id: `br:${edge.id}`,
+      source: edge.p.node.id,
+      target: edge.b.node.id,
+      type: "wire",
+      data: {
+        path: branchPath(edge, doc.edgeStyle),
+        color: branchColor(doc, edge.b.branch),
+        depth: edge.b.depth,
+        cross: false,
+        relationKind: "branch",
+        relationId: edge.b.node.id,
+        label: edge.b.node.branchLabel,
+      },
+    }));
+
+    for (const l of doc.links) {
+      const a = geometry.boxes.get(l.from);
+      const b = geometry.boxes.get(l.to);
+      if (!a || !b) continue;
+      list.push({
+        id: `lk:${l.id}`,
+        source: l.from,
+        target: l.to,
+        type: "wire",
+        data: {
+          path: crossPath(a, b, doc.edgeStyle),
+          color: "var(--vl-ink-2)",
+          depth: 2,
+          cross: true,
+          relationKind: "link",
+          relationId: l.id,
+          label: l.label,
+        },
+      });
+    }
+    return list;
+  }, [geometry, doc]);
+
+  const handleNodeClick = useCallback(
+    (e: React.MouseEvent, rfNode: Node) => {
+      const id = rfNode.id;
+      setRelation(null);
+      setOpenMenu(null);
+      if (typing && typing.id !== id) finishTyping();
+
+      if (mode?.kind === "link") {
+        if (id === mode.from) {
+          setNotice("请点击另一个不同的节点进行连接。");
+          return;
+        }
+        const exists = doc.links.some(
+          (l) => (l.from === mode.from && l.to === id) || (l.from === id && l.to === mode.from)
+        );
+        if (exists) {
+          setNotice("这两个节点之间已存在跨节点连接线。");
+          return;
+        }
+        commitDoc({
+          ...doc,
+          links: [...doc.links, { id: makeId("link"), from: mode.from, to: id }],
+        });
+        setMode(null);
+        setSelected([id]);
+        setNotice("已创建跨节点连接线（双击连线可加标注，选中按 Delete 可移除）");
+        return;
+      }
+
+      if (e.shiftKey || mode?.kind === "frame") {
+        setSelected((prev) => (prev.includes(id) ? prev.filter((v) => v !== id) : [...prev, id]));
+      } else {
+        setSelected([id]);
+      }
+    },
+    [typing, finishTyping, mode, doc, commitDoc, setMode, setNotice, setOpenMenu, setRelation, setSelected]
+  );
+
+  const handleEdgeClick = useCallback(
+    (e: React.MouseEvent, edge: Edge<WireEdgeData>, editCaption: boolean) => {
+      e.stopPropagation();
+      if (mode || !edge.data || !editing) return;
+      finishTyping();
+      setSelected([]);
+      setOpenMenu(null);
+      const mid = pathMidpoint(edge.data.path);
+      setRelation({
+        kind: edge.data.relationKind,
+        id: edge.data.relationId,
+        point: editCaption ? mid : null,
+      });
+    },
+    [mode, finishTyping, editing, setOpenMenu, setRelation, setSelected]
+  );
+
+  const handleFrameClick = useCallback(
+    (e: React.MouseEvent, frameId: string, editCaption: boolean) => {
+      e.stopPropagation();
+      if (mode || !editing) return;
+      finishTyping();
+      setSelected([]);
+      setOpenMenu(null);
+      const frame = doc.frames.find((f) => f.id === frameId);
+      const b = frame ? frameBounds(frame.ids, geometry.boxes) : null;
+      setRelation({
+        kind: "frame",
+        id: frameId,
+        point: editCaption && b ? { x: b.x + b.w / 2, y: b.y - 20 } : null,
+      });
+    },
+    [mode, finishTyping, doc.frames, geometry.boxes, editing, setOpenMenu, setRelation, setSelected]
+  );
+
+  const canvasApi = useMemo<CanvasApi>(
+    () => ({
+      doc,
+      editing,
+      selected,
+      typing,
+      noteId,
+      relation,
+      mode,
+      recordRange: (start, end) => {
+        if (start !== null && end !== null) {
+          selectionRangeRef.current = { start, end };
+        }
+      },
+      setTypingText,
+      finishTyping,
+      cancelTyping,
+      startRename,
+      toggleFold,
+      openNote: (id) => {
+        finishTyping();
+        noteChangedRef.current = false;
+        setNoteId(id);
+      },
+      closeNote: () => setNoteId(null),
+      changeNote: (id, text) => {
+        commitDoc(
+          updateNode(doc, id, (n) => ({ ...n, note: text || undefined })),
+          !noteChangedRef.current
+        );
+        noteChangedRef.current = true;
+      },
+      changeCaption,
+      finishCaption,
+      resolveImageSrc: (raw) => {
+        if (!raw) return "";
+        if (/^(?:data:|https?:|veloom-media:|blob:)/i.test(raw.trim())) return raw;
+        if (projectRoot) {
+          const absPath = resolveMindMapImageAbsPath(raw, filePath, projectRoot);
+          if (absPath) return buildLocalMediaUrl(projectRoot, absPath);
+        }
+        return raw;
+      },
+      openUrl: (url) => {
+        if (onOpenWebUrl) onOpenWebUrl(url);
+        else void window.veloom.files.openExternalUrl(url);
+      },
+      openFileRef: (n) => {
+        const refs = getNodeFileRefs(n);
+        if (refs.length === 0) return;
+        if (refs.length === 1 && refs[0].kind === "file" && onOpenLocalFile) {
+          const target = refs[0].target.trim();
+          if (target.startsWith("/") && projectRoot && target.startsWith(`${projectRoot.replace(/\/+$/, "")}/`)) {
+            onOpenLocalFile(target);
+            return;
+          }
+          if (!target.startsWith("/") && projectRoot) {
+            const absPath = `${projectRoot.replace(/\/+$/, "")}/${target.replace(/^\.\//, "")}`;
+            onOpenLocalFile(absPath);
+            return;
+          }
+        }
+        setDialog({ kind: "fileView", nodeId: n.id, nodeName: n.label, refs });
+      },
+      saveNow: () => void saveNow(),
+    }),
+    [
+      doc,
+      editing,
+      filePath,
+      projectRoot,
+      selected,
+      typing,
+      noteId,
+      relation,
+      mode,
+      selectionRangeRef,
+      noteChangedRef,
+      setNoteId,
+      setDialog,
+      setTypingText,
+      finishTyping,
+      cancelTyping,
+      startRename,
+      toggleFold,
+      commitDoc,
+      updateNode,
+      changeCaption,
+      finishCaption,
+      onOpenWebUrl,
+      onOpenLocalFile,
+      saveNow,
+    ]
+  );
+
+  const openLinkDialog = useCallback(
+    (kind: "url" | "filePath") => {
+      if (!primaryNode) return;
+      setOpenMenu(null);
+      setDialogError("");
+      setDialogValue(kind === "url" ? primaryNode.url ?? "" : "");
+      setDialog({ kind, nodeId: primaryNode.id });
+    },
+    [primaryNode, setDialog, setDialogError, setDialogValue, setOpenMenu]
+  );
+
+  const toggleNodeFileRef = useCallback(
+    (nodeId: string, ref: MindMapRef) => {
+      const base = flushTypingToDoc();
+      const targetNode = base.nodes[nodeId];
+      if (!targetNode) return;
+      const current = getNodeFileRefs(targetNode);
+      const exists = current.some((r) => r.kind === ref.kind && r.target === ref.target);
+      const next = exists
+        ? current.filter((r) => !(r.kind === ref.kind && r.target === ref.target))
+        : [...current, ref];
+      commitDoc(updateNode(base, nodeId, (n) => withNodeFileRefs(n, next)));
+    },
+    [commitDoc, flushTypingToDoc, updateNode]
+  );
+
+  const addPickedRefsToNode = useCallback(
+    (nodeId: string, items: PickedAttachmentItem[]) => {
+      if (items.length === 0) return;
+      const base = flushTypingToDoc();
+      const targetNode = base.nodes[nodeId];
+      if (!targetNode) return;
+      const current = getNodeFileRefs(targetNode);
+      const added: MindMapRef[] = items.map((item) => ({
+        kind: item.kind,
+        label: item.label,
+        target: item.target,
+      }));
+      commitDoc(updateNode(base, nodeId, (n) => withNodeFileRefs(n, [...current, ...added])));
+      setNotice(`已为节点挂载 ${added.length} 份附件`);
+    },
+    [commitDoc, flushTypingToDoc, setNotice, updateNode]
+  );
+
+  const openSingleRef = useCallback(
+    (ref: MindMapRef) => {
+      if (ref.kind === "url") {
+        if (onOpenWebUrl) onOpenWebUrl(ref.target);
+        else void window.veloom.files.openExternalUrl(ref.target);
+        return;
+      }
+      if (ref.kind === "file") {
+        const target = ref.target.trim();
+        if (onOpenLocalFile && projectRoot && target.startsWith(`${projectRoot.replace(/\/+$/, "")}/`)) {
+          setDialog(null);
+          onOpenLocalFile(target);
+          return;
+        }
+        if (onOpenLocalFile && !target.startsWith("/") && projectRoot) {
+          const absPath = `${projectRoot.replace(/\/+$/, "")}/${target.replace(/^\.\//, "")}`;
+          setDialog(null);
+          onOpenLocalFile(absPath);
+          return;
+        }
+        if (target.startsWith("/") && projectRoot && typeof window.veloom?.files?.revealInFinder === "function") {
+          void window.veloom.files.revealInFinder(target, projectRoot).catch(() => {
+            void navigator.clipboard?.writeText(target);
+            setNotice("已复制文件路径");
+          });
+          return;
+        }
+      }
+      void navigator.clipboard?.writeText(ref.target);
+      setNotice("已复制文件路径");
+    },
+    [onOpenLocalFile, onOpenWebUrl, projectRoot, setDialog, setNotice]
+  );
+
+  const submitUrlOrFileDialog = useCallback(() => {
+    if (!dialog || dialog.kind !== "url") return;
+    const trimmed = dialogValue.trim();
+    if (!trimmed) {
+      setDialogError("请输入有效地址");
+      return;
+    }
+    try {
+      const u = new URL(trimmed);
+      if (!["http:", "https:"].includes(u.protocol)) throw new Error();
+    } catch {
+      setDialogError("请输入以 https:// 或 http:// 开头的网页地址");
+      return;
+    }
+    const base = flushTypingToDoc();
+    commitDoc(
+      updateNode(base, dialog.nodeId, (n) => ({
+        ...n,
+        url: trimmed,
+      }))
+    );
+    setTyping(null);
+    setDialog(null);
+  }, [commitDoc, dialog, dialogValue, flushTypingToDoc, setDialog, setDialogError, setTyping, updateNode]);
+
+  return {
+    flow,
+    geometry,
+    flowNodes,
+    flowEdges,
+    handleNodeClick,
+    handleEdgeClick,
+    handleFrameClick,
+    canvasApi,
+    openLinkDialog,
+    toggleNodeFileRef,
+    addPickedRefsToNode,
+    openSingleRef,
+    submitUrlOrFileDialog,
+  };
+}

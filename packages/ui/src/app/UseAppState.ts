@@ -1,0 +1,526 @@
+import React, { useCallback, useMemo, useRef, useState } from "react";
+import type {
+  CanvasDraftRecord,
+  ConversationOrganization,
+  MessageRecord,
+  ProjectRecord,
+  PromptAttachment,
+  ProviderConfigState,
+  ProviderId,
+  ProviderInfo,
+  ScheduledTaskRecord,
+  SessionRecord,
+} from "../../../shared/src/Types.js";
+import type { ArtifactPreviewRequest, WorkbenchTabs } from "../components/RightWorkbenchPane.js";
+import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
+import type { SettingsSection } from "../components/SettingsView.js";
+import {
+  DEFAULT_ORG,
+  FALLBACK_PROVIDER_LABELS,
+  buildInlineAiStatusMap,
+  estimateConversationTokens,
+  resolveProviderDisplayLabel,
+  type AppNavTab,
+  type InlineAiTaskState,
+  type QuickSourceItem,
+} from "./AppTypes.js";
+import { useAppNavigation } from "./UseAppNavigation.js";
+import { useAppPreferences } from "./UseAppPreferences.js";
+import { useChatActions } from "./UseChatActions.js";
+import { useChatScroll } from "./UseChatScroll.js";
+import { useChatStreamEvents } from "./UseChatStreamEvents.js";
+import { useExtensionsState } from "./UseExtensionsState.js";
+import { useLoomState } from "./UseLoomState.js";
+import { useWorkspaceBootstrap } from "./UseWorkspaceBootstrap.js";
+
+export function useAppState() {
+  const [navTab, selectTab] = useState<AppNavTab>("chat");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
+
+  const togglePalette = useCallback(() => setPaletteOpen((open) => !open), []);
+  const toggleSettings = useCallback(() => setSettingsOpen((open) => !open), []);
+  const prefs = useAppPreferences({ onTogglePalette: togglePalette, onToggleSettings: toggleSettings });
+
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  const [organization, setOrganization] = useState<ConversationOrganization>(DEFAULT_ORG);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<MessageRecord[]>([]);
+  const [sessionToast, setSessionToast] = useState<string | null>(null);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [messageTarget, setMessageTarget] = useState<{ sessionId: string; id: string; query: string } | null>(null);
+  const [drafts, setDrafts] = useState<CanvasDraftRecord[]>([]);
+  const [inlineAiTasksByFile, setInlineAiTasksByFile] = useState<Record<string, InlineAiTaskState>>({});
+
+  const [draftProviderId, setDraftProviderId] = useState<ProviderId>("antigravity");
+  const [draftModelId, setDraftModelId] = useState<string | null>(null);
+  const [draftThoughtLevel, setDraftThoughtLevel] = useState<string | null>(null);
+  const [draftLoomRef, setDraftLoomRef] = useState<boolean>(false);
+  const [providerConfigs, setProviderConfigs] = useState<Partial<Record<ProviderId, ProviderConfigState>>>({});
+  const [loadingConfig, setLoadingConfig] = useState(false);
+
+  const [input, setInput] = useState("");
+  const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
+  const [quickInput, setQuickInput] = useState("");
+  const [quickAttachments, setQuickAttachments] = useState<PromptAttachment[]>([]);
+  const [quickSources, setQuickSources] = useState<QuickSourceItem[]>([]);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickShowTranscript, setQuickShowTranscript] = useState(false);
+  const [quickPinned, setQuickPinned] = useState(false);
+  const [previewMessageImage, setPreviewMessageImage] = useState<{ src: string; alt: string } | null>(null);
+
+  const [scheduleView, setScheduleView] = useState<ScheduleSidebarView>("all");
+  const [scheduleTasks, setScheduleTasks] = useState<ScheduledTaskRecord[]>([]);
+  const [selectedScheduleTaskId, setSelectedScheduleTaskId] = useState<string | null>(null);
+  const [scheduleCreateSignal, setScheduleCreateSignal] = useState(0);
+
+  const [showRightPane, setShowRightPane] = useState(false);
+  const [requestedFilePath, setRequestedFilePath] = useState<string | null>(null);
+  const [requestedFileLine, setRequestedFileLine] = useState<number | null>(null);
+  const [requestedWebUrl, setRequestedWebUrl] = useState<string | null>(null);
+  const [requestedArtifact, setRequestedArtifact] = useState<ArtifactPreviewRequest | null>(null);
+
+  const rightTabsByProject = useRef(new Map<string, WorkbenchTabs>());
+  const pendingJumpSessionIdRef = useRef<string | null>(null);
+  const activeSessionRef = useRef<string | null>(null);
+  activeSessionRef.current = activeSessionId;
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
+
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === activeProjectId) ?? null,
+    [projects, activeProjectId]
+  );
+  const activeProjectPath = activeProject?.path;
+  const activeProjectPathRef = useRef(activeProjectPath);
+  activeProjectPathRef.current = activeProjectPath;
+
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) ?? null,
+    [sessions, activeSessionId]
+  );
+  const currentProviderId: ProviderId = activeSession?.providerId ?? draftProviderId;
+  const currentModelId: string | null = activeSession ? activeSession.modelId : draftModelId;
+  const currentThoughtLevel: string | null = activeSession ? activeSession.thoughtLevel : draftThoughtLevel;
+  const currentProviderConfig = providerConfigs[currentProviderId] ?? null;
+
+  const flashSessionToast = useCallback((msg: string) => {
+    setSessionToast(msg);
+    window.setTimeout(() => {
+      setSessionToast((cur) => (cur === msg ? null : cur));
+    }, 3000);
+  }, []);
+
+  const refreshDrafts = useCallback(async () => {
+    const root = activeProjectPathRef.current;
+    if (!root) return;
+    const list = await window.veloom.files.listDrafts(root);
+    if (activeProjectPathRef.current === root) setDrafts(list);
+  }, []);
+
+  const ext = useExtensionsState({ activeProjectPath, activeProjectPathRef, navTab });
+
+  const recordVisitRef = useRef<() => void>(() => {});
+  const navigateRef = useRef<(tab: AppNavTab) => void>(() => {});
+
+  const handleSelectChatWithPrompt = useCallback((promptText: string) => {
+    setInput(promptText);
+    navigateRef.current("chat");
+  }, []);
+
+  const loom = useLoomState({
+    activeProjectId,
+    navTab,
+    plugins: ext.plugins,
+    recordVisitRef,
+    onSelectChatWithPrompt: handleSelectChatWithPrompt,
+    setSessionToast,
+  });
+
+  const stream = useChatStreamEvents({
+    activeProjectId,
+    activeProjectPathRef,
+    activeSessionRef,
+    searchQueryRef,
+    navigateRef,
+    refreshDrafts,
+    refreshLoomOverview: loom.refreshLoomOverview,
+    reloadExtensions: ext.reloadExtensions,
+    setDrafts,
+    setShowRightPane,
+    setSystemTheme: prefs.setSystemTheme,
+    setProviderConfigs,
+    setSessions,
+    setMessages,
+    setRequestedWebUrl,
+    setPluginAuthProbes: ext.setPluginAuthProbes,
+    setInlineAiTasksByFile,
+    setErrorText,
+  });
+
+  const activeLiveTurn = activeSessionId ? stream.liveTurns[activeSessionId] ?? null : null;
+  const isStreaming = activeLiveTurn !== null;
+  const streamingSessionId = useMemo(() => Object.keys(stream.liveTurns)[0] ?? null, [stream.liveTurns]);
+  const pendingPermission = activeSessionId ? stream.pendingPermissionsBySession[activeSessionId] ?? null : null;
+  const activeUsage = activeSessionId ? stream.sessionUsages[activeSessionId] ?? null : null;
+
+  const nav = useAppNavigation({
+    navTab,
+    selectTab,
+    projects,
+    activeProject,
+    activeProjectId,
+    activeSessionId,
+    setActiveSessionId,
+    setMessages,
+    setErrorText,
+    setSessionToast,
+    setMessageTarget,
+    activeLoomProfileId: loom.activeLoomProfile?.id ?? null,
+    loomSelectedFile: loom.loomSelectedFile,
+    confirmDiscardLoomDirty: loom.confirmDiscardLoomDirty,
+    handleSelectLoom: loom.handleSelectLoom,
+    openLoomFile: loom.openLoomFile,
+    scheduleView,
+    setScheduleView,
+    selectedScheduleTaskId,
+    setSelectedScheduleTaskId,
+    catalog: ext.catalog,
+    marketplaceQuery: ext.marketplace.query,
+    showRightPane,
+    setShowRightPane,
+    setRequestedFilePath,
+    setRequestedWebUrl,
+    input,
+    setInput,
+    attachments,
+    setAttachments,
+    quickInput,
+    setQuickInput,
+    quickAttachments,
+    setQuickAttachments,
+    quickSources,
+    setQuickSources,
+    quickOpen,
+    setQuickOpen,
+    quickShowTranscript,
+    setQuickShowTranscript,
+    quickPinned,
+    setQuickPinned,
+    setInlineAiTasksByFile,
+    flashSessionToast,
+  });
+
+  recordVisitRef.current = nav.recordVisit;
+  navigateRef.current = nav.setNavTab;
+
+  const scroll = useChatScroll({
+    navTab,
+    activeSessionId,
+    messages,
+    activeLiveTurn,
+    pendingPermission,
+    isStreaming,
+    messageTarget,
+    setMessageTarget,
+  });
+
+  useWorkspaceBootstrap({
+    activeProjectId,
+    activeProjectPath,
+    searchQuery,
+    activeSessionId,
+    activeSessionRef,
+    pendingJumpSessionIdRef,
+    stickToBottomRef: scroll.stickToBottomRef,
+    providers,
+    currentProviderId,
+    refreshDrafts,
+    setPreferences: prefs.setPreferences,
+    setProviders,
+    setDraftProviderId,
+    setDraftModelId,
+    setDraftThoughtLevel,
+    setProjects,
+    setLoomRegistry: loom.setLoomRegistry,
+    setActiveProjectId,
+    setScheduleTasks,
+    setSelectedScheduleTaskId,
+    setDrafts,
+    setErrorText,
+    setProviderConfigs,
+    setLoadingConfig,
+    setSessions,
+    setOrganization,
+    setActiveSessionId,
+    setMessages,
+    setShowJumpBottom: scroll.setShowJumpBottom,
+  });
+
+  const actions = useChatActions({
+    navTab,
+    preferences: prefs.preferences,
+    providers,
+    setProviders,
+    activeProject,
+    activeProjectId,
+    activeProjectPathRef,
+    displayedProjectId: nav.displayedProjectId,
+    setProjects,
+    setActiveProjectId,
+    sessions,
+    setSessions,
+    activeSessionId,
+    setActiveSessionId,
+    activeSessionRef,
+    searchQuery,
+    setSearchQuery,
+    pendingJumpSessionIdRef,
+    setMessages,
+    currentProviderId,
+    currentModelId,
+    currentThoughtLevel,
+    draftProviderId,
+    setDraftProviderId,
+    draftModelId,
+    setDraftModelId,
+    draftThoughtLevel,
+    setDraftThoughtLevel,
+    draftLoomRef,
+    setDraftLoomRef,
+    setProviderConfigs,
+    setLoadingConfig,
+    isStreaming,
+    input,
+    setInput,
+    attachments,
+    setAttachments,
+    quickInput,
+    setQuickInput,
+    quickAttachments,
+    setQuickAttachments,
+    quickSources,
+    setQuickSources,
+    quickPrompt: nav.quickPrompt,
+    setQuickOpen,
+    setQuickShowTranscript,
+    setQuickPinned,
+    inlineAiTasksByFile,
+    setInlineAiTasksByFile,
+    pendingPermission,
+    setPendingPermissionsBySession: stream.setPendingPermissionsBySession,
+    setDrafts,
+    setErrorText,
+    setSessionToast,
+    setMessageTarget,
+    setShowJumpBottom: scroll.setShowJumpBottom,
+    stickToBottomRef: scroll.stickToBottomRef,
+    setShowRightPane,
+    setRequestedFilePath,
+    setNavTab: nav.setNavTab,
+    recordVisit: nav.recordVisit,
+    openSpaceFile: nav.openSpaceFile,
+    handleSelectLoomFile: loom.handleSelectLoomFile,
+    setLoomSelectedDocId: loom.setLoomSelectedDocId,
+    setLoomHighlightedAnchorId: loom.setLoomHighlightedAnchorId,
+    setLoomSubView: loom.setLoomSubView,
+    rightTabsByProject,
+    spacesByProject: nav.spacesByProject,
+    composerByProject: nav.composerByProject,
+  });
+
+  const handleOpenLocalFile = useCallback(
+    (filePath: string, line?: number) => {
+      nav.setNavTab("chat");
+      setShowRightPane(true);
+      setRequestedFilePath(filePath);
+      setRequestedFileLine(line ?? null);
+    },
+    [nav.setNavTab]
+  );
+
+  const handleOpenWebUrl = useCallback(
+    (url: string) => {
+      nav.setNavTab("chat");
+      setShowRightPane(true);
+      setRequestedWebUrl(url);
+    },
+    [nav.setNavTab]
+  );
+
+  const handlePreviewArtifact = useCallback(
+    (lang: "html" | "svg", code: string) => {
+      nav.setNavTab("chat");
+      setShowRightPane(true);
+      setRequestedArtifact({ lang, code, seq: Date.now() });
+    },
+    [nav.setNavTab]
+  );
+
+  const handleOpenArtifactInSpace = useCallback(
+    (relOrAbsPath: string) => {
+      if (!activeProject || !relOrAbsPath.trim()) return;
+      const trimmed = relOrAbsPath.trim();
+      const absPath = trimmed.startsWith("/")
+        ? trimmed
+        : `${activeProject.path.replace(/\/$/, "")}/${trimmed.replace(/^\/+/, "")}`;
+      nav.openSpaceFile(absPath);
+    },
+    [activeProject, nav.openSpaceFile]
+  );
+
+  const saveRightTabs = useCallback(
+    (state: WorkbenchTabs) => {
+      if (activeProjectId) rightTabsByProject.current.set(activeProjectId, state);
+    },
+    [activeProjectId]
+  );
+
+  const estimatedContextTokens = useMemo(
+    () => estimateConversationTokens(messages, activeUsage),
+    [activeUsage, messages]
+  );
+
+  const thisProjectDrafts = useMemo(
+    () =>
+      drafts.filter(
+        (draft) =>
+          draft.status === "pending" &&
+          activeProjectPath &&
+          (draft.projectRoot
+            ? draft.projectRoot === activeProjectPath
+            : draft.filePath?.startsWith(activeProjectPath.replace(/\/$/, "") + "/"))
+      ),
+    [drafts, activeProjectPath]
+  );
+
+  const inlineAiStatusByFile = useMemo(
+    () => buildInlineAiStatusMap(thisProjectDrafts, inlineAiTasksByFile, stream.liveTurns),
+    [thisProjectDrafts, inlineAiTasksByFile, stream.liveTurns]
+  );
+
+  const hasAnyInlineAiRunning = useMemo(
+    () => Object.values(inlineAiStatusByFile).some((s) => s.phase === "running"),
+    [inlineAiStatusByFile]
+  );
+
+  const activeEngineLabel = useMemo(() => {
+    const matched = providers.find((p) => p.id === currentProviderId);
+    return matched?.label ?? FALLBACK_PROVIDER_LABELS[currentProviderId] ?? currentProviderId;
+  }, [providers, currentProviderId]);
+
+  const getProviderLabel = useCallback(
+    (providerId: ProviderId | null | undefined) => resolveProviderDisplayLabel(providers, providerId),
+    [providers]
+  );
+
+  const shellStyle = {
+    "--vl-sidebar-width": `${nav.columns.left}px`,
+    "--vl-right-width": nav.rightbarDocked || nav.quickDocked ? `${nav.columns.right}px` : "0px",
+  } as React.CSSProperties;
+
+  return {
+    navTab,
+    paletteOpen,
+    setPaletteOpen,
+    settingsOpen,
+    setSettingsOpen,
+    settingsSection,
+    setSettingsSection,
+    prefs,
+    ext,
+    loom,
+    stream,
+    nav,
+    scroll,
+    actions,
+    providers,
+    projects,
+    activeProject,
+    activeProjectId,
+    setActiveProjectId,
+    sessions,
+    setSessions,
+    organization,
+    setOrganization,
+    searchQuery,
+    setSearchQuery,
+    activeSession,
+    activeSessionId,
+    setActiveSessionId,
+    activeSessionRef,
+    messages,
+    setMessages,
+    sessionToast,
+    errorText,
+    setErrorText,
+    messageTarget,
+    setMessageTarget,
+    drafts,
+    thisProjectDrafts,
+    refreshDrafts,
+    inlineAiStatusByFile,
+    hasAnyInlineAiRunning,
+    currentProviderId,
+    currentModelId,
+    currentThoughtLevel,
+    currentProviderConfig,
+    draftLoomRef,
+    loadingConfig,
+    activeEngineLabel,
+    activeLiveTurn,
+    isStreaming,
+    streamingSessionId,
+    pendingPermission,
+    activeUsage,
+    estimatedContextTokens,
+    input,
+    setInput,
+    attachments,
+    setAttachments,
+    quickInput,
+    setQuickInput,
+    quickAttachments,
+    setQuickAttachments,
+    quickSources,
+    setQuickSources,
+    setQuickOpen,
+    setQuickShowTranscript,
+    setQuickPinned,
+    previewMessageImage,
+    setPreviewMessageImage,
+    scheduleView,
+    setScheduleView,
+    scheduleTasks,
+    setScheduleTasks,
+    selectedScheduleTaskId,
+    setSelectedScheduleTaskId,
+    scheduleCreateSignal,
+    setScheduleCreateSignal,
+    showRightPane,
+    setShowRightPane,
+    requestedFilePath,
+    setRequestedFilePath,
+    requestedFileLine,
+    setRequestedFileLine,
+    requestedWebUrl,
+    setRequestedWebUrl,
+    requestedArtifact,
+    setRequestedArtifact,
+    rightTabsByProject,
+    saveRightTabs,
+    handleOpenLocalFile,
+    handleOpenWebUrl,
+    handlePreviewArtifact,
+    handleOpenArtifactInSpace,
+    getProviderLabel,
+    shellStyle,
+  };
+}
+
+export type AppState = ReturnType<typeof useAppState>;

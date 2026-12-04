@@ -1,22 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
-  ChevronDown,
-  ChevronUp,
   Compass,
-  Eye,
   FolderInput,
   FolderOpen,
-  Lock,
-  Pencil,
-  Plus,
   RefreshCw,
-  Save,
-  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
-  Trash2,
-  UserCheck,
   Wand2,
 } from "lucide-react";
 import type {
@@ -27,9 +17,13 @@ import type {
   ProjectRecord,
   VeloomApi,
 } from "../../../shared/src/Types.js";
-import { LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD, LOOM_MAX_DOC_CHARS } from "../../../shared/src/Types.js";
+import { LOOM_MAX_DOC_CHARS } from "../../../shared/src/Types.js";
 import { LoomStarMapCanvas } from "./LoomStarMapCanvas.js";
-import { MarkdownView } from "./MarkdownView.js";
+import {
+  LoomWorkbenchV2SituationPanel,
+  type LoomExternalSourceCandidate,
+} from "./LoomWorkbenchV2SituationPanel.js";
+import { LoomWorkbenchV2DocDetail } from "./LoomWorkbenchV2DocDetail.js";
 
 export type LoomSubView = "graph" | "situation" | "docs";
 export type LoomWorkspaceSnapshot = Awaited<ReturnType<VeloomApi["loom2"]["getWorkspaceState"]>>;
@@ -50,36 +44,6 @@ const ROLE_LABEL: Record<LoomDocRole, string> = {
   case: "案例与复盘",
   playbook: "方法与套路",
 };
-
-const FEEDBACK_KIND_LABEL: Record<string, string> = {
-  draft_diff: "改稿调整",
-  plan_diff: "方案微调",
-  zero_edit_accept: "直接采纳",
-  decision: "拍板决定",
-  dismiss: "忽略事项",
-  rejection: "推演纠偏",
-  human_edit: "文档修订",
-};
-
-function formatRuleScope(value: string): string {
-  const clean = value.trim();
-  if (!clean || clean.toLowerCase() === "all") return "全部";
-  return clean;
-}
-
-function stripLeadingDuplicateHeading(body: string, title: string): string {
-  const normalizedTitle = title.trim();
-  if (!normalizedTitle) return body;
-  const lines = body.replace(/^\uFEFF/, "").split(/\r?\n/);
-  let firstIdx = 0;
-  while (firstIdx < lines.length && lines[firstIdx].trim() === "") firstIdx++;
-  const firstLine = lines[firstIdx]?.trim() ?? "";
-  const headingMatch = firstLine.match(/^#\s+(.+?)\s*#*$/);
-  if (headingMatch && headingMatch[1].trim() === normalizedTitle) {
-    return lines.slice(firstIdx + 1).join("\n").replace(/^\s+/, "");
-  }
-  return body;
-}
 
 function formatDate(iso: string | null | undefined): string {
   if (!iso) return "—";
@@ -335,13 +299,7 @@ export function LoomWorkbenchV2View({
     const existingById = new Map<string, LoomExternalSourceConfig>();
     for (const s of snapshot.externalSources) existingById.set(s.sourceId, s);
 
-    const list: Array<{
-      sourceId: string;
-      pluginId: string;
-      displayName: string;
-      sourceType: "mcp" | "cli";
-      saved: LoomExternalSourceConfig | null;
-    }> = [];
+    const list: LoomExternalSourceCandidate[] = [];
 
     for (const p of snapshot.availablePlugins) {
       const sourceId = `plugin:${p.pluginId}`;
@@ -630,653 +588,110 @@ export function LoomWorkbenchV2View({
 
       {/* Sub-view 2: Self Anchor, Rules & Space Read-Only Sources */}
       {subView === "situation" && (
-        <div className="lv2-scroll-body">
-          <div className="lv2-center-column">
-            {/* Singleton Self Anchor */}
-            <form className="lv2-card" onSubmit={handleSaveSelf}>
-              <div className="lv2-card-title">
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <UserCheck size={15} />
-                  本空间自我定位与目标
-                </span>
-                <button type="submit" className="lv2-btn sm primary" disabled={busy}>
-                  <Save size={13} />
-                  保存定位
-                </button>
-              </div>
-              <p style={{ margin: 0, fontSize: 12.5, color: "var(--vl-muted)", lineHeight: 1.5 }}>
-                用于帮助 AI 准确区分「哪些发言与拍板来自你本人」，并据此站在你的岗位目标与决策倾向上起草内容。
-              </p>
-              <div className="lv2-form-grid">
-                <label className="lv2-field">
-                  <span>你的称呼</span>
-                  <input
-                    className="lv2-input"
-                    placeholder="例如：张明"
-                    value={ownerName}
-                    onChange={(e) => setOwnerName(e.target.value)}
-                  />
-                </label>
-                <label className="lv2-field">
-                  <span>本空间身份标识（账号/工号/邮箱）</span>
-                  <input
-                    className="lv2-input"
-                    placeholder="例如：zhangming@company.com"
-                    value={ownerPrincipal}
-                    onChange={(e) => setOwnerPrincipal(e.target.value)}
-                  />
-                </label>
-                <label className="lv2-field full">
-                  <span>常见别名或群昵称（逗号分隔）</span>
-                  <input
-                    className="lv2-input"
-                    placeholder="例如：明哥, Ming, ZM"
-                    value={ownerAliases}
-                    onChange={(e) => setOwnerAliases(e.target.value)}
-                  />
-                </label>
-                <label className="lv2-field">
-                  <span>在本空间的角色</span>
-                  <input
-                    className="lv2-input"
-                    placeholder="例如：产品负责人 / 技术架构师"
-                    value={selfRole}
-                    onChange={(e) => setSelfRole(e.target.value)}
-                  />
-                </label>
-                <label className="lv2-field">
-                  <span>阶段核心目标</span>
-                  <input
-                    className="lv2-input"
-                    placeholder="例如：守住 Q3 交付节点与关键客户体验"
-                    value={selfGoal}
-                    onChange={(e) => setSelfGoal(e.target.value)}
-                  />
-                </label>
-                <label className="lv2-field full">
-                  <span>决策偏好与沟通口径</span>
-                  <input
-                    className="lv2-input"
-                    placeholder="例如：对高层先给结论再给数据；对跨团队风险提前暴露不粉饰"
-                    value={selfBias}
-                    onChange={(e) => setSelfBias(e.target.value)}
-                  />
-                </label>
-              </div>
-            </form>
-
-            {/* Rules: Human Authored (Immutable) vs AI Learned */}
-            <section className="lv2-card">
-              <div className="lv2-card-title">
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <ShieldCheck size={15} />
-                  规则与经验（仅「亲定规则」永远不可被 AI 改写）
-                </span>
-                <button
-                  type="button"
-                  className="lv2-btn sm"
-                  onClick={() => setShowAddRule((v) => !v)}
-                >
-                  <Plus size={13} />
-                  添加亲定规则
-                </button>
-              </div>
-
-              {showAddRule && (
-                <form className="lv2-thought-block" style={{ gap: 10 }} onSubmit={handleCreateHumanRule}>
-                  <div className="lv2-form-grid">
-                    <label className="lv2-field">
-                      <span>约束强度</span>
-                      <select
-                        className="lv2-input"
-                        value={ruleStrength}
-                        onChange={(e) => setRuleStrength(e.target.value as LoomRuleStrength)}
-                      >
-                        <option value="hard">硬红线（必须严格遵守）</option>
-                        <option value="soft">软偏好（优先参考）</option>
-                      </select>
-                    </label>
-                    <label className="lv2-field">
-                      <span>适用对象</span>
-                      <input
-                        className="lv2-input"
-                        placeholder="all / 客户 / 研发团队 / 老板"
-                        value={ruleAudience}
-                        onChange={(e) => setRuleAudience(e.target.value)}
-                      />
-                    </label>
-                    <label className="lv2-field">
-                      <span>适用渠道</span>
-                      <input
-                        className="lv2-input"
-                        placeholder="all / 群聊 / 邮件 / 文档"
-                        value={ruleChannel}
-                        onChange={(e) => setRuleChannel(e.target.value)}
-                      />
-                    </label>
-                    <label className="lv2-field">
-                      <span>文稿或事项类型</span>
-                      <input
-                        className="lv2-input"
-                        placeholder="all / 决策 / 汇报 / 通知"
-                        value={ruleDocKind}
-                        onChange={(e) => setRuleDocKind(e.target.value)}
-                      />
-                    </label>
-                    <label className="lv2-field full">
-                      <span>规则陈述</span>
-                      <input
-                        className="lv2-input"
-                        placeholder="例如：发给外部客户的进度邮件中，严禁直接暴露内部尚未定稿的排期细节"
-                        value={ruleStatement}
-                        onChange={(e) => setRuleStatement(e.target.value)}
-                      />
-                    </label>
-                  </div>
-                  <div className="lv2-action-group" style={{ justifyContent: "flex-end" }}>
-                    <button type="button" className="lv2-btn sm" onClick={() => setShowAddRule(false)}>
-                      取消
-                    </button>
-                    <button type="submit" className="lv2-btn sm primary" disabled={busy}>
-                      保存亲定规则
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {/* Human-authored rules */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <span style={{ fontSize: 12, fontWeight: 600, color: "var(--vl-ink-2)" }}>
-                  亲定规则（{humanRules.length}）
-                </span>
-                {humanRules.length === 0 ? (
-                  <span style={{ fontSize: 12.5, color: "var(--vl-muted)" }}>
-                    尚未设置亲定规则。点击右上角「添加亲定规则」即可锁定不可逾越的沟通或决策红线。
-                  </span>
-                ) : (
-                  humanRules.map((rule) => (
-                    <div key={rule.ruleId} className={`lv2-rule-item${rule.enabled ? "" : " is-disabled"}`}>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                        <div className="lv2-chip-row">
-                          <span className="lv2-badge tone-warn">
-                            <Lock size={10} />
-                            亲定不可改
-                          </span>
-                          <span className="lv2-badge">{rule.strength === "hard" ? "硬红线" : "软偏好"}</span>
-                          <span className="lv2-badge">对象：{formatRuleScope(rule.audience)}</span>
-                          <span className="lv2-badge">渠道：{formatRuleScope(rule.channel)}</span>
-                        </div>
-                        <button
-                          type="button"
-                          className="lv2-btn sm"
-                          disabled={busy}
-                          onClick={() =>
-                            void withBusy(async () => {
-                              await window.veloom.loom2.toggleRule(project.id, rule.ruleId, !rule.enabled);
-                            })
-                          }
-                        >
-                          {rule.enabled ? "停用" : "启用"}
-                        </button>
-                      </div>
-                      <div style={{ fontSize: 13, lineHeight: 1.55 }}>{rule.statement}</div>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              {/* AI-learned rules */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6 }}>
-                <span style={{ fontSize: 12, fontWeight: 600, color: "var(--vl-ink-2)" }}>
-                  AI 从近期审阅中归纳的偏好（{aiRules.length}）
-                </span>
-                {aiRules.length === 0 ? (
-                  <span style={{ fontSize: 12.5, color: "var(--vl-muted)" }}>
-                    暂无 AI 归纳偏好（当同场景审阅样本累积达到阈值时会自动提炼供你把关）。
-                  </span>
-                ) : (
-                  aiRules.map((rule) => (
-                    <div key={rule.ruleId} className={`lv2-rule-item${rule.enabled ? "" : " is-disabled"}`}>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                        <div className="lv2-chip-row">
-                          <span className="lv2-badge tone-blue">AI 归纳 · {rule.observationCount} 次样本</span>
-                          <span className="lv2-badge">对象：{formatRuleScope(rule.audience)}</span>
-                          <span className="lv2-badge">渠道：{formatRuleScope(rule.channel)}</span>
-                        </div>
-                        <div className="lv2-action-group">
-                          <button
-                            type="button"
-                            className="lv2-btn sm"
-                            disabled={busy}
-                            onClick={() =>
-                              void withBusy(async () => {
-                                await window.veloom.loom2.setHumanRule(project.id, {
-                                  strength: rule.strength,
-                                  audience: rule.audience,
-                                  channel: rule.channel,
-                                  docKind: rule.docKind,
-                                  statement: rule.statement,
-                                  enabled: true,
-                                });
-                                setNotice("已将该条 AI 归纳经验升格为亲定规则。");
-                              })
-                            }
-                          >
-                            升格为亲定
-                          </button>
-                          <button
-                            type="button"
-                            className="lv2-btn sm"
-                            disabled={busy}
-                            onClick={() =>
-                              void withBusy(async () => {
-                                await window.veloom.loom2.toggleRule(project.id, rule.ruleId, !rule.enabled);
-                              })
-                            }
-                          >
-                            {rule.enabled ? "停用" : "启用"}
-                          </button>
-                          <button
-                            type="button"
-                            className="lv2-btn sm danger"
-                            disabled={busy}
-                            onClick={() =>
-                              void withBusy(async () => {
-                                await window.veloom.loom2.suppressRule(project.id, rule.ruleId);
-                              })
-                            }
-                          >
-                            永不提示
-                          </button>
-                        </div>
-                      </div>
-                      <div style={{ fontSize: 13, lineHeight: 1.55 }}>{rule.statement}</div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </section>
-
-            {/* Space Inbound Read-Only Sources (100% generic plugin/MCP driven) */}
-            <section className="lv2-card">
-              <div className="lv2-card-title">
-                <span>本空间输入源（全自动内置 + 外部只读插件勾选）</span>
-              </div>
-
-              <div className="lv2-callout">
-                <div className="lv2-callout-body">
-                  <strong>内置零配置输入源（已自动启用）</strong>
-                  <span>
-                    1. 本空间中开启「脉络引用」的对话窗口（会话静默或切换后自动沉淀对话记录，衍生文件留在本空间、仅提炼摘要入脉络）；
-                  </span>
-                  <span>
-                    2. 本空间本地文档与脑图（支持 Markdown、脑图、PDF、Word、Excel、PPT 文本增量提取，自动跳过图片与视频）。
-                  </span>
-                </div>
-              </div>
-
-              {externalSourceCandidates.length === 0 ? (
-                <p style={{ margin: 0, fontSize: 12.5, color: "var(--vl-muted)" }}>
-                  当前未启用其他外部插件或 MCP 服务。你可以在左侧「插件」市场安装并启用连接器后，回到此处单独勾选只读读取范围。
-                </p>
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  {externalSourceCandidates.map((cand) => {
-                    const draft = sourceDrafts[cand.sourceId] ?? {
-                      enabled: cand.saved?.enabled ?? false,
-                      scopeInstruction: cand.saved?.scopeInstruction ?? "",
-                    };
-                    return (
-                      <div key={cand.sourceId} className="lv2-rule-item">
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                          <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13 }}>
-                            <input
-                              type="checkbox"
-                              checked={draft.enabled}
-                              onChange={(e) =>
-                                setSourceDrafts((prev) => ({
-                                  ...prev,
-                                  [cand.sourceId]: { ...draft, enabled: e.target.checked },
-                                }))
-                              }
-                            />
-                            <strong>{cand.displayName}</strong>
-                            <span className="lv2-badge">{cand.sourceType === "mcp" ? "MCP 只读" : "CLI 只读"}</span>
-                          </label>
-                          <button
-                            type="button"
-                            className="lv2-btn sm"
-                            disabled={busy}
-                            onClick={() => handleSaveExternalSource(cand)}
-                          >
-                            保存配置
-                          </button>
-                        </div>
-                        <input
-                          className="lv2-input"
-                          placeholder="用自然语言说明读取范围（仅只读），例如：只关注核心项目群的决议和待办更新"
-                          value={draft.scopeInstruction}
-                          onChange={(e) =>
-                            setSourceDrafts((prev) => ({
-                              ...prev,
-                              [cand.sourceId]: { ...draft, scopeInstruction: e.target.value },
-                            }))
-                          }
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* Recent Few-Shot Feedback Ledger */}
-            <details className="lv2-card">
-              <summary style={{ cursor: "pointer", fontSize: 13.5, fontWeight: 600 }}>
-                近期审阅反馈台账（最近 {snapshot?.feedbackLedger.length ?? 0} 条）
-              </summary>
-              {(snapshot?.feedbackLedger.length ?? 0) === 0 ? (
-                <p style={{ margin: "8px 0 0", fontSize: 12.5, color: "var(--vl-muted)" }}>
-                  暂无审阅反馈记录。你在「待办」中的拍板、改稿授权、忽略与纠偏会自动记录在此。
-                </p>
-              ) : (
-                <table className="lv2-mini-table" style={{ marginTop: 8 }}>
-                  <thead>
-                    <tr>
-                      <th>时间</th>
-                      <th>类型</th>
-                      <th>反馈摘要</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {snapshot!.feedbackLedger.map((entry) => (
-                      <tr key={entry.feedbackId}>
-                        <td style={{ whiteSpace: "nowrap", color: "var(--vl-muted)" }}>{formatDate(entry.createdAt)}</td>
-                        <td style={{ whiteSpace: "nowrap" }}>
-                          <span className="lv2-badge">{FEEDBACK_KIND_LABEL[entry.kind] ?? entry.kind}</span>
-                          {entry.factOnly && (
-                            <span className="lv2-badge" style={{ marginLeft: 4 }}>
-                              仅事实调整
-                            </span>
-                          )}
-                        </td>
-                        <td>{entry.summary}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </details>
-          </div>
-        </div>
+        <LoomWorkbenchV2SituationPanel
+          busy={busy}
+          ownerName={ownerName}
+          onOwnerNameChange={setOwnerName}
+          ownerPrincipal={ownerPrincipal}
+          onOwnerPrincipalChange={setOwnerPrincipal}
+          ownerAliases={ownerAliases}
+          onOwnerAliasesChange={setOwnerAliases}
+          selfRole={selfRole}
+          onSelfRoleChange={setSelfRole}
+          selfGoal={selfGoal}
+          onSelfGoalChange={setSelfGoal}
+          selfBias={selfBias}
+          onSelfBiasChange={setSelfBias}
+          onSaveSelf={handleSaveSelf}
+          showAddRule={showAddRule}
+          onShowAddRuleChange={setShowAddRule}
+          ruleStrength={ruleStrength}
+          onRuleStrengthChange={setRuleStrength}
+          ruleAudience={ruleAudience}
+          onRuleAudienceChange={setRuleAudience}
+          ruleChannel={ruleChannel}
+          onRuleChannelChange={setRuleChannel}
+          ruleDocKind={ruleDocKind}
+          onRuleDocKindChange={setRuleDocKind}
+          ruleStatement={ruleStatement}
+          onRuleStatementChange={setRuleStatement}
+          onCreateHumanRule={handleCreateHumanRule}
+          humanRules={humanRules}
+          aiRules={aiRules}
+          onToggleRule={(ruleId, enabled) =>
+            void withBusy(async () => {
+              await window.veloom.loom2.toggleRule(project.id, ruleId, enabled);
+            })
+          }
+          onPromoteAiRule={(rule) =>
+            void withBusy(async () => {
+              await window.veloom.loom2.setHumanRule(project.id, {
+                strength: rule.strength,
+                audience: rule.audience,
+                channel: rule.channel,
+                docKind: rule.docKind,
+                statement: rule.statement,
+                enabled: true,
+              });
+              setNotice("已将该条 AI 归纳经验升格为亲定规则。");
+            })
+          }
+          onSuppressRule={(ruleId) =>
+            void withBusy(async () => {
+              await window.veloom.loom2.suppressRule(project.id, ruleId);
+            })
+          }
+          externalSourceCandidates={externalSourceCandidates}
+          sourceDrafts={sourceDrafts}
+          onSourceDraftChange={(sourceId, next) =>
+            setSourceDrafts((prev) => ({
+              ...prev,
+              [sourceId]: next,
+            }))
+          }
+          onSaveExternalSource={handleSaveExternalSource}
+          feedbackLedger={snapshot?.feedbackLedger ?? []}
+          formatDate={formatDate}
+        />
       )}
 
       {/* Selected Doc Viewer & Editor (opened directly from left sidebar doc list or Star Map) */}
       {subView === "docs" && activeDoc && (
-        <div className="lv2-scroll-body">
-          <div className="lv2-center-column">
-            <section className="lv2-card">
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-                  <div className="lv2-chip-row" style={{ alignItems: "center" }}>
-                    <span className="lv2-badge tone-blue">{ROLE_LABEL[activeDoc.index.role]}</span>
-                    <div className="lv2-segmented" role="group" aria-label="文档阅读或编辑模式" style={{ width: "auto" }}>
-                      <button
-                        type="button"
-                        aria-pressed={docViewMode === "preview"}
-                        style={{ padding: "0 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
-                        onClick={() => setDocViewMode("preview")}
-                      >
-                        <Eye size={12} />
-                        阅读
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={docViewMode === "edit"}
-                        style={{ padding: "0 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
-                        onClick={() => setDocViewMode("edit")}
-                      >
-                        <Pencil size={12} />
-                        编辑
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="lv2-action-group">
-                    {onAskHere && (
-                      <button
-                        type="button"
-                        className="lv2-btn sm"
-                        onClick={() => {
-                          const title = docTitleBuf || activeDoc.index.title;
-                          const excerpt = docBodyBuf.trim().slice(0, 1800);
-                          onAskHere(
-                            `关于脉络文档「${title}」（${ROLE_LABEL[activeDoc.index.role]}）：\n\n${excerpt}`,
-                            title
-                          );
-                        }}
-                      >
-                        <Sparkles size={13} />
-                        在此询问
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="lv2-btn sm"
-                      onClick={() => setShowLensDrawer((v) => !v)}
-                    >
-                      {showLensDrawer ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                      摘要与段落锚点
-                    </button>
-                    <button
-                      type="button"
-                      className="lv2-btn sm danger"
-                      disabled={busy}
-                      onClick={() => setDocDeleteConfirmOpen((v) => !v)}
-                    >
-                      <Trash2 size={13} />
-                      删除文档
-                    </button>
-                    {docViewMode === "edit" && (
-                      <>
-                        {docDirty && (
-                          <button
-                            type="button"
-                            className="lv2-btn sm"
-                            disabled={busy}
-                            onClick={() => {
-                              setDocTitleBuf(activeDoc.index.title);
-                              setDocBodyBuf(activeDoc.body);
-                              setDocDirty(false);
-                              setDocViewMode("preview");
-                            }}
-                          >
-                            取消
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="lv2-btn sm primary"
-                          disabled={busy || !docDirty}
-                          onClick={handleSavePureDoc}
-                        >
-                          <Save size={13} />
-                          保存正文修订
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {docDeleteConfirmOpen && (
-                  <div className="lv2-inline-confirm">
-                    <span>
-                      确定删除「{activeDoc.index.title}」吗？引用该文档的推演会标为来源缺失，依赖它的待授权草稿将自动失效。
-                    </span>
-                    <div className="lv2-action-group">
-                      <button type="button" className="lv2-btn sm" onClick={() => setDocDeleteConfirmOpen(false)}>
-                        取消
-                      </button>
-                      <button type="button" className="lv2-btn sm danger" disabled={busy} onClick={handleDeletePureDoc}>
-                        确认删除
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {docViewMode === "preview" ? (
-                  <article className="lv2-doc-reader">
-                    <h1 className="lv2-doc-title">{docTitleBuf || activeDoc.index.title}</h1>
-                    <MarkdownView
-                      content={stripLeadingDuplicateHeading(docBodyBuf, docTitleBuf || activeDoc.index.title)}
-                      className="lv2-doc-markdown"
-                      projectRoot={project.path}
-                    />
-                  </article>
-                ) : (
-                  <>
-                    <input
-                      className="lv2-input"
-                      style={{ fontSize: 15, fontWeight: 600, height: 38 }}
-                      value={docTitleBuf}
-                      onChange={(e) => {
-                        setDocTitleBuf(e.target.value);
-                        setDocDirty(true);
-                      }}
-                    />
-
-                    <div className="lv2-callout">
-                      <div className="lv2-callout-body">
-                        <span>
-                          你手工修订后的段落将进入 {LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD} 次证据碰撞软保护：新证据冲突 ≤ {LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD} 次时保留你的原文并在推演中明示冲突，超过 {LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD} 次允许 AI 按最新事实更新。
-                        </span>
-                      </div>
-                    </div>
-
-                    <textarea
-                      className="lv2-textarea mono"
-                      value={docBodyBuf}
-                      onChange={(e) => {
-                        setDocBodyBuf(e.target.value);
-                        setDocDirty(true);
-                      }}
-                    />
-                  </>
-                )}
-
-                {/* Default-collapsed Hidden Semantic & Index Layer Lens */}
-                {showLensDrawer && (
-                  <div className="lv2-drawer-panel" aria-label="摘要与段落锚点">
-                    <div className="lv2-thought-block">
-                      <span className="lv2-thought-label">隐形语义摘要</span>
-                      <div className="lv2-thought-text">
-                        {activeDoc.semantics.semanticSummary || "（暂无语义摘要）"}
-                      </div>
-                      {activeDoc.semantics.openQuestions.length > 0 && (
-                        <div className="lv2-chip-row" style={{ marginTop: 4 }}>
-                          {activeDoc.semantics.openQuestions.map((q, i) => (
-                            <span key={i} className="lv2-badge tone-warn">
-                              待解问题：{q}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div>
-                      <strong style={{ fontSize: 12.5 }}>
-                        段落级锚点（{activeDoc.semantics.sectionAnchors.length} 个 — 在星图中动态投影为行星或彗星）
-                      </strong>
-                      <table className="lv2-mini-table" style={{ marginTop: 6 }}>
-                        <thead>
-                          <tr>
-                            <th>段落标题</th>
-                            <th>摘要</th>
-                            <th>人工软保护状态</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {activeDoc.semantics.sectionAnchors.map((anc) => {
-                            const hi = highlightedAnchorId === anc.anchorId;
-                            return (
-                              <tr
-                                key={anc.anchorId}
-                                style={hi ? { background: "var(--vl-accent-blue-soft)" } : undefined}
-                              >
-                                <td style={{ fontWeight: 500, whiteSpace: "nowrap" }}>{anc.sectionHeading}</td>
-                                <td>{anc.excerpt}</td>
-                                <td style={{ whiteSpace: "nowrap" }}>
-                                  {anc.humanEditedAt ? (
-                                    <span className={`lv2-badge ${anc.conflictHitCount > 0 ? "tone-warn" : "tone-blue"}`}>
-                                      已修订 · 冲突 {anc.conflictHitCount}/{LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD}
-                                    </span>
-                                  ) : (
-                                    <span style={{ color: "var(--vl-muted)" }}>AI 维护</span>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    {activeDoc.semantics.claims.length > 0 && (
-                      <div>
-                        <strong style={{ fontSize: 12.5 }}>
-                          关键事实断言（{activeDoc.semantics.claims.length} 条）
-                        </strong>
-                        <table className="lv2-mini-table" style={{ marginTop: 6 }}>
-                          <thead>
-                            <tr>
-                              <th>主题槽位</th>
-                              <th>陈述</th>
-                              <th>来源层级</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {activeDoc.semantics.claims.map((c) => (
-                              <tr key={c.claimId}>
-                                <td style={{ fontFamily: "var(--mono)", fontSize: 11.5 }}>{c.slotKey}</td>
-                                <td>{c.statement}</td>
-                                <td style={{ whiteSpace: "nowrap" }}>
-                                  <span className="lv2-badge">
-                                    {c.authority === "owner"
-                                      ? "本人"
-                                      : c.authority === "stakeholder"
-                                        ? "相关方"
-                                        : c.authority === "system"
-                                          ? "系统"
-                                          : "推断"}
-                                  </span>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-
-                    <div className="lv2-preview-table">
-                      <span className="lv2-preview-key">关联实体键</span>
-                      <span className="lv2-preview-val">{activeDoc.index.entityKeys.join("、") || "—"}</span>
-                      <span className="lv2-preview-key">标签</span>
-                      <span className="lv2-preview-val">{activeDoc.index.tags.join("、") || "—"}</span>
-                      <span className="lv2-preview-key">事实时间</span>
-                      <span className="lv2-preview-val">{formatDate(activeDoc.index.eventAt)}</span>
-                      <span className="lv2-preview-key">可见范围 / 敏感度</span>
-                      <span className="lv2-preview-val">
-                        {activeDoc.semantics.audienceScope} / {activeDoc.semantics.sensitivity}
-                      </span>
-                      <span className="lv2-preview-key">正文校验哈希</span>
-                      <span className="lv2-preview-val" style={{ fontFamily: "var(--mono)", fontSize: 11.5 }}>
-                        {activeDoc.index.bodyHash.slice(0, 16)}
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </section>
-          </div>
-        </div>
+        <LoomWorkbenchV2DocDetail
+          activeDoc={activeDoc}
+          roleLabel={ROLE_LABEL[activeDoc.index.role]}
+          lensLabel="摘要与段落锚点"
+          projectPath={project.path}
+          highlightedAnchorId={highlightedAnchorId}
+          busy={busy}
+          docViewMode={docViewMode}
+          onDocViewModeChange={setDocViewMode}
+          docTitleBuf={docTitleBuf}
+          onDocTitleChange={(val) => {
+            setDocTitleBuf(val);
+            setDocDirty(true);
+          }}
+          docBodyBuf={docBodyBuf}
+          onDocBodyChange={(val) => {
+            setDocBodyBuf(val);
+            setDocDirty(true);
+          }}
+          docDirty={docDirty}
+          onCancelDocEdit={() => {
+            setDocTitleBuf(activeDoc.index.title);
+            setDocBodyBuf(activeDoc.body);
+            setDocDirty(false);
+            setDocViewMode("preview");
+          }}
+          onSavePureDoc={handleSavePureDoc}
+          showLensDrawer={showLensDrawer}
+          onToggleLensDrawer={() => setShowLensDrawer((v) => !v)}
+          docDeleteConfirmOpen={docDeleteConfirmOpen}
+          onDocDeleteConfirmOpenChange={setDocDeleteConfirmOpen}
+          onDeletePureDoc={handleDeletePureDoc}
+          onAskHere={onAskHere}
+          formatDate={formatDate}
+        />
       )}
     </div>
   );

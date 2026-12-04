@@ -2,8 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowLeft,
   Check,
-  ChevronDown,
-  ChevronRight,
   Code2,
   Copy,
   Edit3,
@@ -15,11 +13,10 @@ import {
   Search,
   Sparkles,
   WrapText,
-  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { Compartment, EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -32,7 +29,6 @@ import {
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import {
-  HighlightStyle,
   bracketMatching,
   foldGutter,
   foldKeymap,
@@ -40,27 +36,16 @@ import {
   syntaxHighlighting,
 } from "@codemirror/language";
 import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from "@codemirror/search";
-import { tags } from "@lezer/highlight";
-import { javascript } from "@codemirror/lang-javascript";
-import { python } from "@codemirror/lang-python";
-import { json } from "@codemirror/lang-json";
-import { html } from "@codemirror/lang-html";
-import { css } from "@codemirror/lang-css";
-import { sql } from "@codemirror/lang-sql";
-import { rust } from "@codemirror/lang-rust";
-import { go } from "@codemirror/lang-go";
-import { yaml } from "@codemirror/lang-yaml";
-import { xml } from "@codemirror/lang-xml";
-import { java } from "@codemirror/lang-java";
-import { cpp } from "@codemirror/lang-cpp";
-import { php } from "@codemirror/lang-php";
-import { vue } from "@codemirror/lang-vue";
-import { sass } from "@codemirror/lang-sass";
-import { less } from "@codemirror/lang-less";
 import { applyTextReplacement } from "../../../shared/src/TextDrafts.js";
 import type { CanvasDraftRecord } from "../../../shared/src/Types.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
+import {
+  resolveLanguageExtension,
+  veloomEditorTheme,
+  veloomHighlightStyle,
+} from "./CodeFileEditorLanguages.js";
+import { CodeFileEditorJsonTree } from "./CodeFileEditorJsonTree.js";
 
 export interface CodeSelectionAnchor {
   startLine: number;
@@ -89,233 +74,6 @@ interface CodeFileEditorProps {
   onAcceptAiDraft?: (draft: CanvasDraftRecord, nextContent: string) => Promise<void>;
   onRejectAiDraft?: (draftId: string) => Promise<void>;
   onRefineAiDraft?: (draft: CanvasDraftRecord, instruction: string) => void;
-}
-
-const veloomHighlightStyle = HighlightStyle.define([
-  { tag: [tags.keyword, tags.modifier, tags.operatorKeyword], color: "var(--vl-syn-keyword)", fontWeight: "500" },
-  { tag: [tags.string, tags.special(tags.string), tags.attributeValue], color: "var(--vl-syn-string)" },
-  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "var(--vl-syn-number)" },
-  { tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment], color: "var(--vl-syn-comment)", fontStyle: "italic" },
-  { tag: [tags.typeName, tags.className, tags.namespace, tags.tagName], color: "var(--vl-syn-type)" },
-  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "var(--vl-syn-fn)" },
-  { tag: [tags.propertyName, tags.attributeName], color: "var(--vl-syn-prop)" },
-  { tag: [tags.operator, tags.punctuation, tags.bracket], color: "var(--vl-syn-punct)" },
-]);
-
-const veloomEditorTheme = EditorView.theme({
-  "&": {
-    height: "100%",
-    backgroundColor: "var(--vl-bg)",
-    color: "var(--vl-ink)",
-    fontSize: "12.5px",
-    fontFamily: "var(--mono)",
-  },
-  ".cm-scroller": {
-    overflow: "auto",
-    lineHeight: "1.6",
-    fontFamily: "var(--mono)",
-  },
-  ".cm-content": {
-    padding: "10px 0 28px",
-    caretColor: "var(--vl-accent-blue)",
-  },
-  ".cm-gutters": {
-    backgroundColor: "var(--vl-bg)",
-    color: "var(--vl-muted)",
-    borderRight: "0.5px solid var(--vl-border-l2)",
-    paddingRight: "4px",
-    userSelect: "none",
-  },
-  ".cm-activeLineGutter": {
-    backgroundColor: "var(--vl-subtle)",
-    color: "var(--vl-ink)",
-  },
-  ".cm-activeLine": {
-    backgroundColor: "color-mix(in srgb, var(--vl-accent-blue) 6%, transparent)",
-  },
-  ".cm-selectionBackground, ::selection": {
-    backgroundColor: "color-mix(in srgb, var(--vl-accent-blue) 22%, transparent) !important",
-  },
-  ".cm-cursor": {
-    borderLeftColor: "var(--vl-accent-blue)",
-  },
-  ".cm-panels": {
-    backgroundColor: "var(--vl-side)",
-    color: "var(--vl-ink)",
-    borderBottom: "0.5px solid var(--vl-border)",
-  },
-  ".cm-searchMatch": {
-    backgroundColor: "color-mix(in srgb, var(--vl-warn) 28%, transparent)",
-    borderRadius: "2px",
-  },
-  ".cm-searchMatch.cm-searchMatch-selected": {
-    backgroundColor: "color-mix(in srgb, var(--vl-accent-blue) 34%, transparent)",
-  },
-  ".cm-line.vl-cm-jump-line": {
-    backgroundColor: "color-mix(in srgb, var(--vl-accent-blue) 18%, transparent)",
-    transition: "background-color 300ms ease",
-  },
-});
-
-function resolveLanguageExtension(ext: string, fileName: string): { label: string; ext: Extension[] } {
-  const e = ext.toLowerCase();
-  const lowerName = fileName.toLowerCase();
-  if (e === ".ts" || e === ".mts" || e === ".cts") return { label: "TypeScript", ext: [javascript({ typescript: true })] };
-  if (e === ".tsx") return { label: "TSX", ext: [javascript({ typescript: true, jsx: true })] };
-  if (e === ".js" || e === ".mjs" || e === ".cjs") return { label: "JavaScript", ext: [javascript()] };
-  if (e === ".jsx") return { label: "JSX", ext: [javascript({ jsx: true })] };
-  if (e === ".py") return { label: "Python", ext: [python()] };
-  if (e === ".json" || e === ".jsonc") return { label: "JSON", ext: [json()] };
-  if (e === ".html" || e === ".htm") return { label: "HTML", ext: [html()] };
-  if (e === ".svg" || e === ".xml") return { label: e === ".svg" ? "SVG" : "XML", ext: [xml()] };
-  if (e === ".css") return { label: "CSS", ext: [css()] };
-  if (e === ".scss" || e === ".sass") return { label: "SCSS", ext: [sass()] };
-  if (e === ".less") return { label: "Less", ext: [less()] };
-  if (e === ".sql") return { label: "SQL", ext: [sql()] };
-  if (e === ".rs") return { label: "Rust", ext: [rust()] };
-  if (e === ".go") return { label: "Go", ext: [go()] };
-  if (e === ".yml" || e === ".yaml") return { label: "YAML", ext: [yaml()] };
-  if (e === ".java") return { label: "Java", ext: [java()] };
-  if (e === ".c" || e === ".cpp" || e === ".cc" || e === ".h" || e === ".hpp") return { label: "C/C++", ext: [cpp()] };
-  if (e === ".php") return { label: "PHP", ext: [php()] };
-  if (e === ".vue") return { label: "Vue", ext: [vue()] };
-  if (e === ".sh" || e === ".zsh" || e === ".bash" || lowerName === "dockerfile") return { label: "Shell", ext: [] };
-  if (e === ".toml" || e === ".ini" || e === ".env" || e === ".conf") return { label: "Config", ext: [] };
-  return { label: e ? e.slice(1).toUpperCase() : "Text", ext: [] };
-}
-
-// ---------------------------------------------------------------------------
-// Interactive Collapsible JSON Tree View
-// ---------------------------------------------------------------------------
-
-interface JsonNodeProps {
-  name?: string;
-  value: unknown;
-  path: string;
-  depth: number;
-  filter: string;
-  defaultOpenDepth: number;
-  copiedPath: string | null;
-  onCopyPath: (path: string) => void;
-}
-
-function matchesJsonFilter(name: string | undefined, value: unknown, q: string): boolean {
-  if (!q) return true;
-  if (name && name.toLowerCase().includes(q)) return true;
-  if (value === null || value === undefined) return String(value).toLowerCase().includes(q);
-  if (typeof value !== "object") return String(value).toLowerCase().includes(q);
-  if (Array.isArray(value)) return value.some((v, idx) => matchesJsonFilter(String(idx), v, q));
-  return Object.entries(value as Record<string, unknown>).some(([k, v]) => matchesJsonFilter(k, v, q));
-}
-
-function JsonTreeNode({
-  name,
-  value,
-  path,
-  depth,
-  filter,
-  defaultOpenDepth,
-  copiedPath,
-  onCopyPath,
-}: JsonNodeProps) {
-  const isObj = value !== null && typeof value === "object";
-  const isArr = Array.isArray(value);
-  const [open, setOpen] = useState(depth < defaultOpenDepth);
-
-  useEffect(() => {
-    if (filter) setOpen(true);
-    else setOpen(depth < defaultOpenDepth);
-  }, [filter, depth, defaultOpenDepth]);
-
-  if (filter && !matchesJsonFilter(name, value, filter)) return null;
-
-  if (!isObj) {
-    const typeClass =
-      value === null
-        ? "is-null"
-        : typeof value === "string"
-          ? "is-string"
-          : typeof value === "number"
-            ? "is-number"
-            : typeof value === "boolean"
-              ? "is-bool"
-              : "";
-    const rendered = typeof value === "string" ? `"${value}"` : String(value);
-    return (
-      <div className="vl-json-row" style={{ paddingInlineStart: depth * 16 + 8 }}>
-        <span className="vl-json-spacer" />
-        {name !== undefined && (
-          <>
-            <span className="vl-json-key">{name}</span>
-            <span className="vl-json-colon">:</span>
-          </>
-        )}
-        <span className={`vl-json-val ${typeClass}`} title={rendered}>
-          {rendered}
-        </span>
-        <button
-          type="button"
-          className="vl-json-copy-path"
-          title={`复制路径 ${path}`}
-          onClick={() => onCopyPath(path)}
-        >
-          {copiedPath === path ? <Check size={11} /> : <Copy size={11} />}
-        </button>
-      </div>
-    );
-  }
-
-  const entries = isArr
-    ? (value as unknown[]).map((v, i) => [String(i), v] as const)
-    : Object.entries(value as Record<string, unknown>);
-  const summary = isArr ? `Array(${entries.length})` : `{ ${entries.length} }`;
-
-  return (
-    <div className="vl-json-branch">
-      <div className="vl-json-row" style={{ paddingInlineStart: depth * 16 + 8 }}>
-        <button
-          type="button"
-          className="vl-json-toggle"
-          aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
-        >
-          {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        </button>
-        {name !== undefined && (
-          <>
-            <span className="vl-json-key">{name}</span>
-            <span className="vl-json-colon">:</span>
-          </>
-        )}
-        <span className="vl-json-meta">{summary}</span>
-        <button
-          type="button"
-          className="vl-json-copy-path"
-          title={`复制路径 ${path}`}
-          onClick={() => onCopyPath(path)}
-        >
-          {copiedPath === path ? <Check size={11} /> : <Copy size={11} />}
-        </button>
-      </div>
-      {open &&
-        entries.map(([k, v]) => {
-          const childPath = isArr ? `${path}[${k}]` : /^[a-zA-Z_$][\w$]*$/.test(k) ? `${path}.${k}` : `${path}[${JSON.stringify(k)}]`;
-          return (
-            <JsonTreeNode
-              key={childPath}
-              name={k}
-              value={v}
-              path={childPath}
-              depth={depth + 1}
-              filter={filter}
-              defaultOpenDepth={defaultOpenDepth}
-              copiedPath={copiedPath}
-              onCopyPath={onCopyPath}
-            />
-          );
-        })}
-    </div>
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -856,57 +614,22 @@ export function CodeFileEditor({
             </div>
           </div>
         ) : viewKind === "tree" && isJson ? (
-          <div className="vl-json-tree-wrap">
-            <div className="vl-json-tree-bar">
-              <div className="vl-capsule-search vl-json-search">
-                <Search size={12} className="vl-capsule-search-icon" />
-                <input
-                  value={jsonFilter}
-                  onChange={(e) => setJsonFilter(e.target.value)}
-                  placeholder="筛选键名或值…"
-                  aria-label="筛选 JSON 节点"
-                />
-                {jsonFilter && (
-                  <button type="button" className="icon-btn-sm" onClick={() => setJsonFilter("")} title="清除">
-                    <X size={11} />
-                  </button>
-                )}
-              </div>
-              <button
-                type="button"
-                className="vl-capsule-pill vl-capsule-neutral"
-                onClick={() => setJsonOpenDepth((d) => (d >= 8 ? 1 : 9))}
-              >
-                <span>{jsonOpenDepth >= 8 ? "全部折叠" : "全部展开"}</span>
-              </button>
-            </div>
-            {parsedJson && !parsedJson.ok ? (
-              <div className="vl-json-error">
-                <span>JSON 语法错误：{parsedJson.error}</span>
-                <button type="button" className="btn-primary mm-tool-btn" onClick={() => setViewKind("source")}>
-                  切换到源码修复
-                </button>
-              </div>
-            ) : parsedJson ? (
-              <div className="vl-json-tree-scroll">
-                <JsonTreeNode
-                  value={parsedJson.data}
-                  path="$"
-                  depth={0}
-                  filter={jsonFilter.trim().toLowerCase()}
-                  defaultOpenDepth={jsonOpenDepth}
-                  copiedPath={copiedJsonPath}
-                  onCopyPath={(p) => {
-                    void navigator.clipboard?.writeText(p).then(() => {
-                      setCopiedJsonPath(p);
-                      flashToast(`已复制路径 ${p}`);
-                      window.setTimeout(() => setCopiedJsonPath((cur) => (cur === p ? null : cur)), 1400);
-                    });
-                  }}
-                />
-              </div>
-            ) : null}
-          </div>
+          <CodeFileEditorJsonTree
+            parsedJson={parsedJson}
+            jsonFilter={jsonFilter}
+            onJsonFilterChange={setJsonFilter}
+            jsonOpenDepth={jsonOpenDepth}
+            onToggleOpenDepth={() => setJsonOpenDepth((d) => (d >= 8 ? 1 : 9))}
+            copiedJsonPath={copiedJsonPath}
+            onCopyPath={(p) => {
+              void navigator.clipboard?.writeText(p).then(() => {
+                setCopiedJsonPath(p);
+                flashToast(`已复制路径 ${p}`);
+                window.setTimeout(() => setCopiedJsonPath((cur) => (cur === p ? null : cur)), 1400);
+              });
+            }}
+            onSwitchToSource={() => setViewKind("source")}
+          />
         ) : (
           <div className="vl-cm-host" ref={hostRef} />
         )}

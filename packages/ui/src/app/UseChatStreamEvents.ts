@@ -1,0 +1,281 @@
+import { useEffect, useState } from "react";
+import { applyStreamEventToBlocks } from "../../../shared/src/Timeline.js";
+import type {
+  AvailableCommandItem,
+  CanvasDraftRecord,
+  MessageRecord,
+  PermissionRequestPayload,
+  PluginAuthProbeResult,
+  ProviderConfigState,
+  ProviderId,
+  ScheduledTaskRunRecord,
+  SessionRecord,
+  UsageInfo,
+} from "../../../shared/src/Types.js";
+import type { AppNavTab, InlineAiTaskState, LiveTurnState } from "./AppTypes.js";
+
+export interface UseChatStreamEventsParams {
+  activeProjectId: string | null;
+  activeProjectPathRef: React.MutableRefObject<string | undefined>;
+  activeSessionRef: React.MutableRefObject<string | null>;
+  searchQueryRef: React.MutableRefObject<string>;
+  navigateRef: React.MutableRefObject<(tab: AppNavTab) => void>;
+  refreshDrafts: () => Promise<void>;
+  refreshLoomOverview: () => Promise<void>;
+  reloadExtensions: () => Promise<void>;
+  setDrafts: React.Dispatch<React.SetStateAction<CanvasDraftRecord[]>>;
+  setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
+  setSystemTheme: React.Dispatch<React.SetStateAction<"light" | "dark">>;
+  setProviderConfigs: React.Dispatch<React.SetStateAction<Partial<Record<ProviderId, ProviderConfigState>>>>;
+  setSessions: React.Dispatch<React.SetStateAction<SessionRecord[]>>;
+  setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
+  setRequestedWebUrl: React.Dispatch<React.SetStateAction<string | null>>;
+  setPluginAuthProbes: React.Dispatch<React.SetStateAction<Record<string, PluginAuthProbeResult>>>;
+  setInlineAiTasksByFile: React.Dispatch<React.SetStateAction<Record<string, InlineAiTaskState>>>;
+  setErrorText: React.Dispatch<React.SetStateAction<string | null>>;
+}
+
+export function useChatStreamEvents(params: UseChatStreamEventsParams) {
+  const {
+    activeProjectId,
+    activeProjectPathRef,
+    activeSessionRef,
+    searchQueryRef,
+    navigateRef,
+    refreshDrafts,
+    refreshLoomOverview,
+    reloadExtensions,
+    setDrafts,
+    setShowRightPane,
+    setSystemTheme,
+    setProviderConfigs,
+    setSessions,
+    setMessages,
+    setRequestedWebUrl,
+    setPluginAuthProbes,
+    setInlineAiTasksByFile,
+    setErrorText,
+  } = params;
+
+  const [liveTurns, setLiveTurns] = useState<Record<string, LiveTurnState>>({});
+  const [sessionUsages, setSessionUsages] = useState<Record<string, UsageInfo>>({});
+  const [pendingPermissionsBySession, setPendingPermissionsBySession] = useState<
+    Record<string, PermissionRequestPayload | undefined>
+  >({});
+  const [commandsBySession, setCommandsBySession] = useState<Record<string, AvailableCommandItem[]>>({});
+  const [fileChangedSignal, setFileChangedSignal] = useState<{ filePath: string; seq: number } | null>(null);
+  const [latestScheduleRun, setLatestScheduleRun] = useState<{
+    taskId: string;
+    run: ScheduledTaskRunRecord;
+  } | null>(null);
+
+  useEffect(() => {
+    const unsub = window.veloom.chat.onEvent((ev) => {
+      if (ev.type === "draft_proposed") {
+        if (ev.draft.projectRoot !== activeProjectPathRef.current) return;
+        setDrafts((prev) => [ev.draft, ...prev.filter((d) => d.draftId !== ev.draft.draftId)]);
+        setShowRightPane(true);
+        return;
+      }
+
+      if (ev.type === "theme_changed") {
+        setSystemTheme(ev.resolvedTheme);
+        return;
+      }
+
+      if (ev.type === "draft_updated") {
+        setDrafts((prev) => prev.map((d) => (d.draftId === ev.draft.draftId ? ev.draft : d)));
+        return;
+      }
+
+      if (ev.type === "schedule_run_updated") {
+        setLatestScheduleRun({ taskId: ev.taskId, run: ev.run });
+        if (ev.run.status === "succeeded") {
+          void refreshLoomOverview().catch(() => {});
+        }
+        return;
+      }
+
+      if (ev.type === "config_updated") {
+        setProviderConfigs((prev) => ({ ...prev, [ev.config.providerId]: ev.config }));
+        return;
+      }
+
+      if (ev.type === "usage_update") {
+        setSessionUsages((prev) => ({ ...prev, [ev.sessionId]: ev.usage }));
+        return;
+      }
+
+      if (ev.type === "session_updated") {
+        setSessions((prev) => prev.map((s) => (s.id === ev.session.id ? ev.session : s)));
+        return;
+      }
+
+      if (ev.type === "commands_updated") {
+        setCommandsBySession((prev) => ({ ...prev, [ev.sessionId]: ev.commands }));
+        return;
+      }
+
+      if (ev.type === "file_changed") {
+        setFileChangedSignal((prev) => ({ filePath: ev.filePath, seq: (prev?.seq ?? 0) + 1 }));
+        return;
+      }
+
+      if (ev.type === "browser_open_url") {
+        navigateRef.current("chat");
+        setShowRightPane(true);
+        setRequestedWebUrl(ev.url);
+        return;
+      }
+
+      if (ev.type === "plugin_auth_changed") {
+        setPluginAuthProbes((prev) => ({ ...prev, [ev.result.pluginKey]: ev.result }));
+        void reloadExtensions().catch(() => {});
+        return;
+      }
+
+      if (ev.type === "turn_started") {
+        setLiveTurns((prev) => ({
+          ...prev,
+          [ev.sessionId]: {
+            providerId: ev.providerId,
+            startedAt: ev.startedAt,
+            stage: "connecting",
+            stageLabel: "正在连接引擎…",
+            blocks: [],
+          },
+        }));
+        if (ev.sessionId === activeSessionRef.current) {
+          setErrorText(null);
+          void window.veloom.sessions.getMessages(ev.sessionId).then((msgs) => {
+            if (activeSessionRef.current === ev.sessionId) {
+              setMessages(msgs);
+            }
+          });
+        }
+        return;
+      }
+
+      if (ev.type === "turn_stage") {
+        setLiveTurns((prev) => {
+          const cur = prev[ev.sessionId];
+          if (!cur) return prev;
+          return {
+            ...prev,
+            [ev.sessionId]: { ...cur, stage: ev.stage, stageLabel: ev.label },
+          };
+        });
+        return;
+      }
+
+      if (
+        ev.type === "text_delta" ||
+        ev.type === "thought_delta" ||
+        ev.type === "tool_call" ||
+        ev.type === "tool_call_update" ||
+        ev.type === "plan_update" ||
+        ev.type === "plan_removed" ||
+        ev.type === "notice" ||
+        ev.type === "compaction_update"
+      ) {
+        setLiveTurns((prev) => {
+          const cur = prev[ev.sessionId];
+          if (!cur) return prev;
+          return {
+            ...prev,
+            [ev.sessionId]: {
+              ...cur,
+              blocks: applyStreamEventToBlocks(cur.blocks, ev),
+            },
+          };
+        });
+        return;
+      }
+
+      if (ev.type === "permission_request") {
+        setPendingPermissionsBySession((prev) => ({ ...prev, [ev.sessionId]: ev.request }));
+        return;
+      }
+
+      if (ev.type === "turn_completed") {
+        setLiveTurns((prev) => {
+          if (!(ev.sessionId in prev)) return prev;
+          const next = { ...prev };
+          delete next[ev.sessionId];
+          return next;
+        });
+        setPendingPermissionsBySession((prev) => {
+          if (!(ev.sessionId in prev)) return prev;
+          const next = { ...prev };
+          delete next[ev.sessionId];
+          return next;
+        });
+        setInlineAiTasksByFile((prev) => {
+          let changed = false;
+          const next: typeof prev = {};
+          for (const [fp, task] of Object.entries(prev)) {
+            if (task.sessionId === ev.sessionId && task.phase === "running") {
+              next[fp] = { ...task, phase: "reply" };
+              changed = true;
+            } else {
+              next[fp] = task;
+            }
+          }
+          if (changed) void refreshDrafts();
+          return changed ? next : prev;
+        });
+        if (ev.sessionId === activeSessionRef.current) {
+          void window.veloom.sessions.getMessages(ev.sessionId).then((messages) => {
+            if (activeSessionRef.current === ev.sessionId) setMessages(messages);
+          });
+        }
+        if (activeProjectId) {
+          void window.veloom.sessions.list(activeProjectId, searchQueryRef.current).then(setSessions);
+        }
+        return;
+      }
+
+      if (ev.type === "turn_error") {
+        setLiveTurns((prev) => {
+          if (!(ev.sessionId in prev)) return prev;
+          const next = { ...prev };
+          delete next[ev.sessionId];
+          return next;
+        });
+        setPendingPermissionsBySession((prev) => {
+          if (!(ev.sessionId in prev)) return prev;
+          const next = { ...prev };
+          delete next[ev.sessionId];
+          return next;
+        });
+        setInlineAiTasksByFile((prev) => {
+          let changed = false;
+          const next: typeof prev = {};
+          for (const [fp, task] of Object.entries(prev)) {
+            if (task.sessionId === ev.sessionId && task.phase === "running") {
+              next[fp] = { ...task, phase: "reply" };
+              changed = true;
+            } else {
+              next[fp] = task;
+            }
+          }
+          return changed ? next : prev;
+        });
+        if (ev.sessionId === activeSessionRef.current) {
+          setErrorText(ev.error);
+        }
+      }
+    });
+    return unsub;
+  }, [activeProjectId]);
+
+  return {
+    liveTurns,
+    sessionUsages,
+    pendingPermissionsBySession,
+    setPendingPermissionsBySession,
+    commandsBySession,
+    fileChangedSignal,
+    latestScheduleRun,
+  };
+}

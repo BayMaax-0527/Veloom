@@ -1,0 +1,100 @@
+import type { FileEntry } from "../../../shared/src/Types.js";
+import type { MarkdownEditorMode } from "./MarkdownEditor.js";
+
+export interface ArtifactPreviewRequest {
+  lang: "html" | "svg";
+  code: string;
+  title?: string;
+  seq: number;
+}
+
+export type RightTabItem =
+  | { id: string; kind: "guide"; title: string }
+  | { id: "catalog"; kind: "catalog"; title: string }
+  | { id: "files"; kind: "files"; title: string }
+  | { id: "search"; kind: "search"; title: string }
+  | { id: "changes"; kind: "changes"; title: string; initialSubTab?: "git" | "drafts" }
+  | { id: string; kind: "terminal"; title: string }
+  | { id: string; kind: "browser"; title: string; initialUrl: string; currentUrl: string }
+  | {
+      id: string;
+      kind: "preview";
+      title: string;
+      entry: FileEntry;
+      initialMode: MarkdownEditorMode;
+      targetLine?: number;
+      lineSeq?: number;
+      dirty?: boolean;
+    }
+  | {
+      id: string;
+      kind: "loom_note";
+      loomId: string;
+      title: string;
+      relativePath: string;
+      dirty?: boolean;
+    }
+  | {
+      id: string;
+      kind: "loom2_doc";
+      docId: string;
+      title: string;
+      dirty?: boolean;
+    }
+  | {
+      id: string;
+      kind: "loom2_action";
+      actionId: string;
+      title: string;
+    }
+  | {
+      id: string;
+      kind: "artifact";
+      lang: "html" | "svg";
+      code: string;
+      title: string;
+    };
+
+export interface WorkbenchTabs {
+  tabs: RightTabItem[];
+  activeTabId: string;
+}
+
+export const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"]);
+
+export function createGuideTab(): Extract<RightTabItem, { kind: "guide" }> {
+  return {
+    id: `guide:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    kind: "guide",
+    title: "开始",
+  };
+}
+
+export function createBrowserTabItem(url = ""): Extract<RightTabItem, { kind: "browser" }> {
+  const id = `browser:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+  let title = "内置浏览器";
+  if (url) {
+    try {
+      title = new URL(url).hostname || "内置浏览器";
+    } catch {
+      title = "内置浏览器";
+    }
+  }
+  return { id, kind: "browser", title, initialUrl: url, currentUrl: url };
+}
+
+export function buildFileEntryFromPath(filePath: string, projectRoot: string): FileEntry {
+  const normRoot = projectRoot.replace(/\/+$/, "");
+  const rel = filePath.slice(normRoot.length).replace(/^\/+/, "");
+  const name = rel.split("/").pop() || rel;
+  const dotIdx = name.lastIndexOf(".");
+  const ext = dotIdx >= 0 ? name.slice(dotIdx).toLowerCase() : "";
+  return {
+    name,
+    path: filePath,
+    relativePath: rel,
+    isDirectory: false,
+    size: 0,
+    ext,
+  };
+}

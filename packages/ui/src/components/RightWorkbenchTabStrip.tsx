@@ -1,0 +1,230 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  CheckSquare,
+  Eye,
+  FileDiff,
+  FileImage,
+  FileText,
+  FolderTree,
+  GitBranch,
+  Globe,
+  Layers,
+  Maximize,
+  Minimize,
+  PanelRight,
+  Plus,
+  Search,
+  Sparkles,
+  Terminal,
+  X,
+} from "lucide-react";
+import { GuideCompassGlyph } from "./RightWorkbenchGuide.js";
+import { IMAGE_EXTS, type RightTabItem } from "./RightWorkbenchTypes.js";
+
+function TabIcon({ tab }: { tab: RightTabItem }) {
+  switch (tab.kind) {
+    case "guide":
+      return <GuideCompassGlyph size={15} />;
+    case "catalog":
+      return <Layers size={13} />;
+    case "files":
+      return <FolderTree size={13} />;
+    case "search":
+      return <Search size={13} />;
+    case "changes":
+      return <FileDiff size={13} />;
+    case "terminal":
+      return <Terminal size={13} />;
+    case "browser":
+      return <Globe size={13} />;
+    case "loom_note":
+    case "loom2_doc":
+      return <Sparkles size={13} />;
+    case "loom2_action":
+      return <CheckSquare size={13} />;
+    case "artifact":
+      return <Eye size={13} />;
+    case "preview": {
+      const lower = tab.entry.name.toLowerCase();
+      if (lower.endsWith(".mindmap.json") || lower.endsWith(".vmap.json") || lower.endsWith(".mm.json")) {
+        return <GitBranch size={13} />;
+      }
+      if (IMAGE_EXTS.has(tab.entry.ext)) return <FileImage size={13} />;
+      return <FileText size={13} />;
+    }
+  }
+}
+
+interface RightWorkbenchTabStripProps {
+  tabs: RightTabItem[];
+  activeTabId: string;
+  visible: boolean;
+  fullscreen: boolean;
+  onSelectTab: (tabId: string) => void;
+  onCloseTab: (tabId: string) => void;
+  onOpenGuide: () => void;
+  onToggleFullscreen: () => void;
+  onCollapse: () => void;
+}
+
+export function RightWorkbenchTabStrip({
+  tabs,
+  activeTabId,
+  visible,
+  fullscreen,
+  onSelectTab,
+  onCloseTab,
+  onOpenGuide,
+  onToggleFullscreen,
+  onCollapse,
+}: RightWorkbenchTabStripProps) {
+  const tabsScrollRef = useRef<HTMLDivElement | null>(null);
+  const [overflowLeft, setOverflowLeft] = useState(false);
+  const [overflowRight, setOverflowRight] = useState(false);
+
+  // Sync horizontal overflow fade indicators on the dockkit tab strip
+  const syncTabOverflow = useCallback(() => {
+    const el = tabsScrollRef.current;
+    if (!el) return;
+    setOverflowLeft(el.scrollLeft > 4);
+    setOverflowRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    syncTabOverflow();
+    const el = tabsScrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncTabOverflow);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [tabs, fullscreen, visible, syncTabOverflow]);
+
+  // Keep active tab visible when tabs overflow horizontally
+  useEffect(() => {
+    const el = tabsScrollRef.current;
+    if (!el || !visible) return;
+    const activeSlot = el.querySelector<HTMLElement>('.rp-tab-slot[data-active="true"]');
+    if (activeSlot) {
+      activeSlot.scrollIntoView({ inline: "nearest", block: "nearest" });
+      syncTabOverflow();
+    }
+  }, [activeTabId, tabs.length, visible, syncTabOverflow]);
+
+  return (
+    <div className="rp-tabstrip" role="tablist" aria-label="右侧工作台标签栏">
+      <div
+        ref={tabsScrollRef}
+        className="rp-tabs-scroll"
+        data-overflow-left={overflowLeft ? "true" : undefined}
+        data-overflow-right={overflowRight ? "true" : undefined}
+        onScroll={syncTabOverflow}
+        onWheel={(e) => {
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && tabsScrollRef.current) {
+            tabsScrollRef.current.scrollLeft += e.deltaY;
+            syncTabOverflow();
+          }
+        }}
+      >
+        {tabs.map((tab, idx) => {
+          const isActive = tab.id === activeTabId;
+          const nextIsActive = tabs[idx + 1]?.id === activeTabId;
+          const isSoleGuide = tabs.length === 1 && tab.kind === "guide";
+          const canClose = !isSoleGuide;
+          const displayTitle = tab.kind === "guide" ? "开始" : tab.title;
+          const isDirty =
+            (tab.kind === "preview" || tab.kind === "loom_note" || tab.kind === "loom2_doc") &&
+            Boolean(tab.dirty);
+          return (
+            <div
+              key={tab.id}
+              className="rp-tab-slot"
+              data-active={isActive ? "true" : undefined}
+              data-before-active={nextIsActive ? "true" : undefined}
+              data-last={idx === tabs.length - 1 ? "true" : undefined}
+              data-quiet={isSoleGuide ? "true" : undefined}
+            >
+              <div
+                role="tab"
+                tabIndex={isActive ? 0 : -1}
+                aria-selected={isActive}
+                className={`rp-tab ${isActive ? "active" : ""} ${isSoleGuide ? "quiet" : ""}`}
+                onClick={() => onSelectTab(tab.id)}
+                onAuxClick={(e) => {
+                  if (e.button === 1 && canClose) {
+                    e.preventDefault();
+                    onCloseTab(tab.id);
+                  }
+                }}
+                title={
+                  tab.kind === "browser"
+                    ? tab.currentUrl || "内置浏览器"
+                    : tab.kind === "preview"
+                      ? tab.entry.relativePath
+                      : tab.kind === "loom_note"
+                        ? `脉络 · ${tab.relativePath}`
+                        : tab.kind === "catalog"
+                          ? "项目内容索引"
+                          : tab.kind === "files"
+                            ? "工作区完整本地文件树"
+                            : "开始"
+                }
+              >
+                <span className="rp-tab-icon" data-tab-kind={tab.kind}>
+                  <TabIcon tab={tab} />
+                </span>
+                <span className="rp-tab-title">{displayTitle}</span>
+                {isDirty && <span className="rp-tab-dirty" title="有未保存修改" />}
+                {canClose && (
+                  <button
+                    type="button"
+                    className="rp-tab-close"
+                    aria-label={`关闭 ${displayTitle}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCloseTab(tab.id);
+                    }}
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {!tabs.some((t) => t.kind === "guide") && (
+        <button
+          type="button"
+          className="rp-add-btn"
+          title="新建标签页"
+          aria-label="新建标签页"
+          onClick={onOpenGuide}
+        >
+          <Plus size={14} />
+        </button>
+      )}
+
+      <div className="rp-strip-controls">
+        <button
+          type="button"
+          className="vl-icon-button"
+          title={fullscreen ? "恢复分栏" : "放大右栏"}
+          aria-label={fullscreen ? "恢复分栏" : "放大右栏"}
+          onClick={onToggleFullscreen}
+        >
+          {fullscreen ? <Minimize size={15} /> : <Maximize size={15} />}
+        </button>
+        <button
+          type="button"
+          className="vl-icon-button"
+          title="收起右侧栏"
+          aria-label="收起右侧栏"
+          onClick={onCollapse}
+        >
+          <PanelRight size={16} />
+        </button>
+      </div>
+    </div>
+  );
+}

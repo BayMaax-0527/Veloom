@@ -1,0 +1,113 @@
+import type { Extension } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { HighlightStyle } from "@codemirror/language";
+import { tags } from "@lezer/highlight";
+import { javascript } from "@codemirror/lang-javascript";
+import { python } from "@codemirror/lang-python";
+import { json } from "@codemirror/lang-json";
+import { html } from "@codemirror/lang-html";
+import { css } from "@codemirror/lang-css";
+import { sql } from "@codemirror/lang-sql";
+import { rust } from "@codemirror/lang-rust";
+import { go } from "@codemirror/lang-go";
+import { yaml } from "@codemirror/lang-yaml";
+import { xml } from "@codemirror/lang-xml";
+import { java } from "@codemirror/lang-java";
+import { cpp } from "@codemirror/lang-cpp";
+import { php } from "@codemirror/lang-php";
+import { vue } from "@codemirror/lang-vue";
+import { sass } from "@codemirror/lang-sass";
+import { less } from "@codemirror/lang-less";
+
+export const veloomHighlightStyle = HighlightStyle.define([
+  { tag: [tags.keyword, tags.modifier, tags.operatorKeyword], color: "var(--vl-syn-keyword)", fontWeight: "500" },
+  { tag: [tags.string, tags.special(tags.string), tags.attributeValue], color: "var(--vl-syn-string)" },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "var(--vl-syn-number)" },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment], color: "var(--vl-syn-comment)", fontStyle: "italic" },
+  { tag: [tags.typeName, tags.className, tags.namespace, tags.tagName], color: "var(--vl-syn-type)" },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "var(--vl-syn-fn)" },
+  { tag: [tags.propertyName, tags.attributeName], color: "var(--vl-syn-prop)" },
+  { tag: [tags.operator, tags.punctuation, tags.bracket], color: "var(--vl-syn-punct)" },
+]);
+
+export const veloomEditorTheme = EditorView.theme({
+  "&": {
+    height: "100%",
+    backgroundColor: "var(--vl-bg)",
+    color: "var(--vl-ink)",
+    fontSize: "12.5px",
+    fontFamily: "var(--mono)",
+  },
+  ".cm-scroller": {
+    overflow: "auto",
+    lineHeight: "1.6",
+    fontFamily: "var(--mono)",
+  },
+  ".cm-content": {
+    padding: "10px 0 28px",
+    caretColor: "var(--vl-accent-blue)",
+  },
+  ".cm-gutters": {
+    backgroundColor: "var(--vl-bg)",
+    color: "var(--vl-muted)",
+    borderRight: "0.5px solid var(--vl-border-l2)",
+    paddingRight: "4px",
+    userSelect: "none",
+  },
+  ".cm-activeLineGutter": {
+    backgroundColor: "var(--vl-subtle)",
+    color: "var(--vl-ink)",
+  },
+  ".cm-activeLine": {
+    backgroundColor: "color-mix(in srgb, var(--vl-accent-blue) 6%, transparent)",
+  },
+  ".cm-selectionBackground, ::selection": {
+    backgroundColor: "color-mix(in srgb, var(--vl-accent-blue) 22%, transparent) !important",
+  },
+  ".cm-cursor": {
+    borderLeftColor: "var(--vl-accent-blue)",
+  },
+  ".cm-panels": {
+    backgroundColor: "var(--vl-side)",
+    color: "var(--vl-ink)",
+    borderBottom: "0.5px solid var(--vl-border)",
+  },
+  ".cm-searchMatch": {
+    backgroundColor: "color-mix(in srgb, var(--vl-warn) 28%, transparent)",
+    borderRadius: "2px",
+  },
+  ".cm-searchMatch.cm-searchMatch-selected": {
+    backgroundColor: "color-mix(in srgb, var(--vl-accent-blue) 34%, transparent)",
+  },
+  ".cm-line.vl-cm-jump-line": {
+    backgroundColor: "color-mix(in srgb, var(--vl-accent-blue) 18%, transparent)",
+    transition: "background-color 300ms ease",
+  },
+});
+
+export function resolveLanguageExtension(ext: string, fileName: string): { label: string; ext: Extension[] } {
+  const e = ext.toLowerCase();
+  const lowerName = fileName.toLowerCase();
+  if (e === ".ts" || e === ".mts" || e === ".cts") return { label: "TypeScript", ext: [javascript({ typescript: true })] };
+  if (e === ".tsx") return { label: "TSX", ext: [javascript({ typescript: true, jsx: true })] };
+  if (e === ".js" || e === ".mjs" || e === ".cjs") return { label: "JavaScript", ext: [javascript()] };
+  if (e === ".jsx") return { label: "JSX", ext: [javascript({ jsx: true })] };
+  if (e === ".py") return { label: "Python", ext: [python()] };
+  if (e === ".json" || e === ".jsonc") return { label: "JSON", ext: [json()] };
+  if (e === ".html" || e === ".htm") return { label: "HTML", ext: [html()] };
+  if (e === ".svg" || e === ".xml") return { label: e === ".svg" ? "SVG" : "XML", ext: [xml()] };
+  if (e === ".css") return { label: "CSS", ext: [css()] };
+  if (e === ".scss" || e === ".sass") return { label: "SCSS", ext: [sass()] };
+  if (e === ".less") return { label: "Less", ext: [less()] };
+  if (e === ".sql") return { label: "SQL", ext: [sql()] };
+  if (e === ".rs") return { label: "Rust", ext: [rust()] };
+  if (e === ".go") return { label: "Go", ext: [go()] };
+  if (e === ".yml" || e === ".yaml") return { label: "YAML", ext: [yaml()] };
+  if (e === ".java") return { label: "Java", ext: [java()] };
+  if (e === ".c" || e === ".cpp" || e === ".cc" || e === ".h" || e === ".hpp") return { label: "C/C++", ext: [cpp()] };
+  if (e === ".php") return { label: "PHP", ext: [php()] };
+  if (e === ".vue") return { label: "Vue", ext: [vue()] };
+  if (e === ".sh" || e === ".zsh" || e === ".bash" || lowerName === "dockerfile") return { label: "Shell", ext: [] };
+  if (e === ".toml" || e === ".ini" || e === ".env" || e === ".conf") return { label: "Config", ext: [] };
+  return { label: e ? e.slice(1).toUpperCase() : "Text", ext: [] };
+}

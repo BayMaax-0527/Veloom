@@ -1,0 +1,104 @@
+import { useCallback, useEffect, useState } from "react";
+import type {
+  AppPreferences,
+  AppPreferencesPatch,
+  ThemePreference,
+} from "../../../shared/src/Types.js";
+import { DEFAULT_PREFERENCES } from "./AppTypes.js";
+
+export function useAppPreferences(params: {
+  onTogglePalette: () => void;
+  onToggleSettings: () => void;
+}) {
+  const { onTogglePalette, onToggleSettings } = params;
+
+  const [preferences, setPreferences] = useState<AppPreferences>(() => {
+    try {
+      const saved = window.localStorage.getItem("veloom:theme");
+      if (saved === "dark" || saved === "light" || saved === "system") {
+        return { ...DEFAULT_PREFERENCES, theme: saved };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_PREFERENCES;
+  });
+
+  const [systemTheme, setSystemTheme] = useState<"light" | "dark">(() =>
+    typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light"
+  );
+
+  const themePreference: ThemePreference = preferences.theme;
+  const theme: "light" | "dark" = themePreference === "system" ? systemTheme : themePreference;
+
+  useEffect(() => {
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!mq) return;
+    const onChange = (e: MediaQueryListEvent) => setSystemTheme(e.matches ? "dark" : "light");
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    void window.veloom.settings
+      .setThemeSource(themePreference)
+      .then((res) => {
+        if (themePreference === "system" && res?.resolvedTheme) {
+          setSystemTheme(res.resolvedTheme);
+        }
+      })
+      .catch(() => {});
+    try {
+      window.localStorage.setItem("veloom:theme", themePreference);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme, themePreference]);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty("--vl-content-font-size", `${preferences.contentFontSize}px`);
+    document.documentElement.style.setProperty("--vl-code-font-size", `${preferences.codeFontSize}px`);
+  }, [preferences.contentFontSize, preferences.codeFontSize]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        onTogglePalette();
+      } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        onToggleSettings();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onTogglePalette, onToggleSettings]);
+
+  const handleUpdatePreferences = useCallback(async (patch: AppPreferencesPatch) => {
+    const saved = await window.veloom.settings.setPreferences(patch);
+    setPreferences(saved);
+    return saved;
+  }, []);
+
+  const handleChangeThemePreference = useCallback((next: ThemePreference) => {
+    setPreferences((prev) => ({ ...prev, theme: next }));
+    void window.veloom.settings
+      .setPreferences({ theme: next })
+      .then(setPreferences)
+      .catch(() => {});
+  }, []);
+
+  return {
+    preferences,
+    setPreferences,
+    systemTheme,
+    setSystemTheme,
+    themePreference,
+    theme,
+    handleUpdatePreferences,
+    handleChangeThemePreference,
+  };
+}

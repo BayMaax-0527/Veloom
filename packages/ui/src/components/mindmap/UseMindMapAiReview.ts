@@ -1,0 +1,229 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  applySelectedMindMapDiffs,
+  parseMindMapDraftItems,
+  parseMindMapJson,
+  type MindMapDiffItem,
+  type MindMapDocument,
+} from "../../../../shared/src/Mindmap.js";
+import type { CanvasDraftRecord } from "../../../../shared/src/Types.js";
+import type { DocumentAiStatus } from "../DocumentAiStatusCapsule.js";
+import { buildMindMapAiPrompt, type ModalDialog } from "./MindMapTypes.js";
+
+export interface UseMindMapAiReviewParams {
+  doc: MindMapDocument;
+  liveDoc: React.MutableRefObject<MindMapDocument>;
+  pendingSave: React.MutableRefObject<string | null>;
+  relativePath: string;
+  selected: string[];
+  aiDrafts: CanvasDraftRecord[];
+  inlineAiStatus: DocumentAiStatus | null;
+  dialog: ModalDialog;
+  dialogValue: string;
+  analysisScope: "map" | "branch";
+  flushTypingToDoc: () => MindMapDocument;
+  forgetRecovery: (content: string) => void;
+  setDoc: React.Dispatch<React.SetStateAction<MindMapDocument>>;
+  setDirty: React.Dispatch<React.SetStateAction<boolean>>;
+  setDialog: React.Dispatch<React.SetStateAction<ModalDialog>>;
+  setNotice: (msg: string | null) => void;
+  onAskAiForBranch: (promptText: string) => void;
+  onSave: (nextJson: string) => Promise<void>;
+  onResolveAiDraft?: (draftId: string, accept: boolean, mergedJson?: string) => Promise<void>;
+}
+
+export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
+  const {
+    doc,
+    liveDoc,
+    pendingSave,
+    relativePath,
+    selected,
+    aiDrafts,
+    inlineAiStatus,
+    dialog,
+    dialogValue,
+    analysisScope,
+    flushTypingToDoc,
+    forgetRecovery,
+    setDoc,
+    setDirty,
+    setDialog,
+    setNotice,
+    onAskAiForBranch,
+    onSave,
+    onResolveAiDraft,
+  } = params;
+
+  const [aiReviewExpanded, setAiReviewExpanded] = useState(true);
+  const [selectedDiffIds, setSelectedDiffIds] = useState<Set<string>>(new Set());
+  const [applyingDraft, setApplyingDraft] = useState(false);
+  const [inlineRewriteIds, setInlineRewriteIds] = useState<string[] | null>(null);
+  const [localAiAnchorIds, setLocalAiAnchorIds] = useState<string[] | null>(null);
+  const aiReviewPanelRef = useRef<HTMLDivElement | null>(null);
+
+  const activeAiDraft = aiDrafts[0] ?? null;
+  const effectiveAiStatus = useMemo<DocumentAiStatus | null>(() => {
+    if (inlineAiStatus) return inlineAiStatus;
+    if (aiDrafts.length > 0) return { phase: "ready", count: aiDrafts.length };
+    return null;
+  }, [inlineAiStatus, aiDrafts.length]);
+
+  useEffect(() => {
+    if (!effectiveAiStatus) setLocalAiAnchorIds(null);
+  }, [effectiveAiStatus]);
+
+  const parsedDiffItems = useMemo<MindMapDiffItem[]>(
+    () => (activeAiDraft ? parseMindMapDraftItems(doc, activeAiDraft.replacement) : []),
+    [activeAiDraft, doc]
+  );
+
+  useEffect(() => {
+    setSelectedDiffIds(new Set(parsedDiffItems.map((it) => it.id)));
+    if (activeAiDraft) setAiReviewExpanded(true);
+  }, [activeAiDraft?.draftId, parsedDiffItems.length]);
+
+  const submitInlineNodeRewrite = useCallback(
+    (nodeIds: string[], instruction: string) => {
+      const trimmed = instruction.trim();
+      if (!trimmed || nodeIds.length === 0) return;
+      const base = flushTypingToDoc();
+      onAskAiForBranch(
+        buildMindMapAiPrompt({
+          doc: base,
+          relativePath,
+          scopeLabel: `所选 ${nodeIds.length} 个节点`,
+          scopeIds: nodeIds,
+          instruction: trimmed,
+        })
+      );
+      setInlineRewriteIds(null);
+      setLocalAiAnchorIds([...nodeIds]);
+    },
+    [flushTypingToDoc, onAskAiForBranch, relativePath]
+  );
+
+  const submitAiPromptDialog = useCallback(() => {
+    if (!dialogValue.trim()) return;
+    const scopeIds =
+      dialog?.kind === "aiRewrite"
+        ? dialog.nodeIds
+        : analysisScope === "branch" && selected.length > 0
+          ? selected
+          : undefined;
+    const scopeLabel =
+      dialog?.kind === "aiRewrite"
+        ? `所选 ${dialog.nodeIds.length} 个节点`
+        : analysisScope === "branch" && selected.length > 0
+          ? "所选分支"
+          : "整张导图";
+
+    onAskAiForBranch(
+      buildMindMapAiPrompt({
+        doc,
+        relativePath,
+        scopeLabel,
+        scopeIds,
+        instruction: dialogValue.trim(),
+      })
+    );
+    setDialog(null);
+  }, [analysisScope, dialog, dialogValue, doc, onAskAiForBranch, relativePath, selected, setDialog]);
+
+  const handleApplySelectedAiDraft = useCallback(async () => {
+    if (!activeAiDraft) return;
+    setApplyingDraft(true);
+    try {
+      const base = flushTypingToDoc();
+      let nextDoc: MindMapDocument;
+      if (parsedDiffItems.length > 0) {
+        if (selectedDiffIds.size === 0) {
+          setNotice("请至少勾选一项修订后再采纳");
+          return;
+        }
+        nextDoc = applySelectedMindMapDiffs(base, parsedDiffItems, selectedDiffIds);
+      } else {
+        nextDoc = parseMindMapJson(activeAiDraft.replacement, base.title);
+      }
+      const nextJson = JSON.stringify(nextDoc, null, 2);
+      const before = liveDoc.current;
+      pendingSave.current = nextJson;
+      if (onResolveAiDraft) {
+        await onResolveAiDraft(activeAiDraft.draftId, true, nextJson);
+      } else {
+        await onSave(nextJson);
+      }
+      if (liveDoc.current === before) {
+        forgetRecovery(JSON.stringify(before, null, 2));
+        liveDoc.current = nextDoc;
+        setDoc(nextDoc);
+        setDirty(false);
+      }
+      setNotice(
+        parsedDiffItems.length > 0
+          ? `已采纳 ${selectedDiffIds.size} 项导图修订并保存`
+          : "已采纳 AI 导图修订并保存"
+      );
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setApplyingDraft(false);
+    }
+  }, [
+    activeAiDraft,
+    flushTypingToDoc,
+    forgetRecovery,
+    liveDoc,
+    onResolveAiDraft,
+    onSave,
+    parsedDiffItems,
+    pendingSave,
+    selectedDiffIds,
+    setDirty,
+    setDoc,
+    setNotice,
+  ]);
+
+  const handleRejectActiveAiDraft = useCallback(async () => {
+    if (!activeAiDraft) return;
+    setApplyingDraft(true);
+    try {
+      if (onResolveAiDraft) {
+        await onResolveAiDraft(activeAiDraft.draftId, false);
+      }
+      setNotice("已拒绝该条 AI 导图修订建议");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setApplyingDraft(false);
+    }
+  }, [activeAiDraft, onResolveAiDraft, setNotice]);
+
+  const browseAiChanges = useCallback(() => {
+    setAiReviewExpanded(true);
+    setLocalAiAnchorIds(null);
+    window.requestAnimationFrame(() => {
+      aiReviewPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  }, []);
+
+  return {
+    aiReviewExpanded,
+    setAiReviewExpanded,
+    selectedDiffIds,
+    setSelectedDiffIds,
+    applyingDraft,
+    inlineRewriteIds,
+    setInlineRewriteIds,
+    localAiAnchorIds,
+    aiReviewPanelRef,
+    activeAiDraft,
+    effectiveAiStatus,
+    parsedDiffItems,
+    submitInlineNodeRewrite,
+    submitAiPromptDialog,
+    handleApplySelectedAiDraft,
+    handleRejectActiveAiDraft,
+    browseAiChanges,
+  };
+}

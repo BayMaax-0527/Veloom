@@ -1,0 +1,523 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type {
+  MessageRecord,
+  ProjectRecord,
+  PromptAttachment,
+} from "../../../shared/src/Types.js";
+import type { MarkdownEditorMode } from "../components/MarkdownEditor.js";
+import type { PluginsNavView } from "../components/PluginsSidebar.js";
+import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
+import type { SpaceCategory } from "../components/SpaceView.js";
+import type { MarketplaceCatalog } from "../MarketplaceCatalog.js";
+import { COLLAPSE_WIDTH, workspaceColumns } from "../WorkspaceLayout.js";
+import {
+  DEFAULT_SPACE_CATEGORY_COUNTS,
+  addReference,
+  buildProjectReference,
+  type AppNavTab,
+  type InlineAiTaskState,
+  type PageVisit,
+  type ProjectComposerCache,
+  type QuickSourceItem,
+  type SpaceLocation,
+} from "./AppTypes.js";
+
+export interface UseAppNavigationParams {
+  navTab: AppNavTab;
+  selectTab: React.Dispatch<React.SetStateAction<AppNavTab>>;
+  projects: ProjectRecord[];
+  activeProject: ProjectRecord | null;
+  activeProjectId: string | null;
+  activeSessionId: string | null;
+  setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
+  setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
+  setErrorText: React.Dispatch<React.SetStateAction<string | null>>;
+  setSessionToast: React.Dispatch<React.SetStateAction<string | null>>;
+  setMessageTarget: React.Dispatch<React.SetStateAction<{ sessionId: string; id: string; query: string } | null>>;
+  activeLoomProfileId: string | null;
+  loomSelectedFile: string;
+  confirmDiscardLoomDirty: () => Promise<boolean>;
+  handleSelectLoom: (loomId: string, file?: string, remember?: boolean) => Promise<void>;
+  openLoomFile: (loomId: string | undefined, file: string, mode: MarkdownEditorMode) => Promise<void>;
+  scheduleView: ScheduleSidebarView;
+  setScheduleView: React.Dispatch<React.SetStateAction<ScheduleSidebarView>>;
+  selectedScheduleTaskId: string | null;
+  setSelectedScheduleTaskId: React.Dispatch<React.SetStateAction<string | null>>;
+  catalog: MarketplaceCatalog;
+  marketplaceQuery: string;
+  showRightPane: boolean;
+  setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
+  setRequestedFilePath: React.Dispatch<React.SetStateAction<string | null>>;
+  setRequestedWebUrl: React.Dispatch<React.SetStateAction<string | null>>;
+  input: string;
+  setInput: React.Dispatch<React.SetStateAction<string>>;
+  attachments: PromptAttachment[];
+  setAttachments: React.Dispatch<React.SetStateAction<PromptAttachment[]>>;
+  quickInput: string;
+  setQuickInput: React.Dispatch<React.SetStateAction<string>>;
+  quickAttachments: PromptAttachment[];
+  setQuickAttachments: React.Dispatch<React.SetStateAction<PromptAttachment[]>>;
+  quickSources: QuickSourceItem[];
+  setQuickSources: React.Dispatch<React.SetStateAction<QuickSourceItem[]>>;
+  quickOpen: boolean;
+  setQuickOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  quickShowTranscript: boolean;
+  setQuickShowTranscript: React.Dispatch<React.SetStateAction<boolean>>;
+  quickPinned: boolean;
+  setQuickPinned: React.Dispatch<React.SetStateAction<boolean>>;
+  setInlineAiTasksByFile: React.Dispatch<React.SetStateAction<Record<string, InlineAiTaskState>>>;
+  flashSessionToast: (msg: string) => void;
+}
+
+export function useAppNavigation(params: UseAppNavigationParams) {
+  const {
+    navTab,
+    selectTab,
+    projects,
+    activeProject,
+    activeProjectId,
+    activeSessionId,
+    setActiveSessionId,
+    setMessages,
+    setErrorText,
+    setSessionToast,
+    setMessageTarget,
+    activeLoomProfileId,
+    loomSelectedFile,
+    confirmDiscardLoomDirty,
+    handleSelectLoom,
+    openLoomFile,
+    scheduleView,
+    setScheduleView,
+    selectedScheduleTaskId,
+    setSelectedScheduleTaskId,
+    catalog,
+    marketplaceQuery,
+    showRightPane,
+    setShowRightPane,
+    setRequestedFilePath,
+    setRequestedWebUrl,
+    input,
+    setInput,
+    attachments,
+    setAttachments,
+    quickInput,
+    setQuickInput,
+    quickAttachments,
+    setQuickAttachments,
+    quickSources,
+    setQuickSources,
+    quickOpen,
+    setQuickOpen,
+    quickShowTranscript,
+    setQuickShowTranscript,
+    quickPinned,
+    setQuickPinned,
+    setInlineAiTasksByFile,
+    flashSessionToast,
+  } = params;
+
+  const [visitedSpace, setVisitedSpace] = useState(false);
+  const [spaceLocation, setSpaceLocation] = useState<SpaceLocation>({ path: "", directory: true });
+  const [spaceCategory, setSpaceCategory] = useState<SpaceCategory>("all");
+  const [spaceCategoryCounts, setSpaceCategoryCounts] = useState<Record<SpaceCategory, number>>(
+    DEFAULT_SPACE_CATEGORY_COUNTS
+  );
+  const [directoryRequest, setDirectoryRequest] = useState<{ relativePath: string; seq: number } | null>(null);
+  const [requestedSpaceFilePath, setRequestedSpaceFilePath] = useState<string | null>(null);
+  const [visits, setVisits] = useState<{ before: PageVisit[]; after: PageVisit[] }>({ before: [], after: [] });
+  const [pluginNavigation, setPluginNavigation] = useState(0);
+  const [pluginsNavView, setPluginsNavView] = useState<PluginsNavView>({ kind: "marketplace" });
+
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(240);
+  const [rightPreference, setRightPreference] = useState<number | null>(null);
+  const [rightFullscreen, setRightFullscreen] = useState(false);
+  const [draggingSide, setDraggingSide] = useState<"left" | "right" | null>(null);
+  const [viewport, setViewport] = useState(() => window.innerWidth);
+
+  const navigationSequence = useRef(0);
+  const spacesByProject = useRef(new Map<string, { space: SpaceLocation; category: SpaceCategory }>());
+  const pendingSpaceVisit = useRef<{ page: PageVisit; history: typeof visits } | null>(null);
+  const replaySpace = useRef<SpaceLocation | null>(null);
+  const composerByProject = useRef(new Map<string, ProjectComposerCache>());
+  const displayedProjectId = useRef(activeProjectId);
+
+  const quickRootRef = useRef<HTMLDivElement | null>(null);
+  const quickLauncherRef = useRef<HTMLButtonElement | null>(null);
+  const quickReturnFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const resize = () => setViewport(window.innerWidth);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+
+  useEffect(() => {
+    if (navTab === "chat") {
+      setQuickOpen(false);
+      setQuickPinned(false);
+    }
+  }, [navTab, setQuickOpen, setQuickPinned]);
+
+  useLayoutEffect(() => {
+    if (displayedProjectId.current === activeProjectId) return;
+    const previous = displayedProjectId.current;
+    if (previous && projects.some((project) => project.id === previous)) {
+      composerByProject.current.set(previous, {
+        input,
+        attachments,
+        quickInput,
+        quickAttachments,
+        quickSources,
+      });
+    }
+    const saved = activeProjectId ? composerByProject.current.get(activeProjectId) : undefined;
+    displayedProjectId.current = activeProjectId;
+    pendingSpaceVisit.current = null;
+    setVisits({ before: [], after: [] });
+    replaySpace.current = null;
+    setSpaceLocation({ path: "", directory: true });
+    setDirectoryRequest(null);
+    const savedSpace = activeProjectId ? spacesByProject.current.get(activeProjectId) : null;
+    if (savedSpace && activeProject?.path) {
+      setSpaceCategory(savedSpace.category);
+      setSpaceLocation(savedSpace.space);
+      replaySpace.current = savedSpace.space;
+      if (savedSpace.space.directory) {
+        setDirectoryRequest({ relativePath: savedSpace.space.path, seq: ++navigationSequence.current });
+      }
+      setRequestedSpaceFilePath(
+        savedSpace.space.directory ? null : activeProject.path + "/" + savedSpace.space.path
+      );
+    } else {
+      setSpaceCategory("all");
+      setRequestedSpaceFilePath(null);
+    }
+    setRequestedFilePath(null);
+    setRequestedWebUrl(null);
+    setQuickOpen(false);
+    setQuickShowTranscript(false);
+    setQuickPinned(false);
+    setInlineAiTasksByFile({});
+    setQuickInput(saved?.quickInput ?? "");
+    setQuickAttachments(saved?.quickAttachments ?? []);
+    setQuickSources(saved?.quickSources ?? []);
+    setActiveSessionId(null);
+    setMessages([]);
+    setErrorText(null);
+    setSessionToast(null);
+    setSelectedScheduleTaskId(null);
+    setInput(saved?.input ?? "");
+    setAttachments(saved?.attachments ?? []);
+  }, [activeProjectId]);
+
+  const currentPage: PageVisit = {
+    tab: navTab,
+    sessionId: activeSessionId,
+    space: spaceLocation,
+    category: spaceCategory,
+    loomId: activeLoomProfileId,
+    loomFile: loomSelectedFile,
+    scheduleView,
+    taskId: selectedScheduleTaskId,
+    pluginView: pluginsNavView,
+    catalogQuery: marketplaceQuery,
+  };
+
+  function recordVisit() {
+    setVisits((previous) => ({ before: [...previous.before.slice(-63), currentPage], after: [] }));
+  }
+
+  function setNavTab(tab: AppNavTab) {
+    if (tab === navTab) return;
+    recordVisit();
+    if (tab === "space") setVisitedSpace(true);
+    if (tab !== "chat") setMessageTarget(null);
+    setQuickOpen(false);
+    selectTab(tab);
+  }
+
+  function openPluginView(view: PluginsNavView) {
+    const changed =
+      view.kind !== pluginsNavView.kind ||
+      (view.kind === "detail" && pluginsNavView.kind === "detail" && view.itemKey !== pluginsNavView.itemKey) ||
+      (view.kind === "marketplace" &&
+        pluginsNavView.kind === "marketplace" &&
+        (view.categoryId ?? view.category ?? "") !== (pluginsNavView.categoryId ?? pluginsNavView.category ?? ""));
+    if (navTab !== "plugins") setNavTab("plugins");
+    else if (changed) recordVisit();
+    setPluginsNavView(view);
+  }
+
+  function openPluginHome() {
+    if (navTab === "plugins" && pluginsNavView.kind === "marketplace" && !pluginsNavView.category && marketplaceQuery) {
+      recordVisit();
+    }
+    openPluginView({ kind: "marketplace" });
+    setPluginNavigation((version) => version + 1);
+    void catalog.refresh(false, "");
+  }
+
+  function cancelSpaceNavigation() {
+    const pending = pendingSpaceVisit.current;
+    if (!pending) return;
+    pendingSpaceVisit.current = null;
+    replaySpace.current = pending.page.space;
+    setSpaceLocation(pending.page.space);
+    setSpaceCategory(pending.page.category);
+    setVisits(pending.history);
+    selectTab(pending.page.tab);
+  }
+
+  function openSpaceFile(filePath: string) {
+    const ref = buildProjectReference(activeProject, filePath);
+    if (!ref?.relativePath) return;
+    if (spaceLocation.directory || ref.relativePath !== spaceLocation.path) {
+      pendingSpaceVisit.current = { page: currentPage, history: visits };
+      replaySpace.current = { path: ref.relativePath, directory: false };
+      if (navTab === "space") recordVisit();
+      setRequestedSpaceFilePath(filePath);
+    }
+    setNavTab("space");
+  }
+
+  function browseDirectory(path: string, category: SpaceCategory = "all") {
+    pendingSpaceVisit.current = { page: currentPage, history: visits };
+    const location = { path, directory: true };
+    replaySpace.current = location;
+    setSpaceLocation(location);
+    setSpaceCategory(category);
+    setRequestedSpaceFilePath(null);
+    setDirectoryRequest({ relativePath: path, seq: ++navigationSequence.current });
+  }
+
+  function handleSpaceLocation(relativePath: string | null, isDirectory = false) {
+    if (!activeProjectId || navTab !== "space" || displayedProjectId.current !== activeProjectId) return;
+    const location = { path: relativePath ?? "", directory: isDirectory || !relativePath };
+    const expected = replaySpace.current;
+    if (expected && (expected.path !== location.path || expected.directory !== location.directory)) return;
+    replaySpace.current = null;
+    pendingSpaceVisit.current = null;
+    spacesByProject.current.set(activeProjectId, { space: location, category: spaceCategory });
+    if (location.path === spaceLocation.path && location.directory === spaceLocation.directory) return;
+    if (!expected) recordVisit();
+    setSpaceLocation(location);
+  }
+
+  async function travel(back: boolean) {
+    const stack = back ? visits.before : visits.after;
+    const destination = stack.at(-1);
+    if (!destination) return;
+    if (
+      destination.tab === "loom" &&
+      (destination.loomId !== activeLoomProfileId || destination.loomFile !== loomSelectedFile) &&
+      !(await confirmDiscardLoomDirty())
+    ) {
+      return;
+    }
+    setVisits(
+      back
+        ? { before: visits.before.slice(0, -1), after: [...visits.after, currentPage] }
+        : { before: [...visits.before, currentPage], after: visits.after.slice(0, -1) }
+    );
+    setQuickOpen(false);
+    setMessageTarget(null);
+    selectTab(destination.tab);
+    if (destination.tab === "chat") {
+      setActiveSessionId(destination.sessionId);
+    } else if (destination.tab === "space") {
+      setVisitedSpace(true);
+      if (
+        destination.category !== spaceCategory ||
+        destination.space.path !== spaceLocation.path ||
+        destination.space.directory !== spaceLocation.directory
+      ) {
+        if (destination.space.directory) browseDirectory(destination.space.path, destination.category);
+        else if (activeProject) {
+          pendingSpaceVisit.current = { page: currentPage, history: visits };
+          replaySpace.current = destination.space;
+          setSpaceCategory(destination.category);
+          setSpaceLocation(destination.space);
+          setRequestedSpaceFilePath(activeProject.path + "/" + destination.space.path);
+        }
+      }
+    } else if (destination.tab === "loom" && destination.loomId) {
+      if (destination.loomId !== activeLoomProfileId) {
+        void handleSelectLoom(destination.loomId, destination.loomFile, false);
+      } else if (destination.loomFile !== loomSelectedFile) {
+        void openLoomFile(destination.loomId, destination.loomFile, "preview");
+      }
+    } else if (destination.tab === "schedules") {
+      setScheduleView(destination.scheduleView);
+      setSelectedScheduleTaskId(destination.taskId);
+    } else if (destination.tab === "plugins") {
+      setPluginsNavView(destination.pluginView);
+      if (marketplaceQuery !== destination.catalogQuery) {
+        setPluginNavigation((version) => version + 1);
+        void catalog.refresh(false, destination.catalogQuery);
+      }
+    }
+  }
+
+  function rememberQuickFocus() {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || quickRootRef.current?.contains(active)) return;
+    if (active.closest("main")) {
+      quickReturnFocusRef.current = active;
+    }
+  }
+
+  function collapseQuickChat() {
+    setQuickOpen(false);
+    setQuickPinned(false);
+    const saved = quickReturnFocusRef.current;
+    quickReturnFocusRef.current = null;
+    window.requestAnimationFrame(() => {
+      if (saved && saved.isConnected) saved.focus({ preventScroll: true });
+      else quickLauncherRef.current?.focus({ preventScroll: true });
+    });
+  }
+
+  function quickPrompt() {
+    return [quickInput.trim(), ...quickSources.map((source) => source.text)].filter(Boolean).join("\n\n");
+  }
+
+  function askHere(prompt: string, reference?: PromptAttachment, label?: string) {
+    if (!activeProject) {
+      flashSessionToast("请先选择一个项目");
+      return;
+    }
+    rememberQuickFocus();
+    const sourceLabel = label || reference?.relativePath || "当前页面";
+    const matchPath = reference?.path;
+    setQuickSources((previous) => [
+      ...previous.filter((s) => (matchPath ? s.reference?.path !== matchPath : s.label !== sourceLabel)),
+      { label: sourceLabel, text: prompt, reference },
+    ]);
+    if (!quickPinned) setQuickShowTranscript(false);
+    setQuickOpen(true);
+  }
+
+  function moveToChat(prompt: string, filePath?: string) {
+    setInput((previous) => [previous.trimEnd(), prompt].filter(Boolean).join("\n\n"));
+    setAttachments((previous) => addReference(previous, buildProjectReference(activeProject, filePath)));
+    setNavTab("chat");
+    if (filePath) {
+      setShowRightPane(true);
+      setRequestedFilePath(filePath);
+    }
+  }
+
+  function expandQuickChat() {
+    moveToChat(quickPrompt());
+    setAttachments((previous) =>
+      quickSources.reduce(
+        (list, source) => addReference(list, source.reference),
+        quickAttachments.reduce(addReference, previous)
+      )
+    );
+    setQuickInput("");
+    setQuickAttachments([]);
+    setQuickSources([]);
+  }
+
+  const rightbarVisible = navTab === "chat" && showRightPane;
+  const quickAvailable = navTab !== "chat" && Boolean(activeProject);
+  const quickVisible = quickAvailable && quickOpen;
+  const quickTranscriptActive = quickVisible && (quickShowTranscript || quickPinned);
+  const columns = workspaceColumns(
+    viewport,
+    sidebarCollapsed,
+    sidebarWidth,
+    rightPreference,
+    rightbarVisible || (quickTranscriptActive && quickPinned)
+  );
+  const rightbarFullscreen = rightbarVisible && (rightFullscreen || !columns.canDock);
+  const rightbarDocked = rightbarVisible && !rightbarFullscreen;
+  const quickDocked = quickTranscriptActive && quickPinned && columns.canDock;
+  const projectReady = displayedProjectId.current === activeProjectId;
+
+  function startResize(side: "left" | "right", startX: number) {
+    setDraggingSide(side);
+    const initial = side === "left" ? columns.left : columns.right;
+    const onMove = (ev: MouseEvent) => {
+      if (side === "left") {
+        const next = initial + (ev.clientX - startX);
+        if (next <= COLLAPSE_WIDTH) {
+          setSidebarCollapsed(true);
+        } else {
+          setSidebarCollapsed(false);
+          setSidebarWidth(Math.min(columns.leftMax, Math.max(240, next)));
+        }
+      } else {
+        const next = initial - (ev.clientX - startX);
+        if (next <= COLLAPSE_WIDTH) {
+          setRightFullscreen(false);
+          if (quickDocked) setQuickOpen(false);
+          else setShowRightPane(false);
+        } else {
+          if (!quickDocked) setShowRightPane(true);
+          setRightFullscreen(false);
+          setRightPreference(Math.min(columns.rightMax, Math.max(240, next)));
+        }
+      }
+    };
+    const onUp = () => {
+      setDraggingSide(null);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
+
+  return {
+    visitedSpace,
+    spaceLocation,
+    spaceCategory,
+    spaceCategoryCounts,
+    setSpaceCategoryCounts,
+    directoryRequest,
+    requestedSpaceFilePath,
+    setRequestedSpaceFilePath,
+    visits,
+    pluginNavigation,
+    pluginsNavView,
+    sidebarCollapsed,
+    setSidebarCollapsed,
+    rightFullscreen,
+    setRightFullscreen,
+    draggingSide,
+    spacesByProject,
+    composerByProject,
+    displayedProjectId,
+    quickRootRef,
+    quickLauncherRef,
+    rightbarVisible,
+    quickAvailable,
+    quickVisible,
+    quickTranscriptActive,
+    columns,
+    rightbarFullscreen,
+    rightbarDocked,
+    quickDocked,
+    projectReady,
+    recordVisit,
+    setNavTab,
+    openPluginView,
+    openPluginHome,
+    cancelSpaceNavigation,
+    openSpaceFile,
+    browseDirectory,
+    handleSpaceLocation,
+    travel,
+    rememberQuickFocus,
+    collapseQuickChat,
+    quickPrompt,
+    askHere,
+    moveToChat,
+    expandQuickChat,
+    startResize,
+  };
+}

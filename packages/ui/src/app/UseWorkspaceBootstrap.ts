@@ -1,0 +1,206 @@
+import { useEffect } from "react";
+import type {
+  AppPreferences,
+  CanvasDraftRecord,
+  ConversationOrganization,
+  LoomRegistryState,
+  MessageRecord,
+  ProjectRecord,
+  ProviderConfigState,
+  ProviderId,
+  ProviderInfo,
+  ScheduledTaskRecord,
+  SessionRecord,
+} from "../../../shared/src/Types.js";
+import { DEFAULT_ORG, DEFAULT_PREFERENCES } from "./AppTypes.js";
+
+export interface UseWorkspaceBootstrapParams {
+  activeProjectId: string | null;
+  activeProjectPath: string | undefined;
+  searchQuery: string;
+  activeSessionId: string | null;
+  activeSessionRef: React.MutableRefObject<string | null>;
+  pendingJumpSessionIdRef: React.MutableRefObject<string | null>;
+  stickToBottomRef: React.MutableRefObject<boolean>;
+  providers: ProviderInfo[];
+  currentProviderId: ProviderId;
+  refreshDrafts: () => Promise<void>;
+  setPreferences: React.Dispatch<React.SetStateAction<AppPreferences>>;
+  setProviders: React.Dispatch<React.SetStateAction<ProviderInfo[]>>;
+  setDraftProviderId: React.Dispatch<React.SetStateAction<ProviderId>>;
+  setDraftModelId: React.Dispatch<React.SetStateAction<string | null>>;
+  setDraftThoughtLevel: React.Dispatch<React.SetStateAction<string | null>>;
+  setProjects: React.Dispatch<React.SetStateAction<ProjectRecord[]>>;
+  setLoomRegistry: React.Dispatch<React.SetStateAction<LoomRegistryState>>;
+  setActiveProjectId: React.Dispatch<React.SetStateAction<string | null>>;
+  setScheduleTasks: React.Dispatch<React.SetStateAction<ScheduledTaskRecord[]>>;
+  setSelectedScheduleTaskId: React.Dispatch<React.SetStateAction<string | null>>;
+  setDrafts: React.Dispatch<React.SetStateAction<CanvasDraftRecord[]>>;
+  setErrorText: React.Dispatch<React.SetStateAction<string | null>>;
+  setProviderConfigs: React.Dispatch<React.SetStateAction<Partial<Record<ProviderId, ProviderConfigState>>>>;
+  setLoadingConfig: React.Dispatch<React.SetStateAction<boolean>>;
+  setSessions: React.Dispatch<React.SetStateAction<SessionRecord[]>>;
+  setOrganization: React.Dispatch<React.SetStateAction<ConversationOrganization>>;
+  setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
+  setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
+  setShowJumpBottom: React.Dispatch<React.SetStateAction<boolean>>;
+}
+
+export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void {
+  const {
+    activeProjectId,
+    activeProjectPath,
+    searchQuery,
+    activeSessionId,
+    activeSessionRef,
+    pendingJumpSessionIdRef,
+    stickToBottomRef,
+    providers,
+    currentProviderId,
+    refreshDrafts,
+    setPreferences,
+    setProviders,
+    setDraftProviderId,
+    setDraftModelId,
+    setDraftThoughtLevel,
+    setProjects,
+    setLoomRegistry,
+    setActiveProjectId,
+    setScheduleTasks,
+    setSelectedScheduleTaskId,
+    setDrafts,
+    setErrorText,
+    setProviderConfigs,
+    setLoadingConfig,
+    setSessions,
+    setOrganization,
+    setActiveSessionId,
+    setMessages,
+    setShowJumpBottom,
+  } = params;
+
+  // Initial app data bootstrap
+  useEffect(() => {
+    void (async () => {
+      const [provs, projs, registry, savedPrefs] = await Promise.all([
+        window.veloom.providers.list(),
+        window.veloom.projects.list(),
+        window.veloom.loom.listProfiles(),
+        window.veloom.settings.getPreferences().catch(() => DEFAULT_PREFERENCES),
+      ]);
+      setPreferences(savedPrefs);
+      setProviders(provs);
+      const preferredReady =
+        savedPrefs.defaultProviderId && provs.some((p) => p.id === savedPrefs.defaultProviderId && p.ready)
+          ? savedPrefs.defaultProviderId
+          : null;
+      const firstReady = preferredReady ?? provs.find((p) => p.ready)?.id ?? "antigravity";
+      setDraftProviderId(firstReady);
+      if (preferredReady) {
+        setDraftModelId(savedPrefs.defaultModelId);
+        setDraftThoughtLevel(savedPrefs.defaultThoughtLevel);
+      }
+      setProjects(projs);
+      setLoomRegistry(registry);
+      if (projs.length > 0) {
+        setActiveProjectId(projs[0].id);
+      }
+    })();
+  }, []);
+
+  // Schedules for active project
+  useEffect(() => {
+    if (!activeProjectId) {
+      setScheduleTasks([]);
+      setSelectedScheduleTaskId(null);
+      return;
+    }
+    void window.veloom.schedules.list(activeProjectId).then(setScheduleTasks);
+  }, [activeProjectId]);
+
+  // Pending canvas drafts for active project
+  useEffect(() => {
+    setDrafts([]);
+    if (activeProjectPath) void refreshDrafts().catch((error) => setErrorText(String(error)));
+  }, [activeProjectPath]);
+
+  // Active provider config (models + thought levels)
+  useEffect(() => {
+    const prov = providers.find((p) => p.id === currentProviderId);
+    if (!prov?.ready) return;
+    let cancelled = false;
+    setLoadingConfig(true);
+    window.veloom.providers
+      .getConfig(currentProviderId, activeSessionId)
+      .then((cfg) => {
+        if (cancelled) return;
+        setProviderConfigs((prev) => ({ ...prev, [currentProviderId]: cfg }));
+        if (!activeSessionId) {
+          setDraftModelId((m) => m ?? cfg.currentModelId);
+          setDraftThoughtLevel((t) => t ?? cfg.currentThoughtLevel);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingConfig(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentProviderId, activeSessionId, providers]);
+
+  // Sessions & conversation organization for active project
+  useEffect(() => {
+    if (!activeProjectId) {
+      setSessions([]);
+      setOrganization(DEFAULT_ORG);
+      setActiveSessionId(null);
+      setMessages([]);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const [list, org] = await Promise.all([
+        window.veloom.sessions.list(activeProjectId, searchQuery),
+        window.veloom.sessions.getOrganization(activeProjectId),
+      ]);
+      if (cancelled) return;
+      setSessions(list);
+      setOrganization(org);
+      const jumpTarget = pendingJumpSessionIdRef.current;
+      if (jumpTarget && list.some((s) => s.id === jumpTarget)) {
+        pendingJumpSessionIdRef.current = null;
+        setActiveSessionId(jumpTarget);
+      } else {
+        setActiveSessionId((cur) => (cur && list.some((s) => s.id === cur) ? cur : list[0]?.id ?? null));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProjectId, searchQuery]);
+
+  // Messages for active session
+  useEffect(() => {
+    if (!activeSessionId) {
+      setMessages([]);
+      return;
+    }
+    stickToBottomRef.current = true;
+    setShowJumpBottom(false);
+    let live = true;
+    setMessages((previous) => previous.filter((m) => m.sessionId === activeSessionId));
+    void window.veloom.sessions.getMessages(activeSessionId).then((result) => {
+      if (live && activeSessionRef.current === activeSessionId) {
+        setMessages((prev) =>
+          result.length || !prev.some((m) => m.id.startsWith("local-") && m.sessionId === activeSessionId)
+            ? result
+            : prev
+        );
+      }
+    });
+    setErrorText(null);
+    return () => {
+      live = false;
+    };
+  }, [activeSessionId]);
+}

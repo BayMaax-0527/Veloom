@@ -87,9 +87,9 @@ Veloom 的「脉络」已完成 M7 全面落地（详细设计契约见 [docs/pr
 
 1. **4 层架构 + 侧向无状态算力**：
    - **L4 人类投影层**（`packages/ui/src/components/TodoReviewHubView.tsx`、`LoomWorkbenchV2View.tsx`、`LoomStarMapCanvas.tsx`）：前台 95%「待办」审阅中枢 + 后台 5%「脉络」校准台（Canvas 力导向 2 层星图 + 态势与规则 + 纯净 Markdown 文档，对用户隐藏一切 CoALA 术语）；
-   - **L3 CoALA 认知运行时**（`packages/context-loom/src/coala-runtime.ts`、`phase-tools.ts`、`apps/desktop/src/loom-runner.ts`）：按需组装受限工作记忆，执行两阶段快循环（`Stage 0 0-Token 增量感知 → Stage 1 单源蒸馏防串味 → Stage 2 簇级推理与预演自检`）与慢循环园丁整理，并按 `chat_read / distill / reason / consolidate` 4 阶段严格路由工具集；侧向无差别调用 ACP 官方 CLI 或直连 API；
-   - **L2 确定性记忆与护栏内核**（`packages/context-loom/src/kernel.ts`、`schema.ts`、`guardrails.ts`、`markdown-sections.ts`）：单空间隔离 SQLite + 纯净 Markdown，严格守住 `≤100` 篇、`≤20,000` 字上限、9 条代码级硬护栏、7 类文档变更级联与 8 态行动反影响；
-   - **L1 环境与落地层**（`packages/context-loom/src/sense-collector.ts`、`dispatch-registry.ts`）：入站内置对话窗口 + 本地文档（跳过音视频）+ 按空间勾选的外部只读插件；出站由厂商中立的 `DispatchRegistry` 统一承接本地空间、通用 MCP 与声明式 `plugin.json` `dispatchActions` CLI（核心/IPC/UI 零厂商硬编码）。
+   - **L3 CoALA 认知运行时**（`packages/context-loom/src/CoalaRuntime.ts`、`PhaseTools.ts`、`apps/desktop/src/LoomRunner.ts`）：按需组装受限工作记忆，执行两阶段快循环（`Stage 0 0-Token 增量感知 → Stage 1 单源蒸馏防串味 → Stage 2 簇级推理与预演自检`）与慢循环园丁整理，并按 `chat_read / distill / reason / consolidate` 4 阶段严格路由工具集；侧向无差别调用 ACP 官方 CLI 或直连 API；
+   - **L2 确定性记忆与护栏内核**（`packages/context-loom/src/Kernel.ts`、`Schema.ts`、`Guardrails.ts`、`MarkdownSections.ts`）：单空间隔离 SQLite + 纯净 Markdown，严格守住 `≤100` 篇、`≤20,000` 字上限、9 条代码级硬护栏、7 类文档变更级联与 8 态行动反影响；
+   - **L1 环境与落地层**（`packages/context-loom/src/SenseCollector.ts`、`DispatchRegistry.ts`）：入站内置对话窗口 + 本地文档（跳过音视频）+ 按空间勾选的外部只读插件；出站由厂商中立的 `DispatchRegistry` 统一承接本地空间、通用 MCP 与声明式 `plugin.json` `dispatchActions` CLI（核心/IPC/UI 零厂商硬编码）。
 2. **记忆分类与动态星图投影**：
    - 单例 `self` 锚点 + 5 类正交脉络文档（`entity` 人物与组织 / `matter` 事项与项目 / `domain` 领域与知识 / `case` 案例与复盘 / `playbook` 方法与套路）+ 外置 `rules`（`human_authored > ai_learned`）；
    - **行星 ↔ 彗星同源动态投影**：二者来自同一份 `≤100` 篇脉络文档的段落锚点，当前视角采纳即为行星、未采纳即为彗星（附跨星系采纳跳转）。
@@ -105,6 +105,7 @@ Veloom 的「脉络」已完成 M7 全面落地（详细设计契约见 [docs/pr
 
 ```text
 Veloom/
+├── AGENTS.md                                    # 强制工程铁则（单文件 ≤ 950 行 + PascalCase 无 "-" 命名）
 ├── README.md
 ├── docs/
 │   ├── architecture.md                          # 本架构与边界总纲（唯一真源）
@@ -115,34 +116,35 @@ Veloom/
 │       ├── loom-task-list.md                    # 早期脉络任务清单讨论备忘
 │       └── media-studio-portals.md              # 图片/视频官方入口设计文档
 ├── apps/desktop/src/
-│   ├── main.ts                                  # Electron 主进程、IPC、代理/主题/通知、会话与调度入口
-│   ├── preload.ts                               # 安全上下文桥接 API
-│   ├── database.ts                              # SQLite 持久化（项目/会话/消息 FTS/定时任务/多币种用量账本）
-│   ├── scheduler.ts                             # 定时任务调度器（唯一槽位防重入与崩溃恢复）
-│   ├── cron.ts                                  # 严格 Cron 校验与槽位计算（cron-parser）
-│   ├── dingtalk.ts / dingtalk-digest.ts         # 钉钉 dws 分页采集、超大窗口分片与可断点恢复摘要
-│   ├── task-permissions.ts / external-tool-permissions.ts # 定时任务与外部 MCP 分级授权边界
-│   ├── scheduled-mcp.ts / scheduled-acp-relay.ts # 定时任务受控外部 MCP 中继与 Codex ACP 精确预检守卫
-│   ├── scheduled-context.ts / skill-context.ts  # 定时任务受控参考文件与私有 Skill 上下文装载
-│   ├── project-moves.ts                         # 批量文件移动预检、并发防覆盖与部分失败精确回执
-│   ├── workspace-tools.ts                       # 直连 API 通道工作区与外部 MCP 工具集
-│   ├── turn-events.ts                           # ACP / API 统一事件流适配
-│   ├── media-session.ts                         # 媒体分区、按 webview 来源绑定项目的下载归档与 Range 流式协议
-│   ├── office-preview.ts / spreadsheet.ts       # Office 与表格预览
+│   ├── Main.ts                                  # Electron 主进程、IPC、代理/主题/通知、会话与调度入口（按域拆分为 Main*.ts）
+│   ├── Preload.ts                               # 安全上下文桥接 API
+│   ├── Database.ts                              # SQLite 持久化（项目/会话/消息 FTS/定时任务/多币种用量账本）
+│   ├── Scheduler.ts                             # 定时任务调度器（唯一槽位防重入与崩溃恢复）
+│   ├── Cron.ts                                  # 严格 Cron 校验与槽位计算（cron-parser）
+│   ├── Dingtalk.ts / DingtalkDigest.ts          # 钉钉 dws 分页采集、超大窗口分片与可断点恢复摘要
+│   ├── TaskPermissions.ts / ExternalToolPermissions.ts # 定时任务与外部 MCP 分级授权边界
+│   ├── ScheduledMcp.ts / ScheduledAcpRelay.ts   # 定时任务受控外部 MCP 中继与 Codex ACP 精确预检守卫
+│   ├── ScheduledContext.ts / SkillContext.ts    # 定时任务受控参考文件与私有 Skill 上下文装载
+│   ├── ProjectMoves.ts                          # 批量文件移动预检、并发防覆盖与部分失败精确回执
+│   ├── WorkspaceTools.ts                        # 直连 API 通道工作区与外部 MCP 工具集
+│   ├── TurnEvents.ts                            # ACP / API 统一事件流适配
+│   ├── MediaSession.ts                          # 媒体分区、按 webview 来源绑定项目的下载归档与 Range 流式协议
+│   ├── OfficePreview.ts / Spreadsheet.ts        # Office 与表格预览
 ├── packages/
 │   ├── shared/src/                              # 共享类型、时间线、版本化安全文件/草稿/状态落盘
 │   ├── acp-gateway/src/                         # ACP Client、官方 CLI 探活/诊断、直连 API 与外部 MCP 桥
 │   ├── config-store/src/                        # 串行原子配置存储、钥匙串加密、偏好设置与统一插件注册表
 │   ├── context-loom/src/                        # 脉络跨进程串行读写、元数据合并、索引重建与待办扫描
-│   ├── workspace-mcp/src/                       # Veloom 内置本地 MCP Server（server.ts + 定时中继 relay.ts）
-│   └── ui/src/                                  # React 19 前端组件与 theme.css 设计系统
+│   ├── workspace-mcp/src/                       # Veloom 内置本地 MCP Server（Server.ts + 定时中继 Relay.ts）
+│   └── ui/src/                                  # React 19 前端组件与模块化 Theme.css 设计系统
 ├── plugins/
 │   ├── context-loom/                            # 内置插件：脉络（Context Loom）
 │   └── connectors/dingtalk/                     # 内置连接器：钉钉（dws）
 └── scripts/
-    ├── build.ts                                 # 后端打包脚本
-    ├── *-regression.test.ts                     # 通过 `npm run test:audit` 运行的回归套件
-    └── m0-verify.ts                             # M0 协议验证脚本
+    ├── Build.ts                                 # 后端打包脚本
+    ├── CheckIronRules.ts                        # 代码铁则自动化校验脚本（npm run check:rules）
+    ├── *Regression.test.ts                      # 通过 `npm run test:audit` 运行的回归套件
+    └── M0Verify.ts                              # M0 协议验证脚本
 ```
 
 ---
