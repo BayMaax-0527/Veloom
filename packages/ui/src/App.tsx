@@ -79,6 +79,7 @@ import {
 } from "./components/TodoReviewHubView.js";
 import type { MarkdownEditorMode } from "./components/MarkdownEditor.js";
 import { MessageTimeline } from "./components/MessageTimeline.js";
+import { ChatTurnNavigator, type ChatTurnRailItem } from "./components/ChatTurnNavigator.js";
 import { COLLAPSE_WIDTH, workspaceColumns } from "./workspace-layout.js";
 import { RightWorkbenchPane, type ArtifactPreviewRequest, type WorkbenchTabs } from "./components/RightWorkbenchPane.js";
 import { PluginsSidebar, type PluginsNavView } from "./components/PluginsSidebar.js";
@@ -277,6 +278,8 @@ export function App() {
   const [editingUserMsgId, setEditingUserMsgId] = useState<string | null>(null);
   const [editingUserMsgText, setEditingUserMsgText] = useState("");
   const [copiedUserMsgId, setCopiedUserMsgId] = useState<string | null>(null);
+  const [flashedTurnMsgId, setFlashedTurnMsgId] = useState<string | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
   const [liveTurns, setLiveTurns] = useState<Record<string, LiveTurnState>>({});
   const [sessionUsages, setSessionUsages] = useState<Record<string, UsageInfo>>({});
   const [pendingPermissionsBySession, setPendingPermissionsBySession] = useState<
@@ -1044,7 +1047,7 @@ export function App() {
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const nearBottom = distance < 88;
     stickToBottomRef.current = nearBottom;
-    setShowJumpBottom(!nearBottom && isStreaming);
+    setShowJumpBottom(!nearBottom && (isStreaming || distance > 180));
   }
 
   function scrollToBottomNow() {
@@ -2005,14 +2008,86 @@ export function App() {
     );
   }
 
-  function renderTimeline() {
+  const turnRailItems = useMemo<ChatTurnRailItem[]>(() => {
+    const cleanPreview = (raw: string, maxLen: number): string =>
+      raw
+        .replace(/```[\s\S]*?```/g, " [代码] ")
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .replace(/[`*_#>~|]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, maxLen);
+
+    const turns: ChatTurnRailItem[] = [];
+    for (let i = 0; i < messages.length; i += 1) {
+      const m = messages[i];
+      if (m.role !== "user") continue;
+      const promptText =
+        cleanPreview(m.content || "", 120) ||
+        (m.attachments && m.attachments.length > 0
+          ? `[附件] ${m.attachments.map((a) => a.name).join("、")}`.slice(0, 120)
+          : "");
+      const responseParts: string[] = [];
+      let j = i + 1;
+      while (j < messages.length && messages[j].role !== "user") {
+        if (messages[j].role === "assistant" && messages[j].content) {
+          responseParts.push(messages[j].content);
+        }
+        j += 1;
+      }
+      const isTrailingTurn = j >= messages.length;
+      if (isTrailingTurn && activeLiveTurn) {
+        const liveText = activeLiveTurn.blocks
+          .filter((b): b is Extract<TimelineBlock, { type: "text" }> => b.type === "text")
+          .map((b) => b.text)
+          .join(" ");
+        if (liveText) responseParts.push(liveText);
+      }
+      turns.push({
+        turn: turns.length + 1,
+        messageId: m.id,
+        prompt: promptText,
+        response: cleanPreview(responseParts.join(" "), 200),
+        streaming: Boolean(isTrailingTurn && activeLiveTurn),
+      });
+    }
+    return turns;
+  }, [messages, activeLiveTurn]);
+
+  const handleJumpToTurn = useCallback((item: ChatTurnRailItem) => {
+    stickToBottomRef.current = false;
+    setFlashedTurnMsgId(item.messageId);
+    if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = window.setTimeout(() => {
+      setFlashedTurnMsgId((cur) => (cur === item.messageId ? null : cur));
+    }, 900);
+  }, []);
+
+  function renderTimeline(inline = false) {
+    let lastUserIdx = -1;
+    let lastAssistantIdx = -1;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (lastUserIdx < 0 && messages[i].role === "user") lastUserIdx = i;
+      if (lastAssistantIdx < 0 && messages[i].role !== "user") lastAssistantIdx = i;
+      if (lastUserIdx >= 0 && lastAssistantIdx >= 0) break;
+    }
+
     return (
-      <>
+      <div className="chat-transcript-frame">
         <div className="chat-scroll" ref={chatScrollRef} onScroll={handleChatScroll}>
           <div className="chat-container">
-            {messages.map((m) =>
+            {messages.map((m, idx) =>
               m.role === "user" ? (
-                  <div className="msg-row user" key={m.id} data-message-id={m.id} data-search-target={messageTarget?.id === m.id || undefined} tabIndex={0}>
+                  <div
+                    className="msg-row user"
+                    key={m.id}
+                    data-message-id={m.id}
+                    data-turn-anchor={m.id}
+                    data-turn-flash={flashedTurnMsgId === m.id ? "true" : undefined}
+                    data-actions-reveal={idx === lastUserIdx ? "always" : "hover"}
+                    data-search-target={messageTarget?.id === m.id || undefined}
+                    tabIndex={0}
+                  >
                     {editingUserMsgId === m.id ? (
                       <div className="msg-user-edit-box">
                         <textarea
@@ -2075,7 +2150,9 @@ export function App() {
                           {m.content && (
                             <button
                               type="button"
-                              className="msg-action-btn"
+                              className="msg-icon-action"
+                              title={copiedUserMsgId === m.id ? "已复制" : "复制"}
+                              aria-label={copiedUserMsgId === m.id ? "已复制" : "复制"}
                               onClick={() => {
                                 void navigator.clipboard?.writeText(m.content).then(() => {
                                   setCopiedUserMsgId(m.id);
@@ -2083,21 +2160,21 @@ export function App() {
                                 });
                               }}
                             >
-                              {copiedUserMsgId === m.id ? <Check size={12} /> : <Copy size={12} />}
-                              <span>{copiedUserMsgId === m.id ? "已复制" : "复制"}</span>
+                              {copiedUserMsgId === m.id ? <Check size={14} /> : <Copy size={14} />}
                             </button>
                           )}
                           {!isStreaming && (
                             <button
                               type="button"
-                              className="msg-action-btn"
+                              className="msg-icon-action"
+                              title="编辑并重发"
+                              aria-label="编辑重发"
                               onClick={() => {
                                 setEditingUserMsgId(m.id);
                                 setEditingUserMsgText(m.content);
                               }}
                             >
-                              <Pencil size={12} />
-                              <span>编辑重发</span>
+                              <Pencil size={14} />
                             </button>
                           )}
                         </div>
@@ -2109,6 +2186,7 @@ export function App() {
                     <MessageTimeline
                       blocks={getRenderableBlocks(m)}
                       providerLabel={m.role === "system" ? "上下文摘要" : getProviderLabel(m.providerId)}
+                      isLatest={idx === lastAssistantIdx && !activeLiveTurn}
                       projectRoot={activeProject?.path ?? null}
                       onOpenLocalFile={handleOpenLocalFile}
                       onOpenWebUrl={handleOpenWebUrl}
@@ -2138,6 +2216,7 @@ export function App() {
                   blocks={activeLiveTurn.blocks}
                   providerLabel={getProviderLabel(activeLiveTurn.providerId)}
                   isStreaming
+                  isLatest
                   stage={activeLiveTurn.stage}
                   stageLabel={activeLiveTurn.stageLabel}
                   startedAt={activeLiveTurn.startedAt}
@@ -2180,15 +2259,29 @@ export function App() {
           </div>
         </div>
 
+        {!inline && (
+          <ChatTurnNavigator
+            items={turnRailItems}
+            scrollContainerRef={chatScrollRef}
+            onJumpToTurn={handleJumpToTurn}
+          />
+        )}
+
         {showJumpBottom && (
           <div className="jump-bottom-wrap">
-            <button type="button" className="jump-bottom-btn" onClick={scrollToBottomNow}>
-              <ArrowDown size={13} />
-              <span>实时流式输出中 · 回到底部</span>
+            <button
+              type="button"
+              className={`jump-bottom-btn${isStreaming ? " is-streaming-pill" : ""}`}
+              title="回到底部"
+              aria-label="回到底部"
+              onClick={scrollToBottomNow}
+            >
+              <ArrowDown size={15} />
+              {isStreaming && <span>回到底部</span>}
             </button>
           </div>
         )}
-      </>
+      </div>
     );
   }
 
@@ -2814,7 +2907,7 @@ export function App() {
             </div>
           ) : (
             <>
-              {renderTimeline()}
+              {renderTimeline(false)}
               {renderComposer(false)}
             </>
           ))}
@@ -2833,7 +2926,7 @@ export function App() {
                 <button type="button" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon" title="收起快捷对话" aria-label="收起快捷对话" onClick={() => setQuickOpen(false)}><X size={13} /></button>
               </div>
             </header>
-            {renderTimeline()}
+            {renderTimeline(true)}
             {!!quickSources.length && <div className="vl-quick-sources" aria-label="本次询问的来源">
               {quickSources.map(source => <div className="vl-quick-source" key={source.label}>
                 <details><summary title={source.label}><FileText size={13} />{source.label}</summary><p>{source.text}</p></details>

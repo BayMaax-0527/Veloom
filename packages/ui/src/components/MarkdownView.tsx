@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Check, Copy, Eye } from "lucide-react";
+import { Check, Copy, Eye, FileText } from "lucide-react";
 import type {
   Code as MdastCode,
   Heading as MdastHeading,
@@ -214,6 +214,7 @@ function renderInlineNodes(
               title={localTarget.line ? `${localTarget.path}:${localTarget.line}` : localTarget.path}
               onClick={() => ctx.onOpenLocalFile?.(localTarget.path, localTarget.line)}
             >
+              <FileText className="md-link-icon" aria-hidden="true" />
               {children}
             </button>
           );
@@ -369,8 +370,13 @@ function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext)
         const tbl = node as MdastTable;
         const aligns = tbl.align ?? [];
         const [headRow, ...bodyRows] = tbl.children;
+        const colCount = Math.max(
+          headRow?.children.length ?? 0,
+          ...bodyRows.map((r) => r.children.length)
+        );
+        const tableWrapClass = colCount >= 4 ? "md-table-wrap md-table-wide" : "md-table-wrap md-table-fill";
         return (
-          <div className="md-table-wrap" key={key}>
+          <div className={tableWrapClass} key={key} tabIndex={colCount >= 4 ? 0 : undefined}>
             <table className="md-table">
               {headRow && (
                 <thead>
