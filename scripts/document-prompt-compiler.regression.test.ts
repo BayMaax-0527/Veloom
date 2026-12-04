@@ -245,6 +245,10 @@ test("compileFileAttachmentForPrompt compiles Markdown with relative + base64 im
     writeFileSync(reportPdf, "pdf-bytes");
     const secretOutsideImg = join(outsideDir, "private.png");
     writeFileSync(secretOutsideImg, RED_PNG);
+    const authorizedExtXlsx = join(outsideDir, "Q3 报价表.xlsx");
+    writeFileSync(authorizedExtXlsx, "xlsx-stub");
+    const unauthorizedExtDoc = join(outsideDir, "secret-contract.pdf");
+    writeFileSync(unauthorizedExtDoc, "secret-pdf");
 
     // Build a huge inline base64-like padding scenario to verify body prose after base64 is NEVER truncated!
     const mdContent = [
@@ -267,7 +271,7 @@ test("compileFileAttachmentForPrompt compiles Markdown with relative + base64 im
       `![绝对越界图](${secretOutsideImg})`,
       "",
       "## 5. 参考附件与结尾结论",
-      "完整数据见 [Q3 财报](./q3-report.pdf) 与 [官网资料](https://veloom.example/docs)。",
+      `完整数据见 [Q3 财报](./q3-report.pdf)、[Q3 报价表.xlsx](file://${encodeURI(authorizedExtXlsx)})、[未授权合同](file://${encodeURI(unauthorizedExtDoc)}) 与 [官网资料](https://veloom.example/docs)。`,
       "TAIL_SENTINEL_MUST_SURVIVE_COMPILATION",
     ].join("\n");
 
@@ -284,7 +288,7 @@ test("compileFileAttachmentForPrompt compiles Markdown with relative + base64 im
         promptIntent: "create",
       },
       projectRoot: projectDir,
-      authorizedLocalPaths: new Set(),
+      authorizedLocalPaths: new Set([realpathSync(authorizedExtXlsx)]),
       assertInsideProject: mockAssertInsideProject,
     });
 
@@ -297,6 +301,8 @@ test("compileFileAttachmentForPrompt compiles Markdown with relative + base64 im
     assert.ok(compiled.textRef.includes("TAIL_SENTINEL_MUST_SURVIVE_COMPILATION"));
     assert.ok(compiled.textRef.includes("创作模式说明"));
     assert.ok(compiled.textRef.includes("[空间文件] Q3 财报"));
+    assert.ok(compiled.textRef.includes("[已授权本地文件] Q3 报价表.xlsx"), "authorized file:// link with spaces & CJK must compile cleanly");
+    assert.ok(compiled.textRef.includes("[外部路径提示] 未授权合同"), "unauthorized file:// link must remain safely isolated");
     const urlsBlock = /<linked_urls>([\s\S]*?)<\/linked_urls>/.exec(compiled.textRef)?.[1] ?? "";
     assert.ok(urlsBlock.includes("https://veloom.example/docs"));
     assert.ok(!urlsBlock.includes("https://ignored.example/in-code"), "URLs inside fenced code blocks must not enter linked_urls");

@@ -26,6 +26,7 @@ import {
   ListOrdered,
   ListTree,
   Minus,
+  Paperclip,
   Printer,
   Quote,
   Redo2,
@@ -58,6 +59,10 @@ import {
 import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
 import { EditorToolStrip, ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useEditorDraft, type DraftEditMode } from "./editorDrafts.js";
+import {
+  WorkspaceAttachmentPicker,
+  type PickedAttachmentItem,
+} from "./WorkspaceAttachmentPicker.js";
 
 const SOURCE_TOOL_PRIORITY = [
   "undo",
@@ -68,6 +73,7 @@ const SOURCE_TOOL_PRIORITY = [
   "h2",
   "list",
   "link",
+  "attachment",
   "code",
   "table",
   "h3",
@@ -194,6 +200,55 @@ function estimateReadingMinutes(text: string): number {
   return Math.max(1, Math.ceil((cjk + words) / 350));
 }
 
+function computeRelativeMarkdownHref(
+  targetAbsPath: string,
+  documentFilePath?: string,
+  projectRoot?: string
+): string {
+  const normTarget = targetAbsPath.replaceAll("\\", "/");
+  const baseDir = documentFilePath
+    ? documentFilePath.replaceAll("\\", "/").replace(/\/[^/]+$/, "")
+    : projectRoot?.replaceAll("\\", "/").replace(/\/+$/, "") || "";
+  if (!baseDir) return normTarget;
+  const fromParts = baseDir.split("/").filter(Boolean);
+  const toParts = normTarget.split("/").filter(Boolean);
+  let common = 0;
+  while (common < fromParts.length && common < toParts.length && fromParts[common] === toParts[common]) {
+    common += 1;
+  }
+  const ups = Array.from({ length: fromParts.length - common }, () => "..");
+  const rel = [...ups, ...toParts.slice(common)].join("/");
+  const prefixed = rel.startsWith(".") ? rel : `./${rel}`;
+  return prefixed.replace(/ /g, "%20");
+}
+
+function formatPickedAttachmentsAsMarkdown(
+  items: PickedAttachmentItem[],
+  documentFilePath?: string,
+  projectRoot?: string
+): string {
+  const normRoot = projectRoot?.replaceAll("\\", "/").replace(/\/+$/, "") || "";
+  const formatted = items.map((item) => {
+    const safeLabel = item.label.replace(/[[\]]/g, "");
+    if (!item.isExternal && (item.absPath || (normRoot && !item.target.startsWith("/")))) {
+      const absTarget = item.absPath || `${normRoot}/${item.target.replace(/^\.\//, "")}`;
+      const href = computeRelativeMarkdownHref(absTarget, documentFilePath, projectRoot);
+      if (item.isImage) {
+        const alt = safeLabel.replace(/\.[^.]+$/, "");
+        return `![${alt}](${href})`;
+      }
+      return `[${safeLabel}](${href})`;
+    }
+    const rawAbs = item.absPath || item.target;
+    const encoded = encodeURI(rawAbs.replaceAll("\\", "/"));
+    const fileUrl = encoded.startsWith("file://") ? encoded : `file://${encoded}`;
+    return `[${safeLabel}](${fileUrl})`;
+  });
+
+  if (formatted.length === 1) return `${formatted[0]}\n`;
+  return `${formatted.map((line) => `- ${line}`).join("\n")}\n`;
+}
+
 export function MarkdownEditor(props: Props) {
   return <MarkdownEditorDocument key={props.documentFilePath ?? props.documentTitle} {...props} />;
 }
@@ -231,6 +286,7 @@ function MarkdownEditorDocument({
   const [past, setPast] = useState<string[]>([]);
   const [future, setFuture] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const [showAttachmentPicker, setShowAttachmentPicker] = useState(false);
   const [savedTip, setSavedTip] = useState(false);
   const [copiedAll, setCopiedAll] = useState(false);
   const [selectedText, setSelectedText] = useState("");
@@ -587,6 +643,21 @@ function MarkdownEditorDocument({
     const next = text.slice(0, start) + inserted + text.slice(end);
     changeSource(next, true);
     focusSelection(start + inserted.length, start + inserted.length);
+  }
+
+  function handleInsertPickedAttachments(items: PickedAttachmentItem[]) {
+    if (items.length === 0) return;
+    const snippet = formatPickedAttachmentsAsMarkdown(items, documentFilePath, projectRoot);
+    if (mode === "rich" && richRef.current) {
+      richRef.current.insertMarkdown(snippet);
+    } else {
+      insertSnippet(snippet);
+    }
+    flashToast(
+      items.length === 1
+        ? `已插入附件：${items[0].label}`
+        : `已插入 ${items.length} 份附件`
+    );
   }
 
   function handleSourceImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -951,6 +1022,15 @@ function MarkdownEditorDocument({
                 onClick={() => applyWrap("[", "](https://)", "链接文字")}
               >
                 <Link2 size={13} />
+              </button>
+              <button
+                type="button"
+                data-tool-id="attachment"
+                className="mde-fmt-btn"
+                title="插入附件 / 参考文件（项目内分类搜索或系统文件浏览）"
+                onClick={() => setShowAttachmentPicker(true)}
+              >
+                <Paperclip size={13} />
               </button>
               <button
                 type="button"
@@ -1366,6 +1446,7 @@ function MarkdownEditorDocument({
             onSelectionChange={updateSelection}
             onAskAiForSelection={onAskAiForSelection}
             onCopyBlockLink={handleCopyBlockLink}
+            onOpenAttachmentPicker={() => setShowAttachmentPicker(true)}
             onOpenLocalFile={onOpenLocalFile}
             onOpenWebUrl={onOpenWebUrl}
           />
@@ -1436,6 +1517,17 @@ function MarkdownEditorDocument({
       </div>
 
       {/* Confirm Exit Revision Mode Modal */}
+      <WorkspaceAttachmentPicker
+        open={showAttachmentPicker}
+        mode="insert"
+        title="插入附件 / 参考文件"
+        subtitle="项目内可按分类挑选或搜索；项目外点击右侧直接弹出系统文件浏览器"
+        projectRoot={projectRoot}
+        excludeFilePath={documentFilePath}
+        onClose={() => setShowAttachmentPicker(false)}
+        onPickItems={handleInsertPickedAttachments}
+      />
+
       {revisionExitModal && (
         <div
           className="mm-modal-backdrop"

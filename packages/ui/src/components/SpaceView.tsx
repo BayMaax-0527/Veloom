@@ -958,6 +958,10 @@ export function SpaceView({
                     size: 0,
                     ext: dotIdx >= 0 ? name.slice(dotIdx).toLowerCase() : "",
                   });
+                } else if (projectRoot) {
+                  void window.veloom.files.revealInFinder(p, projectRoot).catch(() => {
+                    setStatusMessage(`外部路径：${p}`);
+                  });
                 }
               }}
             />
@@ -1076,6 +1080,10 @@ export function SpaceView({
                     isDirectory: false,
                     size: 0,
                     ext: dotIdx >= 0 ? name.slice(dotIdx).toLowerCase() : "",
+                  });
+                } else if (projectRoot) {
+                  void window.veloom.files.revealInFinder(p, projectRoot).catch(() => {
+                    setStatusMessage(`外部路径：${p}`);
                   });
                 }
               }}

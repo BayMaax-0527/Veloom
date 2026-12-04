@@ -24,6 +24,7 @@ const RICH_TOOL_PRIORITY = [
   "highlight",
   "color",
   "link",
+  "attachment",
   "image",
   "table",
   "align",
@@ -126,6 +127,7 @@ import {
   Minus,
   PaintRoller,
   Palette,
+  Paperclip,
   Plus,
   Quote,
   Redo2,
@@ -169,6 +171,7 @@ import { BlockActionsOverlay } from "./BlockActionsOverlay.js";
 export interface RichMarkdownSurfaceHandle {
   scrollToHeading: (index: number, text: string) => void;
   scrollToAnchor: (anchorId: string) => void;
+  insertMarkdown: (markdown: string) => void;
   getMarkdown: () => string;
   getHostElement: () => HTMLDivElement | null;
 }
@@ -189,6 +192,7 @@ interface RichMarkdownSurfaceProps {
   onAskHere?: (selectedText: string) => void;
   onAskAiForSelection?: (selectedText: string, instruction?: string) => void;
   onCopyBlockLink?: (anchor: string) => void;
+  onOpenAttachmentPicker?: () => void;
   onOpenLocalFile?: (filePath: string) => void;
   onOpenWebUrl?: (url: string) => void;
 }
@@ -335,6 +339,7 @@ const SLASH_INSERT_OPTIONS = [
   { id: "check", label: "任务清单", icon: CheckSquare },
   { id: "quote", label: "引用块", icon: Quote },
   { id: "link", label: "插入链接", icon: Link2 },
+  { id: "attachment", label: "插入附件 / 文件", icon: Paperclip },
   { id: "image", label: "插入图片", icon: ImagePlus },
   { id: "table", label: "插入表格", icon: Table2 },
   { id: "code", label: "插入代码块", icon: Code2 },
@@ -351,6 +356,7 @@ interface SurfaceBridge {
   onAskHere?: (selectedText: string) => void;
   onAskAiForSelection?: (selectedText: string, instruction?: string) => void;
   onCopyBlockLink?: (anchor: string) => void;
+  onOpenAttachmentPicker?: () => void;
 }
 
 const SurfaceBridgeContext = createContext<SurfaceBridge | null>(null);
@@ -642,6 +648,7 @@ function RichEditorChrome() {
       else if (id === "check") applyList("check");
       else if (id === "quote") convertBlock($createQuoteNode);
       else if (id === "link") openLinkDialog();
+      else if (id === "attachment") bridge?.onOpenAttachmentPicker?.();
       else if (id === "image") openImageDialog();
       else if (id === "table" && !inTable) insertTable({ rows: 2, columns: 2 });
       else if (id === "code") insertCodeBlock({ language: "text" });
@@ -1249,6 +1256,18 @@ function RichEditorChrome() {
         >
           <Link2 size={13} />
         </button>
+        {bridge.onOpenAttachmentPicker && (
+          <button
+            type="button"
+            data-tool-id="attachment"
+            className="mde-fmt-btn"
+            title="插入附件 / 参考文件（项目内分类搜索或系统文件浏览）"
+            onMouseDown={preventFocusLoss}
+            onClick={() => bridge.onOpenAttachmentPicker?.()}
+          >
+            <Paperclip size={13} />
+          </button>
+        )}
         <button
           type="button"
           data-tool-id="image"
@@ -1757,6 +1776,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
       onSelectionChange,
       toolbarHost, onAskHere, onAskAiForSelection,
       onCopyBlockLink,
+      onOpenAttachmentPicker,
       onOpenLocalFile,
       onOpenWebUrl,
     },
@@ -1813,6 +1833,12 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
           const el = root.querySelector<HTMLElement>(`#${CSS.escape(anchorId)}`);
           if (el) flashElement(el);
         },
+        insertMarkdown(markdown: string) {
+          const instance = editorRef.current;
+          if (!instance || !markdown) return;
+          instance.focus(undefined, { defaultSelection: "rootEnd" });
+          instance.insertMarkdown(markdown);
+        },
         getMarkdown() {
           return editorRef.current?.getMarkdown() ?? value;
         },
@@ -1827,7 +1853,30 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
       () =>
         createVeloomLinkDialog({
           onOpenWebUrl: (url) => linkCallbacksRef.current.onOpenWebUrl?.(url),
-          onOpenLocalFile: (p) => linkCallbacksRef.current.onOpenLocalFile?.(p),
+          onOpenLocalFile: (rawPath) => {
+            const cb = linkCallbacksRef.current.onOpenLocalFile;
+            if (!cb) return;
+            const trimmed = rawPath.trim();
+            if (trimmed.startsWith("/")) {
+              cb(trimmed);
+              return;
+            }
+            const { documentFilePath: docPath, projectRoot: rootDir } = fileContextRef.current;
+            const baseDir = docPath
+              ? docPath.replace(/\/[^/]+$/, "")
+              : rootDir?.replace(/\/+$/, "") || "";
+            if (!baseDir) {
+              cb(trimmed);
+              return;
+            }
+            const stack: string[] = [];
+            for (const seg of `${baseDir}/${trimmed}`.split("/")) {
+              if (!seg || seg === ".") continue;
+              if (seg === "..") stack.pop();
+              else stack.push(seg);
+            }
+            cb(`/${stack.join("/")}`);
+          },
         }),
       []
     );
@@ -1890,6 +1939,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
         onSelectionChange,
         toolbarHost, onAskHere, onAskAiForSelection,
         onCopyBlockLink,
+        onOpenAttachmentPicker,
       }),
       [
         compact,
@@ -1898,6 +1948,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
         onSelectionChange,
         toolbarHost, onAskHere, onAskAiForSelection,
         onCopyBlockLink,
+        onOpenAttachmentPicker,
       ]
     );
 

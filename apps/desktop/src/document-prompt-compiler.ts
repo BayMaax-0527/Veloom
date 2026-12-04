@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { PromptAttachment } from "../../../packages/shared/src/types.js";
 import {
   collectBranchIds,
@@ -265,6 +266,17 @@ function createImageCollector(params: {
 function stripUrlQueryAndHash(raw: string): string {
   const trimmed = raw.trim().replace(/^<|>$/g, "");
   const withoutFrag = trimmed.split(/[?#]/)[0] || "";
+  if (/^file:\/\//i.test(withoutFrag)) {
+    try {
+      return fileURLToPath(withoutFrag);
+    } catch {
+      try {
+        return decodeURIComponent(withoutFrag.replace(/^file:\/\//i, ""));
+      } catch {
+        return withoutFrag.replace(/^file:\/\//i, "");
+      }
+    }
+  }
   try {
     return decodeURIComponent(withoutFrag);
   } catch {

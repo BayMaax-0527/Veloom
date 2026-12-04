@@ -33,7 +33,6 @@ import {
   CornerDownRight,
   Download,
   FileText,
-  FolderOpen,
   GitFork,
   Group,
   Highlighter,
@@ -47,6 +46,7 @@ import {
   Minus,
   Network,
   Palette,
+  Paperclip,
   Pencil,
   Plus,
   Rainbow,
@@ -54,7 +54,6 @@ import {
   Rows3,
   Save,
   Scan,
-  Search,
   Slash,
   Sparkles,
   Spline,
@@ -84,12 +83,16 @@ import {
   type MindMapNode,
   type MindMapRef,
 } from "../../../shared/src/mindmap.js";
-import type { CanvasDraftRecord, FileEntry } from "../../../shared/src/types.js";
+import type { CanvasDraftRecord } from "../../../shared/src/types.js";
 import {
   exportMindMapToFile,
   resolveMindMapImageAbsPath,
   type MindMapExportFormat,
 } from "./mindmap/export.js";
+import {
+  WorkspaceAttachmentPicker,
+  type PickedAttachmentItem,
+} from "./WorkspaceAttachmentPicker.js";
 import {
   MINDMAP_HIGHLIGHTS,
   MINDMAP_INK_COLORS,
@@ -884,9 +887,6 @@ function MindMapInner({
   const [dialog, setDialog] = useState<ModalDialog>(null);
   const [dialogValue, setDialogValue] = useState("");
   const [dialogError, setDialogError] = useState("");
-  const [projectFileOptions, setProjectFileOptions] = useState<FileEntry[]>([]);
-  const [filePickerQuery, setFilePickerQuery] = useState("");
-  const [loadingProjectFiles, setLoadingProjectFiles] = useState(false);
   const [analysisScope, setAnalysisScope] = useState<"map" | "branch">("map");
   const [notice, setNotice] = useState<string | null>(null);
   const [showMiniMap, setShowMiniMap] = useState(!compact);
@@ -1666,21 +1666,8 @@ function MindMapInner({
     if (!primaryNode) return;
     setOpenMenu(null);
     setDialogError("");
-    setFilePickerQuery("");
     setDialogValue(kind === "url" ? primaryNode.url ?? "" : "");
     setDialog({ kind, nodeId: primaryNode.id });
-    if (kind === "filePath" && projectRoot && window.veloom?.files?.listProjectFiles) {
-      setLoadingProjectFiles(true);
-      void window.veloom.files
-        .listProjectFiles(projectRoot)
-        .then((files) => {
-          setProjectFileOptions(
-            files.filter((f) => !f.isDirectory && f.path !== filePath)
-          );
-        })
-        .catch(() => setProjectFileOptions([]))
-        .finally(() => setLoadingProjectFiles(false));
-    }
   }
 
   function toggleNodeFileRef(nodeId: string, ref: MindMapRef) {
@@ -1695,48 +1682,19 @@ function MindMapInner({
     commitDoc(updateNode(base, nodeId, (n) => withNodeFileRefs(n, next)));
   }
 
-  function addManualFileRef(nodeId: string) {
-    const trimmed = dialogValue.trim();
-    if (!trimmed) {
-      setDialogError("请输入项目相对路径或本地文件绝对路径");
-      return;
-    }
-    setDialogError("");
+  function addPickedRefsToNode(nodeId: string, items: PickedAttachmentItem[]) {
+    if (items.length === 0) return;
     const base = flushTypingToDoc();
     const targetNode = base.nodes[nodeId];
     if (!targetNode) return;
     const current = getNodeFileRefs(targetNode);
-    const label = trimmed.split("/").pop() || trimmed;
-    commitDoc(
-      updateNode(base, nodeId, (n) =>
-        withNodeFileRefs(n, [...current, { kind: "file", label, target: trimmed }])
-      )
-    );
-    setDialogValue("");
-  }
-
-  async function pickExternalFilesForNode(nodeId: string) {
-    if (!window.veloom?.files?.pickLocalAttachments) return;
-    try {
-      const res = await window.veloom.files.pickLocalAttachments(projectRoot);
-      if (!res.attachments.length) return;
-      const base = flushTypingToDoc();
-      const targetNode = base.nodes[nodeId];
-      if (!targetNode) return;
-      const current = getNodeFileRefs(targetNode);
-      const added: MindMapRef[] = res.attachments
-        .filter((a) => Boolean(a.path || a.relativePath))
-        .map((a) => ({
-          kind: "file" as const,
-          label: a.name,
-          target: !a.isExternal && a.relativePath ? a.relativePath : a.path || a.relativePath || a.name,
-        }));
-      if (added.length === 0) return;
-      commitDoc(updateNode(base, nodeId, (n) => withNodeFileRefs(n, [...current, ...added])));
-      setNotice(`已为节点挂载 ${added.length} 份本地参考资料`);
-    } catch (err) {
-      setDialogError(err instanceof Error ? err.message : "选择本地文件失败");
-    }
+    const added: MindMapRef[] = items.map((item) => ({
+      kind: item.kind,
+      label: item.label,
+      target: item.target,
+    }));
+    commitDoc(updateNode(base, nodeId, (n) => withNodeFileRefs(n, [...current, ...added])));
+    setNotice(`已为节点挂载 ${added.length} 份附件`);
   }
 
   function openSingleRef(ref: MindMapRef) {
@@ -1745,17 +1703,24 @@ function MindMapInner({
       else void window.veloom.files.openExternalUrl(ref.target);
       return;
     }
-    if (ref.kind === "file" && onOpenLocalFile) {
+    if (ref.kind === "file") {
       const target = ref.target.trim();
-      if (target.startsWith("/") && projectRoot && target.startsWith(`${projectRoot.replace(/\/+$/, "")}/`)) {
+      if (onOpenLocalFile && projectRoot && target.startsWith(`${projectRoot.replace(/\/+$/, "")}/`)) {
         setDialog(null);
         onOpenLocalFile(target);
         return;
       }
-      if (!target.startsWith("/") && projectRoot) {
+      if (onOpenLocalFile && !target.startsWith("/") && projectRoot) {
         const absPath = `${projectRoot.replace(/\/+$/, "")}/${target.replace(/^\.\//, "")}`;
         setDialog(null);
         onOpenLocalFile(absPath);
+        return;
+      }
+      if (target.startsWith("/") && projectRoot && typeof window.veloom?.files?.revealInFinder === "function") {
+        void window.veloom.files.revealInFinder(target, projectRoot).catch(() => {
+          void navigator.clipboard?.writeText(target);
+          setNotice("已复制文件路径");
+        });
         return;
       }
     }
@@ -2170,10 +2135,10 @@ function MindMapInner({
                 data-tool-id="filePath"
                 className="mm-ico-btn"
                 disabled={!isSingleSelected}
-                title="挂载参考资料 / 文件"
+                title="挂载附件 / 参考文件"
                 onClick={() => openLinkDialog("filePath")}
               >
-                <FileText size={14} />
+                <Paperclip size={14} />
               </button>
               <button
                 type="button"
@@ -2777,26 +2742,58 @@ function MindMapInner({
         onChange={(e) => handleImportImage(e.target.files?.[0])}
       />
 
+      {/* Unified Project & External Attachment Picker */}
+      {dialog?.kind === "filePath" && (() => {
+        const targetNode = doc.nodes[dialog.nodeId];
+        const normRoot = projectRoot?.replace(/\/+$/, "") ?? "";
+        const mountedItems: PickedAttachmentItem[] = targetNode
+          ? getNodeFileRefs(targetNode).map((ref) => ({
+              kind: ref.kind === "loom_note" ? "loom_note" : "file",
+              label: ref.label,
+              target: ref.target,
+              isExternal:
+                ref.kind === "file" &&
+                ref.target.startsWith("/") &&
+                (!normRoot || !ref.target.startsWith(`${normRoot}/`)),
+            }))
+          : [];
+        return (
+          <WorkspaceAttachmentPicker
+            open
+            mode="manage"
+            title="挂载参考资料 / 附件"
+            subtitle="项目内可按分类挑选或搜索；项目外点击右侧直接弹出系统文件浏览器"
+            projectRoot={projectRoot}
+            excludeFilePath={filePath}
+            mountedItems={mountedItems}
+            onClose={() => setDialog(null)}
+            onToggleItem={(item) =>
+              toggleNodeFileRef(dialog.nodeId, {
+                kind: item.kind,
+                label: item.label,
+                target: item.target,
+              })
+            }
+            onPickItems={(items) => addPickedRefsToNode(dialog.nodeId, items)}
+          />
+        );
+      })()}
+
       {/* Lightweight Monochrome Modals */}
-      {dialog && (
+      {dialog && dialog.kind !== "filePath" && (
         <div className="mm-modal-backdrop" onMouseDown={() => setDialog(null)}>
-          <div
-            className={`mm-modal-box${dialog.kind === "filePath" ? " is-wide" : ""}`}
-            onMouseDown={(e) => e.stopPropagation()}
-          >
+          <div className="mm-modal-box" onMouseDown={(e) => e.stopPropagation()}>
             <div className="mm-modal-head">
               <strong>
                 {dialog.kind === "url"
                   ? "插入网页链接"
-                  : dialog.kind === "filePath"
-                    ? "挂载参考资料 / 文件"
-                    : dialog.kind === "fileView"
-                      ? "节点参考资料"
-                      : dialog.kind === "keys"
-                        ? "思维导图快捷操作"
-                        : dialog.kind === "aiRewrite"
-                          ? "AI 改写所选节点"
-                          : "从导图开始分析"}
+                  : dialog.kind === "fileView"
+                    ? "节点参考资料"
+                    : dialog.kind === "keys"
+                      ? "思维导图快捷操作"
+                      : dialog.kind === "aiRewrite"
+                        ? "AI 改写所选节点"
+                        : "从导图开始分析"}
               </strong>
               <button type="button" className="icon-btn-sm" onClick={() => setDialog(null)}>
                 <X size={13} />
@@ -2819,133 +2816,6 @@ function MindMapInner({
                   {dialogError && <div className="mm-modal-error">{dialogError}</div>}
                 </>
               )}
-
-              {dialog.kind === "filePath" && (() => {
-                const targetNode = doc.nodes[dialog.nodeId];
-                const currentRefs = targetNode ? getNodeFileRefs(targetNode) : [];
-                const q = filePickerQuery.trim().toLowerCase();
-                const filteredFiles = projectFileOptions
-                  .filter((f) =>
-                    !q ||
-                    f.name.toLowerCase().includes(q) ||
-                    f.relativePath.toLowerCase().includes(q)
-                  )
-                  .slice(0, 60);
-                return (
-                  <>
-                    <div className="mm-ref-section">
-                      <div className="mm-ref-section-head">
-                        <span>已挂载（{currentRefs.length}）</span>
-                        {typeof window.veloom?.files?.pickLocalAttachments === "function" && (
-                          <button
-                            type="button"
-                            className="btn-ghost mm-tool-btn"
-                            onClick={() => void pickExternalFilesForNode(dialog.nodeId)}
-                          >
-                            <FolderOpen size={12} />
-                            从电脑选择本地文件
-                          </button>
-                        )}
-                      </div>
-                      {currentRefs.length > 0 ? (
-                        <div className="mm-ref-chips">
-                          {currentRefs.map((ref) => (
-                            <div key={`${ref.kind}:${ref.target}`} className="mm-ref-chip">
-                              <FileText size={12} />
-                              <span className="mm-ref-chip-label" title={ref.target}>
-                                {ref.label}
-                              </span>
-                              <span className="mm-ref-chip-path" title={ref.target}>
-                                {ref.target}
-                              </span>
-                              <button
-                                type="button"
-                                className="icon-btn-sm"
-                                title="移除挂载"
-                                onClick={() => toggleNodeFileRef(dialog.nodeId, ref)}
-                              >
-                                <X size={11} />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="mm-ref-empty">
-                          暂未挂载文件；在下方选择空间文件或本地文件，以此创作时会自动带入给 AI。
-                        </div>
-                      )}
-                    </div>
-
-                    {projectRoot && (
-                      <div className="mm-ref-section">
-                        <div className="mm-ref-search">
-                          <Search size={13} />
-                          <input
-                            className="mm-ref-search-input"
-                            placeholder="筛选当前空间内的文档、表格、PDF 或素材…"
-                            value={filePickerQuery}
-                            onChange={(e) => setFilePickerQuery(e.target.value)}
-                          />
-                        </div>
-                        <div className="mm-ref-picker-list">
-                          {loadingProjectFiles ? (
-                            <div className="mm-ref-empty">正在读取空间文件…</div>
-                          ) : filteredFiles.length === 0 ? (
-                            <div className="mm-ref-empty">没有匹配的空间文件</div>
-                          ) : (
-                            filteredFiles.map((file) => {
-                              const attached = currentRefs.some(
-                                (r) => r.target === file.relativePath || r.target === file.path
-                              );
-                              return (
-                                <button
-                                  key={file.path}
-                                  type="button"
-                                  className={`mm-ref-picker-row${attached ? " is-selected" : ""}`}
-                                  onClick={() =>
-                                    toggleNodeFileRef(dialog.nodeId, {
-                                      kind: "file",
-                                      label: file.name,
-                                      target: file.relativePath,
-                                    })
-                                  }
-                                >
-                                  <FileText size={13} />
-                                  <span className="mm-ref-picker-name">{file.name}</span>
-                                  <span className="mm-ref-picker-rel">{file.relativePath}</span>
-                                  {attached && <Check size={13} className="mm-ref-picker-check" />}
-                                </button>
-                              );
-                            })
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="mm-ref-manual-row">
-                      <input
-                        className="text-input mm-modal-input-full"
-                        placeholder="或手动输入相对路径 / 绝对路径，如 docs/spec.md"
-                        value={dialogValue}
-                        onChange={(e) => setDialogValue(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                            addManualFileRef(dialog.nodeId);
-                          }
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="btn-ghost mm-tool-btn"
-                        onClick={() => addManualFileRef(dialog.nodeId)}
-                      >
-                        添加
-                      </button>
-                    </div>
-                    {dialogError && <div className="mm-modal-error">{dialogError}</div>}
-                  </>
-                );
-              })()}
 
               {dialog.kind === "fileView" && (
                 <>
@@ -3051,11 +2921,6 @@ function MindMapInner({
                   </button>
                 </>
               )}
-              {dialog.kind === "filePath" && (
-                <button type="button" className="btn-primary" onClick={() => setDialog(null)}>
-                  完成
-                </button>
-              )}
               {dialog.kind === "fileView" && (
                 <>
                   {editing && (
@@ -3065,19 +2930,8 @@ function MindMapInner({
                       onClick={() => {
                         setSelected([dialog.nodeId]);
                         setDialogError("");
-                        setFilePickerQuery("");
                         setDialogValue("");
                         setDialog({ kind: "filePath", nodeId: dialog.nodeId });
-                        if (projectRoot && window.veloom?.files?.listProjectFiles) {
-                          setLoadingProjectFiles(true);
-                          void window.veloom.files
-                            .listProjectFiles(projectRoot)
-                            .then((files) =>
-                              setProjectFileOptions(files.filter((f) => !f.isDirectory && f.path !== filePath))
-                            )
-                            .catch(() => setProjectFileOptions([]))
-                            .finally(() => setLoadingProjectFiles(false));
-                        }
                       }}
                     >
                       管理资料

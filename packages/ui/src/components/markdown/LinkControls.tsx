@@ -104,16 +104,29 @@ function LinkPreviewStrip({
 
   function handleOpen(e: React.MouseEvent) {
     if (!safe) return;
-    if (rawUrl.startsWith("file://") && callbacks?.onOpenLocalFile) {
-      e.preventDefault();
-      try {
-        const clean = decodeURIComponent(rawUrl.replace(/^file:\/\//, "").split("#")[0]);
-        callbacks.onOpenLocalFile(clean);
-        onClose();
-      } catch {
-        // ignore
+    if (callbacks?.onOpenLocalFile) {
+      if (rawUrl.startsWith("file://")) {
+        e.preventDefault();
+        try {
+          const clean = decodeURIComponent(rawUrl.replace(/^file:\/\//, "").split("#")[0]);
+          callbacks.onOpenLocalFile(clean);
+          onClose();
+        } catch {
+          // ignore
+        }
+        return;
       }
-      return;
+      if (/^(?:\/|\.\.?\/)/.test(rawUrl)) {
+        e.preventDefault();
+        try {
+          const clean = decodeURIComponent(rawUrl.split(/[?#]/)[0]);
+          callbacks.onOpenLocalFile(clean);
+          onClose();
+        } catch {
+          // ignore
+        }
+        return;
+      }
     }
     if (/^https?:\/\//i.test(rawUrl) && callbacks?.onOpenWebUrl) {
       e.preventDefault();

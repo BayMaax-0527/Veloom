@@ -145,28 +145,73 @@ function DocumentImage({
   );
 }
 
-function parseFileHref(href: string): { path: string; line?: number } | null {
-  if (!href.startsWith("file://")) return null;
-  try {
-    const withoutScheme = href.replace(/^file:\/\//, "");
-    const [rawPath, rawHash] = withoutScheme.split("#");
-    let decoded = decodeURIComponent(rawPath);
-    let line: number | undefined;
-    if (rawHash) {
-      const m = /^L?(\d+)/i.exec(rawHash);
-      if (m) line = Number.parseInt(m[1], 10);
-    }
-    if (!line) {
-      const m = /^(.*):(\d+)(?::\d+)?$/.exec(decoded);
-      if (m && m[1]) {
-        decoded = m[1];
-        line = Number.parseInt(m[2], 10);
+function parseFileHref(
+  href: string,
+  documentFilePath?: string,
+  projectRoot?: string
+): { path: string; line?: number } | null {
+  const trimmed = (href || "").trim();
+  if (!trimmed) return null;
+
+  if (trimmed.startsWith("file://")) {
+    try {
+      const withoutScheme = trimmed.replace(/^file:\/\//, "");
+      const [rawPath, rawHash] = withoutScheme.split("#");
+      let decoded = decodeURIComponent(rawPath);
+      let line: number | undefined;
+      if (rawHash) {
+        const m = /^L?(\d+)/i.exec(rawHash);
+        if (m) line = Number.parseInt(m[1], 10);
       }
+      if (!line) {
+        const m = /^(.*):(\d+)(?::\d+)?$/.exec(decoded);
+        if (m && m[1]) {
+          decoded = m[1];
+          line = Number.parseInt(m[2], 10);
+        }
+      }
+      return { path: decoded, line };
+    } catch {
+      return null;
     }
-    return { path: decoded, line };
-  } catch {
-    return null;
   }
+
+  // Skip web URLs, mailto, anchors, javascript, data
+  if (/^(?:https?:|mailto:|javascript:|data:|#)/i.test(trimmed)) return null;
+
+  const [rawPath, rawHash] = trimmed.split("#");
+  const cleanRel = rawPath.split("?")[0] || "";
+  if (!cleanRel) return null;
+
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(cleanRel);
+  } catch {
+    decoded = cleanRel;
+  }
+
+  let line: number | undefined;
+  if (rawHash) {
+    const m = /^L?(\d+)/i.exec(rawHash);
+    if (m) line = Number.parseInt(m[1], 10);
+  }
+
+  if (decoded.startsWith("/")) {
+    return { path: decoded, line };
+  }
+
+  const baseDir = documentFilePath
+    ? documentFilePath.replace(/\/[^/]+$/, "")
+    : projectRoot?.replace(/\/+$/, "");
+  if (!baseDir) return null;
+
+  const stack: string[] = [];
+  for (const seg of `${baseDir}/${decoded}`.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") stack.pop();
+    else stack.push(seg);
+  }
+  return { path: `/${stack.join("/")}`, line };
 }
 
 function getJsxAttr(node: MdxJsxFlowElement | MdxJsxTextElement, name: string): string {
@@ -203,7 +248,7 @@ function renderInlineNodes(
       case "link": {
         const link = node as MdastLink;
         const href = link.url || "";
-        const localTarget = parseFileHref(href);
+        const localTarget = parseFileHref(href, ctx.documentFilePath, ctx.projectRoot);
         const children = renderInlineNodes(link.children as Nodes[], key, ctx) || href;
         if (localTarget && ctx.onOpenLocalFile) {
           return (

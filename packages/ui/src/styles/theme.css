@@ -8328,6 +8328,12 @@ textarea {
   border: 1px solid var(--vl-border);
   background: var(--vl-side);
   color: var(--vl-muted);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.mm-ref-search:focus-within {
+  border-color: var(--vl-border-strong);
+  box-shadow: 0 0 0 1px var(--vl-border-strong);
 }
 
 .mm-ref-search-input {
@@ -8338,6 +8344,11 @@ textarea {
   color: var(--vl-ink);
   font-size: 12.5px;
   outline: none;
+}
+
+.mm-ref-search-input:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 .mm-ref-picker-list {
@@ -8399,6 +8410,121 @@ textarea {
 
 .mm-ref-manual-row {
   display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vl-att-picker {
+  width: min(580px, 100%);
+}
+
+.vl-att-picker-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.vl-att-picker-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vl-att-picker-subtitle {
+  font-size: 12px;
+  color: var(--vl-muted);
+  line-height: 1.45;
+  flex: 1;
+  min-width: 180px;
+}
+
+.vl-att-picker-ext-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  border: 1px solid var(--vl-border-strong);
+  background: var(--vl-surface);
+  color: var(--vl-ink);
+}
+
+.vl-att-picker-ext-btn:hover {
+  background: var(--vl-hover);
+}
+
+.vl-att-ext-tag {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--vl-border);
+  background: var(--vl-surface);
+  color: var(--vl-muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.vl-att-cat-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.vl-att-cat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--vl-border);
+  background: var(--vl-surface);
+  color: var(--vl-ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vl-att-cat-pill:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+.vl-att-cat-pill.is-active {
+  border-color: var(--primary-bg);
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+}
+
+.vl-att-cat-count {
+  font-size: 10.5px;
+  opacity: 0.72;
+}
+
+.vl-att-picker-list {
+  max-height: 240px;
+}
+
+.vl-att-picker-size {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--vl-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.vl-att-picker-foot {
+  justify-content: space-between;
+}
+
+.vl-att-picker-foot-hint {
+  font-size: 11.5px;
+  color: var(--vl-muted);
+}
+
+.vl-att-picker-foot-actions {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
 }
