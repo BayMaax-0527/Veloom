@@ -6264,7 +6264,7 @@ textarea {
 .rp-tabstrip {
   position: relative;
   height: var(--vl-titlebar-height);
-  padding: 0 12px;
+  padding: 0 16px 0 12px;
   background: var(--vl-bg);
   display: flex;
   align-items: center;
@@ -6571,7 +6571,7 @@ textarea {
 .rp-strip-controls {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex-shrink: 0;
   margin-inline-start: auto;
   padding-inline-start: 4px;

@@ -2823,26 +2823,22 @@ export function App() {
           >
             {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
           </button>
-          <button
-            type="button"
-            className="vl-icon-button"
-            title={
-              navTab === "chat"
-                ? showRightPane
-                  ? "收起右侧栏"
-                  : "展开右侧栏"
-                : "返回对话后使用右侧栏"
-            }
-            aria-label={showRightPane ? "收起右侧栏" : "展开右侧栏"}
-            aria-expanded={navTab === "chat" && showRightPane}
-            disabled={navTab !== "chat"}
-            onClick={() => {
-              setRightFullscreen(false);
-              setShowRightPane((v) => !v);
-            }}
-          >
-            <PanelRight size={16} />
-          </button>
+          {!(navTab === "chat" && showRightPane) && (
+            <button
+              type="button"
+              className="vl-icon-button"
+              title={navTab === "chat" ? "展开右侧栏" : "返回对话后使用右侧栏"}
+              aria-label="展开右侧栏"
+              aria-expanded={false}
+              disabled={navTab !== "chat"}
+              onClick={() => {
+                setRightFullscreen(false);
+                setShowRightPane(true);
+              }}
+            >
+              <PanelRight size={16} />
+            </button>
+          )}
         </div>
       </header>
 
