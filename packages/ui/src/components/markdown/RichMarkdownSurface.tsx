@@ -11,6 +11,31 @@ import React, {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+
+const RICH_TOOL_PRIORITY = [
+  "bold",
+  "italic",
+  "paragraph",
+  "list-bullet",
+  "list-number",
+  "undo",
+  "redo",
+  "underline",
+  "highlight",
+  "color",
+  "link",
+  "image",
+  "table",
+  "align",
+  "size",
+  "strikethrough",
+  "code",
+  "list-check",
+  "codeblock",
+  "hr",
+  "paint",
+  "clear",
+] as const;
 import {
   MDXEditor,
   activeEditor$,
@@ -882,9 +907,10 @@ function RichEditorChrome() {
       <BlockActionsOverlay onCopyBlockLink={bridge.onCopyBlockLink} />
 
       {/* Top Rich Formatting Bar */}
-      {bridge.toolbarHost && createPortal(<EditorToolStrip className="vl-rich-toolbar" label="更多文字格式">
+      {bridge.toolbarHost && createPortal(<EditorToolStrip className="vl-rich-toolbar" label="更多文字格式" priority={RICH_TOOL_PRIORITY} labeledThreshold={560}>
         <button
           type="button"
+          data-tool-id="undo"
           className="mde-fmt-btn"
           title="撤销 (Cmd+Z)"
           onMouseDown={preventFocusLoss}
@@ -894,6 +920,7 @@ function RichEditorChrome() {
         </button>
         <button
           type="button"
+          data-tool-id="redo"
           className="mde-fmt-btn"
           title="重做 (Cmd+Shift+Z)"
           onMouseDown={preventFocusLoss}
@@ -905,7 +932,7 @@ function RichEditorChrome() {
         <span className="mde-fmt-sep" />
 
         {/* Paragraph Style */}
-        <div className="vl-rich-menu-wrap">
+        <div className="vl-rich-menu-wrap" data-tool-id="paragraph">
           <button
             type="button"
             className={`mde-fmt-btn vl-fmt-pill ${openMenu === "paragraph" ? "active" : ""}`}
@@ -915,7 +942,7 @@ function RichEditorChrome() {
             onClick={() => setOpenMenu((m) => (m === "paragraph" ? null : "paragraph"))}
           >
             <Heading size={12} />
-            {!bridge.compact && <span>{currentParagraphLabel}</span>}
+            <span>{currentParagraphLabel}</span>
             <ChevronDown size={11} />
           </button>
           {openMenu === "paragraph" && (
@@ -940,7 +967,7 @@ function RichEditorChrome() {
         </div>
 
         {/* Font Size */}
-        <div className="vl-rich-menu-wrap">
+        <div className="vl-rich-menu-wrap" data-tool-id="size">
           <button
             type="button"
             className={`mde-fmt-btn vl-fmt-pill ${openMenu === "size" ? "active" : ""}`}
@@ -949,7 +976,7 @@ function RichEditorChrome() {
             onClick={() => setOpenMenu((m) => (m === "size" ? null : "size"))}
           >
             <Type size={12} />
-            {!bridge.compact && <span>{currentSize ? `${currentSize}` : "字号"}</span>}
+            <span>{currentSize ? `${currentSize}` : "字号"}</span>
             <ChevronDown size={11} />
           </button>
           {openMenu === "size" && (
@@ -990,6 +1017,7 @@ function RichEditorChrome() {
         {/* Inline Marks */}
         <button
           type="button"
+          data-tool-id="bold"
           className={`mde-fmt-btn ${selection?.hasFormat("bold") ? "active" : ""}`}
           title="加粗 (Cmd+B)"
           onMouseDown={preventFocusLoss}
@@ -999,6 +1027,7 @@ function RichEditorChrome() {
         </button>
         <button
           type="button"
+          data-tool-id="italic"
           className={`mde-fmt-btn ${selection?.hasFormat("italic") ? "active" : ""}`}
           title="斜体 (Cmd+I)"
           onMouseDown={preventFocusLoss}
@@ -1008,6 +1037,7 @@ function RichEditorChrome() {
         </button>
         <button
           type="button"
+          data-tool-id="underline"
           className={`mde-fmt-btn ${selection?.hasFormat("underline") ? "active" : ""}`}
           title="下划线 (Cmd+U)"
           onMouseDown={preventFocusLoss}
@@ -1017,6 +1047,7 @@ function RichEditorChrome() {
         </button>
         <button
           type="button"
+          data-tool-id="strikethrough"
           className={`mde-fmt-btn ${selection?.hasFormat("strikethrough") ? "active" : ""}`}
           title="删除线"
           onMouseDown={preventFocusLoss}
@@ -1026,6 +1057,7 @@ function RichEditorChrome() {
         </button>
         <button
           type="button"
+          data-tool-id="code"
           className={`mde-fmt-btn ${selection?.hasFormat("code") ? "active" : ""}`}
           title="行内代码"
           onMouseDown={preventFocusLoss}
@@ -1035,7 +1067,7 @@ function RichEditorChrome() {
         </button>
 
         {/* Text Color */}
-        <div className="vl-rich-menu-wrap">
+        <div className="vl-rich-menu-wrap" data-tool-id="color" data-active={Boolean(activeColor) || undefined}>
           <button
             type="button"
             className={`mde-fmt-btn ${openMenu === "color" ? "active" : ""}`}
@@ -1080,7 +1112,7 @@ function RichEditorChrome() {
         </div>
 
         {/* Highlight */}
-        <div className="vl-rich-menu-wrap">
+        <div className="vl-rich-menu-wrap" data-tool-id="highlight" data-active={Boolean(activeHighlight) || undefined}>
           <button
             type="button"
             className={`mde-fmt-btn ${openMenu === "highlight" || activeHighlight ? "active" : ""}`}
@@ -1134,7 +1166,7 @@ function RichEditorChrome() {
         <span className="mde-fmt-sep" />
 
         {/* Alignment */}
-        <div className="vl-rich-menu-wrap">
+        <div className="vl-rich-menu-wrap" data-tool-id="align">
           <button
             type="button"
             className={`mde-fmt-btn ${openMenu === "align" ? "active" : ""}`}
@@ -1172,6 +1204,7 @@ function RichEditorChrome() {
         {/* Lists */}
         <button
           type="button"
+          data-tool-id="list-bullet"
           className={`mde-fmt-btn ${listType === "bullet" ? "active" : ""}`}
           disabled={inTable}
           title="无序列表"
@@ -1182,6 +1215,7 @@ function RichEditorChrome() {
         </button>
         <button
           type="button"
+          data-tool-id="list-number"
           className={`mde-fmt-btn ${listType === "number" ? "active" : ""}`}
           disabled={inTable}
           title="有序列表"
@@ -1192,6 +1226,7 @@ function RichEditorChrome() {
         </button>
         <button
           type="button"
+          data-tool-id="list-check"
           className={`mde-fmt-btn ${listType === "check" ? "active" : ""}`}
           disabled={inTable}
           title="任务清单"
@@ -1206,6 +1241,7 @@ function RichEditorChrome() {
         {/* Quick Inserts */}
         <button
           type="button"
+          data-tool-id="link"
           className="mde-fmt-btn"
           title="插入链接"
           onMouseDown={preventFocusLoss}
@@ -1215,6 +1251,7 @@ function RichEditorChrome() {
         </button>
         <button
           type="button"
+          data-tool-id="image"
           className="mde-fmt-btn"
           title="插入图片（支持本地文件或项目相对路径）"
           onMouseDown={preventFocusLoss}
@@ -1224,6 +1261,7 @@ function RichEditorChrome() {
         </button>
         <button
           type="button"
+          data-tool-id="table"
           className="mde-fmt-btn"
           disabled={inTable}
           title="插入表格"
@@ -1234,6 +1272,7 @@ function RichEditorChrome() {
         </button>
         <button
           type="button"
+          data-tool-id="codeblock"
           className="mde-fmt-btn"
           title="插入代码块"
           onMouseDown={preventFocusLoss}
@@ -1243,6 +1282,7 @@ function RichEditorChrome() {
         </button>
         <button
           type="button"
+          data-tool-id="hr"
           className="mde-fmt-btn"
           title="插入分隔线"
           onMouseDown={preventFocusLoss}
@@ -1256,6 +1296,8 @@ function RichEditorChrome() {
         {/* Format Painter & Clear Format */}
         <button
           type="button"
+          data-tool-id="paint"
+          data-active={painting || undefined}
           className={`mde-fmt-btn ${painting ? "active" : ""}`}
           title={
             painting
@@ -1269,6 +1311,7 @@ function RichEditorChrome() {
         </button>
         <button
           type="button"
+          data-tool-id="clear"
           className="mde-fmt-btn"
           title="清除所选文字格式"
           onMouseDown={preventFocusLoss}
@@ -1276,21 +1319,21 @@ function RichEditorChrome() {
         >
           <Eraser size={13} />
         </button>
-
-        {painting && (
-          <span className="vl-paint-pill">
-            格式刷已激活 · 拖选文字应用
-            <button
-              type="button"
-              className="icon-btn-sm"
-              onClick={() => applyCommand("cancel-paint")}
-              title="取消格式刷"
-            >
-              <X size={11} />
-            </button>
-          </span>
-        )}
       </EditorToolStrip>, bridge.toolbarHost)}
+
+      {painting && (
+        <div className="vl-paint-pill" style={{ margin: "6px 12px 0", width: "fit-content" }}>
+          格式刷已激活 · 拖选文字应用
+          <button
+            type="button"
+            className="icon-btn-sm"
+            onClick={() => applyCommand("cancel-paint")}
+            title="取消格式刷"
+          >
+            <X size={11} />
+          </button>
+        </div>
+      )}
 
       {/* Visual Find & Replace Bar */}
       {bridge.showFind && <VisualSearchBar onClose={bridge.onCloseFind} />}

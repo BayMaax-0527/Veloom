@@ -34,6 +34,19 @@
   min-width: 0;
 }
 
+.right-pane .editor-header-start,
+.right-pane .editor-header-actions,
+.mde-root.compact .editor-header-start,
+.mde-root.compact .editor-header-actions,
+.mm-wrap.compact .editor-header-start,
+.mm-wrap.compact .editor-header-actions,
+.office-wrap.compact .editor-header-start,
+.office-wrap.compact .editor-header-actions,
+.pdf-wrap.compact .editor-header-start,
+.pdf-wrap.compact .editor-header-actions {
+  gap: 6px;
+}
+
 .editor-header-start {
   flex: 1 1 auto;
 }
@@ -62,6 +75,14 @@
 
 .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity {
   max-width: clamp(96px, 20cqi, 210px);
+}
+
+/* P1: Right-pane edit mode releases the redundant filename pill (already shown in the tab strip above)
+   so formatting / mind-map tools get maximum horizontal room, matching EverCalc DocumentEditorSurface. */
+.right-pane .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity,
+.mde-root.compact .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity,
+.mm-wrap.compact .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity {
+  display: none;
 }
 
 .editor-rich-seat,
@@ -115,6 +136,24 @@
   height: 22px;
 }
 
+/* When wide viewport enables labeled dropdown pills (e.g. 正文 ▾, 思维导图 ▾, 连线 ▾), let them size naturally */
+.editor-tool-rail[data-strip-labeled="true"] .editor-command:has(.vl-fmt-pill, .mm-pill-btn) {
+  flex: 0 0 auto;
+  width: auto;
+}
+
+.editor-tool-rail[data-strip-labeled="true"] .editor-tool-seat > .editor-command > div > button:is(.vl-fmt-pill, .mm-pill-btn) {
+  width: auto;
+  padding: 0 8px;
+  gap: 4px;
+  border-radius: 999px;
+}
+
+.editor-tool-rail[data-strip-labeled="true"] .editor-tool-seat > .editor-command > div > button:is(.vl-fmt-pill, .mm-pill-btn) > span,
+.editor-tool-rail[data-strip-labeled="true"] .editor-tool-seat > .editor-command > div > button:is(.vl-fmt-pill, .mm-pill-btn) > svg {
+  display: inline-flex;
+}
+
 .editor-tool-seat > .editor-command > button,
 .editor-tool-seat > .editor-command > div > button,
 .editor-strip-more {
@@ -160,6 +199,66 @@
   color: var(--vl-ink);
 }
 
+/* Active-state passthrough badge on folded `···` or strip chevron (e.g. revision mode / active tool folded) */
+.editor-menu-trigger[data-active-indicator="true"],
+.editor-strip-more[data-active-indicator="true"] {
+  position: relative;
+  color: var(--vl-accent-blue);
+}
+
+.editor-menu-trigger[data-active-indicator="true"]::after,
+.editor-strip-more[data-active-indicator="true"]::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vl-accent-blue);
+  pointer-events: none;
+}
+
+.editor-strip-more[data-active-indicator="true"]::after {
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+}
+
+/* ResponsiveToolbarActions (EverCalc SidebarToolbar pattern) */
+.vl-rta-root {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--vl-capsule-gap, 8px);
+  flex: none;
+  min-width: 0;
+}
+
+.right-pane .vl-rta-root,
+.mde-root.compact .vl-rta-root,
+.mm-wrap.compact .vl-rta-root,
+.office-wrap.compact .vl-rta-root,
+.pdf-wrap.compact .vl-rta-root {
+  gap: 6px;
+}
+
+.vl-rta-item,
+.vl-rta-primary {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+/* Stay mounted offscreen while folded so ResizeObserver measures real intrinsic width */
+.vl-rta-item[data-collapsed="true"] {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .editor-menu {
   display: inline-flex;
   flex: none;
@@ -167,22 +266,59 @@
 
 .editor-popover {
   position: absolute;
-  top: calc(100% - 4px);
-  right: 12px;
+  top: calc(100% - 2px);
+  right: 20px;
   z-index: 48;
   box-sizing: border-box;
   padding: 4px;
-  width: min(245px, calc(100% - 16px));
+  min-width: 176px;
+  width: min(236px, calc(100% - 24px));
   max-height: min(460px, 58vh);
   overflow-y: auto;
-  border: 0;
-  border-radius: var(--vl-radius-lg, 16px);
+  border: 0.5px solid var(--vl-border);
+  border-radius: var(--vl-radius-lg, 14px);
   background: var(--vl-menu-fill, var(--vl-surface));
   backdrop-filter: blur(40px) saturate(150%);
   box-shadow: var(--vl-elevation-prominent);
 }
 
+.right-pane .editor-popover,
+.mde-root.compact .editor-popover,
+.mm-wrap.compact .editor-popover,
+.office-wrap.compact .editor-popover,
+.pdf-wrap.compact .editor-popover,
+.rp-subtoolbar .editor-popover {
+  right: 12px;
+}
+
+/* On wide full-page editors, anchor the format-overflow popover directly under the center tool strip */
+.editor-header .editor-tool-seat {
+  position: relative;
+}
+
+.editor-header .editor-tool-seat .editor-format-popover {
+  top: calc(100% + 6px);
+  right: 0;
+  width: 236px;
+}
+
+.right-pane .editor-header .editor-tool-seat,
+.mde-root.compact .editor-header .editor-tool-seat,
+.mm-wrap.compact .editor-header .editor-tool-seat {
+  position: static;
+}
+
+.right-pane .editor-header .editor-tool-seat .editor-format-popover,
+.mde-root.compact .editor-header .editor-tool-seat .editor-format-popover,
+.mm-wrap.compact .editor-header .editor-tool-seat .editor-format-popover {
+  top: calc(100% - 2px);
+  right: 12px;
+  width: min(236px, calc(100% - 24px));
+}
+
 .editor-popover > button,
+.editor-popover .vl-menu-submenu-trigger,
+.editor-popover .vl-menu-submenu-list > button,
 .editor-popover .editor-command > button,
 .editor-popover .editor-command > div > button {
   display: flex;
@@ -199,15 +335,55 @@
   color: var(--vl-ink);
   font-size: 12.5px;
   text-align: start;
+  cursor: pointer;
+}
+
+.editor-popover .vl-menu-item-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-popover button.is-active {
+  color: var(--vl-accent-blue);
+  font-weight: 500;
 }
 
 .editor-popover button:disabled {
   opacity: 0.45;
+  cursor: default;
 }
 
 .editor-popover > button:hover:not(:disabled),
+.editor-popover .vl-menu-submenu-trigger:hover:not(:disabled),
+.editor-popover .vl-menu-submenu-list > button:hover:not(:disabled),
 .editor-popover .editor-command button:hover:not(:disabled) {
   background: var(--vl-hover);
+}
+
+.vl-menu-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--vl-border);
+}
+
+.vl-menu-submenu-arrow {
+  flex: none;
+  color: var(--vl-muted);
+  transition: transform 140ms ease;
+}
+
+.vl-menu-submenu-arrow.is-open {
+  transform: rotate(90deg);
+}
+
+.vl-menu-submenu-list {
+  display: flex;
+  flex-direction: column;
+  padding-inline-start: 14px;
+  margin: 2px 0 4px;
 }
 
 .editor-format-popover .editor-command {
@@ -278,13 +454,7 @@
   container-type: inline-size;
 }
 
-@container (max-width: 480px) {
-  .office-single-header .pdf-zoom-capsule {
-    display: none;
-  }
-}
-
-@container (max-width: 360px) {
+@container (max-width: 340px) {
   .office-single-header .editor-identity {
     width: var(--vl-capsule-height, 28px);
     min-width: var(--vl-capsule-height, 28px);
@@ -298,7 +468,7 @@
   }
 }
 
-/* Smart narrow-pane collapse: when editing in narrow split pane, collapse filename capsule to icon-only
+/* Full-page narrow-pane collapse: when editing in narrow non-sidebar viewport, collapse filename capsule to icon-only
    (preserving tooltip) so tools and primary Save pill stay crisp and never truncate filename to 3 chars */
 @container (max-width: 560px) {
   .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity {
@@ -310,6 +480,19 @@
     border-radius: 50%;
   }
   .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity strong {
+    display: none;
+  }
+}
+
+/* Narrow primary pill icon-only degradation inside ultra-narrow right pane (< 320px) */
+@container (max-width: 310px) {
+  .right-pane .editor-header .vl-rta-primary .vl-capsule-primary {
+    padding: 0;
+    width: var(--vl-capsule-height, 28px);
+    justify-content: center;
+    border-radius: 50%;
+  }
+  .right-pane .editor-header .vl-rta-primary .vl-capsule-primary > span {
     display: none;
   }
 }

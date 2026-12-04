@@ -58,6 +58,7 @@ import { MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentE
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import { FileActionMenu, FileMenuButton, type FileMenuAnchor, type FileMenuItem } from "./FileActionMenu.js";
+import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 
 export type SpaceCategory = "all" | "markdown" | "mindmap" | "office" | "spreadsheet" | "media" | "other";
@@ -779,33 +780,77 @@ export function SpaceView({
               </div>
             </div>
             <div className="vl-catalog-actions">
-              {kind === "media" && isImageMediaExt(openFile.ext) && (
-                <div className="vl-capsule-view" role="group" aria-label="图片缩放">
-                  <button
-                    type="button"
-                    className="vl-capsule-view-btn"
-                    title="缩小"
-                    aria-label="缩小"
-                    onClick={() => setMediaZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
-                  >
-                    <ZoomOut size={14} />
-                  </button>
-                  <span className="dp-zoom-label">{Math.round(mediaZoom * 100)}%</span>
-                  <button
-                    type="button"
-                    className="vl-capsule-view-btn"
-                    title="放大"
-                    aria-label="放大"
-                    onClick={() => setMediaZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
-                  >
-                    <ZoomIn size={14} />
-                  </button>
-                </div>
-              )}
-              <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={() => askAboutFile(onAskAiInChat)}>
-                <Sparkles size={14} /><span>在此询问</span>
-              </button>
-              <FileMenuButton label="更多文件操作" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon" items={fileMenu} />
+              {(() => {
+                const spaceViewerItems: ToolbarActionItem[] = [
+                  ...(kind === "media" && isImageMediaExt(openFile.ext)
+                    ? [
+                        {
+                          id: "image-zoom",
+                          label: `缩放 (${Math.round(mediaZoom * 100)}%)`,
+                          icon: <ZoomIn size={14} />,
+                          priority: 20,
+                          control: (
+                            <div className="vl-capsule-view" role="group" aria-label="图片缩放">
+                              <button
+                                type="button"
+                                className="vl-capsule-view-btn"
+                                title="缩小"
+                                aria-label="缩小"
+                                onClick={() => setMediaZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
+                              >
+                                <ZoomOut size={14} />
+                              </button>
+                              <span className="dp-zoom-label">{Math.round(mediaZoom * 100)}%</span>
+                              <button
+                                type="button"
+                                className="vl-capsule-view-btn"
+                                title="放大"
+                                aria-label="放大"
+                                onClick={() => setMediaZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
+                              >
+                                <ZoomIn size={14} />
+                              </button>
+                            </div>
+                          ),
+                          submenu: [
+                            {
+                              id: "image-zoom-in",
+                              label: `放大 (${Math.round(mediaZoom * 100)}%)`,
+                              icon: <ZoomIn size={14} />,
+                              onSelect: () => setMediaZoom((z) => Math.min(4, +(z + 0.25).toFixed(2))),
+                            },
+                            {
+                              id: "image-zoom-out",
+                              label: "缩小",
+                              icon: <ZoomOut size={14} />,
+                              onSelect: () => setMediaZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2))),
+                            },
+                            {
+                              id: "image-zoom-reset",
+                              label: "重置为 100%",
+                              onSelect: () => setMediaZoom(1),
+                            },
+                          ],
+                        },
+                      ]
+                    : []),
+                  {
+                    id: "ask-here",
+                    label: "在此询问",
+                    icon: <Sparkles size={14} />,
+                    display: "pill",
+                    priority: 10,
+                    onSelect: () => askAboutFile(onAskAiInChat),
+                  },
+                ];
+                return (
+                  <ResponsiveToolbarActions
+                    items={spaceViewerItems}
+                    menuLabel="更多文件操作"
+                    extraMenuChildren={fileActions}
+                  />
+                );
+              })()}
             </div>
           </div>
         )}
@@ -904,6 +949,7 @@ export function SpaceView({
               fileActions={fileActions}
               onAnchorChange={handleOfficeAnchor}
               onAskAi={(prompt) => onAskAiInChat(prompt, openFile.path)}
+              onAskHere={() => askAboutFile(onAskAiInChat)}
             />
           ) : kind === "spreadsheet" && spreadsheetData ? (
             <SpreadsheetPreview

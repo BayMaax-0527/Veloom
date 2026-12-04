@@ -18,7 +18,7 @@ import type {
   WordBlockPreview,
 } from "../../../shared/src/types.js";
 import type { ComponentProps } from "react";
-import { EditorMenu } from "./EditorTools.js";
+import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 const LazyPdf = React.lazy(async () => ({ default: (await import("./PdfPreview.js")).PdfPreview }));
 
 function PdfPreview(props: ComponentProps<typeof LazyPdf>) {
@@ -46,6 +46,7 @@ interface Props {
   fileActions?: React.ReactNode;
   onAnchorChange: (anchor: OfficeAnchorPayload | null) => void;
   onAskAi: (promptText: string) => void;
+  onAskHere?: () => void;
 }
 
 export function OfficeDocPreview({
@@ -59,6 +60,7 @@ export function OfficeDocPreview({
   fileActions,
   onAnchorChange,
   onAskAi,
+  onAskHere,
 }: Props) {
   const displayName = fileName || relativePath.split("/").pop() || relativePath;
   const hasPdfLayer = Boolean(data.pdfBase64);
@@ -117,6 +119,7 @@ export function OfficeDocPreview({
           )
         }
         onAskAi={onAskAi}
+        onAskHere={onAskHere}
       />
     );
   }
@@ -175,34 +178,60 @@ export function OfficeDocPreview({
             </span>
           </div>
           <div className="editor-header-actions">
-            {hasPdfLayer && (
-              <div className="vl-capsule-view" role="group" aria-label="视图模式">
-                <button
-                  type="button"
-                  className="vl-capsule-tab"
-                  aria-pressed={false}
-                  onClick={() => setViewMode("pdf")}
-                >
-                  版式
-                </button>
-                <button
-                  type="button"
-                  className="vl-capsule-tab"
-                  aria-pressed={true}
-                  onClick={() => setViewMode("structured")}
-                >
-                  段落
-                </button>
-              </div>
-            )}
-            <EditorMenu label="更多文档操作">
-              {hasPdfLayer && (
-                <button type="button" onClick={() => setViewMode("pdf")}>
-                  <Layers size={14} />切换版式预览 (PDF)
-                </button>
-              )}
-              {fileActions}
-            </EditorMenu>
+            {(() => {
+              const wordItems: ToolbarActionItem[] = [
+                ...(hasPdfLayer
+                  ? [
+                      {
+                        id: "word-mode",
+                        label: "切换版式预览 (PDF)",
+                        icon: <Layers size={14} />,
+                        priority: 15,
+                        onSelect: () => setViewMode("pdf"),
+                        control: (
+                          <div className="vl-capsule-view" role="group" aria-label="视图模式">
+                            <button
+                              type="button"
+                              className="vl-capsule-tab"
+                              aria-pressed={false}
+                              onClick={() => setViewMode("pdf")}
+                            >
+                              版式
+                            </button>
+                            <button
+                              type="button"
+                              className="vl-capsule-tab"
+                              aria-pressed={true}
+                              onClick={() => setViewMode("structured")}
+                            >
+                              段落
+                            </button>
+                          </div>
+                        ),
+                      },
+                    ]
+                  : []),
+                ...(onAskHere
+                  ? [
+                      {
+                        id: "ask-here",
+                        label: "在此询问",
+                        icon: <Sparkles size={14} />,
+                        display: "pill" as const,
+                        priority: 10,
+                        onSelect: onAskHere,
+                      },
+                    ]
+                  : []),
+              ];
+              return (
+                <ResponsiveToolbarActions
+                  items={wordItems}
+                  menuLabel="更多文档操作"
+                  extraMenuChildren={fileActions}
+                />
+              );
+            })()}
           </div>
         </header>
 
@@ -353,45 +382,101 @@ export function OfficeDocPreview({
         </div>
 
         <div className="editor-header-actions">
-          <div className="vl-capsule-view pdf-page-capsule" role="group" aria-label="幻灯片翻页">
-            <button
-              type="button"
-              className="vl-capsule-view-btn"
-              disabled={slideIdx <= 0}
-              onClick={() => goSlide(slideIdx - 1)}
-              title="上一页幻灯片"
-              aria-label="上一页幻灯片"
-            >
-              <ChevronLeft size={13} />
-            </button>
-            <span className="dp-zoom-label">
-              {currentSlide ? currentSlide.slideNumber : 0} / {slides.length}
-            </span>
-            <button
-              type="button"
-              className="vl-capsule-view-btn"
-              disabled={slideIdx >= slides.length - 1}
-              onClick={() => goSlide(slideIdx + 1)}
-              title="下一页幻灯片"
-              aria-label="下一页幻灯片"
-            >
-              <ChevronRight size={13} />
-            </button>
-          </div>
+          {(() => {
+            const pptItems: ToolbarActionItem[] = [
+              {
+                id: "ppt-nav",
+                label: `幻灯片 (${currentSlide ? currentSlide.slideNumber : 0} / ${slides.length})`,
+                icon: <ChevronRight size={14} />,
+                priority: 5,
+                control: (
+                  <div className="vl-capsule-view pdf-page-capsule" role="group" aria-label="幻灯片翻页">
+                    <button
+                      type="button"
+                      className="vl-capsule-view-btn"
+                      disabled={slideIdx <= 0}
+                      onClick={() => goSlide(slideIdx - 1)}
+                      title="上一页幻灯片"
+                      aria-label="上一页幻灯片"
+                    >
+                      <ChevronLeft size={13} />
+                    </button>
+                    <span className="dp-zoom-label">
+                      {currentSlide ? currentSlide.slideNumber : 0} / {slides.length}
+                    </span>
+                    <button
+                      type="button"
+                      className="vl-capsule-view-btn"
+                      disabled={slideIdx >= slides.length - 1}
+                      onClick={() => goSlide(slideIdx + 1)}
+                      title="下一页幻灯片"
+                      aria-label="下一页幻灯片"
+                    >
+                      <ChevronRight size={13} />
+                    </button>
+                  </div>
+                ),
+                submenu: [
+                  {
+                    id: "ppt-prev",
+                    label: "上一页幻灯片",
+                    icon: <ChevronLeft size={14} />,
+                    disabled: slideIdx <= 0,
+                    onSelect: () => goSlide(slideIdx - 1),
+                  },
+                  {
+                    id: "ppt-next",
+                    label: "下一页幻灯片",
+                    icon: <ChevronRight size={14} />,
+                    disabled: slideIdx >= slides.length - 1,
+                    onSelect: () => goSlide(slideIdx + 1),
+                  },
+                ],
+              },
+              ...(onAskHere
+                ? [
+                    {
+                      id: "ask-here",
+                      label: "在此询问",
+                      icon: <Sparkles size={14} />,
+                      display: "pill" as const,
+                      priority: 10,
+                      onSelect: onAskHere,
+                    },
+                  ]
+                : []),
+              ...(hasPdfLayer
+                ? [
+                    {
+                      id: "ppt-pdf-mode",
+                      label: "切换版式预览 (PDF)",
+                      icon: <Layers size={14} />,
+                      menuOnly: true,
+                      onSelect: () => setViewMode("pdf"),
+                    },
+                  ]
+                : []),
+              ...(currentSlide
+                ? [
+                    {
+                      id: "ppt-anchor-slide",
+                      label: "锚定本页发给 AI",
+                      icon: <FileCheck2 size={14} />,
+                      menuOnly: true,
+                      onSelect: handleAnchorSlide,
+                    },
+                  ]
+                : []),
+            ];
 
-          <EditorMenu label="更多幻灯片操作">
-            {hasPdfLayer && (
-              <button type="button" onClick={() => setViewMode("pdf")}>
-                <Layers size={14} />切换版式预览 (PDF)
-              </button>
-            )}
-            {currentSlide && (
-              <button type="button" onClick={handleAnchorSlide}>
-                <FileCheck2 size={14} />锚定本页发给 AI
-              </button>
-            )}
-            {fileActions}
-          </EditorMenu>
+            return (
+              <ResponsiveToolbarActions
+                items={pptItems}
+                menuLabel="更多幻灯片操作"
+                extraMenuChildren={fileActions}
+              />
+            );
+          })()}
         </div>
       </header>
 

@@ -17,7 +17,7 @@ import {
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { PdfRegionRect } from "../../../shared/src/types.js";
-import { EditorMenu } from "./EditorTools.js";
+import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -58,6 +58,7 @@ interface Props {
   extraMenuActions?: React.ReactNode;
   onAnchorChange: (anchor: PdfAnchor | null) => void;
   onAskAi: (promptText: string) => void;
+  onAskHere?: () => void;
 }
 
 function base64ToUint8Array(base64: string): Uint8Array {
@@ -157,6 +158,7 @@ export function PdfPreview({
   extraMenuActions,
   onAnchorChange,
   onAskAi,
+  onAskHere,
 }: Props) {
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
@@ -543,105 +545,175 @@ export function PdfPreview({
         </div>
 
         <div className="editor-header-actions">
-          <div className="vl-capsule-view pdf-page-capsule" role="group" aria-label="PDF 翻页">
-            <button
-              type="button"
-              className="vl-capsule-view-btn"
-              disabled={pageNumber <= 1}
-              onClick={() => goPage(pageNumber - 1)}
-              title="上一页"
-              aria-label="上一页"
-            >
-              <ChevronLeft size={13} />
-            </button>
-            <span className="pdf-page-jump">
-              <input
-                type="text"
-                inputMode="numeric"
-                className="pdf-page-input"
-                aria-label="跳转到指定页码"
-                title="输入页码按 Enter 跳转"
-                value={pageInput}
-                disabled={numPages <= 0}
-                onChange={(e) => setPageInput(e.target.value.replace(/[^\d]/g, ""))}
-                onBlur={commitPageInput}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    commitPageInput();
-                    e.currentTarget.blur();
-                  } else if (e.key === "Escape") {
-                    setPageInput(String(pageNumber));
-                    e.currentTarget.blur();
-                  }
-                }}
+          {(() => {
+            const pdfItems: ToolbarActionItem[] = [
+              {
+                id: "pdf-pages",
+                label: `翻页 (${pageNumber} / ${numPages || "—"})`,
+                icon: <ChevronRight size={14} />,
+                priority: 5,
+                control: (
+                  <div className="vl-capsule-view pdf-page-capsule" role="group" aria-label="PDF 翻页">
+                    <button
+                      type="button"
+                      className="vl-capsule-view-btn"
+                      disabled={pageNumber <= 1}
+                      onClick={() => goPage(pageNumber - 1)}
+                      title="上一页"
+                      aria-label="上一页"
+                    >
+                      <ChevronLeft size={13} />
+                    </button>
+                    <span className="pdf-page-jump">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        className="pdf-page-input"
+                        aria-label="跳转到指定页码"
+                        title="输入页码按 Enter 跳转"
+                        value={pageInput}
+                        disabled={numPages <= 0}
+                        onChange={(e) => setPageInput(e.target.value.replace(/[^\d]/g, ""))}
+                        onBlur={commitPageInput}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            commitPageInput();
+                            e.currentTarget.blur();
+                          } else if (e.key === "Escape") {
+                            setPageInput(String(pageNumber));
+                            e.currentTarget.blur();
+                          }
+                        }}
+                      />
+                      <span className="pdf-page-total">/ {numPages || "—"}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="vl-capsule-view-btn"
+                      disabled={pageNumber >= numPages}
+                      onClick={() => goPage(pageNumber + 1)}
+                      title="下一页"
+                      aria-label="下一页"
+                    >
+                      <ChevronRight size={13} />
+                    </button>
+                  </div>
+                ),
+                submenu: [
+                  {
+                    id: "pdf-prev",
+                    label: "上一页",
+                    icon: <ChevronLeft size={14} />,
+                    disabled: pageNumber <= 1,
+                    onSelect: () => goPage(pageNumber - 1),
+                  },
+                  {
+                    id: "pdf-next",
+                    label: "下一页",
+                    icon: <ChevronRight size={14} />,
+                    disabled: pageNumber >= numPages,
+                    onSelect: () => goPage(pageNumber + 1),
+                  },
+                ],
+              },
+              {
+                id: "pdf-zoom",
+                label: `缩放 (${Math.round(zoom * 100)}%)`,
+                icon: <ZoomIn size={14} />,
+                priority: 30,
+                control: (
+                  <div className="vl-capsule-view pdf-zoom-capsule" role="group" aria-label="PDF 缩放">
+                    <button
+                      type="button"
+                      className="vl-capsule-view-btn"
+                      onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
+                      title="缩小"
+                      aria-label="缩小"
+                    >
+                      <ZoomOut size={13} />
+                    </button>
+                    <span className="dp-zoom-label">{Math.round(zoom * 100)}%</span>
+                    <button
+                      type="button"
+                      className="vl-capsule-view-btn"
+                      onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
+                      title="放大"
+                      aria-label="放大"
+                    >
+                      <ZoomIn size={13} />
+                    </button>
+                  </div>
+                ),
+                submenu: [
+                  {
+                    id: "pdf-zoom-in",
+                    label: `放大 (${Math.round(zoom * 100)}%)`,
+                    icon: <ZoomIn size={14} />,
+                    onSelect: () => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2)))),
+                  },
+                  {
+                    id: "pdf-zoom-out",
+                    label: "缩小",
+                    icon: <ZoomOut size={14} />,
+                    onSelect: () => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2)))),
+                  },
+                  {
+                    id: "pdf-zoom-reset",
+                    label: "重置为 100%",
+                    onSelect: () => setZoom(1),
+                  },
+                ],
+              },
+              {
+                id: "pdf-search",
+                label: "页内全文搜索",
+                title: "页内全文搜索 (⌘F)",
+                icon: <Search size={13} />,
+                priority: 20,
+                active: searchOpen,
+                activeHint: "页内搜索已打开",
+                onSelect: () => {
+                  if (searchOpen) setSearchOpen(false);
+                  else openSearchBar();
+                },
+              },
+              ...(onAskHere
+                ? [
+                    {
+                      id: "ask-here",
+                      label: "在此询问",
+                      icon: <Sparkles size={14} />,
+                      display: "pill" as const,
+                      priority: 10,
+                      onSelect: onAskHere,
+                    },
+                  ]
+                : []),
+              {
+                id: "anchor-full-page",
+                label: "锚定整页发给 AI",
+                icon: <FileCheck2 size={14} />,
+                menuOnly: true,
+                onSelect: () => void handleAnchorFullPage(),
+              },
+            ];
+
+            return (
+              <ResponsiveToolbarActions
+                items={pdfItems}
+                menuLabel="更多 PDF 操作"
+                extraMenuChildren={
+                  extraMenuActions || fileActions ? (
+                    <>
+                      {extraMenuActions}
+                      {fileActions}
+                    </>
+                  ) : undefined
+                }
               />
-              <span className="pdf-page-total">/ {numPages || "—"}</span>
-            </span>
-            <button
-              type="button"
-              className="vl-capsule-view-btn"
-              disabled={pageNumber >= numPages}
-              onClick={() => goPage(pageNumber + 1)}
-              title="下一页"
-              aria-label="下一页"
-            >
-              <ChevronRight size={13} />
-            </button>
-          </div>
-
-          <div className="vl-capsule-view pdf-zoom-capsule" role="group" aria-label="PDF 缩放">
-            <button
-              type="button"
-              className="vl-capsule-view-btn"
-              onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
-              title="缩小"
-              aria-label="缩小"
-            >
-              <ZoomOut size={13} />
-            </button>
-            <span className="dp-zoom-label">{Math.round(zoom * 100)}%</span>
-            <button
-              type="button"
-              className="vl-capsule-view-btn"
-              onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
-              title="放大"
-              aria-label="放大"
-            >
-              <ZoomIn size={13} />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon${searchOpen ? " is-active" : ""}`}
-            title="页内全文搜索 (⌘F)"
-            aria-label="页内全文搜索"
-            aria-pressed={searchOpen}
-            onClick={() => {
-              if (searchOpen) {
-                setSearchOpen(false);
-              } else {
-                openSearchBar();
-              }
-            }}
-          >
-            <Search size={13} />
-          </button>
-
-          <EditorMenu label="更多 PDF 操作">
-            {extraMenuActions}
-            <button type="button" onClick={() => void handleAnchorFullPage()}>
-              <FileCheck2 size={14} />锚定整页发给 AI
-            </button>
-            <button type="button" onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}>
-              <ZoomIn size={14} />放大 ({Math.round(zoom * 100)}%)
-            </button>
-            <button type="button" onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}>
-              <ZoomOut size={14} />缩小
-            </button>
-            {fileActions}
-          </EditorMenu>
+            );
+          })()}
         </div>
       </header>
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -9,14 +9,13 @@ import {
   History,
   Loader2,
   RotateCw,
-  Sparkles,
   Star,
   Trash2,
   X,
 } from "lucide-react";
 import type { PromptAttachment } from "../../../shared/src/types.js";
 import type { ElectronWebviewElement } from "../global.d.js";
-import { EditorMenu } from "./EditorTools.js";
+import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 
 interface RightBrowserTabProps {
   initialUrl?: string;
@@ -25,6 +24,7 @@ interface RightBrowserTabProps {
   onUrlChange?: (url: string) => void;
   onSendPageToChat?: (promptText: string) => void;
   onAttachImageToChat?: (attachment: PromptAttachment) => void;
+  onRegisterSendAction?: (fn: (() => Promise<boolean> | boolean) | null) => void;
 }
 
 interface BrowserBookmark {
@@ -158,6 +158,7 @@ export function RightBrowserTab({
   onUrlChange,
   onSendPageToChat,
   onAttachImageToChat,
+  onRegisterSendAction,
 }: RightBrowserTabProps) {
   const webviewRef = useRef<ElectronWebviewElement | null>(null);
   const [committedUrl, setCommittedUrl] = useState<string>(() =>
@@ -171,7 +172,6 @@ export function RightBrowserTab({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
-  const [extracting, setExtracting] = useState(false);
 
   // Persistent bookmarks & history
   const [bookmarks, setBookmarks] = useState<BrowserBookmark[]>(() => loadBookmarks());
@@ -351,40 +351,48 @@ export function RightBrowserTab({
     }
   }
 
-  async function handleExtractPageToChat() {
-    if (!onSendPageToChat || !committedUrl) return;
-    setExtracting(true);
-    try {
-      const wv = webviewRef.current;
-      let url = addressInput || committedUrl;
-      let title = pageTitle || url;
-      let excerpt = "";
-      let mode: "selection" | "page" = "page";
-      if (wv) {
-        try {
-          url = wv.getURL() || url;
-          title = wv.getTitle() || title;
-          const res = await wv.executeJavaScript<{ mode?: "selection" | "page"; text?: string }>(
-            READABILITY_EXTRACT_SCRIPT
-          );
-          if (res && typeof res.text === "string" && res.text.trim()) {
-            excerpt = res.text.trim();
-            mode = res.mode === "selection" ? "selection" : "page";
-          }
-        } catch {
-          // fallback to title + URL only
+  const handleExtractPageToChat = useCallback(async (): Promise<boolean> => {
+    if (!onSendPageToChat || !committedUrl) return false;
+    const wv = webviewRef.current;
+    let url = addressInput || committedUrl;
+    let title = pageTitle || url;
+    let excerpt = "";
+    let mode: "selection" | "page" = "page";
+    if (wv) {
+      try {
+        url = wv.getURL() || url;
+        title = wv.getTitle() || title;
+        const res = await wv.executeJavaScript<{ mode?: "selection" | "page"; text?: string }>(
+          READABILITY_EXTRACT_SCRIPT
+        );
+        if (res && typeof res.text === "string" && res.text.trim()) {
+          excerpt = res.text.trim();
+          mode = res.mode === "selection" ? "selection" : "page";
         }
+      } catch {
+        // fallback to title + URL only
       }
-      const label = mode === "selection" ? "网页选中内容" : "提取的网页正文";
-      const prompt = excerpt
-        ? `参考我在内置浏览器中打开的网页（${label}，共 ${excerpt.length} 字）：\n- 标题：${title}\n- 链接：${url}\n\n\`\`\`markdown\n${excerpt}\n\`\`\`\n\n请帮我结合以上页面内容进行总结、提炼要点或继续处理：`
-        : `参考我在内置浏览器中打开的网页：\n- 标题：${title}\n- 链接：${url}\n\n请帮我分析该页面的要点：`;
-      onSendPageToChat(prompt);
-      flashToast(mode === "selection" ? "已提取网页选区发往对话" : "已提取网页正文发往对话");
-    } finally {
-      setExtracting(false);
     }
-  }
+    const label = mode === "selection" ? "网页选中内容" : "提取的网页正文";
+    const prompt = excerpt
+      ? `参考我在内置浏览器中打开的网页（${label}，共 ${excerpt.length} 字）：\n- 标题：${title}\n- 链接：${url}\n\n\`\`\`markdown\n${excerpt}\n\`\`\`\n\n请帮我结合以上页面内容进行总结、提炼要点或继续处理：`
+      : `参考我在内置浏览器中打开的网页：\n- 标题：${title}\n- 链接：${url}\n\n请帮我分析该页面的要点：`;
+    onSendPageToChat(prompt);
+    flashToast(mode === "selection" ? "已提取网页选区发往对话" : "已提取网页正文发往对话");
+    return true;
+  }, [onSendPageToChat, committedUrl, addressInput, pageTitle]);
+
+  useEffect(() => {
+    if (!onRegisterSendAction) return;
+    if (active && committedUrl && onSendPageToChat) {
+      onRegisterSendAction(handleExtractPageToChat);
+    } else if (active) {
+      onRegisterSendAction(null);
+    }
+    return () => {
+      if (active) onRegisterSendAction(null);
+    };
+  }, [active, committedUrl, onSendPageToChat, onRegisterSendAction, handleExtractPageToChat]);
 
   async function handleCapturePageToChat() {
     if (!onAttachImageToChat || !committedUrl) return;
@@ -429,24 +437,57 @@ export function RightBrowserTab({
     );
   }, [history, historyFilter]);
 
-  const toolbarRef = useRef<HTMLDivElement>(null);
-  const [narrowToolbar, setNarrowToolbar] = useState(false);
-
-  useEffect(() => {
-    const el = toolbarRef.current;
-    if (!el) return;
-    const sync = () => setNarrowToolbar(el.clientWidth < 520);
-    sync();
-    const ro = new ResizeObserver(sync);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const foldRightTools = narrowToolbar && Boolean(committedUrl);
+  const browserToolbarItems: ToolbarActionItem[] = [
+    {
+      id: "bookmarks",
+      label: `收藏夹 (${bookmarks.length})`,
+      title: "收藏夹",
+      icon: <Bookmark size={13} />,
+      priority: 10,
+      active: openPopover === "bookmarks",
+      activeHint: "收藏夹已打开",
+      onSelect: () => setOpenPopover((cur) => (cur === "bookmarks" ? null : "bookmarks")),
+    },
+    {
+      id: "history",
+      label: `浏览历史 (${history.length})`,
+      title: "浏览历史",
+      icon: <History size={13} />,
+      priority: 20,
+      active: openPopover === "history",
+      activeHint: "浏览历史已打开",
+      onSelect: () => setOpenPopover((cur) => (cur === "history" ? null : "history")),
+    },
+    ...(committedUrl
+      ? [
+          {
+            id: "external",
+            label: "在系统浏览器打开",
+            title: "在系统默认浏览器中打开",
+            icon: <ExternalLink size={13} />,
+            priority: 30,
+            onSelect: () => void window.veloom.files.openExternalUrl(addressInput || committedUrl),
+          },
+        ]
+      : []),
+    ...(committedUrl && onAttachImageToChat
+      ? [
+          {
+            id: "capture",
+            label: capturing ? "正在截取网页…" : "截取当前网页发给 AI",
+            icon: capturing ? <Loader2 size={14} className="spin" /> : <Camera size={14} />,
+            menuOnly: true,
+            dividerBefore: true,
+            disabled: capturing,
+            onSelect: () => void handleCapturePageToChat(),
+          },
+        ]
+      : []),
+  ];
 
   return (
     <div className="rb-root" style={{ display: active ? "flex" : "none" }}>
-      <div className="rp-subtoolbar rb-toolbar" ref={toolbarRef} role="toolbar" aria-label="内置浏览器工具栏">
+      <div className="rp-subtoolbar rb-toolbar" role="toolbar" aria-label="内置浏览器工具栏">
         <div className="vl-capsule-view rb-nav-capsule" role="group" aria-label="浏览器导航">
           <button
             type="button"
@@ -510,83 +551,11 @@ export function RightBrowserTab({
         </form>
 
         <div className="rp-subtoolbar-actions rb-popover-host">
-          {committedUrl && onSendPageToChat && (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              disabled={extracting}
-              title="提取网页正文 / 选中内容发给 AI"
-              aria-label="提取网页内容发给 AI"
-              onClick={() => void handleExtractPageToChat()}
-            >
-              {extracting ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
-            </button>
-          )}
-          {!foldRightTools && committedUrl && onAttachImageToChat && (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              disabled={capturing}
-              title="截取当前网页并作为图片附件加入输入框"
-              aria-label="截取当前网页"
-              onClick={() => void handleCapturePageToChat()}
-            >
-              {capturing ? <Loader2 size={13} className="spin" /> : <Camera size={13} />}
-            </button>
-          )}
-          {!foldRightTools && (
-            <button
-              type="button"
-              className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon${openPopover === "bookmarks" ? " is-active" : ""}`}
-              title="收藏夹"
-              aria-label="收藏夹"
-              onClick={() => setOpenPopover((cur) => (cur === "bookmarks" ? null : "bookmarks"))}
-            >
-              <Bookmark size={13} />
-            </button>
-          )}
-          {!foldRightTools && (
-            <button
-              type="button"
-              className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon${openPopover === "history" ? " is-active" : ""}`}
-              title="浏览历史"
-              aria-label="浏览历史"
-              onClick={() => setOpenPopover((cur) => (cur === "history" ? null : "history"))}
-            >
-              <History size={13} />
-            </button>
-          )}
-          {!foldRightTools && committedUrl && (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title="在系统默认浏览器中打开"
-              aria-label="在系统默认浏览器中打开"
-              onClick={() => void window.veloom.files.openExternalUrl(addressInput || committedUrl)}
-            >
-              <ExternalLink size={13} />
-            </button>
-          )}
-          {foldRightTools && (
-            <EditorMenu label="更多浏览器操作">
-              {onAttachImageToChat && (
-                <button type="button" disabled={capturing} onClick={() => void handleCapturePageToChat()}>
-                  <Camera size={14} />截取当前网页发给 AI
-                </button>
-              )}
-              <button type="button" onClick={() => setOpenPopover((cur) => (cur === "bookmarks" ? null : "bookmarks"))}>
-                <Bookmark size={14} />网页收藏夹 ({bookmarks.length})
-              </button>
-              <button type="button" onClick={() => setOpenPopover((cur) => (cur === "history" ? null : "history"))}>
-                <History size={14} />浏览历史 ({history.length})
-              </button>
-              {committedUrl && (
-                <button type="button" onClick={() => void window.veloom.files.openExternalUrl(addressInput || committedUrl)}>
-                  <ExternalLink size={14} />在系统浏览器打开
-                </button>
-              )}
-            </EditorMenu>
-          )}
+          <ResponsiveToolbarActions
+            items={browserToolbarItems}
+            menuLabel="更多浏览器操作"
+            minStartReserve={156}
+          />
 
           {openPopover === "bookmarks" && (
             <div className="rb-popover">

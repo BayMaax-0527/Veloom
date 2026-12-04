@@ -9,11 +9,13 @@ import {
   GitBranch,
   Globe,
   Layers,
+  Loader2,
   Maximize2,
   Minimize2,
   PanelRightClose,
   Plus,
   RefreshCw,
+  SendHorizontal,
   Sparkles,
   X,
 } from "lucide-react";
@@ -157,6 +159,8 @@ interface LoomNoteRightTabProps {
   onOpenLoomView?: (relPath: string) => void;
   onOpenCatalog: () => void;
   onAskAiForSelection: (promptText: string, reference?: PromptAttachment) => void;
+  onRegisterSendAction?: (fn: (() => Promise<boolean> | boolean) | null) => void;
+  onAttachFileToChat?: (attachment: PromptAttachment) => void;
 }
 
 function LoomNoteRightTab({
@@ -169,6 +173,8 @@ function LoomNoteRightTab({
   onOpenLoomView,
   onOpenCatalog,
   onAskAiForSelection,
+  onRegisterSendAction,
+  onAttachFileToChat,
 }: LoomNoteRightTabProps) {
   const [document, setDocument] = useState<{path: string; content: string; revision: string} | null>(null);
   const readRequest = useRef(0);
@@ -194,6 +200,27 @@ function LoomNoteRightTab({
     void loadNote();
     return () => { readRequest.current++; };
   }, [loadNote]);
+
+  useEffect(() => {
+    if (!onRegisterSendAction) return;
+    if (active && document && onAttachFileToChat) {
+      onRegisterSendAction(() => {
+        onAttachFileToChat({
+          id: "loom:" + document.path,
+          kind: "loom_note",
+          name: title || relativePath,
+          path: document.path,
+          relativePath,
+        });
+        return true;
+      });
+    } else if (active) {
+      onRegisterSendAction(null);
+    }
+    return () => {
+      if (active) onRegisterSendAction(null);
+    };
+  }, [active, document, title, relativePath, onAttachFileToChat, onRegisterSendAction]);
 
   const loomFileActions = (
     <>
@@ -255,7 +282,6 @@ function LoomNoteRightTab({
             initialMode="preview"
             separateFrontmatter={relativePath.startsWith("notes/")}
             fileActions={loomFileActions}
-            onAskHere={selection => onAskAiForSelection(`关于脉络文档「${title}」（${relativePath}）${selection ? "\n> " + selection : ""}`, { id: "loom:" + document.path, kind: "loom_note", name: title, path: document.path, relativePath })}
             onSave={async (nextContent) => {
               const request = readRequest.current;
               const saved = await window.veloom.loom.saveFile(document.path, nextContent, loomProfileId ?? undefined, document.revision);
@@ -314,6 +340,25 @@ export function RightWorkbenchPane({
     onTabsChange({ tabs, activeTabId });
   }, [tabs, activeTabId, onTabsChange]);
   const [draftFeedback, setDraftFeedback] = useState<string | null>(null);
+  const [sendingToAi, setSendingToAi] = useState(false);
+  const [sendFeedback, setSendFeedback] = useState<string | null>(null);
+  const tabSendActionRef = useRef<(() => Promise<boolean> | boolean) | null>(null);
+  const sendFeedbackTimerRef = useRef<number | null>(null);
+
+  const registerActiveTabSendAction = useCallback((fn: (() => Promise<boolean> | boolean) | null) => {
+    tabSendActionRef.current = fn;
+  }, []);
+
+  useEffect(() => {
+    setSendFeedback(null);
+    tabSendActionRef.current = null;
+  }, [activeTabId]);
+
+  useEffect(() => {
+    return () => {
+      if (sendFeedbackTimerRef.current) window.clearTimeout(sendFeedbackTimerRef.current);
+    };
+  }, []);
 
   const tabsScrollRef = useRef<HTMLDivElement | null>(null);
   const [overflowLeft, setOverflowLeft] = useState(false);
@@ -937,6 +982,7 @@ export function RightWorkbenchPane({
                   }}
                   onSendPageToChat={onAskAiForSelection}
                   onAttachImageToChat={onAttachImageToChat}
+                  onRegisterSendAction={isTabActive ? registerActiveTabSendAction : undefined}
                 />
               );
             }
@@ -954,6 +1000,8 @@ export function RightWorkbenchPane({
                   onOpenLoomView={onOpenLoomView ? (relPath) => onOpenLoomView(relPath, tab.loomId) : undefined}
                   onOpenCatalog={() => openOrFocusCatalog()}
                   onAskAiForSelection={onAskAiForSelection}
+                  onAttachFileToChat={onAttachFileToChat}
+                  onRegisterSendAction={isTabActive ? registerActiveTabSendAction : undefined}
                 />
               );
             }
@@ -980,7 +1028,6 @@ export function RightWorkbenchPane({
                   onOpenFileTree={() => openOrFocusFiles()}
                   onOpenCatalog={() => openOrFocusCatalog()}
                   onOpenInSpace={onOpenInSpace}
-                  onAskHere={selection => onAskAiForSelection(`关于文件「${tab.entry.relativePath}」${selection ? "\n> " + selection : ""}`, { id: "file:" + tab.entry.path, kind: "file", name: tab.entry.name, path: tab.entry.path, relativePath: tab.entry.relativePath })}
                   onAskAiForSelection={onAskAiForSelection}
                 />
               );
@@ -989,6 +1036,76 @@ export function RightWorkbenchPane({
             return null;
           })}
         </div>
+
+        {/* Unified EverCalc-style Left-Edge Floating "Send to AI" Pill (replaces inconsistent per-tab top AI buttons) */}
+        {(() => {
+          if (!activeTab) return null;
+          const canSend =
+            (activeTab.kind === "preview" && Boolean(onAttachFileToChat)) ||
+            (activeTab.kind === "loom_note" && Boolean(onAttachFileToChat)) ||
+            (activeTab.kind === "browser" &&
+              Boolean(activeTab.currentUrl || activeTab.initialUrl) &&
+              Boolean(onAskAiForSelection));
+          if (!canSend) return null;
+
+          const sendLabel =
+            activeTab.kind === "browser" ? "提取网页发给 AI" : "将当前内容发给 AI";
+
+          const handleSendCurrentTab = async () => {
+            if (sendingToAi) return;
+            setSendingToAi(true);
+            try {
+              let sent = false;
+              if (activeTab.kind === "preview" && onAttachFileToChat) {
+                onAttachFileToChat({
+                  id: "file:" + activeTab.entry.path,
+                  kind: "file",
+                  name: activeTab.entry.name,
+                  path: activeTab.entry.path,
+                  relativePath: activeTab.entry.relativePath,
+                });
+                sent = true;
+              } else if (tabSendActionRef.current) {
+                sent = Boolean(await tabSendActionRef.current());
+              }
+              if (sent) {
+                setSendFeedback("已带入当前对话");
+                if (sendFeedbackTimerRef.current) window.clearTimeout(sendFeedbackTimerRef.current);
+                sendFeedbackTimerRef.current = window.setTimeout(() => {
+                  setSendFeedback(null);
+                }, 1800);
+              }
+            } finally {
+              setSendingToAi(false);
+            }
+          };
+
+          return (
+            <div className="rp-send-ai">
+              <button
+                type="button"
+                className="rp-send-ai-btn"
+                title={sendFeedback ?? sendLabel}
+                aria-label={sendLabel}
+                disabled={sendingToAi}
+                onClick={() => void handleSendCurrentTab()}
+              >
+                {sendingToAi ? (
+                  <Loader2 size={15} className="spin" />
+                ) : sendFeedback ? (
+                  <Check size={15} />
+                ) : (
+                  <SendHorizontal size={15} className="rp-send-ai-icon" />
+                )}
+              </button>
+              {sendFeedback && (
+                <span className="rp-send-ai-toast" role="status">
+                  {sendFeedback}
+                </span>
+              )}
+            </div>
+          );
+        })()}
       </div>
     </aside>
   );

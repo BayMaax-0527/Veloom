@@ -95,8 +95,24 @@ import {
 } from "./mindmap/layout.js";
 
 import { ArrowLeft } from "lucide-react";
-import { EditorMenu, EditorToolStrip } from "./EditorTools.js";
+import { EditorToolStrip, ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useEditorDraft } from "./editorDrafts.js";
+
+const MINDMAP_TOOL_PRIORITY = [
+  "layout",
+  "wire",
+  "child",
+  "sibling",
+  "undo",
+  "redo",
+  "color",
+  "highlight",
+  "cross",
+  "frame",
+  "url",
+  "filePath",
+  "image",
+] as const;
 
 interface Props {
   filePath: string;
@@ -1693,10 +1709,11 @@ function MindMapInner({
             {dirty && <span className="dp-dirty-dot" title="有未保存修改">●</span>}
           </span>
         </div>
-        {editing && <EditorToolStrip className="editor-map-tools" label="更多脑图编辑工具">
+        {editing && <EditorToolStrip className="editor-map-tools" label="更多脑图编辑工具" priority={MINDMAP_TOOL_PRIORITY} labeledThreshold={420}>
           <div className="mm-btn-group">
             <button
               type="button"
+              data-tool-id="undo"
               className="mm-ico-btn"
               disabled={past.length === 0}
               title="撤销 (Cmd+Z)"
@@ -1706,6 +1723,7 @@ function MindMapInner({
             </button>
             <button
               type="button"
+              data-tool-id="redo"
               className="mm-ico-btn"
               disabled={future.length === 0}
               title="重做 (Cmd+Shift+Z)"
@@ -1716,7 +1734,7 @@ function MindMapInner({
           </div>
 
           {/* 5-Layout Switcher Dropdown */}
-          <div className="mm-dropdown-wrap">
+          <div className="mm-dropdown-wrap" data-tool-id="layout">
             <button
               type="button"
               className={`mm-pill-btn ${openMenu === "layout" ? "open" : ""}`}
@@ -1724,7 +1742,7 @@ function MindMapInner({
               onClick={() => setOpenMenu((m) => (m === "layout" ? null : "layout"))}
             >
               <CurrentLayoutIcon size={13} />
-              {!compact && <span>{currentLayoutName}</span>}
+              <span>{currentLayoutName}</span>
               <ChevronDown size={12} />
             </button>
             {openMenu === "layout" && (
@@ -1752,7 +1770,7 @@ function MindMapInner({
           </div>
 
           {/* Wire Style + Rainbow Dropdown */}
-          <div className="mm-dropdown-wrap">
+          <div className="mm-dropdown-wrap" data-tool-id="wire">
             <button
               type="button"
               className={`mm-pill-btn ${openMenu === "wire" ? "open" : ""}`}
@@ -1760,7 +1778,7 @@ function MindMapInner({
               onClick={() => setOpenMenu((m) => (m === "wire" ? null : "wire"))}
             >
               <Spline size={13} />
-              {!compact && <span>连线</span>}
+              <span>连线</span>
               <ChevronDown size={12} />
             </button>
             {openMenu === "wire" && (
@@ -1810,6 +1828,7 @@ function MindMapInner({
           <div className="mm-btn-group">
             <button
               type="button"
+              data-tool-id="child"
               className="mm-ico-btn"
               disabled={!isSingleSelected}
               title="添加子主题 (Tab)"
@@ -1819,6 +1838,7 @@ function MindMapInner({
             </button>
             <button
               type="button"
+              data-tool-id="sibling"
               className="mm-ico-btn"
               disabled={!isSingleSelected || !primaryNode?.parentId}
               title="添加同级主题 (Enter)"
@@ -1830,7 +1850,7 @@ function MindMapInner({
 
           {/* Color & Highlight */}
           <div className="mm-btn-group">
-            <div className="mm-dropdown-wrap">
+            <div className="mm-dropdown-wrap" data-tool-id="color">
               <button
                 type="button"
                 className="mm-ico-btn"
@@ -1866,7 +1886,7 @@ function MindMapInner({
               )}
             </div>
 
-            <div className="mm-dropdown-wrap">
+            <div className="mm-dropdown-wrap" data-tool-id="highlight">
               <button
                 type="button"
                 className="mm-ico-btn"
@@ -1907,6 +1927,7 @@ function MindMapInner({
           <div className="mm-btn-group">
               <button
                 type="button"
+                data-tool-id="url"
                 className="mm-ico-btn"
                 disabled={!isSingleSelected}
                 title="插入网页链接"
@@ -1916,6 +1937,7 @@ function MindMapInner({
               </button>
               <button
                 type="button"
+                data-tool-id="filePath"
                 className="mm-ico-btn"
                 disabled={!isSingleSelected}
                 title="插入本地文件引用"
@@ -1925,6 +1947,7 @@ function MindMapInner({
               </button>
               <button
                 type="button"
+                data-tool-id="image"
                 className="mm-ico-btn"
                 disabled={!isSingleSelected}
                 title="插入节点图片（≤ 8 MB）"
@@ -1941,6 +1964,8 @@ function MindMapInner({
               </button>
               <button
                 type="button"
+                data-tool-id="cross"
+                data-active={mode?.kind === "link" || undefined}
                 className={`mm-ico-btn ${mode?.kind === "link" ? "active" : ""}`}
                 disabled={!isSingleSelected}
                 title="跨节点连接线（点击后选择目标节点）"
@@ -1958,6 +1983,8 @@ function MindMapInner({
               </button>
               <button
                 type="button"
+                data-tool-id="frame"
+                data-active={mode?.kind === "frame" || undefined}
                 className={`mm-ico-btn ${mode?.kind === "frame" ? "active" : ""}`}
                 disabled={selected.length === 0}
                 title="外框分组（框选或多选 2 个及以上节点）"
@@ -1972,46 +1999,78 @@ function MindMapInner({
             </div>
         </EditorToolStrip>}
         <div className="editor-header-actions">
-          {!editing && (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title={onAskHere ? "在此询问" : "从导图开始分析"}
-              aria-label={onAskHere ? "在此询问" : "从导图开始分析"}
-              onClick={onAskHere ?? openAnalysis}
-            >
-              <Sparkles size={15} />
-            </button>
-          )}
-          <EditorMenu label="更多脑图操作">
-            {onAskHere && editing && <button type="button" onClick={onAskHere}><Sparkles size={14} />在此询问</button>}
-            {(["png", "pdf", "html", "markdown"] as const).map((format) => <button type="button" key={format} disabled={exporting}
-              onClick={() => void handleExport(format)}><Download size={14} />导出 {format === "markdown" ? "Markdown" : format.toUpperCase()}</button>)}
-            <button type="button" onClick={() => setDialog({ kind: "keys" })}><Keyboard size={14} />快捷键</button>
-            {fileActions}
-          </EditorMenu>
-          {editing ? (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-primary"
-              title="保存 (Cmd+S)"
-              disabled={!dirty || saving}
-              onClick={() => void saveNow()}
-            >
-              <Save size={14} />
-              <span>{saving ? "保存中…" : "保存"}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-primary"
-              disabled={recoveryPending}
-              onClick={() => setEditMode("edit")}
-            >
-              <Pencil size={14} />
-              <span>编辑</span>
-            </button>
-          )}
+          {(() => {
+            const exportSubmenu: ToolbarActionItem[] = (["png", "pdf", "html", "markdown"] as const).map((format) => ({
+              id: `export-${format}`,
+              label: `导出 ${format === "markdown" ? "Markdown" : format.toUpperCase()}`,
+              icon: <Download size={14} />,
+              disabled: exporting,
+              onSelect: () => void handleExport(format),
+            }));
+
+            const headerItems: ToolbarActionItem[] = [
+              ...(onAskHere
+                ? [
+                    {
+                      id: "ask-here",
+                      label: "在此询问",
+                      icon: <Sparkles size={14} />,
+                      display: "pill" as const,
+                      priority: 10,
+                      menuOnly: editing,
+                      onSelect: onAskHere,
+                    },
+                  ]
+                : []),
+              {
+                id: "export",
+                label: "导出",
+                icon: <Download size={14} />,
+                menuOnly: true,
+                submenu: exportSubmenu,
+              },
+              {
+                id: "keys",
+                label: "快捷键",
+                icon: <Keyboard size={14} />,
+                menuOnly: true,
+                onSelect: () => setDialog({ kind: "keys" }),
+              },
+            ];
+
+            const primaryButton = editing ? (
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-primary"
+                title="保存 (Cmd+S)"
+                disabled={!dirty || saving}
+                onClick={() => void saveNow()}
+              >
+                <Save size={14} />
+                <span>{saving ? "保存中…" : "保存"}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-primary"
+                title="编辑"
+                disabled={recoveryPending}
+                onClick={() => setEditMode("edit")}
+              >
+                <Pencil size={14} />
+                <span>编辑</span>
+              </button>
+            );
+
+            return (
+              <ResponsiveToolbarActions
+                items={headerItems}
+                primary={primaryButton}
+                menuLabel="更多脑图操作"
+                extraMenuChildren={fileActions}
+              />
+            );
+          })()}
         </div>
       </header>
       {recovery.candidate && <div className="vl-draft-recovery-banner">

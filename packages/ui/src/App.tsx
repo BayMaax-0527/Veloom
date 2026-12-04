@@ -2733,6 +2733,7 @@ export function App() {
               }}
               onRunFastCycle={handleRunLoom2FastCycle}
               onRunSlowGardener={handleRunLoom2SlowGardener}
+              onAskHere={(prompt, label) => askHere(prompt, undefined, label)}
             />
           )}
           {navTab === "plugins" && extensionError && (
@@ -2874,10 +2875,11 @@ export function App() {
                 if (rightFullscreen) setRightFullscreen(false);
               }}
               onAttachFileToChat={(att) => {
-                setAttachments((prev) =>
-                  prev.some((a) => a.kind === "file" && a.path === att.path) ? prev : [...prev, att]
-                );
+                setAttachments((prev) => addReference(prev, att));
                 if (rightFullscreen) setRightFullscreen(false);
+                requestAnimationFrame(() => {
+                  document.querySelector<HTMLTextAreaElement>(".vl-main .composer-textarea")?.focus();
+                });
               }}
               onAttachImageToChat={(att) => {
                 setAttachments((prev) => [...prev, att]);

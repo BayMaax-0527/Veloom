@@ -5363,12 +5363,84 @@ textarea {
 }
 
 .rp-content-shell {
+  position: relative;
   flex: 1;
   min-height: 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* Unified EverCalc-style Left-Edge Floating "Send to AI" Pill (SidebarConversationSend) */
+.rp-send-ai {
+  position: absolute;
+  left: 0;
+  bottom: 76px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.rp-send-ai-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--vl-accent-blue);
+  color: #ffffff;
+  opacity: 0.62;
+  box-shadow: var(--vl-elevation-prominent);
+  cursor: pointer;
+  pointer-events: auto;
+  transform: translateX(-8px);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1) 480ms, opacity 120ms ease, background 120ms ease;
+}
+
+.rp-send-ai-btn:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--vl-accent-blue-hover);
+  transform: translateX(4px);
+  opacity: 1;
+  transition-delay: 0ms;
+}
+
+.rp-send-ai-btn:focus-visible {
+  outline: 2px solid var(--vl-accent-blue);
+  outline-offset: 2px;
+}
+
+.rp-send-ai-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.rp-send-ai-icon {
+  transform: scaleX(-1);
+}
+
+.rp-send-ai-toast {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--vl-capsule-bg);
+  border: 0.5px solid var(--vl-capsule-stroke);
+  color: var(--vl-ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: var(--vl-elevation-prominent);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rp-send-ai-btn {
+    transition: none;
+  }
 }
 
 .vl-shell[data-rightbar-docked="true"] .rp-content-shell {

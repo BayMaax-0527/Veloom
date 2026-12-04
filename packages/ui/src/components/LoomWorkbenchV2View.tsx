@@ -225,6 +225,7 @@ export interface LoomWorkbenchV2ViewProps {
   onRefreshAll: () => Promise<void>;
   onRunFastCycle: () => Promise<void>;
   onRunSlowGardener: () => Promise<void>;
+  onAskHere?: (prompt: string, label?: string) => void;
 }
 
 export function LoomWorkbenchV2View({
@@ -247,6 +248,7 @@ export function LoomWorkbenchV2View({
   onRefreshAll,
   onRunFastCycle,
   onRunSlowGardener,
+  onAskHere,
 }: LoomWorkbenchV2ViewProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1040,6 +1042,23 @@ export function LoomWorkbenchV2View({
                   </div>
 
                   <div className="lv2-action-group">
+                    {onAskHere && (
+                      <button
+                        type="button"
+                        className="lv2-btn sm"
+                        onClick={() => {
+                          const title = docTitleBuf || activeDoc.index.title;
+                          const excerpt = docBodyBuf.trim().slice(0, 1800);
+                          onAskHere(
+                            `关于脉络文档「${title}」（${ROLE_LABEL[activeDoc.index.role]}）：\n\n${excerpt}`,
+                            title
+                          );
+                        }}
+                      >
+                        <Sparkles size={13} />
+                        在此询问
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="lv2-btn sm"

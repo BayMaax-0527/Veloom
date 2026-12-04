@@ -55,8 +55,32 @@ import {
   type ManualRevision,
 } from "./markdown/revisions.js";
 import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
-import { EditorMenu, EditorToolStrip } from "./EditorTools.js";
+import { EditorToolStrip, ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useEditorDraft, type DraftEditMode } from "./editorDrafts.js";
+
+const SOURCE_TOOL_PRIORITY = [
+  "undo",
+  "redo",
+  "bold",
+  "italic",
+  "h1",
+  "h2",
+  "list",
+  "link",
+  "code",
+  "table",
+  "h3",
+  "underline",
+  "strike",
+  "highlight",
+  "list-ordered",
+  "check",
+  "quote",
+  "codeblock",
+  "image",
+  "align",
+  "hr",
+] as const;
 
 const readingPositions = new Map<string, number>();
 
@@ -761,9 +785,10 @@ function MarkdownEditorDocument({
           </span>
         </div>
         {isRichMode && <div className="editor-rich-seat" ref={setToolbarHost} />}
-        {isSourceEditing && <EditorToolStrip label="更多源码格式">
+        {isSourceEditing && <EditorToolStrip label="更多源码格式" priority={SOURCE_TOOL_PRIORITY}>
           <button
             type="button"
+            data-tool-id="undo"
             className="mde-fmt-btn"
             disabled={past.length === 0}
             title="撤销 (Cmd+Z)"
@@ -773,6 +798,7 @@ function MarkdownEditorDocument({
           </button>
           <button
             type="button"
+            data-tool-id="redo"
             className="mde-fmt-btn"
             disabled={future.length === 0}
             title="重做 (Cmd+Shift+Z)"
@@ -784,19 +810,20 @@ function MarkdownEditorDocument({
           {isMarkdown && (
             <>
               <span className="mde-fmt-sep" />
-              <button type="button" className="mde-fmt-btn" title="一级标题" onClick={() => applyLinePrefix("# ")}>
+              <button type="button" data-tool-id="h1" className="mde-fmt-btn" title="一级标题" onClick={() => applyLinePrefix("# ")}>
                 <Heading1 size={13} />
               </button>
-              <button type="button" className="mde-fmt-btn" title="二级标题" onClick={() => applyLinePrefix("## ")}>
+              <button type="button" data-tool-id="h2" className="mde-fmt-btn" title="二级标题" onClick={() => applyLinePrefix("## ")}>
                 <Heading2 size={13} />
               </button>
-              <button type="button" className="mde-fmt-btn" title="三级标题" onClick={() => applyLinePrefix("### ")}>
+              <button type="button" data-tool-id="h3" className="mde-fmt-btn" title="三级标题" onClick={() => applyLinePrefix("### ")}>
                 <Heading3 size={13} />
               </button>
 
               <span className="mde-fmt-sep" />
               <button
                 type="button"
+                data-tool-id="bold"
                 className="mde-fmt-btn"
                 title="粗体 (Cmd+B)"
                 onClick={() => applyWrap("**", "**", "加粗文本")}
@@ -805,6 +832,7 @@ function MarkdownEditorDocument({
               </button>
               <button
                 type="button"
+                data-tool-id="italic"
                 className="mde-fmt-btn"
                 title="斜体 (Cmd+I)"
                 onClick={() => applyWrap("*", "*", "斜体文本")}
@@ -813,6 +841,7 @@ function MarkdownEditorDocument({
               </button>
               <button
                 type="button"
+                data-tool-id="underline"
                 className="mde-fmt-btn"
                 title="下划线 (Cmd+U)"
                 onClick={() => applyWrap("<u>", "</u>", "下划线文本")}
@@ -821,6 +850,7 @@ function MarkdownEditorDocument({
               </button>
               <button
                 type="button"
+                data-tool-id="strike"
                 className="mde-fmt-btn"
                 title="删除线"
                 onClick={() => applyWrap("~~", "~~", "删除文本")}
@@ -829,6 +859,7 @@ function MarkdownEditorDocument({
               </button>
               <button
                 type="button"
+                data-tool-id="highlight"
                 className="mde-fmt-btn"
                 title="文字高亮"
                 onClick={() => applyWrap("==", "==", "重点高亮")}
@@ -837,6 +868,7 @@ function MarkdownEditorDocument({
               </button>
               <button
                 type="button"
+                data-tool-id="code"
                 className="mde-fmt-btn"
                 title="行内代码 (Cmd+E)"
                 onClick={() => applyWrap("`", "`", "code")}
@@ -847,31 +879,34 @@ function MarkdownEditorDocument({
               <span className="mde-fmt-sep" />
               <button
                 type="button"
+                data-tool-id="align"
                 className="mde-fmt-btn"
                 title="居中对齐块"
                 onClick={() => applyWrap('<div style="text-align: center">\n\n', "\n\n</div>", "居中内容")}
               >
                 <AlignCenter size={13} />
               </button>
-              <button type="button" className="mde-fmt-btn" title="无序列表" onClick={() => applyLinePrefix("- ")}>
+              <button type="button" data-tool-id="list" className="mde-fmt-btn" title="无序列表" onClick={() => applyLinePrefix("- ")}>
                 <List size={13} />
               </button>
-              <button type="button" className="mde-fmt-btn" title="有序列表" onClick={() => applyLinePrefix("1. ")}>
+              <button type="button" data-tool-id="list-ordered" className="mde-fmt-btn" title="有序列表" onClick={() => applyLinePrefix("1. ")}>
                 <ListOrdered size={13} />
               </button>
               <button
                 type="button"
+                data-tool-id="check"
                 className="mde-fmt-btn"
                 title="待办清单"
                 onClick={() => applyLinePrefix("- [ ] ")}
               >
                 <CheckSquare size={13} />
               </button>
-              <button type="button" className="mde-fmt-btn" title="引用" onClick={() => applyLinePrefix("> ")}>
+              <button type="button" data-tool-id="quote" className="mde-fmt-btn" title="引用" onClick={() => applyLinePrefix("> ")}>
                 <Quote size={13} />
               </button>
               <button
                 type="button"
+                data-tool-id="codeblock"
                 className="mde-fmt-btn"
                 title="代码块"
                 onClick={() => insertSnippet("```\n\n```\n")}
@@ -880,6 +915,7 @@ function MarkdownEditorDocument({
               </button>
               <button
                 type="button"
+                data-tool-id="table"
                 className="mde-fmt-btn"
                 title="插入表格"
                 onClick={() => insertSnippet("| 列 1 | 列 2 | 列 3 |\n| :--- | :--- | :--- |\n| 内容 | 内容 | 内容 |\n")}
@@ -888,6 +924,7 @@ function MarkdownEditorDocument({
               </button>
               <button
                 type="button"
+                data-tool-id="link"
                 className="mde-fmt-btn"
                 title="插入链接"
                 onClick={() => applyWrap("[", "](https://)", "链接文字")}
@@ -896,6 +933,7 @@ function MarkdownEditorDocument({
               </button>
               <button
                 type="button"
+                data-tool-id="image"
                 className="mde-fmt-btn"
                 title="插入本地图片"
                 onClick={() => fileImageInputRef.current?.click()}
@@ -904,6 +942,7 @@ function MarkdownEditorDocument({
               </button>
               <button
                 type="button"
+                data-tool-id="hr"
                 className="mde-fmt-btn"
                 title="分隔线"
                 onClick={() => insertSnippet("---\n")}
@@ -915,71 +954,174 @@ function MarkdownEditorDocument({
           )}
         </EditorToolStrip>}
         <div className="editor-header-actions">
-          {mode === "preview" && onAskHere && (
-            <button
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              type="button"
-              title="在此询问"
-              aria-label="在此询问"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onAskHere(currentPreviewSelection(selectedText))}
-            >
-              <MessageCircle size={15} />
-            </button>
-          )}
-          {mode === "preview" && isMarkdown && (
-            <button
-              className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon${showOutline ? " is-active" : ""}`}
-              type="button"
-              title="标题大纲"
-              aria-label="标题大纲"
-              aria-pressed={showOutline}
-              onClick={() => setShowOutline(!showOutline)}
-            >
-              <ListTree size={15} />
-            </button>
-          )}
-          <EditorMenu label="更多文档操作">
-            {isMarkdown && mode !== "rich" && mode !== "preview" && <button type="button" disabled={recoveryPending} onClick={() => setMode("rich")}><Edit3 size={14} />可视化编辑</button>}
-            {mode !== "edit" && <button type="button" disabled={recoveryPending} onClick={() => setMode("edit")}><Code2 size={14} />源码编辑</button>}
-            {isMarkdown && mode !== "split" && <button type="button" disabled={recoveryPending} onClick={() => setMode("split")}><Columns2 size={14} />分栏预览</button>}
-            {isMarkdown && mode !== "preview" && <button type="button" onClick={() => setShowOutline(!showOutline)}><ListTree size={14} />标题大纲</button>}
-            <button type="button" disabled={recoveryPending} onClick={() => {
-              if (mode === "preview") setMode(isMarkdown ? "rich" : "edit");
-              setShowFind(!showFind);
-            }}><Search size={14} />查找与替换</button>
-            {isMarkdown && <button type="button" disabled={recoveryPending} onClick={toggleRevisionMode}><FileDiff size={14} />{revisionActive ? "管理修订" : "开启修订"}</button>}
-            <button type="button" onClick={handleCopyMarkdown}>{copiedAll ? <Check size={14} /> : <Copy size={14} />}复制全文</button>
-            {isMarkdown && ([
-              ["docx", "导出 Word"], ["pdf", "导出 PDF"], ["html", "导出 HTML"], ["markdown", "另存 Markdown"], ["print", "打印文档"],
-            ] as const).map(([format, label]) => <button key={format} type="button" disabled={exporting} onClick={() => void handleExport(format)}>
-              {format === "print" ? <Printer size={14} /> : <Download size={14} />}{label}
-            </button>)}
-            {fileActions}
-          </EditorMenu>
-          {mode === "preview" && (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-primary"
-              disabled={recoveryPending}
-              onClick={() => setMode(isMarkdown ? "rich" : "edit")}
-            >
-              <Edit3 size={14} />
-              <span>编辑</span>
-            </button>
-          )}
-          {(mode !== "preview" || dirty) && (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-primary"
-              disabled={!dirty || saving}
-              title="保存 (Cmd+S)"
-              onClick={() => void handleSave()}
-            >
-              <Save size={14} />
-              <span>{saving ? "保存中…" : savedTip ? "已保存" : "保存"}</span>
-            </button>
-          )}
+          {(() => {
+            const exportSubmenu: ToolbarActionItem[] = isMarkdown
+              ? ([
+                  ["docx", "导出 Word"],
+                  ["pdf", "导出 PDF"],
+                  ["html", "导出 HTML"],
+                  ["markdown", "另存 Markdown"],
+                  ["print", "打印文档"],
+                ] as const).map(([format, label]) => ({
+                  id: `export-${format}`,
+                  label,
+                  icon: format === "print" ? <Printer size={14} /> : <Download size={14} />,
+                  disabled: exporting,
+                  onSelect: () => void handleExport(format),
+                }))
+              : [];
+
+            const headerItems: ToolbarActionItem[] = [
+              ...(onAskHere
+                ? [
+                    {
+                      id: "ask-here",
+                      label: "在此询问",
+                      icon: <Sparkles size={14} />,
+                      display: "pill" as const,
+                      priority: 10,
+                      menuOnly: mode !== "preview",
+                      onSelect: () => onAskHere(mode === "preview" ? currentPreviewSelection(selectedText) : selectedText),
+                    },
+                  ]
+                : []),
+              ...(isMarkdown
+                ? [
+                    {
+                      id: "outline",
+                      label: "标题大纲",
+                      icon: <ListTree size={15} />,
+                      display: "icon" as const,
+                      priority: 20,
+                      menuOnly: mode !== "preview",
+                      active: showOutline,
+                      activeHint: "标题大纲已打开",
+                      onSelect: () => setShowOutline(!showOutline),
+                    },
+                  ]
+                : []),
+              ...(isMarkdown && mode !== "rich" && mode !== "preview"
+                ? [
+                    {
+                      id: "mode-rich",
+                      label: "可视化编辑",
+                      icon: <Edit3 size={14} />,
+                      menuOnly: true,
+                      disabled: recoveryPending,
+                      onSelect: () => setMode("rich"),
+                    },
+                  ]
+                : []),
+              ...(mode !== "edit"
+                ? [
+                    {
+                      id: "mode-source",
+                      label: "源码编辑",
+                      icon: <Code2 size={14} />,
+                      menuOnly: true,
+                      disabled: recoveryPending,
+                      onSelect: () => setMode("edit"),
+                    },
+                  ]
+                : []),
+              ...(isMarkdown && mode !== "split"
+                ? [
+                    {
+                      id: "mode-split",
+                      label: "分栏预览",
+                      icon: <Columns2 size={14} />,
+                      menuOnly: true,
+                      disabled: recoveryPending,
+                      onSelect: () => setMode("split"),
+                    },
+                  ]
+                : []),
+              {
+                id: "find",
+                label: "查找与替换",
+                icon: <Search size={14} />,
+                menuOnly: true,
+                disabled: recoveryPending,
+                active: showFind,
+                activeHint: "查找栏已打开",
+                onSelect: () => {
+                  if (mode === "preview") setMode(isMarkdown ? "rich" : "edit");
+                  setShowFind(!showFind);
+                },
+              },
+              ...(isMarkdown
+                ? [
+                    {
+                      id: "revision",
+                      label: revisionActive ? "管理修订" : "开启修订",
+                      icon: <FileDiff size={14} />,
+                      menuOnly: true,
+                      disabled: recoveryPending,
+                      active: revisionActive,
+                      activeHint: "修订模式已开启",
+                      onSelect: toggleRevisionMode,
+                    },
+                  ]
+                : []),
+              {
+                id: "copy-all",
+                label: copiedAll ? "已复制全文" : "复制全文",
+                icon: copiedAll ? <Check size={14} /> : <Copy size={14} />,
+                menuOnly: true,
+                dividerBefore: true,
+                onSelect: handleCopyMarkdown,
+              },
+              ...(exportSubmenu.length > 0
+                ? [
+                    {
+                      id: "export",
+                      label: "导出与打印",
+                      icon: <Download size={14} />,
+                      menuOnly: true,
+                      submenu: exportSubmenu,
+                    },
+                  ]
+                : []),
+            ];
+
+            const primaryButton = (
+              <>
+                {mode === "preview" && (
+                  <button
+                    type="button"
+                    className="vl-capsule-pill vl-capsule-primary"
+                    disabled={recoveryPending}
+                    title="编辑"
+                    onClick={() => setMode(isMarkdown ? "rich" : "edit")}
+                  >
+                    <Edit3 size={14} />
+                    <span>编辑</span>
+                  </button>
+                )}
+                {(mode !== "preview" || dirty) && (
+                  <button
+                    type="button"
+                    className="vl-capsule-pill vl-capsule-primary"
+                    disabled={!dirty || saving}
+                    title="保存 (Cmd+S)"
+                    onClick={() => void handleSave()}
+                  >
+                    <Save size={14} />
+                    <span>{saving ? "保存中…" : savedTip ? "已保存" : "保存"}</span>
+                  </button>
+                )}
+              </>
+            );
+
+            return (
+              <ResponsiveToolbarActions
+                items={headerItems}
+                primary={primaryButton}
+                menuLabel="更多文档操作"
+                extraMenuChildren={fileActions}
+              />
+            );
+          })()}
         </div>
       </header>
                     <input

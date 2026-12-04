@@ -26,7 +26,7 @@ import type {
 import { MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
-import { EditorMenu } from "./EditorTools.js";
+import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { canReviewDraftFile } from "./editorDrafts.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 
@@ -42,7 +42,6 @@ interface DocumentPreviewTabProps {
   onOpenFileTree?: () => void;
   onOpenCatalog?: () => void;
   onOpenInSpace?: (filePath: string) => void;
-  onAskHere?: (selectedText: string) => void;
   onAskAiForSelection: (promptText: string) => void;
   fileDrafts?: CanvasDraftRecord[];
   onRefreshDrafts?: () => Promise<void>;
@@ -94,7 +93,6 @@ function DocumentPreviewFile({
   onOpenCatalog,
   onOpenInSpace,
   onAskAiForSelection,
-  onAskHere,
   fileDrafts = [],
   onRefreshDrafts,
 }: DocumentPreviewTabProps) {
@@ -321,30 +319,69 @@ function DocumentPreviewFile({
             {mediaMeta && <span className="vl-capsule-count">{mediaMeta}</span>}
           </span>
           <div className="rp-subtoolbar-actions">
-            {isImage && imageData && !loading && !errorText && (
-              <div className="vl-capsule-view" role="group" aria-label="图片缩放">
-                <button
-                  type="button"
-                  className="vl-capsule-view-btn"
-                  title="缩小"
-                  aria-label="缩小"
-                  onClick={() => setImageZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
-                >
-                  <ZoomOut size={13} />
-                </button>
-                <span className="dp-zoom-label">{Math.round(imageZoom * 100)}%</span>
-                <button
-                  type="button"
-                  className="vl-capsule-view-btn"
-                  title="放大"
-                  aria-label="放大"
-                  onClick={() => setImageZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
-                >
-                  <ZoomIn size={13} />
-                </button>
-              </div>
-            )}
-            <EditorMenu label="更多文件操作">{fileActions}</EditorMenu>
+            {(() => {
+              const previewToolbarItems: ToolbarActionItem[] =
+                isImage && imageData && !loading && !errorText
+                  ? [
+                      {
+                        id: "img-zoom",
+                        label: `缩放 (${Math.round(imageZoom * 100)}%)`,
+                        icon: <ZoomIn size={14} />,
+                        priority: 10,
+                        control: (
+                          <div className="vl-capsule-view" role="group" aria-label="图片缩放">
+                            <button
+                              type="button"
+                              className="vl-capsule-view-btn"
+                              title="缩小"
+                              aria-label="缩小"
+                              onClick={() => setImageZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
+                            >
+                              <ZoomOut size={13} />
+                            </button>
+                            <span className="dp-zoom-label">{Math.round(imageZoom * 100)}%</span>
+                            <button
+                              type="button"
+                              className="vl-capsule-view-btn"
+                              title="放大"
+                              aria-label="放大"
+                              onClick={() => setImageZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
+                            >
+                              <ZoomIn size={13} />
+                            </button>
+                          </div>
+                        ),
+                        submenu: [
+                          {
+                            id: "img-zoom-in",
+                            label: `放大 (${Math.round(imageZoom * 100)}%)`,
+                            icon: <ZoomIn size={14} />,
+                            onSelect: () => setImageZoom((z) => Math.min(4, +(z + 0.25).toFixed(2))),
+                          },
+                          {
+                            id: "img-zoom-out",
+                            label: "缩小",
+                            icon: <ZoomOut size={14} />,
+                            onSelect: () => setImageZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2))),
+                          },
+                          {
+                            id: "img-zoom-reset",
+                            label: "重置为 100%",
+                            onSelect: () => setImageZoom(1),
+                          },
+                        ],
+                      },
+                    ]
+                  : [];
+
+              return (
+                <ResponsiveToolbarActions
+                  items={previewToolbarItems}
+                  menuLabel="更多文件操作"
+                  extraMenuChildren={fileActions}
+                />
+              );
+            })()}
           </div>
         </header>
       )}
@@ -409,7 +446,6 @@ function DocumentPreviewFile({
             onDirtyChange={handleDirtyChange}
             onAnchorChange={handleMindMapAnchor}
             onAskAiForBranch={onAskAiForSelection}
-            onAskHere={onAskHere ? () => onAskHere(mapSelection.current) : undefined}
             onOpenLocalFile={onOpenLocalFile}
             onOpenWebUrl={onOpenWebUrl}
           />
@@ -465,7 +501,6 @@ function DocumentPreviewFile({
             compact
             initialMode={initialMode}
             fileActions={fileActions}
-            onAskHere={onAskHere}
             aiDrafts={fileDrafts}
             onAcceptAiDraft={async (aiDraft, nextContent) => {
               const res = await window.veloom.files.resolveDraft({
