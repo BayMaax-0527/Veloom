@@ -201,11 +201,11 @@ export function resolveRelativeLocalImagePath(
   documentFilePath?: string,
   projectRoot?: string
 ): string | null {
-  if (!documentFilePath || !projectRoot || !isRelativeDocumentImage(src)) return null;
+  if (!projectRoot || !isRelativeDocumentImage(src)) return null;
   const cleanSrc = decodeURIComponent(src.trim().split(/[?#]/)[0] || "");
   const normRoot = projectRoot.replace(/\/+$/, "");
-  const docDir = documentFilePath.replace(/\/[^/]+$/, "");
-  const combined = `${docDir}/${cleanSrc}`.split("/");
+  const baseDir = documentFilePath ? documentFilePath.replace(/\/[^/]+$/, "") : normRoot;
+  const combined = `${baseDir}/${cleanSrc}`.split("/");
   const stack: string[] = [];
   for (const seg of combined) {
     if (!seg || seg === ".") continue;

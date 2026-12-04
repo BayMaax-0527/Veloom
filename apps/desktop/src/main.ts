@@ -56,7 +56,15 @@ import {
 } from "./loom-runner.js";
 import { collectOptedInExternalSources } from "./loom-external-sense.js";
 import { registerLoom2Ipc } from "./loom-ipc.js";
-import { formatFileAttachmentPromptRef, inspectHostPathsForChat } from "./chat-attachments.js";
+import {
+  MAX_CHAT_IMAGES_PER_MESSAGE,
+  inspectHostPathsForChat,
+} from "./chat-attachments.js";
+import {
+  compileFileAttachmentForPrompt,
+  compileLoomNoteForPrompt,
+  saveImageAssetToProject,
+} from "./document-prompt-compiler.js";
 import {
   discardGitFile,
   getGitDiff,
@@ -884,49 +892,76 @@ async function buildPromptBlocks(params: {
 
   for (const att of attachments) {
     if (att.kind === "image" && att.dataBase64) {
-      imageBlocks.push({
-        type: "image",
-        mimeType: att.mimeType || "image/png",
-        data: att.dataBase64,
-      });
+      if (imageBlocks.length < MAX_CHAT_IMAGES_PER_MESSAGE) {
+        imageBlocks.push({
+          type: "image",
+          mimeType: att.mimeType || "image/png",
+          data: att.dataBase64,
+        });
+      }
     } else if (att.kind === "file" && att.path) {
-      refLines.push(
-        await formatFileAttachmentPromptRef({
-          attachment: att,
-          projectRoot: params.projectRoot,
-          authorizedLocalPaths: authorizedChatLocalPaths,
-          assertInsideProject,
-        })
-      );
+      const remainingBudget = Math.max(0, MAX_CHAT_IMAGES_PER_MESSAGE - imageBlocks.length);
+      const compiled = await compileFileAttachmentForPrompt({
+        attachment: att,
+        projectRoot: params.projectRoot,
+        authorizedLocalPaths: authorizedChatLocalPaths,
+        assertInsideProject,
+        remainingImageBudget: remainingBudget,
+        imageIndexOffset: imageBlocks.length,
+      });
+      refLines.push(compiled.textRef);
+      for (const img of compiled.images) {
+        imageBlocks.push({
+          type: "image",
+          mimeType: img.mimeType,
+          data: img.data,
+        });
+      }
     } else if (att.kind === "loom_note") {
-      let snippet = att.previewText ?? "";
-      if (!snippet && att.id.startsWith("loom2:") && params.projectId) {
+      let fullContent = att.previewText ?? "";
+      let noteBaseDir: string | null = null;
+      if (!fullContent && att.id.startsWith("loom2:") && params.projectId) {
         const docId = att.id.slice("loom2:".length);
         const kernel = new LoomKernel({ dataRoot: dataDir, projectId: params.projectId });
         try {
           const doc = kernel.readDoc(docId, "body");
           if (doc?.body) {
-            snippet = doc.body.length > 5000 ? `${doc.body.slice(0, 5000)}\n…（已截断）` : doc.body;
+            fullContent = doc.body;
           }
         } catch {
-          snippet = "";
+          fullContent = "";
         } finally {
           kernel.close();
         }
-      } else if (!snippet && att.relativePath) {
+      } else if (!fullContent && att.relativePath) {
         try {
           const loom = await getLoomPluginState();
           const res = await readLoomFile(loom.dir, att.relativePath);
-          snippet = res.content.length > 5000 ? `${res.content.slice(0, 5000)}\n…（已截断）` : res.content;
+          fullContent = res.content;
+          noteBaseDir = dirname(resolve(loom.dir, att.relativePath));
         } catch {
-          snippet = "";
+          fullContent = "";
         }
       }
-      refLines.push(
-        snippet
-          ? `[引用脉络笔记: ${att.name} (${att.relativePath || att.path || ""})]\n\`\`\`markdown\n${snippet}\n\`\`\``
-          : `[引用脉络笔记: ${att.name}]`
-      );
+      const remainingBudget = Math.max(0, MAX_CHAT_IMAGES_PER_MESSAGE - imageBlocks.length);
+      const compiled = await compileLoomNoteForPrompt({
+        attachment: att,
+        content: fullContent,
+        projectRoot: params.projectRoot,
+        baseDir: noteBaseDir,
+        authorizedLocalPaths: authorizedChatLocalPaths,
+        assertInsideProject,
+        remainingImageBudget: remainingBudget,
+        imageIndexOffset: imageBlocks.length,
+      });
+      refLines.push(compiled.textRef);
+      for (const img of compiled.images) {
+        imageBlocks.push({
+          type: "image",
+          mimeType: img.mimeType,
+          data: img.data,
+        });
+      }
     }
   }
 
@@ -1738,6 +1773,31 @@ function registerIpcHandlers(): void {
       mimeType,
     };
   });
+
+  ipcMain.handle(
+    "veloom:files:saveImageAsset",
+    async (
+      _e,
+      params: {
+        projectRoot: string;
+        fileName: string;
+        mimeType: string;
+        dataBase64: string;
+        documentPath?: string | null;
+      }
+    ) => {
+      const saved = await saveImageAssetToProject({
+        projectRoot: params.projectRoot,
+        fileName: params.fileName,
+        mimeType: params.mimeType,
+        dataBase64: params.dataBase64,
+        documentPath: params.documentPath ?? null,
+        assertInsideProject,
+      });
+      markAppWritten(saved.path);
+      return saved;
+    }
+  );
 
   ipcMain.handle("veloom:files:writeText", async (_e, filePath: string, projectRoot: string, content: string, expectedRevision: string) => {
     const root = registeredRoot(projectRoot);
@@ -2669,9 +2729,9 @@ function registerIpcHandlers(): void {
           .filter((b): b is Extract<acp.ContentBlock, { type: "text" }> => b.type === "text")
           .map((b) => b.text)
           .join("\n\n");
-        const currentImages = safeAttachments
-          .filter((a) => a.kind === "image" && a.dataBase64)
-          .map((a) => ({ mimeType: a.mimeType || "image/png", dataBase64: a.dataBase64! }));
+        const currentImages = promptBlocks
+          .filter((b): b is Extract<acp.ContentBlock, { type: "image" }> => b.type === "image")
+          .map((b) => ({ mimeType: b.mimeType || "image/png", dataBase64: b.data }));
 
         history.push({
           role: "user",

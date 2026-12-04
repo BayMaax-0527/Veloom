@@ -51,6 +51,7 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:files:readText", filePath, projectRoot),
     readImageDataUrl: (filePath: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:readImageDataUrl", filePath, projectRoot),
+    saveImageAsset: (params) => ipcRenderer.invoke("veloom:files:saveImageAsset", params),
     writeText: (filePath: string, projectRoot: string, content: string, expectedRevision: string) =>
       ipcRenderer.invoke("veloom:files:writeText", filePath, projectRoot, content, expectedRevision),
     createText: (filePath: string, projectRoot: string, content: string) =>

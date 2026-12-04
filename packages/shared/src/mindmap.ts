@@ -1,5 +1,5 @@
 export interface MindMapRef {
-  kind: "file" | "url";
+  kind: "file" | "loom_note" | "url";
   label: string;
   target: string;
 }
@@ -138,6 +138,25 @@ function sanitizeMarks(raw: unknown, length: number): Array<MindMapTextMark | nu
   return out.some(Boolean) ? out : undefined;
 }
 
+function sanitizeRefs(raw: unknown): MindMapRef[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const seen = new Set<string>();
+  const out: MindMapRef[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const kind = rec.kind === "file" || rec.kind === "loom_note" || rec.kind === "url" ? rec.kind : null;
+    const target = typeof rec.target === "string" ? rec.target.trim() : "";
+    if (!kind || !target) continue;
+    const key = `${kind}:${target}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const label = typeof rec.label === "string" && rec.label.trim() ? rec.label.trim().slice(0, 120) : target;
+    out.push({ kind, label, target });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): MindMapDocument {
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
@@ -159,6 +178,9 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
         const label = String(item.text ?? item.label ?? "未命名主题").slice(0, MINDMAP_MAX_TEXT_LENGTH);
         const parentId = typeof item.parent === "string" ? item.parent : null;
         if (parentId === null && !rootId) rootId = item.id;
+        const refs = sanitizeRefs(item.refs);
+        const legacyUrl = refs?.find((r) => r.kind === "url")?.target;
+        const legacyFile = refs?.find((r) => r.kind === "file")?.target;
         nodes[item.id] = {
           id: item.id,
           label,
@@ -166,10 +188,11 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
           children: [],
           note: typeof item.note === "string" && item.note ? item.note : undefined,
           branchLabel: typeof item.branchLabel === "string" && item.branchLabel ? item.branchLabel : undefined,
-          url: typeof item.url === "string" && item.url ? item.url : undefined,
-          filePath: typeof item.filePath === "string" && item.filePath ? item.filePath : undefined,
+          url: typeof item.url === "string" && item.url ? item.url : legacyUrl,
+          filePath: typeof item.filePath === "string" && item.filePath ? item.filePath : legacyFile,
           image: typeof item.image === "string" && item.image ? item.image : undefined,
           imageName: typeof item.imageName === "string" && item.imageName ? item.imageName : undefined,
+          refs,
           collapsed: Boolean(item.collapsed),
           marks: sanitizeMarks(item.marks, label.length),
         };
@@ -190,7 +213,7 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
       for (const [id, item] of Object.entries(rawMap)) {
         if (!item || typeof item !== "object") continue;
         const label = String(item.label ?? item.text ?? "未命名主题").slice(0, MINDMAP_MAX_TEXT_LENGTH);
-        const refs = Array.isArray(item.refs) ? (item.refs as MindMapRef[]) : undefined;
+        const refs = sanitizeRefs(item.refs);
         // Migrate legacy first file/url ref cleanly if url/filePath absent
         const legacyUrl = refs?.find((r) => r.kind === "url")?.target;
         const legacyFile = refs?.find((r) => r.kind === "file")?.target;
@@ -336,11 +359,21 @@ export function getNodePathLabels(doc: MindMapDocument, nodeId: string): string[
   return path;
 }
 
+export interface MindMapPlaybookOptions {
+  includeImageData?: boolean;
+  formatImageMarker?: (node: MindMapNode) => string | null;
+}
+
 export function serializeMindMapToPlaybook(
   doc: MindMapDocument,
   startNodeIdOrIds?: string | string[],
-  includeImageData = false
+  includeImageDataOrOptions: boolean | MindMapPlaybookOptions = false
 ): string {
+  const opts: MindMapPlaybookOptions =
+    typeof includeImageDataOrOptions === "boolean"
+      ? { includeImageData: includeImageDataOrOptions }
+      : includeImageDataOrOptions;
+  const includeImageData = Boolean(opts.includeImageData);
   const root = doc.nodes[doc.rootId];
   if (!root) return "";
   const lines: string[] = [`# ${root.label}`, ""];
@@ -366,15 +399,21 @@ export function serializeMindMapToPlaybook(
       lines.push(`${indent}  - 本地文件：\`${n.filePath.trim()}\``);
     }
     if (n.image) {
-      const alt = (n.imageName || "节点图片").replace(/[[\]]/g, "");
-      lines.push(
-        includeImageData ? `${indent}  - ![${alt}](${n.image})` : `${indent}  - 图片：${alt}`
-      );
+      const customMarker = opts.formatImageMarker?.(n);
+      if (customMarker) {
+        lines.push(`${indent}  - ${customMarker}`);
+      } else {
+        const alt = (n.imageName || "节点图片").replace(/[[\]]/g, "");
+        lines.push(
+          includeImageData ? `${indent}  - ![${alt}](${n.image})` : `${indent}  - 图片：${alt}`
+        );
+      }
     }
     for (const ref of n.refs ?? []) {
       if (ref.target === n.url || ref.target === n.filePath) continue;
+      const kindLabel = ref.kind === "file" ? "文件" : ref.kind === "loom_note" ? "脉络文档" : "链接";
       lines.push(
-        `${indent}  - 引用[${ref.kind === "file" ? "文件" : "链接"}]：${ref.label || ref.target} (${ref.target})`
+        `${indent}  - 引用[${kindLabel}]：${ref.label || ref.target} (${ref.target})`
       );
     }
     for (const childId of n.children ?? []) {
@@ -387,8 +426,9 @@ export function serializeMindMapToPlaybook(
     : startNodeIdOrIds && doc.nodes[startNodeIdOrIds]
       ? [startNodeIdOrIds]
       : [];
+  const isScoped = startList.length > 0 && !startList.includes(doc.rootId);
 
-  if (startList.length > 0 && !startList.includes(doc.rootId)) {
+  if (isScoped) {
     const startSet = new Set(startList);
     for (const id of startList) {
       let parent = doc.nodes[id]?.parentId ?? null;
@@ -412,18 +452,24 @@ export function serializeMindMapToPlaybook(
     }
   }
 
-  if (doc.links.length > 0) {
+  const visibleLinks = isScoped
+    ? doc.links.filter((l) => visited.has(l.from) || visited.has(l.to))
+    : doc.links;
+  if (visibleLinks.length > 0) {
     lines.push("", "## 跨节点连接", "");
-    for (const l of doc.links) {
+    for (const l of visibleLinks) {
       const fromText = doc.nodes[l.from]?.label ?? l.from;
       const toText = doc.nodes[l.to]?.label ?? l.to;
       lines.push(`- ${fromText} → ${toText}${l.label ? `：${l.label}` : ""}`);
     }
   }
 
-  if (doc.frames.length > 0) {
+  const visibleFrames = isScoped
+    ? doc.frames.filter((f) => f.ids.some((id) => visited.has(id)))
+    : doc.frames;
+  if (visibleFrames.length > 0) {
     lines.push("", "## 外框分组", "");
-    for (const f of doc.frames) {
+    for (const f of visibleFrames) {
       const names = f.ids.map((id) => doc.nodes[id]?.label ?? id).join("、");
       lines.push(`- ${f.name ? `${f.name}：` : ""}${names}`);
     }

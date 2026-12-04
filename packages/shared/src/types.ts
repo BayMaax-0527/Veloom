@@ -187,6 +187,10 @@ export interface PromptAttachment {
   isExternal?: boolean;
   dataBase64?: string;
   previewText?: string;
+  /** Optional mindmap node IDs scoping compilation to selected branch(es) */
+  nodeIds?: string[];
+  /** Optional intent distinguishing free creation from in-place editing */
+  promptIntent?: "create" | "edit";
 }
 
 export interface LocalAttachmentIntakeResult {
@@ -1083,6 +1087,13 @@ export interface VeloomApi {
       filePath: string,
       projectRoot: string
     ) => Promise<{ dataUrl: string; size: number; mimeType: string }>;
+    saveImageAsset: (params: {
+      projectRoot: string;
+      fileName: string;
+      mimeType: string;
+      dataBase64: string;
+      documentPath?: string | null;
+    }) => Promise<{ path: string; relativePath: string; markdownPath: string }>;
     writeText: (filePath: string, projectRoot: string, content: string, expectedRevision: string) => Promise<{ ok: true; revision: string }>;
     createText: (filePath: string, projectRoot: string, content: string) => Promise<{ ok: true }>;
     createDir: (dirPath: string, projectRoot: string) => Promise<{ ok: boolean }>;

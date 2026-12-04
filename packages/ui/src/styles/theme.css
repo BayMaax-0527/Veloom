@@ -7770,14 +7770,23 @@ textarea {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 19px;
+  gap: 2px;
+  min-width: 19px;
   height: 19px;
+  padding: 0 3px;
   border-radius: 5px;
   border: 1px solid var(--vl-border);
   background: var(--vl-subtle);
   color: var(--vl-ink-2);
   cursor: pointer;
   flex-shrink: 0;
+}
+
+.mm-topic-badge.has-count {
+  padding: 0 5px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
 }
 
 .mm-topic.depth-0 .mm-topic-badge {
@@ -8091,6 +8100,25 @@ textarea {
   background: var(--primary-bg-hover);
 }
 
+.mm-follow-create {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--vl-border-strong);
+  border-radius: 7px;
+  background: var(--vl-surface);
+  color: var(--vl-ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mm-follow-create:hover {
+  background: var(--vl-hover);
+}
+
 /* Bottom-right Zoom Panel Capsule & Bottom-left Compact MiniMap */
 .mm-zoom-panel {
   display: inline-flex;
@@ -8216,6 +8244,213 @@ textarea {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+.mm-modal-box.is-wide {
+  width: min(540px, 100%);
+}
+
+.mm-modal-input-full {
+  width: 100%;
+  flex: 1;
+  min-width: 0;
+}
+
+.mm-ref-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mm-ref-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--vl-ink-2);
+}
+
+.mm-ref-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 130px;
+  overflow: auto;
+}
+
+.mm-ref-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--vl-border);
+  background: var(--vl-subtle);
+  color: var(--vl-ink);
+  font-size: 12px;
+}
+
+.mm-ref-chip-label {
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mm-ref-chip-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vl-muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.mm-ref-empty {
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--vl-border);
+  color: var(--vl-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.mm-ref-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--vl-border);
+  background: var(--vl-side);
+  color: var(--vl-muted);
+}
+
+.mm-ref-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--vl-ink);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.mm-ref-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 185px;
+  overflow: auto;
+  padding: 4px;
+  border-radius: 9px;
+  border: 1px solid var(--vl-border);
+  background: var(--vl-side);
+}
+
+.mm-ref-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vl-ink);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mm-ref-picker-row:hover {
+  background: var(--vl-hover);
+}
+
+.mm-ref-picker-row.is-selected {
+  background: var(--vl-subtle);
+  font-weight: 500;
+}
+
+.mm-ref-picker-name {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mm-ref-picker-rel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vl-muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.mm-ref-picker-check {
+  flex-shrink: 0;
+  color: var(--vl-ink);
+}
+
+.mm-ref-manual-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mm-ref-view-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vl-ink);
+}
+
+.mm-ref-view-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow: auto;
+}
+
+.mm-ref-view-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--vl-border);
+  background: var(--vl-subtle);
+}
+
+.mm-ref-view-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mm-ref-view-meta strong {
+  font-size: 12.5px;
+  color: var(--vl-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mm-ref-view-meta code {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--vl-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mm-modal-head {
@@ -14241,6 +14476,13 @@ button.vl-capsule-identity:hover:not(:disabled) {
 
 .vl-quick-sources { display: grid; gap: 4px; padding: 4px 12px; max-height: 28%; overflow: auto; }
 .vl-quick-source { display: flex; align-items: flex-start; min-width: 0; border-radius: 8px; background: var(--vl-subtle); }
+.vl-quick-source.is-create { border: 1px solid var(--vl-border-strong); background: var(--vl-surface); }
+.vl-quick-create-body { flex: 1; min-width: 0; padding: 7px 10px; display: flex; flex-direction: column; gap: 3px; }
+.vl-quick-create-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; color: var(--vl-ink); min-width: 0; }
+.vl-quick-create-head svg { flex-shrink: 0; }
+.vl-quick-create-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.vl-quick-create-tag { flex-shrink: 0; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--vl-border); background: var(--vl-subtle); color: var(--vl-ink-2); font-size: 10.5px; font-weight: 500; }
+.vl-quick-create-hint { font-size: 11px; color: var(--vl-muted); line-height: 1.4; }
 .vl-quick-source details { flex: 1; min-width: 0; padding: 6px 8px; }
 .vl-quick-source summary { cursor: pointer; font-size: 12px; color: var(--vl-ink-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .vl-quick-source summary svg { vertical-align: -2px; margin-inline: 4px; }

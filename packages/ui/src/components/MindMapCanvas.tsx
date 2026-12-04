@@ -33,6 +33,7 @@ import {
   CornerDownRight,
   Download,
   FileText,
+  FolderOpen,
   GitFork,
   Group,
   Highlighter,
@@ -53,15 +54,18 @@ import {
   Rows3,
   Save,
   Scan,
+  Search,
   Slash,
   Sparkles,
   Spline,
   Trash2,
   Undo2,
   Unlink,
+  Wand2,
   Waypoints,
   X,
 } from "lucide-react";
+import { buildLocalMediaUrl } from "../../../shared/src/media-portals.js";
 import {
   MINDMAP_LAYOUTS,
   MINDMAP_MAX_NOTE_LENGTH,
@@ -78,9 +82,14 @@ import {
   type MindMapEdgeStyle,
   type MindMapLayout,
   type MindMapNode,
+  type MindMapRef,
 } from "../../../shared/src/mindmap.js";
-import type { CanvasDraftRecord } from "../../../shared/src/types.js";
-import { exportMindMapToFile, type MindMapExportFormat } from "./mindmap/export.js";
+import type { CanvasDraftRecord, FileEntry } from "../../../shared/src/types.js";
+import {
+  exportMindMapToFile,
+  resolveMindMapImageAbsPath,
+  type MindMapExportFormat,
+} from "./mindmap/export.js";
 import {
   MINDMAP_HIGHLIGHTS,
   MINDMAP_INK_COLORS,
@@ -118,6 +127,7 @@ interface Props {
   filePath: string;
   relativePath: string;
   fileName: string;
+  projectRoot?: string | null;
   rawContent: string;
   compact?: boolean;
   initialMode?: "read" | "edit";
@@ -129,10 +139,57 @@ interface Props {
   onAnchorChange: (anchor: { nodeId: string; nodePath: string[]; summary: string } | null) => void;
   onAskAiForBranch: (promptText: string) => void;
   onAskHere?: () => void;
+  onCreateFromMap?: (nodeIds?: string[]) => void;
   onOpenLocalFile?: (filePath: string) => void;
   onOpenWebUrl?: (url: string) => void;
   aiDrafts?: CanvasDraftRecord[];
   onResolveAiDraft?: (draftId: string, accept: boolean, mergedJson?: string) => Promise<void>;
+}
+
+function getNodeFileRefs(node: MindMapNode): MindMapRef[] {
+  const out: MindMapRef[] = [];
+  const seen = new Set<string>();
+  const pushRef = (ref: MindMapRef) => {
+    const key = `${ref.kind}:${ref.target}`;
+    if (!ref.target || seen.has(key)) return;
+    seen.add(key);
+    out.push(ref);
+  };
+  if (node.filePath?.trim()) {
+    const target = node.filePath.trim();
+    pushRef({ kind: "file", label: target.split("/").pop() || target, target });
+  }
+  for (const ref of node.refs ?? []) {
+    if (ref.kind === "file" || ref.kind === "loom_note") {
+      pushRef(ref);
+    }
+  }
+  return out;
+}
+
+function withNodeFileRefs(node: MindMapNode, nextFileRefs: MindMapRef[]): MindMapNode {
+  const deduped: MindMapRef[] = [];
+  const seen = new Set<string>();
+  for (const ref of nextFileRefs) {
+    const target = ref.target.trim();
+    if (!target) continue;
+    const key = `${ref.kind}:${target}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push({
+      kind: ref.kind,
+      label: ref.label.trim() || target.split("/").pop() || target,
+      target,
+    });
+  }
+  const urlRefs = (node.refs ?? []).filter((r) => r.kind === "url");
+  const combined = [...deduped, ...urlRefs];
+  const primaryFile = deduped.find((r) => r.kind === "file")?.target;
+  return {
+    ...node,
+    filePath: primaryFile,
+    refs: combined.length > 0 ? combined : undefined,
+  };
 }
 
 type RelationSelection = {
@@ -149,7 +206,7 @@ type InteractionMode =
 type ModalDialog =
   | { kind: "url"; nodeId: string }
   | { kind: "filePath"; nodeId: string }
-  | { kind: "fileView"; nodeName: string; path: string }
+  | { kind: "fileView"; nodeId: string; nodeName: string; refs: MindMapRef[] }
   | { kind: "keys" }
   | { kind: "analysis" }
   | { kind: "aiRewrite"; nodeIds: string[]; excerpt: string }
@@ -174,6 +231,7 @@ interface CanvasApi {
   changeNote: (id: string, text: string) => void;
   changeCaption: (text: string) => void;
   finishCaption: (cancel: boolean) => void;
+  resolveImageSrc: (raw: string) => string;
   openUrl: (url: string) => void;
   openFileRef: (node: MindMapNode) => void;
   saveNow: () => void;
@@ -272,7 +330,7 @@ function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
       {n.image && (
         <img
           className="mm-topic-image"
-          src={n.image}
+          src={api.resolveImageSrc(n.image)}
           alt={n.imageName || "节点图片"}
           draggable={false}
         />
@@ -308,19 +366,28 @@ function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
           </span>
         )}
 
-        {!isEditing && n.filePath && (
-          <button
-            type="button"
-            className="mm-topic-badge nodrag nopan"
-            title={`打开文件：${n.filePath}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              api.openFileRef(n);
-            }}
-          >
-            <FileText size={12} />
-          </button>
-        )}
+        {!isEditing && (() => {
+          const fileRefs = getNodeFileRefs(n);
+          if (fileRefs.length === 0) return null;
+          const tip =
+            fileRefs.length === 1
+              ? `打开参考资料：${fileRefs[0].target}`
+              : `已挂载 ${fileRefs.length} 份参考资料：${fileRefs.map((r) => r.label).join("、")}`;
+          return (
+            <button
+              type="button"
+              className={`mm-topic-badge nodrag nopan${fileRefs.length > 1 ? " has-count" : ""}`}
+              title={tip}
+              onClick={(e) => {
+                e.stopPropagation();
+                api.openFileRef(n);
+              }}
+            >
+              <FileText size={12} />
+              {fileRefs.length > 1 && <span>{fileRefs.length}</span>}
+            </button>
+          );
+        })()}
 
         {!isEditing && n.url && (
           <button
@@ -767,6 +834,7 @@ function MindMapInner({
   filePath,
   relativePath,
   fileName,
+  projectRoot = null,
   rawContent,
   compact = false,
   initialMode = "read",
@@ -778,6 +846,7 @@ function MindMapInner({
   onAnchorChange,
   onAskAiForBranch,
   onAskHere,
+  onCreateFromMap,
   onOpenLocalFile,
   onOpenWebUrl,
   aiDrafts = [],
@@ -815,6 +884,9 @@ function MindMapInner({
   const [dialog, setDialog] = useState<ModalDialog>(null);
   const [dialogValue, setDialogValue] = useState("");
   const [dialogError, setDialogError] = useState("");
+  const [projectFileOptions, setProjectFileOptions] = useState<FileEntry[]>([]);
+  const [filePickerQuery, setFilePickerQuery] = useState("");
+  const [loadingProjectFiles, setLoadingProjectFiles] = useState(false);
   const [analysisScope, setAnalysisScope] = useState<"map" | "branch">("map");
   const [notice, setNotice] = useState<string | null>(null);
   const [showMiniMap, setShowMiniMap] = useState(!compact);
@@ -1202,17 +1274,49 @@ function MindMapInner({
     (file?: File) => {
       const targetId = imageTargetIdRef.current;
       if (!file || !targetId) return;
-      if (!/^image\/(png|jpeg|webp|gif)$/i.test(file.type) || file.size > 8_000_000) {
-        setNotice("请选择 8 MB 以内的 PNG、JPEG、WebP 或 GIF 图片。");
+      if (!/^image\/(png|jpeg|webp|gif)$/i.test(file.type) || file.size > 10_000_000) {
+        setNotice("请选择 10 MB 以内的 PNG、JPEG、WebP 或 GIF 图片。");
         return;
       }
       const reader = new FileReader();
       reader.onload = () => {
         if (typeof reader.result !== "string") return;
+        const dataUrl = reader.result;
+        if (projectRoot && window.veloom?.files?.saveImageAsset) {
+          void window.veloom.files
+            .saveImageAsset({
+              projectRoot,
+              fileName: file.name || "image.png",
+              mimeType: file.type || "image/png",
+              dataBase64: dataUrl,
+              documentPath: filePath,
+            })
+            .then((saved) => {
+              commitDoc(
+                updateNode(liveDoc.current, targetId, (n) => ({
+                  ...n,
+                  image: saved.relativePath,
+                  imageName: file.name,
+                }))
+              );
+              setNotice(`已保存节点图片至 ${saved.relativePath}`);
+            })
+            .catch(() => {
+              commitDoc(
+                updateNode(liveDoc.current, targetId, (n) => ({
+                  ...n,
+                  image: dataUrl,
+                  imageName: file.name,
+                }))
+              );
+              setNotice(`已为节点插入图片：${file.name}`);
+            });
+          return;
+        }
         commitDoc(
-          updateNode(doc, targetId, (n) => ({
+          updateNode(liveDoc.current, targetId, (n) => ({
             ...n,
-            image: reader.result as string,
+            image: dataUrl,
             imageName: file.name,
           }))
         );
@@ -1220,7 +1324,7 @@ function MindMapInner({
       };
       reader.readAsDataURL(file);
     },
-    [doc, commitDoc, updateNode]
+    [commitDoc, filePath, projectRoot, updateNode]
   );
 
   const handleExport = useCallback(
@@ -1229,7 +1333,7 @@ function MindMapInner({
       setExporting(true);
       try {
         const finalized = flushTypingToDoc();
-        const res = await exportMindMapToFile(finalized, format);
+        const res = await exportMindMapToFile(finalized, format, { projectRoot, filePath });
         if (res.ok && res.savedPath) {
           setNotice(`已导出到：${res.savedPath.split("/").pop()}`);
         } else if (!res.canceled && res.error) {
@@ -1241,7 +1345,7 @@ function MindMapInner({
         setExporting(false);
       }
     },
-    [flushTypingToDoc]
+    [filePath, flushTypingToDoc, projectRoot]
   );
 
   // Keyboard shortcuts aligned with evercalc-next
@@ -1502,22 +1606,42 @@ function MindMapInner({
       },
       changeCaption,
       finishCaption,
+      resolveImageSrc: (raw) => {
+        if (!raw) return "";
+        if (/^(?:data:|https?:|veloom-media:|blob:)/i.test(raw.trim())) return raw;
+        if (projectRoot) {
+          const absPath = resolveMindMapImageAbsPath(raw, filePath, projectRoot);
+          if (absPath) return buildLocalMediaUrl(projectRoot, absPath);
+        }
+        return raw;
+      },
       openUrl: (url) => {
         if (onOpenWebUrl) onOpenWebUrl(url);
         else void window.veloom.files.openExternalUrl(url);
       },
       openFileRef: (n) => {
-        if (!n.filePath) return;
-        if (onOpenLocalFile && n.filePath.startsWith("/")) {
-          onOpenLocalFile(n.filePath);
-        } else {
-          setDialog({ kind: "fileView", nodeName: n.label, path: n.filePath });
+        const refs = getNodeFileRefs(n);
+        if (refs.length === 0) return;
+        if (refs.length === 1 && refs[0].kind === "file" && onOpenLocalFile) {
+          const target = refs[0].target.trim();
+          if (target.startsWith("/") && projectRoot && target.startsWith(`${projectRoot.replace(/\/+$/, "")}/`)) {
+            onOpenLocalFile(target);
+            return;
+          }
+          if (!target.startsWith("/") && projectRoot) {
+            const absPath = `${projectRoot.replace(/\/+$/, "")}/${target.replace(/^\.\//, "")}`;
+            onOpenLocalFile(absPath);
+            return;
+          }
         }
+        setDialog({ kind: "fileView", nodeId: n.id, nodeName: n.label, refs });
       },
       saveNow: () => void saveNow(),
     }),
     [
       doc, editing,
+      filePath,
+      projectRoot,
       selected,
       typing,
       noteId,
@@ -1542,36 +1666,139 @@ function MindMapInner({
     if (!primaryNode) return;
     setOpenMenu(null);
     setDialogError("");
-    setDialogValue(kind === "url" ? primaryNode.url ?? "" : primaryNode.filePath ?? "");
+    setFilePickerQuery("");
+    setDialogValue(kind === "url" ? primaryNode.url ?? "" : "");
     setDialog({ kind, nodeId: primaryNode.id });
+    if (kind === "filePath" && projectRoot && window.veloom?.files?.listProjectFiles) {
+      setLoadingProjectFiles(true);
+      void window.veloom.files
+        .listProjectFiles(projectRoot)
+        .then((files) => {
+          setProjectFileOptions(
+            files.filter((f) => !f.isDirectory && f.path !== filePath)
+          );
+        })
+        .catch(() => setProjectFileOptions([]))
+        .finally(() => setLoadingProjectFiles(false));
+    }
+  }
+
+  function toggleNodeFileRef(nodeId: string, ref: MindMapRef) {
+    const base = flushTypingToDoc();
+    const targetNode = base.nodes[nodeId];
+    if (!targetNode) return;
+    const current = getNodeFileRefs(targetNode);
+    const exists = current.some((r) => r.kind === ref.kind && r.target === ref.target);
+    const next = exists
+      ? current.filter((r) => !(r.kind === ref.kind && r.target === ref.target))
+      : [...current, ref];
+    commitDoc(updateNode(base, nodeId, (n) => withNodeFileRefs(n, next)));
+  }
+
+  function addManualFileRef(nodeId: string) {
+    const trimmed = dialogValue.trim();
+    if (!trimmed) {
+      setDialogError("请输入项目相对路径或本地文件绝对路径");
+      return;
+    }
+    setDialogError("");
+    const base = flushTypingToDoc();
+    const targetNode = base.nodes[nodeId];
+    if (!targetNode) return;
+    const current = getNodeFileRefs(targetNode);
+    const label = trimmed.split("/").pop() || trimmed;
+    commitDoc(
+      updateNode(base, nodeId, (n) =>
+        withNodeFileRefs(n, [...current, { kind: "file", label, target: trimmed }])
+      )
+    );
+    setDialogValue("");
+  }
+
+  async function pickExternalFilesForNode(nodeId: string) {
+    if (!window.veloom?.files?.pickLocalAttachments) return;
+    try {
+      const res = await window.veloom.files.pickLocalAttachments(projectRoot);
+      if (!res.attachments.length) return;
+      const base = flushTypingToDoc();
+      const targetNode = base.nodes[nodeId];
+      if (!targetNode) return;
+      const current = getNodeFileRefs(targetNode);
+      const added: MindMapRef[] = res.attachments
+        .filter((a) => Boolean(a.path || a.relativePath))
+        .map((a) => ({
+          kind: "file" as const,
+          label: a.name,
+          target: !a.isExternal && a.relativePath ? a.relativePath : a.path || a.relativePath || a.name,
+        }));
+      if (added.length === 0) return;
+      commitDoc(updateNode(base, nodeId, (n) => withNodeFileRefs(n, [...current, ...added])));
+      setNotice(`已为节点挂载 ${added.length} 份本地参考资料`);
+    } catch (err) {
+      setDialogError(err instanceof Error ? err.message : "选择本地文件失败");
+    }
+  }
+
+  function openSingleRef(ref: MindMapRef) {
+    if (ref.kind === "url") {
+      if (onOpenWebUrl) onOpenWebUrl(ref.target);
+      else void window.veloom.files.openExternalUrl(ref.target);
+      return;
+    }
+    if (ref.kind === "file" && onOpenLocalFile) {
+      const target = ref.target.trim();
+      if (target.startsWith("/") && projectRoot && target.startsWith(`${projectRoot.replace(/\/+$/, "")}/`)) {
+        setDialog(null);
+        onOpenLocalFile(target);
+        return;
+      }
+      if (!target.startsWith("/") && projectRoot) {
+        const absPath = `${projectRoot.replace(/\/+$/, "")}/${target.replace(/^\.\//, "")}`;
+        setDialog(null);
+        onOpenLocalFile(absPath);
+        return;
+      }
+    }
+    void navigator.clipboard?.writeText(ref.target);
+    setNotice("已复制文件路径");
   }
 
   function submitUrlOrFileDialog() {
-    if (!dialog || (dialog.kind !== "url" && dialog.kind !== "filePath")) return;
+    if (!dialog || dialog.kind !== "url") return;
     const trimmed = dialogValue.trim();
     if (!trimmed) {
       setDialogError("请输入有效地址");
       return;
     }
-    if (dialog.kind === "url") {
-      try {
-        const u = new URL(trimmed);
-        if (!["http:", "https:"].includes(u.protocol)) throw new Error();
-      } catch {
-        setDialogError("请输入以 https:// 或 http:// 开头的网页地址");
-        return;
-      }
+    try {
+      const u = new URL(trimmed);
+      if (!["http:", "https:"].includes(u.protocol)) throw new Error();
+    } catch {
+      setDialogError("请输入以 https:// 或 http:// 开头的网页地址");
+      return;
     }
     const base = flushTypingToDoc();
     commitDoc(
       updateNode(base, dialog.nodeId, (n) => ({
         ...n,
-        [dialog.kind]: trimmed,
+        url: trimmed,
       }))
     );
     setTyping(null);
     setDialog(null);
   }
+
+  const triggerCreateFromMap = useCallback(
+    async (scopeNodeIds?: string[]) => {
+      if (!onCreateFromMap) return;
+      finishTyping();
+      if (dirty) {
+        await saveNow();
+      }
+      onCreateFromMap(scopeNodeIds);
+    },
+    [dirty, finishTyping, onCreateFromMap, saveNow]
+  );
 
   function submitAiPromptDialog() {
     if (!dialogValue.trim()) return;
@@ -1667,7 +1894,10 @@ function MindMapInner({
 
   const CurrentLayoutIcon = LAYOUT_ICONS[doc.layout] ?? GitFork;
   const currentLayoutName = MINDMAP_LAYOUTS.find(([k]) => k === doc.layout)?.[1] ?? "思维导图";
-  const nodeCount = Object.keys(doc.nodes).length;
+  const allNodesList = Object.values(doc.nodes);
+  const nodeCount = allNodesList.length;
+  const imageNodeCount = allNodesList.filter((n) => Boolean(n.image)).length;
+  const attachedRefCount = allNodesList.reduce((acc, n) => acc + getNodeFileRefs(n).length, 0);
   const isSingleSelected = selected.length === 1 && Boolean(primaryNode);
   const isMultiSelected = selected.length > 1;
 
@@ -1940,7 +2170,7 @@ function MindMapInner({
                 data-tool-id="filePath"
                 className="mm-ico-btn"
                 disabled={!isSingleSelected}
-                title="插入本地文件引用"
+                title="挂载参考资料 / 文件"
                 onClick={() => openLinkDialog("filePath")}
               >
                 <FileText size={14} />
@@ -1950,7 +2180,7 @@ function MindMapInner({
                 data-tool-id="image"
                 className="mm-ico-btn"
                 disabled={!isSingleSelected}
-                title="插入节点图片（≤ 8 MB）"
+                title="插入节点图片（≤ 10 MB，保存至 assets/）"
                 onClick={() => {
                   if (!primaryNode) return;
                   imageTargetIdRef.current = primaryNode.id;
@@ -2009,6 +2239,19 @@ function MindMapInner({
             }));
 
             const headerItems: ToolbarActionItem[] = [
+              ...(onCreateFromMap
+                ? [
+                    {
+                      id: "create-from-map",
+                      label: "以此创作",
+                      icon: <Wand2 size={14} />,
+                      display: "pill" as const,
+                      priority: 10,
+                      menuOnly: editing,
+                      onSelect: () => { void triggerCreateFromMap(undefined); },
+                    },
+                  ]
+                : []),
               ...(onAskHere
                 ? [
                     {
@@ -2016,7 +2259,7 @@ function MindMapInner({
                       label: "在此询问",
                       icon: <Sparkles size={14} />,
                       display: "pill" as const,
-                      priority: 10,
+                      priority: 20,
                       menuOnly: editing,
                       onSelect: onAskHere,
                     },
@@ -2394,6 +2637,20 @@ function MindMapInner({
                   <Sparkles size={12} />
                   <span>AI 改写</span>
                 </button>
+                {onCreateFromMap && (
+                  <button
+                    type="button"
+                    className="mm-follow-create"
+                    title="以所选分支及其中图片、附件为提示词自由创作（PPT / 文档 / HTML 等）"
+                    onClick={() => {
+                      const scopeIds = selected.includes(doc.rootId) ? undefined : [...selected];
+                      void triggerCreateFromMap(scopeIds);
+                    }}
+                  >
+                    <Wand2 size={12} />
+                    <span>以此创作</span>
+                  </button>
+                )}
                 <span className="mm-follow-sep" />
 
                 {isMultiSelected ? (
@@ -2496,6 +2753,18 @@ function MindMapInner({
               <span>{doc.frames.length} 个外框</span>
             </>
           )}
+          {imageNodeCount > 0 && (
+            <>
+              <span>·</span>
+              <span>{imageNodeCount} 张图片</span>
+            </>
+          )}
+          {attachedRefCount > 0 && (
+            <>
+              <span>·</span>
+              <span>{attachedRefCount} 份参考</span>
+            </>
+          )}
           {notice && <span className="mm-status-notice">{notice}</span>}
         </div>
       </footer>
@@ -2511,15 +2780,18 @@ function MindMapInner({
       {/* Lightweight Monochrome Modals */}
       {dialog && (
         <div className="mm-modal-backdrop" onMouseDown={() => setDialog(null)}>
-          <div className="mm-modal-box" onMouseDown={(e) => e.stopPropagation()}>
+          <div
+            className={`mm-modal-box${dialog.kind === "filePath" ? " is-wide" : ""}`}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
             <div className="mm-modal-head">
               <strong>
                 {dialog.kind === "url"
                   ? "插入网页链接"
                   : dialog.kind === "filePath"
-                    ? "插入本地文件引用"
+                    ? "挂载参考资料 / 文件"
                     : dialog.kind === "fileView"
-                      ? "本地文件引用"
+                      ? "节点参考资料"
                       : dialog.kind === "keys"
                         ? "思维导图快捷操作"
                         : dialog.kind === "aiRewrite"
@@ -2532,12 +2804,11 @@ function MindMapInner({
             </div>
 
             <div className="mm-modal-body">
-              {(dialog.kind === "url" || dialog.kind === "filePath") && (
+              {dialog.kind === "url" && (
                 <>
                   <input
-                    className="text-input"
-                    style={{ width: "100%" }}
-                    placeholder={dialog.kind === "url" ? "https://..." : "项目相对路径或绝对路径，如 docs/spec.md"}
+                    className="text-input mm-modal-input-full"
+                    placeholder="https://..."
                     value={dialogValue}
                     autoFocus
                     onChange={(e) => setDialogValue(e.target.value)}
@@ -2549,10 +2820,153 @@ function MindMapInner({
                 </>
               )}
 
+              {dialog.kind === "filePath" && (() => {
+                const targetNode = doc.nodes[dialog.nodeId];
+                const currentRefs = targetNode ? getNodeFileRefs(targetNode) : [];
+                const q = filePickerQuery.trim().toLowerCase();
+                const filteredFiles = projectFileOptions
+                  .filter((f) =>
+                    !q ||
+                    f.name.toLowerCase().includes(q) ||
+                    f.relativePath.toLowerCase().includes(q)
+                  )
+                  .slice(0, 60);
+                return (
+                  <>
+                    <div className="mm-ref-section">
+                      <div className="mm-ref-section-head">
+                        <span>已挂载（{currentRefs.length}）</span>
+                        {typeof window.veloom?.files?.pickLocalAttachments === "function" && (
+                          <button
+                            type="button"
+                            className="btn-ghost mm-tool-btn"
+                            onClick={() => void pickExternalFilesForNode(dialog.nodeId)}
+                          >
+                            <FolderOpen size={12} />
+                            从电脑选择本地文件
+                          </button>
+                        )}
+                      </div>
+                      {currentRefs.length > 0 ? (
+                        <div className="mm-ref-chips">
+                          {currentRefs.map((ref) => (
+                            <div key={`${ref.kind}:${ref.target}`} className="mm-ref-chip">
+                              <FileText size={12} />
+                              <span className="mm-ref-chip-label" title={ref.target}>
+                                {ref.label}
+                              </span>
+                              <span className="mm-ref-chip-path" title={ref.target}>
+                                {ref.target}
+                              </span>
+                              <button
+                                type="button"
+                                className="icon-btn-sm"
+                                title="移除挂载"
+                                onClick={() => toggleNodeFileRef(dialog.nodeId, ref)}
+                              >
+                                <X size={11} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="mm-ref-empty">
+                          暂未挂载文件；在下方选择空间文件或本地文件，以此创作时会自动带入给 AI。
+                        </div>
+                      )}
+                    </div>
+
+                    {projectRoot && (
+                      <div className="mm-ref-section">
+                        <div className="mm-ref-search">
+                          <Search size={13} />
+                          <input
+                            className="mm-ref-search-input"
+                            placeholder="筛选当前空间内的文档、表格、PDF 或素材…"
+                            value={filePickerQuery}
+                            onChange={(e) => setFilePickerQuery(e.target.value)}
+                          />
+                        </div>
+                        <div className="mm-ref-picker-list">
+                          {loadingProjectFiles ? (
+                            <div className="mm-ref-empty">正在读取空间文件…</div>
+                          ) : filteredFiles.length === 0 ? (
+                            <div className="mm-ref-empty">没有匹配的空间文件</div>
+                          ) : (
+                            filteredFiles.map((file) => {
+                              const attached = currentRefs.some(
+                                (r) => r.target === file.relativePath || r.target === file.path
+                              );
+                              return (
+                                <button
+                                  key={file.path}
+                                  type="button"
+                                  className={`mm-ref-picker-row${attached ? " is-selected" : ""}`}
+                                  onClick={() =>
+                                    toggleNodeFileRef(dialog.nodeId, {
+                                      kind: "file",
+                                      label: file.name,
+                                      target: file.relativePath,
+                                    })
+                                  }
+                                >
+                                  <FileText size={13} />
+                                  <span className="mm-ref-picker-name">{file.name}</span>
+                                  <span className="mm-ref-picker-rel">{file.relativePath}</span>
+                                  {attached && <Check size={13} className="mm-ref-picker-check" />}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="mm-ref-manual-row">
+                      <input
+                        className="text-input mm-modal-input-full"
+                        placeholder="或手动输入相对路径 / 绝对路径，如 docs/spec.md"
+                        value={dialogValue}
+                        onChange={(e) => setDialogValue(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                            addManualFileRef(dialog.nodeId);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn-ghost mm-tool-btn"
+                        onClick={() => addManualFileRef(dialog.nodeId)}
+                      >
+                        添加
+                      </button>
+                    </div>
+                    {dialogError && <div className="mm-modal-error">{dialogError}</div>}
+                  </>
+                );
+              })()}
+
               {dialog.kind === "fileView" && (
                 <>
-                  <div style={{ fontSize: 13, fontWeight: 500 }}>{dialog.nodeName}</div>
-                  <code className="mm-modal-code">{dialog.path}</code>
+                  <div className="mm-ref-view-title">{dialog.nodeName}</div>
+                  <div className="mm-ref-view-list">
+                    {dialog.refs.map((ref) => (
+                      <div key={`${ref.kind}:${ref.target}`} className="mm-ref-view-item">
+                        <div className="mm-ref-view-meta">
+                          <strong>{ref.label}</strong>
+                          <code>{ref.target}</code>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-ghost mm-tool-btn"
+                          onClick={() => openSingleRef(ref)}
+                        >
+                          {ref.kind === "file" && onOpenLocalFile ? "打开" : "复制"}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </>
               )}
 
@@ -2627,7 +3041,7 @@ function MindMapInner({
             </div>
 
             <div className="mm-modal-foot">
-              {(dialog.kind === "url" || dialog.kind === "filePath") && (
+              {dialog.kind === "url" && (
                 <>
                   <button type="button" className="btn-ghost" onClick={() => setDialog(null)}>
                     取消
@@ -2637,18 +3051,38 @@ function MindMapInner({
                   </button>
                 </>
               )}
+              {dialog.kind === "filePath" && (
+                <button type="button" className="btn-primary" onClick={() => setDialog(null)}>
+                  完成
+                </button>
+              )}
               {dialog.kind === "fileView" && (
                 <>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(dialog.path);
-                      setNotice("已复制文件路径");
-                    }}
-                  >
-                    复制地址
-                  </button>
+                  {editing && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => {
+                        setSelected([dialog.nodeId]);
+                        setDialogError("");
+                        setFilePickerQuery("");
+                        setDialogValue("");
+                        setDialog({ kind: "filePath", nodeId: dialog.nodeId });
+                        if (projectRoot && window.veloom?.files?.listProjectFiles) {
+                          setLoadingProjectFiles(true);
+                          void window.veloom.files
+                            .listProjectFiles(projectRoot)
+                            .then((files) =>
+                              setProjectFileOptions(files.filter((f) => !f.isDirectory && f.path !== filePath))
+                            )
+                            .catch(() => setProjectFileOptions([]))
+                            .finally(() => setLoadingProjectFiles(false));
+                        }
+                      }}
+                    >
+                      管理资料
+                    </button>
+                  )}
                   <button type="button" className="btn-primary" onClick={() => setDialog(null)}>
                     完成
                   </button>

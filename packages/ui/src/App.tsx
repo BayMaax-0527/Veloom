@@ -27,6 +27,7 @@ import {
   ShieldAlert,
   SquarePen,
   Sun,
+  Wand2,
   X,
 } from "lucide-react";
 import { isImageMediaExt } from "../../shared/src/media-portals.js";
@@ -1833,18 +1834,33 @@ export function App() {
     }
   }
 
-  function projectReference(filePath?: string): PromptAttachment | undefined {
+  function projectReference(
+    filePath?: string,
+    opts?: { nodeIds?: string[]; promptIntent?: "create" | "edit" }
+  ): PromptAttachment | undefined {
     if (!activeProject || !filePath) return;
     const prefix = activeProject.path.replace(/\/$/, "") + "/";
     if (!filePath.startsWith(prefix)) return;
     const relativePath = filePath.slice(prefix.length);
     if (!relativePath || relativePath.split("/").includes("..")) return;
-    return { id: "file:" + filePath, kind: "file", name: relativePath.split("/").pop()!, path: filePath, relativePath };
+    return {
+      id: "file:" + filePath,
+      kind: "file",
+      name: relativePath.split("/").pop()!,
+      path: filePath,
+      relativePath,
+      ...(opts?.nodeIds?.length ? { nodeIds: opts.nodeIds } : {}),
+      ...(opts?.promptIntent ? { promptIntent: opts.promptIntent } : {}),
+    };
   }
 
   function addReference(list: PromptAttachment[], reference?: PromptAttachment) {
-    return !reference || list.some(a => a.kind === reference.kind && a.path === reference.path)
-      ? list : [...list, reference];
+    if (!reference) return list;
+    const existingIdx = list.findIndex((a) => a.kind === reference.kind && a.path === reference.path);
+    if (existingIdx === -1) return [...list, reference];
+    const next = [...list];
+    next[existingIdx] = reference;
+    return next;
   }
 
   function quickPrompt() {
@@ -1853,8 +1869,14 @@ export function App() {
 
   function askHere(prompt: string, reference?: PromptAttachment, label?: string) {
     if (!activeProject) { flashSessionToast("请先选择一个项目"); return; }
-    const sourceLabel = reference?.relativePath || label || "当前页面";
-    setQuickSources(previous => [...previous.filter(s => s.label !== sourceLabel), { label: sourceLabel, text: prompt, reference }]);
+    const sourceLabel = label || reference?.relativePath || "当前页面";
+    const matchPath = reference?.path;
+    setQuickSources((previous) => [
+      ...previous.filter((s) =>
+        matchPath ? s.reference?.path !== matchPath : s.label !== sourceLabel
+      ),
+      { label: sourceLabel, text: prompt, reference },
+    ]);
     setQuickOpen(true);
   }
 
@@ -2764,7 +2786,9 @@ export function App() {
               onAttachEntryToChat={(entry) => void handleAttachMediaAssetToChat(entry)}
               onCategoryCountsChange={setSpaceCategoryCounts}
               onPickProject={() => void handlePickProject()}
-              onAskAiInChat={(prompt, filePath) => askHere(prompt, projectReference(filePath))}
+              onAskAiInChat={(prompt, filePath, opts) =>
+                askHere(prompt, projectReference(filePath, opts), opts?.sourceLabel)
+              }
               onOpenFullChat={moveToChat}
             />
             </div>
@@ -2980,10 +3004,28 @@ export function App() {
             </header>
             {renderTimeline(true)}
             {!!quickSources.length && <div className="vl-quick-sources" aria-label="本次询问的来源">
-              {quickSources.map(source => <div className="vl-quick-source" key={source.label}>
-                <details><summary title={source.label}><FileText size={13} />{source.label}</summary><p>{source.text}</p></details>
-                <button type="button" className="vl-icon-button" title={"移除引用 " + source.label} onClick={() => setQuickSources(previous => previous.filter(s => s !== source))}><X size={12} /></button>
-              </div>)}
+              {quickSources.map(source => {
+                const isCreate = source.reference?.promptIntent === "create" && !source.text;
+                return (
+                  <div className={`vl-quick-source${isCreate ? " is-create" : ""}`} key={source.reference?.path || source.label}>
+                    {isCreate ? (
+                      <div className="vl-quick-create-body">
+                        <div className="vl-quick-create-head" title={source.label}>
+                          <Wand2 size={13} />
+                          <span className="vl-quick-create-title">{source.label}</span>
+                          <span className="vl-quick-create-tag">创作素材</span>
+                        </div>
+                        <div className="vl-quick-create-hint">
+                          自动编译正文、文内图片与挂载附件；直接输入想生成的目标产物即可
+                        </div>
+                      </div>
+                    ) : (
+                      <details><summary title={source.label}><FileText size={13} />{source.label}</summary><p>{source.text}</p></details>
+                    )}
+                    <button type="button" className="vl-icon-button" title={"移除引用 " + source.label} onClick={() => setQuickSources(previous => previous.filter(s => s !== source))}><X size={12} /></button>
+                  </div>
+                );
+              })}
             </div>}
             {renderComposer(true)}
           </aside>

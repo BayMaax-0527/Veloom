@@ -88,19 +88,27 @@ export function AttachmentTypeGlyph({ attachment, size = 18 }: { attachment: Pro
 }
 
 export function attachmentMetaText(att: PromptAttachment): string {
+  const createSuffix = att.promptIntent === "create" ? " · 创作素材" : "";
   if (att.kind === "loom_note") {
-    return att.relativePath ? `空间脉络 · ${att.relativePath}` : "空间脉络";
+    return `${att.relativePath ? `空间脉络 · ${att.relativePath}` : "空间脉络"}${createSuffix}`;
   }
   if (att.isDirectory) {
     return att.isExternal ? "本地文件夹" : "空间文件夹";
   }
+  if (att.nodeIds && att.nodeIds.length > 0) {
+    return `导图分支 · ${att.nodeIds.length} 节点${createSuffix}`;
+  }
+  const cat = attachmentCategory(att);
+  if (cat === "mindmap" && att.promptIntent === "create") {
+    return "思维导图 · 创作素材";
+  }
   const ext = attachmentExtLabel(att.name);
   const size = formatAttachmentSize(att.size);
-  if (ext && size) return `${ext} · ${size}`;
-  if (size) return size;
-  if (ext) return att.isExternal ? `${ext} · 本地文件` : ext;
-  if (att.isExternal) return "本地文件";
-  return att.relativePath || "空间文件";
+  if (ext && size) return `${ext} · ${size}${createSuffix}`;
+  if (size) return `${size}${createSuffix}`;
+  if (ext) return `${att.isExternal ? `${ext} · 本地文件` : ext}${createSuffix}`;
+  if (att.isExternal) return `本地文件${createSuffix}`;
+  return `${att.relativePath || "空间文件"}${createSuffix}`;
 }
 
 /**

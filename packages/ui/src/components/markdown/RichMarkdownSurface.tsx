@@ -1842,7 +1842,25 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
         linkDialogPlugin({ LinkDialog: CustomLinkDialog }),
         imagePlugin({
           ImageDialog: VeloomImageDialog,
-          imageUploadHandler: loadImageFileAsDataUrl,
+          imageUploadHandler: async (file) => {
+            const dataUrl = await loadImageFileAsDataUrl(file);
+            const { documentFilePath: docPath, projectRoot: rootDir } = fileContextRef.current;
+            if (rootDir && window.veloom?.files?.saveImageAsset) {
+              try {
+                const saved = await window.veloom.files.saveImageAsset({
+                  projectRoot: rootDir,
+                  fileName: file.name || "image.png",
+                  mimeType: file.type || "image/png",
+                  dataBase64: dataUrl,
+                  documentPath: docPath ?? null,
+                });
+                return saved.markdownPath;
+              } catch {
+                // fallback to inline data URL if asset write fails
+              }
+            }
+            return dataUrl;
+          },
           allowSetImageDimensions: true,
           imagePreviewHandler: async (src) => {
             const { documentFilePath: docPath, projectRoot: rootDir } = fileContextRef.current;

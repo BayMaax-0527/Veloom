@@ -97,8 +97,16 @@ function measureNodeBox(node: MindMapNode, depth: number): { w: number; h: numbe
   const minW = depth === 0 ? 164 : depth === 1 ? 128 : 118;
   const maxW = 256;
   const padding = depth === 0 ? 44 : 34;
-  const badgeCount = [node.url, node.filePath, node.refs?.length && !node.url && !node.filePath].filter(Boolean).length;
-  const textWidth = measureTextWidth(node.label || "新主题", font) + badgeCount * 20;
+  const fileRefTargets = new Set<string>();
+  if (node.filePath) fileRefTargets.add(node.filePath);
+  for (const ref of node.refs ?? []) {
+    if (ref.kind !== "url" && ref.target) fileRefTargets.add(ref.target);
+  }
+  const hasFileBadge = fileRefTargets.size > 0;
+  const hasUrlBadge = Boolean(node.url);
+  const badgeExtraWidth =
+    (hasFileBadge ? (fileRefTargets.size > 1 ? 30 : 20) : 0) + (hasUrlBadge ? 20 : 0);
+  const textWidth = measureTextWidth(node.label || "新主题", font) + badgeExtraWidth;
   const lines = Math.max(1, Math.ceil(textWidth / Math.max(80, maxW - padding)));
 
   return {

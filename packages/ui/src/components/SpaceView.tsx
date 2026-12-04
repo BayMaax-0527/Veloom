@@ -81,7 +81,11 @@ interface Props {
   onAttachEntryToChat?: (entry: FileEntry) => void;
   onCategoryCountsChange?: (counts: Record<SpaceCategory, number>) => void;
   onPickProject: () => void;
-  onAskAiInChat: (promptText: string, filePath?: string) => void;
+  onAskAiInChat: (
+    promptText: string,
+    filePath?: string,
+    options?: { nodeIds?: string[]; promptIntent?: "create" | "edit"; sourceLabel?: string }
+  ) => void;
   onOpenFullChat?: (promptText: string, filePath?: string) => void;
 }
 
@@ -744,6 +748,18 @@ export function SpaceView({
       const anchor = selectedAnchor.current?.filePath === openFile.path ? selectedAnchor.current.value : undefined;
       handler(fileQuestion(openFile, selectedText ? { ...anchor, selectedText } : anchor), openFile.path);
     }
+    function createFromOpenFile(nodeIds?: string[]) {
+      if (!openFile) return;
+      const scopedNodes = nodeIds && nodeIds.length > 0 ? nodeIds : undefined;
+      const sourceLabel = scopedNodes
+        ? `${openFile.name} · 所选分支 (${scopedNodes.length} 节点)`
+        : openFile.name;
+      onAskAiInChat("", openFile.path, {
+        nodeIds: scopedNodes,
+        promptIntent: "create",
+        sourceLabel,
+      });
+    }
     const fileMenu: FileMenuItem[] = [
       ...(onOpenFullChat ? [{ label: "在完整对话中打开", icon: <MessageSquare size={14} />, run: () => askAboutFile(onOpenFullChat) }] : []),
       ...(loomEnabled && onDistillFileToLoom ? [{ label: "沉淀到脉络", icon: <Layers size={14} />, run: () => onDistillFileToLoom(openFile) }] : []),
@@ -891,9 +907,11 @@ export function SpaceView({
               fileActions={fileActions}
               onBack={() => { void returnToDirectory(); }}
               onAskHere={() => askAboutFile(onAskAiInChat)}
+              onCreateFromMap={(nodeIds) => createFromOpenFile(nodeIds)}
               filePath={openFile.path}
               relativePath={openFile.relativePath}
               fileName={openFile.name}
+              projectRoot={project.path}
               rawContent={fileContent}
               aiDrafts={fileDrafts}
               onResolveAiDraft={async (draftId, accept, mergedJson) => {
@@ -993,6 +1011,7 @@ export function SpaceView({
               fileActions={fileActions}
               onBack={() => { void returnToDirectory(); }}
               onAskHere={(selectedText: string) => askAboutFile(onAskAiInChat, selectedText)}
+              onCreateFromDocument={() => createFromOpenFile()}
               value={fileContent}
               documentTitle={openFile.name}
               documentFilePath={openFile.path}

@@ -422,6 +422,7 @@ function DocumentPreviewFile({
             filePath={entry.path}
             relativePath={entry.relativePath}
             fileName={entry.name}
+            projectRoot={projectRoot}
             rawContent={content}
             fileActions={fileActions}
             initialMode={initialMode === "preview" ? "read" : "edit"}

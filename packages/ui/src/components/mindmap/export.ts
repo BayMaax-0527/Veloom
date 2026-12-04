@@ -80,7 +80,36 @@ function renderPaintedTextSvg(node: MindMapNode, b: MindMapBox, defaultInk: stri
     .join("");
 }
 
-export function buildMindMapSvg(doc: MindMapDocument): { w: number; h: number; xml: string } {
+export function resolveMindMapImageAbsPath(
+  rawImage: string,
+  filePath?: string | null,
+  projectRoot?: string | null
+): string | null {
+  const trimmed = (rawImage || "").trim();
+  if (!trimmed || !projectRoot) return null;
+  if (/^(?:data:|https?:|veloom-media:|blob:)/i.test(trimmed)) return null;
+  const clean = trimmed.split(/[?#]/)[0] || "";
+  if (!clean || clean.includes("\\") || clean.startsWith("/")) return null;
+  const normRoot = projectRoot.replace(/\/+$/, "");
+  const preferDocDir = clean.startsWith("./") || clean.startsWith("../");
+  const baseDir =
+    preferDocDir && filePath ? filePath.replace(/\/[^/]+$/, "") : normRoot;
+  const combined = `${baseDir}/${clean}`.split("/");
+  const stack: string[] = [];
+  for (const seg of combined) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") stack.pop();
+    else stack.push(seg);
+  }
+  const resolved = `/${stack.join("/")}`;
+  if (resolved !== normRoot && !resolved.startsWith(`${normRoot}/`)) return null;
+  return resolved;
+}
+
+export function buildMindMapSvg(
+  doc: MindMapDocument,
+  resolvedImages?: Map<string, string>
+): { w: number; h: number; xml: string } {
   const geo = layoutMindMap(doc);
   const all = Array.from(geo.boxes.values());
   const bounds = frameBounds(
@@ -178,8 +207,9 @@ export function buildMindMapSvg(doc: MindMapDocument): { w: number; h: number; x
       `<rect x="${left}" y="${top}" width="${b.w}" height="${b.h}" rx="${isRoot ? 14 : b.depth === 1 ? 10 : 7}" fill="${fill}" stroke="${stroke}" stroke-width="${b.depth === 1 ? 1.5 : 1}"/>`
     );
     if (n.image) {
+      const href = resolvedImages?.get(n.image) ?? n.image;
       parts.push(
-        `<image x="${left + 6}" y="${top + 5}" width="${b.w - 12}" height="64" href="${escapeXml(n.image)}" preserveAspectRatio="xMidYMid meet"/>`
+        `<image x="${left + 6}" y="${top + 5}" width="${b.w - 12}" height="64" href="${escapeXml(href)}" preserveAspectRatio="xMidYMid meet"/>`
       );
     }
     parts.push(renderPaintedTextSvg(n, b, isRoot ? "#ffffff" : "#18181b"));
@@ -291,7 +321,8 @@ function bytesToBase64(bytes: Uint8Array): string {
 
 export async function exportMindMapToFile(
   doc: MindMapDocument,
-  format: MindMapExportFormat
+  format: MindMapExportFormat,
+  opts?: { projectRoot?: string | null; filePath?: string | null }
 ): Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }> {
   const rootTitle = doc.nodes[doc.rootId]?.label || doc.title || "思维导图";
   const safeBase = rootTitle.replace(/[\\/:*?"<>|]/g, "_").slice(0, 60) || "思维导图";
@@ -305,17 +336,47 @@ export async function exportMindMapToFile(
     });
   }
 
-  const svg = buildMindMapSvg(doc);
+  const resolvedImages = new Map<string, string>();
+  if (opts?.projectRoot && window.veloom?.files?.readImageDataUrl) {
+    for (const node of Object.values(doc.nodes)) {
+      if (!node.image || resolvedImages.has(node.image)) continue;
+      if (/^(?:data:|https?:)/i.test(node.image.trim())) continue;
+      const absPath = resolveMindMapImageAbsPath(node.image, opts.filePath, opts.projectRoot);
+      if (!absPath) continue;
+      try {
+        const res = await window.veloom.files.readImageDataUrl(absPath, opts.projectRoot);
+        if (res?.dataUrl) {
+          resolvedImages.set(node.image, res.dataUrl);
+        }
+      } catch {
+        // ignore unreadable asset during export
+      }
+    }
+  }
+
+  const svg = buildMindMapSvg(doc, resolvedImages);
 
   if (format === "html") {
     const sources = Object.values(doc.nodes)
-      .filter((n) => n.url || n.filePath)
-      .map(
-        (n) =>
-          `<li><strong>${escapeXml(n.label)}</strong> · ${
-            n.url ? `<a target="_blank" rel="noopener noreferrer" href="${escapeXml(n.url)}">${escapeXml(n.url)}</a> ` : ""
-          }${n.filePath ? `<code>${escapeXml(n.filePath)}</code>` : ""}</li>`
-      )
+      .filter((n) => n.url || n.filePath || (n.refs && n.refs.length > 0))
+      .map((n) => {
+        const items: string[] = [];
+        if (n.url) {
+          items.push(`<a target="_blank" rel="noopener noreferrer" href="${escapeXml(n.url)}">${escapeXml(n.url)}</a>`);
+        }
+        if (n.filePath) {
+          items.push(`<code>${escapeXml(n.filePath)}</code>`);
+        }
+        for (const ref of n.refs ?? []) {
+          if (ref.target === n.url || ref.target === n.filePath) continue;
+          if (ref.kind === "url") {
+            items.push(`<a target="_blank" rel="noopener noreferrer" href="${escapeXml(ref.target)}">${escapeXml(ref.label || ref.target)}</a>`);
+          } else {
+            items.push(`<code>${escapeXml(ref.label ? `${ref.label} (${ref.target})` : ref.target)}</code>`);
+          }
+        }
+        return `<li><strong>${escapeXml(n.label)}</strong> · ${items.join(" · ")}</li>`;
+      })
       .join("");
 
     const html =

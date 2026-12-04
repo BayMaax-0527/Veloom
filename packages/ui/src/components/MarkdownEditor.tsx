@@ -39,6 +39,7 @@ import {
   Table2,
   Underline,
   Undo2,
+  Wand2,
   X,
 } from "lucide-react";
 import { applyTextReplacement } from "../../../shared/src/text-drafts.js";
@@ -104,6 +105,7 @@ interface Props {
   onSelectionChange?: (selectedText: string) => void;
   onAskAiForSelection?: (selectedText: string, instruction?: string) => void;
   onAskHere?: (selectedText: string) => void;
+  onCreateFromDocument?: () => void;
   onOpenLocalFile?: (filePath: string) => void;
   onOpenWebUrl?: (url: string) => void;
   aiDrafts?: CanvasDraftRecord[];
@@ -214,6 +216,7 @@ function MarkdownEditorDocument({
   onSelectionChange,
   onAskAiForSelection,
   onAskHere,
+  onCreateFromDocument,
   onOpenLocalFile,
   onOpenWebUrl,
   aiDrafts = [],
@@ -590,16 +593,34 @@ function MarkdownEditorDocument({
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    if (file.size > 8_000_000) {
-      flashToast("图片超过 8 MB 限制");
+    if (file.size > 10_000_000) {
+      flashToast("图片超过 10 MB 限制");
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === "string") {
-        const alt = file.name.replace(/\.[^.]+$/, "");
-        insertSnippet(`![${alt}](${reader.result})\n`);
+      if (typeof reader.result !== "string") return;
+      const dataUrl = reader.result;
+      const alt = file.name.replace(/\.[^.]+$/, "");
+      if (projectRoot && window.veloom?.files?.saveImageAsset) {
+        void window.veloom.files
+          .saveImageAsset({
+            projectRoot,
+            fileName: file.name || "image.png",
+            mimeType: file.type || "image/png",
+            dataBase64: dataUrl,
+            documentPath: documentFilePath ?? null,
+          })
+          .then((saved) => {
+            insertSnippet(`![${alt}](${saved.markdownPath})\n`);
+            flashToast(`图片已保存至 ${saved.relativePath}`);
+          })
+          .catch(() => {
+            insertSnippet(`![${alt}](${dataUrl})\n`);
+          });
+        return;
       }
+      insertSnippet(`![${alt}](${dataUrl})\n`);
     };
     reader.readAsDataURL(file);
   }
@@ -972,6 +993,24 @@ function MarkdownEditorDocument({
               : [];
 
             const headerItems: ToolbarActionItem[] = [
+              ...(onCreateFromDocument
+                ? [
+                    {
+                      id: "create-from-doc",
+                      label: "以此创作",
+                      icon: <Wand2 size={14} />,
+                      display: "pill" as const,
+                      priority: 10,
+                      menuOnly: mode !== "preview",
+                      onSelect: () => {
+                        void (async () => {
+                          if (dirty) await handleSave();
+                          onCreateFromDocument();
+                        })();
+                      },
+                    },
+                  ]
+                : []),
               ...(onAskHere
                 ? [
                     {
@@ -979,7 +1018,7 @@ function MarkdownEditorDocument({
                       label: "在此询问",
                       icon: <Sparkles size={14} />,
                       display: "pill" as const,
-                      priority: 10,
+                      priority: 15,
                       menuOnly: mode !== "preview",
                       onSelect: () => onAskHere(mode === "preview" ? currentPreviewSelection(selectedText) : selectedText),
                     },
