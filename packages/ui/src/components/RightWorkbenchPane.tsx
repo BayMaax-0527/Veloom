@@ -249,11 +249,13 @@ function ArtifactPreviewTab({
   return (
     <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
       <header className="rp-subtoolbar" role="toolbar" aria-label="原型预览工具栏">
-        <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={title}>
-          <Eye size={13} />
-          <strong>{title}</strong>
-          <span className="vl-capsule-count">{lang.toUpperCase()}</span>
-        </span>
+        <div className="editor-header-start">
+          <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={title}>
+            <Eye size={13} />
+            <strong>{title}</strong>
+            <span className="vl-capsule-count">{lang.toUpperCase()}</span>
+          </span>
+        </div>
         <div className="rp-subtoolbar-actions">
           <div className="vl-capsule-view" role="group" aria-label="预览或源码">
             <button

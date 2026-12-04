@@ -5169,6 +5169,8 @@ textarea {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
   -webkit-app-region: drag;
   user-select: none;
 }
@@ -5647,6 +5649,8 @@ textarea {
   align-items: center;
   gap: 6px;
   flex: none;
+  min-width: 0;
+  max-width: 100%;
   margin-inline-start: auto;
 }
 
@@ -9798,6 +9802,9 @@ textarea {
 
 .vl-capsule-identity {
   min-width: 0;
+  flex: 0 1 auto;
+  justify-content: flex-start;
+  overflow: hidden;
   max-width: 420px;
   padding-inline: 14px;
   margin: 0;
@@ -9828,6 +9835,15 @@ textarea {
   font-size: 12px;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
+}
+
+.vl-capsule-identity .vl-capsule-count {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .vl-capsule-neutral:hover:not(:disabled),
@@ -10318,6 +10334,18 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .pdf-wrap.compact .vl-capsule-view-btn {
   width: 22px;
   height: 22px;
+}
+
+.right-pane .vl-capsule-tab,
+.vl-quick-panel .vl-capsule-tab,
+.mde-root.compact .vl-capsule-tab,
+.mm-wrap.compact .vl-capsule-tab,
+.office-wrap.compact .vl-capsule-tab,
+.pdf-wrap.compact .vl-capsule-tab {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 11px;
+  font-size: 12px;
 }
 
 .right-pane .vl-capsule-primary,
@@ -13460,6 +13488,13 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .vl-git-branch-pill {
   font-size: 11.5px;
   max-width: 120px;
+  min-width: 0;
+  overflow: hidden;
+  justify-content: flex-start;
+}
+
+.vl-term-shell {
+  flex: none;
 }
 
 .vl-git-branch-pill > span {

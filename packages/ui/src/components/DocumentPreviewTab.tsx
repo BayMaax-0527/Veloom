@@ -317,11 +317,13 @@ function DocumentPreviewFile({
     <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
       {!hasOwnHeader && (
         <header className="rp-subtoolbar" role="toolbar" aria-label="文件预览操作">
-          <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={entry.path}>
-            {isSheet ? <FileSpreadsheet size={13} /> : isVideo ? <Film size={13} /> : isImage ? <ImageIcon size={13} /> : <FileText size={13} />}
-            <strong>{entry.name}</strong>
-            {mediaMeta && <span className="vl-capsule-count">{mediaMeta}</span>}
-          </span>
+          <div className="editor-header-start">
+            <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={entry.path}>
+              {isSheet ? <FileSpreadsheet size={13} /> : isVideo ? <Film size={13} /> : isImage ? <ImageIcon size={13} /> : <FileText size={13} />}
+              <strong>{entry.name}</strong>
+              {mediaMeta && <span className="vl-capsule-count">{mediaMeta}</span>}
+            </span>
+          </div>
           <div className="rp-subtoolbar-actions">
             {(() => {
               const previewToolbarItems: ToolbarActionItem[] =

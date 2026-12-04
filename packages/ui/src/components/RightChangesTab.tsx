@@ -331,6 +331,31 @@ export function RightChangesTab({
             },
       ]
     : [
+        ...(subTab === "git" && status?.isRepo && status.branch
+          ? [
+              {
+                id: "branch",
+                label: `当前分支：${status.branch}`,
+                icon: <GitBranch size={12} />,
+                priority: 20,
+                control: (
+                  <span
+                    className="vl-capsule-pill vl-capsule-neutral vl-git-branch-pill"
+                    title={`当前分支：${status.branch}`}
+                  >
+                    <GitBranch size={12} />
+                    <span>{status.branch}</span>
+                  </span>
+                ),
+                onSelect: () => {
+                  if (status.branch) {
+                    void navigator.clipboard?.writeText(status.branch).catch(() => {});
+                    flash(`已复制分支名：${status.branch}`);
+                  }
+                },
+              } satisfies ToolbarActionItem,
+            ]
+          : []),
         {
           id: "refresh",
           label: "刷新变更状态",
@@ -387,12 +412,6 @@ export function RightChangesTab({
         )}
 
         <div className="rp-subtoolbar-actions">
-          {!selectedFile && subTab === "git" && status?.isRepo && status.branch && (
-            <span className="vl-capsule-pill vl-capsule-neutral vl-git-branch-pill" title={`当前分支：${status.branch}`}>
-              <GitBranch size={12} />
-              <span>{status.branch}</span>
-            </span>
-          )}
           <ResponsiveToolbarActions items={toolbarItems} menuLabel="更多变更操作" />
         </div>
       </header>

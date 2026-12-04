@@ -254,12 +254,14 @@ export function RightTerminalTab({
   return (
     <div className="dp-root vl-terminal-root" style={{ display: active ? "flex" : "none" }}>
       <header className="rp-subtoolbar" role="toolbar" aria-label="内置终端工具栏">
-        <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={projectRoot ?? ""}>
-          <span className={`vl-term-dot ${exited === null ? "is-live" : "is-exit"}`} />
-          <TerminalIcon size={13} />
-          <strong>{shellName}</strong>
-          {projectName && <span className="vl-capsule-count">{projectName}</span>}
-        </span>
+        <div className="editor-header-start">
+          <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={projectRoot ?? ""}>
+            <span className={`vl-term-dot ${exited === null ? "is-live" : "is-exit"}`} />
+            <TerminalIcon size={13} />
+            <strong className="vl-term-shell">{shellName}</strong>
+            {projectName && <span className="vl-capsule-count">{projectName}</span>}
+          </span>
+        </div>
 
         <div className="rp-subtoolbar-actions">
           <ResponsiveToolbarActions items={items} menuLabel="更多终端操作" />

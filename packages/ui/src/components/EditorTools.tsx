@@ -244,37 +244,37 @@ export function ResponsiveToolbarActions({
       const style = getComputedStyle(toolbar);
       const padLeft = parseFloat(style.paddingLeft) || 0;
       const padRight = parseFloat(style.paddingRight) || 0;
+      const innerWidth = Math.max(0, toolbarWidth - padLeft - padRight);
       const gap = parseFloat(style.columnGap) || parseFloat(style.gap) || 6;
       const controlHeight = parseFloat(style.getPropertyValue("--vl-capsule-height")) || 28;
       const isCompact = Boolean(toolbar.closest(".right-pane, .compact"));
 
-      // Reserve left-side space (identity capsule, back button, browser nav + address bar, or tool rail)
+      // Measure ALL direct left-side siblings inside toolbar (never miss segmented tabs, search bars, nav capsules, etc.)
       let startReserve = 0;
-      const addressEl = toolbar.querySelector(".rb-address-capsule") as HTMLElement | null;
-      if (addressEl) {
-        const navEl = toolbar.querySelector(".rb-nav-capsule") as HTMLElement | null;
-        const navW = navEl ? navEl.getBoundingClientRect().width : 0;
-        const minAddress = minStartReserve ?? 164;
-        startReserve = navW + (navW > 0 ? gap : 0) + minAddress + gap;
-      } else {
-        const startEl = toolbar.querySelector(
-          ":scope > .editor-header-start, :scope > .vl-catalog-start, :scope > .vl-capsule-identity"
-        ) as HTMLElement | null;
-        const toolRailEl = toolbar.querySelector(
-          ":scope > .editor-tool-rail, :scope > .editor-rich-seat"
-        ) as HTMLElement | null;
+      const directChildren = Array.from(toolbar.children) as HTMLElement[];
+      for (const child of directChildren) {
+        if (child === root || child === actionsContainer || child.contains(root)) continue;
+        if (getComputedStyle(child).display === "none") continue;
 
-        if (toolRailEl) {
-          // Edit mode: keep at least enough width for back button + a couple tools
-          const startW = startEl ? startEl.getBoundingClientRect().width : 0;
-          startReserve = startW + (startW > 0 ? gap : 0) + (minStartReserve ?? (isCompact ? 96 : 180)) + gap;
-        } else if (startEl) {
-          const identityEl = startEl.matches(".vl-capsule-identity")
-            ? startEl
-            : (startEl.querySelector(".vl-capsule-identity, .editor-identity") as HTMLElement | null);
-          const backButtons = startEl.matches(".vl-capsule-identity")
+        if (child.matches(".rb-address-capsule")) {
+          startReserve += (minStartReserve ?? 156) + gap;
+          continue;
+        }
+        if (child.matches(".editor-tool-rail, .editor-rich-seat")) {
+          startReserve += (minStartReserve ?? (isCompact ? 96 : 180)) + gap;
+          continue;
+        }
+        if (child.matches(".vl-capsule-search")) {
+          startReserve += (minStartReserve ?? 116) + gap;
+          continue;
+        }
+        if (child.matches(".editor-header-start, .vl-catalog-start, .vl-capsule-identity")) {
+          const identityEl = child.matches(".vl-capsule-identity")
+            ? child
+            : (child.querySelector(".vl-capsule-identity, .editor-identity") as HTMLElement | null);
+          const backButtons = child.matches(".vl-capsule-identity")
             ? []
-            : Array.from(startEl.children).filter((el) => el !== identityEl);
+            : Array.from(child.children).filter((el) => el !== identityEl);
           const backW = backButtons.reduce((sum, el) => {
             const w = el.getBoundingClientRect().width;
             return sum + (w > 0 ? w + gap : 0);
@@ -283,27 +283,31 @@ export function ResponsiveToolbarActions({
           let idW = 0;
           if (identityEl) {
             const naturalId = Math.max(identityEl.scrollWidth + 2, identityEl.getBoundingClientRect().width);
-            idW = Math.min(naturalId, maxIdReserve, Math.floor((toolbarWidth - padLeft - padRight) * 0.44));
+            idW = Math.min(naturalId, maxIdReserve, Math.floor(innerWidth * 0.44));
           }
-          startReserve = backW + idW + (backW + idW > 0 ? gap : 0);
+          startReserve += backW + idW + (backW + idW > 0 ? gap : 0);
+          continue;
         }
+        // Any other left sibling (e.g. .vl-capsule-view segmented tabs, .rb-nav-capsule): reserve its real width
+        const w = Math.ceil(child.getBoundingClientRect().width);
+        if (w > 0) startReserve += w + gap;
       }
 
       // Measure peer controls inside the same actions container outside this component
       let peersReserve = 0;
-      if (actionsContainer) {
+      if (actionsContainer && actionsContainer !== toolbar) {
         for (const child of Array.from(actionsContainer.children)) {
           if (child === root || child.contains(root)) continue;
-          const w = child.getBoundingClientRect().width;
+          const w = Math.ceil(child.getBoundingClientRect().width);
           if (w > 0) peersReserve += w + gap;
         }
       }
 
-      const available = Math.max(0, toolbarWidth - padLeft - padRight - startReserve - peersReserve);
+      const available = Math.max(0, innerWidth - startReserve - peersReserve);
       const itemEls = Array.from(root.querySelectorAll(":scope > .vl-rta-item")) as HTMLElement[];
-      const widths = itemEls.map((el) => el.getBoundingClientRect().width);
+      const widths = itemEls.map((el) => Math.ceil(el.getBoundingClientRect().width));
       const occupied = (w: number) => (w > 0 ? w + gap : 0);
-      const primaryW = primaryRef.current ? primaryRef.current.getBoundingClientRect().width : 0;
+      const primaryW = primaryRef.current ? Math.ceil(primaryRef.current.getBoundingClientRect().width) : 0;
       const primaryUsed = occupied(primaryW);
 
       const allPromotableTotal = widths.reduce((sum, w) => sum + occupied(w), 0);
@@ -334,10 +338,52 @@ export function ResponsiveToolbarActions({
     const observer = new ResizeObserver(measure);
     observer.observe(toolbar);
     if (primaryRef.current) observer.observe(primaryRef.current);
+    for (const child of Array.from(toolbar.children)) {
+      if (child !== root && child !== actionsContainer && !child.contains(root)) {
+        observer.observe(child);
+      }
+    }
     const itemEls = Array.from(root.querySelectorAll(":scope > .vl-rta-item"));
     for (const el of itemEls) observer.observe(el);
     return () => observer.disconnect();
   }, [promotableSignature, hasAlwaysMenu, rankedIndices, minStartReserve]);
+
+  // Real-pixel post-layout overflow guard: if rendered controls still exceed the toolbar right edge,
+  // fold one lowest-priority visible item into `···` until zero right-side overflow remains.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root || !visibleKey) return;
+    const toolbar = root.closest(".editor-header, .rp-subtoolbar, .vl-catalog-toolbar") as HTMLElement | null;
+    if (!toolbar || !toolbar.clientWidth) return;
+
+    const toolbarRect = toolbar.getBoundingClientRect();
+    const padRight = parseFloat(getComputedStyle(toolbar).paddingRight) || 0;
+    const rootRect = root.getBoundingClientRect();
+    const overflowsRight =
+      toolbar.scrollWidth > toolbar.clientWidth + 1 ||
+      rootRect.right > toolbarRect.right - padRight + 1.5;
+
+    if (!overflowsRight) return;
+
+    const currentVisible = visibleKey
+      .split(",")
+      .map((s) => Number(s))
+      .filter((n) => Number.isFinite(n));
+    if (currentVisible.length === 0) return;
+
+    // Drop the lowest-priority item (last in rankedIndices that is currently visible)
+    const visibleLookup = new Set(currentVisible);
+    let dropIdx = -1;
+    for (let i = rankedIndices.length - 1; i >= 0; i -= 1) {
+      if (visibleLookup.has(rankedIndices[i])) {
+        dropIdx = rankedIndices[i];
+        break;
+      }
+    }
+    if (dropIdx < 0) return;
+    const nextKey = currentVisible.filter((idx) => idx !== dropIdx).join(",");
+    setVisibleKey((prev) => (prev === nextKey ? prev : nextKey));
+  }, [visibleKey, rankedIndices]);
 
   const visibleSet = useMemo(() => {
     if (!visibleKey) return new Set<number>();

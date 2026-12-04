@@ -449,7 +449,9 @@
 .mm-wrap:has(.editor-header),
 .mde-root:has(.editor-header),
 .office-wrap:has(.editor-header),
-.pdf-wrap:has(.editor-header) {
+.pdf-wrap:has(.editor-header),
+.dp-root:has(.editor-header),
+.dp-root:has(.rp-subtoolbar) {
   min-width: 0;
   container-type: inline-size;
 }
@@ -493,6 +495,9 @@
     border-radius: 50%;
   }
   .right-pane .editor-header .vl-rta-primary .vl-capsule-primary > span {
+    display: none;
+  }
+  .right-pane .editor-identity .vl-capsule-count {
     display: none;
   }
 }
