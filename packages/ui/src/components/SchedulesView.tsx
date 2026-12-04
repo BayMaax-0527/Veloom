@@ -328,6 +328,30 @@ function ScheduleWorkspace({
               </h2>
             </div>
             <div className="vl-catalog-actions">
+              {activeTask && panel?.kind === "task" && (
+                <div className="vl-capsule-view" role="tablist" aria-label="任务详情">
+                  <button
+                    type="button"
+                    role="tab"
+                    className="vl-capsule-tab"
+                    aria-selected={panel.tab === "edit"}
+                    aria-current={panel.tab === "edit" ? "page" : undefined}
+                    onClick={() => setPanel({ ...panel, tab: "edit" })}
+                  >
+                    配置
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    className="vl-capsule-tab"
+                    aria-selected={panel.tab === "runs"}
+                    aria-current={panel.tab === "runs" ? "page" : undefined}
+                    onClick={() => setPanel({ ...panel, tab: "runs" })}
+                  >
+                    记录
+                  </button>
+                </div>
+              )}
               {activeTask && (
                 <button
                   type="button"
@@ -352,30 +376,6 @@ function ScheduleWorkspace({
               </button>
             </div>
           </header>
-          {activeTask && panel?.kind === "task" && (
-            <nav className="schedule-tabs" aria-label="任务详情">
-              <div className="vl-capsule-view">
-                <button
-                  type="button"
-                  className="vl-capsule-tab"
-                  aria-current={panel.tab === "edit" ? "page" : undefined}
-                  aria-pressed={panel.tab === "edit"}
-                  onClick={() => setPanel({ ...panel, tab: "edit" })}
-                >
-                  任务配置
-                </button>
-                <button
-                  type="button"
-                  className="vl-capsule-tab"
-                  aria-current={panel.tab === "runs" ? "page" : undefined}
-                  aria-pressed={panel.tab === "runs"}
-                  onClick={() => setPanel({ ...panel, tab: "runs" })}
-                >
-                  运行记录
-                </button>
-              </div>
-            </nav>
-          )}
           {(panel?.kind === "new" || activeTask) && <ScheduleTaskEditor key={activeTask?.id ?? "new"}
             task={activeTask} project={project} providers={providers} defaultProviderId={defaultProviderId} defaultModelId={defaultModelId} defaultThoughtLevel={defaultThoughtLevel}
             loomEnabled={loomEnabled} onOpenLoom={onOpenLoom} hidden={panel?.kind === "task" && panel.tab === "runs"}

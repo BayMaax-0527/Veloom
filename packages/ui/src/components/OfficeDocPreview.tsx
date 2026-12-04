@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from "react";
 import {
+  ArrowLeft,
   ChevronLeft,
   ChevronRight,
   FileCheck2,
   FileText,
+  Layers,
   Presentation,
   Sparkles,
   StickyNote,
@@ -16,6 +18,7 @@ import type {
   WordBlockPreview,
 } from "../../../shared/src/types.js";
 import type { ComponentProps } from "react";
+import { EditorMenu } from "./EditorTools.js";
 const LazyPdf = React.lazy(async () => ({ default: (await import("./PdfPreview.js")).PdfPreview }));
 
 function PdfPreview(props: ComponentProps<typeof LazyPdf>) {
@@ -34,19 +37,30 @@ export interface OfficeAnchorPayload {
 
 interface Props {
   relativePath: string;
+  fileName?: string;
+  filePath?: string;
   data: OfficePreviewData;
   compact?: boolean;
+  onBack?: () => void;
+  backLabel?: string;
+  fileActions?: React.ReactNode;
   onAnchorChange: (anchor: OfficeAnchorPayload | null) => void;
   onAskAi: (promptText: string) => void;
 }
 
 export function OfficeDocPreview({
   relativePath,
+  fileName,
+  filePath,
   data,
   compact = false,
+  onBack,
+  backLabel = "返回文件列表",
+  fileActions,
   onAnchorChange,
   onAskAi,
 }: Props) {
+  const displayName = fileName || relativePath.split("/").pop() || relativePath;
   const hasPdfLayer = Boolean(data.pdfBase64);
   const [viewMode, setViewMode] = useState<"pdf" | "structured">(
     data.kind === "pdf" || hasPdfLayer ? "pdf" : "structured"
@@ -71,18 +85,30 @@ export function OfficeDocPreview({
     onAnchorChange(null);
   }, [relativePath, data, onAnchorChange]);
 
-  // Pure PDF file
-  if (data.kind === "pdf" && data.pdfBase64) {
+  // Pure PDF file or LibreOffice PDF layout mode — single unified capsule header owned by PdfPreview
+  if ((data.kind === "pdf" || viewMode === "pdf") && data.pdfBase64) {
+    const modeSwitchAction =
+      hasPdfLayer && data.kind !== "pdf" ? (
+        <button type="button" onClick={() => setViewMode("structured")}>
+          <Layers size={14} />切换到{data.kind === "word" ? "段落结构" : "幻灯片结构"}
+        </button>
+      ) : null;
     return (
       <PdfPreview
         relativePath={relativePath}
+        fileName={displayName}
+        filePath={filePath}
         pdfBase64={data.pdfBase64}
         compact={compact}
+        onBack={onBack}
+        backLabel={backLabel}
+        fileActions={fileActions}
+        extraMenuActions={modeSwitchAction}
         onAnchorChange={(a) =>
           onAnchorChange(
             a
               ? {
-                  kind: "pdf",
+                  kind: data.kind,
                   pageNumber: a.pageNumber,
                   regionRect: a.regionRect,
                   selectedText: a.extractedText,
@@ -92,56 +118,6 @@ export function OfficeDocPreview({
         }
         onAskAi={onAskAi}
       />
-    );
-  }
-
-  // Optional dual-mode switcher when LibreOffice produced a PDF alongside structured blocks
-  const modeBar =
-    hasPdfLayer && data.kind !== "pdf" ? (
-      <div className="office-mode-bar">
-        <div className="mde-mode-group">
-          <button
-            type="button"
-            className={`mde-mode-btn ${viewMode === "pdf" ? "active" : ""}`}
-            onClick={() => setViewMode("pdf")}
-          >
-            <span>版式预览 (PDF)</span>
-          </button>
-          <button
-            type="button"
-            className={`mde-mode-btn ${viewMode === "structured" ? "active" : ""}`}
-            onClick={() => setViewMode("structured")}
-          >
-            <span>{data.kind === "word" ? "段落结构" : "幻灯片结构"}</span>
-          </button>
-        </div>
-        <span className="sched-hint">已由本机 LibreOffice 渲染排版</span>
-      </div>
-    ) : null;
-
-  if (viewMode === "pdf" && data.pdfBase64) {
-    return (
-      <div className="office-wrap">
-        {modeBar}
-        <PdfPreview
-          relativePath={relativePath}
-          pdfBase64={data.pdfBase64}
-          compact={compact}
-          onAnchorChange={(a) =>
-            onAnchorChange(
-              a
-                ? {
-                    kind: data.kind,
-                    pageNumber: a.pageNumber,
-                    regionRect: a.regionRect,
-                    selectedText: a.extractedText,
-                  }
-                : null
-            )
-          }
-          onAskAi={onAskAi}
-        />
-      </div>
     );
   }
 
@@ -179,12 +155,56 @@ export function OfficeDocPreview({
         : "";
 
     return (
-      <div className="office-wrap">
-        {modeBar}
-        <div className="pdf-hint-bar">
-          <FileText size={11} />
-          <span>单击任意段落/表格锚定整块，或划选任意句子定点唤起 AI 修改</span>
-        </div>
+      <div className={`office-wrap${compact ? " compact" : ""}`}>
+        <header className="editor-header office-single-header" role="toolbar" aria-label="Word 文档工具栏">
+          <div className="editor-header-start">
+            {onBack && (
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+                title={backLabel}
+                aria-label={backLabel}
+                onClick={onBack}
+              >
+                <ArrowLeft size={15} />
+              </button>
+            )}
+            <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={filePath || relativePath}>
+              <FileText size={13} />
+              <strong>{displayName}</strong>
+            </span>
+          </div>
+          <div className="editor-header-actions">
+            {hasPdfLayer && (
+              <div className="vl-capsule-view" role="group" aria-label="视图模式">
+                <button
+                  type="button"
+                  className="vl-capsule-tab"
+                  aria-pressed={false}
+                  onClick={() => setViewMode("pdf")}
+                >
+                  版式
+                </button>
+                <button
+                  type="button"
+                  className="vl-capsule-tab"
+                  aria-pressed={true}
+                  onClick={() => setViewMode("structured")}
+                >
+                  段落
+                </button>
+              </div>
+            )}
+            <EditorMenu label="更多文档操作">
+              {hasPdfLayer && (
+                <button type="button" onClick={() => setViewMode("pdf")}>
+                  <Layers size={14} />切换版式预览 (PDF)
+                </button>
+              )}
+              {fileActions}
+            </EditorMenu>
+          </div>
+        </header>
 
         {data.warnings && data.warnings.length > 0 && (
           <div className="draft-feedback">{data.warnings.join(" ")}</div>
@@ -312,53 +332,68 @@ export function OfficeDocPreview({
   }
 
   return (
-    <div className="office-wrap">
-      {modeBar}
-
-      <div className="pdf-toolbar">
-        <div className="mm-toolbar-group">
-          <button
-            type="button"
-            className="mde-fmt-btn"
-            disabled={slideIdx <= 0}
-            onClick={() => goSlide(slideIdx - 1)}
-            title="上一页幻灯片"
-          >
-            <ChevronLeft size={14} />
-          </button>
-          <span className="pdf-page-indicator">
-            第 {currentSlide ? currentSlide.slideNumber : 0} / {slides.length} 页
-          </span>
-          <button
-            type="button"
-            className="mde-fmt-btn"
-            disabled={slideIdx >= slides.length - 1}
-            onClick={() => goSlide(slideIdx + 1)}
-            title="下一页幻灯片"
-          >
-            <ChevronRight size={14} />
-          </button>
-        </div>
-
-        <div className="mm-toolbar-right">
-          {currentSlide && (
+    <div className={`office-wrap${compact ? " compact" : ""}`}>
+      <header className="editor-header office-single-header" role="toolbar" aria-label="幻灯片工具栏">
+        <div className="editor-header-start">
+          {onBack && (
             <button
               type="button"
-              className="btn-ghost mm-tool-btn"
-              onClick={handleAnchorSlide}
-              title="将整页幻灯片设为 AI 锚点"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              title={backLabel}
+              aria-label={backLabel}
+              onClick={onBack}
             >
-              <FileCheck2 size={12} />
-              <span>锚定本页</span>
+              <ArrowLeft size={15} />
             </button>
           )}
+          <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={filePath || relativePath}>
+            <Presentation size={13} />
+            <strong>{displayName}</strong>
+          </span>
         </div>
-      </div>
 
-      <div className="pdf-hint-bar">
-        <Presentation size={11} />
-        <span>点击幻灯片内的任意内容模块，即可将该页与该模块精准锚定给 AI 修改</span>
-      </div>
+        <div className="editor-header-actions">
+          <div className="vl-capsule-view pdf-page-capsule" role="group" aria-label="幻灯片翻页">
+            <button
+              type="button"
+              className="vl-capsule-view-btn"
+              disabled={slideIdx <= 0}
+              onClick={() => goSlide(slideIdx - 1)}
+              title="上一页幻灯片"
+              aria-label="上一页幻灯片"
+            >
+              <ChevronLeft size={13} />
+            </button>
+            <span className="dp-zoom-label">
+              {currentSlide ? currentSlide.slideNumber : 0} / {slides.length}
+            </span>
+            <button
+              type="button"
+              className="vl-capsule-view-btn"
+              disabled={slideIdx >= slides.length - 1}
+              onClick={() => goSlide(slideIdx + 1)}
+              title="下一页幻灯片"
+              aria-label="下一页幻灯片"
+            >
+              <ChevronRight size={13} />
+            </button>
+          </div>
+
+          <EditorMenu label="更多幻灯片操作">
+            {hasPdfLayer && (
+              <button type="button" onClick={() => setViewMode("pdf")}>
+                <Layers size={14} />切换版式预览 (PDF)
+              </button>
+            )}
+            {currentSlide && (
+              <button type="button" onClick={handleAnchorSlide}>
+                <FileCheck2 size={14} />锚定本页发给 AI
+              </button>
+            )}
+            {fileActions}
+          </EditorMenu>
+        </div>
+      </header>
 
       {data.warnings && data.warnings.length > 0 && (
         <div className="draft-feedback">{data.warnings.join(" ")}</div>

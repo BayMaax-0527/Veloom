@@ -691,27 +691,8 @@ export function RightBrowserTab({
             </div>
             <h3>内置工作台浏览器</h3>
             <p>
-              采用 Electron 独立沙箱分区，支持访问公网网页与本地 <code>localhost</code> 开发预览；支持一键提取网页正文、网页截图附入对话输入框、本地收藏夹与历史记录。
+              在上方地址栏输入网址或搜索词，即可预览公网页面或本地 <code>localhost</code> 服务；支持提取网页正文、截图附入对话、本地收藏夹与历史记录。
             </p>
-            <form
-              className="rb-start-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                navigateTo(addressInput);
-              }}
-            >
-              <input
-                className="text-input"
-                style={{ flex: 1 }}
-                placeholder="输入 URL（如 localhost:5173 或 github.com）…"
-                value={addressInput}
-                onChange={(e) => setAddressInput(e.target.value)}
-                autoFocus
-              />
-              <button type="submit" className="btn-primary">
-                前往
-              </button>
-            </form>
 
             {bookmarks.length > 0 && (
               <div className="rb-start-section">

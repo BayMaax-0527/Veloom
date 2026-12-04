@@ -18,7 +18,9 @@
 
 .right-pane .editor-header,
 .mde-root.compact .editor-header,
-.mm-wrap.compact .editor-header {
+.mm-wrap.compact .editor-header,
+.office-wrap.compact .editor-header,
+.pdf-wrap.compact .editor-header {
   min-height: calc(var(--vl-capsule-height, 28px) + 18px);
   padding: 10px 12px 8px;
   gap: 6px;
@@ -269,9 +271,31 @@
 }
 
 .mm-wrap:has(.editor-header),
-.mde-root:has(.editor-header) {
+.mde-root:has(.editor-header),
+.office-wrap:has(.editor-header),
+.pdf-wrap:has(.editor-header) {
   min-width: 0;
   container-type: inline-size;
+}
+
+@container (max-width: 480px) {
+  .office-single-header .pdf-zoom-capsule {
+    display: none;
+  }
+}
+
+@container (max-width: 360px) {
+  .office-single-header .editor-identity {
+    width: var(--vl-capsule-height, 28px);
+    min-width: var(--vl-capsule-height, 28px);
+    max-width: var(--vl-capsule-height, 28px);
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+  }
+  .office-single-header .editor-identity strong {
+    display: none;
+  }
 }
 
 /* Smart narrow-pane collapse: when editing in narrow split pane, collapse filename capsule to icon-only

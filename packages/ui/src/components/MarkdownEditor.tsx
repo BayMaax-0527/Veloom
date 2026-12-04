@@ -940,7 +940,7 @@ function MarkdownEditorDocument({
             </button>
           )}
           <EditorMenu label="更多文档操作">
-            {isMarkdown && mode !== "rich" && <button type="button" disabled={recoveryPending} onClick={() => setMode("rich")}><Edit3 size={14} />可视化编辑</button>}
+            {isMarkdown && mode !== "rich" && mode !== "preview" && <button type="button" disabled={recoveryPending} onClick={() => setMode("rich")}><Edit3 size={14} />可视化编辑</button>}
             {mode !== "edit" && <button type="button" disabled={recoveryPending} onClick={() => setMode("edit")}><Code2 size={14} />源码编辑</button>}
             {isMarkdown && mode !== "split" && <button type="button" disabled={recoveryPending} onClick={() => setMode("split")}><Columns2 size={14} />分栏预览</button>}
             {isMarkdown && mode !== "preview" && <button type="button" onClick={() => setShowOutline(!showOutline)}><ListTree size={14} />标题大纲</button>}

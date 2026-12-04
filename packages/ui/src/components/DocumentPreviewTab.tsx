@@ -305,11 +305,15 @@ function DocumentPreviewFile({
     ? `${imageData.mimeType.replace(/^image\//, "").toUpperCase()} · ${formatSize(imageData.size)}`
     : isVideo
       ? `${entry.ext.replace(/^\./, "").toUpperCase() || "VIDEO"}${entry.size > 0 ? ` · ${formatSize(entry.size)}` : ""}`
-      : null;
+      : isSheet && spreadsheetData?.sheets[0]
+        ? `${spreadsheetData.sheets[0].totalRows} × ${spreadsheetData.sheets[0].totalCols}`
+        : null;
+
+  const hasOwnHeader = (isMap || isTextEditable || (isOffice && Boolean(officeData))) && !loading && !errorText;
 
   return (
     <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
-      {(!(isMap || isTextEditable) || errorText || loading) && (
+      {!hasOwnHeader && (
         <header className="rp-subtoolbar" role="toolbar" aria-label="文件预览操作">
           <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={entry.path}>
             {isSheet ? <FileSpreadsheet size={13} /> : isVideo ? <Film size={13} /> : isImage ? <ImageIcon size={13} /> : <FileText size={13} />}
@@ -419,8 +423,11 @@ function DocumentPreviewFile({
         ) : isOffice && officeData ? (
           <OfficeDocPreview
             relativePath={entry.relativePath}
+            fileName={entry.name}
+            filePath={entry.path}
             data={officeData}
             compact
+            fileActions={fileActions}
             onAnchorChange={handleOfficeAnchor}
             onAskAi={onAskAiForSelection}
           />

@@ -143,7 +143,7 @@ export function WorkspaceFileTree({
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [loadingDirs, setLoadingDirs] = useState<Record<string, boolean>>({});
   const [showHidden, setShowHidden] = useState(false);
-  const [showSearch, setShowSearch] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchFocusIdx, setSearchFocusIdx] = useState(0);
   const [allFiles, setAllFiles] = useState<FileEntry[]>([]);
@@ -210,7 +210,7 @@ export function WorkspaceFileTree({
         .map(([dir]) => dir),
     ];
     await Promise.all(dirsToRefresh.map((d) => loadDir(d, showHidden)));
-    if (showSearch) {
+    if (searchFocused || searchQuery.trim()) {
       setLoadingSearch(true);
       try {
         setAllFiles(await window.veloom.files.listProjectFiles(projectRoot, showHidden));
@@ -218,7 +218,7 @@ export function WorkspaceFileTree({
         setLoadingSearch(false);
       }
     }
-  }, [projectRoot, expandedDirs, loadDir, showHidden, showSearch]);
+  }, [projectRoot, expandedDirs, loadDir, showHidden, searchFocused, searchQuery]);
 
   // Reload when showHidden changes
   useEffect(() => {
@@ -259,9 +259,10 @@ export function WorkspaceFileTree({
     }
   }, [activeFilePath, projectRoot]);
 
-  // Fetch flat file index when search opens
+  // Fetch flat file index lazily when search is focused or active
+  const searchActive = searchFocused || Boolean(searchQuery.trim());
   useEffect(() => {
-    if (!showSearch || !projectRoot) return;
+    if (!searchActive || !projectRoot) return;
     let cancelled = false;
     setLoadingSearch(true);
     void window.veloom.files
@@ -275,7 +276,7 @@ export function WorkspaceFileTree({
     return () => {
       cancelled = true;
     };
-  }, [showSearch, projectRoot, showHidden, searchRevision]);
+  }, [searchActive, projectRoot, showHidden, searchRevision]);
 
   // Focus & select stem when inline rename starts
   useEffect(() => {
@@ -653,6 +654,43 @@ export function WorkspaceFileTree({
           <FolderOpen size={13} />
           <span className="vl-capsule-title">{projectName || projectRoot.split("/").pop() || "项目目录"}</span>
         </span>
+        <div className="vl-capsule-search rft-search-capsule">
+          <Search size={13} className="vl-capsule-search-icon" />
+          <input
+            className="rft-search-input"
+            placeholder="搜索文件名或路径…"
+            aria-label="搜索文件名或路径"
+            value={searchQuery}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setSearchQuery("");
+                e.currentTarget.blur();
+              } else if (e.key === "ArrowDown" && searchHits.length > 0) {
+                e.preventDefault();
+                setSearchFocusIdx((idx) => (idx + 1) % searchHits.length);
+              } else if (e.key === "ArrowUp" && searchHits.length > 0) {
+                e.preventDefault();
+                setSearchFocusIdx((idx) => (idx - 1 + searchHits.length) % searchHits.length);
+              } else if (e.key === "Enter" && searchHits[searchFocusIdx]) {
+                e.preventDefault();
+                onOpenFile(searchHits[searchFocusIdx]);
+              }
+            }}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              className="vl-capsule-search-clear"
+              onClick={() => setSearchQuery("")}
+              aria-label="清空搜索"
+            >
+              <X size={12} />
+            </button>
+          )}
+        </div>
         <div className="rp-subtoolbar-actions">
           <button
             type="button"
@@ -663,19 +701,6 @@ export function WorkspaceFileTree({
           >
             <RefreshCw size={13} />
           </button>
-          <button
-            type="button"
-            className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon${showSearch ? " is-active" : ""}`}
-            title="搜索工作区文件"
-            aria-label="搜索工作区文件"
-            aria-expanded={showSearch}
-            onClick={() => {
-              setShowSearch((value) => !value);
-              if (showSearch) setSearchQuery("");
-            }}
-          >
-            <Search size={13} />
-          </button>
           <FileMenuButton
             label="更多目录操作"
             className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
@@ -683,47 +708,6 @@ export function WorkspaceFileTree({
           />
         </div>
       </div>
-
-      {showSearch && (
-        <div className="rft-search-bar">
-          <div className="vl-capsule-search rft-search-capsule">
-            <Search size={13} className="vl-capsule-search-icon" />
-            <input
-              className="rft-search-input"
-              placeholder="搜索文件名或路径"
-              aria-label="搜索文件名或路径"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  setSearchQuery("");
-                  setShowSearch(false);
-                } else if (e.key === "ArrowDown" && searchHits.length > 0) {
-                  e.preventDefault();
-                  setSearchFocusIdx((idx) => (idx + 1) % searchHits.length);
-                } else if (e.key === "ArrowUp" && searchHits.length > 0) {
-                  e.preventDefault();
-                  setSearchFocusIdx((idx) => (idx - 1 + searchHits.length) % searchHits.length);
-                } else if (e.key === "Enter" && searchHits[searchFocusIdx]) {
-                  e.preventDefault();
-                  onOpenFile(searchHits[searchFocusIdx]);
-                }
-              }}
-              autoFocus
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                className="vl-capsule-search-clear"
-                onClick={() => setSearchQuery("")}
-                aria-label="清空搜索"
-              >
-                <X size={12} />
-              </button>
-            )}
-          </div>
-        </div>
-      )}
 
       {creatingState && (
         <div className="rft-create-box">
@@ -779,7 +763,7 @@ export function WorkspaceFileTree({
       {feedbackMsg && <div className="draft-feedback">{feedbackMsg}</div>}
 
       <div className="rft-scroll" onScroll={() => contextMenu && setContextMenu(null)}>
-        {showSearch && searchQuery.trim() ? (
+        {searchQuery.trim() ? (
           loadingSearch ? (
             <div className="rft-sub-note">搜索工作区中…</div>
           ) : searchHits.length === 0 ? (

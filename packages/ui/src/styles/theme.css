@@ -2787,17 +2787,27 @@ textarea {
   overflow: hidden;
 }
 
+.sheet-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 30px;
+  padding: 4px 12px;
+  border-top: var(--vl-border-width) solid var(--vl-border);
+  background: var(--vl-subtle);
+  flex-shrink: 0;
+}
+
 .sheet-tabs {
   display: flex;
   gap: 4px;
-  padding: 6px 8px;
-  border-bottom: var(--vl-border-width) solid var(--vl-border);
   overflow-x: auto;
-  background: var(--vl-subtle);
+  min-width: 0;
 }
 
 .sheet-tab {
-  height: 24px;
+  height: 22px;
   padding: 0 9px;
   border-radius: 6px;
   font-size: 11.5px;
@@ -2812,17 +2822,12 @@ textarea {
   box-shadow: var(--shadow-sm);
 }
 
-.sheet-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 12px 8px;
+.sheet-footer-meta {
   font-size: 11.5px;
   color: var(--vl-muted);
-}
-
-.space-editor-page .sheet-meta {
-  padding: 2px 0 8px;
+  white-space: nowrap;
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
 }
 
 .sheet-scroll {
@@ -5168,7 +5173,7 @@ textarea {
 }
 
 .rp-tabs-scroll {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   height: 100%;
   display: flex;
@@ -5352,6 +5357,7 @@ textarea {
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+  margin-inline-start: auto;
   padding-inline-start: 4px;
   -webkit-app-region: no-drag;
 }
@@ -5552,12 +5558,14 @@ textarea {
   margin-inline-start: auto;
 }
 
-.rcat-identity {
+.rcat-identity,
+.rft-identity {
   flex: 0 1 auto;
   max-width: 152px;
 }
 
-.rcat-search-capsule {
+.rcat-search-capsule,
+.rft-search-capsule {
   flex: 1 1 80px;
   width: auto;
   min-width: 0;
@@ -5575,14 +5583,16 @@ textarea {
 }
 
 @container (max-width: 360px) {
-  .rcat-identity {
+  .rcat-identity,
+  .rft-identity {
     width: var(--vl-capsule-height, 28px);
     min-width: var(--vl-capsule-height, 28px);
     padding: 0;
     justify-content: center;
     border-radius: 50%;
   }
-  .rcat-identity .vl-capsule-title {
+  .rcat-identity .vl-capsule-title,
+  .rft-identity .vl-capsule-title {
     display: none;
   }
 }
@@ -5750,24 +5760,6 @@ textarea {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-
-.rft-identity {
-  flex: 0 1 auto;
-  max-width: 240px;
-}
-
-.rft-search-bar {
-  padding: 0 12px 8px;
-  display: flex;
-  align-items: center;
-  background: var(--vl-bg);
-  flex-shrink: 0;
-}
-
-.rft-search-capsule {
-  width: 100%;
-  padding: 0 10px;
 }
 
 .rft-search-ico {
@@ -6902,18 +6894,18 @@ textarea {
   background: var(--primary-bg-hover);
 }
 
-/* Top-right Zoom Panel Pill & Compact MiniMap (positioned cleanly by ReactFlow Panel) */
+/* Bottom-right Zoom Panel Capsule & Bottom-left Compact MiniMap */
 .mm-zoom-panel {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   width: max-content;
   height: max-content;
-  padding: 3px 4px;
-  border-radius: 9px;
-  border: 1px solid var(--vl-border-strong);
-  background: var(--vl-surface);
-  box-shadow: var(--shadow-sm);
+  padding: 3px 6px;
+  border-radius: 999px;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-capsule-bg);
+  box-shadow: var(--vl-capsule-shadow);
 }
 
 .mm-zoom-pct {
@@ -8485,19 +8477,20 @@ textarea {
 .pdf-page-jump {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  padding: 0 4px;
   font-family: var(--mono);
   font-size: 11.5px;
   color: var(--vl-ink-2);
 }
 
 .pdf-page-input {
-  width: 38px;
-  height: 22px;
-  padding: 0 4px;
-  border-radius: 5px;
-  border: 1px solid var(--vl-border-strong);
-  background: var(--vl-surface);
+  width: 28px;
+  height: 20px;
+  padding: 0 2px;
+  border-radius: 4px;
+  border: 0;
+  background: transparent;
   color: var(--vl-ink);
   text-align: center;
   font-family: var(--mono);
@@ -8505,8 +8498,10 @@ textarea {
   outline: none;
 }
 
-.pdf-page-input:focus {
-  border-color: var(--vl-ink);
+.pdf-page-input:focus,
+.pdf-page-input:focus-visible {
+  background: var(--vl-hover);
+  outline: none;
 }
 
 .pdf-page-total {
@@ -8518,7 +8513,7 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 6px 10px;
+  padding: 6px 12px;
   border-bottom: var(--vl-border-width) solid var(--vl-border-strong);
   background: var(--vl-surface);
   flex-shrink: 0;
@@ -8548,8 +8543,10 @@ textarea {
   outline: none;
 }
 
-.pdf-search-input:focus {
-  border-color: var(--vl-ink);
+.pdf-search-input:focus,
+.pdf-search-input:focus-visible {
+  border-color: var(--vl-accent-blue);
+  outline: none;
 }
 
 .pdf-search-count {
@@ -10201,7 +10198,9 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .right-pane,
 .vl-quick-panel,
 .mde-root.compact,
-.mm-wrap.compact {
+.mm-wrap.compact,
+.office-wrap.compact,
+.pdf-wrap.compact {
   --vl-capsule-height: 28px;
   --vl-capsule-radius: 14px;
   --vl-capsule-gap: 6px;
@@ -10213,14 +10212,18 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .right-pane .vl-capsule-view,
 .vl-quick-panel .vl-capsule-view,
 .mde-root.compact .vl-capsule-view,
-.mm-wrap.compact .vl-capsule-view {
+.mm-wrap.compact .vl-capsule-view,
+.office-wrap.compact .vl-capsule-view,
+.pdf-wrap.compact .vl-capsule-view {
   padding: 2px;
 }
 
 .right-pane .vl-capsule-view-btn,
 .vl-quick-panel .vl-capsule-view-btn,
 .mde-root.compact .vl-capsule-view-btn,
-.mm-wrap.compact .vl-capsule-view-btn {
+.mm-wrap.compact .vl-capsule-view-btn,
+.office-wrap.compact .vl-capsule-view-btn,
+.pdf-wrap.compact .vl-capsule-view-btn {
   width: 22px;
   height: 22px;
 }
@@ -10228,7 +10231,9 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .right-pane .vl-capsule-primary,
 .vl-quick-panel .vl-capsule-primary,
 .mde-root.compact .vl-capsule-primary,
-.mm-wrap.compact .vl-capsule-primary {
+.mm-wrap.compact .vl-capsule-primary,
+.office-wrap.compact .vl-capsule-primary,
+.pdf-wrap.compact .vl-capsule-primary {
   padding-inline: 11px;
   font-size: 12px;
 }
@@ -10236,7 +10241,9 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .right-pane .vl-capsule-identity,
 .vl-quick-panel .vl-capsule-identity,
 .mde-root.compact .vl-capsule-identity,
-.mm-wrap.compact .vl-capsule-identity {
+.mm-wrap.compact .vl-capsule-identity,
+.office-wrap.compact .vl-capsule-identity,
+.pdf-wrap.compact .vl-capsule-identity {
   padding-inline: 10px;
 }
 

@@ -78,33 +78,6 @@ export function SpreadsheetPreview({ relativePath, data, askLabel = "询问 AI",
 
   return (
     <div className="sheet-wrap">
-      {data.sheets.length > 1 && (
-        <div className="sheet-tabs">
-          {data.sheets.map((s, idx) => (
-            <button
-              type="button"
-              key={s.name}
-              className={`sheet-tab ${idx === sheetIdx ? "active" : ""}`}
-              onClick={() => {
-                setSheetIdx(idx);
-                setStartCell(null);
-                setEndCell(null);
-                onRangeSelected(null);
-              }}
-            >
-              {s.name}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div className="sheet-meta">
-        <span>
-          共 {sheet.totalRows} 行 × {sheet.totalCols} 列{data.truncated ? "（预览前 200 行）" : ""}
-        </span>
-        <span>单击选格，Shift + 单击框选区域</span>
-      </div>
-
       <div className="sheet-scroll">
         <table className="sheet-table">
           <thead>
@@ -158,6 +131,31 @@ export function SpreadsheetPreview({ relativePath, data, askLabel = "询问 AI",
           </button>
         </div>
       )}
+
+      <footer className="sheet-footer">
+        {data.sheets.length > 1 && (
+          <div className="sheet-tabs">
+            {data.sheets.map((s, idx) => (
+              <button
+                type="button"
+                key={s.name}
+                className={`sheet-tab ${idx === sheetIdx ? "active" : ""}`}
+                onClick={() => {
+                  setSheetIdx(idx);
+                  setStartCell(null);
+                  setEndCell(null);
+                  onRangeSelected(null);
+                }}
+              >
+                {s.name}
+              </button>
+            ))}
+          </div>
+        )}
+        <span className="sheet-footer-meta">
+          共 {sheet.totalRows} 行 × {sheet.totalCols} 列{data.truncated ? "（预览前 200 行）" : ""}
+        </span>
+      </footer>
     </div>
   );
 }

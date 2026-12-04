@@ -733,7 +733,7 @@ export function SpaceView({
     const editable = TEXT_EDITABLE_EXTS.has(openFile.ext) && kind !== "mindmap";
     const fileDrafts = drafts.filter((d) => d.status === "pending" && d.filePath === openFile.path);
 
-    const hasDocumentToolbar = kind === "mindmap" || editable;
+    const hasDocumentToolbar = kind === "mindmap" || editable || (kind === "office" && Boolean(officeData));
     function askAboutFile(handler: Props["onAskAiInChat"], selectedText?: string) {
       if (!openFile) return;
       const anchor = selectedAnchor.current?.filePath === openFile.path ? selectedAnchor.current.value : undefined;
@@ -769,6 +769,11 @@ export function SpaceView({
                   <span className="vl-capsule-count">
                     {openFile.ext.replace(/^\./, "").toUpperCase()}
                     {openFile.size > 0 ? ` · ${formatBytes(openFile.size)}` : ""}
+                  </span>
+                )}
+                {kind === "spreadsheet" && spreadsheetData?.sheets[0] && (
+                  <span className="vl-capsule-count">
+                    {spreadsheetData.sheets[0].totalRows} × {spreadsheetData.sheets[0].totalCols}
                   </span>
                 )}
               </div>
@@ -892,7 +897,11 @@ export function SpaceView({
           ) : kind === "office" && officeData ? (
             <OfficeDocPreview
               relativePath={openFile.relativePath}
+              fileName={openFile.name}
+              filePath={openFile.path}
               data={officeData}
+              onBack={() => { void returnToDirectory(); }}
+              fileActions={fileActions}
               onAnchorChange={handleOfficeAnchor}
               onAskAi={(prompt) => onAskAiInChat(prompt, openFile.path)}
             />

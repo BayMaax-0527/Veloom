@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Crosshair,
   FileCheck2,
+  FileText,
   Loader2,
   Search,
   Sparkles,
@@ -16,6 +17,7 @@ import {
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { PdfRegionRect } from "../../../shared/src/types.js";
+import { EditorMenu } from "./EditorTools.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -46,8 +48,14 @@ interface PdfSearchHit {
 
 interface Props {
   relativePath: string;
+  fileName?: string;
+  filePath?: string;
   pdfBase64: string;
   compact?: boolean;
+  onBack?: () => void;
+  backLabel?: string;
+  fileActions?: React.ReactNode;
+  extraMenuActions?: React.ReactNode;
   onAnchorChange: (anchor: PdfAnchor | null) => void;
   onAskAi: (promptText: string) => void;
 }
@@ -139,8 +147,14 @@ function buildHitSnippet(fullText: string, start: number, len: number): string {
 
 export function PdfPreview({
   relativePath,
+  fileName,
+  filePath,
   pdfBase64,
   compact = false,
+  onBack,
+  backLabel = "返回文件列表",
+  fileActions,
+  extraMenuActions,
   onAnchorChange,
   onAskAi,
 }: Props) {
@@ -500,7 +514,7 @@ export function PdfPreview({
 
   return (
     <div
-      className="pdf-wrap"
+      className={compact ? "pdf-wrap compact" : "pdf-wrap"}
       tabIndex={-1}
       onKeyDown={(e) => {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
@@ -509,77 +523,101 @@ export function PdfPreview({
         }
       }}
     >
-      <div className="pdf-toolbar">
-        <div className="mm-toolbar-group">
-          <button
-            type="button"
-            className="mde-fmt-btn"
-            disabled={pageNumber <= 1}
-            onClick={() => goPage(pageNumber - 1)}
-            title="上一页"
-          >
-            <ChevronLeft size={14} />
-          </button>
-          <span className="pdf-page-jump">
-            <input
-              type="text"
-              inputMode="numeric"
-              className="pdf-page-input"
-              aria-label="跳转到指定页码"
-              title="输入页码按 Enter 跳转"
-              value={pageInput}
-              disabled={numPages <= 0}
-              onChange={(e) => setPageInput(e.target.value.replace(/[^\d]/g, ""))}
-              onBlur={commitPageInput}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  commitPageInput();
-                  e.currentTarget.blur();
-                } else if (e.key === "Escape") {
-                  setPageInput(String(pageNumber));
-                  e.currentTarget.blur();
-                }
-              }}
-            />
-            <span className="pdf-page-total">/ {numPages || "—"}</span>
+      <header className="editor-header office-single-header" role="toolbar" aria-label="PDF 工具栏">
+        <div className="editor-header-start">
+          {onBack && (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              title={backLabel}
+              aria-label={backLabel}
+              onClick={onBack}
+            >
+              <ArrowLeft size={15} />
+            </button>
+          )}
+          <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={filePath || relativePath}>
+            <FileText size={13} />
+            <strong>{fileName || relativePath.split("/").pop() || relativePath}</strong>
           </span>
-          <button
-            type="button"
-            className="mde-fmt-btn"
-            disabled={pageNumber >= numPages}
-            onClick={() => goPage(pageNumber + 1)}
-            title="下一页"
-          >
-            <ChevronRight size={14} />
-          </button>
         </div>
 
-        <div className="mm-toolbar-group">
-          <button
-            type="button"
-            className="mde-fmt-btn"
-            onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
-            title="缩小"
-          >
-            <ZoomOut size={13} />
-          </button>
-          <span className="pdf-zoom-label">{Math.round(zoom * 100)}%</span>
-          <button
-            type="button"
-            className="mde-fmt-btn"
-            onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
-            title="放大"
-          >
-            <ZoomIn size={13} />
-          </button>
-        </div>
+        <div className="editor-header-actions">
+          <div className="vl-capsule-view pdf-page-capsule" role="group" aria-label="PDF 翻页">
+            <button
+              type="button"
+              className="vl-capsule-view-btn"
+              disabled={pageNumber <= 1}
+              onClick={() => goPage(pageNumber - 1)}
+              title="上一页"
+              aria-label="上一页"
+            >
+              <ChevronLeft size={13} />
+            </button>
+            <span className="pdf-page-jump">
+              <input
+                type="text"
+                inputMode="numeric"
+                className="pdf-page-input"
+                aria-label="跳转到指定页码"
+                title="输入页码按 Enter 跳转"
+                value={pageInput}
+                disabled={numPages <= 0}
+                onChange={(e) => setPageInput(e.target.value.replace(/[^\d]/g, ""))}
+                onBlur={commitPageInput}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    commitPageInput();
+                    e.currentTarget.blur();
+                  } else if (e.key === "Escape") {
+                    setPageInput(String(pageNumber));
+                    e.currentTarget.blur();
+                  }
+                }}
+              />
+              <span className="pdf-page-total">/ {numPages || "—"}</span>
+            </span>
+            <button
+              type="button"
+              className="vl-capsule-view-btn"
+              disabled={pageNumber >= numPages}
+              onClick={() => goPage(pageNumber + 1)}
+              title="下一页"
+              aria-label="下一页"
+            >
+              <ChevronRight size={13} />
+            </button>
+          </div>
 
-        <div className="mm-toolbar-right">
+          <div className="vl-capsule-view pdf-zoom-capsule" role="group" aria-label="PDF 缩放">
+            <button
+              type="button"
+              className="vl-capsule-view-btn"
+              onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
+              title="缩小"
+              aria-label="缩小"
+            >
+              <ZoomOut size={13} />
+            </button>
+            <span className="dp-zoom-label">{Math.round(zoom * 100)}%</span>
+            <button
+              type="button"
+              className="vl-capsule-view-btn"
+              onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
+              title="放大"
+              aria-label="放大"
+            >
+              <ZoomIn size={13} />
+            </button>
+          </div>
+
           <button
             type="button"
-            className={`mde-fmt-btn ${searchOpen ? "active" : ""}`}
+            className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon${searchOpen ? " is-active" : ""}`}
             title="页内全文搜索 (⌘F)"
+            aria-label="页内全文搜索"
+            aria-pressed={searchOpen}
             onClick={() => {
               if (searchOpen) {
                 setSearchOpen(false);
@@ -590,17 +628,22 @@ export function PdfPreview({
           >
             <Search size={13} />
           </button>
-          <button
-            type="button"
-            className="btn-ghost mm-tool-btn"
-            title="将整页设为 AI 锚点"
-            onClick={() => void handleAnchorFullPage()}
-          >
-            <FileCheck2 size={12} />
-            <span>锚定整页</span>
-          </button>
+
+          <EditorMenu label="更多 PDF 操作">
+            {extraMenuActions}
+            <button type="button" onClick={() => void handleAnchorFullPage()}>
+              <FileCheck2 size={14} />锚定整页发给 AI
+            </button>
+            <button type="button" onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}>
+              <ZoomIn size={14} />放大 ({Math.round(zoom * 100)}%)
+            </button>
+            <button type="button" onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}>
+              <ZoomOut size={14} />缩小
+            </button>
+            {fileActions}
+          </EditorMenu>
         </div>
-      </div>
+      </header>
 
       {searchOpen && (
         <div className="pdf-search-bar">
@@ -681,11 +724,6 @@ export function PdfPreview({
           )}
         </div>
       )}
-
-      <div className="pdf-hint-bar">
-        <Crosshair size={11} />
-        <span>拖拽可框选任意区域锚定给 AI · 顶部可直接输入页码跳转或 ⌘F 全文搜索</span>
-      </div>
 
       <div className="pdf-stage" ref={stageRef}>
         {loading ? (

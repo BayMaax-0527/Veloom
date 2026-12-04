@@ -23,8 +23,8 @@ export function EditorMenu({
     };
     const escape = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || !root.current?.getClientRects().length || !(e.target instanceof Element)) return;
-      const host = root.current.closest(".mde-root, .mm-wrap, .dp-root, .rb-root, .rcat-root, .rft-root");
-      if (!host || e.target.closest(".mde-root, .mm-wrap, .dp-root, .rb-root, .rcat-root, .rft-root") !== host) return;
+      const host = root.current.closest(".mde-root, .mm-wrap, .dp-root, .rb-root, .rcat-root, .rft-root, .office-wrap, .pdf-wrap");
+      if (!host || e.target.closest(".mde-root, .mm-wrap, .dp-root, .rb-root, .rcat-root, .rft-root, .office-wrap, .pdf-wrap") !== host) return;
       setOpen(false);
       trigger.current?.focus();
     };

@@ -702,7 +702,7 @@ function ZoomPanel({
   const flow = useReactFlow();
   const { zoom } = useViewport();
   return (
-    <Panel position="top-right" className="mm-zoom-panel">
+    <Panel position="bottom-right" className="mm-zoom-panel">
       <button
         type="button"
         className="icon-btn-sm"
@@ -2282,6 +2282,7 @@ function MindMapInner({
             <ZoomPanel showMiniMap={showMiniMap} onToggleMiniMap={() => setShowMiniMap((v) => !v)} />
             {showMiniMap && (
               <MiniMap
+                position="bottom-left"
                 pannable
                 zoomable
                 nodeStrokeWidth={2}
@@ -2362,72 +2363,10 @@ function MindMapInner({
                     <button
                       type="button"
                       className="mm-follow-btn"
-                      title="新增子主题 (Tab)"
-                      onClick={() => addNode(false)}
-                    >
-                      <CornerDownRight size={13} />
-                    </button>
-                    {primaryNode?.parentId && (
-                      <button
-                        type="button"
-                        className="mm-follow-btn"
-                        title="新增同级主题 (Enter)"
-                        onClick={() => addNode(true)}
-                      >
-                        <Rows3 size={13} />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="mm-follow-btn"
                       title="编辑节点文字 (F2)"
                       onClick={() => primaryNode && startRename(primaryNode.id)}
                     >
                       <Pencil size={12} />
-                    </button>
-                    <span className="mm-follow-sep" />
-                    <button
-                      type="button"
-                      className="mm-follow-btn"
-                      title="插入网页链接"
-                      onClick={() => openLinkDialog("url")}
-                    >
-                      <Link2 size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="mm-follow-btn"
-                      title="插入本地文件"
-                      onClick={() => openLinkDialog("filePath")}
-                    >
-                      <FileText size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="mm-follow-btn"
-                      title="插入图片"
-                      onClick={() => {
-                        if (!primaryNode) return;
-                        imageTargetIdRef.current = primaryNode.id;
-                        if (imageInputRef.current) {
-                          imageInputRef.current.value = "";
-                          imageInputRef.current.click();
-                        }
-                      }}
-                    >
-                      <ImagePlus size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="mm-follow-btn"
-                      title="跨节点连接线"
-                      onClick={(e) => {
-                        if (!primaryNode) return;
-                        finishTyping();
-                        setMode({ kind: "link", from: primaryNode.id, pointer: { x: e.clientX, y: e.clientY } });
-                      }}
-                    >
-                      <Waypoints size={13} />
                     </button>
                     {primaryNode?.url && (
                       <button
@@ -2499,24 +2438,6 @@ function MindMapInner({
             </>
           )}
           {notice && <span className="mm-status-notice">{notice}</span>}
-        </div>
-        <div className="mm-status-right">
-          <button
-            type="button"
-            className="mm-status-link"
-            onClick={() => setDialog({ kind: "keys" })}
-          >
-            <Keyboard size={12} />
-            <span>快捷键</span>
-          </button>
-          {(editing || onAskHere) && <button
-            type="button"
-            className="mm-status-link primary"
-            onClick={openAnalysis}
-          >
-            <Sparkles size={12} />
-            <span>从导图开始分析</span>
-          </button>}
         </div>
       </footer>
 

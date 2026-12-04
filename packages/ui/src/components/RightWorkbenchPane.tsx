@@ -195,60 +195,49 @@ function LoomNoteRightTab({
     return () => { readRequest.current++; };
   }, [loadNote]);
 
+  const loomFileActions = (
+    <>
+      {onOpenLoomView && (
+        <button type="button" onClick={() => onOpenLoomView(relativePath)}>
+          <Maximize2 size={14} />在「脉络」主视图打开
+        </button>
+      )}
+      <button type="button" onClick={onOpenCatalog}>
+        <Layers size={14} />返回内容索引
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void (async () => {
+            if (
+              !dirty ||
+              (await confirmAction({
+                title: "重新读取脉络笔记？",
+                description: "重新读取会放弃当前未保存的修改。",
+                confirmLabel: "放弃并重载",
+                tone: "danger",
+              }))
+            ) {
+              await loadNote();
+            }
+          })();
+        }}
+      >
+        <RefreshCw size={14} />从磁盘重新读取
+      </button>
+    </>
+  );
+
   return (
     <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
-      <div className="rp-subtoolbar" role="toolbar" aria-label="脉络笔记操作">
-        <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={`脉络 · ${relativePath}`}>
-          <Sparkles size={13} />
-          <strong>{title || relativePath}</strong>
-          {dirty && <span className="dp-dirty-dot" title="有未保存修改">●</span>}
-        </span>
-        <div className="rp-subtoolbar-actions">
-          <button
-            type="button"
-            className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-            title="返回内容索引"
-            aria-label="返回内容索引"
-            onClick={onOpenCatalog}
-          >
-            <Layers size={13} />
-          </button>
-          {onOpenLoomView && (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title="在「脉络」主视图打开"
-              aria-label="在脉络主视图打开"
-              onClick={() => onOpenLoomView(relativePath)}
-            >
-              <Maximize2 size={13} />
-            </button>
-          )}
-          <button
-            type="button"
-            className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-            title="重新读取脉络笔记"
-            aria-label="重新读取脉络笔记"
-            onClick={() => {
-              void (async () => {
-                if (
-                  !dirty ||
-                  (await confirmAction({
-                    title: "重新读取脉络笔记？",
-                    description: "重新读取会放弃当前未保存的修改。",
-                    confirmLabel: "放弃并重载",
-                    tone: "danger",
-                  }))
-                ) {
-                  await loadNote();
-                }
-              })();
-            }}
-          >
-            <RefreshCw size={13} />
-          </button>
+      {(loading || errorText || !document) && (
+        <div className="rp-subtoolbar" role="toolbar" aria-label="脉络笔记操作">
+          <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={`脉络 · ${relativePath}`}>
+            <Sparkles size={13} />
+            <strong>{title || relativePath}</strong>
+          </span>
         </div>
-      </div>
+      )}
 
       <div className="dp-body">
         {loading ? (
@@ -259,12 +248,13 @@ function LoomNoteRightTab({
           <MarkdownEditor
             key={`loom:${loomProfileId ?? "default"}:${relativePath}`}
             value={document.content}
-            documentTitle={title}
+            documentTitle={title || relativePath}
             documentFilePath={document.path}
             isMarkdown
             compact
             initialMode="preview"
             separateFrontmatter={relativePath.startsWith("notes/")}
+            fileActions={loomFileActions}
             onAskHere={selection => onAskAiForSelection(`关于脉络文档「${title}」（${relativePath}）${selection ? "\n> " + selection : ""}`, { id: "loom:" + document.path, kind: "loom_note", name: title, path: document.path, relativePath })}
             onSave={async (nextContent) => {
               const request = readRequest.current;
@@ -345,6 +335,17 @@ export function RightWorkbenchPane({
     ro.observe(el);
     return () => ro.disconnect();
   }, [tabs, fullscreen, visible, syncTabOverflow]);
+
+  // Keep active tab visible when tabs overflow horizontally
+  useEffect(() => {
+    const el = tabsScrollRef.current;
+    if (!el || !visible) return;
+    const activeSlot = el.querySelector<HTMLElement>('.rp-tab-slot[data-active="true"]');
+    if (activeSlot) {
+      activeSlot.scrollIntoView({ inline: "nearest", block: "nearest" });
+      syncTabOverflow();
+    }
+  }, [activeTabId, tabs.length, visible, syncTabOverflow]);
 
   // Expanding an empty rightbar installs the default Start Page (Guide) automatically
   useEffect(() => {
@@ -685,17 +686,17 @@ export function RightWorkbenchPane({
               </div>
             );
           })}
-
-          <button
-            type="button"
-            className="rp-add-btn"
-            title="新建标签页"
-            aria-label="新建标签页"
-            onClick={openOrFocusGuide}
-          >
-            <Plus size={14} />
-          </button>
         </div>
+
+        <button
+          type="button"
+          className="rp-add-btn"
+          title="新建标签页"
+          aria-label="新建标签页"
+          onClick={openOrFocusGuide}
+        >
+          <Plus size={14} />
+        </button>
 
         <div className="rp-strip-controls">
           <button
