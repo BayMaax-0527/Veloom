@@ -460,12 +460,13 @@ export function ConversationSidebar(props: Props) {
                     e.dataTransfer.effectAllowed = "move";
                   }}
                   onDragOver={(e) => {
-                    if (organization.order === "manual") {
+                    if (organization.order === "manual" && Array.from(e.dataTransfer.types).includes("application/x-veloom-session")) {
                       e.preventDefault();
                       e.dataTransfer.dropEffect = "move";
                     }
                   }}
                   onDrop={(e) => {
+                    if (!Array.from(e.dataTransfer.types).includes("application/x-veloom-session")) return;
                     e.preventDefault();
                     const sourceId = e.dataTransfer.getData("application/x-veloom-session");
                     if (sourceId && sourceId !== item.id) {

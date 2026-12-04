@@ -1,10 +1,11 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
   AcpProviderId,
   ActiveCanvasState,
   AppPreferencesPatch,
   DraftResolutionInput,
   ApiProviderProfile,
+  LocalAttachmentIntakeResult,
   McpServerConfig,
   PermissionPolicy,
   PromptAttachment,
@@ -86,6 +87,65 @@ const api: VeloomApi = {
     resolveDraft: (params: DraftResolutionInput) => ipcRenderer.invoke("veloom:files:resolveDraft", params),
     rejectDraft: (draftId: string, projectRoot: string) => ipcRenderer.invoke("veloom:files:rejectDraft", draftId, projectRoot),
     pickExternalPaths: () => ipcRenderer.invoke("veloom:files:pickExternalPaths"),
+    pickLocalAttachments: (projectRoot?: string | null) =>
+      ipcRenderer.invoke("veloom:files:pickLocalAttachments", projectRoot ?? null),
+    resolveDroppedFiles: async (files: File[], projectRoot?: string | null) => {
+      const hostPaths: string[] = [];
+      const warnings: string[] = [];
+      const fallbackImages: PromptAttachment[] = [];
+      for (const file of Array.from(files ?? [])) {
+        let hostPath = "";
+        try {
+          hostPath = webUtils.getPathForFile(file) || "";
+        } catch {
+          hostPath = "";
+        }
+        if (hostPath) {
+          hostPaths.push(hostPath);
+          continue;
+        }
+        if (file.type && /^image\/(png|jpeg|webp|gif)$/i.test(file.type)) {
+          if (file.size > 15 * 1024 * 1024) {
+            warnings.push(`图片 ${file.name || "粘贴的图片"} 超过 15 MB，已跳过`);
+            continue;
+          }
+          const dataBase64 = await new Promise<string>((resolveBase64) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              const s = typeof reader.result === "string" ? reader.result : "";
+              const comma = s.indexOf(",");
+              resolveBase64(comma >= 0 ? s.slice(comma + 1) : "");
+            };
+            reader.onerror = () => resolveBase64("");
+            reader.readAsDataURL(file);
+          });
+          if (dataBase64) {
+            fallbackImages.push({
+              id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              kind: "image",
+              name: file.name || "粘贴的图片.png",
+              mimeType: file.type,
+              size: file.size,
+              dataBase64,
+            });
+          }
+        } else {
+          warnings.push(`无法获取「${file.name || "文件"}」的本地路径，请从文件管理器重新拖入或使用“+”添加`);
+        }
+      }
+      if (hostPaths.length === 0) {
+        return { attachments: fallbackImages, warnings };
+      }
+      const inspected = (await ipcRenderer.invoke(
+        "veloom:files:inspectLocalPaths",
+        hostPaths,
+        projectRoot ?? null
+      )) as LocalAttachmentIntakeResult;
+      return {
+        attachments: [...inspected.attachments, ...fallbackImages],
+        warnings: [...inspected.warnings, ...warnings],
+      };
+    },
     searchContent: (projectRoot: string, query: string, opts) =>
       ipcRenderer.invoke("veloom:files:searchContent", projectRoot, query, opts ?? {}),
   },

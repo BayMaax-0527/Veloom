@@ -1,0 +1,502 @@
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  ChevronLeft,
+  ChevronRight,
+  FileArchive,
+  FileAudio,
+  FileCode2,
+  FileImage,
+  FileSpreadsheet,
+  FileText,
+  FileVideo,
+  Folder,
+  GitBranch,
+  Layers,
+  Presentation,
+  X,
+} from "lucide-react";
+import type { PromptAttachment } from "../../../shared/src/types.js";
+
+const WHEEL_LINE_PX = 16;
+
+function pageBehavior(): ScrollBehavior {
+  const matchMedia = (window as { matchMedia?: Window["matchMedia"] }).matchMedia;
+  return matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+}
+
+export function formatAttachmentSize(bytes?: number): string {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+export function attachmentExtLabel(name: string): string {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return "";
+  return name.slice(dot + 1).toUpperCase().slice(0, 8);
+}
+
+export function attachmentCategory(att: PromptAttachment): string {
+  if (att.kind === "loom_note") return "loom";
+  if (att.isDirectory) return "folder";
+  if (att.kind === "image") return "image";
+  const lower = att.name.toLowerCase();
+  if (lower.endsWith(".vmap") || lower.endsWith(".mindmap.json")) return "mindmap";
+  if (lower.endsWith(".pdf")) return "pdf";
+  if (/\.(xlsx?|csv|tsv|numbers)$/.test(lower)) return "sheet";
+  if (/\.(docx?|rtf|pages)$/.test(lower)) return "doc";
+  if (/\.(pptx?|key)$/.test(lower)) return "slides";
+  if (/\.(zip|tar|gz|tgz|rar|7z)$/.test(lower)) return "archive";
+  if (/\.(mp3|wav|m4a|ogg|flac|aac)$/.test(lower)) return "audio";
+  if (/\.(mp4|mov|webm|mkv|avi)$/.test(lower)) return "video";
+  if (/\.(png|jpe?g|webp|gif|svg|bmp|ico|heic)$/.test(lower)) return "image";
+  if (/\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|swift|c|cc|cpp|h|hpp|rb|php|sh|zsh|bash|sql|json|jsonl|yaml|yml|toml|xml|html?|css|scss|graphql)$/.test(lower)) {
+    return "code";
+  }
+  return "text";
+}
+
+export function AttachmentTypeGlyph({ attachment, size = 18 }: { attachment: PromptAttachment; size?: number }) {
+  const cat = attachmentCategory(attachment);
+  switch (cat) {
+    case "loom":
+      return <Layers size={size} />;
+    case "folder":
+      return <Folder size={size} />;
+    case "mindmap":
+      return <GitBranch size={size} />;
+    case "sheet":
+      return <FileSpreadsheet size={size} />;
+    case "slides":
+      return <Presentation size={size} />;
+    case "code":
+      return <FileCode2 size={size} />;
+    case "archive":
+      return <FileArchive size={size} />;
+    case "audio":
+      return <FileAudio size={size} />;
+    case "video":
+      return <FileVideo size={size} />;
+    case "image":
+      return <FileImage size={size} />;
+    default:
+      return <FileText size={size} />;
+  }
+}
+
+export function attachmentMetaText(att: PromptAttachment): string {
+  if (att.kind === "loom_note") {
+    return att.relativePath ? `空间脉络 · ${att.relativePath}` : "空间脉络";
+  }
+  if (att.isDirectory) {
+    return att.isExternal ? "本地文件夹" : "空间文件夹";
+  }
+  const ext = attachmentExtLabel(att.name);
+  const size = formatAttachmentSize(att.size);
+  if (ext && size) return `${ext} · ${size}`;
+  if (size) return size;
+  if (ext) return att.isExternal ? `${ext} · 本地文件` : ext;
+  if (att.isExternal) return "本地文件";
+  return att.relativePath || "空间文件";
+}
+
+/**
+ * Install DSH-style document-level file drag-and-drop listeners.
+ * Only activates for OS file drags (`Files` in DataTransfer.types), keeping
+ * internal drags (like sidebar session reordering) completely untouched.
+ */
+export function installDocumentDropEvents(params: {
+  enabled: boolean;
+  canAcceptDrop: boolean;
+  onDropFiles: (files: File[]) => void;
+  setDragActive: (active: boolean) => void;
+}): () => void {
+  const { enabled, canAcceptDrop, onDropFiles, setDragActive } = params;
+  if (!enabled) {
+    setDragActive(false);
+    return () => {};
+  }
+
+  let dragDepth = 0;
+
+  const isOsFileTransfer = (event: globalThis.DragEvent): DataTransfer | null => {
+    const dt = event.dataTransfer;
+    if (!dt) return null;
+    if (!Array.from(dt.types ?? []).includes("Files")) return null;
+    return dt;
+  };
+
+  const reset = () => {
+    dragDepth = 0;
+    setDragActive(false);
+  };
+
+  const onDragEnter = (event: globalThis.DragEvent) => {
+    const dt = isOsFileTransfer(event);
+    if (!dt) return;
+    event.preventDefault();
+    dragDepth += 1;
+    setDragActive(true);
+  };
+
+  const onDragOver = (event: globalThis.DragEvent) => {
+    const dt = isOsFileTransfer(event);
+    if (!dt) return;
+    event.preventDefault();
+    dt.dropEffect = canAcceptDrop ? "copy" : "none";
+  };
+
+  const onDragLeave = (event: globalThis.DragEvent) => {
+    if (!isOsFileTransfer(event)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) setDragActive(false);
+    const leftViewport =
+      event.clientX <= 0 ||
+      event.clientY <= 0 ||
+      event.clientX >= window.innerWidth ||
+      event.clientY >= window.innerHeight;
+    if ((event.target === document.documentElement || event.target === document.body) && leftViewport) {
+      reset();
+    }
+  };
+
+  const onDrop = (event: globalThis.DragEvent) => {
+    const dt = isOsFileTransfer(event);
+    if (!dt) return;
+    event.preventDefault();
+    reset();
+    if (!canAcceptDrop) return;
+    const files = Array.from(dt.files ?? []);
+    if (files.length > 0) {
+      onDropFiles(files);
+    }
+  };
+
+  document.addEventListener("dragenter", onDragEnter);
+  document.addEventListener("dragover", onDragOver);
+  document.addEventListener("dragleave", onDragLeave);
+  document.addEventListener("drop", onDrop);
+  window.addEventListener("dragend", reset);
+  window.addEventListener("blur", reset);
+
+  return () => {
+    document.removeEventListener("dragenter", onDragEnter);
+    document.removeEventListener("dragover", onDragOver);
+    document.removeEventListener("dragleave", onDragLeave);
+    document.removeEventListener("drop", onDrop);
+    window.removeEventListener("dragend", reset);
+    window.removeEventListener("blur", reset);
+    reset();
+  };
+}
+
+/** DSH full-viewport drop mask (body portal, pointer-events: none). */
+export function ChatDropOverlay({
+  disabled,
+  title,
+  desc,
+}: {
+  disabled: boolean;
+  title: string;
+  desc?: string;
+}) {
+  return createPortal(
+    <div className="vl-drop-mask" role="status" aria-live="polite" data-disabled={disabled ? "true" : "false"}>
+      <div className="vl-drop-wrap">
+        <div className="vl-drop-illustration" aria-hidden="true">
+          {disabled ? <UploadDisabledIllustration /> : <UploadIllustration />}
+        </div>
+        <div className="vl-drop-title">{title}</div>
+        {!disabled && desc && <div className="vl-drop-desc">{desc}</div>}
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+/** DSH tilted photo-and-note cards upload illustration. */
+function UploadIllustration() {
+  return (
+    <svg width="115" height="84" viewBox="0 0 115 84" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <g clipPath="url(#vlDropOverlayClip)">
+        <rect y="17.0742" width="44.1832" height="43.6431" rx="12" transform="rotate(-22.7338 0 17.0742)" fill="#9CE5ED" />
+        <rect x="73.4043" y="8.54297" width="43.7267" height="50.5284" rx="8" transform="rotate(17.403 73.4043 8.54297)" fill="#679EFE" />
+        <path
+          d="M30.4917 28.1369L40.8865 33.4564L37.2232 34.9524L29.5302 31.0159L26.7919 39.2122L23.1285 40.7082L26.8287 29.6338L16.8967 24.5516L20.5601 23.0556L27.7902 26.7549L30.3639 19.052L34.0273 17.556L30.4917 28.1369Z"
+          fill="white"
+        />
+        <path d="M77.5088 26.3047L101.057 33.7966" stroke="white" strokeWidth="3" />
+        <path d="M72.2646 42.7871L86.3938 47.2823" stroke="white" strokeWidth="3" />
+        <path d="M74.8867 34.5469L98.4353 42.0388" stroke="white" strokeWidth="3" />
+        <rect x="31.583" y="38.6641" width="44.9157" height="44.3666" rx="12" transform="rotate(-0.134233 31.583 38.6641)" fill="#3964FE" />
+        <path
+          d="M38.9521 73.0337C39.6129 71.7086 41.7113 66.0937 43.5113 61.1663C44.1607 59.3885 46.7484 59.3923 47.4591 61.1465C48.9728 64.8828 50.7969 68.6922 51.9988 69.1925C54.2946 70.1482 57.9854 59.3573 68.0064 70.1801"
+          stroke="white"
+          strokeWidth="3"
+        />
+        <circle cx="60.6157" cy="52.247" r="4.38794" transform="rotate(22.5996 60.6157 52.247)" fill="white" />
+      </g>
+      <defs>
+        <clipPath id="vlDropOverlayClip">
+          <rect width="115" height="84" fill="white" />
+        </clipPath>
+      </defs>
+    </svg>
+  );
+}
+
+/** DSH greyed cards with blocked badge illustration. */
+function UploadDisabledIllustration() {
+  return (
+    <svg width="115" height="84" viewBox="0 0 115 84" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path
+        d="M29.6829 4.63701L11.0677 12.4368C4.95519 14.998 2.07624 22.0294 4.6374 28.1419L12.2285 46.259C14.7896 52.3715 21.8211 55.2505 27.9336 52.6893L46.5488 44.8895C52.6613 42.3283 55.5403 35.2969 52.9791 29.1844L45.388 11.0673C42.8269 4.9548 35.7954 2.07585 29.6829 4.63701Z"
+        fill="#979DA6"
+      />
+      <path
+        d="M30.4915 28.1375L40.8863 33.4569L37.223 34.9529L29.53 31.0165L26.7917 39.2128L23.1283 40.7088L26.8285 29.6344L16.8965 24.5522L20.5599 23.0562L27.79 26.7555L30.3637 19.0526L34.0271 17.5566L30.4915 28.1375Z"
+        fill="white"
+      />
+      <path
+        d="M107.496 19.2285L81.0381 10.9357C76.8221 9.61423 72.333 11.9607 71.0116 16.1768L60.6844 49.1246C59.363 53.3406 61.7095 57.8297 65.9255 59.1511L92.383 67.4439C96.599 68.7654 101.088 66.4189 102.41 62.2029L112.737 29.255C114.058 25.039 111.712 20.55 107.496 19.2285Z"
+        fill="#979DA6"
+      />
+      <path d="M77.5088 26.3047L101.057 33.7967" stroke="white" strokeWidth="3" />
+      <path d="M72.2646 42.7871L86.3938 47.2823" stroke="white" strokeWidth="3" />
+      <path d="M74.8867 34.5469L98.4353 42.0388" stroke="white" strokeWidth="3" />
+      <path
+        d="M66.5798 30.1418L41.481 30.2006C33.5281 30.2193 27.0962 36.6815 27.1148 44.6343L27.172 69.0742C27.1907 77.0271 33.6529 83.459 41.6057 83.4404L66.7045 83.3816C74.6574 83.363 81.0894 76.9008 81.0707 68.9479L81.0135 44.5081C80.9949 36.5552 74.5327 30.1232 66.5798 30.1418Z"
+        fill="#F59E0B"
+      />
+      <path
+        d="M54 70.7969C61.732 70.7969 68 64.5289 68 56.7969C68 49.0649 61.732 42.7969 54 42.7969C46.268 42.7969 40 49.0649 40 56.7969C40 64.5289 46.268 70.7969 54 70.7969Z"
+        stroke="white"
+        strokeWidth="3.5"
+      />
+      <path d="M44 46.7969L64 66.7969" stroke="white" strokeWidth="3.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** DSH-style full-screen lightbox for inspecting original attached images. */
+export function AttachmentImageLightbox({
+  src,
+  alt,
+  onClose,
+}: {
+  src: string;
+  alt: string;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  return createPortal(
+    <div
+      className="vl-lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`原图预览：${alt}`}
+      onClick={onClose}
+    >
+      <button
+        type="button"
+        className="vl-lightbox-close"
+        aria-label="关闭原图预览"
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose();
+        }}
+      >
+        <X size={18} />
+      </button>
+      <img
+        className="vl-lightbox-img"
+        src={src}
+        alt={alt}
+        onClick={(e) => e.stopPropagation()}
+      />
+    </div>,
+    document.body
+  );
+}
+
+/** DSH horizontal attachment rail inside the composer card. */
+export function ComposerAttachmentRail({
+  attachments,
+  onRemove,
+}: {
+  attachments: PromptAttachment[];
+  onRemove: (id: string) => void;
+}) {
+  const railRef = useRef<HTMLDivElement | null>(null);
+  const countRef = useRef<number | null>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const [previewImg, setPreviewImg] = useState<{ src: string; alt: string } | null>(null);
+
+  const updateEdges = useCallback(() => {
+    const el = railRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 1;
+    const right = el.scrollLeft < el.scrollWidth - el.clientWidth - 1;
+    setEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+
+  useLayoutEffect(() => {
+    const grew = countRef.current !== null && attachments.length > countRef.current;
+    countRef.current = attachments.length;
+    const el = railRef.current;
+    if (!el) return;
+    if (grew) {
+      el.scrollLeft = el.scrollWidth - el.clientWidth;
+    }
+    updateEdges();
+  }, [attachments.length, updateEdges]);
+
+  useEffect(() => {
+    const el = railRef.current;
+    if (!el) return;
+    let disconnect = () => {};
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(updateEdges);
+      observer.observe(el);
+      disconnect = () => observer.disconnect();
+    }
+    const onWheel = (event: globalThis.WheelEvent) => {
+      if (event.deltaY === 0) return;
+      if (el.scrollWidth <= el.clientWidth + 1) return;
+      const scale =
+        event.deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? WHEEL_LINE_PX
+          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+            ? el.clientWidth
+            : 1;
+      event.preventDefault();
+      el.scrollBy({
+        left:
+          event.deltaX !== 0
+            ? event.deltaX * scale
+            : Math.sign(event.deltaY) * Math.min(Math.abs(event.deltaY) * scale, 60),
+        behavior: "auto",
+      });
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      disconnect();
+      el.removeEventListener("wheel", onWheel);
+    };
+  }, [updateEdges]);
+
+  const page = (direction: -1 | 1) => {
+    const el = railRef.current;
+    if (!el) return;
+    el.scrollBy({ left: direction * Math.max(el.clientWidth - 64, 200), behavior: pageBehavior() });
+  };
+
+  if (attachments.length === 0) return null;
+
+  return (
+    <>
+      <div className="vl-att-rail-wrap">
+        {edges.left && (
+          <button
+            type="button"
+            className="vl-att-arrow is-left"
+            aria-label="向左滚动附件"
+            onClick={() => page(-1)}
+          >
+            <ChevronLeft size={14} />
+          </button>
+        )}
+        <div
+          ref={railRef}
+          className={`vl-att-rail${edges.left ? " is-fade-left" : ""}${edges.right ? " is-fade-right" : ""}`}
+          role="group"
+          aria-label="待发送附件"
+          onScroll={updateEdges}
+        >
+          {attachments.map((att) => {
+            if (att.kind === "image" && att.dataBase64) {
+              const src = `data:${att.mimeType || "image/png"};base64,${att.dataBase64}`;
+              return (
+                <div className="vl-att-item vl-att-image-item" key={att.id}>
+                  <button
+                    type="button"
+                    className="vl-att-thumb"
+                    title={`${att.name} · 点击查看原图`}
+                    aria-label={`${att.name}，点击查看原图`}
+                    onClick={() => setPreviewImg({ src, alt: att.name })}
+                  >
+                    <img src={src} alt={att.name} />
+                  </button>
+                  <button
+                    type="button"
+                    className="vl-att-remove"
+                    aria-label={`移除图片 ${att.name}`}
+                    onClick={() => onRemove(att.id)}
+                  >
+                    <X size={11} strokeWidth={2.4} />
+                  </button>
+                </div>
+              );
+            }
+
+            const cat = attachmentCategory(att);
+            const displayTitle = att.isDirectory ? `${att.name}/` : att.name;
+            const tooltip = att.path || att.relativePath || att.name;
+            return (
+              <div
+                className="vl-att-item vl-att-file-card"
+                key={att.id}
+                title={tooltip}
+                data-att-category={cat}
+              >
+                <span className={`vl-att-file-icon is-${cat}`} aria-hidden="true">
+                  <AttachmentTypeGlyph attachment={att} size={18} />
+                </span>
+                <span className="vl-att-file-body">
+                  <span className="vl-att-file-name">{displayTitle}</span>
+                  <span className="vl-att-file-meta">{attachmentMetaText(att)}</span>
+                </span>
+                <button
+                  type="button"
+                  className="vl-att-remove"
+                  aria-label={`移除文件 ${att.name}`}
+                  onClick={() => onRemove(att.id)}
+                >
+                  <X size={11} strokeWidth={2.4} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        {edges.right && (
+          <button
+            type="button"
+            className="vl-att-arrow is-right"
+            aria-label="向右滚动附件"
+            onClick={() => page(1)}
+          >
+            <ChevronRight size={14} />
+          </button>
+        )}
+      </div>
+
+      {previewImg && (
+        <AttachmentImageLightbox
+          src={previewImg.src}
+          alt={previewImg.alt}
+          onClose={() => setPreviewImg(null)}
+        />
+      )}
+    </>
+  );
+}

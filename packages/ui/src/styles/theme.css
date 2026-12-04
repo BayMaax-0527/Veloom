@@ -56,6 +56,9 @@
   --vl-settings-card-stroke: var(--vl-border-l4);
   --vl-menu-fill: rgba(248, 249, 250, 0.94);
   --vl-mask: rgba(0, 0, 0, 0.24);
+  --vl-bg-mask-drop: rgba(255, 255, 255, 0.72);
+  --vl-button-contrast-fill: #323338;
+  --vl-label-inverted: #ffffff;
   --vl-input-major: #ffffff;
 
   /* Scrollbars */
@@ -220,6 +223,9 @@
   --vl-settings-card-stroke: var(--vl-border-l4);
   --vl-menu-fill: rgba(48, 49, 54, 0.94);
   --vl-mask: rgba(0, 0, 0, 0.50);
+  --vl-bg-mask-drop: rgba(39, 39, 48, 0.74);
+  --vl-button-contrast-fill: #f0f1f5;
+  --vl-label-inverted: #0f1115;
   --vl-input-major: #2c2c2e;
 
   --vl-scrollbar-thumb: #545557;
@@ -5282,35 +5288,446 @@ textarea {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 6px;
-  max-width: 78%;
+  gap: 8px;
+  max-width: min(82%, 560px);
 }
 
-.msg-user-att-chip {
+.msg-user-att-thumb {
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  overflow: hidden;
+  border: 0.5px solid var(--vl-border-l2);
+  border-radius: var(--vl-radius-lg, 16px);
+  background: var(--vl-hover);
+  cursor: zoom-in;
+  flex: none;
+  transition: transform 140ms ease, border-color 140ms ease;
+}
+
+.msg-user-att-thumb:hover {
+  border-color: var(--vl-border-l4);
+  transform: translateY(-1px);
+}
+
+.msg-user-att-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.msg-user-att-card {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border-radius: 8px;
-  border: 1px solid var(--vl-border);
-  background: var(--vl-surface);
-  color: var(--vl-ink-2);
-  font-size: 11.5px;
+  gap: 8px;
+  min-width: 0;
   max-width: 240px;
+  height: 50px;
+  padding: 0 11px;
+  border-radius: 14px;
+  border: 0.5px solid var(--vl-border-l2);
+  background: var(--vl-card-fill);
+  color: var(--vl-ink);
+  text-align: left;
+  box-sizing: border-box;
+  transition: background-color 140ms ease, border-color 140ms ease;
 }
 
-.msg-user-att-chip > span {
+.msg-user-att-card.is-clickable {
+  cursor: pointer;
+}
+
+.msg-user-att-card.is-clickable:hover {
+  background: var(--vl-card-fill-hover);
+  border-color: var(--vl-border-l3);
+}
+
+.msg-user-att-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+
+.msg-user-att-name {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--vl-ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.msg-user-att-img {
+.msg-user-att-meta {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--vl-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* =========================================================
+   DSH Full-Viewport DropOverlay, AttachmentRail & Lightbox
+   ========================================================= */
+.vl-drop-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background-color: var(--vl-bg-mask-drop);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  animation: vlDropMaskIn 160ms ease-out;
+}
+
+@keyframes vlDropMaskIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.vl-drop-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: -3%;
+  padding: 0 40px;
+  color: var(--vl-ink);
+  text-align: center;
+}
+
+.vl-drop-illustration {
+  width: 115px;
+  height: 84px;
+}
+
+.vl-drop-title {
+  margin-top: 16px;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 28px;
+  letter-spacing: -0.01em;
+  color: var(--vl-ink);
+}
+
+.vl-drop-desc {
+  margin-top: 10px;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--vl-muted);
+  white-space: pre-wrap;
+}
+
+.vl-composer-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(100%, 540px);
+  margin: 0 auto 8px;
+  padding: 6px 10px 6px 12px;
+  border-radius: 999px;
+  background: var(--vl-layer-2);
+  color: var(--vl-ink);
+  font-size: 12.5px;
+  line-height: 18px;
+  --vl-elevation-stroke-color: var(--vl-border-l3);
+  box-shadow: var(--vl-elevation-panel);
+  animation: vlDropMaskIn 140ms ease-out;
+}
+
+.vl-composer-toast > svg {
+  flex: none;
+  color: var(--vl-warn);
+}
+
+.vl-composer-toast-close {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--vl-muted);
+  background: transparent;
+  flex: none;
+}
+
+.vl-composer-toast-close:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+.vl-att-rail-wrap {
+  position: relative;
+  min-width: 0;
+  padding: 2px 2px 0;
+}
+
+.vl-att-rail {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+
+.vl-att-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.vl-att-rail.is-fade-left {
+  mask-image: linear-gradient(to right, transparent 0, #000 32px, #000 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 32px, #000 100%);
+}
+
+.vl-att-rail.is-fade-right {
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 32px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 32px), transparent 100%);
+}
+
+.vl-att-rail.is-fade-left.is-fade-right {
+  mask-image: linear-gradient(to right, transparent 0, #000 32px, #000 calc(100% - 32px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 32px, #000 calc(100% - 32px), transparent 100%);
+}
+
+.vl-att-item {
+  position: relative;
+  flex: none;
+  height: 64px;
+}
+
+.vl-att-image-item {
+  width: 64px;
+}
+
+.vl-att-thumb {
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  overflow: hidden;
+  border: 0.5px solid var(--vl-border-l2);
+  border-radius: var(--vl-radius-xl, 20px);
+  background: var(--vl-hover);
+  cursor: zoom-in;
+}
+
+.vl-att-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.vl-att-file-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  width: 240px;
+  height: 64px;
+  padding: 0 12px;
+  border: 0.5px solid var(--vl-border-l2);
+  border-radius: var(--vl-radius-lg, 16px);
+  background: var(--vl-card-fill);
+  box-sizing: border-box;
+  text-align: left;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.vl-att-file-card:hover {
+  background: var(--vl-card-fill-hover);
+  border-color: var(--vl-border-l3);
+}
+
+.vl-att-file-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
   width: 34px;
   height: 34px;
-  border-radius: 5px;
-  object-fit: cover;
-  border: 1px solid var(--vl-border);
+  border-radius: 10px;
+  background: var(--vl-accent-blue-soft);
+  color: var(--vl-accent-blue);
+}
+
+.vl-att-file-icon.is-folder {
+  background: var(--vl-warn-soft);
+  color: var(--vl-warn-label);
+}
+
+.vl-att-file-icon.is-sheet {
+  background: var(--vl-success-soft);
+  color: var(--vl-success-ink);
+}
+
+.vl-att-file-icon.is-pdf {
+  background: var(--vl-danger-soft);
+  color: var(--vl-danger);
+}
+
+.vl-att-file-icon.is-loom {
+  background: var(--vl-loom-decision-soft);
+  color: var(--vl-loom-decision);
+}
+
+.vl-att-file-icon.is-code,
+.vl-att-file-icon.is-mindmap {
+  background: var(--vl-loom-plan-soft);
+  color: var(--vl-loom-plan);
+}
+
+.vl-att-file-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.vl-att-file-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--vl-ink);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.vl-att-file-meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--vl-muted);
+  font-size: 12px;
+  line-height: 15px;
+}
+
+.vl-att-remove {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--vl-button-contrast-fill);
+  color: var(--vl-label-inverted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 180ms ease-in-out, transform 120ms ease;
+}
+
+.vl-att-remove:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .vl-att-item:hover .vl-att-remove {
+    opacity: 1;
+  }
+
+  .vl-att-file-card:hover .vl-att-file-name {
+    padding-right: 18px;
+  }
+}
+
+.vl-att-file-card:focus-within .vl-att-file-name {
+  padding-right: 18px;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .vl-att-remove {
+    opacity: 1;
+  }
+}
+
+.vl-att-arrow {
+  position: absolute;
+  top: 50%;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--vl-input-major);
+  color: var(--vl-ink-2);
+  --vl-elevation-stroke-color: var(--vl-border-l2);
+  box-shadow: var(--vl-elevation-panel);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.vl-att-arrow:hover {
+  background: var(--vl-hover-solid);
+  color: var(--vl-ink);
+}
+
+.vl-att-arrow.is-left {
+  left: 4px;
+}
+
+.vl-att-arrow.is-right {
+  right: 4px;
+}
+
+.vl-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: var(--vl-mask);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: vlDropMaskIn 150ms ease-out;
+}
+
+.vl-lightbox-close {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 0.5px solid var(--vl-border-l3);
+  background: var(--vl-layer-2);
+  color: var(--vl-ink);
+  cursor: pointer;
+}
+
+.vl-lightbox-close:hover {
+  background: var(--vl-hover-solid);
+}
+
+.vl-lightbox-img {
+  max-width: min(92vw, 1280px);
+  max-height: 88vh;
+  object-fit: contain;
+  border-radius: var(--vl-radius-lg, 16px);
+  box-shadow: var(--vl-elevation-prominent);
 }
 
 .msg-user-edit-box {
@@ -13751,9 +14168,22 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .composer-add { position: relative; }
 .composer-add-menu {
   position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 16;
-  display: grid; gap: 2px; padding: 5px; width: max-content; min-width: 184px;
+  display: grid; gap: 2px; padding: 5px; width: max-content; min-width: 208px;
   border: 0.5px solid var(--vl-border-l2);
-  border-radius: 12px; background: var(--vl-layer-2); box-shadow: var(--vl-elevation-prominent);
+  border-radius: 14px; background: var(--vl-layer-2); box-shadow: var(--vl-elevation-prominent);
+}
+.composer-add-section {
+  padding: 5px 9px 3px;
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  color: var(--vl-muted);
+  user-select: none;
+}
+.composer-add-section:not(:first-child) {
+  margin-top: 3px;
+  padding-top: 7px;
+  border-top: 0.5px solid var(--vl-border-l2);
 }
 .composer-add-menu button {
   display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 7px;

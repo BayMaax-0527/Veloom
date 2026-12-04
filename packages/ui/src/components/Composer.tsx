@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   ArrowUp,
   AtSign,
   Check,
@@ -7,8 +8,8 @@ import {
   FileText,
   FolderOpen,
   GitBranch,
-  ImagePlus,
   Layers,
+  Paperclip,
   Plus,
   Search,
   Slash,
@@ -28,11 +29,16 @@ import type {
   ProviderInfo,
   SkillInfo,
 } from "../../../shared/src/types.js";
+import { ChatDropOverlay, ComposerAttachmentRail, installDocumentDropEvents } from "./ChatAttachments.js";
 import { EnginePicker } from "./EnginePicker.js";
+
+const MAX_IMAGES_PER_MESSAGE = 10;
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
 interface ComposerProps {
   variant?: "hero" | "docked";
   showContextBar?: boolean;
+  acceptDocumentDrop?: boolean;
   value: string;
   onChange: (value: string) => void;
   attachments: PromptAttachment[];
@@ -136,6 +142,7 @@ function detectSlashTrigger(text: string, caretPos: number): { query: string } |
 export function Composer({
   variant = "docked",
   showContextBar = false,
+  acceptDocumentDrop = true,
   value,
   onChange,
   attachments,
@@ -174,6 +181,11 @@ export function Composer({
   const [highlightIdx, setHighlightIdx] = useState(0);
   const [popoverDismissed, setPopoverDismissed] = useState(false);
   const [dragActive, setDragActive] = useState(false);
+  const [toast, setToast] = useState<{ seq: number; text: string } | null>(null);
+  const toastSeqRef = useRef(0);
+  const toastTimerRef = useRef<number | null>(null);
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
   const [addOpen, setAddOpen] = useState(false);
   const addRef = useRef<HTMLDivElement>(null);
   const [refMenuOpen, setRefMenuOpen] = useState(false);
@@ -335,7 +347,7 @@ export function Composer({
   }, [atTrigger, allLoomCandidates, allFileCandidates]);
 
   const refAttachments = useMemo(
-    () => attachments.filter((a) => a.kind === "file" || a.kind === "loom_note"),
+    () => attachments.filter((a) => !a.isExternal && (a.kind === "file" || a.kind === "loom_note")),
     [attachments]
   );
 
@@ -388,7 +400,7 @@ export function Composer({
   }
 
   function handleClearReferences() {
-    onChangeAttachments(attachments.filter((a) => a.kind === "image"));
+    onChangeAttachments(attachments.filter((a) => a.kind === "image" || Boolean(a.isExternal)));
   }
 
   const slashOptions = useMemo<SlashOption[]>(() => {
@@ -432,17 +444,137 @@ export function Composer({
     setHighlightIdx(0);
   }, [activePopoverMode, atTrigger?.query, slashTrigger?.query]);
 
-  async function addImageFiles(files: FileList | File[]) {
-    const arr = Array.from(files);
-    const added: PromptAttachment[] = [];
-    for (const file of arr) {
-      const att = await readFileAsImageAttachment(file);
-      if (att) added.push(att);
+  const showToast = useCallback((text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    toastSeqRef.current += 1;
+    setToast({ seq: toastSeqRef.current, text: clean });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 4200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const canAcceptDrop = Boolean(projectRoot) && !isStreaming && !sending;
+
+  const mergeIncomingAttachments = useCallback(
+    (incoming: PromptAttachment[], warnings: string[] = []) => {
+      const current = attachmentsRef.current;
+      const existingImages = current.filter((a) => a.kind === "image").length;
+      let nextImages = existingImages;
+      const existingPaths = new Set(
+        current
+          .filter((a) => a.kind !== "image" && a.path)
+          .map((a) => `${a.kind}:${a.path}`)
+      );
+
+      const added: PromptAttachment[] = [];
+      const extraWarnings = [...warnings];
+
+      for (const att of incoming) {
+        if (att.kind === "image") {
+          if (nextImages >= MAX_IMAGES_PER_MESSAGE) {
+            extraWarnings.push(`一条消息最多添加 ${MAX_IMAGES_PER_MESSAGE} 张图片`);
+            continue;
+          }
+          nextImages += 1;
+          added.push(att);
+        } else {
+          const key = att.path ? `${att.kind}:${att.path}` : att.id;
+          if (existingPaths.has(key)) continue;
+          existingPaths.add(key);
+          added.push(att);
+        }
+      }
+
+      if (added.length > 0) {
+        onChangeAttachments([...current, ...added]);
+        requestAnimationFrame(() => textareaRef.current?.focus());
+      }
+      if (extraWarnings.length > 0) {
+        showToast(extraWarnings[0]);
+      }
+    },
+    [onChangeAttachments, showToast]
+  );
+
+  const intakeFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const arr = Array.from(files ?? []);
+      if (arr.length === 0) return;
+      if (!canAcceptDrop) {
+        showToast("当前无法添加文件或图片");
+        return;
+      }
+
+      if (typeof window.veloom?.files?.resolveDroppedFiles === "function") {
+        try {
+          const res = await window.veloom.files.resolveDroppedFiles(arr, projectRoot);
+          mergeIncomingAttachments(res.attachments ?? [], res.warnings ?? []);
+          return;
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : "添加文件失败，请重试");
+          return;
+        }
+      }
+
+      // Fallback when running outside Electron preload
+      const added: PromptAttachment[] = [];
+      const warnings: string[] = [];
+      for (const file of arr) {
+        if (file.type.startsWith("image/")) {
+          if (file.size > MAX_IMAGE_BYTES) {
+            warnings.push(`图片 ${file.name} 超过 15 MB`);
+            continue;
+          }
+          const att = await readFileAsImageAttachment(file);
+          if (att) added.push(att);
+        } else {
+          warnings.push(`无法获取「${file.name || "文件"}」的本地路径`);
+        }
+      }
+      mergeIncomingAttachments(added, warnings);
+    },
+    [canAcceptDrop, mergeIncomingAttachments, projectRoot, showToast]
+  );
+
+  const handlePickLocalFiles = useCallback(async () => {
+    if (!canAcceptDrop) {
+      showToast("当前无法添加文件或图片");
+      return;
     }
-    if (added.length > 0) {
-      onChangeAttachments([...attachments, ...added]);
+    if (typeof window.veloom?.files?.pickLocalAttachments === "function") {
+      try {
+        const res = await window.veloom.files.pickLocalAttachments(projectRoot);
+        if (res && (res.attachments.length > 0 || res.warnings.length > 0)) {
+          mergeIncomingAttachments(res.attachments, res.warnings);
+        }
+        return;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "选择本地文件失败");
+        return;
+      }
     }
-  }
+    fileInputRef.current?.click();
+  }, [canAcceptDrop, mergeIncomingAttachments, projectRoot, showToast]);
+
+  useEffect(() => {
+    return installDocumentDropEvents({
+      enabled: acceptDocumentDrop,
+      canAcceptDrop,
+      onDropFiles: (files) => {
+        void intakeFiles(files);
+      },
+      setDragActive,
+    });
+  }, [acceptDocumentDrop, canAcceptDrop, intakeFiles]);
 
   function handleSelectMention(opt: MentionOption) {
     if (!atTrigger) return;
@@ -558,26 +690,31 @@ export function Composer({
 
   function handlePaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
     const items = e.clipboardData?.items;
-    if (!items) return;
-    const imgFiles: File[] = [];
-    for (let i = 0; i < items.length; i += 1) {
-      const item = items[i];
-      if (item.kind === "file" && item.type.startsWith("image/")) {
-        const f = item.getAsFile();
-        if (f) imgFiles.push(f);
+    const files: File[] = [];
+    if (items && items.length > 0) {
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        if (item.kind === "file") {
+          const f = item.getAsFile();
+          if (f) files.push(f);
+        }
       }
+    } else if (e.clipboardData?.files && e.clipboardData.files.length > 0) {
+      files.push(...Array.from(e.clipboardData.files));
     }
-    if (imgFiles.length > 0) {
+    if (files.length > 0) {
       e.preventDefault();
-      void addImageFiles(imgFiles);
+      void intakeFiles(files);
     }
   }
 
-  function handleDrop(e: React.DragEvent<HTMLDivElement>) {
+  function handleBoxDrop(e: React.DragEvent<HTMLDivElement>) {
+    if (acceptDocumentDrop) return;
+    if (!Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
     e.preventDefault();
     setDragActive(false);
     if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-      void addImageFiles(e.dataTransfer.files);
+      void intakeFiles(e.dataTransfer.files);
     }
   }
 
@@ -802,17 +939,43 @@ export function Composer({
         </div>
       )}
 
+      {dragActive && acceptDocumentDrop && (
+        <ChatDropOverlay
+          disabled={!canAcceptDrop}
+          title={canAcceptDrop ? "文件或图片拖动到此处即可添加" : "当前无法添加文件或图片"}
+          desc={`支持任意本地文件、文件夹及图片；图片最多 ${MAX_IMAGES_PER_MESSAGE} 张，单张不超过 15 MB`}
+        />
+      )}
+
+      {toast && (
+        <div className="vl-composer-toast" role="alert" key={toast.seq}>
+          <AlertCircle size={14} />
+          <span>{toast.text}</span>
+          <button
+            type="button"
+            className="vl-composer-toast-close"
+            aria-label="关闭提示"
+            onClick={() => setToast(null)}
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
+
       <div
-        className={`composer-box ${dragActive ? "drag-active" : ""}`}
+        className={`composer-box ${!acceptDocumentDrop && dragActive ? "drag-active" : ""}`}
         onDragOver={(e) => {
+          if (acceptDocumentDrop) return;
+          if (!Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
           e.preventDefault();
           if (!dragActive) setDragActive(true);
         }}
         onDragLeave={(e) => {
+          if (acceptDocumentDrop) return;
           if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
           setDragActive(false);
         }}
-        onDrop={handleDrop}
+        onDrop={handleBoxDrop}
       >
         {activePopoverMode && (
           <div className="composer-popover" role="listbox">
@@ -884,36 +1047,10 @@ export function Composer({
           </div>
         )}
 
-        {attachments.length > 0 && (
-          <div className="composer-attachments">
-            {attachments.map((att) => (
-              <div className={`composer-chip kind-${att.kind}`} key={att.id}>
-                {att.kind === "image" && att.dataBase64 ? (
-                  <img
-                    className="composer-chip-thumb"
-                    src={`data:${att.mimeType || "image/png"};base64,${att.dataBase64}`}
-                    alt={att.name}
-                  />
-                ) : att.kind === "loom_note" ? (
-                  <Layers size={12} />
-                ) : (
-                  <FileText size={12} />
-                )}
-                <span className="composer-chip-name" title={att.relativePath || att.name}>
-                  {att.name}
-                </span>
-                <button
-                  type="button"
-                  className="composer-chip-remove"
-                  aria-label="移除附件"
-                  onClick={() => onChangeAttachments(attachments.filter((a) => a.id !== att.id))}
-                >
-                  <X size={11} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+        <ComposerAttachmentRail
+          attachments={attachments}
+          onRemove={(id) => onChangeAttachments(attachments.filter((a) => a.id !== id))}
+        />
 
         <textarea
           ref={textareaRef}
@@ -936,12 +1073,11 @@ export function Composer({
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*"
           multiple
           hidden
           onChange={(e) => {
             if (e.target.files && e.target.files.length > 0) {
-              void addImageFiles(e.target.files);
+              void intakeFiles(e.target.files);
             }
             e.target.value = "";
           }}
@@ -953,8 +1089,8 @@ export function Composer({
               <button
                 type="button"
                 className="composer-tool-btn is-primary-add"
-                title="添加图片、引用文件或技能"
-                aria-label="添加图片、引用文件或技能"
+                title="添加文件或调用指令"
+                aria-label="添加文件或调用指令"
                 aria-haspopup="menu"
                 aria-expanded={addOpen}
                 disabled={!projectRoot || isStreaming}
@@ -967,17 +1103,19 @@ export function Composer({
               </button>
               {addOpen && (
                 <div className="composer-add-menu" role="menu" aria-label="添加内容">
+                  <div className="composer-add-section">添加</div>
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => {
                       setAddOpen(false);
-                      fileInputRef.current?.click();
+                      void handlePickLocalFiles();
                     }}
                   >
-                    <ImagePlus size={14} />
-                    <span>添加图片</span>
+                    <Paperclip size={14} />
+                    <span>添加本地文件或图片</span>
                   </button>
+                  <div className="composer-add-section">快捷入口</div>
                   <button
                     type="button"
                     role="menuitem"
@@ -987,7 +1125,7 @@ export function Composer({
                     }}
                   >
                     <AtSign size={14} />
-                    <span>引用文件或脉络</span>
+                    <span>引用空间文件或脉络</span>
                     <kbd>@</kbd>
                   </button>
                   <button
@@ -1022,7 +1160,7 @@ export function Composer({
                 <span>脉络引用</span>
               </button>
             )}
-            {dragActive && <span className="composer-path">松开鼠标以附加图片</span>}
+            {!acceptDocumentDrop && dragActive && <span className="composer-path">松开鼠标以添加文件</span>}
           </div>
 
           <div className="composer-controls-right">

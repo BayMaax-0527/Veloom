@@ -56,6 +56,7 @@ import {
 } from "./loom-runner.js";
 import { collectOptedInExternalSources } from "./loom-external-sense.js";
 import { registerLoom2Ipc } from "./loom-ipc.js";
+import { formatFileAttachmentPromptRef, inspectHostPathsForChat } from "./chat-attachments.js";
 import {
   discardGitFile,
   getGitDiff,
@@ -154,6 +155,7 @@ const currentDir = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(currentDir, "../..");
 const canvasRuntimeId = randomUUID();
 const selectedExternalPaths = new Set<string>();
+const authorizedChatLocalPaths = new Set<string>();
 const dataDir = join(app.getPath("userData"), "veloom-data");
 const canvasRuntimeDir = join(dataDir, "canvas-runs", canvasRuntimeId);
 const dbPath = join(dataDir, "veloom.sqlite");
@@ -888,22 +890,13 @@ async function buildPromptBlocks(params: {
         data: att.dataBase64,
       });
     } else if (att.kind === "file" && att.path) {
-      let snippet = "";
-      try {
-        const safePath = await assertInsideProject(att.path, params.projectRoot);
-        const ext = extname(safePath).toLowerCase();
-        const textExts = new Set([".md", ".markdown", ".txt", ".json", ".ts", ".tsx", ".js", ".jsx", ".css", ".html", ".csv", ".yaml", ".yml", ".vmap"]);
-        if (textExts.has(ext)) {
-          const raw = await readFile(safePath, "utf8");
-          snippet = raw.length > 5000 ? `${raw.slice(0, 5000)}\n…（已截断）` : raw;
-        }
-      } catch {
-        snippet = "";
-      }
       refLines.push(
-        snippet
-          ? `[引用空间文件: ${att.relativePath || att.name} (${att.path})]\n\`\`\`\n${snippet}\n\`\`\``
-          : `[引用空间文件: ${att.relativePath || att.name} (${att.path})]`
+        await formatFileAttachmentPromptRef({
+          attachment: att,
+          projectRoot: params.projectRoot,
+          authorizedLocalPaths: authorizedChatLocalPaths,
+          assertInsideProject,
+        })
       );
     } else if (att.kind === "loom_note") {
       let snippet = att.previewText ?? "";
@@ -1853,9 +1846,18 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle("veloom:files:revealInFinder", async (_e, targetPath: string, projectRoot: string) => {
-    const safeTarget = await assertInsideProject(targetPath, projectRoot);
-    shell.showItemInFolder(safeTarget);
-    return { ok: true };
+    try {
+      const safeTarget = await assertInsideProject(targetPath, projectRoot);
+      shell.showItemInFolder(safeTarget);
+      return { ok: true };
+    } catch {
+      const real = await realpath(targetPath);
+      if (!authorizedChatLocalPaths.has(real)) {
+        throw new Error("目标路径不在当前项目或已授权本地附件范围内");
+      }
+      shell.showItemInFolder(real);
+      return { ok: true };
+    }
   });
 
   ipcMain.handle("veloom:files:openExternalUrl", async (_e, rawUrl: string) => {
@@ -2000,6 +2002,37 @@ function registerIpcHandlers(): void {
     const paths = await Promise.all(result.filePaths.map((path) => realpath(path)));
     for (const path of paths) selectedExternalPaths.add(path);
     return paths;
+  });
+
+  ipcMain.handle("veloom:files:pickLocalAttachments", async (_e, projectRoot?: string | null) => {
+    const properties: Array<"openFile" | "openDirectory" | "multiSelections"> =
+      process.platform === "darwin"
+        ? ["openFile", "openDirectory", "multiSelections"]
+        : ["openFile", "multiSelections"];
+    const result = await dialog.showOpenDialog({
+      title: "添加本地文件或图片",
+      properties,
+    });
+    if (result.canceled || result.filePaths.length === 0) {
+      return { attachments: [], warnings: [] };
+    }
+    return inspectHostPathsForChat({
+      rawPaths: result.filePaths,
+      projectRoot: projectRoot ?? null,
+      authorizedLocalPaths: authorizedChatLocalPaths,
+    });
+  });
+
+  ipcMain.handle("veloom:files:inspectLocalPaths", async (_e, rawPaths: string[], projectRoot?: string | null) => {
+    if (!Array.isArray(rawPaths) || rawPaths.length === 0) {
+      return { attachments: [], warnings: [] };
+    }
+    const bounded = rawPaths.filter((p): p is string => typeof p === "string" && p.trim().length > 0).slice(0, 50);
+    return inspectHostPathsForChat({
+      rawPaths: bounded,
+      projectRoot: projectRoot ?? null,
+      authorizedLocalPaths: authorizedChatLocalPaths,
+    });
   });
 
   ipcMain.handle(
@@ -3782,6 +3815,7 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: false,
       webviewTag: true,
+      navigateOnDragDrop: false,
     },
   });
 

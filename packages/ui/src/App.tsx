@@ -63,6 +63,12 @@ import type {
   UsageInfo,
 } from "../../shared/src/types.js";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette.js";
+import {
+  AttachmentImageLightbox,
+  AttachmentTypeGlyph,
+  attachmentCategory,
+  attachmentMetaText,
+} from "./components/ChatAttachments.js";
 import { Composer } from "./components/Composer.js";
 import { ConfirmDialogHost, confirmAction } from "./components/ConfirmDialog.js";
 import { ConversationSidebar } from "./components/ConversationSidebar.js";
@@ -263,6 +269,7 @@ export function App() {
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
   const [quickInput, setQuickInput] = useState("");
+  const [previewMessageImage, setPreviewMessageImage] = useState<{ src: string; alt: string } | null>(null);
   const [quickAttachments, setQuickAttachments] = useState<PromptAttachment[]>([]);
   const [quickSources, setQuickSources] = useState<Array<{ label: string; text: string; reference?: PromptAttachment }>>([]);
   const composerByProject = useRef(new Map<string, { input: string; attachments: PromptAttachment[]; quickInput: string; quickAttachments: PromptAttachment[]; quickSources: typeof quickSources }>());
@@ -1974,6 +1981,7 @@ export function App() {
       <Composer
         variant={hero ? "hero" : "docked"}
         showContextBar={!inline}
+        acceptDocumentDrop={inline ? quickVisible && !settingsOpen : navTab === "chat" && !settingsOpen}
         value={inline ? quickInput : input}
         onChange={inline ? setQuickInput : setInput}
         attachments={inline ? quickAttachments : attachments}
@@ -2127,22 +2135,66 @@ export function App() {
                       <>
                         {m.attachments && m.attachments.length > 0 && (
                           <div className="msg-user-attachments">
-                            {m.attachments.map((att) => (
-                              <div className="msg-user-att-chip" key={att.id}>
-                                {att.kind === "image" && att.dataBase64 ? (
-                                  <img
-                                    className="msg-user-att-img"
-                                    src={`data:${att.mimeType || "image/png"};base64,${att.dataBase64}`}
-                                    alt={att.name}
-                                  />
-                                ) : att.kind === "loom_note" ? (
-                                  <Layers size={12} />
-                                ) : (
-                                  <FileText size={12} />
-                                )}
-                                <span>{att.name}</span>
-                              </div>
-                            ))}
+                            {m.attachments.map((att) => {
+                              if (att.kind === "image" && att.dataBase64) {
+                                const src = `data:${att.mimeType || "image/png"};base64,${att.dataBase64}`;
+                                return (
+                                  <button
+                                    type="button"
+                                    className="msg-user-att-thumb"
+                                    key={att.id}
+                                    title={`${att.name} · 点击查看原图`}
+                                    aria-label={`${att.name}，点击查看原图`}
+                                    onClick={() => setPreviewMessageImage({ src, alt: att.name })}
+                                  >
+                                    <img src={src} alt={att.name} />
+                                  </button>
+                                );
+                              }
+                              const cat = attachmentCategory(att);
+                              const displayTitle = att.isDirectory ? `${att.name}/` : att.name;
+                              const meta = attachmentMetaText(att);
+                              const canOpen = Boolean(att.path && activeProject);
+                              const handleOpenAtt = () => {
+                                if (!att.path || !activeProject) return;
+                                if (att.isExternal || att.isDirectory) {
+                                  void window.veloom.files.revealInFinder(att.path, activeProject.path).catch(() => {});
+                                } else {
+                                  handleOpenLocalFile(att.path);
+                                }
+                              };
+                              return canOpen ? (
+                                <button
+                                  type="button"
+                                  className="msg-user-att-card is-clickable"
+                                  key={att.id}
+                                  title={att.path || att.relativePath || att.name}
+                                  onClick={handleOpenAtt}
+                                >
+                                  <span className={`vl-att-file-icon is-${cat}`} aria-hidden="true">
+                                    <AttachmentTypeGlyph attachment={att} size={15} />
+                                  </span>
+                                  <span className="msg-user-att-body">
+                                    <span className="msg-user-att-name">{displayTitle}</span>
+                                    <span className="msg-user-att-meta">{meta}</span>
+                                  </span>
+                                </button>
+                              ) : (
+                                <div
+                                  className="msg-user-att-card"
+                                  key={att.id}
+                                  title={att.path || att.relativePath || att.name}
+                                >
+                                  <span className={`vl-att-file-icon is-${cat}`} aria-hidden="true">
+                                    <AttachmentTypeGlyph attachment={att} size={15} />
+                                  </span>
+                                  <span className="msg-user-att-body">
+                                    <span className="msg-user-att-name">{displayTitle}</span>
+                                    <span className="msg-user-att-meta">{meta}</span>
+                                  </span>
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                         {m.content && <div className="msg-bubble-user">{m.content}</div>}
@@ -3121,6 +3173,14 @@ export function App() {
       />
 
       <ConfirmDialogHost />
+
+      {previewMessageImage && (
+        <AttachmentImageLightbox
+          src={previewMessageImage.src}
+          alt={previewMessageImage.alt}
+          onClose={() => setPreviewMessageImage(null)}
+        />
+      )}
     </div>
   );
 }

@@ -182,8 +182,16 @@ export interface PromptAttachment {
   path?: string;
   relativePath?: string;
   mimeType?: string;
+  size?: number;
+  isDirectory?: boolean;
+  isExternal?: boolean;
   dataBase64?: string;
   previewText?: string;
+}
+
+export interface LocalAttachmentIntakeResult {
+  attachments: PromptAttachment[];
+  warnings: string[];
 }
 
 export interface AvailableCommandItem {
@@ -1112,6 +1120,8 @@ export interface VeloomApi {
     resolveDraft: (params: DraftResolutionInput) => Promise<DraftResolution>;
     rejectDraft: (draftId: string, projectRoot: string) => Promise<DraftResolution>;
     pickExternalPaths: () => Promise<string[]>;
+    pickLocalAttachments: (projectRoot?: string | null) => Promise<LocalAttachmentIntakeResult>;
+    resolveDroppedFiles: (files: File[], projectRoot?: string | null) => Promise<LocalAttachmentIntakeResult>;
     searchContent: (
       projectRoot: string,
       query: string,
