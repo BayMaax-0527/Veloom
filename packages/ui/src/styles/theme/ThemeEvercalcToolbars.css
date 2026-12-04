@@ -1,0 +1,781 @@
+/* ── 4. Management Page Capsule Toolbars & Airy Tables (CatalogToolbar + ProjectAssets) ── */
+.vl-management-page {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--vl-ink);
+}
+
+.vl-catalog-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  min-height: var(--vl-capsule-height);
+  gap: 8px var(--vl-capsule-gap);
+  padding: 14px 20px 10px;
+  background: var(--vl-bg);
+  position: sticky;
+  top: 0;
+  z-index: 12;
+}
+
+.vl-catalog-start,
+.vl-catalog-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--vl-capsule-gap);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.vl-catalog-start {
+  flex: 1 1 auto;
+}
+
+.vl-catalog-actions {
+  margin-inline-start: auto;
+  flex: none;
+}
+
+.vl-capsule-pill,
+.vl-capsule-search,
+.vl-capsule-view {
+  height: var(--vl-capsule-height);
+  border-radius: var(--vl-capsule-radius);
+  corner-shape: round;
+  box-sizing: border-box;
+}
+
+.vl-capsule-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 var(--vl-capsule-inset);
+  font-size: var(--vl-capsule-font-size);
+  line-height: var(--vl-capsule-line-height);
+  font-weight: 400;
+  white-space: nowrap;
+  color: var(--vl-ink);
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.vl-capsule-pill > svg {
+  flex: none;
+}
+
+.vl-capsule-neutral,
+.vl-capsule-identity,
+.vl-capsule-view,
+.vl-capsule-search {
+  background: var(--vl-capsule-bg);
+  border: 0.5px solid var(--vl-capsule-stroke);
+  filter: var(--vl-capsule-filter);
+}
+
+.vl-capsule-identity {
+  min-width: 0;
+  flex: 0 1 auto;
+  justify-content: flex-start;
+  overflow: hidden;
+  max-width: 420px;
+  padding-inline: 14px;
+  margin: 0;
+  font-size: var(--vl-capsule-font-size);
+  line-height: var(--vl-capsule-line-height);
+  font-weight: 500;
+}
+
+.vl-capsule-identity:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.vl-capsule-identity > svg {
+  color: var(--vl-icon);
+}
+
+.vl-capsule-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+  color: var(--vl-ink);
+}
+
+.vl-capsule-count {
+  flex: none;
+  color: var(--vl-ink-2);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.vl-capsule-identity .vl-capsule-count {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-capsule-neutral:hover:not(:disabled),
+button.vl-capsule-identity:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--vl-capsule-bg), var(--vl-ink) 5%);
+}
+
+.vl-capsule-neutral.is-active {
+  background: var(--vl-nav-active);
+  color: var(--vl-ink);
+}
+
+.vl-capsule-primary {
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+  border: 0;
+  padding-inline: 15px;
+  font-weight: 500;
+  filter: var(--vl-capsule-filter);
+}
+
+.vl-capsule-primary:hover:not(:disabled) {
+  background: var(--primary-bg-hover);
+}
+
+.vl-capsule-icon {
+  width: var(--vl-capsule-height);
+  min-width: var(--vl-capsule-height);
+  padding: 0;
+  border-radius: 50%;
+  corner-shape: round;
+  color: var(--vl-icon-active);
+}
+
+.vl-capsule-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 190px;
+  padding: 0 12px;
+}
+
+.vl-capsule-search:focus-within {
+  border-color: var(--vl-accent-blue);
+}
+
+.vl-capsule-search-icon {
+  flex: none;
+  color: var(--vl-muted);
+}
+
+.vl-capsule-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--vl-ink);
+}
+
+.vl-capsule-search input::placeholder {
+  color: var(--vl-muted);
+}
+
+.vl-capsule-search-clear {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  corner-shape: round;
+  color: var(--vl-muted);
+  flex: none;
+}
+
+.vl-capsule-search-clear:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+.vl-capsule-view {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+}
+
+.vl-capsule-view-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  corner-shape: round;
+  color: var(--vl-icon);
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.vl-capsule-view-btn:hover {
+  color: var(--vl-icon-active);
+}
+
+.vl-capsule-view-btn[aria-pressed="true"] {
+  background: var(--vl-hover);
+  color: var(--vl-icon-active);
+}
+
+.vl-capsule-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 14px;
+  corner-shape: round;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--vl-ink-2);
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.vl-capsule-tab:hover {
+  color: var(--vl-ink);
+}
+
+.vl-capsule-tab[aria-pressed="true"],
+.vl-capsule-tab[aria-selected="true"] {
+  background: var(--vl-hover-solid);
+  color: var(--vl-ink);
+  font-weight: 500;
+}
+
+.loom-dir-capsule {
+  max-width: 280px;
+  color: var(--vl-ink-2);
+  font-size: 12px;
+}
+
+.loom-dir-capsule-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+/* Airy Space Asset Table (1:1 evercalc-next ProjectAssets.css) */
+.space-list-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 20px 28px;
+}
+
+.space-table {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 620px;
+}
+
+.space-table-columns,
+.space-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 2.3fr) minmax(80px, 0.7fr) minmax(112px, 0.9fr) 84px 168px;
+  column-gap: 16px;
+  align-items: center;
+  border-bottom: 0.5px solid var(--vl-border-l1);
+}
+
+.space-table-columns {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 10px 12px;
+  background: var(--vl-layer-1);
+  color: var(--vl-ink-2);
+  font-size: 12px;
+  line-height: 18px;
+  border-start-start-radius: var(--vl-radius-md);
+  border-start-end-radius: var(--vl-radius-md);
+}
+
+.space-col-actions {
+  text-align: right;
+  padding-inline-end: 6px;
+}
+
+.space-row {
+  min-height: 56px;
+  padding: 4px 12px;
+  border-radius: 0;
+  background: transparent;
+  transition: background 100ms ease;
+}
+
+.space-row:hover {
+  background: var(--vl-hover);
+}
+
+.space-row-cell-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.space-row-open {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  text-align: left;
+  color: var(--vl-ink);
+}
+
+.space-row-icon {
+  display: inline-flex;
+  color: var(--vl-icon);
+  flex-shrink: 0;
+}
+
+.space-row-titles {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.space-row-name {
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--vl-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.space-row-rel {
+  font-size: 12px;
+  line-height: 18px;
+  font-family: var(--mono);
+  color: var(--vl-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.space-row-type {
+  margin-left: 0;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--vl-ink-2);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.space-row-mtime,
+.space-row-size {
+  width: auto;
+  text-align: left;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--vl-ink-2);
+  font-variant-numeric: tabular-nums;
+  font-family: var(--sans);
+}
+
+.space-row-actions {
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.space-grid {
+  padding: 12px 0 24px;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+}
+
+.space-grid-card {
+  border-radius: var(--vl-radius-xl);
+  border: 0.5px solid var(--vl-settings-card-stroke);
+  background: var(--vl-settings-card-fill);
+}
+
+/* ── 5. Editor Page Capsule Toolbars (MindMap, MarkdownEditor, Right Preview) ── */
+.space-editor-page .space-canvas-host {
+  padding: 0 16px 14px;
+}
+
+/* MindMap Canvas Toolbar -> 1:1 08-mindmap-canvas.png floating 36px capsules */
+.mm-toolbar {
+  padding: 6px 4px 10px;
+  border-bottom: 0;
+  background: transparent;
+  gap: 8px;
+}
+
+.mm-toolbar-left,
+.mm-toolbar-right {
+  gap: 8px;
+}
+
+.mm-btn-group {
+  height: var(--vl-capsule-height);
+  padding: 3px 4px;
+  gap: 2px;
+  border-radius: var(--vl-capsule-radius);
+  corner-shape: round;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-capsule-bg);
+  filter: var(--vl-capsule-filter);
+}
+
+.mm-ico-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 999px;
+  corner-shape: round;
+  color: var(--vl-icon);
+}
+
+.mm-ico-btn:hover:not(:disabled) {
+  background: var(--vl-hover);
+  color: var(--vl-icon-active);
+}
+
+.mm-pill-btn {
+  height: var(--vl-capsule-height);
+  padding: 0 13px;
+  border-radius: var(--vl-capsule-radius);
+  corner-shape: round;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-capsule-bg);
+  filter: var(--vl-capsule-filter);
+  font-size: 13.5px;
+  line-height: 22px;
+  color: var(--vl-ink);
+}
+
+.mm-pill-btn:hover:not(:disabled),
+.mm-pill-btn.open {
+  background: color-mix(in srgb, var(--vl-capsule-bg), var(--vl-ink) 5%);
+  border-color: var(--vl-capsule-stroke);
+}
+
+.mm-toolbar-right .btn-primary.mm-tool-btn {
+  height: var(--vl-capsule-height);
+  padding: 0 16px;
+  border-radius: var(--vl-capsule-radius);
+  corner-shape: round;
+  font-size: 13.5px;
+  font-weight: 500;
+  filter: var(--vl-capsule-filter);
+}
+
+.mm-canvas {
+  border: 0.5px solid var(--vl-border-l3);
+  border-radius: var(--vl-radius-md);
+  overflow: hidden;
+}
+
+.mm-menu-pop {
+  border: 0;
+  --vl-elevation-stroke-color: var(--vl-border-l1);
+  border-radius: var(--vl-radius-lg);
+  background: var(--vl-menu-fill);
+  backdrop-filter: blur(40px) saturate(150%);
+  box-shadow: var(--vl-elevation-prominent);
+  padding: 4px;
+}
+
+.mm-menu-item {
+  border-radius: var(--vl-radius-md);
+  min-height: 32px;
+}
+
+/* Markdown Editor Toolbar -> floating capsule strip matching DocumentEditor.css */
+.mde-toolbar {
+  padding: 8px 16px 10px;
+  border-bottom: 0;
+  background: var(--vl-bg);
+  gap: 8px;
+}
+
+.mde-mode-group {
+  height: var(--vl-capsule-height);
+  padding: 3px;
+  gap: 2px;
+  border-radius: var(--vl-capsule-radius);
+  corner-shape: round;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-capsule-bg);
+  filter: var(--vl-capsule-filter);
+}
+
+.mde-mode-btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 14px;
+  corner-shape: round;
+  font-size: 12.5px;
+  color: var(--vl-ink-2);
+}
+
+.mde-mode-btn.active {
+  background: var(--vl-nav-active);
+  color: var(--vl-ink);
+  font-weight: 500;
+  box-shadow: none;
+}
+
+.mde-toolbar-right {
+  gap: 6px;
+}
+
+.mde-toolbar-right > .icon-btn-sm,
+.mde-toolbar-right .vl-md-export-wrap > .icon-btn-sm {
+  width: var(--vl-capsule-height);
+  height: var(--vl-capsule-height);
+  border-radius: 50%;
+  corner-shape: round;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-capsule-bg);
+  filter: var(--vl-capsule-filter);
+}
+
+.mde-toolbar-right > .icon-btn-sm:hover,
+.mde-toolbar-right .vl-md-export-wrap > .icon-btn-sm:hover {
+  background: color-mix(in srgb, var(--vl-capsule-bg), var(--vl-ink) 5%);
+}
+
+.mde-toolbar-right > .btn-primary.mm-tool-btn,
+.mde-toolbar-right > .btn-ghost.mm-tool-btn {
+  height: var(--vl-capsule-height);
+  padding: 0 14px;
+  border-radius: var(--vl-capsule-radius);
+  corner-shape: round;
+  font-size: 13px;
+  filter: var(--vl-capsule-filter);
+}
+
+.mde-toolbar-right > .btn-ghost.mm-tool-btn {
+  background: var(--vl-capsule-bg);
+  border: 0.5px solid var(--vl-capsule-stroke);
+  box-shadow: none;
+}
+
+/* Compact 28px Capsule Geometry inside Right Workbench Pane (1:1 SidebarToolbar.css) */
+.right-pane,
+.vl-quick-panel,
+.mde-root.compact,
+.mm-wrap.compact,
+.office-wrap.compact,
+.pdf-wrap.compact {
+  --vl-capsule-height: 28px;
+  --vl-capsule-radius: 14px;
+  --vl-capsule-gap: 6px;
+  --vl-capsule-inset: 10px;
+  --vl-capsule-font-size: 12px;
+  --vl-capsule-line-height: 18px;
+}
+
+.right-pane .vl-capsule-view,
+.vl-quick-panel .vl-capsule-view,
+.mde-root.compact .vl-capsule-view,
+.mm-wrap.compact .vl-capsule-view,
+.office-wrap.compact .vl-capsule-view,
+.pdf-wrap.compact .vl-capsule-view {
+  padding: 2px;
+}
+
+.right-pane .vl-capsule-view-btn,
+.vl-quick-panel .vl-capsule-view-btn,
+.mde-root.compact .vl-capsule-view-btn,
+.mm-wrap.compact .vl-capsule-view-btn,
+.office-wrap.compact .vl-capsule-view-btn,
+.pdf-wrap.compact .vl-capsule-view-btn {
+  width: 22px;
+  height: 22px;
+}
+
+.right-pane .vl-capsule-tab,
+.vl-quick-panel .vl-capsule-tab,
+.mde-root.compact .vl-capsule-tab,
+.mm-wrap.compact .vl-capsule-tab,
+.office-wrap.compact .vl-capsule-tab,
+.pdf-wrap.compact .vl-capsule-tab {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 11px;
+  font-size: 12px;
+}
+
+.right-pane .vl-capsule-primary,
+.vl-quick-panel .vl-capsule-primary,
+.mde-root.compact .vl-capsule-primary,
+.mm-wrap.compact .vl-capsule-primary,
+.office-wrap.compact .vl-capsule-primary,
+.pdf-wrap.compact .vl-capsule-primary {
+  padding-inline: 11px;
+  font-size: 12px;
+}
+
+.right-pane .vl-capsule-identity,
+.vl-quick-panel .vl-capsule-identity,
+.mde-root.compact .vl-capsule-identity,
+.mm-wrap.compact .vl-capsule-identity,
+.office-wrap.compact .vl-capsule-identity,
+.pdf-wrap.compact .vl-capsule-identity {
+  padding-inline: 10px;
+}
+
+.mde-root.compact .mde-toolbar {
+  padding: 6px 10px 8px;
+}
+
+.mde-root.compact .mde-mode-btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.right-pane .mm-ico-btn {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+}
+
+.right-pane .mm-pill-btn {
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.right-pane .mm-toolbar-right .btn-primary.mm-tool-btn {
+  padding: 0 11px;
+  font-size: 12px;
+}
+
+.right-pane .dp-subbar {
+  padding: 8px 10px 8px;
+  border-bottom: 0;
+  gap: 6px;
+  background: var(--vl-bg);
+}
+
+.right-pane .dp-path {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  border-radius: 14px;
+  corner-shape: round;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-capsule-bg);
+  filter: var(--vl-capsule-filter);
+  font-size: 12px;
+  color: var(--vl-ink);
+}
+
+.right-pane .dp-subbar-actions .icon-btn-sm {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  corner-shape: round;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-capsule-bg);
+  filter: var(--vl-capsule-filter);
+}
+
+/* Pill-shaped preset chips inside Settings / Schedules */
+.api-preset-chip,
+.sched-preset-btn {
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0.5px solid var(--vl-border-l3);
+}
+
+/* Command Palette Modal aligned with 28px panel radius & prominent elevation */
+.cmdk-overlay {
+  background: var(--vl-mask);
+}
+
+.cmdk-dialog {
+  border: 0;
+  --vl-elevation-stroke-color: var(--vl-border-l4);
+  border-radius: var(--vl-radius-xl);
+  background: var(--vl-layer-2);
+  box-shadow: var(--vl-elevation-prominent);
+}
+
+/* =========================================================
+   Dynamic Font Size Preferences & New P0 Settings Controls
+   ========================================================= */
+
+:root {
+  --vl-content-font-size: 14px;
+  --vl-code-font-size: 12px;
+}
+
+.msg-bubble-user,
+.vl-markdown,
+.composer-textarea {
+  font-size: var(--vl-content-font-size);
+}
+
+.vl-markdown pre,
+.vl-markdown pre code,
+.vl-markdown code,
+.mde-textarea,
+.tool-code-block,
+.tool-diff-body {
+  font-size: var(--vl-code-font-size);
+}
+
+.vl-settings-nav-shortcut {
+  margin-top: auto;
+  margin-bottom: 6px;
+  color: var(--vl-ink-2);
+}
+
+.vl-settings-select {
+  min-width: 210px;
+  max-width: 260px;
+  height: 32px;
+  font-size: 13px;
+}
+
+.vl-settings-proxy-box {
+  padding: 14px 16px;
+  border-top: 0.5px solid var(--vl-border-l2);
+  background: var(--vl-subtle);
+}
+
+.vl-field-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vl-field-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--vl-ink-2);
+}
+
+.vl-cli-override-drawer {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--vl-border-l2);
+}
