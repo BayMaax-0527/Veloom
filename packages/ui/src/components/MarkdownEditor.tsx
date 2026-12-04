@@ -58,6 +58,7 @@ import {
 } from "./markdown/revisions.js";
 import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
 import { EditorToolStrip, ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { DocumentAiStatusCapsule, type DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { useEditorDraft, type DraftEditMode } from "./editorDrafts.js";
 import {
   WorkspaceAttachmentPicker,
@@ -115,6 +116,8 @@ interface Props {
   onOpenLocalFile?: (filePath: string) => void;
   onOpenWebUrl?: (url: string) => void;
   aiDrafts?: CanvasDraftRecord[];
+  inlineAiStatus?: DocumentAiStatus | null;
+  onOpenInlineAiReply?: () => void;
   onAcceptAiDraft?: (draft: CanvasDraftRecord, nextContent: string) => Promise<void>;
   onRejectAiDraft?: (draftId: string) => Promise<void>;
   onRefineAiDraft?: (draft: CanvasDraftRecord, instruction: string) => void;
@@ -275,6 +278,8 @@ function MarkdownEditorDocument({
   onOpenLocalFile,
   onOpenWebUrl,
   aiDrafts = [],
+  inlineAiStatus = null,
+  onOpenInlineAiReply,
   onAcceptAiDraft,
   onRejectAiDraft,
   onRefineAiDraft,
@@ -290,6 +295,23 @@ function MarkdownEditorDocument({
   const [savedTip, setSavedTip] = useState(false);
   const [copiedAll, setCopiedAll] = useState(false);
   const [selectedText, setSelectedText] = useState("");
+  const [browseAiSignal, setBrowseAiSignal] = useState(0);
+  const [browsedAi, setBrowsedAi] = useState(false);
+
+  const effectiveAiStatus = useMemo<DocumentAiStatus | null>(() => {
+    if (inlineAiStatus) return inlineAiStatus;
+    if (aiDrafts.length > 0) return { phase: "ready", count: aiDrafts.length };
+    return null;
+  }, [inlineAiStatus, aiDrafts.length]);
+
+  useEffect(() => {
+    if (aiDrafts.length === 0) setBrowsedAi(false);
+  }, [aiDrafts.length]);
+
+  const handleBrowseAiChanges = useCallback(() => {
+    setBrowsedAi(true);
+    setBrowseAiSignal((n) => n + 1);
+  }, []);
 
   const recovery = useEditorDraft(documentFilePath, "md", value);
   const recoverableDraft = recovery.candidate?.content !== draft ? recovery.candidate : undefined;
@@ -1055,6 +1077,15 @@ function MarkdownEditorDocument({
           )}
         </EditorToolStrip>}
         <div className="editor-header-actions">
+          {effectiveAiStatus && (
+            <DocumentAiStatusCapsule
+              status={effectiveAiStatus}
+              inToolbar
+              next={browsedAi}
+              onBrowseChanges={handleBrowseAiChanges}
+              onOpenReply={onOpenInlineAiReply}
+            />
+          )}
           {(() => {
             const exportSubmenu: ToolbarActionItem[] = isMarkdown
               ? ([
@@ -1298,6 +1329,8 @@ function MarkdownEditorDocument({
           onRejectAll={rejectAllRevisions}
           onExitRevision={toggleRevisionMode}
           aiDrafts={aiDrafts}
+          browseAiSignal={browseAiSignal}
+          hideAiBanner={Boolean(effectiveAiStatus)}
           onAcceptAiDraft={async (aiDraft) => {
             try {
               const nextContent = applyTextReplacement(draft, aiDraft.originalText, aiDraft.replacement);
@@ -1429,8 +1462,12 @@ function MarkdownEditorDocument({
           <RichMarkdownSurface
             ref={richRef}
             value={body}
+            documentTitle={documentTitle}
             toolbarHost={toolbarHost}
             onAskHere={onAskHere}
+            inlineAiStatus={effectiveAiStatus}
+            onBrowseAiChanges={handleBrowseAiChanges}
+            onOpenInlineAiReply={onOpenInlineAiReply}
             documentFilePath={documentFilePath}
             projectRoot={projectRoot}
             compact={compact}

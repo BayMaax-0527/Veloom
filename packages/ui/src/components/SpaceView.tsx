@@ -67,6 +67,7 @@ import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import { FileActionMenu, FileMenuButton, type FileMenuAnchor, type FileMenuItem } from "./FileActionMenu.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 
 export type SpaceCategory = "all" | "markdown" | "mindmap" | "office" | "spreadsheet" | "media" | "other";
@@ -93,6 +94,13 @@ interface Props {
     filePath?: string,
     options?: { nodeIds?: string[]; promptIntent?: "create" | "edit"; sourceLabel?: string }
   ) => void;
+  inlineAiStatusByFile?: Record<string, DocumentAiStatus>;
+  onInlineAiRewrite?: (payload: {
+    filePath: string;
+    label: string;
+    prompt: string;
+  }) => Promise<{ requestId: string; sessionId: string } | null>;
+  onOpenInlineAiReply?: (filePath: string) => void;
   onOpenFullChat?: (promptText: string, filePath?: string) => void;
 }
 
@@ -166,6 +174,9 @@ export function SpaceView({
   onCategoryCountsChange,
   onPickProject,
   onAskAiInChat,
+  inlineAiStatusByFile,
+  onInlineAiRewrite,
+  onOpenInlineAiReply,
   onOpenFullChat,
 }: Props) {
   const [currentDir, setCurrentDir] = useState<string | null>(project?.path ?? null);
@@ -903,6 +914,8 @@ export function SpaceView({
               projectRoot={project.path}
               rawContent={fileContent}
               aiDrafts={fileDrafts}
+              inlineAiStatus={inlineAiStatusByFile?.[openFile.path] ?? null}
+              onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(openFile.path) : undefined}
               onResolveAiDraft={async (draftId, accept, mergedJson) => {
                 const res = await window.veloom.files.resolveDraft({
                   draftId,
@@ -933,7 +946,17 @@ export function SpaceView({
                 mindmapNodePath: anchor?.nodePath,
                 selectedText: anchor?.summary,
               })}
-              onAskAiForBranch={(prompt) => onAskAiInChat(prompt, openFile.path)}
+              onAskAiForBranch={(prompt) => {
+                if (onInlineAiRewrite) {
+                  void onInlineAiRewrite({
+                    filePath: openFile.path,
+                    label: `${openFile.name} · 思维导图改写`,
+                    prompt,
+                  });
+                } else {
+                  onAskAiInChat(prompt, openFile.path);
+                }
+              }}
               onOpenLocalFile={(p) => {
                 if (projectRoot && p.startsWith(projectRoot)) {
                   const rel = p.slice(projectRoot.length).replace(/^\/+/, "");
@@ -1012,6 +1035,8 @@ export function SpaceView({
               isMarkdown
               initialMode={initialEditorMode}
               aiDrafts={fileDrafts}
+              inlineAiStatus={inlineAiStatusByFile?.[openFile.path] ?? null}
+              onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(openFile.path) : undefined}
               onAcceptAiDraft={async (aiDraft, nextContent) => {
                 const res = await window.veloom.files.resolveDraft({
                   draftId: aiDraft.draftId,
@@ -1033,10 +1058,16 @@ export function SpaceView({
                 await onRefreshDrafts?.();
               }}
               onRefineAiDraft={(aiDraft, instruction) => {
-                onAskAiInChat(
-                  `针对文件 \`${openFile.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`,
-                  openFile.path
-                );
+                const refinePrompt = `针对文件 \`${openFile.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`;
+                if (onInlineAiRewrite) {
+                  void onInlineAiRewrite({
+                    filePath: openFile.path,
+                    label: `${openFile.name} · 继续调整`,
+                    prompt: refinePrompt,
+                  });
+                } else {
+                  onAskAiInChat(refinePrompt, openFile.path);
+                }
               }}
               onSave={async (nextContent) => {
                 const saved = await window.veloom.files.writeText(openFile.path, project.path, nextContent, revision);
@@ -1052,10 +1083,16 @@ export function SpaceView({
                 const request = instruction
                   ? `改写要求：${instruction}\n请直接按要求修订，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：`
                   : "请帮我优化这段表达，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：";
-                onAskAiInChat(
-                  `针对文件 \`${openFile.relativePath}\` 中选中的片段：\n> ${selected.slice(0, 400)}\n\n${request}`,
-                  openFile.path
-                );
+                const prompt = `针对文件 \`${openFile.relativePath}\` 中选中的片段：\n> ${selected.slice(0, 400)}\n\n${request}`;
+                if (onInlineAiRewrite) {
+                  void onInlineAiRewrite({
+                    filePath: openFile.path,
+                    label: `${openFile.name} · 选区改写`,
+                    prompt,
+                  });
+                } else {
+                  onAskAiInChat(prompt, openFile.path);
+                }
               }}
               onOpenLocalFile={(p) => {
                 if (projectRoot && p.startsWith(projectRoot)) {
@@ -1111,10 +1148,16 @@ export function SpaceView({
                 await onRefreshDrafts?.();
               }}
               onRefineAiDraft={(aiDraft, instruction) => {
-                onAskAiInChat(
-                  `针对文件 \`${openFile.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`,
-                  openFile.path
-                );
+                const refinePrompt = `针对文件 \`${openFile.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`;
+                if (onInlineAiRewrite) {
+                  void onInlineAiRewrite({
+                    filePath: openFile.path,
+                    label: `${openFile.name} · 继续调整`,
+                    prompt: refinePrompt,
+                  });
+                } else {
+                  onAskAiInChat(refinePrompt, openFile.path);
+                }
               }}
               onSave={async (nextContent) => {
                 const saved = await window.veloom.files.writeText(openFile.path, project.path, nextContent, revision);

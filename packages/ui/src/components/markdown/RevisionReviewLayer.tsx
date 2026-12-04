@@ -21,6 +21,8 @@ interface RevisionReviewLayerProps {
   onRejectAll: () => void;
   onExitRevision: () => void;
   aiDrafts?: readonly CanvasDraftRecord[];
+  browseAiSignal?: number;
+  hideAiBanner?: boolean;
   onAcceptAiDraft?: (draft: CanvasDraftRecord) => Promise<void> | void;
   onRejectAiDraft?: (draftId: string) => Promise<void> | void;
   onRefineAiDraft?: (draft: CanvasDraftRecord, instruction: string) => void;
@@ -319,6 +321,8 @@ export function RevisionReviewLayer({
   onRejectAll,
   onExitRevision,
   aiDrafts = [],
+  browseAiSignal = 0,
+  hideAiBanner = false,
   onAcceptAiDraft,
   onRejectAiDraft,
   onRefineAiDraft,
@@ -329,6 +333,35 @@ export function RevisionReviewLayer({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const buttonMapRef = useRef(new Map<string, HTMLButtonElement>());
+  const handledBrowseRef = useRef(0);
+  const lastAiIndexRef = useRef(-1);
+
+  useEffect(() => {
+    if (!browseAiSignal || browseAiSignal === handledBrowseRef.current) return;
+    handledBrowseRef.current = browseAiSignal;
+    const aiMarks = marks.filter((m) => m.kind === "ai");
+    if (aiMarks.length > 0) {
+      const nextIdx = (lastAiIndexRef.current + 1) % aiMarks.length;
+      lastAiIndexRef.current = nextIdx;
+      const target = aiMarks[nextIdx];
+      const btn = buttonMapRef.current.get(target.key);
+      if (btn) {
+        btn.scrollIntoView({ behavior: "smooth", block: "center" });
+        window.requestAnimationFrame(() => {
+          const rect = btn.getBoundingClientRect();
+          setOpenKey(target.key);
+          setPopoverPos({
+            left: Math.max(12, Math.min(window.innerWidth - 380, rect.left - 360)),
+            top: Math.max(12, Math.min(window.innerHeight - 300, rect.top)),
+          });
+        });
+        return;
+      }
+    }
+    if (aiDrafts.length > 0) {
+      setAiDrawerOpen((v) => !v);
+    }
+  }, [browseAiSignal, marks, aiDrafts.length]);
 
   // Compute DOM highlight ranges & margin marker positions inside .vl-mdx-page
   useLayoutEffect(() => {
@@ -465,17 +498,18 @@ export function RevisionReviewLayer({
     };
   }, [hostRef, body, revisionActive, revisions, aiDrafts]);
 
-  // Auto-open AI drawer if there are AI drafts that couldn't be anchored inline (e.g. Source mode or full-doc replacement)
+  // Auto-open AI drawer only when top toolbar capsule isn't handling entry
   useEffect(() => {
     if (aiDrafts.length === 0) {
       setAiDrawerOpen(false);
       return;
     }
+    if (hideAiBanner) return;
     const anchoredCount = marks.filter((m) => m.kind === "ai").length;
     if (anchoredCount === 0) {
       setAiDrawerOpen(true);
     }
-  }, [aiDrafts.length, marks]);
+  }, [aiDrafts.length, marks, hideAiBanner]);
 
   // Close popover on outside click / Escape
   useEffect(() => {
@@ -502,8 +536,8 @@ export function RevisionReviewLayer({
 
   return (
     <>
-      {/* Top AI Proposal Banner */}
-      {aiDrafts.length > 0 && (
+      {/* Top AI Proposal Banner (replaced by sleek toolbar status capsule when active) */}
+      {aiDrafts.length > 0 && !hideAiBanner && (
         <div className="vl-rev-banner ai-banner">
           <div className="vl-rev-banner-left">
             <Sparkles size={13} />

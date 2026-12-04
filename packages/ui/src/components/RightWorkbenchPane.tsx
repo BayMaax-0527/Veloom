@@ -34,6 +34,7 @@ import type {
   PromptAttachment,
 } from "../../../shared/src/types.js";
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
+import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { MarkdownEditor, RightTerminalTab } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
@@ -133,6 +134,13 @@ interface RightWorkbenchPaneProps {
   onCollapse: () => void;
   drafts: CanvasDraftRecord[];
   onRefreshDrafts: () => Promise<void>;
+  inlineAiStatusByFile?: Record<string, DocumentAiStatus>;
+  onInlineAiRewrite?: (payload: {
+    filePath: string;
+    label: string;
+    prompt: string;
+  }) => Promise<{ requestId: string; sessionId: string } | null>;
+  onOpenInlineAiReply?: (filePath: string) => void;
   onAskAiForSelection: (promptText: string, reference?: PromptAttachment) => void;
   onAttachFileToChat?: (attachment: PromptAttachment) => void;
   onAttachImageToChat?: (attachment: PromptAttachment) => void;
@@ -481,6 +489,9 @@ export function RightWorkbenchPane({
   onCollapse,
   drafts,
   onRefreshDrafts,
+  inlineAiStatusByFile,
+  onInlineAiRewrite,
+  onOpenInlineAiReply,
   onAskAiForSelection,
   onAttachFileToChat,
   onAttachImageToChat,
@@ -1423,6 +1434,9 @@ export function RightWorkbenchPane({
                   fileChangedSignal={fileChangedSignal}
                   fileDrafts={tabDrafts}
                   onRefreshDrafts={onRefreshDrafts}
+                  inlineAiStatus={inlineAiStatusByFile?.[tab.entry.path] ?? null}
+                  onInlineAiRewrite={onInlineAiRewrite}
+                  onOpenInlineAiReply={onOpenInlineAiReply}
                   onDirtyChange={dirty => setTabDirty(tab.id, dirty)}
                   onOpenLocalFile={(p) => {
                     if (p.startsWith(projectRoot.replace(/\/$/, "") + "/")) {

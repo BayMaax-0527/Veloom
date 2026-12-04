@@ -32,6 +32,7 @@ import {
   ChevronDown,
   CornerDownRight,
   Download,
+  Ellipsis,
   FileText,
   GitFork,
   Group,
@@ -110,6 +111,8 @@ import {
 
 import { ArrowLeft } from "lucide-react";
 import { EditorToolStrip, ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { DocumentAiStatusCapsule, type DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
+import { InlineAiRewritePopover } from "./InlineAiRewritePopover.js";
 import { useEditorDraft } from "./editorDrafts.js";
 
 const MINDMAP_TOOL_PRIORITY = [
@@ -148,6 +151,8 @@ interface Props {
   onOpenLocalFile?: (filePath: string) => void;
   onOpenWebUrl?: (url: string) => void;
   aiDrafts?: CanvasDraftRecord[];
+  inlineAiStatus?: DocumentAiStatus | null;
+  onOpenInlineAiReply?: () => void;
   onResolveAiDraft?: (draftId: string, accept: boolean, mergedJson?: string) => Promise<void>;
 }
 
@@ -780,6 +785,69 @@ function FollowToolbarOverlay({
   );
 }
 
+function NodeAnchoredOverlay({
+  geometry,
+  ids,
+  canvasRef,
+  estimatedWidth = 384,
+  estimatedHeight = 46,
+  className,
+  children,
+}: {
+  geometry: MindMapGeometry;
+  ids: string[];
+  canvasRef: React.RefObject<HTMLDivElement | null>;
+  estimatedWidth?: number;
+  estimatedHeight?: number;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const { x, y, zoom } = useViewport();
+  const [canvasDim, setCanvasDim] = useState({ width: 0, height: 0 });
+
+  useLayoutEffect(() => {
+    const pane = canvasRef.current;
+    if (!pane) return;
+    const update = () => setCanvasDim({ width: pane.clientWidth, height: pane.clientHeight });
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(pane);
+    return () => ro.disconnect();
+  }, [canvasRef]);
+
+  const bounds = frameBounds(ids, geometry.boxes);
+  if (!bounds || canvasDim.width <= 0 || canvasDim.height <= 0) return null;
+
+  const left = bounds.x * zoom + x;
+  const right = (bounds.x + bounds.w) * zoom + x;
+  const top = bounds.y * zoom + y;
+  const bottom = (bounds.y + bounds.h) * zoom + y;
+  const outside = right < 0 || left > canvasDim.width || bottom < 0 || top > canvasDim.height;
+
+  const w = Math.min(estimatedWidth, Math.max(180, canvasDim.width - 16));
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  const posX = clamp(left, 8, Math.max(8, canvasDim.width - w - 8));
+  const preferBelow = bottom + 10 + estimatedHeight <= canvasDim.height - 8;
+  const posY = preferBelow
+    ? clamp(bottom + 10, 8, Math.max(8, canvasDim.height - estimatedHeight - 8))
+    : clamp(top - estimatedHeight - 10, 8, Math.max(8, canvasDim.height - estimatedHeight - 8));
+
+  return (
+    <div
+      className={`mm-anchored-overlay nodrag nopan${className ? ` ${className}` : ""}`}
+      style={{
+        visibility: outside ? "hidden" : "visible",
+        left: posX,
+        top: posY,
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      {children}
+    </div>
+  );
+}
+
 function ZoomPanel({
   showMiniMap,
   onToggleMiniMap,
@@ -790,7 +858,7 @@ function ZoomPanel({
   const flow = useReactFlow();
   const { zoom } = useViewport();
   return (
-    <Panel position="bottom-right" className="mm-zoom-panel">
+    <Panel position="top-right" className="mm-zoom-panel">
       <button
         type="button"
         className="icon-btn-sm"
@@ -855,6 +923,8 @@ function MindMapInner({
   onOpenLocalFile,
   onOpenWebUrl,
   aiDrafts = [],
+  inlineAiStatus = null,
+  onOpenInlineAiReply,
   onResolveAiDraft,
 }: Props) {
   const flow = useReactFlow();
@@ -896,8 +966,25 @@ function MindMapInner({
   const [aiReviewExpanded, setAiReviewExpanded] = useState(true);
   const [selectedDiffIds, setSelectedDiffIds] = useState<Set<string>>(new Set());
   const [applyingDraft, setApplyingDraft] = useState(false);
+  const [followSubmenu, setFollowSubmenu] = useState<"color" | "highlight" | "more" | null>(null);
+  const [inlineRewriteIds, setInlineRewriteIds] = useState<string[] | null>(null);
+  const [localAiAnchorIds, setLocalAiAnchorIds] = useState<string[] | null>(null);
+  const aiReviewPanelRef = useRef<HTMLDivElement | null>(null);
 
   const activeAiDraft = aiDrafts[0] ?? null;
+  const effectiveAiStatus = useMemo<DocumentAiStatus | null>(() => {
+    if (inlineAiStatus) return inlineAiStatus;
+    if (aiDrafts.length > 0) return { phase: "ready", count: aiDrafts.length };
+    return null;
+  }, [inlineAiStatus, aiDrafts.length]);
+
+  useEffect(() => {
+    if (!effectiveAiStatus) setLocalAiAnchorIds(null);
+  }, [effectiveAiStatus]);
+
+  useEffect(() => {
+    setFollowSubmenu(null);
+  }, [selected, editing]);
   const parsedDiffItems = useMemo<MindMapDiffItem[]>(
     () => (activeAiDraft ? parseMindMapDraftItems(doc, activeAiDraft.replacement) : []),
     [activeAiDraft, doc]
@@ -1377,6 +1464,8 @@ function MindMapInner({
         setRelation(null);
         setMode(null);
         setOpenMenu(null);
+        setFollowSubmenu(null);
+        setInlineRewriteIds(null);
         setNoteId(null);
         cancelTyping();
         return;
@@ -1765,6 +1854,27 @@ function MindMapInner({
       onCreateFromMap(scopeNodeIds);
     },
     [dirty, finishTyping, onCreateFromMap, saveNow]
+  );
+
+  const submitInlineNodeRewrite = useCallback(
+    (nodeIds: string[], instruction: string) => {
+      const trimmed = instruction.trim();
+      if (!trimmed || nodeIds.length === 0) return;
+      const base = flushTypingToDoc();
+      const outlineText = serializeMindMapToPlaybook(base, nodeIds);
+      const scopeLabel = `所选 ${nodeIds.length} 个节点`;
+      const idIndex = Object.values(base.nodes)
+        .slice(0, 80)
+        .map((n) => `${n.id}: ${n.label}`)
+        .join(" | ");
+
+      onAskAiForBranch(
+        `基于思维导图 \`${relativePath}\`（范围：${scopeLabel}，根节点 ID：\`${base.rootId}\`，选中节点 ID：${nodeIds.join(", ")}）：\n\n\`\`\`markdown\n${outlineText.slice(0, 3000)}\n\`\`\`\n\n节点 ID 索引：${idIndex.slice(0, 1200)}\n\n用户指令：${trimmed}\n\n（如需直接修改或扩充导图结构，请优先调用 \`veloom_propose_mindmap_edit\` 工具提交结构化增改删操作，便于我在导图画布中逐项勾选采纳。）`
+      );
+      setInlineRewriteIds(null);
+      setLocalAiAnchorIds([...nodeIds]);
+    },
+    [flushTypingToDoc, onAskAiForBranch, relativePath]
   );
 
   function submitAiPromptDialog() {
@@ -2196,6 +2306,20 @@ function MindMapInner({
             </div>
         </EditorToolStrip>}
         <div className="editor-header-actions">
+          {effectiveAiStatus && (
+            <DocumentAiStatusCapsule
+              status={effectiveAiStatus}
+              inToolbar
+              onBrowseChanges={() => {
+                setAiReviewExpanded(true);
+                setLocalAiAnchorIds(null);
+                window.requestAnimationFrame(() => {
+                  aiReviewPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                });
+              }}
+              onOpenReply={onOpenInlineAiReply}
+            />
+          )}
           {(() => {
             const exportSubmenu: ToolbarActionItem[] = (["png", "pdf", "html", "markdown"] as const).map((format) => ({
               id: `export-${format}`,
@@ -2321,7 +2445,7 @@ function MindMapInner({
 
       {/* AI MindMap Structural Revision Review Bar */}
       {activeAiDraft && (
-        <div className="mm-ai-review-panel" onMouseDown={(e) => e.stopPropagation()}>
+        <div ref={aiReviewPanelRef} className="mm-ai-review-panel" onMouseDown={(e) => e.stopPropagation()}>
           <div className="mm-ai-review-head">
             <div className="mm-ai-review-title">
               <Sparkles size={13} />
@@ -2541,6 +2665,8 @@ function MindMapInner({
             onPaneClick={() => {
               finishTyping();
               setOpenMenu(null);
+              setFollowSubmenu(null);
+              setInlineRewriteIds(null);
               setRelation(null);
               setNoteId(null);
               if (!mode) setSelected([]);
@@ -2583,39 +2709,35 @@ function MindMapInner({
 
             {editing && relation?.point && <CaptionFloatingInput key={relation.kind + relation.id} api={canvasApi} />}
 
-            {/* Smart Follow Toolbar on Selected Nodes */}
+            {/* Smart Follow Toolbar on Selected Nodes (aligned with EverCalc final FollowTools) */}
             {editing && !mode && selected.length > 0 && (
               <FollowToolbarOverlay geometry={geometry} ids={selected} canvasRef={canvasRef}>
                 <button
                   type="button"
-                  className="mm-follow-ai"
-                  title="用 AI 改写或展开所选节点"
+                  className={`mm-follow-btn mm-follow-ai-icon${inlineRewriteIds ? " active" : ""}`}
+                  title="AI 改写所选节点"
+                  aria-label="AI 改写所选节点"
                   onClick={() => {
                     finishTyping();
-                    const excerpt = selected
-                      .map((id) => doc.nodes[id]?.label)
-                      .filter(Boolean)
-                      .join("、");
-                    setDialogError("");
-                    setDialogValue("");
-                    setDialog({ kind: "aiRewrite", nodeIds: [...selected], excerpt });
+                    setFollowSubmenu(null);
+                    setInlineRewriteIds((cur) => (cur ? null : [...selected]));
                   }}
                 >
-                  <Sparkles size={12} />
-                  <span>AI 改写</span>
+                  <Sparkles size={14} />
                 </button>
                 {onCreateFromMap && (
                   <button
                     type="button"
-                    className="mm-follow-create"
+                    className="mm-follow-btn"
                     title="以所选分支及其中图片、附件为提示词自由创作（PPT / 文档 / HTML 等）"
+                    aria-label="以此创作"
                     onClick={() => {
+                      setFollowSubmenu(null);
                       const scopeIds = selected.includes(doc.rootId) ? undefined : [...selected];
                       void triggerCreateFromMap(scopeIds);
                     }}
                   >
-                    <Wand2 size={12} />
-                    <span>以此创作</span>
+                    <Wand2 size={14} />
                   </button>
                 )}
                 <span className="mm-follow-sep" />
@@ -2627,18 +2749,82 @@ function MindMapInner({
                       type="button"
                       className="mm-follow-btn"
                       title="为所选节点添加外框"
-                      onClick={() => addFrameForIds(selected)}
+                      aria-label="添加外框"
+                      onClick={() => {
+                        setFollowSubmenu(null);
+                        addFrameForIds(selected);
+                      }}
                     >
-                      <Group size={13} />
+                      <Group size={14} />
                     </button>
+                    <div className="mm-follow-menu-wrap">
+                      <button
+                        type="button"
+                        className={`mm-follow-btn${followSubmenu === "color" ? " active" : ""}`}
+                        title="节点文字颜色"
+                        aria-label="节点文字颜色"
+                        onClick={() => setFollowSubmenu((m) => (m === "color" ? null : "color"))}
+                      >
+                        <Palette size={14} />
+                      </button>
+                      {followSubmenu === "color" && (
+                        <div className="mm-menu-pop mm-follow-pop">
+                          {MINDMAP_INK_COLORS.map(([label, hex]) => (
+                            <button
+                              key={label}
+                              type="button"
+                              className="mm-menu-item"
+                              onClick={() => {
+                                paintMarks("color", hex);
+                                setFollowSubmenu(null);
+                              }}
+                            >
+                              {hex ? <span className="mm-swatch" style={{ background: hex }} /> : <Slash size={12} />}
+                              <span>{label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="mm-follow-menu-wrap">
+                      <button
+                        type="button"
+                        className={`mm-follow-btn${followSubmenu === "highlight" ? " active" : ""}`}
+                        title="节点文字高亮"
+                        aria-label="节点文字高亮"
+                        onClick={() => setFollowSubmenu((m) => (m === "highlight" ? null : "highlight"))}
+                      >
+                        <Highlighter size={14} />
+                      </button>
+                      {followSubmenu === "highlight" && (
+                        <div className="mm-menu-pop mm-follow-pop">
+                          {MINDMAP_HIGHLIGHTS.map(([label, hex]) => (
+                            <button
+                              key={label}
+                              type="button"
+                              className="mm-menu-item"
+                              onClick={() => {
+                                paintMarks("highlight", hex);
+                                setFollowSubmenu(null);
+                              }}
+                            >
+                              {hex ? <span className="mm-swatch" style={{ background: hex }} /> : <Slash size={12} />}
+                              <span>{label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <span className="mm-follow-sep" />
                     <button
                       type="button"
                       className="mm-follow-btn"
                       disabled={selected.includes(doc.rootId)}
                       title="删除所选节点"
+                      aria-label="删除所选节点"
                       onClick={removeSelectedNodes}
                     >
-                      <Trash2 size={13} />
+                      <Trash2 size={14} />
                     </button>
                   </>
                 ) : (
@@ -2646,56 +2832,304 @@ function MindMapInner({
                     <button
                       type="button"
                       className="mm-follow-btn"
-                      title="编辑节点文字 (F2)"
-                      onClick={() => primaryNode && startRename(primaryNode.id)}
+                      title="添加子主题 (Tab)"
+                      aria-label="添加子主题"
+                      onClick={() => {
+                        setFollowSubmenu(null);
+                        addNode(false);
+                      }}
                     >
-                      <Pencil size={12} />
+                      <CornerDownRight size={14} />
                     </button>
-                    {primaryNode?.url && (
+                    <button
+                      type="button"
+                      className="mm-follow-btn"
+                      disabled={!primaryNode?.parentId}
+                      title="添加同级主题 (Enter)"
+                      aria-label="添加同级主题"
+                      onClick={() => {
+                        setFollowSubmenu(null);
+                        addNode(true);
+                      }}
+                    >
+                      <Rows3 size={14} />
+                    </button>
+
+                    <span className="mm-follow-sep" />
+
+                    <div className="mm-follow-menu-wrap">
                       <button
                         type="button"
-                        className="mm-follow-btn"
-                        title="移除网页链接"
-                        onClick={() =>
-                          primaryNode &&
-                          commitDoc(updateNode(doc, primaryNode.id, (n) => ({ ...n, url: undefined })))
+                        className={`mm-follow-btn${followSubmenu === "color" ? " active" : ""}`}
+                        title="文字颜色"
+                        aria-label="文字颜色"
+                        onClick={() => setFollowSubmenu((m) => (m === "color" ? null : "color"))}
+                      >
+                        <Palette size={14} />
+                      </button>
+                      {followSubmenu === "color" && (
+                        <div className="mm-menu-pop mm-follow-pop">
+                          {MINDMAP_INK_COLORS.map(([label, hex]) => (
+                            <button
+                              key={label}
+                              type="button"
+                              className="mm-menu-item"
+                              onClick={() => {
+                                paintMarks("color", hex);
+                                setFollowSubmenu(null);
+                              }}
+                            >
+                              {hex ? <span className="mm-swatch" style={{ background: hex }} /> : <Slash size={12} />}
+                              <span>{label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mm-follow-menu-wrap">
+                      <button
+                        type="button"
+                        className={`mm-follow-btn${followSubmenu === "highlight" ? " active" : ""}`}
+                        title="高亮底色"
+                        aria-label="高亮底色"
+                        onClick={() => setFollowSubmenu((m) => (m === "highlight" ? null : "highlight"))}
+                      >
+                        <Highlighter size={14} />
+                      </button>
+                      {followSubmenu === "highlight" && (
+                        <div className="mm-menu-pop mm-follow-pop">
+                          {MINDMAP_HIGHLIGHTS.map(([label, hex]) => (
+                            <button
+                              key={label}
+                              type="button"
+                              className="mm-menu-item"
+                              onClick={() => {
+                                paintMarks("highlight", hex);
+                                setFollowSubmenu(null);
+                              }}
+                            >
+                              {hex ? <span className="mm-swatch" style={{ background: hex }} /> : <Slash size={12} />}
+                              <span>{label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <span className="mm-follow-sep" />
+
+                    <button
+                      type="button"
+                      className="mm-follow-btn"
+                      title="插入网页链接"
+                      aria-label="插入网页链接"
+                      onClick={() => {
+                        setFollowSubmenu(null);
+                        openLinkDialog("url");
+                      }}
+                    >
+                      <Link2 size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="mm-follow-btn"
+                      title="挂载附件 / 参考文件"
+                      aria-label="挂载附件"
+                      onClick={() => {
+                        setFollowSubmenu(null);
+                        openLinkDialog("filePath");
+                      }}
+                    >
+                      <Paperclip size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="mm-follow-btn"
+                      title="插入节点图片"
+                      aria-label="插入节点图片"
+                      onClick={() => {
+                        if (!primaryNode) return;
+                        setFollowSubmenu(null);
+                        imageTargetIdRef.current = primaryNode.id;
+                        if (imageInputRef.current) {
+                          imageInputRef.current.value = "";
+                          imageInputRef.current.click();
                         }
-                      >
-                        <Unlink size={12} />
-                      </button>
-                    )}
-                    {primaryNode?.image && (
+                      }}
+                    >
+                      <ImagePlus size={14} />
+                    </button>
+
+                    <span className="mm-follow-sep" />
+
+                    <button
+                      type="button"
+                      className="mm-follow-btn"
+                      title="跨节点连接线"
+                      aria-label="跨节点连接线"
+                      onClick={(e) => {
+                        if (!primaryNode) return;
+                        setFollowSubmenu(null);
+                        finishTyping();
+                        setMode({ kind: "link", from: primaryNode.id, pointer: { x: e.clientX, y: e.clientY } });
+                      }}
+                    >
+                      <Waypoints size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="mm-follow-btn"
+                      title="外框分组"
+                      aria-label="外框分组"
+                      onClick={() => {
+                        setFollowSubmenu(null);
+                        finishTyping();
+                        setMode({ kind: "frame" });
+                      }}
+                    >
+                      <Group size={14} />
+                    </button>
+
+                    <div className="mm-follow-menu-wrap">
                       <button
                         type="button"
-                        className="mm-follow-btn"
-                        title="移除节点图片"
-                        onClick={() =>
-                          primaryNode &&
-                          commitDoc(
-                            updateNode(doc, primaryNode.id, (n) => ({
-                              ...n,
-                              image: undefined,
-                              imageName: undefined,
-                            }))
-                          )
-                        }
+                        className={`mm-follow-btn${followSubmenu === "more" ? " active" : ""}`}
+                        title="更多节点操作"
+                        aria-label="更多节点操作"
+                        onClick={() => setFollowSubmenu((m) => (m === "more" ? null : "more"))}
                       >
-                        <ImageOff size={12} />
+                        <Ellipsis size={14} />
                       </button>
-                    )}
-                    {primaryNode?.parentId && (
-                      <button
-                        type="button"
-                        className="mm-follow-btn"
-                        title="删除节点 (Delete)"
-                        onClick={removeSelectedNodes}
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    )}
+                      {followSubmenu === "more" && primaryNode && (
+                        <div className="mm-menu-pop mm-follow-pop is-align-end">
+                          <button
+                            type="button"
+                            className="mm-menu-item"
+                            onClick={() => {
+                              setFollowSubmenu(null);
+                              startRename(primaryNode.id);
+                            }}
+                          >
+                            <Pencil size={13} />
+                            <span>编辑文字</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="mm-menu-item"
+                            onClick={() => {
+                              setFollowSubmenu(null);
+                              finishTyping();
+                              noteChangedRef.current = false;
+                              setNoteId(primaryNode.id);
+                            }}
+                          >
+                            <MessageSquareText size={13} />
+                            <span>{primaryNode.note ? "编辑批注" : "添加批注"}</span>
+                          </button>
+                          {primaryNode.url && (
+                            <button
+                              type="button"
+                              className="mm-menu-item"
+                              onClick={() => {
+                                setFollowSubmenu(null);
+                                commitDoc(updateNode(doc, primaryNode.id, (n) => ({ ...n, url: undefined })));
+                              }}
+                            >
+                              <Unlink size={13} />
+                              <span>移除网页链接</span>
+                            </button>
+                          )}
+                          {primaryNode.image && (
+                            <button
+                              type="button"
+                              className="mm-menu-item"
+                              onClick={() => {
+                                setFollowSubmenu(null);
+                                commitDoc(
+                                  updateNode(doc, primaryNode.id, (n) => ({
+                                    ...n,
+                                    image: undefined,
+                                    imageName: undefined,
+                                  }))
+                                );
+                              }}
+                            >
+                              <ImageOff size={13} />
+                              <span>移除节点图片</span>
+                            </button>
+                          )}
+                          {primaryNode.parentId && (
+                            <>
+                              <div className="mm-menu-sep" />
+                              <button
+                                type="button"
+                                className="mm-menu-item is-danger"
+                                onClick={() => {
+                                  setFollowSubmenu(null);
+                                  removeSelectedNodes();
+                                }}
+                              >
+                                <Trash2 size={13} />
+                                <span>删除节点</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </>
                 )}
               </FollowToolbarOverlay>
+            )}
+
+            {/* Anchored Inline AI Rewrite Popover beside selected MindMap node(s) */}
+            {editing && inlineRewriteIds && inlineRewriteIds.length > 0 && (
+              <NodeAnchoredOverlay
+                geometry={geometry}
+                ids={inlineRewriteIds}
+                canvasRef={canvasRef}
+                estimatedWidth={384}
+                estimatedHeight={44}
+                className="mm-rewrite-anchor"
+              >
+                <InlineAiRewritePopover
+                  label="AI 改写所选节点"
+                  source={`${fileName} · 思维导图`}
+                  scope={`改写范围 · ${inlineRewriteIds.length} 个节点`}
+                  excerpt={inlineRewriteIds
+                    .map((id) => doc.nodes[id]?.label)
+                    .filter(Boolean)
+                    .join("、")}
+                  onSubmit={(instruction) => submitInlineNodeRewrite(inlineRewriteIds, instruction)}
+                  onDismiss={() => setInlineRewriteIds(null)}
+                />
+              </NodeAnchoredOverlay>
+            )}
+
+            {/* In-Place Node AI Modification Status Capsule */}
+            {!inlineRewriteIds && localAiAnchorIds && localAiAnchorIds.length > 0 && effectiveAiStatus && (
+              <NodeAnchoredOverlay
+                geometry={geometry}
+                ids={localAiAnchorIds}
+                canvasRef={canvasRef}
+                estimatedWidth={168}
+                estimatedHeight={32}
+                className="mm-ai-status-anchor"
+              >
+                <DocumentAiStatusCapsule
+                  status={effectiveAiStatus}
+                  local
+                  onBrowseChanges={() => {
+                    setAiReviewExpanded(true);
+                    setLocalAiAnchorIds(null);
+                    window.requestAnimationFrame(() => {
+                      aiReviewPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                    });
+                  }}
+                  onOpenReply={onOpenInlineAiReply}
+                />
+              </NodeAnchoredOverlay>
             )}
           </ReactFlow>
         </div>

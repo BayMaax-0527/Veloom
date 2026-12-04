@@ -37,6 +37,12 @@ const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
 interface ComposerProps {
   variant?: "hero" | "docked";
+  quickMode?: "bar" | "panel";
+  quickSourcesSlot?: React.ReactNode;
+  quickOptionsSlot?: React.ReactNode;
+  quickCollapseSlot?: React.ReactNode;
+  autoFocus?: boolean;
+  placeholder?: string;
   showContextBar?: boolean;
   acceptDocumentDrop?: boolean;
   value: string;
@@ -141,6 +147,12 @@ function detectSlashTrigger(text: string, caretPos: number): { query: string } |
 
 export function Composer({
   variant = "docked",
+  quickMode,
+  quickSourcesSlot,
+  quickOptionsSlot,
+  quickCollapseSlot,
+  autoFocus = false,
+  placeholder,
   showContextBar = false,
   acceptDocumentDrop = true,
   value,
@@ -176,6 +188,24 @@ export function Composer({
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const isQuickBar = quickMode === "bar";
+  const isQuickPanel = quickMode === "panel";
+
+  useEffect(() => {
+    if (!autoFocus) return;
+    const id = window.requestAnimationFrame(() => {
+      textareaRef.current?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [autoFocus]);
+
+  useEffect(() => {
+    if (!isQuickBar) return;
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(112, Math.max(28, el.scrollHeight))}px`;
+  }, [value, isQuickBar]);
   const [caretPos, setCaretPos] = useState(0);
   const [projectFiles, setProjectFiles] = useState<FileEntry[]>([]);
   const [highlightIdx, setHighlightIdx] = useState(0);
@@ -963,7 +993,7 @@ export function Composer({
       )}
 
       <div
-        className={`composer-box ${!acceptDocumentDrop && dragActive ? "drag-active" : ""}`}
+        className={`composer-box${isQuickBar ? " is-quick-bar" : ""}${isQuickPanel ? " is-quick-panel" : ""}${!acceptDocumentDrop && dragActive ? " drag-active" : ""}`}
         onDragOver={(e) => {
           if (acceptDocumentDrop) return;
           if (!Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
@@ -1047,48 +1077,19 @@ export function Composer({
           </div>
         )}
 
+        {quickSourcesSlot}
+
         <ComposerAttachmentRail
           attachments={attachments}
           onRemove={(id) => onChangeAttachments(attachments.filter((a) => a.id !== id))}
         />
 
-        <textarea
-          ref={textareaRef}
-          className="composer-textarea"
-          aria-label="对话输入"
-          placeholder={projectRoot ? "描述任务，@ 引用文件，/ 选择技能…" : "选择空间后开始对话…"}
-          value={value}
-          onChange={(e) => {
-            setPopoverDismissed(false);
-            onChange(e.target.value);
-            setCaretPos(e.target.selectionStart ?? e.target.value.length);
-          }}
-          onSelect={(e) => {
-            setCaretPos((e.target as HTMLTextAreaElement).selectionStart ?? 0);
-          }}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
-        />
-
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          hidden
-          onChange={(e) => {
-            if (e.target.files && e.target.files.length > 0) {
-              void intakeFiles(e.target.files);
-            }
-            e.target.value = "";
-          }}
-        />
-
-        <div className="composer-footer">
-          <div className="composer-tools-left">
+        {isQuickBar ? (
+          <div className="vl-quick-bar-row">
             <div className="composer-add" ref={addRef}>
               <button
                 type="button"
-                className="composer-tool-btn is-primary-add"
+                className="vl-quick-bar-icon-btn"
                 title="添加文件或调用指令"
                 aria-label="添加文件或调用指令"
                 aria-haspopup="menu"
@@ -1099,7 +1100,7 @@ export function Composer({
                   setAddOpen((v) => !v);
                 }}
               >
-                <Plus size={15} />
+                <Plus size={18} />
               </button>
               {addOpen && (
                 <div className="composer-add-menu" role="menu" aria-label="添加内容">
@@ -1143,64 +1144,206 @@ export function Composer({
                 </div>
               )}
             </div>
-            {onToggleLoomReference && (
-              <button
-                type="button"
-                className={`lv2-composer-loom-pill${loomReferenceEnabled ? " is-active" : ""}`}
-                aria-pressed={loomReferenceEnabled}
-                disabled={!projectRoot || isStreaming}
-                title={
-                  loomReferenceEnabled
-                    ? "已开启「脉络引用」：本会话按需只读查阅空间脉络，对话结束后自动将新增记录与衍生品摘要沉淀进脉络"
-                    : "点击开启「脉络引用」：当前为纯临时对话，不查脉络也不自动沉淀"
-                }
-                onClick={onToggleLoomReference}
-              >
-                <Layers size={13} />
-                <span>脉络引用</span>
-              </button>
-            )}
-            {!acceptDocumentDrop && dragActive && <span className="composer-path">松开鼠标以添加文件</span>}
-          </div>
 
-          <div className="composer-controls-right">
-            <EnginePicker
-              providers={providers}
-              providerId={providerId}
-              config={config}
-              selectedModelId={selectedModelId}
-              selectedThoughtLevel={selectedThoughtLevel}
-              loadingConfig={loadingConfig}
-              disabled={isStreaming}
-              onSelectProvider={onSelectProvider}
-              onSelectModel={onSelectModel}
-              onSelectThoughtLevel={onSelectThoughtLevel}
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              className="composer-textarea vl-quick-bar-input"
+              aria-label="快捷对话输入"
+              placeholder={placeholder ?? (projectRoot ? "继续提问，或描述你想完成的任务…" : "选择空间后开始对话…")}
+              value={value}
+              onChange={(e) => {
+                setPopoverDismissed(false);
+                onChange(e.target.value);
+                setCaretPos(e.target.selectionStart ?? e.target.value.length);
+              }}
+              onSelect={(e) => {
+                setCaretPos((e.target as HTMLTextAreaElement).selectionStart ?? 0);
+              }}
+              onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
             />
 
-            {isStreaming ? (
-              <button
-                type="button"
-                className="composer-send-circle is-stop"
-                title="停止生成"
-                aria-label="停止生成"
-                onClick={onCancel}
-              >
-                <Square size={12} fill="currentColor" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="composer-send-circle"
-                title={enterKeyMode === "cmd_enter" ? "发送 (⌘+Enter)" : "发送 (Enter)"}
-                aria-label="发送"
-                disabled={!canSend}
-                onClick={onSend}
-              >
-                <ArrowUp size={16} strokeWidth={2.2} />
-              </button>
-            )}
+            <div className="vl-quick-bar-actions">
+              {quickOptionsSlot}
+              {isStreaming ? (
+                <button
+                  type="button"
+                  className="composer-send-circle vl-quick-bar-send is-stop"
+                  title="停止生成"
+                  aria-label="停止生成"
+                  onClick={onCancel}
+                >
+                  <Square size={11} fill="currentColor" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="composer-send-circle vl-quick-bar-send"
+                  title={enterKeyMode === "cmd_enter" ? "发送 (⌘+Enter)" : "发送 (Enter)"}
+                  aria-label="发送"
+                  disabled={!canSend}
+                  onClick={onSend}
+                >
+                  <ArrowUp size={15} strokeWidth={2.2} />
+                </button>
+              )}
+              {quickCollapseSlot}
+            </div>
           </div>
-        </div>
+        ) : (
+          <>
+            <textarea
+              ref={textareaRef}
+              className="composer-textarea"
+              aria-label="对话输入"
+              placeholder={placeholder ?? (projectRoot ? "描述任务，@ 引用文件，/ 选择技能…" : "选择空间后开始对话…")}
+              value={value}
+              onChange={(e) => {
+                setPopoverDismissed(false);
+                onChange(e.target.value);
+                setCaretPos(e.target.selectionStart ?? e.target.value.length);
+              }}
+              onSelect={(e) => {
+                setCaretPos((e.target as HTMLTextAreaElement).selectionStart ?? 0);
+              }}
+              onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
+            />
+
+            <div className="composer-footer">
+              <div className="composer-tools-left">
+                <div className="composer-add" ref={addRef}>
+                  <button
+                    type="button"
+                    className="composer-tool-btn is-primary-add"
+                    title="添加文件或调用指令"
+                    aria-label="添加文件或调用指令"
+                    aria-haspopup="menu"
+                    aria-expanded={addOpen}
+                    disabled={!projectRoot || isStreaming}
+                    onClick={() => {
+                      setRefMenuOpen(false);
+                      setAddOpen((v) => !v);
+                    }}
+                  >
+                    <Plus size={15} />
+                  </button>
+                  {addOpen && (
+                    <div className="composer-add-menu" role="menu" aria-label="添加内容">
+                      <div className="composer-add-section">添加</div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAddOpen(false);
+                          void handlePickLocalFiles();
+                        }}
+                      >
+                        <Paperclip size={14} />
+                        <span>添加本地文件或图片</span>
+                      </button>
+                      <div className="composer-add-section">快捷入口</div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAddOpen(false);
+                          triggerShortcutPrefix("@");
+                        }}
+                      >
+                        <AtSign size={14} />
+                        <span>引用空间文件或脉络</span>
+                        <kbd>@</kbd>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAddOpen(false);
+                          triggerShortcutPrefix("/");
+                        }}
+                      >
+                        <Slash size={14} />
+                        <span>选择技能或命令</span>
+                        <kbd>/</kbd>
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {onToggleLoomReference && (
+                  <button
+                    type="button"
+                    className={`lv2-composer-loom-pill${loomReferenceEnabled ? " is-active" : ""}`}
+                    aria-pressed={loomReferenceEnabled}
+                    disabled={!projectRoot || isStreaming}
+                    title={
+                      loomReferenceEnabled
+                        ? "已开启「脉络引用」：本会话按需只读查阅空间脉络，对话结束后自动将新增记录与衍生品摘要沉淀进脉络"
+                        : "点击开启「脉络引用」：当前为纯临时对话，不查脉络也不自动沉淀"
+                    }
+                    onClick={onToggleLoomReference}
+                  >
+                    <Layers size={13} />
+                    <span>脉络引用</span>
+                  </button>
+                )}
+                {!acceptDocumentDrop && dragActive && <span className="composer-path">松开鼠标以添加文件</span>}
+              </div>
+
+              <div className="composer-controls-right">
+                <EnginePicker
+                  providers={providers}
+                  providerId={providerId}
+                  config={config}
+                  selectedModelId={selectedModelId}
+                  selectedThoughtLevel={selectedThoughtLevel}
+                  loadingConfig={loadingConfig}
+                  disabled={isStreaming}
+                  onSelectProvider={onSelectProvider}
+                  onSelectModel={onSelectModel}
+                  onSelectThoughtLevel={onSelectThoughtLevel}
+                />
+
+                {isStreaming ? (
+                  <button
+                    type="button"
+                    className="composer-send-circle is-stop"
+                    title="停止生成"
+                    aria-label="停止生成"
+                    onClick={onCancel}
+                  >
+                    <Square size={12} fill="currentColor" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="composer-send-circle"
+                    title={enterKeyMode === "cmd_enter" ? "发送 (⌘+Enter)" : "发送 (Enter)"}
+                    aria-label="发送"
+                    disabled={!canSend}
+                    onClick={onSend}
+                  >
+                    <ArrowUp size={16} strokeWidth={2.2} />
+                  </button>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            if (e.target.files && e.target.files.length > 0) {
+              void intakeFiles(e.target.files);
+            }
+            e.target.value = "";
+          }}
+        />
       </div>
     </div>
   );

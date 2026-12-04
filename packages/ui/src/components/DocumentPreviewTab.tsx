@@ -33,6 +33,7 @@ import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from 
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { canReviewDraftFile } from "./editorDrafts.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 
@@ -50,6 +51,13 @@ interface DocumentPreviewTabProps {
   onOpenCatalog?: () => void;
   onOpenInSpace?: (filePath: string) => void;
   onAskAiForSelection: (promptText: string) => void;
+  inlineAiStatus?: DocumentAiStatus | null;
+  onInlineAiRewrite?: (payload: {
+    filePath: string;
+    label: string;
+    prompt: string;
+  }) => Promise<{ requestId: string; sessionId: string } | null>;
+  onOpenInlineAiReply?: (filePath: string) => void;
   fileDrafts?: CanvasDraftRecord[];
   onRefreshDrafts?: () => Promise<void>;
 }
@@ -98,6 +106,9 @@ function DocumentPreviewFile({
   onOpenCatalog,
   onOpenInSpace,
   onAskAiForSelection,
+  inlineAiStatus = null,
+  onInlineAiRewrite,
+  onOpenInlineAiReply,
   fileDrafts = [],
   onRefreshDrafts,
 }: DocumentPreviewTabProps) {
@@ -431,6 +442,8 @@ function DocumentPreviewFile({
             initialMode={initialMode === "preview" ? "read" : "edit"}
             compact
             aiDrafts={fileDrafts}
+            inlineAiStatus={inlineAiStatus}
+            onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(entry.path) : undefined}
             onResolveAiDraft={async (draftId, accept, mergedJson) => {
               const res = await window.veloom.files.resolveDraft({
                 draftId,
@@ -455,7 +468,17 @@ function DocumentPreviewFile({
             }}
             onDirtyChange={handleDirtyChange}
             onAnchorChange={handleMindMapAnchor}
-            onAskAiForBranch={onAskAiForSelection}
+            onAskAiForBranch={(prompt) => {
+              if (onInlineAiRewrite) {
+                void onInlineAiRewrite({
+                  filePath: entry.path,
+                  label: `${entry.name} · 思维导图改写`,
+                  prompt,
+                });
+              } else {
+                onAskAiForSelection(prompt);
+              }
+            }}
             onOpenLocalFile={onOpenLocalFile}
             onOpenWebUrl={onOpenWebUrl}
           />
@@ -512,6 +535,8 @@ function DocumentPreviewFile({
             initialMode={initialMode}
             fileActions={fileActions}
             aiDrafts={fileDrafts}
+            inlineAiStatus={inlineAiStatus}
+            onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(entry.path) : undefined}
             onAcceptAiDraft={async (aiDraft, nextContent) => {
               const res = await window.veloom.files.resolveDraft({
                 draftId: aiDraft.draftId,
@@ -532,9 +557,16 @@ function DocumentPreviewFile({
               await onRefreshDrafts?.();
             }}
             onRefineAiDraft={(aiDraft, instruction) => {
-              onAskAiForSelection(
-                `针对文件 \`${entry.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`
-              );
+              const refinePrompt = `针对文件 \`${entry.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`;
+              if (onInlineAiRewrite) {
+                void onInlineAiRewrite({
+                  filePath: entry.path,
+                  label: `${entry.name} · 继续调整`,
+                  prompt: refinePrompt,
+                });
+              } else {
+                onAskAiForSelection(refinePrompt);
+              }
             }}
             onSave={async (nextContent) => {
               const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextContent, revision);
@@ -548,9 +580,16 @@ function DocumentPreviewFile({
               const request = instruction
                 ? `改写要求：${instruction}\n请直接针对这段文字按要求修订，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：`
                 : "请帮我优化这段表达，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：";
-              onAskAiForSelection(
-                `针对文件 \`${entry.relativePath}\` 中选中的片段：\n> ${selected.slice(0, 400)}\n\n${request}`
-              );
+              const prompt = `针对文件 \`${entry.relativePath}\` 中选中的片段：\n> ${selected.slice(0, 400)}\n\n${request}`;
+              if (onInlineAiRewrite) {
+                void onInlineAiRewrite({
+                  filePath: entry.path,
+                  label: `${entry.name} · 选区改写`,
+                  prompt,
+                });
+              } else {
+                onAskAiForSelection(prompt);
+              }
             }}
             onOpenLocalFile={onOpenLocalFile}
             onOpenWebUrl={onOpenWebUrl}
@@ -588,9 +627,16 @@ function DocumentPreviewFile({
               await onRefreshDrafts?.();
             }}
             onRefineAiDraft={(aiDraft, instruction) => {
-              onAskAiForSelection(
-                `针对文件 \`${entry.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`
-              );
+              const refinePrompt = `针对文件 \`${entry.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`;
+              if (onInlineAiRewrite) {
+                void onInlineAiRewrite({
+                  filePath: entry.path,
+                  label: `${entry.name} · 继续调整`,
+                  prompt: refinePrompt,
+                });
+              } else {
+                onAskAiForSelection(refinePrompt);
+              }
             }}
             onSave={async (nextContent) => {
               const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextContent, revision);

@@ -21,6 +21,7 @@ import {
   Moon,
   PanelLeft,
   PanelRight,
+  PanelRightOpen,
   Pencil,
   Search,
   Settings,
@@ -73,6 +74,9 @@ import {
 import { Composer } from "./components/Composer.js";
 import { ConfirmDialogHost, confirmAction } from "./components/ConfirmDialog.js";
 import { ConversationSidebar } from "./components/ConversationSidebar.js";
+import type { DocumentAiStatus } from "./components/DocumentAiStatusCapsule.js";
+import { QuickConversationOptions } from "./components/QuickConversationOptions.js";
+import { VeloomBrandMark } from "./components/VeloomBrandMark.js";
 import {
   LoomSidebarV2,
   LoomWorkbenchV2View,
@@ -200,7 +204,24 @@ export function App() {
 
   const [navTab, selectTab] = useState<NavTab>("chat");
   const [quickOpen, setQuickOpen] = useState(false);
+  const [quickShowTranscript, setQuickShowTranscript] = useState(false);
   const [quickPinned, setQuickPinned] = useState(false);
+  const quickRootRef = useRef<HTMLDivElement | null>(null);
+  const quickLauncherRef = useRef<HTMLButtonElement | null>(null);
+  const quickReturnFocusRef = useRef<HTMLElement | null>(null);
+  const [inlineAiTasksByFile, setInlineAiTasksByFile] = useState<
+    Record<
+      string,
+      {
+        requestId: string;
+        filePath: string;
+        sessionId: string;
+        label: string;
+        phase: "running" | "reply";
+        dismissed?: boolean;
+      }
+    >
+  >({});
   const [visitedSpace, setVisitedSpace] = useState(false);
   const [visitedLoom, setVisitedLoom] = useState(false);
   const [spaceLocation, setSpaceLocation] = useState<SpaceLocation>({ path: "", directory: true });
@@ -730,7 +751,9 @@ export function App() {
     setRequestedFilePath(null);
     setRequestedWebUrl(null);
     setQuickOpen(false);
+    setQuickShowTranscript(false);
     setQuickPinned(false);
+    setInlineAiTasksByFile({});
     setQuickInput(saved?.quickInput ?? "");
     setQuickAttachments(saved?.quickAttachments ?? []);
     setQuickSources(saved?.quickSources ?? []);
@@ -1012,6 +1035,20 @@ export function App() {
           delete next[ev.sessionId];
           return next;
         });
+        setInlineAiTasksByFile((prev) => {
+          let changed = false;
+          const next: typeof prev = {};
+          for (const [fp, task] of Object.entries(prev)) {
+            if (task.sessionId === ev.sessionId && task.phase === "running") {
+              next[fp] = { ...task, phase: "reply" };
+              changed = true;
+            } else {
+              next[fp] = task;
+            }
+          }
+          if (changed) void refreshDrafts();
+          return changed ? next : prev;
+        });
         if (ev.sessionId === activeSessionRef.current) {
           void window.veloom.sessions.getMessages(ev.sessionId).then((messages) => {
             if (activeSessionRef.current === ev.sessionId) setMessages(messages);
@@ -1035,6 +1072,19 @@ export function App() {
           const next = { ...prev };
           delete next[ev.sessionId];
           return next;
+        });
+        setInlineAiTasksByFile((prev) => {
+          let changed = false;
+          const next: typeof prev = {};
+          for (const [fp, task] of Object.entries(prev)) {
+            if (task.sessionId === ev.sessionId && task.phase === "running") {
+              next[fp] = { ...task, phase: "reply" };
+              changed = true;
+            } else {
+              next[fp] = task;
+            }
+          }
+          return changed ? next : prev;
         });
         if (ev.sessionId === activeSessionRef.current) {
           setErrorText(ev.error);
@@ -1280,7 +1330,10 @@ export function App() {
       setShowJumpBottom(false);
       changeInput("");
       changeAttachments([]);
-      if (inline) setQuickSources([]);
+      if (inline) {
+        setQuickSources([]);
+        setQuickShowTranscript(true);
+      }
       setErrorText(null);
       const result = await window.veloom.chat.send(sessionId, text, sentAttachments.length ? sentAttachments : undefined);
       if (!result.ok) throw new Error(result.error || "发送失败");
@@ -1867,8 +1920,35 @@ export function App() {
     return [quickInput.trim(), ...quickSources.map(source => source.text)].filter(Boolean).join("\n\n");
   }
 
+  function rememberQuickFocus() {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || quickRootRef.current?.contains(active)) return;
+    if (active.closest("main")) {
+      quickReturnFocusRef.current = active;
+    }
+  }
+
+  function collapseQuickChat() {
+    setQuickOpen(false);
+    setQuickPinned(false);
+    const saved = quickReturnFocusRef.current;
+    quickReturnFocusRef.current = null;
+    window.requestAnimationFrame(() => {
+      if (saved && saved.isConnected) saved.focus({ preventScroll: true });
+      else quickLauncherRef.current?.focus({ preventScroll: true });
+    });
+  }
+
+  useEffect(() => {
+    if (navTab === "chat") {
+      setQuickOpen(false);
+      setQuickPinned(false);
+    }
+  }, [navTab]);
+
   function askHere(prompt: string, reference?: PromptAttachment, label?: string) {
     if (!activeProject) { flashSessionToast("请先选择一个项目"); return; }
+    rememberQuickFocus();
     const sourceLabel = label || reference?.relativePath || "当前页面";
     const matchPath = reference?.path;
     setQuickSources((previous) => [
@@ -1877,7 +1957,123 @@ export function App() {
       ),
       { label: sourceLabel, text: prompt, reference },
     ]);
+    if (!quickPinned) setQuickShowTranscript(false);
     setQuickOpen(true);
+  }
+
+  async function handleRunInlineAiRewrite(inputPayload: {
+    filePath: string;
+    label: string;
+    prompt: string;
+  }): Promise<{ requestId: string; sessionId: string } | null> {
+    const projectId = activeProjectId;
+    if (!projectId || !activeProject) {
+      flashSessionToast("请先选择一个项目");
+      return null;
+    }
+    const key = activeSessionId ?? `new:${projectId}`;
+    if (isStreaming || sending.current.has(key)) {
+      flashSessionToast("当前对话正在运行中，请稍候再发起改写");
+      return null;
+    }
+
+    const requestId = `rewrite-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    sending.current.add(key);
+    setSendingKey(key);
+    let sessionId = activeSessionId;
+    const ref = projectReference(inputPayload.filePath);
+    const sentAttachments = ref ? [ref] : [];
+    try {
+      if (!sessionId) {
+        const created = await window.veloom.sessions.create(projectId, draftProviderId);
+        let finalSession = created;
+        if (draftModelId || draftThoughtLevel || draftLoomRef) {
+          const res = await window.veloom.sessions.updateConfig(created.id, {
+            modelId: draftModelId,
+            thoughtLevel: draftThoughtLevel,
+            loomReferenceEnabled: draftLoomRef,
+          });
+          finalSession = res.session;
+        }
+        if (displayedProjectId.current !== projectId || activeSessionRef.current !== null) return null;
+        setSessions((prev) => [finalSession, ...prev]);
+        setActiveSessionId(finalSession.id);
+        activeSessionRef.current = finalSession.id;
+        sessionId = finalSession.id;
+        sending.current.add(sessionId);
+        setSendingKey(sessionId);
+      }
+
+      const optimisticUser: MessageRecord = {
+        id: `local-${Date.now()}`,
+        sessionId,
+        role: "user",
+        content: inputPayload.prompt,
+        thought: "",
+        toolCalls: [],
+        attachments: sentAttachments.length > 0 ? sentAttachments : undefined,
+        providerId: currentProviderId,
+        createdAt: new Date().toISOString(),
+      };
+      if (activeSessionRef.current === sessionId) {
+        setMessages((prev) => [...prev, optimisticUser]);
+      }
+
+      setInlineAiTasksByFile((prev) => ({
+        ...prev,
+        [inputPayload.filePath]: {
+          requestId,
+          filePath: inputPayload.filePath,
+          sessionId: sessionId!,
+          label: inputPayload.label,
+          phase: "running",
+          dismissed: false,
+        },
+      }));
+
+      const result = await window.veloom.chat.send(
+        sessionId,
+        inputPayload.prompt,
+        sentAttachments.length ? sentAttachments : undefined
+      );
+      if (!result.ok) {
+        setInlineAiTasksByFile((prev) => {
+          const cur = prev[inputPayload.filePath];
+          if (!cur || cur.requestId !== requestId) return prev;
+          const next = { ...prev };
+          delete next[inputPayload.filePath];
+          return next;
+        });
+        throw new Error(result.error || "发送改写指令失败");
+      }
+      return { requestId, sessionId };
+    } catch (error) {
+      flashSessionToast(error instanceof Error ? error.message : String(error));
+      return null;
+    } finally {
+      sending.current.delete(key);
+      if (sessionId) sending.current.delete(sessionId);
+      setSendingKey((previous) => (previous === key || previous === sessionId ? null : previous));
+    }
+  }
+
+  function handleOpenInlineAiReply(filePath: string) {
+    const task = inlineAiTasksByFile[filePath];
+    if (task?.sessionId) {
+      activeSessionRef.current = task.sessionId;
+      setActiveSessionId(task.sessionId);
+      if (task.phase === "reply") {
+        setInlineAiTasksByFile((prev) => {
+          const cur = prev[filePath];
+          if (!cur) return prev;
+          return { ...prev, [filePath]: { ...cur, dismissed: true } };
+        });
+      }
+    }
+    if (navTab !== "chat") {
+      setQuickOpen(true);
+      setQuickShowTranscript(true);
+    }
   }
 
   function handleOpenArtifactInSpace(relOrAbsPath: string) {
@@ -1897,6 +2093,7 @@ export function App() {
     activeSessionRef.current = sessionId;
     setActiveSessionId(sessionId);
     setQuickOpen(true);
+    setQuickShowTranscript(true);
     if (pinned) setQuickPinned(true);
   }
 
@@ -1910,6 +2107,7 @@ export function App() {
     activeSessionRef.current = res.session.id;
     setActiveSessionId(res.session.id);
     setQuickOpen(true);
+    setQuickShowTranscript(true);
     void refreshLoom2State(activeProjectId);
     setLoom2RefreshSignal((n) => n + 1);
 
@@ -1962,6 +2160,42 @@ export function App() {
   const thisProjectDrafts = useMemo(() => drafts.filter(draft => draft.status === "pending" && activeProjectPath &&
     (draft.projectRoot ? draft.projectRoot === activeProjectPath : draft.filePath?.startsWith(activeProjectPath.replace(/\/$/, "") + "/"))), [drafts, activeProjectPath]);
 
+  const inlineAiStatusByFile = useMemo<Record<string, DocumentAiStatus>>(() => {
+    const out: Record<string, DocumentAiStatus> = {};
+    const draftCounts = new Map<string, number>();
+    for (const d of thisProjectDrafts) {
+      if (!d.filePath) continue;
+      draftCounts.set(d.filePath, (draftCounts.get(d.filePath) ?? 0) + 1);
+    }
+    const allPaths = new Set<string>([
+      ...draftCounts.keys(),
+      ...Object.keys(inlineAiTasksByFile),
+    ]);
+    for (const fp of allPaths) {
+      const count = draftCounts.get(fp) ?? 0;
+      const task = inlineAiTasksByFile[fp];
+      if (count > 0) {
+        out[fp] = {
+          phase: "ready",
+          count,
+          sessionId: task?.sessionId,
+          label: task?.label,
+          requestId: task?.requestId,
+        };
+      } else if (task && !task.dismissed) {
+        const running = task.phase === "running" || Boolean(liveTurns[task.sessionId]);
+        out[fp] = {
+          phase: running ? "running" : "reply",
+          count: 0,
+          sessionId: task.sessionId,
+          label: task.label,
+          requestId: task.requestId,
+        };
+      }
+    }
+    return out;
+  }, [thisProjectDrafts, inlineAiTasksByFile, liveTurns]);
+
   const projectReady = displayedProjectId.current === activeProjectId;
   useEffect(() => {
     if (navTab === "plugins") {
@@ -1987,21 +2221,97 @@ export function App() {
   }, [providers, currentProviderId]);
 
   const rightbarVisible = navTab === "chat" && showRightPane;
-  const quickVisible = navTab !== "chat" && quickOpen && Boolean(activeProject);
-  const columns = workspaceColumns(viewport, sidebarCollapsed, sidebarWidth, rightPreference, rightbarVisible || quickVisible && quickPinned);
+  const quickAvailable = navTab !== "chat" && Boolean(activeProject);
+  const quickVisible = quickAvailable && quickOpen;
+  const quickTranscriptActive = quickVisible && (quickShowTranscript || quickPinned);
+  const columns = workspaceColumns(
+    viewport,
+    sidebarCollapsed,
+    sidebarWidth,
+    rightPreference,
+    rightbarVisible || (quickTranscriptActive && quickPinned)
+  );
   const rightbarFullscreen = rightbarVisible && (rightFullscreen || !columns.canDock);
   const rightbarDocked = rightbarVisible && !rightbarFullscreen;
-  const quickDocked = quickVisible && quickPinned && columns.canDock;
+  const quickDocked = quickTranscriptActive && quickPinned && columns.canDock;
+  const hasAnyInlineAiRunning = useMemo(
+    () => Object.values(inlineAiStatusByFile).some((s) => s.phase === "running"),
+    [inlineAiStatusByFile]
+  );
 
   const shellStyle = {
     "--vl-sidebar-width": `${columns.left}px`,
     "--vl-right-width": rightbarDocked || quickDocked ? `${columns.right}px` : "0px",
   } as React.CSSProperties;
 
-  function renderComposer(inline: boolean, hero = false) {
+  function renderQuickSources(compactBar = false) {
+    if (!quickSources.length) return null;
+    return (
+      <div className={`vl-quick-sources${compactBar ? " is-bar" : ""}`} aria-label="本次询问的来源">
+        {quickSources.map((source) => {
+          const isCreate = source.reference?.promptIntent === "create" && !source.text;
+          return (
+            <div
+              className={`vl-quick-source${isCreate ? " is-create" : ""}`}
+              key={source.reference?.path || source.label}
+            >
+              {isCreate ? (
+                <div className="vl-quick-create-body">
+                  <div className="vl-quick-create-head" title={source.label}>
+                    <Wand2 size={13} />
+                    <span className="vl-quick-create-title">{source.label}</span>
+                    <span className="vl-quick-create-tag">创作素材</span>
+                  </div>
+                  <div className="vl-quick-create-hint">
+                    自动编译正文、文内图片与挂载附件；直接输入想生成的目标产物即可
+                  </div>
+                </div>
+              ) : (
+                <details>
+                  <summary title={source.label}>
+                    <FileText size={13} />
+                    <span>{source.label}</span>
+                  </summary>
+                  <p>{source.text}</p>
+                </details>
+              )}
+              <button
+                type="button"
+                className="vl-quick-source-remove"
+                title={"移除引用 " + source.label}
+                aria-label={"移除引用 " + source.label}
+                onClick={() => setQuickSources((previous) => previous.filter((s) => s !== source))}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  function renderComposer(
+    inline: boolean,
+    hero = false,
+    quickMode?: "bar" | "panel",
+    quickSlots?: { sources?: React.ReactNode; options?: React.ReactNode; collapse?: React.ReactNode }
+  ) {
     return (
       <Composer
         variant={hero ? "hero" : "docked"}
+        quickMode={quickMode}
+        quickSourcesSlot={quickSlots?.sources}
+        quickOptionsSlot={quickSlots?.options}
+        quickCollapseSlot={quickSlots?.collapse}
+        autoFocus={quickMode === "bar"}
+        placeholder={
+          quickMode === "bar"
+            ? quickSources.some((s) => s.reference?.promptIntent === "create")
+              ? "告诉 AI 想基于此素材生成什么，例如：生成 8 页汇报 PPT…"
+              : "继续提问，或描述你想完成的任务…"
+            : undefined
+        }
         showContextBar={!inline}
         acceptDocumentDrop={inline ? quickVisible && !settingsOpen : navTab === "chat" && !settingsOpen}
         value={inline ? quickInput : input}
@@ -2106,6 +2416,13 @@ export function App() {
       <div className="chat-transcript-frame">
         <div className="chat-scroll" ref={chatScrollRef} onScroll={handleChatScroll}>
           <div className="chat-container">
+            {inline && messages.length === 0 && !activeLiveTurn && (
+              <div className="vl-quick-empty">
+                <VeloomBrandMark size={22} className="vl-quick-empty-mark" />
+                <div className="vl-quick-empty-title">随时发起快捷对话</div>
+                <div className="vl-quick-empty-sub">支持当前页面上下文、@ 引用空间文件或 / 调用技能</div>
+              </div>
+            )}
             {messages.map((m, idx) =>
               m.role === "user" ? (
                   <div
@@ -2450,9 +2767,6 @@ export function App() {
         </div>
 
         <div className="vl-window-actions">
-          {navTab !== "chat" && activeProject && (
-            <button type="button" className="vl-icon-button" title="快捷对话" aria-expanded={quickVisible} onClick={() => setQuickOpen(v => !v)}><MessageSquare size={16} /></button>
-          )}
           {navTab === "chat" && activeSessionId && messages.length > 0 && (
             <div className="vl-chat-ctx-group">
               <span
@@ -2789,6 +3103,9 @@ export function App() {
               onAskAiInChat={(prompt, filePath, opts) =>
                 askHere(prompt, projectReference(filePath, opts), opts?.sourceLabel)
               }
+              inlineAiStatusByFile={inlineAiStatusByFile}
+              onInlineAiRewrite={handleRunInlineAiRewrite}
+              onOpenInlineAiReply={handleOpenInlineAiReply}
               onOpenFullChat={moveToChat}
             />
             </div>
@@ -2989,46 +3306,170 @@ export function App() {
           ))}
         </main>
 
-        {quickVisible && (
-          <aside className={quickDocked ? "vl-quick-panel is-pinned" : "vl-quick-panel"} aria-label="快捷对话">
-            <header className="vl-quick-header">
-              <span className="vl-capsule-pill vl-capsule-identity" title={activeSession?.title || "快捷对话"}>
-                <MessageSquare size={13} />
-                <span className="vl-capsule-title">{activeSession?.title || "快捷对话"}</span>
-              </span>
-              <div className="vl-quick-header-actions">
-                <button type="button" className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon${quickPinned ? " is-active" : ""}`} title={quickPinned ? "取消固定" : "固定到右侧"} aria-label={quickPinned ? "取消固定" : "固定到右侧"} aria-pressed={quickPinned} onClick={() => setQuickPinned(v => !v)}>{quickPinned ? <PinOff size={13} /> : <Pin size={13} />}</button>
-                <button type="button" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon" title="在完整对话中打开" aria-label="在完整对话中打开" onClick={expandQuickChat}><Expand size={13} /></button>
-                <button type="button" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon" title="收起快捷对话" aria-label="收起快捷对话" onClick={() => setQuickOpen(false)}><X size={13} /></button>
-              </div>
-            </header>
-            {renderTimeline(true)}
-            {!!quickSources.length && <div className="vl-quick-sources" aria-label="本次询问的来源">
-              {quickSources.map(source => {
-                const isCreate = source.reference?.promptIntent === "create" && !source.text;
-                return (
-                  <div className={`vl-quick-source${isCreate ? " is-create" : ""}`} key={source.reference?.path || source.label}>
-                    {isCreate ? (
-                      <div className="vl-quick-create-body">
-                        <div className="vl-quick-create-head" title={source.label}>
-                          <Wand2 size={13} />
-                          <span className="vl-quick-create-title">{source.label}</span>
-                          <span className="vl-quick-create-tag">创作素材</span>
-                        </div>
-                        <div className="vl-quick-create-hint">
-                          自动编译正文、文内图片与挂载附件；直接输入想生成的目标产物即可
-                        </div>
-                      </div>
-                    ) : (
-                      <details><summary title={source.label}><FileText size={13} />{source.label}</summary><p>{source.text}</p></details>
+        {quickAvailable && (
+          <div
+            ref={quickRootRef}
+            className="vl-quick-chat"
+            data-expanded={quickVisible || undefined}
+            data-transcript={quickTranscriptActive || undefined}
+            data-pinned={quickDocked || undefined}
+            onPointerDownCapture={rememberQuickFocus}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape" || e.defaultPrevented || !quickVisible) return;
+              e.stopPropagation();
+              collapseQuickChat();
+            }}
+          >
+            {!quickVisible ? (
+              <button
+                ref={quickLauncherRef}
+                type="button"
+                className={`vl-quick-launcher${isStreaming || hasAnyInlineAiRunning ? " is-busy" : ""}`}
+                aria-label="展开快捷对话"
+                aria-controls="vl-quick-conversation"
+                aria-expanded={false}
+                title="快捷对话"
+                onClick={() => {
+                  rememberQuickFocus();
+                  setQuickOpen(true);
+                }}
+              >
+                <VeloomBrandMark size={24} className="vl-quick-launcher-mark" />
+              </button>
+            ) : !quickTranscriptActive ? (
+              <section
+                id="vl-quick-conversation"
+                className="vl-quick-bar-shell"
+                aria-label="快捷对话"
+              >
+                {renderComposer(true, false, "bar", {
+                  sources: renderQuickSources(true),
+                  options: (
+                    <>
+                      {(messages.length > 0 || isStreaming) && (
+                        <button
+                          type="button"
+                          className="vl-quick-bar-icon-btn"
+                          title="展开对话记录"
+                          aria-label="展开对话记录"
+                          onClick={() => setQuickShowTranscript(true)}
+                        >
+                          <PanelRightOpen size={15} />
+                        </button>
+                      )}
+                      <QuickConversationOptions
+                        sessions={sessions}
+                        activeSessionId={activeSessionId}
+                        providers={providers}
+                        providerId={currentProviderId}
+                        config={currentProviderConfig}
+                        selectedModelId={currentModelId}
+                        selectedThoughtLevel={currentThoughtLevel}
+                        loomReferenceEnabled={activeSession ? Boolean(activeSession.loomReferenceEnabled) : draftLoomRef}
+                        hasTranscript={messages.length > 0 || isStreaming}
+                        disabled={isStreaming}
+                        onSelectSession={(id) => {
+                          activeSessionRef.current = id;
+                          setActiveSessionId(id);
+                          setQuickShowTranscript(true);
+                        }}
+                        onCreateNewSession={() => {
+                          activeSessionRef.current = null;
+                          setActiveSessionId(null);
+                          setMessages([]);
+                          setQuickShowTranscript(false);
+                        }}
+                        onSelectProvider={(id) => void handleSelectProvider(id)}
+                        onSelectModel={(modelId) => void handleSelectModel(modelId)}
+                        onSelectThoughtLevel={(level) => void handleSelectThoughtLevel(level)}
+                        onToggleLoomReference={() => void handleToggleLoomReference()}
+                        onOpenTranscript={() => setQuickShowTranscript(true)}
+                        onOpenFullChat={expandQuickChat}
+                      />
+                    </>
+                  ),
+                  collapse: (
+                    <button
+                      type="button"
+                      className="vl-quick-bar-icon-btn vl-quick-bar-collapse"
+                      title="收起快捷对话 (Esc)"
+                      aria-label="收起快捷对话"
+                      onClick={collapseQuickChat}
+                    >
+                      <ChevronRight size={15} />
+                    </button>
+                  ),
+                })}
+              </section>
+            ) : (
+              <aside
+                id="vl-quick-conversation"
+                className={quickDocked ? "vl-quick-panel is-pinned" : "vl-quick-panel"}
+                aria-label="快捷对话"
+              >
+                <header className="vl-quick-header">
+                  <span className="vl-quick-title">
+                    <VeloomBrandMark size={15} />
+                    <strong>快捷对话</strong>
+                  </span>
+                  <span
+                    className="vl-quick-source-name"
+                    title={quickSources[0]?.label || activeSession?.title || "新对话"}
+                  >
+                    {quickSources[0]?.label || activeSession?.title || "新对话"}
+                  </span>
+                  <div className="vl-quick-header-actions">
+                    {!quickDocked && (
+                      <button
+                        type="button"
+                        className="vl-icon-button"
+                        title="切回紧凑输入条"
+                        aria-label="切回紧凑输入条"
+                        onClick={() => setQuickShowTranscript(false)}
+                      >
+                        <Minimize2 size={14} />
+                      </button>
                     )}
-                    <button type="button" className="vl-icon-button" title={"移除引用 " + source.label} onClick={() => setQuickSources(previous => previous.filter(s => s !== source))}><X size={12} /></button>
+                    {columns.canDock && (
+                      <button
+                        type="button"
+                        className={`vl-icon-button${quickDocked ? " is-active" : ""}`}
+                        title={quickDocked ? "取消固定" : "固定到右侧"}
+                        aria-label={quickDocked ? "取消固定" : "固定到右侧"}
+                        aria-pressed={quickDocked}
+                        onClick={() => setQuickPinned((v) => !v)}
+                      >
+                        {quickDocked ? <PinOff size={14} /> : <Pin size={14} />}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="vl-icon-button"
+                      title="在完整对话中打开"
+                      aria-label="在完整对话中打开"
+                      onClick={expandQuickChat}
+                    >
+                      <Expand size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="vl-icon-button"
+                      title="收起快捷对话 (Esc)"
+                      aria-label="收起快捷对话"
+                      onClick={collapseQuickChat}
+                    >
+                      <X size={14} />
+                    </button>
                   </div>
-                );
-              })}
-            </div>}
-            {renderComposer(true)}
-          </aside>
+                </header>
+                {renderTimeline(true)}
+                {renderQuickSources(false)}
+                <div className="vl-quick-composer-seat">
+                  {renderComposer(true, false, "panel")}
+                </div>
+              </aside>
+            )}
+          </div>
         )}
             {(rightbarDocked || quickDocked) && (
               <div
@@ -3089,6 +3530,9 @@ export function App() {
               }}
               drafts={thisProjectDrafts}
               onRefreshDrafts={refreshDrafts}
+              inlineAiStatusByFile={inlineAiStatusByFile}
+              onInlineAiRewrite={handleRunInlineAiRewrite}
+              onOpenInlineAiReply={handleOpenInlineAiReply}
               onAskAiForSelection={(prompt, reference) => {
                 moveToChat(prompt);
                 setAttachments(previous => addReference(previous, reference));

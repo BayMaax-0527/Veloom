@@ -165,6 +165,8 @@ import { VeloomImageDialog, VeloomImageTools } from "./ImageControls.js";
 import { createVeloomLinkDialog } from "./LinkControls.js";
 import { VELOOM_CODE_LANGUAGES, VeloomCodeBlock } from "./CodeBlockSurface.js";
 import { EditorToolStrip } from "../EditorTools.js";
+import { DocumentAiStatusCapsule, type DocumentAiStatus } from "../DocumentAiStatusCapsule.js";
+import { InlineAiRewritePopover } from "../InlineAiRewritePopover.js";
 import { MessageCircle } from "lucide-react";
 import { BlockActionsOverlay } from "./BlockActionsOverlay.js";
 
@@ -178,6 +180,7 @@ export interface RichMarkdownSurfaceHandle {
 
 interface RichMarkdownSurfaceProps {
   value: string;
+  documentTitle?: string;
   documentFilePath?: string;
   projectRoot?: string;
   compact?: boolean;
@@ -191,6 +194,9 @@ interface RichMarkdownSurfaceProps {
   toolbarHost: HTMLDivElement | null;
   onAskHere?: (selectedText: string) => void;
   onAskAiForSelection?: (selectedText: string, instruction?: string) => void;
+  inlineAiStatus?: DocumentAiStatus | null;
+  onBrowseAiChanges?: () => void;
+  onOpenInlineAiReply?: () => void;
   onCopyBlockLink?: (anchor: string) => void;
   onOpenAttachmentPicker?: () => void;
   onOpenLocalFile?: (filePath: string) => void;
@@ -348,6 +354,7 @@ const SLASH_INSERT_OPTIONS = [
 
 interface SurfaceBridge {
   containerRef: React.RefObject<HTMLDivElement | null>;
+  documentTitle: string;
   compact: boolean;
   showFind: boolean;
   onCloseFind: () => void;
@@ -355,6 +362,9 @@ interface SurfaceBridge {
   toolbarHost: HTMLDivElement | null;
   onAskHere?: (selectedText: string) => void;
   onAskAiForSelection?: (selectedText: string, instruction?: string) => void;
+  inlineAiStatus?: DocumentAiStatus | null;
+  onBrowseAiChanges?: () => void;
+  onOpenInlineAiReply?: () => void;
   onCopyBlockLink?: (anchor: string) => void;
   onOpenAttachmentPicker?: () => void;
 }
@@ -362,7 +372,7 @@ interface SurfaceBridge {
 const SurfaceBridgeContext = createContext<SurfaceBridge | null>(null);
 
 type OpenDropdown = "paragraph" | "size" | "color" | "highlight" | "align" | null;
-type FloatDropdown = "paragraph" | "size" | "color" | "highlight" | "align" | null;
+type FloatDropdown = "paragraph" | "size" | "color" | "highlight" | "align" | "more" | null;
 
 interface SelectionSnapshot {
   text: string;
@@ -524,7 +534,8 @@ function RichEditorChrome() {
   const [selectionSnap, setSelectionSnap] = useState<SelectionSnapshot | null>(null);
   const [emptyCaret, setEmptyCaret] = useState<EmptyLineCaret | null>(null);
   const [rewriteMode, setRewriteMode] = useState(false);
-  const [rewritePrompt, setRewritePrompt] = useState("");
+  const [submittedAnchor, setSubmittedAnchor] = useState<{ left: number; top: number } | null>(null);
+  const [selectionLayout, setSelectionLayout] = useState<"wide" | "compact" | "narrow">("wide");
   const [painting, setPainting] = useState(false);
   const [slashPoint, setSlashPoint] = useState<{ x: number; y: number } | null>(null);
 
@@ -674,7 +685,7 @@ function RichEditorChrome() {
           return;
         }
         const activeEl = document.activeElement;
-        if (activeEl?.closest(".vl-selection-float")) return;
+        if (rewriteMode || activeEl?.closest(".vl-selection-float, .vl-inline-rewrite-popover")) return;
 
         const sel = document.getSelection();
         const root = bridge.containerRef.current;
@@ -756,6 +767,8 @@ function RichEditorChrome() {
       const target = e.target as Element | null;
       if (
         target?.closest(".vl-selection-float") ||
+        target?.closest(".vl-inline-rewrite-popover") ||
+        target?.closest(".vl-doc-ai-local-anchor") ||
         target?.closest(".vl-rich-toolbar") ||
         target?.closest(".vl-empty-plus-btn")
       ) {
@@ -835,6 +848,10 @@ function RichEditorChrome() {
     };
 
     const scroller = bridge.containerRef.current?.querySelector(".mdxeditor-root-contenteditable");
+    const onScroll = () => {
+      setSubmittedAnchor(null);
+      refreshSelection();
+    };
     const visibility = new ResizeObserver(([entry]) => {
       if (entry && (!entry.contentRect.width || !entry.contentRect.height)) refreshSelection();
     });
@@ -843,7 +860,7 @@ function RichEditorChrome() {
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("pointerup", onPointerUp);
     document.addEventListener("keydown", onKeyDown);
-    scroller?.addEventListener("scroll", refreshSelection, { passive: true });
+    scroller?.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       cancelAnimationFrame(raf);
       visibility.disconnect();
@@ -851,9 +868,26 @@ function RichEditorChrome() {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("pointerup", onPointerUp);
       document.removeEventListener("keydown", onKeyDown);
-      scroller?.removeEventListener("scroll", refreshSelection);
+      scroller?.removeEventListener("scroll", onScroll);
     };
   }, [bridge, slashPoint, rewriteMode, selectionSnap]);
+
+  useLayoutEffect(() => {
+    const pane = bridge?.containerRef.current;
+    if (!pane) return;
+    const measure = () => {
+      const w = pane.clientWidth;
+      setSelectionLayout(w >= 508 ? "wide" : w >= 414 ? "compact" : "narrow");
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(pane);
+    return () => ro.disconnect();
+  }, [bridge]);
+
+  useEffect(() => {
+    if (!bridge?.inlineAiStatus) setSubmittedAnchor(null);
+  }, [bridge?.inlineAiStatus]);
 
   if (!bridge) return null;
 
@@ -868,25 +902,33 @@ function RichEditorChrome() {
     ? MD_HIGHLIGHT_COLORS.find((c) => c.value === appearance?.marker) ?? MD_HIGHLIGHT_COLORS[0]
     : undefined;
 
-  const floatWidth = 500;
+  const isWideFloat = selectionLayout === "wide";
+  const isNarrowFloat = selectionLayout === "narrow";
+  const estFloatWidth = rewriteMode ? 384 : isNarrowFloat ? 260 : isWideFloat ? 492 : 408;
   const floatStyle: React.CSSProperties | undefined = selectionSnap
     ? {
         position: "fixed",
-        left: `${Math.max(12, Math.min(window.innerWidth - floatWidth - 12, selectionSnap.rect.left + selectionSnap.rect.width / 2 - floatWidth / 2))}px`,
-        top: `${selectionSnap.rect.top > 76 ? selectionSnap.rect.top - 46 : selectionSnap.rect.bottom + 8}px`,
+        left: `${Math.max(12, Math.min(window.innerWidth - estFloatWidth - 12, rewriteMode ? selectionSnap.rect.left : selectionSnap.rect.left + selectionSnap.rect.width / 2 - estFloatWidth / 2))}px`,
+        top: `${rewriteMode
+          ? Math.min(window.innerHeight - 64, selectionSnap.rect.bottom + 8)
+          : selectionSnap.rect.top > 76
+            ? selectionSnap.rect.top - 44
+            : selectionSnap.rect.bottom + 8}px`,
         zIndex: 1200,
       }
     : undefined;
 
-  function handleRewriteSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  function handleInlineRewriteSubmit(instruction: string) {
     if (!selectionSnap || !bridge?.onAskAiForSelection) return;
     const text = selectionSnap.text;
-    const inst = rewritePrompt.trim();
-    setRewritePrompt("");
+    const anchorPos = {
+      left: Math.max(12, Math.min(window.innerWidth - 180, selectionSnap.rect.left)),
+      top: Math.min(window.innerHeight - 48, selectionSnap.rect.bottom + 8),
+    };
     setRewriteMode(false);
     setSelectionSnap(null);
-    bridge.onAskAiForSelection(text, inst || undefined);
+    setSubmittedAnchor(anchorPos);
+    bridge.onAskAiForSelection(text, instruction.trim() || undefined);
   }
 
   function handleFloatKeyNav(e: React.KeyboardEvent<HTMLDivElement>) {
@@ -1375,346 +1417,495 @@ function RichEditorChrome() {
           document.body
         )}
 
-      {/* Floating Selection Toolbar (full parity: paragraph, font-size, marks, link, color, highlight, align, painter, clear, AI rewrite) */}
+      {/* Floating Selection Toolbar or Anchored Inline AI Rewrite Popover (EverCalc final parity) */}
       {selectionSnap &&
         floatStyle &&
-        createPortal(
-          <div
-            ref={floatBarRef}
-            className="vl-selection-float"
-            style={floatStyle}
-            role="toolbar"
-            aria-label="选区格式与 AI 改写"
-            aria-keyshortcuts="Alt+F10"
-            onKeyDown={handleFloatKeyNav}
-          >
-            {rewriteMode ? (
-              <form className="vl-rewrite-form" onSubmit={handleRewriteSubmit}>
-                <Sparkles size={13} className="vl-rewrite-icon" />
-                <input
-                  className="vl-rewrite-input"
-                  placeholder="输入 AI 改写要求，如：精简为 3 条要点…"
-                  value={rewritePrompt}
-                  onChange={(e) => setRewritePrompt(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") setRewriteMode(false);
-                  }}
-                  autoFocus
-                />
-                <button type="submit" className="btn-primary vl-rewrite-send" title="发送给 AI">
-                  <Send size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn-sm"
-                  onClick={() => setRewriteMode(false)}
-                  title="取消"
-                >
-                  <X size={12} />
-                </button>
-              </form>
-            ) : (
+        (rewriteMode ? (
+          createPortal(
+            <InlineAiRewritePopover
+              label="AI 改写选区"
+              source={`${bridge.documentTitle || "未命名文档"} · 当前编辑草稿`}
+              scope="改写范围 · 所选文字"
+              excerpt={selectionSnap.text}
+              style={floatStyle}
+              onSubmit={handleInlineRewriteSubmit}
+              onDismiss={() => {
+                setRewriteMode(false);
+                selectionSnap.editable.focus({ preventScroll: true });
+              }}
+            />,
+            document.body
+          )
+        ) : (
+          createPortal(
+            <div
+              ref={floatBarRef}
+              className="vl-selection-float"
+              data-layout={selectionLayout}
+              style={floatStyle}
+              role="toolbar"
+              aria-label="选区格式与 AI 改写"
+              aria-keyshortcuts="Alt+F10"
+              onKeyDown={handleFloatKeyNav}
+            >
               <div className="vl-selection-row">
-                {/* Paragraph */}
-                <div className="vl-rich-menu-wrap">
+                {!isNarrowFloat && (
+                  <>
+                    <div className="vl-selection-group" role="group" aria-label="段落样式和字号">
+                      <div className="vl-rich-menu-wrap">
+                        <button
+                          type="button"
+                          className={`vl-selection-btn${isWideFloat ? " is-dropdown" : ""}${floatMenu === "paragraph" ? " active" : ""}`}
+                          disabled={inTable}
+                          title="段落样式"
+                          aria-label="段落样式"
+                          onMouseDown={preventFocusLoss}
+                          onClick={() => setFloatMenu((m) => (m === "paragraph" ? null : "paragraph"))}
+                        >
+                          {isWideFloat ? (
+                            <>
+                              <span>{currentParagraphLabel}</span>
+                              <ChevronDown size={11} />
+                            </>
+                          ) : (
+                            <Heading size={15} />
+                          )}
+                        </button>
+                        {floatMenu === "paragraph" && (
+                          <div className="vl-rich-popover">
+                            {PARAGRAPH_OPTIONS.map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                className={`vl-rich-menu-item ${currentParagraphId === opt.id ? "active" : ""}`}
+                                onMouseDown={preventFocusLoss}
+                                onClick={() => {
+                                  applyCommand(opt.id);
+                                  setFloatMenu(null);
+                                }}
+                              >
+                                <span>{opt.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="vl-rich-menu-wrap">
+                        <button
+                          type="button"
+                          className={`vl-selection-btn${isWideFloat ? " is-dropdown" : ""}${floatMenu === "size" ? " active" : ""}`}
+                          title="字号"
+                          aria-label="字号"
+                          onMouseDown={preventFocusLoss}
+                          onClick={() => setFloatMenu((m) => (m === "size" ? null : "size"))}
+                        >
+                          {isWideFloat ? (
+                            <>
+                              <span>{currentSize || "字号"}</span>
+                              <ChevronDown size={11} />
+                            </>
+                          ) : (
+                            <Type size={15} />
+                          )}
+                        </button>
+                        {floatMenu === "size" && (
+                          <div className="vl-rich-popover">
+                            <button
+                              type="button"
+                              className={`vl-rich-menu-item ${!currentSize ? "active" : ""}`}
+                              onMouseDown={preventFocusLoss}
+                              onClick={() => {
+                                applyCommand("size-default");
+                                setFloatMenu(null);
+                              }}
+                            >
+                              <span>默认字号</span>
+                            </button>
+                            {MD_FONT_SIZES.map((sz) => (
+                              <button
+                                key={sz}
+                                type="button"
+                                className={`vl-rich-menu-item ${currentSize === String(sz) ? "active" : ""}`}
+                                onMouseDown={preventFocusLoss}
+                                onClick={() => {
+                                  applyCommand(`size-${sz}`);
+                                  setFloatMenu(null);
+                                }}
+                              >
+                                <span>{sz} px</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <span className="vl-selection-divider" aria-hidden="true" />
+                  </>
+                )}
+
+                <div className="vl-selection-group" role="group" aria-label="文字格式">
                   <button
                     type="button"
-                    className="mde-fmt-btn vl-fmt-pill"
-                    disabled={inTable}
-                    title="段落样式"
+                    className={`vl-selection-btn ${selection?.hasFormat("bold") ? "active" : ""}`}
+                    title="加粗"
+                    aria-label="加粗"
+                    aria-pressed={selection?.hasFormat("bold") ?? false}
                     onMouseDown={preventFocusLoss}
-                    onClick={() => setFloatMenu((m) => (m === "paragraph" ? null : "paragraph"))}
+                    onClick={() => applyCommand("bold")}
                   >
-                    <span>{currentParagraphLabel}</span>
-                    <ChevronDown size={10} />
+                    <Bold size={15} />
                   </button>
-                  {floatMenu === "paragraph" && (
-                    <div className="vl-rich-popover">
-                      {PARAGRAPH_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          className={`vl-rich-menu-item ${currentParagraphId === opt.id ? "active" : ""}`}
-                          onMouseDown={preventFocusLoss}
-                          onClick={() => {
-                            applyCommand(opt.id);
-                            setFloatMenu(null);
-                          }}
-                        >
-                          <span>{opt.label}</span>
-                        </button>
-                      ))}
-                    </div>
+                  <button
+                    type="button"
+                    className={`vl-selection-btn ${selection?.hasFormat("italic") ? "active" : ""}`}
+                    title="斜体"
+                    aria-label="斜体"
+                    aria-pressed={selection?.hasFormat("italic") ?? false}
+                    onMouseDown={preventFocusLoss}
+                    onClick={() => applyCommand("italic")}
+                  >
+                    <Italic size={15} />
+                  </button>
+                  {!isNarrowFloat && (
+                    <button
+                      type="button"
+                      className={`vl-selection-btn ${selection?.hasFormat("strikethrough") ? "active" : ""}`}
+                      title="删除线"
+                      aria-label="删除线"
+                      aria-pressed={selection?.hasFormat("strikethrough") ?? false}
+                      onMouseDown={preventFocusLoss}
+                      onClick={() => applyCommand("strikethrough")}
+                    >
+                      <Strikethrough size={15} />
+                    </button>
                   )}
+                  <button
+                    type="button"
+                    className={`vl-selection-btn ${selection?.hasFormat("underline") ? "active" : ""}`}
+                    title="下划线"
+                    aria-label="下划线"
+                    aria-pressed={selection?.hasFormat("underline") ?? false}
+                    onMouseDown={preventFocusLoss}
+                    onClick={() => applyCommand("underline")}
+                  >
+                    <Underline size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="vl-selection-btn"
+                    title="插入链接"
+                    aria-label="插入链接"
+                    onMouseDown={preventFocusLoss}
+                    onClick={() => {
+                      setSelectionSnap(null);
+                      openLinkDialog();
+                    }}
+                  >
+                    <Link2 size={15} />
+                  </button>
                 </div>
 
-                {/* Font Size */}
-                <div className="vl-rich-menu-wrap">
-                  <button
-                    type="button"
-                    className="mde-fmt-btn vl-fmt-pill"
-                    title="字号"
-                    onMouseDown={preventFocusLoss}
-                    onClick={() => setFloatMenu((m) => (m === "size" ? null : "size"))}
-                  >
-                    <span>{currentSize || "字号"}</span>
-                    <ChevronDown size={10} />
-                  </button>
-                  {floatMenu === "size" && (
-                    <div className="vl-rich-popover">
+                <span className="vl-selection-divider" aria-hidden="true" />
+
+                <div className="vl-selection-group" role="group" aria-label="颜色与对齐">
+                  {!isNarrowFloat && (
+                    <div className="vl-rich-menu-wrap">
                       <button
                         type="button"
-                        className={`vl-rich-menu-item ${!currentSize ? "active" : ""}`}
+                        className={`vl-selection-btn${floatMenu === "color" ? " active" : ""}`}
+                        title="文字颜色"
+                        aria-label="文字颜色"
                         onMouseDown={preventFocusLoss}
-                        onClick={() => {
-                          applyCommand("size-default");
-                          setFloatMenu(null);
-                        }}
+                        onClick={() => setFloatMenu((m) => (m === "color" ? null : "color"))}
                       >
-                        <span>默认字号</span>
+                        <Palette size={15} style={activeColor ? { color: activeColor.value } : undefined} />
                       </button>
-                      {MD_FONT_SIZES.map((sz) => (
-                        <button
-                          key={sz}
-                          type="button"
-                          className={`vl-rich-menu-item ${currentSize === String(sz) ? "active" : ""}`}
-                          onMouseDown={preventFocusLoss}
-                          onClick={() => {
-                            applyCommand(`size-${sz}`);
-                            setFloatMenu(null);
-                          }}
-                        >
-                          <span>{sz} px</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <span className="mde-fmt-sep" />
-
-                <button
-                  type="button"
-                  className={`mde-fmt-btn ${selection?.hasFormat("bold") ? "active" : ""}`}
-                  title="加粗"
-                  onMouseDown={preventFocusLoss}
-                  onClick={() => applyCommand("bold")}
-                >
-                  <Bold size={13} />
-                </button>
-                <button
-                  type="button"
-                  className={`mde-fmt-btn ${selection?.hasFormat("italic") ? "active" : ""}`}
-                  title="斜体"
-                  onMouseDown={preventFocusLoss}
-                  onClick={() => applyCommand("italic")}
-                >
-                  <Italic size={13} />
-                </button>
-                <button
-                  type="button"
-                  className={`mde-fmt-btn ${selection?.hasFormat("underline") ? "active" : ""}`}
-                  title="下划线"
-                  onMouseDown={preventFocusLoss}
-                  onClick={() => applyCommand("underline")}
-                >
-                  <Underline size={13} />
-                </button>
-                <button
-                  type="button"
-                  className={`mde-fmt-btn ${selection?.hasFormat("strikethrough") ? "active" : ""}`}
-                  title="删除线"
-                  onMouseDown={preventFocusLoss}
-                  onClick={() => applyCommand("strikethrough")}
-                >
-                  <Strikethrough size={13} />
-                </button>
-                <button
-                  type="button"
-                  className={`mde-fmt-btn ${selection?.hasFormat("code") ? "active" : ""}`}
-                  title="行内代码"
-                  onMouseDown={preventFocusLoss}
-                  onClick={() => applyCommand("code")}
-                >
-                  <Code size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="mde-fmt-btn"
-                  title="添加链接"
-                  onMouseDown={preventFocusLoss}
-                  onClick={() => {
-                    setSelectionSnap(null);
-                    openLinkDialog();
-                  }}
-                >
-                  <Link2 size={13} />
-                </button>
-
-                <span className="mde-fmt-sep" />
-
-                {/* Floating Color */}
-                <div className="vl-rich-menu-wrap">
-                  <button
-                    type="button"
-                    className="mde-fmt-btn"
-                    title="文字颜色"
-                    onMouseDown={preventFocusLoss}
-                    onClick={() => setFloatMenu((m) => (m === "color" ? null : "color"))}
-                  >
-                    <Palette size={13} style={activeColor ? { color: activeColor.value } : undefined} />
-                  </button>
-                  {floatMenu === "color" && (
-                    <div className="vl-rich-popover">
-                      <button
-                        type="button"
-                        className="vl-rich-menu-item"
-                        onMouseDown={preventFocusLoss}
-                        onClick={() => {
-                          applyCommand("color-default");
-                          setFloatMenu(null);
-                        }}
-                      >
-                        <Eraser size={12} />
-                        <span>默认</span>
-                      </button>
-                      {MD_TEXT_COLORS.map((c) => (
-                        <button
-                          key={c.id}
-                          type="button"
-                          className="vl-rich-menu-item"
-                          onMouseDown={preventFocusLoss}
-                          onClick={() => {
-                            applyCommand(`color-${c.id}`);
-                            setFloatMenu(null);
-                          }}
-                        >
-                          <span className="vl-color-dot" style={{ backgroundColor: c.value }} />
-                          <span>{c.name}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Floating Highlight */}
-                <div className="vl-rich-menu-wrap">
-                  <button
-                    type="button"
-                    className={`mde-fmt-btn ${activeHighlight ? "active" : ""}`}
-                    title="文字高亮"
-                    onMouseDown={preventFocusLoss}
-                    onClick={() => setFloatMenu((m) => (m === "highlight" ? null : "highlight"))}
-                  >
-                    <Highlighter size={13} />
-                  </button>
-                  {floatMenu === "highlight" && (
-                    <div className="vl-rich-popover">
-                      <button
-                        type="button"
-                        className="vl-rich-menu-item"
-                        onMouseDown={preventFocusLoss}
-                        onClick={() => {
-                          applyCommand("marker-none");
-                          setFloatMenu(null);
-                        }}
-                      >
-                        <Eraser size={12} />
-                        <span>无高亮</span>
-                      </button>
-                      {MD_HIGHLIGHT_COLORS.map((c) => (
-                        <button
-                          key={c.id}
-                          type="button"
-                          className="vl-rich-menu-item"
-                          onMouseDown={preventFocusLoss}
-                          onClick={() => {
-                            applyCommand(`marker-${c.id}`);
-                            setFloatMenu(null);
-                          }}
-                        >
-                          <span className="vl-color-dot" style={{ backgroundColor: c.value }} />
-                          <span>{c.name}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Floating Alignment */}
-                <div className="vl-rich-menu-wrap">
-                  <button
-                    type="button"
-                    className="mde-fmt-btn"
-                    disabled={inTable}
-                    title="对齐方式"
-                    onMouseDown={preventFocusLoss}
-                    onClick={() => setFloatMenu((m) => (m === "align" ? null : "align"))}
-                  >
-                    <AlignLeft size={13} />
-                  </button>
-                  {floatMenu === "align" && (
-                    <div className="vl-rich-popover">
-                      {ALIGN_OPTIONS.map((a) => {
-                        const IconComp = a.icon;
-                        return (
+                      {floatMenu === "color" && (
+                        <div className="vl-rich-popover">
                           <button
-                            key={a.id}
                             type="button"
                             className="vl-rich-menu-item"
                             onMouseDown={preventFocusLoss}
                             onClick={() => {
-                              applyCommand(a.id);
+                              applyCommand("color-default");
                               setFloatMenu(null);
                             }}
                           >
-                            <IconComp size={13} />
-                            <span>{a.label}</span>
+                            <Eraser size={12} />
+                            <span>默认</span>
                           </button>
-                        );
-                      })}
+                          {MD_TEXT_COLORS.map((c) => (
+                            <button
+                              key={c.id}
+                              type="button"
+                              className="vl-rich-menu-item"
+                              onMouseDown={preventFocusLoss}
+                              onClick={() => {
+                                applyCommand(`color-${c.id}`);
+                                setFloatMenu(null);
+                              }}
+                            >
+                              <span className="vl-color-dot" style={{ backgroundColor: c.value }} />
+                              <span>{c.name}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="vl-rich-menu-wrap">
+                    <button
+                      type="button"
+                      className={`vl-selection-btn ${activeHighlight || floatMenu === "highlight" ? "active" : ""}`}
+                      title="文字高亮"
+                      aria-label="文字高亮"
+                      onMouseDown={preventFocusLoss}
+                      onClick={() => setFloatMenu((m) => (m === "highlight" ? null : "highlight"))}
+                    >
+                      <span
+                        className="vl-selection-marker-chip"
+                        style={activeHighlight ? { backgroundColor: activeHighlight.value } : undefined}
+                      >
+                        <Highlighter size={14} />
+                      </span>
+                    </button>
+                    {floatMenu === "highlight" && (
+                      <div className="vl-rich-popover">
+                        <button
+                          type="button"
+                          className="vl-rich-menu-item"
+                          onMouseDown={preventFocusLoss}
+                          onClick={() => {
+                            applyCommand("marker-none");
+                            setFloatMenu(null);
+                          }}
+                        >
+                          <Eraser size={12} />
+                          <span>无高亮</span>
+                        </button>
+                        {MD_HIGHLIGHT_COLORS.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            className="vl-rich-menu-item"
+                            onMouseDown={preventFocusLoss}
+                            onClick={() => {
+                              applyCommand(`marker-${c.id}`);
+                              setFloatMenu(null);
+                            }}
+                          >
+                            <span className="vl-color-dot" style={{ backgroundColor: c.value }} />
+                            <span>{c.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {!isNarrowFloat && (
+                    <div className="vl-rich-menu-wrap">
+                      <button
+                        type="button"
+                        className={`vl-selection-btn${floatMenu === "align" ? " active" : ""}`}
+                        disabled={inTable}
+                        title="对齐方式"
+                        aria-label="对齐方式"
+                        onMouseDown={preventFocusLoss}
+                        onClick={() => setFloatMenu((m) => (m === "align" ? null : "align"))}
+                      >
+                        <AlignLeft size={15} />
+                      </button>
+                      {floatMenu === "align" && (
+                        <div className="vl-rich-popover">
+                          {ALIGN_OPTIONS.map((a) => {
+                            const IconComp = a.icon;
+                            return (
+                              <button
+                                key={a.id}
+                                type="button"
+                                className="vl-rich-menu-item"
+                                onMouseDown={preventFocusLoss}
+                                onClick={() => {
+                                  applyCommand(a.id);
+                                  setFloatMenu(null);
+                                }}
+                              >
+                                <IconComp size={13} />
+                                <span>{a.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  className="mde-fmt-btn"
-                  title="格式刷"
-                  onMouseDown={preventFocusLoss}
-                  onClick={() => applyCommand("paint")}
-                >
-                  <PaintRoller size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="mde-fmt-btn"
-                  title="清除格式"
-                  onMouseDown={preventFocusLoss}
-                  onClick={() => applyCommand("clear")}
-                >
-                  <Eraser size={13} />
-                </button>
+                <span className="vl-selection-divider" aria-hidden="true" />
 
-                {bridge.onAskHere && <button type="button" className="vl-float-btn" title="在此询问"
-                  onMouseDown={preventFocusLoss} onClick={() => bridge.onAskHere?.(selectionSnap.text)}><MessageCircle size={14} />在此询问</button>}
-                {bridge.onAskAiForSelection && (
-                  <>
-                    <span className="mde-fmt-sep" />
+                <div className="vl-selection-group" role="group" aria-label="更多与 AI">
+                  <div className="vl-rich-menu-wrap">
                     <button
                       type="button"
-                      className="vl-float-ai-btn"
-                      title="AI 定点改写所选文字"
+                      className={`vl-selection-btn${floatMenu === "more" ? " active" : ""}`}
+                      title="更多选区操作"
+                      aria-label="更多选区操作"
                       onMouseDown={preventFocusLoss}
-                      onClick={() => setRewriteMode(true)}
+                      onClick={() => setFloatMenu((m) => (m === "more" ? null : "more"))}
                     >
-                      <Sparkles size={12} />
-                      <span>AI 改写</span>
+                      <Ellipsis size={15} />
                     </button>
-                  </>
-                )}
+                    {floatMenu === "more" && (
+                      <div className="vl-rich-popover is-align-end">
+                        {isNarrowFloat && (
+                          <button
+                            type="button"
+                            className={`vl-rich-menu-item ${selection?.hasFormat("strikethrough") ? "active" : ""}`}
+                            onMouseDown={preventFocusLoss}
+                            onClick={() => {
+                              applyCommand("strikethrough");
+                              setFloatMenu(null);
+                            }}
+                          >
+                            <Strikethrough size={13} />
+                            <span>删除线</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className={`vl-rich-menu-item ${selection?.hasFormat("code") ? "active" : ""}`}
+                          onMouseDown={preventFocusLoss}
+                          onClick={() => {
+                            applyCommand("code");
+                            setFloatMenu(null);
+                          }}
+                        >
+                          <Code size={13} />
+                          <span>行内代码</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="vl-rich-menu-item"
+                          disabled={inTable}
+                          onMouseDown={preventFocusLoss}
+                          onClick={() => {
+                            applyCommand("list-bullet");
+                            setFloatMenu(null);
+                          }}
+                        >
+                          <List size={13} />
+                          <span>无序列表</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="vl-rich-menu-item"
+                          disabled={inTable}
+                          onMouseDown={preventFocusLoss}
+                          onClick={() => {
+                            applyCommand("list-number");
+                            setFloatMenu(null);
+                          }}
+                        >
+                          <ListOrdered size={13} />
+                          <span>有序列表</span>
+                        </button>
+                        <div className="vl-rich-menu-sep" />
+                        <button
+                          type="button"
+                          className="vl-rich-menu-item"
+                          onMouseDown={preventFocusLoss}
+                          onClick={() => {
+                            applyCommand("paint");
+                            setFloatMenu(null);
+                          }}
+                        >
+                          <PaintRoller size={13} />
+                          <span>格式刷</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="vl-rich-menu-item"
+                          onMouseDown={preventFocusLoss}
+                          onClick={() => {
+                            applyCommand("clear");
+                            setFloatMenu(null);
+                          }}
+                        >
+                          <Eraser size={13} />
+                          <span>清除格式</span>
+                        </button>
+                        {bridge.onAskHere && (
+                          <>
+                            <div className="vl-rich-menu-sep" />
+                            <button
+                              type="button"
+                              className="vl-rich-menu-item"
+                              onMouseDown={preventFocusLoss}
+                              onClick={() => {
+                                const t = selectionSnap.text;
+                                setFloatMenu(null);
+                                bridge.onAskHere?.(t);
+                              }}
+                            >
+                              <MessageCircle size={13} />
+                              <span>在此询问</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {bridge.onAskAiForSelection && (
+                    <button
+                      type="button"
+                      className={isNarrowFloat ? "vl-selection-btn" : "vl-selection-ai-btn"}
+                      title="AI 改写选区"
+                      aria-label="AI 改写选区"
+                      onMouseDown={preventFocusLoss}
+                      onClick={() => {
+                        setFloatMenu(null);
+                        setRewriteMode(true);
+                      }}
+                    >
+                      <Sparkles size={14} />
+                      {!isNarrowFloat && <span>AI 改写</span>}
+                    </button>
+                  )}
+                </div>
               </div>
-            )}
+            </div>,
+            document.body
+          )
+        ))}
+
+      {/* In-Place Selection AI Modification Status Capsule (EverCalc PR #279 faa7b0aa1) */}
+      {submittedAnchor &&
+        bridge.inlineAiStatus &&
+        !selectionSnap &&
+        createPortal(
+          <div
+            className="vl-doc-ai-local-anchor"
+            style={{
+              position: "fixed",
+              left: submittedAnchor.left,
+              top: submittedAnchor.top,
+              zIndex: 1190,
+            }}
+          >
+            <DocumentAiStatusCapsule
+              status={bridge.inlineAiStatus}
+              local
+              onBrowseChanges={() => {
+                setSubmittedAnchor(null);
+                bridge.onBrowseAiChanges?.();
+              }}
+              onOpenReply={() => {
+                bridge.onOpenInlineAiReply?.();
+              }}
+            />
           </div>,
           document.body
         )}
@@ -1764,6 +1955,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
   function RichMarkdownSurface(
     {
       value,
+      documentTitle = "未命名文档",
       documentFilePath,
       projectRoot,
       compact = false,
@@ -1775,6 +1967,9 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
       onOpenFindShortcut,
       onSelectionChange,
       toolbarHost, onAskHere, onAskAiForSelection,
+      inlineAiStatus,
+      onBrowseAiChanges,
+      onOpenInlineAiReply,
       onCopyBlockLink,
       onOpenAttachmentPicker,
       onOpenLocalFile,
@@ -1933,20 +2128,28 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
     const bridgeValue = useMemo<SurfaceBridge>(
       () => ({
         containerRef,
+        documentTitle,
         compact,
         showFind,
         onCloseFind,
         onSelectionChange,
         toolbarHost, onAskHere, onAskAiForSelection,
+        inlineAiStatus,
+        onBrowseAiChanges,
+        onOpenInlineAiReply,
         onCopyBlockLink,
         onOpenAttachmentPicker,
       }),
       [
+        documentTitle,
         compact,
         showFind,
         onCloseFind,
         onSelectionChange,
         toolbarHost, onAskHere, onAskAiForSelection,
+        inlineAiStatus,
+        onBrowseAiChanges,
+        onOpenInlineAiReply,
         onCopyBlockLink,
         onOpenAttachmentPicker,
       ]
