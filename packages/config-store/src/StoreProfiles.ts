@@ -1,0 +1,447 @@
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { writeStateJson } from "../../shared/src/StateFiles.js";
+import type {
+  ApiProviderProfile,
+  AppPreferences,
+  AppPreferencesPatch,
+  CliOverrideConfig,
+  LoomProfile,
+  LoomRegistryState,
+  MarketplaceSourceConfig,
+  PermissionPolicy,
+  PluginManifest,
+} from "../../shared/src/Types.js";
+import {
+  DEFAULT_MARKETPLACE_SOURCES,
+  ENCRYPTED_PREFIX,
+  decryptRecord,
+  decryptSecret,
+  encryptRecord,
+  encryptSecret,
+  marketplaceSourceIdentity,
+  readJson,
+  sanitizePreferences,
+  type SecretCodec,
+} from "./StoreHelpers.js";
+
+export interface StoreLoomContext {
+  loomRegistryPath: string;
+  serialize: <T>(operation: () => Promise<T>) => Promise<T>;
+  listPlugins: (includeMcpSecrets?: boolean) => Promise<PluginManifest[]>;
+  writePluginSetting: (id: string, key: string, value: string) => Promise<void>;
+}
+
+export async function readLoomRegistryOp(
+  ctx: StoreLoomContext,
+  defaultDir = "~/Documents/VeloomLoom"
+): Promise<LoomRegistryState> {
+  const parsed = await readJson<Partial<LoomRegistryState>>(ctx.loomRegistryPath);
+  if (parsed) {
+    const looms = Array.isArray(parsed.looms) ? parsed.looms.filter((l) => l && l.id && l.dir) : [];
+    if (looms.length > 0) {
+      const activeLoomId =
+        parsed.activeLoomId && looms.some((l) => l.id === parsed.activeLoomId) ? parsed.activeLoomId : looms[0].id;
+      return { activeLoomId, looms };
+    }
+  }
+
+  const plugins = await ctx.listPlugins();
+  const loomPlugin = plugins.find((p) => p.id === "veloom.context-loom");
+  const migratedDir = loomPlugin?.settings?.loomDir || defaultDir;
+  const starter: LoomProfile = {
+    id: "default-loom",
+    name: "默认脉络",
+    description: "日常工作与个人长期沉淀",
+    dir: migratedDir,
+    createdAt: new Date().toISOString(),
+  };
+  const initial: LoomRegistryState = { activeLoomId: starter.id, looms: [starter] };
+  await writeStateJson(ctx.loomRegistryPath, initial);
+  return initial;
+}
+
+export function createLoomProfileOp(
+  ctx: StoreLoomContext,
+  input: { name: string; description?: string; dir: string }
+): Promise<{ profile: LoomProfile; registry: LoomRegistryState }> {
+  return ctx.serialize(async () => {
+    const trimmedName = input.name.trim();
+    if (!trimmedName) throw new Error("脉络名称不能为空");
+    const state = await readLoomRegistryOp(ctx);
+    const profile: LoomProfile = {
+      id: randomUUID(),
+      name: trimmedName,
+      description: (input.description ?? "").trim(),
+      dir: input.dir.trim(),
+      createdAt: new Date().toISOString(),
+    };
+    const next: LoomRegistryState = {
+      activeLoomId: profile.id,
+      looms: [...state.looms, profile],
+    };
+    await writeStateJson(ctx.loomRegistryPath, next);
+    await ctx.writePluginSetting("veloom.context-loom", "loomDir", profile.dir);
+    return { profile, registry: next };
+  });
+}
+
+export function selectActiveLoomOp(ctx: StoreLoomContext, loomId: string): Promise<LoomRegistryState> {
+  return ctx.serialize(async () => {
+    const state = await readLoomRegistryOp(ctx);
+    const target = state.looms.find((l) => l.id === loomId);
+    if (!target) throw new Error("目标脉络不存在");
+    const next: LoomRegistryState = { ...state, activeLoomId: target.id };
+    await writeStateJson(ctx.loomRegistryPath, next);
+    await ctx.writePluginSetting("veloom.context-loom", "loomDir", target.dir);
+    return next;
+  });
+}
+
+export function updateLoomProfileOp(
+  ctx: StoreLoomContext,
+  loomId: string,
+  patch: Partial<Pick<LoomProfile, "name" | "description" | "dir">>
+): Promise<LoomRegistryState> {
+  return ctx.serialize(async () => {
+    const state = await readLoomRegistryOp(ctx);
+    const nextLooms = state.looms.map((l) => {
+      if (l.id !== loomId) return l;
+      return {
+        ...l,
+        name: patch.name !== undefined ? patch.name.trim() || l.name : l.name,
+        description: patch.description !== undefined ? patch.description.trim() : l.description,
+        dir: patch.dir !== undefined ? patch.dir.trim() || l.dir : l.dir,
+      };
+    });
+    const next: LoomRegistryState = { ...state, looms: nextLooms };
+    await writeStateJson(ctx.loomRegistryPath, next);
+    const active = nextLooms.find((l) => l.id === next.activeLoomId);
+    if (active) {
+      await ctx.writePluginSetting("veloom.context-loom", "loomDir", active.dir);
+    }
+    return next;
+  });
+}
+
+export function removeLoomProfileOp(ctx: StoreLoomContext, loomId: string): Promise<LoomRegistryState> {
+  return ctx.serialize(async () => {
+    const state = await readLoomRegistryOp(ctx);
+    if (state.looms.length <= 1) {
+      throw new Error("至少需保留一个脉络");
+    }
+    const remaining = state.looms.filter((l) => l.id !== loomId);
+    const nextActive = state.activeLoomId === loomId ? remaining[0]?.id ?? null : state.activeLoomId;
+    const next: LoomRegistryState = { activeLoomId: nextActive, looms: remaining };
+    await writeStateJson(ctx.loomRegistryPath, next);
+    const active = remaining.find((l) => l.id === nextActive);
+    if (active) {
+      await ctx.writePluginSetting("veloom.context-loom", "loomDir", active.dir);
+    }
+    return next;
+  });
+}
+
+export async function getPermissionPolicyOp(permissionPolicyPath: string): Promise<PermissionPolicy> {
+  try {
+    const raw = await readFile(permissionPolicyPath, "utf8");
+    const parsed = JSON.parse(raw) as Partial<PermissionPolicy>;
+    return {
+      autoApproveProjectReads: parsed.autoApproveProjectReads !== false,
+      autoApproveProjectWrites: Boolean(parsed.autoApproveProjectWrites),
+      requireConfirmForShell: parsed.requireConfirmForShell !== false,
+      rememberSessionApprovals: parsed.rememberSessionApprovals !== false,
+    };
+  } catch {
+    return {
+      autoApproveProjectReads: true,
+      autoApproveProjectWrites: false,
+      requireConfirmForShell: true,
+      rememberSessionApprovals: true,
+    };
+  }
+}
+
+export function setPermissionPolicyOp(
+  permissionPolicyPath: string,
+  serialize: <T>(operation: () => Promise<T>) => Promise<T>,
+  policy: Partial<PermissionPolicy>
+): Promise<PermissionPolicy> {
+  return serialize(async () => {
+    const current = await getPermissionPolicyOp(permissionPolicyPath);
+    const clean: PermissionPolicy = {
+      autoApproveProjectReads:
+        policy.autoApproveProjectReads !== undefined ? Boolean(policy.autoApproveProjectReads) : current.autoApproveProjectReads,
+      autoApproveProjectWrites:
+        policy.autoApproveProjectWrites !== undefined ? Boolean(policy.autoApproveProjectWrites) : current.autoApproveProjectWrites,
+      requireConfirmForShell:
+        policy.requireConfirmForShell !== undefined ? Boolean(policy.requireConfirmForShell) : current.requireConfirmForShell,
+      rememberSessionApprovals:
+        policy.rememberSessionApprovals !== undefined ? Boolean(policy.rememberSessionApprovals) : current.rememberSessionApprovals,
+    };
+    await writeStateJson(permissionPolicyPath, clean);
+    return clean;
+  });
+}
+
+export async function getAppPreferencesOp(preferencesPath: string): Promise<AppPreferences> {
+  try {
+    const parsed = await readJson<Partial<AppPreferences>>(preferencesPath);
+    return sanitizePreferences(parsed);
+  } catch {
+    return sanitizePreferences(null);
+  }
+}
+
+export function setAppPreferencesOp(
+  preferencesPath: string,
+  serialize: <T>(operation: () => Promise<T>) => Promise<T>,
+  patch: AppPreferencesPatch
+): Promise<AppPreferences> {
+  return serialize(async () => {
+    const current = await getAppPreferencesOp(preferencesPath);
+    const nextCliOverrides: Record<string, CliOverrideConfig> = { ...current.cliOverrides };
+    if (patch.cliOverrides) {
+      for (const [k, v] of Object.entries(patch.cliOverrides)) {
+        if (v === null || !v.cliPath?.trim()) {
+          delete nextCliOverrides[k];
+        } else {
+          nextCliOverrides[k] = { cliPath: v.cliPath.trim() };
+        }
+      }
+    }
+    const merged = sanitizePreferences({
+      ...current,
+      ...patch,
+      proxy: patch.proxy ? { ...current.proxy, ...patch.proxy } : current.proxy,
+      notifications: patch.notifications ? { ...current.notifications, ...patch.notifications } : current.notifications,
+      cliOverrides: nextCliOverrides,
+    });
+    await writeStateJson(preferencesPath, merged);
+    return merged;
+  });
+}
+
+async function saveApiProfiles(
+  apiProvidersPath: string,
+  secretCodec: SecretCodec | undefined,
+  profiles: ApiProviderProfile[]
+): Promise<void> {
+  const persisted = profiles.map((p) => ({
+    ...p,
+    apiKey: encryptSecret(secretCodec, p.apiKey),
+    headers: encryptRecord(secretCodec, p.headers),
+  }));
+  await writeStateJson(apiProvidersPath, { profiles: persisted });
+}
+
+export async function readApiProfilesOp(
+  apiProvidersPath: string,
+  secretCodec: SecretCodec | undefined,
+  preserveSecrets = false
+): Promise<ApiProviderProfile[]> {
+  const parsed = await readJson<{ profiles?: ApiProviderProfile[] }>(apiProvidersPath);
+  if (!Array.isArray(parsed?.profiles)) return [];
+  const list = parsed.profiles
+    .filter((p) => p && typeof p.id === "string" && typeof p.name === "string")
+    .map(
+      (p): ApiProviderProfile => ({
+        id: p.id,
+        name: p.name,
+        protocol: p.protocol === "anthropic" || p.protocol === "gemini" ? p.protocol : "openai-compatible",
+        baseUrl: String(p.baseUrl ?? "").trim(),
+        apiKey: String(p.apiKey ?? ""),
+        defaultModel: String(p.defaultModel ?? "").trim(),
+        models: Array.isArray(p.models) ? p.models.map((m) => String(m).trim()).filter(Boolean) : [],
+        thoughtLevels: Array.isArray(p.thoughtLevels) ? p.thoughtLevels.map((t) => String(t).trim()).filter(Boolean) : undefined,
+        enabled: p.enabled !== false,
+        headers: p.headers && typeof p.headers === "object" ? p.headers : undefined,
+      })
+    );
+  if (preserveSecrets) return list;
+  const decoded = list.map((profile) => ({
+    ...profile,
+    apiKey: decryptSecret(secretCodec, profile.apiKey),
+    headers: decryptRecord(secretCodec, profile.headers),
+  }));
+  const hasPlaintext = list.some((profile) =>
+    [profile.apiKey, ...Object.values(profile.headers ?? {})].some((value) => value && !String(value).startsWith(ENCRYPTED_PREFIX))
+  );
+  if (secretCodec?.isAvailable() && hasPlaintext) await saveApiProfiles(apiProvidersPath, secretCodec, list).catch(() => {});
+  return decoded;
+}
+
+export function upsertApiProfileOp(
+  apiProvidersPath: string,
+  secretCodec: SecretCodec | undefined,
+  serialize: <T>(operation: () => Promise<T>) => Promise<T>,
+  input: ApiProviderProfile
+): Promise<ApiProviderProfile[]> {
+  return serialize(async () => {
+    const cleanId =
+      input.id
+        .trim()
+        .toLowerCase()
+        .replace(/^api:/, "")
+        .replace(/[^a-z0-9._-]+/g, "-")
+        .replace(/^-+|-+$/g, "") || `api-${randomUUID().slice(0, 6)}`;
+    const cleanName = input.name.trim() || cleanId;
+    const cleanModels = Array.from(
+      new Set([
+        ...(input.models ?? []).map((m) => m.trim()).filter(Boolean),
+        ...(input.defaultModel?.trim() ? [input.defaultModel.trim()] : []),
+      ])
+    );
+    const defaultModel = input.defaultModel?.trim() || cleanModels[0] || "";
+    const normalized: ApiProviderProfile = {
+      id: cleanId,
+      name: cleanName,
+      protocol: input.protocol === "anthropic" || input.protocol === "gemini" ? input.protocol : "openai-compatible",
+      baseUrl: input.baseUrl.trim().replace(/\/+$/, ""),
+      apiKey: input.apiKey.trim(),
+      defaultModel,
+      models: cleanModels,
+      thoughtLevels: input.thoughtLevels?.map((t) => t.trim()).filter(Boolean),
+      enabled: input.enabled !== false,
+      headers: input.headers,
+    };
+    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true);
+    const idx = list.findIndex((p) => p.id === cleanId);
+    if (idx >= 0) {
+      list[idx] = normalized;
+    } else {
+      list.push(normalized);
+    }
+    await saveApiProfiles(apiProvidersPath, secretCodec, list);
+    return readApiProfilesOp(apiProvidersPath, secretCodec);
+  });
+}
+
+export function deleteApiProfileOp(
+  apiProvidersPath: string,
+  secretCodec: SecretCodec | undefined,
+  serialize: <T>(operation: () => Promise<T>) => Promise<T>,
+  id: string
+): Promise<ApiProviderProfile[]> {
+  return serialize(async () => {
+    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true);
+    await saveApiProfiles(
+      apiProvidersPath,
+      secretCodec,
+      list.filter((p) => p.id !== id)
+    );
+    return readApiProfilesOp(apiProvidersPath, secretCodec);
+  });
+}
+
+export function toggleApiProfileOp(
+  apiProvidersPath: string,
+  secretCodec: SecretCodec | undefined,
+  serialize: <T>(operation: () => Promise<T>) => Promise<T>,
+  id: string,
+  enabled: boolean
+): Promise<ApiProviderProfile[]> {
+  return serialize(async () => {
+    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true);
+    const target = list.find((p) => p.id === id);
+    if (target) target.enabled = enabled;
+    await saveApiProfiles(apiProvidersPath, secretCodec, list);
+    return readApiProfilesOp(apiProvidersPath, secretCodec);
+  });
+}
+
+export async function readMarketplaceSourcesOp(
+  configDir: string,
+  marketplacesPath: string
+): Promise<MarketplaceSourceConfig[]> {
+  const current = await readJson<{ sources?: MarketplaceSourceConfig[] }>(marketplacesPath);
+  const parsed = current ?? (await readJson<{ sources?: MarketplaceSourceConfig[] }>(join(configDir, "marketplaces.json")));
+  const saved = Array.isArray(parsed?.sources) ? parsed.sources : [];
+  const byId = new Map<string, MarketplaceSourceConfig>();
+  for (const base of DEFAULT_MARKETPLACE_SOURCES) {
+    byId.set(base.id, { ...base });
+  }
+  for (const item of saved) {
+    if (!item || typeof item.id !== "string" || item.id === "dingtalk" || item.kind === "dingtalk") continue;
+    const existing = byId.get(item.id);
+    if (existing) {
+      existing.enabled = item.enabled !== false;
+    } else if (item.kind === "custom_json" && typeof item.url === "string" && item.url.trim()) {
+      byId.set(item.id, {
+        id: item.id,
+        name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : "自定义市场",
+        kind: "custom_json",
+        url: item.url.trim(),
+        enabled: item.enabled !== false,
+        builtin: false,
+      });
+    }
+  }
+  const sources = [...byId.values()];
+  if (!current && parsed) await writeStateJson(marketplacesPath, { sources });
+  return sources;
+}
+
+export function addMarketplaceSourceOp(
+  configDir: string,
+  marketplacesPath: string,
+  serialize: <T>(operation: () => Promise<T>) => Promise<T>,
+  input: { name: string; url: string }
+): Promise<MarketplaceSourceConfig[]> {
+  return serialize(async () => {
+    const cleanUrl = input.url.trim();
+    if (!cleanUrl) throw new Error("市场源地址不能为空");
+    const list = await readMarketplaceSourcesOp(configDir, marketplacesPath);
+    const [identity, ...existing] = await Promise.all(
+      [cleanUrl, ...list.flatMap((source) => (source.url ? [source.url] : []))].map(marketplaceSourceIdentity)
+    );
+    if (existing.includes(identity)) {
+      throw new Error("该市场源地址已存在");
+    }
+    const next: MarketplaceSourceConfig = {
+      id: `custom:${randomUUID().slice(0, 8)}`,
+      name: input.name.trim() || "自定义市场",
+      kind: "custom_json",
+      url: cleanUrl,
+      enabled: true,
+      builtin: false,
+    };
+    list.push(next);
+    await writeStateJson(marketplacesPath, { sources: list });
+    return list;
+  });
+}
+
+export function toggleMarketplaceSourceOp(
+  configDir: string,
+  marketplacesPath: string,
+  serialize: <T>(operation: () => Promise<T>) => Promise<T>,
+  id: string,
+  enabled: boolean
+): Promise<MarketplaceSourceConfig[]> {
+  return serialize(async () => {
+    const list = await readMarketplaceSourcesOp(configDir, marketplacesPath);
+    for (const item of list) {
+      if (item.id === id) item.enabled = enabled;
+    }
+    await writeStateJson(marketplacesPath, { sources: list });
+    return list;
+  });
+}
+
+export function removeMarketplaceSourceOp(
+  configDir: string,
+  marketplacesPath: string,
+  serialize: <T>(operation: () => Promise<T>) => Promise<T>,
+  id: string
+): Promise<MarketplaceSourceConfig[]> {
+  return serialize(async () => {
+    const list = await readMarketplaceSourcesOp(configDir, marketplacesPath);
+    const target = list.find((s) => s.id === id);
+    if (target?.builtin) throw new Error("内置官方市场源不可删除，仅支持关闭停用");
+    const next = list.filter((s) => s.id !== id);
+    await writeStateJson(marketplacesPath, { sources: next });
+    return next;
+  });
+}

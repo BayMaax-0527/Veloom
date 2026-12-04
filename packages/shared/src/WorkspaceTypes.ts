@@ -1,0 +1,393 @@
+import type {
+  AvailableCommandItem,
+  MessageRecord,
+  PermissionRequestPayload,
+  PlanEntryItem,
+  ProviderConfigState,
+  ProviderId,
+  SessionRecord,
+  TimelineBlock,
+  ToolCallDiffPreview,
+  ToolCallItem,
+  ToolCallLocationItem,
+  TurnStage,
+  UsageInfo,
+} from "./CoreTypes.js";
+import type { PluginAuthProbeResult } from "./PluginMarketplaceTypes.js";
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  relativePath: string;
+  isDirectory: boolean;
+  size: number;
+  ext: string;
+  mtimeMs?: number;
+}
+
+export interface PdfRegionRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ActiveCanvasState {
+  filePath: string;
+  targetId?: string;
+  title: string;
+  kind: "markdown" | "text" | "mindmap" | "spreadsheet" | "pdf" | "word" | "ppt" | "office" | "other";
+  selectedText?: string;
+  lineRange?: [number, number];
+  mindmapNodeId?: string;
+  mindmapNodePath?: string[];
+  sheetRange?: string;
+  pageNumber?: number;
+  regionRect?: PdfRegionRect;
+  paragraphIndex?: number;
+  slideNumber?: number;
+  slideBlockId?: string;
+  revision?: string;
+}
+
+export interface WordBlockPreview {
+  id: string;
+  index: number;
+  type: "heading" | "paragraph" | "list" | "table";
+  level?: number;
+  text: string;
+  rows?: string[][];
+}
+
+export interface PptBlockPreview {
+  id: string;
+  kind: "title" | "text" | "table";
+  text: string;
+  rows?: string[][];
+  box?: PdfRegionRect;
+}
+
+export interface PptSlidePreview {
+  slideNumber: number;
+  title: string;
+  blocks: PptBlockPreview[];
+  notes: string;
+}
+
+export interface OfficePreviewData {
+  kind: "pdf" | "word" | "ppt";
+  pdfBase64?: string;
+  libreOfficeUsed?: boolean;
+  wordBlocks?: WordBlockPreview[];
+  pptSlides?: PptSlidePreview[];
+  aspectRatio?: number;
+  warnings?: string[];
+}
+
+export interface CanvasDraftRecord {
+  draftId: string;
+  targetId: string;
+  filePath: string;
+  kind?: "text" | "mindmap";
+  originalText: string;
+  replacement: string;
+  rationale: string;
+  status: "pending" | "applied" | "rejected";
+  createdAt: string;
+  baseRevision?: string;
+  projectRoot?: string;
+}
+
+export interface DraftResolutionInput {
+  draftId: string;
+  status: "applied" | "rejected";
+  projectRoot: string;
+  nextContent?: string;
+  expectedRevision?: string;
+}
+
+export type DraftResolution =
+  | { ok: true; updatedContent?: string; revision?: string }
+  | { ok: false; error: string };
+
+export interface SpreadsheetSheetPreview {
+  name: string;
+  rows: string[][];
+  totalRows: number;
+  totalCols: number;
+}
+
+export interface SpreadsheetPreviewData {
+  sheets: SpreadsheetSheetPreview[];
+  truncated: boolean;
+}
+
+export interface LoomNoteFields {
+  title: string;
+  tags: string[];
+  summary: string;
+}
+
+export interface LoomNoteWriteInput {
+  slug?: string;
+  title: string;
+  tags?: string[];
+  summary?: string;
+  content: string;
+  mode?: "append" | "replace" | "create";
+  expectedRevision?: string;
+}
+
+export interface LoomNoteMetadataUpdate {
+  slug: string;
+  base: LoomNoteFields;
+  changes: Partial<LoomNoteFields>;
+}
+
+export interface LoomFileSnapshot {
+  revision: string | null;
+  path: string;
+  content: string;
+  updatedAt: string | null;
+  chars: number;
+}
+
+export interface LoomNoteMeta {
+  slug: string;
+  title: string;
+  tags: string[];
+  summary: string;
+  path: string;
+  relativePath: string;
+  updatedAt: string;
+  size: number;
+}
+
+export interface LoomProfile {
+  id: string;
+  name: string;
+  description: string;
+  dir: string;
+  createdAt: string;
+}
+
+export interface LoomRegistryState {
+  activeLoomId: string | null;
+  looms: LoomProfile[];
+}
+
+export interface LoomOverview {
+  loomId?: string;
+  loomName?: string;
+  dir: string;
+  initialized: boolean;
+  summary: LoomFileSnapshot;
+  index: LoomFileSnapshot;
+  notes: LoomNoteMeta[];
+}
+
+export interface LoomSearchHit {
+  slug: string;
+  title: string;
+  relativePath: string;
+  tags: string[];
+  updatedAt: string;
+  snippet: string;
+}
+
+export interface LoomTodoItem {
+  id: string;
+  text: string;
+  done: boolean;
+  relativePath: string;
+  noteTitle: string;
+  lineNumber: number;
+}
+
+export interface ScheduledTaskPermissions {
+  projectWrites: boolean;
+  commands: boolean;
+  externalMcp: boolean;
+  nativeAgent: boolean;
+  loomWrites: boolean;
+}
+
+export interface ScheduledLoomTarget { id: string; dir: string; cycleMode?: "fast" | "slow" }
+export interface DingTalkScheduleSource { profile: string; groupId: string | null }
+
+export interface ScheduledTaskRecord {
+  id: string;
+  projectId: string;
+  name: string;
+  cron: string;
+  enabled: boolean;
+  providerId: ProviderId;
+  modelId: string | null;
+  thoughtLevel: string | null;
+  prompt: string;
+  mindmapPath: string | null;
+  docPaths: string[];
+  externalPaths: string[];
+  permissions: ScheduledTaskPermissions;
+  loom: ScheduledLoomTarget | null;
+  dingtalk: DingTalkScheduleSource | null;
+  scheduleSince: string;
+  lastScheduledAt: string | null;
+  collectionCursor: string | null;
+  collectionPendingUntil: string | null;
+  lastRunAt: string | null;
+  lastRunStatus: "running" | "succeeded" | "failed" | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ScheduledTaskInput {
+  id?: string;
+  projectId: string;
+  name: string;
+  cron: string;
+  enabled: boolean;
+  providerId: ProviderId;
+  modelId?: string | null;
+  thoughtLevel?: string | null;
+  prompt: string;
+  mindmapPath?: string | null;
+  docPaths?: string[];
+  externalPaths?: string[];
+  permissions?: Partial<ScheduledTaskPermissions>;
+  loomId?: string | null;
+  loomCycleMode?: "fast" | "slow" | null;
+  dingtalk?: DingTalkScheduleSource;
+}
+
+export interface ScheduledTaskRunRecord {
+  id: string;
+  taskId: string;
+  projectId: string;
+  providerId: ProviderId;
+  status: "running" | "succeeded" | "failed";
+  startedAt: string;
+  scheduledAt: string | null;
+  finishedAt: string | null;
+  summary: string;
+  output: string;
+  blocks?: TimelineBlock[];
+  error: string | null;
+}
+
+export interface ProjectContentSearchOptions {
+  caseSensitive?: boolean;
+  regex?: boolean;
+  glob?: string;
+  maxMatches?: number;
+}
+
+export interface ProjectContentSearchMatch {
+  line: number;
+  column: number;
+  text: string;
+  matchStart: number;
+  matchEnd: number;
+}
+
+export interface ProjectContentSearchFileGroup {
+  filePath: string;
+  relativePath: string;
+  matches: ProjectContentSearchMatch[];
+}
+
+export interface ProjectContentSearchResult {
+  query: string;
+  files: ProjectContentSearchFileGroup[];
+  totalMatches: number;
+  truncated: boolean;
+  engine: "rg" | "node";
+}
+
+export interface GitFileChange {
+  path: string;
+  relativePath: string;
+  status: "modified" | "added" | "deleted" | "renamed" | "untracked";
+  staged: boolean;
+  unstaged: boolean;
+  additions: number;
+  deletions: number;
+  oldPath?: string;
+}
+
+export interface GitStatusResult {
+  isRepo: boolean;
+  branch: string | null;
+  ahead: number;
+  behind: number;
+  files: GitFileChange[];
+  error?: string;
+}
+
+export interface GitDiffResult {
+  relativePath: string;
+  staged: boolean;
+  isBinary: boolean;
+  isUntracked: boolean;
+  oldContent: string;
+  newContent: string;
+  patch: string;
+}
+
+export type TerminalEvent =
+  | { type: "data"; id: string; data: string }
+  | { type: "exit"; id: string; exitCode: number };
+
+export type StreamEvent =
+  | { type: "turn_started"; sessionId: string; providerId: ProviderId; startedAt: number }
+  | { type: "turn_stage"; sessionId: string; stage: TurnStage; label: string }
+  | { type: "text_delta"; sessionId: string; text: string }
+  | { type: "thought_delta"; sessionId: string; text: string }
+  | { type: "tool_call"; sessionId: string; tool: ToolCallItem }
+  | {
+      type: "tool_call_update";
+      sessionId: string;
+      toolCallId: string;
+      title?: string;
+      name?: string;
+      kind?: string;
+      status?: string;
+      locations?: ToolCallLocationItem[];
+      inputPreview?: string;
+      outputPreview?: string;
+      diffs?: ToolCallDiffPreview[];
+    }
+  | {
+      type: "plan_update";
+      sessionId: string;
+      planId: string;
+      format: "items" | "markdown";
+      entries?: PlanEntryItem[];
+      markdown?: string;
+      path?: string | null;
+    }
+  | { type: "plan_removed"; sessionId: string; planId: string }
+  | { type: "notice"; sessionId: string; severity: string; title: string; description?: string }
+  | {
+      type: "compaction_update";
+      sessionId: string;
+      compactionId: string;
+      status: string;
+      summary?: string;
+      summaryDelta?: string;
+      error?: string;
+    }
+  | { type: "usage_update"; sessionId: string; usage: UsageInfo }
+  | { type: "session_updated"; sessionId: string; session: SessionRecord }
+  | { type: "commands_updated"; sessionId: string; commands: AvailableCommandItem[] }
+  | { type: "permission_request"; sessionId: string; request: PermissionRequestPayload }
+  | { type: "config_updated"; sessionId: string; config: ProviderConfigState }
+  | { type: "turn_completed"; sessionId: string; stopReason: string; message: MessageRecord }
+  | { type: "turn_error"; sessionId: string; error: string }
+  | { type: "draft_proposed"; draft: CanvasDraftRecord }
+  | { type: "draft_updated"; draft: CanvasDraftRecord }
+  | { type: "file_changed"; filePath: string }
+  | { type: "browser_open_url"; url: string }
+  | { type: "schedule_run_updated"; taskId: string; run: ScheduledTaskRunRecord }
+  | { type: "theme_changed"; resolvedTheme: "light" | "dark" }
+  | { type: "plugin_auth_changed"; result: PluginAuthProbeResult };

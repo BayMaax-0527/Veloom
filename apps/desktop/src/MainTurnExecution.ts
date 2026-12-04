@@ -1,0 +1,483 @@
+import { relative } from "node:path";
+import type * as acp from "@agentclientprotocol/sdk";
+import {
+  extractApiProfileId,
+  isApiProviderId,
+  runApiTurn,
+  type ApiChatTurnMessage,
+} from "../../../packages/acp-gateway/src/Index.js";
+import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
+import { applyStreamEventToBlocks, extractLegacySummaryFromBlocks } from "../../../packages/shared/src/Timeline.js";
+import type {
+  MessageRecord,
+  PromptAttachment,
+  StreamEvent,
+  TimelineBlock,
+} from "../../../packages/shared/src/Types.js";
+import type { MessageInput } from "./Database.js";
+import { ensureLiveSession, requestDirectPermission } from "./MainAcpSession.js";
+import {
+  abortLinkedPlanTurn,
+  beginLinkedPlanTurn,
+  buildConversationHandoff,
+  buildPromptBlocks,
+  completeLinkedPlanTurn,
+  diffProducedArtifacts,
+  snapshotProjectFiles,
+} from "./MainPromptBuilder.js";
+import {
+  clearTurnPermissions,
+  closeLiveSession,
+  electronFetch,
+  emitStage,
+  extractAcpPromptUsage,
+  type LiveSessionEntry,
+  type MainRuntime,
+  markAppWritten,
+  sendEvent,
+  showDesktopNotification,
+  syncNewDraftsFromDisk,
+} from "./MainRuntime.js";
+import { loadSkillContext } from "./SkillContext.js";
+import { apiTurnEvents } from "./TurnEvents.js";
+import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
+
+export interface RetryTurn {
+  messages: MessageRecord[];
+  fromIndex: number;
+}
+
+export async function executeChatTurn(
+  rt: MainRuntime,
+  sessionId: string,
+  text: string,
+  attachments?: PromptAttachment[],
+  retry?: RetryTurn
+): Promise<{ ok: boolean; error?: string }> {
+  if (rt.activeTurns.has(sessionId)) return { ok: false, error: "当前对话正在生成" };
+  const controller = new AbortController();
+  rt.activeTurns.set(sessionId, controller);
+  let succeeded = false;
+  try {
+    if (retry) await closeLiveSession(rt, sessionId);
+    controller.signal.throwIfAborted();
+    const result = await executeReservedChatTurn(rt, sessionId, text, attachments, controller.signal, retry);
+    succeeded = result.ok;
+    return result;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    sendEvent(rt, { type: "turn_error", sessionId, error: message });
+    return { ok: false, error: message };
+  } finally {
+    clearTurnPermissions(rt, sessionId);
+    if (!succeeded) await closeLiveSession(rt, sessionId);
+    rt.activeTurns.delete(sessionId);
+  }
+}
+
+async function executeReservedChatTurn(
+  rt: MainRuntime,
+  sessionId: string,
+  text: string,
+  attachments: PromptAttachment[] | undefined,
+  signal: AbortSignal,
+  retry?: RetryTurn
+): Promise<{ ok: boolean; error?: string }> {
+  const trimmed = text.trim();
+  const safeAttachments = Array.isArray(attachments) ? attachments : [];
+  if (!trimmed && safeAttachments.length === 0) {
+    return { ok: false, error: "消息不能为空" };
+  }
+  const sess = rt.db.getSession(sessionId);
+  if (!sess) return { ok: false, error: "会话不存在" };
+  const project = rt.db.getProject(sess.projectId);
+  if (!project) return { ok: false, error: "关联项目不存在" };
+
+  if (!retry && sess.title === "新对话") {
+    rt.autoTitleEligibleSessions.add(sessionId);
+  }
+
+  const storedAttachments: PromptAttachment[] = safeAttachments.map((att) => {
+    if (att.kind === "image" && att.dataBase64 && att.dataBase64.length > 1_600_000) {
+      return { ...att, dataBase64: undefined };
+    }
+    return att;
+  });
+  const fallbackTitle =
+    trimmed ||
+    safeAttachments
+      .map((a) => (a.kind === "image" ? `[图片] ${a.name}` : a.name))
+      .join(" ");
+
+  const prior = retry ? retry.messages.slice(0, retry.fromIndex) : rt.db.listMessages(sessionId);
+  const user: MessageInput = {
+    sessionId,
+    role: "user",
+    content: trimmed,
+    attachments: storedAttachments.length > 0 ? storedAttachments : undefined,
+    providerId: sess.providerId,
+  };
+  if (!retry) {
+    rt.db.addMessage(user);
+    rt.db.updateSessionTitleIfDefault(sessionId, fallbackTitle);
+  }
+  function saveAssistant(assistant: MessageInput, stopReason: string, acpSessionId?: string) {
+    if (!retry) return rt.db.addMessage(assistant);
+    if (signal.aborted || stopReason === "cancelled") throw new Error("已停止重新生成，原对话仍可继续使用");
+    if (!assistant.content.trim() && !assistant.toolCalls?.some((tool) => tool.status === "completed")) {
+      throw new Error("此次重新生成没有有效回复");
+    }
+    return rt.db.replaceTurnFrom({
+      expectedIds: retry.messages.map((message) => message.id),
+      fromIndex: retry.fromIndex,
+      user,
+      assistant,
+      acpSessionId,
+    });
+  }
+  const turnStartedAt = Date.now();
+  sendEvent(rt, { type: "turn_started", sessionId, providerId: sess.providerId, startedAt: turnStartedAt });
+
+  const activeLinkedPlanId =
+    sess.linkedActionId && beginLinkedPlanTurn(rt, project.id, sess.linkedActionId, sessionId)
+      ? sess.linkedActionId
+      : null;
+  const planBeforeFiles = activeLinkedPlanId ? await snapshotProjectFiles(project.path) : null;
+
+  // Direct LLM API provider execution path
+  if (isApiProviderId(sess.providerId)) {
+    const profileId = extractApiProfileId(sess.providerId);
+    const profiles = await rt.configStore.listApiProfiles();
+    const profile = profiles.find((p) => p.id === profileId && p.enabled);
+    if (!profile) {
+      const err = `未找到已启用的 API 模型配置「${profileId}」，请到设置 → 模型与引擎中检查。`;
+      sendEvent(rt, { type: "turn_error", sessionId, error: err });
+      return { ok: false, error: err };
+    }
+
+    let blocks: TimelineBlock[] = [];
+    let disposeToolset: (() => Promise<void>) | null = null;
+    let tokensReported = false;
+    let accInputTokens = 0;
+    let accOutputTokens = 0;
+    let accThoughtTokens = 0;
+    let accCachedTokens = 0;
+    let accTotalTokens = 0;
+    let maxContextUsed = 0;
+    let maxContextSize = 0;
+    let accCostAmount = 0;
+    let accCostCurrency: string | null = null;
+
+    try {
+      sendEvent(rt, { type: "turn_stage", sessionId, stage: "connecting", label: `正在连接 ${profile.name} 与扩展工具…` });
+      const skillContext = await loadSkillContext(rt.configStore, project.path, trimmed, { allowCommands: true });
+      const turnWrittenFiles: string[] = [];
+      const sessionLoomRef = Boolean(sess.loomReferenceEnabled);
+      // M7-2: Zero forced Loom prompt pre-injection; expose phase='chat_read' tools ONLY when per-session「脉络引用」is ON
+      const toolset = await buildApiWorkspaceToolset({
+        mcpFetch: electronFetch,
+        mcpSignal: rt.extensionConnections.signal,
+        projectRoot: project.path,
+        projectName: project.name,
+        canvasFile: projectCanvasFile(rt.canvasRuntimeDir, project.path),
+        loomKernel: sessionLoomRef ? { dataRoot: rt.dataDir, projectId: project.id, phase: "chat_read" } : undefined,
+        draftsDir: rt.draftsDir,
+        authorize: (permission, connectorSignal) => requestDirectPermission(rt, sessionId, permission, connectorSignal),
+        skills: skillContext.skills,
+        listMcpServers: () => rt.configStore.listMcpServersWithAuth(),
+        onDraft: () => syncNewDraftsFromDisk(rt),
+        onWrite: (writtenPath) => {
+          markAppWritten(rt, writtenPath);
+          turnWrittenFiles.push(relative(project.path, writtenPath));
+        },
+        signal,
+      });
+      disposeToolset = toolset.dispose;
+
+      if (toolset.mcpWarnings.length > 0) {
+        const warnEv: StreamEvent = {
+          type: "notice",
+          sessionId,
+          severity: "warning",
+          title: "部分外部 MCP 服务未连接",
+          description: toolset.mcpWarnings.join("；"),
+        };
+        blocks = applyStreamEventToBlocks(blocks, warnEv);
+        sendEvent(rt, warnEv);
+      }
+
+      const systemParts = [
+        `你是 Veloom 本地工作台中的 AI 助手。当前项目名称：${project.name}，项目根目录：${project.path}。`,
+        "请尽量直接给出结构清晰的 Markdown 回复；需要查看/修改项目文件或运行命令时可调用内置工作区与 MCP 工具；修改用户正在查看的文档时请优先调用 veloom_propose_edit 提交可对比采纳的草稿，修改思维导图 (.mindmap.json) 时优先调用 veloom_propose_mindmap_edit 提交可逐项勾选的修订。",
+      ];
+      if (skillContext.prompt) systemParts.push(skillContext.prompt);
+
+      const priorMsgs = prior.slice(-18);
+
+      const history: ApiChatTurnMessage[] = priorMsgs.map((m) => ({
+        role: m.role === "assistant" ? "assistant" : "user",
+        content: m.role === "system" ? `<veloom_compacted_history>\n${m.content}\n</veloom_compacted_history>` : m.content || "",
+      }));
+
+      const promptBlocks = await buildPromptBlocks(rt, {
+        text: trimmed,
+        attachments: safeAttachments,
+        projectRoot: project.path,
+        projectId: project.id,
+      });
+      const currentText = promptBlocks
+        .filter((b): b is Extract<acp.ContentBlock, { type: "text" }> => b.type === "text")
+        .map((b) => b.text)
+        .join("\n\n");
+      const currentImages = promptBlocks
+        .filter((b): b is Extract<acp.ContentBlock, { type: "image" }> => b.type === "image")
+        .map((b) => ({ mimeType: b.mimeType || "image/png", dataBase64: b.data }));
+
+      history.push({
+        role: "user",
+        content: currentText,
+        images: currentImages.length > 0 ? currentImages : undefined,
+      });
+
+      const baseCallbacks = apiTurnEvents(sessionId, (event) => {
+        blocks = applyStreamEventToBlocks(blocks, event);
+        sendEvent(rt, event);
+      });
+      const result = await runApiTurn({
+        profile,
+        modelId: sess.modelId,
+        thoughtLevel: sess.thoughtLevel,
+        systemPrompt: systemParts.join("\n\n"),
+        messages: history,
+        tools: toolset.tools,
+        executeTool: toolset.executeTool,
+        signal,
+        fetchImpl: electronFetch,
+        callbacks: {
+          ...baseCallbacks,
+          onUsageProgress: baseCallbacks.onUsage,
+          onUsage: (usage) => {
+            baseCallbacks.onUsage?.(usage);
+            tokensReported = true;
+            if (usage.inputTokens) accInputTokens += usage.inputTokens;
+            if (usage.outputTokens) accOutputTokens += usage.outputTokens;
+            if (usage.thoughtTokens) accThoughtTokens += usage.thoughtTokens;
+            if (usage.cachedTokens) accCachedTokens += usage.cachedTokens;
+            if (usage.totalTokens) accTotalTokens += usage.totalTokens;
+            else if (usage.used) accTotalTokens += usage.used;
+            if (usage.used > maxContextUsed) {
+              maxContextUsed = usage.used;
+              maxContextSize = usage.size;
+            }
+            if (usage.cost?.amount) {
+              accCostAmount += usage.cost.amount;
+              accCostCurrency = usage.cost.currency || accCostCurrency;
+            }
+          },
+        },
+      });
+
+      await syncNewDraftsFromDisk(rt);
+      const summary = extractLegacySummaryFromBlocks(blocks);
+      const saved = saveAssistant({
+        sessionId,
+        role: "assistant",
+        content: summary.content || (retry || blocks.length > 0 ? "" : "（已完成，无文本输出）"),
+        thought: summary.thought,
+        toolCalls: summary.toolCalls,
+        blocks,
+        providerId: sess.providerId,
+      }, result.stopReason);
+      try {
+        rt.db.recordUsageEvent({
+          sessionId,
+          projectId: project.id,
+          source: "chat",
+          providerId: sess.providerId,
+          modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
+          tokensReported,
+          inputTokens: accInputTokens,
+          outputTokens: accOutputTokens,
+          thoughtTokens: accThoughtTokens,
+          cachedTokens: accCachedTokens,
+          totalTokens: accTotalTokens,
+          contextUsed: maxContextUsed,
+          contextSize: maxContextSize,
+          costAmount: accCostAmount > 0 ? accCostAmount : null,
+          costCurrency: accCostCurrency,
+          durationMs: Date.now() - turnStartedAt,
+        });
+      } catch {
+        // ignore ledger write failure
+      }
+      sendEvent(rt, {
+        type: "turn_completed",
+        sessionId,
+        stopReason: result.stopReason,
+        message: saved,
+      });
+      if (activeLinkedPlanId && planBeforeFiles) {
+        const producedArtifacts = await diffProducedArtifacts(project.path, planBeforeFiles, turnWrittenFiles);
+        completeLinkedPlanTurn(rt, project.id, activeLinkedPlanId, sessionId, saved.content, producedArtifacts);
+      }
+      if (sessionLoomRef) {
+        const allMsgs = rt.db.listMessages(sessionId);
+        rt.postChatDistiller.scheduleAfterTurn({
+          projectId: project.id,
+          projectRoot: project.path,
+          sessionId,
+          sessionTitle: sess.title || "未命名对话",
+          loomReferenceEnabled: true,
+          messages: allMsgs.map((m, idx) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            createdAt: m.createdAt,
+            writtenWorkspaceFiles: idx === allMsgs.length - 1 ? turnWrittenFiles : undefined,
+          })),
+          writtenWorkspaceFiles: turnWrittenFiles,
+        });
+      }
+      if (
+        rt.cachedPreferences.notifications.chatCompletedInBackground &&
+        (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
+      ) {
+        showDesktopNotification("Veloom 对话已完成", sess.title || "AI 已生成回复");
+      }
+      return { ok: true };
+    } catch (error) {
+      if (!retry && signal.aborted) {
+        const summary = extractLegacySummaryFromBlocks(blocks);
+        const saved = rt.db.addMessage({
+          sessionId,
+          role: "assistant",
+          content: summary.content || "（已手动停止生成）",
+          thought: summary.thought,
+          toolCalls: summary.toolCalls,
+          blocks,
+          providerId: sess.providerId,
+        });
+        if (activeLinkedPlanId) abortLinkedPlanTurn(rt, project.id, activeLinkedPlanId, "已手动停止生成");
+        sendEvent(rt, { type: "turn_completed", sessionId, stopReason: "cancelled", message: saved });
+        return { ok: true };
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      if (activeLinkedPlanId) abortLinkedPlanTurn(rt, project.id, activeLinkedPlanId, message);
+      sendEvent(rt, { type: "turn_error", sessionId, error: message });
+      return { ok: false, error: message };
+    } finally {
+      if (disposeToolset) {
+        await disposeToolset().catch(() => {});
+      }
+    }
+  }
+
+  let entry: LiveSessionEntry | null = null;
+  try {
+    entry = await ensureLiveSession(rt, sessionId, true, Boolean(retry));
+    signal.throwIfAborted();
+    entry.inTurn = true;
+    entry.currentBlocks = [];
+    entry.turnWrittenFiles.clear();
+    entry.lastStageKey = null;
+    entry.lastTurnUsage = null;
+    emitStage(rt, sessionId, entry, "waiting_response", "等待模型响应…");
+
+    const commandName = /^\/([^\s/]+)/u.exec(trimmed)?.[1].toLowerCase();
+    const nativeCommand = Boolean(commandName && entry.nativeCommands.has(commandName));
+    // M7-2: Zero forced Loom pre-injection on interactive ACP chat; Loom is invoked on demand via phase='chat_read' MCP tools
+    entry.loomInjected = true;
+
+    let handoff: string | null = null;
+    if (!nativeCommand && !entry.handoffInjected) {
+      handoff = buildConversationHandoff(prior);
+      entry.handoffInjected = true;
+    }
+
+    const skillContext = nativeCommand
+      ? null
+      : await loadSkillContext(rt.configStore, project.path, trimmed, { allowCommands: true, native: true });
+    const contentBlocks = await buildPromptBlocks(rt, {
+      text: trimmed,
+      attachments: safeAttachments,
+      projectRoot: project.path,
+      projectId: project.id,
+      loomInjection: skillContext?.prompt ?? "",
+      handoff,
+    });
+
+    signal.throwIfAborted();
+    const result = await entry.client.prompt(contentBlocks);
+    await syncNewDraftsFromDisk(rt);
+    entry.inTurn = false;
+    const blocks = entry.currentBlocks;
+    const summary = extractLegacySummaryFromBlocks(blocks);
+    const saved = saveAssistant({
+      sessionId,
+      role: "assistant",
+      content: summary.content || (retry || blocks.length > 0 ? "" : "（已完成，无文本输出）"),
+      thought: summary.thought,
+      toolCalls: summary.toolCalls,
+      blocks,
+      providerId: entry.providerId,
+    }, result.stopReason, entry.client.sessionId ?? undefined);
+    try {
+      const extracted = extractAcpPromptUsage(result, entry.lastTurnUsage);
+      rt.db.recordUsageEvent({
+        sessionId,
+        projectId: project.id,
+        source: "chat",
+        providerId: entry.providerId,
+        modelId: sess.modelId || entry.configState.currentModelId || null,
+        ...extracted,
+        costAmount: entry.client.sessionId ? extracted.costAmount : null,
+        cumulativeCostSessionId: entry.client.sessionId,
+        durationMs: Date.now() - turnStartedAt,
+      });
+    } catch {
+      // ignore ledger write failure
+    }
+    sendEvent(rt, {
+      type: "turn_completed",
+      sessionId,
+      stopReason: result.stopReason,
+      message: saved,
+    });
+    if (activeLinkedPlanId && planBeforeFiles) {
+      const producedArtifacts = await diffProducedArtifacts(project.path, planBeforeFiles, [...entry.turnWrittenFiles]);
+      completeLinkedPlanTurn(rt, project.id, activeLinkedPlanId, sessionId, saved.content, producedArtifacts);
+    }
+    if (sess.loomReferenceEnabled) {
+      const allMsgs = rt.db.listMessages(sessionId);
+      const acpWrittenFiles = [...entry.turnWrittenFiles];
+      rt.postChatDistiller.scheduleAfterTurn({
+        projectId: project.id,
+        projectRoot: project.path,
+        sessionId,
+        sessionTitle: sess.title || "未命名对话",
+        loomReferenceEnabled: true,
+        messages: allMsgs.map((m, idx) => ({
+          id: m.id,
+          role: m.role,
+          content: m.content,
+          createdAt: m.createdAt,
+          writtenWorkspaceFiles: idx === allMsgs.length - 1 ? acpWrittenFiles : undefined,
+        })),
+        writtenWorkspaceFiles: acpWrittenFiles,
+      });
+    }
+    if (
+      rt.cachedPreferences.notifications.chatCompletedInBackground &&
+      (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
+    ) {
+      showDesktopNotification("Veloom 对话已完成", sess.title || "AI 已生成回复");
+    }
+    return { ok: true };
+  } catch (error) {
+    if (entry) entry.inTurn = false;
+    const message = error instanceof Error ? error.message : String(error);
+    if (activeLinkedPlanId) abortLinkedPlanTurn(rt, project.id, activeLinkedPlanId, message);
+    sendEvent(rt, { type: "turn_error", sessionId, error: message });
+    return { ok: false, error: message };
+  }
+}

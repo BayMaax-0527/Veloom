@@ -1,0 +1,320 @@
+import type { DatabaseSync } from "node:sqlite";
+
+export interface FtsState {
+  available: boolean;
+  usesTrigram: boolean;
+}
+
+export function runTransaction<T>(db: DatabaseSync, fn: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = fn();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function initFtsIndex(db: DatabaseSync): FtsState {
+  const state: FtsState = { available: false, usesTrigram: false };
+  try {
+    const existing = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages_fts'")
+      .get() as { sql?: string } | undefined;
+    if (!existing) {
+      try {
+        db.exec(`
+          CREATE VIRTUAL TABLE messages_fts USING fts5(
+            message_id UNINDEXED,
+            session_id UNINDEXED,
+            project_id UNINDEXED,
+            content,
+            tokenize='trigram'
+          );
+        `);
+        state.usesTrigram = true;
+      } catch {
+        db.exec(`
+          CREATE VIRTUAL TABLE messages_fts USING fts5(
+            message_id UNINDEXED,
+            session_id UNINDEXED,
+            project_id UNINDEXED,
+            content,
+            tokenize='unicode61'
+          );
+        `);
+        state.usesTrigram = false;
+      }
+    } else {
+      state.usesTrigram = Boolean(existing.sql && existing.sql.toLowerCase().includes("trigram"));
+    }
+    state.available = true;
+
+    // One-time backfill if messages exist but FTS index is empty
+    const ftsCountRow = db.prepare("SELECT COUNT(*) AS cnt FROM messages_fts").get() as { cnt: number };
+    const msgCountRow = db.prepare("SELECT COUNT(*) AS cnt FROM messages").get() as { cnt: number };
+    if (Number(ftsCountRow?.cnt ?? 0) === 0 && Number(msgCountRow?.cnt ?? 0) > 0) {
+      db.exec(`
+        INSERT INTO messages_fts (message_id, session_id, project_id, content)
+        SELECT m.id, m.session_id, s.project_id, m.content
+        FROM messages m
+        JOIN sessions s ON s.id = m.session_id
+        WHERE length(trim(m.content)) > 0;
+      `);
+    }
+  } catch {
+    state.available = false;
+  }
+  return state;
+}
+
+export function migrateDatabase(db: DatabaseSync): FtsState {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS projects (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      path TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL,
+      last_opened_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS conversation_groups (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS project_org_prefs (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      grouped INTEGER NOT NULL DEFAULT 1,
+      sort_mode TEXT NOT NULL DEFAULT 'updated',
+      archive_filter TEXT NOT NULL DEFAULT 'hide'
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      provider_id TEXT NOT NULL,
+      model_id TEXT,
+      thought_level TEXT,
+      acp_session_id TEXT,
+      title TEXT NOT NULL,
+      group_id TEXT,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      archived INTEGER NOT NULL DEFAULT 0,
+      loom_reference_enabled INTEGER NOT NULL DEFAULT 0,
+      linked_action_id TEXT,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS messages (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      role TEXT NOT NULL,
+      content TEXT NOT NULL,
+      thought TEXT NOT NULL DEFAULT '',
+      tool_calls_json TEXT NOT NULL DEFAULT '[]',
+      blocks_json TEXT NOT NULL DEFAULT '[]',
+      provider_id TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at ASC);
+    CREATE INDEX IF NOT EXISTS idx_groups_project ON conversation_groups(project_id, sort_order ASC);
+
+    CREATE TABLE IF NOT EXISTS scheduled_tasks (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      cron TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      provider_id TEXT NOT NULL,
+      model_id TEXT,
+      thought_level TEXT,
+      prompt TEXT NOT NULL,
+      mindmap_path TEXT,
+      doc_paths_json TEXT NOT NULL DEFAULT '[]',
+      external_paths_json TEXT NOT NULL DEFAULT '[]',
+      last_run_at TEXT,
+      last_run_status TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS scheduled_mcp_read_grants (
+      task_id TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+      tool_key TEXT NOT NULL,
+      PRIMARY KEY (task_id, tool_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS scheduled_task_runs (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL,
+      provider_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      summary TEXT NOT NULL DEFAULT '',
+      output TEXT NOT NULL DEFAULT '',
+      blocks_json TEXT NOT NULL DEFAULT '[]',
+      error TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_tasks_project ON scheduled_tasks(project_id, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_task_runs_task ON scheduled_task_runs(task_id, started_at DESC);
+
+    CREATE TABLE IF NOT EXISTS usage_events (
+      id TEXT PRIMARY KEY,
+      session_id TEXT,
+      project_id TEXT,
+      source TEXT NOT NULL DEFAULT 'chat',
+      provider_id TEXT NOT NULL,
+      model_id TEXT,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      thought_tokens INTEGER NOT NULL DEFAULT 0,
+      cached_tokens INTEGER NOT NULL DEFAULT 0,
+      total_tokens INTEGER NOT NULL DEFAULT 0,
+      context_used INTEGER NOT NULL DEFAULT 0,
+      context_size INTEGER NOT NULL DEFAULT 0,
+      cost_amount REAL,
+      cost_currency TEXT,
+      cumulative_cost_session_id TEXT,
+      cumulative_cost_amount REAL,
+      tokens_reported INTEGER,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_usage_events_created ON usage_events(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_usage_events_project ON usage_events(project_id, created_at DESC);
+  `);
+
+  const usageColumns = new Set(
+    (db.prepare("PRAGMA table_info(usage_events)").all() as Array<{ name: string }>).map((col) => col.name)
+  );
+  if (!usageColumns.has("tokens_reported")) db.exec("ALTER TABLE usage_events ADD COLUMN tokens_reported INTEGER");
+  if (!usageColumns.has("cumulative_cost_session_id")) {
+    db.exec("ALTER TABLE usage_events ADD COLUMN cumulative_cost_session_id TEXT");
+  }
+  if (!usageColumns.has("cumulative_cost_amount")) {
+    db.exec("ALTER TABLE usage_events ADD COLUMN cumulative_cost_amount REAL");
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_usage_session_cost
+    ON usage_events(provider_id, cumulative_cost_session_id, cost_currency, cumulative_cost_amount)
+    WHERE cumulative_cost_session_id IS NOT NULL`);
+
+  const cols = db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>;
+  const colNames = new Set(cols.map((c) => c.name));
+  if (!colNames.has("model_id")) db.exec("ALTER TABLE sessions ADD COLUMN model_id TEXT;");
+  if (!colNames.has("thought_level")) db.exec("ALTER TABLE sessions ADD COLUMN thought_level TEXT;");
+  if (!colNames.has("group_id")) db.exec("ALTER TABLE sessions ADD COLUMN group_id TEXT;");
+  if (!colNames.has("pinned")) db.exec("ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;");
+  if (!colNames.has("archived")) db.exec("ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;");
+  if (!colNames.has("loom_reference_enabled")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN loom_reference_enabled INTEGER NOT NULL DEFAULT 0;");
+  }
+  if (!colNames.has("linked_action_id")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN linked_action_id TEXT;");
+  }
+  if (!colNames.has("sort_order")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;");
+  }
+
+  const msgCols = db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>;
+  const msgColNames = new Set(msgCols.map((c) => c.name));
+  if (!msgColNames.has("blocks_json")) {
+    db.exec("ALTER TABLE messages ADD COLUMN blocks_json TEXT NOT NULL DEFAULT '[]';");
+  }
+  if (!msgColNames.has("attachments_json")) {
+    db.exec("ALTER TABLE messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]';");
+  }
+
+  const taskColumns = new Set(
+    (db.prepare("PRAGMA table_info(scheduled_tasks)").all() as Array<{ name: string }>).map((col) => col.name)
+  );
+  for (const column of [
+    "permissions_json",
+    "loom_json",
+    "dingtalk_json",
+    "schedule_since",
+    "last_scheduled_at",
+    "collection_cursor",
+    "collection_pending_until",
+  ]) {
+    if (!taskColumns.has(column)) db.exec(`ALTER TABLE scheduled_tasks ADD COLUMN ${column} TEXT`);
+  }
+  // Saving a task's configuration or disabling it revokes its connector grants in the same transaction.
+  db.exec(`CREATE TRIGGER IF NOT EXISTS revoke_scheduled_read_grants
+    AFTER UPDATE OF prompt, permissions_json, enabled ON scheduled_tasks
+    BEGIN DELETE FROM scheduled_mcp_read_grants WHERE task_id = NEW.id; END`);
+  const runColumns = db.prepare("PRAGMA table_info(scheduled_task_runs)").all() as Array<{ name: string }>;
+  if (!runColumns.some((col) => col.name === "scheduled_at")) {
+    db.exec("ALTER TABLE scheduled_task_runs ADD COLUMN scheduled_at TEXT");
+  }
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_task_run_slot ON scheduled_task_runs(task_id, scheduled_at)");
+  db.prepare(`UPDATE scheduled_tasks SET enabled = 0
+    WHERE dingtalk_json IS NULL AND prompt LIKE '使用本机 dws CLI（结合 dingtalk-* 技能）汇总我今天的重点待办、AI 听记摘要与关键群聊结论%'`).run();
+
+  return initFtsIndex(db);
+}
+
+export function indexMessageFts(
+  db: DatabaseSync,
+  fts: FtsState,
+  messageId: string,
+  sessionId: string,
+  content: string
+): void {
+  if (!fts.available || !content.trim()) return;
+  try {
+    const sess = db.prepare("SELECT project_id FROM sessions WHERE id = ?").get(sessionId) as
+      | { project_id?: string }
+      | undefined;
+    if (!sess?.project_id) return;
+    db.prepare("INSERT INTO messages_fts (message_id, session_id, project_id, content) VALUES (?, ?, ?, ?)").run(
+      messageId,
+      sessionId,
+      sess.project_id,
+      content
+    );
+  } catch {
+    // ignore FTS sync failure
+  }
+}
+
+export function deleteMessageFtsByIds(db: DatabaseSync, fts: FtsState, messageIds: string[]): void {
+  if (!fts.available || messageIds.length === 0) return;
+  try {
+    const stmt = db.prepare("DELETE FROM messages_fts WHERE message_id = ?");
+    for (const id of messageIds) stmt.run(id);
+  } catch {
+    // ignore FTS delete failure
+  }
+}
+
+export function deleteSessionFts(db: DatabaseSync, fts: FtsState, sessionId: string): void {
+  if (!fts.available) return;
+  try {
+    db.prepare("DELETE FROM messages_fts WHERE session_id = ?").run(sessionId);
+  } catch {
+    // ignore
+  }
+}
+
+export function deleteProjectFts(db: DatabaseSync, fts: FtsState, projectId: string): void {
+  if (!fts.available) return;
+  try {
+    db.prepare("DELETE FROM messages_fts WHERE project_id = ?").run(projectId);
+  } catch {
+    // ignore
+  }
+}

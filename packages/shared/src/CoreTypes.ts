@@ -1,0 +1,306 @@
+export type AcpProviderId = "antigravity" | "codex" | "gemini" | "claude";
+export type ProviderId = AcpProviderId | `api:${string}`;
+
+export type ApiProtocol = "openai-compatible" | "anthropic" | "gemini";
+
+export interface ApiProviderProfile {
+  id: string;
+  name: string;
+  protocol: ApiProtocol;
+  baseUrl: string;
+  apiKey: string;
+  defaultModel: string;
+  models: string[];
+  thoughtLevels?: string[];
+  enabled: boolean;
+  headers?: Record<string, string>;
+}
+
+export interface ApiTestResult {
+  ok: boolean;
+  latencyMs: number;
+  replyPreview?: string;
+  error?: string;
+}
+
+export interface ProviderInfo {
+  id: ProviderId;
+  label: string;
+  vendor: string;
+  protocol: "acp-native" | "acp-adapter" | "api-openai" | "api-anthropic" | "api-gemini";
+  kind?: "acp" | "api";
+  apiProfileId?: string;
+  cliInstalled: boolean;
+  cliPath: string | null;
+  cliVersion: string | null;
+  adapterAvailable: boolean;
+  launchCommand: string | null;
+  launchArgs: string[];
+  ready: boolean;
+}
+
+export interface SelectOption {
+  value: string;
+  name: string;
+  description?: string;
+}
+
+export interface ProviderConfigState {
+  providerId: ProviderId;
+  modelConfigId: string | null;
+  currentModelId: string | null;
+  models: SelectOption[];
+  thoughtConfigId: string | null;
+  currentThoughtLevel: string | null;
+  thoughtLevels: SelectOption[];
+}
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  path: string;
+  createdAt: string;
+  lastOpenedAt: string;
+}
+
+export interface SessionRecord {
+  id: string;
+  projectId: string;
+  providerId: ProviderId;
+  modelId: string | null;
+  thoughtLevel: string | null;
+  acpSessionId: string | null;
+  title: string;
+  groupId: string | null;
+  pinned: boolean;
+  archived: boolean;
+  loomReferenceEnabled?: boolean;
+  linkedActionId?: string | null;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ConversationGroup {
+  id: string;
+  projectId: string;
+  name: string;
+  sortOrder: number;
+}
+
+export interface ConversationOrganization {
+  grouped: boolean;
+  order: "updated" | "manual";
+  archive: "hide" | "show" | "only";
+  groups: ConversationGroup[];
+}
+
+export interface ToolCallLocationItem {
+  path: string;
+  line?: number | null;
+}
+
+export interface ToolCallDiffPreview {
+  path: string;
+  oldText?: string | null;
+  newText: string;
+}
+
+export interface ToolCallItem {
+  toolCallId: string;
+  title: string;
+  name?: string;
+  kind: string;
+  status: string;
+  locations?: ToolCallLocationItem[];
+  inputPreview?: string;
+  outputPreview?: string;
+  diffs?: ToolCallDiffPreview[];
+}
+
+export interface PlanEntryItem {
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+  priority?: "high" | "medium" | "low";
+}
+
+export type TimelineBlock =
+  | { id: string; type: "thought"; text: string }
+  | { id: string; type: "text"; text: string }
+  | { id: string; type: "tool"; tool: ToolCallItem }
+  | {
+      id: string;
+      type: "plan";
+      planId: string;
+      format: "items" | "markdown";
+      entries?: PlanEntryItem[];
+      markdown?: string;
+      path?: string | null;
+    }
+  | {
+      id: string;
+      type: "notice";
+      severity: string;
+      title: string;
+      description?: string;
+    }
+  | {
+      id: string;
+      type: "compaction";
+      compactionId: string;
+      status: string;
+      summary: string;
+      error?: string;
+    };
+
+export interface UsageInfo {
+  used: number;
+  size: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  thoughtTokens?: number;
+  cachedTokens?: number;
+  totalTokens?: number;
+  cost?: { amount: number; currency: string } | null;
+}
+
+export type TurnStage =
+  | "connecting"
+  | "creating_session"
+  | "waiting_response"
+  | "thinking"
+  | "tooling"
+  | "planning"
+  | "responding"
+  | "waiting_permission"
+  | "compacting";
+
+export interface PromptAttachment {
+  id: string;
+  kind: "image" | "file" | "loom_note";
+  name: string;
+  path?: string;
+  relativePath?: string;
+  mimeType?: string;
+  size?: number;
+  isDirectory?: boolean;
+  isExternal?: boolean;
+  dataBase64?: string;
+  previewText?: string;
+  /** Optional mindmap node IDs scoping compilation to selected branch(es) */
+  nodeIds?: string[];
+  /** Optional intent distinguishing free creation from in-place editing */
+  promptIntent?: "create" | "edit";
+}
+
+export interface LocalAttachmentIntakeResult {
+  attachments: PromptAttachment[];
+  warnings: string[];
+}
+
+export interface AvailableCommandItem {
+  name: string;
+  description: string;
+  hint?: string;
+}
+
+export interface PermissionPolicy {
+  autoApproveProjectReads: boolean;
+  autoApproveProjectWrites: boolean;
+  requireConfirmForShell: boolean;
+  rememberSessionApprovals: boolean;
+}
+
+export type ThemePreference = "light" | "dark" | "system";
+export type EnterKeyMode = "enter" | "cmd_enter";
+export type CloseWindowBehavior = "tray" | "quit";
+export type ProxyMode = "system" | "manual" | "direct";
+
+export interface ProxySettings {
+  mode: ProxyMode;
+  url: string;
+  bypass: string;
+}
+
+export interface NotificationSettings {
+  chatCompletedInBackground: boolean;
+  scheduleCompleted: boolean;
+  permissionNeededInBackground: boolean;
+}
+
+export interface CliOverrideConfig {
+  cliPath?: string;
+}
+
+export interface AppPreferences {
+  theme: ThemePreference;
+  contentFontSize: number;
+  codeFontSize: number;
+  enterKeyMode: EnterKeyMode;
+  defaultProviderId: ProviderId | null;
+  defaultModelId: string | null;
+  defaultThoughtLevel: string | null;
+  proxy: ProxySettings;
+  closeBehavior: CloseWindowBehavior;
+  openAtLogin: boolean;
+  notifications: NotificationSettings;
+  cliOverrides: Record<string, CliOverrideConfig>;
+}
+
+export type AppPreferencesPatch = Partial<
+  Omit<AppPreferences, "proxy" | "notifications" | "cliOverrides">
+> & {
+  proxy?: Partial<ProxySettings>;
+  notifications?: Partial<NotificationSettings>;
+  cliOverrides?: Record<string, CliOverrideConfig | null>;
+};
+
+export interface CliTestResult {
+  ok: boolean;
+  providerId: AcpProviderId;
+  cliPath: string | null;
+  launchCommand: string | null;
+  version: string | null;
+  latencyMs: number;
+  error?: string;
+}
+
+export interface GlobalSearchItem {
+  id: string;
+  kind: "session" | "message" | "file" | "loom_note";
+  title: string;
+  subtitle: string;
+  targetId: string;
+  path?: string;
+  projectId?: string;
+  sessionId?: string;
+  snippet?: string;
+}
+
+export interface MessageRecord {
+  id: string;
+  sessionId: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  thought: string;
+  toolCalls: ToolCallItem[];
+  blocks?: TimelineBlock[];
+  attachments?: PromptAttachment[];
+  providerId: ProviderId | null;
+  createdAt: string;
+}
+
+export interface PermissionOption {
+  optionId: string;
+  name: string;
+  kind: string;
+}
+
+export interface PermissionRequestPayload {
+  requestId: string;
+  sessionId: string;
+  title: string;
+  kind: string;
+  summary: string;
+  options: PermissionOption[];
+}

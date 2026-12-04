@@ -1,0 +1,235 @@
+export interface McpTestResult {
+  ok: boolean;
+  latencyMs: number;
+  tools: Array<{ name: string; description?: string }>;
+  error?: string;
+}
+
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  transport: "stdio" | "http";
+  command?: string;
+  args?: string[];
+  url?: string;
+  headers?: Record<string, string>;
+  hasAuthToken?: boolean;
+  hasOAuthToken?: boolean;
+  env?: Record<string, string>;
+  enabled: boolean;
+  source: "user" | "plugin";
+}
+
+export interface SkillInfo {
+  name: string;
+  description: string;
+  path: string;
+  scope: "global" | "project" | "plugin";
+  sourceName?: string;
+}
+
+export type PluginCapability = "skill" | "mcp" | "cli";
+export type PluginEngineScope = "all" | "antigravity" | "codex" | "claude" | "gemini";
+export type PluginAuthState = "ready" | "needs_login" | "needs_config" | "disabled" | "checking" | "error";
+export type MarketplaceSourceKind = "mcp_registry" | "codex" | "dingtalk" | "antigravity" | "claude" | "gemini" | "custom_json";
+
+export interface MarketplaceSourceConfig {
+  id: string;
+  name: string;
+  kind: MarketplaceSourceKind;
+  url?: string;
+  enabled: boolean;
+  builtin: boolean;
+}
+
+export interface MarketplaceSourceStatus {
+  id: string;
+  name: string;
+  kind: MarketplaceSourceKind;
+  available: boolean;
+  enabled: boolean;
+  count: number;
+  hasMore?: boolean;
+  nextCursor?: string | null;
+  fetchedAt: string | null;
+  error?: string;
+  fromCache?: boolean;
+  url?: string;
+  builtin?: boolean;
+}
+
+export type MarketplaceInstallSpec =
+  | { kind: "manual"; reason: string }
+  | {
+      kind: "mcp_http";
+      url: string;
+      headers?: Record<string, string>;
+      authRequired?: boolean;
+      serverName?: string;
+    }
+  | {
+      kind: "mcp_stdio";
+      command: string;
+      args: string[];
+      envKeys?: string[];
+      serverName?: string;
+    }
+  | {
+      kind: "codex_plugin";
+      pluginId: string;
+      marketplaceName?: string;
+    }
+  | {
+      kind: "agy_plugin";
+      target: string;
+    }
+  | {
+      kind: "dws_skill";
+      skillId: string;
+      name: string;
+    }
+  | {
+      kind: "local_dir";
+      dirPath: string;
+    }
+  | {
+      kind: "builtin";
+      pluginId: string;
+    };
+
+export interface MarketplacePluginItem {
+  id: string;
+  name: string;
+  displayName: string;
+  shortDescription: string;
+  longDescription?: string;
+  version?: string;
+  developer?: string;
+  category: string;
+  sourceId: string;
+  sourceName: string;
+  sourceKind: MarketplaceSourceKind;
+  engineScope: PluginEngineScope;
+  capabilities: PluginCapability[];
+  capabilityLabels?: string[];
+  installed: boolean;
+  enabled?: boolean;
+  installedPluginId?: string;
+  installedMcpId?: string;
+  authState?: PluginAuthState;
+  authHint?: string;
+  authUrl?: string;
+  logoUrl?: string;
+  logoFallbacks?: string[];
+  brandColor?: string;
+  homepageUrl?: string;
+  defaultPrompts?: string[];
+  skills?: Array<{ name: string; description: string; path?: string }>;
+  installSpec: MarketplaceInstallSpec;
+  featured?: boolean;
+  popularityScore?: number;
+  installPath?: string;
+}
+
+export interface MarketplaceCatalogResponse {
+  sources: MarketplaceSourceStatus[];
+  items: MarketplacePluginItem[];
+  discoveredInstalled: MarketplacePluginItem[];
+  fetchedAt: string;
+}
+
+export interface PluginAuthProbeResult {
+  pluginKey: string;
+  state: PluginAuthState;
+  detail?: string;
+  accountLabel?: string;
+  authUrl?: string;
+  canOpenLoginWindow?: boolean;
+  missingConfigKeys?: string[];
+}
+
+export interface PluginAuthWindowOpenInput {
+  pluginKey: string;
+  title: string;
+  targetKind: "mcp_oauth" | "dingtalk" | "codex_plugin" | "agy_plugin" | "web_url";
+  mcpServerId?: string;
+  mcpUrl?: string;
+  authUrl?: string;
+  cliCommand?: string;
+  cliProfile?: string;
+  openExternal?: boolean;
+}
+
+export interface PluginCliConfig {
+  command: string;
+  versionArgs?: string[];
+  hint?: string;
+}
+
+export interface CliProbeResult {
+  command: string;
+  installed: boolean;
+  cliPath: string | null;
+  version: string | null;
+  error?: string;
+}
+
+export interface CliPluginCreateInput {
+  id?: string;
+  name: string;
+  description: string;
+  command: string;
+  versionArgs?: string[];
+  instructions?: string;
+}
+
+export interface PluginDispatchParamSpec {
+  name: string;
+  type: "string" | "number" | "boolean";
+  required?: boolean;
+  pattern?: string;
+  maxLength?: number;
+  label?: string;
+}
+
+export interface PluginDispatchActionSpec {
+  actionName: string;
+  label: string;
+  description?: string;
+  params: PluginDispatchParamSpec[];
+  argsTemplate: string[];
+  receiptPath: string;
+  reconcileArgsTemplate?: string[];
+}
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  bundled: boolean;
+  enabled: boolean;
+  category: "memory" | "connector" | "workspace" | "external";
+  path: string;
+  settings?: Record<string, string>;
+  skillsCount: number;
+  mcpServersCount: number;
+  capabilities?: PluginCapability[];
+  engineScope?: PluginEngineScope;
+  cli?: PluginCliConfig;
+  dispatchActions?: PluginDispatchActionSpec[];
+  skills?: SkillInfo[];
+  mcpServers?: McpServerConfig[];
+  removable?: boolean;
+}
+
+export interface DingTalkConnectorStatus {
+  installed: boolean;
+  cliPath: string | null;
+  version: string | null;
+  skillsCount: number;
+  ready: boolean;
+  profile: string | null;
+  profiles: Array<{ id: string; label: string }>;
+  error?: string;
+}

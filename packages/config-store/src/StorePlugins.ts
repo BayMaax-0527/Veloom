@@ -1,0 +1,603 @@
+import { createHash } from "node:crypto";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { isExistingFile, moveProjectEntryExclusive, resolveProjectPath } from "../../shared/src/ProjectFiles.js";
+import { writeStateJson } from "../../shared/src/StateFiles.js";
+import type {
+  CliPluginCreateInput,
+  McpServerConfig,
+  PluginCapability,
+  PluginCliConfig,
+  PluginDispatchActionSpec,
+  PluginManifest,
+  SkillInfo,
+} from "../../shared/src/Types.js";
+import {
+  dirExists,
+  isLocalCliManifest,
+  maskRecord,
+  readJson,
+  type PersistedPluginState,
+  type RawPluginJson,
+} from "./StoreHelpers.js";
+import { invalidateMcpGrants, readMcpFile } from "./StoreMcp.js";
+
+export interface StorePluginContext {
+  configDir: string;
+  bundledPluginsDir: string;
+  pluginStatePath: string;
+  mcpFilePath: string;
+  mcpTokensPath: string;
+  serialize: <T>(operation: () => Promise<T>) => Promise<T>;
+  listPlugins: (includeMcpSecrets?: boolean) => Promise<PluginManifest[]>;
+}
+
+function parseSkillFrontmatter(markdown: string, fallbackName: string): { name: string; description: string } {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(markdown);
+  if (!match) return { name: fallbackName, description: "" };
+  const body = match[1];
+  const nameMatch = /^name:\s*(.+)$/m.exec(body);
+  const clean = (s?: string) => (s ?? "").trim().replace(/^["']|["']$/g, "");
+  let description = "";
+  const lines = body.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const descLine = /^description:\s*(.*)$/.exec(lines[i]);
+    if (!descLine) continue;
+    const inline = descLine[1].trim();
+    if (inline && !/^[>|][-+]?$/.test(inline)) {
+      description = clean(inline);
+    } else {
+      const folded: string[] = [];
+      for (let j = i + 1; j < lines.length; j += 1) {
+        if (/^[ \t]+/.test(lines[j])) {
+          folded.push(lines[j].trim());
+        } else if (lines[j].trim() === "") {
+          continue;
+        } else {
+          break;
+        }
+      }
+      description = folded.join(" ").trim();
+    }
+    break;
+  }
+  return {
+    name: clean(nameMatch?.[1]) || fallbackName,
+    description,
+  };
+}
+
+async function scanSkillsDir(dir: string, scope: SkillInfo["scope"]): Promise<SkillInfo[]> {
+  try {
+    const entries = await readdir(dir, { withFileTypes: true });
+    const skills: SkillInfo[] = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const skillFile = join(dir, entry.name, "SKILL.md");
+      try {
+        const content = await readFile(skillFile, "utf8");
+        const meta = parseSkillFrontmatter(content, entry.name);
+        skills.push({
+          name: meta.name,
+          description: meta.description.slice(0, 220),
+          path: skillFile,
+          scope,
+        });
+      } catch {
+        // skip directories without SKILL.md
+      }
+    }
+    return skills;
+  } catch {
+    return [];
+  }
+}
+
+async function findPluginJsonFiles(rootDir: string, maxDepth = 3): Promise<string[]> {
+  const found: string[] = [];
+  async function walk(dir: string, depth: number): Promise<void> {
+    if (depth > maxDepth) return;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isFile() && entry.name === "plugin.json") {
+        found.push(full);
+      } else if (entry.isDirectory() && entry.name !== "node_modules") {
+        await walk(full, depth + 1);
+      }
+    }
+  }
+  await walk(rootDir, 0);
+  return found;
+}
+
+function parsePluginMcpServers(plugin: Pick<PluginManifest, "id" | "path">, manifest: RawPluginJson): McpServerConfig[] {
+  const servers = new Map<string, McpServerConfig>();
+  for (const definition of Array.isArray(manifest.mcpServers) ? manifest.mcpServers : []) {
+    if (!definition || typeof definition !== "object") continue;
+    const entry = definition as Partial<McpServerConfig>;
+    const key = typeof entry.id === "string" ? entry.id.trim() : typeof entry.name === "string" ? entry.name.trim() : "";
+    if (!key) continue;
+    const name = typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : key;
+    const transport = entry.transport ?? (entry.url ? "http" : "stdio");
+    const command = typeof entry.command === "string" ? entry.command.trim() : "";
+    const url = typeof entry.url === "string" ? entry.url.trim() : "";
+    if (transport === "stdio" ? !command : transport !== "http" || !/^https?:\/\//i.test(url)) continue;
+    const id = `plugin:${plugin.id}:${key}`;
+    servers.set(id, {
+      id,
+      name: `${plugin.id}/${name}`,
+      transport,
+      command: command.startsWith("./") ? resolve(dirname(plugin.path), command) : command || undefined,
+      args: Array.isArray(entry.args) ? entry.args.filter((arg): arg is string => typeof arg === "string") : [],
+      url: url || undefined,
+      headers:
+        transport === "http" && entry.headers && typeof entry.headers === "object" && !Array.isArray(entry.headers)
+          ? Object.fromEntries(Object.entries(entry.headers).filter(([, value]) => typeof value === "string"))
+          : undefined,
+      env:
+        entry.env && typeof entry.env === "object" && !Array.isArray(entry.env)
+          ? Object.fromEntries(Object.entries(entry.env).filter(([, value]) => typeof value === "string"))
+          : undefined,
+      enabled: entry.enabled !== false,
+      source: "plugin",
+    });
+  }
+  return [...servers.values()];
+}
+
+export async function readPluginState(pluginStatePath: string): Promise<PersistedPluginState> {
+  const parsed = await readJson<PersistedPluginState>(pluginStatePath);
+  return {
+    enabled: Object.assign(Object.create(null), parsed?.enabled ?? {}),
+    settings: Object.assign(Object.create(null), parsed?.settings ?? {}),
+  };
+}
+
+export async function writePluginState(pluginStatePath: string, state: PersistedPluginState): Promise<void> {
+  await writeStateJson(pluginStatePath, state);
+}
+
+export async function writePluginSettingOp(pluginStatePath: string, id: string, key: string, value: string): Promise<void> {
+  const state = await readPluginState(pluginStatePath);
+  state.settings[id] = { ...(state.settings[id] ?? {}), [key]: value };
+  await writePluginState(pluginStatePath, state);
+}
+
+async function pluginMcpIds(ctx: StorePluginContext, plugin: PluginManifest): Promise<string[]> {
+  const { mcpServers } = await readMcpFile(ctx.mcpFilePath);
+  return (plugin.mcpServers ?? []).map((server) => server.id).filter((id) => !Object.hasOwn(mcpServers, id));
+}
+
+export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets = false): Promise<PluginManifest[]> {
+  const state = await readPluginState(ctx.pluginStatePath);
+  const bundledFiles = await findPluginJsonFiles(ctx.bundledPluginsDir);
+  const userPluginsDir = join(ctx.configDir, "plugins");
+  const userFiles = await findPluginJsonFiles(userPluginsDir);
+
+  const loadOne = async (filePath: string, bundled: boolean): Promise<PluginManifest | null> => {
+    try {
+      const raw = JSON.parse(await readFile(filePath, "utf8")) as RawPluginJson;
+      if (!raw.id || !raw.name) return null;
+      const enabled = state.enabled[raw.id] ?? Boolean(raw.defaultEnabled);
+      const mergedSettings = { ...(raw.settings ?? {}), ...(state.settings[raw.id] ?? {}) };
+      if (!Object.hasOwn(state.settings[raw.id] ?? {}, "marketplaceDirectory")) delete mergedSettings.marketplaceDirectory;
+      const pluginDir = dirname(filePath);
+      const discovered = await scanSkillsDir(join(pluginDir, "skills"), "plugin");
+      const scannedSkills = !isLocalCliManifest(raw)
+        ? discovered
+        : discovered.filter((skill) => raw.skills?.includes(relative(pluginDir, dirname(skill.path)).split(sep).join("/")));
+      const cliConfig: PluginCliConfig | undefined = raw.cli?.command
+        ? {
+            command: raw.cli.command.trim(),
+            versionArgs: Array.isArray(raw.cli.versionArgs)
+              ? raw.cli.versionArgs.filter((a): a is string => typeof a === "string")
+              : undefined,
+            hint: typeof raw.cli.hint === "string" ? raw.cli.hint : undefined,
+          }
+        : mergedSettings.cliCommand?.trim()
+          ? { command: mergedSettings.cliCommand.trim() }
+          : undefined;
+      const baseManifest: PluginManifest = {
+        id: raw.id,
+        name: raw.name,
+        version: raw.version ?? "0.1.0",
+        description: raw.description ?? "",
+        bundled,
+        enabled,
+        category: raw.category ?? (bundled ? "workspace" : "external"),
+        path: filePath,
+        settings: mergedSettings,
+        skillsCount: Math.max(scannedSkills.length, raw.skills?.length ?? 0),
+        mcpServersCount: raw.mcpServers?.length ?? 0,
+      };
+      const parsedMcp = parsePluginMcpServers(baseManifest, raw);
+      const capabilities: PluginCapability[] = [];
+      if (baseManifest.skillsCount > 0 || scannedSkills.length > 0) capabilities.push("skill");
+      if (parsedMcp.length > 0 || raw.id === "veloom.context-loom") capabilities.push("mcp");
+      if (cliConfig) capabilities.push("cli");
+      const dispatchActions: PluginDispatchActionSpec[] | undefined = Array.isArray(raw.dispatchActions)
+        ? raw.dispatchActions.filter(
+            (a): a is PluginDispatchActionSpec =>
+              Boolean(a && typeof a.actionName === "string" && Array.isArray(a.argsTemplate) && typeof a.receiptPath === "string")
+          )
+        : undefined;
+      return {
+        ...baseManifest,
+        mcpServersCount: parsedMcp.length,
+        capabilities,
+        cli: cliConfig,
+        dispatchActions,
+        skills: scannedSkills,
+        mcpServers: includeMcpSecrets
+          ? parsedMcp
+          : parsedMcp.map((server) => ({ ...server, env: maskRecord(server.env), headers: maskRecord(server.headers) })),
+        removable: !bundled,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const all = await Promise.all([...bundledFiles.map((f) => loadOne(f, true)), ...userFiles.map((f) => loadOne(f, false))]);
+  const unique = new Map<string, PluginManifest>();
+  for (const plugin of all) {
+    if (plugin && !unique.has(plugin.id)) unique.set(plugin.id, plugin);
+  }
+  return [...unique.values()];
+}
+
+export function togglePluginOp(ctx: StorePluginContext, id: string, enabled: boolean): Promise<PluginManifest[]> {
+  return ctx.serialize(async () => {
+    const state = await readPluginState(ctx.pluginStatePath);
+    if (!enabled) {
+      const plugin = (await ctx.listPlugins()).find((item) => item.id === id && item.enabled);
+      if (plugin) await invalidateMcpGrants(ctx.mcpTokensPath, await pluginMcpIds(ctx, plugin), true);
+    }
+    state.enabled[id] = enabled;
+    await writePluginState(ctx.pluginStatePath, state);
+    return ctx.listPlugins();
+  });
+}
+
+export async function listSkillsOp(ctx: StorePluginContext, projectPath?: string): Promise<SkillInfo[]> {
+  const home = homedir();
+  const dirs: Array<{ dir: string; scope: SkillInfo["scope"] }> = [
+    { dir: join(home, ".agents", "skills"), scope: "global" },
+    { dir: join(ctx.configDir, "skills"), scope: "global" },
+  ];
+  if (projectPath) {
+    dirs.push({ dir: join(projectPath, ".agents", "skills"), scope: "project" });
+  }
+  const plugins = await ctx.listPlugins();
+  const lists = await Promise.all(dirs.map(({ dir, scope }) => scanSkillsDir(dir, scope)));
+  lists.push(...plugins.filter((plugin) => plugin.enabled).map((plugin) => plugin.skills ?? []));
+  const seen = new Set<string>();
+  const merged: SkillInfo[] = [];
+  for (const list of lists) {
+    for (const skill of list) {
+      const key = `${skill.scope}:${skill.name}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(skill);
+      }
+    }
+  }
+  return merged.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function installImportedPlugin(
+  ctx: StorePluginContext,
+  id: string,
+  dirName: string,
+  marketplaceDirectory: string | undefined,
+  populate: (stage: string) => Promise<void>
+) {
+  const plugins = await ctx.listPlugins();
+  const existing = plugins.find((plugin) => plugin.id === id);
+  if (existing?.bundled) throw new Error("插件 ID 与内置插件冲突");
+  const targetDir = join(ctx.configDir, "plugins", dirName);
+  if (existing || (await dirExists(targetDir))) throw new Error(`插件「${id}」已存在`);
+  await mkdir(dirname(targetDir), { recursive: true });
+  const temporary = await mkdtemp(join(ctx.configDir, ".plugin-import-"));
+  const stage = join(temporary, "plugin");
+  try {
+    await populate(stage);
+    const manifest = await readJson<RawPluginJson>(join(stage, "plugin.json"));
+    if (manifest?.id !== id || typeof manifest.name !== "string" || !manifest.name) {
+      throw new Error("插件清单在导入过程中发生变化，请重试");
+    }
+    const servers = parsePluginMcpServers({ id, path: join(targetDir, "plugin.json") }, manifest);
+    if (servers.length) {
+      const { mcpServers } = await readMcpFile(ctx.mcpFilePath);
+      const occupied = new Set(plugins.flatMap((plugin) => (plugin.mcpServers ?? []).map((server) => server.id)));
+      if (servers.some((server) => occupied.has(server.id) || Object.hasOwn(mcpServers, server.id))) {
+        throw new Error("MCP Server 标识已被占用");
+      }
+      await invalidateMcpGrants(
+        ctx.mcpTokensPath,
+        servers.map((server) => server.id)
+      );
+    }
+    const before = await readPluginState(ctx.pluginStatePath);
+    const settings = { ...before.settings[id] };
+    if (marketplaceDirectory) settings.marketplaceDirectory = marketplaceDirectory;
+    else delete settings.marketplaceDirectory;
+    await writePluginState(ctx.pluginStatePath, {
+      enabled: { ...before.enabled, [id]: true },
+      settings: { ...before.settings, [id]: settings },
+    });
+    try {
+      moveProjectEntryExclusive(stage, targetDir);
+    } catch (error) {
+      await writePluginState(ctx.pluginStatePath, before);
+      throw error;
+    }
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+  return { importedPluginId: id, plugins: await ctx.listPlugins() };
+}
+
+async function importPluginBundle(ctx: StorePluginContext, sourceDir: string, marketplaceDirectory?: string) {
+  const rawText = await readFile(join(sourceDir, "plugin.json"), "utf8").catch(() => {
+    throw new Error("所选文件夹根目录未找到标准 plugin.json 清单文件");
+  });
+  const parsed = JSON.parse(rawText) as Partial<RawPluginJson>;
+  if (typeof parsed.id !== "string" || !parsed.id || typeof parsed.name !== "string" || !parsed.name) {
+    throw new Error("plugin.json 缺少必填的 id 或 name 字段");
+  }
+  const dirName = parsed.id.replace(/[^a-zA-Z0-9._-]+/g, "-");
+  if (!dirName || dirName === "." || dirName === "..") throw new Error("插件 ID 不合法");
+  return installImportedPlugin(ctx, parsed.id, dirName, marketplaceDirectory, (stage) =>
+    cp(sourceDir, stage, { recursive: true, force: false, errorOnExist: true })
+  );
+}
+
+export function importPluginFromDirOp(ctx: StorePluginContext, sourceDir: string): Promise<PluginManifest[]> {
+  return ctx.serialize(async () => (await importPluginBundle(ctx, sourceDir)).plugins);
+}
+
+export async function importSkillFromDirOp(
+  ctx: StorePluginContext,
+  sourceDir: string,
+  projectPath?: string
+): Promise<SkillInfo[]> {
+  const skillMdPath = join(sourceDir, "SKILL.md");
+  await stat(skillMdPath).catch(() => {
+    throw new Error("所选文件夹根目录未找到标准 SKILL.md 文件");
+  });
+  const folderName = basename(sourceDir).replace(/[^a-zA-Z0-9._-]+/g, "-") || `skill-${Date.now()}`;
+  const targetDir = join(ctx.configDir, "skills", folderName);
+  await mkdir(dirname(targetDir), { recursive: true });
+  await cp(sourceDir, targetDir, { recursive: true, force: true });
+  return listSkillsOp(ctx, projectPath);
+}
+
+export async function importSmartPluginFromDirOp(
+  ctx: StorePluginContext,
+  sourceDir: string,
+  marketplaceDirectory?: string
+): Promise<{
+  kind: "plugin" | "skill-pack";
+  importedPluginId: string;
+  plugins: PluginManifest[];
+}> {
+  const hasPluginJson = await stat(join(sourceDir, "plugin.json"))
+    .then((s) => s.isFile())
+    .catch(() => false);
+  if (hasPluginJson) {
+    return ctx.serialize(async () => ({ kind: "plugin" as const, ...(await importPluginBundle(ctx, sourceDir, marketplaceDirectory)) }));
+  }
+
+  return ctx.serialize(async () => {
+    const rootSkillPath = join(sourceDir, "SKILL.md");
+    const isSingleSkill = await stat(rootSkillPath)
+      .then((s) => s.isFile())
+      .catch(() => false);
+
+    const folderLabel = basename(sourceDir).trim() || `skills-${Date.now().toString(36)}`;
+    const slug =
+      folderLabel
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]+/g, "-")
+        .replace(/^-+|-+$/g, "") || `skill-pack-${Date.now().toString(36)}`;
+    const pluginId = `local.skills.${slug}`;
+    const skills: { name: string; source: string }[] = [];
+    let pluginName = folderLabel;
+    let pluginDesc = "";
+
+    if (isSingleSkill) {
+      const content = await readFile(rootSkillPath, "utf8");
+      const meta = parseSkillFrontmatter(content, folderLabel);
+      pluginName = meta.name || folderLabel;
+      pluginDesc = meta.description || `从本地导入的技能插件（${folderLabel}）`;
+      skills.push({ name: slug, source: sourceDir });
+    } else {
+      const entries = await readdir(sourceDir, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const ok = await stat(join(sourceDir, entry.name, "SKILL.md"))
+          .then((s) => s.isFile())
+          .catch(() => false);
+        if (ok) skills.push({ name: entry.name, source: join(sourceDir, entry.name) });
+      }
+      if (!skills.length) {
+        throw new Error("所选目录未找到 plugin.json，也未找到 SKILL.md 或包含 SKILL.md 的技能子目录");
+      }
+      pluginDesc = `本地技能集群插件，包含 ${skills.length} 项标准 Skill（${skills
+        .slice(0, 4)
+        .map((skill) => skill.name)
+        .join("、")}${skills.length > 4 ? " 等" : ""}）。`;
+    }
+
+    const manifest: RawPluginJson = {
+      id: pluginId,
+      name: pluginName,
+      version: "1.0.0",
+      description: pluginDesc,
+      category: "external",
+      defaultEnabled: true,
+      skills: skills.map((skill) => `skills/${skill.name}`),
+      mcpServers: [],
+    };
+    const installed = await installImportedPlugin(ctx, pluginId, pluginId, marketplaceDirectory, async (stage) => {
+      const root = join(stage, "skills");
+      await mkdir(root, { recursive: true });
+      for (const skill of skills) {
+        await cp(skill.source, join(root, skill.name), { recursive: true, force: false, errorOnExist: true });
+      }
+      await writeStateJson(join(stage, "plugin.json"), manifest);
+    });
+    return { kind: "skill-pack", ...installed };
+  });
+}
+
+export function createOrUpdateCliPluginOp(ctx: StorePluginContext, input: CliPluginCreateInput): Promise<PluginManifest[]> {
+  return ctx.serialize(async () => {
+    const cleanName = input.name.trim();
+    const cleanCmd = input.command.trim();
+    if (!cleanName) throw new Error("插件名称不能为空");
+    if (!cleanCmd || /[\r\n\0]/.test(cleanCmd)) throw new Error("请输入有效的本机 CLI 命令名称或路径");
+    const nameKey = cleanName.normalize("NFKC").toLowerCase();
+    const asciiSlug = nameKey.replace(/[^a-z0-9._-]+/g, "-").replace(/^[._-]+|[._-]+$/g, "");
+    const needsHash = !asciiSlug || /[^\x00-\x7f]/.test(nameKey);
+    const suffix = needsHash ? createHash("sha256").update(nameKey).digest("hex").slice(0, 12) : "";
+    const requestedId = input.id?.trim();
+    const id = requestedId || `local.cli.${[asciiSlug, suffix].filter(Boolean).join("-")}`;
+    if (!/^[a-zA-Z0-9._-]+$/.test(id) || id === "." || id === "..") throw new Error("插件 ID 不合法");
+
+    const plugins = await ctx.listPlugins();
+    const existing = plugins.find((plugin) => plugin.id === id);
+    if (existing?.bundled) throw new Error("插件 ID 与内置插件冲突");
+    if (
+      (!requestedId && existing) ||
+      plugins.some((plugin) => plugin.id !== id && plugin.name.trim().normalize("NFKC").toLowerCase() === nameKey)
+    ) {
+      throw new Error("该插件名称或 ID 已存在，请更换名称");
+    }
+
+    const pluginsDir = join(ctx.configDir, "plugins");
+    const targetDir = join(pluginsDir, id);
+    if (existing && dirname(existing.path) !== targetDir) throw new Error("插件 ID 已被其他目录占用");
+    const previous = existing ? await readJson<RawPluginJson>(existing.path) : null;
+    // Older CLI editor manifests predate cliGuide but have the same generated command hint.
+    if (existing && (!previous || !isLocalCliManifest(previous))) {
+      throw new Error("该 ID 已被其他插件占用");
+    }
+
+    const guideSuffix = id.replace(/^local\.cli\./, "");
+    const guideName = guideSuffix && guideSuffix !== "." && guideSuffix !== ".." ? guideSuffix : "cli-guide";
+    const previousGuide = previous?.cliGuide === undefined ? `skills/${guideName}` : previous.cliGuide;
+    const description = input.description.trim() || `本机 CLI 工具插件：${cleanCmd}`;
+    const instructions = (input.instructions ?? "").trim();
+    const guideText = [
+      "---",
+      `name: ${guideName}`,
+      `description: ${description.replace(/\r?\n/g, " ")}`,
+      "---",
+      "",
+      `# ${cleanName}（\`${cleanCmd}\`）`,
+      "",
+      instructions,
+      "",
+    ].join("\n");
+    const digest = createHash("sha256").update(guideText).digest("hex").slice(0, 16);
+    const keepGuide = !!previous && input.instructions === undefined;
+    const guide = keepGuide
+      ? previousGuide && previous.skills?.includes(previousGuide)
+        ? previousGuide
+        : null
+      : instructions
+        ? `skills/${guideName}-${digest}`
+        : null;
+    const retainedSkills = (previous?.skills ?? []).filter((entry) => entry !== previousGuide);
+    const manifest: RawPluginJson = {
+      ...previous,
+      id,
+      name: cleanName,
+      description,
+      version: previous?.version ?? "1.0.0",
+      category: previous?.category ?? "connector",
+      defaultEnabled: previous?.defaultEnabled ?? true,
+      cli: {
+        command: cleanCmd,
+        versionArgs: input.versionArgs?.length ? input.versionArgs : ["--version"],
+        hint: `本机 CLI（${cleanCmd}）`,
+      },
+      skills: guide ? [...retainedSkills, guide] : retainedSkills,
+      cliGuide: guide,
+      mcpServers: previous?.mcpServers ?? [],
+    };
+    await mkdir(pluginsDir, { recursive: true });
+    const workDir = existing ? targetDir : await mkdtemp(join(ctx.configDir, ".cli-install-"));
+    try {
+      if (guide && !keepGuide) {
+        const file = await resolveProjectPath(await realpath(workDir), join(guide, "SKILL.md"), true);
+        await mkdir(dirname(file), { recursive: true });
+        try {
+          await writeFile(file, guideText, { flag: "wx" });
+        } catch (error) {
+          if (!isExistingFile(error) || (await readFile(file, "utf8")) !== guideText) throw error;
+        }
+      }
+      // Publishing the manifest switches the command and its immutable guide together.
+      await writeStateJson(join(workDir, "plugin.json"), manifest);
+      if (!existing) {
+        try {
+          moveProjectEntryExclusive(workDir, targetDir);
+        } catch (error) {
+          if (isExistingFile(error)) throw new Error("该插件名称或 ID 已存在，请更换名称");
+          throw error;
+        }
+      }
+    } finally {
+      if (!existing) await rm(workDir, { recursive: true, force: true });
+    }
+
+    const legacyGuide = `skills/${guideName}`;
+    const ownedGuide =
+      previousGuide === legacyGuide ||
+      (previousGuide?.startsWith(legacyGuide + "-") && /^[a-f0-9]{16}$/.test(previousGuide.slice(legacyGuide.length + 1)));
+    if (!keepGuide && previous && previousGuide && ownedGuide && previousGuide !== guide) {
+      // Only the generated guide file belongs to the editor; preserve other files in its directory.
+      try {
+        const old = await resolveProjectPath(await realpath(targetDir), join(previousGuide, "SKILL.md"), true);
+        await rm(old, { force: true });
+        await rmdir(dirname(old));
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "ENOTEMPTY" && code !== "ENOENT") console.warn("旧的 CLI 插件说明已停用，清理失败", error);
+      }
+    }
+    return ctx.listPlugins();
+  });
+}
+
+export function deleteUserPluginOp(ctx: StorePluginContext, id: string): Promise<PluginManifest[]> {
+  return ctx.serialize(async () => {
+    const plugins = await ctx.listPlugins();
+    const target = plugins.find((p) => p.id === id);
+    if (!target) return plugins;
+    if (target.bundled) throw new Error("内置插件不能删除，仅支持关闭停用");
+    const userPluginsRoot = resolve(join(ctx.configDir, "plugins"));
+    const pluginDir = resolve(dirname(target.path));
+    const rel = relative(userPluginsRoot, pluginDir);
+    if (!rel || rel === ".." || rel.startsWith(`..${sep}`)) {
+      throw new Error("目标插件路径超出用户插件目录范围");
+    }
+    await invalidateMcpGrants(ctx.mcpTokensPath, await pluginMcpIds(ctx, target));
+    await rm(pluginDir, { recursive: true, force: true });
+    const state = await readPluginState(ctx.pluginStatePath);
+    delete state.enabled[id];
+    delete state.settings[id];
+    await writePluginState(ctx.pluginStatePath, state);
+    return ctx.listPlugins();
+  });
+}

@@ -1,0 +1,650 @@
+import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { dialog, ipcMain, nativeTheme, shell } from "electron";
+import {
+  buildApiProviderInfo,
+  detectProviders,
+  extractApiProfileId,
+  extractProviderConfigState,
+  fetchApiModels,
+  isApiProviderId,
+  probeOfficialCliUsage,
+  runApiTurn,
+  testApiProfile,
+  testSingleCliProvider,
+} from "../../../packages/acp-gateway/src/Index.js";
+import { LoomKernel } from "../../../packages/context-loom/src/Index.js";
+import { createTextFile, isExistingFile } from "../../../packages/shared/src/ProjectFiles.js";
+import type {
+  AcpProviderId,
+  ApiProviderProfile,
+  AppPreferencesPatch,
+  GlobalSearchItem,
+  PermissionPolicy,
+  PromptAttachment,
+  ProviderConfigState,
+  ProviderId,
+  ThemePreference,
+  UsageRange,
+} from "../../../packages/shared/src/Types.js";
+import { probeProviderConfig } from "./MainAcpSession.js";
+import {
+  applyPreferencesSideEffects,
+  assertInsideProject,
+  buildCliSpawnEnv,
+  clearTurnPermissions,
+  closeAllLiveSessions,
+  closeLiveSession,
+  electronFetch,
+  type MainRuntime,
+} from "./MainRuntime.js";
+import { executeChatTurn } from "./MainTurnExecution.js";
+import { walkProjectFiles } from "./WorkspaceTools.js";
+
+export function registerCoreIpc(rt: MainRuntime): void {
+  ipcMain.handle("veloom:providers:list", async () => {
+    const [acpProviders, apiProfiles] = await Promise.all([
+      detectProviders(rt.appRoot, rt.cachedPreferences.cliOverrides),
+      rt.configStore.listApiProfiles(),
+    ]);
+    return [...acpProviders, ...apiProfiles.map(buildApiProviderInfo)];
+  });
+
+  ipcMain.handle(
+    "veloom:providers:testCli",
+    async (_e, providerId: AcpProviderId, customPath?: string | null) => {
+      const effectivePath =
+        customPath !== undefined ? customPath : rt.cachedPreferences.cliOverrides[providerId]?.cliPath ?? null;
+      return testSingleCliProvider(
+        providerId,
+        rt.appRoot,
+        effectivePath,
+        buildCliSpawnEnv(rt.cachedPreferences.proxy, effectivePath)
+      );
+    }
+  );
+
+  ipcMain.handle("veloom:providers:getConfig", async (_e, providerId: ProviderId, sessionId: string | null) => {
+    if (isApiProviderId(providerId)) {
+      return probeProviderConfig(rt, providerId, rt.appRoot);
+    }
+    if (sessionId) {
+      const live = rt.liveSessions.get(sessionId);
+      if (live && live.providerId === providerId && live.client.isConnected) {
+        return live.configState;
+      }
+    }
+    const projects = rt.db.listProjects();
+    const cwd = projects[0]?.path ?? rt.appRoot;
+    return probeProviderConfig(rt, providerId, cwd);
+  });
+
+  ipcMain.handle("veloom:providers:listApiProfiles", () => rt.configStore.listApiProfiles());
+  ipcMain.handle("veloom:providers:upsertApiProfile", async (_e, profile: ApiProviderProfile) => {
+    const updated = await rt.configStore.upsertApiProfile(profile);
+    rt.providerConfigCache.delete(`api:${profile.id}`);
+    return updated;
+  });
+  ipcMain.handle("veloom:providers:deleteApiProfile", async (_e, id: string) => {
+    const updated = await rt.configStore.deleteApiProfile(id);
+    rt.providerConfigCache.delete(`api:${id}`);
+    return updated;
+  });
+  ipcMain.handle("veloom:providers:toggleApiProfile", async (_e, id: string, enabled: boolean) => {
+    const updated = await rt.configStore.toggleApiProfile(id, enabled);
+    rt.providerConfigCache.delete(`api:${id}`);
+    return updated;
+  });
+  ipcMain.handle("veloom:providers:testApiProfile", (_e, profile: ApiProviderProfile) =>
+    testApiProfile(profile, electronFetch)
+  );
+  ipcMain.handle(
+    "veloom:providers:fetchApiModels",
+    (_e, profile: Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "headers">) =>
+      fetchApiModels(profile, electronFetch)
+  );
+  ipcMain.handle("veloom:providers:securityStatus", () => ({
+    keychainEncrypted: rt.configStore.isKeychainEncryptionActive(),
+  }));
+
+  ipcMain.handle("veloom:projects:list", () => rt.db.listProjects());
+
+  ipcMain.handle("veloom:projects:pick", async () => {
+    const result = await dialog.showOpenDialog({
+      title: "选择本地项目文件夹",
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const folderPath = await realpath(result.filePaths[0]);
+    return rt.db.upsertProject(basename(folderPath), folderPath);
+  });
+
+  ipcMain.handle("veloom:projects:remove", async (_e, projectId: string) => {
+    const tasks = rt.db.listScheduledTasks(projectId);
+    for (const task of tasks) rt.db.toggleScheduledTask(task.id, false);
+    await Promise.all(tasks.map((task) => rt.scheduler.cancel(task.id)));
+    for (const sess of rt.db.listSessions(projectId)) {
+      rt.activeTurns.get(sess.id)?.abort(new Error("项目已关闭"));
+      clearTurnPermissions(rt, sess.id);
+      await closeLiveSession(rt, sess.id);
+    }
+    rt.db.removeProject(projectId);
+    return { ok: true };
+  });
+
+  ipcMain.handle("veloom:sessions:list", (_e, projectId: string, query?: string) =>
+    rt.db.listSessions(projectId, query)
+  );
+
+  ipcMain.handle("veloom:sessions:create", (_e, projectId: string, providerId: ProviderId, title?: string) =>
+    rt.db.createSession(projectId, providerId, title)
+  );
+
+  ipcMain.handle("veloom:sessions:delete", async (_e, sessionId: string) => {
+    const sess = rt.db.getSession(sessionId);
+    if (sess) {
+      await rt.postChatDistiller.flushSession(sess.projectId, sessionId).catch(() => {});
+    }
+    rt.apiSessionApprovedPermissions.delete(sessionId);
+    await closeLiveSession(rt, sessionId);
+    rt.db.deleteSession(sessionId);
+    return { ok: true };
+  });
+
+  ipcMain.handle("veloom:sessions:rename", (_e, sessionId: string, title: string) => {
+    rt.autoTitleEligibleSessions.delete(sessionId);
+    return rt.db.renameSession(sessionId, title);
+  });
+
+  ipcMain.handle("veloom:sessions:setPinned", (_e, sessionId: string, pinned: boolean) =>
+    rt.db.setSessionPinned(sessionId, pinned)
+  );
+
+  ipcMain.handle("veloom:sessions:setArchived", async (_e, sessionId: string, archived: boolean) => {
+    if (archived) {
+      const sess = rt.db.getSession(sessionId);
+      if (sess) {
+        void rt.postChatDistiller.flushSession(sess.projectId, sessionId).catch(() => {});
+      }
+      await closeLiveSession(rt, sessionId);
+    }
+    return rt.db.setSessionArchived(sessionId, archived);
+  });
+
+  ipcMain.handle("veloom:sessions:flushLoom", async (_e, sessionId: string) => {
+    const sess = rt.db.getSession(sessionId);
+    if (!sess) return { ok: true, triggered: false };
+    const report = await rt.postChatDistiller.flushSession(sess.projectId, sessionId);
+    return { ok: true, triggered: Boolean(report && !report.skippedZeroToken) };
+  });
+
+  ipcMain.handle("veloom:sessions:moveToGroup", (_e, sessionId: string, groupId: string | null) =>
+    rt.db.moveSessionToGroup(sessionId, groupId)
+  );
+
+  ipcMain.handle(
+    "veloom:sessions:reorder",
+    (_e, projectId: string, sourceSessionId: string, targetSessionId: string) =>
+      rt.db.reorderSessions(projectId, sourceSessionId, targetSessionId)
+  );
+
+  ipcMain.handle("veloom:sessions:getOrg", (_e, projectId: string) => rt.db.getOrganization(projectId));
+
+  ipcMain.handle("veloom:sessions:updateOrg", (_e, projectId: string, patch) =>
+    rt.db.updateOrganization(projectId, patch)
+  );
+
+  ipcMain.handle("veloom:sessions:createGroup", (_e, projectId: string, name: string) =>
+    rt.db.createGroup(projectId, name)
+  );
+
+  ipcMain.handle("veloom:sessions:renameGroup", (_e, projectId: string, groupId: string, name: string) =>
+    rt.db.renameGroup(projectId, groupId, name)
+  );
+
+  ipcMain.handle("veloom:sessions:removeGroup", (_e, projectId: string, groupId: string) =>
+    rt.db.removeGroup(projectId, groupId)
+  );
+
+  ipcMain.handle(
+    "veloom:sessions:updateConfig",
+    async (
+      _e,
+      sessionId: string,
+      patch: {
+        providerId?: ProviderId;
+        modelId?: string | null;
+        thoughtLevel?: string | null;
+        loomReferenceEnabled?: boolean;
+        linkedActionId?: string | null;
+      }
+    ) => {
+      const current = rt.db.getSession(sessionId);
+      if (!current) throw new Error("会话不存在");
+      const providerChanged = Boolean(patch.providerId && patch.providerId !== current.providerId);
+      const loomRefChanged =
+        patch.loomReferenceEnabled !== undefined &&
+        patch.loomReferenceEnabled !== Boolean(current.loomReferenceEnabled);
+      if (providerChanged || loomRefChanged) {
+        await closeLiveSession(rt, sessionId);
+      }
+
+      let updatedSession = rt.db.updateSessionConfig(sessionId, patch);
+      let config: ProviderConfigState | null = null;
+      const live = rt.liveSessions.get(sessionId);
+
+      if (live && live.client.isConnected && !providerChanged) {
+        if (patch.modelId && live.configState.modelConfigId) {
+          const res = await live.client.setConfigOption(live.configState.modelConfigId, patch.modelId);
+          live.configState = extractProviderConfigState(live.providerId, res.configOptions);
+          updatedSession = rt.db.updateSessionConfig(sessionId, {
+            modelId: live.configState.currentModelId,
+            thoughtLevel: live.configState.currentThoughtLevel,
+          });
+        }
+        if (patch.thoughtLevel && live.configState.thoughtConfigId) {
+          const res = await live.client.setConfigOption(live.configState.thoughtConfigId, patch.thoughtLevel);
+          live.configState = extractProviderConfigState(live.providerId, res.configOptions);
+          updatedSession = rt.db.updateSessionConfig(sessionId, {
+            thoughtLevel: live.configState.currentThoughtLevel,
+          });
+        }
+        rt.providerConfigCache.set(live.providerId, live.configState);
+        config = live.configState;
+      } else {
+        const project = rt.db.getProject(updatedSession.projectId);
+        config = await probeProviderConfig(rt, updatedSession.providerId, project?.path ?? rt.appRoot);
+        if (providerChanged) {
+          updatedSession = rt.db.updateSessionConfig(sessionId, {
+            modelId: config.currentModelId,
+            thoughtLevel: config.currentThoughtLevel,
+          });
+        }
+      }
+
+      return { session: updatedSession, config };
+    }
+  );
+
+  ipcMain.handle("veloom:sessions:getMessages", (_e, sessionId: string) => rt.db.listMessages(sessionId));
+
+  ipcMain.handle("veloom:sessions:compact", async (_e, sessionId: string) => {
+    const sess = rt.db.getSession(sessionId);
+    if (!sess) return { ok: false, compactedCount: 0, error: "会话不存在" };
+    const allMessages = rt.db.listMessages(sessionId);
+    if (allMessages.length < 5) {
+      return { ok: false, compactedCount: 0, error: "当前对话轮次较少，暂无需压缩上下文。" };
+    }
+
+    const keepRecent = 4;
+    const toCompact = allMessages.slice(0, allMessages.length - keepRecent);
+    const buildExtractiveFallback = (): string => {
+      const lines: string[] = [
+        `### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）`,
+        "",
+      ];
+      for (const m of toCompact) {
+        const who = m.role === "user" ? "用户" : m.role === "assistant" ? "助手" : "背景摘要";
+        const body = (m.content || "").replace(/\s+/g, " ").trim();
+        if (!body) continue;
+        lines.push(`- **${who}**：${body.length > 220 ? `${body.slice(0, 220)}…` : body}`);
+      }
+      return lines.join("\n").slice(0, 4800);
+    };
+
+    let summary = "";
+    try {
+      const profiles = await rt.configStore.listApiProfiles();
+      const targetProfile = isApiProviderId(sess.providerId)
+        ? profiles.find((p) => p.id === extractApiProfileId(sess.providerId) && p.enabled)
+        : profiles.find((p) => p.enabled);
+
+      if (targetProfile) {
+        const transcript = toCompact
+          .map((m) => {
+            const roleLabel = m.role === "user" ? "用户" : m.role === "assistant" ? "助手" : "历史摘要";
+            const body = (m.content || "").trim();
+            return `[${roleLabel}]\n${body.length > 1400 ? `${body.slice(0, 1400)}…` : body}`;
+          })
+          .join("\n\n---\n\n")
+          .slice(0, 24000);
+
+        const abort = new AbortController();
+        const timer = setTimeout(() => abort.abort(), 18_000);
+        try {
+          let collected = "";
+          await runApiTurn({
+            profile: targetProfile,
+            modelId: isApiProviderId(sess.providerId) ? sess.modelId : targetProfile.defaultModel,
+            thoughtLevel: null,
+            systemPrompt:
+              "你是对话上下文压缩专家。请将历史对话浓缩为简明清晰的中文 Markdown 摘要（包含：核心目标、已达成结论、涉及文件路径与关键代码/数据事实、待跟进事项），控制在 500 字以内，不要客套。",
+            messages: [{ role: "user", content: `请压缩以下 ${toCompact.length} 条对话记录：\n\n${transcript}` }],
+            tools: [],
+            executeTool: async () => ({ outputText: "" }),
+            signal: abort.signal,
+            fetchImpl: electronFetch,
+            callbacks: {
+              onTextDelta: (d) => {
+                collected += d;
+              },
+            },
+          });
+          if (collected.trim()) {
+            summary = `### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）\n\n${collected.trim()}`;
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    } catch {
+      summary = "";
+    }
+
+    if (!summary) {
+      summary = buildExtractiveFallback();
+    }
+
+    await closeLiveSession(rt, sessionId);
+    const { compactedCount } = rt.db.replaceSessionMessagesWithCompaction(sessionId, summary, keepRecent);
+    return { ok: true, compactedCount, summary };
+  });
+
+  ipcMain.handle(
+    "veloom:sessions:exportMarkdown",
+    async (_e, params: { sessionId: string; messageId?: string; saveToSpace?: boolean }) => {
+      const sess = rt.db.getSession(params.sessionId);
+      if (!sess) return { ok: false, error: "会话不存在" };
+      const project = rt.db.getProject(sess.projectId);
+      const messages = rt.db.listMessages(params.sessionId);
+
+      const safeFileTitle = (raw: string): string =>
+        raw
+          .replace(/[\\/:*?"<>|]/g, "-")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 48) || "对话记录";
+
+      let markdown = "";
+      let defaultName = `${safeFileTitle(sess.title)}.md`;
+
+      if (params.messageId) {
+        const msg = messages.find((m) => m.id === params.messageId);
+        if (!msg) return { ok: false, error: "未找到该条消息" };
+        const heading = msg.content
+          .split(/\r?\n/)
+          .map((l) => l.replace(/^#+\s*/, "").trim())
+          .find(Boolean);
+        defaultName = `${safeFileTitle(heading || sess.title)}.md`;
+        markdown = [
+          `# ${heading || sess.title}`,
+          "",
+          `> 导出自 Veloom 对话「${sess.title}」 · ${new Date(msg.createdAt).toLocaleString("zh-CN")}`,
+          "",
+          msg.content.trim(),
+          "",
+        ].join("\n");
+      } else {
+        const lines: string[] = [
+          `# ${sess.title}`,
+          "",
+          `- **所属项目**：${project?.name ?? "本地工作区"}`,
+          `- **模型引擎**：${sess.providerId}${sess.modelId ? ` (${sess.modelId})` : ""}`,
+          `- **导出时间**：${new Date().toLocaleString("zh-CN")}`,
+          "",
+          "---",
+          "",
+        ];
+        for (const msg of messages) {
+          const roleName = msg.role === "user" ? "用户" : msg.role === "assistant" ? "AI 助手" : "上下文摘要";
+          const ts = new Date(msg.createdAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+          lines.push(`## ${roleName}（${ts}）`, "");
+          lines.push(msg.content.trim() || "（无文本内容）", "", "---", "");
+        }
+        markdown = lines.join("\n");
+      }
+
+      if (params.saveToSpace && project) {
+        try {
+          const archiveDir = await assertInsideProject(rt, join(project.path, "对话归档"), project.path, true);
+          await mkdir(archiveDir, { recursive: true });
+          const stem = defaultName.replace(/\.md$/i, "");
+          for (let suffix = 0; ; suffix += 1) {
+            const targetPath = join(archiveDir, suffix === 0 ? defaultName : `${stem}-${suffix}.md`);
+            try {
+              await createTextFile(targetPath, markdown);
+              return { ok: true, savedPath: targetPath };
+            } catch (error) {
+              if (!isExistingFile(error)) throw error;
+            }
+          }
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) };
+        }
+      }
+
+      const res = await dialog.showSaveDialog({
+        title: "导出对话为 Markdown",
+        defaultPath: project ? join(project.path, defaultName) : defaultName,
+        filters: [{ name: "Markdown 文档", extensions: ["md"] }],
+      });
+      if (res.canceled || !res.filePath) {
+        return { ok: false, canceled: true };
+      }
+      await writeFile(res.filePath, markdown, "utf8");
+      return { ok: true, savedPath: res.filePath };
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:chat:send",
+    async (_e, sessionId: string, text: string, attachments?: PromptAttachment[]) => {
+      return executeChatTurn(rt, sessionId, text, attachments);
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:chat:retryFromMessage",
+    async (_e, sessionId: string, messageId: string, editedText?: string) => {
+      const messages = rt.db.listMessages(sessionId);
+      const idx = messages.findIndex((m) => m.id === messageId);
+      if (idx === -1) return { ok: false, error: "找不到目标消息" };
+
+      let targetUser = messages[idx].role === "user" ? messages[idx] : null;
+      if (!targetUser) {
+        for (let i = idx - 1; i >= 0; i -= 1) {
+          if (messages[i].role === "user") {
+            targetUser = messages[i];
+            break;
+          }
+        }
+      }
+      if (!targetUser) return { ok: false, error: "未找到对应的用户提问，无法重新生成" };
+
+      const nextText = editedText !== undefined ? editedText.trim() : targetUser.content;
+      const nextAttachments = targetUser.attachments;
+      if (!nextText && (!nextAttachments || nextAttachments.length === 0)) {
+        return { ok: false, error: "消息内容不能为空" };
+      }
+
+      return executeChatTurn(rt, sessionId, nextText, nextAttachments, {
+        messages,
+        fromIndex: messages.indexOf(targetUser),
+      });
+    }
+  );
+
+  ipcMain.handle("veloom:chat:cancel", async (_e, sessionId: string) => {
+    rt.activeTurns.get(sessionId)?.abort(new Error("已手动停止生成"));
+    clearTurnPermissions(rt, sessionId);
+    const entry = rt.liveSessions.get(sessionId);
+    if (entry) {
+      await entry.client.cancel();
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle("veloom:chat:respondPermission", (_e, requestId: string, optionId: string | null) => {
+    const resolver = rt.pendingPermissions.get(requestId);
+    if (resolver) {
+      rt.pendingPermissions.delete(requestId);
+      resolver.resolve(optionId);
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle("veloom:settings:getPermissionPolicy", () => rt.configStore.getPermissionPolicy());
+  ipcMain.handle("veloom:settings:setPermissionPolicy", async (_e, policy: Partial<PermissionPolicy>) => {
+    const updated = await rt.configStore.setPermissionPolicy(policy);
+    if (policy.autoApproveProjectReads === false) {
+      for (const approvals of rt.apiSessionApprovedPermissions.values()) {
+        for (const key of approvals) if (key.startsWith('["read",')) approvals.delete(key);
+      }
+    }
+    return updated;
+  });
+  ipcMain.handle("veloom:settings:clearSessionApprovals", () => {
+    let cleared = 0;
+    for (const entry of rt.liveSessions.values()) {
+      if (entry.approvedPermissionKeys.size > 0) {
+        entry.approvedPermissionKeys.clear();
+        cleared += 1;
+      }
+    }
+    cleared += rt.apiSessionApprovedPermissions.size;
+    rt.apiSessionApprovedPermissions.clear();
+    return { ok: true, clearedSessions: cleared };
+  });
+  ipcMain.handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferences());
+  ipcMain.handle("veloom:settings:setPreferences", async (_e, patch: AppPreferencesPatch) => {
+    const prevProxy = JSON.stringify(rt.cachedPreferences.proxy);
+    const prevOverrides = JSON.stringify(rt.cachedPreferences.cliOverrides);
+    const updated = await rt.configStore.setAppPreferences(patch);
+    rt.cachedPreferences = updated;
+    await applyPreferencesSideEffects(updated);
+    if (
+      JSON.stringify(updated.proxy) !== prevProxy ||
+      JSON.stringify(updated.cliOverrides) !== prevOverrides
+    ) {
+      rt.providerConfigCache.clear();
+      await closeAllLiveSessions(rt);
+    }
+    return updated;
+  });
+  ipcMain.handle("veloom:settings:pickCliExecutable", async () => {
+    const result = await dialog.showOpenDialog({
+      title: "选择本机 CLI 可执行文件",
+      properties: ["openFile", "showHiddenFiles"],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return result.filePaths[0];
+  });
+  ipcMain.handle("veloom:settings:setThemeSource", (_e, theme: ThemePreference) => {
+    const normalized: ThemePreference =
+      theme === "dark" || theme === "light" || theme === "system" ? theme : "system";
+    nativeTheme.themeSource = normalized;
+    return { ok: true, resolvedTheme: nativeTheme.shouldUseDarkColors ? "dark" : "light" };
+  });
+  ipcMain.handle("veloom:settings:openDataDir", async () => {
+    await shell.openPath(rt.dataDir);
+    return { ok: true, path: rt.dataDir };
+  });
+
+  ipcMain.handle("veloom:usage:getStats", (_e, range: UsageRange, projectId?: string | null) =>
+    rt.db.getUsageStats(range, projectId ?? null)
+  );
+  ipcMain.handle("veloom:usage:probeOfficialClis", () =>
+    probeOfficialCliUsage(
+      rt.appRoot,
+      rt.cachedPreferences.cliOverrides,
+      buildCliSpawnEnv(rt.cachedPreferences.proxy)
+    )
+  );
+
+  ipcMain.handle(
+    "veloom:search:global",
+    async (_e, projectId: string | null, query: string): Promise<GlobalSearchItem[]> => {
+      const q = query.trim().toLowerCase();
+      const results: GlobalSearchItem[] = [];
+      const seenSessionIds = new Set<string>();
+
+      if (q) {
+        const msgHits = rt.db.searchMessages(query.trim(), projectId, 10);
+        for (const hit of msgHits) {
+          seenSessionIds.add(hit.sessionId);
+          results.push({
+            id: `message:${hit.messageId}`,
+            kind: "message",
+            title: hit.sessionTitle,
+            subtitle: `对话内容 · ${hit.projectName}`,
+            targetId: hit.sessionId,
+            projectId: hit.projectId,
+            sessionId: hit.sessionId,
+            snippet: hit.snippet,
+          });
+        }
+      }
+
+      if (projectId) {
+        const sessions = rt.db.listSessions(projectId, query.trim() || undefined).slice(0, 8);
+        for (const s of sessions) {
+          if (seenSessionIds.has(s.id)) continue;
+          results.push({
+            id: `session:${s.id}`,
+            kind: "session",
+            title: s.title,
+            subtitle: `对话 · ${s.providerId}${s.pinned ? " · 已置顶" : ""}`,
+            targetId: s.id,
+            projectId: s.projectId,
+            sessionId: s.id,
+          });
+        }
+
+        const project = rt.db.getProject(projectId);
+        if (project) {
+          const files = await walkProjectFiles(project.path);
+          const matchedFiles = q
+            ? files.filter(
+                (f) => f.name.toLowerCase().includes(q) || f.relativePath.toLowerCase().includes(q)
+              )
+            : files;
+          for (const f of matchedFiles.slice(0, 10)) {
+            results.push({
+              id: `file:${f.path}`,
+              kind: "file",
+              title: f.name,
+              subtitle: `空间 · ${f.relativePath}`,
+              targetId: f.path,
+              path: f.path,
+            });
+          }
+        }
+      }
+
+      if (projectId) {
+        const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId });
+        try {
+          const docs = q
+            ? kernel.searchDocs({ query: query.trim(), includeCold: true, limit: 8 })
+            : kernel.listAllDocs().slice(0, 6);
+          for (const doc of docs) {
+            results.push({
+              id: `loom2:${doc.docId}`,
+              kind: "loom_note",
+              title: doc.title,
+              subtitle: `本空间脉络 · ${doc.role} · ${doc.bodyCharCount} 字`,
+              targetId: doc.docId,
+              path: `docs/${doc.slug}.md`,
+            });
+          }
+        } catch {
+          // ignore uninitialized space loom
+        } finally {
+          kernel.close();
+        }
+      }
+
+      return results;
+    }
+  );
+}

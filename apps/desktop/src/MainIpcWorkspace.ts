@@ -1,0 +1,503 @@
+import { constants } from "node:fs";
+import { copyFile, cp, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
+import {
+  createTextFile,
+  isExistingFile,
+  readEditableText,
+  renameProjectItem,
+  resolveProjectPath,
+  saveEditableText,
+} from "../../../packages/shared/src/ProjectFiles.js";
+import { writeStateJson } from "../../../packages/shared/src/StateFiles.js";
+import type {
+  ActiveCanvasState,
+  DraftResolutionInput,
+  FileEntry,
+  ProjectContentSearchOptions,
+} from "../../../packages/shared/src/Types.js";
+import { inspectHostPathsForChat } from "./ChatAttachments.js";
+import { saveImageAssetToProject } from "./DocumentPromptCompiler.js";
+import {
+  assertInsideProject,
+  draftProjectRoot,
+  type MainRuntime,
+  markAppWritten,
+  naturalFileCollator,
+  readDraftsFromDisk,
+  registeredRoot,
+  resolveCanvasDraft,
+  stopActiveFileWatcher,
+  watchProjectFile,
+} from "./MainRuntime.js";
+import { readOfficePreviewData } from "./OfficePreview.js";
+import {
+  discardGitFile,
+  getGitDiff,
+  getGitStatus,
+  searchProjectContent,
+  stageGitFile,
+  unstageGitFile,
+} from "./ProjectDevtools.js";
+import { moveProjectItems } from "./ProjectMoves.js";
+import { readSpreadsheetPreview } from "./Spreadsheet.js";
+import { walkProjectFiles } from "./WorkspaceTools.js";
+
+export function registerWorkspaceIpc(rt: MainRuntime): void {
+  const assertInside = (targetPath: string, projectRoot: string, allowMissing = false) =>
+    assertInsideProject(rt, targetPath, projectRoot, allowMissing);
+
+  ipcMain.handle(
+    "veloom:files:list",
+    async (_e, dirPath: string, projectRoot: string, includeHidden = false): Promise<FileEntry[]> => {
+      const safeDir = await assertInside(dirPath, projectRoot);
+      const entries = await readdir(safeDir, { withFileTypes: true });
+      const list: FileEntry[] = [];
+      for (const entry of entries) {
+        if (!entry.isDirectory() && !entry.isFile()) continue;
+        if (entry.name === "node_modules") continue;
+        if (!includeHidden && entry.name.startsWith(".")) continue;
+        const fullPath = join(safeDir, entry.name);
+        let size = 0;
+        let mtimeMs = 0;
+        try {
+          const info = await stat(fullPath);
+          size = entry.isFile() ? info.size : 0;
+          mtimeMs = info.mtimeMs;
+        } catch {
+          size = 0;
+          mtimeMs = 0;
+        }
+        list.push({
+          name: entry.name,
+          path: fullPath,
+          relativePath: relative(projectRoot, fullPath),
+          isDirectory: entry.isDirectory(),
+          size,
+          ext: entry.isDirectory() ? "" : extname(entry.name).toLowerCase(),
+          mtimeMs,
+        });
+      }
+      return list.sort(
+        (a, b) => Number(b.isDirectory) - Number(a.isDirectory) || naturalFileCollator.compare(a.name, b.name)
+      );
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:files:listProjectFiles",
+    async (_e, projectRoot: string, includeHidden = false): Promise<FileEntry[]> => {
+      const safeRoot = await assertInside(projectRoot, projectRoot);
+      const files = await walkProjectFiles(safeRoot, safeRoot, 0, [], Boolean(includeHidden));
+      return files.sort((a, b) => naturalFileCollator.compare(a.relativePath, b.relativePath));
+    }
+  );
+
+  ipcMain.handle("veloom:files:readText", async (_e, filePath: string, projectRoot: string) => {
+    const safeFile = await assertInside(filePath, projectRoot);
+    return readEditableText(safeFile);
+  });
+
+  ipcMain.handle("veloom:files:readImageDataUrl", async (_e, filePath: string, projectRoot: string) => {
+    const safeFile = await assertInside(filePath, projectRoot);
+    const info = await stat(safeFile);
+    if (info.size > 15 * 1024 * 1024) {
+      throw new Error("图片超过 15 MB 预览上限");
+    }
+    const ext = extname(safeFile).toLowerCase();
+    const mimeMap: Record<string, string> = {
+      ".png": "image/png",
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".gif": "image/gif",
+      ".webp": "image/webp",
+      ".svg": "image/svg+xml",
+      ".bmp": "image/bmp",
+      ".ico": "image/x-icon",
+      ".avif": "image/avif",
+    };
+    const mimeType = mimeMap[ext] ?? "application/octet-stream";
+    const buf = await readFile(safeFile);
+    return {
+      dataUrl: `data:${mimeType};base64,${buf.toString("base64")}`,
+      size: info.size,
+      mimeType,
+    };
+  });
+
+  ipcMain.handle(
+    "veloom:files:saveImageAsset",
+    async (
+      _e,
+      params: {
+        projectRoot: string;
+        fileName: string;
+        mimeType: string;
+        dataBase64: string;
+        documentPath?: string | null;
+      }
+    ) => {
+      const saved = await saveImageAssetToProject({
+        projectRoot: params.projectRoot,
+        fileName: params.fileName,
+        mimeType: params.mimeType,
+        dataBase64: params.dataBase64,
+        documentPath: params.documentPath ?? null,
+        assertInsideProject: assertInside,
+      });
+      markAppWritten(rt, saved.path);
+      return saved;
+    }
+  );
+
+  ipcMain.handle("veloom:files:writeText", async (_e, filePath: string, projectRoot: string, content: string, expectedRevision: string) => {
+    const root = registeredRoot(rt, projectRoot);
+    const revision = await saveEditableText(root, filePath, content, expectedRevision);
+    markAppWritten(rt, resolve(root, filePath));
+    return { ok: true, revision };
+  });
+
+  ipcMain.handle("veloom:files:createText", async (_e, filePath: string, projectRoot: string, content: string) => {
+    const safeFile = await assertInside(filePath, projectRoot, true);
+    try {
+      await createTextFile(safeFile, content);
+    } catch (error) {
+      if (isExistingFile(error)) throw new Error("目标名称已存在");
+      throw error;
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle("veloom:files:createDir", async (_e, dirPath: string, projectRoot: string) => {
+    const safeDir = await assertInside(dirPath, projectRoot, true);
+    try {
+      await mkdir(safeDir);
+    } catch (error) {
+      if (isExistingFile(error)) throw new Error("目标名称已存在");
+      throw error;
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle("veloom:files:renameItem", async (_e, oldPath: string, newName: string, projectRoot: string) => {
+    const newPath = await renameProjectItem(registeredRoot(rt, projectRoot), oldPath, newName);
+    return { ok: true, newPath };
+  });
+
+  ipcMain.handle(
+    "veloom:files:moveItems",
+    (_e, sourcePaths: string[], targetDir: string, projectRoot: string) =>
+      moveProjectItems(registeredRoot(rt, projectRoot), sourcePaths, targetDir)
+  );
+
+  ipcMain.handle(
+    "veloom:files:duplicateItem",
+    async (_e, sourcePath: string, projectRoot: string) => {
+      const root = registeredRoot(rt, projectRoot);
+      const safeSource = await assertInside(sourcePath, root, false);
+      if (resolve(safeSource) === resolve(root)) {
+        throw new Error("不能复制项目根目录");
+      }
+      const info = await stat(safeSource);
+      const parent = dirname(safeSource);
+      const base = basename(safeSource);
+      const ext = info.isDirectory() ? "" : extname(base);
+      const stem = ext ? base.slice(0, -ext.length) : base;
+      let dest = join(parent, `${stem}-副本${ext}`);
+      let suffix = 2;
+      while (await stat(dest).then(() => true).catch(() => false)) {
+        dest = join(parent, `${stem}-副本${suffix}${ext}`);
+        suffix += 1;
+      }
+      const safeDest = await assertInside(dest, root, true);
+      if (info.isDirectory()) {
+        await cp(safeSource, safeDest, { recursive: true, force: false, errorOnExist: true });
+      } else {
+        await copyFile(safeSource, safeDest, constants.COPYFILE_EXCL);
+      }
+      return { ok: true, newPath: safeDest };
+    }
+  );
+
+  ipcMain.handle("veloom:files:deleteItem", async (_e, targetPath: string, projectRoot: string) => {
+    const safeTarget = await assertInside(targetPath, projectRoot);
+    if (resolve(safeTarget) === resolve(projectRoot)) {
+      throw new Error("不能删除项目根目录");
+    }
+    await shell.trashItem(safeTarget);
+    return { ok: true };
+  });
+
+  ipcMain.handle("veloom:files:importFiles", async (_e, targetDir: string, projectRoot: string) => {
+    const result = await dialog.showOpenDialog({
+      title: "导入文件到当前空间",
+      properties: ["openFile", "multiSelections"],
+    });
+    if (result.canceled || result.filePaths.length === 0) {
+      return { imported: [] };
+    }
+    const safeTargetDir = await assertInside(targetDir, projectRoot);
+    const imported: string[] = [];
+    for (const src of result.filePaths) {
+      const base = basename(src);
+      const ext = extname(base);
+      const stem = ext ? base.slice(0, -ext.length) : base;
+      for (let suffix = 0; ; suffix += 1) {
+        const dest = join(safeTargetDir, suffix === 0 ? base : `${stem}-${suffix}${ext}`);
+        try {
+          await copyFile(src, dest, constants.COPYFILE_EXCL);
+          imported.push(dest);
+          break;
+        } catch (error) {
+          if (!isExistingFile(error)) throw error;
+        }
+      }
+    }
+    return { imported };
+  });
+
+  ipcMain.handle("veloom:files:revealInFinder", async (_e, targetPath: string, projectRoot: string) => {
+    try {
+      const safeTarget = await assertInside(targetPath, projectRoot);
+      shell.showItemInFolder(safeTarget);
+      return { ok: true };
+    } catch {
+      const real = await realpath(targetPath);
+      if (!rt.authorizedChatLocalPaths.has(real)) {
+        throw new Error("目标路径不在当前项目或已授权本地附件范围内");
+      }
+      shell.showItemInFolder(real);
+      return { ok: true };
+    }
+  });
+
+  ipcMain.handle("veloom:files:openExternalUrl", async (_e, rawUrl: string) => {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        await shell.openExternal(parsed.href);
+        return { ok: true };
+      }
+    } catch {
+      // ignore invalid URL
+    }
+    return { ok: false };
+  });
+
+  ipcMain.handle(
+    "veloom:files:saveExportFile",
+    async (
+      _e,
+      params: {
+        defaultFileName: string;
+        filters?: Array<{ name: string; extensions: string[] }>;
+        dataBase64?: string;
+        textContent?: string;
+      }
+    ) => {
+      try {
+        const res = await dialog.showSaveDialog({
+          title: "导出文件",
+          defaultPath: params.defaultFileName,
+          filters: params.filters,
+        });
+        if (res.canceled || !res.filePath) {
+          return { ok: false, canceled: true };
+        }
+        if (typeof params.dataBase64 === "string") {
+          await writeFile(res.filePath, Buffer.from(params.dataBase64, "base64"));
+        } else {
+          await writeFile(res.filePath, params.textContent ?? "", "utf8");
+        }
+        return { ok: true, savedPath: res.filePath };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:files:exportHtmlToPdf",
+    async (_e, params: { defaultFileName: string; html: string }) => {
+      const res = await dialog.showSaveDialog({
+        title: "导出 PDF 文档",
+        defaultPath: params.defaultFileName.endsWith(".pdf")
+          ? params.defaultFileName
+          : `${params.defaultFileName}.pdf`,
+        filters: [{ name: "PDF 文档", extensions: ["pdf"] }],
+      });
+      if (res.canceled || !res.filePath) {
+        return { ok: false, canceled: true };
+      }
+      const win = new BrowserWindow({
+        show: false,
+        width: 960,
+        height: 1200,
+        webPreferences: {
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+        },
+      });
+      try {
+        const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(params.html)}`;
+        await win.loadURL(dataUrl);
+        const pdfBytes = await win.webContents.printToPDF({
+          printBackground: true,
+          pageSize: "A4",
+          margins: { top: 0.6, bottom: 0.6, left: 0.6, right: 0.6 },
+        });
+        await writeFile(res.filePath, pdfBytes);
+        return { ok: true, savedPath: res.filePath };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      } finally {
+        if (!win.isDestroyed()) win.destroy();
+      }
+    }
+  );
+
+  ipcMain.handle("veloom:files:readSpreadsheet", async (_e, filePath: string, projectRoot: string) => {
+    const safeFile = await assertInside(filePath, projectRoot);
+    return readSpreadsheetPreview(safeFile);
+  });
+
+  ipcMain.handle("veloom:files:readOfficePreview", async (_e, filePath: string, projectRoot: string) => {
+    const safeFile = await assertInside(filePath, projectRoot);
+    return readOfficePreviewData(safeFile, join(rt.dataDir, "preview-cache"));
+  });
+
+  ipcMain.handle("veloom:files:watchFile", async (_e, filePath: string, projectRoot: string) => {
+    const safeFile = await assertInside(filePath, projectRoot);
+    watchProjectFile(rt, safeFile);
+    return { ok: true };
+  });
+
+  ipcMain.handle("veloom:files:unwatchFile", async () => {
+    stopActiveFileWatcher(rt);
+    return { ok: true };
+  });
+
+  ipcMain.handle("veloom:files:setActiveCanvas", (_e, projectRoot: string, canvas: ActiveCanvasState | null) => {
+    const update = rt.canvasUpdates.then(async () => {
+      const root = registeredRoot(rt, projectRoot);
+      const filePath = canvas ? await resolveProjectPath(root, canvas.filePath) : null;
+      await writeStateJson(projectCanvasFile(rt.canvasRuntimeDir, root), {
+        activeCanvas: canvas && { ...canvas, filePath },
+      });
+    });
+    rt.canvasUpdates = update.catch(() => {});
+    return update.then(() => ({ ok: true }));
+  });
+
+  ipcMain.handle("veloom:files:listDrafts", async (_e, projectRoot: string) => {
+    const root = registeredRoot(rt, projectRoot);
+    const drafts = (await readDraftsFromDisk(rt)).filter((draft) => draftProjectRoot(rt, draft) === root);
+    for (const d of drafts) rt.knownDraftIds.add(d.draftId);
+    return drafts;
+  });
+
+  ipcMain.handle("veloom:files:applyDraft", (_e, draftId: string, projectRoot: string) =>
+    resolveCanvasDraft(rt, { draftId, projectRoot, status: "applied" })
+  );
+  ipcMain.handle("veloom:files:resolveDraft", (_e, params: DraftResolutionInput) =>
+    resolveCanvasDraft(rt, params)
+  );
+  ipcMain.handle("veloom:files:rejectDraft", (_e, draftId: string, projectRoot: string) =>
+    resolveCanvasDraft(rt, { draftId, projectRoot, status: "rejected" })
+  );
+
+  ipcMain.handle("veloom:files:pickExternalPaths", async () => {
+    const result = await dialog.showOpenDialog({
+      title: "选择项目外参考文件或目录",
+      properties: ["openFile", "openDirectory", "multiSelections"],
+    });
+    if (result.canceled) return [];
+    const paths = await Promise.all(result.filePaths.map((path) => realpath(path)));
+    for (const path of paths) rt.selectedExternalPaths.add(path);
+    return paths;
+  });
+
+  ipcMain.handle("veloom:files:pickLocalAttachments", async (_e, projectRoot?: string | null) => {
+    const properties: Array<"openFile" | "openDirectory" | "multiSelections"> =
+      process.platform === "darwin"
+        ? ["openFile", "openDirectory", "multiSelections"]
+        : ["openFile", "multiSelections"];
+    const result = await dialog.showOpenDialog({
+      title: "添加本地文件或图片",
+      properties,
+    });
+    if (result.canceled || result.filePaths.length === 0) {
+      return { attachments: [], warnings: [] };
+    }
+    return inspectHostPathsForChat({
+      rawPaths: result.filePaths,
+      projectRoot: projectRoot ?? null,
+      authorizedLocalPaths: rt.authorizedChatLocalPaths,
+    });
+  });
+
+  ipcMain.handle("veloom:files:inspectLocalPaths", async (_e, rawPaths: string[], projectRoot?: string | null) => {
+    if (!Array.isArray(rawPaths) || rawPaths.length === 0) {
+      return { attachments: [], warnings: [] };
+    }
+    const bounded = rawPaths.filter((p): p is string => typeof p === "string" && p.trim().length > 0).slice(0, 50);
+    return inspectHostPathsForChat({
+      rawPaths: bounded,
+      projectRoot: projectRoot ?? null,
+      authorizedLocalPaths: rt.authorizedChatLocalPaths,
+    });
+  });
+
+  ipcMain.handle(
+    "veloom:files:searchContent",
+    async (_e, projectRoot: string, query: string, opts?: ProjectContentSearchOptions) => {
+      const safeRoot = await assertInside(projectRoot, projectRoot);
+      return searchProjectContent(safeRoot, query, opts ?? {});
+    }
+  );
+
+  ipcMain.handle("veloom:git:status", async (_e, projectRoot: string) => {
+    const safeRoot = await assertInside(projectRoot, projectRoot);
+    return getGitStatus(safeRoot);
+  });
+
+  ipcMain.handle("veloom:git:diff", async (_e, projectRoot: string, relativePath: string, staged = false) => {
+    const safeRoot = await assertInside(projectRoot, projectRoot);
+    return getGitDiff(safeRoot, relativePath, Boolean(staged));
+  });
+
+  ipcMain.handle("veloom:git:stage", async (_e, projectRoot: string, relativePath: string) => {
+    const safeRoot = await assertInside(projectRoot, projectRoot);
+    return stageGitFile(safeRoot, relativePath);
+  });
+
+  ipcMain.handle("veloom:git:unstage", async (_e, projectRoot: string, relativePath: string) => {
+    const safeRoot = await assertInside(projectRoot, projectRoot);
+    return unstageGitFile(safeRoot, relativePath);
+  });
+
+  ipcMain.handle("veloom:git:discard", async (_e, projectRoot: string, relativePath: string, isUntracked: boolean) => {
+    const safeRoot = await assertInside(projectRoot, projectRoot);
+    return discardGitFile(safeRoot, relativePath, Boolean(isUntracked));
+  });
+
+  ipcMain.handle("veloom:terminal:create", async (_e, projectRoot: string, cols = 80, rows = 24) => {
+    const safeRoot = await assertInside(projectRoot, projectRoot);
+    return rt.terminalManager.create(safeRoot, cols, rows);
+  });
+
+  ipcMain.handle("veloom:terminal:write", (_e, id: string, data: string) => ({
+    ok: rt.terminalManager.write(id, data),
+  }));
+
+  ipcMain.handle("veloom:terminal:resize", (_e, id: string, cols: number, rows: number) => ({
+    ok: rt.terminalManager.resize(id, cols, rows),
+  }));
+
+  ipcMain.handle("veloom:terminal:kill", (_e, id: string) => ({
+    ok: rt.terminalManager.kill(id),
+  }));
+}

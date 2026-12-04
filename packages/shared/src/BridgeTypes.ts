@@ -1,0 +1,521 @@
+import type {
+  AcpProviderId,
+  ApiProviderProfile,
+  ApiTestResult,
+  AppPreferences,
+  AppPreferencesPatch,
+  CliTestResult,
+  ConversationOrganization,
+  GlobalSearchItem,
+  LocalAttachmentIntakeResult,
+  MessageRecord,
+  PermissionPolicy,
+  ProjectRecord,
+  PromptAttachment,
+  ProviderConfigState,
+  ProviderId,
+  ProviderInfo,
+  SessionRecord,
+  ThemePreference,
+} from "./CoreTypes.js";
+import type {
+  CliPluginCreateInput,
+  CliProbeResult,
+  DingTalkConnectorStatus,
+  MarketplaceCatalogResponse,
+  MarketplacePluginItem,
+  MarketplaceSourceConfig,
+  MarketplaceSourceKind,
+  McpServerConfig,
+  McpTestResult,
+  PluginAuthProbeResult,
+  PluginAuthWindowOpenInput,
+  PluginManifest,
+  SkillInfo,
+} from "./PluginMarketplaceTypes.js";
+import type { OfficialCliUsageProbe, UsageRange, UsageStatsSummary } from "./UsageTypes.js";
+import type {
+  ActiveCanvasState,
+  CanvasDraftRecord,
+  DraftResolution,
+  DraftResolutionInput,
+  FileEntry,
+  GitDiffResult,
+  GitStatusResult,
+  LoomNoteMeta,
+  LoomNoteMetadataUpdate,
+  LoomNoteWriteInput,
+  LoomOverview,
+  LoomProfile,
+  LoomRegistryState,
+  LoomSearchHit,
+  LoomTodoItem,
+  OfficePreviewData,
+  ProjectContentSearchOptions,
+  ProjectContentSearchResult,
+  ScheduledTaskInput,
+  ScheduledTaskRecord,
+  ScheduledTaskRunRecord,
+  SpreadsheetPreviewData,
+  StreamEvent,
+  TerminalEvent,
+} from "./WorkspaceTypes.js";
+
+export interface VeloomApi {
+  providers: {
+    list: () => Promise<ProviderInfo[]>;
+    getConfig: (providerId: ProviderId, sessionId?: string | null) => Promise<ProviderConfigState>;
+    testCli: (providerId: AcpProviderId, customPath?: string | null) => Promise<CliTestResult>;
+    listApiProfiles: () => Promise<ApiProviderProfile[]>;
+    upsertApiProfile: (profile: ApiProviderProfile) => Promise<ApiProviderProfile[]>;
+    deleteApiProfile: (id: string) => Promise<ApiProviderProfile[]>;
+    toggleApiProfile: (id: string, enabled: boolean) => Promise<ApiProviderProfile[]>;
+    testApiProfile: (profile: ApiProviderProfile) => Promise<ApiTestResult>;
+    fetchApiModels: (
+      profile: Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "headers">
+    ) => Promise<{ ok: boolean; models: string[]; error?: string }>;
+    getSecurityStatus: () => Promise<{ keychainEncrypted: boolean }>;
+  };
+  projects: {
+    list: () => Promise<ProjectRecord[]>;
+    pickAndOpen: () => Promise<ProjectRecord | null>;
+    remove: (projectId: string) => Promise<{ ok: boolean }>;
+  };
+  files: {
+    list: (dirPath: string, projectRoot: string, includeHidden?: boolean) => Promise<FileEntry[]>;
+    listProjectFiles: (projectRoot: string, includeHidden?: boolean) => Promise<FileEntry[]>;
+    readText: (filePath: string, projectRoot: string) => Promise<import("./ProjectFiles.js").TextFileSnapshot>;
+    readImageDataUrl: (
+      filePath: string,
+      projectRoot: string
+    ) => Promise<{ dataUrl: string; size: number; mimeType: string }>;
+    saveImageAsset: (params: {
+      projectRoot: string;
+      fileName: string;
+      mimeType: string;
+      dataBase64: string;
+      documentPath?: string | null;
+    }) => Promise<{ path: string; relativePath: string; markdownPath: string }>;
+    writeText: (filePath: string, projectRoot: string, content: string, expectedRevision: string) => Promise<{ ok: true; revision: string }>;
+    createText: (filePath: string, projectRoot: string, content: string) => Promise<{ ok: true }>;
+    createDir: (dirPath: string, projectRoot: string) => Promise<{ ok: boolean }>;
+    renameItem: (oldPath: string, newName: string, projectRoot: string) => Promise<{ ok: boolean; newPath: string }>;
+    moveItems: (
+      sourcePaths: string[],
+      targetDir: string,
+      projectRoot: string
+    ) => Promise<{ moved: Array<{ from: string; to: string }>; error?: string }>;
+    duplicateItem: (
+      sourcePath: string,
+      projectRoot: string
+    ) => Promise<{ ok: boolean; newPath: string }>;
+    deleteItem: (targetPath: string, projectRoot: string) => Promise<{ ok: boolean }>;
+    importFiles: (targetDir: string, projectRoot: string) => Promise<{ imported: string[] }>;
+    revealInFinder: (targetPath: string, projectRoot: string) => Promise<{ ok: boolean }>;
+    openExternalUrl: (url: string) => Promise<{ ok: boolean }>;
+    saveExportFile: (params: {
+      defaultFileName: string;
+      filters?: Array<{ name: string; extensions: string[] }>;
+      dataBase64?: string;
+      textContent?: string;
+    }) => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
+    exportHtmlToPdf: (params: {
+      defaultFileName: string;
+      html: string;
+    }) => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
+    readSpreadsheet: (filePath: string, projectRoot: string) => Promise<SpreadsheetPreviewData>;
+    readOfficePreview: (filePath: string, projectRoot: string) => Promise<OfficePreviewData>;
+    watchFile: (filePath: string, projectRoot: string) => Promise<{ ok: boolean }>;
+    unwatchFile: () => Promise<{ ok: boolean }>;
+    setActiveCanvas: (projectRoot: string, canvas: ActiveCanvasState | null) => Promise<{ ok: boolean }>;
+    listDrafts: (projectRoot: string) => Promise<CanvasDraftRecord[]>;
+    applyDraft: (draftId: string, projectRoot: string) => Promise<DraftResolution>;
+    resolveDraft: (params: DraftResolutionInput) => Promise<DraftResolution>;
+    rejectDraft: (draftId: string, projectRoot: string) => Promise<DraftResolution>;
+    pickExternalPaths: () => Promise<string[]>;
+    pickLocalAttachments: (projectRoot?: string | null) => Promise<LocalAttachmentIntakeResult>;
+    resolveDroppedFiles: (files: File[], projectRoot?: string | null) => Promise<LocalAttachmentIntakeResult>;
+    searchContent: (
+      projectRoot: string,
+      query: string,
+      opts?: ProjectContentSearchOptions
+    ) => Promise<ProjectContentSearchResult>;
+  };
+  git: {
+    status: (projectRoot: string) => Promise<GitStatusResult>;
+    diff: (projectRoot: string, relativePath: string, staged?: boolean) => Promise<GitDiffResult>;
+    stage: (projectRoot: string, relativePath: string) => Promise<{ ok: boolean }>;
+    unstage: (projectRoot: string, relativePath: string) => Promise<{ ok: boolean }>;
+    discard: (projectRoot: string, relativePath: string, isUntracked: boolean) => Promise<{ ok: boolean }>;
+  };
+  terminal: {
+    create: (projectRoot: string, cols?: number, rows?: number) => Promise<{ id: string; shell: string; cwd: string }>;
+    write: (id: string, data: string) => Promise<{ ok: boolean }>;
+    resize: (id: string, cols: number, rows: number) => Promise<{ ok: boolean }>;
+    kill: (id: string) => Promise<{ ok: boolean }>;
+    onEvent: (listener: (event: TerminalEvent) => void) => () => void;
+  };
+  schedules: {
+    list: (projectId: string) => Promise<ScheduledTaskRecord[]>;
+    upsert: (input: ScheduledTaskInput) => Promise<ScheduledTaskRecord>;
+    toggle: (taskId: string, enabled: boolean) => Promise<ScheduledTaskRecord>;
+    delete: (taskId: string) => Promise<{ ok: boolean }>;
+    runNow: (taskId: string) => Promise<{ ok: boolean; runId?: string; error?: string }>;
+    cancelRun: (taskId: string) => Promise<{ ok: boolean }>;
+    previewCron: (expression: string) => Promise<{ valid: boolean; error?: string; nextRunAt: string | null }>;
+    listRuns: (taskId: string) => Promise<ScheduledTaskRunRecord[]>;
+    listProjectRuns: (projectId: string) => Promise<Array<ScheduledTaskRunRecord & { taskName: string }>>;
+  };
+  sessions: {
+    list: (projectId: string, query?: string) => Promise<SessionRecord[]>;
+    create: (projectId: string, providerId: ProviderId, title?: string) => Promise<SessionRecord>;
+    delete: (sessionId: string) => Promise<{ ok: boolean }>;
+    rename: (sessionId: string, title: string) => Promise<SessionRecord>;
+    setPinned: (sessionId: string, pinned: boolean) => Promise<SessionRecord>;
+    setArchived: (sessionId: string, archived: boolean) => Promise<SessionRecord>;
+    moveToGroup: (sessionId: string, groupId: string | null) => Promise<SessionRecord>;
+    reorder: (projectId: string, sourceSessionId: string, targetSessionId: string) => Promise<SessionRecord[]>;
+    getOrganization: (projectId: string) => Promise<ConversationOrganization>;
+    updateOrganization: (
+      projectId: string,
+      patch: Partial<Pick<ConversationOrganization, "grouped" | "order" | "archive">>
+    ) => Promise<ConversationOrganization>;
+    createGroup: (projectId: string, name: string) => Promise<ConversationOrganization>;
+    renameGroup: (projectId: string, groupId: string, name: string) => Promise<ConversationOrganization>;
+    removeGroup: (projectId: string, groupId: string) => Promise<ConversationOrganization>;
+    updateConfig: (
+      sessionId: string,
+      patch: {
+        providerId?: ProviderId;
+        modelId?: string | null;
+        thoughtLevel?: string | null;
+        loomReferenceEnabled?: boolean;
+        linkedActionId?: string | null;
+      }
+    ) => Promise<{ session: SessionRecord; config: ProviderConfigState | null }>;
+    flushLoom: (sessionId: string) => Promise<{ ok: boolean; triggered: boolean }>;
+    getMessages: (sessionId: string) => Promise<MessageRecord[]>;
+    compact: (
+      sessionId: string
+    ) => Promise<{ ok: boolean; compactedCount: number; summary?: string; error?: string }>;
+    exportMarkdown: (params: {
+      sessionId: string;
+      messageId?: string;
+      saveToSpace?: boolean;
+    }) => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
+  };
+  chat: {
+    send: (sessionId: string, text: string, attachments?: PromptAttachment[]) => Promise<{ ok: boolean; error?: string }>;
+    retryFromMessage: (
+      sessionId: string,
+      messageId: string,
+      editedText?: string
+    ) => Promise<{ ok: boolean; error?: string }>;
+    cancel: (sessionId: string) => Promise<{ ok: boolean }>;
+    respondPermission: (requestId: string, optionId: string | null) => Promise<{ ok: boolean }>;
+    onEvent: (listener: (event: StreamEvent) => void) => () => void;
+  };
+  extensions: {
+    listMcpServers: () => Promise<McpServerConfig[]>;
+    upsertMcpServer: (server: Omit<McpServerConfig, "source">) => Promise<McpServerConfig[]>;
+    deleteMcpServer: (id: string) => Promise<McpServerConfig[]>;
+    toggleMcpServer: (id: string, enabled: boolean) => Promise<McpServerConfig[]>;
+    testMcpServer: (id: string) => Promise<McpTestResult>;
+    listPlugins: () => Promise<PluginManifest[]>;
+    togglePlugin: (id: string, enabled: boolean) => Promise<PluginManifest[]>;
+    updatePluginSetting: (id: string, key: string, value: string) => Promise<PluginManifest[]>;
+    importPluginFolder: () => Promise<{ ok: boolean; plugins?: PluginManifest[]; error?: string }>;
+    importSmartPluginFolder: () => Promise<{
+      ok: boolean;
+      kind?: "plugin" | "skill-pack";
+      plugins?: PluginManifest[];
+      error?: string;
+    }>;
+    createCliPlugin: (
+      input: CliPluginCreateInput
+    ) => Promise<{ ok: boolean; plugins?: PluginManifest[]; error?: string }>;
+    deletePlugin: (id: string) => Promise<{ ok: boolean; plugins?: PluginManifest[]; error?: string }>;
+    probeCli: (command: string, versionArgs?: string[], autoPluginId?: string) => Promise<CliProbeResult>;
+    revealExtensionPath: (targetPath: string) => Promise<{ ok: boolean }>;
+    listSkills: (projectPath?: string) => Promise<SkillInfo[]>;
+    importSkillFolder: () => Promise<{ ok: boolean; skills?: SkillInfo[]; error?: string }>;
+    probeDingtalk: (profile?: string, auto?: boolean) => Promise<DingTalkConnectorStatus>;
+    listMarketplace: (opts?: { forceRefresh?: boolean; query?: string }) => Promise<MarketplaceCatalogResponse>;
+    loadMoreMarketplace: (input: {
+      sourceId: string;
+      cursor: string;
+      query?: string;
+    }) => Promise<{
+      ok: boolean;
+      items: MarketplacePluginItem[];
+      nextCursor: string | null;
+      hasMore: boolean;
+      error?: string;
+    }>;
+    listMarketplaceSources: () => Promise<MarketplaceSourceConfig[]>;
+    addMarketplaceSource: (input: { name?: string; url: string }) => Promise<{
+      ok: boolean;
+      sources?: MarketplaceSourceConfig[];
+      error?: string;
+    }>;
+    toggleMarketplaceSource: (id: string, enabled: boolean) => Promise<MarketplaceSourceConfig[]>;
+    removeMarketplaceSource: (id: string) => Promise<MarketplaceSourceConfig[]>;
+    installMarketplaceItem: (item: Pick<MarketplacePluginItem, "id" | "sourceId">) => Promise<{
+      ok: boolean;
+      installedPluginId?: string;
+      installedMcpId?: string;
+      authProbe?: PluginAuthProbeResult;
+      error?: string;
+    }>;
+    installAntigravityPlugin: (target: string) => Promise<{ ok: boolean; error?: string }>;
+    uninstallExternalPlugin: (input: {
+      sourceKind: MarketplaceSourceKind;
+      pluginId: string;
+      installedMcpId?: string;
+      installedPluginId?: string;
+    }) => Promise<{ ok: boolean; error?: string }>;
+    toggleExternalPlugin: (input: {
+      sourceKind: "codex" | "antigravity";
+      pluginId: string;
+      enabled: boolean;
+    }) => Promise<{ ok: boolean; error?: string }>;
+    probePluginAuth: (input: {
+      pluginKey: string;
+      targetKind: "mcp_oauth" | "dingtalk" | "codex_plugin" | "agy_plugin" | "cli";
+      mcpServerId?: string;
+      mcpUrl?: string;
+      cliCommand?: string;
+      cliVersionArgs?: string[];
+      cliProfile?: string;
+    }) => Promise<PluginAuthProbeResult>;
+    openPluginAuthWindow: (input: PluginAuthWindowOpenInput) => Promise<{
+      ok: boolean;
+      result?: PluginAuthProbeResult;
+      error?: string;
+    }>;
+    clearMcpAuthToken: (mcpServerId: string) => Promise<{ ok: boolean }>;
+  };
+  settings: {
+    getPermissionPolicy: () => Promise<PermissionPolicy>;
+    setPermissionPolicy: (policy: Partial<PermissionPolicy>) => Promise<PermissionPolicy>;
+    clearSessionApprovals: () => Promise<{ ok: boolean; clearedSessions: number }>;
+    getPreferences: () => Promise<AppPreferences>;
+    setPreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences>;
+    pickCliExecutable: () => Promise<string | null>;
+    setThemeSource: (theme: ThemePreference) => Promise<{ ok: boolean; resolvedTheme: "light" | "dark" }>;
+    openDataDir: () => Promise<{ ok: boolean; path: string }>;
+  };
+  usage: {
+    getStats: (range: UsageRange, projectId?: string | null) => Promise<UsageStatsSummary>;
+    probeOfficialClis: () => Promise<OfficialCliUsageProbe[]>;
+  };
+  search: {
+    global: (projectId: string | null, query: string) => Promise<GlobalSearchItem[]>;
+  };
+  loom: {
+    listProfiles: () => Promise<LoomRegistryState>;
+    createProfile: (input: { name: string; description?: string; dir?: string }) => Promise<{
+      profile: LoomProfile;
+      registry: LoomRegistryState;
+      overview: LoomOverview;
+    }>;
+    renameProfile: (loomId: string, name: string, description?: string) => Promise<LoomRegistryState>;
+    selectActiveProfile: (loomId: string) => Promise<{ registry: LoomRegistryState; overview: LoomOverview }>;
+    removeProfile: (loomId: string) => Promise<LoomRegistryState>;
+    getOverview: (loomId?: string) => Promise<LoomOverview>;
+    init: (loomId?: string) => Promise<LoomOverview>;
+    pickDir: (loomId?: string) => Promise<{ ok: boolean; dir?: string; registry?: LoomRegistryState; overview?: LoomOverview }>;
+    pickNewLoomDir: () => Promise<string | null>;
+    openInFinder: (loomId?: string) => Promise<{ ok: boolean }>;
+    readFile: (relativePath: string, loomId?: string) => Promise<{ path: string; content: string; revision: string }>;
+    saveFile: (relativePath: string, content: string, loomId: string | undefined, expectedRevision: string) => Promise<LoomOverview & { revision: string }>;
+    updateNoteMetadata: (input: LoomNoteMetadataUpdate, loomId?: string) => Promise<{
+      overview: LoomOverview;
+      file: { path: string; content: string; revision: string };
+    }>;
+    upsertNote: (
+      input: LoomNoteWriteInput,
+      loomId?: string
+    ) => Promise<{ note: LoomNoteMeta; overview: LoomOverview }>;
+    deleteNote: (slug: string, loomId?: string) => Promise<LoomOverview>;
+    search: (query: string, loomId?: string) => Promise<LoomSearchHit[]>;
+    rebuildIndex: (loomId?: string) => Promise<LoomOverview>;
+    scanTodos: (loomId?: string) => Promise<LoomTodoItem[]>;
+  };
+  loom2: {
+    getWorkspaceState: (projectId: string) => Promise<{
+      projectId: string;
+      spaceDir: string;
+      selfAnchor: import("./LoomTypes.js").LoomSelfAnchor | null;
+      docs: import("./LoomTypes.js").LoomDocSummaryCard[];
+      rules: import("./LoomTypes.js").LoomUserRule[];
+      feedbackLedger: import("./LoomTypes.js").LoomFeedbackEntry[];
+      externalSources: import("./LoomTypes.js").LoomExternalSourceConfig[];
+      availablePlugins: Array<{ pluginId: string; displayName: string; sourceType: "mcp" | "cli"; hasDispatchActions: boolean }>;
+      availableMcpServers: Array<{ id: string; name: string }>;
+      clusters: import("./LoomTypes.js").LoomClusterRecord[];
+      docCount: number;
+      maxDocs: number;
+      pendingActionCount: number;
+    }>;
+    projectStarMap: (
+      projectId: string,
+      mode: "panorama" | "focus",
+      focusedCoreId?: string | null,
+      includeComets?: boolean
+    ) => Promise<import("./LoomTypes.js").LoomStarMapProjection>;
+    setSelfAnchor: (
+      projectId: string,
+      input: { ownerPrincipal: string; ownerName: string; ownerAliases?: string[]; role?: string; goal?: string; bias?: string }
+    ) => Promise<import("./LoomTypes.js").LoomSelfAnchor>;
+    readDoc: (
+      projectId: string,
+      docIdOrSlug: string,
+      layer?: "semantic" | "body" | "full"
+    ) => Promise<import("./LoomTypes.js").LoomDocFullRecord | null>;
+    humanEditDoc: (
+      projectId: string,
+      docId: string,
+      body: string,
+      title?: string
+    ) => Promise<{
+      doc: import("./LoomTypes.js").LoomDocFullRecord;
+      modifiedAnchors: string[];
+      deletedAnchors: string[];
+      invalidatedActionIds: string[];
+    }>;
+    deleteDoc: (
+      projectId: string,
+      docId: string
+    ) => Promise<{ deleted: boolean; detachedInferenceIds: string[]; cancelledActionIds: string[] }>;
+    setHumanRule: (
+      projectId: string,
+      input: {
+        ruleId?: string;
+        strength: import("./LoomTypes.js").LoomRuleStrength;
+        audience: string;
+        channel: string;
+        docKind: string;
+        statement: string;
+        enabled?: boolean;
+      }
+    ) => Promise<import("./LoomTypes.js").LoomUserRule>;
+    toggleRule: (projectId: string, ruleId: string, enabled: boolean) => Promise<import("./LoomTypes.js").LoomUserRule | null>;
+    suppressRule: (projectId: string, ruleId: string) => Promise<import("./LoomTypes.js").LoomUserRule | null>;
+    upsertExternalSource: (
+      projectId: string,
+      input: Omit<import("./LoomTypes.js").LoomExternalSourceConfig, "projectId" | "updatedAt">
+    ) => Promise<import("./LoomTypes.js").LoomExternalSourceConfig>;
+    listActions: (
+      projectId: string,
+      statusFilter?: import("./LoomTypes.js").LoomActionStatus[]
+    ) => Promise<import("./LoomTypes.js").LoomActionItem[]>;
+    decideAction: (
+      projectId: string,
+      params: { actionId: string; chosenOptionId?: string | null; chosenSummary: string; targetMatterDocId?: string | null; rationale?: string }
+    ) => Promise<{ action: import("./LoomTypes.js").LoomActionItem; resolvedInferenceIds: string[]; unlockedActionIds: string[]; updatedDocId: string | null }>;
+    saveDraftEdit: (
+      projectId: string,
+      actionId: string,
+      draftText: string
+    ) => Promise<import("./LoomTypes.js").LoomActionItem>;
+    savePlanEdit: (
+      projectId: string,
+      actionId: string,
+      executionPlan: import("./LoomTypes.js").LoomExecutionPlanSpec
+    ) => Promise<import("./LoomTypes.js").LoomActionItem>;
+    escalateDraftToPlan: (
+      projectId: string,
+      params: {
+        actionId: string;
+        category?: import("./LoomTypes.js").LoomExecutionPlanCategory;
+        reason?: string;
+      }
+    ) => Promise<import("./LoomTypes.js").LoomActionItem>;
+    approveAndStartPlan: (
+      projectId: string,
+      params: {
+        actionId: string;
+        providerId?: ProviderId;
+        modelId?: string | null;
+        thoughtLevel?: string | null;
+      }
+    ) => Promise<{
+      action: import("./LoomTypes.js").LoomActionItem;
+      session: SessionRecord;
+      promptText: string;
+    }>;
+    acceptPlanArtifacts: (
+      projectId: string,
+      params: {
+        actionId: string;
+        note?: string;
+        createFollowUpDraft?: {
+          title?: string;
+          draftText?: string;
+          channelLabel?: string;
+          targetLabel?: string;
+        };
+      }
+    ) => Promise<{
+      action: import("./LoomTypes.js").LoomActionItem;
+      clearedBlockingEdgeIds: string[];
+      followUpDraftAction: import("./LoomTypes.js").LoomActionItem | null;
+    }>;
+    stageDraftToWorkspaceRevision: (
+      projectId: string,
+      actionId: string
+    ) => Promise<{ ok: boolean; draftId?: string; filePath?: string; error?: string }>;
+    authorizeAndDispatch: (
+      projectId: string,
+      actionId: string,
+      providedApprovalHash: string
+    ) => Promise<{
+      attempt: import("./LoomTypes.js").LoomDispatchAuditRecord;
+      action: import("./LoomTypes.js").LoomActionItem;
+      diffFeedback: { changed: boolean; factOnly: boolean; summary: string } | null;
+    }>;
+    reconcileDispatch: (
+      projectId: string,
+      params: { attemptId: string; resolvedStatus: "dispatched" | "failed"; receiptId?: string | null; note?: string }
+    ) => Promise<{ attempt: import("./LoomTypes.js").LoomDispatchAuditRecord; action: import("./LoomTypes.js").LoomActionItem }>;
+    getActiveUnknownAttempt: (
+      projectId: string,
+      actionId: string
+    ) => Promise<import("./LoomTypes.js").LoomDispatchAuditRecord | null>;
+    completeActionManually: (
+      projectId: string,
+      actionId: string,
+      note?: string
+    ) => Promise<{ action: import("./LoomTypes.js").LoomActionItem; clearedBlockingEdgeIds: string[] }>;
+    dismissAction: (
+      projectId: string,
+      params: {
+        actionId: string;
+        suppressCategory?: { audience: string; channel: string; docKind: string; statement: string };
+      }
+    ) => Promise<{ action: import("./LoomTypes.js").LoomActionItem; createdRule: import("./LoomTypes.js").LoomUserRule | null }>;
+    rejectActionAsWrong: (
+      projectId: string,
+      params: { actionId: string; reason: string; wrongInferenceIds?: string[] }
+    ) => Promise<{
+      action: import("./LoomTypes.js").LoomActionItem;
+      rejectedInferenceIds: string[];
+      affectedSiblingActionIds: string[];
+      rootDocAnchorRefs: Array<{ docId: string; anchorId: string }>;
+    }>;
+    rejectInference: (
+      projectId: string,
+      params: { inferenceId: string; reason: string }
+    ) => Promise<{
+      inference: import("./LoomTypes.js").LoomInferenceNode;
+      affectedActionIds: string[];
+      rootDocAnchorRefs: Array<{ docId: string; anchorId: string }>;
+    }>;
+    deleteAction: (projectId: string, actionId: string) => Promise<{ deleted: boolean }>;
+    runFastCycleNow: (projectId: string) => Promise<unknown>;
+    runSlowGardenerNow: (projectId: string) => Promise<unknown>;
+    migrateLegacy: (projectId: string, legacyDir: string) => Promise<unknown>;
+    onUpdated: (listener: (payload: { projectId: string; reason: string }) => void) => () => void;
+  };
+}
