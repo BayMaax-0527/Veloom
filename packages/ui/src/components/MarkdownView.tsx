@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, Eye } from "lucide-react";
 import type {
   Code as MdastCode,
   Heading as MdastHeading,
@@ -27,19 +27,36 @@ interface MarkdownViewProps {
   trailingCursor?: boolean;
   documentFilePath?: string;
   projectRoot?: string;
-  onOpenLocalFile?: (filePath: string) => void;
+  onOpenLocalFile?: (filePath: string, line?: number) => void;
   onOpenWebUrl?: (url: string) => void;
+  onPreviewArtifact?: (lang: "html" | "svg", code: string) => void;
 }
 
 interface RenderContext {
   documentFilePath?: string;
   projectRoot?: string;
-  onOpenLocalFile?: (filePath: string) => void;
+  onOpenLocalFile?: (filePath: string, line?: number) => void;
   onOpenWebUrl?: (url: string) => void;
+  onPreviewArtifact?: (lang: "html" | "svg", code: string) => void;
 }
 
-function CodeBlock({ code, lang }: { code: string; lang?: string }) {
+function CodeBlock({
+  code,
+  lang,
+  onPreviewArtifact,
+}: {
+  code: string;
+  lang?: string;
+  onPreviewArtifact?: (lang: "html" | "svg", code: string) => void;
+}) {
   const [copied, setCopied] = useState(false);
+  const lowerLang = (lang || "").trim().toLowerCase();
+  const artifactLang: "html" | "svg" | null =
+    lowerLang === "html" || lowerLang === "htm"
+      ? "html"
+      : lowerLang === "svg"
+        ? "svg"
+        : null;
 
   function handleCopy() {
     void navigator.clipboard?.writeText(code).then(() => {
@@ -52,10 +69,23 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
     <div className="md-code-block">
       <div className="md-code-head">
         <span>{lang || "text"}</span>
-        <button type="button" className="md-code-copy" onClick={handleCopy}>
-          {copied ? <Check size={12} /> : <Copy size={12} />}
-          <span>{copied ? "已复制" : "复制"}</span>
-        </button>
+        <div className="md-code-head-actions">
+          {artifactLang && onPreviewArtifact && (
+            <button
+              type="button"
+              className="md-code-copy"
+              title="在右侧工作台实时渲染预览"
+              onClick={() => onPreviewArtifact(artifactLang, code)}
+            >
+              <Eye size={12} />
+              <span>右栏预览</span>
+            </button>
+          )}
+          <button type="button" className="md-code-copy" onClick={handleCopy}>
+            {copied ? <Check size={12} /> : <Copy size={12} />}
+            <span>{copied ? "已复制" : "复制"}</span>
+          </button>
+        </div>
       </div>
       <pre className="md-code-pre">
         <code>{code}</code>
@@ -115,11 +145,25 @@ function DocumentImage({
   );
 }
 
-function normalizeFileHref(href: string): string | null {
+function parseFileHref(href: string): { path: string; line?: number } | null {
   if (!href.startsWith("file://")) return null;
   try {
-    const clean = href.replace(/^file:\/\//, "").split("#")[0];
-    return decodeURIComponent(clean);
+    const withoutScheme = href.replace(/^file:\/\//, "");
+    const [rawPath, rawHash] = withoutScheme.split("#");
+    let decoded = decodeURIComponent(rawPath);
+    let line: number | undefined;
+    if (rawHash) {
+      const m = /^L?(\d+)/i.exec(rawHash);
+      if (m) line = Number.parseInt(m[1], 10);
+    }
+    if (!line) {
+      const m = /^(.*):(\d+)(?::\d+)?$/.exec(decoded);
+      if (m && m[1]) {
+        decoded = m[1];
+        line = Number.parseInt(m[2], 10);
+      }
+    }
+    return { path: decoded, line };
   } catch {
     return null;
   }
@@ -159,16 +203,16 @@ function renderInlineNodes(
       case "link": {
         const link = node as MdastLink;
         const href = link.url || "";
-        const localPath = normalizeFileHref(href);
+        const localTarget = parseFileHref(href);
         const children = renderInlineNodes(link.children as Nodes[], key, ctx) || href;
-        if (localPath && ctx.onOpenLocalFile) {
+        if (localTarget && ctx.onOpenLocalFile) {
           return (
             <button
               type="button"
               key={key}
               className="md-file-link"
-              title={localPath}
-              onClick={() => ctx.onOpenLocalFile?.(localPath)}
+              title={localTarget.line ? `${localTarget.path}:${localTarget.line}` : localTarget.path}
+              onClick={() => ctx.onOpenLocalFile?.(localTarget.path, localTarget.line)}
             >
               {children}
             </button>
@@ -279,7 +323,14 @@ function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext)
         );
       case "code": {
         const c = node as MdastCode;
-        return <CodeBlock key={key} code={c.value} lang={c.lang ?? undefined} />;
+        return (
+          <CodeBlock
+            key={key}
+            code={c.value}
+            lang={c.lang ?? undefined}
+            onPreviewArtifact={ctx.onPreviewArtifact}
+          />
+        );
       }
       case "thematicBreak":
         return <hr key={key} />;
@@ -388,6 +439,7 @@ export function MarkdownView({
   projectRoot,
   onOpenLocalFile,
   onOpenWebUrl,
+  onPreviewArtifact,
 }: MarkdownViewProps) {
   const astChildren = useMemo(() => {
     try {
@@ -399,8 +451,8 @@ export function MarkdownView({
   }, [content]);
 
   const ctx = useMemo<RenderContext>(
-    () => ({ documentFilePath, projectRoot, onOpenLocalFile, onOpenWebUrl }),
-    [documentFilePath, projectRoot, onOpenLocalFile, onOpenWebUrl]
+    () => ({ documentFilePath, projectRoot, onOpenLocalFile, onOpenWebUrl, onPreviewArtifact }),
+    [documentFilePath, projectRoot, onOpenLocalFile, onOpenWebUrl, onPreviewArtifact]
   );
 
   return (

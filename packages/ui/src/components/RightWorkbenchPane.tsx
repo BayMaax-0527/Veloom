@@ -1,8 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
+  CheckSquare,
   ChevronRight,
+  Code2,
   Compass,
+  Eye,
+  FileDiff,
   FileImage,
   FileText,
   FolderTree,
@@ -15,28 +19,45 @@ import {
   PanelRightClose,
   Plus,
   RefreshCw,
+  Search,
   SendHorizontal,
   Sparkles,
+  Terminal,
   X,
 } from "lucide-react";
 import type {
   CanvasDraftRecord,
   FileEntry,
+  LoomActionItem,
+  LoomDocSummaryCard,
   LoomOverview,
   PromptAttachment,
 } from "../../../shared/src/types.js";
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
 import { confirmAction } from "./ConfirmDialog.js";
-import { MarkdownEditor } from "./LazyDocumentEditors.js";
+import { MarkdownEditor, RightTerminalTab } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { RightBrowserTab } from "./RightBrowserTab.js";
+import { RightChangesTab } from "./RightChangesTab.js";
 import { RightContentCatalog } from "./RightContentCatalog.js";
+import { RightLoomV2ActionTab, RightLoomV2DocTab } from "./RightLoomV2Tab.js";
+import { RightSearchTab } from "./RightSearchTab.js";
 import { WorkspaceFileTree } from "./WorkspaceFileTree.js";
+
+export interface ArtifactPreviewRequest {
+  lang: "html" | "svg";
+  code: string;
+  title?: string;
+  seq: number;
+}
 
 type RightTabItem =
   | { id: string; kind: "guide"; title: string }
   | { id: "catalog"; kind: "catalog"; title: string }
   | { id: "files"; kind: "files"; title: string }
+  | { id: "search"; kind: "search"; title: string }
+  | { id: "changes"; kind: "changes"; title: string; initialSubTab?: "git" | "drafts" }
+  | { id: string; kind: "terminal"; title: string }
   | { id: string; kind: "browser"; title: string; initialUrl: string; currentUrl: string }
   | {
       id: string;
@@ -44,6 +65,8 @@ type RightTabItem =
       title: string;
       entry: FileEntry;
       initialMode: MarkdownEditorMode;
+      targetLine?: number;
+      lineSeq?: number;
       dirty?: boolean;
     }
   | {
@@ -53,6 +76,26 @@ type RightTabItem =
       title: string;
       relativePath: string;
       dirty?: boolean;
+    }
+  | {
+      id: string;
+      kind: "loom2_doc";
+      docId: string;
+      title: string;
+      dirty?: boolean;
+    }
+  | {
+      id: string;
+      kind: "loom2_action";
+      actionId: string;
+      title: string;
+    }
+  | {
+      id: string;
+      kind: "artifact";
+      lang: "html" | "svg";
+      code: string;
+      title: string;
     };
 
 export interface WorkbenchTabs {
@@ -64,17 +107,26 @@ interface RightWorkbenchPaneProps {
   initialState?: WorkbenchTabs;
   onTabsChange: (state: WorkbenchTabs) => void;
   visible: boolean;
+  projectId?: string | null;
   projectRoot: string | null;
   projectName?: string | null;
   loomEnabled?: boolean;
   loomProfileId?: string | null;
   loomOverview?: LoomOverview | null;
+  loom2Docs?: LoomDocSummaryCard[];
+  loom2Actions?: LoomActionItem[];
   onRefreshLoom?: () => Promise<void> | void;
+  onRefreshLoom2?: () => Promise<void> | void;
   onOpenLoomView?: (relativePath?: string, loomId?: string) => void;
+  onOpenLoom2DocInMain?: (docId: string) => void;
+  onOpenTodoActionInMain?: (actionId: string) => void;
   requestedFilePath?: string | null;
+  requestedFileLine?: number | null;
   onConsumeRequestedFile?: () => void;
   requestedWebUrl?: string | null;
   onConsumeRequestedWebUrl?: () => void;
+  requestedArtifact?: ArtifactPreviewRequest | null;
+  onConsumeRequestedArtifact?: () => void;
   fileChangedSignal?: { filePath: string; seq: number } | null;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
@@ -134,10 +186,21 @@ function TabIcon({ tab }: { tab: RightTabItem }) {
       return <Layers size={13} />;
     case "files":
       return <FolderTree size={13} />;
+    case "search":
+      return <Search size={13} />;
+    case "changes":
+      return <FileDiff size={13} />;
+    case "terminal":
+      return <Terminal size={13} />;
     case "browser":
       return <Globe size={13} />;
     case "loom_note":
+    case "loom2_doc":
       return <Sparkles size={13} />;
+    case "loom2_action":
+      return <CheckSquare size={13} />;
+    case "artifact":
+      return <Eye size={13} />;
     case "preview": {
       const lower = tab.entry.name.toLowerCase();
       if (lower.endsWith(".mindmap.json") || lower.endsWith(".vmap.json") || lower.endsWith(".mm.json")) {
@@ -147,6 +210,86 @@ function TabIcon({ tab }: { tab: RightTabItem }) {
       return <FileText size={13} />;
     }
   }
+}
+
+function ArtifactPreviewTab({
+  lang,
+  code,
+  title,
+  active,
+  onRegisterSendAction,
+  onSendToChat,
+}: {
+  lang: "html" | "svg";
+  code: string;
+  title: string;
+  active: boolean;
+  onRegisterSendAction?: (fn: (() => Promise<boolean> | boolean) | null) => void;
+  onSendToChat?: (prompt: string) => void;
+}) {
+  const [mode, setMode] = useState<"preview" | "source">("preview");
+
+  useEffect(() => {
+    if (!onRegisterSendAction) return;
+    if (active && onSendToChat) {
+      onRegisterSendAction(() => {
+        onSendToChat(`参考当前预览的 ${lang.toUpperCase()} 原型「${title}」：\n\`\`\`${lang}\n${code.slice(0, 4000)}\n\`\`\`\n\n请按以下要求继续迭代优化：`);
+        return true;
+      });
+    } else if (active) {
+      onRegisterSendAction(null);
+    }
+    return () => {
+      if (active) onRegisterSendAction(null);
+    };
+  }, [active, lang, code, title, onRegisterSendAction, onSendToChat]);
+
+  const svgSrc = lang === "svg" ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(code)}` : "";
+
+  return (
+    <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
+      <header className="rp-subtoolbar" role="toolbar" aria-label="原型预览工具栏">
+        <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={title}>
+          <Eye size={13} />
+          <strong>{title}</strong>
+          <span className="vl-capsule-count">{lang.toUpperCase()}</span>
+        </span>
+        <div className="rp-subtoolbar-actions">
+          <div className="vl-capsule-view" role="group" aria-label="预览或源码">
+            <button
+              type="button"
+              className="vl-capsule-tab"
+              aria-pressed={mode === "preview"}
+              onClick={() => setMode("preview")}
+            >
+              预览
+            </button>
+            <button
+              type="button"
+              className="vl-capsule-tab"
+              aria-pressed={mode === "source"}
+              onClick={() => setMode("source")}
+            >
+              源码
+            </button>
+          </div>
+        </div>
+      </header>
+      <div className="dp-body">
+        {mode === "source" ? (
+          <pre className="file-preview-body" style={{ fontFamily: "var(--mono)", fontSize: 12.5 }}>{code}</pre>
+        ) : lang === "html" ? (
+          <iframe className="vl-html-preview-frame" title={title} sandbox="allow-scripts" srcDoc={code} />
+        ) : (
+          <div className="dp-image-view vl-svg-preview-stage">
+            <div className="dp-image-stage">
+              <img src={svgSrc} alt={title} />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 interface LoomNoteRightTabProps {
@@ -310,17 +453,26 @@ export function RightWorkbenchPane({
   initialState,
   onTabsChange,
   visible,
+  projectId = null,
   projectRoot,
   projectName,
   loomEnabled = false,
   loomProfileId = null,
   loomOverview = null,
+  loom2Docs = [],
+  loom2Actions = [],
   onRefreshLoom,
+  onRefreshLoom2,
   onOpenLoomView,
+  onOpenLoom2DocInMain,
+  onOpenTodoActionInMain,
   requestedFilePath,
+  requestedFileLine,
   onConsumeRequestedFile,
   requestedWebUrl,
   onConsumeRequestedWebUrl,
+  requestedArtifact,
+  onConsumeRequestedArtifact,
   fileChangedSignal,
   fullscreen,
   onToggleFullscreen,
@@ -446,6 +598,75 @@ export function RightWorkbenchPane({
     });
   }, []);
 
+  const openOrFocusSearch = useCallback((replaceGuideId?: string) => {
+    setTabs((prev) => {
+      const existing = prev.find((t) => t.kind === "search");
+      if (existing) {
+        setActiveTabId(existing.id);
+        return replaceGuideId ? prev.filter((t) => t.id !== replaceGuideId) : prev;
+      }
+      const searchTab: RightTabItem = { id: "search", kind: "search", title: "全文搜索" };
+      setActiveTabId(searchTab.id);
+      if (replaceGuideId) return prev.map((t) => (t.id === replaceGuideId ? searchTab : t));
+      return [...prev, searchTab];
+    });
+  }, []);
+
+  const openOrFocusChanges = useCallback((subTab: "git" | "drafts" = "git", replaceGuideId?: string) => {
+    setTabs((prev) => {
+      const existing = prev.find((t) => t.kind === "changes");
+      if (existing) {
+        setActiveTabId(existing.id);
+        const updated = prev.map((t) => (t.kind === "changes" ? { ...t, initialSubTab: subTab } : t));
+        return replaceGuideId ? updated.filter((t) => t.id !== replaceGuideId) : updated;
+      }
+      const changesTab: RightTabItem = { id: "changes", kind: "changes", title: "变更审阅", initialSubTab: subTab };
+      setActiveTabId(changesTab.id);
+      if (replaceGuideId) return prev.map((t) => (t.id === replaceGuideId ? changesTab : t));
+      return [...prev, changesTab];
+    });
+  }, []);
+
+  const openTerminalTab = useCallback((replaceGuideId?: string) => {
+    const id = `terminal:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+    const tab: RightTabItem = { id, kind: "terminal", title: "内置终端" };
+    setTabs((prev) => {
+      if (replaceGuideId) return prev.map((t) => (t.id === replaceGuideId ? tab : t));
+      return [...prev, tab];
+    });
+    setActiveTabId(id);
+  }, []);
+
+  const openLoom2DocInTab = useCallback((docId: string, title: string, replaceGuideId?: string) => {
+    const tabId = `loom2_doc:${docId}`;
+    setTabs((prev) => {
+      const existing = prev.find((t) => t.id === tabId);
+      if (existing) {
+        setActiveTabId(existing.id);
+        return replaceGuideId ? prev.filter((t) => t.id !== replaceGuideId) : prev;
+      }
+      const nextTab: RightTabItem = { id: tabId, kind: "loom2_doc", docId, title: title.slice(0, 32), dirty: false };
+      setActiveTabId(tabId);
+      if (replaceGuideId) return prev.map((t) => (t.id === replaceGuideId ? nextTab : t));
+      return [...prev, nextTab];
+    });
+  }, []);
+
+  const openLoom2ActionInTab = useCallback((actionId: string, title: string, replaceGuideId?: string) => {
+    const tabId = `loom2_action:${actionId}`;
+    setTabs((prev) => {
+      const existing = prev.find((t) => t.id === tabId);
+      if (existing) {
+        setActiveTabId(existing.id);
+        return replaceGuideId ? prev.filter((t) => t.id !== replaceGuideId) : prev;
+      }
+      const nextTab: RightTabItem = { id: tabId, kind: "loom2_action", actionId, title: title.slice(0, 32) };
+      setActiveTabId(tabId);
+      if (replaceGuideId) return prev.map((t) => (t.id === replaceGuideId ? nextTab : t));
+      return [...prev, nextTab];
+    });
+  }, []);
+
   const openBrowserTab = useCallback((url = "", replaceGuideId?: string) => {
     const tab = createBrowserTabItem(url);
     setTabs((prev) => {
@@ -487,18 +708,26 @@ export function RightWorkbenchPane({
   );
 
   const openFileInTab = useCallback(
-    (entry: FileEntry, mode: MarkdownEditorMode = "preview", replaceActiveGuide = false) => {
+    (entry: FileEntry, mode: MarkdownEditorMode = "preview", replaceActiveGuide = false, targetLine?: number) => {
       if (entry.isDirectory) return;
       const tabId = `preview:${entry.path}`;
+      const lineSeq = targetLine ? Date.now() : undefined;
       setTabs((prev) => {
-        const exists = prev.some((t) => t.id === tabId);
-        if (exists) return prev;
+        const existing = prev.find((t) => t.id === tabId);
+        if (existing) {
+          if (targetLine && existing.kind === "preview") {
+            return prev.map((t) => (t.id === tabId && t.kind === "preview" ? { ...t, targetLine, lineSeq } : t));
+          }
+          return prev;
+        }
         const nextTab: RightTabItem = {
           id: tabId,
           kind: "preview",
           title: entry.name,
           entry,
           initialMode: mode,
+          targetLine,
+          lineSeq,
           dirty: false,
         };
         if (replaceActiveGuide && prev.length === 1 && prev[0].kind === "guide") {
@@ -511,14 +740,39 @@ export function RightWorkbenchPane({
     []
   );
 
-  // Open local file requested externally (chat diff card, deliverable card, file:// link)
+  // Open local file requested externally (chat diff card, deliverable card, file:// link, file:line)
   useEffect(() => {
     if (!requestedFilePath || !projectRoot) return;
     if (requestedFilePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
-      openFileInTab(buildFileEntryFromPath(requestedFilePath, projectRoot), "preview", true);
+      openFileInTab(
+        buildFileEntryFromPath(requestedFilePath, projectRoot),
+        "preview",
+        true,
+        requestedFileLine ?? undefined
+      );
     }
     onConsumeRequestedFile?.();
-  }, [requestedFilePath, projectRoot, openFileInTab, onConsumeRequestedFile]);
+  }, [requestedFilePath, requestedFileLine, projectRoot, openFileInTab, onConsumeRequestedFile]);
+
+  // Open live HTML/SVG code artifact preview requested from chat code block
+  useEffect(() => {
+    if (!requestedArtifact) return;
+    const id = `artifact:${requestedArtifact.seq}`;
+    const title = requestedArtifact.title || (requestedArtifact.lang === "svg" ? "SVG 预览" : "HTML 原型预览");
+    const nextTab: RightTabItem = {
+      id,
+      kind: "artifact",
+      lang: requestedArtifact.lang,
+      code: requestedArtifact.code,
+      title,
+    };
+    setTabs((prev) => {
+      if (prev.length === 1 && prev[0].kind === "guide") return [nextTab];
+      return [...prev, nextTab];
+    });
+    setActiveTabId(id);
+    onConsumeRequestedArtifact?.();
+  }, [requestedArtifact, onConsumeRequestedArtifact]);
 
   // Open web URL requested externally (chat https:// link or webview popup)
   useEffect(() => {
@@ -531,7 +785,7 @@ export function RightWorkbenchPane({
   function setTabDirty(tabId: string, dirty: boolean) {
     setTabs(previous => {
       const tab = previous.find(t => t.id === tabId);
-      if (!tab || (tab.kind !== "preview" && tab.kind !== "loom_note") || Boolean(tab.dirty) === dirty) return previous;
+      if (!tab || (tab.kind !== "preview" && tab.kind !== "loom_note" && tab.kind !== "loom2_doc") || Boolean(tab.dirty) === dirty) return previous;
       return previous.map(item => item === tab ? { ...tab, dirty } : item);
     });
   }
@@ -540,7 +794,7 @@ export function RightWorkbenchPane({
     const target = tabs.find((t) => t.id === tabId);
     if (!target) return;
     if (
-      (target.kind === "preview" || target.kind === "loom_note") &&
+      (target.kind === "preview" || target.kind === "loom_note" || target.kind === "loom2_doc") &&
       target.dirty &&
       !(await confirmAction({
         title: `关闭「${target.title}」？`,
@@ -648,6 +902,8 @@ export function RightWorkbenchPane({
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const activePreviewPath = activeTab?.kind === "preview" ? activeTab.entry.path : null;
   const activeLoomRelPath = activeTab?.kind === "loom_note" && activeTab.loomId === loomProfileId ? activeTab.relativePath : null;
+  const activeLoom2DocId = activeTab?.kind === "loom2_doc" ? activeTab.docId : null;
+  const activeLoom2ActionId = activeTab?.kind === "loom2_action" ? activeTab.actionId : null;
   const externalDrafts = pendingDrafts.filter(
     (d) => !activePreviewPath || d.filePath !== activePreviewPath
   );
@@ -676,7 +932,7 @@ export function RightWorkbenchPane({
           {tabs.map((tab, idx) => {
             const isActive = tab.id === activeTabId;
             const nextIsActive = tabs[idx + 1]?.id === activeTabId;
-            const isDirty = (tab.kind === "preview" || tab.kind === "loom_note") && Boolean(tab.dirty);
+            const isDirty = (tab.kind === "preview" || tab.kind === "loom_note" || tab.kind === "loom2_doc") && Boolean(tab.dirty);
             return (
               <div
                 key={tab.id}
@@ -767,57 +1023,20 @@ export function RightWorkbenchPane({
 
       {/* Content Shell below the 48px Titlebar Seam */}
       <div className="rp-content-shell">
-        {/* Pending MCP Edit Drafts Queue (for files not currently open in active preview tab) */}
-        {externalDrafts.length > 0 && (
-          <div className="draft-queue">
-            {externalDrafts.map((draft) => (
-              <div className="draft-card" key={draft.draftId}>
-                <div className="draft-card-head">
-                  <span>{draft.kind === "mindmap" ? "AI 导图修订草稿" : "AI 待审修订草稿"}</span>
-                  <span className="tl-tool-loc" title={draft.filePath}>
-                    {draft.targetId}
-                  </span>
-                </div>
-                {draft.rationale && <div className="draft-rationale">{draft.rationale}</div>}
-                {draft.kind !== "mindmap" && (
-                  <div className="draft-diff">
-                    {draft.originalText && (
-                      <pre className="draft-diff-old">- {draft.originalText.slice(0, 420)}</pre>
-                    )}
-                    <pre className="draft-diff-new">+ {draft.replacement.slice(0, 600)}</pre>
-                  </div>
-                )}
-                <div className="draft-actions">
-                  {draft.filePath && projectRoot && draft.filePath.startsWith(projectRoot.replace(/\/$/, "") + "/") && (
-                    <button
-                      type="button"
-                      className="btn-primary mm-tool-btn"
-                      onClick={() => openFileInTab(buildFileEntryFromPath(draft.filePath, projectRoot))}
-                    >
-                      <span>在编辑器中审阅</span>
-                    </button>
-                  )}
-                  {draft.kind !== "mindmap" && (
-                    <button
-                      type="button"
-                      className="btn-ghost mm-tool-btn"
-                      onClick={() => void handleApplyDraft(draft)}
-                    >
-                      <Check size={12} />
-                      <span>直接采纳</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn-ghost mm-tool-btn"
-                    onClick={() => void handleRejectDraft(draft.draftId)}
-                  >
-                    <X size={12} />
-                    <span>拒绝</span>
-                  </button>
-                </div>
-              </div>
-            ))}
+        {/* Compact Pending Drafts Banner (opens aggregated Changes & Drafts tab instead of crowding viewport) */}
+        {externalDrafts.length > 0 && activeTab?.kind !== "changes" && (
+          <div className="rp-draft-strip" role="status">
+            <span className="rp-draft-strip-text">
+              <FileDiff size={13} />
+              <span>有 {externalDrafts.length} 条待审 AI 修订草稿</span>
+            </span>
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral rp-draft-strip-btn"
+              onClick={() => openOrFocusChanges("drafts")}
+            >
+              <span>集中审阅</span>
+            </button>
           </div>
         )}
 
@@ -875,6 +1094,57 @@ export function RightWorkbenchPane({
                       <button
                         type="button"
                         className="rp-guide-entry"
+                        onClick={() => openOrFocusSearch(tab.id)}
+                      >
+                        <span className="rp-guide-icon">
+                          <Search size={18} />
+                        </span>
+                        <span className="rp-guide-texts">
+                          <span className="rp-guide-title">全文搜索</span>
+                          <span className="rp-guide-desc">
+                            跨文件检索代码、配置与文档正文
+                          </span>
+                        </span>
+                        <ChevronRight size={15} className="rp-guide-arrow" />
+                      </button>
+
+                      <button
+                        type="button"
+                        className="rp-guide-entry"
+                        onClick={() => openOrFocusChanges(pendingDrafts.length > 0 ? "drafts" : "git", tab.id)}
+                      >
+                        <span className="rp-guide-icon">
+                          <FileDiff size={18} />
+                        </span>
+                        <span className="rp-guide-texts">
+                          <span className="rp-guide-title">变更审阅</span>
+                          <span className="rp-guide-desc">
+                            查看 Git Diff 与待审 AI 修订草稿
+                          </span>
+                        </span>
+                        <ChevronRight size={15} className="rp-guide-arrow" />
+                      </button>
+
+                      <button
+                        type="button"
+                        className="rp-guide-entry"
+                        onClick={() => openTerminalTab(tab.id)}
+                      >
+                        <span className="rp-guide-icon">
+                          <Terminal size={18} />
+                        </span>
+                        <span className="rp-guide-texts">
+                          <span className="rp-guide-title">内置终端</span>
+                          <span className="rp-guide-desc">
+                            在项目目录运行命令与查看实时日志
+                          </span>
+                        </span>
+                        <ChevronRight size={15} className="rp-guide-arrow" />
+                      </button>
+
+                      <button
+                        type="button"
+                        className="rp-guide-entry"
                         onClick={() => openBrowserTab("", tab.id)}
                       >
                         <span className="rp-guide-icon">
@@ -889,7 +1159,24 @@ export function RightWorkbenchPane({
                         <ChevronRight size={15} className="rp-guide-arrow" />
                       </button>
 
-                      {loomEnabled && loomOverview && (
+                      {loom2Docs.length > 0 ? (
+                        <button
+                          type="button"
+                          className="rp-guide-entry"
+                          onClick={() => openLoom2DocInTab(loom2Docs[0].docId, loom2Docs[0].title, tab.id)}
+                        >
+                          <span className="rp-guide-icon">
+                            <Sparkles size={18} />
+                          </span>
+                          <span className="rp-guide-texts">
+                            <span className="rp-guide-title">空间脉络</span>
+                            <span className="rp-guide-desc">
+                              对照查阅与修订已沉淀的脉络文档
+                            </span>
+                          </span>
+                          <ChevronRight size={15} className="rp-guide-arrow" />
+                        </button>
+                      ) : loomEnabled && loomOverview ? (
                         <button
                           type="button"
                           className="rp-guide-entry"
@@ -908,7 +1195,7 @@ export function RightWorkbenchPane({
                           </span>
                           <ChevronRight size={15} className="rp-guide-arrow" />
                         </button>
-                      )}
+                      ) : null}
                     </div>
                   </div>
                 </div>
@@ -927,12 +1214,20 @@ export function RightWorkbenchPane({
                     projectName={projectName}
                     loomEnabled={loomEnabled}
                     loomOverview={loomOverview}
+                    loom2Docs={loom2Docs}
+                    loom2Actions={loom2Actions}
                     activeFilePath={activePreviewPath}
                     activeLoomRelPath={activeLoomRelPath}
+                    activeLoom2DocId={activeLoom2DocId}
+                    activeLoom2ActionId={activeLoom2ActionId}
                     fileChangedSignal={fileChangedSignal}
                     onOpenFile={openFileInTab}
                     onOpenLoomFile={(relPath, title) => openLoomFileInTab(relPath, title)}
-                    onRefreshLoom={onRefreshLoom}
+                    onOpenLoom2Doc={(docId, title) => openLoom2DocInTab(docId, title)}
+                    onOpenLoom2Action={(actionId, title) => openLoom2ActionInTab(actionId, title)}
+                    onRefreshLoom={async () => {
+                      await Promise.all([onRefreshLoom?.(), onRefreshLoom2?.()]);
+                    }}
                     onAttachFileToChat={onAttachFileToChat}
                     onOpenFileTree={() => openOrFocusFiles()}
                   />
@@ -1006,6 +1301,113 @@ export function RightWorkbenchPane({
               );
             }
 
+            if (tab.kind === "search") {
+              return (
+                <RightSearchTab
+                  key={tab.id}
+                  projectRoot={projectRoot}
+                  active={isTabActive}
+                  onOpenFileAtLine={(filePath, line) => {
+                    if (projectRoot && filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
+                      openFileInTab(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line);
+                    }
+                  }}
+                  onRegisterSendAction={isTabActive ? registerActiveTabSendAction : undefined}
+                  onSendSearchToChat={onAskAiForSelection}
+                />
+              );
+            }
+
+            if (tab.kind === "changes") {
+              return (
+                <RightChangesTab
+                  key={tab.id}
+                  projectRoot={projectRoot}
+                  active={isTabActive}
+                  initialSubTab={tab.initialSubTab}
+                  fileChangedSignal={fileChangedSignal}
+                  drafts={pendingDrafts}
+                  onOpenFile={(filePath, line) => {
+                    if (projectRoot && filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
+                      openFileInTab(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line);
+                    }
+                  }}
+                  onApplyDraft={handleApplyDraft}
+                  onRejectDraft={handleRejectDraft}
+                  onRegisterSendAction={isTabActive ? registerActiveTabSendAction : undefined}
+                  onSendDiffToChat={onAskAiForSelection}
+                />
+              );
+            }
+
+            if (tab.kind === "terminal") {
+              return (
+                <RightTerminalTab
+                  key={tab.id}
+                  projectRoot={projectRoot}
+                  projectName={projectName}
+                  active={isTabActive}
+                  onTitleChange={(nextTitle) => {
+                    setTabs((prev) => prev.map((t) => (t.id === tab.id ? { ...t, title: nextTitle } : t)));
+                  }}
+                  onRegisterSendAction={isTabActive ? registerActiveTabSendAction : undefined}
+                  onSendTerminalOutputToChat={onAskAiForSelection}
+                />
+              );
+            }
+
+            if (tab.kind === "loom2_doc" && projectId) {
+              return (
+                <RightLoomV2DocTab
+                  key={tab.id}
+                  projectId={projectId}
+                  projectRoot={projectRoot}
+                  docId={tab.docId}
+                  fallbackTitle={tab.title}
+                  active={isTabActive}
+                  onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)}
+                  onSaved={onRefreshLoom2}
+                  onOpenInLoomMain={onOpenLoom2DocInMain}
+                  onOpenCatalog={() => openOrFocusCatalog()}
+                  onRegisterSendAction={isTabActive ? registerActiveTabSendAction : undefined}
+                  onSendDocPromptToChat={onAskAiForSelection}
+                />
+              );
+            }
+
+            if (tab.kind === "loom2_action") {
+              const matchedAction = loom2Actions.find((a) => a.actionId === tab.actionId) ?? null;
+              return (
+                <RightLoomV2ActionTab
+                  key={tab.id}
+                  action={matchedAction}
+                  fallbackTitle={tab.title}
+                  active={isTabActive}
+                  onOpenInTodoMain={onOpenTodoActionInMain}
+                  onOpenLoomDoc={(docId, title) => {
+                    const found = loom2Docs.find((d) => d.docId === docId);
+                    openLoom2DocInTab(docId, found?.title || title);
+                  }}
+                  onRegisterSendAction={isTabActive ? registerActiveTabSendAction : undefined}
+                  onSendActionPromptToChat={onAskAiForSelection}
+                />
+              );
+            }
+
+            if (tab.kind === "artifact") {
+              return (
+                <ArtifactPreviewTab
+                  key={tab.id}
+                  lang={tab.lang}
+                  code={tab.code}
+                  title={tab.title}
+                  active={isTabActive}
+                  onRegisterSendAction={isTabActive ? registerActiveTabSendAction : undefined}
+                  onSendToChat={onAskAiForSelection}
+                />
+              );
+            }
+
             if (tab.kind === "preview" && projectRoot) {
               const tabDrafts = pendingDrafts.filter((d) => d.filePath === tab.entry.path);
               return (
@@ -1014,6 +1416,7 @@ export function RightWorkbenchPane({
                   projectRoot={projectRoot}
                   entry={tab.entry}
                   initialMode={tab.initialMode}
+                  initialLine={tab.targetLine}
                   active={visible && activeTabId === tab.id}
                   fileChangedSignal={fileChangedSignal}
                   fileDrafts={tabDrafts}
@@ -1043,13 +1446,27 @@ export function RightWorkbenchPane({
           const canSend =
             (activeTab.kind === "preview" && Boolean(onAttachFileToChat)) ||
             (activeTab.kind === "loom_note" && Boolean(onAttachFileToChat)) ||
+            (activeTab.kind === "loom2_doc" && Boolean(onAskAiForSelection)) ||
+            (activeTab.kind === "loom2_action" && Boolean(onAskAiForSelection)) ||
+            (activeTab.kind === "changes" && Boolean(onAskAiForSelection)) ||
+            (activeTab.kind === "search" && Boolean(onAskAiForSelection)) ||
+            (activeTab.kind === "terminal" && Boolean(onAskAiForSelection)) ||
+            (activeTab.kind === "artifact" && Boolean(onAskAiForSelection)) ||
             (activeTab.kind === "browser" &&
               Boolean(activeTab.currentUrl || activeTab.initialUrl) &&
               Boolean(onAskAiForSelection));
           if (!canSend) return null;
 
           const sendLabel =
-            activeTab.kind === "browser" ? "提取网页发给 AI" : "将当前内容发给 AI";
+            activeTab.kind === "browser"
+              ? "提取网页发给 AI"
+              : activeTab.kind === "terminal"
+                ? "发送终端选中或近期输出给 AI"
+                : activeTab.kind === "changes"
+                  ? "发送当前变更 Diff 给 AI"
+                  : activeTab.kind === "search"
+                    ? "发送搜索结果给 AI"
+                    : "将当前内容发给 AI";
 
           const handleSendCurrentTab = async () => {
             if (sendingToAi) return;

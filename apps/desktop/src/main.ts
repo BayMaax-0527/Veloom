@@ -57,6 +57,15 @@ import {
 import { collectOptedInExternalSources } from "./loom-external-sense.js";
 import { registerLoom2Ipc } from "./loom-ipc.js";
 import {
+  discardGitFile,
+  getGitDiff,
+  getGitStatus,
+  searchProjectContent,
+  stageGitFile,
+  TerminalSessionManager,
+  unstageGitFile,
+} from "./project-devtools.js";
+import {
   applyStreamEventToBlocks,
   extractLegacySummaryFromBlocks,
 } from "../../../packages/shared/src/timeline.js";
@@ -154,6 +163,11 @@ const workspaceMcpScript = join(appRoot, "dist", "workspace-mcp", "server.js");
 const bundledPluginsDir = join(appRoot, "plugins");
 
 let mainWindow: BrowserWindow | null = null;
+const terminalManager = new TerminalSessionManager((event) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("veloom:terminal:event", event);
+  }
+});
 let pluginAuthManager: PluginAuthWindowManager | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
@@ -1987,6 +2001,56 @@ function registerIpcHandlers(): void {
     for (const path of paths) selectedExternalPaths.add(path);
     return paths;
   });
+
+  ipcMain.handle(
+    "veloom:files:searchContent",
+    async (_e, projectRoot: string, query: string, opts?: import("../../../packages/shared/src/types.js").ProjectContentSearchOptions) => {
+      const safeRoot = await assertInsideProject(projectRoot, projectRoot);
+      return searchProjectContent(safeRoot, query, opts ?? {});
+    }
+  );
+
+  ipcMain.handle("veloom:git:status", async (_e, projectRoot: string) => {
+    const safeRoot = await assertInsideProject(projectRoot, projectRoot);
+    return getGitStatus(safeRoot);
+  });
+
+  ipcMain.handle("veloom:git:diff", async (_e, projectRoot: string, relativePath: string, staged = false) => {
+    const safeRoot = await assertInsideProject(projectRoot, projectRoot);
+    return getGitDiff(safeRoot, relativePath, Boolean(staged));
+  });
+
+  ipcMain.handle("veloom:git:stage", async (_e, projectRoot: string, relativePath: string) => {
+    const safeRoot = await assertInsideProject(projectRoot, projectRoot);
+    return stageGitFile(safeRoot, relativePath);
+  });
+
+  ipcMain.handle("veloom:git:unstage", async (_e, projectRoot: string, relativePath: string) => {
+    const safeRoot = await assertInsideProject(projectRoot, projectRoot);
+    return unstageGitFile(safeRoot, relativePath);
+  });
+
+  ipcMain.handle("veloom:git:discard", async (_e, projectRoot: string, relativePath: string, isUntracked: boolean) => {
+    const safeRoot = await assertInsideProject(projectRoot, projectRoot);
+    return discardGitFile(safeRoot, relativePath, Boolean(isUntracked));
+  });
+
+  ipcMain.handle("veloom:terminal:create", async (_e, projectRoot: string, cols = 80, rows = 24) => {
+    const safeRoot = await assertInsideProject(projectRoot, projectRoot);
+    return terminalManager.create(safeRoot, cols, rows);
+  });
+
+  ipcMain.handle("veloom:terminal:write", (_e, id: string, data: string) => ({
+    ok: terminalManager.write(id, data),
+  }));
+
+  ipcMain.handle("veloom:terminal:resize", (_e, id: string, cols: number, rows: number) => ({
+    ok: terminalManager.resize(id, cols, rows),
+  }));
+
+  ipcMain.handle("veloom:terminal:kill", (_e, id: string) => ({
+    ok: terminalManager.kill(id),
+  }));
 
   ipcMain.handle("veloom:schedules:list", (_e, projectId: string) => db.listScheduledTasks(projectId));
 
@@ -4244,6 +4308,7 @@ app.on("before-quit", (event) => {
   if (shutdown) return;
   isQuitting = true;
   pluginAuthManager?.dispose();
+  terminalManager.disposeAll();
   stopActiveFileWatcher();
   if (tray && !tray.isDestroyed()) {
     tray.destroy();

@@ -49,9 +49,10 @@ interface MessageTimelineProps {
   startedAt?: number | null;
   usage?: UsageInfo | null;
   projectRoot?: string | null;
-  onOpenLocalFile?: (filePath: string) => void;
+  onOpenLocalFile?: (filePath: string, line?: number) => void;
   onOpenWebUrl?: (url: string) => void;
   onOpenInSpace?: (filePath: string) => void;
+  onPreviewArtifact?: (lang: "html" | "svg", code: string) => void;
   onRegenerate?: () => void;
   onExportToSpace?: () => void;
   onDistillToLoom?: () => void;
@@ -266,7 +267,7 @@ function EditDiffCardView({
 }: {
   tool: ToolCallItem;
   projectRoot?: string | null;
-  onOpenLocalFile?: (filePath: string) => void;
+  onOpenLocalFile?: (filePath: string, line?: number) => void;
 }) {
   const diffs = tool.diffs ?? [];
   const lineStats = useMemo(() => countDiffLines(diffs), [diffs]);
@@ -368,7 +369,7 @@ function ToolBlockView({
 }: {
   tool: ToolCallItem;
   projectRoot?: string | null;
-  onOpenLocalFile?: (filePath: string) => void;
+  onOpenLocalFile?: (filePath: string, line?: number) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const isEditCard =
@@ -424,7 +425,7 @@ function ToolBlockView({
                 onClick={(e) => {
                   if (!onOpenLocalFile) return;
                   e.stopPropagation();
-                  onOpenLocalFile(loc.path);
+                  onOpenLocalFile(loc.path, loc.line ?? undefined);
                 }}
               >
                 {formatRelPath(loc.path, projectRoot)}
@@ -532,6 +533,7 @@ export function MessageTimeline({
   onOpenLocalFile,
   onOpenWebUrl,
   onOpenInSpace,
+  onPreviewArtifact,
   onRegenerate,
   onExportToSpace,
   onDistillToLoom,
@@ -670,6 +672,7 @@ export function MessageTimeline({
                   trailingCursor={Boolean(isStreaming && isLast)}
                   onOpenLocalFile={onOpenLocalFile}
                   onOpenWebUrl={onOpenWebUrl}
+                  onPreviewArtifact={onPreviewArtifact}
                 />
               </div>
             );

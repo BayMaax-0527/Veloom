@@ -54,7 +54,8 @@ import type {
   ProjectRecord,
   SpreadsheetPreviewData,
 } from "../../../shared/src/types.js";
-import { MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
+import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
+import { canReviewDraftFile } from "./editorDrafts.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import { FileActionMenu, FileMenuButton, type FileMenuAnchor, type FileMenuItem } from "./FileActionMenu.js";
@@ -432,9 +433,10 @@ export function SpaceView({
       setStatusMessage(null);
       try {
         const kind = classifyFileEntry(entry);
+        const isSvg = entry.ext.toLowerCase() === ".svg";
         const text =
           kind === "mindmap" ||
-          (kind !== "spreadsheet" && kind !== "office" && kind !== "media" && TEXT_EDITABLE_EXTS.has(entry.ext));
+          (kind !== "spreadsheet" && kind !== "office" && (isSvg || kind !== "media") && (canReviewDraftFile(entry.ext) || TEXT_EDITABLE_EXTS.has(entry.ext)));
         const nextSpreadsheet = kind === "spreadsheet" ? await window.veloom.files.readSpreadsheet(entry.path, projectRoot) : null;
         const nextOffice = kind === "office" ? await window.veloom.files.readOfficePreview(entry.path, projectRoot) : null;
         const snapshot = text ? await window.veloom.files.readText(entry.path, projectRoot) : null;
@@ -473,7 +475,7 @@ export function SpaceView({
     const kind = category === "mindmap" || category === "spreadsheet" ? category
       : category === "office" ? officeData?.kind ?? "office"
       : openFile.ext === ".md" ? "markdown"
-      : TEXT_EDITABLE_EXTS.has(openFile.ext) ? "text" : "other";
+      : canReviewDraftFile(openFile.ext) || TEXT_EDITABLE_EXTS.has(openFile.ext) ? "text" : "other";
     return { filePath: openFile.path, targetId: openFile.relativePath, title: openFile.name, kind, revision: revision || undefined };
   }, [openFile, revision, officeData?.kind]);
 
@@ -731,7 +733,9 @@ export function SpaceView({
   // Full-width opened file editor / viewer mode
   if (openFile) {
     const kind = classifyFileEntry(openFile);
-    const editable = TEXT_EDITABLE_EXTS.has(openFile.ext) && kind !== "mindmap";
+    const isSvg = openFile.ext.toLowerCase() === ".svg";
+    const editable = (canReviewDraftFile(openFile.ext) || TEXT_EDITABLE_EXTS.has(openFile.ext)) && kind !== "mindmap" && kind !== "office" && kind !== "spreadsheet" && (isSvg || kind !== "media");
+    const isMarkdownFile = editable && openFile.ext.toLowerCase() === ".md";
     const fileDrafts = drafts.filter((d) => d.status === "pending" && d.filePath === openFile.path);
 
     const hasDocumentToolbar = kind === "mindmap" || editable || (kind === "office" && Boolean(officeData));
@@ -960,7 +964,7 @@ export function SpaceView({
               onRangeSelected={(anchor) => recordAnchor({ sheetRange: anchor?.range, selectedText: anchor?.previewText })}
               onAskAiForRange={(prompt) => onAskAiInChat(prompt, openFile.path)}
             />
-          ) : kind === "media" ? (
+          ) : kind === "media" && !isSvg ? (
             <div className="dp-image-view">
               {isVideoMediaExt(openFile.ext) ? (
                 <div className="dp-video-stage">
@@ -983,7 +987,7 @@ export function SpaceView({
                 </div>
               )}
             </div>
-          ) : editable ? (
+          ) : isMarkdownFile ? (
             <MarkdownEditor
               key={openFile.path}
               fileActions={fileActions}
@@ -993,7 +997,7 @@ export function SpaceView({
               documentTitle={openFile.name}
               documentFilePath={openFile.path}
               projectRoot={project.path}
-              isMarkdown={openFile.ext === ".md"}
+              isMarkdown
               initialMode={initialEditorMode}
               aiDrafts={fileDrafts}
               onAcceptAiDraft={async (aiDraft, nextContent) => {
@@ -1056,6 +1060,57 @@ export function SpaceView({
                   });
                 }
               }}
+            />
+          ) : editable ? (
+            <CodeFileEditor
+              key={openFile.path}
+              value={fileContent}
+              fileName={openFile.name}
+              relativePath={openFile.relativePath}
+              filePath={openFile.path}
+              ext={openFile.ext}
+              initialMode={initialEditorMode === "edit" || initialEditorMode === "split" ? "edit" : "preview"}
+              fileActions={fileActions}
+              onBack={() => { void returnToDirectory(); }}
+              onAskHere={() => askAboutFile(onAskAiInChat)}
+              aiDrafts={fileDrafts}
+              onAcceptAiDraft={async (aiDraft, nextContent) => {
+                const res = await window.veloom.files.resolveDraft({
+                  draftId: aiDraft.draftId,
+                  status: "applied",
+                  projectRoot: project.path,
+                  nextContent,
+                  expectedRevision: revision,
+                });
+                if (!res.ok) throw new Error(res.error);
+                if (res.revision) setRevision(res.revision);
+                setFileContent(nextContent);
+                setExternalConflict(false);
+                setStatusMessage("已采纳 AI 代码修订并写回文件");
+                await onRefreshDrafts?.();
+              }}
+              onRejectAiDraft={async (draftId) => {
+                const res = await window.veloom.files.resolveDraft({ draftId, status: "rejected", projectRoot: project.path });
+                if (!res.ok) throw new Error(res.error);
+                await onRefreshDrafts?.();
+              }}
+              onRefineAiDraft={(aiDraft, instruction) => {
+                onAskAiInChat(
+                  `针对文件 \`${openFile.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`,
+                  openFile.path
+                );
+              }}
+              onSave={async (nextContent) => {
+                const saved = await window.veloom.files.writeText(openFile.path, project.path, nextContent, revision);
+                setRevision(saved.revision);
+                setFileContent(nextContent);
+                setExternalConflict(false);
+                setStatusMessage("已保存到本地文件");
+                await refreshFiles();
+              }}
+              onDirtyChange={setEditorDirty}
+              onSelectionChange={(anchor) => recordAnchor({ selectedText: anchor?.text || undefined })}
+              onAskAiForSelection={(prompt) => onAskAiInChat(prompt, openFile.path)}
             />
           ) : (
             <div className="space-binary-placeholder">

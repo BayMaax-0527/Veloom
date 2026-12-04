@@ -11,6 +11,7 @@ import type {
   ProviderId,
   ScheduledTaskInput,
   StreamEvent,
+  TerminalEvent,
   ThemePreference,
   UsageRange,
   VeloomApi,
@@ -85,6 +86,32 @@ const api: VeloomApi = {
     resolveDraft: (params: DraftResolutionInput) => ipcRenderer.invoke("veloom:files:resolveDraft", params),
     rejectDraft: (draftId: string, projectRoot: string) => ipcRenderer.invoke("veloom:files:rejectDraft", draftId, projectRoot),
     pickExternalPaths: () => ipcRenderer.invoke("veloom:files:pickExternalPaths"),
+    searchContent: (projectRoot: string, query: string, opts) =>
+      ipcRenderer.invoke("veloom:files:searchContent", projectRoot, query, opts ?? {}),
+  },
+  git: {
+    status: (projectRoot: string) => ipcRenderer.invoke("veloom:git:status", projectRoot),
+    diff: (projectRoot: string, relativePath: string, staged = false) =>
+      ipcRenderer.invoke("veloom:git:diff", projectRoot, relativePath, staged),
+    stage: (projectRoot: string, relativePath: string) =>
+      ipcRenderer.invoke("veloom:git:stage", projectRoot, relativePath),
+    unstage: (projectRoot: string, relativePath: string) =>
+      ipcRenderer.invoke("veloom:git:unstage", projectRoot, relativePath),
+    discard: (projectRoot: string, relativePath: string, isUntracked: boolean) =>
+      ipcRenderer.invoke("veloom:git:discard", projectRoot, relativePath, isUntracked),
+  },
+  terminal: {
+    create: (projectRoot: string, cols = 80, rows = 24) =>
+      ipcRenderer.invoke("veloom:terminal:create", projectRoot, cols, rows),
+    write: (id: string, data: string) => ipcRenderer.invoke("veloom:terminal:write", id, data),
+    resize: (id: string, cols: number, rows: number) =>
+      ipcRenderer.invoke("veloom:terminal:resize", id, cols, rows),
+    kill: (id: string) => ipcRenderer.invoke("veloom:terminal:kill", id),
+    onEvent: (listener: (event: TerminalEvent) => void) => {
+      const wrapped = (_event: Electron.IpcRendererEvent, payload: TerminalEvent) => listener(payload);
+      ipcRenderer.on("veloom:terminal:event", wrapped);
+      return () => ipcRenderer.removeListener("veloom:terminal:event", wrapped);
+    },
   },
   schedules: {
     list: (projectId: string) => ipcRenderer.invoke("veloom:schedules:list", projectId),

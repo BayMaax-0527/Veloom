@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const REVIEWABLE_EXTENSIONS = new Set([
-  "", ".md", ".txt", ".json", ".ts", ".tsx", ".js", ".jsx", ".css", ".html",
-  ".yml", ".yaml", ".sql", ".sh", ".py", ".toml", ".xml", ".env",
+  "", ".md", ".txt", ".json", ".jsonc", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
+  ".css", ".scss", ".sass", ".less", ".html", ".htm", ".svg", ".yml", ".yaml", ".sql", ".sh", ".zsh", ".bash",
+  ".py", ".go", ".rs", ".java", ".c", ".cpp", ".cc", ".h", ".hpp", ".php", ".vue", ".rb", ".swift", ".kt",
+  ".toml", ".xml", ".env", ".ini", ".conf", ".graphql", ".prisma", ".log",
 ]);
 
 export function canReviewDraftFile(ext: string): boolean {

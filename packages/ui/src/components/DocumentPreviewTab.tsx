@@ -23,7 +23,7 @@ import type {
   OfficePreviewData,
   SpreadsheetPreviewData,
 } from "../../../shared/src/types.js";
-import { MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
+import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
@@ -34,6 +34,7 @@ interface DocumentPreviewTabProps {
   projectRoot: string;
   entry: FileEntry;
   initialMode?: MarkdownEditorMode;
+  initialLine?: number;
   active: boolean;
   fileChangedSignal?: { filePath: string; seq: number } | null;
   onDirtyChange?: (dirty: boolean) => void;
@@ -84,6 +85,7 @@ function DocumentPreviewFile({
   projectRoot,
   entry,
   initialMode = "preview",
+  initialLine,
   active,
   fileChangedSignal,
   onDirtyChange,
@@ -112,10 +114,12 @@ function DocumentPreviewFile({
   const isMap = isMindMapFile(entry.name);
   const isSheet = isSpreadsheetFile(entry.ext);
   const isOffice = isOfficeDocFile(entry.ext);
-  const isImage = isImageFile(entry.ext);
+  const isSvg = entry.ext.toLowerCase() === ".svg";
+  const isImage = !isSvg && isImageFile(entry.ext);
   const isVideo = isVideoFile(entry.ext);
   const isTextEditable =
     !isMap && !isSheet && !isOffice && !isImage && !isVideo && canReviewDraftFile(entry.ext);
+  const isMarkdownDoc = isTextEditable && entry.ext.toLowerCase() === ".md";
 
   const loadSequence = useRef(0);
   const loadContent = useCallback(async () => {
@@ -490,14 +494,14 @@ function DocumentPreviewFile({
               />
             </div>
           </div>
-        ) : isTextEditable ? (
+        ) : isMarkdownDoc ? (
           <MarkdownEditor
             key={entry.path}
             value={content}
             documentTitle={entry.name}
             documentFilePath={entry.path}
             projectRoot={projectRoot}
-            isMarkdown={entry.ext === ".md"}
+            isMarkdown
             compact
             initialMode={initialMode}
             fileActions={fileActions}
@@ -544,6 +548,53 @@ function DocumentPreviewFile({
             }}
             onOpenLocalFile={onOpenLocalFile}
             onOpenWebUrl={onOpenWebUrl}
+          />
+        ) : isTextEditable ? (
+          <CodeFileEditor
+            key={entry.path}
+            value={content}
+            fileName={entry.name}
+            relativePath={entry.relativePath}
+            filePath={entry.path}
+            ext={entry.ext}
+            compact
+            initialMode={initialMode === "edit" || initialMode === "split" ? "edit" : "preview"}
+            initialLine={initialLine}
+            fileActions={fileActions}
+            aiDrafts={fileDrafts}
+            onAcceptAiDraft={async (aiDraft, nextContent) => {
+              const res = await window.veloom.files.resolveDraft({
+                draftId: aiDraft.draftId,
+                status: "applied",
+                projectRoot,
+                nextContent,
+                expectedRevision: revision,
+              });
+              if (!res.ok) throw new Error(res.error);
+              if (res.revision) setRevision(res.revision);
+              setContent(nextContent);
+              setExternalConflict(false);
+              await onRefreshDrafts?.();
+            }}
+            onRejectAiDraft={async (draftId) => {
+              const res = await window.veloom.files.resolveDraft({ draftId, status: "rejected", projectRoot });
+              if (!res.ok) throw new Error(res.error);
+              await onRefreshDrafts?.();
+            }}
+            onRefineAiDraft={(aiDraft, instruction) => {
+              onAskAiForSelection(
+                `针对文件 \`${entry.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`
+              );
+            }}
+            onSave={async (nextContent) => {
+              const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextContent, revision);
+              setRevision(saved.revision);
+              setContent(nextContent);
+              setExternalConflict(false);
+            }}
+            onDirtyChange={handleDirtyChange}
+            onSelectionChange={(anchor) => handleTextSelection(anchor?.text ?? "")}
+            onAskAiForSelection={onAskAiForSelection}
           />
         ) : (
           <div className="file-preview-body">{content}</div>

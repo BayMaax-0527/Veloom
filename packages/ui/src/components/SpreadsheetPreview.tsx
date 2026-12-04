@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Sparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, Search, Sparkles, X } from "lucide-react";
 import type { SpreadsheetPreviewData } from "../../../shared/src/types.js";
 
 interface Props {
@@ -21,12 +21,46 @@ function colIndexToLetter(idx: number): string {
   return letters;
 }
 
-export function SpreadsheetPreview({ relativePath, data, askLabel = "询问 AI", onRangeSelected, onAskAiForRange }: Props) {
+const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+export function SpreadsheetPreview({
+  relativePath,
+  data,
+  askLabel = "询问 AI",
+  onRangeSelected,
+  onAskAiForRange,
+}: Props) {
   const [sheetIdx, setSheetIdx] = useState(0);
   const [startCell, setStartCell] = useState<{ r: number; c: number } | null>(null);
   const [endCell, setEndCell] = useState<{ r: number; c: number } | null>(null);
+  const [filterText, setFilterText] = useState("");
+  const [sortCol, setSortCol] = useState<number | null>(null);
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
   const sheet = data.sheets[sheetIdx] ?? data.sheets[0];
+
+  const displayedRows = useMemo(() => {
+    if (!sheet) return [] as Array<{ origRow: number; cells: string[] }>;
+    const q = filterText.trim().toLowerCase();
+    const indexed = sheet.rows.map((cells, origRow) => ({ origRow, cells }));
+    // Keep row 0 as header row when sorting/filtering if there are >= 2 rows
+    const hasHeader = indexed.length >= 2;
+    const header = hasHeader ? indexed[0] : null;
+    let body = hasHeader ? indexed.slice(1) : indexed;
+
+    if (q) {
+      body = body.filter(({ cells }) => cells.some((c) => c.toLowerCase().includes(q)));
+    }
+    if (sortCol !== null) {
+      const factor = sortDir === "asc" ? 1 : -1;
+      body = [...body].sort((a, b) => {
+        const av = a.cells[sortCol] ?? "";
+        const bv = b.cells[sortCol] ?? "";
+        return naturalCollator.compare(av, bv) * factor;
+      });
+    }
+    return header ? [header, ...body] : body;
+  }, [sheet, filterText, sortCol, sortDir]);
 
   const selection = useMemo(() => {
     if (!sheet || !startCell) return null;
@@ -49,11 +83,11 @@ export function SpreadsheetPreview({ relativePath, data, askLabel = "询问 AI",
     return { r1, r2, c1, c2, range, previewText: lines.join("\n") };
   }, [sheet, startCell, endCell]);
 
-  function handleCellClick(r: number, c: number, shiftKey: boolean) {
+  function handleCellClick(origRow: number, c: number, shiftKey: boolean) {
     if (shiftKey && startCell) {
-      setEndCell({ r, c });
-      const r1 = Math.min(startCell.r, r);
-      const r2 = Math.max(startCell.r, r);
+      setEndCell({ r: origRow, c });
+      const r1 = Math.min(startCell.r, origRow);
+      const r2 = Math.max(startCell.r, origRow);
       const c1 = Math.min(startCell.c, c);
       const c2 = Math.max(startCell.c, c);
       const range = `${sheet.name}!${colIndexToLetter(c1)}${r1 + 1}:${colIndexToLetter(c2)}${r2 + 1}`;
@@ -63,10 +97,22 @@ export function SpreadsheetPreview({ relativePath, data, askLabel = "询问 AI",
       }
       onRangeSelected({ range, previewText: lines.join("\n") });
     } else {
-      setStartCell({ r, c });
-      setEndCell({ r, c });
-      const range = `${sheet.name}!${colIndexToLetter(c)}${r + 1}`;
-      onRangeSelected({ range, previewText: sheet.rows[r]?.[c] ?? "" });
+      setStartCell({ r: origRow, c });
+      setEndCell({ r: origRow, c });
+      const range = `${sheet.name}!${colIndexToLetter(c)}${origRow + 1}`;
+      onRangeSelected({ range, previewText: sheet.rows[origRow]?.[c] ?? "" });
+    }
+  }
+
+  function toggleColumnSort(colIdx: number) {
+    if (sortCol !== colIdx) {
+      setSortCol(colIdx);
+      setSortDir("asc");
+    } else if (sortDir === "asc") {
+      setSortDir("desc");
+    } else {
+      setSortCol(null);
+      setSortDir("asc");
     }
   }
 
@@ -84,23 +130,37 @@ export function SpreadsheetPreview({ relativePath, data, askLabel = "询问 AI",
             <tr>
               <th className="sheet-corner" />
               {Array.from({ length: colCount }).map((_, c) => (
-                <th key={c}>{colIndexToLetter(c)}</th>
+                <th
+                  key={c}
+                  className={`sheet-col-head${sortCol === c ? " is-sorted" : ""}`}
+                  title="点击按此列排序"
+                  onClick={() => toggleColumnSort(c)}
+                >
+                  <span className="sheet-col-head-inner">
+                    <span>{colIndexToLetter(c)}</span>
+                    {sortCol === c && (sortDir === "asc" ? <ArrowUp size={10} /> : <ArrowDown size={10} />)}
+                  </span>
+                </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {sheet.rows.map((row, r) => (
-              <tr key={r}>
-                <td className="sheet-rownum">{r + 1}</td>
-                {row.map((cell, c) => {
+            {displayedRows.map(({ origRow, cells }) => (
+              <tr key={origRow}>
+                <td className="sheet-rownum">{origRow + 1}</td>
+                {cells.map((cell, c) => {
                   const isSelected = Boolean(
-                    selection && r >= selection.r1 && r <= selection.r2 && c >= selection.c1 && c <= selection.c2
+                    selection &&
+                      origRow >= selection.r1 &&
+                      origRow <= selection.r2 &&
+                      c >= selection.c1 &&
+                      c <= selection.c2
                   );
                   return (
                     <td
                       key={c}
                       className={isSelected ? "sheet-cell selected" : "sheet-cell"}
-                      onClick={(e) => handleCellClick(r, c, e.shiftKey)}
+                      onClick={(e) => handleCellClick(origRow, c, e.shiftKey)}
                       title={cell}
                     >
                       {cell}
@@ -144,6 +204,8 @@ export function SpreadsheetPreview({ relativePath, data, askLabel = "询问 AI",
                   setSheetIdx(idx);
                   setStartCell(null);
                   setEndCell(null);
+                  setSortCol(null);
+                  setFilterText("");
                   onRangeSelected(null);
                 }}
               >
@@ -152,8 +214,26 @@ export function SpreadsheetPreview({ relativePath, data, askLabel = "询问 AI",
             ))}
           </div>
         )}
+        <div className="sheet-footer-filter">
+          <Search size={11} className="sheet-filter-ico" />
+          <input
+            type="text"
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+            placeholder="筛选行内容…"
+            aria-label="筛选表格行"
+          />
+          {filterText && (
+            <button type="button" className="sheet-filter-clear" onClick={() => setFilterText("")} title="清除筛选">
+              <X size={10} />
+            </button>
+          )}
+        </div>
         <span className="sheet-footer-meta">
-          共 {sheet.totalRows} 行 × {sheet.totalCols} 列{data.truncated ? "（预览前 200 行）" : ""}
+          {filterText.trim()
+            ? `匹配 ${Math.max(0, displayedRows.length - (sheet.rows.length >= 2 ? 1 : 0))} / ${sheet.totalRows} 行`
+            : `共 ${sheet.totalRows} 行 × ${sheet.totalCols} 列`}
+          {data.truncated ? "（前 200 行）" : ""}
         </span>
       </footer>
     </div>

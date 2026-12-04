@@ -80,7 +80,7 @@ import {
 import type { MarkdownEditorMode } from "./components/MarkdownEditor.js";
 import { MessageTimeline } from "./components/MessageTimeline.js";
 import { COLLAPSE_WIDTH, workspaceColumns } from "./workspace-layout.js";
-import { RightWorkbenchPane, type WorkbenchTabs } from "./components/RightWorkbenchPane.js";
+import { RightWorkbenchPane, type ArtifactPreviewRequest, type WorkbenchTabs } from "./components/RightWorkbenchPane.js";
 import { PluginsSidebar, type PluginsNavView } from "./components/PluginsSidebar.js";
 import {
   buildInstalledPluginEntries,
@@ -297,7 +297,9 @@ export function App() {
   const loomDirtyRef = useRef(false);
   const displayedLoomSelection = loomSelection.current;
   const [requestedFilePath, setRequestedFilePath] = useState<string | null>(null);
+  const [requestedFileLine, setRequestedFileLine] = useState<number | null>(null);
   const [requestedWebUrl, setRequestedWebUrl] = useState<string | null>(null);
+  const [requestedArtifact, setRequestedArtifact] = useState<ArtifactPreviewRequest | null>(null);
   const [requestedSpaceFilePath, setRequestedSpaceFilePath] = useState<string | null>(null);
   const [latestScheduleRun, setLatestScheduleRun] = useState<{
     taskId: string;
@@ -1418,16 +1420,23 @@ export function App() {
     await window.veloom.chat.respondPermission(requestId, optionId);
   }
 
-  function handleOpenLocalFile(filePath: string) {
+  function handleOpenLocalFile(filePath: string, line?: number) {
     setNavTab("chat");
     setShowRightPane(true);
     setRequestedFilePath(filePath);
+    setRequestedFileLine(line ?? null);
   }
 
   function handleOpenWebUrl(url: string) {
     setNavTab("chat");
     setShowRightPane(true);
     setRequestedWebUrl(url);
+  }
+
+  function handlePreviewArtifact(lang: "html" | "svg", code: string) {
+    setNavTab("chat");
+    setShowRightPane(true);
+    setRequestedArtifact({ lang, code, seq: Date.now() });
   }
 
   function getProviderLabel(providerId: ProviderId | null | undefined): string {
@@ -2104,6 +2113,7 @@ export function App() {
                       onOpenLocalFile={handleOpenLocalFile}
                       onOpenWebUrl={handleOpenWebUrl}
                       onOpenInSpace={openSpaceFile}
+                      onPreviewArtifact={handlePreviewArtifact}
                       onRegenerate={
                         !isStreaming && m.role === "assistant" ? () => void handleRegenerate(m.id) : undefined
                       }
@@ -2135,6 +2145,7 @@ export function App() {
                   projectRoot={activeProject?.path ?? null}
                   onOpenLocalFile={handleOpenLocalFile}
                   onOpenWebUrl={handleOpenWebUrl}
+                  onPreviewArtifact={handlePreviewArtifact}
                 />
               </div>
             )}
@@ -2845,21 +2856,43 @@ export function App() {
               initialState={activeProjectId ? rightTabsByProject.current.get(activeProjectId) : undefined}
               onTabsChange={saveRightTabs}
               visible={rightbarVisible}
+              projectId={activeProjectId}
               projectRoot={activeProject?.path ?? null}
               projectName={activeProject?.name ?? null}
               loomEnabled={loomEnabled}
               loomProfileId={activeLoomProfile?.id ?? null}
               loomOverview={loomOverview}
+              loom2Docs={loom2Snapshot?.docs ?? []}
+              loom2Actions={loom2Actions}
               onRefreshLoom={refreshLoomOverview}
+              onRefreshLoom2={async () => {
+                await refreshLoom2State(activeProjectId);
+                setLoom2RefreshSignal((n) => n + 1);
+              }}
               onOpenLoomView={(relPath, loomId) => {
                 setNavTab("loom");
                 if (loomId && loomId !== activeLoomProfile?.id) void handleSelectLoom(loomId, relPath);
                 else if (relPath) void handleSelectLoomFile(relPath);
               }}
+              onOpenLoom2DocInMain={(docId) => {
+                setLoomSelectedDocId(docId);
+                setLoomSubView("docs");
+                setNavTab("loom");
+              }}
+              onOpenTodoActionInMain={(actionId) => {
+                setSelectedTodoActionId(actionId);
+                setNavTab("todo");
+              }}
               requestedFilePath={requestedFilePath}
-              onConsumeRequestedFile={() => setRequestedFilePath(null)}
+              requestedFileLine={requestedFileLine}
+              onConsumeRequestedFile={() => {
+                setRequestedFilePath(null);
+                setRequestedFileLine(null);
+              }}
               requestedWebUrl={requestedWebUrl}
               onConsumeRequestedWebUrl={() => setRequestedWebUrl(null)}
+              requestedArtifact={requestedArtifact}
+              onConsumeRequestedArtifact={() => setRequestedArtifact(null)}
               fileChangedSignal={fileChangedSignal}
               fullscreen={rightbarFullscreen}
               onToggleFullscreen={() => setRightFullscreen((v) => !v)}

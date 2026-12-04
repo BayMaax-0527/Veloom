@@ -1,0 +1,636 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { diffLines } from "diff";
+import {
+  ArrowLeft,
+  Check,
+  Columns2,
+  ExternalLink,
+  FileDiff,
+  GitBranch,
+  Minus,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Rows2,
+  X,
+} from "lucide-react";
+import type {
+  CanvasDraftRecord,
+  GitDiffResult,
+  GitFileChange,
+  GitStatusResult,
+} from "../../../shared/src/types.js";
+import { confirmAction } from "./ConfirmDialog.js";
+import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+
+interface RightChangesTabProps {
+  projectRoot: string | null;
+  active: boolean;
+  initialSubTab?: "git" | "drafts";
+  fileChangedSignal?: { filePath: string; seq: number } | null;
+  drafts: CanvasDraftRecord[];
+  onOpenFile: (filePath: string, line?: number) => void;
+  onApplyDraft: (draft: CanvasDraftRecord) => Promise<void>;
+  onRejectDraft: (draftId: string) => Promise<void>;
+  onRegisterSendAction?: (fn: (() => Promise<boolean> | boolean) | null) => void;
+  onSendDiffToChat?: (prompt: string) => void;
+}
+
+interface DiffRow {
+  kind: "context" | "add" | "del";
+  oldLine?: number;
+  newLine?: number;
+  text: string;
+}
+
+interface SplitRow {
+  left?: { line: number; text: string; kind: "context" | "del" };
+  right?: { line: number; text: string; kind: "context" | "add" };
+}
+
+function buildDiffRows(oldContent: string, newContent: string): { unified: DiffRow[]; split: SplitRow[] } {
+  const parts = diffLines(oldContent, newContent);
+  const unified: DiffRow[] = [];
+  const split: SplitRow[] = [];
+  let oldLine = 1;
+  let newLine = 1;
+
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i];
+    const rawLines = part.value.split("\n");
+    if (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") rawLines.pop();
+
+    if (!part.added && !part.removed) {
+      for (const text of rawLines) {
+        unified.push({ kind: "context", oldLine, newLine, text });
+        split.push({
+          left: { line: oldLine, text, kind: "context" },
+          right: { line: newLine, text, kind: "context" },
+        });
+        oldLine += 1;
+        newLine += 1;
+      }
+      continue;
+    }
+
+    if (part.removed && parts[i + 1]?.added) {
+      const next = parts[i + 1];
+      const nextLines = next.value.split("\n");
+      if (nextLines.length > 0 && nextLines[nextLines.length - 1] === "") nextLines.pop();
+
+      for (const text of rawLines) {
+        unified.push({ kind: "del", oldLine, text });
+        oldLine += 1;
+      }
+      const startNew = newLine;
+      for (const text of nextLines) {
+        unified.push({ kind: "add", newLine, text });
+        newLine += 1;
+      }
+
+      const maxLen = Math.max(rawLines.length, nextLines.length);
+      const startOld = oldLine - rawLines.length;
+      for (let k = 0; k < maxLen; k += 1) {
+        split.push({
+          left: k < rawLines.length ? { line: startOld + k, text: rawLines[k], kind: "del" } : undefined,
+          right: k < nextLines.length ? { line: startNew + k, text: nextLines[k], kind: "add" } : undefined,
+        });
+      }
+      i += 1;
+      continue;
+    }
+
+    if (part.removed) {
+      for (const text of rawLines) {
+        unified.push({ kind: "del", oldLine, text });
+        split.push({ left: { line: oldLine, text, kind: "del" } });
+        oldLine += 1;
+      }
+    } else if (part.added) {
+      for (const text of rawLines) {
+        unified.push({ kind: "add", newLine, text });
+        split.push({ right: { line: newLine, text, kind: "add" } });
+        newLine += 1;
+      }
+    }
+  }
+
+  return { unified, split };
+}
+
+function statusBadge(status: GitFileChange["status"]): { letter: string; cls: string; title: string } {
+  switch (status) {
+    case "added":
+      return { letter: "A", cls: "is-added", title: "新增" };
+    case "deleted":
+      return { letter: "D", cls: "is-deleted", title: "删除" };
+    case "renamed":
+      return { letter: "R", cls: "is-renamed", title: "重命名" };
+    case "untracked":
+      return { letter: "?", cls: "is-added", title: "未跟踪新文件" };
+    default:
+      return { letter: "M", cls: "is-modified", title: "已修改" };
+  }
+}
+
+export function RightChangesTab({
+  projectRoot,
+  active,
+  initialSubTab = "git",
+  fileChangedSignal,
+  drafts,
+  onOpenFile,
+  onApplyDraft,
+  onRejectDraft,
+  onRegisterSendAction,
+  onSendDiffToChat,
+}: RightChangesTabProps) {
+  const [subTab, setSubTab] = useState<"git" | "drafts">(initialSubTab);
+  const [status, setStatus] = useState<GitStatusResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<{ file: GitFileChange; staged: boolean } | null>(null);
+  const [diffData, setDiffData] = useState<GitDiffResult | null>(null);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [diffLayout, setDiffLayout] = useState<"unified" | "split">("unified");
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const flash = useCallback((msg: string) => {
+    setFeedback(msg);
+    window.setTimeout(() => setFeedback((cur) => (cur === msg ? null : cur)), 2200);
+  }, []);
+
+  const loadGitStatus = useCallback(async () => {
+    if (!projectRoot) {
+      setStatus(null);
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await window.veloom.git.status(projectRoot);
+      setStatus(res);
+    } catch {
+      setStatus({ isRepo: false, branch: null, ahead: 0, behind: 0, files: [] });
+    } finally {
+      setLoading(false);
+    }
+  }, [projectRoot]);
+
+  useEffect(() => {
+    if (active) void loadGitStatus();
+  }, [active, loadGitStatus]);
+
+  useEffect(() => {
+    if (active && fileChangedSignal) {
+      void loadGitStatus();
+    }
+  }, [active, fileChangedSignal?.seq, loadGitStatus]);
+
+  const openDiff = useCallback(
+    async (file: GitFileChange, staged: boolean) => {
+      if (!projectRoot) return;
+      setSelectedFile({ file, staged });
+      setDiffLoading(true);
+      try {
+        const res = await window.veloom.git.diff(projectRoot, file.relativePath, staged);
+        setDiffData(res);
+      } catch (err) {
+        flash(err instanceof Error ? err.message : "读取 Diff 失败");
+        setDiffData(null);
+      } finally {
+        setDiffLoading(false);
+      }
+    },
+    [projectRoot, flash]
+  );
+
+  // Register unified left-edge Send-to-AI action
+  useEffect(() => {
+    if (!onRegisterSendAction) return;
+    if (active && onSendDiffToChat && subTab === "git" && status?.isRepo) {
+      if (selectedFile && diffData && !diffData.isBinary) {
+        onRegisterSendAction(() => {
+          const snippet = (diffData.patch || "").slice(0, 6000);
+          onSendDiffToChat(
+            `请帮我审阅文件 \`${selectedFile.file.relativePath}\` 的 Git 变更（${selectedFile.staged ? "已暂存" : "工作区"}）：\n\`\`\`diff\n${snippet}\n\`\`\`\n\n请检查潜在问题、边界情况或优化建议：`
+          );
+          return true;
+        });
+      } else if (status.files.length > 0) {
+        onRegisterSendAction(() => {
+          const summary = status.files
+            .slice(0, 40)
+            .map((f) => `- [${statusBadge(f.status).letter}] \`${f.relativePath}\` (+${f.additions} / -${f.deletions})`)
+            .join("\n");
+          onSendDiffToChat(
+            `以下是当前项目分支 \`${status.branch ?? "HEAD"}\` 的本地变更清单（共 ${status.files.length} 个文件）：\n${summary}\n\n请帮我梳理这些改动并指出需要重点核对的地方：`
+          );
+          return true;
+        });
+      } else {
+        onRegisterSendAction(null);
+      }
+    } else if (active) {
+      onRegisterSendAction(null);
+    }
+    return () => {
+      if (active) onRegisterSendAction(null);
+    };
+  }, [active, subTab, status, selectedFile, diffData, onRegisterSendAction, onSendDiffToChat]);
+
+  const stagedFiles = useMemo(() => (status?.files ?? []).filter((f) => f.staged), [status]);
+  const unstagedFiles = useMemo(() => (status?.files ?? []).filter((f) => f.unstaged), [status]);
+
+  const parsedDiff = useMemo(() => {
+    if (!diffData || diffData.isBinary) return null;
+    return buildDiffRows(diffData.oldContent, diffData.newContent);
+  }, [diffData]);
+
+  const handleStage = async (file: GitFileChange) => {
+    if (!projectRoot) return;
+    try {
+      await window.veloom.git.stage(projectRoot, file.relativePath);
+      await loadGitStatus();
+      if (selectedFile?.file.relativePath === file.relativePath) {
+        setSelectedFile(null);
+        setDiffData(null);
+      }
+    } catch (err) {
+      flash(err instanceof Error ? err.message : "暂存失败");
+    }
+  };
+
+  const handleUnstage = async (file: GitFileChange) => {
+    if (!projectRoot) return;
+    try {
+      await window.veloom.git.unstage(projectRoot, file.relativePath);
+      await loadGitStatus();
+      if (selectedFile?.file.relativePath === file.relativePath) {
+        setSelectedFile(null);
+        setDiffData(null);
+      }
+    } catch (err) {
+      flash(err instanceof Error ? err.message : "取消暂存失败");
+    }
+  };
+
+  const handleDiscard = async (file: GitFileChange) => {
+    if (!projectRoot) return;
+    const confirmed = await confirmAction({
+      title: `撤销「${file.relativePath}」的改动？`,
+      description:
+        file.status === "untracked"
+          ? "该文件为未跟踪新文件，撤销将永久删除该文件。"
+          : "工作区对该文件的未暂存修改将被还原为上次提交内容，无法恢复。",
+      confirmLabel: file.status === "untracked" ? "删除文件" : "确认撤销",
+      tone: "danger",
+    });
+    if (!confirmed) return;
+    try {
+      await window.veloom.git.discard(projectRoot, file.relativePath, file.status === "untracked");
+      await loadGitStatus();
+      if (selectedFile?.file.relativePath === file.relativePath) {
+        setSelectedFile(null);
+        setDiffData(null);
+      }
+      flash(`已撤销 ${file.relativePath}`);
+    } catch (err) {
+      flash(err instanceof Error ? err.message : "撤销失败");
+    }
+  };
+
+  const toolbarItems: ToolbarActionItem[] = selectedFile
+    ? [
+        {
+          id: "diff-layout",
+          label: diffLayout === "unified" ? "切换分栏 Diff" : "切换行内 Diff",
+          icon: diffLayout === "unified" ? <Columns2 size={13} /> : <Rows2 size={13} />,
+          priority: 10,
+          onSelect: () => setDiffLayout((m) => (m === "unified" ? "split" : "unified")),
+        },
+        {
+          id: "open-file",
+          label: "打开源文件",
+          icon: <ExternalLink size={13} />,
+          priority: 20,
+          onSelect: () => onOpenFile(selectedFile.file.path),
+        },
+        selectedFile.staged
+          ? {
+              id: "unstage",
+              label: "取消暂存",
+              icon: <Minus size={13} />,
+              menuOnly: true,
+              onSelect: () => void handleUnstage(selectedFile.file),
+            }
+          : {
+              id: "stage",
+              label: "暂存改动",
+              icon: <Plus size={13} />,
+              menuOnly: true,
+              onSelect: () => void handleStage(selectedFile.file),
+            },
+      ]
+    : [
+        {
+          id: "refresh",
+          label: "刷新变更状态",
+          icon: <RefreshCw size={13} className={loading ? "spin" : undefined} />,
+          priority: 10,
+          onSelect: () => void loadGitStatus(),
+        },
+      ];
+
+  return (
+    <div className="dp-root vl-changes-root" style={{ display: active ? "flex" : "none" }}>
+      <header className="rp-subtoolbar" role="toolbar" aria-label="变更与待审修订">
+        {selectedFile ? (
+          <div className="editor-header-start">
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              title="返回变更列表"
+              aria-label="返回变更列表"
+              onClick={() => {
+                setSelectedFile(null);
+                setDiffData(null);
+              }}
+            >
+              <ArrowLeft size={14} />
+            </button>
+            <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={selectedFile.file.relativePath}>
+              <FileDiff size={13} />
+              <strong>{selectedFile.file.relativePath.split("/").pop()}</strong>
+              <span className="vl-capsule-count">{selectedFile.staged ? "已暂存" : "工作区"}</span>
+            </span>
+          </div>
+        ) : (
+          <div className="vl-capsule-view" role="tablist" aria-label="变更视图切换">
+            <button
+              type="button"
+              role="tab"
+              className="vl-capsule-tab"
+              aria-selected={subTab === "git"}
+              onClick={() => setSubTab("git")}
+            >
+              Git 变更{status?.isRepo && status.files.length > 0 ? ` (${status.files.length})` : ""}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="vl-capsule-tab"
+              aria-selected={subTab === "drafts"}
+              onClick={() => setSubTab("drafts")}
+            >
+              待审修订{drafts.length > 0 ? ` (${drafts.length})` : ""}
+            </button>
+          </div>
+        )}
+
+        <div className="rp-subtoolbar-actions">
+          {!selectedFile && subTab === "git" && status?.isRepo && status.branch && (
+            <span className="vl-capsule-pill vl-capsule-neutral vl-git-branch-pill" title={`当前分支：${status.branch}`}>
+              <GitBranch size={12} />
+              <span>{status.branch}</span>
+            </span>
+          )}
+          <ResponsiveToolbarActions items={toolbarItems} menuLabel="更多变更操作" />
+        </div>
+      </header>
+
+      {feedback && <div className="draft-feedback">{feedback}</div>}
+
+      <div className="dp-body vl-changes-body">
+        {subTab === "drafts" ? (
+          drafts.length === 0 ? (
+            <div className="dp-placeholder">当前项目暂无待审阅的 AI 修订草稿。</div>
+          ) : (
+            <div className="vl-changes-scroll">
+              {drafts.map((draft) => (
+                <div className="draft-card" key={draft.draftId}>
+                  <div className="draft-card-head">
+                    <span>{draft.kind === "mindmap" ? "AI 导图修订草稿" : "AI 待审修订草稿"}</span>
+                    <span className="tl-tool-loc" title={draft.filePath}>
+                      {draft.targetId}
+                    </span>
+                  </div>
+                  {draft.rationale && <div className="draft-rationale">{draft.rationale}</div>}
+                  {draft.kind !== "mindmap" && (
+                    <div className="draft-diff">
+                      {draft.originalText && (
+                        <pre className="draft-diff-old">- {draft.originalText.slice(0, 420)}</pre>
+                      )}
+                      <pre className="draft-diff-new">+ {draft.replacement.slice(0, 600)}</pre>
+                    </div>
+                  )}
+                  <div className="draft-actions">
+                    {draft.filePath && (
+                      <button
+                        type="button"
+                        className="btn-primary mm-tool-btn"
+                        onClick={() => onOpenFile(draft.filePath)}
+                      >
+                        <span>在编辑器中审阅</span>
+                      </button>
+                    )}
+                    {draft.kind !== "mindmap" && (
+                      <button
+                        type="button"
+                        className="btn-ghost mm-tool-btn"
+                        onClick={() => void onApplyDraft(draft)}
+                      >
+                        <Check size={12} />
+                        <span>直接采纳</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-ghost mm-tool-btn"
+                      onClick={() => void onRejectDraft(draft.draftId)}
+                    >
+                      <X size={12} />
+                      <span>拒绝</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        ) : selectedFile ? (
+          diffLoading ? (
+            <div className="dp-placeholder">正在加载 Diff…</div>
+          ) : !diffData || diffData.isBinary ? (
+            <div className="dp-placeholder">
+              {diffData?.isBinary ? "二进制文件不支持文本 Diff 对比。" : "暂无差异内容。"}
+            </div>
+          ) : parsedDiff && parsedDiff.unified.length === 0 ? (
+            <div className="dp-placeholder">文件无内容差异。</div>
+          ) : diffLayout === "split" && parsedDiff ? (
+            <div className="vl-diff-scroll">
+              <table className="vl-diff-table is-split">
+                <tbody>
+                  {parsedDiff.split.map((row, idx) => (
+                    <tr key={idx}>
+                      <td className={`vl-diff-ln ${row.left?.kind === "del" ? "is-del" : ""}`}>{row.left?.line ?? ""}</td>
+                      <td className={`vl-diff-code ${row.left?.kind === "del" ? "is-del" : ""}`}>
+                        {row.left?.text ?? ""}
+                      </td>
+                      <td className={`vl-diff-ln ${row.right?.kind === "add" ? "is-add" : ""}`}>{row.right?.line ?? ""}</td>
+                      <td className={`vl-diff-code ${row.right?.kind === "add" ? "is-add" : ""}`}>
+                        {row.right?.text ?? ""}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : parsedDiff ? (
+            <div className="vl-diff-scroll">
+              <table className="vl-diff-table">
+                <tbody>
+                  {parsedDiff.unified.map((row, idx) => (
+                    <tr key={idx} className={`vl-diff-row is-${row.kind}`}>
+                      <td className="vl-diff-ln">{row.oldLine ?? ""}</td>
+                      <td className="vl-diff-ln">{row.newLine ?? ""}</td>
+                      <td className="vl-diff-sign">
+                        {row.kind === "add" ? "+" : row.kind === "del" ? "-" : " "}
+                      </td>
+                      <td className="vl-diff-code">{row.text}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null
+        ) : !projectRoot ? (
+          <div className="dp-placeholder">请先选择一个项目空间。</div>
+        ) : loading && !status ? (
+          <div className="dp-placeholder">正在检查 Git 工作区状态…</div>
+        ) : !status?.isRepo ? (
+          <div className="dp-placeholder">
+            当前目录不是 Git 仓库。你可以在「待审修订」查看 AI 修订草稿，或在终端中运行 git init。
+          </div>
+        ) : status.files.length === 0 ? (
+          <div className="dp-placeholder">工作区干净，暂无未提交的改动。</div>
+        ) : (
+          <div className="vl-changes-scroll">
+            {stagedFiles.length > 0 && (
+              <section className="vl-git-group">
+                <div className="vl-git-group-head">
+                  <span>已暂存的更改</span>
+                  <span className="vl-git-group-count">{stagedFiles.length}</span>
+                </div>
+                {stagedFiles.map((file) => {
+                  const badge = statusBadge(file.status);
+                  const base = file.relativePath.split("/").pop() || file.relativePath;
+                  const dir = file.relativePath.includes("/") ? file.relativePath.slice(0, file.relativePath.lastIndexOf("/")) : "";
+                  return (
+                    <div key={`staged:${file.relativePath}`} className="vl-git-file-row">
+                      <button
+                        type="button"
+                        className="vl-git-file-main"
+                        onClick={() => void openDiff(file, true)}
+                        title={file.relativePath}
+                      >
+                        <span className={`vl-git-badge ${badge.cls}`} title={badge.title}>
+                          {badge.letter}
+                        </span>
+                        <span className="vl-git-file-name">{base}</span>
+                        {dir && <span className="vl-git-file-dir">{dir}</span>}
+                        {(file.additions > 0 || file.deletions > 0) && (
+                          <span className="vl-git-stats">
+                            {file.additions > 0 && <span className="is-add">+{file.additions}</span>}
+                            {file.deletions > 0 && <span className="is-del">-{file.deletions}</span>}
+                          </span>
+                        )}
+                      </button>
+                      <div className="vl-git-file-actions">
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          title="打开文件"
+                          onClick={() => onOpenFile(file.path)}
+                        >
+                          <ExternalLink size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          title="取消暂存"
+                          onClick={() => void handleUnstage(file)}
+                        >
+                          <Minus size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+            )}
+
+            {unstagedFiles.length > 0 && (
+              <section className="vl-git-group">
+                <div className="vl-git-group-head">
+                  <span>工作区更改</span>
+                  <span className="vl-git-group-count">{unstagedFiles.length}</span>
+                </div>
+                {unstagedFiles.map((file) => {
+                  const badge = statusBadge(file.status);
+                  const base = file.relativePath.split("/").pop() || file.relativePath;
+                  const dir = file.relativePath.includes("/") ? file.relativePath.slice(0, file.relativePath.lastIndexOf("/")) : "";
+                  return (
+                    <div key={`unstaged:${file.relativePath}`} className="vl-git-file-row">
+                      <button
+                        type="button"
+                        className="vl-git-file-main"
+                        onClick={() => void openDiff(file, false)}
+                        title={file.relativePath}
+                      >
+                        <span className={`vl-git-badge ${badge.cls}`} title={badge.title}>
+                          {badge.letter}
+                        </span>
+                        <span className="vl-git-file-name">{base}</span>
+                        {dir && <span className="vl-git-file-dir">{dir}</span>}
+                        {(file.additions > 0 || file.deletions > 0) && (
+                          <span className="vl-git-stats">
+                            {file.additions > 0 && <span className="is-add">+{file.additions}</span>}
+                            {file.deletions > 0 && <span className="is-del">-{file.deletions}</span>}
+                          </span>
+                        )}
+                      </button>
+                      <div className="vl-git-file-actions">
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          title="打开文件"
+                          onClick={() => onOpenFile(file.path)}
+                        >
+                          <ExternalLink size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          title="暂存改动"
+                          onClick={() => void handleStage(file)}
+                        >
+                          <Plus size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          title="撤销改动"
+                          onClick={() => void handleDiscard(file)}
+                        >
+                          <RotateCcw size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

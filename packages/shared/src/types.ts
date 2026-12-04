@@ -984,6 +984,69 @@ export interface ScheduledTaskRunRecord {
   error: string | null;
 }
 
+export interface ProjectContentSearchOptions {
+  caseSensitive?: boolean;
+  regex?: boolean;
+  glob?: string;
+  maxMatches?: number;
+}
+
+export interface ProjectContentSearchMatch {
+  line: number;
+  column: number;
+  text: string;
+  matchStart: number;
+  matchEnd: number;
+}
+
+export interface ProjectContentSearchFileGroup {
+  filePath: string;
+  relativePath: string;
+  matches: ProjectContentSearchMatch[];
+}
+
+export interface ProjectContentSearchResult {
+  query: string;
+  files: ProjectContentSearchFileGroup[];
+  totalMatches: number;
+  truncated: boolean;
+  engine: "rg" | "node";
+}
+
+export interface GitFileChange {
+  path: string;
+  relativePath: string;
+  status: "modified" | "added" | "deleted" | "renamed" | "untracked";
+  staged: boolean;
+  unstaged: boolean;
+  additions: number;
+  deletions: number;
+  oldPath?: string;
+}
+
+export interface GitStatusResult {
+  isRepo: boolean;
+  branch: string | null;
+  ahead: number;
+  behind: number;
+  files: GitFileChange[];
+  error?: string;
+}
+
+export interface GitDiffResult {
+  relativePath: string;
+  staged: boolean;
+  isBinary: boolean;
+  isUntracked: boolean;
+  oldContent: string;
+  newContent: string;
+  patch: string;
+}
+
+export type TerminalEvent =
+  | { type: "data"; id: string; data: string }
+  | { type: "exit"; id: string; exitCode: number };
+
 export interface VeloomApi {
   providers: {
     list: () => Promise<ProviderInfo[]>;
@@ -1049,6 +1112,25 @@ export interface VeloomApi {
     resolveDraft: (params: DraftResolutionInput) => Promise<DraftResolution>;
     rejectDraft: (draftId: string, projectRoot: string) => Promise<DraftResolution>;
     pickExternalPaths: () => Promise<string[]>;
+    searchContent: (
+      projectRoot: string,
+      query: string,
+      opts?: ProjectContentSearchOptions
+    ) => Promise<ProjectContentSearchResult>;
+  };
+  git: {
+    status: (projectRoot: string) => Promise<GitStatusResult>;
+    diff: (projectRoot: string, relativePath: string, staged?: boolean) => Promise<GitDiffResult>;
+    stage: (projectRoot: string, relativePath: string) => Promise<{ ok: boolean }>;
+    unstage: (projectRoot: string, relativePath: string) => Promise<{ ok: boolean }>;
+    discard: (projectRoot: string, relativePath: string, isUntracked: boolean) => Promise<{ ok: boolean }>;
+  };
+  terminal: {
+    create: (projectRoot: string, cols?: number, rows?: number) => Promise<{ id: string; shell: string; cwd: string }>;
+    write: (id: string, data: string) => Promise<{ ok: boolean }>;
+    resize: (id: string, cols: number, rows: number) => Promise<{ ok: boolean }>;
+    kill: (id: string) => Promise<{ ok: boolean }>;
+    onEvent: (listener: (event: TerminalEvent) => void) => () => void;
   };
   schedules: {
     list: (projectId: string) => Promise<ScheduledTaskRecord[]>;
