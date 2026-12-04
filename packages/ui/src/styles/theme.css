@@ -6386,6 +6386,24 @@ textarea {
   font-weight: 500;
 }
 
+/* EverCalc dockkit .tab.tabQuiet — lone unclosable Start tab renders as a quiet label */
+.rp-tab.quiet,
+.rp-tab.quiet:hover,
+.rp-tab.active.quiet,
+.rp-tab.active.quiet:hover {
+  min-width: auto;
+  padding: 0 10px 0 4px;
+  background: transparent;
+  color: var(--vl-ink);
+  font-size: 13px;
+  font-weight: 400;
+  cursor: default;
+}
+
+.rp-tab-slot[data-quiet="true"]::after {
+  opacity: 0;
+}
+
 .rp-tab-icon {
   display: inline-flex;
   align-items: center;
@@ -6396,6 +6414,81 @@ textarea {
 .rp-tab.active .rp-tab-icon,
 .rp-tab:hover .rp-tab-icon {
   color: var(--vl-icon-active);
+}
+
+.rp-tab-icon[data-tab-kind="guide"],
+.rp-tab.active .rp-tab-icon[data-tab-kind="guide"],
+.rp-tab:hover .rp-tab-icon[data-tab-kind="guide"] {
+  color: var(--vl-muted);
+}
+
+.rp-tab-icon[data-tab-kind="catalog"],
+.rp-tab.active .rp-tab-icon[data-tab-kind="catalog"] {
+  color: #23865c;
+}
+
+[data-theme="dark"] .rp-tab-icon[data-tab-kind="catalog"],
+[data-theme="dark"] .rp-tab.active .rp-tab-icon[data-tab-kind="catalog"] {
+  color: #62c495;
+}
+
+.rp-tab-icon[data-tab-kind="files"],
+.rp-tab.active .rp-tab-icon[data-tab-kind="files"] {
+  color: #e59a1a;
+}
+
+[data-theme="dark"] .rp-tab-icon[data-tab-kind="files"],
+[data-theme="dark"] .rp-tab.active .rp-tab-icon[data-tab-kind="files"] {
+  color: #ffbc4d;
+}
+
+.rp-tab-icon[data-tab-kind="browser"],
+.rp-tab.active .rp-tab-icon[data-tab-kind="browser"] {
+  color: #539cfa;
+}
+
+.rp-tab-icon[data-tab-kind="search"],
+.rp-tab.active .rp-tab-icon[data-tab-kind="search"] {
+  color: #0d9488;
+}
+
+[data-theme="dark"] .rp-tab-icon[data-tab-kind="search"],
+[data-theme="dark"] .rp-tab.active .rp-tab-icon[data-tab-kind="search"] {
+  color: #2dd4bf;
+}
+
+.rp-tab-icon[data-tab-kind="changes"],
+.rp-tab.active .rp-tab-icon[data-tab-kind="changes"] {
+  color: #e05263;
+}
+
+[data-theme="dark"] .rp-tab-icon[data-tab-kind="changes"],
+[data-theme="dark"] .rp-tab.active .rp-tab-icon[data-tab-kind="changes"] {
+  color: #fb7185;
+}
+
+.rp-tab-icon[data-tab-kind="terminal"],
+.rp-tab.active .rp-tab-icon[data-tab-kind="terminal"] {
+  color: #4f6df5;
+}
+
+[data-theme="dark"] .rp-tab-icon[data-tab-kind="terminal"],
+[data-theme="dark"] .rp-tab.active .rp-tab-icon[data-tab-kind="terminal"] {
+  color: #818cf8;
+}
+
+.rp-tab-icon[data-tab-kind="loom_note"],
+.rp-tab-icon[data-tab-kind="loom2_doc"],
+.rp-tab.active .rp-tab-icon[data-tab-kind="loom_note"],
+.rp-tab.active .rp-tab-icon[data-tab-kind="loom2_doc"] {
+  color: #7c3aed;
+}
+
+[data-theme="dark"] .rp-tab-icon[data-tab-kind="loom_note"],
+[data-theme="dark"] .rp-tab-icon[data-tab-kind="loom2_doc"],
+[data-theme="dark"] .rp-tab.active .rp-tab-icon[data-tab-kind="loom_note"],
+[data-theme="dark"] .rp-tab.active .rp-tab-icon[data-tab-kind="loom2_doc"] {
+  color: #a78bfa;
 }
 
 .rp-tab-title {
@@ -6591,99 +6684,130 @@ textarea {
    Default Rightbar Start Page (1:1 evercalc-next GuideBody)
    ========================================================= */
 .rp-guide {
+  --vl-guide-hero: #e5e5e5;
+  --vl-guide-card-bg: #ffffff;
+  --vl-guide-card-border: rgba(0, 0, 0, 0.12);
   align-items: center;
+  box-sizing: border-box;
   padding: 20px 24px;
   overflow-y: auto;
 }
 
+[data-theme="dark"] .rp-guide {
+  --vl-guide-hero: #3c3c3d;
+  --vl-guide-card-bg: #232324;
+  --vl-guide-card-border: rgba(255, 255, 255, 0.16);
+}
+
 .rp-guide::before {
   content: "";
-  flex: 1 0 12px;
+  flex: 1 0 8px;
 }
 
 .rp-guide::after {
   content: "";
-  flex: 1.35 0 20px;
+  flex: 1.25 0 16px;
 }
 
 .rp-guide-inner {
-  width: 100%;
-  max-width: 384px;
+  width: 380px;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 22px;
+  gap: 14px;
 }
 
 .rp-guide-hero {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  text-align: center;
-  gap: 6px;
-}
-
-.rp-guide-watermark {
-  color: var(--vl-ink);
-  opacity: 0.14;
-  margin-bottom: 4px;
-}
-
-.rp-guide-heading {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--vl-ink);
-  letter-spacing: -0.01em;
-}
-
-.rp-guide-sub {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--vl-muted);
-  line-height: 1.5;
+  justify-content: center;
+  margin-bottom: 16px;
+  color: var(--vl-guide-hero);
+  flex-shrink: 0;
 }
 
 .rp-guide-list {
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .rp-guide-entry {
   width: 100%;
-  min-height: 60px;
-  padding: 12px 16px;
-  border-radius: 13px;
-  border: 1px solid var(--vl-border);
-  background: var(--vl-surface);
+  min-height: 56px;
+  padding: 13px 20px;
+  box-sizing: border-box;
+  border-radius: 20px;
+  border: 0.5px solid var(--vl-guide-card-border);
+  background: var(--vl-guide-card-bg);
+  color: var(--vl-ink);
   display: flex;
   align-items: center;
-  gap: 13px;
+  gap: 14px;
   text-align: left;
-  transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
+  cursor: pointer;
+  transition: background 120ms ease;
 }
 
 .rp-guide-entry:hover {
-  background: var(--vl-subtle);
-  border-color: var(--vl-border-strong);
+  background: var(--vl-hover);
+}
+
+.rp-guide-entry:focus-visible {
+  outline: 1.5px solid var(--vl-accent-blue);
+  outline-offset: 2px;
 }
 
 .rp-guide-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  background: var(--vl-subtle);
-  border: 1px solid var(--vl-border);
+  width: 26px;
+  height: 26px;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
   color: var(--vl-icon-active);
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
 }
 
-.rp-guide-entry:hover .rp-guide-icon {
-  background: var(--vl-surface);
+.rp-guide-icon[data-guide-kind="catalog"] {
+  color: #23865c;
+}
+
+[data-theme="dark"] .rp-guide-icon[data-guide-kind="catalog"] {
+  color: #62c495;
+}
+
+.rp-guide-icon[data-guide-kind="search"] {
+  color: #0d9488;
+}
+
+[data-theme="dark"] .rp-guide-icon[data-guide-kind="search"] {
+  color: #2dd4bf;
+}
+
+.rp-guide-icon[data-guide-kind="changes"] {
+  color: #e05263;
+}
+
+[data-theme="dark"] .rp-guide-icon[data-guide-kind="changes"] {
+  color: #fb7185;
+}
+
+.rp-guide-icon[data-guide-kind="terminal"] {
+  color: #4f6df5;
+}
+
+[data-theme="dark"] .rp-guide-icon[data-guide-kind="terminal"] {
+  color: #818cf8;
+}
+
+.rp-guide-icon[data-guide-kind="loom"] {
+  color: #7c3aed;
+}
+
+[data-theme="dark"] .rp-guide-icon[data-guide-kind="loom"] {
+  color: #a78bfa;
 }
 
 .rp-guide-texts {
@@ -6691,31 +6815,26 @@ textarea {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .rp-guide-title {
-  font-size: 13.5px;
-  font-weight: 600;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.4;
   color: var(--vl-ink);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .rp-guide-desc {
-  font-size: 12px;
+  overflow: hidden;
+  font-size: 11.5px;
+  line-height: 1.4;
   color: var(--vl-muted);
-  line-height: 1.45;
-}
-
-.rp-guide-arrow {
-  color: var(--vl-muted);
-  opacity: 0.55;
-  flex-shrink: 0;
-  transition: transform 120ms ease, opacity 120ms ease;
-}
-
-.rp-guide-entry:hover .rp-guide-arrow {
-  opacity: 1;
-  transform: translateX(2px);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* =========================================================
@@ -14962,11 +15081,6 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .msg-row:not(.user):not(:has(~ .msg-row:not(.user))) .msg-actions-bar { opacity: 1; }
 .msg-row:focus-visible, .msg-row[data-search-target] { outline: 1px solid var(--vl-accent-blue); outline-offset: 3px; border-radius: 8px; }
 ::highlight(message-hit) { background: #f7d976; color: #292418; }
-.rp-guide .rp-guide-inner { max-width: 430px; padding-inline: 14px; }
-.rp-guide .rp-guide-heading { text-align: left; font-size: 16px; margin: 0 0 12px; }
-.rp-guide .rp-guide-entry { min-width: 0; gap: 8px; }
-.rp-guide .rp-guide-texts { min-width: 0; }
-.rp-guide .rp-guide-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* ── Bottom-Right Edge Launcher + Compact Quick Bar + Floating/Pinned Quick Chat (aligned 1:1 EverCalc final) ── */
 .vl-quick-chat {
   position: fixed;
