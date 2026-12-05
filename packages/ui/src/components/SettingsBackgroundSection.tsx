@@ -108,6 +108,8 @@ export function SettingsBackgroundSection({
             </div>
             <Switch.Root
               className="switch-root"
+              title={preferences.openAtLogin ? "关闭开机自启" : "开启开机自启"}
+              aria-label="登录系统时自动启动"
               checked={preferences.openAtLogin}
               onCheckedChange={(checked) => void onUpdatePreferences({ openAtLogin: checked })}
             >
@@ -130,6 +132,8 @@ export function SettingsBackgroundSection({
             </div>
             <Switch.Root
               className="switch-root"
+              title={preferences.notifications.chatCompletedInBackground ? "关闭后台长对话完成通知" : "开启后台长对话完成通知"}
+              aria-label="后台长对话完成时通知"
               checked={preferences.notifications.chatCompletedInBackground}
               onCheckedChange={(checked) =>
                 void onUpdatePreferences({
@@ -148,6 +152,8 @@ export function SettingsBackgroundSection({
             </div>
             <Switch.Root
               className="switch-root"
+              title={preferences.notifications.scheduleCompleted ? "关闭定时任务通知" : "开启定时任务通知"}
+              aria-label="定时任务完成或失败时通知"
               checked={preferences.notifications.scheduleCompleted}
               onCheckedChange={(checked) =>
                 void onUpdatePreferences({
@@ -166,6 +172,8 @@ export function SettingsBackgroundSection({
             </div>
             <Switch.Root
               className="switch-root"
+              title={preferences.notifications.permissionNeededInBackground ? "关闭后台权限确认通知" : "开启后台权限确认通知"}
+              aria-label="AI 请求权限确认时通知（后台）"
               checked={preferences.notifications.permissionNeededInBackground}
               onCheckedChange={(checked) =>
                 void onUpdatePreferences({
@@ -192,6 +200,8 @@ export function SettingsBackgroundSection({
             </div>
             <Switch.Root
               className="switch-root"
+              title={permissionPolicy?.autoApproveProjectReads ? "关闭自动放行项目只读" : "开启自动放行项目只读"}
+              aria-label="自动放行项目只读与检索"
               disabled={!permissionPolicy || savingPolicy}
               checked={permissionPolicy?.autoApproveProjectReads ?? false}
               onCheckedChange={(checked) =>
@@ -211,6 +221,8 @@ export function SettingsBackgroundSection({
             </div>
             <Switch.Root
               className="switch-root"
+              title={permissionPolicy?.autoApproveProjectWrites ? "关闭自动放行项目内写入" : "开启自动放行项目内写入"}
+              aria-label="自动放行项目内文件写入"
               disabled={!permissionPolicy || savingPolicy}
               checked={permissionPolicy?.autoApproveProjectWrites ?? false}
               onCheckedChange={(checked) =>
@@ -228,6 +240,8 @@ export function SettingsBackgroundSection({
             </div>
             <Switch.Root
               className="switch-root"
+              title={permissionPolicy?.requireConfirmForShell ? "关闭执行 Shell 前确认" : "开启执行 Shell 前确认"}
+              aria-label="执行本机 Shell 命令前必须确认"
               disabled={!permissionPolicy || savingPolicy}
               checked={permissionPolicy?.requireConfirmForShell ?? false}
               onCheckedChange={(checked) =>
@@ -245,6 +259,8 @@ export function SettingsBackgroundSection({
             </div>
             <Switch.Root
               className="switch-root"
+              title={permissionPolicy?.rememberSessionApprovals ? "关闭会话记住已批准操作" : "开启会话记住已批准操作"}
+              aria-label="当前会话记住已批准操作"
               disabled={!permissionPolicy || savingPolicy}
               checked={permissionPolicy?.rememberSessionApprovals ?? false}
               onCheckedChange={(checked) =>

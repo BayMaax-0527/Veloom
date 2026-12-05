@@ -107,7 +107,7 @@ export function MindMapModals(props: MindMapModalsProps) {
                     ? "AI 改写所选节点"
                     : "从导图开始分析"}
           </strong>
-          <button type="button" className="icon-btn-sm" onClick={onClose}>
+          <button type="button" className="icon-btn-sm" title="关闭" aria-label="关闭" onClick={onClose}>
             <X size={13} />
           </button>
         </div>

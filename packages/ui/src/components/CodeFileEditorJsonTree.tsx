@@ -89,6 +89,8 @@ export function JsonTreeNode({
         <button
           type="button"
           className="vl-json-toggle"
+          title={open ? "折叠节点" : "展开节点"}
+          aria-label={open ? "折叠节点" : "展开节点"}
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
         >

@@ -288,6 +288,7 @@ export function SpaceViewCatalog({
               <button
                 type="button"
                 className="vl-capsule-search-clear"
+                title="清空搜索"
                 aria-label="清空搜索"
                 onClick={() => onChangeSearchQuery("")}
               >
@@ -388,6 +389,8 @@ export function SpaceViewCatalog({
                     <button
                       type="button"
                       className="space-grid-check"
+                      title={isSelected ? "取消选择" : "选择此项"}
+                      aria-label={isSelected ? `取消选择 ${entry.name}` : `选择 ${entry.name}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         onToggleSelectPath(entry.path);
@@ -399,6 +402,7 @@ export function SpaceViewCatalog({
                   <button
                     type="button"
                     className="space-grid-thumb"
+                    title={selectionMode ? (isSelected ? "取消选择" : "选择此项") : entry.relativePath}
                     onClick={() => (selectionMode ? onToggleSelectPath(entry.path) : onOpenEntry(entry))}
                   >
                     {isImg ? (
@@ -462,6 +466,8 @@ export function SpaceViewCatalog({
                       <button
                         type="button"
                         className="icon-btn-sm"
+                        title={isSelected ? "取消选择" : "选择此项"}
+                        aria-label={isSelected ? `取消选择 ${entry.name}` : `选择 ${entry.name}`}
                         onClick={() => onToggleSelectPath(entry.path)}
                       >
                         {isSelected ? <CheckSquare size={14} /> : <Square size={14} />}

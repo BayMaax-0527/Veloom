@@ -186,7 +186,7 @@ export function MarkdownRevisionExitModal({
       <div className="mm-modal-box" role="dialog" aria-modal="true" aria-label="关闭修订模式">
         <div className="mm-modal-head">
           <span>关闭修订模式</span>
-          <button type="button" className="icon-btn-sm" onClick={onCancel}>
+          <button type="button" className="icon-btn-sm" title="关闭" aria-label="关闭" onClick={onCancel}>
             <X size={14} />
           </button>
         </div>

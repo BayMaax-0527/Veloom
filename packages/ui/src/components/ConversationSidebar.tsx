@@ -381,6 +381,7 @@ export function ConversationSidebar(props: Props) {
               type="button"
               className="vl-search-clear"
               onClick={() => onSearchQueryChange("")}
+              title="清除搜索"
               aria-label="清除搜索"
             >
               <X size={12} />

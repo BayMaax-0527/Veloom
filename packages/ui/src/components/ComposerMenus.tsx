@@ -202,6 +202,7 @@ export function ComposerContextBar({
                     <button
                       type="button"
                       className="vl-ref-menu-search-clear"
+                      title="清除筛选"
                       aria-label="清除筛选"
                       onClick={() => setRefQuery("")}
                     >

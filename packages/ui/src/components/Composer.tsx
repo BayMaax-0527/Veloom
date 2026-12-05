@@ -543,6 +543,7 @@ export function Composer({
           <button
             type="button"
             className="vl-composer-toast-close"
+            title="关闭提示"
             aria-label="关闭提示"
             onClick={() => setToast(null)}
           >

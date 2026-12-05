@@ -178,6 +178,7 @@ export function RightWorkbenchTabStrip({
                   <button
                     type="button"
                     className="rp-tab-close"
+                    title={`关闭 ${displayTitle}`}
                     aria-label={`关闭 ${displayTitle}`}
                     onClick={(e) => {
                       e.stopPropagation();

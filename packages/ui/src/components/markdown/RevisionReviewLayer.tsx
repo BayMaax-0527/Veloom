@@ -295,6 +295,8 @@ function AiDraftDetailCard({
           <button
             type="button"
             className="btn-primary mm-tool-btn"
+            title="发送补充修改要求"
+            aria-label="发送补充修改要求"
             disabled={!refineText.trim()}
             onClick={() => {
               if (!refineText.trim()) return;

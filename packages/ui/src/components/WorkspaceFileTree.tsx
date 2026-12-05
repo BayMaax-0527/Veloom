@@ -685,6 +685,7 @@ export function WorkspaceFileTree({
               type="button"
               className="vl-capsule-search-clear"
               onClick={() => setSearchQuery("")}
+              title="清空搜索"
               aria-label="清空搜索"
             >
               <X size={12} />
@@ -723,6 +724,7 @@ export function WorkspaceFileTree({
             <button
               type="button"
               className="icon-btn-xs"
+              title="取消新建"
               aria-label="取消新建"
               onClick={() => setCreatingState(null)}
             >

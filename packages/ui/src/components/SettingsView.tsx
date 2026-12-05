@@ -53,7 +53,7 @@ export function SettingsView({
             style={{ borderRadius: 12, display: "flex", justifyContent: "space-between", alignItems: "center" }}
           >
             <span>{notice}</span>
-            <button type="button" className="icon-btn-sm" onClick={() => setNotice(null)}>
+            <button type="button" className="icon-btn-sm" title="关闭提示" aria-label="关闭提示" onClick={() => setNotice(null)}>
               <X size={12} />
             </button>
           </div>

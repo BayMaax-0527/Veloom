@@ -331,7 +331,7 @@ export function ScheduleTaskEditor({
 function PathList({ paths, onRemove }: { paths: string[]; onRemove: (path: string) => void }) {
   return <div className="sched-ext-list">{paths.map((path) => (
     <span className="sched-ext-tag" key={path}>
-      <span title={path}>{path}</span><button type="button" aria-label={`移除 ${path}`} onClick={() => onRemove(path)}><X size={12} /></button>
+      <span title={path}>{path}</span><button type="button" title={`移除 ${path}`} aria-label={`移除 ${path}`} onClick={() => onRemove(path)}><X size={12} /></button>
     </span>
   ))}</div>;
 }

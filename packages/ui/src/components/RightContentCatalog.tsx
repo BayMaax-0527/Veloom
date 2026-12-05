@@ -375,6 +375,7 @@ export function RightContentCatalog({
             <button
               type="button"
               className="vl-capsule-search-clear"
+              title="清空筛选"
               aria-label="清空筛选"
               onClick={() => setQuery("")}
             >

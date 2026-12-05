@@ -461,6 +461,7 @@ export function SettingsModelsSection({
                     </button>
                     <Switch.Root
                       className="switch-root"
+                      title={prof.enabled ? `停用 ${prof.name}` : `启用 ${prof.name}`}
                       aria-label={`启用 ${prof.name}`}
                       checked={prof.enabled}
                       onCheckedChange={async (checked) => {

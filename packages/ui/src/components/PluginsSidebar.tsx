@@ -303,7 +303,7 @@ export function PluginsSidebar({
             }} autoFocus
           />
           {query && (
-            <button type="button" aria-label="清除已安装插件筛选" className="vl-input-clear" onClick={() => setQuery("")}>
+            <button type="button" title="清除已安装插件筛选" aria-label="清除已安装插件筛选" className="vl-input-clear" onClick={() => setQuery("")}>
               <X size={12} />
             </button>
           )}

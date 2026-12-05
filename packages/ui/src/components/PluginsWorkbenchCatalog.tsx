@@ -289,6 +289,7 @@ export function PluginsWorkbenchCatalog({
               <button
                 type="button"
                 className="vl-capsule-search-clear"
+                title="清除插件搜索"
                 aria-label="清除插件搜索"
                 onClick={() => onMarketSearchChange("")}
               >
@@ -539,6 +540,7 @@ export function PluginsWorkbenchCatalog({
                           type="button"
                           className="vl-mp-section-btn"
                           data-market-category={sec.id}
+                          title={`展开分类 ${sec.title}`}
                           aria-label={`展开分类 ${sec.title}`}
                           onClick={() => onSelectCategory(sec.id, sec.title)}
                         >
@@ -615,6 +617,7 @@ export function PluginsSkillsDirectory({
               <button
                 type="button"
                 className="vl-capsule-search-clear"
+                title="清除技能搜索"
                 aria-label="清除技能搜索"
                 onClick={() => onSkillSearchChange("")}
               >

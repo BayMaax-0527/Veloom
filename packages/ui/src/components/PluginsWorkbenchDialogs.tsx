@@ -214,7 +214,7 @@ export function PluginsWorkbenchDialogs({
             <div className="vl-mp-dialog-head">
               <Dialog.Title>管理插件市场源</Dialog.Title>
               <Dialog.Close asChild>
-                <button type="button" className="vl-icon-button vl-icon-btn-xs" aria-label="关闭">
+                <button type="button" className="vl-icon-button vl-icon-btn-xs" title="关闭" aria-label="关闭">
                   <X size={14} />
                 </button>
               </Dialog.Close>
@@ -245,6 +245,7 @@ export function PluginsWorkbenchDialogs({
                     </div>
                     <div className="vl-mp-source-ops">
                       <Switch.Root
+                        title={src.enabled ? `停用 ${src.name}` : `启用 ${src.name}`}
                         aria-label={`启用 ${src.name}`}
                         disabled={busyKeys.has("sources") || addingSource}
                         className="vl-switch"
@@ -338,7 +339,7 @@ export function PluginsWorkbenchDialogs({
             <div className="vl-mp-dialog-head">
               <Dialog.Title>新增 MCP 服务</Dialog.Title>
               <Dialog.Close asChild>
-                <button type="button" className="vl-icon-button vl-icon-btn-xs" aria-label="关闭">
+                <button type="button" className="vl-icon-button vl-icon-btn-xs" title="关闭" aria-label="关闭">
                   <X size={14} />
                 </button>
               </Dialog.Close>
@@ -464,7 +465,7 @@ export function PluginsWorkbenchDialogs({
             <div className="vl-mp-dialog-head">
               <Dialog.Title>登记本机 CLI 工具插件</Dialog.Title>
               <Dialog.Close asChild>
-                <button type="button" className="vl-icon-button vl-icon-btn-xs" aria-label="关闭">
+                <button type="button" className="vl-icon-button vl-icon-btn-xs" title="关闭" aria-label="关闭">
                   <X size={14} />
                 </button>
               </Dialog.Close>

@@ -318,6 +318,7 @@ export function AttachmentImageLightbox({
       <button
         type="button"
         className="vl-lightbox-close"
+        title="关闭原图预览"
         aria-label="关闭原图预览"
         onClick={(e) => {
           e.stopPropagation();
@@ -418,6 +419,7 @@ export function ComposerAttachmentRail({
           <button
             type="button"
             className="vl-att-arrow is-left"
+            title="向左滚动附件"
             aria-label="向左滚动附件"
             onClick={() => page(-1)}
           >
@@ -448,6 +450,7 @@ export function ComposerAttachmentRail({
                   <button
                     type="button"
                     className="vl-att-remove"
+                    title={`移除图片 ${att.name}`}
                     aria-label={`移除图片 ${att.name}`}
                     onClick={() => onRemove(att.id)}
                   >
@@ -477,6 +480,7 @@ export function ComposerAttachmentRail({
                 <button
                   type="button"
                   className="vl-att-remove"
+                  title={`移除文件 ${att.name}`}
                   aria-label={`移除文件 ${att.name}`}
                   onClick={() => onRemove(att.id)}
                 >
@@ -490,6 +494,7 @@ export function ComposerAttachmentRail({
           <button
             type="button"
             className="vl-att-arrow is-right"
+            title="向右滚动附件"
             aria-label="向右滚动附件"
             onClick={() => page(1)}
           >

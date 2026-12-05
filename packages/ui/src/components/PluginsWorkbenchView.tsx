@@ -641,6 +641,7 @@ export function PluginsWorkbenchView({
           <span>{notice.text}</span>
           <button
             type="button"
+            title="关闭提示"
             aria-label="关闭提示"
             className="vl-input-clear"
             onClick={() => setNotice(null)}

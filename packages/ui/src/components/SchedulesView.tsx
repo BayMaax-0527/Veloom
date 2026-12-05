@@ -200,7 +200,7 @@ function ScheduleWorkspace({
     <section className="space-page vl-management-page schedule-page" aria-label="定时任务工作区">
       {feedback && <div className={feedback.error ? "schedule-alert schedule-error" : "schedule-alert"} role={feedback.error ? "alert" : "status"}>
         <span>{feedback.message}</span>
-        <button type="button" className="icon-btn-sm" aria-label="关闭提示" onClick={() => setFeedback(null)}><X size={13} /></button>
+        <button type="button" className="icon-btn-sm" title="关闭提示" aria-label="关闭提示" onClick={() => setFeedback(null)}><X size={13} /></button>
       </div>}
       <div className="schedule-shell" data-panel={hasPanel || undefined} onKeyDown={(event) => {
         if (hasPanel && event.key === "Escape" && !event.defaultPrevented && !(event.target instanceof HTMLSelectElement)) closePanel();
@@ -243,6 +243,7 @@ function ScheduleWorkspace({
                   <button
                     type="button"
                     className="vl-capsule-search-clear"
+                    title="清空搜索"
                     aria-label="清空搜索"
                     onClick={() => setSearch("")}
                   >
@@ -311,7 +312,7 @@ function ScheduleWorkspace({
                         onClick={(event) => { opener.current = event.currentTarget; void taskAction(task, running ? "stop" : "run"); }}>{running ? <Square size={13} /> : <Play size={14} />}</button>
                       <button type="button" className="icon-btn-sm" title="运行记录" aria-label={`查看 ${task.name} 的运行记录`}
                         onClick={(event) => openPanel({ kind: "task", id: task.id, tab: "runs" }, event.currentTarget)}><History size={15} /></button>
-                      <Switch.Root className="switch-root" checked={task.enabled} disabled={busy} aria-label={`启用 ${task.name}`} onCheckedChange={() => void taskAction(task, "toggle")}><Switch.Thumb className="switch-thumb" /></Switch.Root>
+                      <Switch.Root className="switch-root" checked={task.enabled} disabled={busy} title={task.enabled ? `暂停 ${task.name}` : `启用 ${task.name}`} aria-label={`启用 ${task.name}`} onCheckedChange={() => void taskAction(task, "toggle")}><Switch.Thumb className="switch-thumb" /></Switch.Root>
                     </div>
                   </li>;
                 })}

@@ -220,7 +220,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
         >
           <div className="mm-note-pop-head">
             <span>节点批注</span>
-            <button type="button" className="icon-btn-sm" onClick={api.closeNote}>
+            <button type="button" className="icon-btn-sm" title="关闭批注" aria-label="关闭批注" onClick={api.closeNote}>
               <X size={12} />
             </button>
           </div>
