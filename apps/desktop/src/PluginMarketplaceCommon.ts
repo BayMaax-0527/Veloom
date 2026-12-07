@@ -333,7 +333,10 @@ export function resolveRegistryIconUrls(srv: Record<string, unknown>, remoteUrl?
   if (directIcon && isSafeRemoteOrDataIcon(directIcon)) candidates.push(directIcon);
 
   const repo = srv.repository as { url?: string } | undefined;
-  const websiteUrl = cleanText(srv.websiteUrl);
+  const srvMeta = srv._meta as Record<string, unknown> | undefined;
+  const ghMeta = (srvMeta?.["io.modelcontextprotocol.registry/publisher-provided"] as Record<string, unknown> | undefined)
+    ?.github as Record<string, unknown> | undefined;
+  const websiteUrl = cleanText(srv.websiteUrl) || cleanText(ghMeta?.homepageUrl);
   const repoUrl = cleanText(repo?.url);
   const rawName = cleanText(srv.name);
 
@@ -351,7 +354,15 @@ export function resolveRegistryIconUrls(srv: Record<string, unknown>, remoteUrl?
     }
   }
 
-  // 3) GitHub repository organization/owner crisp 128px avatar
+  // 3) GitHub publisher avatar / organization 128px avatar (skip wide opengraph banners)
+  const preferredImg = cleanText(ghMeta?.preferredImage);
+  if (preferredImg && isSafeRemoteOrDataIcon(preferredImg) && !/opengraph\.githubassets\.com/i.test(preferredImg)) {
+    candidates.push(preferredImg);
+  }
+  const ownerAvatar = cleanText(ghMeta?.ownerAvatarUrl);
+  if (ownerAvatar && isSafeRemoteOrDataIcon(ownerAvatar)) {
+    candidates.push(ownerAvatar);
+  }
   for (const owner of ghOwners) {
     candidates.push(`https://github.com/${encodeURIComponent(owner)}.png?size=128`);
   }

@@ -10,256 +10,14 @@ import {
   marketplaceMcpInstallKey,
   marketplaceMcpMatches,
 } from "./PluginMarketplaceCommon.js";
+import {
+  CURATED_OPEN_MCP_CATALOG,
+  OFFICIAL_REPO_TO_CURATED_ID,
+  type CuratedPluginSeed,
+} from "./PluginMarketplaceCuratedData.js";
+import { extractGithubRepoSlug } from "./PluginMarketplaceOfficialSources.js";
 
-/**
- * Curated open-standard official Remote MCP catalog.
- * Used as instant warm baseline + offline fallback when registry.modelcontextprotocol.io
- * cannot be reached (e.g., before proxy setup). Live registry items cleanly supersede/merge with these.
- */
-export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<
-  Omit<MarketplacePluginItem, "installed" | "sourceId" | "sourceName" | "sourceKind">
-> = [
-  {
-    id: "mcp:github",
-    name: "github",
-    displayName: "GitHub",
-    shortDescription: "检索与管理仓库、Issues、PR、代码审查与提交动态",
-    longDescription:
-      "GitHub 官方 Remote MCP 服务，支持检索仓库、阅读与创建 Issues/PR、分析代码变更并接入 Veloom 脉络巡检与草稿回发。",
-    developer: "GitHub",
-    category: "开发与代码",
-    engineScope: "all",
-    capabilities: ["mcp"],
-    capabilityLabels: ["Read", "Write", "Remote MCP"],
-    brandColor: "#1F2328",
-    logoUrl: "https://github.githubassets.com/favicons/favicon.svg",
-    logoFallbacks: [
-      "https://github.com/github.png?size=128",
-      "https://icons.duckduckgo.com/ip3/github.com.ico",
-    ],
-    homepageUrl: "https://github.com/github/github-mcp-server",
-    defaultPrompts: ["汇总我本周需要审阅的 Pull Requests", "帮我起草这个 Issue 的回复草稿"],
-    installSpec: {
-      kind: "mcp_http",
-      url: "https://api.githubcopilot.com/mcp/",
-      authRequired: true,
-      serverName: "GitHub",
-    },
-    featured: true,
-  },
-  {
-    id: "mcp:notion",
-    name: "notion",
-    displayName: "Notion",
-    shortDescription: "读取、搜索并整理 Notion 文档、数据库与项目知识库",
-    longDescription:
-      "Notion 官方 Remote MCP 服务，通过标准 OAuth 2.1 授权后即可跨引擎检索页面与数据库，并配合 Veloom 脉络沉淀与文档草稿修订。",
-    developer: "Notion",
-    category: "知识与文档",
-    engineScope: "all",
-    capabilities: ["mcp"],
-    capabilityLabels: ["Read", "Write", "OAuth 2.1"],
-    brandColor: "#191919",
-    logoUrl: "https://www.google.com/s2/favicons?domain=notion.so&sz=128",
-    homepageUrl: "https://developers.notion.com/docs/mcp",
-    defaultPrompts: ["检索 Notion 中关于本季度路线图的最新结论", "把刚才的讨论整理成 Notion 会议纪要草稿"],
-    installSpec: {
-      kind: "mcp_http",
-      url: "https://mcp.notion.com/mcp",
-      authRequired: true,
-      serverName: "Notion",
-    },
-    featured: true,
-  },
-  {
-    id: "mcp:linear",
-    name: "linear",
-    displayName: "Linear",
-    shortDescription: "跟踪研发任务、迭代进度、阻塞项并起草状态更新",
-    longDescription:
-      "Linear 官方 Remote MCP 服务，支持标准 OAuth 2.1 登录，用于巡检分配给你的 Issues、梳理依赖阻塞并预制评论或项目更新草稿。",
-    developer: "Linear",
-    category: "协作与办公",
-    engineScope: "all",
-    capabilities: ["mcp"],
-    capabilityLabels: ["Read", "Write", "OAuth 2.1"],
-    brandColor: "#5E6AD2",
-    logoUrl: "https://www.google.com/s2/favicons?domain=linear.app&sz=128",
-    homepageUrl: "https://linear.app/docs/mcp",
-    defaultPrompts: ["梳理我负责的高优先级阻塞任务", "根据进展起草本周迭代同步草稿"],
-    installSpec: {
-      kind: "mcp_http",
-      url: "https://mcp.linear.app/mcp",
-      authRequired: true,
-      serverName: "Linear",
-    },
-    featured: true,
-  },
-  {
-    id: "mcp:figma",
-    name: "figma",
-    displayName: "Figma",
-    shortDescription: "读取设计稿结构、组件变量、标注评论与设计上下文",
-    longDescription:
-      "Figma 官方 Remote MCP 服务，直接把画布节点、样式变量与评审评论引入对话与本地开发任务。",
-    developer: "Figma",
-    category: "设计与媒体",
-    engineScope: "all",
-    capabilities: ["mcp"],
-    capabilityLabels: ["Read", "Interactive", "OAuth 2.1"],
-    brandColor: "#A259FF",
-    logoUrl: "https://www.google.com/s2/favicons?domain=figma.com&sz=128",
-    homepageUrl: "https://help.figma.com/hc/en-us/articles/32132100833559",
-    defaultPrompts: ["提取这份 Figma 设计稿的配色与间距规范", "汇总设计稿中的未解决评论"],
-    installSpec: {
-      kind: "mcp_http",
-      url: "https://mcp.figma.com/mcp",
-      authRequired: true,
-      serverName: "Figma",
-    },
-    featured: true,
-  },
-  {
-    id: "mcp:atlassian",
-    name: "atlassian",
-    displayName: "Atlassian (Jira & Confluence)",
-    shortDescription: "跨引擎检索 Jira 工单与 Confluence 文档并起草跟进",
-    longDescription:
-      "Atlassian 官方 Remote MCP 服务，支持标准 OAuth 2.1 授权访问 Jira 与 Confluence，适合巡检工单变更与编写评审回复。",
-    developer: "Atlassian",
-    category: "协作与办公",
-    engineScope: "all",
-    capabilities: ["mcp"],
-    capabilityLabels: ["Read", "Write", "OAuth 2.1"],
-    brandColor: "#0052CC",
-    logoUrl: "https://www.google.com/s2/favicons?domain=atlassian.com&sz=128",
-    homepageUrl: "https://support.atlassian.com/rovo/docs/getting-started-with-the-atlassian-remote-mcp-server/",
-    defaultPrompts: ["汇总 Jira 中分配给我的待处理工单", "对照 Confluence 架构文档核对当前需求差异"],
-    installSpec: {
-      kind: "mcp_http",
-      url: "https://mcp.atlassian.com/v1/mcp",
-      authRequired: true,
-      serverName: "Atlassian",
-    },
-    featured: true,
-  },
-  {
-    id: "mcp:cloudflare",
-    name: "cloudflare",
-    displayName: "Cloudflare Docs",
-    shortDescription: "免登录直连 Cloudflare 官方文档检索与架构参考",
-    longDescription:
-      "Cloudflare 官方公开 Remote MCP 文档服务，开箱即用无需登录，随时检索 Workers、R2、D1 与网络配置文档。",
-    developer: "Cloudflare",
-    category: "云服务与运维",
-    engineScope: "all",
-    capabilities: ["mcp"],
-    capabilityLabels: ["Read", "Remote MCP"],
-    brandColor: "#F38020",
-    logoUrl: "https://www.google.com/s2/favicons?domain=cloudflare.com&sz=128",
-    homepageUrl: "https://developers.cloudflare.com/agents/model-context-protocol/",
-    defaultPrompts: ["查询 Cloudflare Workers 定时触发器的最新配置写法"],
-    installSpec: {
-      kind: "mcp_http",
-      url: "https://docs.mcp.cloudflare.com/mcp",
-      authRequired: false,
-      serverName: "Cloudflare Docs",
-    },
-    featured: true,
-  },
-  {
-    id: "mcp:context7",
-    name: "context7",
-    displayName: "Context7",
-    shortDescription: "实时检索主流开源库最新官方文档与精准 API 示例",
-    longDescription:
-      "Context7 Remote MCP 服务，按库名与版本实时拉取最新文档片段，避免模型使用过时 API。",
-    developer: "Upstash",
-    category: "知识与文档",
-    engineScope: "all",
-    capabilities: ["mcp"],
-    capabilityLabels: ["Read", "Remote MCP"],
-    brandColor: "#10B981",
-    logoUrl: "https://www.google.com/s2/favicons?domain=context7.com&sz=128",
-    homepageUrl: "https://context7.com",
-    defaultPrompts: ["查阅 Electron 35 WebContents 下载事件的官方最新用法"],
-    installSpec: {
-      kind: "mcp_http",
-      url: "https://mcp.context7.com/mcp",
-      authRequired: false,
-      serverName: "Context7",
-    },
-    featured: true,
-  },
-  {
-    id: "mcp:sentry",
-    name: "sentry",
-    displayName: "Sentry",
-    shortDescription: "巡检线上异常堆栈、定位根因并起草修复方案",
-    longDescription:
-      "Sentry 官方 Remote MCP 服务，通过标准 OAuth 2.1 连接错误监控项目，帮助快速分析线上报错趋势。",
-    developer: "Sentry",
-    category: "云服务与运维",
-    engineScope: "all",
-    capabilities: ["mcp"],
-    capabilityLabels: ["Read", "OAuth 2.1"],
-    brandColor: "#362D59",
-    logoUrl: "https://www.google.com/s2/favicons?domain=sentry.io&sz=128",
-    homepageUrl: "https://docs.sentry.io/product/sentry-mcp/",
-    defaultPrompts: ["列出最近 24 小时新增的高频异常并给出排查建议"],
-    installSpec: {
-      kind: "mcp_http",
-      url: "https://mcp.sentry.dev/mcp",
-      authRequired: true,
-      serverName: "Sentry",
-    },
-    featured: false,
-  },
-  {
-    id: "mcp:stripe",
-    name: "stripe",
-    displayName: "Stripe",
-    shortDescription: "查询支付文档、账单对象与集成接口定义",
-    longDescription: "Stripe 官方 Remote MCP 服务，支持标准 OAuth 2.1 授权查询与调试 Stripe 集成。",
-    developer: "Stripe",
-    category: "数据与数据库",
-    engineScope: "all",
-    capabilities: ["mcp"],
-    capabilityLabels: ["Read", "OAuth 2.1"],
-    brandColor: "#635BFF",
-    logoUrl: "https://www.google.com/s2/favicons?domain=stripe.com&sz=128",
-    homepageUrl: "https://docs.stripe.com/mcp",
-    installSpec: {
-      kind: "mcp_http",
-      url: "https://mcp.stripe.com",
-      authRequired: true,
-      serverName: "Stripe",
-    },
-    featured: false,
-  },
-  {
-    id: "mcp:canva",
-    name: "canva",
-    displayName: "Canva",
-    shortDescription: "检索、审阅与整理 Canva 设计稿与演示素材",
-    longDescription: "Canva 官方 Remote MCP 服务，通过标准 OAuth 2.1 授权后跨引擎协作处理演示与视觉稿。",
-    developer: "Canva",
-    category: "设计与媒体",
-    engineScope: "all",
-    capabilities: ["mcp"],
-    capabilityLabels: ["Read", "Write", "OAuth 2.1"],
-    brandColor: "#00C4CC",
-    logoUrl: "https://www.google.com/s2/favicons?domain=canva.com&sz=128",
-    homepageUrl: "https://www.canva.dev/docs/connect/",
-    installSpec: {
-      kind: "mcp_http",
-      url: "https://mcp.canva.com/mcp",
-      authRequired: true,
-      serverName: "Canva",
-    },
-    featured: false,
-  },
-];
+export { CURATED_OPEN_MCP_CATALOG, type CuratedPluginSeed };
 
 export const OPEN_MCP_CATEGORY_ORDER = [
   "知识与文档",
@@ -274,61 +32,71 @@ export const OPEN_MCP_CATEGORY_ORDER = [
 
 const CATEGORY_RULES: ReadonlyArray<{ category: (typeof OPEN_MCP_CATEGORY_ORDER)[number]; pattern: RegExp }> = [
   {
-    category: "协作与办公",
-    pattern:
-      /\b(slack|teams|discord|email|gmail|outlook|mail|calendar|jira|linear|asana|trello|clickup|todo|task|issue|ticket|meeting|crm|hubspot|salesforce|zendesk|intercom|feishu|lark|dingtalk|whatsapp|telegram|messaging|workspace|office|hr|recruiting)\b/i,
-  },
-  {
     category: "知识与文档",
     pattern:
-      /\b(docs?|documentation|wiki|notion|confluence|obsidian|memory|knowledge|notes?|notebook|pdf|markdown|manual|guide|reference|rag|context|library|book|readwise|zotero|paper|research|study)\b/i,
+      /\b(docs?|documentation|wiki|notion|confluence|obsidian|memory|knowledge|notes?|notebook|pdf|markdown|markitdown|manual|guide|reference|rag|context7?|library|book|readwise|zotero|paper|research|study|drive|dropbox|granola)\b/i,
   },
   {
     category: "开发与代码",
     pattern:
-      /\b(github|gitlab|bitbucket|git|code|coding|repo|repository|ide|editor|sdk|api|graphql|openapi|swagger|debug|test|testing|playwright|puppeteer|browser|chrome|devtools|terminal|shell|cli|npm|pypi|typescript|python|rust|java|go|swift|xcode|android|ios|frontend|backend|refactor|lint|ci|cd|developer)\b/i,
-  },
-  {
-    category: "数据与数据库",
-    pattern:
-      /\b(sql|postgres|postgresql|mysql|sqlite|mongodb|mongo|redis|clickhouse|supabase|snowflake|bigquery|duckdb|database|db|analytics|bi|metric|chart|graph|dashboard|spreadsheet|excel|sheet|csv|finance|financial|stock|crypto|trading|stripe|payment|billing|invoice|accounting|erp)\b/i,
-  },
-  {
-    category: "云服务与运维",
-    pattern:
-      /\b(cloud|cloudflare|aws|gcp|azure|vercel|netlify|heroku|fly\.io|railway|docker|kubernetes|k8s|terraform|ansible|sentry|datadog|grafana|prometheus|opentelemetry|log|logging|monitor|monitoring|observability|alert|incident|deploy|deployment|infra|infrastructure|devops|security|auth|oauth|iam|vault|dns|cdn|server)\b/i,
+      /\b(github|gitlab|bitbucket|git|code|coding|repo|repository|ide|editor|sdk|api|graphql|openapi|swagger|debug|test|testing|playwright|puppeteer|browser|chrome|devtools|terminal|shell|cli|npm|pypi|typescript|python|rust|java|go|swift|xcode|android|ios|frontend|backend|refactor|lint|ci|cd|developer|serena)\b/i,
   },
   {
     category: "搜索与联网",
     pattern:
-      /\b(search|web|scrape|scraping|crawler?|fetch|http|rss|news|exa|tavily|brave|perplexity|google|bing|arxiv|scholar|maps?|geo|location|weather|flight|hotel|travel)\b/i,
+      /\b(search|web|scrape|scraping|crawler?|fetch|http|rss|news|exa|tavily|brave|perplexity|google|bing|arxiv|scholar|consensus|firecrawl|apify|skyvern|searxng|mapbox|maps?|geo|location|weather|flight|hotel|travel)\b/i,
+  },
+  {
+    category: "云服务与运维",
+    pattern:
+      /\b(cloud|cloudflare|aws|gcp|azure|vercel|netlify|heroku|fly\.io|railway|docker|kubernetes|k8s|terraform|terravision|ansible|sentry|datadog|netdata|pagerduty|grafana|prometheus|opentelemetry|log|logging|monitor|monitoring|observability|alert|incident|deploy|deployment|infra|infrastructure|devops|security|crowdstrike|auth|oauth|iam|vault|dns|cdn|server|firebase)\b/i,
+  },
+  {
+    category: "数据与数据库",
+    pattern:
+      /\b(sql|postgres|postgresql|mysql|sqlite|mongodb|mongo|redis|clickhouse|supabase|snowflake|bigquery|duckdb|neon|prisma|database|db|analytics|posthog|airtable|bi|metric|chart|graph|dashboard|spreadsheet|excel|sheet|csv|finance|financial|stock|crypto|trading|stripe|payment|billing|invoice|accounting|erp|shopify|fabric|dataverse)\b/i,
+  },
+  {
+    category: "协作与办公",
+    pattern:
+      /\b(slack|teams|discord|email|gmail|outlook|mail|calendar|jira|linear|asana|trello|clickup|monday|zoom|justcall|telephony|todo|task|issue|ticket|meeting|crm|hubspot|salesforce|zendesk|intercom|feishu|lark|dingtalk|whatsapp|telegram|messaging|workspace|office|hr|recruiting)\b/i,
   },
   {
     category: "设计与媒体",
     pattern:
-      /\b(figma|canva|design|ui|ux|image|photo|picture|video|movie|audio|voice|tts|speech|music|podcast|3d|blender|svg|canvas|draw|diagram|mermaid|youtube|spotify|media|creative)\b/i,
+      /\b(figma|canva|design|ui|ux|image|photo|picture|video|movie|audio|voice|tts|speech|music|podcast|3d|blender|svg|canvas|draw|drawio|diagram|mermaid|youtube|spotify|media|creative|higgsfield)\b/i,
   },
 ];
 
 export function classifyMcpServerCategory(srv: Record<string, unknown>, rawName: string, description: string): string {
-  // Publisher-provided categories and tags take precedence over name and prose.
+  // Explicit publisher categories/tags take precedence; product name beats broad GitHub topics & prose.
   const meta = srv._meta as Record<string, unknown> | undefined;
   const pubMeta = (meta?.["io.modelcontextprotocol.registry/publisher-provided"] ??
     meta?.publisher ??
     meta) as Record<string, unknown> | undefined;
-  const pubHints = [
+  const ghMeta = pubMeta?.github as Record<string, unknown> | undefined;
+  const explicitPubHints = [
     cleanText(pubMeta?.category),
     ...(Array.isArray(pubMeta?.tags) ? pubMeta.tags.map((t) => cleanText(t)) : []),
     ...(Array.isArray(pubMeta?.categories) ? pubMeta.categories.map((t) => cleanText(t)) : []),
   ]
     .filter(Boolean)
     .join(" ");
+  const ghTopics = Array.isArray(ghMeta?.topics)
+    ? ghMeta.topics.map((t) => cleanText(t)).filter(Boolean).join(" ")
+    : "";
 
-  // Product names and publisher hints carry more information than hosting namespaces
-  // and words such as "GitHub", "API", and "MCP server" in generic descriptions.
   const name = rawName.split("/").at(-1) ?? rawName;
   const normalize = (text: string) => text.replace(/[_-]/g, " ").replace(/\b(?:mcp|server|api)\b/gi, " ");
-  for (const text of [pubHints, cleanText(srv.title), name, description]) {
+  for (const text of [
+    explicitPubHints,
+    cleanText(srv.title),
+    cleanText(ghMeta?.displayName),
+    name,
+    ghTopics,
+    description,
+  ]) {
+    if (!text) continue;
     const direct = OPEN_MCP_CATEGORY_ORDER.find((category) => text.includes(category));
     if (direct) return direct;
     const rule = CATEGORY_RULES.find(({ pattern }) => pattern.test(normalize(text)));
@@ -338,7 +106,7 @@ export function classifyMcpServerCategory(srv: Record<string, unknown>, rawName:
 }
 
 const POPULAR_BRAND_PATTERN =
-  /\b(github|notion|linear|figma|atlassian|jira|confluence|cloudflare|context7|sentry|stripe|canva|slack|gmail|google[-_ ]?(?:drive|calendar|docs|sheets|maps)|outlook|teams|todoist|asana|trello|clickup|airtable|firecrawl|exa|tavily|brave|perplexity|playwright|puppeteer|chrome|postgres|postgresql|supabase|mongodb|redis|snowflake|bigquery|vercel|netlify|docker|kubernetes|datadog|aws|adobe|hubspot|salesforce|zendesk|dropbox|box|zoom|granola|plaud|obsidian|raycast|shopify)\b/i;
+  /\b(github|notion|linear|figma|atlassian|jira|confluence|cloudflare|context7|sentry|stripe|canva|slack|gmail|google[-_ ]?(?:drive|calendar|docs|sheets|maps)|outlook|teams|todoist|asana|trello|clickup|monday|airtable|firecrawl|exa|tavily|brave|perplexity|playwright|puppeteer|chrome|devtools|markitdown|netdata|serena|skyvern|apify|postgres|postgresql|supabase|mongodb|redis|snowflake|bigquery|neon|prisma|vercel|netlify|docker|kubernetes|datadog|posthog|aws|firebase|terraform|gitlab|adobe|hubspot|salesforce|zendesk|intercom|dropbox|box|zoom|granola|plaud|obsidian|raycast|shopify|consensus)\b/i;
 
 export function computePluginPopularityScore(item: {
   name: string;
@@ -352,19 +120,33 @@ export function computePluginPopularityScore(item: {
   homepageUrl?: string;
   isRemoteMcp?: boolean;
   developer?: string;
+  githubStars?: number;
+  isOfficialOrg?: boolean;
+  benchmarkAligned?: boolean;
 }): number {
   let score = 0;
-  if (item.featured) score += 120;
+  const hasStars = typeof item.githubStars === "number" && item.githubStars > 0;
+  // Silent GitHub popularity heat (log-scaled so stars cleanly drive ordering without rendering numbers in UI)
+  if (hasStars) {
+    score += Math.round(Math.log10((item.githubStars ?? 0) + 1) * 42);
+  }
+  if (item.isOfficialOrg) score += 18;
+  // Official first-party hosted SaaS Remote MCPs don't always expose a public star-heavy repo;
+  // give benchmark-aligned hosted Remote MCPs fair parity alongside GitHub OSS servers.
+  if (item.benchmarkAligned) {
+    score += !hasStars && item.isRemoteMcp ? 130 : 65;
+  }
+  if (item.featured) score += 90;
   if (item.installed) score += 35;
-  if (item.hasExplicitIcon) score += 28;
-  else if (item.logoUrl) score += 12;
+  if (item.hasExplicitIcon) score += 24;
+  else if (item.logoUrl) score += 10;
   if (item.isRemoteMcp) score += 22;
   if (item.homepageUrl) score += 10;
   if (item.shortDescription.length >= 36 && !item.shortDescription.endsWith("官方注册 MCP 服务")) score += 10;
   if (item.category !== "其他工具") score += 20;
   const hay = `${item.name} ${item.displayName} ${item.developer ?? ""}`;
   if (POPULAR_BRAND_PATTERN.test(hay)) score += 45;
-  if (/^(?:com|dev|ai|io\.modelcontextprotocol)\./i.test(item.name)) score += 16;
+  if (/^(?:com|dev|ai|io\.modelcontextprotocol)\./i.test(item.name)) score += 14;
   return score;
 }
 
@@ -392,32 +174,146 @@ export function mcpCategoryPriority(category: string): number {
   return idx >= 0 ? idx : OPEN_MCP_CATEGORY_ORDER.length;
 }
 
-const curatedEndpoints = new Map(
-  CURATED_OPEN_MCP_CATALOG.map((item) => [marketplaceMcpInstallKey(item.installSpec), item])
+const curatedById = new Map<string, CuratedPluginSeed>(
+  CURATED_OPEN_MCP_CATALOG.map((item) => [item.id, item])
 );
+
+const curatedByEndpoint = new Map<string, CuratedPluginSeed>();
+const curatedByOfficialHost = new Map<string, CuratedPluginSeed>();
+
+function officialRemoteHostKey(spec: MarketplacePluginItem["installSpec"]): string | null {
+  if (spec.kind !== "mcp_http") return null;
+  if (spec.headers && Object.keys(spec.headers).length > 0) return null;
+  try {
+    const parsed = new URL(spec.url);
+    const host = parsed.hostname.toLowerCase();
+    // Only collapse verified vendor `mcp.<brand>.*` or Google `<app>mcp.googleapis.com` endpoints
+    // when no custom headers are present, keeping arbitrary third-party paths case-sensitively distinct.
+    if (host.startsWith("mcp.") || /^[a-z]+mcp\.googleapis\.com$/i.test(host) || host === "api.githubcopilot.com") {
+      return `official-host:${host}`;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+for (const seed of CURATED_OPEN_MCP_CATALOG) {
+  const exact = marketplaceMcpInstallKey(seed.installSpec);
+  if (exact) curatedByEndpoint.set(exact, seed);
+  const hostKey = officialRemoteHostKey(seed.installSpec);
+  if (hostKey && !curatedByOfficialHost.has(hostKey)) curatedByOfficialHost.set(hostKey, seed);
+}
+
+function findCuratedSeed(item: MarketplacePluginItem): CuratedPluginSeed | undefined {
+  const byId = curatedById.get(item.id);
+  if (byId) return byId;
+
+  const exactKey = marketplaceMcpInstallKey(item.installSpec);
+  if (exactKey) {
+    const byExact = curatedByEndpoint.get(exactKey);
+    if (byExact) return byExact;
+  }
+
+  const hostKey = officialRemoteHostKey(item.installSpec);
+  if (hostKey) {
+    const byHost = curatedByOfficialHost.get(hostKey);
+    if (byHost) return byHost;
+  }
+
+  const repoSlug =
+    extractGithubRepoSlug(item.homepageUrl) ??
+    (/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(item.name) ? item.name.toLowerCase() : null);
+  if (repoSlug && OFFICIAL_REPO_TO_CURATED_ID[repoSlug]) {
+    return curatedById.get(OFFICIAL_REPO_TO_CURATED_ID[repoSlug]);
+  }
+  return undefined;
+}
+
+function dedupeBucketKey(item: MarketplacePluginItem, curated?: CuratedPluginSeed): string {
+  if (curated) return `curated:${curated.id}`;
+  const hostKey = officialRemoteHostKey(item.installSpec);
+  if (hostKey) return hostKey;
+  const exact = marketplaceMcpInstallKey(item.installSpec);
+  if (exact) return `install:${exact}`;
+  const repoSlug = extractGithubRepoSlug(item.homepageUrl);
+  if (repoSlug) return `repo:${repoSlug}`;
+  return `item:${item.id}`;
+}
+
+function installSpecPriority(spec: MarketplacePluginItem["installSpec"]): number {
+  if (spec.kind === "mcp_http") return 3;
+  if (spec.kind === "mcp_stdio") return 2;
+  if (spec.kind === "local_dir") return 1;
+  return 0;
+}
+
+function mergeTwoItems(prev: MarketplacePluginItem, next: MarketplacePluginItem): MarketplacePluginItem {
+  const prevSpecRank = installSpecPriority(prev.installSpec);
+  const nextSpecRank = installSpecPriority(next.installSpec);
+  const primary = prevSpecRank >= nextSpecRank ? prev : next;
+  const secondary = primary === prev ? next : prev;
+  const bestScore = Math.max(prev.popularityScore ?? 0, next.popularityScore ?? 0);
+
+  return {
+    ...secondary,
+    ...primary,
+    shortDescription: primary.shortDescription || secondary.shortDescription,
+    longDescription: primary.longDescription || secondary.longDescription,
+    brandColor: primary.brandColor || secondary.brandColor,
+    defaultPrompts: primary.defaultPrompts?.length ? primary.defaultPrompts : secondary.defaultPrompts,
+    logoUrl: primary.logoUrl || secondary.logoUrl,
+    logoFallbacks: primary.logoFallbacks?.length ? primary.logoFallbacks : secondary.logoFallbacks,
+    homepageUrl: primary.homepageUrl || secondary.homepageUrl,
+    version: primary.version || secondary.version,
+    featured: Boolean(primary.featured || secondary.featured),
+    popularityScore: bestScore,
+  };
+}
 
 export function mergeRegistryItems(items: MarketplacePluginItem[]): MarketplacePluginItem[] {
   const seen = new Map<string, MarketplacePluginItem>();
-  for (const item of items) {
-    const identity = marketplaceMcpInstallKey(item.installSpec);
-    const curated = identity ? curatedEndpoints.get(identity) : undefined;
-    const merged =
-      curated && item.id !== curated.id
-        ? {
-            ...curated,
-            ...item,
-            id: curated.id,
-            featured: curated.featured,
-            defaultPrompts: curated.defaultPrompts,
-            brandColor: curated.brandColor,
-            installSpec:
-              curated.installSpec.kind === "mcp_http" && item.installSpec.kind === "mcp_http"
-                ? { ...curated.installSpec, ...item.installSpec }
-                : item.installSpec,
-            popularityScore: undefined,
-          }
-        : item;
-    seen.set(identity ?? item.id, ensurePopularityScore(merged));
+
+  for (const rawItem of items) {
+    const item = ensurePopularityScore(rawItem);
+    const curated = findCuratedSeed(item);
+    const bucketKey = dedupeBucketKey(item, curated);
+
+    let normalized: MarketplacePluginItem = item;
+    if (curated && item.id !== curated.id) {
+      const curatedScore = computePluginPopularityScore({
+        name: curated.name,
+        displayName: curated.displayName,
+        shortDescription: curated.shortDescription,
+        category: curated.category,
+        featured: curated.featured,
+        logoUrl: curated.logoUrl,
+        hasExplicitIcon: true,
+        homepageUrl: curated.homepageUrl,
+        isRemoteMcp: curated.installSpec.kind === "mcp_http",
+        developer: curated.developer,
+        benchmarkAligned: curated.benchmarkAligned,
+      });
+      // Prefer verified curated first-party Remote MCP & crisp Chinese metadata while absorbing live popularity & version
+      normalized = {
+        ...item,
+        ...curated,
+        sourceId: item.sourceId,
+        sourceName: item.sourceName,
+        sourceKind: item.sourceKind,
+        installed: item.installed,
+        version: item.version || curated.version,
+        installSpec: curated.installSpec,
+        popularityScore: Math.max(curatedScore, item.popularityScore ?? 0),
+      };
+    }
+
+    const existing = seen.get(bucketKey);
+    if (!existing) {
+      seen.set(bucketKey, normalized);
+    } else {
+      seen.set(bucketKey, mergeTwoItems(existing, normalized));
+    }
   }
   return [...seen.values()];
 }

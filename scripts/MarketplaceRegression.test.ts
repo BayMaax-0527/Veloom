@@ -82,7 +82,7 @@ test("marketplace source registry enforces built-in protection, deduplicates URL
       ["mcp-registry"],
       "Default marketplace must contain only Open MCP Registry; host CLIs are discovered for Installed sidebar"
     );
-    assert.ok(initial.some((s) => s.id === "mcp-registry" && s.builtin && !s.enabled), "saved settings must be loaded");
+    assert.ok(initial.some((s) => s.id === "mcp-registry" && s.name === "Veloom 插件库" && s.builtin && !s.enabled), "saved settings must be loaded and migrated to Veloom 插件库");
 
     const added = await store.addMarketplaceSource({
       name: "团队插件源",
@@ -147,7 +147,7 @@ test("aggregator merges Official MCP Registry, offline fallback, custom marketpl
 
     const fakeFetch: typeof fetch = async (input) => {
       const url = String(input);
-      if (url.includes("registry.modelcontextprotocol.io")) {
+      if (url.includes("api.mcp.github.com")) {
         return new Response(
           JSON.stringify({
             servers: [

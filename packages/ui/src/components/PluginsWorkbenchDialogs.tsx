@@ -220,7 +220,7 @@ export function PluginsWorkbenchDialogs({
               </Dialog.Close>
             </div>
             <Dialog.Description className="vl-mp-dialog-desc">
-              控制自动聚合的市场目录，并支持添加符合 OpenAI / Anthropic 标准的自定义 marketplace.json 源。
+              管理内置 Veloom 插件库，并支持添加符合标准格式的自定义 marketplace.json 市场源。
             </Dialog.Description>
 
             {notice?.kind === "error" && (

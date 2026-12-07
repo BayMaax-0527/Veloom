@@ -23,11 +23,17 @@ import {
   resolveMarketplaceLocalDirectory,
   resolveRegistryIconUrls,
 } from "./PluginMarketplaceCommon.js";
+import { isBlockedThirdPartyWrapper } from "./PluginMarketplaceCuratedData.js";
+import {
+  GITHUB_MCP_REGISTRY_URL,
+  LIVE_PUBLISHER_SIGNALS,
+  VELOOM_CATALOG_SOURCE_NAME,
+  extractGithubRegistryMeta,
+  isOfficialBenchmarkMatch,
+  type OfficialBenchmarkSnapshot,
+} from "./PluginMarketplaceOfficialSources.js";
 
-const MCP_REGISTRY_BASES = [
-  "https://registry.modelcontextprotocol.io/v0.1/servers",
-  "https://registry.modelcontextprotocol.io/v0/servers",
-];
+const MCP_REGISTRY_BASES = [GITHUB_MCP_REGISTRY_URL];
 
 type RegistryRow = Record<string, unknown>;
 
@@ -45,6 +51,7 @@ function registryInstallSpec(srv: RegistryRow, serverName: string): MarketplaceI
     }
     const headers: Record<string, string> = {};
     let needsInput = false;
+    let optionalBearerAuth = false;
     for (const header of records(remote.headers)) {
       const key = cleanText(header.name);
       const value = cleanText(header.value) || cleanText(header.default);
@@ -53,13 +60,22 @@ function registryInstallSpec(srv: RegistryRow, serverName: string): MarketplaceI
         break;
       }
       if (value && !header.isSecret && !/[{}]/.test(value)) headers[key] = value;
-      else if (header.isRequired || value || header.isSecret) needsInput = true;
+      else if (key.toLowerCase() === "authorization" && header.isRequired !== true && !/[{}]/.test(value)) {
+        // Optional Authorization / OAuth 2.1 header (e.g., GitHub & Context7 official remotes)
+        optionalBearerAuth = true;
+      } else if (header.isRequired || value || header.isSecret) needsInput = true;
     }
     if (needsInput) {
       reason = "该服务要求配置请求头或访问密钥，请参照发布者说明手动添加 MCP 服务。";
       continue;
     }
-    return { kind: "mcp_http", url, serverName, ...(Object.keys(headers).length ? { headers } : {}) };
+    return {
+      kind: "mcp_http",
+      url,
+      serverName,
+      ...(optionalBearerAuth ? { authRequired: false } : {}),
+      ...(Object.keys(headers).length ? { headers } : {}),
+    };
   }
   for (const pkg of records(srv.packages)) {
     const registry = cleanText(pkg.registryType) || cleanText(pkg.registry_name);
@@ -124,49 +140,72 @@ function registryInstallSpec(srv: RegistryRow, serverName: string): MarketplaceI
   return { kind: "manual", reason };
 }
 
-function parseOfficialMcpRegistryPayload(payload: unknown): {
+function parseOfficialMcpRegistryPayload(
+  payload: unknown,
+  benchmark?: OfficialBenchmarkSnapshot
+): {
   items: MarketplacePluginItem[];
   nextCursor: string | null;
 } {
-  if (!payload || typeof payload !== "object") throw new Error("MCP 市场响应缺少服务器目录");
+  if (!payload || typeof payload !== "object") throw new Error("插件目录响应缺少服务器列表");
   const rec = payload as {
     servers?: unknown[];
     metadata?: { nextCursor?: string; next_cursor?: string };
   };
   const nextCursor = cleanText(rec.metadata?.nextCursor) || cleanText(rec.metadata?.next_cursor) || null;
-  if (!Array.isArray(rec.servers) && !Array.isArray(payload)) throw new Error("MCP 市场响应缺少 servers 数组");
+  if (!Array.isArray(rec.servers) && !Array.isArray(payload)) throw new Error("插件目录响应缺少 servers 数组");
   const rows = Array.isArray(rec.servers) ? rec.servers : (payload as unknown[]);
   const items: MarketplacePluginItem[] = [];
   const seen = new Set<string>();
 
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
-    const envelope = row as { server?: Record<string, unknown> } & Record<string, unknown>;
+    const envelope = row as { server?: Record<string, unknown>; _meta?: unknown } & Record<string, unknown>;
     const srv = (envelope.server && typeof envelope.server === "object" ? envelope.server : envelope) as Record<
       string,
       unknown
     >;
     const rawName = cleanText(srv.name);
-    if (!rawName || seen.has(rawName)) continue;
+    if (!rawName || seen.has(rawName) || isBlockedThirdPartyWrapper(rawName)) continue;
 
+    const ghMeta = extractGithubRegistryMeta(srv, envelope._meta);
     const installSpec = registryInstallSpec(srv, rawName.split("/").at(-1) || rawName);
     seen.add(rawName);
     const shortName = rawName.split("/").pop() || rawName;
     const displayName =
       cleanText(srv.title) ||
+      ghMeta.displayName ||
       shortName
         .replace(/^mcp[-_]/i, "")
         .split(/[-_]+/)
         .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ""))
         .join(" ");
     const repo = srv.repository as { url?: string } | undefined;
+    const repoUrl = cleanText(repo?.url) || undefined;
     const remoteUrl = installSpec.kind === "mcp_http" ? installSpec.url : undefined;
-    const hasExplicitIcon = records(srv.icons).some((icon) => isSafeRemoteOrDataIcon(cleanText(icon.src)));
-    const { logoUrl, logoFallbacks } = resolveRegistryIconUrls(srv, remoteUrl);
+    const mergedSrv = envelope._meta && !srv._meta ? { ...srv, _meta: envelope._meta } : srv;
+    const hasExplicitIcon =
+      records(srv.icons).some((icon) => isSafeRemoteOrDataIcon(cleanText(icon.src))) ||
+      Boolean(ghMeta.preferredImage || ghMeta.ownerAvatarUrl);
+    const { logoUrl, logoFallbacks } = resolveRegistryIconUrls(mergedSrv, remoteUrl);
     const description = cleanText(srv.description) || `${displayName} 官方注册 MCP 服务`;
-    const category = classifyMcpServerCategory({ _meta: envelope._meta, ...srv }, rawName, description);
-    const developer = rawName.includes("/") ? rawName.split("/")[0] : "MCP Registry";
-    const homepageUrl = cleanText(srv.websiteUrl) || cleanText(repo?.url) || undefined;
+    const category = classifyMcpServerCategory(mergedSrv, rawName, description);
+    const developer =
+      ghMeta.nameWithOwner?.split("/")[0] ||
+      (rawName.includes("/") ? rawName.split("/")[0] : "MCP");
+    const homepageUrl = cleanText(srv.websiteUrl) || ghMeta.homepageUrl || repoUrl || undefined;
+    const benchmarkAligned = isOfficialBenchmarkMatch(
+      {
+        name: rawName,
+        displayName,
+        shortDescription: description,
+        homepageUrl,
+        remoteUrl,
+        repoUrl,
+        isOfficialOrg: ghMeta.isInOrganization,
+      },
+      benchmark
+    );
     const popularityScore = computePluginPopularityScore({
       name: rawName,
       displayName,
@@ -177,17 +216,21 @@ function parseOfficialMcpRegistryPayload(payload: unknown): {
       homepageUrl,
       isRemoteMcp: installSpec.kind === "mcp_http",
       developer,
+      githubStars: ghMeta.stargazerCount,
+      isOfficialOrg: ghMeta.isInOrganization,
+      benchmarkAligned,
     });
-    items.push({
+    const builtItem: MarketplacePluginItem = {
       id: `registry:${rawName}`,
       name: rawName,
       displayName,
       shortDescription: description,
+      longDescription: ghMeta.readmeExcerpt || (description.length > 60 ? description : undefined),
       version: cleanText(srv.version) || undefined,
       developer,
       category,
       sourceId: "mcp-registry",
-      sourceName: "开放市场 · MCP",
+      sourceName: VELOOM_CATALOG_SOURCE_NAME,
       sourceKind: "mcp_registry",
       engineScope: "all",
       capabilities: ["mcp"],
@@ -204,7 +247,12 @@ function parseOfficialMcpRegistryPayload(payload: unknown): {
       homepageUrl,
       popularityScore,
       installSpec,
+    };
+    LIVE_PUBLISHER_SIGNALS.set(builtItem, {
+      isOfficialOrg: ghMeta.isInOrganization === true,
+      repoUrl,
     });
+    items.push(builtItem);
   }
   return { items, nextCursor };
 }
@@ -214,6 +262,7 @@ async function fetchOfficialMcpRegistryPage(params: {
   query?: string;
   cursor?: string | null;
   limit?: number;
+  benchmark?: OfficialBenchmarkSnapshot;
 }): Promise<{ items: MarketplacePluginItem[]; nextCursor: string | null; error?: string }> {
   const q = cleanText(params.query);
   const limit = params.limit ?? 100;
@@ -233,12 +282,12 @@ async function fetchOfficialMcpRegistryPage(params: {
         continue;
       }
       const data = await readResponseJson(res);
-      return parseOfficialMcpRegistryPayload(data);
+      return parseOfficialMcpRegistryPayload(data, params.benchmark);
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
     }
   }
-  return { items: [], nextCursor: null, error: lastError || "连接 MCP 官方注册中心超时" };
+  return { items: [], nextCursor: null, error: lastError || "连接 Veloom 插件目录超时" };
 }
 
 export async function fetchOfficialMcpRegistry(params: {
@@ -246,6 +295,7 @@ export async function fetchOfficialMcpRegistry(params: {
   query?: string;
   cursor?: string | null;
   maxPages?: number;
+  benchmark?: OfficialBenchmarkSnapshot;
 }): Promise<{ items: MarketplacePluginItem[]; nextCursor: string | null; hasMore: boolean; error?: string }> {
   const maxPages = params.maxPages ?? (params.query?.trim() ? 1 : 2);
   const collected: MarketplacePluginItem[] = [];
@@ -262,6 +312,7 @@ export async function fetchOfficialMcpRegistry(params: {
       query: params.query,
       cursor,
       limit: 100,
+      benchmark: params.benchmark,
     });
     if (res.error && !successfulPages) {
       return { items: [], nextCursor: null, hasMore: false, error: res.error };
@@ -298,6 +349,7 @@ export async function loadMoreOfficialMcpRegistry(params: {
   installedPlugins: PluginManifest[];
   installedMcpServers: McpServerConfig[];
   fetchImpl: typeof fetch;
+  benchmark?: OfficialBenchmarkSnapshot;
 }): Promise<{
   ok: boolean;
   items: MarketplacePluginItem[];
@@ -310,6 +362,7 @@ export async function loadMoreOfficialMcpRegistry(params: {
     query: params.query,
     cursor: params.cursor,
     maxPages: 2,
+    benchmark: params.benchmark,
   });
   if (res.error && !res.nextCursor) {
     return { ok: false, items: [], nextCursor: params.cursor, hasMore: true, error: res.error };

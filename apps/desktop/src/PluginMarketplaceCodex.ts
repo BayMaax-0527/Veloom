@@ -333,7 +333,7 @@ export async function discoverCodexMarketplace(params: {
       ) {
         const reason =
           spec.marketplaceName === "openai-curated"
-            ? "该插件来自 OpenAI 公开精选目录（openai-curated）。本机 Codex CLI 暂未同步远端目录，请在 Codex App 中安装，或在「开放市场 · MCP」搜索全引擎通用版。"
+            ? "该插件来自 OpenAI 公开精选目录（openai-curated）。本机 Codex CLI 暂未同步远端目录，请在 Codex App 中安装，或在「Veloom 插件库」搜索全引擎通用版。"
             : `请先在 Codex 中注册「${spec.marketplaceName}」市场，再从该市场安装插件。`;
         basis = { ...basis, installSpec: { kind: "manual", reason } };
       }

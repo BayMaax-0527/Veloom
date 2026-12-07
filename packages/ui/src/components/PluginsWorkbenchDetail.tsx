@@ -155,7 +155,7 @@ export function PluginsWorkbenchDetail({
                 onClick={() => onSearchOpenMarket(item.displayName)}
               >
                 <Search size={14} />
-                <span>在开放市场查找通用版</span>
+                <span>在 Veloom 插件库查找通用版</span>
               </button>
               {item.homepageUrl && (
                 <button

@@ -507,7 +507,7 @@ export function PluginsWorkbenchCatalog({
             {loadingCatalog && !query && baseMarketItems.length === 0 ? (
               <div className="vl-mp-skeleton-stage" role="status" aria-label="正在加载插件目录">
                 <div className="vl-mp-skeleton-caption">
-                  正在同步开放注册中心与已装官方 CLI 插件目录…
+                  正在同步 Veloom 插件库目录…
                 </div>
                 <div className="vl-mp-skeleton-grid" aria-hidden="true">
                   {Array.from({ length: 6 }).map((_, idx) => (

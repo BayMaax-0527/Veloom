@@ -45,17 +45,33 @@ import {
   loadMoreOfficialMcpRegistry,
   parseCustomMarketplaceJson,
 } from "./PluginMarketplaceRegistry.js";
+import { isBlockedThirdPartyWrapper } from "./PluginMarketplaceCuratedData.js";
+import {
+  GITHUB_MCP_REGISTRY_URL,
+  LIVE_PUBLISHER_SIGNALS,
+  VELOOM_CATALOG_SOURCE_NAME,
+  extractGithubRegistryMeta,
+  isOfficialBenchmarkMatch,
+  loadOfficialBenchmarkSnapshot,
+} from "./PluginMarketplaceOfficialSources.js";
 
 export {
+  GITHUB_MCP_REGISTRY_URL,
   OPEN_MCP_CATEGORY_ORDER,
+  VELOOM_CATALOG_SOURCE_NAME,
   classifyMcpServerCategory,
   computePluginPopularityScore,
+  extractGithubRegistryMeta,
   fetchOfficialMcpRegistry,
+  isBlockedThirdPartyWrapper,
+  isOfficialBenchmarkMatch,
   isPluginCompatibleWithEngine,
   loadMoreOfficialMcpRegistry,
+  loadOfficialBenchmarkSnapshot,
   marketplaceMcpIdentity,
   marketplaceMcpInstallId,
   marketplaceMcpMatches,
+  mergeRegistryItems,
   normalizeMarketplaceSourceName,
   parseCustomMarketplaceJson,
   resolveMarketplaceLocalDirectory,
@@ -65,6 +81,7 @@ export {
 };
 
 const CACHE_TTL_MS = 15 * 60 * 1000;
+const CATALOG_CACHE_VERSION = 3;
 
 interface MarketplaceCacheFile {
   version?: number;
@@ -88,7 +105,7 @@ let lastRequestTime = 0;
 
 async function readCatalogCache(path: string): Promise<MarketplaceCacheFile> {
   const raw = await readJsonSafe<MarketplaceCacheFile>(path);
-  const result: MarketplaceCacheFile = { version: 2, updatedAt: "", bySource: Object.create(null) };
+  const result: MarketplaceCacheFile = { version: CATALOG_CACHE_VERSION, updatedAt: "", bySource: Object.create(null) };
   if (!raw?.bySource || typeof raw.bySource !== "object") return result;
   for (const [id, entry] of Object.entries(raw.bySource)) {
     if (!entry || !Array.isArray(entry.items) || !Number.isFinite(Date.parse(entry.fetchedAt))) continue;
@@ -107,14 +124,14 @@ async function readCatalogCache(path: string): Promise<MarketplaceCacheFile> {
     result.bySource[id] = {
       ...entry,
       items:
-        raw.version === 2
+        raw.version === CATALOG_CACHE_VERSION
           ? items
           : items.map((item) => ({
               ...displayOnly(item),
               installSpec: { kind: "manual", reason: "这是旧版缓存目录，请刷新市场后核对安装配置。" },
             })),
     };
-    if (raw.version !== 2) result.bySource[id].requestTime = 0;
+    if (raw.version !== CATALOG_CACHE_VERSION) result.bySource[id].requestTime = 0;
   }
   return result;
 }
@@ -192,25 +209,29 @@ export async function aggregateMarketplaceCatalog(params: {
       now - new Date(cached.fetchedAt).getTime() < CACHE_TTL_MS;
 
     if (src.kind === "mcp_registry") {
-      const curatedBaseline: MarketplacePluginItem[] = CURATED_OPEN_MCP_CATALOG.map((item) => ({
-        ...item,
-        sourceId: src.id,
-        sourceName: src.name,
-        sourceKind: "mcp_registry",
-        installed: false,
-        popularityScore: computePluginPopularityScore({
-          name: item.name,
-          displayName: item.displayName,
-          shortDescription: item.shortDescription,
-          category: item.category,
-          featured: item.featured,
-          logoUrl: item.logoUrl,
-          hasExplicitIcon: true,
-          homepageUrl: item.homepageUrl,
-          isRemoteMcp: item.installSpec.kind === "mcp_http",
-          developer: item.developer,
-        }),
-      }));
+      const curatedBaseline: MarketplacePluginItem[] = CURATED_OPEN_MCP_CATALOG.map((item) => {
+        const { benchmarkAligned, ...rest } = item;
+        return {
+          ...rest,
+          sourceId: src.id,
+          sourceName: src.name,
+          sourceKind: "mcp_registry",
+          installed: false,
+          popularityScore: computePluginPopularityScore({
+            name: rest.name,
+            displayName: rest.displayName,
+            shortDescription: rest.shortDescription,
+            category: rest.category,
+            featured: rest.featured,
+            logoUrl: rest.logoUrl,
+            hasExplicitIcon: true,
+            homepageUrl: rest.homepageUrl,
+            isRemoteMcp: rest.installSpec.kind === "mcp_http",
+            developer: rest.developer,
+            benchmarkAligned,
+          }),
+        };
+      });
 
       let liveItems: MarketplacePluginItem[] = [];
       let nextCursor: string | null = null;
@@ -218,6 +239,12 @@ export async function aggregateMarketplaceCatalog(params: {
       let error: string | undefined;
       let fromCache = false;
       let fetchedAt = new Date().toISOString();
+
+      const benchmarkPromise = loadOfficialBenchmarkSnapshot({
+        configDir: params.configDir,
+        fetchImpl: params.fetchImpl,
+        forceRefresh: params.forceRefresh,
+      });
 
       if (!q && cacheFresh) {
         liveItems = cached.items;
@@ -232,7 +259,7 @@ export async function aggregateMarketplaceCatalog(params: {
         hasMore = live.hasMore;
         error = live.error;
         if (!q && (!error || hasMore)) {
-          nextCacheBySource[src.id] = { fetchedAt, items: liveItems, nextCursor, hasMore };
+          nextCacheBySource[src.id] = { fetchedAt, sourceUrl: src.url, items: liveItems, nextCursor, hasMore };
         } else if (error && !hasMore && cached) {
           liveItems = q ? cached.items.filter((item) => matchesQuery(item, q)) : cached.items;
           nextCursor = q ? null : cached.nextCursor ?? null;
@@ -242,9 +269,56 @@ export async function aggregateMarketplaceCatalog(params: {
         }
       }
 
+      const benchmark = await benchmarkPromise;
+      const officialOpenMcpItems: MarketplacePluginItem[] = benchmark.openaiMcpItems
+        .map((item) => ({
+          ...item,
+          sourceId: src.id,
+          sourceName: src.name,
+          sourceKind: "mcp_registry" as const,
+          installed: false,
+          popularityScore: computePluginPopularityScore({
+            name: item.name,
+            displayName: item.displayName,
+            shortDescription: item.shortDescription,
+            category: item.category,
+            logoUrl: item.logoUrl,
+            hasExplicitIcon: Boolean(item.logoUrl),
+            homepageUrl: item.homepageUrl,
+            isRemoteMcp: item.installSpec.kind === "mcp_http",
+            developer: item.developer,
+            benchmarkAligned: true,
+          }),
+        }))
+        .filter((item) => matchesQuery(item, q));
+
+      const boostedLiveItems = liveItems.map((item) => {
+        const remoteUrl = item.installSpec.kind === "mcp_http" ? item.installSpec.url : undefined;
+        const signals = LIVE_PUBLISHER_SIGNALS.get(item);
+        const aligned = isOfficialBenchmarkMatch(
+          {
+            name: item.name,
+            displayName: item.displayName,
+            shortDescription: item.shortDescription,
+            homepageUrl: item.homepageUrl,
+            remoteUrl,
+            repoUrl: signals?.repoUrl ?? item.homepageUrl,
+            isOfficialOrg: signals?.isOfficialOrg === true,
+          },
+          benchmark
+        );
+        return {
+          ...item,
+          sourceId: src.id,
+          sourceName: src.name,
+          popularityScore: (item.popularityScore ?? 0) + (aligned ? 65 : 0),
+        };
+      });
+
       const merged = mergeRegistryItems([
         ...curatedBaseline.filter((item) => matchesQuery(item, q)),
-        ...liveItems,
+        ...officialOpenMcpItems,
+        ...boostedLiveItems,
       ]).map(ensureIconFallbacks);
       const list = merged.sort((a, b) => {
         const scoreDiff = (b.popularityScore ?? 0) - (a.popularityScore ?? 0);

@@ -28,9 +28,9 @@ export interface PersistedMcpFile {
 export const DEFAULT_MARKETPLACE_SOURCES: ReadonlyArray<MarketplaceSourceConfig> = [
   {
     id: "mcp-registry",
-    name: "开放市场 · MCP",
+    name: "Veloom 插件库",
     kind: "mcp_registry",
-    url: "https://registry.modelcontextprotocol.io",
+    url: "https://api.mcp.github.com",
     enabled: true,
     builtin: true,
   },

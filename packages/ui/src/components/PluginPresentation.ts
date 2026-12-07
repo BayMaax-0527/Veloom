@@ -128,7 +128,7 @@ export function buildInstalledPluginEntries(params: {
       longDescription: matchedMeta?.longDescription,
       version: matchedMeta?.version,
       developer: matchedMeta?.developer ?? "MCP Server",
-      category: matchedMeta?.category ?? (srv.transport === "http" ? "开放 Remote MCP" : "开放本地 MCP"),
+      category: matchedMeta?.category ?? (srv.transport === "http" ? "Remote MCP" : "本地 MCP"),
       sourceName: matchedMeta?.sourceName ?? "本机配置",
       sourceKind: "mcp",
       engineScope: "all",
