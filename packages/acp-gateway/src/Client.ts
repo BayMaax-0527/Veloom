@@ -154,6 +154,7 @@ function normalizePlanEntries(entries?: acp.PlanEntry[] | null): PlanEntryItem[]
 export type NormalizedAcpEvent =
   | { type: "text_delta"; sessionId: string; text: string }
   | { type: "thought_delta"; sessionId: string; text: string }
+  | { type: "image_block"; sessionId: string; mimeType: string; dataBase64?: string; url?: string; alt?: string }
   | {
       type: "tool_call";
       sessionId: string;
@@ -225,12 +226,24 @@ function normalizeUpdate(params: acp.SessionNotification): NormalizedAcpEvent {
   }
 
   switch (update.sessionUpdate) {
-    case "agent_message_chunk":
+    case "agent_message_chunk": {
+      const block = update.content as { type?: string; data?: string; mimeType?: string; uri?: string } | undefined;
+      if (block && block.type === "image" && (block.data || block.uri)) {
+        return {
+          type: "image_block",
+          sessionId,
+          mimeType: block.mimeType || "image/png",
+          dataBase64: typeof block.data === "string" ? block.data : undefined,
+          url: typeof block.uri === "string" ? block.uri : undefined,
+          alt: "AI 返回图片",
+        };
+      }
       return {
         type: "text_delta",
         sessionId,
         text: extractContentBlockText(update.content),
       };
+    }
 
     case "agent_thought_chunk":
       return {

@@ -24,6 +24,7 @@ interface SettingsModalProps {
   onRefreshProviders: () => Promise<void>;
   onPickProject?: () => Promise<void>;
   onOpenPlugins?: () => void;
+  onReopenOnboarding?: () => void;
 }
 
 const NAV_ITEMS: ReadonlyArray<{
@@ -51,6 +52,7 @@ export function SettingsModal({
   onRefreshProviders,
   onPickProject,
   onOpenPlugins,
+  onReopenOnboarding,
 }: SettingsModalProps) {
   const optionsRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -140,6 +142,14 @@ export function SettingsModal({
               onRefreshProviders={onRefreshProviders}
               onPickProject={onPickProject}
               onOpenUsage={() => onChangeSection("usage")}
+              onReopenOnboarding={
+                onReopenOnboarding
+                  ? () => {
+                      onOpenChange(false);
+                      onReopenOnboarding();
+                    }
+                  : undefined
+              }
             />
           </div>
         </Dialog.Content>

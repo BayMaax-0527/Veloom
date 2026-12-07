@@ -26,8 +26,10 @@ import type {
   ThemePreference,
   UsageRange,
 } from "../../../packages/shared/src/Types.js";
+import { searchWorkspaceRichDocs } from "./FullTextIndexer.js";
 import { probeProviderConfig } from "./MainAcpSession.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
+import { registerUsabilityIpc } from "./MainIpcUsability.js";
 import {
   applyPreferencesSideEffects,
   assertInsideProject,
@@ -42,6 +44,7 @@ import { executeChatTurn } from "./MainTurnExecution.js";
 import { walkProjectFiles } from "./WorkspaceTools.js";
 
 export function registerCoreIpc(rt: MainRuntime): void {
+  registerUsabilityIpc(rt);
   ipcMain.handle("veloom:providers:list", async () => {
     const [acpProviders, apiProfiles] = await Promise.all([
       detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true, includeAuthStatus: true }),
@@ -616,7 +619,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
                 (f) => f.name.toLowerCase().includes(q) || f.relativePath.toLowerCase().includes(q)
               )
             : files;
+          const seenFilePaths = new Set<string>();
           for (const f of matchedFiles.slice(0, 10)) {
+            seenFilePaths.add(f.path);
             results.push({
               id: `file:${f.path}`,
               kind: "file",
@@ -625,6 +630,25 @@ export function registerCoreIpc(rt: MainRuntime): void {
               targetId: f.path,
               path: f.path,
             });
+          }
+          if (q) {
+            const richHits = await searchWorkspaceRichDocs(project.path, query.trim(), {
+              maxHits: 12,
+              maxHitsPerFile: 1,
+            }).catch(() => []);
+            for (const hit of richHits) {
+              if (seenFilePaths.has(hit.filePath)) continue;
+              seenFilePaths.add(hit.filePath);
+              results.push({
+                id: `file-content:${hit.filePath}:${hit.line}`,
+                kind: "file",
+                title: hit.name,
+                subtitle: `${hit.kindLabel}正文 · ${hit.locator} · ${hit.relativePath}`,
+                targetId: hit.filePath,
+                path: hit.filePath,
+                snippet: hit.snippet,
+              });
+            }
           }
         }
       }

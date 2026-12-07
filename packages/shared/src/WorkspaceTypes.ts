@@ -343,6 +343,14 @@ export type StreamEvent =
   | { type: "turn_stage"; sessionId: string; stage: TurnStage; label: string }
   | { type: "text_delta"; sessionId: string; text: string }
   | { type: "thought_delta"; sessionId: string; text: string }
+  | {
+      type: "image_block";
+      sessionId: string;
+      mimeType: string;
+      dataBase64?: string;
+      url?: string;
+      alt?: string;
+    }
   | { type: "tool_call"; sessionId: string; tool: ToolCallItem }
   | {
       type: "tool_call_update";
@@ -390,4 +398,5 @@ export type StreamEvent =
   | { type: "browser_open_url"; url: string }
   | { type: "schedule_run_updated"; taskId: string; run: ScheduledTaskRunRecord }
   | { type: "theme_changed"; resolvedTheme: "light" | "dark" }
-  | { type: "plugin_auth_changed"; result: PluginAuthProbeResult };
+  | { type: "plugin_auth_changed"; result: PluginAuthProbeResult }
+  | { type: "ui_quick_capture" };

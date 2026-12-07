@@ -184,6 +184,51 @@ export function SettingsBackgroundSection({
               <Switch.Thumb className="switch-thumb" />
             </Switch.Root>
           </div>
+
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">勿扰时段（Quiet Hours）</div>
+              <p>在设定的休息时段内静音所有桌面弹窗提醒，后台任务仍按计划静默记录结果。</p>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {preferences.quietHours?.enabled && (
+                <>
+                  <input
+                    type="time"
+                    className="text-input"
+                    aria-label="勿扰开始时间"
+                    style={{ width: 96, padding: "4px 6px", fontSize: 12 }}
+                    value={preferences.quietHours?.start ?? "22:00"}
+                    onChange={(e) =>
+                      void onUpdatePreferences({ quietHours: { start: e.target.value } })
+                    }
+                  />
+                  <span style={{ fontSize: 12, color: "var(--vl-muted)" }}>至</span>
+                  <input
+                    type="time"
+                    className="text-input"
+                    aria-label="勿扰结束时间"
+                    style={{ width: 96, padding: "4px 6px", fontSize: 12 }}
+                    value={preferences.quietHours?.end ?? "08:30"}
+                    onChange={(e) =>
+                      void onUpdatePreferences({ quietHours: { end: e.target.value } })
+                    }
+                  />
+                </>
+              )}
+              <Switch.Root
+                className="switch-root"
+                title={preferences.quietHours?.enabled ? "关闭勿扰时段" : "开启勿扰时段"}
+                aria-label="勿扰时段"
+                checked={Boolean(preferences.quietHours?.enabled)}
+                onCheckedChange={(checked) =>
+                  void onUpdatePreferences({ quietHours: { enabled: checked } })
+                }
+              >
+                <Switch.Thumb className="switch-thumb" />
+              </Switch.Root>
+            </div>
+          </div>
         </div>
       </section>
 

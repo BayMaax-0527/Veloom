@@ -170,6 +170,14 @@ export interface VeloomApi {
       targetDir?: string | null;
       fileName?: string;
     }) => Promise<{ ok: boolean; path?: string; relativePath?: string; error?: string }>;
+    quickCaptureSave: (params: {
+      projectRoot: string;
+      projectId?: string;
+      title?: string;
+      text?: string;
+      url?: string;
+      image?: { fileName: string; mimeType: string; dataBase64: string } | null;
+    }) => Promise<{ ok: boolean; path?: string; relativePath?: string; error?: string }>;
     watchFile: (filePath: string, projectRoot: string) => Promise<{ ok: boolean }>;
     unwatchFile: () => Promise<{ ok: boolean }>;
     setActiveCanvas: (projectRoot: string, canvas: ActiveCanvasState | null) => Promise<{ ok: boolean }>;
@@ -248,6 +256,12 @@ export interface VeloomApi {
       messageId?: string;
       saveToSpace?: boolean;
     }) => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
+    exportDocx: (params: {
+      sessionId: string;
+      messageId?: string;
+      saveToSpace?: boolean;
+    }) => Promise<{ ok: boolean; savedPath?: string; relativePath?: string; canceled?: boolean; error?: string }>;
+    forkFromMessage: (sessionId: string, messageId: string) => Promise<SessionRecord>;
   };
   chat: {
     send: (sessionId: string, text: string, attachments?: PromptAttachment[]) => Promise<{ ok: boolean; error?: string }>;
@@ -362,6 +376,9 @@ export interface VeloomApi {
     pickCliExecutable: () => Promise<string | null>;
     setThemeSource: (theme: ThemePreference) => Promise<{ ok: boolean; resolvedTheme: "light" | "dark" }>;
     openDataDir: () => Promise<{ ok: boolean; path: string }>;
+    exportBackup: () => Promise<{ ok: boolean; savedPath?: string; fileCount?: number; canceled?: boolean; error?: string }>;
+    restoreBackup: () => Promise<{ ok: boolean; restoredFiles?: number; canceled?: boolean; error?: string }>;
+    exportDiagnostics: () => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
   };
   usage: {
     getStats: (range: UsageRange, projectId?: string | null) => Promise<UsageStatsSummary>;

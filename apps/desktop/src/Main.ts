@@ -19,8 +19,10 @@ import {
   electronFetch,
   readDraftsFromDisk,
   sendEvent,
+  setQuickCaptureShortcutHandler,
   showDesktopNotification,
   stopActiveFileWatcher,
+  unregisterGlobalShortcuts,
 } from "./MainRuntime.js";
 import { runScheduledTask } from "./MainScheduledRuns.js";
 import {
@@ -69,6 +71,10 @@ async function start() {
     (grant) => refreshRemoteMcpGrant(grant, electronFetch)
   );
   rt.cachedPreferences = await rt.configStore.getAppPreferences();
+  setQuickCaptureShortcutHandler(() => {
+    showMainWindow(rt);
+    sendEvent(rt, { type: "ui_quick_capture" });
+  });
   await applyPreferencesSideEffects(rt.cachedPreferences);
   nativeTheme.on("updated", () => {
     syncSystemIconsForCurrentAppearance(rt);
@@ -130,6 +136,7 @@ app.on("before-quit", (event) => {
   event.preventDefault();
   if (rt.shutdown) return;
   rt.isQuitting = true;
+  unregisterGlobalShortcuts();
   rt.pluginAuthManager?.dispose();
   rt.cliAgentInstaller.disposeAll();
   void rt.cliAgentAuth.disposeAll();

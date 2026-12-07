@@ -402,6 +402,55 @@ export class VeloomDatabase {
     this.db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
   }
 
+  forkSessionFromMessage(sessionId: string, messageId: string): SessionRecord {
+    const source = this.getSession(sessionId);
+    if (!source) throw new Error("原会话不存在");
+    const messages = this.listMessages(sessionId);
+    const idx = messages.findIndex((m) => m.id === messageId);
+    if (idx < 0) throw new Error("找不到目标历史消息");
+    const prefix = messages.slice(0, idx + 1);
+    const baseTitle = source.title.replace(/（分支\d*）$/, "").trim() || "对话";
+    const forkTitle = `${baseTitle.slice(0, 26)}（分支）`;
+
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const forked = this.createSession(source.projectId, source.providerId, forkTitle);
+      this.updateSessionConfig(forked.id, {
+        modelId: source.modelId,
+        thoughtLevel: source.thoughtLevel,
+        loomReferenceEnabled: Boolean(source.loomReferenceEnabled),
+      });
+      const insertStmt = this.db.prepare(
+        `INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const msg of prefix) {
+        const newMsgId = randomUUID();
+        insertStmt.run(
+          newMsgId,
+          forked.id,
+          msg.role,
+          msg.content,
+          msg.thought,
+          JSON.stringify(msg.toolCalls ?? []),
+          JSON.stringify(msg.blocks ?? []),
+          JSON.stringify(msg.attachments ?? []),
+          msg.providerId,
+          msg.createdAt
+        );
+      }
+      this.db.exec("COMMIT");
+      return this.getSession(forked.id)!;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
   listMessages(sessionId: string): MessageRecord[] {
     const rows = this.db
       .prepare(

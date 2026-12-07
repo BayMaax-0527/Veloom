@@ -5,7 +5,7 @@ import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { app, type BrowserWindow, nativeTheme, net, Notification, safeStorage, session, type Tray } from "electron";
+import { app, type BrowserWindow, globalShortcut, nativeTheme, net, Notification, safeStorage, session, type Tray } from "electron";
 import type * as acp from "@agentclientprotocol/sdk";
 import {
   type AcpGatewaySession,
@@ -35,6 +35,7 @@ import type {
   UsageInfo,
 } from "../../../packages/shared/src/Types.js";
 import type { VeloomDatabase } from "./Database.js";
+import { appendRuntimeDiagnostic, isWithinQuietHours } from "./BackupDiagnostics.js";
 import { CliAgentAuthManager } from "./CliAgentAuth.js";
 import { CliAgentInstaller } from "./CliAgentInstaller.js";
 import { probeDws } from "./Dingtalk.js";
@@ -229,8 +230,57 @@ export async function engineSpawnEnv(rt: MainRuntime, provider: Pick<ProviderInf
   return env;
 }
 
+let activeQuietHours: AppPreferences["quietHours"] = DEFAULT_APP_PREFERENCES.quietHours;
+let registeredGlobalShortcut: string | null = null;
+let shortcutTriggerCallback: (() => void) | null = null;
+
+export function setQuickCaptureShortcutHandler(cb: () => void): void {
+  shortcutTriggerCallback = cb;
+}
+
+export function syncGlobalShortcut(shortcut: string | null | undefined): { ok: boolean; registered: string | null; error?: string } {
+  if (process.env.VELOOM_SMOKE_TEST === "1" || !app.isReady()) {
+    return { ok: true, registered: null };
+  }
+  try {
+    if (registeredGlobalShortcut) {
+      globalShortcut.unregister(registeredGlobalShortcut);
+      registeredGlobalShortcut = null;
+    }
+    const clean = typeof shortcut === "string" ? shortcut.trim() : "";
+    if (!clean) return { ok: true, registered: null };
+    const ok = globalShortcut.register(clean, () => {
+      shortcutTriggerCallback?.();
+    });
+    if (ok) {
+      registeredGlobalShortcut = clean;
+      appendRuntimeDiagnostic("info", "shortcut", `Registered global shortcut: ${clean}`);
+      return { ok: true, registered: clean };
+    }
+    appendRuntimeDiagnostic("warn", "shortcut", `Global shortcut conflict: ${clean}`);
+    return { ok: false, registered: null, error: `快捷键「${clean}」已被系统或其他应用占用` };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendRuntimeDiagnostic("warn", "shortcut", `Global shortcut error: ${msg}`);
+    return { ok: false, registered: null, error: msg };
+  }
+}
+
+export function unregisterGlobalShortcuts(): void {
+  try {
+    if (registeredGlobalShortcut) {
+      globalShortcut.unregister(registeredGlobalShortcut);
+      registeredGlobalShortcut = null;
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export async function applyPreferencesSideEffects(prefs: AppPreferences): Promise<void> {
   nativeTheme.themeSource = prefs.theme;
+  activeQuietHours = prefs.quietHours;
+  syncGlobalShortcut(prefs.globalShortcut);
   try {
     if (process.env.VELOOM_SMOKE_TEST !== "1" && app.isPackaged) {
       app.setLoginItemSettings({ openAtLogin: prefs.openAtLogin });
@@ -242,6 +292,7 @@ export async function applyPreferencesSideEffects(prefs: AppPreferences): Promis
 
 export function showDesktopNotification(title: string, body: string): void {
   if (process.env.VELOOM_SMOKE_TEST === "1") return;
+  if (isWithinQuietHours(activeQuietHours)) return;
   if (!Notification.isSupported()) return;
   try {
     new Notification({ title, body }).show();

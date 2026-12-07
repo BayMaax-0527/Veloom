@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import { ArrowDown, Check, Copy, Pencil, ShieldAlert } from "lucide-react";
+import { ArrowDown, Check, Copy, GitFork, Pencil, ShieldAlert } from "lucide-react";
 import { getRenderableBlocks } from "../../../shared/src/Timeline.js";
 import type {
   MessageRecord,
@@ -46,6 +46,7 @@ export interface AppChatTimelineProps {
   onPreviewArtifact: (lang: "html" | "svg", code: string) => void;
   onRegenerate: (messageId: string) => void;
   onEditResend: (messageId: string, nextText: string) => Promise<boolean>;
+  onForkFromMessage?: (messageId: string) => void;
   onExportMessageToSpace: (messageId: string) => void;
   onDistillToLoom: (content: string, title: string) => void;
   onPermissionDecision: (optionId: string | null) => void;
@@ -79,6 +80,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     onPreviewArtifact,
     onRegenerate,
     onEditResend,
+    onForkFromMessage,
     onExportMessageToSpace,
     onDistillToLoom,
     onPermissionDecision,
@@ -265,6 +267,17 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                           {copiedUserMsgId === m.id ? <Check size={14} /> : <Copy size={14} />}
                         </button>
                       )}
+                      {!isStreaming && onForkFromMessage && (
+                        <button
+                          type="button"
+                          className="msg-icon-action"
+                          title="从此节点分支新建对话"
+                          aria-label="分支新建对话"
+                          onClick={() => onForkFromMessage(m.id)}
+                        >
+                          <GitFork size={14} />
+                        </button>
+                      )}
                       {!isStreaming && (
                         <button
                           type="button"
@@ -300,6 +313,10 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                   onOpenWebUrl={onOpenWebUrl}
                   onOpenInSpace={onOpenInSpace}
                   onPreviewArtifact={onPreviewArtifact}
+                  onPreviewImage={onPreviewMessageImage}
+                  onForkFromMessage={
+                    !isStreaming && onForkFromMessage ? () => onForkFromMessage(m.id) : undefined
+                  }
                   onRegenerate={
                     !isStreaming && m.role === "assistant" ? () => onRegenerate(m.id) : undefined
                   }

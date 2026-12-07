@@ -1,10 +1,14 @@
 import React from "react";
 import {
+  Archive,
   BarChart3,
   ExternalLink,
+  FileWarning,
   FolderOpen,
   Monitor,
   Moon,
+  RotateCcw,
+  Sparkles,
   Sun,
 } from "lucide-react";
 import type {
@@ -22,7 +26,18 @@ interface SettingsGeneralSectionProps {
   project: ProjectRecord | null;
   onPickProject?: () => Promise<void>;
   onOpenUsage?: () => void;
+  onReopenOnboarding?: () => void;
+  onNotice?: (message: string | null) => void;
 }
+
+const SHORTCUT_CHEATSHEET = [
+  { label: "全局快速速记", keys: "⌥ Space" },
+  { label: "全局搜索与命令", keys: "⌘ K" },
+  { label: "新建对话", keys: "⌘ N" },
+  { label: "切换右侧工作台", keys: "⌘ \\" },
+  { label: "打开应用设置", keys: "⌘ ," },
+  { label: "主导航快速切换", keys: "⌘ 1 ~ 6" },
+];
 
 export function SettingsGeneralSection({
   themePreference,
@@ -32,6 +47,8 @@ export function SettingsGeneralSection({
   project,
   onPickProject,
   onOpenUsage,
+  onReopenOnboarding,
+  onNotice,
 }: SettingsGeneralSectionProps) {
   return (
     <div className="vl-settings-stack">
@@ -161,6 +178,43 @@ export function SettingsGeneralSection({
               </button>
             </div>
           </div>
+
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">全局速记快捷键</div>
+              <p>任意应用前台按下即可唤起 Veloom 快速收件箱，记录想法或粘贴截图入 _inbox/。</p>
+            </div>
+            <div className="vl-segmented" role="tablist" aria-label="全局速记快捷键">
+              {[
+                { label: "⌥Space", value: "Alt+Space" },
+                { label: "⌘⇧Space", value: "CommandOrControl+Shift+Space" },
+                { label: "关闭", value: null },
+              ].map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  role="tab"
+                  aria-selected={(preferences.globalShortcut ?? null) === opt.value}
+                  className="vl-segmented-tab"
+                  onClick={() => void onUpdatePreferences({ globalShortcut: opt.value })}
+                >
+                  <span>{opt.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="vl-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+            <div className="vl-setting-label">桌面快捷键速查</div>
+            <div className="vl-shortcut-grid">
+              {SHORTCUT_CHEATSHEET.map((item) => (
+                <div className="vl-shortcut-item" key={item.label}>
+                  <span>{item.label}</span>
+                  <kbd>{item.keys}</kbd>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       </section>
 
@@ -217,6 +271,86 @@ export function SettingsGeneralSection({
               >
                 <BarChart3 size={12} />
                 <span>查看用量</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className="vl-settings-section">
+        <header>
+          <h3>数据安全、脱敏备份与诊断</h3>
+          <p>导出备份与诊断报告会自动剔除所有 API Key、邮箱授权码与 OAuth 令牌，绝不外泄个人凭据。</p>
+        </header>
+        <div className="vl-settings-list">
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">脱敏备份与恢复</div>
+              <p>打包配置、脉络知识库、定时规则与自定义技能为 .zip，可在新设备一键恢复。</p>
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() => {
+                  void window.veloom.settings.exportBackup().then((res) => {
+                    if (res.canceled) return;
+                    onNotice?.(res.ok ? `已导出脱敏备份包（含 ${res.fileCount ?? 0} 个文件）` : res.error || "导出失败");
+                  });
+                }}
+              >
+                <Archive size={12} />
+                <span>导出备份</span>
+              </button>
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() => {
+                  void window.veloom.settings.restoreBackup().then((res) => {
+                    if (res.canceled) return;
+                    onNotice?.(
+                      res.ok
+                        ? `已从备份恢复 ${res.restoredFiles ?? 0} 个文件，建议重启应用确保全部配置生效。`
+                        : res.error || "恢复失败"
+                    );
+                  });
+                }}
+              >
+                <RotateCcw size={12} />
+                <span>从备份恢复</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">一键导出脱敏诊断报告</div>
+              <p>遇到引擎或连接器异常时，可导出不含任何密钥与密码的诊断日志用于排查。</p>
+            </div>
+            <button
+              type="button"
+              className="btn-ghost btn-sm"
+              onClick={() => {
+                void window.veloom.settings.exportDiagnostics().then((res) => {
+                  if (res.canceled) return;
+                  onNotice?.(res.ok ? "已导出脱敏诊断报告 (.md)" : res.error || "导出失败");
+                });
+              }}
+            >
+              <FileWarning size={12} />
+              <span>导出诊断报告</span>
+            </button>
+          </div>
+
+          {onReopenOnboarding && (
+            <div className="vl-settings-row">
+              <div>
+                <div className="vl-setting-label">首次使用 3 步快速引导</div>
+                <p>重新打开 AI 引擎、本地工作空间与个人脉络身份卡配置向导。</p>
+              </div>
+              <button type="button" className="btn-ghost btn-sm" onClick={onReopenOnboarding}>
+                <Sparkles size={12} />
+                <span>打开引导</span>
               </button>
             </div>
           )}

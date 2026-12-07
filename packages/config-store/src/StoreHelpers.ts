@@ -106,6 +106,13 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   cliOverrides: {},
   hiddenCliProviders: [],
   cliInstallDir: null,
+  globalShortcut: "Alt+Space",
+  quietHours: {
+    enabled: false,
+    start: "22:00",
+    end: "08:30",
+  },
+  onboardingCompleted: false,
 };
 
 export function isLocalCliManifest(manifest: RawPluginJson): boolean {
@@ -314,5 +321,23 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
     cliOverrides,
     hiddenCliProviders,
     cliInstallDir,
+    globalShortcut:
+      raw?.globalShortcut === null
+        ? null
+        : typeof raw?.globalShortcut === "string" && raw.globalShortcut.trim()
+          ? raw.globalShortcut.trim()
+          : "Alt+Space",
+    quietHours: {
+      enabled: Boolean(raw?.quietHours?.enabled),
+      start:
+        typeof raw?.quietHours?.start === "string" && /^\d{1,2}:\d{2}$/.test(raw.quietHours.start.trim())
+          ? raw.quietHours.start.trim()
+          : "22:00",
+      end:
+        typeof raw?.quietHours?.end === "string" && /^\d{1,2}:\d{2}$/.test(raw.quietHours.end.trim())
+          ? raw.quietHours.end.trim()
+          : "08:30",
+    },
+    onboardingCompleted: Boolean(raw?.onboardingCompleted),
   };
 }

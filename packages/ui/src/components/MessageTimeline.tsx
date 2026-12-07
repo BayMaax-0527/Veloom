@@ -4,7 +4,9 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Download,
   FileDown,
+  GitFork,
   Info,
   Layers,
   Maximize2,
@@ -40,7 +42,9 @@ interface MessageTimelineProps {
   onOpenWebUrl?: (url: string) => void;
   onOpenInSpace?: (filePath: string) => void;
   onPreviewArtifact?: (lang: "html" | "svg", code: string) => void;
+  onPreviewImage?: (img: { src: string; alt: string }) => void;
   onRegenerate?: () => void;
+  onForkFromMessage?: () => void;
   onExportToSpace?: () => void;
   onDistillToLoom?: () => void;
 }
@@ -63,12 +67,15 @@ export function MessageTimeline({
   onOpenWebUrl,
   onOpenInSpace,
   onPreviewArtifact,
+  onPreviewImage,
   onRegenerate,
+  onForkFromMessage,
   onExportToSpace,
   onDistillToLoom,
 }: MessageTimelineProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
   const [copiedReply, setCopiedReply] = useState(false);
+  const [savedImgBlockIds, setSavedImgBlockIds] = useState<Record<string, string>>({});
   const [processGroupOpen, setProcessGroupOpen] = useState(false);
   const [showAllDeliverables, setShowAllDeliverables] = useState(false);
 
@@ -172,6 +179,55 @@ export function MessageTimeline({
 
     if (block.type === "compaction") {
       return <CompactionBlockView key={block.id} block={block} />;
+    }
+
+    if (block.type === "image") {
+      const src = block.dataBase64
+        ? `data:${block.mimeType || "image/png"};base64,${block.dataBase64}`
+        : block.url || "";
+      if (!src) return null;
+      const alt = block.alt || "AI 生成图片";
+      const savedRel = savedImgBlockIds[block.id];
+      return (
+        <div className="tl-image-card" key={block.id}>
+          <button
+            type="button"
+            className="tl-image-preview-btn"
+            title="点击查看大图"
+            onClick={() => onPreviewImage?.({ src, alt })}
+          >
+            <img src={src} alt={alt} />
+          </button>
+          <div className="tl-image-actions">
+            <span>{savedRel ? `已存入 ${savedRel}` : alt}</span>
+            <div className="tl-image-actions-btns">
+              {projectRoot && block.dataBase64 && (
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  onClick={() => {
+                    const ext = block.mimeType?.includes("jpeg") ? "jpg" : block.mimeType?.includes("webp") ? "webp" : "png";
+                    void window.veloom.files
+                      .saveImageAsset({
+                        projectRoot,
+                        fileName: `chat-image-${Date.now()}.${ext}`,
+                        mimeType: block.mimeType || "image/png",
+                        dataBase64: block.dataBase64!,
+                      })
+                      .then((res) => {
+                        setSavedImgBlockIds((prev) => ({ ...prev, [block.id]: res.relativePath }));
+                      })
+                      .catch(() => {});
+                  }}
+                >
+                  <Download size={12} />
+                  {savedRel ? "再次保存" : "存入空间"}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      );
     }
 
     return (
@@ -351,6 +407,17 @@ export function MessageTimeline({
               onClick={onDistillToLoom}
             >
               <Layers size={15} />
+            </button>
+          )}
+          {onForkFromMessage && (
+            <button
+              type="button"
+              className="msg-icon-action"
+              title="从此节点分支新建对话"
+              aria-label="分支新建对话"
+              onClick={onForkFromMessage}
+            >
+              <GitFork size={15} />
             </button>
           )}
           {onRegenerate && (

@@ -27,6 +27,7 @@ interface Props {
   onRefreshProviders: () => Promise<void>;
   onPickProject?: () => Promise<void>;
   onOpenUsage?: () => void;
+  onReopenOnboarding?: () => void;
 }
 
 export function SettingsView({
@@ -41,6 +42,7 @@ export function SettingsView({
   onRefreshProviders,
   onPickProject,
   onOpenUsage,
+  onReopenOnboarding,
 }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -68,6 +70,8 @@ export function SettingsView({
             project={project}
             onPickProject={onPickProject}
             onOpenUsage={onOpenUsage}
+            onReopenOnboarding={onReopenOnboarding}
+            onNotice={setNotice}
           />
         )}
 

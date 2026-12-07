@@ -138,6 +138,14 @@ export interface PlanEntryItem {
 export type TimelineBlock =
   | { id: string; type: "thought"; text: string }
   | { id: string; type: "text"; text: string }
+  | {
+      id: string;
+      type: "image";
+      mimeType: string;
+      dataBase64?: string;
+      url?: string;
+      alt?: string;
+    }
   | { id: string; type: "tool"; tool: ToolCallItem }
   | {
       id: string;
@@ -232,6 +240,12 @@ export interface NotificationSettings {
   permissionNeededInBackground: boolean;
 }
 
+export interface QuietHoursConfig {
+  enabled: boolean;
+  start: string;
+  end: string;
+}
+
 export interface CliOverrideConfig {
   cliPath?: string;
   installDir?: string;
@@ -263,13 +277,17 @@ export interface AppPreferences {
   cliOverrides: Record<string, CliOverrideConfig>;
   hiddenCliProviders: string[];
   cliInstallDir: string | null;
+  globalShortcut?: string | null;
+  quietHours?: QuietHoursConfig;
+  onboardingCompleted?: boolean;
 }
 
 export type AppPreferencesPatch = Partial<
-  Omit<AppPreferences, "notifications" | "cliOverrides">
+  Omit<AppPreferences, "notifications" | "cliOverrides" | "quietHours">
 > & {
   notifications?: Partial<NotificationSettings>;
   cliOverrides?: Record<string, CliOverrideConfig | null>;
+  quietHours?: Partial<QuietHoursConfig>;
 };
 
 export interface CliTestResult {

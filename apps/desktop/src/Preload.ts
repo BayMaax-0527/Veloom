@@ -108,6 +108,7 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:files:listOfficeTemplates", projectRoot),
     saveOfficeTemplate: (params) => ipcRenderer.invoke("veloom:files:saveOfficeTemplate", params),
     createFromTemplate: (params) => ipcRenderer.invoke("veloom:files:createFromTemplate", params),
+    quickCaptureSave: (params) => ipcRenderer.invoke("veloom:files:quickCaptureSave", params),
     watchFile: (filePath: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:watchFile", filePath, projectRoot),
     unwatchFile: () => ipcRenderer.invoke("veloom:files:unwatchFile"),
@@ -254,6 +255,10 @@ const api: VeloomApi = {
     compact: (sessionId: string) => ipcRenderer.invoke("veloom:sessions:compact", sessionId),
     exportMarkdown: (params: { sessionId: string; messageId?: string; saveToSpace?: boolean }) =>
       ipcRenderer.invoke("veloom:sessions:exportMarkdown", params),
+    exportDocx: (params: { sessionId: string; messageId?: string; saveToSpace?: boolean }) =>
+      ipcRenderer.invoke("veloom:sessions:exportDocx", params),
+    forkFromMessage: (sessionId: string, messageId: string) =>
+      ipcRenderer.invoke("veloom:sessions:forkFromMessage", sessionId, messageId),
   },
   chat: {
     send: (sessionId: string, text: string, attachments?: PromptAttachment[]) =>
@@ -325,6 +330,9 @@ const api: VeloomApi = {
     setThemeSource: (theme: ThemePreference) =>
       ipcRenderer.invoke("veloom:settings:setThemeSource", theme),
     openDataDir: () => ipcRenderer.invoke("veloom:settings:openDataDir"),
+    exportBackup: () => ipcRenderer.invoke("veloom:settings:exportBackup"),
+    restoreBackup: () => ipcRenderer.invoke("veloom:settings:restoreBackup"),
+    exportDiagnostics: () => ipcRenderer.invoke("veloom:settings:exportDiagnostics"),
   },
   usage: {
     getStats: (range: UsageRange, projectId?: string | null) =>

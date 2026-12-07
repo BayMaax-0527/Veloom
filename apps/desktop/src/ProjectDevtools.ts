@@ -14,6 +14,7 @@ import type {
   ProjectContentSearchResult,
   TerminalEvent,
 } from "../../../packages/shared/src/Types.js";
+import { groupRichHitsForProjectSearch, searchWorkspaceRichDocs } from "./FullTextIndexer.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -90,14 +91,44 @@ export async function searchProjectContent(
 
   const maxMatches = Math.max(10, Math.min(500, opts.maxMatches ?? 250));
   const rgBin = findExecutable("rg", ["/opt/homebrew/bin/rg", "/usr/local/bin/rg", "/usr/bin/rg"]);
+  let baseResult: ProjectContentSearchResult;
   if (rgBin) {
     try {
-      return await searchWithRipgrep(rgBin, safeRoot, query, opts, maxMatches);
+      baseResult = await searchWithRipgrep(rgBin, safeRoot, query, opts, maxMatches);
     } catch {
-      // fall back to Node scanner
+      baseResult = await searchWithNodeFallback(safeRoot, query, opts, maxMatches);
+    }
+  } else {
+    baseResult = await searchWithNodeFallback(safeRoot, query, opts, maxMatches);
+  }
+
+  // Also search binary Office documents (PDF / Word / Excel / PPT / MindMap) when no regex/code-only filter excludes them
+  if (!opts.regex && !opts.glob?.trim() && baseResult.totalMatches < maxMatches) {
+    try {
+      const richHits = await searchWorkspaceRichDocs(safeRoot, query, {
+        onlyBinaryOffice: true,
+        caseSensitive: Boolean(opts.caseSensitive),
+        maxHits: Math.min(40, maxMatches - baseResult.totalMatches),
+        maxHitsPerFile: 5,
+      });
+      if (richHits.length > 0) {
+        const existingPaths = new Set(baseResult.files.map((f) => f.filePath));
+        const extraGroups = groupRichHitsForProjectSearch(richHits).filter((g) => !existingPaths.has(g.filePath));
+        if (extraGroups.length > 0) {
+          const addedMatches = extraGroups.reduce((acc, g) => acc + g.matches.length, 0);
+          baseResult = {
+            ...baseResult,
+            files: [...baseResult.files, ...extraGroups].sort((a, b) => a.relativePath.localeCompare(b.relativePath)),
+            totalMatches: baseResult.totalMatches + addedMatches,
+          };
+        }
+      }
+    } catch {
+      // ignore rich-doc search errors so plain text results always return cleanly
     }
   }
-  return searchWithNodeFallback(safeRoot, query, opts, maxMatches);
+
+  return baseResult;
 }
 
 function searchWithRipgrep(

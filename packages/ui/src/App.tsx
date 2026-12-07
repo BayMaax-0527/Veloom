@@ -9,6 +9,7 @@ import {
   Settings,
 } from "lucide-react";
 import type { ProviderId } from "../../shared/src/Types.js";
+import { AuthAlertPill } from "./components/AuthAlertPill.js";
 import { Composer } from "./components/Composer.js";
 import { LoomSidebarV2, LoomWorkbenchV2View } from "./components/LoomWorkbenchV2View.js";
 import { PluginsSidebar } from "./components/PluginsSidebar.js";
@@ -104,6 +105,7 @@ export function App() {
     showRightPane,
     setShowRightPane,
     setPaletteOpen,
+    setQuickCaptureOpen,
     settingsOpen,
     setSettingsOpen,
     setSettingsSection,
@@ -257,6 +259,7 @@ export function App() {
         onPreviewArtifact={handlePreviewArtifact}
         onRegenerate={(id) => void actions.handleRegenerate(id)}
         onEditResend={actions.handleEditResend}
+        onForkFromMessage={(id) => void actions.handleForkFromMessage(id)}
         onExportMessageToSpace={(id) => void actions.handleExportConversation(id)}
         onDistillToLoom={loom.handleDistillContentToLoom}
         onPermissionDecision={(optionId) => void actions.handlePermissionDecision(optionId)}
@@ -307,6 +310,8 @@ export function App() {
         onOpenPluginHome={nav.openPluginHome}
         onCompactSession={() => void actions.handleCompactSession()}
         onExportConversation={() => void actions.handleExportConversation()}
+        onExportConversationDocx={() => void actions.handleExportConversationDocx()}
+        onOpenQuickCapture={() => setQuickCaptureOpen(true)}
         onOpenPalette={() => setPaletteOpen(true)}
         onChangeThemePreference={prefs.handleChangeThemePreference}
         onExpandRightPane={() => {
@@ -681,12 +686,36 @@ export function App() {
                   </div>
                   {sessionToast && <div className="draft-feedback">{sessionToast}</div>}
                   {errorText && <div className="error-banner">{errorText}</div>}
+                  <AuthAlertPill
+                    refreshSignal={loom.loom2RefreshSignal}
+                    pluginAuthProbes={ext.pluginAuthProbes}
+                    onOpenTarget={(target) => {
+                      if (target === "plugins") {
+                        nav.openPluginHome();
+                      } else {
+                        loom.setLoomSubView("situation");
+                        nav.setNavTab("loom");
+                      }
+                    }}
+                  />
                   {renderComposer(false, true)}
                 </div>
               </div>
             ) : (
               <>
                 {renderTimeline(false)}
+                <AuthAlertPill
+                  refreshSignal={loom.loom2RefreshSignal}
+                  pluginAuthProbes={ext.pluginAuthProbes}
+                  onOpenTarget={(target) => {
+                    if (target === "plugins") {
+                      nav.openPluginHome();
+                    } else {
+                      loom.setLoomSubView("situation");
+                      nav.setNavTab("loom");
+                    }
+                  }}
+                />
                 {renderComposer(false)}
               </>
             ))}

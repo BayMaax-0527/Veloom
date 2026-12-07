@@ -614,6 +614,44 @@ export function useChatActions(params: UseChatActionsParams) {
     }
   }
 
+  async function handleExportConversationDocx(messageId?: string) {
+    if (!activeSessionId) return;
+    const res = await window.veloom.sessions.exportDocx({
+      sessionId: activeSessionId,
+      messageId,
+      saveToSpace: Boolean(activeProject),
+    });
+    if (res.canceled) return;
+    if (!res.ok) {
+      setErrorText(res.error || "导出 Word (.docx) 失败");
+      return;
+    }
+    if (res.savedPath && activeProject && res.savedPath.startsWith(activeProject.path.replace(/\/$/, "") + "/")) {
+      setNavTab("chat");
+      setShowRightPane(true);
+      setRequestedFilePath(res.savedPath);
+      flashSessionToast("已将对话导出为 Word (.docx) 并归档到空间");
+    } else if (res.savedPath) {
+      flashSessionToast("已导出 Word (.docx) 文档");
+    }
+  }
+
+  async function handleForkFromMessage(messageId: string) {
+    if (!activeSessionId || !activeProjectId || isStreaming) return;
+    try {
+      const forked = await window.veloom.sessions.forkFromMessage(activeSessionId, messageId);
+      const nextSessions = await window.veloom.sessions.list(activeProjectId, searchQuery);
+      setSessions(nextSessions);
+      activeSessionRef.current = forked.id;
+      setActiveSessionId(forked.id);
+      const nextMsgs = await window.veloom.sessions.getMessages(forked.id);
+      setMessages(nextMsgs);
+      flashSessionToast(`已创建分支对话「${forked.title}」`);
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   async function handleOpenSearchItem(item: GlobalSearchItem, query: string) {
     if (item.kind === "session" || item.kind === "message") {
       const targetSessionId = item.sessionId || item.targetId;
@@ -732,6 +770,8 @@ export function useChatActions(params: UseChatActionsParams) {
     handleEditResend,
     handleCompactSession,
     handleExportConversation,
+    handleExportConversationDocx,
+    handleForkFromMessage,
     handleOpenSearchItem,
     handlePermissionDecision,
     handleAttachMediaAssetToChat,

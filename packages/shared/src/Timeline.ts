@@ -29,6 +29,21 @@ export function applyStreamEventToBlocks(blocks: TimelineBlock[], event: StreamE
     return [...blocks, { id: nextBlockId("text"), type: "text", text: event.text }];
   }
 
+  if (event.type === "image_block") {
+    if (!event.dataBase64 && !event.url) return blocks;
+    return [
+      ...blocks,
+      {
+        id: nextBlockId("image"),
+        type: "image",
+        mimeType: event.mimeType || "image/png",
+        dataBase64: event.dataBase64,
+        url: event.url,
+        alt: event.alt,
+      },
+    ];
+  }
+
   if (event.type === "tool_call") {
     const idx = blocks.findIndex((b) => b.type === "tool" && b.tool.toolCallId === event.tool.toolCallId);
     if (idx !== -1) {

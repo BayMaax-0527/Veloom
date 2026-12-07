@@ -231,6 +231,13 @@ export function setAppPreferencesOp(
       ...current,
       ...patch,
       notifications: patch.notifications ? { ...current.notifications, ...patch.notifications } : current.notifications,
+      quietHours: patch.quietHours
+        ? {
+            enabled: patch.quietHours.enabled ?? current.quietHours?.enabled ?? false,
+            start: patch.quietHours.start ?? current.quietHours?.start ?? "22:00",
+            end: patch.quietHours.end ?? current.quietHours?.end ?? "08:30",
+          }
+        : current.quietHours,
       cliOverrides: nextCliOverrides,
     });
     await writeStateJson(preferencesPath, merged);

@@ -3,6 +3,8 @@ import {
   ChevronLeft,
   ChevronRight,
   FileDown,
+  FileText,
+  Inbox,
   Loader2,
   Minimize2,
   Moon,
@@ -57,6 +59,8 @@ export interface AppTitlebarProps {
   onOpenPluginHome: () => void;
   onCompactSession: () => void;
   onExportConversation: () => void;
+  onExportConversationDocx?: () => void;
+  onOpenQuickCapture?: () => void;
   onOpenPalette: () => void;
   onChangeThemePreference: (next: ThemePreference) => void;
   onExpandRightPane: () => void;
@@ -95,6 +99,8 @@ export function AppTitlebar(props: AppTitlebarProps) {
     onOpenPluginHome,
     onCompactSession,
     onExportConversation,
+    onExportConversationDocx,
+    onOpenQuickCapture,
     onOpenPalette,
     onChangeThemePreference,
     onExpandRightPane,
@@ -260,7 +266,29 @@ export function AppTitlebar(props: AppTitlebarProps) {
             >
               <FileDown size={15} />
             </button>
+            {onExportConversationDocx && (
+              <button
+                type="button"
+                className="vl-icon-button"
+                title="将当前对话导出为正式 Word (.docx) 文档"
+                aria-label="导出为 Word 文档"
+                onClick={onExportConversationDocx}
+              >
+                <FileText size={15} />
+              </button>
+            )}
           </div>
+        )}
+        {onOpenQuickCapture && (
+          <button
+            type="button"
+            className="vl-icon-button"
+            title="快速收件箱 · 速记与截图 (⌥Space)"
+            aria-label="快速收件箱"
+            onClick={onOpenQuickCapture}
+          >
+            <Inbox size={16} />
+          </button>
         )}
         <button
           type="button"

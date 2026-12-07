@@ -2,6 +2,8 @@ import React from "react";
 import { AttachmentImageLightbox } from "../components/ChatAttachments.js";
 import { CommandPalette } from "../components/CommandPalette.js";
 import { ConfirmDialogHost } from "../components/ConfirmDialog.js";
+import { OnboardingWizard } from "../components/OnboardingWizard.js";
+import { QuickCaptureModal } from "../components/QuickCaptureModal.js";
 import { SettingsModal } from "../components/SettingsModal.js";
 import { buildCommandPaletteActions } from "./AppTypes.js";
 import type { AppState } from "./UseAppState.js";
@@ -10,6 +12,10 @@ export function AppModalsHost({ app }: { app: AppState }) {
   const {
     paletteOpen,
     setPaletteOpen,
+    quickCaptureOpen,
+    setQuickCaptureOpen,
+    onboardingOpen,
+    setOnboardingOpen,
     activeProjectId,
     activeProject,
     loom,
@@ -23,6 +29,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
     providers,
     previewMessageImage,
     setPreviewMessageImage,
+    setInput,
   } = app;
 
   return (
@@ -49,6 +56,41 @@ export function AppModalsHost({ app }: { app: AppState }) {
         onOpenSearchItem={(item, query) => void actions.handleOpenSearchItem(item, query)}
       />
 
+      <QuickCaptureModal
+        open={quickCaptureOpen}
+        project={activeProject}
+        onClose={() => setQuickCaptureOpen(false)}
+        onPickProject={() => void actions.handlePickProject()}
+        onSavedToInbox={(relPath, triggerLoom) => {
+          if (triggerLoom) {
+            void loom.handleRunLoom2FastCycle();
+          }
+          if (activeProject) {
+            nav.openSpaceFile(`${activeProject.path.replace(/\/$/, "")}/${relPath}`);
+          }
+        }}
+        onSendToChat={(capturedText) => {
+          setInput((prev) => [prev.trimEnd(), capturedText].filter(Boolean).join("\n\n"));
+          nav.setNavTab("chat");
+        }}
+      />
+
+      <OnboardingWizard
+        open={onboardingOpen}
+        providers={providers}
+        activeProject={activeProject}
+        onOpenSettingsProviders={() => {
+          setSettingsSection("engines");
+          setSettingsOpen(true);
+        }}
+        onPickProject={actions.handlePickProject}
+        onComplete={async () => {
+          await prefs.handleUpdatePreferences({ onboardingCompleted: true });
+          setOnboardingOpen(false);
+        }}
+        onClose={() => setOnboardingOpen(false)}
+      />
+
       <SettingsModal
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
@@ -63,6 +105,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         onRefreshProviders={actions.refreshProviders}
         onPickProject={actions.handlePickProject}
         onOpenPlugins={nav.openPluginHome}
+        onReopenOnboarding={() => setOnboardingOpen(true)}
       />
 
       <ConfirmDialogHost />
