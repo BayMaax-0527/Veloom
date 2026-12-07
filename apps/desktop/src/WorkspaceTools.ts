@@ -12,6 +12,7 @@ import type { FileEntry, LoomPhase, McpServerConfig, ScheduledTaskRecord, SkillI
 import { readExternalReference } from "./ScheduledContext.js";
 import { allowsScheduledTool } from "./TaskPermissions.js";
 import { callExternalTool, type ToolPermission } from "./ExternalToolPermissions.js";
+import { writeOfficeDeliverableToProject } from "./OfficeWorkspaceOps.js";
 import { readSkillInstructions } from "./SkillContext.js";
 
 const execFileAsync = promisify(execFile);
@@ -99,6 +100,116 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           content: { type: "string", description: "Full UTF-8 file content to write" },
         },
         required: ["path", "content"],
+      },
+    },
+    {
+      name: "veloom_generate_docx",
+      kind: "edit",
+      description:
+        "Generate a formatted Word (.docx) deliverable inside the current project with cover page, optional table of contents, headings, tables, and callout boxes. Pass either structured `sections` or rich `markdown`.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Output relative path inside the project (e.g. reports/Q2-方案.docx)" },
+          title: { type: "string", description: "Document title" },
+          subtitle: { type: "string", description: "Optional subtitle" },
+          author: { type: "string", description: "Optional author or team name" },
+          includeCover: { type: "boolean", description: "Include a cover header block (default true)" },
+          includeToc: { type: "boolean", description: "Include a table of contents (default false)" },
+          markdown: { type: "string", description: "Markdown body to convert into formatted Word sections" },
+          sections: {
+            type: "array",
+            description: "Optional structured sections array (overrides markdown when provided)",
+            items: {
+              type: "object",
+              properties: {
+                heading: { type: "string" },
+                level: { type: "number" },
+                paragraphs: { type: "array", items: { type: "string" } },
+                bullets: { type: "array", items: { type: "string" } },
+                callout: { type: "string" },
+                table: {
+                  type: "object",
+                  properties: {
+                    headers: { type: "array", items: { type: "string" } },
+                    rows: { type: "array", items: { type: "array", items: { type: "string" } } },
+                  },
+                },
+              },
+            },
+          },
+        },
+        required: ["path", "title"],
+      },
+    },
+    {
+      name: "veloom_generate_xlsx",
+      kind: "edit",
+      description:
+        "Generate a multi-sheet Excel (.xlsx) workbook inside the current project with styled headers, freeze panes, auto-filters, and real Excel formulas (cells starting with '=' or { formula }).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Output relative path inside the project (e.g. reports/预算对比.xlsx)" },
+          creator: { type: "string", description: "Optional author name" },
+          sheets: {
+            type: "array",
+            description: "Workbook sheets (at least one)",
+            items: {
+              type: "object",
+              properties: {
+                name: { type: "string", description: "Sheet tab name" },
+                headers: { type: "array", items: { type: "string" } },
+                rows: { type: "array", items: { type: "array" } },
+                freezeHeader: { type: "boolean" },
+                autoFilter: { type: "boolean" },
+              },
+              required: ["name", "rows"],
+            },
+          },
+        },
+        required: ["path", "sheets"],
+      },
+    },
+    {
+      name: "veloom_generate_pptx",
+      kind: "edit",
+      description:
+        "Generate a 16:9 widescreen PowerPoint (.pptx) presentation deck inside the current project with title, bullets, two_column, table, or summary layouts and optional speaker notes.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Output relative path inside the project (e.g. slides/周汇报.pptx)" },
+          title: { type: "string", description: "Deck title" },
+          subtitle: { type: "string", description: "Optional deck subtitle" },
+          author: { type: "string", description: "Optional author name" },
+          markdown: { type: "string", description: "Optional Markdown outline to convert automatically into slides if slides array is omitted" },
+          slides: {
+            type: "array",
+            description: "Structured slides array",
+            items: {
+              type: "object",
+              properties: {
+                title: { type: "string" },
+                subtitle: { type: "string" },
+                layout: { type: "string", enum: ["title", "bullets", "two_column", "table", "summary"] },
+                bullets: { type: "array", items: { type: "string" } },
+                leftBullets: { type: "array", items: { type: "string" } },
+                rightBullets: { type: "array", items: { type: "string" } },
+                table: {
+                  type: "object",
+                  properties: {
+                    headers: { type: "array", items: { type: "string" } },
+                    rows: { type: "array", items: { type: "array", items: { type: "string" } } },
+                  },
+                },
+                notes: { type: "string" },
+              },
+              required: ["title"],
+            },
+          },
+        },
+        required: ["path", "title"],
       },
     },
     {
@@ -364,6 +475,61 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           locations: [{ path }],
           diffs: [{ path, oldText: previous?.content.slice(0, 3000) ?? null, newText: args.content.slice(0, 3000) }],
         };
+      }
+
+      if (name === "veloom_generate_docx" || name === "veloom_generate_xlsx" || name === "veloom_generate_pptx") {
+        const format = name === "veloom_generate_docx" ? "docx" : name === "veloom_generate_xlsx" ? "xlsx" : "pptx";
+        const relPath = String(args.path ?? "");
+        if (!relPath.trim()) return { outputText: "请提供输出文件路径 path", isError: true };
+        const label = format === "docx" ? "Word (.docx)" : format === "xlsx" ? "Excel (.xlsx)" : "PowerPoint (.pptx)";
+        if (
+          !(await permit({
+            kind: "edit",
+            title: `生成 ${label} 办公文档`,
+            summary: `${relPath}${typeof args.title === "string" ? `\n标题：${args.title}` : ""}`,
+            permKey: JSON.stringify(["office_generate", projectRoot, format]),
+          }))
+        ) {
+          return denied();
+        }
+        signal?.throwIfAborted();
+        const saved = await writeOfficeDeliverableToProject({
+          projectRoot,
+          format,
+          relativePath: relPath,
+          title: typeof args.title === "string" ? args.title : undefined,
+          markdown: typeof args.markdown === "string" ? args.markdown : undefined,
+          docx:
+            format === "docx"
+              ? {
+                  title: String(args.title ?? "未命名文档"),
+                  subtitle: typeof args.subtitle === "string" ? args.subtitle : undefined,
+                  author: typeof args.author === "string" ? args.author : undefined,
+                  includeCover: typeof args.includeCover === "boolean" ? args.includeCover : true,
+                  includeToc: typeof args.includeToc === "boolean" ? args.includeToc : false,
+                  markdown: typeof args.markdown === "string" ? args.markdown : undefined,
+                  sections: Array.isArray(args.sections) ? (args.sections as never) : undefined,
+                }
+              : undefined,
+          xlsx:
+            format === "xlsx"
+              ? {
+                  title: typeof args.title === "string" ? args.title : undefined,
+                  sheets: Array.isArray(args.sheets) ? (args.sheets as never) : [],
+                }
+              : undefined,
+          pptx:
+            format === "pptx" && Array.isArray(args.slides) && args.slides.length > 0
+              ? {
+                  title: String(args.title ?? "未命名演示文稿"),
+                  subtitle: typeof args.subtitle === "string" ? args.subtitle : undefined,
+                  author: typeof args.author === "string" ? args.author : undefined,
+                  slides: args.slides as never,
+                }
+              : undefined,
+        });
+        input.onWrite(saved.path);
+        return { outputText: JSON.stringify({ ok: true, format, ...saved }, null, 2) };
       }
 
       if (name === "veloom_run_command") {

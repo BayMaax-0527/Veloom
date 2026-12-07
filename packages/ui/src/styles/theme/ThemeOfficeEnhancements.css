@@ -1,0 +1,140 @@
+/* Office Templates, Batch Actions, Mail Connector & Quick Capture Modal Enhancements */
+
+.vl-office-modal {
+  width: min(760px, 92vw);
+  max-height: min(640px, 86vh);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vl-office-tpl-layout {
+  display: grid;
+  grid-template-columns: 248px 1fr;
+  gap: 12px;
+  min-height: 320px;
+  max-height: 410px;
+  overflow: hidden;
+}
+
+.vl-office-tpl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.vl-office-tpl-card {
+  text-align: left;
+  border: var(--vl-border-width) solid var(--vl-border);
+  border-radius: 10px;
+  padding: 10px 11px;
+  background: var(--vl-surface);
+  color: var(--vl-ink);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.vl-office-tpl-card:hover {
+  background: var(--vl-hover);
+}
+
+.vl-office-tpl-card.active {
+  border-color: var(--vl-accent-blue);
+  background: var(--vl-accent-blue-soft);
+}
+
+.vl-office-tpl-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.vl-office-tpl-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--vl-subtle);
+  color: var(--vl-ink-2);
+  white-space: nowrap;
+}
+
+.vl-office-tpl-desc {
+  font-size: 12px;
+  color: var(--vl-muted);
+  line-height: 1.4;
+}
+
+.vl-office-tpl-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: var(--vl-border-width) solid var(--vl-border);
+  border-radius: 10px;
+  background: var(--vl-subtle);
+  padding: 12px;
+  overflow: hidden;
+}
+
+.vl-office-tpl-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--vl-ink-2);
+}
+
+.vl-office-tpl-preview-body {
+  margin: 0;
+  flex: 1;
+  overflow-y: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--vl-ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.space-batch-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--vl-border);
+  margin: 0 2px;
+}
+
+.vl-capsule-accent {
+  background: var(--vl-accent-blue-soft);
+  color: var(--vl-accent-blue);
+  border-color: transparent;
+}
+
+.vl-capsule-accent:hover:not(:disabled) {
+  background: var(--vl-selected);
+}
+
+.vl-office-file-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 62px;
+  overflow-y: auto;
+}
+
+.vl-office-file-pill {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--vl-subtle);
+  border: var(--vl-border-width) solid var(--vl-border);
+  color: var(--vl-ink-2);
+}

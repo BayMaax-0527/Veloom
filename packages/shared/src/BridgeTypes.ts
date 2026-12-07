@@ -145,6 +145,31 @@ export interface VeloomApi {
     }) => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
     readSpreadsheet: (filePath: string, projectRoot: string) => Promise<SpreadsheetPreviewData>;
     readOfficePreview: (filePath: string, projectRoot: string) => Promise<OfficePreviewData>;
+    generateOffice: (params: {
+      projectRoot: string;
+      format: "docx" | "xlsx" | "pptx";
+      relativePath: string;
+      title?: string;
+      markdown?: string;
+      docx?: import("./OfficeDeliverables.js").DocxGenerationInput;
+      xlsx?: import("./OfficeDeliverables.js").XlsxGenerationInput;
+      pptx?: import("./OfficeDeliverables.js").PptxGenerationInput;
+    }) => Promise<{ ok: boolean; path?: string; relativePath?: string; bytes?: number; error?: string }>;
+    listOfficeTemplates: (projectRoot: string) => Promise<import("./OfficeTemplates.js").OfficeTemplateItem[]>;
+    saveOfficeTemplate: (params: {
+      projectRoot: string;
+      name: string;
+      content: string;
+      description?: string;
+      category?: string;
+      defaultFormat?: "markdown" | "docx" | "xlsx" | "pptx";
+    }) => Promise<import("./OfficeTemplates.js").OfficeTemplateItem>;
+    createFromTemplate: (params: {
+      projectRoot: string;
+      templateId: string;
+      targetDir?: string | null;
+      fileName?: string;
+    }) => Promise<{ ok: boolean; path?: string; relativePath?: string; error?: string }>;
     watchFile: (filePath: string, projectRoot: string) => Promise<{ ok: boolean }>;
     unwatchFile: () => Promise<{ ok: boolean }>;
     setActiveCanvas: (projectRoot: string, canvas: ActiveCanvasState | null) => Promise<{ ok: boolean }>;

@@ -1,0 +1,859 @@
+import {
+  AlignmentType,
+  BorderStyle,
+  Document,
+  HeadingLevel,
+  Packer,
+  Paragraph,
+  ShadingType,
+  Table,
+  TableCell,
+  TableOfContents,
+  TableRow,
+  TextRun,
+  WidthType,
+} from "docx";
+import ExcelJS from "exceljs";
+import JSZip from "jszip";
+
+export interface DocxSectionSpec {
+  heading?: string;
+  level?: 1 | 2 | 3;
+  paragraphs?: string[];
+  bullets?: string[];
+  callout?: string;
+  table?: {
+    headers: string[];
+    rows: string[][];
+  };
+}
+
+export interface DocxGenerationInput {
+  title: string;
+  subtitle?: string;
+  author?: string;
+  date?: string;
+  includeCover?: boolean;
+  includeToc?: boolean;
+  markdown?: string;
+  sections?: DocxSectionSpec[];
+}
+
+export type XlsxCellInput =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | { formula: string; result?: string | number };
+
+export interface XlsxSheetSpec {
+  name: string;
+  columns?: Array<{ header: string; width?: number; numFmt?: string }>;
+  headers?: string[];
+  rows: XlsxCellInput[][];
+  freezeHeader?: boolean;
+  autoFilter?: boolean;
+}
+
+export interface XlsxGenerationInput {
+  title?: string;
+  sheets: XlsxSheetSpec[];
+}
+
+export interface PptxSlideSpec {
+  layout?: "title" | "bullets" | "two_column" | "table" | "summary";
+  title: string;
+  subtitle?: string;
+  bullets?: string[];
+  leftTitle?: string;
+  leftBullets?: string[];
+  rightTitle?: string;
+  rightBullets?: string[];
+  table?: {
+    headers: string[];
+    rows: string[][];
+  };
+  notes?: string;
+}
+
+export interface PptxGenerationInput {
+  title: string;
+  subtitle?: string;
+  author?: string;
+  date?: string;
+  theme?: "slate" | "ocean" | "emerald";
+  slides: PptxSlideSpec[];
+}
+
+function stripInlineMd(raw: string): string {
+  return raw
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .trim();
+}
+
+function parseInlineRuns(text: string, baseColor = "1F2937"): TextRun[] {
+  const runs: TextRun[] = [];
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
+  let last = 0;
+  let match: RegExpExecArray | null;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > last) {
+      runs.push(new TextRun({ text: text.slice(last, match.index), color: baseColor, size: 22 }));
+    }
+    const token = match[0];
+    if (token.startsWith("**") && token.endsWith("**")) {
+      runs.push(new TextRun({ text: token.slice(2, -2), bold: true, color: "111827", size: 22 }));
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      runs.push(new TextRun({ text: token.slice(1, -1), font: "Menlo", color: "1D4ED8", size: 20 }));
+    } else if (token.startsWith("*") && token.endsWith("*")) {
+      runs.push(new TextRun({ text: token.slice(1, -1), italics: true, color: baseColor, size: 22 }));
+    }
+    last = match.index + token.length;
+  }
+  if (last < text.length) {
+    runs.push(new TextRun({ text: text.slice(last), color: baseColor, size: 22 }));
+  }
+  return runs.length > 0 ? runs : [new TextRun({ text, color: baseColor, size: 22 })];
+}
+
+function splitMarkdownTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return trimmed.split("|").map((c) => stripInlineMd(c.trim()));
+}
+
+export function markdownToDocxSections(markdown: string): DocxSectionSpec[] {
+  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+  const sections: DocxSectionSpec[] = [];
+  let current: DocxSectionSpec = { paragraphs: [], bullets: [] };
+  const flushCurrent = () => {
+    if (
+      current.heading ||
+      (current.paragraphs && current.paragraphs.length > 0) ||
+      (current.bullets && current.bullets.length > 0) ||
+      current.callout ||
+      current.table
+    ) {
+      sections.push(current);
+    }
+    current = { paragraphs: [], bullets: [] };
+  };
+
+  let inFence = false;
+  let fenceLines: string[] = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^```/.test(line.trim())) {
+      if (inFence) {
+        if (fenceLines.length > 0) {
+          current.callout = [current.callout, fenceLines.join("\n")].filter(Boolean).join("\n\n");
+        }
+        fenceLines = [];
+        inFence = false;
+      } else {
+        inFence = true;
+      }
+      continue;
+    }
+    if (inFence) {
+      fenceLines.push(line);
+      continue;
+    }
+
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      flushCurrent();
+      current = {
+        heading: stripInlineMd(headingMatch[2]),
+        level: Math.min(3, Math.max(1, headingMatch[1].length)) as 1 | 2 | 3,
+        paragraphs: [],
+        bullets: [],
+      };
+      continue;
+    }
+
+    // Markdown table block
+    if (trimmed.includes("|") && i + 1 < lines.length && /^\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1].trim())) {
+      const headers = splitMarkdownTableRow(trimmed);
+      const rows: string[][] = [];
+      i += 1; // skip separator
+      while (i + 1 < lines.length && lines[i + 1].trim().includes("|")) {
+        i += 1;
+        const cells = splitMarkdownTableRow(lines[i]);
+        if (cells.some(Boolean)) rows.push(cells);
+      }
+      if (current.table) {
+        flushCurrent();
+      }
+      current.table = { headers, rows };
+      continue;
+    }
+
+    if (/^>\s*/.test(trimmed)) {
+      const quoteText = stripInlineMd(trimmed.replace(/^>\s*/, ""));
+      if (quoteText) {
+        current.callout = current.callout ? `${current.callout}\n${quoteText}` : quoteText;
+      }
+      continue;
+    }
+
+    if (/^(?:[-*+]\s+|\d+\.\s+)/.test(trimmed)) {
+      const bullet = trimmed.replace(/^(?:[-*+]\s+|\d+\.\s+)/, "").trim();
+      if (bullet) {
+        current.bullets = current.bullets ?? [];
+        current.bullets.push(bullet);
+      }
+      continue;
+    }
+
+    if (/^[-*_]{3,}$/.test(trimmed)) continue;
+
+    current.paragraphs = current.paragraphs ?? [];
+    current.paragraphs.push(trimmed);
+  }
+  flushCurrent();
+  return sections;
+}
+
+export function markdownToPptxSlides(markdown: string, fallbackTitle: string): PptxGenerationInput {
+  const sections = markdownToDocxSections(markdown);
+  let deckTitle = fallbackTitle || "演示文稿";
+  let deckSubtitle = "";
+  const slides: PptxSlideSpec[] = [];
+
+  for (const sec of sections) {
+    if (sec.level === 1 && sec.heading && slides.length === 0 && (!sec.bullets?.length && !sec.table)) {
+      deckTitle = sec.heading;
+      if (sec.paragraphs?.length) deckSubtitle = stripInlineMd(sec.paragraphs[0]);
+      continue;
+    }
+    const title = sec.heading || deckTitle;
+    const bullets = [
+      ...(sec.bullets ?? []).map(stripInlineMd),
+      ...(sec.paragraphs ?? []).map(stripInlineMd),
+    ].filter(Boolean);
+
+    if (sec.table && sec.table.headers.length > 0) {
+      slides.push({
+        layout: "table",
+        title,
+        subtitle: bullets[0],
+        table: sec.table,
+        notes: sec.callout,
+      });
+    } else if (bullets.length > 6) {
+      const mid = Math.ceil(bullets.length / 2);
+      slides.push({
+        layout: "two_column",
+        title,
+        leftTitle: "核心要点（一）",
+        leftBullets: bullets.slice(0, mid).slice(0, 6),
+        rightTitle: "核心要点（二）",
+        rightBullets: bullets.slice(mid).slice(0, 6),
+        notes: sec.callout,
+      });
+    } else {
+      slides.push({
+        layout: "bullets",
+        title,
+        bullets: bullets.slice(0, 8),
+        notes: sec.callout,
+      });
+    }
+  }
+
+  if (slides.length === 0) {
+    slides.push({
+      layout: "summary",
+      title: deckTitle,
+      bullets: ["暂无正文内容，请补充章节标题与要点。"],
+    });
+  }
+
+  return {
+    title: deckTitle,
+    subtitle: deckSubtitle || undefined,
+    date: new Date().toISOString().slice(0, 10),
+    slides,
+  };
+}
+
+function buildDocxTable(headers: string[], rows: string[][]): Table {
+  const colCount = Math.max(headers.length, ...rows.map((r) => r.length), 1);
+  const border = { style: BorderStyle.SINGLE, size: 4, color: "D1D5DB" };
+  const borders = { top: border, bottom: border, left: border, right: border };
+
+  const headerRow = new TableRow({
+    tableHeader: true,
+    children: Array.from({ length: colCount }, (_, idx) => {
+      const text = headers[idx] ?? "";
+      return new TableCell({
+        shading: { type: ShadingType.SOLID, color: "F1F5F9", fill: "F1F5F9" },
+        borders,
+        margins: { top: 100, bottom: 100, left: 130, right: 130 },
+        children: [
+          new Paragraph({
+            children: [new TextRun({ text, bold: true, color: "0F172A", size: 20 })],
+          }),
+        ],
+      });
+    }),
+  });
+
+  const dataRows = rows.map(
+    (row, rIdx) =>
+      new TableRow({
+        children: Array.from({ length: colCount }, (_, cIdx) => {
+          const text = row[cIdx] ?? "";
+          return new TableCell({
+            shading:
+              rIdx % 2 === 1
+                ? { type: ShadingType.SOLID, color: "F8FAFC", fill: "F8FAFC" }
+                : undefined,
+            borders,
+            margins: { top: 80, bottom: 80, left: 130, right: 130 },
+            children: [new Paragraph({ children: parseInlineRuns(text, "334155") })],
+          });
+        }),
+      })
+  );
+
+  return new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    rows: [headerRow, ...dataRows],
+  });
+}
+
+export async function generateDocxBuffer(input: DocxGenerationInput): Promise<Buffer> {
+  const sections =
+    input.sections && input.sections.length > 0
+      ? input.sections
+      : input.markdown
+        ? markdownToDocxSections(input.markdown)
+        : [];
+  const children: Array<Paragraph | Table | TableOfContents> = [];
+
+  if (input.includeCover !== false) {
+    children.push(
+      new Paragraph({
+        spacing: { before: 120, after: 120 },
+        children: [new TextRun({ text: input.title || "文档", bold: true, size: 44, color: "0F172A" })],
+      })
+    );
+    const metaParts = [input.subtitle, input.author, input.date || new Date().toISOString().slice(0, 10)].filter(Boolean);
+    if (metaParts.length > 0) {
+      children.push(
+        new Paragraph({
+          spacing: { after: 260 },
+          border: { bottom: { style: BorderStyle.SINGLE, size: 8, color: "CBD5E1" } },
+          children: [new TextRun({ text: metaParts.join("  ·  "), size: 20, color: "64748B" })],
+        })
+      );
+    }
+  }
+
+  if (input.includeToc) {
+    children.push(
+      new TableOfContents("目录", {
+        hyperlink: true,
+        headingStyleRange: "1-3",
+      })
+    );
+  }
+
+  for (const sec of sections) {
+    if (sec.heading) {
+      const heading =
+        sec.level === 1
+          ? HeadingLevel.HEADING_1
+          : sec.level === 3
+            ? HeadingLevel.HEADING_3
+            : HeadingLevel.HEADING_2;
+      children.push(
+        new Paragraph({
+          heading,
+          spacing: { before: 240, after: 120 },
+          children: [
+            new TextRun({
+              text: sec.heading,
+              bold: true,
+              color: "0F172A",
+              size: sec.level === 1 ? 32 : sec.level === 3 ? 24 : 28,
+            }),
+          ],
+        })
+      );
+    }
+
+    if (sec.callout) {
+      children.push(
+        new Paragraph({
+          spacing: { before: 80, after: 140 },
+          indent: { left: 220, right: 160 },
+          shading: { type: ShadingType.SOLID, color: "F1F5F9", fill: "F1F5F9" },
+          border: { left: { style: BorderStyle.SINGLE, size: 18, color: "2563EB" } },
+          children: parseInlineRuns(sec.callout, "1E293B"),
+        })
+      );
+    }
+
+    for (const para of sec.paragraphs ?? []) {
+      children.push(
+        new Paragraph({
+          spacing: { after: 120, line: 320 },
+          children: parseInlineRuns(para),
+        })
+      );
+    }
+
+    for (const bullet of sec.bullets ?? []) {
+      children.push(
+        new Paragraph({
+          bullet: { level: 0 },
+          spacing: { after: 80, line: 300 },
+          children: parseInlineRuns(bullet),
+        })
+      );
+    }
+
+    if (sec.table && (sec.table.headers.length > 0 || sec.table.rows.length > 0)) {
+      children.push(buildDocxTable(sec.table.headers, sec.table.rows));
+      children.push(new Paragraph({ spacing: { after: 120 }, text: "" }));
+    }
+  }
+
+  if (children.length === 0) {
+    children.push(new Paragraph({ text: input.title || "" }));
+  }
+
+  const doc = new Document({
+    creator: input.author || "Veloom",
+    title: input.title,
+    sections: [
+      {
+        properties: {
+          page: { margin: { top: 1200, bottom: 1200, left: 1280, right: 1280 } },
+        },
+        children,
+      },
+    ],
+  });
+
+  const packed = await Packer.toBuffer(doc);
+  return Buffer.from(packed);
+}
+
+function estimateDisplayWidth(value: unknown): number {
+  const s = value == null ? "" : String(value);
+  let w = 0;
+  for (const ch of s) {
+    w += ch.charCodeAt(0) > 255 ? 2 : 1;
+  }
+  return w;
+}
+
+export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Buffer> {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "Veloom";
+  workbook.created = new Date();
+  if (input.title) workbook.title = input.title;
+
+  const sheets = input.sheets.length > 0 ? input.sheets : [{ name: "Sheet1", headers: ["项目"], rows: [] }];
+  const usedNames = new Set<string>();
+
+  for (let sIdx = 0; sIdx < sheets.length; sIdx += 1) {
+    const spec = sheets[sIdx];
+    const baseName = (spec.name || `Sheet${sIdx + 1}`)
+      .replace(/[\\/*?:[\]]+/g, "_")
+      .trim()
+      .slice(0, 28) || `Sheet${sIdx + 1}`;
+    let uniqueName = baseName;
+    let suffix = 2;
+    while (usedNames.has(uniqueName.toLowerCase())) {
+      uniqueName = `${baseName.slice(0, 25)}_${suffix++}`;
+    }
+    usedNames.add(uniqueName.toLowerCase());
+
+    const ws = workbook.addWorksheet(uniqueName);
+    const headers = spec.columns?.map((c) => c.header) ?? spec.headers ?? [];
+    const colCount = Math.max(headers.length, ...spec.rows.map((r) => r.length), 1);
+
+    if (headers.length > 0) {
+      const headerRow = ws.addRow(headers);
+      headerRow.height = 24;
+      headerRow.eachCell((cell) => {
+        cell.font = { bold: true, color: { argb: "FF0F172A" }, size: 11 };
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEFF6FF" } };
+        cell.alignment = { vertical: "middle", horizontal: "left", wrapText: true };
+        cell.border = {
+          top: { style: "thin", color: { argb: "FFCBD5E1" } },
+          bottom: { style: "medium", color: { argb: "FF94A3B8" } },
+          left: { style: "thin", color: { argb: "FFE2E8F0" } },
+          right: { style: "thin", color: { argb: "FFE2E8F0" } },
+        };
+      });
+    }
+
+    spec.rows.forEach((rawRow, rIdx) => {
+      const normalized = rawRow.map((val) => {
+        if (val && typeof val === "object" && "formula" in val) {
+          const cleanFormula = String(val.formula || "").replace(/^=/, "").trim();
+          return cleanFormula ? { formula: cleanFormula, result: val.result } : "";
+        }
+        if (typeof val === "string" && val.trim().startsWith("=") && val.trim().length > 1) {
+          return { formula: val.trim().slice(1) };
+        }
+        return val ?? "";
+      });
+      const row = ws.addRow(normalized);
+      row.height = 21;
+      row.eachCell((cell, colNumber) => {
+        const colSpec = spec.columns?.[colNumber - 1];
+        if (colSpec?.numFmt) cell.numFmt = colSpec.numFmt;
+        cell.font = { color: { argb: "FF1E293B" }, size: 10.5 };
+        cell.alignment = {
+          vertical: "middle",
+          horizontal: typeof cell.value === "number" ? "right" : "left",
+          wrapText: true,
+        };
+        if (rIdx % 2 === 1) {
+          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } };
+        }
+        cell.border = {
+          top: { style: "thin", color: { argb: "FFE2E8F0" } },
+          bottom: { style: "thin", color: { argb: "FFE2E8F0" } },
+          left: { style: "thin", color: { argb: "FFE2E8F0" } },
+          right: { style: "thin", color: { argb: "FFE2E8F0" } },
+        };
+      });
+    });
+
+    for (let c = 1; c <= colCount; c += 1) {
+      const explicitWidth = spec.columns?.[c - 1]?.width;
+      if (explicitWidth) {
+        ws.getColumn(c).width = explicitWidth;
+        continue;
+      }
+      let maxW = estimateDisplayWidth(headers[c - 1] ?? "");
+      for (const row of spec.rows.slice(0, 200)) {
+        const val = row[c - 1];
+        const preview =
+          val && typeof val === "object" && "formula" in val
+            ? val.result ?? val.formula
+            : val;
+        maxW = Math.max(maxW, estimateDisplayWidth(preview));
+      }
+      ws.getColumn(c).width = Math.min(46, Math.max(12, maxW + 4));
+    }
+
+    if (headers.length > 0 && spec.freezeHeader !== false) {
+      ws.views = [{ state: "frozen", ySplit: 1 }];
+    }
+    if (headers.length > 0 && spec.autoFilter !== false && spec.rows.length > 0) {
+      ws.autoFilter = {
+        from: { row: 1, column: 1 },
+        to: { row: spec.rows.length + 1, column: colCount },
+      };
+    }
+  }
+
+  const arrBuf = await workbook.xlsx.writeBuffer();
+  return Buffer.from(arrBuf);
+}
+
+function xmlEsc(text: string): string {
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function buildTextShapeXml(opts: {
+  id: number;
+  name: string;
+  x: number;
+  y: number;
+  cx: number;
+  cy: number;
+  paragraphs: Array<{ text: string; size?: number; bold?: boolean; color?: string; bullet?: boolean; align?: "l" | "ctr" }>;
+  fillHex?: string;
+}): string {
+  const fillXml = opts.fillHex
+    ? `<a:solidFill><a:srgbClr val="${opts.fillHex}"/></a:solidFill>`
+    : "<a:noFill/>";
+  const pXml = opts.paragraphs
+    .map((p) => {
+      const sz = p.size ?? 1800;
+      const b = p.bold ? ' b="1"' : "";
+      const clr = p.color ?? "1E293B";
+      const algn = p.align ?? "l";
+      const bulletPrefix = p.bullet ? "•  " : "";
+      return `<a:p><a:pPr algn="${algn}" marL="${p.bullet ? 228600 : 0}" indent="${p.bullet ? -171450 : 0}"><a:spcAft><a:spcPts val="1000"/></a:spcAft></a:pPr><a:r><a:rPr lang="zh-CN" sz="${sz}"${b} dirty="0"><a:solidFill><a:srgbClr val="${clr}"/></a:solidFill><a:latin typeface="Helvetica Neue"/><a:ea typeface="PingFang SC"/></a:rPr><a:t>${xmlEsc(bulletPrefix + p.text)}</a:t></a:r></a:p>`;
+    })
+    .join("");
+  return `<p:sp><p:nvSpPr><p:cNvPr id="${opts.id}" name="${xmlEsc(opts.name)}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${opts.x}" y="${opts.y}"/><a:ext cx="${opts.cx}" cy="${opts.cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fillXml}</p:spPr><p:txBody><a:bodyPr wrap="square" lIns="120000" tIns="90000" rIns="120000" bIns="90000"/><a:lstStyle/>${pXml}</p:txBody></p:sp>`;
+}
+
+function buildPptTableXml(id: number, headers: string[], rows: string[][], accentHex: string): string {
+  const colCount = Math.max(headers.length, ...rows.map((r) => r.length), 1);
+  const totalWidth = 10900000;
+  const colWidth = Math.floor(totalWidth / colCount);
+  const gridCols = Array.from({ length: colCount }, () => `<a:gridCol w="${colWidth}"/>`).join("");
+  const allRows = [headers, ...rows.slice(0, 10)];
+  const trXml = allRows
+    .map((row, rIdx) => {
+      const isHeader = rIdx === 0;
+      const fill = isHeader ? accentHex : rIdx % 2 === 1 ? "F8FAFC" : "FFFFFF";
+      const txtClr = isHeader ? "FFFFFF" : "1E293B";
+      const cells = Array.from({ length: colCount }, (_, cIdx) => {
+        const val = row[cIdx] ?? "";
+        return `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" sz="${isHeader ? 1400 : 1300}"${isHeader ? ' b="1"' : ""} dirty="0"><a:solidFill><a:srgbClr val="${txtClr}"/></a:solidFill></a:rPr><a:t>${xmlEsc(val)}</a:t></a:r></a:p></a:txBody><a:tcPr marL="91440" marR="91440" marT="68580" marB="68580"><a:solidFill><a:srgbClr val="${fill}"/></a:solidFill></a:tcPr></a:tc>`;
+      }).join("");
+      return `<a:tr h="420000">${cells}</a:tr>`;
+    })
+    .join("");
+  return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Table"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="640000" y="1650000"/><a:ext cx="${totalWidth}" cy="4400000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"/><a:tblGrid>${gridCols}</a:tblGrid>${trXml}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+}
+
+function buildSlideXml(slide: PptxSlideSpec, index: number, total: number, accentHex: string): string {
+  const shapes: string[] = [];
+  let shapeId = 2;
+
+  // Top accent bar
+  shapes.push(
+    `<p:sp><p:nvSpPr><p:cNvPr id="${shapeId++}" name="AccentBar"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="95000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="${accentHex}"/></a:solidFill></p:spPr></p:sp>`
+  );
+
+  if (slide.layout === "title") {
+    shapes.push(
+      buildTextShapeXml({
+        id: shapeId++,
+        name: "CoverTitle",
+        x: 900000,
+        y: 2050000,
+        cx: 10392000,
+        cy: 1500000,
+        paragraphs: [
+          { text: slide.title, size: 4000, bold: true, color: "0F172A" },
+          ...(slide.subtitle ? [{ text: slide.subtitle, size: 2000, color: "475569" }] : []),
+        ],
+      })
+    );
+  } else {
+    shapes.push(
+      buildTextShapeXml({
+        id: shapeId++,
+        name: "SlideTitle",
+        x: 640000,
+        y: 360000,
+        cx: 10900000,
+        cy: 860000,
+        paragraphs: [
+          { text: slide.title, size: 2800, bold: true, color: "0F172A" },
+          ...(slide.subtitle ? [{ text: slide.subtitle, size: 1500, color: "64748B" }] : []),
+        ],
+      })
+    );
+
+    if (slide.layout === "table" && slide.table) {
+      shapes.push(buildPptTableXml(shapeId++, slide.table.headers, slide.table.rows, accentHex));
+    } else if (slide.layout === "two_column") {
+      shapes.push(
+        buildTextShapeXml({
+          id: shapeId++,
+          name: "LeftColumn",
+          x: 640000,
+          y: 1520000,
+          cx: 5250000,
+          cy: 4600000,
+          fillHex: "F8FAFC",
+          paragraphs: [
+            ...(slide.leftTitle ? [{ text: slide.leftTitle, size: 1900, bold: true, color: accentHex }] : []),
+            ...(slide.leftBullets ?? []).map((b) => ({ text: b, size: 1650, bullet: true, color: "1E293B" })),
+          ],
+        })
+      );
+      shapes.push(
+        buildTextShapeXml({
+          id: shapeId++,
+          name: "RightColumn",
+          x: 6300000,
+          y: 1520000,
+          cx: 5250000,
+          cy: 4600000,
+          fillHex: "F8FAFC",
+          paragraphs: [
+            ...(slide.rightTitle ? [{ text: slide.rightTitle, size: 1900, bold: true, color: accentHex }] : []),
+            ...(slide.rightBullets ?? []).map((b) => ({ text: b, size: 1650, bullet: true, color: "1E293B" })),
+          ],
+        })
+      );
+    } else {
+      const bullets = slide.bullets?.length ? slide.bullets : ["（暂无正文要点）"];
+      shapes.push(
+        buildTextShapeXml({
+          id: shapeId++,
+          name: "BodyBullets",
+          x: 640000,
+          y: 1500000,
+          cx: 10900000,
+          cy: 4700000,
+          paragraphs: bullets.map((b) => ({ text: b, size: 1850, bullet: true, color: "1E293B" })),
+        })
+      );
+    }
+  }
+
+  // Footer page indicator
+  shapes.push(
+    buildTextShapeXml({
+      id: shapeId++,
+      name: "Footer",
+      x: 10400000,
+      y: 6350000,
+      cx: 1200000,
+      cy: 340000,
+      paragraphs: [{ text: `${index + 1} / ${total}`, size: 1100, color: "94A3B8", align: "ctr" }],
+    })
+  );
+
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree>
+    <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+    <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>
+    ${shapes.join("\n")}
+  </p:spTree></p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
+</p:sld>`;
+}
+
+export async function generatePptxBuffer(input: PptxGenerationInput): Promise<Buffer> {
+  const accentHex =
+    input.theme === "ocean" ? "0284C7" : input.theme === "emerald" ? "059669" : "2563EB";
+  const allSlides: PptxSlideSpec[] = [];
+  const hasExplicitCover = input.slides[0]?.layout === "title";
+  if (!hasExplicitCover) {
+    allSlides.push({
+      layout: "title",
+      title: input.title || "演示文稿",
+      subtitle: [input.subtitle, input.author, input.date || new Date().toISOString().slice(0, 10)]
+        .filter(Boolean)
+        .join("  ·  "),
+    });
+  }
+  allSlides.push(...input.slides);
+
+  const zip = new JSZip();
+  const slideContentTypes: string[] = [];
+  const notesContentTypes: string[] = [];
+  const presRels: string[] = [
+    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>`,
+  ];
+  const sldIdLst: string[] = [];
+
+  allSlides.forEach((slide, idx) => {
+    const n = idx + 1;
+    const rId = `rId${n + 1}`;
+    slideContentTypes.push(
+      `<Override PartName="/ppt/slides/slide${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`
+    );
+    presRels.push(
+      `<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide${n}.xml"/>`
+    );
+    sldIdLst.push(`<p:sldId id="${255 + n}" r:id="${rId}"/>`);
+    zip.file(`ppt/slides/slide${n}.xml`, buildSlideXml(slide, idx, allSlides.length, accentHex));
+
+    const slideRels: string[] = [
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>`,
+    ];
+    if (slide.notes?.trim()) {
+      notesContentTypes.push(
+        `<Override PartName="/ppt/notesSlides/notesSlide${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>`
+      );
+      slideRels.push(
+        `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide${n}.xml"/>`
+      );
+      zip.file(
+        `ppt/notesSlides/notesSlide${n}.xml`,
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN"/><a:t>${xmlEsc(slide.notes)}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>`
+      );
+    }
+    zip.file(
+      `ppt/slides/_rels/slide${n}.xml.rels`,
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${slideRels.join("")}</Relationships>`
+    );
+  });
+
+  zip.file(
+    "[Content_Types].xml",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
+  <Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>
+  <Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>
+  <Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>
+  ${slideContentTypes.join("\n  ")}
+  ${notesContentTypes.join("\n  ")}
+</Types>`
+  );
+
+  zip.file(
+    "_rels/.rels",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>`
+  );
+
+  zip.file(
+    "ppt/presentation.xml",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>${sldIdLst.join("")}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000" type="screen16x9"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`
+  );
+
+  zip.file(
+    "ppt/_rels/presentation.xml.rels",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${presRels.join("")}</Relationships>`
+  );
+
+  zip.file(
+    "ppt/slideMasters/slideMaster1.xml",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>`
+  );
+
+  zip.file(
+    "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/></Relationships>`
+  );
+
+  zip.file(
+    "ppt/slideLayouts/slideLayout1.xml",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" type="blank" preserve="1"><p:cSld name="Blank"><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld></p:sldLayout>`
+  );
+
+  zip.file(
+    "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>`
+  );
+
+  zip.file(
+    "ppt/theme/theme1.xml",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Veloom"><a:themeElements><a:clrScheme name="Veloom"><a:dk1><a:srgbClr val="0F172A"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="334155"/></a:dk2><a:lt2><a:srgbClr val="F8FAFC"/></a:lt2><a:accent1><a:srgbClr val="${accentHex}"/></a:accent1><a:accent2><a:srgbClr val="0EA5E9"/></a:accent2><a:accent3><a:srgbClr val="10B981"/></a:accent3><a:accent4><a:srgbClr val="F59E0B"/></a:accent4><a:accent5><a:srgbClr val="8B5CF6"/></a:accent5><a:accent6><a:srgbClr val="EF4444"/></a:accent6><a:hlink><a:srgbClr val="2563EB"/></a:hlink><a:folHlink><a:srgbClr val="7C3AED"/></a:folHlink></a:clrScheme><a:fontScheme name="Veloom"><a:majorFont><a:latin typeface="Helvetica Neue"/><a:ea typeface="PingFang SC"/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Helvetica Neue"/><a:ea typeface="PingFang SC"/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="Veloom"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`
+  );
+
+  const buf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+  return Buffer.from(buf);
+}
+
+// Keep unused imports guard happy while exposing AlignmentType if needed by callers
+export const OFFICE_DELIVERABLE_ALIGNMENT = AlignmentType.LEFT;

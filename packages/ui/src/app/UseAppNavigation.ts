@@ -399,9 +399,12 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setQuickOpen(true);
   }
 
-  function moveToChat(prompt: string, filePath?: string) {
+  function moveToChat(prompt: string, filePath?: string, extraFilePaths?: string[]) {
     setInput((previous) => [previous.trimEnd(), prompt].filter(Boolean).join("\n\n"));
-    setAttachments((previous) => addReference(previous, buildProjectReference(activeProject, filePath)));
+    const allPaths = [filePath, ...(extraFilePaths ?? [])].filter((p): p is string => Boolean(p));
+    setAttachments((previous) =>
+      allPaths.reduce((list, path) => addReference(list, buildProjectReference(activeProject, path)), previous)
+    );
     setNavTab("chat");
     if (filePath) {
       setShowRightPane(true);

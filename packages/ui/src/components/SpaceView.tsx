@@ -16,6 +16,8 @@ import { canReviewDraftFile } from "./EditorDrafts.js";
 import type { FileMenuAnchor } from "./FileActionMenu.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
+import { OfficeTemplateModal } from "./OfficeTemplateModal.js";
+import { useSpaceOfficeHandlers } from "./SpaceOfficeActions.js";
 import { SpaceViewCatalog } from "./SpaceViewCatalog.js";
 import { SpaceViewEditorStage } from "./SpaceViewEditorStage.js";
 import {
@@ -56,7 +58,7 @@ interface Props {
     prompt: string;
   }) => Promise<{ requestId: string; sessionId: string } | null>;
   onOpenInlineAiReply?: (filePath: string) => void;
-  onOpenFullChat?: (promptText: string, filePath?: string) => void;
+  onOpenFullChat?: (promptText: string, filePath?: string, extraFilePaths?: string[]) => void;
 }
 
 export function SpaceView({
@@ -118,6 +120,7 @@ export function SpaceView({
   // Create / Rename modal
   const [createModal, setCreateModal] = useState<"markdown" | "mindmap" | "folder" | null>(null);
   const [createName, setCreateName] = useState("");
+  const [templateModalMode, setTemplateModalMode] = useState<"create" | "draft" | null>(null);
   const [renameTarget, setRenameTarget] = useState<FileEntry | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -747,89 +750,121 @@ export function SpaceView({
     );
   }
 
+  const selectedFileEntries = useMemo(
+    () => visibleEntries.filter((entry) => !entry.isDirectory && selectedPaths.includes(entry.path)),
+    [visibleEntries, selectedPaths]
+  );
+  const clearSelection = useCallback(() => {
+    setSelectionMode(false);
+    setSelectedPaths([]);
+  }, []);
+  const officeHandlers = useSpaceOfficeHandlers({
+    project,
+    currentDir,
+    selectedFileEntries,
+    refreshFiles,
+    openEntry,
+    setStatusMessage,
+    clearSelection,
+    onOpenFullChat,
+  });
+
   return (
-    <SpaceViewCatalog
-      project={project}
-      category={category}
-      active={active}
-      currentDir={currentDir}
-      breadcrumbs={breadcrumbs}
-      visibleEntries={visibleEntries}
-      projectDirs={projectDirs}
-      loading={loading}
-      searchQuery={searchQuery}
-      sortBy={sortBy}
-      sortDir={sortDir}
-      viewMode={viewMode}
-      showHidden={showHidden}
-      selectionMode={selectionMode}
-      selectedPaths={selectedPaths}
-      statusMessage={statusMessage}
-      loomEnabled={loomEnabled}
-      contextMenu={contextMenu}
-      moveTargets={moveTargets}
-      moveDestination={moveDestination}
-      moving={moving}
-      createModal={createModal}
-      createName={createName}
-      renameTarget={renameTarget}
-      renameValue={renameValue}
-      onChangeSearchQuery={setSearchQuery}
-      onChangeViewMode={setViewMode}
-      onChangeSort={(key) => {
-        if (sortBy === key) setSortDir((current) => (current === "asc" ? "desc" : "asc"));
-        else {
-          setSortBy(key);
-          setSortDir(key === "name" ? "asc" : "desc");
+    <>
+      <SpaceViewCatalog
+        project={project}
+        category={category}
+        active={active}
+        currentDir={currentDir}
+        breadcrumbs={breadcrumbs}
+        visibleEntries={visibleEntries}
+        projectDirs={projectDirs}
+        loading={loading}
+        searchQuery={searchQuery}
+        sortBy={sortBy}
+        sortDir={sortDir}
+        viewMode={viewMode}
+        showHidden={showHidden}
+        selectionMode={selectionMode}
+        selectedPaths={selectedPaths}
+        statusMessage={statusMessage}
+        loomEnabled={loomEnabled}
+        contextMenu={contextMenu}
+        moveTargets={moveTargets}
+        moveDestination={moveDestination}
+        moving={moving}
+        createModal={createModal}
+        createName={createName}
+        renameTarget={renameTarget}
+        renameValue={renameValue}
+        onChangeSearchQuery={setSearchQuery}
+        onChangeViewMode={setViewMode}
+        onChangeSort={(key) => {
+          if (sortBy === key) setSortDir((current) => (current === "asc" ? "desc" : "asc"));
+          else {
+            setSortBy(key);
+            setSortDir(key === "name" ? "asc" : "desc");
+          }
+        }}
+        onToggleSelectionMode={() => {
+          setSelectionMode((current) => !current);
+          setSelectedPaths([]);
+        }}
+        onExitSelectionMode={clearSelection}
+        onToggleShowHidden={() => setShowHidden((current) => !current)}
+        onRefreshFiles={() => void refreshFiles()}
+        onNavigateParent={(targetPath) => {
+          void returnToDirectory(targetPath);
+        }}
+        onOpenEntry={(entry) => void openEntry(entry)}
+        onToggleSelectPath={toggleSelectPath}
+        onSelectAllOrNone={() =>
+          setSelectedPaths(
+            selectedPaths.length === visibleEntries.length ? [] : visibleEntries.map((entry) => entry.path)
+          )
         }
-      }}
-      onToggleSelectionMode={() => {
-        setSelectionMode((current) => !current);
-        setSelectedPaths([]);
-      }}
-      onExitSelectionMode={() => {
-        setSelectionMode(false);
-        setSelectedPaths([]);
-      }}
-      onToggleShowHidden={() => setShowHidden((current) => !current)}
-      onRefreshFiles={() => void refreshFiles()}
-      onNavigateParent={(targetPath) => {
-        void returnToDirectory(targetPath);
-      }}
-      onOpenEntry={(entry) => void openEntry(entry)}
-      onToggleSelectPath={toggleSelectPath}
-      onSelectAllOrNone={() =>
-        setSelectedPaths(
-          selectedPaths.length === visibleEntries.length ? [] : visibleEntries.map((entry) => entry.path)
-        )
-      }
-      onOpenCreateModal={(kind) => {
-        setCreateName("");
-        setStatusMessage(null);
-        setCreateModal(kind);
-      }}
-      onCloseCreateModal={() => setCreateModal(null)}
-      onChangeCreateName={setCreateName}
-      onSubmitCreate={() => void handleCreateSubmit()}
-      onImport={() => void handleImport()}
-      onOpenRename={(entry) => {
-        setStatusMessage(null);
-        setRenameTarget(entry);
-        setRenameValue(entry.name);
-      }}
-      onCloseRename={() => setRenameTarget(null)}
-      onChangeRenameValue={setRenameValue}
-      onSubmitRename={() => void handleRenameSubmit()}
-      onOpenMoveDialog={openMoveDialog}
-      onCloseMoveDialog={() => setMoveTargets(null)}
-      onChangeMoveDestination={setMoveDestination}
-      onConfirmMove={() => void handleMoveConfirm()}
-      onDuplicate={(entry) => void handleDuplicate(entry)}
-      onDelete={(entry) => void handleDelete(entry)}
-      onBatchDelete={() => void handleBatchDelete()}
-      onSetContextMenu={setContextMenu}
-      onAttachEntryToChat={onAttachEntryToChat}
-      onDistillFileToLoom={onDistillFileToLoom}
-    />
+        onOpenCreateModal={(kind) => {
+          setCreateName("");
+          setStatusMessage(null);
+          setCreateModal(kind);
+        }}
+        onCloseCreateModal={() => setCreateModal(null)}
+        onChangeCreateName={setCreateName}
+        onSubmitCreate={() => void handleCreateSubmit()}
+        onImport={() => void handleImport()}
+        onOpenRename={(entry) => {
+          setStatusMessage(null);
+          setRenameTarget(entry);
+          setRenameValue(entry.name);
+        }}
+        onCloseRename={() => setRenameTarget(null)}
+        onChangeRenameValue={setRenameValue}
+        onSubmitRename={() => void handleRenameSubmit()}
+        onOpenMoveDialog={openMoveDialog}
+        onCloseMoveDialog={() => setMoveTargets(null)}
+        onChangeMoveDestination={setMoveDestination}
+        onConfirmMove={() => void handleMoveConfirm()}
+        onDuplicate={(entry) => void handleDuplicate(entry)}
+        onDelete={(entry) => void handleDelete(entry)}
+        onBatchDelete={() => void handleBatchDelete()}
+        onOpenTemplateModal={(mode) => setTemplateModalMode(mode)}
+        onBatchOfficeAction={officeHandlers.handleBatchOfficeAction}
+        onConvertEntryToOffice={(entry, format) => void officeHandlers.handleConvertEntryToOffice(entry, format)}
+        onSaveEntryAsTemplate={(entry) => void officeHandlers.handleSaveEntryAsTemplate(entry)}
+        onSetContextMenu={setContextMenu}
+        onAttachEntryToChat={onAttachEntryToChat}
+        onDistillFileToLoom={onDistillFileToLoom}
+      />
+      <OfficeTemplateModal
+        open={active && templateModalMode !== null}
+        mode={templateModalMode ?? "create"}
+        project={project}
+        currentDir={currentDir}
+        selectedFiles={selectedFileEntries}
+        onClose={() => setTemplateModalMode(null)}
+        onCreateFile={officeHandlers.handleCreateFromTemplate}
+        onDraftWithTemplate={officeHandlers.handleDraftWithTemplate}
+      />
+    </>
   );
 }

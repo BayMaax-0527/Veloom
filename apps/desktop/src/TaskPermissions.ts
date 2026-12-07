@@ -29,6 +29,9 @@ export function allowsScheduledTool(task: ScheduledTaskRecord, name: string, ext
     case "read_external_reference":
       return task.externalPaths.length > 0;
     case "write_project_file":
+    case "veloom_generate_docx":
+    case "veloom_generate_xlsx":
+    case "veloom_generate_pptx":
       return task.permissions.projectWrites;
     case "veloom_run_command":
       return task.permissions.commands;

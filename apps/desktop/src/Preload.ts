@@ -103,6 +103,11 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:files:readSpreadsheet", filePath, projectRoot),
     readOfficePreview: (filePath: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:readOfficePreview", filePath, projectRoot),
+    generateOffice: (params) => ipcRenderer.invoke("veloom:files:generateOffice", params),
+    listOfficeTemplates: (projectRoot: string) =>
+      ipcRenderer.invoke("veloom:files:listOfficeTemplates", projectRoot),
+    saveOfficeTemplate: (params) => ipcRenderer.invoke("veloom:files:saveOfficeTemplate", params),
+    createFromTemplate: (params) => ipcRenderer.invoke("veloom:files:createFromTemplate", params),
     watchFile: (filePath: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:watchFile", filePath, projectRoot),
     unwatchFile: () => ipcRenderer.invoke("veloom:files:unwatchFile"),

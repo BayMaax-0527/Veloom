@@ -22,6 +22,7 @@ import {
   Image as ImageIcon,
   Layers,
   LayoutGrid,
+  LayoutTemplate,
   List,
   MoreHorizontal,
   Pencil,
@@ -29,13 +30,15 @@ import {
   Presentation,
   RefreshCw,
   Search,
+  Sparkles,
   Square,
+  Table2,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
 import { buildLocalMediaUrl, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
-import type { FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
+import type { BatchOfficeActionKind, FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
 import { FileActionMenu, FileMenuButton, type FileMenuAnchor, type FileMenuItem } from "./FileActionMenu.js";
 import {
   classifyFileEntry,
@@ -99,6 +102,10 @@ interface SpaceViewCatalogProps {
   onDuplicate: (entry: FileEntry) => void;
   onDelete: (entry: FileEntry) => void;
   onBatchDelete: () => void;
+  onOpenTemplateModal: (mode: "create" | "draft") => void;
+  onBatchOfficeAction: (action: Exclude<BatchOfficeActionKind, "draft_from_template">) => void;
+  onConvertEntryToOffice: (entry: FileEntry, format: "docx" | "pptx") => void;
+  onSaveEntryAsTemplate: (entry: FileEntry) => void;
   onSetContextMenu: (menu: { anchor: FileMenuAnchor; entry: FileEntry } | null) => void;
   onAttachEntryToChat?: (entry: FileEntry) => void;
   onDistillFileToLoom?: (entry: FileEntry) => void;
@@ -157,6 +164,10 @@ export function SpaceViewCatalog({
   onDuplicate,
   onDelete,
   onBatchDelete,
+  onOpenTemplateModal,
+  onBatchOfficeAction,
+  onConvertEntryToOffice,
+  onSaveEntryAsTemplate,
   onSetContextMenu,
   onAttachEntryToChat,
   onDistillFileToLoom,
@@ -174,6 +185,7 @@ export function SpaceViewCatalog({
         ),
       run: () => onOpenCreateModal(kind),
     })),
+    { label: "从办公模板新建…", icon: <LayoutTemplate size={14} />, run: () => onOpenTemplateModal("create") },
     null,
     { label: "导入本地文件…", icon: <Upload size={14} />, run: onImport },
   ];
@@ -198,6 +210,7 @@ export function SpaceViewCatalog({
 
   const catalogRoot = project.path;
   function entryActions(entry: FileEntry): FileMenuItem[] {
+    const isMarkdownLike = !entry.isDirectory && /\.(?:md|markdown|txt)$/i.test(entry.ext || entry.name);
     return [
       { label: entry.isDirectory ? "打开文件夹" : "打开文件", icon: <FolderOpen size={14} />, run: () => onOpenEntry(entry) },
       ...(!entry.isDirectory && onAttachEntryToChat
@@ -205,6 +218,26 @@ export function SpaceViewCatalog({
         : []),
       ...(!entry.isDirectory && loomEnabled && onDistillFileToLoom
         ? [{ label: "沉淀到脉络", icon: <Layers size={14} />, run: () => onDistillFileToLoom(entry) }]
+        : []),
+      ...(isMarkdownLike
+        ? [
+            null,
+            {
+              label: "一键生成 Word (.docx)",
+              icon: <FileText size={14} />,
+              run: () => onConvertEntryToOffice(entry, "docx"),
+            },
+            {
+              label: "一键生成 PPT (.pptx)",
+              icon: <Presentation size={14} />,
+              run: () => onConvertEntryToOffice(entry, "pptx"),
+            },
+            {
+              label: "存为办公模板",
+              icon: <LayoutTemplate size={14} />,
+              run: () => onSaveEntryAsTemplate(entry),
+            },
+          ]
         : []),
       null,
       { label: "重命名", icon: <Pencil size={14} />, run: () => onOpenRename(entry) },
@@ -331,35 +364,81 @@ export function SpaceViewCatalog({
         </div>
       </div>
 
-      {selectionMode && (
-        <div className="space-batch-bar" role="group" aria-label="批量管理">
-          <span className="vl-capsule-count">已选 {selectedPaths.length} 项</span>
-          <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onSelectAllOrNone}>
-            {selectedPaths.length === visibleEntries.length ? "全不选" : "全选"}
-          </button>
-          <button
-            type="button"
-            className="vl-capsule-pill vl-capsule-neutral"
-            disabled={!selectedPaths.length}
-            onClick={() => onOpenMoveDialog(selectedPaths)}
-          >
-            <FolderInput size={13} />
-            移动
-          </button>
-          <button
-            type="button"
-            className="vl-capsule-pill vl-capsule-neutral"
-            disabled={!selectedPaths.length}
-            onClick={onBatchDelete}
-          >
-            <Trash2 size={13} />
-            废纸篓
-          </button>
-          <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onExitSelectionMode}>
-            完成
-          </button>
-        </div>
-      )}
+      {selectionMode && (() => {
+        const selectedFileCount = visibleEntries.filter(
+          (entry) => !entry.isDirectory && selectedPaths.includes(entry.path)
+        ).length;
+        return (
+          <div className="space-batch-bar" role="group" aria-label="批量管理">
+            <span className="vl-capsule-count">已选 {selectedPaths.length} 项</span>
+            <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onSelectAllOrNone}>
+              {selectedPaths.length === visibleEntries.length ? "全不选" : "全选"}
+            </button>
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-accent"
+              disabled={selectedFileCount < 2}
+              title={selectedFileCount < 2 ? "请至少选择 2 份文档进行横向对比" : "多文档横向对比成表并生成 Excel"}
+              onClick={() => onBatchOfficeAction("compare_table")}
+            >
+              <Table2 size={13} />
+              横向对比成表
+            </button>
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-accent"
+              disabled={selectedFileCount < 2}
+              title={selectedFileCount < 2 ? "请至少选择 2 份文档进行差异与风险审查" : "多版本差异与风险条款审查"}
+              onClick={() => onBatchOfficeAction("diff_risk")}
+            >
+              <Sparkles size={13} />
+              差异与风险核查
+            </button>
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-accent"
+              disabled={selectedFileCount < 1}
+              title="提炼所选资料核心要点并生成汇报 PPT (.pptx)"
+              onClick={() => onBatchOfficeAction("summarize_deck")}
+            >
+              <Presentation size={13} />
+              汇总成 PPT
+            </button>
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-accent"
+              disabled={selectedFileCount < 1}
+              title="结合所选资料按办公模板起草新文档"
+              onClick={() => onOpenTemplateModal("draft")}
+            >
+              <LayoutTemplate size={13} />
+              按模板起草…
+            </button>
+            <span className="space-batch-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral"
+              disabled={!selectedPaths.length}
+              onClick={() => onOpenMoveDialog(selectedPaths)}
+            >
+              <FolderInput size={13} />
+              移动
+            </button>
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral"
+              disabled={!selectedPaths.length}
+              onClick={onBatchDelete}
+            >
+              <Trash2 size={13} />
+              废纸篓
+            </button>
+            <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onExitSelectionMode}>
+              完成
+            </button>
+          </div>
+        );
+      })()}
 
       {statusMessage && <div className="draft-feedback">{statusMessage}</div>}
 

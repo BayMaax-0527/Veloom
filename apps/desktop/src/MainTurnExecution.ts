@@ -208,7 +208,7 @@ async function executeReservedChatTurn(
 
       const systemParts = [
         `你是 Veloom 本地工作台中的 AI 助手。当前项目名称：${project.name}，项目根目录：${project.path}。`,
-        "请尽量直接给出结构清晰的 Markdown 回复；需要查看/修改项目文件或运行命令时可调用内置工作区与 MCP 工具；修改用户正在查看的文档时请优先调用 veloom_propose_edit 提交可对比采纳的草稿，修改思维导图 (.mindmap.json) 时优先调用 veloom_propose_mindmap_edit 提交可逐项勾选的修订。",
+        "请尽量直接给出结构清晰的 Markdown 回复；需要查看/修改项目文件或运行命令时可调用内置工作区与 MCP 工具；修改用户正在查看的文档时请优先调用 veloom_propose_edit 提交可对比采纳的草稿，修改思维导图 (.mindmap.json) 时优先调用 veloom_propose_mindmap_edit 提交可逐项勾选的修订；当用户需要产出正式 Word (.docx)、带公式的 Excel (.xlsx) 或 16:9 汇报 PPT (.pptx) 成品时，直接调用 veloom_generate_docx、veloom_generate_xlsx 或 veloom_generate_pptx 落盘到当前空间。",
       ];
       if (skillContext.prompt) systemParts.push(skillContext.prompt);
 

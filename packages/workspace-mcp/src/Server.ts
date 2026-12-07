@@ -1,4 +1,12 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, relative } from "node:path";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "../../shared/src/CanvasState.js";
+import {
+  generateDocxBuffer,
+  generatePptxBuffer,
+  generateXlsxBuffer,
+  markdownToPptxSlides,
+} from "../../shared/src/OfficeDeliverables.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import { resolveProjectPath } from "../../shared/src/ProjectFiles.js";
 import type { CanvasDraftRecord } from "../../shared/src/Types.js";
@@ -139,6 +147,101 @@ if (projectRoot && (draftsDir || stateFile)) {
         replacement: JSON.stringify({ ops }, null, 2),
         rationale: rationale ?? `建议对思维导图执行 ${ops.length} 项结构调整`,
       }))
+  );
+}
+
+if (projectRoot) {
+  const writeOfficeFile = async (relPath: string, ext: ".docx" | ".xlsx" | ".pptx", buf: Buffer) => {
+    const normalized = extname(relPath).toLowerCase() === ext ? relPath : `${relPath}${ext}`;
+    const absPath = await resolveProjectPath(projectRoot, normalized, true);
+    await mkdir(dirname(absPath), { recursive: true });
+    await writeFile(absPath, buf);
+    return { ok: true, path: absPath, relativePath: relative(projectRoot, absPath), bytes: buf.byteLength };
+  };
+
+  server.registerTool(
+    "veloom_generate_docx",
+    {
+      title: "Generate Word (.docx) Deliverable",
+      description: "Generate a formatted Word (.docx) document inside the current Veloom workspace from Markdown or structured sections.",
+      inputSchema: {
+        path: z.string().describe("Relative output path inside project (e.g. reports/方案.docx)"),
+        title: z.string().describe("Document title"),
+        subtitle: z.string().optional(),
+        author: z.string().optional(),
+        includeCover: z.boolean().optional(),
+        includeToc: z.boolean().optional(),
+        markdown: z.string().optional().describe("Markdown body to format into Word"),
+        sections: z.array(z.any()).optional().describe("Optional structured sections overriding markdown"),
+      },
+    },
+    async (input) => {
+      const buf = await generateDocxBuffer({
+        title: input.title,
+        subtitle: input.subtitle,
+        author: input.author,
+        includeCover: input.includeCover ?? true,
+        includeToc: input.includeToc ?? false,
+        markdown: input.markdown,
+        sections: input.sections,
+      });
+      const res = await writeOfficeFile(input.path, ".docx", buf);
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+  );
+
+  server.registerTool(
+    "veloom_generate_xlsx",
+    {
+      title: "Generate Excel (.xlsx) Workbook",
+      description: "Generate a multi-sheet Excel (.xlsx) workbook with styled headers, freeze panes, auto-filters, and live formulas.",
+      inputSchema: {
+        path: z.string().describe("Relative output path inside project (e.g. reports/对比表.xlsx)"),
+        creator: z.string().optional(),
+        sheets: z
+          .array(
+            z.object({
+              name: z.string(),
+              headers: z.array(z.string()).optional(),
+              rows: z.array(z.array(z.any())),
+              freezeHeader: z.boolean().optional(),
+              autoFilter: z.boolean().optional(),
+            })
+          )
+          .min(1),
+      },
+    },
+    async (input) => {
+      const buf = await generateXlsxBuffer({ title: input.creator, sheets: input.sheets });
+      const res = await writeOfficeFile(input.path, ".xlsx", buf);
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+  );
+
+  server.registerTool(
+    "veloom_generate_pptx",
+    {
+      title: "Generate PowerPoint (.pptx) Presentation",
+      description: "Generate a 16:9 PowerPoint (.pptx) deck with structured layouts and speaker notes inside the current Veloom workspace.",
+      inputSchema: {
+        path: z.string().describe("Relative output path inside project (e.g. slides/汇报.pptx)"),
+        title: z.string().describe("Presentation title"),
+        subtitle: z.string().optional(),
+        author: z.string().optional(),
+        markdown: z.string().optional().describe("Optional Markdown outline converted automatically into slides"),
+        slides: z.array(z.any()).optional().describe("Optional structured slides array"),
+      },
+    },
+    async (input) => {
+      const fallbackTitle = input.title || basename(input.path, extname(input.path));
+      const payload =
+        Array.isArray(input.slides) && input.slides.length > 0
+          ? { title: fallbackTitle, subtitle: input.subtitle, author: input.author, slides: input.slides }
+          : markdownToPptxSlides(input.markdown ?? "", fallbackTitle);
+      const buf = await generatePptxBuffer(payload);
+      const res = await writeOfficeFile(input.path, ".pptx", buf);
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
   );
 }
 
