@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { extname, join, relative, resolve } from "node:path";
 import ExcelJS from "exceljs";
@@ -8,7 +9,10 @@ import type {
   LoomExternalSourceConfig,
   LoomSenseDeltaItem,
 } from "../../shared/src/LoomTypes.js";
+import { parseMindMapJson, serializeMindMapToPlaybook } from "../../shared/src/Mindmap.js";
+import { findChatRevisions } from "./ChatRevisions.js";
 import { sha256Hex } from "./Guardrails.js";
+import { parseJson } from "./KernelContext.js";
 import type { LoomKernel } from "./Kernel.js";
 import { runImmediateTx } from "./Schema.js";
 
@@ -135,26 +139,17 @@ export interface ChatWindowDeltaResult {
  */
 export function collectChatSessionWindowDelta(
   kernel: LoomKernel,
-  input: ChatSessionCollectInput
+  input: ChatSessionCollectInput,
+  batchSeen?: Set<string>
 ): ChatWindowDeltaResult {
   const sourceKey = `chat_session:${input.sessionId}`;
   const cursor = kernel.getIngestCursor(sourceKey);
-  const lastCount = cursor ? Number.parseInt(cursor.cursorValue, 10) || 0 : 0;
+  const { unseen, nextCursorValue } = findChatRevisions(kernel, input.sessionId, input.messages, cursor, batchSeen);
+  if (!unseen.length) return { delta: null, nextCursorValue, derivativeFilePaths: [] };
 
-  // Filter out empty or pure system compaction messages while preserving index positions
-  const totalCount = input.messages.length;
-  if (totalCount <= lastCount) {
-    return { delta: null, nextCursorValue: null, derivativeFilePaths: [] };
-  }
-
-  const slice = input.messages.slice(lastCount);
-  const meaningful = slice.filter((m) => m.role !== "system" && m.content.trim().length > 0);
-  if (meaningful.length === 0) {
-    return { delta: null, nextCursorValue: String(totalCount), derivativeFilePaths: [] };
-  }
-
-  const startIdx = lastCount + 1;
-  const endIdx = totalCount;
+  const meaningful = unseen.map((item) => item.message);
+  const startIdx = unseen[0]!.index + 1;
+  const endIdx = unseen[unseen.length - 1]!.index + 1;
   const derivativeSet = new Set<string>();
   const lines: string[] = [`会话《${input.sessionTitle || input.sessionId}》轮次窗口 m${startIdx}-m${endIdx}：`];
 
@@ -174,6 +169,7 @@ export function collectChatSessionWindowDelta(
 
   const excerpt = lines.join("\n").slice(0, MAX_EXCERPT_CHARS);
   const eventAt = meaningful[meaningful.length - 1]!.createdAt || new Date().toISOString();
+  const contentRevision = sha256Hex(JSON.stringify(unseen.map((item) => item.revision)));
 
   return {
     delta: {
@@ -181,12 +177,13 @@ export function collectChatSessionWindowDelta(
       sourceKind: "chat_window",
       sourceLocator: `session/${input.sessionId}#m${startIdx}-m${endIdx}`,
       channelId: "veloom_chat",
-      isolationKey: `chat:${input.sessionId}:m${startIdx}-${endIdx}`,
+      isolationKey: `chat:${input.sessionId}:m${startIdx}-${endIdx}:${contentRevision.slice(0, 12)}`,
       eventAt,
       actorPrincipal: input.ownerPrincipal ?? kernel.getSelfAnchor()?.ownerPrincipal ?? "owner",
       isOwnerAction: meaningful.some((m) => m.role === "user"),
       excerpt,
       metadata: {
+        contentRevision,
         sessionId: input.sessionId,
         sessionTitle: input.sessionTitle,
         startMessageIndex: startIdx,
@@ -194,7 +191,7 @@ export function collectChatSessionWindowDelta(
         derivativeFilePaths,
       },
     },
-    nextCursorValue: String(totalCount),
+    nextCursorValue,
     derivativeFilePaths,
   };
 }
@@ -205,20 +202,17 @@ export function collectChatSessionWindowDelta(
 
 function extractMindmapOutline(rawJson: string): string {
   try {
-    const parsed = JSON.parse(rawJson) as {
-      title?: string;
-      nodes?: Array<{ id?: string; data?: { label?: string; note?: string }; label?: string }>;
-    };
-    const parts: string[] = [];
-    if (parsed.title) parts.push(`导图标题：${parsed.title}`);
-    for (const node of parsed.nodes ?? []) {
-      const label = node.data?.label ?? node.label ?? "";
-      const note = node.data?.note ?? "";
-      if (label.trim()) parts.push(note.trim() ? `- ${label.trim()}：${note.trim()}` : `- ${label.trim()}`);
+    const parsed = JSON.parse(rawJson);
+    if (Array.isArray(parsed?.nodes)) {
+      if (!parsed.nodes.some((node: { id?: string } | null) => typeof node?.id === "string")) return rawJson;
+    } else if (!parsed?.nodes?.[parsed.rootId]) {
+      return rawJson;
     }
-    return parts.join("\n").slice(0, MAX_EXCERPT_CHARS);
+    const doc = parseMindMapJson(rawJson);
+    const outline = serializeMindMapToPlaybook(doc).trim();
+    return doc.title === doc.nodes[doc.rootId]?.label ? outline : [doc.title, outline].join("\n");
   } catch {
-    return rawJson.slice(0, MAX_EXCERPT_CHARS);
+    return rawJson;
   }
 }
 
@@ -228,12 +222,12 @@ async function extractPptxText(buf: Buffer): Promise<string> {
     .filter((k) => /^ppt\/slides\/slide\d+\.xml$/i.test(k))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const slides: string[] = [];
-  for (const name of slideNames.slice(0, 40)) {
+  for (const name of slideNames) {
     const xml = await zip.files[name]!.async("string");
     const texts = [...xml.matchAll(/<a:t>([\s\S]*?)<\/a:t>/g)].map((m) => m[1]!.trim()).filter(Boolean);
     if (texts.length > 0) slides.push(texts.join(" "));
   }
-  return slides.join("\n").slice(0, MAX_EXCERPT_CHARS);
+  return slides.join("\n");
 }
 
 async function extractXlsxText(buf: Buffer): Promise<string> {
@@ -242,66 +236,93 @@ async function extractXlsxText(buf: Buffer): Promise<string> {
   const lines: string[] = [];
   wb.eachSheet((sheet) => {
     lines.push(`## 工作表：${sheet.name}`);
-    let rowCount = 0;
     sheet.eachRow((row) => {
-      if (rowCount++ >= 80) return;
       const vals = (row.values as unknown[]).slice(1).map((v) => String(v ?? "").trim()).filter(Boolean);
       if (vals.length > 0) lines.push(vals.join(" | "));
     });
   });
-  return lines.join("\n").slice(0, MAX_EXCERPT_CHARS);
+  return lines.join("\n");
 }
 
 async function extractPdfText(buf: Buffer): Promise<string> {
   try {
     const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    const doc = await pdfjs.getDocument({ data: new Uint8Array(buf), useSystemFonts: true }).promise;
-    const pages: string[] = [];
-    const maxPages = Math.min(doc.numPages, 25);
-    for (let i = 1; i <= maxPages; i++) {
-      const page = await doc.getPage(i);
-      const tc = await page.getTextContent();
-      const text = tc.items
-        .map((it) => ("str" in it && typeof it.str === "string" ? it.str : ""))
-        .join(" ")
-        .replace(/\s+/g, " ")
-        .trim();
-      if (text) pages.push(text);
+    const task = pdfjs.getDocument({ data: new Uint8Array(buf), useSystemFonts: true });
+    try {
+      const doc = await task.promise;
+      const pages: string[] = [];
+      for (let i = 1; i <= doc.numPages; i++) {
+        const page = await doc.getPage(i);
+        const tc = await page.getTextContent();
+        const text = tc.items
+          .map((it) => ("str" in it && typeof it.str === "string" ? it.str : ""))
+          .join(" ").replace(/\s+/g, " ").trim();
+        if (text) pages.push(text);
+        page.cleanup();
+      }
+      return pages.join("\n");
+    } finally {
+      await task.destroy();
     }
-    return pages.join("\n").slice(0, MAX_EXCERPT_CHARS);
   } catch {
     return "";
   }
 }
 
-export async function extractSupportedWorkspaceFileText(fullPath: string): Promise<string | null> {
+async function extractFileText(fullPath: string, buf: Buffer): Promise<string | null> {
   const lower = fullPath.toLowerCase();
   const ext = extname(lower);
-  if (!PLAIN_TEXT_EXTS.has(ext) && !OFFICE_EXTS.has(ext)) return null;
-
-  const info = await lstat(fullPath);
-  if (info.isSymbolicLink() || !info.isFile() || info.size === 0 || info.size > MAX_FILE_BYTES) {
-    return null;
-  }
-
-  if (lower.endsWith(".mindmap.json")) {
-    return extractMindmapOutline(await readFile(fullPath, "utf8"));
-  }
+  if (lower.endsWith(".mindmap.json")) return extractMindmapOutline(buf.toString("utf8"));
   if (PLAIN_TEXT_EXTS.has(ext)) {
-    const raw = await readFile(fullPath, "utf8");
-    if (raw.includes("\0")) return null;
-    return raw.trim().slice(0, MAX_EXCERPT_CHARS);
+    const text = buf.toString("utf8");
+    return text.includes("\0") ? null : text.trim();
   }
-
-  const buf = await readFile(fullPath);
-  if (ext === ".docx") {
-    const res = await mammoth.extractRawText({ buffer: buf });
-    return res.value.trim().slice(0, MAX_EXCERPT_CHARS);
-  }
+  if (ext === ".docx") return (await mammoth.extractRawText({ buffer: buf })).value.trim();
   if (ext === ".xlsx") return extractXlsxText(buf);
   if (ext === ".pptx") return extractPptxText(buf);
   if (ext === ".pdf") return extractPdfText(buf);
   return null;
+}
+
+export async function extractSupportedWorkspaceFileText(fullPath: string): Promise<string | null> {
+  const ext = extname(fullPath).toLowerCase();
+  if (!PLAIN_TEXT_EXTS.has(ext) && !OFFICE_EXTS.has(ext)) return null;
+  const info = await lstat(fullPath);
+  if (!info.isFile() || !info.size || info.size > MAX_FILE_BYTES) return null;
+  const text = await extractFileText(fullPath, await readFile(fullPath));
+  return text?.slice(0, MAX_EXCERPT_CHARS) ?? null;
+}
+
+const TEXT_BLOCK_SIZE = 1024;
+
+function workspaceExcerpt(text: string, previousCursor?: string) {
+  const blocks: string[] = [];
+  for (let i = 0; i < text.length; i += TEXT_BLOCK_SIZE) {
+    blocks.push(sha256Hex(text.slice(i, i + TEXT_BLOCK_SIZE)).slice(0, 24));
+  }
+  let previousBlocks: string[] | undefined;
+  let previousRevision: string | undefined;
+  if (previousCursor?.startsWith("{")) {
+    const value = parseJson<{ blocks?: string[]; revision?: string }>(previousCursor, {});
+    previousRevision = value.revision;
+    if (Array.isArray(value.blocks)) previousBlocks = value.blocks;
+  }
+  const sameText = previousBlocks?.length === blocks.length && blocks.every((hash, i) => hash === previousBlocks![i]);
+  let excerpt = text.slice(0, MAX_EXCERPT_CHARS);
+  if (previousCursor && text.length > 4_400) {
+    if (previousBlocks) {
+      const changed = blocks.flatMap((hash, i) => hash === previousBlocks[i] ? [] : [i]);
+      // If only trailing blocks disappeared, include the new end of the document.
+      if (!changed.length) changed.push(blocks.length - 1);
+      const selected = changed.length <= 4 ? changed
+        : [changed[0]!, changed[1]!, changed[Math.floor(changed.length / 2)]!, changed.at(-1)!];
+      excerpt = selected.map((i) => text.slice(Math.max(0, i * TEXT_BLOCK_SIZE - 36), (i + 1) * TEXT_BLOCK_SIZE + 36)).join("\n…\n");
+    } else {
+      // Legacy cursors have no block map. Keep the changed tail visible within the model's input budget.
+      excerpt = text.slice(0, 2_180) + "\n…\n" + text.slice(-2_180);
+    }
+  }
+  return { excerpt, blocks, sameText, previousRevision };
 }
 
 async function walkSupportedFiles(rootDir: string, currentDir = rootDir, depth = 0, out: string[] = []): Promise<string[]> {
@@ -334,6 +355,7 @@ export interface WorkspaceFileDeltaItem {
   sourceKey: string;
   contentHash: string;
   mtimeIso: string;
+  nextCursorValue: string;
 }
 
 /**
@@ -355,23 +377,33 @@ export async function collectWorkspaceFileDeltas(
   for (const fullPath of candidatePaths) {
     try {
       const info = await lstat(fullPath);
-      if (info.isSymbolicLink() || !info.isFile()) continue;
+      if (!info.isFile() || !info.size || info.size > MAX_FILE_BYTES) continue;
       const rel = relative(root, fullPath).replace(/\\/g, "/");
-      if (!rel || rel.startsWith("..")) continue;
-
-      const text = await extractSupportedWorkspaceFileText(fullPath);
-      if (!text || !text.trim()) continue;
-
-      const contentHash = sha256Hex(text);
+      const ext = extname(fullPath).toLowerCase();
+      if (!rel || rel.startsWith("..") || (!PLAIN_TEXT_EXTS.has(ext) && !OFFICE_EXTS.has(ext))) continue;
       const sourceKey = `workspace_file:${rel}`;
-      const prevCursor = kernel.getIngestCursor(sourceKey);
-      if (prevCursor && prevCursor.contentHash === contentHash) continue;
+      const previous = kernel.getIngestCursor(sourceKey);
+      const bytes = await readFile(fullPath);
+      const contentHash = createHash("sha256").update(bytes).digest("hex");
+      if (previous?.contentHash === contentHash) continue;
 
+      const text = await extractFileText(fullPath, bytes);
+      if (!text?.trim()) continue;
       const mtimeIso = info.mtime.toISOString();
+      const { excerpt, blocks, sameText, previousRevision } = workspaceExcerpt(text, previous?.cursorValue);
+      const revision = sha256Hex(JSON.stringify([previousRevision ?? previous?.contentHash ?? null, contentHash]));
+      const nextCursorValue = JSON.stringify({ mtime: mtimeIso, blocks, revision });
+      // A format-only rewrite or an unchanged legacy excerpt already has a receipt.
+      const unchangedLegacy = previous?.cursorValue === mtimeIso &&
+        previous.contentHash === sha256Hex(text.slice(0, MAX_EXCERPT_CHARS));
+      if (sameText || unchangedLegacy) {
+        kernel.db.prepare(
+          "UPDATE loom_ingest_cursors SET cursor_value = ?, content_hash = ? WHERE project_id = ? AND source_key = ? AND content_hash = ?"
+        ).run(nextCursorValue, contentHash, kernel.projectId, sourceKey, previous!.contentHash);
+        continue;
+      }
       deltas.push({
-        sourceKey,
-        contentHash,
-        mtimeIso,
+        sourceKey, contentHash, mtimeIso, nextCursorValue,
         delta: {
           sourceKey,
           sourceKind: "workspace_file",
@@ -381,8 +413,8 @@ export async function collectWorkspaceFileDeltas(
           eventAt: mtimeIso,
           actorPrincipal: kernel.getSelfAnchor()?.ownerPrincipal ?? "owner",
           isOwnerAction: true,
-          excerpt: text,
-          metadata: { relativePath: rel, contentHash, bytes: info.size },
+          excerpt,
+          metadata: { relativePath: rel, contentHash, contentRevision: revision, bytes: info.size },
         },
       });
     } catch {

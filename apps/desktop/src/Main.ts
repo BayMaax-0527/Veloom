@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { app, nativeTheme } from "electron";
 import { ConfigStore } from "../../../packages/config-store/src/Store.js";
 import { VeloomDatabase } from "./Database.js";
+import { recoverLoomAtStartup } from "./LoomStartup.js";
 import { registerCliAgentIpc } from "./MainIpcCliAgents.js";
 import { registerCoreIpc } from "./MainIpcCore.js";
 import { registerLoomSchedulesIpc } from "./MainIpcLoomSchedules.js";
@@ -64,6 +65,7 @@ else {
 async function start() {
   await mkdir(rt.dataDir, { recursive: true });
   rt.db = new VeloomDatabase(rt.dbPath);
+  recoverLoomAtStartup(rt.dataDir, rt.db);
   rt.configStore = new ConfigStore(
     join(rt.dataDir, "config"),
     rt.bundledPluginsDir,

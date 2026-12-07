@@ -2,16 +2,20 @@ import { ExternalMcpBridge } from "../../../packages/acp-gateway/src/Index.js";
 import type { ConfigStore } from "../../../packages/config-store/src/Store.js";
 import {
   filterReadOnlyToolNames,
+  sha256Hex,
   listExternalSources,
   type LoomKernel,
 } from "../../../packages/context-loom/src/Index.js";
 import type {
+  DingTalkScheduleSource,
   LoomExternalSourceConfig,
+  LoomIngestCursor,
   LoomSenseDeltaItem,
+  LoomSourceCheckpoint,
   PluginManifest,
 } from "../../../packages/shared/src/Types.js";
 import { collectCalendarFeedEvents } from "./CalendarSense.js";
-import { collectDingtalk, createDwsReader, findDws } from "./Dingtalk.js";
+import { collectDingtalk, createDwsReader, findDws, readDwsProfileChoices, verifyDwsProfile, type DwsRead } from "./Dingtalk.js";
 import { fetchRecentInboxMessages } from "./MailClient.js";
 
 export type EnhancedCliCollector = (params: {
@@ -27,85 +31,132 @@ export function registerEnhancedCliCollector(pluginId: string, collector: Enhanc
   enhancedCliCollectors.set(pluginId, collector);
 }
 
-// Transparent enhanced read-only collector for the bundled DingTalk connector
-// Registered strictly in the desktop app layer so packages/context-loom stays 100% vendor-neutral.
+// Keep each piece within the distiller's input budget; the final piece acknowledges the complete source.
+function appendSenseChunks(out: LoomSenseDeltaItem[], item: LoomSenseDeltaItem, checkpoints: LoomSourceCheckpoint[]) {
+  const contentRevision = sha256Hex(JSON.stringify([item.sourceKey, checkpoints.map((cp) => cp.contentHash)]));
+  const chunks: string[] = [];
+  for (let start = 0; start < item.excerpt.length;) {
+    let end = Math.min(start + 4400, item.excerpt.length);
+    if (end < item.excerpt.length) {
+      const lineEnd = item.excerpt.lastIndexOf("\n", end - 1);
+      if (lineEnd >= start + 2200) end = lineEnd + 1;
+      else if (/[\uD800-\uDBFF]/.test(item.excerpt[end - 1])) end--;
+    }
+    chunks.push(item.excerpt.slice(start, end));
+    start = end;
+  }
+  for (let index = 0; index < chunks.length; index++) {
+    out.push({
+      ...item,
+      sourceKey: chunks.length === 1 ? item.sourceKey : `${item.sourceKey}:part:${index + 1}`,
+      excerpt: chunks.length === 1 ? chunks[index] : `[${index + 1}/${chunks.length}]\n${chunks[index]}`,
+      metadata: { ...item.metadata, contentRevision: `${contentRevision}:${index}` },
+      sourceCheckpoints: index === chunks.length - 1 ? checkpoints : undefined,
+    });
+  }
+}
+
+function changedCheckpoint(
+  kernel: LoomKernel, sourceKey: string, content: string, atReadStart?: LoomIngestCursor | null,
+): LoomSourceCheckpoint | null {
+  const cursorValue = sha256Hex(content);
+  const previous = kernel.getIngestCursor(sourceKey);
+  if (atReadStart !== undefined && (previous?.cursorValue !== atReadStart?.cursorValue ||
+      previous?.contentHash !== atReadStart?.contentHash)) return null;
+  if (previous?.cursorValue === cursorValue) return null;
+  const contentHash = sha256Hex(JSON.stringify([sourceKey, previous?.contentHash ?? previous?.cursorValue, cursorValue]));
+  return { sourceKey, cursorValue, contentHash, previousCursorValue: previous?.cursorValue ?? null };
+}
+
 registerEnhancedCliCollector("veloom.connector.dingtalk", async ({ kernel, source, plugin, signal }) => {
-  const command = plugin.cli?.command || "dws";
-  const cliPath = await findDws(command);
+  const cliPath = await findDws(plugin.settings?.cliCommand?.trim() || plugin.cli?.command || "dws");
   if (!cliPath) return [];
-  const profile = plugin.settings?.defaultProfile?.trim() || "default";
+  const profile = plugin.settings?.defaultProfile?.trim() || "";
   const groupId = plugin.settings?.defaultGroupId?.trim() || null;
-  const cursorKey = `ext:${source.sourceId}`;
+  return collectDingtalkSense({ kernel, source, binding: { profile, groupId }, read: createDwsReader(cliPath), signal });
+});
+
+export async function collectDingtalkSense({ kernel, source, binding, read, signal }: {
+  kernel: LoomKernel; source: LoomExternalSourceConfig; binding: DingTalkScheduleSource; read: DwsRead; signal?: AbortSignal;
+}): Promise<LoomSenseDeltaItem[]> {
+  const { groupId } = binding;
+  const baseKey = `ext:${source.sourceId}`;
+  const profileKey = `${baseKey}:bound-profile`;
+  const boundProfile = kernel.getIngestCursor(profileKey)?.cursorValue;
+  const explicitProfile = binding.profile === "default" ? "" : binding.profile;
+  let profile = explicitProfile || boundProfile;
+  if (!profile) {
+    const choices = await readDwsProfileChoices(read, undefined, signal);
+    if (!choices.profile) throw new Error(choices.profiles.length ? "请选择要绑定的钉钉组织账号" : "请先在 DWS 登录");
+    profile = choices.profile;
+    await verifyDwsProfile(read, profile, signal, true);
+  }
+  const cursorKey = boundProfile && profile !== boundProfile ? `${baseKey}:account:${encodeURIComponent(profile)}` : baseKey;
   const prevCursor = kernel.getIngestCursor(cursorKey);
   const until = new Date().toISOString();
   const from = prevCursor?.cursorValue || new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-
-  const reader = createDwsReader(cliPath);
-  const collected = await collectDingtalk(reader, { profile, groupId }, { from, until }, signal);
+  const collected = await collectDingtalk(read, { profile, groupId }, { from, until }, signal);
+  if (!boundProfile) {
+    const concurrentProfile = kernel.getIngestCursor(profileKey)?.cursorValue;
+    if (concurrentProfile && concurrentProfile !== profile) return [];
+    if (!concurrentProfile) kernel.setIngestCursor(profileKey, profile);
+  }
+  if (kernel.getIngestCursor(cursorKey)?.cursorValue !== prevCursor?.cursorValue) return [];
+  const scope = source.scopeInstruction ? `[巡检范围：${source.scopeInstruction}]\n` : "";
   const items: LoomSenseDeltaItem[] = [];
+  const base = {
+    sourceKind: "external_plugin" as const,
+    channelId: source.sourceId,
+    eventAt: until,
+    metadata: { pluginId: source.pluginId, scopeInstruction: source.scopeInstruction, observedAt: until },
+  };
 
-  if (collected.pendingTodos.length > 0) {
-    items.push({
-      sourceKey: `${cursorKey}:todos`,
-      sourceKind: "external_plugin",
-      sourceLocator: `${source.sourceId}/todos?until=${until}`,
-      channelId: source.sourceId,
-      isolationKey: `${source.sourceId}:todos`,
-      eventAt: until,
-      excerpt: [
-        source.scopeInstruction ? `[巡检范围：${source.scopeInstruction}]` : "",
-        `未完成待办（${collected.pendingTodos.length} 条）：`,
-        ...collected.pendingTodos.slice(0, 20).map((t) => `- ${JSON.stringify(t)}`),
-      ]
-        .filter(Boolean)
-        .join("\n")
-        .slice(0, 6000),
-      metadata: { pluginId: source.pluginId, scopeInstruction: source.scopeInstruction },
-    });
+  function appendRows(kind: string, title: string, rows: Array<{ id?: unknown }>) {
+    const key = `${cursorKey}:${kind}`;
+    const lines: string[] = [];
+    const checkpoints: LoomSourceCheckpoint[] = [];
+    for (const row of rows) {
+      const text = JSON.stringify(row);
+      const checkpoint = changedCheckpoint(kernel, `${key}:${row.id ?? sha256Hex(text)}`, scope + text);
+      if (checkpoint) {
+        lines.push(`- ${text}`);
+        checkpoints.push(checkpoint);
+      }
+    }
+    if (lines.length) {
+      appendSenseChunks(items, {
+        ...base, sourceKey: key, sourceLocator: `${source.sourceId}/${kind}`,
+        isolationKey: key, excerpt: `${scope}${title}（${lines.length} 条）：\n${lines.join("\n")}`,
+      }, checkpoints);
+    }
   }
 
-  for (const minute of collected.minuteSummaries.slice(0, 10)) {
-    items.push({
-      sourceKey: `${cursorKey}:minute:${minute.id}`,
-      sourceKind: "external_plugin",
-      sourceLocator: `${source.sourceId}/minutes/${minute.id}`,
-      channelId: source.sourceId,
-      isolationKey: `${source.sourceId}:minute:${minute.id}`,
-      eventAt: until,
-      excerpt: [
-        source.scopeInstruction ? `[巡检范围：${source.scopeInstruction}]` : "",
-        `会议听记《${minute.title}》：\n${minute.summary}`,
-      ]
-        .filter(Boolean)
-        .join("\n")
-        .slice(0, 6000),
-      metadata: { pluginId: source.pluginId, minuteId: minute.id, scopeInstruction: source.scopeInstruction },
-    });
+  appendRows("todos", "未完成待办", collected.pendingTodos);
+  for (const minute of collected.minuteSummaries) {
+    const key = `${cursorKey}:minute:${minute.id}`;
+    const excerpt = `${scope}会议听记《${minute.title}》（${minute.id}）：\n${minute.summary}`;
+    const checkpoint = changedCheckpoint(kernel, key, excerpt);
+    if (checkpoint) {
+      appendSenseChunks(items, {
+        ...base, sourceKey: key, sourceLocator: `${source.sourceId}/minutes/${minute.id}`, isolationKey: key,
+        excerpt, metadata: { ...base.metadata, minuteId: minute.id },
+      }, [checkpoint]);
+    }
   }
+  if (groupId && collected.groupMessages) appendRows(`group:${groupId}`, "群聊增量消息", collected.groupMessages);
 
-  if (collected.groupMessages && collected.groupMessages.length > 0) {
-    items.push({
-      sourceKey: `${cursorKey}:group:${groupId ?? "default"}`,
-      sourceKind: "external_plugin",
-      sourceLocator: `${source.sourceId}/group/${groupId ?? "default"}?until=${until}`,
-      channelId: source.sourceId,
-      isolationKey: `${source.sourceId}:group:${groupId ?? "default"}`,
-      eventAt: until,
-      excerpt: [
-        source.scopeInstruction ? `[巡检范围：${source.scopeInstruction}]` : "",
-        `群聊增量消息（${collected.groupMessages.length} 条）：`,
-        ...collected.groupMessages.slice(0, 30).map((m) => `- ${JSON.stringify(m)}`),
-      ]
-        .filter(Boolean)
-        .join("\n")
-        .slice(0, 6000),
-      metadata: { pluginId: source.pluginId, groupId, scopeInstruction: source.scopeInstruction },
+  signal?.throwIfAborted();
+  const last = items.at(-1);
+  if (last) {
+    last.sourceCheckpoints!.push({
+      sourceKey: cursorKey, cursorValue: until, previousCursorValue: prevCursor?.cursorValue ?? null,
     });
+  } else {
+    // Every returned record already has an acknowledged version, so no evidence is pending.
+    kernel.setIngestCursor(cursorKey, until);
   }
-
-  kernel.setIngestCursor(cursorKey, until);
   return items;
-});
+}
 
 function hasRequiredInputFields(schema: Record<string, unknown> | undefined): boolean {
   if (!schema || typeof schema !== "object") return false;
@@ -154,10 +205,10 @@ export async function collectOptedInExternalSources(params: {
           const runnableTools = connected.tools
             .filter((t) => {
               if (!readOnlyNames.has(t.name)) return false;
-              const shortName = t.name.includes("__") ? t.name.split("__").slice(1).join("__") : t.name;
-              if (allowedOverride && !allowedOverride.has(t.name) && !allowedOverride.has(shortName)) {
-                return false;
-              }
+              const originalName = bridge.describeTool(t.name)?.originalToolName;
+              if (!originalName || !filterReadOnlyToolNames([originalName]).length) return false;
+              const legacyName = t.name.split("__").slice(1).join("__");
+              if (allowedOverride && ![t.name, originalName, legacyName].some((n) => allowedOverride.has(n))) return false;
               return !hasRequiredInputFields(t.inputSchema);
             })
             .slice(0, 4);
@@ -165,29 +216,32 @@ export async function collectOptedInExternalSources(params: {
           const nowIso = new Date().toISOString();
           for (const tool of runnableTools) {
             if (signal?.aborted) break;
-            const shortName = tool.name.includes("__") ? tool.name.split("__").slice(1).join("__") : tool.name;
-            const res = await bridge.callTool(tool.name, {});
+            const shortName = bridge.describeTool(tool.name)!.originalToolName;
+            const sourceKey = `ext:${source.sourceId}:${shortName}`;
+            const previous = kernel.getIngestCursor(sourceKey);
+            const res = await bridge.callTool(tool.name, {}, signal);
             if (res.isError || !res.outputText.trim()) continue;
-            out.push({
-              sourceKey: `ext:${source.sourceId}:${shortName}`,
+            const excerpt = [
+              source.scopeInstruction ? `[巡检范围：${source.scopeInstruction}]` : "",
+              `[${server.name} · ${shortName}]\n${res.outputText.trim()}`,
+            ].filter(Boolean).join("\n");
+            const checkpoint = changedCheckpoint(kernel, sourceKey, excerpt, previous);
+            if (!checkpoint) continue;
+            appendSenseChunks(out, {
+              sourceKey,
               sourceKind: "external_plugin",
               sourceLocator: `mcp://${server.name}/${shortName}`,
               channelId: source.sourceId,
               isolationKey: `mcp:${server.name}:${shortName}`,
               eventAt: nowIso,
-              excerpt: [
-                source.scopeInstruction ? `[巡检范围：${source.scopeInstruction}]` : "",
-                `[${server.name} · ${shortName}]\n${res.outputText.trim()}`,
-              ]
-                .filter(Boolean)
-                .join("\n")
-                .slice(0, 6000),
+              excerpt,
               metadata: {
                 serverName: server.name,
                 toolName: shortName,
                 scopeInstruction: source.scopeInstruction,
+                observedAt: nowIso,
               },
-            });
+            }, [checkpoint]);
           }
         } finally {
           await bridge.dispose();
@@ -210,13 +264,16 @@ export async function collectOptedInExternalSources(params: {
   for (const acc of mailAccounts.filter((a) => a.enabled && a.imapHost && a.password)) {
     if (signal?.aborted) break;
     const cursorKey = `mail:${acc.id}`;
-    const prevUid = Number(kernel.getIngestCursor(cursorKey)?.cursorValue ?? "0") || 0;
+    const savedMailCursor = kernel.getIngestCursor(cursorKey)?.cursorValue ?? null;
+    const prevUid = Number(savedMailCursor) || 0;
     try {
       const fetched = await fetchRecentInboxMessages(acc, { sinceUid: prevUid, limit: 10 });
       const nowIso = new Date().toISOString();
+      let previousCursorValue = savedMailCursor;
       for (const msg of fetched.messages) {
         out.push({
           sourceKey: `${cursorKey}:uid:${msg.uid}`,
+          sourceCheckpoints: [{ sourceKey: cursorKey, cursorValue: String(msg.uid), previousCursorValue }],
           sourceKind: "external_plugin",
           sourceLocator: `mail://${acc.email}/INBOX#${msg.uid}`,
           channelId: cursorKey,
@@ -239,11 +296,10 @@ export async function collectOptedInExternalSources(params: {
             messageId: msg.messageId,
             from: msg.from,
             subject: msg.subject,
+            contentRevision: sha256Hex(JSON.stringify([cursorKey, msg.uid])),
           },
         });
-      }
-      if (fetched.maxUid > prevUid) {
-        kernel.setIngestCursor(cursorKey, String(fetched.maxUid));
+        previousCursorValue = String(msg.uid);
       }
       await configStore.updateMailAccountStatus(acc.id, { lastSyncAt: nowIso, lastError: null });
     } catch (err) {
@@ -258,36 +314,24 @@ export async function collectOptedInExternalSources(params: {
     if (signal?.aborted) break;
     const cursorKey = `calendar:${feed.id}`;
     try {
+      const previous = kernel.getIngestCursor(cursorKey);
       const events = await collectCalendarFeedEvents(feed, fetchImpl, signal);
       const nowIso = new Date().toISOString();
-      if (events.length > 0) {
-        const digest = events
-          .slice(0, 15)
-          .map((ev) =>
-            [
-              `- ${ev.startIso.slice(0, 16).replace("T", " ")} | ${ev.summary}`,
-              ev.location ? `地点：${ev.location}` : "",
-              ev.attendees.length ? `参会人：${ev.attendees.slice(0, 6).join(", ")}` : "",
-              ev.description ? `备注：${ev.description.slice(0, 240)}` : "",
-            ]
-              .filter(Boolean)
-              .join(" · ")
-          )
-          .join("\n");
-        const sig = `${events.length}:${events.map((e) => `${e.uid}@${e.startIso}`).join("|")}`;
-        if (kernel.getIngestCursor(cursorKey)?.cursorValue !== sig) {
-          out.push({
-            sourceKey: `${cursorKey}:window`,
-            sourceKind: "external_plugin",
-            sourceLocator: `calendar://${feed.id}`,
-            channelId: cursorKey,
-            isolationKey: `${cursorKey}:upcoming`,
-            eventAt: nowIso,
-            excerpt: `[日历会议上下文 · ${feed.name}]\n近期与未来 72 小时日程（共 ${events.length} 场）：\n${digest}`.slice(0, 5500),
-            metadata: { calendarFeedId: feed.id, eventCount: events.length },
-          });
-          kernel.setIngestCursor(cursorKey, sig);
-        }
+      const checkpoint = changedCheckpoint(kernel, cursorKey, JSON.stringify([feed.name, events]), previous);
+      if ((events.length || previous) && checkpoint) {
+        const digest = events.map((ev) => [
+          `- ${ev.startIso}${ev.endIso ? ` ～ ${ev.endIso}` : ""} | ${ev.summary}`,
+          ev.location ? `地点：${ev.location}` : "",
+          ev.attendees.length ? `参会人：${ev.attendees.join(", ")}` : "",
+          ev.description ? `备注：${ev.description}` : "",
+        ].filter(Boolean).join(" · ")).join("\n");
+        appendSenseChunks(out, {
+          sourceKey: `${cursorKey}:window`, sourceKind: "external_plugin",
+          sourceLocator: `calendar://${feed.id}`, channelId: cursorKey, isolationKey: `${cursorKey}:upcoming`,
+          eventAt: nowIso,
+          excerpt: `[日历会议上下文 · ${feed.name}]\n近期与未来 72 小时日程（共 ${events.length} 场）：\n${digest}`,
+          metadata: { calendarFeedId: feed.id, eventCount: events.length, observedAt: nowIso },
+        }, [checkpoint]);
       }
       await configStore.updateCalendarFeedStatus(feed.id, { lastSyncAt: nowIso, lastError: null });
     } catch (err) {

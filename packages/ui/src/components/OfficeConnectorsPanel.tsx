@@ -260,7 +260,7 @@ export function OfficeConnectorsPanel() {
                 <input
                   className="lv2-input"
                   type="password"
-                  placeholder={mailForm.id ? "留空保持原加密密码不变" : "填入客户端专用密码"}
+                  placeholder={mailForm.id ? "沿用原账号与服务器时可留空" : "填入客户端专用密码"}
                   value={mailForm.password ?? ""}
                   onChange={(e) => setMailForm((p) => ({ ...p, password: e.target.value }))}
                 />

@@ -10,6 +10,7 @@ import type {
   LoomRuleStrength,
   LoomTemperature,
 } from "../../shared/src/LoomTypes.js";
+import { journalCycleWrite } from "./FastCycleJournal.js";
 import { LoomGuardrailError } from "./Guardrails.js";
 import type { LoomKernel } from "./Kernel.js";
 
@@ -524,6 +525,14 @@ export function executeLoomPrimitive(
     );
   }
 
+  return journalCycleWrite(kernel, toolName, args, ctx, (effectiveArgs) =>
+    runAllowedPrimitive(kernel, toolName, effectiveArgs, ctx)
+  );
+}
+
+function runAllowedPrimitive(
+  kernel: LoomKernel, toolName: string, args: Record<string, unknown>, ctx: LoomPhaseExecutionContext
+): unknown {
   switch (toolName) {
     case "loom_sense_delta":
       return kernel.senseDelta([]);

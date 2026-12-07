@@ -51,6 +51,7 @@ import {
   VELOOM_CATALOG_SOURCE_NAME,
   extractGithubRegistryMeta,
   isOfficialBenchmarkMatch,
+  type OfficialBenchmarkSnapshot,
   loadOfficialBenchmarkSnapshot,
 } from "./PluginMarketplaceOfficialSources.js";
 
@@ -91,6 +92,7 @@ interface MarketplaceCacheFile {
       fetchedAt: string;
       requestTime?: number;
       sourceUrl?: string;
+      benchmark?: OfficialBenchmarkSnapshot;
       items: MarketplacePluginItem[];
       nextCursor?: string | null;
       hasMore?: boolean;
@@ -171,6 +173,7 @@ export async function aggregateMarketplaceCatalog(params: {
   fetchImpl: typeof fetch;
   forceRefresh?: boolean;
   query?: string;
+  wrapRegistryCursor?: (sourceId: string, cursor: string, benchmark: OfficialBenchmarkSnapshot) => string;
 }): Promise<MarketplaceCatalogResponse> {
   const cachePath = join(params.configDir, "marketplace-cache.json");
   const requestTime = (lastRequestTime = Math.max(Date.now(), lastRequestTime + 1));
@@ -239,13 +242,14 @@ export async function aggregateMarketplaceCatalog(params: {
       let fromCache = false;
       let fetchedAt = new Date().toISOString();
 
-      const benchmark = await loadOfficialBenchmarkSnapshot({
+      let benchmark = await loadOfficialBenchmarkSnapshot({
         configDir: params.configDir,
         fetchImpl: params.fetchImpl,
         forceRefresh: params.forceRefresh,
       });
 
       if (!q && cacheFresh) {
+        benchmark = cached.benchmark ?? benchmark;
         liveItems = cached.items;
         nextCursor = cached.nextCursor ?? null;
         hasMore = Boolean(cached.hasMore ?? cached.nextCursor);
@@ -262,8 +266,9 @@ export async function aggregateMarketplaceCatalog(params: {
         hasMore = live.hasMore;
         error = live.error;
         if (!q && (!error || hasMore)) {
-          nextCacheBySource[src.id] = { fetchedAt, sourceUrl: src.url, items: liveItems, nextCursor, hasMore };
+          nextCacheBySource[src.id] = { fetchedAt, sourceUrl: src.url, items: liveItems, nextCursor, hasMore, benchmark };
         } else if (error && !hasMore && cached) {
+          benchmark = cached.benchmark ?? benchmark;
           liveItems = q ? cached.items.filter((item) => matchesQuery(item, q)) : cached.items;
           nextCursor = q ? null : cached.nextCursor ?? null;
           hasMore = Boolean(nextCursor);
@@ -272,6 +277,7 @@ export async function aggregateMarketplaceCatalog(params: {
         }
       }
 
+      if (nextCursor && params.wrapRegistryCursor) nextCursor = params.wrapRegistryCursor(src.id, nextCursor, benchmark);
       const officialOpenMcpItems: MarketplacePluginItem[] = benchmark.openaiMcpItems
         .map((item) => ({
           ...item,

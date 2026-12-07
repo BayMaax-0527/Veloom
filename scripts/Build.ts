@@ -1,3 +1,4 @@
+import { buildWorkspaceMcp } from "./BuildWorkspaceMcp.js";
 import { build } from "esbuild";
 import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -29,16 +30,7 @@ await Promise.all([
     external: ["electron"],
     sourcemap: true,
   }),
-  build({
-    entryPoints: [join(root, "packages/workspace-mcp/src/Server.ts")],
-    outfile: join(root, "dist/workspace-mcp/server.js"),
-    bundle: true,
-    platform: "node",
-    format: "esm",
-    target: "node24",
-    external: ["@modelcontextprotocol/sdk", "zod"],
-    sourcemap: true,
-  }),
+  buildWorkspaceMcp(root, join(root, "dist/workspace-mcp/server.js")),
   build({
     entryPoints: [join(root, "packages/workspace-mcp/src/Relay.ts")],
     outfile: join(root, "dist/workspace-mcp/relay.js"),

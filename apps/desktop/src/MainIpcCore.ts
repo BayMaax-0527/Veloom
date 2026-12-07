@@ -32,6 +32,7 @@ import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { registerUsabilityIpc } from "./MainIpcUsability.js";
 import {
   applyPreferencesSideEffects,
+  prepareGlobalShortcut,
   assertInsideProject,
   buildCliSpawnEnv,
   clearTurnPermissions,
@@ -41,7 +42,7 @@ import {
   type MainRuntime,
 } from "./MainRuntime.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
-import { walkProjectFiles } from "./WorkspaceTools.js";
+import { listSearchFiles } from "./DocumentSearch.js";
 
 export function registerCoreIpc(rt: MainRuntime): void {
   registerUsabilityIpc(rt);
@@ -527,9 +528,10 @@ export function registerCoreIpc(rt: MainRuntime): void {
   ipcMain.handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferences());
   ipcMain.handle("veloom:settings:setPreferences", async (_e, patch: AppPreferencesPatch) => {
     const prevOverrides = JSON.stringify(rt.cachedPreferences.cliOverrides);
-    const updated = await rt.configStore.setAppPreferences(patch);
+    const updated = await rt.configStore.setAppPreferences(patch,
+      patch.globalShortcut === undefined ? undefined : (prefs) => prepareGlobalShortcut(prefs.globalShortcut));
     rt.cachedPreferences = updated;
-    await applyPreferencesSideEffects(updated);
+    await applyPreferencesSideEffects(updated, false);
     if (JSON.stringify(updated.cliOverrides) !== prevOverrides) {
       rt.providerConfigCache.clear();
       await closeAllLiveSessions(rt);
@@ -613,7 +615,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
 
         const project = rt.db.getProject(projectId);
         if (project) {
-          const files = await walkProjectFiles(project.path);
+          const files = await listSearchFiles(project.path);
           const matchedFiles = q
             ? files.filter(
                 (f) => f.name.toLowerCase().includes(q) || f.relativePath.toLowerCase().includes(q)
@@ -633,11 +635,20 @@ export function registerCoreIpc(rt: MainRuntime): void {
           }
           if (q) {
             const richHits = await searchWorkspaceRichDocs(project.path, query.trim(), {
+              files,
               maxHits: 12,
               maxHitsPerFile: 1,
             }).catch(() => []);
             for (const hit of richHits) {
-              if (seenFilePaths.has(hit.filePath)) continue;
+              if (seenFilePaths.has(hit.filePath)) {
+                const item = results.find((result) => result.kind === "file" && result.path === hit.filePath);
+                if (item) {
+                  item.location = hit.location;
+                  item.snippet = hit.snippet;
+                  item.subtitle = hit.kindLabel + "正文 · " + hit.locator + " · " + hit.relativePath;
+                }
+                continue;
+              }
               seenFilePaths.add(hit.filePath);
               results.push({
                 id: `file-content:${hit.filePath}:${hit.line}`,
@@ -647,6 +658,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
                 targetId: hit.filePath,
                 path: hit.filePath,
                 snippet: hit.snippet,
+                location: hit.location,
               });
             }
           }

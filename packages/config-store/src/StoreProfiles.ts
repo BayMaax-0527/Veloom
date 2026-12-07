@@ -195,10 +195,13 @@ export async function getAppPreferencesOp(preferencesPath: string): Promise<AppP
   }
 }
 
+export type PreparePreferencesWrite = (next: AppPreferences) => { commit(): void; rollback(): void };
+
 export function setAppPreferencesOp(
   preferencesPath: string,
   serialize: <T>(operation: () => Promise<T>) => Promise<T>,
-  patch: AppPreferencesPatch
+  patch: AppPreferencesPatch,
+  prepare?: PreparePreferencesWrite
 ): Promise<AppPreferences> {
   return serialize(async () => {
     const current = await getAppPreferencesOp(preferencesPath);
@@ -240,7 +243,14 @@ export function setAppPreferencesOp(
         : current.quietHours,
       cliOverrides: nextCliOverrides,
     });
-    await writeStateJson(preferencesPath, merged);
+    const change = prepare?.(merged);
+    try {
+      await writeStateJson(preferencesPath, merged);
+    } catch (error) {
+      change?.rollback();
+      throw error;
+    }
+    change?.commit();
     return merged;
   });
 }

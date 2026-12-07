@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { applyTextReplacement } from "../../../shared/src/TextDrafts.js";
-import type { CanvasDraftRecord } from "../../../shared/src/Types.js";
+import type { CanvasDraftRecord, SearchLocation } from "../../../shared/src/Types.js";
 import { MarkdownView } from "./MarkdownView.js";
 import {
   RichMarkdownSurface,
@@ -54,6 +54,7 @@ interface Props {
   onBack?: () => void;
   backLabel?: string;
   initialMode?: MarkdownEditorMode;
+  lineLocation?: Extract<SearchLocation, { kind: "line" }>;
   placeholder?: string;
   onSave: (nextContent: string) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
@@ -87,6 +88,7 @@ function MarkdownEditorDocument({
   onBack,
   backLabel = "返回文件列表",
   initialMode = "preview",
+  lineLocation,
   placeholder = "开始编写 Markdown 内容…",
   onSave,
   onDirtyChange,
@@ -411,6 +413,21 @@ function MarkdownEditorDocument({
     updateSelection,
     flashToast,
   });
+
+  const handledLine = useRef<typeof lineLocation>(undefined);
+  useEffect(() => {
+    if (!lineLocation || handledLine.current === lineLocation || recoveryPending) return;
+    handledLine.current = lineLocation;
+    let start = 0;
+    for (let line = 1; line < lineLocation.line; line++) {
+      const newline = draft.indexOf("\n", start);
+      if (newline < 0) return;
+      start = newline + 1;
+    }
+    start += lineLocation.column - 1;
+    if (mode === "rich") setMode("edit");
+    sourceOps.jumpToOffset(start, lineLocation.length);
+  }, [lineLocation, draft, mode, recoveryPending, sourceOps]);
 
   function handleInsertPickedAttachments(items: PickedAttachmentItem[]) {
     if (items.length === 0) return;

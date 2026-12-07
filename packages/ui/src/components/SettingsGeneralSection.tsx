@@ -196,7 +196,9 @@ export function SettingsGeneralSection({
                   role="tab"
                   aria-selected={(preferences.globalShortcut ?? null) === opt.value}
                   className="vl-segmented-tab"
-                  onClick={() => void onUpdatePreferences({ globalShortcut: opt.value })}
+                  onClick={() => void onUpdatePreferences({ globalShortcut: opt.value })
+                    .then(() => onNotice?.(null))
+                    .catch((err) => onNotice?.(String(err)))}
                 >
                   <span>{opt.label}</span>
                 </button>
@@ -280,13 +282,13 @@ export function SettingsGeneralSection({
       <section className="vl-settings-section">
         <header>
           <h3>数据安全、脱敏备份与诊断</h3>
-          <p>导出备份与诊断报告会自动剔除所有 API Key、邮箱授权码与 OAuth 令牌，绝不外泄个人凭据。</p>
+          <p>备份会移除连接器凭据、私有日历订阅地址和技能配置中的密钥字段。诊断报告会隐藏凭据信息。</p>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">脱敏备份与恢复</div>
-              <p>打包配置、脉络知识库、定时规则与自定义技能为 .zip，可在新设备一键恢复。</p>
+              <p>备份包含配置、项目目录映射、脉络知识库、定时规则与自定义技能。在新设备上恢复后，请重新配置凭据和私有日历订阅。</p>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
               <button
@@ -295,8 +297,10 @@ export function SettingsGeneralSection({
                 onClick={() => {
                   void window.veloom.settings.exportBackup().then((res) => {
                     if (res.canceled) return;
-                    onNotice?.(res.ok ? `已导出脱敏备份包（含 ${res.fileCount ?? 0} 个文件）` : res.error || "导出失败");
-                  });
+                    const omitted = "omittedCount" in res && typeof res.omittedCount === "number" && res.omittedCount > 0
+                      ? `，跳过 ${res.omittedCount} 个凭据文件或链接，详见包内清单` : "";
+                    onNotice?.(res.ok ? `已导出备份（${res.fileCount ?? 0} 个文件${omitted}）` : res.error || "导出失败");
+                  }).catch(() => onNotice?.("导出备份失败，请重试"));
                 }}
               >
                 <Archive size={12} />
@@ -313,7 +317,7 @@ export function SettingsGeneralSection({
                         ? `已从备份恢复 ${res.restoredFiles ?? 0} 个文件，建议重启应用确保全部配置生效。`
                         : res.error || "恢复失败"
                     );
-                  });
+                  }).catch(() => onNotice?.("恢复失败，请重新选择有效的备份文件"));
                 }}
               >
                 <RotateCcw size={12} />
@@ -334,7 +338,7 @@ export function SettingsGeneralSection({
                 void window.veloom.settings.exportDiagnostics().then((res) => {
                   if (res.canceled) return;
                   onNotice?.(res.ok ? "已导出脱敏诊断报告 (.md)" : res.error || "导出失败");
-                });
+                }).catch(() => onNotice?.("导出诊断报告失败，请重试"));
               }}
             >
               <FileWarning size={12} />

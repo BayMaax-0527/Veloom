@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   MessageRecord,
   ProjectRecord,
+  SearchLocation,
   PromptAttachment,
 } from "../../../shared/src/Types.js";
 import type { MarkdownEditorMode } from "../components/MarkdownEditor.js";
@@ -124,6 +125,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     DEFAULT_SPACE_CATEGORY_COUNTS
   );
   const [directoryRequest, setDirectoryRequest] = useState<{ relativePath: string; seq: number } | null>(null);
+  const [spaceSearchTarget, setSpaceSearchTarget] = useState<{ filePath: string; location: SearchLocation } | null>(null);
   const [requestedSpaceFilePath, setRequestedSpaceFilePath] = useState<string | null>(null);
   const [visits, setVisits] = useState<{ before: PageVisit[]; after: PageVisit[] }>({ before: [], after: [] });
   const [pluginNavigation, setPluginNavigation] = useState(0);
@@ -179,6 +181,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     replaySpace.current = null;
     setSpaceLocation({ path: "", directory: true });
     setDirectoryRequest(null);
+    setSpaceSearchTarget(null);
     const savedSpace = activeProjectId ? spacesByProject.current.get(activeProjectId) : null;
     if (savedSpace && activeProject?.path) {
       setSpaceCategory(savedSpace.category);
@@ -270,9 +273,10 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     selectTab(pending.page.tab);
   }
 
-  function openSpaceFile(filePath: string) {
+  function openSpaceFile(filePath: string, location?: SearchLocation) {
     const ref = buildProjectReference(activeProject, filePath);
     if (!ref?.relativePath) return;
+    setSpaceSearchTarget(location ? { filePath, location: { ...location } } : null);
     if (spaceLocation.directory || ref.relativePath !== spaceLocation.path) {
       pendingSpaceVisit.current = { page: currentPage, history: visits };
       replaySpace.current = { path: ref.relativePath, directory: false };
@@ -283,6 +287,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   }
 
   function browseDirectory(path: string, category: SpaceCategory = "all") {
+    setSpaceSearchTarget(null);
     pendingSpaceVisit.current = { page: currentPage, history: visits };
     const location = { path, directory: true };
     replaySpace.current = location;
@@ -299,6 +304,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     if (expected && (expected.path !== location.path || expected.directory !== location.directory)) return;
     replaySpace.current = null;
     pendingSpaceVisit.current = null;
+    if (location.directory) setSpaceSearchTarget(null);
     spacesByProject.current.set(activeProjectId, { space: location, category: spaceCategory });
     if (location.path === spaceLocation.path && location.directory === spaceLocation.directory) return;
     if (!expected) recordVisit();
@@ -483,6 +489,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setSpaceCategoryCounts,
     directoryRequest,
     requestedSpaceFilePath,
+    spaceSearchTarget,
     setRequestedSpaceFilePath,
     visits,
     pluginNavigation,

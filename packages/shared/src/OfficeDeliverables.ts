@@ -3,6 +3,7 @@ import {
   BorderStyle,
   Document,
   HeadingLevel,
+  ImageRun,
   Packer,
   Paragraph,
   ShadingType,
@@ -15,10 +16,13 @@ import {
 } from "docx";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
+import { markdownToDocxSections } from "./OfficeMarkdown.js";
+export { markdownToDocxSections, markdownToPptxSlides } from "./OfficeMarkdown.js";
 
 export interface DocxSectionSpec {
   heading?: string;
   level?: 1 | 2 | 3;
+  image?: { format: "png" | "jpg" | "gif" | "bmp"; bytes: Uint8Array; width: number; height: number; alt: string };
   paragraphs?: string[];
   bullets?: string[];
   callout?: string;
@@ -86,17 +90,6 @@ export interface PptxGenerationInput {
   slides: PptxSlideSpec[];
 }
 
-function stripInlineMd(raw: string): string {
-  return raw
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/__([^_]+)__/g, "$1")
-    .replace(/\*([^*]+)\*/g, "$1")
-    .trim();
-}
-
 function parseInlineRuns(text: string, baseColor = "1F2937"): TextRun[] {
   const runs: TextRun[] = [];
   const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
@@ -120,171 +113,6 @@ function parseInlineRuns(text: string, baseColor = "1F2937"): TextRun[] {
     runs.push(new TextRun({ text: text.slice(last), color: baseColor, size: 22 }));
   }
   return runs.length > 0 ? runs : [new TextRun({ text, color: baseColor, size: 22 })];
-}
-
-function splitMarkdownTableRow(line: string): string[] {
-  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
-  return trimmed.split("|").map((c) => stripInlineMd(c.trim()));
-}
-
-export function markdownToDocxSections(markdown: string): DocxSectionSpec[] {
-  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
-  const sections: DocxSectionSpec[] = [];
-  let current: DocxSectionSpec = { paragraphs: [], bullets: [] };
-  const flushCurrent = () => {
-    if (
-      current.heading ||
-      (current.paragraphs && current.paragraphs.length > 0) ||
-      (current.bullets && current.bullets.length > 0) ||
-      current.callout ||
-      current.table
-    ) {
-      sections.push(current);
-    }
-    current = { paragraphs: [], bullets: [] };
-  };
-
-  let inFence = false;
-  let fenceLines: string[] = [];
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (/^```/.test(line.trim())) {
-      if (inFence) {
-        if (fenceLines.length > 0) {
-          current.callout = [current.callout, fenceLines.join("\n")].filter(Boolean).join("\n\n");
-        }
-        fenceLines = [];
-        inFence = false;
-      } else {
-        inFence = true;
-      }
-      continue;
-    }
-    if (inFence) {
-      fenceLines.push(line);
-      continue;
-    }
-
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-
-    const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
-    if (headingMatch) {
-      flushCurrent();
-      current = {
-        heading: stripInlineMd(headingMatch[2]),
-        level: Math.min(3, Math.max(1, headingMatch[1].length)) as 1 | 2 | 3,
-        paragraphs: [],
-        bullets: [],
-      };
-      continue;
-    }
-
-    // Markdown table block
-    if (trimmed.includes("|") && i + 1 < lines.length && /^\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1].trim())) {
-      const headers = splitMarkdownTableRow(trimmed);
-      const rows: string[][] = [];
-      i += 1; // skip separator
-      while (i + 1 < lines.length && lines[i + 1].trim().includes("|")) {
-        i += 1;
-        const cells = splitMarkdownTableRow(lines[i]);
-        if (cells.some(Boolean)) rows.push(cells);
-      }
-      if (current.table) {
-        flushCurrent();
-      }
-      current.table = { headers, rows };
-      continue;
-    }
-
-    if (/^>\s*/.test(trimmed)) {
-      const quoteText = stripInlineMd(trimmed.replace(/^>\s*/, ""));
-      if (quoteText) {
-        current.callout = current.callout ? `${current.callout}\n${quoteText}` : quoteText;
-      }
-      continue;
-    }
-
-    if (/^(?:[-*+]\s+|\d+\.\s+)/.test(trimmed)) {
-      const bullet = trimmed.replace(/^(?:[-*+]\s+|\d+\.\s+)/, "").trim();
-      if (bullet) {
-        current.bullets = current.bullets ?? [];
-        current.bullets.push(bullet);
-      }
-      continue;
-    }
-
-    if (/^[-*_]{3,}$/.test(trimmed)) continue;
-
-    current.paragraphs = current.paragraphs ?? [];
-    current.paragraphs.push(trimmed);
-  }
-  flushCurrent();
-  return sections;
-}
-
-export function markdownToPptxSlides(markdown: string, fallbackTitle: string): PptxGenerationInput {
-  const sections = markdownToDocxSections(markdown);
-  let deckTitle = fallbackTitle || "演示文稿";
-  let deckSubtitle = "";
-  const slides: PptxSlideSpec[] = [];
-
-  for (const sec of sections) {
-    if (sec.level === 1 && sec.heading && slides.length === 0 && (!sec.bullets?.length && !sec.table)) {
-      deckTitle = sec.heading;
-      if (sec.paragraphs?.length) deckSubtitle = stripInlineMd(sec.paragraphs[0]);
-      continue;
-    }
-    const title = sec.heading || deckTitle;
-    const bullets = [
-      ...(sec.bullets ?? []).map(stripInlineMd),
-      ...(sec.paragraphs ?? []).map(stripInlineMd),
-    ].filter(Boolean);
-
-    if (sec.table && sec.table.headers.length > 0) {
-      slides.push({
-        layout: "table",
-        title,
-        subtitle: bullets[0],
-        table: sec.table,
-        notes: sec.callout,
-      });
-    } else if (bullets.length > 6) {
-      const mid = Math.ceil(bullets.length / 2);
-      slides.push({
-        layout: "two_column",
-        title,
-        leftTitle: "核心要点（一）",
-        leftBullets: bullets.slice(0, mid).slice(0, 6),
-        rightTitle: "核心要点（二）",
-        rightBullets: bullets.slice(mid).slice(0, 6),
-        notes: sec.callout,
-      });
-    } else {
-      slides.push({
-        layout: "bullets",
-        title,
-        bullets: bullets.slice(0, 8),
-        notes: sec.callout,
-      });
-    }
-  }
-
-  if (slides.length === 0) {
-    slides.push({
-      layout: "summary",
-      title: deckTitle,
-      bullets: ["暂无正文内容，请补充章节标题与要点。"],
-    });
-  }
-
-  return {
-    title: deckTitle,
-    subtitle: deckSubtitle || undefined,
-    date: new Date().toISOString().slice(0, 10),
-    slides,
-  };
 }
 
 function buildDocxTable(headers: string[], rows: string[][]): Table {
@@ -392,6 +220,16 @@ export async function generateDocxBuffer(input: DocxGenerationInput): Promise<Bu
           ],
         })
       );
+    }
+
+    if (sec.image) {
+      const { format, bytes, width, height, alt } = sec.image;
+      const scale = Math.min(1, 600 / width, 760 / height);
+      children.push(new Paragraph({ children: [new ImageRun({
+        type: format, data: bytes,
+        transformation: { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) },
+        altText: { name: alt, title: alt, description: alt },
+      })] }));
     }
 
     if (sec.callout) {
@@ -610,7 +448,7 @@ function buildPptTableXml(id: number, headers: string[], rows: string[][], accen
   const totalWidth = 10900000;
   const colWidth = Math.floor(totalWidth / colCount);
   const gridCols = Array.from({ length: colCount }, () => `<a:gridCol w="${colWidth}"/>`).join("");
-  const allRows = [headers, ...rows.slice(0, 10)];
+  const allRows = [headers, ...rows];
   const trXml = allRows
     .map((row, rIdx) => {
       const isHeader = rIdx === 0;
@@ -753,7 +591,16 @@ export async function generatePptxBuffer(input: PptxGenerationInput): Promise<Bu
         .join("  ·  "),
     });
   }
-  allSlides.push(...input.slides);
+  for (const slide of input.slides) {
+    if (slide.layout !== "table" || !slide.table || slide.table.rows.length <= 10) {
+      allSlides.push(slide);
+      continue;
+    }
+    const { headers, rows } = slide.table;
+    for (let start = 0; start < rows.length; start += 10) {
+      allSlides.push({ ...slide, table: { headers, rows: rows.slice(start, start + 10) } });
+    }
+  }
 
   const zip = new JSZip();
   const slideContentTypes: string[] = [];

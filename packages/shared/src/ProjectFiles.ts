@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { type Stats, constants, linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
-import { lstat, open, realpath, rm } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { lstat, mkdir, open, realpath, rm } from "node:fs/promises";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const MAX_EDITABLE_BYTES = 8 * 1024 * 1024;
 const noFollow = constants.O_NOFOLLOW ?? 0;
@@ -92,6 +92,11 @@ export async function readEditableText(filePath: string, maxBytes = MAX_EDITABLE
 
 export async function createTextFile(filePath: string, content: string, maxBytes = MAX_EDITABLE_BYTES): Promise<string> {
   const data = textBuffer(content, maxBytes);
+  await writeExclusive(filePath, data);
+  return revisionOf(data);
+}
+
+async function writeExclusive(filePath: string, data: string | Uint8Array): Promise<void> {
   const handle = await open(filePath, "wx");
   try {
     await handle.writeFile(data);
@@ -103,7 +108,23 @@ export async function createTextFile(filePath: string, content: string, maxBytes
   } finally {
     await handle.close();
   }
-  return revisionOf(data);
+}
+
+export async function createUniqueProjectFile(root: string, requestedPath: string, data: string | Uint8Array): Promise<string> {
+  const target = await resolveProjectPath(root, requestedPath, true);
+  await mkdir(dirname(target), { recursive: true });
+  const ext = extname(target);
+  const stem = basename(target, ext);
+  for (let sequence = 1; ; sequence++) {
+    const name = sequence === 1 ? basename(target) : `${stem}-${sequence}${ext}`;
+    const candidate = await resolveProjectPath(root, join(dirname(target), name), true);
+    try {
+      await writeExclusive(candidate, data);
+      return candidate;
+    } catch (error) {
+      if (!isExistingFile(error)) throw error;
+    }
+  }
 }
 
 export async function saveEditableText(

@@ -534,6 +534,7 @@ export function App() {
                 project={activeProject}
                 category={nav.spaceCategory}
                 requestedFilePath={nav.requestedSpaceFilePath}
+                searchTarget={nav.spaceSearchTarget}
                 onConsumeRequestedFile={() => nav.setRequestedSpaceFilePath(null)}
                 fileChangedSignal={stream.fileChangedSignal}
                 drafts={drafts}
@@ -690,8 +691,8 @@ export function App() {
                     refreshSignal={loom.loom2RefreshSignal}
                     pluginAuthProbes={ext.pluginAuthProbes}
                     onOpenTarget={(target) => {
-                      if (target === "plugins") {
-                        nav.openPluginHome();
+                      if (target.kind === "plugins") {
+                        nav.openPluginView({ kind: "detail", itemKey: target.pluginKey });
                       } else {
                         loom.setLoomSubView("situation");
                         nav.setNavTab("loom");
@@ -708,8 +709,8 @@ export function App() {
                   refreshSignal={loom.loom2RefreshSignal}
                   pluginAuthProbes={ext.pluginAuthProbes}
                   onOpenTarget={(target) => {
-                    if (target === "plugins") {
-                      nav.openPluginHome();
+                    if (target.kind === "plugins") {
+                      nav.openPluginView({ kind: "detail", itemKey: target.pluginKey });
                     } else {
                       loom.setLoomSubView("situation");
                       nav.setNavTab("loom");

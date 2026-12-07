@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type {
   OfficePreviewData,
+  SearchLocation,
   PdfRegionRect,
   PptBlockPreview,
   WordBlockPreview,
@@ -40,6 +41,7 @@ interface Props {
   fileName?: string;
   filePath?: string;
   data: OfficePreviewData;
+  location?: SearchLocation;
   compact?: boolean;
   onBack?: () => void;
   backLabel?: string;
@@ -54,6 +56,7 @@ export function OfficeDocPreview({
   fileName,
   filePath,
   data,
+  location,
   compact = false,
   onBack,
   backLabel = "返回文件列表",
@@ -77,15 +80,24 @@ export function OfficeDocPreview({
   const [selectedSlideBlock, setSelectedSlideBlock] = useState<PptBlockPreview | null>(null);
   const [anchorWholeSlide, setAnchorWholeSlide] = useState(false);
 
+  const selectedElement = useRef<HTMLDivElement>(null);
+  const notifyAnchor = useEffectEvent(onAnchorChange);
   useEffect(() => {
-    setViewMode(data.kind === "pdf" || Boolean(data.pdfBase64) ? "pdf" : "structured");
-    setSelectedWordBlock(null);
+    const word = location?.kind === "word" ? data.wordBlocks?.find((b) => b.index === location.block) : undefined;
+    const slide = location?.kind === "ppt" ? data.pptSlides?.find((s) => s.slideNumber === location.slide) : undefined;
+    const block = location?.kind === "ppt" ? slide?.blocks.find((b) => b.id === location.blockId) : undefined;
+    setViewMode(word || slide ? "structured" : data.kind === "pdf" || data.pdfBase64 ? "pdf" : "structured");
+    setSelectedWordBlock(word ?? null);
     setWordPhrase("");
-    setSlideIdx(0);
-    setSelectedSlideBlock(null);
-    setAnchorWholeSlide(false);
-    onAnchorChange(null);
-  }, [relativePath, data, onAnchorChange]);
+    setSlideIdx(slide ? (data.pptSlides ?? []).indexOf(slide) : 0);
+    setSelectedSlideBlock(block ?? null);
+    setAnchorWholeSlide(Boolean(slide && !block));
+    if (word) notifyAnchor({ kind: "word", paragraphIndex: word.index, selectedText: word.text });
+    else if (slide) notifyAnchor({ kind: "ppt", slideNumber: slide.slideNumber, slideBlockId: block?.id, selectedText: block?.text ?? slide.notes });
+    else notifyAnchor(null);
+    const frame = requestAnimationFrame(() => selectedElement.current?.scrollIntoView({ block: "center" }));
+    return () => cancelAnimationFrame(frame);
+  }, [relativePath, data, location]);
 
   // Pure PDF file or LibreOffice PDF layout mode — single unified capsule header owned by PdfPreview
   if ((data.kind === "pdf" || viewMode === "pdf") && data.pdfBase64) {
@@ -101,6 +113,7 @@ export function OfficeDocPreview({
         fileName={displayName}
         filePath={filePath}
         pdfBase64={data.pdfBase64}
+        location={location?.kind === "pdf" ? location : undefined}
         compact={compact}
         onBack={onBack}
         backLabel={backLabel}
@@ -249,6 +262,7 @@ export function OfficeDocPreview({
                 return (
                   <div
                     key={block.id}
+                    ref={isSelected ? selectedElement : undefined}
                     className={`word-block ${isSelected ? "selected" : ""}`}
                     onClick={() => selectWordBlock(block)}
                   >
@@ -520,6 +534,7 @@ export function OfficeDocPreview({
                     return (
                       <div
                         key={block.id}
+                        ref={isSelected ? selectedElement : undefined}
                         className={`ppt-block kind-${block.kind} ${isSelected ? "selected" : ""}`}
                         onClick={() => handleSelectSlideBlock(block)}
                       >
@@ -549,7 +564,7 @@ export function OfficeDocPreview({
             </div>
 
             {currentSlide.notes && (
-              <div className="ppt-notes-card">
+              <div className="ppt-notes-card" ref={anchorWholeSlide ? selectedElement : undefined}>
                 <div className="ppt-notes-head">
                   <StickyNote size={12} />
                   <span>演讲者备注（第 {currentSlide.slideNumber} 页）</span>

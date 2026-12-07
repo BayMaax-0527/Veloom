@@ -7,6 +7,7 @@ import type {
   LoomDocSummaryCard,
   LoomOverview,
   PromptAttachment,
+  SearchLocation,
 } from "../../../shared/src/Types.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { confirmAction } from "./ConfirmDialog.js";
@@ -291,15 +292,15 @@ export function RightWorkbenchPane({
   );
 
   const openFileInTab = useCallback(
-    (entry: FileEntry, mode: MarkdownEditorMode = "preview", replaceActiveGuide = false, targetLine?: number) => {
+    (entry: FileEntry, mode: MarkdownEditorMode = "preview", replaceActiveGuide = false, targetLine?: number, location?: SearchLocation) => {
       if (entry.isDirectory) return;
       const tabId = `preview:${entry.path}`;
       const lineSeq = targetLine ? Date.now() : undefined;
       setTabs((prev) => {
         const existing = prev.find((t) => t.id === tabId);
         if (existing) {
-          if (targetLine && existing.kind === "preview") {
-            return prev.map((t) => (t.id === tabId && t.kind === "preview" ? { ...t, targetLine, lineSeq } : t));
+          if ((targetLine || location) && existing.kind === "preview") {
+            return prev.map((t) => (t.id === tabId && t.kind === "preview" ? { ...t, targetLine, lineSeq, location: location && { ...location } } : t));
           }
           return prev;
         }
@@ -310,6 +311,7 @@ export function RightWorkbenchPane({
           entry,
           initialMode: mode,
           targetLine,
+          location,
           lineSeq,
           dirty: false,
         };

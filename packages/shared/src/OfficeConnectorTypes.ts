@@ -39,7 +39,7 @@ export interface MailAccountUpsertInput {
   smtpPort: number;
   smtpTls: boolean;
   username: string;
-  /** Leave empty when editing to preserve existing encrypted password. */
+  /** An empty password can reuse the saved credential only for the same identity and servers. */
   password?: string;
   enabled: boolean;
 }
@@ -50,6 +50,40 @@ export interface MailConnectionTestResult {
   smtpOk: boolean;
   mailboxMessages?: number;
   error?: string;
+}
+
+type MailConnectionSettings = Pick<MailAccountConfig,
+  "email" | "username" | "imapHost" | "imapPort" | "imapTls" | "smtpHost" | "smtpPort" | "smtpTls"
+>;
+
+export function normalizeMailConnection(input: MailConnectionSettings): MailConnectionSettings {
+  const email = input.email.trim();
+  return {
+    email,
+    username: input.username?.trim() || email,
+    imapHost: input.imapHost.trim().toLowerCase(),
+    imapPort: Number(input.imapPort) || 993,
+    imapTls: Boolean(input.imapTls),
+    smtpHost: input.smtpHost.trim().toLowerCase(),
+    smtpPort: Number(input.smtpPort) || 465,
+    smtpTls: Boolean(input.smtpTls),
+  };
+}
+
+export function hasSameMailCredentialBinding(saved: MailConnectionSettings, input: MailConnectionSettings): boolean {
+  return JSON.stringify(normalizeMailConnection(saved)) === JSON.stringify(normalizeMailConnection(input));
+}
+
+export function canDispatchMail(account: MailAccountConfig): boolean {
+  return account.enabled && Boolean(account.smtpHost && account.hasPassword);
+}
+
+export function formatMailSender(account: MailAccountConfig): string {
+  return account.name && account.name !== account.email ? `${account.name} <${account.email}>` : account.email;
+}
+
+export function isNativeMailPreview(preview?: { adapterKind: string; actionName: string } | null): boolean {
+  return preview?.adapterKind === "native_channel" && ["send_mail", "reply_mail"].includes(preview.actionName);
 }
 
 export type CalendarSourceKind = "ics_url" | "ics_file" | "macos_calendar";

@@ -281,7 +281,7 @@ export function PluginsWorkbenchView({
     }
   }, [activeDetail?.entry?.key, activeDetail?.entry?.enabled]);
 
-  async function probeDws(profile?: string, auto = false) {
+  async function probeDws(profile?: string, auto = false, saveSelection = false) {
     if (!mounted.current) return;
     const sequence = ++dwsProbeSequence.current;
     const key = "veloom:veloom.connector.dingtalk";
@@ -292,6 +292,10 @@ export function PluginsWorkbenchView({
     try {
       const result = await window.veloom.extensions.probeDingtalk(profile, auto);
       if (!request.current() || latestView.current !== from) return;
+      if (saveSelection && profile && result.ready && result.profile === profile) {
+        await window.veloom.extensions.updatePluginSetting("veloom.connector.dingtalk", "defaultProfile", profile);
+        if (!request.current() || latestView.current !== from) return;
+      }
       setDingtalkStatus(result);
       request.publish({
         pluginKey: key,

@@ -61,7 +61,7 @@ export interface PluginsWorkbenchDetailProps {
   dingtalkStatus: DingTalkConnectorStatus | null;
   setDingtalkStatus: React.Dispatch<React.SetStateAction<DingTalkConnectorStatus | null>>;
   checkingDws: boolean;
-  probeDws: (profile?: string, auto?: boolean) => Promise<void>;
+  probeDws: (profile?: string, auto?: boolean, saveSelection?: boolean) => Promise<void>;
   activeLoom?: LoomProfile | null;
   onOpenLoom: () => void;
   onPickLoomDir?: () => Promise<boolean>;

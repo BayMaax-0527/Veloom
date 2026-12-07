@@ -3,7 +3,6 @@ import { dialog } from "electron";
 import {
   AcpGatewaySession,
   extractApiProfileId,
-  extractProviderConfigState,
   isApiProviderId,
   runApiTurn,
 } from "../../../packages/acp-gateway/src/Index.js";
@@ -25,6 +24,7 @@ import type { ScheduledTaskRecord, UsageInfo } from "../../../packages/shared/sr
 import { createDwsReader, findDws, LEGACY_DINGTALK_PROMPT, verifyDwsProfile } from "./Dingtalk.js";
 import { clearDingtalkDigest, digestDingtalkWindow } from "./DingtalkDigest.js";
 import { approveScheduledExternal, type ToolPermission } from "./ExternalToolPermissions.js";
+import { OFFICE_TOOL_NAMES } from "../../../packages/workspace-mcp/src/OfficeWriteApproval.js";
 import { buildNativeMailDispatchChannels } from "./LoomDeliverableOps.js";
 import { collectOptedInExternalSources } from "./LoomExternalSense.js";
 import { buildMcpServersForSession } from "./MainAcpSession.js";
@@ -146,7 +146,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
             sessionId: s.id,
             sessionTitle: s.title,
             messages: rt.db.listMessages(s.id).map((m) => ({
-              id: m.id,
+              id: m.originMessageId ?? m.id,
               role: m.role,
               content: m.content,
               createdAt: m.createdAt,
@@ -188,6 +188,8 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           text: `本轮脉络慢循环园丁整理完成：降冷休眠 ${report.deterministicReport.dormantCooledDocIds.length} 篇，归并 ${report.deterministicReport.mergedDocIds.length} 篇，刷新聚落 ${report.deterministicReport.clustersRebuilt} 个，当前容量 ${report.deterministicReport.docCountAfter}/100 篇。`,
         });
       }
+    } finally {
+      kernel.close();
       if (tokensReported) {
         rt.db.recordUsageEvent({
           sessionId: run.id,
@@ -204,8 +206,6 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           durationMs: Date.now() - runStartedAt,
         });
       }
-    } finally {
-      kernel.close();
     }
     return;
   }
@@ -461,20 +461,14 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     });
     const directories = [...new Set([...additionalDirectories, ...skillContext.skills.map((skill) => dirname(skill.path)), ...(loomDir ? [loomDir] : [])])];
     const created = await client.createSession({ cwd: project.path, mcpServers: servers, additionalDirectories: directories });
-    if (workspaceServer && loomDir) {
-      const tools = ["veloom_loom_read_summary", "veloom_loom_search", "veloom_loom_read_note"];
-      if (task.permissions.loomWrites) tools.push("veloom_loom_upsert_note", "veloom_loom_update_summary");
+    if (workspaceServer) {
+      const tools = loomDir ? ["veloom_loom_read_summary", "veloom_loom_search", "veloom_loom_read_note"] : [];
+      if (loomDir && task.permissions.loomWrites) tools.push("veloom_loom_upsert_note", "veloom_loom_update_summary");
+      if (task.permissions.projectWrites && !task.dingtalk) tools.push(...OFFICE_TOOL_NAMES);
       relayGuard.bind(created.sessionId, workspaceServer.name, tools);
     }
     if (guardedMcp) relayGuard.bind(created.sessionId, guardedMcp.definition.name, guardedMcp.toolNames);
-    let config = extractProviderConfigState(task.providerId, created.configOptions);
-    if (task.modelId && config.modelConfigId && task.modelId !== config.currentModelId) {
-      const updated = await client.setConfigOption(config.modelConfigId, task.modelId);
-      config = extractProviderConfigState(task.providerId, updated.configOptions);
-    }
-    if (task.thoughtLevel && config.thoughtConfigId && task.thoughtLevel !== config.currentThoughtLevel) {
-      await client.setConfigOption(config.thoughtConfigId, task.thoughtLevel);
-    }
+    const config = await client.applySessionPreferences(task, created.configOptions);
     signal.throwIfAborted();
     const loomInjection = loomDir ? await getLoomContextInjection(loomDir) : null;
     const result = await client.prompt([loomInjection, skillContext.prompt, prompt].filter(Boolean).join("\n\n"));

@@ -218,7 +218,7 @@ test("DispatchRegistry executes LocalWorkspace, GenericMCP, and Declarative CLI 
   assert.equal(badRes.attempt.status, "failed");
   assert.match(badRes.attempt.errorMessage ?? "", /未在 plugin\.json 中声明/);
 
-  // 3b. Declared `send_group_message` validates regex, builds strict argv without shell, extracts `data.messageId`!
+  // The delivery shortcut returns a confirmed message ID after resolving its initial task ID.
   const goodCliAction = kernel.submitAction({
     actionKind: "draft",
     title: "发送北岸交付群回复",
@@ -251,7 +251,7 @@ test("DispatchRegistry executes LocalWorkspace, GenericMCP, and Declarative CLI 
       runCli: async (cmd, argv) => {
         capturedCmd = cmd;
         capturedArgv = argv;
-        return { stdout: JSON.stringify({ ok: true, data: { messageId: "dt_msg_7788" } }), stderr: "" };
+        return { stdout: JSON.stringify({ openMessageId: "dt_msg_7788", conversationId: "cid_beian_01", deliveryStatus: "delivered" }), stderr: "" };
       },
     },
   });
@@ -259,6 +259,24 @@ test("DispatchRegistry executes LocalWorkspace, GenericMCP, and Declarative CLI 
   assert.equal(goodRes.attempt.receiptId, "dt_msg_7788");
   assert.equal(capturedCmd, "dws");
   assert.deepEqual(capturedArgv, [
-    "chat", "message", "send-by-cid", "--cid", "cid_beian_01", "--text", "各位好，周五 18:00 前同步 .ics 验收包。", "-f", "json",
+    "chat", "+messages-send", "--as", "user", "--chat-id", "cid_beian_01", "--text", "各位好，周五 18:00 前同步 .ics 验收包。", "--wait-delivery", "--yes", "-f", "json",
   ]);
+
+  const todo = kernel.submitAction({
+    actionKind: "draft", title: "创建交付待办", ownerPrincipal: "u_me", reasoningView: sampleReasoning,
+    compiledAnchorIds: [], compiledInferenceIds: [], evidenceVersionIds: [ev.versionId], fingerprint: "fp-cli-todo",
+    aiDraftText: "确认交付", dispatchPreview: {
+      adapterKind: "declared_cli", channelLabel: "钉钉待办", targetLabel: "执行人", pluginId: dingtalkRaw.id,
+      actionName: "create_todo", payload: { title: "确认交付", executors: "fixture_a,fixture_b" }, readableFields: [],
+    },
+  });
+  const reviewed = kernel.saveDraftEdit({ actionId: todo.actionId, draftText: "周五前确认交付" });
+  const result = await registry.executeAuthorizedDispatch({
+    kernel, actionId: reviewed.actionId, providedApprovalHash: reviewed.approvalHash!,
+    context: { projectRoot, plugins, runCli: async (_cmd, argv) => {
+      assert.deepEqual(argv, ["todo", "+create", "--title", "周五前确认交付", "--executors", "fixture_a,fixture_b", "--yes", "-f", "json"]);
+      return { stdout: JSON.stringify({ ok: true, data: { taskId: "task-12", verified: true } }), stderr: "" };
+    } },
+  });
+  assert.equal(result.attempt.receiptId, "task-12");
 });

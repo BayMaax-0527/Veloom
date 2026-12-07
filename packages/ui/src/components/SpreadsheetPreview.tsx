@@ -1,10 +1,13 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Search, Sparkles, X } from "lucide-react";
-import type { SpreadsheetPreviewData } from "../../../shared/src/Types.js";
+import type { SpreadsheetPreviewData, SpreadsheetSearchLocation } from "../../../shared/src/Types.js";
 
 interface Props {
   relativePath: string;
   data: SpreadsheetPreviewData;
+  target?: SpreadsheetSearchLocation;
+  filePath: string;
+  projectRoot: string;
   askLabel?: string;
   onRangeSelected: (anchor: { range: string; previewText: string } | null) => void;
   onAskAiForRange: (promptText: string) => void;
@@ -23,9 +26,41 @@ function colIndexToLetter(idx: number): string {
 
 const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-export function SpreadsheetPreview({
+export function SpreadsheetPreview(props: Props) {
+  const { data, target, filePath, projectRoot } = props;
+  const sheet = data.sheets.find((item) => item.name === target?.sheet);
+  const needsWindow = Boolean(target && sheet &&
+    (target.row > sheet.rows.length || target.column > (sheet.rows[0]?.length ?? 0)));
+  const [windowResult, setWindowResult] = useState<{
+    source: SpreadsheetPreviewData;
+    target: SpreadsheetSearchLocation;
+    data?: SpreadsheetPreviewData;
+    error?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!target || !needsWindow) return;
+    let cancelled = false;
+    void window.veloom.files.readSpreadsheet(filePath, projectRoot, target).then((next) => {
+      if (!cancelled) setWindowResult({ source: data, target, data: next });
+    }, (error) => {
+      if (!cancelled) setWindowResult({ source: data, target, error: String(error) });
+    });
+    return () => { cancelled = true; };
+  }, [target, data, needsWindow, filePath, projectRoot]);
+
+  if (needsWindow) {
+    if (windowResult?.source !== data || windowResult.target !== target) return <div className="sheet-empty">正在定位单元格…</div>;
+    if (!windowResult.data) return <div className="sheet-empty">{windowResult.error}</div>;
+    return <SpreadsheetGrid {...props} data={windowResult.data} />;
+  }
+  return <SpreadsheetGrid {...props} />;
+}
+
+function SpreadsheetGrid({
   relativePath,
   data,
+  target,
   askLabel = "询问 AI",
   onRangeSelected,
   onAskAiForRange,
@@ -38,13 +73,38 @@ export function SpreadsheetPreview({
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
   const sheet = data.sheets[sheetIdx] ?? data.sheets[0];
+  const rowOffset = sheet?.rowOffset ?? 0;
+  const columnOffset = sheet?.columnOffset ?? 0;
+  const grid = useRef<HTMLTableElement>(null);
+  const notifyRange = useRef(onRangeSelected);
+  useEffect(() => { notifyRange.current = onRangeSelected; }, [onRangeSelected]);
+  useEffect(() => {
+    if (!target) return;
+    const index = data.sheets.findIndex((item) => item.name === target.sheet);
+    if (index < 0) return;
+    const match = data.sheets[index];
+    const r = target.row - 1 - (match.rowOffset ?? 0);
+    const c = target.column - 1 - (match.columnOffset ?? 0);
+    const text = match.rows[r]?.[c];
+    if (text === undefined) return;
+    setSheetIdx(index);
+    setFilterText("");
+    setSortCol(null);
+    setStartCell({ r, c });
+    setEndCell(null);
+    notifyRange.current({ range: target.sheet + "!" + colIndexToLetter(target.column - 1) + target.row, previewText: text });
+    const frame = requestAnimationFrame(() => {
+      grid.current?.querySelector('[data-row="' + r + '"][data-col="' + c + '"]')?.scrollIntoView({ block: "center", inline: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [data, target]);
 
   const displayedRows = useMemo(() => {
     if (!sheet) return [] as Array<{ origRow: number; cells: string[] }>;
     const q = filterText.trim().toLowerCase();
     const indexed = sheet.rows.map((cells, origRow) => ({ origRow, cells }));
     // Keep row 0 as header row when sorting/filtering if there are >= 2 rows
-    const hasHeader = indexed.length >= 2;
+    const hasHeader = !sheet.rowOffset && indexed.length >= 2;
     const header = hasHeader ? indexed[0] : null;
     let body = hasHeader ? indexed.slice(1) : indexed;
 
@@ -69,8 +129,8 @@ export function SpreadsheetPreview({
     const r2 = Math.max(startCell.r, end.r);
     const c1 = Math.min(startCell.c, end.c);
     const c2 = Math.max(startCell.c, end.c);
-    const refStart = `${colIndexToLetter(c1)}${r1 + 1}`;
-    const refEnd = `${colIndexToLetter(c2)}${r2 + 1}`;
+    const refStart = `${colIndexToLetter(c1 + columnOffset)}${r1 + rowOffset + 1}`;
+    const refEnd = `${colIndexToLetter(c2 + columnOffset)}${r2 + rowOffset + 1}`;
     const range = refStart === refEnd ? `${sheet.name}!${refStart}` : `${sheet.name}!${refStart}:${refEnd}`;
     const lines: string[] = [];
     for (let r = r1; r <= r2 && lines.length < 25; r += 1) {
@@ -81,7 +141,7 @@ export function SpreadsheetPreview({
       lines.push(rowVals.join("\t"));
     }
     return { r1, r2, c1, c2, range, previewText: lines.join("\n") };
-  }, [sheet, startCell, endCell]);
+  }, [sheet, startCell, endCell, columnOffset, rowOffset]);
 
   function handleCellClick(origRow: number, c: number, shiftKey: boolean) {
     if (shiftKey && startCell) {
@@ -90,7 +150,7 @@ export function SpreadsheetPreview({
       const r2 = Math.max(startCell.r, origRow);
       const c1 = Math.min(startCell.c, c);
       const c2 = Math.max(startCell.c, c);
-      const range = `${sheet.name}!${colIndexToLetter(c1)}${r1 + 1}:${colIndexToLetter(c2)}${r2 + 1}`;
+      const range = `${sheet.name}!${colIndexToLetter(c1 + columnOffset)}${r1 + rowOffset + 1}:${colIndexToLetter(c2 + columnOffset)}${r2 + rowOffset + 1}`;
       const lines: string[] = [];
       for (let ri = r1; ri <= r2 && lines.length < 25; ri += 1) {
         lines.push((sheet.rows[ri] ?? []).slice(c1, c2 + 1).join("\t"));
@@ -99,7 +159,7 @@ export function SpreadsheetPreview({
     } else {
       setStartCell({ r: origRow, c });
       setEndCell({ r: origRow, c });
-      const range = `${sheet.name}!${colIndexToLetter(c)}${origRow + 1}`;
+      const range = `${sheet.name}!${colIndexToLetter(c + columnOffset)}${origRow + rowOffset + 1}`;
       onRangeSelected({ range, previewText: sheet.rows[origRow]?.[c] ?? "" });
     }
   }
@@ -125,7 +185,7 @@ export function SpreadsheetPreview({
   return (
     <div className="sheet-wrap">
       <div className="sheet-scroll">
-        <table className="sheet-table">
+        <table className="sheet-table" ref={grid}>
           <thead>
             <tr>
               <th className="sheet-corner" />
@@ -137,7 +197,7 @@ export function SpreadsheetPreview({
                   onClick={() => toggleColumnSort(c)}
                 >
                   <span className="sheet-col-head-inner">
-                    <span>{colIndexToLetter(c)}</span>
+                    <span>{colIndexToLetter(c + columnOffset)}</span>
                     {sortCol === c && (sortDir === "asc" ? <ArrowUp size={10} /> : <ArrowDown size={10} />)}
                   </span>
                 </th>
@@ -147,7 +207,7 @@ export function SpreadsheetPreview({
           <tbody>
             {displayedRows.map(({ origRow, cells }) => (
               <tr key={origRow}>
-                <td className="sheet-rownum">{origRow + 1}</td>
+                <td className="sheet-rownum">{origRow + rowOffset + 1}</td>
                 {cells.map((cell, c) => {
                   const isSelected = Boolean(
                     selection &&
@@ -159,6 +219,7 @@ export function SpreadsheetPreview({
                   return (
                     <td
                       key={c}
+                      data-row={origRow} data-col={c}
                       className={isSelected ? "sheet-cell selected" : "sheet-cell"}
                       onClick={(e) => handleCellClick(origRow, c, e.shiftKey)}
                       title={cell}
@@ -233,7 +294,8 @@ export function SpreadsheetPreview({
           {filterText.trim()
             ? `匹配 ${Math.max(0, displayedRows.length - (sheet.rows.length >= 2 ? 1 : 0))} / ${sheet.totalRows} 行`
             : `共 ${sheet.totalRows} 行 × ${sheet.totalCols} 列`}
-          {data.truncated ? "（前 200 行）" : ""}
+          {sheet.totalRows > sheet.rows.length || sheet.totalCols > colCount
+            ? '（显示第 ' + (rowOffset + 1) + '–' + (rowOffset + sheet.rows.length) + ' 行，' + colIndexToLetter(columnOffset) + '–' + colIndexToLetter(columnOffset + colCount - 1) + ' 列）' : ""}
         </span>
       </footer>
     </div>

@@ -138,7 +138,7 @@ export function LightUsageSection({ project, providers }: LightUsageSectionProps
             </div>
             <div className="vl-light-kpi">
               <dt>执行轮次</dt><dd>{stats.totals.turns.toLocaleString()}</dd>
-              <small>对话 {stats.totals.chatTurns} · 定时 {stats.totals.scheduleRuns}</small>
+              <small>对话 {stats.totals.chatTurns} · 定时 {stats.totals.scheduleRuns} · 脉络 {stats.totals.loomTurns}</small>
             </div>
             <div className="vl-light-kpi">
               <dt>已上报费用</dt><dd>{formatCosts(stats.totals.costsByCurrency) || (stats.totals.turns ? "未上报" : "—")}</dd>

@@ -6,6 +6,7 @@ import type {
   MailAccountUpsertInput,
 } from "../../shared/src/OfficeConnectorTypes.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
+import { hasSameMailCredentialBinding, normalizeMailConnection } from "../../shared/src/OfficeConnectorTypes.js";
 import {
   decryptSecret,
   encryptSecret,
@@ -73,20 +74,13 @@ export async function upsertMailAccountOp(
     const nextEncrypted =
       input.password && input.password.trim()
         ? encryptSecret(ctx.secretCodec, input.password.trim())
-        : prev?.encryptedPassword;
+        : prev && hasSameMailCredentialBinding(prev, input) ? prev.encryptedPassword : undefined;
 
     const record: StoredMailAccount = {
       id: prev?.id ?? input.id ?? `mail-${randomUUID().slice(0, 8)}`,
       name: input.name.trim() || input.email.trim(),
       preset: input.preset,
-      email: input.email.trim(),
-      imapHost: input.imapHost.trim(),
-      imapPort: Number(input.imapPort) || 993,
-      imapTls: Boolean(input.imapTls),
-      smtpHost: input.smtpHost.trim(),
-      smtpPort: Number(input.smtpPort) || 465,
-      smtpTls: Boolean(input.smtpTls),
-      username: (input.username || input.email).trim(),
+      ...normalizeMailConnection(input),
       encryptedPassword: nextEncrypted,
       enabled: Boolean(input.enabled),
       lastSyncAt: prev?.lastSyncAt ?? null,

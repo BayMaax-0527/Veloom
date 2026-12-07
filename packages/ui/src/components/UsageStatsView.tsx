@@ -91,7 +91,7 @@ export function UsageStatsView({ activeTab, scope, activeProject, providers, onC
                   <div className="vl-usage-kpi-head"><span>执行轮次</span><Activity size={14} /></div>
                   <strong className="vl-usage-kpi-value">{stats.totals.turns.toLocaleString()}</strong>
                   <details className="vl-usage-source">
-                    <summary>对话 {stats.totals.chatTurns} · 定时 {stats.totals.scheduleRuns}</summary>
+                    <summary>对话 {stats.totals.chatTurns} · 定时 {stats.totals.scheduleRuns} · 脉络 {stats.totals.loomTurns}</summary>
                     <p>每次执行在本地账本中计为一轮。本范围另有 {stats.localActivity.totalSessions} 个新会话、{stats.localActivity.assistantMessages} 条助理消息。</p>
                   </details>
                 </div>

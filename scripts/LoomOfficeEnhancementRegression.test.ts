@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { parseIcsEvents } from "../apps/desktop/src/CalendarSense.js";
+import { collectOptedInExternalSources } from "../apps/desktop/src/LoomExternalSense.js";
 import {
+  bindReviewedMailAccount,
   buildNativeMailDispatchChannels,
   executeNativeMailDispatch,
   exportActionDeliverableToProject,
@@ -20,7 +22,8 @@ import {
 } from "../apps/desktop/src/MailClient.js";
 import { readOfficePreviewData } from "../apps/desktop/src/OfficePreview.js";
 import { ConfigStore, type SecretCodec } from "../packages/config-store/src/Store.js";
-import { DispatchRegistry, LoomKernel } from "../packages/context-loom/src/Index.js";
+import { DispatchRegistry, LoomKernel, runCoalaFastCycle } from "../packages/context-loom/src/Index.js";
+import { hasSameMailCredentialBinding } from "../packages/shared/src/OfficeConnectorTypes.js";
 import type { MailAccountConfig } from "../packages/shared/src/Types.js";
 
 function createFakeCodec(): SecretCodec {
@@ -35,7 +38,7 @@ function createFakeCodec(): SecretCodec {
   };
 }
 
-function startMockImapServer(rawMessage: string): Promise<{ port: number; close: () => Promise<void> }> {
+function startMockImapServer(rawMessage: string, uids = [101], failures = new Set<number>()): Promise<{ port: number; close: () => Promise<void> }> {
   return new Promise((resolve) => {
     const server = net.createServer((socket) => {
       socket.setEncoding("utf8");
@@ -52,15 +55,22 @@ function startMockImapServer(rawMessage: string): Promise<{ port: number; close:
           if (upper === "LOGIN") {
             socket.write(`${tag} OK LOGIN completed\r\n`);
           } else if (upper === "SELECT") {
-            socket.write("* 1 EXISTS\r\n");
+            socket.write(`* ${uids.length} EXISTS\r\n`);
             socket.write(`${tag} OK [READ-ONLY] SELECT completed\r\n`);
           } else if (upper === "UID" && rest[0]?.toUpperCase() === "SEARCH") {
-            const hasRange = rest.join(" ").includes("102:*");
-            socket.write(hasRange ? "* SEARCH\r\n" : "* SEARCH 101\r\n");
+            const range = Number(rest[2]?.split(":")[0]) || 0;
+            const result = uids.filter((uid) => uid >= range).reverse();
+            // RFC 3501 can include the last UID for an otherwise empty n:* range.
+            socket.write(`* SEARCH ${result.length ? result.join(" ") : uids.at(-1) ?? ""}\r\n`);
             socket.write(`${tag} OK SEARCH completed\r\n`);
           } else if (upper === "UID" && rest[0]?.toUpperCase() === "FETCH") {
+            const uid = Number(rest[1]);
+            if (failures.has(uid)) {
+              socket.write(`${tag} NO transient fetch error\r\n`);
+              continue;
+            }
             const bytes = Buffer.byteLength(rawMessage, "utf8");
-            socket.write(`* 1 FETCH (UID 101 BODY[] {${bytes}}\r\n${rawMessage})\r\n`);
+            socket.write(`* 1 FETCH (UID ${uid} BODY[] {${bytes}}\r\n${rawMessage})\r\n`);
             socket.write(`${tag} OK FETCH completed\r\n`);
           } else if (upper === "LOGOUT") {
             socket.write("* BYE\r\n");
@@ -196,6 +206,37 @@ test("Pure-Node IMAP + SMTP client round-trips UTF-8 mail, UID cursors, and conn
   }
 });
 
+test("IMAP drains a backlog in ascending batches and retains its cursor on a failed FETCH", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "veloom-mail-backlog-"));
+  const store = new ConfigStore(root, join(root, "plugins"), createFakeCodec());
+  const kernel = new LoomKernel({ dataRoot: root, projectId: "inbox" });
+  const uids = Array.from({ length: 15 }, (_, i) => 101 + i);
+  const failures = new Set([104]);
+  const imap = await startMockImapServer("Subject: Fixture\r\nMessage-ID: <fixture@example.invalid>\r\n\r\nFixture body", uids, failures);
+  t.after(async () => { await imap.close(); kernel.close(); await rm(root, { recursive: true, force: true }); });
+  const account = await store.upsertMailAccount({
+    email: "fixture@example.invalid", name: "Fixture", preset: "custom", username: "fixture", password: "fixture",
+    imapHost: "127.0.0.1", imapPort: imap.port, imapTls: false, smtpHost: "", smtpPort: 465, smtpTls: true, enabled: true,
+  });
+  const key = `mail:${account.id}`;
+  kernel.setIngestCursor(key, "100");
+  const poll = () => collectOptedInExternalSources({ kernel, configStore: store, fetchImpl: fetch });
+  assert.equal((await poll()).length, 0);
+  assert.match((await store.listMailAccounts())[0].lastError ?? "", /UID 104/);
+  assert.equal(kernel.getIngestCursor(key)?.cursorValue, "100");
+  failures.clear();
+  for (const batch of [uids.slice(0, 10), uids.slice(10)]) {
+    const before = kernel.getIngestCursor(key)?.cursorValue;
+    const items = await poll();
+    assert.deepEqual(items.map((m) => Number(m.sourceKey.split(":").at(-1))), batch);
+    assert.equal(kernel.getIngestCursor(key)?.cursorValue, before);
+    await runCoalaFastCycle({ kernel, projectRoot: root, externalPluginItems: items, triggerSource: "post_chat",
+      runner: async () => ({ summaryText: "", toolCallsExecuted: 0 }) });
+    assert.equal(kernel.getIngestCursor(key)?.cursorValue, String(batch.at(-1)));
+  }
+  assert.deepEqual(await poll(), []);
+});
+
 test("ConfigStore encrypts mail passwords at rest and masks them from renderer", async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-mail-store-")));
   try {
@@ -239,6 +280,16 @@ test("ConfigStore encrypts mail passwords at rest and masks them from renderer",
     });
     const hydrated = await store.listMailAccountsWithSecrets();
     assert.equal(hydrated[0].password, "super-secret-app-pass");
+    for (const change of [
+      { email: "other@example.invalid" }, { username: "other" }, { imapHost: "imap.example.invalid" },
+      { imapPort: 143 }, { imapTls: false }, { smtpHost: "smtp.example.invalid" }, { smtpPort: 587 }, { smtpTls: false },
+    ]) {
+      assert.equal(hasSameMailCredentialBinding(saved, { ...saved, ...change }), false);
+      await store.upsertMailAccount({ ...saved, password: "local-fixture" });
+      assert.equal((await store.upsertMailAccount({ ...saved, ...change, password: "" })).hasPassword, false);
+      assert.equal((await store.listMailAccountsWithSecrets())[0].password, "");
+    }
+    assert.equal(hasSameMailCredentialBinding(saved, { ...saved, imapHost: "  IMAP.GMAIL.COM  " }), true);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -296,6 +347,8 @@ test("Native mail dispatch preserves approvalHash guardrails & deliverable expor
     const channels = buildNativeMailDispatchChannels([account]);
     assert.equal(channels.length, 1);
     assert.equal(channels[0].adapterKind, "native_channel");
+    assert.ok(channels[0].requiredParams?.includes("accountId"));
+    assert.ok(channels[0].description.includes(account.id));
 
     const ev = kernel.recordEvidence({
       sourceKind: "external_plugin",
@@ -340,13 +393,29 @@ test("Native mail dispatch preserves approvalHash guardrails & deliverable expor
         ],
       },
     });
-    const saved = kernel.saveDraftEdit({
+    const original = kernel.saveDraftEdit({
       actionId: submitted.actionId,
       draftText: "您好，确认下周二上午 10:00 评审，报价采用方案 A（含首年维保）。",
     });
-    assert.ok(saved.approvalHash);
+    assert.ok(original.approvalHash);
 
     const registry = new DispatchRegistry();
+    const replacement = { ...account, id: "mail-replacement", email: "replacement@company.com" };
+    const attempt = (accounts: MailAccountConfig[]) => registry.executeAuthorizedDispatch({
+      kernel, actionId: original.actionId, providedApprovalHash: original.approvalHash!,
+      context: { projectRoot: dir, plugins: [], executeNativeChannel: (p) => executeNativeMailDispatch({ accounts, ...p }) },
+    });
+    for (const accounts of [[replacement], [{ ...account, enabled: false }, replacement], [account, replacement]]) {
+      const rejected = await attempt(accounts);
+      assert.equal(rejected.attempt.status, "failed");
+      assert.match(rejected.attempt.errorMessage ?? "", /重新选择/);
+      assert.equal(smtp.received.length, 0);
+    }
+    const preview = bindReviewedMailAccount(submitted.dispatchPreview, [replacement], replacement.id);
+    assert.equal(preview.payload.accountId, replacement.id);
+    assert.ok(preview.readableFields.some((field) => field.value.includes(replacement.email)));
+    const saved = kernel.saveDraftEdit({ actionId: original.actionId, draftText: original.draftText!, dispatchPreview: preview });
+    assert.notEqual(original.approvalHash, saved.approvalHash);
     const dispatched = await registry.executeAuthorizedDispatch({
       kernel,
       actionId: saved.actionId,
@@ -354,12 +423,13 @@ test("Native mail dispatch preserves approvalHash guardrails & deliverable expor
       context: {
         projectRoot: dir,
         plugins: [],
-        executeNativeChannel: (p) => executeNativeMailDispatch({ accounts: [account], ...p }),
+        executeNativeChannel: (p) => executeNativeMailDispatch({ accounts: [replacement], ...p }),
       },
     });
     assert.equal(dispatched.attempt.status, "dispatched");
     assert.ok(dispatched.attempt.receiptId?.includes("@company.com"));
     assert.equal(smtp.received.length, 1);
+    assert.match(smtp.received[0], /From: replacement@company\.com/);
 
     // Export full proposal deliverables (.md, .docx, .pptx) from action card
     const docxRes = await exportActionDeliverableToProject({
@@ -392,6 +462,12 @@ test("Native mail dispatch preserves approvalHash guardrails & deliverable expor
     });
     const meetingText = await readFile(meetingRes.path, "utf8");
     assert.match(meetingText, /_meetings\//i.test(meetingRes.relativePath) ? /张明负责/ : /^NEVER$/);
+    const next = await importMeetingNoteToProject({
+      projectRoot: dir, input: { title: "Q2 启动会", meetingDate: "2026-12-07", content: "第二场纪要" },
+    });
+    assert.notEqual(next.path, meetingRes.path);
+    assert.equal(await readFile(meetingRes.path, "utf8"), meetingText);
+    assert.match(await readFile(next.path, "utf8"), /第二场纪要/);
   } finally {
     kernel.close();
     await smtp.close();

@@ -1,5 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, relative } from "node:path";
+import { basename, extname, relative } from "node:path";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "../../shared/src/CanvasState.js";
 import {
   generateDocxBuffer,
@@ -7,8 +6,9 @@ import {
   generateXlsxBuffer,
   markdownToPptxSlides,
 } from "../../shared/src/OfficeDeliverables.js";
+import { requestOfficeWriteApproval } from "./OfficeWriteApproval.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
-import { resolveProjectPath } from "../../shared/src/ProjectFiles.js";
+import { createUniqueProjectFile, resolveProjectPath } from "../../shared/src/ProjectFiles.js";
 import type { CanvasDraftRecord } from "../../shared/src/Types.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -150,13 +150,24 @@ if (projectRoot && (draftsDir || stateFile)) {
   );
 }
 
-if (projectRoot) {
-  const writeOfficeFile = async (relPath: string, ext: ".docx" | ".xlsx" | ".pptx", buf: Buffer) => {
+const officeMode = process.env.VELOOM_OFFICE_WRITE_MODE;
+const approvalEndpoint = process.env.VELOOM_OFFICE_APPROVAL_SOCKET;
+function canOfferOfficeTools() {
+  if (rawPhase && rawPhase !== "chat_read") return false;
+  return (officeMode === "task" && !rawPhase) || (officeMode === "interactive" && Boolean(approvalEndpoint));
+}
+
+if (projectRoot && canOfferOfficeTools()) {
+  const writeOfficeFile = async (relPath: string, ext: ".docx" | ".xlsx" | ".pptx", generate: () => Promise<Buffer>) => {
     const normalized = extname(relPath).toLowerCase() === ext ? relPath : `${relPath}${ext}`;
     const absPath = await resolveProjectPath(projectRoot, normalized, true);
-    await mkdir(dirname(absPath), { recursive: true });
-    await writeFile(absPath, buf);
-    return { ok: true, path: absPath, relativePath: relative(projectRoot, absPath), bytes: buf.byteLength };
+    if (!canOfferOfficeTools() ||
+        (officeMode === "interactive" && !(await requestOfficeWriteApproval(approvalEndpoint!, absPath)))) {
+      throw new Error("未获准写入此 Office 文件");
+    }
+    const buf = await generate();
+    const path = await createUniqueProjectFile(projectRoot, absPath, buf);
+    return { ok: true, path, relativePath: relative(projectRoot, path), bytes: buf.byteLength };
   };
 
   server.registerTool(
@@ -176,7 +187,7 @@ if (projectRoot) {
       },
     },
     async (input) => {
-      const buf = await generateDocxBuffer({
+      const res = await writeOfficeFile(input.path, ".docx", () => generateDocxBuffer({
         title: input.title,
         subtitle: input.subtitle,
         author: input.author,
@@ -184,8 +195,7 @@ if (projectRoot) {
         includeToc: input.includeToc ?? false,
         markdown: input.markdown,
         sections: input.sections,
-      });
-      const res = await writeOfficeFile(input.path, ".docx", buf);
+      }));
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }
   );
@@ -212,8 +222,7 @@ if (projectRoot) {
       },
     },
     async (input) => {
-      const buf = await generateXlsxBuffer({ title: input.creator, sheets: input.sheets });
-      const res = await writeOfficeFile(input.path, ".xlsx", buf);
+      const res = await writeOfficeFile(input.path, ".xlsx", () => generateXlsxBuffer({ title: input.creator, sheets: input.sheets }));
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }
   );
@@ -238,8 +247,7 @@ if (projectRoot) {
         Array.isArray(input.slides) && input.slides.length > 0
           ? { title: fallbackTitle, subtitle: input.subtitle, author: input.author, slides: input.slides }
           : markdownToPptxSlides(input.markdown ?? "", fallbackTitle);
-      const buf = await generatePptxBuffer(payload);
-      const res = await writeOfficeFile(input.path, ".pptx", buf);
+      const res = await writeOfficeFile(input.path, ".pptx", () => generatePptxBuffer(payload));
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }
   );

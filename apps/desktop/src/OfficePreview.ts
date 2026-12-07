@@ -176,7 +176,7 @@ function parseMammothHtmlToBlocks(html: string): WordBlockPreview[] {
   return blocks;
 }
 
-async function readWordBlocks(filePath: string): Promise<{ blocks: WordBlockPreview[]; warnings: string[] }> {
+export async function readWordBlocks(filePath: string): Promise<{ blocks: WordBlockPreview[]; warnings: string[] }> {
   const ext = extname(filePath).toLowerCase();
   const warnings: string[] = [];
 
@@ -261,7 +261,7 @@ function extractBoxFromXml(xmlFragment: string, slideW: number, slideH: number):
   return { x, y, w, h };
 }
 
-async function readPptxSlides(filePath: string): Promise<{
+export async function readPptxSlides(filePath: string): Promise<{
   slides: PptSlidePreview[];
   aspectRatio: number;
   warnings: string[];
@@ -459,49 +459,45 @@ export async function readOfficePreviewData(filePath: string, cacheDir: string):
   throw new Error(`不支持的文档预览格式：${ext || "未知"}`);
 }
 
-async function extractPdfPlainText(filePath: string, maxChars: number): Promise<string | null> {
+export async function* readPdfPages(filePath: string, maxPages = Infinity) {
+  const info = await stat(filePath);
+  if (info.size <= 0 || info.size > MAX_PDF_BYTES) return;
+  const buf = await readFile(filePath);
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const task = pdfjs.getDocument({ data: new Uint8Array(buf), useSystemFonts: true, verbosity: 0 });
   try {
-    const info = await stat(filePath);
-    if (info.size <= 0 || info.size > MAX_PDF_BYTES) return null;
-    const buf = await readFile(filePath);
-    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    const loadingTask = pdfjs.getDocument({
-      data: new Uint8Array(buf),
-      useSystemFonts: true,
-      verbosity: 0,
-    });
-    const doc = await loadingTask.promise;
-    try {
-      const pageCount = Math.min(doc.numPages, 20);
-      const pages: string[] = [];
-      let total = 0;
-      for (let p = 1; p <= pageCount; p += 1) {
-        const page = await doc.getPage(p);
-        const content = await page.getTextContent();
-        const line = content.items
-          .map((item) => ("str" in item && typeof item.str === "string" ? item.str : ""))
-          .join(" ")
-          .replace(/\s+/g, " ")
-          .trim();
-        if (!line) continue;
-        const chunk = `[第 ${p} 页] ${line}`;
-        if (total + chunk.length > maxChars) {
-          const remain = maxChars - total;
-          if (remain > 60) pages.push(`${chunk.slice(0, remain)}…`);
-          break;
-        }
-        pages.push(chunk);
-        total += chunk.length + 1;
-      }
-      if (pages.length === 0) return null;
-      const suffix = doc.numPages > pageCount ? `\n…（共 ${doc.numPages} 页，已摘录前 ${pageCount} 页）` : "";
-      return `${pages.join("\n")}${suffix}`;
-    } finally {
-      await loadingTask.destroy();
+    const doc = await task.promise;
+    for (let number = 1; number <= Math.min(doc.numPages, maxPages); number++) {
+      const page = await doc.getPage(number);
+      const content = await page.getTextContent();
+      const text = content.items.map((item) => "str" in item ? item.str : "").join(" ").replace(/\s+/g, " ").trim();
+      page.cleanup();
+      yield { number, text, totalPages: doc.numPages };
     }
-  } catch {
-    return null;
+  } finally {
+    await task.destroy();
   }
+}
+
+async function extractPdfPlainText(filePath: string, maxChars: number): Promise<string | null> {
+  const pages: string[] = [];
+  let total = 0;
+  let totalPages = 0;
+  for await (const page of readPdfPages(filePath, 20)) {
+    totalPages = page.totalPages;
+    if (!page.text) continue;
+    const chunk = `[第 ${page.number} 页] ${page.text}`;
+    if (total + chunk.length > maxChars) {
+      const remain = maxChars - total;
+      if (remain > 60) pages.push(`${chunk.slice(0, remain)}…`);
+      break;
+    }
+    pages.push(chunk);
+    total += chunk.length + 1;
+  }
+  if (!pages.length) return null;
+  const suffix = totalPages > 20 ? `\n…（共 ${totalPages} 页，已摘录前 20 页）` : "";
+  return pages.join("\n") + suffix;
 }
 
 /**

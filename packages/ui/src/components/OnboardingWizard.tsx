@@ -1,7 +1,9 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { CheckCircle2, Cpu, FolderOpen, Sparkles, UserCheck } from "lucide-react";
 import type { ProjectRecord, ProviderInfo } from "../../../shared/src/Types.js";
+
+const emptyForm = { ownerName: "", ownerPrincipal: "", role: "", goal: "" };
 
 interface OnboardingWizardProps {
   open: boolean;
@@ -23,30 +25,51 @@ export function OnboardingWizard({
   onClose,
 }: OnboardingWizardProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [ownerName, setOwnerName] = useState("");
-  const [ownerPrincipal, setOwnerPrincipal] = useState("");
-  const [selfRole, setSelfRole] = useState("");
-  const [selfGoal, setSelfGoal] = useState("");
+  const [form, setForm] = useState(emptyForm);
+  const [loaded, setLoaded] = useState<{ projectId: string; form: typeof form } | null>(null);
   const [saving, setSaving] = useState(false);
-
+  const [error, setError] = useState("");
+  const generation = useRef(0);
+  const projectId = activeProject?.id;
   const readyProviders = providers.filter((p) => p.ready);
 
-  async function handleFinish() {
+  useEffect(() => {
+    const current = ++generation.current;
+    setLoaded(null);
+    setForm(emptyForm);
+    setError("");
+    setSaving(false);
+    if (open && projectId) {
+      void window.veloom.loom2.getWorkspaceState(projectId).then(({ selfAnchor }) => {
+        if (current !== generation.current) return;
+        const initial = {
+          ownerName: selfAnchor?.ownerName ?? "", ownerPrincipal: selfAnchor?.ownerPrincipal ?? "",
+          role: selfAnchor?.role ?? "", goal: selfAnchor?.goal ?? "",
+        };
+        setForm(initial);
+        setLoaded({ projectId, form: initial });
+      }).catch((err) => { if (current === generation.current) setError(String(err)); });
+    }
+    return () => { generation.current++; };
+  }, [open, projectId]);
+
+  async function handleFinish(skip = false) {
+    const current = generation.current;
     setSaving(true);
     try {
-      if (activeProject && (ownerName.trim() || ownerPrincipal.trim() || selfRole.trim() || selfGoal.trim())) {
-        await window.veloom.loom2
-          .setSelfAnchor(activeProject.id, {
-            ownerName: ownerName.trim() || "我",
-            ownerPrincipal: ownerPrincipal.trim() || "owner",
-            role: selfRole.trim(),
-            goal: selfGoal.trim(),
-          })
-          .catch(() => {});
+      if (!skip && projectId) {
+        if (loaded?.projectId !== projectId) return;
+        const patch: Partial<typeof form> = {};
+        for (const key of Object.keys(form) as Array<keyof typeof form>) {
+          if (form[key] !== loaded.form[key]) patch[key] = form[key].trim();
+        }
+        if (Object.keys(patch).length) await window.veloom.loom2.setSelfAnchor(projectId, patch);
       }
-      await onComplete();
+      if (current === generation.current) await onComplete();
+    } catch (err) {
+      if (current === generation.current) setError(String(err));
     } finally {
-      setSaving(false);
+      if (current === generation.current) setSaving(false);
     }
   }
 
@@ -145,8 +168,9 @@ export function OnboardingWizard({
                 <input
                   className="text-input"
                   placeholder="例如：张明"
-                  value={ownerName}
-                  onChange={(e) => setOwnerName(e.target.value)}
+                  value={form.ownerName}
+                  disabled={saving || !projectId || loaded?.projectId !== projectId}
+                  onChange={(e) => setForm({ ...form, ownerName: e.target.value })}
                 />
               </label>
               <label className="lv2-field">
@@ -154,8 +178,9 @@ export function OnboardingWizard({
                 <input
                   className="text-input"
                   placeholder="例如：zhangming@company.com"
-                  value={ownerPrincipal}
-                  onChange={(e) => setOwnerPrincipal(e.target.value)}
+                  value={form.ownerPrincipal}
+                  disabled={saving || !projectId || loaded?.projectId !== projectId}
+                  onChange={(e) => setForm({ ...form, ownerPrincipal: e.target.value })}
                 />
               </label>
               <label className="lv2-field">
@@ -163,8 +188,9 @@ export function OnboardingWizard({
                 <input
                   className="text-input"
                   placeholder="例如：产品负责人 / 运营经理"
-                  value={selfRole}
-                  onChange={(e) => setSelfRole(e.target.value)}
+                  value={form.role}
+                  disabled={saving || !projectId || loaded?.projectId !== projectId}
+                  onChange={(e) => setForm({ ...form, role: e.target.value })}
                 />
               </label>
               <label className="lv2-field">
@@ -172,15 +198,17 @@ export function OnboardingWizard({
                 <input
                   className="text-input"
                   placeholder="例如：推进 Q2 重点项目交付与周报沉淀"
-                  value={selfGoal}
-                  onChange={(e) => setSelfGoal(e.target.value)}
+                  value={form.goal}
+                  disabled={saving || !projectId || loaded?.projectId !== projectId}
+                  onChange={(e) => setForm({ ...form, goal: e.target.value })}
                 />
               </label>
             </div>
           )}
 
+          {error && <div role="alert" className="error-banner">{error}</div>}
           <div className="vl-dialog-footer" style={{ justifyContent: "space-between" }}>
-            <button type="button" className="btn-ghost" disabled={saving} onClick={() => void onComplete()}>
+            <button type="button" className="btn-ghost" disabled={saving} onClick={() => void handleFinish(true)}>
               跳过并关闭引导
             </button>
             <div style={{ display: "flex", gap: 8 }}>
@@ -199,7 +227,7 @@ export function OnboardingWizard({
                   下一步
                 </button>
               ) : (
-                <button type="button" className="btn-primary" disabled={saving} onClick={() => void handleFinish()}>
+                <button type="button" className="btn-primary" disabled={saving || Boolean(projectId && loaded?.projectId !== projectId)} onClick={() => void handleFinish()}>
                   {activeProject ? <UserCheck size={14} /> : <Sparkles size={14} />}
                   {saving ? "正在保存…" : "完成并开始使用"}
                 </button>

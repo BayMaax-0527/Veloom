@@ -40,7 +40,6 @@ export function useAppState() {
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
-  const onboardingCheckedRef = useRef(false);
 
   const togglePalette = useCallback(() => setPaletteOpen((open) => !open), []);
   const toggleSettings = useCallback(() => setSettingsOpen((open) => !open), []);
@@ -235,6 +234,7 @@ export function useAppState() {
   });
 
   useWorkspaceBootstrap({
+    setOnboardingOpen,
     activeProjectId,
     activeProjectPath,
     searchQuery,
@@ -427,24 +427,6 @@ export function useAppState() {
     "--vl-sidebar-width": `${nav.columns.left}px`,
     "--vl-right-width": nav.rightbarDocked || nav.quickDocked ? `${nav.columns.right}px` : "0px",
   } as React.CSSProperties;
-
-  // First-run onboarding check (triggers once after bootstrap only if no project or no ready engine)
-  useEffect(() => {
-    if (onboardingCheckedRef.current) return;
-    if (prefs.preferences.onboardingCompleted) {
-      onboardingCheckedRef.current = true;
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      if (onboardingCheckedRef.current) return;
-      onboardingCheckedRef.current = true;
-      const hasReadyEngine = providers.some((p) => p.ready);
-      if (!activeProjectId || !hasReadyEngine) {
-        setOnboardingOpen(true);
-      }
-    }, 900);
-    return () => window.clearTimeout(timer);
-  }, [prefs.preferences.onboardingCompleted, activeProjectId, providers]);
 
   // Desktop keyboard shortcuts suite (⌘N, ⌘1-⌘6, ⌘\, ⌘⇧L)
   useEffect(() => {

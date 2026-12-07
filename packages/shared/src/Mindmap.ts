@@ -175,7 +175,9 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
       const list = parsed.nodes as Array<Record<string, unknown>>;
       for (const item of list) {
         if (!item || typeof item.id !== "string") continue;
-        const label = String(item.text ?? item.label ?? "未命名主题").slice(0, MINDMAP_MAX_TEXT_LENGTH);
+        const legacyData = item.data && typeof item.data === "object" ? item.data as Record<string, unknown> : {};
+        const note = item.note ?? legacyData.note;
+        const label = String(item.text ?? item.label ?? legacyData.label ?? "未命名主题").slice(0, MINDMAP_MAX_TEXT_LENGTH);
         const parentId = typeof item.parent === "string" ? item.parent : null;
         if (parentId === null && !rootId) rootId = item.id;
         const refs = sanitizeRefs(item.refs);
@@ -186,7 +188,7 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
           label,
           parentId,
           children: [],
-          note: typeof item.note === "string" && item.note ? item.note : undefined,
+          note: typeof note === "string" && note ? note : undefined,
           branchLabel: typeof item.branchLabel === "string" && item.branchLabel ? item.branchLabel : undefined,
           url: typeof item.url === "string" && item.url ? item.url : legacyUrl,
           filePath: typeof item.filePath === "string" && item.filePath ? item.filePath : legacyFile,

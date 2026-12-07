@@ -1,5 +1,5 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join, relative } from "node:path";
+import { basename, extname, join, relative } from "node:path";
 import {
   generateDocxBuffer,
   generatePptxBuffer,
@@ -14,6 +14,7 @@ import {
   type OfficeTemplateItem,
 } from "../../../packages/shared/src/OfficeTemplates.js";
 import {
+  createUniqueProjectFile,
   createTextFile,
   isExistingFile,
   resolveProjectPath,
@@ -43,8 +44,6 @@ export async function writeOfficeDeliverableToProject(
   req: GenerateOfficeRequest
 ): Promise<{ path: string; relativePath: string; bytes: number }> {
   const normalizedRel = ensureExtension(req.relativePath, req.format);
-  const absPath = await resolveProjectPath(req.projectRoot, normalizedRel, true);
-  await mkdir(dirname(absPath), { recursive: true });
 
   const fallbackTitle = req.title?.trim() || basename(normalizedRel, extname(normalizedRel));
   let buf: Buffer;
@@ -67,7 +66,7 @@ export async function writeOfficeDeliverableToProject(
     );
   }
 
-  await writeFile(absPath, buf);
+  const absPath = await createUniqueProjectFile(req.projectRoot, normalizedRel, buf);
   return {
     path: absPath,
     relativePath: relative(req.projectRoot, absPath),

@@ -322,6 +322,6 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
     onDraftsChanged: () => syncNewDraftsFromDisk(rt),
     onLoomUpdated: (projectId, reason) => notifyLoom2Updated(rt, projectId, reason),
     buildRunner: ({ providerId, project, modelId }) =>
-      buildLoomRunnerForProvider(rt, { providerId, project, modelId }),
+      buildLoomRunnerForProvider(rt, { providerId, project, modelId, usageSource: "loom_manual" }),
   });
 }

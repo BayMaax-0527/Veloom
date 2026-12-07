@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { dialog, ipcMain, nativeImage, shell } from "electron";
 import { testMcpConnection } from "../../../packages/acp-gateway/src/McpBridge.js";
 import { testSingleCliProvider } from "../../../packages/acp-gateway/src/Index.js";
 import { ensureLoomInitialized } from "../../../packages/context-loom/src/Loom.js";
+import { hasSameMailCredentialBinding, normalizeMailConnection } from "../../../packages/shared/src/OfficeConnectorTypes.js";
 import type {
   CalendarFeedUpsertInput,
   CliPluginCreateInput,
@@ -46,8 +48,18 @@ import {
   runExternalPluginCliAction,
 } from "./PluginMarketplace.js";
 
+import type { OfficialBenchmarkSnapshot } from "./PluginMarketplaceOfficialSources.js";
+
 export function registerPluginsIpc(rt: MainRuntime): void {
   const marketIndex = new MarketplaceActionIndex();
+  const pages = new Map<string, { sourceId: string; query: string; cursor: string; benchmark: OfficialBenchmarkSnapshot }>();
+  function rememberPage(sourceId: string, query: string, cursor: string, benchmark: OfficialBenchmarkSnapshot) {
+    // Two refreshes can return the same upstream cursor with different admission lists.
+    const token = randomUUID();
+    pages.set(token, { sourceId, query, cursor, benchmark });
+    if (pages.size > 128) pages.delete(pages.keys().next().value!);
+    return token;
+  }
 
   ipcMain.handle("veloom:ext:listMcp", () => rt.configStore.listMcpServers());
 
@@ -386,6 +398,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       resizeIconPng,
       fetchImpl: electronFetch,
       forceRefresh: Boolean(opts?.forceRefresh),
+      wrapRegistryCursor: (id, cursor, benchmark) => rememberPage(id, query, cursor, benchmark),
       query: opts?.query,
     });
     const complete = query
@@ -407,8 +420,13 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       rt.configStore.listPlugins(),
       rt.configStore.listMcpServersForMarketplace(),
     ]);
+    const continuation = pages.get(input.cursor);
+    if (!continuation || continuation.sourceId !== source.id || continuation.query !== (input.query?.trim() ?? "")) {
+      return { ok: false, items: [], nextCursor: null, hasMore: false, error: "分页已过期，请刷新市场" };
+    }
     const page = await loadMoreOfficialMcpRegistry({
-      cursor: input.cursor,
+      benchmark: continuation.benchmark,
+      cursor: continuation.cursor,
       query: input.query,
       installedPlugins,
       installedMcpServers,
@@ -416,6 +434,10 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     });
     if (!marketIndex.remember(request, page.items)) {
       return { ok: false, items: [], nextCursor: null, hasMore: false, error: "市场设置已变更，请刷新" };
+    }
+    if (page.nextCursor) {
+      page.nextCursor = page.nextCursor === continuation.cursor ? input.cursor :
+        rememberPage(source.id, continuation.query, page.nextCursor, continuation.benchmark);
     }
     return page;
   });
@@ -605,20 +627,16 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     let password = input.password?.trim() || "";
     if (!password && input.id) {
       const stored = await rt.configStore.listMailAccountsWithSecrets();
-      password = stored.find((item) => item.id === input.id)?.password ?? "";
+      password = stored.find((item) => item.id === input.id && hasSameMailCredentialBinding(item, input))?.password ?? "";
+    }
+    if (!password) {
+      return { ok: false, imapOk: false, smtpOk: false, error: "请为当前邮箱账号和服务器填写应用专用密码或授权码" };
     }
     return testMailConnection({
       id: input.id || "test",
       name: input.name || input.email,
       preset: input.preset,
-      email: input.email,
-      imapHost: input.imapHost,
-      imapPort: input.imapPort,
-      imapTls: input.imapTls,
-      smtpHost: input.smtpHost,
-      smtpPort: input.smtpPort,
-      smtpTls: input.smtpTls,
-      username: input.username || input.email,
+      ...normalizeMailConnection(input),
       password,
       hasPassword: Boolean(password),
       enabled: input.enabled,

@@ -47,6 +47,7 @@ function MindMapInner({
   rawContent,
   compact = false,
   initialMode = "read",
+  searchLocation,
   fileActions,
   onBack,
   backLabel = "返回文件列表",
@@ -99,6 +100,7 @@ function MindMapInner({
     recoveryPending,
     editing,
     readFolds,
+    setReadFolds,
     past,
     future,
     dirty,
@@ -204,6 +206,30 @@ function MindMapInner({
     onOpenLocalFile,
     onOpenWebUrl,
   });
+
+  const focusedNode = useRef<typeof searchLocation>(undefined);
+  useEffect(() => {
+    if (!searchLocation || focusedNode.current === searchLocation || !doc.nodes[searchLocation.nodeId]) return;
+    focusedNode.current = searchLocation;
+    const ancestors: Record<string, boolean> = {};
+    let parentId = doc.nodes[searchLocation.nodeId].parentId;
+    while (parentId && doc.nodes[parentId] && !(parentId in ancestors)) {
+      ancestors[parentId] = false;
+      parentId = doc.nodes[parentId].parentId;
+    }
+    setReadFolds((previous) => ({ ...previous, ...ancestors }));
+    setSelected([searchLocation.nodeId]);
+  }, [doc, searchLocation, setReadFolds, setSelected]);
+
+  const revealedNode = useRef<typeof searchLocation>(undefined);
+  useEffect(() => {
+    if (!searchLocation || revealedNode.current === searchLocation || !graph.geometry.boxes.has(searchLocation.nodeId)) return;
+    const timer = window.setTimeout(() => {
+      revealedNode.current = searchLocation;
+      void graph.flow.fitView({ nodes: [{ id: searchLocation.nodeId }], maxZoom: 1.15, duration: 160 });
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [graph.flow, graph.geometry, searchLocation]);
 
   useEffect(() => {
     setFollowSubmenu(null);

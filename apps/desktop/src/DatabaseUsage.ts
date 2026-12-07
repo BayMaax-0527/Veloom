@@ -13,6 +13,10 @@ import type {
 } from "../../../packages/shared/src/Types.js";
 import { runTransaction } from "./DatabaseSchema.js";
 
+function usageSource(value: unknown): UsageSource {
+  return value === "schedule" || value === "loom_manual" || value === "loom_post_chat" ? value : "chat";
+}
+
 function emptyUsageRollup(): UsageRollup {
   return {
     reportedTokenTurns: 0,
@@ -85,7 +89,7 @@ export function recordUsageEvent(db: DatabaseSync, input: UsageEventInput, creat
       id,
       input.sessionId ?? null,
       input.projectId ?? null,
-      input.source === "schedule" ? "schedule" : "chat",
+      usageSource(input.source),
       input.providerId,
       input.modelId?.trim() || null,
       inputTokens,
@@ -152,6 +156,7 @@ export function getUsageStats(
   const totals = {
     turns: 0,
     chatTurns: 0,
+    loomTurns: 0,
     scheduleRuns: 0,
     inputTokens: 0,
     outputTokens: 0,
@@ -192,7 +197,7 @@ export function getUsageStats(
   for (const r of rows) {
     const providerId = String(r.provider_id) as ProviderId;
     const isApi = providerId.startsWith("api:");
-    const source: UsageSource = String(r.source) === "schedule" ? "schedule" : "chat";
+    const source = usageSource(r.source);
     const modelId = r.model_id ? String(r.model_id) : "默认模型";
     const inputTokens = Number(r.input_tokens ?? 0);
     const outputTokens = Number(r.output_tokens ?? 0);
@@ -209,7 +214,8 @@ export function getUsageStats(
 
     totals.turns += 1;
     if (source === "schedule") totals.scheduleRuns += 1;
-    else totals.chatTurns += 1;
+    else if (source === "chat") totals.chatTurns += 1;
+    else totals.loomTurns += 1;
     totals.inputTokens += inputTokens;
     totals.outputTokens += outputTokens;
     totals.thoughtTokens += thoughtTokens;
@@ -371,7 +377,7 @@ export function getUsageStats(
   const recentEvents = rows.slice(0, 30).map((r) => ({
     id: String(r.id),
     tokensReported: Boolean(r.tokens_reported),
-    source: (String(r.source) === "schedule" ? "schedule" : "chat") as UsageSource,
+    source: usageSource(r.source),
     providerId: String(r.provider_id) as ProviderId,
     modelId: r.model_id ? String(r.model_id) : null,
     inputTokens: Number(r.input_tokens ?? 0),

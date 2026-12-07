@@ -1,0 +1,296 @@
+import assert from "node:assert/strict";
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test, type TestContext } from "node:test";
+import JSZip from "jszip";
+import { exportSanitizedBackupBuffer, restoreSanitizedBackupBuffer } from "../apps/desktop/src/BackupDiagnostics.js";
+import { VeloomDatabase } from "../apps/desktop/src/Database.js";
+import { ConfigStore } from "../packages/config-store/src/Store.js";
+import { LoomKernel } from "../packages/context-loom/src/Kernel.js";
+
+async function temp(t: TestContext) {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-backup-audit-")));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+const store = (root: string) => new ConfigStore(join(root, "config"), join(root, "bundled"), {
+  isAvailable: () => true,
+  encrypt: (value) => Buffer.from(value).toString("base64"),
+  decrypt: (value) => Buffer.from(value, "base64").toString("utf8"),
+});
+const restore = (zipBuffer: Buffer, dataDir: string) => restoreSanitizedBackupBuffer({ zipBuffer, dataDir });
+
+function loomSql(root: string, projectId: string) {
+  return new DatabaseSync(join(root, "looms", projectId, "loom.sqlite"));
+}
+
+const journalTables = ["loom_chat_revisions", "loom_fast_cycles", "loom_fast_units", "loom_fast_writes"];
+function seedLoomJournals(root: string, id: string, evidenceId: string): string[] {
+  const db = loomSql(root, id);
+  try {
+    const tables = db.prepare(`SELECT name FROM pragma_table_list WHERE schema='main'
+      AND name GLOB 'loom_*' AND type IN ('table','virtual') ORDER BY name`).all().map((row) => String(row.name));
+    // A space opened by the retry-aware kernel persists its unfinished work across backup and restore.
+    if (tables.includes("loom_fast_cycles")) {
+      db.prepare("INSERT INTO loom_chat_revisions VALUES (?,?,?)").run(id, "fixture-message", "fixture-revision");
+      db.prepare("INSERT INTO loom_fast_cycles VALUES (?,?,?,?)").run(id, "fixture-cycle", "pending", "[]");
+      db.prepare("INSERT INTO loom_fast_units VALUES (?,?,?,?,?)").run(id, "fixture-cycle", evidenceId, "source", 0);
+      db.prepare("INSERT INTO loom_fast_writes VALUES (?,?,?,?,?,?,?,?,?)").run(
+        id, "fixture-cycle", "scope", "request", '{"ok":true}', "doc", "fixture-doc", "fixture-key", "[]");
+    }
+    return tables;
+  } finally { db.close(); }
+}
+
+test("backup reads live WAL, restores project IDs, rules, Loom bodies, self anchor and search through normal APIs", async (t) => {
+  const root = await temp(t);
+  const src = join(root, "source");
+  const dst = join(root, "fresh");
+  const db = new VeloomDatabase(join(src, "veloom.sqlite"));
+  const project = db.upsertProject("样本项目", join(root, "workspace"));
+  const loom = new LoomKernel({ dataRoot: src, projectId: project.id });
+  try {
+    const task = db.upsertScheduledTask({ name: "已暂停", projectId: project.id, enabled: false,
+      cron: "0 9 * * *", providerId: "codex", prompt: "样本规则" });
+    const active = db.upsertScheduledTask({ name: "已启用", projectId: project.id, enabled: true,
+      cron: "0 10 * * *", providerId: "codex", prompt: "另一个样本" });
+    db.createSession(project.id, "codex", "不在配置备份范围的本机会话");
+    loom.setSelfAnchor({ ownerName: "本机样本", ownerPrincipal: "test-owner" });
+    const eventAt = "2026-12-07T12:00:00Z";
+    const evidence = loom.recordEvidence({ sourceKind: "chat_window", sourceLocator: "fixture", channelId: "test",
+      isolationKey: "roundtrip", eventAt, excerpt: "项目记忆" });
+    const doc = loom.upsertDoc({ title: "证据样本", role: "matter", body: "# 证据样本\n\n## 目标\n正文文本",
+      semanticSummary: "归档查询", eventAt, evidenceVersionIds: [evidence.record.versionId] }).doc;
+    const expectedTables = seedLoomJournals(src, project.id, evidence.record.versionId);
+    await store(src).setAppPreferences({ theme: "dark" });
+    const { buffer } = await exportSanitizedBackupBuffer({ dataDir: src });
+    const zip = await JSZip.loadAsync(buffer);
+    const snapshot = JSON.parse(await zip.file(`looms/${project.id}/records.json`)!.async("string"));
+    assert.deepEqual(Object.keys(snapshot.tables).sort(), expectedTables);
+    assert.doesNotMatch(await zip.file("state/workspace.json")!.async("string"), /不在配置备份范围/);
+
+    const conflict = join(root, "conflict");
+    const localDb = new VeloomDatabase(join(conflict, "veloom.sqlite"));
+    const localLoom = new LoomKernel({ dataRoot: conflict, projectId: project.id });
+    try {
+      const currentProject = localDb.upsertProject("本机现有映射", project.path);
+      localLoom.setSelfAnchor({ ownerName: "原身份卡", ownerPrincipal: "local-owner" });
+      await store(conflict).setAppPreferences({ theme: "light" });
+      const rejected = await restore(buffer, conflict);
+      assert.equal(rejected.ok, false);
+      assert.equal((await store(conflict).getAppPreferences()).theme, "light");
+      assert.equal(localDb.listProjects()[0].id, currentProject.id);
+      assert.equal(localLoom.getSelfAnchor()?.ownerName, "原身份卡");
+      assert.equal(localLoom.listAllDocs().length, 0);
+      assert.deepEqual(await readdir(join(conflict, "looms", project.id, "docs")), []);
+    } finally {
+      localLoom.close();
+      localDb.close();
+    }
+    const result = await restore(buffer, dst);
+    assert.equal(result.ok, true, result.error);
+    const target = new VeloomDatabase(join(dst, "veloom.sqlite"));
+    const targetLoom = new LoomKernel({ dataRoot: dst, projectId: project.id });
+    try {
+      const restoredSql = loomSql(dst, project.id);
+      try {
+        for (const table of journalTables.filter((name) => expectedTables.includes(name))) {
+          assert.deepEqual(restoredSql.prepare(`SELECT * FROM ${table}`).all().map((row) => ({ ...row })), snapshot.tables[table]);
+          assert.equal(snapshot.tables[table].length, 1);
+        }
+      } finally { restoredSql.close(); }
+      assert.equal(target.getProject(project.id)?.path, project.path);
+      assert.equal(target.getScheduledTask(task.id)?.enabled, false);
+      assert.equal(target.getScheduledTask(active.id)?.enabled, true);
+      assert.equal(targetLoom.getSelfAnchor()?.ownerName, "本机样本");
+      assert.equal(targetLoom.readDoc(doc.index.docId, "body")?.body, doc.body);
+      assert.deepEqual(targetLoom.searchDocs({ query: "归档查询" }).map((item) => item.docId), [doc.index.docId]);
+      assert.equal(targetLoom.listAllDocs().length, 1);
+      const retained = target.upsertProject("本机其他空间", join(root, "local-project"));
+      const session = target.createSession(project.id, "codex", "本地会话");
+      const repeated = await restore(buffer, dst);
+      assert.equal(repeated.ok, true, repeated.error);
+      assert.ok(target.getProject(retained.id));
+      assert.ok(target.getSession(session.id));
+      assert.equal(targetLoom.listAllDocs().length, 1);
+      assert.equal(target.listScheduledTasks(project.id).length, 2);
+    } finally {
+      targetLoom.close();
+      target.close();
+    }
+  } finally {
+    loom.close();
+    db.close();
+  }
+});
+
+test("older unopened Loom databases migrate on restore and missing journals in older archives keep their defaults", async (t) => {
+  const dir = await temp(t);
+  const source = join(dir, "source");
+  const dest = join(dir, "target");
+  const id = "existing-space";
+  for (const root of [source, dest]) {
+    const kernel = new LoomKernel({ dataRoot: root, projectId: id });
+    kernel.setSelfAnchor({ ownerName: root === source ? "来自备份" : "原身份卡", ownerPrincipal: "owner" });
+    kernel.close();
+    const db = loomSql(root, id);
+    for (const table of [...journalTables].reverse()) db.exec(`DROP TABLE IF EXISTS ${table}`);
+    db.close();
+  }
+  const { buffer } = await exportSanitizedBackupBuffer({ dataDir: source });
+  const zip = await JSZip.loadAsync(buffer);
+  const snapshot = JSON.parse(await zip.file(`looms/${id}/records.json`)!.async("string"));
+  assert.equal(journalTables.some((name) => Object.hasOwn(snapshot.tables, name)), false);
+  const result = await restore(buffer, dest);
+  assert.equal(result.ok, true, result.error);
+  const db = loomSql(dest, id);
+  try { assert.equal(db.prepare("SELECT owner_name FROM loom_self_anchor").get()?.owner_name, "来自备份"); } finally { db.close(); }
+});
+
+test("credential-free export preserves locally bound API, mail, MCP and private calendar values on restore", async (t) => {
+  const root = await temp(t);
+  const src = join(root, "source");
+  const dst = join(root, "fresh");
+  const origin = store(src);
+  const target = store(dst);
+  const api = { id: "a", name: "同名服务", protocol: "openai-compatible" as const, enabled: true, defaultModel: "example",
+    models: ["example"], apiKey: "test-local-api-value", baseUrl: "https://api.example.invalid/v1", headers: { Foo: "test-local-header" } };
+  await origin.upsertApiProfile(api);
+  const mail = { id: "mail", name: "测试帐号", preset: "custom" as const, enabled: true, email: "sample@example.invalid",
+    username: "sample", imapHost: "mail.example.invalid", imapPort: 993, imapTls: true, smtpHost: "mail.example.invalid",
+    smtpPort: 465, smtpTls: true, password: "test-local-mail-value" };
+  await origin.upsertMailAccount(mail);
+  const calendar = { id: "feed", name: "私有日历", sourceKind: "ics_url" as const, enabled: true,
+    location: "https://calendar.example.invalid/private/fixture.ics" };
+  await origin.upsertCalendarFeed(calendar);
+  await origin.upsertMcpServer({ id: "fixture", name: "fixture", transport: "http", url: "https://mcp.example.invalid",
+    enabled: true, env: { LOCAL: "test-local-env" }, headers: { Foo: "test-mcp-header" } });
+  await origin.setMcpAuthToken("fixture", "test-local-oauth-value");
+  const { buffer } = await exportSanitizedBackupBuffer({ dataDir: src });
+  const zip = await JSZip.loadAsync(buffer);
+  for (const file of Object.values(zip.files).filter((item) => !item.dir)) {
+    const contents = await file.async("string");
+    for (const value of [api.apiKey, api.headers.Foo, mail.password, calendar.location, "test-mcp-header", "test-local-env", "test-local-oauth-value"]) {
+      assert.ok(!contents.includes(value), file.name);
+    }
+  }
+
+  const self = await restore(buffer, src);
+  assert.equal(self.ok, true, self.error);
+  assert.equal((await origin.listApiProfiles())[0].apiKey, api.apiKey);
+  assert.equal((await origin.listMailAccountsWithSecrets())[0].password, mail.password);
+  assert.equal((await origin.listCalendarFeeds())[0].location, calendar.location);
+  assert.equal((await origin.listMcpServersWithAuth())[0].headers?.Authorization, "Bearer test-local-oauth-value");
+  assert.equal((await origin.listMcpServersWithAuth())[0].env?.LOCAL, "test-local-env");
+
+  await target.upsertApiProfile({ ...api, id: "different", apiKey: "other-account-value" });
+  const fresh = await restore(buffer, dst);
+  assert.equal(fresh.ok, true, fresh.error);
+  const profiles = await target.listApiProfiles();
+  assert.equal(profiles.find((p) => p.id === api.id)?.apiKey, "");
+  assert.equal(profiles.find((p) => p.id === "different")?.apiKey, "other-account-value");
+  assert.equal((await target.listMailAccounts())[0].hasPassword, false);
+  assert.equal((await target.listMcpServers())[0].hasAuthToken, false);
+  const feed = (await target.listCalendarFeeds())[0];
+  assert.deepEqual([feed.location, feed.enabled], ["", false]);
+  assert.match(feed.lastError ?? "", /重新填写/);
+
+  await target.upsertApiProfile({ ...api, baseUrl: "https://other.example.invalid", apiKey: "different-endpoint" });
+  const changed = await restore(buffer, dst);
+  assert.equal(changed.ok, false);
+  assert.match(changed.error ?? "", /标识冲突/);
+  assert.equal((await target.listApiProfiles()).find((p) => p.id === api.id)?.apiKey, "different-endpoint");
+});
+
+test("all 402 portable skill files round-trip including large and executable assets, with explicit credential exclusions", async (t) => {
+  const root = await temp(t);
+  const fixture = join(root, "sample-skill");
+  await mkdir(fixture);
+  await writeFile(join(fixture, "SKILL.md"), "# 本地技能");
+  await writeFile(join(fixture, "Account.json"), JSON.stringify({ apiKey: "fixture-key-local", profile: "样本" }));
+  for (let i = 0; i < 398; i++) await writeFile(join(fixture, `ref-${i}.md`), `样本 ${i}`);
+  await writeFile(join(fixture, "run.sh"), "#!/bin/sh\necho sample\n");
+  await chmod(join(fixture, "run.sh"), 0o700);
+  await writeFile(join(fixture, "large.dat"), Buffer.alloc(15 * 1024 * 1024 + 1, 0xff));
+  await writeFile(join(fixture, ".env"), "TOKEN=private-env-value");
+  const src = join(root, "source");
+  await store(src).importSkillFromDir(fixture);
+  assert.equal((await readdir(join(src, "config", "skills", "sample-skill"))).length, 403);
+  const { buffer, omittedCount } = await exportSanitizedBackupBuffer({ dataDir: src });
+  assert.equal(omittedCount, 1);
+  const zip = await JSZip.loadAsync(buffer);
+  const manifest = JSON.parse(await zip.file("manifest.json")!.async("string"));
+  assert.equal(manifest.files.length, 402);
+  assert.deepEqual(manifest.omitted, ["config/skills/sample-skill/.env"]);
+  assert.equal(zip.file("config/skills/sample-skill/.env"), null);
+  assert.doesNotMatch(await zip.file("config/skills/sample-skill/Account.json")!.async("string"), /fixture-key-local/);
+  const dst = join(root, "restored");
+  const result = await restore(buffer, dst);
+  assert.equal(result.ok, true, result.error);
+  const skill = join(dst, "config", "skills", "sample-skill");
+  assert.equal((await readdir(skill)).length, 402);
+  assert.equal((await stat(join(skill, "large.dat"))).size, 15 * 1024 * 1024 + 1);
+  assert.ok((await stat(join(skill, "run.sh"))).mode & 0o100);
+  assert.deepEqual(JSON.parse(await readFile(join(skill, "Account.json"), "utf8")), { apiKey: "", profile: "样本" });
+});
+
+test("invalid archives, path conflicts and existing links preserve every target and allow a later valid restore", async (t) => {
+  const root = await temp(t);
+  const src = join(root, "source");
+  const dst = join(root, "target");
+  await store(src).setAppPreferences({ theme: "dark" });
+  await store(dst).setAppPreferences({ theme: "light" });
+  const skill = join(src, "config", "skills", "sample");
+  await mkdir(skill, { recursive: true });
+  await writeFile(join(skill, "SKILL.md"), "# 测试技能");
+  const { buffer } = await exportSanitizedBackupBuffer({ dataDir: src });
+  const targetFile = join(dst, "config", "preferences.json");
+  const before = await readFile(targetFile);
+  const truncated = await restore(buffer.subarray(0, 12), dst);
+  assert.deepEqual([truncated.ok, truncated.restoredFiles], [false, 0]);
+  assert.match(truncated.error ?? "", /恢复失败/);
+
+  const targetSkills = join(dst, "config", "skills");
+  await writeFile(targetSkills, "占位文件");
+  const failed = await restore(buffer, dst);
+  assert.deepEqual([failed.ok, failed.restoredFiles], [false, 0]);
+  assert.deepEqual(await readFile(targetFile), before);
+  assert.equal(await readFile(targetSkills, "utf8"), "占位文件");
+  await rm(targetSkills);
+  const outside = join(root, "outside");
+  await mkdir(outside);
+  await symlink(outside, targetSkills, "dir");
+  assert.equal((await restore(buffer, dst)).ok, false);
+  assert.deepEqual(await readFile(targetFile), before);
+  assert.deepEqual(await readdir(outside), []);
+  await rm(targetSkills);
+  await mkdir(join(targetSkills, "sample"), { recursive: true });
+  const local = join(root, "local-file");
+  await writeFile(local, "本机内容");
+  const link = join(targetSkills, "sample", "SKILL.md");
+  await symlink(local, link, "file");
+  assert.equal((await restore(buffer, dst)).ok, false);
+  assert.equal(await readFile(local, "utf8"), "本机内容");
+  await rm(link);
+  const zip = await JSZip.loadAsync(buffer);
+  zip.file("config/unlisted.json", "{}");
+  const valid = await restore(await zip.generateAsync({ type: "nodebuffer" }), dst);
+  assert.equal(valid.ok, true, valid.error);
+  assert.equal((await store(dst).getAppPreferences()).theme, "dark");
+  assert.equal((await readdir(join(dst, "config"))).includes("unlisted.json"), false);
+});
+
+test("v1 restores only documented configuration, re-sanitizing archived credentials and private calendar locations", async (t) => {
+  const root = await temp(t);
+  const zip = new JSZip();
+  zip.file("manifest.json", JSON.stringify({ schema: "veloom-backup-v1", sanitized: true, fileCount: 2 }));
+  zip.file("config/calendar-feeds.json", JSON.stringify([{ id: "sample", sourceKind: "ics_url", location: "https://fixture.invalid/private", enabled: true }]));
+  zip.file("config/private.json", JSON.stringify({ unrelated: true }));
+  const result = await restore(await zip.generateAsync({ type: "nodebuffer" }), root);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.restoredFiles, 1);
+  assert.equal((await store(root).listCalendarFeeds())[0].location, "");
+  assert.deepEqual(await readdir(join(root, "config")), ["calendar-feeds.json"]);
+});

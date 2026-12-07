@@ -6,7 +6,6 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { app, type BrowserWindow, globalShortcut, nativeTheme, net, Notification, safeStorage, session, type Tray } from "electron";
-import type * as acp from "@agentclientprotocol/sdk";
 import {
   type AcpGatewaySession,
   expandSearchBinDirs,
@@ -57,6 +56,7 @@ export interface LiveSessionEntry {
   handoffInjected: boolean;
   approvedPermissionKeys: Set<string>;
   nativeCommands: Set<string>;
+  closeOfficeApproval?: () => Promise<void>;
   currentBlocks: TimelineBlock[];
   turnWrittenFiles: Set<string>;
   lastStageKey: string | null;
@@ -238,31 +238,34 @@ export function setQuickCaptureShortcutHandler(cb: () => void): void {
   shortcutTriggerCallback = cb;
 }
 
-export function syncGlobalShortcut(shortcut: string | null | undefined): { ok: boolean; registered: string | null; error?: string } {
-  if (process.env.VELOOM_SMOKE_TEST === "1" || !app.isReady()) {
-    return { ok: true, registered: null };
+export function prepareGlobalShortcut(shortcut: string | null | undefined) {
+  const next = shortcut?.trim() || null;
+  const previous = registeredGlobalShortcut;
+  if (process.env.VELOOM_SMOKE_TEST === "1" || !app.isReady() || next === previous) {
+    return { commit() {}, rollback() {} };
   }
+  if (next && !globalShortcut.register(next, () => shortcutTriggerCallback?.())) {
+    throw new Error(`快捷键「${next}」已被系统或其他应用占用`);
+  }
+  return {
+    commit() {
+      if (previous) globalShortcut.unregister(previous);
+      registeredGlobalShortcut = next;
+    },
+    rollback() {
+      if (next) globalShortcut.unregister(next);
+    },
+  };
+}
+
+export function syncGlobalShortcut(shortcut: string | null | undefined) {
   try {
-    if (registeredGlobalShortcut) {
-      globalShortcut.unregister(registeredGlobalShortcut);
-      registeredGlobalShortcut = null;
-    }
-    const clean = typeof shortcut === "string" ? shortcut.trim() : "";
-    if (!clean) return { ok: true, registered: null };
-    const ok = globalShortcut.register(clean, () => {
-      shortcutTriggerCallback?.();
-    });
-    if (ok) {
-      registeredGlobalShortcut = clean;
-      appendRuntimeDiagnostic("info", "shortcut", `Registered global shortcut: ${clean}`);
-      return { ok: true, registered: clean };
-    }
-    appendRuntimeDiagnostic("warn", "shortcut", `Global shortcut conflict: ${clean}`);
-    return { ok: false, registered: null, error: `快捷键「${clean}」已被系统或其他应用占用` };
+    prepareGlobalShortcut(shortcut).commit();
+    return { ok: true, registered: registeredGlobalShortcut };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    appendRuntimeDiagnostic("warn", "shortcut", `Global shortcut error: ${msg}`);
-    return { ok: false, registered: null, error: msg };
+    const error = err instanceof Error ? err.message : String(err);
+    appendRuntimeDiagnostic("warn", "shortcut", error);
+    return { ok: false, registered: registeredGlobalShortcut, error };
   }
 }
 
@@ -277,10 +280,10 @@ export function unregisterGlobalShortcuts(): void {
   }
 }
 
-export async function applyPreferencesSideEffects(prefs: AppPreferences): Promise<void> {
+export async function applyPreferencesSideEffects(prefs: AppPreferences, syncShortcut = true): Promise<void> {
   nativeTheme.themeSource = prefs.theme;
   activeQuietHours = prefs.quietHours;
-  syncGlobalShortcut(prefs.globalShortcut);
+  if (syncShortcut) syncGlobalShortcut(prefs.globalShortcut);
   try {
     if (process.env.VELOOM_SMOKE_TEST !== "1" && app.isPackaged) {
       app.setLoginItemSettings({ openAtLogin: prefs.openAtLogin });
@@ -301,58 +304,7 @@ export function showDesktopNotification(title: string, body: string): void {
   }
 }
 
-export function extractAcpPromptUsage(result: acp.PromptResponse, fallback: UsageInfo | null): {
-  inputTokens: number;
-  outputTokens: number;
-  thoughtTokens: number;
-  cachedTokens: number;
-  totalTokens: number;
-  contextUsed: number;
-  contextSize: number;
-  costAmount: number | null;
-  costCurrency: string | null;
-  tokensReported: boolean;
-} {
-  const promptUsage = (result as {
-    usage?: {
-      totalTokens?: number;
-      inputTokens?: number;
-      outputTokens?: number;
-      thoughtTokens?: number | null;
-      cachedReadTokens?: number | null;
-      cachedWriteTokens?: number | null;
-    } | null;
-  }).usage;
-  const inputTokens = promptUsage?.inputTokens ?? fallback?.inputTokens ?? 0;
-  const outputTokens = promptUsage?.outputTokens ?? fallback?.outputTokens ?? 0;
-  const thoughtTokens = promptUsage?.thoughtTokens ?? fallback?.thoughtTokens ?? 0;
-  const cachedTokens =
-    (promptUsage?.cachedReadTokens ?? 0) + (promptUsage?.cachedWriteTokens ?? 0) ||
-    (fallback?.cachedTokens ?? 0);
-  const totalTokens =
-    promptUsage?.totalTokens ?? fallback?.totalTokens ?? (inputTokens + outputTokens + thoughtTokens);
-  return {
-    inputTokens,
-    outputTokens,
-    thoughtTokens,
-    cachedTokens,
-    totalTokens,
-    tokensReported: [
-      promptUsage?.totalTokens,
-      promptUsage?.inputTokens,
-      promptUsage?.outputTokens,
-      promptUsage?.thoughtTokens,
-      fallback?.totalTokens,
-      fallback?.inputTokens,
-      fallback?.outputTokens,
-      fallback?.thoughtTokens,
-    ].some((value) => value != null),
-    contextUsed: fallback?.used ?? 0,
-    contextSize: fallback?.size ?? 0,
-    costAmount: fallback?.cost?.amount ?? null,
-    costCurrency: fallback?.cost?.currency ?? null,
-  };
-}
+export { extractAcpPromptUsage } from "./AcpPromptUsage.js";
 
 export function clearTurnPermissions(rt: MainRuntime, sessionId: string): void {
   for (const [id, pending] of rt.pendingPermissions) {
@@ -592,14 +544,15 @@ export async function probeDingtalkConnector(
 ): Promise<DingTalkConnectorStatus> {
   const plugin = await dingtalkPlugin(rt);
   if (auto && !plugin?.enabled) throw new Error("钉钉连接器已停用");
-  return probeDws(plugin?.settings?.cliCommand?.trim() || "dws", profile);
+  const configured = plugin?.settings?.defaultProfile?.trim();
+  return probeDws(plugin?.settings?.cliCommand?.trim() || "dws", profile || (configured === "default" ? undefined : configured));
 }
 
 export async function closeLiveSession(rt: MainRuntime, sessionId: string): Promise<void> {
   const existing = rt.liveSessions.get(sessionId);
   if (!existing) return;
   rt.liveSessions.delete(sessionId);
-  await existing.client.close();
+  await Promise.all([existing.client.close(), existing.closeOfficeApproval?.()]);
 }
 
 export async function closeAllLiveSessions(rt: MainRuntime): Promise<void> {

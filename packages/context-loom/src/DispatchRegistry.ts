@@ -449,9 +449,10 @@ export class DispatchRegistry {
     }
 
     const mergedPayload: Record<string, unknown> = { ...preview.payload };
-    // Always sync edited draftText into text/description parameter if declared
+    // Older manifests bind the final text through their text or description parameter.
     if (action.draftText !== null) {
-      if (spec.params.some((p) => p.name === "text")) mergedPayload.text = action.draftText;
+      if (spec.draftParam) mergedPayload[spec.draftParam] = action.draftText;
+      else if (spec.params.some((p) => p.name === "text")) mergedPayload.text = action.draftText;
       else if (spec.params.some((p) => p.name === "description") && mergedPayload.description !== undefined) {
         mergedPayload.description = action.draftText;
       }

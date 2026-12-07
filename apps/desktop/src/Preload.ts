@@ -99,8 +99,8 @@ const api: VeloomApi = {
     openExternalUrl: (url: string) => ipcRenderer.invoke("veloom:files:openExternalUrl", url),
     saveExportFile: (params) => ipcRenderer.invoke("veloom:files:saveExportFile", params),
     exportHtmlToPdf: (params) => ipcRenderer.invoke("veloom:files:exportHtmlToPdf", params),
-    readSpreadsheet: (filePath: string, projectRoot: string) =>
-      ipcRenderer.invoke("veloom:files:readSpreadsheet", filePath, projectRoot),
+    readSpreadsheet: (filePath, projectRoot, target) =>
+      ipcRenderer.invoke("veloom:files:readSpreadsheet", filePath, projectRoot, target),
     readOfficePreview: (filePath: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:readOfficePreview", filePath, projectRoot),
     generateOffice: (params) => ipcRenderer.invoke("veloom:files:generateOffice", params),
@@ -386,8 +386,8 @@ const api: VeloomApi = {
     listActions: (projectId: string, statusFilter?: string[]) =>
       ipcRenderer.invoke("veloom:loom2:listActions", projectId, statusFilter),
     decideAction: (projectId: string, params) => ipcRenderer.invoke("veloom:loom2:decideAction", projectId, params),
-    saveDraftEdit: (projectId: string, actionId: string, draftText: string) =>
-      ipcRenderer.invoke("veloom:loom2:saveDraftEdit", projectId, actionId, draftText),
+    saveDraftEdit: (projectId: string, actionId: string, draftText: string, mailAccountId?: string) =>
+      ipcRenderer.invoke("veloom:loom2:saveDraftEdit", projectId, actionId, draftText, mailAccountId),
     savePlanEdit: (projectId: string, actionId: string, executionPlan) =>
       ipcRenderer.invoke("veloom:loom2:savePlanEdit", projectId, actionId, executionPlan),
     escalateDraftToPlan: (projectId: string, params) =>

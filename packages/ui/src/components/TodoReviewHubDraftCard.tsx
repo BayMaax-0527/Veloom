@@ -10,6 +10,7 @@ import {
   Send,
 } from "lucide-react";
 import type { LoomActionItem } from "../../../shared/src/Types.js";
+import { formatMailSender, type MailAccountConfig } from "../../../shared/src/OfficeConnectorTypes.js";
 
 export interface TodoDraftCardLabels {
   stageDraftRevision: string;
@@ -22,6 +23,7 @@ interface TodoReviewHubDraftCardProps {
   busy: boolean;
   draftBuffer: string;
   draftDirty: boolean;
+  mail?: { accounts: MailAccountConfig[]; selectedId: string; onSelect: (id: string) => void };
   isLocalWorkspaceDraft: boolean;
   isLocalPatchDraft: boolean;
   patchOriginalText: string;
@@ -42,6 +44,7 @@ export function TodoReviewHubDraftCard({
   busy,
   draftBuffer,
   draftDirty,
+  mail,
   isLocalWorkspaceDraft,
   isLocalPatchDraft,
   patchOriginalText,
@@ -96,6 +99,18 @@ export function TodoReviewHubDraftCard({
             <strong>即将执行的通道预览：{action.dispatchPreview.channelLabel}</strong>
             <span style={{ color: "var(--vl-muted)" }}>目标：{action.dispatchPreview.targetLabel}</span>
           </div>
+          {mail && !isClosed && (
+            <label>
+              发件账号{" "}
+              <select
+                value={mail.selectedId} disabled={busy || action.status === "issued" || action.status === "unknown"}
+                onChange={(event) => mail.onSelect(event.target.value)}
+              >
+                <option value="">{mail.accounts.length ? "请选择并审阅发件账号" : "暂无可用发件账号"}</option>
+                {mail.accounts.map((a) => <option key={a.id} value={a.id}>{formatMailSender(a)}</option>)}
+              </select>
+            </label>
+          )}
           {action.dispatchPreview.readableFields.length > 0 && (
             <div className="lv2-preview-table">
               {action.dispatchPreview.readableFields.map((field, idx) => (
@@ -181,7 +196,7 @@ export function TodoReviewHubDraftCard({
             <button
               type="button"
               className="lv2-btn"
-              disabled={busy || (!draftDirty && Boolean(action.approvalHash) && !action.staleNeedsRefresh)}
+              disabled={busy || action.status === "issued" || action.status === "unknown" || (mail && !mail.selectedId) || (!draftDirty && Boolean(action.approvalHash) && !action.staleNeedsRefresh)}
               onClick={onSaveDraft}
             >
               <Save size={14} />
@@ -195,6 +210,7 @@ export function TodoReviewHubDraftCard({
                 disabled={
                   busy ||
                   draftDirty ||
+                  (mail && !mail.selectedId) ||
                   !action.approvalHash ||
                   action.staleNeedsRefresh ||
                   action.status === "unknown"

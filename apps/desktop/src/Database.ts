@@ -45,6 +45,7 @@ import {
   upsertScheduledTask as upsertScheduledTaskRow,
 } from "./DatabaseScheduledTasks.js";
 import { getUsageStats as queryUsageStats, recordUsageEvent as insertUsageEvent } from "./DatabaseUsage.js";
+import { splitChatImagePayloads } from "./ChatAttachments.js";
 
 export interface MessageSearchHit {
   messageId: string;
@@ -421,23 +422,13 @@ export class VeloomDatabase {
         loomReferenceEnabled: Boolean(source.loomReferenceEnabled),
       });
       const insertStmt = this.db.prepare(
-        `INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at, origin_message_id)
+         SELECT ?, ?, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at, COALESCE(origin_message_id, id)
+         FROM messages WHERE id = ?`
       );
       for (const msg of prefix) {
         const newMsgId = randomUUID();
-        insertStmt.run(
-          newMsgId,
-          forked.id,
-          msg.role,
-          msg.content,
-          msg.thought,
-          JSON.stringify(msg.toolCalls ?? []),
-          JSON.stringify(msg.blocks ?? []),
-          JSON.stringify(msg.attachments ?? []),
-          msg.providerId,
-          msg.createdAt
-        );
+        insertStmt.run(newMsgId, forked.id, msg.id);
       }
       this.db.exec("COMMIT");
       return this.getSession(forked.id)!;
@@ -451,10 +442,19 @@ export class VeloomDatabase {
     }
   }
 
+  getMessageAttachmentsForPrompt(message: Pick<MessageRecord, "id" | "attachments">): PromptAttachment[] {
+    const items = message.attachments ?? [];
+    if (!items.some((item) => item.kind === "image" && !item.dataBase64)) return items;
+    const row = this.db.prepare("SELECT image_payloads_json FROM messages WHERE id = ?").get(message.id);
+    if (typeof row?.image_payloads_json !== "string") return items;
+    const large: Record<number, string> = JSON.parse(row.image_payloads_json);
+    return items.map((item, i) => typeof large[i] === "string" ? { ...item, dataBase64: large[i] } : item);
+  }
+
   listMessages(sessionId: string): MessageRecord[] {
     const rows = this.db
       .prepare(
-        "SELECT id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC"
+        "SELECT id, origin_message_id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC"
       )
       .all(sessionId) as Array<Record<string, string | null>>;
     return rows.map((r) => {
@@ -478,6 +478,7 @@ export class VeloomDatabase {
       }
       return {
         id: r.id as string,
+        originMessageId: r.origin_message_id ?? undefined,
         sessionId: r.session_id as string,
         role: r.role as MessageRecord["role"],
         content: (r.content as string) ?? "",
@@ -526,15 +527,11 @@ export class VeloomDatabase {
     const thought = params.thought ?? "";
     const toolCalls = params.toolCalls ?? [];
     const blocks = params.blocks ?? [];
-    // Persist lightweight attachment metadata (avoid bloating SQLite with huge base64 strings if large)
-    const attachments = (params.attachments ?? []).map((a) => ({
-      ...a,
-      dataBase64: a.dataBase64 && a.dataBase64.length <= 160_000 ? a.dataBase64 : undefined,
-    }));
+    const { attachments, payloads } = splitChatImagePayloads(params.attachments ?? []);
     const providerId = params.providerId ?? null;
     this.db
       .prepare(
-        "INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
       )
       .run(
         id,
@@ -545,6 +542,7 @@ export class VeloomDatabase {
         JSON.stringify(toolCalls),
         JSON.stringify(blocks),
         JSON.stringify(attachments),
+        payloads,
         providerId,
         now
       );

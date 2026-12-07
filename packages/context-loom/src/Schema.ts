@@ -72,6 +72,48 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
       PRIMARY KEY (project_id, source_key)
     );
 
+    CREATE TABLE IF NOT EXISTS loom_chat_revisions (
+      project_id TEXT NOT NULL,
+      message_id TEXT NOT NULL,
+      revision TEXT NOT NULL,
+      PRIMARY KEY (project_id, message_id, revision)
+    );
+
+    CREATE TABLE IF NOT EXISTS loom_fast_cycles (
+      project_id TEXT NOT NULL,
+      cycle_id TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending', 'done')),
+      stale_docs_json TEXT NOT NULL DEFAULT '[]',
+      PRIMARY KEY (project_id, cycle_id)
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_loom_open_cycle ON loom_fast_cycles(project_id) WHERE status = 'pending';
+
+    CREATE TABLE IF NOT EXISTS loom_fast_units (
+      project_id TEXT NOT NULL,
+      cycle_id TEXT NOT NULL,
+      evidence_id TEXT NOT NULL,
+      source_key TEXT NOT NULL,
+      distilled INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (project_id, evidence_id),
+      FOREIGN KEY (project_id, cycle_id) REFERENCES loom_fast_cycles(project_id, cycle_id),
+      FOREIGN KEY (project_id, evidence_id) REFERENCES loom_evidence(project_id, version_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_loom_fast_units_cycle ON loom_fast_units(project_id, cycle_id);
+
+    CREATE TABLE IF NOT EXISTS loom_fast_writes (
+      project_id TEXT NOT NULL,
+      cycle_id TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      request_hash TEXT NOT NULL,
+      result_json TEXT,
+      entity_kind TEXT,
+      entity_id TEXT,
+      entity_key TEXT,
+      notes_json TEXT NOT NULL,
+      PRIMARY KEY (project_id, cycle_id, scope, request_hash),
+      FOREIGN KEY (project_id, cycle_id) REFERENCES loom_fast_cycles(project_id, cycle_id)
+    );
+
     -- Per-space external plugin read-only sources (explicitly opted-in by user)
     CREATE TABLE IF NOT EXISTS loom_external_sources (
       project_id TEXT NOT NULL,
@@ -435,6 +477,18 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
 }
 
 export function runImmediateTx<T>(db: DatabaseSync, fn: () => T): T {
+  if (db.isTransaction) {
+    db.exec("SAVEPOINT loom_nested");
+    try {
+      const result = fn();
+      db.exec("RELEASE loom_nested");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK TO loom_nested");
+      db.exec("RELEASE loom_nested");
+      throw error;
+    }
+  }
   const maxAttempts = 25;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {

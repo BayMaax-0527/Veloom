@@ -1,4 +1,4 @@
-import type { FileEntry } from "../../../shared/src/Types.js";
+import type { FileEntry, SearchLocation } from "../../../shared/src/Types.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 
 export interface ArtifactPreviewRequest {
@@ -23,6 +23,7 @@ export type RightTabItem =
       entry: FileEntry;
       initialMode: MarkdownEditorMode;
       targetLine?: number;
+      location?: SearchLocation;
       lineSeq?: number;
       dirty?: boolean;
     }

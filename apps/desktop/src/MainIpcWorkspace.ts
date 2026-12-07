@@ -17,6 +17,7 @@ import type {
   DraftResolutionInput,
   FileEntry,
   ProjectContentSearchOptions,
+  SpreadsheetSearchLocation,
 } from "../../../packages/shared/src/Types.js";
 import { inspectHostPathsForChat } from "./ChatAttachments.js";
 import { saveImageAssetToProject } from "./DocumentPromptCompiler.js";
@@ -366,9 +367,9 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     }
   );
 
-  ipcMain.handle("veloom:files:readSpreadsheet", async (_e, filePath: string, projectRoot: string) => {
+  ipcMain.handle("veloom:files:readSpreadsheet", async (_e, filePath: string, projectRoot: string, target?: SpreadsheetSearchLocation) => {
     const safeFile = await assertInside(filePath, projectRoot);
-    return readSpreadsheetPreview(safeFile);
+    return readSpreadsheetPreview(safeFile, target);
   });
 
   ipcMain.handle("veloom:files:readOfficePreview", async (_e, filePath: string, projectRoot: string) => {

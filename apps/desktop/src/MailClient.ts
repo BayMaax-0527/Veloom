@@ -333,6 +333,7 @@ export async function fetchRecentInboxMessages(
         ? `UID SEARCH UID ${options.sinceUid + 1}:*`
         : "UID SEARCH ALL";
     const search = await imapCommand(conn, nextTag(), searchCmd);
+    if (search.status !== "OK") throw new Error("查询 INBOX 邮件 UID 失败");
     const uids: number[] = [];
     for (const line of search.lines) {
       if (line.toUpperCase().startsWith("* SEARCH")) {
@@ -345,13 +346,17 @@ export async function fetchRecentInboxMessages(
         uids.push(...nums);
       }
     }
-    const targetUids = uids.slice(-limit);
+    const sortedUids = [...new Set(uids)].sort((a, b) => a - b);
+    // A new account starts with recent mail. Later polls drain the oldest unseen UIDs first.
+    const targetUids = options.sinceUid ? sortedUids.slice(0, limit) : sortedUids.slice(-limit);
     const messages: FetchedMailMessage[] = [];
     let maxUid = options.sinceUid ?? 0;
 
     for (const uid of targetUids) {
       const fetched = await imapCommand(conn, nextTag(), `UID FETCH ${uid} (UID BODY.PEEK[])`);
-      if (fetched.status !== "OK" || fetched.literals.length === 0) continue;
+      if (fetched.status !== "OK" || fetched.literals.length === 0) {
+        throw new Error(`读取 INBOX 邮件 UID ${uid} 失败，已保留上次巡检进度`);
+      }
       const parsed = parseRawMimeMessage(fetched.literals[0]);
       messages.push({ uid, ...parsed });
       if (uid > maxUid) maxUid = uid;

@@ -172,6 +172,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (
         ev.type === "text_delta" ||
+        ev.type === "image_block" ||
         ev.type === "thought_delta" ||
         ev.type === "tool_call" ||
         ev.type === "tool_call_update" ||

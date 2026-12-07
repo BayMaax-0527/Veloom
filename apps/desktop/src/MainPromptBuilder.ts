@@ -56,9 +56,26 @@ export async function buildLoomRunnerForProvider(
     thoughtLevel?: string | null;
     signal?: AbortSignal;
     onUsage?: (usage: UsageInfo) => void;
+    usageSource?: "loom_manual" | "loom_post_chat";
     onTextDelta?: (text: string) => void;
   }
 ): Promise<LoomPhaseRunner | null> {
+  const source = params.usageSource;
+  const onUsage = source ? (usage: UsageInfo) => rt.db.recordUsageEvent({
+    projectId: params.project.id,
+    source,
+    providerId: params.providerId,
+    modelId: params.modelId,
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    thoughtTokens: usage.thoughtTokens,
+    cachedTokens: usage.cachedTokens,
+    totalTokens: usage.totalTokens,
+    contextUsed: usage.used,
+    contextSize: usage.size,
+    costAmount: usage.cost?.amount,
+    costCurrency: usage.cost?.currency,
+  }) : params.onUsage;
   if (isApiProviderId(params.providerId)) {
     const profileId = extractApiProfileId(params.providerId);
     const profile = (await rt.configStore.listApiProfiles()).find((p) => p.id === profileId && p.enabled);
@@ -69,7 +86,7 @@ export async function buildLoomRunnerForProvider(
       thoughtLevel: params.thoughtLevel,
       fetchImpl: electronFetch,
       signal: params.signal,
-      onUsage: params.onUsage,
+      onUsage,
       onTextDelta: params.onTextDelta,
     });
   }
@@ -85,6 +102,9 @@ export async function buildLoomRunnerForProvider(
     projectRoot: params.project.path,
     dataRoot: rt.dataDir,
     workspaceMcpScript: rt.workspaceMcpScript,
+    modelId: params.modelId,
+    thoughtLevel: params.thoughtLevel,
+    onUsage,
     env: await engineSpawnEnv(rt, provider),
     signal: params.signal,
     onTextDelta: params.onTextDelta,
@@ -262,6 +282,7 @@ export function createPostChatDistiller(rt: MainRuntime): PostChatDistillationMa
         providerId,
         project,
         modelId: null,
+        usageSource: "loom_post_chat",
       });
       if (!runner) return null;
       const [plugins, mcpServers, mailAccounts] = await Promise.all([

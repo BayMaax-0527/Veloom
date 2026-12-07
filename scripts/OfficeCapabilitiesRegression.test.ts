@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import { readOfficePreviewData } from "../apps/desktop/src/OfficePreview.js";
 import {
   createFileFromOfficeTemplate,
@@ -237,5 +238,47 @@ test("Direct API WorkspaceTools exposes and executes veloom_generate_docx/xlsx/p
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("concurrent Office exports preserve the edited original and use different paths", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "veloom-office-collisions-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const format of ["docx", "pptx"] as const) {
+    const request = { projectRoot: root, relativePath: "report", title: "回顾", format, markdown: "初稿" };
+    const original = await writeOfficeDeliverableToProject(request);
+    const edited = await JSZip.loadAsync(await readFile(original.path));
+    edited.file("review.txt", "人工签批");
+    const signed = await edited.generateAsync({ type: "nodebuffer" });
+    await writeFile(original.path, signed);
+    const next = await Promise.all(["修改一", "修改二"].map((markdown) =>
+      writeOfficeDeliverableToProject({ ...request, markdown })));
+    assert.equal(new Set([original, ...next].map((file) => file.path)).size, 3);
+    assert.deepEqual(await readFile(original.path), signed);
+  }
+});
+
+test("Word preserves mixed block order and PPT keeps every paragraph, point and table row", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "veloom-office-order-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const intro = ["段落甲", "条目乙", "段落丙", "引语丁"];
+  const points = Array.from({ length: 17 }, (_, i) => "事项" + String(i).padStart(2, "0"));
+  const rows = Array.from({ length: 23 }, (_, i) => "表行" + String(i).padStart(2, "0"));
+  const markdown = ["# 月报", intro[0], "- " + intro[1], intro[2], "> " + intro[3],
+    ...points.map((x) => "- " + x), "| 分类 |", "| --- |", ...rows.map((x) => "| " + x + " |"), "结尾"].join("\n");
+  for (const format of ["docx", "pptx"] as const) {
+    const file = await writeOfficeDeliverableToProject({ projectRoot: root, relativePath: "月报", format, markdown });
+    const zip = await JSZip.loadAsync(await readFile(file.path));
+    const pages = format === "docx" ? ["word/document.xml"] :
+      Object.keys(zip.files).filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
+        .sort((a, b) => Number(a.match(/\d+/)![0]) - Number(b.match(/\d+/)![0]));
+    const xml = (await Promise.all(pages.map((name) => zip.file(name)!.async("string")))).join("\n");
+    let last = -1;
+    for (const token of [...intro, ...points, ...rows, "结尾"]) {
+      const at = xml.indexOf(token);
+      assert.ok(at > last, format + " 顺序或正文缺失 " + token);
+      last = at;
+    }
+    if (format === "pptx") assert.equal(pages.length >= 7, true);
   }
 });

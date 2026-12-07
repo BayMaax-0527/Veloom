@@ -1,0 +1,61 @@
+import { readdir } from "node:fs/promises";
+import { extname, join, matchesGlob, relative, sep } from "node:path";
+import type { ProjectContentSearchOptions } from "../../../packages/shared/src/Types.js";
+
+export interface SearchFile {
+  path: string;
+  relativePath: string;
+  name: string;
+  ext: string;
+}
+
+export async function listSearchFiles(root: string): Promise<SearchFile[]> {
+  const files: SearchFile[] = [];
+  const directories = [root];
+  while (directories.length) {
+    const dir = directories.pop()!;
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.name === "dist") continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) directories.push(path);
+      else if (entry.isFile()) {
+        files.push({ path, relativePath: relative(root, path).split(sep).join("/"), name: entry.name, ext: extname(entry.name).toLowerCase() });
+      }
+    }
+  }
+  return files;
+}
+
+export function createSearchPattern(query: string, options: ProjectContentSearchOptions): RegExp {
+  const pattern = options.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(pattern, options.caseSensitive ? "gmu" : "gimu");
+}
+
+export function createGlobFilter(input?: string): (file: SearchFile) => boolean {
+  const patterns = (input ?? "").split(",").map((g) => g.trim()).filter(Boolean);
+  const defaultMatch = patterns.every((g) => g.startsWith("!"));
+  return (file) => {
+    let included = defaultMatch;
+    for (const raw of patterns) {
+      const exclude = raw.startsWith("!");
+      const glob = exclude ? raw.slice(1) : raw;
+      const value = glob.includes("/") ? file.relativePath : file.name;
+      if (matchesGlob(value, glob.replace(/^\//, ""))) included = !exclude;
+    }
+    return included;
+  };
+}
+
+export function matchExcerpt(line: string, start: number, end: number) {
+  let from = Math.max(0, start - 80);
+  if (from > 0 && /[\uDC00-\uDFFF]/.test(line[from])) from--;
+  let to = Math.min(line.length, from + 320);
+  if (to < line.length && /[\uDC00-\uDFFF]/.test(line[to])) to++;
+  const prefix = from ? "…" : "";
+  return {
+    text: prefix + line.slice(from, to) + (to < line.length ? "…" : ""),
+    matchStart: prefix.length + start - from,
+    matchEnd: prefix.length + Math.min(end, to) - from,
+  };
+}

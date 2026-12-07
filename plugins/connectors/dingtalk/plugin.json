@@ -22,19 +22,20 @@
         { "name": "chatId", "type": "string", "required": true, "pattern": "^[A-Za-z0-9._:+/=-]{2,128}$", "label": "目标群 ID" },
         { "name": "text", "type": "string", "required": true, "maxLength": 4000, "label": "消息正文" }
       ],
-      "argsTemplate": ["chat", "message", "send-by-cid", "--cid", "{{chatId}}", "--text", "{{text}}", "-f", "json"],
-      "receiptPath": "data.messageId"
+      "argsTemplate": ["chat", "+messages-send", "--as", "user", "--chat-id", "{{chatId}}", "--text", "{{text}}", "--wait-delivery", "--yes", "-f", "json"],
+      "receiptPath": "openMessageId"
     },
     {
       "actionName": "create_todo",
       "label": "创建钉钉待办",
-      "description": "在钉钉待办中创建经用户确认的待办任务",
+      "description": "在钉钉创建已确认标题和执行人 userId 的待办；终稿为待办标题，多个执行人用逗号分隔",
       "params": [
         { "name": "title", "type": "string", "required": true, "maxLength": 200, "label": "待办标题" },
-        { "name": "description", "type": "string", "required": false, "maxLength": 2000, "label": "待办详情" }
+        { "name": "executors", "type": "string", "required": true, "pattern": "^[A-Za-z0-9._:+/=-]+(,[A-Za-z0-9._:+/=-]+)*$", "maxLength": 2000, "label": "执行人 userId" }
       ],
-      "argsTemplate": ["todo", "create", "--subject", "{{title}}", "--description", "{{description}}", "-f", "json"],
-      "receiptPath": "data.id"
+      "draftParam": "title",
+      "argsTemplate": ["todo", "+create", "--title", "{{title}}", "--executors", "{{executors}}", "--yes", "-f", "json"],
+      "receiptPath": "data.taskId"
     }
   ],
   "skills": [

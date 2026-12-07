@@ -198,6 +198,8 @@ export interface PluginDispatchActionSpec {
   description?: string;
   params: PluginDispatchParamSpec[];
   argsTemplate: string[];
+  /** Declared parameter carrying the final text after review. */
+  draftParam?: string;
   receiptPath: string;
   reconcileArgsTemplate?: string[];
 }

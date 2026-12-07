@@ -7,6 +7,7 @@ import {
   type LoomIngestCursor,
   type LoomProposeRuleInput,
   type LoomSelfAnchor,
+  type LoomSelfAnchorPatch,
   type LoomSenseDeltaItem,
   type LoomUserRule,
 } from "../../shared/src/LoomTypes.js";
@@ -25,6 +26,7 @@ import {
   mapFeedbackRow,
   parseJson,
 } from "./KernelContext.js";
+import { commitChatRevisions } from "./ChatRevisions.js";
 import { runImmediateTx } from "./Schema.js";
 
 // ---------------------------------------------------------------------------
@@ -50,27 +52,22 @@ export function getSelfAnchor(ctx: KernelDbContext): LoomSelfAnchor | null {
 
 export function setSelfAnchor(
   ctx: KernelDbContext,
-  input: {
-    ownerPrincipal: string;
-    ownerName: string;
-    ownerAliases?: string[];
-    role?: string;
-    goal?: string;
-    bias?: string;
-  }
+  input: LoomSelfAnchorPatch
 ): LoomSelfAnchor {
-  const now = new Date().toISOString();
-  const record: LoomSelfAnchor = {
-    projectId: ctx.projectId,
-    ownerPrincipal: input.ownerPrincipal.trim(),
-    ownerName: input.ownerName.trim(),
-    ownerAliases: [...new Set((input.ownerAliases ?? []).map((a) => a.trim()).filter(Boolean))],
-    role: (input.role ?? "").trim(),
-    goal: (input.goal ?? "").trim(),
-    bias: (input.bias ?? "").trim(),
-    updatedAt: now,
-  };
-  runImmediateTx(ctx.db, () => {
+  return runImmediateTx(ctx.db, () => {
+    const current = getSelfAnchor(ctx);
+    const record: LoomSelfAnchor = {
+      projectId: ctx.projectId,
+      ownerPrincipal: input.ownerPrincipal?.trim() ?? current?.ownerPrincipal ?? "owner",
+      ownerName: input.ownerName?.trim() ?? current?.ownerName ?? "我",
+      ownerAliases: input.ownerAliases
+        ? [...new Set(input.ownerAliases.map((a) => a.trim()).filter(Boolean))]
+        : current?.ownerAliases ?? [],
+      role: input.role?.trim() ?? current?.role ?? "",
+      goal: input.goal?.trim() ?? current?.goal ?? "",
+      bias: input.bias?.trim() ?? current?.bias ?? "",
+      updatedAt: new Date().toISOString(),
+    };
     ctx.db
       .prepare(
         `INSERT INTO loom_self_anchor (project_id, owner_principal, owner_name, owner_aliases_json, role, goal, bias, updated_at)
@@ -94,8 +91,8 @@ export function setSelfAnchor(
         record.bias,
         record.updatedAt
       );
+    return record;
   });
-  return record;
 }
 
 export function getIngestCursor(ctx: KernelDbContext, sourceKey: string): LoomIngestCursor | null {
@@ -120,6 +117,7 @@ export function setIngestCursor(
 ): LoomIngestCursor {
   const now = new Date().toISOString();
   runImmediateTx(ctx.db, () => {
+    cursorValue = commitChatRevisions(ctx, sourceKey, cursorValue);
     ctx.db
       .prepare(
         `INSERT INTO loom_ingest_cursors (project_id, source_key, cursor_value, content_hash, updated_at)
@@ -157,12 +155,7 @@ export function senseDelta(
 } {
   const unseenItems: LoomSenseDeltaItem[] = [];
   for (const item of candidates) {
-    const mirrorFp = computeMirrorFingerprint({
-      sourceKind: item.sourceKind,
-      eventAt: item.eventAt,
-      actorPrincipal: item.actorPrincipal,
-      excerpt: item.excerpt,
-    });
+    const mirrorFp = computeMirrorFingerprint(item);
     const existing = ctx.db
       .prepare(`SELECT version_id FROM loom_evidence WHERE project_id = ? AND mirror_fingerprint = ?`)
       .get(ctx.projectId, mirrorFp);
@@ -271,12 +264,7 @@ export function recordEvidence(
     metadata?: Record<string, unknown>;
   }
 ): { record: LoomEvidenceRecord; deduplicated: boolean } {
-  const mirrorFp = computeMirrorFingerprint({
-    sourceKind: input.sourceKind,
-    eventAt: input.eventAt,
-    actorPrincipal: input.actorPrincipal,
-    excerpt: input.excerpt,
-  });
+  const mirrorFp = computeMirrorFingerprint(input);
 
   const existingRow = ctx.db
     .prepare(`SELECT * FROM loom_evidence WHERE project_id = ? AND mirror_fingerprint = ?`)

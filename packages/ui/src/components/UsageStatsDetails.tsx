@@ -252,7 +252,7 @@ export function UsageLedgerDetails({ stats, providers, includeModelsAndEvents }:
                     <span role="cell" className="num muted">{formatDateTime(ev.createdAt)}</span>
                     <div role="cell">
                       <span className="pill-tag">
-                        {ev.source === "schedule" ? "定时任务" : "对话"}
+                        {{ chat: "对话", schedule: "定时任务", loom_manual: "手动巡检", loom_post_chat: "对话后蒸馏" }[ev.source]}
                       </span>
                     </div>
                     <div role="cell" className="vl-usage-event-engine">

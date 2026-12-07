@@ -350,6 +350,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                 onOpenLocalFile={onOpenLocalFile}
                 onOpenWebUrl={onOpenWebUrl}
                 onPreviewArtifact={onPreviewArtifact}
+                onPreviewImage={onPreviewMessageImage}
               />
             </div>
           )}

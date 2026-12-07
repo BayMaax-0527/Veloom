@@ -1,14 +1,16 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, relative } from "node:path";
-import type { LoomAvailableDispatchChannel } from "../../../packages/context-loom/src/Index.js";
+import { LoomGuardrailError, type LoomAvailableDispatchChannel } from "../../../packages/context-loom/src/Index.js";
+import { canDispatchMail, formatMailSender, isNativeMailPreview } from "../../../packages/shared/src/OfficeConnectorTypes.js";
 import type {
   LoomActionDeliverableExportInput,
   LoomActionDeliverableExportResult,
   LoomActionItem,
+  LoomDispatchPreview,
   LoomMeetingImportInput,
   MailAccountConfig,
 } from "../../../packages/shared/src/Types.js";
-import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
+import { createUniqueProjectFile, resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import { sendSmtpMail } from "./MailClient.js";
 import { writeOfficeDeliverableToProject } from "./OfficeWorkspaceOps.js";
 
@@ -25,14 +27,38 @@ function sanitizeFileSlug(raw: string, fallback: string): string {
 
 export function buildNativeMailDispatchChannels(accounts: MailAccountConfig[]): LoomAvailableDispatchChannel[] {
   return accounts
-    .filter((acc) => acc.enabled && Boolean(acc.smtpHost) && acc.hasPassword)
+    .filter(canDispatchMail)
     .map((acc) => ({
       adapterKind: "native_channel" as const,
-      channelLabel: `邮件 · ${acc.name || acc.email}`,
+      channelLabel: `邮件 · ${formatMailSender(acc)}`,
       actionName: "send_mail",
-      description: `经由已配置的通用邮箱「${acc.email}」发送或回复邮件（需人工审批后触发）`,
-      requiredParams: ["to", "subject", "body"],
+      description: `经由 ${acc.email} 发信。待审预览的 payload 必须包含 accountId=${JSON.stringify(acc.id)} 和 from=${JSON.stringify(acc.email)}`,
+      requiredParams: ["accountId", "from", "to", "subject", "body"],
     }));
+}
+
+function requireMailSender(accounts: MailAccountConfig[], id: unknown): MailAccountConfig {
+  const account = accounts.find((a) => a.id === id && canDispatchMail(a));
+  if (!account) {
+    throw new LoomGuardrailError("MAIL_SENDER_UNAVAILABLE", "请重新选择可用的发件账号，保存终稿后重新审阅");
+  }
+  return account;
+}
+
+export function bindReviewedMailAccount(
+  preview: LoomDispatchPreview | null, accounts: MailAccountConfig[], mailAccountId: string
+): LoomDispatchPreview {
+  if (!preview || !isNativeMailPreview(preview)) throw new Error("该草稿没有直连邮件派发预览");
+  const account = requireMailSender(accounts, mailAccountId);
+  const sender = formatMailSender(account);
+  return {
+    ...preview, channelLabel: `邮件 · ${sender}`,
+    payload: { ...preview.payload, accountId: account.id, from: account.email },
+    readableFields: [
+      { label: "发件账号", value: sender },
+      ...preview.readableFields.filter((field) => !["发件账号", "发件人", "from"].includes(field.label.toLowerCase())),
+    ],
+  };
 }
 
 export async function executeNativeMailDispatch(params: {
@@ -46,14 +72,9 @@ export async function executeNativeMailDispatch(params: {
   if (params.actionName !== "send_mail" && params.actionName !== "reply_mail") {
     return { ok: false, error: `不支持的直连通道动作：${params.actionName}` };
   }
-  const enabled = params.accounts.filter((a) => a.enabled && a.smtpHost && a.password);
-  const explicitId = typeof params.payload.accountId === "string" ? params.payload.accountId : "";
-  const account =
-    (explicitId ? enabled.find((a) => a.id === explicitId) : null) ??
-    enabled.find((a) => params.channelLabel.includes(a.email) || params.channelLabel.includes(a.name)) ??
-    enabled[0];
-  if (!account) {
-    return { ok: false, error: "未找到已启用且配置了 SMTP 凭据的通用邮箱账号" };
+  const account = requireMailSender(params.accounts, params.payload.accountId);
+  if (!account.password || params.payload.from !== account.email) {
+    throw new LoomGuardrailError("MAIL_SENDER_REVIEW_REQUIRED", "发件身份或凭据已变更，请重新选择发件账号并审阅终稿");
   }
   const to = String(params.payload.to ?? params.targetLabel ?? "").trim();
   const subject = String(params.payload.subject ?? "工作跟进").trim();
@@ -181,9 +202,6 @@ export async function importMeetingNoteToProject(params: {
   const dateStr = (params.input.meetingDate?.trim() || new Date().toISOString().slice(0, 10)).replace(/[^0-9-]/g, "");
   const slug = sanitizeFileSlug(cleanTitle, "meeting-note");
   const rel = `_meetings/${dateStr || "meeting"}-${slug}.md`;
-  const absPath = await resolveProjectPath(params.projectRoot, rel, true);
-  await mkdir(dirname(absPath), { recursive: true });
-
   const body = [
     `# ${cleanTitle}`,
     "",
@@ -197,7 +215,7 @@ export async function importMeetingNoteToProject(params: {
     "",
   ].join("\n");
 
-  await writeFile(absPath, body, "utf8");
+  const absPath = await createUniqueProjectFile(params.projectRoot, rel, body);
   params.onWorkspaceFileWritten?.(absPath);
   return { path: absPath, relativePath: relative(params.projectRoot, absPath) };
 }

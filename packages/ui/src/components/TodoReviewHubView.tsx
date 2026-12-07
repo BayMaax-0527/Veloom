@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Compass } from "lucide-react";
+import { canDispatchMail, isNativeMailPreview, type MailAccountConfig } from "../../../shared/src/OfficeConnectorTypes.js";
 import type {
   LoomActionItem,
   LoomDispatchAuditRecord,
@@ -101,6 +102,28 @@ export function TodoReviewHubView({
   // Draft inputs
   const [draftBuffer, setDraftBuffer] = useState<string>("");
   const [draftDirty, setDraftDirty] = useState(false);
+  const [mailAccounts, setMailAccounts] = useState<MailAccountConfig[]>([]);
+  const [mailAccountId, setMailAccountId] = useState("");
+  const isMailDraft = action?.actionKind === "draft" && isNativeMailPreview(action.dispatchPreview);
+  const reviewedMailId = action?.dispatchPreview?.payload.accountId;
+  const reviewedSender = action?.dispatchPreview?.payload.from;
+  useEffect(() => {
+    let active = true;
+    setMailAccounts([]);
+    setMailAccountId("");
+    if (isMailDraft) {
+      void window.veloom.extensions.listMailAccounts().then((accounts) => {
+        if (!active) return;
+        const available = accounts.filter(canDispatchMail);
+        setMailAccounts(available);
+        const saved = available.find((a) => a.id === reviewedMailId && a.email === reviewedSender);
+        setMailAccountId(saved?.id ?? "");
+      }).catch((reason: unknown) => {
+        if (active) setError(reason instanceof Error ? reason.message : "读取发件账号失败");
+      });
+    }
+    return () => { active = false; };
+  }, [isMailDraft, action?.actionId, action?.updatedAt, reviewedMailId, reviewedSender]);
 
   // Execution Plan inputs
   const [planCategory, setPlanCategory] = useState<LoomExecutionPlanCategory>("document");
@@ -206,6 +229,8 @@ export function TodoReviewHubView({
   }
 
   const isClosed = !isOpenStatus(action.status);
+  const selectedSender = mailAccounts.find((a) => a.id === mailAccountId);
+  const senderChanged = isMailDraft && (mailAccountId !== reviewedMailId || selectedSender?.email !== reviewedSender);
 
   const runAction = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -245,7 +270,7 @@ export function TodoReviewHubView({
 
   const handleSaveDraft = () => {
     void runAction(async () => {
-      await window.veloom.loom2.saveDraftEdit(project.id, action.actionId, draftBuffer);
+      await window.veloom.loom2.saveDraftEdit(project.id, action.actionId, draftBuffer, isMailDraft ? mailAccountId : undefined);
       setDraftDirty(false);
       setNotice({ text: "草稿修改已暂存，授权校验摘要已刷新（暂存不修改脉络规则，也不会外发）。" });
     });
@@ -272,7 +297,7 @@ export function TodoReviewHubView({
       setError("当前授权校验摘要已失效，请先点击「保存终稿并锁定授权」。");
       return;
     }
-    if (draftDirty) {
+    if (draftDirty || senderChanged || (isMailDraft && !selectedSender)) {
       setError("你刚刚编辑了草稿，请先点击「暂存终稿」以锁定最新内容后再授权执行。");
       return;
     }
@@ -569,7 +594,8 @@ export function TodoReviewHubView({
               isClosed={isClosed}
               busy={busy}
               draftBuffer={draftBuffer}
-              draftDirty={draftDirty}
+              draftDirty={draftDirty || senderChanged}
+              mail={isMailDraft ? { accounts: mailAccounts, selectedId: mailAccountId, onSelect: setMailAccountId } : undefined}
               isLocalWorkspaceDraft={isLocalWorkspaceDraft}
               isLocalPatchDraft={isLocalPatchDraft}
               patchOriginalText={patchOriginalText}

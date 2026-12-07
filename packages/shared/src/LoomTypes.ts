@@ -152,6 +152,8 @@ export interface LoomSelfAnchor {
   updatedAt: string;
 }
 
+export type LoomSelfAnchorPatch = Partial<Omit<LoomSelfAnchor, "projectId" | "updatedAt">>;
+
 /** Immutable raw source slice (Episodic Memory). */
 export interface LoomEvidenceRecord {
   versionId: string;
@@ -459,6 +461,8 @@ export interface LoomExternalSourceConfig {
 
 export interface LoomChatWindowMessage {
   id: string;
+  /** Original message ID when this turn was copied into a branch. */
+  originMessageId?: string;
   role: "user" | "assistant" | "system";
   content: string;
   createdAt: string;
@@ -533,7 +537,17 @@ export interface LoomStarMapProjection {
 // Engine Primitive Inputs & Outputs (13 Unified Primitives)
 // ---------------------------------------------------------------------------
 
+export interface LoomSourceCheckpoint {
+  sourceKey: string;
+  /** Cursor observed when this item was fetched. Prevents stale polls from rewinding a source. */
+  previousCursorValue?: string | null;
+  cursorValue: string;
+  contentHash?: string;
+}
+
 export interface LoomSenseDeltaItem {
+  /** Accepted atomically with the evidence receipt and its pending distillation. */
+  sourceCheckpoints?: LoomSourceCheckpoint[];
   sourceKey: string;
   sourceKind: LoomEvidenceSourceKind;
   sourceLocator: string;

@@ -6,6 +6,24 @@ import type { LocalAttachmentIntakeResult, PromptAttachment } from "../../../pac
 
 export const MAX_CHAT_IMAGE_BYTES = 15 * 1024 * 1024;
 export const MAX_CHAT_IMAGES_PER_MESSAGE = 10;
+const INLINE_PREVIEW_LIMIT = 160_000;
+export const MAX_CHAT_IMAGE_BASE64_LENGTH = Math.ceil(MAX_CHAT_IMAGE_BYTES / 3) * 4;
+
+export function splitChatImagePayloads(items: PromptAttachment[]) {
+  const large: Record<number, string> = {};
+  let images = 0;
+  const attachments = items.map((item, index) => {
+    const data = item.dataBase64;
+    if (!data || (item.kind !== "image" && data.length <= INLINE_PREVIEW_LIMIT)) return item;
+    if (item.kind === "image" && ++images <= MAX_CHAT_IMAGES_PER_MESSAGE && data.length <= MAX_CHAT_IMAGE_BASE64_LENGTH) {
+      if (data.length <= INLINE_PREVIEW_LIMIT) return item;
+      large[index] = data;
+    }
+    return { ...item, dataBase64: undefined };
+  });
+  return { attachments, payloads: Object.keys(large).length ? JSON.stringify(large) : null };
+}
+
 const MAX_SNIPPET_CHARS = 5000;
 const MAX_SNIPPET_READ_BYTES = 20_000;
 const MAX_DIR_LIST_ENTRIES = 40;

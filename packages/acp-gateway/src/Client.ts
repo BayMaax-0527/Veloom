@@ -552,6 +552,22 @@ export class AcpGatewaySession {
     }), "ACP session configuration", 10_000);
   }
 
+  async applySessionPreferences(
+    prefs: { providerId: ProviderId; modelId?: string | null; thoughtLevel?: string | null },
+    options: acp.NewSessionResponse["configOptions"]
+  ): Promise<ProviderConfigState> {
+    let config = extractProviderConfigState(prefs.providerId, options);
+    if (prefs.modelId && config.modelConfigId && prefs.modelId !== config.currentModelId) {
+      const updated = await this.setConfigOption(config.modelConfigId, prefs.modelId);
+      config = extractProviderConfigState(prefs.providerId, updated.configOptions);
+    }
+    if (prefs.thoughtLevel && config.thoughtConfigId && prefs.thoughtLevel !== config.currentThoughtLevel) {
+      const updated = await this.setConfigOption(config.thoughtConfigId, prefs.thoughtLevel);
+      config = extractProviderConfigState(prefs.providerId, updated.configOptions);
+    }
+    return config;
+  }
+
   async prompt(content: string | acp.ContentBlock[]): Promise<acp.PromptResponse> {
     if (!this.connection || !this.sessionId) {
       throw new Error("ACP session not created");

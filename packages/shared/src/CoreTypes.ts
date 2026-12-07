@@ -300,7 +300,23 @@ export interface CliTestResult {
   error?: string;
 }
 
+export interface SpreadsheetSearchLocation {
+  kind: "spreadsheet";
+  sheet: string;
+  row: number;
+  column: number;
+}
+
+export type SearchLocation =
+  | SpreadsheetSearchLocation
+  | { kind: "pdf"; page: number }
+  | { kind: "word"; block: number }
+  | { kind: "ppt"; slide: number; blockId?: string }
+  | { kind: "mindmap"; nodeId: string }
+  | { kind: "line"; line: number; column: number; length?: number };
+
 export interface GlobalSearchItem {
+  location?: SearchLocation;
   id: string;
   kind: "session" | "message" | "file" | "loom_note";
   title: string;
@@ -314,6 +330,7 @@ export interface GlobalSearchItem {
 
 export interface MessageRecord {
   id: string;
+  originMessageId?: string;
   sessionId: string;
   role: "user" | "assistant" | "system";
   content: string;

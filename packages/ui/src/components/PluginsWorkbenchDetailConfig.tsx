@@ -29,7 +29,7 @@ export interface PluginsWorkbenchDetailConfigProps {
   dingtalkStatus: DingTalkConnectorStatus | null;
   setDingtalkStatus: React.Dispatch<React.SetStateAction<DingTalkConnectorStatus | null>>;
   checkingDws: boolean;
-  probeDws: (profile?: string, auto?: boolean) => Promise<void>;
+  probeDws: (profile?: string, auto?: boolean, saveSelection?: boolean) => Promise<void>;
   invalidateAuth: (key: string) => void;
   recheckWithSavedConfig: (key: string) => void;
   runAction: (key: string, action: () => Promise<void>) => Promise<void>;
@@ -340,9 +340,9 @@ export function PluginsWorkbenchDetailConfig({
             <select
               value={dingtalkStatus?.profile ?? ""}
               disabled={checkingDws || !dwsConnector}
-              onChange={(e) => void probeDws(e.target.value)}
+              onChange={(e) => void probeDws(e.target.value, false, true)}
             >
-              <option value="">选择已登录的账号</option>
+              <option value="" disabled>选择已登录的账号</option>
               {dingtalkStatus?.profiles.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.label || p.id}

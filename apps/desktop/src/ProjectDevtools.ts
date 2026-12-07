@@ -1,8 +1,8 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { accessSync, constants as fsConstants } from "node:fs";
-import { readdir, readFile, stat, unlink } from "node:fs/promises";
-import { join, relative, resolve, sep } from "node:path";
+import { readFile, stat, unlink } from "node:fs/promises";
+import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import type {
@@ -14,7 +14,8 @@ import type {
   ProjectContentSearchResult,
   TerminalEvent,
 } from "../../../packages/shared/src/Types.js";
-import { groupRichHitsForProjectSearch, searchWorkspaceRichDocs } from "./FullTextIndexer.js";
+import { createGlobFilter, createSearchPattern, listSearchFiles, matchExcerpt } from "./DocumentSearch.js";
+import { groupRichHitsForProjectSearch, isBinaryOfficeOrRichFile, searchWorkspaceRichDocs } from "./FullTextIndexer.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -89,7 +90,7 @@ export async function searchProjectContent(
     return { query: "", files: [], totalMatches: 0, truncated: false, engine: "node" };
   }
 
-  const maxMatches = Math.max(10, Math.min(500, opts.maxMatches ?? 250));
+  const maxMatches = Math.max(1, Math.min(500, Math.floor(opts.maxMatches ?? 250)));
   const rgBin = findExecutable("rg", ["/opt/homebrew/bin/rg", "/usr/local/bin/rg", "/usr/bin/rg"]);
   let baseResult: ProjectContentSearchResult;
   if (rgBin) {
@@ -102,30 +103,18 @@ export async function searchProjectContent(
     baseResult = await searchWithNodeFallback(safeRoot, query, opts, maxMatches);
   }
 
-  // Also search binary Office documents (PDF / Word / Excel / PPT / MindMap) when no regex/code-only filter excludes them
-  if (!opts.regex && !opts.glob?.trim() && baseResult.totalMatches < maxMatches) {
-    try {
-      const richHits = await searchWorkspaceRichDocs(safeRoot, query, {
-        onlyBinaryOffice: true,
-        caseSensitive: Boolean(opts.caseSensitive),
-        maxHits: Math.min(40, maxMatches - baseResult.totalMatches),
-        maxHitsPerFile: 5,
-      });
-      if (richHits.length > 0) {
-        const existingPaths = new Set(baseResult.files.map((f) => f.filePath));
-        const extraGroups = groupRichHitsForProjectSearch(richHits).filter((g) => !existingPaths.has(g.filePath));
-        if (extraGroups.length > 0) {
-          const addedMatches = extraGroups.reduce((acc, g) => acc + g.matches.length, 0);
-          baseResult = {
-            ...baseResult,
-            files: [...baseResult.files, ...extraGroups].sort((a, b) => a.relativePath.localeCompare(b.relativePath)),
-            totalMatches: baseResult.totalMatches + addedMatches,
-          };
-        }
-      }
-    } catch {
-      // ignore rich-doc search errors so plain text results always return cleanly
-    }
+  if (!baseResult.truncated) {
+    const remaining = maxMatches - baseResult.totalMatches;
+    const richHits = await searchWorkspaceRichDocs(safeRoot, query, {
+      ...opts,
+      onlyBinaryOffice: true,
+      maxHits: remaining + 1,
+    });
+    const visible = richHits.slice(0, remaining);
+    baseResult.files.push(...groupRichHitsForProjectSearch(visible));
+    baseResult.files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+    baseResult.totalMatches += visible.length;
+    baseResult.truncated = richHits.length > remaining;
   }
 
   return baseResult;
@@ -145,8 +134,6 @@ function searchWithRipgrep(
       "--column",
       "--max-filesize",
       "2M",
-      "--max-count",
-      "40",
       "--glob",
       "!.git",
       "--glob",
@@ -205,38 +192,37 @@ function searchWithRipgrep(
       if (!filePath || !lineNum) return;
 
       const lineText = lineTextRaw.replace(/\r?\n$/, "");
-      const submatch = Array.isArray(data.submatches) ? data.submatches[0] : null;
-      const byteStart = typeof submatch?.start === "number" ? submatch.start : 0;
-      const byteEnd = typeof submatch?.end === "number" ? submatch.end : byteStart;
-      // Convert UTF-8 byte offsets from ripgrep to JS UTF-16 code unit indices
-      const buf = Buffer.from(lineText, "utf8");
-      const matchStart = buf.subarray(0, byteStart).toString("utf8").length;
-      const matchEnd = buf.subarray(0, byteEnd).toString("utf8").length;
-
-      const relPath = normalizeRelPath(safeRoot, filePath);
-      let group = byFile.get(filePath);
-      if (!group) {
-        group = { filePath, relativePath: relPath, matches: [] };
-        byFile.set(filePath, group);
-      }
-      group.matches.push({
-        line: lineNum,
-        column: matchStart + 1,
-        text: lineText.slice(0, 320),
-        matchStart: Math.min(matchStart, 320),
-        matchEnd: Math.min(matchEnd, 320),
-      });
-      totalMatches += 1;
-      if (totalMatches >= maxMatches) {
-        truncated = true;
-        child.kill("SIGTERM");
+      if (truncated || isBinaryOfficeOrRichFile(basename(filePath), extname(filePath))) return;
+      const bytes = Buffer.from(lineText);
+      let previousByte = 0;
+      let previousIndex = 0;
+      for (const match of data.submatches ?? []) {
+        if (totalMatches >= maxMatches) {
+          truncated = true;
+          child.kill("SIGTERM");
+          return;
+        }
+        const start = previousIndex + bytes.toString("utf8", previousByte, match.start).length;
+        const end = start + bytes.toString("utf8", match.start, match.end).length;
+        previousByte = match.end;
+        previousIndex = end;
+        let group = byFile.get(filePath);
+        if (!group) {
+          group = { filePath, relativePath: normalizeRelPath(safeRoot, filePath), matches: [] };
+          byFile.set(filePath, group);
+        }
+        group.matches.push({ line: lineNum, column: start + 1, ...matchExcerpt(lineText, start, end),
+          location: { kind: "line", line: lineNum, column: start + 1, length: end - start } });
+        totalMatches++;
       }
     };
 
-    child.stdout.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString("utf8");
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      if (truncated) return;
+      buffer += chunk;
       let nl = buffer.indexOf("\n");
-      while (nl !== -1) {
+      while (nl !== -1 && !truncated) {
         processLine(buffer.slice(0, nl));
         buffer = buffer.slice(nl + 1);
         nl = buffer.indexOf("\n");
@@ -269,72 +255,32 @@ async function searchWithNodeFallback(
   const files: ProjectContentSearchFileGroup[] = [];
   let totalMatches = 0;
   let truncated = false;
-  let matcher: RegExp;
-
-  if (opts.regex) {
-    matcher = new RegExp(query, opts.caseSensitive ? "g" : "gi");
-  } else {
-    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    matcher = new RegExp(escaped, opts.caseSensitive ? "g" : "gi");
-  }
-
-  async function walk(dir: string) {
-    if (truncated) return;
-    let entries;
-    try {
-      entries = await readdir(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (truncated) return;
-      if (entry.isSymbolicLink()) continue;
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (SKIP_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
-        await walk(full);
-        continue;
-      }
-      try {
-        const st = await stat(full);
-        if (st.size > 1_000_000) continue;
-        const buf = await readFile(full);
-        if (buf.subarray(0, 4096).includes(0)) continue; // binary
-        const text = buf.toString("utf8");
-        const lines = text.split(/\r?\n/);
-        const groupMatches: ProjectContentSearchFileGroup["matches"] = [];
-        for (let i = 0; i < lines.length; i += 1) {
-          matcher.lastIndex = 0;
-          const hit = matcher.exec(lines[i]);
-          if (!hit) continue;
-          groupMatches.push({
-            line: i + 1,
-            column: hit.index + 1,
-            text: lines[i].slice(0, 320),
-            matchStart: Math.min(hit.index, 320),
-            matchEnd: Math.min(hit.index + hit[0].length, 320),
-          });
-          totalMatches += 1;
-          if (groupMatches.length >= 40) break;
-          if (totalMatches >= maxMatches) {
-            truncated = true;
-            break;
-          }
+  const matcher = createSearchPattern(query, opts);
+  const include = createGlobFilter(opts.glob);
+  for (const file of await listSearchFiles(safeRoot)) {
+    if (!include(file) || isBinaryOfficeOrRichFile(file.name, file.ext)) continue;
+    if (file.relativePath.split("/").slice(0, -1).some((part) => SKIP_DIRS.has(part))) continue;
+    const info = await stat(file.path).catch(() => null);
+    if (!info || info.size > 2 * 1024 * 1024) continue;
+    const bytes = await readFile(file.path).catch(() => null);
+    if (!bytes || bytes.includes(0)) continue;
+    const lines = bytes.toString("utf8").split(/\r?\n/);
+    if (lines.at(-1) === "") lines.pop();
+    const matches: ProjectContentSearchFileGroup["matches"] = [];
+    for (let i = 0; i < lines.length && !truncated; i++) {
+      for (const match of lines[i].matchAll(matcher)) {
+        if (totalMatches >= maxMatches) {
+          truncated = true;
+          break;
         }
-        if (groupMatches.length > 0) {
-          files.push({
-            filePath: full,
-            relativePath: normalizeRelPath(safeRoot, full),
-            matches: groupMatches,
-          });
-        }
-      } catch {
-        // ignore unreadable file
+        matches.push({ line: i + 1, column: match.index + 1, ...matchExcerpt(lines[i], match.index, match.index + match[0].length),
+          location: { kind: "line", line: i + 1, column: match.index + 1, length: match[0].length } });
+        totalMatches++;
       }
     }
+    if (matches.length) files.push({ filePath: file.path, relativePath: file.relativePath, matches });
+    if (truncated) break;
   }
-
-  await walk(safeRoot);
   files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
   return { query, files, totalMatches, truncated, engine: "node" };
 }
@@ -353,13 +299,19 @@ async function runGit(cwd: string, args: string[]): Promise<{ stdout: string; st
 
 function parseNumstat(output: string): Map<string, { additions: number; deletions: number }> {
   const map = new Map<string, { additions: number; deletions: number }>();
-  for (const line of output.split("\n")) {
-    if (!line) continue;
-    const parts = line.split("\t");
-    if (parts.length < 3) continue;
-    const additions = parts[0] === "-" ? 0 : Number.parseInt(parts[0], 10) || 0;
-    const deletions = parts[1] === "-" ? 0 : Number.parseInt(parts[1], 10) || 0;
-    const path = parts.slice(2).join("\t");
+  const records = output.split("\0");
+  for (let i = 0; i < records.length; i++) {
+    const match = /^([0-9]+|-)\t([0-9]+|-)\t([\s\S]*)$/.exec(records[i]);
+    if (!match) continue;
+    const additions = Number(match[1]) || 0;
+    const deletions = Number(match[2]) || 0;
+    // A rename or copy has an empty path followed by separate old and new paths.
+    let path = match[3];
+    if (!path) {
+      i += 2;
+      path = records[i];
+    }
+    if (!path) continue;
     const prev = map.get(path);
     map.set(path, {
       additions: (prev?.additions ?? 0) + additions,
@@ -383,7 +335,11 @@ export async function getGitStatus(safeRoot: string): Promise<GitStatusResult> {
   let ahead = 0;
   let behind = 0;
   try {
-    const br = await runGit(safeRoot, ["status", "--porcelain=v1", "-b", "-uall", "-z"]);
+    const [br, scope] = await Promise.all([
+      runGit(safeRoot, ["status", "--porcelain=v1", "-b", "-uall", "-z", "--", "."]),
+      runGit(safeRoot, ["rev-parse", "--show-prefix"]),
+    ]);
+    const prefix = scope.stdout.replace(/\n$/, "");
     const raw = br.stdout;
     const tokens = raw.split("\0");
     const branchLine = tokens[0] ?? "";
@@ -398,8 +354,8 @@ export async function getGitStatus(safeRoot: string): Promise<GitStatusResult> {
     }
 
     const [unstagedStatRes, stagedStatRes] = await Promise.all([
-      runGit(safeRoot, ["diff", "--numstat"]).catch(() => ({ stdout: "" })),
-      runGit(safeRoot, ["diff", "--cached", "--numstat"]).catch(() => ({ stdout: "" })),
+      runGit(safeRoot, ["diff", "--relative", "--numstat", "-z", "--", "."]).catch(() => ({ stdout: "" })),
+      runGit(safeRoot, ["diff", "--cached", "--relative", "--numstat", "-z", "--", "."]).catch(() => ({ stdout: "" })),
     ]);
     const unstagedStats = parseNumstat(unstagedStatRes.stdout);
     const stagedStats = parseNumstat(stagedStatRes.stdout);
@@ -410,13 +366,16 @@ export async function getGitStatus(safeRoot: string): Promise<GitStatusResult> {
       if (!entry || entry.length < 4) continue;
       const x = entry[0];
       const y = entry[1];
-      const rel = entry.slice(3);
+      const repoPath = entry.slice(3);
       let oldPath: string | undefined;
       if (x === "R" || x === "C" || y === "R" || y === "C") {
-        oldPath = tokens[i + 1] || undefined;
+        const oldRepoPath = tokens[i + 1];
+        oldPath = oldRepoPath?.startsWith(prefix) ? oldRepoPath.slice(prefix.length) : undefined;
         i += 1;
       }
 
+      if (!repoPath.startsWith(prefix)) continue;
+      const rel = repoPath.slice(prefix.length);
       const untracked = x === "?" && y === "?";
       const staged = !untracked && x !== " ";
       const unstaged = untracked || y !== " ";
@@ -499,12 +458,12 @@ export async function getGitDiff(
   let oldContent = "";
   let newContent = "";
   try {
-    const oldRef = staged ? `HEAD:${safeRel}` : `:0:${safeRel}`;
+    const oldRef = staged ? `HEAD:./${safeRel}` : `:0:./${safeRel}`;
     const res = await runGit(safeRoot, ["show", oldRef]);
     oldContent = res.stdout;
   } catch {
     try {
-      const res = await runGit(safeRoot, ["show", `HEAD:${safeRel}`]);
+      const res = await runGit(safeRoot, ["show", `HEAD:./${safeRel}`]);
       oldContent = res.stdout;
     } catch {
       oldContent = "";
@@ -513,7 +472,7 @@ export async function getGitDiff(
 
   if (staged) {
     try {
-      const res = await runGit(safeRoot, ["show", `:0:${safeRel}`]);
+      const res = await runGit(safeRoot, ["show", `:0:./${safeRel}`]);
       newContent = res.stdout;
     } catch {
       newContent = "";

@@ -5,6 +5,7 @@ import type {
   PlanEntryItem,
   ProviderConfigState,
   ProviderId,
+  SearchLocation,
   SessionRecord,
   TimelineBlock,
   ToolCallDiffPreview,
@@ -111,6 +112,8 @@ export type DraftResolution =
   | { ok: false; error: string };
 
 export interface SpreadsheetSheetPreview {
+  rowOffset?: number;
+  columnOffset?: number;
   name: string;
   rows: string[][];
   totalRows: number;
@@ -283,6 +286,7 @@ export interface ProjectContentSearchOptions {
 }
 
 export interface ProjectContentSearchMatch {
+  location?: SearchLocation;
   line: number;
   column: number;
   text: string;

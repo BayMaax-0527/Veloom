@@ -15,6 +15,7 @@ import type {
   CliTestResult,
   ConversationOrganization,
   GlobalSearchItem,
+  SpreadsheetSearchLocation,
   LocalAttachmentIntakeResult,
   MessageRecord,
   PermissionPolicy,
@@ -143,7 +144,7 @@ export interface VeloomApi {
       defaultFileName: string;
       html: string;
     }) => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
-    readSpreadsheet: (filePath: string, projectRoot: string) => Promise<SpreadsheetPreviewData>;
+    readSpreadsheet: (filePath: string, projectRoot: string, target?: SpreadsheetSearchLocation) => Promise<SpreadsheetPreviewData>;
     readOfficePreview: (filePath: string, projectRoot: string) => Promise<OfficePreviewData>;
     generateOffice: (params: {
       projectRoot: string;
@@ -376,7 +377,7 @@ export interface VeloomApi {
     pickCliExecutable: () => Promise<string | null>;
     setThemeSource: (theme: ThemePreference) => Promise<{ ok: boolean; resolvedTheme: "light" | "dark" }>;
     openDataDir: () => Promise<{ ok: boolean; path: string }>;
-    exportBackup: () => Promise<{ ok: boolean; savedPath?: string; fileCount?: number; canceled?: boolean; error?: string }>;
+    exportBackup: () => Promise<{ ok: boolean; savedPath?: string; fileCount?: number; omittedCount?: number; canceled?: boolean; error?: string }>;
     restoreBackup: () => Promise<{ ok: boolean; restoredFiles?: number; canceled?: boolean; error?: string }>;
     exportDiagnostics: () => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
   };
@@ -441,7 +442,7 @@ export interface VeloomApi {
     ) => Promise<import("./LoomTypes.js").LoomStarMapProjection>;
     setSelfAnchor: (
       projectId: string,
-      input: { ownerPrincipal: string; ownerName: string; ownerAliases?: string[]; role?: string; goal?: string; bias?: string }
+      input: import("./LoomTypes.js").LoomSelfAnchorPatch
     ) => Promise<import("./LoomTypes.js").LoomSelfAnchor>;
     readDoc: (
       projectId: string,
@@ -492,7 +493,8 @@ export interface VeloomApi {
     saveDraftEdit: (
       projectId: string,
       actionId: string,
-      draftText: string
+      draftText: string,
+      mailAccountId?: string
     ) => Promise<import("./LoomTypes.js").LoomActionItem>;
     savePlanEdit: (
       projectId: string,

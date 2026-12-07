@@ -33,10 +33,17 @@ export function sha256Hex(input: string): string {
 /** Canonical cross-channel mirror fingerprint (Guardrail #8: cross-channel mirror merge). */
 export function computeMirrorFingerprint(params: {
   sourceKind: string;
+  sourceLocator?: string;
+  channelId?: string;
+  metadata?: Record<string, unknown>;
   eventAt: string;
   actorPrincipal?: string | null;
   excerpt: string;
 }): string {
+  const revision = params.metadata?.contentRevision;
+  if (typeof revision === "string" && revision) {
+    return sha256Hex(JSON.stringify([params.sourceKind, params.channelId, params.sourceLocator, revision]));
+  }
   const normalizedExcerpt = params.excerpt.replace(/\s+/g, " ").trim().toLowerCase();
   const normalizedDate = params.eventAt.slice(0, 16); // minute precision
   const actor = (params.actorPrincipal ?? "").trim().toLowerCase();

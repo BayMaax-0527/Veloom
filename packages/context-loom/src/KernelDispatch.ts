@@ -8,6 +8,7 @@ import {
   type LoomEvidenceRecord,
 } from "../../shared/src/LoomTypes.js";
 import {
+  LoomGuardrailError,
   assertDispatchAuthorized,
   classifyDraftEdit,
   computeApprovalHash,
@@ -29,6 +30,23 @@ import { runImmediateTx } from "./Schema.js";
 // Draft Save & Guardrail #9 Dispatch Lifecycle (Issue -> Complete -> Reconcile)
 // ---------------------------------------------------------------------------
 
+/** Run once after the desktop acquires its single-instance lock, before dispatch is enabled. */
+export function recoverInterruptedDispatches(ctx: KernelDbContext): number {
+  return runImmediateTx(ctx.db, () => {
+    const now = new Date().toISOString();
+    ctx.db.prepare(
+      `UPDATE loom_actions SET status = 'unknown', updated_at = ?
+       WHERE project_id = ? AND action_id IN
+         (SELECT action_id FROM loom_dispatch_audit WHERE project_id = ? AND status = 'issued')`
+    ).run(now, ctx.projectId, ctx.projectId);
+    const result = ctx.db.prepare(
+      `UPDATE loom_dispatch_audit SET status = 'unknown', updated_at = ?, error_message = ?
+       WHERE project_id = ? AND status = 'issued'`
+    ).run(now, "上次派发中断，尚无回执，请核对实际结果", ctx.projectId);
+    return Number(result.changes);
+  });
+}
+
 /** State #4: Save draft edit without dispatching -> ZERO reverse impact on docs/rules/Few-Shot! */
 export function saveDraftEdit(
   ctx: KernelDbContext,
@@ -38,18 +56,20 @@ export function saveDraftEdit(
     dispatchPreview?: LoomDispatchPreview | null;
   }
 ): LoomActionItem {
-  const action = getAction(ctx, params.actionId);
-  if (!action) throw new Error(`找不到行动卡：${params.actionId}`);
-  const nextPreview = params.dispatchPreview === undefined ? action.dispatchPreview : params.dispatchPreview;
-  const approvalHash = computeApprovalHash({
-    actionId: action.actionId,
-    actionKind: action.actionKind,
-    draftText: params.draftText,
-    dispatchPreview: nextPreview,
-  });
-  const now = new Date().toISOString();
-
   runImmediateTx(ctx.db, () => {
+    const action = getAction(ctx, params.actionId);
+    if (!action) throw new Error(`找不到行动卡：${params.actionId}`);
+    if (action.status !== "pending" && action.status !== "draft_saved") {
+      throw new LoomGuardrailError("DRAFT_NOT_EDITABLE", `当前行动卡状态为 ${action.status}，无法修改派发草稿`);
+    }
+    const nextPreview = params.dispatchPreview === undefined ? action.dispatchPreview : params.dispatchPreview;
+    const approvalHash = computeApprovalHash({
+      actionId: action.actionId,
+      actionKind: action.actionKind,
+      draftText: params.draftText,
+      dispatchPreview: nextPreview,
+    });
+    const now = new Date().toISOString();
     ctx.db
       .prepare(
         `UPDATE loom_actions
@@ -66,7 +86,7 @@ export function saveDraftEdit(
         action.actionId
       );
   });
-  return getAction(ctx, action.actionId)!;
+  return getAction(ctx, params.actionId)!;
 }
 
 /** Guardrail #9 Step 1: Verify approval hash & unknown lock, then persist issued attempt BEFORE I/O */
@@ -77,23 +97,25 @@ export function issueDispatchAttempt(
     providedApprovalHash: string;
   }
 ): LoomDispatchAuditRecord {
-  const action = getAction(ctx, params.actionId);
-  if (!action) throw new Error(`找不到行动卡：${params.actionId}`);
-  const activeUnknown = getActiveUnknownAttempt(ctx, action.actionId);
-
-  assertDispatchAuthorized({
-    action,
-    providedApprovalHash: params.providedApprovalHash,
-    activeUnknownAttempt: activeUnknown,
-  });
-
   const attemptId = `att_${randomUUID().replace(/-/g, "").slice(0, 14)}`;
-  const now = new Date().toISOString();
-  const adapterKind = action.dispatchPreview?.adapterKind ?? "manual_copy";
-  const channelLabel = action.dispatchPreview?.channelLabel ?? "手动执行";
-  const previewJson = JSON.stringify(action.dispatchPreview ?? {});
-
   runImmediateTx(ctx.db, () => {
+    const action = getAction(ctx, params.actionId);
+    if (!action) throw new Error(`找不到行动卡：${params.actionId}`);
+    assertDispatchAuthorized({
+      action,
+      providedApprovalHash: params.providedApprovalHash,
+      activeUnknownAttempt: getActiveUnknownAttempt(ctx, action.actionId),
+    });
+    const issued = ctx.db.prepare(
+      "SELECT 1 FROM loom_dispatch_audit WHERE project_id = ? AND action_id = ? AND status = 'issued' LIMIT 1"
+    ).get(ctx.projectId, action.actionId);
+    if (issued || (action.status !== "pending" && action.status !== "draft_saved")) {
+      throw new LoomGuardrailError("DISPATCH_NOT_PENDING", `当前行动卡状态为 ${action.status}，无法再次派发`);
+    }
+    const now = new Date().toISOString();
+    const adapterKind = action.dispatchPreview?.adapterKind ?? "manual_copy";
+    const channelLabel = action.dispatchPreview?.channelLabel ?? "手动执行";
+    const previewJson = JSON.stringify(action.dispatchPreview ?? {});
     ctx.db
       .prepare(
         `INSERT INTO loom_dispatch_audit (

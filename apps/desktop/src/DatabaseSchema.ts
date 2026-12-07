@@ -115,6 +115,7 @@ export function migrateDatabase(db: DatabaseSync): FtsState {
 
     CREATE TABLE IF NOT EXISTS messages (
       id TEXT PRIMARY KEY,
+      origin_message_id TEXT,
       session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
       role TEXT NOT NULL,
       content TEXT NOT NULL,
@@ -236,6 +237,36 @@ export function migrateDatabase(db: DatabaseSync): FtsState {
   }
   if (!msgColNames.has("attachments_json")) {
     db.exec("ALTER TABLE messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]';");
+  }
+  if (!msgColNames.has("image_payloads_json")) {
+    db.exec("ALTER TABLE messages ADD COLUMN image_payloads_json TEXT;");
+  }
+
+  if (!msgColNames.has("origin_message_id")) {
+    runTransaction(db, () => {
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN origin_message_id TEXT;
+        CREATE INDEX idx_message_origin_migration ON messages(created_at, role);
+        WITH matched AS MATERIALIZED (
+          SELECT copy.id AS copy_id, min(original.id) AS origin_id
+          FROM messages copy
+          JOIN sessions branch ON branch.id = copy.session_id
+          JOIN messages original ON original.created_at = copy.created_at AND original.role = copy.role
+              AND original.rowid < copy.rowid AND original.session_id <> copy.session_id
+              AND original.content = copy.content AND original.thought = copy.thought
+              AND original.tool_calls_json = copy.tool_calls_json AND original.blocks_json = copy.blocks_json
+              AND original.attachments_json = copy.attachments_json AND original.image_payloads_json IS copy.image_payloads_json
+              AND original.provider_id IS copy.provider_id
+          JOIN sessions parent ON parent.id = original.session_id AND parent.project_id = branch.project_id
+          WHERE original.created_at >= parent.created_at AND parent.created_at <= branch.created_at
+            AND (copy.created_at < branch.created_at
+                 OR (copy.created_at = branch.created_at AND branch.title LIKE '%（分支）'))
+          GROUP BY copy.id HAVING count(*) = 1
+        )
+        UPDATE messages SET origin_message_id = matched.origin_id FROM matched WHERE messages.id = matched.copy_id;
+        DROP INDEX idx_message_origin_migration;
+      `);
+    });
   }
 
   const taskColumns = new Set(

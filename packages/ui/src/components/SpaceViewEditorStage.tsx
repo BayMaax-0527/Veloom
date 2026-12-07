@@ -20,6 +20,7 @@ import type {
   OfficePreviewData,
   ProjectRecord,
   SpreadsheetPreviewData,
+  SearchLocation,
 } from "../../../shared/src/Types.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { canReviewDraftFile } from "./EditorDrafts.js";
@@ -49,6 +50,7 @@ interface SpaceViewEditorStageProps {
   fileContent: string;
   revision: string;
   initialEditorMode: MarkdownEditorMode;
+  location?: SearchLocation;
   spreadsheetData: SpreadsheetPreviewData | null;
   officeData: OfficePreviewData | null;
   mediaZoom: number;
@@ -88,6 +90,7 @@ export function SpaceViewEditorStage({
   fileContent,
   revision,
   initialEditorMode,
+  location,
   spreadsheetData,
   officeData,
   mediaZoom,
@@ -320,6 +323,7 @@ export function SpaceViewEditorStage({
       <div className={`space-canvas-host${hasDocumentToolbar ? " is-doc-editor" : ""}`}>
         {kind === "mindmap" ? (
           <MindMapCanvas
+            searchLocation={location?.kind === "mindmap" ? location : undefined}
             key={openFile.path}
             initialMode={initialEditorMode === "preview" ? "read" : "edit"}
             fileActions={fileActions}
@@ -379,6 +383,7 @@ export function SpaceViewEditorStage({
             fileName={openFile.name}
             filePath={openFile.path}
             data={officeData}
+            location={location}
             onBack={onReturnToDirectory}
             fileActions={fileActions}
             onAnchorChange={onHandleOfficeAnchor}
@@ -390,6 +395,9 @@ export function SpaceViewEditorStage({
             key={openFile.path}
             relativePath={openFile.relativePath}
             data={spreadsheetData}
+            target={location?.kind === "spreadsheet" ? location : undefined}
+            filePath={openFile.path}
+            projectRoot={project.path}
             askLabel="在此询问"
             onRangeSelected={(anchor) =>
               onRecordAnchor({ sheetRange: anchor?.range, selectedText: anchor?.previewText })
@@ -421,6 +429,7 @@ export function SpaceViewEditorStage({
           </div>
         ) : isMarkdownFile ? (
           <MarkdownEditor
+            lineLocation={location?.kind === "line" ? location : undefined}
             key={openFile.path}
             fileActions={fileActions}
             onBack={onReturnToDirectory}
@@ -500,6 +509,8 @@ export function SpaceViewEditorStage({
             relativePath={openFile.relativePath}
             filePath={openFile.path}
             ext={openFile.ext}
+            initialLine={location?.kind === "line" ? location.line : undefined}
+            lineLocation={location?.kind === "line" ? location : undefined}
             initialMode={initialEditorMode === "edit" || initialEditorMode === "split" ? "edit" : "preview"}
             fileActions={fileActions}
             onBack={onReturnToDirectory}

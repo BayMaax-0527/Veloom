@@ -65,6 +65,21 @@ export async function verifyDwsProfile(read: DwsRead, profile: string, signal?: 
   }
 }
 
+export async function readDwsProfileChoices(read: DwsRead, requestedProfile?: string, signal?: AbortSignal) {
+  const result = asRecord(await read(["profile", "list"], signal));
+  const rows = (Array.isArray(result.profiles) ? result.profiles.map(asRecord) : [])
+    .filter((row): row is JsonRecord & { profile: string } => typeof row.profile === "string" && row.profile.includes(":"));
+  const matches = requestedProfile ? rows.filter((row) => row.profile === requestedProfile)
+    : rows.length === 1 ? rows : rows.filter((row) => row.isOrgCurrent === true);
+  return {
+    profile: matches.length === 1 ? matches[0].profile : null,
+    profiles: rows.map((row) => ({
+      id: row.profile,
+      label: [row.corpName, row.userName].filter((value) => typeof value === "string" && value.trim()).join(" / ") || row.profile,
+    })),
+  };
+}
+
 export async function probeDws(command: string, requestedProfile?: string): Promise<DingTalkConnectorStatus> {
   const [cliPath, skills] = await Promise.all([
     findDws(command),
@@ -79,21 +94,13 @@ export async function probeDws(command: string, requestedProfile?: string): Prom
     if (!state.version) throw new Error("无法读取 DWS 版本");
     const run = createDwsReader(cliPath);
     const read: DwsRead = (args) => run(args, AbortSignal.timeout(5000));
-    const result = asRecord(await read(["profile", "list"]));
-    const profiles = (Array.isArray(result.profiles) ? result.profiles.map(asRecord) : [])
-      .filter((row): row is JsonRecord & { profile: string } => typeof row.profile === "string" && row.profile.includes(":"));
-    state.profiles = profiles.map((row) => ({
-      id: row.profile,
-      label: [row.corpName, row.userName].filter((value) => typeof value === "string" && value.trim()).join(" / ") || row.profile,
-    }));
-    const current = requestedProfile ? profiles.filter((row) => row.profile === requestedProfile)
-      : profiles.length === 1 ? profiles : profiles.filter((row) => row.isOrgCurrent === true);
-    const selected = current.length === 1 ? current[0] : null;
-    if (!selected || typeof selected.profile !== "string") {
-      throw new Error(profiles.length ? "请选择要绑定的钉钉组织账号" : "请先在 DWS 登录");
+    const choices = await readDwsProfileChoices(read, requestedProfile);
+    state.profiles = choices.profiles;
+    if (!choices.profile) {
+      throw new Error(choices.profiles.length ? "请选择要绑定的钉钉组织账号" : "请先在 DWS 登录");
     }
-    await verifyDwsProfile(read, selected.profile, undefined, true);
-    return { ...state, ready: true, profile: selected.profile };
+    await verifyDwsProfile(read, choices.profile, undefined, true);
+    return { ...state, ready: true, profile: choices.profile };
   } catch (error) {
     return { ...state, error: error instanceof Error ? error.message : String(error) };
   }

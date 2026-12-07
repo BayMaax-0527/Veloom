@@ -15,6 +15,7 @@ import type {
 import { DEFAULT_ORG, DEFAULT_PREFERENCES } from "./AppTypes.js";
 
 export interface UseWorkspaceBootstrapParams {
+  setOnboardingOpen: (open: boolean) => void;
   activeProjectId: string | null;
   activeProjectPath: string | undefined;
   searchQuery: string;
@@ -48,6 +49,7 @@ export interface UseWorkspaceBootstrapParams {
 
 export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void {
   const {
+    setOnboardingOpen,
     activeProjectId,
     activeProjectPath,
     searchQuery,
@@ -81,13 +83,19 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
 
   // Initial app data bootstrap
   useEffect(() => {
+    let active = true;
     void (async () => {
-      const [provs, projs, registry, savedPrefs] = await Promise.all([
+      const [provs, projs, registry, persistedPrefs] = await Promise.all([
         window.veloom.providers.list(),
         window.veloom.projects.list(),
         window.veloom.loom.listProfiles(),
-        window.veloom.settings.getPreferences().catch(() => DEFAULT_PREFERENCES),
+        window.veloom.settings.getPreferences().catch((error) => {
+          if (active) setErrorText(String(error));
+          return null;
+        }),
       ]);
+      if (!active) return;
+      const savedPrefs = persistedPrefs ?? DEFAULT_PREFERENCES;
       setPreferences(savedPrefs);
       setProviders(provs);
       const visibleProvs = provs.filter((p) => !p.hidden);
@@ -111,7 +119,11 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
       if (projs.length > 0) {
         setActiveProjectId(projs[0].id);
       }
-    })();
+      if (persistedPrefs && !persistedPrefs.onboardingCompleted && (!projs.length || !provs.some((p) => p.ready))) {
+        setOnboardingOpen(true);
+      }
+    })().catch((err) => { if (active) setErrorText(String(err)); });
+    return () => { active = false; };
   }, []);
 
   // Schedules for active project

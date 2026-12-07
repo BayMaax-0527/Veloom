@@ -26,6 +26,7 @@ import type {
 } from "../../../packages/shared/src/Types.js";
 import type { VeloomDatabase } from "./Database.js";
 import {
+  bindReviewedMailAccount,
   buildNativeMailDispatchChannels,
   executeNativeMailDispatch,
   exportActionDeliverableToProject,
@@ -256,8 +257,16 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
 
   ipcMain.handle(
     "veloom:loom2:saveDraftEdit",
-    async (_e, projectId: string, actionId: string, draftText: string) => {
-      return withKernel(dataDir, projectId, (kernel) => kernel.saveDraftEdit({ actionId, draftText }));
+    async (_e, projectId: string, actionId: string, draftText: string, mailAccountId?: string) => {
+      const accounts = mailAccountId === undefined ? null : await configStore.listMailAccounts();
+      return withKernel(dataDir, projectId, (kernel) => {
+        const action = kernel.getAction(actionId);
+        if (!action) throw new Error("未找到待审草稿");
+        if (action.status === "unknown" || action.status === "issued") throw new Error("请先核对本次派发的回执");
+        const dispatchPreview = accounts && mailAccountId !== undefined
+          ? bindReviewedMailAccount(action.dispatchPreview, accounts, mailAccountId) : undefined;
+        return kernel.saveDraftEdit({ actionId, draftText, dispatchPreview });
+      });
     }
   );
 
@@ -529,7 +538,7 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
           sessionId: s.id,
           sessionTitle: s.title,
           messages: db.listMessages(s.id).map((m) => ({
-            id: m.id,
+            id: m.originMessageId ?? m.id,
             role: m.role,
             content: m.content,
             createdAt: m.createdAt,

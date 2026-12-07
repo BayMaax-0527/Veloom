@@ -489,6 +489,7 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     recoveryPending,
     editing,
     readFolds,
+    setReadFolds,
     past,
     future,
     dirty,

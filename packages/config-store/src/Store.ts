@@ -70,6 +70,7 @@ import {
   removeMarketplaceSourceOp,
   selectActiveLoomOp,
   setAppPreferencesOp,
+  type PreparePreferencesWrite,
   setPermissionPolicyOp,
   toggleApiProfileOp,
   toggleMarketplaceSourceOp,
@@ -129,6 +130,10 @@ export class ConfigStore {
     return result.finally(() => {
       if (configWrites.get(this.configDir) === result) configWrites.delete(this.configDir);
     });
+  }
+
+  withBackupLock<T>(operation: () => Promise<T>): Promise<T> {
+    return this.serialize(operation);
   }
 
   private mcpContext(): StoreMcpContext {
@@ -266,8 +271,8 @@ export class ConfigStore {
     return getAppPreferencesOp(this.preferencesPath);
   }
 
-  setAppPreferences(patch: AppPreferencesPatch): Promise<AppPreferences> {
-    return setAppPreferencesOp(this.preferencesPath, (op) => this.serialize(op), patch);
+  setAppPreferences(patch: AppPreferencesPatch, prepare?: PreparePreferencesWrite): Promise<AppPreferences> {
+    return setAppPreferencesOp(this.preferencesPath, (op) => this.serialize(op), patch, prepare);
   }
 
   importPluginFromDir(sourceDir: string): Promise<PluginManifest[]> {
@@ -275,7 +280,7 @@ export class ConfigStore {
   }
 
   importSkillFromDir(sourceDir: string, projectPath?: string): Promise<SkillInfo[]> {
-    return importSkillFromDirOp(this.pluginContext(), sourceDir, projectPath);
+    return this.serialize(() => importSkillFromDirOp(this.pluginContext(), sourceDir, projectPath));
   }
 
   /**

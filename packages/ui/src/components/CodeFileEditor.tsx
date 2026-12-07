@@ -37,7 +37,7 @@ import {
 } from "@codemirror/language";
 import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { applyTextReplacement } from "../../../shared/src/TextDrafts.js";
-import type { CanvasDraftRecord } from "../../../shared/src/Types.js";
+import type { CanvasDraftRecord, SearchLocation } from "../../../shared/src/Types.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
 import {
@@ -62,6 +62,7 @@ interface CodeFileEditorProps {
   compact?: boolean;
   initialMode?: "preview" | "edit";
   initialLine?: number;
+  lineLocation?: Extract<SearchLocation, { kind: "line" }>;
   fileActions?: React.ReactNode;
   onBack?: () => void;
   backLabel?: string;
@@ -89,6 +90,7 @@ export function CodeFileEditor({
   compact = false,
   initialMode = "preview",
   initialLine,
+  lineLocation,
   fileActions,
   onBack,
   backLabel = "返回文件列表",
@@ -280,13 +282,14 @@ export function CodeFileEditor({
       if (!view) return;
       const clampedLine = Math.max(1, Math.min(view.state.doc.lines, initialLine));
       const lineInfo = view.state.doc.line(clampedLine);
+      const position = Math.min(lineInfo.to, lineInfo.from + Math.max(0, (lineLocation?.column ?? 1) - 1));
       const deco: DecorationSet = Decoration.set([
         Decoration.line({ attributes: { class: "vl-cm-jump-line" } }).range(lineInfo.from),
       ]);
       view.dispatch({
-        selection: { anchor: lineInfo.from },
+        selection: { anchor: position, head: Math.min(lineInfo.to, position + (lineLocation?.length ?? 0)) },
         effects: [
-          EditorView.scrollIntoView(lineInfo.from, { y: "center" }),
+          EditorView.scrollIntoView(position, { y: "center" }),
           jumpHighlightCompartment.current.reconfigure(EditorView.decorations.of(deco)),
         ],
       });
@@ -297,7 +300,7 @@ export function CodeFileEditor({
       }, 2200);
     }, 60);
     return () => window.clearTimeout(timer);
-  }, [initialLine]);
+  }, [initialLine, lineLocation]);
 
   const parsedJson = useMemo(() => {
     if (!isJson || viewKind !== "tree") return null;

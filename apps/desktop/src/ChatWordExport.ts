@@ -1,0 +1,75 @@
+import { fileURLToPath } from "node:url";
+import { nativeImage } from "electron";
+import { generateDocxBuffer, markdownToDocxSections, type DocxSectionSpec } from "../../../packages/shared/src/OfficeDeliverables.js";
+import { getRenderableBlocks } from "../../../packages/shared/src/Timeline.js";
+import type { MessageRecord, PromptAttachment } from "../../../packages/shared/src/Types.js";
+import { restoreChatImageAttachments } from "./ChatImageHistory.js";
+import { assertInsideProject, type MainRuntime } from "./MainRuntime.js";
+
+function imageSection(attachment: PromptAttachment): DocxSectionSpec {
+  const { dataBase64, name } = attachment;
+  const fallback = { paragraphs: [`图片：${name}`] };
+  if (!dataBase64) return fallback;
+  const bytes = Buffer.from(dataBase64.replace(/^data:[^,]*;base64,/i, ""), "base64");
+  let image: DocxSectionSpec["image"];
+  if (bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) {
+    image = { format: "png", bytes, width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), alt: name };
+  } else if (bytes.length >= 10 && /^GIF8[79]a$/.test(bytes.toString("ascii", 0, 6))) {
+    image = { format: "gif", bytes, width: bytes.readUInt16LE(6), height: bytes.readUInt16LE(8), alt: name };
+  } else if (bytes.length >= 26 && bytes.toString("ascii", 0, 2) === "BM" && bytes.readUInt32LE(14) >= 40) {
+    image = { format: "bmp", bytes, width: bytes.readInt32LE(18), height: Math.abs(bytes.readInt32LE(22)), alt: name };
+  } else {
+    const decoded = nativeImage.createFromBuffer(bytes);
+    if (!decoded.isEmpty()) {
+      const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8;
+      image = { format: jpeg ? "jpg" : "png", bytes: jpeg ? bytes : decoded.toPNG(), ...decoded.getSize(), alt: name };
+    }
+  }
+  return image && image.width > 0 && image.height > 0 ? { image } : fallback;
+}
+
+export async function generateChatWord(
+  rt: MainRuntime, project: { path: string; name: string } | null | undefined,
+  messages: MessageRecord[], title: string, wholeSession: boolean
+): Promise<Buffer> {
+  const sections: DocxSectionSpec[] = [];
+  const loadImages = (items: PromptAttachment[]) => project
+    ? restoreChatImageAttachments(items, {
+        projectRoot: project.path, authorizedLocalPaths: rt.authorizedChatLocalPaths,
+        assertInsideProject: (path, root) => assertInsideProject(rt, path, root),
+      })
+    : Promise.resolve(items);
+  for (const message of messages) {
+    if (wholeSession) {
+      const role = message.role === "user" ? "用户" : message.role === "assistant" ? "AI 助手" : "上下文摘要";
+      const time = new Date(message.createdAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+      sections.push({ heading: `${role}（${time}）`, level: 2 });
+    }
+    const start = sections.length;
+    const items = message.attachments?.length ? rt.db.getMessageAttachmentsForPrompt(message) : [];
+    for (const att of await loadImages(items)) {
+      sections.push(att.kind === "image" ? imageSection(att) : { paragraphs: [`附件：${att.name}`] });
+    }
+    const blocks = getRenderableBlocks(message);
+    for (const block of blocks) {
+      if (block.type === "text") sections.push(...markdownToDocxSections(block.text));
+      if (block.type !== "image") continue;
+      const url = block.url ?? "";
+      const alt = block.alt || "对话图片";
+      const image: PromptAttachment = {
+        id: block.id, kind: "image", name: alt, mimeType: block.mimeType,
+        dataBase64: block.dataBase64 || /^data:image\/[^,]+;base64,(.+)$/i.exec(url)?.[1],
+      };
+      if (!image.dataBase64 && url && !/^https?:\/\//i.test(url)) {
+        try { image.path = url.startsWith("file:") ? fileURLToPath(url) : url; } catch { /* unusable local URI */ }
+      }
+      if (!image.dataBase64 && /^https?:\/\//i.test(url)) sections.push({ paragraphs: [`${alt}：${url}`] });
+      else sections.push(imageSection((await loadImages([image]))[0]));
+    }
+    if (!blocks.some((block) => block.type === "text") && message.content.trim()) {
+      sections.push(...markdownToDocxSections(message.content));
+    }
+    if (start === sections.length) sections.push({ paragraphs: ["（无文本内容）"] });
+  }
+  return generateDocxBuffer({ title, subtitle: `导出自 Veloom · ${project?.name ?? "本地工作区"}`, sections });
+}

@@ -22,6 +22,7 @@ import {
   type LoomProposeRuleInput,
   type LoomSectionAnchor,
   type LoomSelfAnchor,
+  type LoomSelfAnchorPatch,
   type LoomSenseDeltaItem,
   type LoomStarMapProjection,
   type LoomSubmitActionInput,
@@ -56,6 +57,7 @@ import {
   completeDispatchAttempt,
   issueDispatchAttempt,
   reconcileDispatchAttempt,
+  recoverInterruptedDispatches,
   saveDraftEdit,
 } from "./KernelDispatch.js";
 import {
@@ -124,14 +126,7 @@ export class LoomKernel implements KernelDbContext {
     return getSelfAnchor(this);
   }
 
-  setSelfAnchor(input: {
-    ownerPrincipal: string;
-    ownerName: string;
-    ownerAliases?: string[];
-    role?: string;
-    goal?: string;
-    bias?: string;
-  }): LoomSelfAnchor {
+  setSelfAnchor(input: LoomSelfAnchorPatch): LoomSelfAnchor {
     return setSelfAnchor(this, input);
   }
 
@@ -344,6 +339,10 @@ export class LoomKernel implements KernelDbContext {
     dispatchPreview?: LoomDispatchPreview | null;
   }): LoomActionItem {
     return saveDraftEdit(this, params);
+  }
+
+  recoverInterruptedDispatches(): number {
+    return recoverInterruptedDispatches(this);
   }
 
   /** Guardrail #9 Step 1: Verify approval hash & unknown lock, then persist issued attempt BEFORE I/O */

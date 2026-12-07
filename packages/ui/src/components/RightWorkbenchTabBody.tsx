@@ -6,6 +6,7 @@ import type {
   LoomDocSummaryCard,
   LoomOverview,
   PromptAttachment,
+  SearchLocation,
 } from "../../../shared/src/Types.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
@@ -65,7 +66,7 @@ interface RightWorkbenchTabBodyProps {
   onOpenLoom2Doc: (docId: string, title: string, replaceGuideId?: string) => void;
   onOpenLoom2Action: (actionId: string, title: string, replaceGuideId?: string) => void;
   onOpenLoomFile: (relativePath: string, title?: string, replaceGuideId?: string) => void;
-  onOpenFile: (entry: FileEntry, mode?: MarkdownEditorMode, replaceActiveGuide?: boolean, targetLine?: number) => void;
+  onOpenFile: (entry: FileEntry, mode?: MarkdownEditorMode, replaceActiveGuide?: boolean, targetLine?: number, location?: SearchLocation) => void;
   onFileRenamed: (oldPath: string, newPath: string, isDirectory: boolean) => void;
   onFileDeleted: (targetPath: string, isDirectory: boolean) => void;
   onSetTabDirty: (tabId: string, dirty: boolean) => void;
@@ -248,9 +249,9 @@ export function RightWorkbenchTabBody({
               key={tab.id}
               projectRoot={projectRoot}
               active={isTabActive}
-              onOpenFileAtLine={(filePath, line) => {
+              onOpenFileAtLine={(filePath, line, location) => {
                 if (projectRoot && filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
-                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line);
+                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line, location);
                 }
               }}
               onRegisterSendAction={isTabActive ? onRegisterActiveTabSendAction : undefined}
@@ -356,6 +357,7 @@ export function RightWorkbenchTabBody({
               entry={tab.entry}
               initialMode={tab.initialMode}
               initialLine={tab.targetLine}
+              location={tab.location}
               active={visible && activeTabId === tab.id}
               fileChangedSignal={fileChangedSignal}
               fileDrafts={tabDrafts}

@@ -9,6 +9,7 @@ import type {
   OfficePreviewData,
   ProjectRecord,
   SpreadsheetPreviewData,
+  SearchLocation,
 } from "../../../shared/src/Types.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
@@ -37,6 +38,7 @@ interface Props {
   onLocationChange?: (relativePath: string | null, isDirectory?: boolean) => void;
   onNavigationCancelled?: () => void;
   requestedFilePath?: string | null;
+  searchTarget?: { filePath: string; location: SearchLocation } | null;
   onConsumeRequestedFile?: () => void;
   fileChangedSignal?: { filePath: string; seq: number } | null;
   drafts?: CanvasDraftRecord[];
@@ -69,6 +71,7 @@ export function SpaceView({
   onLocationChange,
   onNavigationCancelled,
   requestedFilePath,
+  searchTarget,
   onConsumeRequestedFile,
   fileChangedSignal,
   drafts = [],
@@ -683,6 +686,25 @@ export function SpaceView({
     return items;
   }, [project, currentDir]);
 
+  const selectedFileEntries = useMemo(
+    () => visibleEntries.filter((entry) => !entry.isDirectory && selectedPaths.includes(entry.path)),
+    [visibleEntries, selectedPaths]
+  );
+  const clearSelection = useCallback(() => {
+    setSelectionMode(false);
+    setSelectedPaths([]);
+  }, []);
+  const officeHandlers = useSpaceOfficeHandlers({
+    project,
+    currentDir,
+    selectedFileEntries,
+    refreshFiles,
+    openEntry,
+    setStatusMessage,
+    clearSelection,
+    onOpenFullChat,
+  });
+
   if (!project) {
     return (
       <div className="ext-page">
@@ -711,6 +733,7 @@ export function SpaceView({
         fileContent={fileContent}
         revision={revision}
         initialEditorMode={initialEditorMode}
+        location={searchTarget?.filePath === openFile.path ? searchTarget.location : undefined}
         spreadsheetData={spreadsheetData}
         officeData={officeData}
         mediaZoom={mediaZoom}
@@ -749,25 +772,6 @@ export function SpaceView({
       />
     );
   }
-
-  const selectedFileEntries = useMemo(
-    () => visibleEntries.filter((entry) => !entry.isDirectory && selectedPaths.includes(entry.path)),
-    [visibleEntries, selectedPaths]
-  );
-  const clearSelection = useCallback(() => {
-    setSelectionMode(false);
-    setSelectedPaths([]);
-  }, []);
-  const officeHandlers = useSpaceOfficeHandlers({
-    project,
-    currentDir,
-    selectedFileEntries,
-    refreshFiles,
-    openEntry,
-    setStatusMessage,
-    clearSelection,
-    onOpenFullChat,
-  });
 
   return (
     <>

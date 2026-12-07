@@ -6,8 +6,10 @@ import {
   type LoomConsolidateReport,
   type LoomPhase,
   type LoomSenseDeltaItem,
+  type LoomSourceCheckpoint,
 } from "../../shared/src/LoomTypes.js";
 import type { LoomAvailableDispatchChannel } from "./DispatchRegistry.js";
+import { finishCycle, readCycleReasonContext, readCycleUnits, receiveCycleInputs, type IntakeUnit } from "./FastCycleJournal.js";
 import type { LoomKernel } from "./Kernel.js";
 import {
   executeLoomPrimitive,
@@ -17,7 +19,6 @@ import {
 import {
   collectChatSessionWindowDelta,
   collectWorkspaceFileDeltas,
-  listExternalSources,
 } from "./SenseCollector.js";
 
 // ---------------------------------------------------------------------------
@@ -163,6 +164,10 @@ export function assembleReasonWorkingMemory(params: {
     formatOwnerBlock(kernel),
     "",
     `[块 1 · 受影响文档与推演子图（touchedDocs=${touchedDocIds.length}, inferences=${subgraph.inferences.length}）]`,
+    ...touchedDocIds.flatMap((id) => {
+      const doc = kernel.readDoc(id, "semantic");
+      return doc ? [`- [文档] ${doc.index.title} (docId=${id}): ${doc.semantics.semanticSummary.slice(0, 240)}`] : [];
+    }),
     subgraph.inferences.length > 0
       ? subgraph.inferences
           .map(
@@ -256,198 +261,78 @@ export interface FastCycleReport {
 
 export async function runCoalaFastCycle(input: FastCycleInput): Promise<FastCycleReport> {
   return withSpaceSerialLock(input.kernel.projectId, async () => {
-    const cycleRunId = `fast_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
     const { kernel } = input;
-
-    // -----------------------------------------------------------------------
-    // Stage 0: Pure-Code 0-Token Delta Pre-check (Shared Cursor Dedup!)
-    // -----------------------------------------------------------------------
-    const queuedUnits: Array<{
-      delta: LoomSenseDeltaItem;
-      commitCursor?: () => void;
-    }> = [];
-    const discoveredDerivativePaths = new Set<string>(input.onlyWorkspaceRelativePaths ?? []);
-
-    // 0a. Chat session windows (aggregated by #mStart-mEnd, NEVER per message)
-    for (const sess of input.chatSessions ?? []) {
-      const res = collectChatSessionWindowDelta(kernel, {
-        sessionId: sess.sessionId,
-        sessionTitle: sess.sessionTitle,
-        messages: sess.messages,
+    const units: IntakeUnit[] = [];
+    const cursorOnly: LoomSourceCheckpoint[] = [];
+    const derivativePaths = new Set<string>(input.onlyWorkspaceRelativePaths ?? []);
+    const batchSeen = new Set<string>();
+    const sessions = [...(input.chatSessions ?? [])];
+    // Anchor existing numeric cursors before looking at their copied messages in new branches.
+    const legacySessions = new Set(sessions.filter((s) => /^\d+$/.test(
+      kernel.getIngestCursor(`chat_session:${s.sessionId}`)?.cursorValue ?? ""
+    )).map((s) => s.sessionId));
+    sessions.sort((a, b) => Number(legacySessions.has(b.sessionId)) - Number(legacySessions.has(a.sessionId)));
+    for (const session of sessions) {
+      const found = collectChatSessionWindowDelta(kernel, session, batchSeen);
+      for (const path of found.derivativeFilePaths) derivativePaths.add(path);
+      if (!found.nextCursorValue) continue;
+      const checkpoint = { sourceKey: `chat_session:${session.sessionId}`, cursorValue: found.nextCursorValue };
+      if (found.delta) units.push({ delta: found.delta, checkpoint });
+      else cursorOnly.push(checkpoint);
+    }
+    if (input.triggerSource === "scheduled_fast" || derivativePaths.size) {
+      const files = await collectWorkspaceFileDeltas(kernel, input.projectRoot, {
+        onlyRelativePaths: input.triggerSource === "post_chat" ? [...derivativePaths] : undefined,
       });
-      for (const rel of res.derivativeFilePaths) discoveredDerivativePaths.add(rel);
-      if (res.delta && res.nextCursorValue) {
-        const key = res.delta.sourceKey;
-        const val = res.nextCursorValue;
-        queuedUnits.push({
-          delta: res.delta,
-          commitCursor: () => kernel.setIngestCursor(key, val),
+      for (const file of files) {
+        units.push({
+          delta: file.delta,
+          checkpoint: { sourceKey: file.sourceKey, cursorValue: file.nextCursorValue, contentHash: file.contentHash },
         });
       }
     }
-
-    // 0b. Workspace files (full scan for scheduled_fast; derivative-only scan for post_chat!)
-    const shouldScanFiles =
-      input.triggerSource === "scheduled_fast" || discoveredDerivativePaths.size > 0;
-    if (shouldScanFiles) {
-      const fileDeltas = await collectWorkspaceFileDeltas(kernel, input.projectRoot, {
-        onlyRelativePaths:
-          input.triggerSource === "post_chat" ? [...discoveredDerivativePaths] : undefined,
-      });
-      for (const fd of fileDeltas) {
-        queuedUnits.push({
-          delta: fd.delta,
-          commitCursor: () => kernel.setIngestCursor(fd.sourceKey, fd.mtimeIso, fd.contentHash),
-        });
-      }
-    }
-
-    // 0c. External plugin read-only items (only from enabled per-space external sources)
-    const enabledExtIds = new Set(listExternalSources(kernel).filter((s) => s.enabled).map((s) => s.sourceId));
-    for (const extItem of input.externalPluginItems ?? []) {
-      if (enabledExtIds.size > 0 && !enabledExtIds.has(extItem.channelId) && !enabledExtIds.has(extItem.sourceKey)) {
-        // Still allow if sourceKey matches enabled pluginId or caller explicitly passed opted-in items
-      }
-      queuedUnits.push({ delta: extItem });
-    }
-
-    // Deduplicate against already-ingested mirrors before spending ANY tokens
-    const senseCheck = kernel.senseDelta(queuedUnits.map((u) => u.delta));
-    const unseenLocators = new Set(senseCheck.unseenItems.map((i) => `${i.sourceKey}|${i.isolationKey}`));
-    const unseenUnits = queuedUnits.filter((u) => unseenLocators.has(`${u.delta.sourceKey}|${u.delta.isolationKey}`));
-
-    if (unseenUnits.length === 0 && senseCheck.staleDocIds.length === 0) {
+    for (const delta of input.externalPluginItems ?? []) units.push({ delta });
+    const intake = receiveCycleInputs(kernel, `fast_${randomUUID().replace(/-/g, "").slice(0, 12)}`, units,
+      cursorOnly, kernel.senseDelta().staleDocIds);
+    const cycleRunId = intake.cycleId;
+    if (!intake.active) {
       return {
-        cycleRunId,
-        triggerSource: input.triggerSource,
-        skippedZeroToken: true,
-        stage0DeltaCount: 0,
-        stage1DistillRuns: 0,
-        stage2ReasonRan: false,
-        recordedEvidenceIds: [],
-        touchedDocIds: [],
-        touchedInferenceIds: [],
-        submittedActionIds: [],
-        humanEditConflictNotes: [],
+        cycleRunId, triggerSource: input.triggerSource, skippedZeroToken: true, stage0DeltaCount: 0,
+        stage1DistillRuns: 0, stage2ReasonRan: false, recordedEvidenceIds: [], touchedDocIds: [],
+        touchedInferenceIds: [], submittedActionIds: [], humanEditConflictNotes: [],
       };
     }
 
-    // -----------------------------------------------------------------------
-    // Stage 1: Single-Source Isolated Learning (phase = "distill")
-    // -----------------------------------------------------------------------
-    const recordedEvidenceIds: string[] = [];
-    const touchedDocIds = new Set<string>(senseCheck.staleDocIds);
-    const touchedInferenceIds = new Set<string>();
-    const humanEditConflictNotes: string[] = [];
+    const cycleUnits = readCycleUnits(kernel, cycleRunId);
     let stage1DistillRuns = 0;
-
-    for (const unit of unseenUnits) {
-      const { record: ev, deduplicated } = kernel.recordEvidence({
-        sourceKind: unit.delta.sourceKind,
-        sourceLocator: unit.delta.sourceLocator,
-        channelId: unit.delta.channelId,
-        isolationKey: unit.delta.isolationKey,
-        eventAt: unit.delta.eventAt,
-        actorPrincipal: unit.delta.actorPrincipal ?? null,
-        isOwnerAction: unit.delta.isOwnerAction ?? false,
-        excerpt: unit.delta.excerpt,
-        metadata: unit.delta.metadata,
-      });
-
-      if (deduplicated) {
-        unit.commitCursor?.();
-        continue;
-      }
-
-      recordedEvidenceIds.push(ev.versionId);
-      const { systemPrompt, workingMemoryPrompt } = assembleDistillWorkingMemory({
-        kernel,
-        evidenceVersionId: ev.versionId,
-        delta: unit.delta,
-      });
-
+    for (const unit of cycleUnits) {
+      if (unit.distilled) continue;
+      const [evidence] = kernel.readEvidence([unit.evidence_id]);
+      if (!evidence) throw new Error(`找不到待蒸馏的证据：${unit.evidence_id}`);
+      const delta: LoomSenseDeltaItem = { ...evidence, sourceKey: unit.source_key };
+      const prompts = assembleDistillWorkingMemory({ kernel, evidenceVersionId: unit.evidence_id, delta });
+      const ctx = { phase: "distill" as const, cycleRunId, forcedIsolationKey: delta.isolationKey };
       await input.runner({
-        phase: "distill",
-        cycleRunId,
-        systemPrompt,
-        workingMemoryPrompt,
-        allowedTools: getAllowedToolsForPhase("distill"),
-        forcedIsolationKey: unit.delta.isolationKey,
-        executeTool: (toolName, args) => {
-          const out = executeLoomPrimitive(kernel, toolName, args, {
-            phase: "distill",
-            forcedIsolationKey: unit.delta.isolationKey,
-            cycleRunId,
-          });
-          if (toolName === "loom_upsert_doc" && out && typeof out === "object" && "doc" in out) {
-            const up = out as ReturnType<LoomKernel["upsertDoc"]>;
-            touchedDocIds.add(up.doc.index.docId);
-            for (const c of up.humanEditConflicts) {
-              if (!c.overridden) humanEditConflictNotes.push(c.note);
-            }
-          }
-          if (toolName === "loom_upsert_inference" && out && typeof out === "object" && "inference" in out) {
-            const infOut = out as ReturnType<LoomKernel["upsertInference"]>;
-            touchedInferenceIds.add(infOut.inference.id);
-          }
-          return out;
-        },
+        ...ctx, ...prompts, allowedTools: getAllowedToolsForPhase("distill"),
+        executeTool: (name, args) => executeLoomPrimitive(kernel, name, args, ctx),
       });
-
+      kernel.db.prepare("UPDATE loom_fast_units SET distilled = 1 WHERE project_id = ? AND evidence_id = ?")
+        .run(kernel.projectId, unit.evidence_id);
       stage1DistillRuns++;
-      unit.commitCursor?.();
     }
 
-    // -----------------------------------------------------------------------
-    // Stage 2: Cluster-Scoped Reasoning & Mental Simulation (phase = "reason")
-    // -----------------------------------------------------------------------
-    const submittedActionIds: string[] = [];
-    let stage2ReasonRan = false;
-    const hasSomethingToReason =
-      touchedDocIds.size > 0 || touchedInferenceIds.size > 0 || recordedEvidenceIds.length > 0;
-
-    if (hasSomethingToReason) {
-      const { systemPrompt, workingMemoryPrompt } = assembleReasonWorkingMemory({
-        kernel,
-        touchedDocIds: [...touchedDocIds],
-        touchedInferenceIds: [...touchedInferenceIds],
-        humanEditConflictNotes,
-        availableDispatchChannels: input.availableDispatchChannels,
-        cycleRunId,
-      });
-
-      await input.runner({
-        phase: "reason",
-        cycleRunId,
-        systemPrompt,
-        workingMemoryPrompt,
-        allowedTools: getAllowedToolsForPhase("reason"),
-        executeTool: (toolName, args) => {
-          const out = executeLoomPrimitive(kernel, toolName, args, {
-            phase: "reason",
-            cycleRunId,
-          });
-          if (toolName === "loom_submit_action" && out && typeof out === "object" && "actionId" in out) {
-            submittedActionIds.push(String((out as { actionId: string }).actionId));
-          }
-          return out;
-        },
-      });
-      stage2ReasonRan = true;
-    }
-
+    const prompts = assembleReasonWorkingMemory({
+      kernel, ...readCycleReasonContext(kernel, cycleRunId), availableDispatchChannels: input.availableDispatchChannels, cycleRunId,
+    });
+    const ctx = { phase: "reason" as const, cycleRunId };
+    await input.runner({
+      ...ctx, ...prompts, allowedTools: getAllowedToolsForPhase("reason"),
+      executeTool: (name, args) => executeLoomPrimitive(kernel, name, args, ctx),
+    });
+    const effects = finishCycle(kernel, cycleRunId);
     return {
-      cycleRunId,
-      triggerSource: input.triggerSource,
-      skippedZeroToken: false,
-      stage0DeltaCount: unseenUnits.length,
-      stage1DistillRuns,
-      stage2ReasonRan,
-      recordedEvidenceIds,
-      touchedDocIds: [...touchedDocIds],
-      touchedInferenceIds: [...touchedInferenceIds],
-      submittedActionIds,
-      humanEditConflictNotes,
+      cycleRunId, triggerSource: input.triggerSource, skippedZeroToken: false, stage0DeltaCount: intake.received,
+      stage1DistillRuns, stage2ReasonRan: true, recordedEvidenceIds: cycleUnits.map((unit) => unit.evidence_id), ...effects,
     };
   });
 }

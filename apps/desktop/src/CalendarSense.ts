@@ -24,13 +24,35 @@ function unescapeIcsText(raw: string): string {
     .trim();
 }
 
-function parseIcsDate(raw: string): string | null {
+function zonedIcsInstant(wallTime: string, timeZone: string): string | null {
+  const wallMs = Date.parse(`${wallTime}Z`);
+  if (!Number.isFinite(wallMs)) return null;
+  const formatter = new Intl.DateTimeFormat("en-GB", {
+    timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+  });
+  const offsetAt = (instant: number) => {
+    const parts = Object.fromEntries(formatter.formatToParts(instant).map((p) => [p.type, p.value]));
+    return Date.parse(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}Z`) - instant;
+  };
+  // RFC 5545 uses the first occurrence in a fold and the pre-transition offset in a gap.
+  const margin = 36 * 3600_000;
+  const before = offsetAt(wallMs - margin);
+  const after = offsetAt(wallMs + margin);
+  const candidates = [before, after]
+    .map((offset) => wallMs - offset)
+    .filter((instant) => instant + offsetAt(instant) === wallMs);
+  return new Date(candidates.length ? Math.min(...candidates) : wallMs - before).toISOString();
+}
+
+function parseIcsDate(raw: string, timeZone?: string): string | null {
   const clean = raw.trim();
   // YYYYMMDDTHHMMSSZ or YYYYMMDDTHHMMSS
   const dt = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/.exec(clean);
   if (dt) {
     const [, y, mo, d, h, mi, s, z] = dt;
     const iso = `${y}-${mo}-${d}T${h}:${mi}:${s}${z || ""}`;
+    if (timeZone && !z) return zonedIcsInstant(iso, timeZone);
     const parsed = new Date(iso);
     return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
   }
@@ -85,14 +107,16 @@ export function parseIcsEvents(icsText: string, nowMs = Date.now(), windowHoursB
     if (colon <= 0) continue;
     const keyRaw = trimmed.slice(0, colon);
     const key = keyRaw.split(";")[0].toUpperCase();
+    const tz = /;TZID=(?:"([^"]+)"|([^;]+))/i.exec(keyRaw);
+    const timeZone = tz?.[1] ?? tz?.[2];
     const val = trimmed.slice(colon + 1);
 
     if (key === "UID") current.uid = val.trim();
     else if (key === "SUMMARY") current.summary = unescapeIcsText(val);
-    else if (key === "DTSTART") current.startIso = parseIcsDate(val) ?? undefined;
-    else if (key === "DTEND") current.endIso = parseIcsDate(val) ?? undefined;
+    else if (key === "DTSTART") current.startIso = parseIcsDate(val, timeZone) ?? undefined;
+    else if (key === "DTEND") current.endIso = parseIcsDate(val, timeZone) ?? undefined;
     else if (key === "LOCATION") current.location = unescapeIcsText(val);
-    else if (key === "DESCRIPTION") current.description = unescapeIcsText(val).slice(0, 1200);
+    else if (key === "DESCRIPTION") current.description = unescapeIcsText(val);
     else if (key === "ATTENDEE") {
       const cn = /CN=([^;:]+)/i.exec(keyRaw)?.[1]?.replace(/^"|"$/g, "");
       const mail = val.replace(/^mailto:/i, "").trim();
@@ -101,11 +125,11 @@ export function parseIcsEvents(icsText: string, nowMs = Date.now(), windowHoursB
     }
   }
 
-  return events.sort((a, b) => a.startIso.localeCompare(b.startIso));
+  return events.sort((a, b) => a.startIso.localeCompare(b.startIso) || a.uid.localeCompare(b.uid));
 }
 
 async function readMacOsCalendarEvents(calendarFilter: string): Promise<ParsedCalendarEvent[]> {
-  if (process.platform !== "darwin") return [];
+  if (process.platform !== "darwin") throw new Error("当前系统无法读取 macOS 日历");
   const safeFilter = calendarFilter.trim().replace(/"/g, '\\"');
   const script = [
     'set nowDate to current date',
@@ -115,35 +139,29 @@ async function readMacOsCalendarEvents(calendarFilter: string): Promise<ParsedCa
     'tell application "Calendar"',
     '  repeat with cal in calendars',
     safeFilter ? `    if (name of cal) contains "${safeFilter}" then` : "    if true then",
-    '      try',
-    '        set evs to (every event of cal whose start date >= startDate and start date <= endDate)',
-    '        repeat with ev in evs',
-    '          set s to summary of ev',
-    '          set st to (start date of ev) as «class isot» as string',
-    '          set uidVal to uid of ev',
-    '          set end of outLines to (uidVal & "\t" & st & "\t" & s)',
-    '        end repeat',
-    '      end try',
+    '      set evs to (every event of cal whose start date >= startDate and start date <= endDate)',
+    '      repeat with ev in evs',
+    '        set s to summary of ev',
+    '        set st to (start date of ev) as «class isot» as string',
+    '        set uidVal to uid of ev',
+    '        set end of outLines to (uidVal & "\t" & st & "\t" & s)',
+    '      end repeat',
     '    end if',
     '  end repeat',
     'end tell',
     'set AppleScript\'s text item delimiters to linefeed',
     'return outLines as string',
   ].join("\n");
-  try {
-    const { stdout } = await execFileAsync("osascript", ["-e", script], { timeout: 8_000 });
-    return stdout
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => {
-        const [uid, startRaw, summary] = line.split("\t");
-        const startIso = parseIcsDate(startRaw || "") || new Date().toISOString();
-        return { uid: uid || startIso, summary: summary || "(未命名日程)", startIso, attendees: [] };
-      });
-  } catch {
-    return [];
-  }
+  const { stdout } = await execFileAsync("osascript", ["-e", script], { timeout: 8_000 });
+  return stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [uid, startRaw, summary] = line.split("\t");
+      const startIso = parseIcsDate(startRaw || "") || new Date().toISOString();
+      return { uid: uid || startIso, summary: summary || "(未命名日程)", startIso, attendees: [] };
+    });
 }
 
 export async function collectCalendarFeedEvents(

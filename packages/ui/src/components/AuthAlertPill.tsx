@@ -2,16 +2,18 @@ import React, { useEffect, useState } from "react";
 import { AlertTriangle, ChevronRight } from "lucide-react";
 import type { PluginAuthProbeResult } from "../../../shared/src/Types.js";
 
+type AuthAlertTarget = { kind: "plugins"; pluginKey: string } | { kind: "loom_connectors" };
+
 interface AuthAlertItem {
   id: string;
   label: string;
-  target: "plugins" | "loom_connectors";
+  target: AuthAlertTarget;
 }
 
 interface AuthAlertPillProps {
   refreshSignal?: number;
   pluginAuthProbes?: Record<string, PluginAuthProbeResult>;
-  onOpenTarget: (target: "plugins" | "loom_connectors") => void;
+  onOpenTarget: (target: AuthAlertTarget) => void;
 }
 
 export function AuthAlertPill({ refreshSignal = 0, pluginAuthProbes, onOpenTarget }: AuthAlertPillProps) {
@@ -26,7 +28,7 @@ export function AuthAlertPill({ refreshSignal = 0, pluginAuthProbes, onOpenTarge
         const next: AuthAlertItem[] = [];
         for (const mail of mails) {
           if (mail.enabled && mail.lastError) {
-            next.push({ id: `mail:${mail.id}`, label: mail.name || mail.email, target: "loom_connectors" });
+            next.push({ id: `mail:${mail.id}`, label: mail.name || mail.email, target: { kind: "loom_connectors" } });
           }
         }
         setMailAlerts(next);
@@ -44,7 +46,7 @@ export function AuthAlertPill({ refreshSignal = 0, pluginAuthProbes, onOpenTarge
     .map((probe) => ({
       id: `plugin:${probe.pluginKey}`,
       label: probe.pluginKey.replace(/^(?:mcp:|plugin:)/, ""),
-      target: "plugins" as const,
+      target: { kind: "plugins", pluginKey: probe.pluginKey },
     }));
 
   const alerts = [...mailAlerts, ...pluginAlerts];

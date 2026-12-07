@@ -20,6 +20,8 @@ import type {
   ScheduledTaskRecord,
 } from "../../../packages/shared/src/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
+import { openOfficeWriteApproval, OFFICE_TOOL_NAMES } from "../../../packages/workspace-mcp/src/OfficeWriteApproval.js";
+import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
 import { nativeMcpHeaderKey } from "./MarketplaceActions.js";
 import {
   closeLiveSession,
@@ -154,13 +156,17 @@ export async function buildMcpServersForSession(
   loomDir?: string,
   task?: ScheduledTaskRecord,
   configuredServers?: McpServerConfig[],
-  loomPhaseConfig?: { phase: "chat_read" | "distill" | "reason" | "consolidate"; isolationKey?: string; cycleRunId?: string }
+  loomPhaseConfig?: { phase: "chat_read" | "distill" | "reason" | "consolidate"; isolationKey?: string; cycleRunId?: string },
+  officeApprovalEndpoint?: string
 ): Promise<acp.McpServer[]> {
   const useSingleSpaceLoom = Boolean(loomPhaseConfig && project.id);
+  const taskOfficeWrites = Boolean(task?.permissions.nativeAgent && task.permissions.projectWrites && !task.dingtalk && !loomPhaseConfig);
   const workspaceEnv = [
     { name: "ELECTRON_RUN_AS_NODE", value: "1" },
     { name: "VELOOM_WORKSPACE_NAME", value: project.name },
     { name: "VELOOM_PROJECT_ROOT", value: project.path },
+    { name: "VELOOM_OFFICE_WRITE_MODE", value: taskOfficeWrites ? "task" : officeApprovalEndpoint && !task ? "interactive" : "disabled" },
+    { name: "VELOOM_OFFICE_APPROVAL_SOCKET", value: officeApprovalEndpoint ?? "" },
     { name: "VELOOM_CANVAS_STATE_FILE", value: task ? "" : projectCanvasFile(rt.canvasRuntimeDir, project.path) },
     { name: "VELOOM_DRAFTS_DIR", value: task ? "" : rt.draftsDir },
     { name: "VELOOM_MCP_STATE_FILE", value: "" },
@@ -172,7 +178,7 @@ export async function buildMcpServersForSession(
     { name: "VELOOM_LOOM_ISOLATION_KEY", value: loomPhaseConfig?.isolationKey ?? "" },
     { name: "VELOOM_LOOM_CYCLE_ID", value: loomPhaseConfig?.cycleRunId ?? "" },
   ];
-  const servers: acp.McpServer[] = !task || loomDir || useSingleSpaceLoom
+  const servers: acp.McpServer[] = !task || loomDir || useSingleSpaceLoom || taskOfficeWrites
     ? [{ name: task ? `veloom-ws-${randomUUID().slice(0, 12)}` : "veloom-workspace", command: process.execPath, args: [rt.workspaceMcpScript], env: workspaceEnv }]
     : [];
   // Scheduled sessions receive the desktop-mediated connector separately.
@@ -310,12 +316,14 @@ export async function ensureLiveSession(
     emitStage(rt, sessionId, entry, "connecting", `正在启动 ${provider.label} 引擎…`);
   }
 
+  const officeGuard = createScheduledAcpRelayGuard(sess.providerId);
   const client = new AcpGatewaySession({
     command: provider.launchCommand,
     args: provider.launchArgs,
     cwd: project.path,
     env: await engineSpawnEnv(rt, provider),
-    onEvent: (ev) => {
+    onEvent: (ev, update) => {
+      if (update) officeGuard.observe(update);
       if (ev.type === "config_option_update") {
         entry.configState = extractProviderConfigState(entry.providerId, ev.configOptions);
         rt.providerConfigCache.set(entry.providerId, entry.configState);
@@ -391,6 +399,10 @@ export async function ensureLiveSession(
     onPermission: async (params) => {
       const policy = await rt.configStore.getPermissionPolicy();
       if (!entry.inTurn || rt.activeTurns.get(sessionId)?.signal.aborted) return { outcome: { outcome: "cancelled" } };
+      if (params._meta?.is_mcp_tool_approval === true) {
+        const delegated = officeGuard.permission(params);
+        if (delegated?.outcome.outcome === "selected") return delegated;
+      }
       const permKey = getPermissionKey(params);
       const allowOpt = pickAllowOption(params.options);
 
@@ -467,6 +479,17 @@ export async function ensureLiveSession(
     if (emitStartupStages) {
       emitStage(rt, sessionId, entry, "creating_session", "正在建立 ACP 会话与挂载 MCP…");
     }
+    const approval = await openOfficeWriteApproval(async (target, disconnected) => {
+      const turn = rt.activeTurns.get(sessionId);
+      if (!turn || !entry.inTurn || turn.signal.aborted) return false;
+      const path = await resolveProjectPath(project.path, target, true);
+      const signal = AbortSignal.any([turn.signal, disconnected]);
+      return requestDirectPermission(rt, sessionId, {
+        kind: "edit", title: "生成 Office 文件", summary: relative(project.path, path),
+        permKey: `edit::office::${path}`,
+      }, signal);
+    });
+    entry.closeOfficeApproval = approval.close;
     // M7-2: Interactive chat exposes phase='chat_read' ONLY when per-session「脉络引用」is enabled!
     const mcpServers = await buildMcpServersForSession(
       rt,
@@ -474,7 +497,8 @@ export async function ensureLiveSession(
       undefined,
       undefined,
       configuredServers,
-      wantLoomRef ? { phase: "chat_read" } : undefined
+      wantLoomRef ? { phase: "chat_read" } : undefined,
+      approval.endpoint
     );
     const installedSkills = await rt.configStore.listSkills(project.path);
     const additionalDirectories = [...new Set(installedSkills.map((skill) => dirname(skill.path)))];
@@ -483,6 +507,7 @@ export async function ensureLiveSession(
       mcpServers,
       additionalDirectories,
     });
+    officeGuard.bind(created.sessionId, "veloom-workspace", OFFICE_TOOL_NAMES);
     entry.configState = extractProviderConfigState(sess.providerId, created.configOptions);
 
     // Sync persisted model & thinking level into the newly launched ACP session
@@ -514,7 +539,7 @@ export async function ensureLiveSession(
     sendEvent(rt, { type: "config_updated", sessionId, config: entry.configState });
     return entry;
   } catch (error) {
-    await client.close();
+    await Promise.all([client.close(), entry.closeOfficeApproval?.()]);
     throw error;
   }
 }

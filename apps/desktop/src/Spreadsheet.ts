@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import ExcelJS from "exceljs";
-import type { SpreadsheetPreviewData, SpreadsheetSheetPreview } from "../../../packages/shared/src/Types.js";
+import type { SpreadsheetPreviewData, SpreadsheetSearchLocation, SpreadsheetSheetPreview } from "../../../packages/shared/src/Types.js";
 
 const MAX_ROWS = 200;
 const MAX_COLS = 40;
@@ -83,58 +83,71 @@ function formatExcelCell(cell: ExcelJS.Cell): string {
   }
 }
 
-export async function readSpreadsheetPreview(filePath: string): Promise<SpreadsheetPreviewData> {
-  const ext = extname(filePath).toLowerCase();
+async function readDelimitedSheet(filePath: string, ext: string) {
+  const rows = parseDelimitedRows(await readFile(filePath, "utf8"), ext === ".tsv" ? "\t" : ",");
+  return { name: ext === ".tsv" ? "TSV" : "CSV", rows };
+}
 
-  if (ext === ".csv" || ext === ".tsv") {
-    const raw = await readFile(filePath, "utf8");
-    const parsed = parseDelimitedRows(raw, ext === ".tsv" ? "\t" : ",");
-    const totalRows = parsed.length;
-    const totalCols = parsed.reduce((max, r) => Math.max(max, r.length), 0);
-    const truncated = totalRows > MAX_ROWS || totalCols > MAX_COLS;
-    const sliced = parsed.slice(0, MAX_ROWS).map((r) => {
-      const cols = Math.min(totalCols, MAX_COLS);
-      const out = r.slice(0, cols);
-      while (out.length < cols) out.push("");
-      return out;
-    });
-    return {
-      sheets: [{ name: ext === ".tsv" ? "TSV" : "CSV", rows: sliced, totalRows, totalCols }],
-      truncated,
-    };
-  }
-
+async function readWorkbook(filePath: string) {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.readFile(filePath);
+  return workbook;
+}
+
+export async function readSpreadsheetCells(filePath: string) {
+  const ext = extname(filePath).toLowerCase();
+  const cells: { text: string; location: SpreadsheetSearchLocation }[] = [];
+  const add = (sheet: string, row: number, column: number, text: string) => {
+    if (text) cells.push({ text, location: { kind: "spreadsheet", sheet, row, column } });
+  };
+  if (ext === ".csv" || ext === ".tsv") {
+    const sheet = await readDelimitedSheet(filePath, ext);
+    sheet.rows.forEach((row, r) => row.forEach((cell, c) => add(sheet.name, r + 1, c + 1, cell)));
+  } else {
+    const workbook = await readWorkbook(filePath);
+    for (const sheet of workbook.worksheets) {
+      sheet.eachRow((row, r) => row.eachCell((cell, c) => {
+        if (!cell.isMerged || cell.master === cell) add(sheet.name, r, c, formatExcelCell(cell));
+      }));
+    }
+  }
+  return cells;
+}
+
+export async function readSpreadsheetPreview(
+  filePath: string,
+  target?: SpreadsheetSearchLocation
+): Promise<SpreadsheetPreviewData> {
+  const ext = extname(filePath).toLowerCase();
   const sheets: SpreadsheetSheetPreview[] = [];
   let truncated = false;
 
-  for (const ws of workbook.worksheets) {
-    const totalRows = ws.rowCount;
-    const totalCols = ws.columnCount;
-    if (totalRows > MAX_ROWS || totalCols > MAX_COLS) truncated = true;
-
-    const rowLimit = Math.min(totalRows, MAX_ROWS);
-    const colLimit = Math.min(totalCols, MAX_COLS);
+  function preview(name: string, totalRows: number, totalCols: number, getCell: (row: number, col: number) => string) {
+    const focus = target?.sheet === name ? target : undefined;
+    const offset = (size: number, limit: number, index = 1) =>
+      Number.isSafeInteger(index) && index > limit ? Math.min(Math.max(0, size - limit), index - Math.ceil(limit / 2)) : 0;
+    const rowOffset = offset(totalRows, MAX_ROWS, focus?.row);
+    const columnOffset = offset(totalCols, MAX_COLS, focus?.column);
     const rows: string[][] = [];
-
-    for (let r = 1; r <= rowLimit; r += 1) {
-      const wsRow = ws.getRow(r);
+    for (let r = rowOffset; r < Math.min(totalRows, rowOffset + MAX_ROWS); r++) {
       const cells: string[] = [];
-      for (let c = 1; c <= colLimit; c += 1) {
-        cells.push(formatExcelCell(wsRow.getCell(c)));
-      }
+      for (let c = columnOffset; c < Math.min(totalCols, columnOffset + MAX_COLS); c++) cells.push(getCell(r, c));
       rows.push(cells);
     }
-
-    sheets.push({
-      name: ws.name,
-      rows,
-      totalRows,
-      totalCols,
-    });
+    sheets.push({ name, rows, totalRows, totalCols, rowOffset, columnOffset });
+    if (totalRows > MAX_ROWS || totalCols > MAX_COLS) truncated = true;
   }
 
+  if (ext === ".csv" || ext === ".tsv") {
+    const sheet = await readDelimitedSheet(filePath, ext);
+    const width = sheet.rows.reduce((max, row) => Math.max(max, row.length), 0);
+    preview(sheet.name, sheet.rows.length, width, (r, c) => sheet.rows[r][c] ?? "");
+  } else {
+    const workbook = await readWorkbook(filePath);
+    for (const sheet of workbook.worksheets) {
+      preview(sheet.name, sheet.rowCount, sheet.columnCount, (r, c) => formatExcelCell(sheet.getCell(r + 1, c + 1)));
+    }
+  }
   return { sheets, truncated };
 }
 

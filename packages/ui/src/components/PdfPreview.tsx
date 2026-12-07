@@ -1,3 +1,5 @@
+import { useEffectEvent } from "react";
+import type { SearchLocation } from "../../../shared/src/Types.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -51,6 +53,7 @@ interface Props {
   fileName?: string;
   filePath?: string;
   pdfBase64: string;
+  location?: Extract<SearchLocation, { kind: "pdf" }>;
   compact?: boolean;
   onBack?: () => void;
   backLabel?: string;
@@ -151,6 +154,7 @@ export function PdfPreview({
   fileName,
   filePath,
   pdfBase64,
+  location,
   compact = false,
   onBack,
   backLabel = "返回文件列表",
@@ -192,6 +196,7 @@ export function PdfPreview({
     setPageInput(String(pageNumber));
   }, [pageNumber]);
 
+  const notifyAnchor = useEffectEvent(onAnchorChange);
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -201,7 +206,7 @@ export function PdfPreview({
     setSearchHits([]);
     setActiveHitIdx(0);
     pageTextCacheRef.current.clear();
-    onAnchorChange(null);
+    notifyAnchor(null);
 
     const bytes = base64ToUint8Array(pdfBase64);
     const loadingTask = pdfjsLib.getDocument({ data: bytes });
@@ -228,7 +233,11 @@ export function PdfPreview({
       cancelled = true;
       void loadingTask.destroy();
     };
-  }, [pdfBase64, onAnchorChange]);
+  }, [pdfBase64]);
+
+  useEffect(() => {
+    if (pdfDoc && location) setPageNumber(Math.min(pdfDoc.numPages, Math.max(1, location.page)));
+  }, [pdfDoc, location]);
 
   useEffect(() => {
     if (!pdfDoc) return;

@@ -350,6 +350,7 @@ export function useMarkdownSourceOps({
     insertSnippet,
     handleSourceImageUpload,
     jumpToHeading,
+    jumpToOffset,
     jumpMatch,
     handleReplaceCurrent,
     handleReplaceAll,

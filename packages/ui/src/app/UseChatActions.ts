@@ -5,6 +5,7 @@ import type {
   CanvasDraftRecord,
   FileEntry,
   GlobalSearchItem,
+  SearchLocation,
   MessageRecord,
   PermissionRequestPayload,
   ProjectRecord,
@@ -91,7 +92,7 @@ export interface UseChatActionsParams {
   setRequestedFilePath: React.Dispatch<React.SetStateAction<string | null>>;
   setNavTab: (tab: AppNavTab) => void;
   recordVisit: () => void;
-  openSpaceFile: (filePath: string) => void;
+  openSpaceFile: (filePath: string, location?: SearchLocation) => void;
   handleSelectLoomFile: (relPath: string) => Promise<void>;
   setLoomSelectedDocId: React.Dispatch<React.SetStateAction<string | null>>;
   setLoomHighlightedAnchorId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -672,7 +673,7 @@ export function useChatActions(params: UseChatActionsParams) {
       return;
     }
     if (item.kind === "file" && item.path) {
-      openSpaceFile(item.path);
+      openSpaceFile(item.path, item.location);
       return;
     }
     if (item.kind === "loom_note") {

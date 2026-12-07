@@ -1,16 +1,11 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
-import { app, dialog, ipcMain } from "electron";
-import { generateDocxBuffer } from "../../../packages/shared/src/OfficeDeliverables.js";
-import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
-import {
-  appendRuntimeDiagnostic,
-  buildSanitizedDiagnosticsMarkdown,
-  exportSanitizedBackupBuffer,
-  restoreSanitizedBackupBuffer,
-} from "./BackupDiagnostics.js";
+import { writeFile } from "node:fs/promises";
+import { join, relative, resolve } from "node:path";
+import { dialog, ipcMain } from "electron";
+import { generateChatWord } from "./ChatWordExport.js";
+import { createUniqueProjectFile, resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
+import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
+import { registerBackupIpc } from "./BackupIpc.js";
 import { saveImageAssetToProject } from "./DocumentPromptCompiler.js";
-import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { assertInsideProject, type MainRuntime, notifyLoom2Updated } from "./MainRuntime.js";
 
 function safeDocTitle(raw: string, fallback = "对话记录"): string {
@@ -38,42 +33,17 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
       const project = rt.db.getProject(sess.projectId);
       const messages = rt.db.listMessages(params.sessionId);
 
-      let title = sess.title || "对话记录";
-      let markdown = "";
-
-      if (params.messageId) {
-        const msg = messages.find((m) => m.id === params.messageId);
-        if (!msg) return { ok: false, error: "未找到目标消息" };
-        const heading = msg.content
-          .split(/\r?\n/)
-          .map((l) => l.replace(/^#+\s*/, "").trim())
-          .find(Boolean);
-        title = heading || title;
-        markdown = msg.content.trim();
-      } else {
-        const lines: string[] = [];
-        for (const msg of messages) {
-          const roleName = msg.role === "user" ? "用户" : msg.role === "assistant" ? "AI 助手" : "上下文摘要";
-          const ts = new Date(msg.createdAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
-          lines.push(`## ${roleName}（${ts}）`, "", msg.content.trim() || "（无文本内容）", "");
-        }
-        markdown = lines.join("\n");
-      }
-
-      const buf = await generateDocxBuffer({
-        title,
-        subtitle: `导出自 Veloom · ${project?.name ?? "本地工作区"}`,
-        includeCover: true,
-        markdown,
-      });
+      const selected = params.messageId ? messages.filter((m) => m.id === params.messageId) : messages;
+      if (params.messageId && !selected.length) return { ok: false, error: "未找到目标消息" };
+      const heading = params.messageId && selected[0].content.split(/\r?\n/)
+        .map((line) => line.replace(/^#+\s*/, "").trim()).find(Boolean);
+      const title = heading || sess.title || "对话记录";
+      const buf = await generateChatWord(rt, project, selected, title, !params.messageId);
       const defaultName = `${safeDocTitle(title)}.docx`;
 
       if (params.saveToSpace && project) {
         try {
-          const archiveDir = await assertInsideProject(rt, join(project.path, "对话归档"), project.path, true);
-          await mkdir(archiveDir, { recursive: true });
-          const targetPath = join(archiveDir, defaultName);
-          await writeFile(targetPath, buf);
+          const targetPath = await createUniqueProjectFile(project.path, join("对话归档", defaultName), buf);
           return { ok: true, savedPath: targetPath, relativePath: relative(project.path, targetPath) };
         } catch (err) {
           return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -104,14 +74,19 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
         image?: { fileName: string; mimeType: string; dataBase64: string } | null;
       }
     ) => {
-      const safeRoot = await resolveProjectPath(params.projectRoot, params.projectRoot);
+      const project = params.projectId
+        ? rt.db.getProject(params.projectId)
+        : rt.db.listProjects().find((item) => resolve(item.path) === resolve(params.projectRoot));
+      if (!project || resolve(project.path) !== resolve(params.projectRoot)) {
+        throw new Error("速记目标与已登记的项目目录不符");
+      }
+      const safeRoot = await resolveProjectPath(project.path, project.path);
       const now = new Date();
       const pad = (n: number) => String(n).padStart(2, "0");
       const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
       const slug = safeDocTitle(params.title || params.text?.split(/\r?\n/)[0] || "速记", "速记").slice(0, 28);
       const relPath = `_inbox/capture-${stamp}-${slug}.md`;
       const absPath = await resolveProjectPath(safeRoot, relPath, true);
-      await mkdir(join(safeRoot, "_inbox"), { recursive: true });
 
       let imageMarkdown = "";
       if (params.image?.dataBase64) {
@@ -135,82 +110,11 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
         ...(params.text?.trim() ? [params.text.trim(), ""] : []),
         ...(imageMarkdown ? [imageMarkdown] : []),
       ];
-      await writeFile(absPath, lines.join("\n"), "utf8");
-      if (params.projectId) notifyLoom2Updated(rt, params.projectId, "quick_capture");
-      return { ok: true, path: absPath, relativePath: relative(safeRoot, absPath) };
+      const savedPath = await createUniqueProjectFile(safeRoot, relPath, lines.join("\n"));
+      notifyLoom2Updated(rt, project.id, "quick_capture");
+      return { ok: true, path: savedPath, relativePath: relative(safeRoot, savedPath) };
     }
   );
 
-  ipcMain.handle("veloom:settings:exportBackup", async () => {
-    const stamp = new Date().toISOString().slice(0, 10);
-    const picked = await dialog.showSaveDialog({
-      title: "导出脱敏配置与脉络备份 (.zip)",
-      defaultPath: `veloom-backup-${stamp}.zip`,
-      filters: [{ name: "Veloom 脱敏备份包", extensions: ["zip"] }],
-    });
-    if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
-    const { buffer, fileCount } = await exportSanitizedBackupBuffer({ dataDir: rt.dataDir });
-    await writeFile(picked.filePath, buffer);
-    appendRuntimeDiagnostic("info", "backup", `Exported sanitized backup (${fileCount} files)`);
-    return { ok: true, savedPath: picked.filePath, fileCount };
-  });
-
-  ipcMain.handle("veloom:settings:restoreBackup", async () => {
-    const picked = await dialog.showOpenDialog({
-      title: "选择 Veloom 脱敏备份包 (.zip)",
-      properties: ["openFile"],
-      filters: [{ name: "Veloom 备份包", extensions: ["zip"] }],
-    });
-    if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
-    const buf = await readFile(picked.filePaths[0]);
-    const res = await restoreSanitizedBackupBuffer({ zipBuffer: buf, dataDir: rt.dataDir });
-    if (res.ok) {
-      rt.cachedPreferences = await rt.configStore.getAppPreferences();
-      appendRuntimeDiagnostic("info", "backup", `Restored backup (${res.restoredFiles} files)`);
-    }
-    return res;
-  });
-
-  ipcMain.handle("veloom:settings:exportDiagnostics", async () => {
-    const stamp = new Date().toISOString().slice(0, 10);
-    const picked = await dialog.showSaveDialog({
-      title: "导出脱敏诊断报告",
-      defaultPath: `veloom-diagnostics-${stamp}.md`,
-      filters: [{ name: "Markdown 报告", extensions: ["md"] }],
-    });
-    if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
-
-    const [acpProviders, apiProfiles, mcpServers, mailAccounts] = await Promise.all([
-      detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true, includeAuthStatus: false }).catch(() => []),
-      rt.configStore.listApiProfiles().catch(() => []),
-      rt.configStore.listMcpServers().catch(() => []),
-      rt.configStore.listMailAccounts().catch(() => []),
-    ]);
-
-    const report = buildSanitizedDiagnosticsMarkdown({
-      appVersion: app.getVersion(),
-      platform: `${process.platform}-${process.arch}`,
-      nodeVersion: process.version,
-      keychainEncrypted: rt.configStore.isKeychainEncryptionActive(),
-      providersSummary: [
-        ...acpProviders.map((p) => ({ id: p.id, ready: p.ready, detail: p.authDetail || p.authStatus || undefined })),
-        ...apiProfiles.map((p) => ({ id: `api:${p.id}`, ready: p.enabled && Boolean(p.defaultModel), detail: p.protocol })),
-      ],
-      mcpSummary: mcpServers.map((m) => ({
-        name: m.name,
-        enabled: m.enabled,
-        transport: m.transport,
-        hasAuth: Boolean(m.hasAuthToken || m.hasOAuthToken),
-      })),
-      mailSummary: mailAccounts.map((m) => ({
-        name: m.name,
-        enabled: m.enabled,
-        hasPassword: m.hasPassword,
-        lastError: m.lastError,
-      })),
-      projectCount: rt.db.listProjects().length,
-    });
-    await writeFile(picked.filePath, report, "utf8");
-    return { ok: true, savedPath: picked.filePath };
-  });
+  registerBackupIpc(rt);
 }

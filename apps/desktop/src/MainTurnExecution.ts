@@ -4,7 +4,6 @@ import {
   extractApiProfileId,
   isApiProviderId,
   runApiTurn,
-  type ApiChatTurnMessage,
 } from "../../../packages/acp-gateway/src/Index.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
 import { applyStreamEventToBlocks, extractLegacySummaryFromBlocks } from "../../../packages/shared/src/Timeline.js";
@@ -14,6 +13,7 @@ import type {
   StreamEvent,
   TimelineBlock,
 } from "../../../packages/shared/src/Types.js";
+import { buildApiChatHistory, restoreChatImageAttachments } from "./ChatImageHistory.js";
 import type { MessageInput } from "./Database.js";
 import { ensureLiveSession, requestDirectPermission } from "./MainAcpSession.js";
 import {
@@ -26,6 +26,7 @@ import {
   snapshotProjectFiles,
 } from "./MainPromptBuilder.js";
 import {
+  assertInsideProject,
   clearTurnPermissions,
   closeLiveSession,
   electronFetch,
@@ -84,8 +85,10 @@ async function executeReservedChatTurn(
   retry?: RetryTurn
 ): Promise<{ ok: boolean; error?: string }> {
   const trimmed = text.trim();
-  const safeAttachments = Array.isArray(attachments) ? attachments : [];
-  if (!trimmed && safeAttachments.length === 0) {
+  const supplied = retry
+    ? rt.db.getMessageAttachmentsForPrompt(retry.messages[retry.fromIndex])
+    : Array.isArray(attachments) ? attachments : [];
+  if (!trimmed && !supplied.length) {
     return { ok: false, error: "消息不能为空" };
   }
   const sess = rt.db.getSession(sessionId);
@@ -97,12 +100,12 @@ async function executeReservedChatTurn(
     rt.autoTitleEligibleSessions.add(sessionId);
   }
 
-  const storedAttachments: PromptAttachment[] = safeAttachments.map((att) => {
-    if (att.kind === "image" && att.dataBase64 && att.dataBase64.length > 1_600_000) {
-      return { ...att, dataBase64: undefined };
-    }
-    return att;
-  });
+  const imageAccess = {
+    projectRoot: project.path,
+    authorizedLocalPaths: rt.authorizedChatLocalPaths,
+    assertInsideProject: (path: string, root: string) => assertInsideProject(rt, path, root),
+  };
+  const safeAttachments = await restoreChatImageAttachments(supplied, imageAccess);
   const fallbackTitle =
     trimmed ||
     safeAttachments
@@ -114,7 +117,7 @@ async function executeReservedChatTurn(
     sessionId,
     role: "user",
     content: trimmed,
-    attachments: storedAttachments.length > 0 ? storedAttachments : undefined,
+    attachments: safeAttachments.length > 0 ? safeAttachments : undefined,
     providerId: sess.providerId,
   };
   if (!retry) {
@@ -138,23 +141,23 @@ async function executeReservedChatTurn(
   const turnStartedAt = Date.now();
   sendEvent(rt, { type: "turn_started", sessionId, providerId: sess.providerId, startedAt: turnStartedAt });
 
+  const profileId = isApiProviderId(sess.providerId) ? extractApiProfileId(sess.providerId) : null;
+  const profile = profileId === null
+    ? null
+    : (await rt.configStore.listApiProfiles()).find((item) => item.id === profileId && item.enabled);
+  if (profileId !== null && !profile) {
+    const err = `未找到已启用的 API 模型配置「${profileId}」，请到设置 → 模型与引擎中检查。`;
+    sendEvent(rt, { type: "turn_error", sessionId, error: err });
+    return { ok: false, error: err };
+  }
+
   const activeLinkedPlanId =
     sess.linkedActionId && beginLinkedPlanTurn(rt, project.id, sess.linkedActionId, sessionId)
       ? sess.linkedActionId
       : null;
   const planBeforeFiles = activeLinkedPlanId ? await snapshotProjectFiles(project.path) : null;
 
-  // Direct LLM API provider execution path
-  if (isApiProviderId(sess.providerId)) {
-    const profileId = extractApiProfileId(sess.providerId);
-    const profiles = await rt.configStore.listApiProfiles();
-    const profile = profiles.find((p) => p.id === profileId && p.enabled);
-    if (!profile) {
-      const err = `未找到已启用的 API 模型配置「${profileId}」，请到设置 → 模型与引擎中检查。`;
-      sendEvent(rt, { type: "turn_error", sessionId, error: err });
-      return { ok: false, error: err };
-    }
-
+  if (profile) {
     let blocks: TimelineBlock[] = [];
     let disposeToolset: (() => Promise<void>) | null = null;
     let tokensReported = false;
@@ -212,13 +215,7 @@ async function executeReservedChatTurn(
       ];
       if (skillContext.prompt) systemParts.push(skillContext.prompt);
 
-      const priorMsgs = prior.slice(-18);
-
-      const history: ApiChatTurnMessage[] = priorMsgs.map((m) => ({
-        role: m.role === "assistant" ? "assistant" : "user",
-        content: m.role === "system" ? `<veloom_compacted_history>\n${m.content}\n</veloom_compacted_history>` : m.content || "",
-      }));
-
+      const history = await buildApiChatHistory(prior, (msg) => rt.db.getMessageAttachmentsForPrompt(msg), imageAccess);
       const promptBlocks = await buildPromptBlocks(rt, {
         text: trimmed,
         attachments: safeAttachments,
@@ -329,7 +326,7 @@ async function executeReservedChatTurn(
           sessionTitle: sess.title || "未命名对话",
           loomReferenceEnabled: true,
           messages: allMsgs.map((m, idx) => ({
-            id: m.id,
+            id: m.originMessageId ?? m.id,
             role: m.role,
             content: m.content,
             createdAt: m.createdAt,
@@ -457,7 +454,7 @@ async function executeReservedChatTurn(
         sessionTitle: sess.title || "未命名对话",
         loomReferenceEnabled: true,
         messages: allMsgs.map((m, idx) => ({
-          id: m.id,
+          id: m.originMessageId ?? m.id,
           role: m.role,
           content: m.content,
           createdAt: m.createdAt,

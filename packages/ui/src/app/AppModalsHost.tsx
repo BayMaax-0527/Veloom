@@ -30,6 +30,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
     previewMessageImage,
     setPreviewMessageImage,
     setInput,
+    setAttachments,
   } = app;
 
   return (
@@ -69,7 +70,8 @@ export function AppModalsHost({ app }: { app: AppState }) {
             nav.openSpaceFile(`${activeProject.path.replace(/\/$/, "")}/${relPath}`);
           }
         }}
-        onSendToChat={(capturedText) => {
+        onSendToChat={(capturedText, attachment) => {
+          if (attachment) setAttachments((prev) => [...prev, attachment]);
           setInput((prev) => [prev.trimEnd(), capturedText].filter(Boolean).join("\n\n"));
           nav.setNavTab("chat");
         }}

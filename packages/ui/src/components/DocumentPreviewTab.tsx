@@ -28,6 +28,7 @@ import type {
   FileEntry,
   OfficePreviewData,
   SpreadsheetPreviewData,
+  SearchLocation,
 } from "../../../shared/src/Types.js";
 import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
@@ -42,6 +43,7 @@ interface DocumentPreviewTabProps {
   entry: FileEntry;
   initialMode?: MarkdownEditorMode;
   initialLine?: number;
+  location?: SearchLocation;
   active: boolean;
   fileChangedSignal?: { filePath: string; seq: number } | null;
   onDirtyChange?: (dirty: boolean) => void;
@@ -97,6 +99,7 @@ function DocumentPreviewFile({
   entry,
   initialMode = "preview",
   initialLine,
+  location,
   active,
   fileChangedSignal,
   onDirtyChange,
@@ -433,6 +436,7 @@ function DocumentPreviewFile({
           <div className="dp-placeholder">读取失败：{errorText}</div>
         ) : isMap ? (
           <MindMapCanvas
+            searchLocation={location?.kind === "mindmap" ? location : undefined}
             filePath={entry.path}
             relativePath={entry.relativePath}
             fileName={entry.name}
@@ -486,6 +490,9 @@ function DocumentPreviewFile({
           <SpreadsheetPreview
             relativePath={entry.relativePath}
             data={spreadsheetData}
+            target={location?.kind === "spreadsheet" ? location : undefined}
+            filePath={entry.path}
+            projectRoot={projectRoot}
             onRangeSelected={handleSheetRange}
             onAskAiForRange={onAskAiForSelection}
           />
@@ -495,6 +502,7 @@ function DocumentPreviewFile({
             fileName={entry.name}
             filePath={entry.path}
             data={officeData}
+            location={location}
             compact
             fileActions={fileActions}
             onAnchorChange={handleOfficeAnchor}
@@ -525,6 +533,7 @@ function DocumentPreviewFile({
           </div>
         ) : isMarkdownDoc ? (
           <MarkdownEditor
+            lineLocation={location?.kind === "line" ? location : undefined}
             key={entry.path}
             value={content}
             documentTitle={entry.name}
@@ -604,7 +613,8 @@ function DocumentPreviewFile({
             ext={entry.ext}
             compact
             initialMode={initialMode === "edit" || initialMode === "split" ? "edit" : "preview"}
-            initialLine={initialLine}
+            initialLine={location?.kind === "line" ? location.line : initialLine}
+            lineLocation={location?.kind === "line" ? location : undefined}
             fileActions={fileActions}
             aiDrafts={fileDrafts}
             onAcceptAiDraft={async (aiDraft, nextContent) => {

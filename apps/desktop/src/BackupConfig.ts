@@ -1,0 +1,144 @@
+import { createHash } from "node:crypto";
+
+export const backupConfigFiles = new Set([
+  "preferences.json", "permission-policy.json", "plugin-marketplaces.json", "mcp.json",
+  "api-providers.json", "mail-accounts.json", "calendar-feeds.json", "looms.json",
+]);
+
+type Fields = Record<string, unknown>;
+
+function fields(value: unknown): Fields {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("备份中的配置格式错误");
+  return value as Fields;
+}
+
+export function redactSensitiveText(input: string): string {
+  return input
+    .replace(/(Bearer\s+)[A-Za-z0-9._\-~+/=]{8,}/gi, "$1[REDACTED]")
+    .replace(/\b(sk-[A-Za-z0-9_\-]{10,}|AIza[0-9A-Za-z\-_]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{12,})\b/g, "[REDACTED_KEY]")
+    .replace(/enc:v1:[A-Za-z0-9+/=]{8,}/g, "[REDACTED_ENCRYPTED]")
+    .replace(/("(?:apiKey|password|encryptedPassword|accessToken|refreshToken|token|secret|authorization|cookie)"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"');
+}
+
+export function excludedBackupPart(name: string): boolean {
+  return /^(?:\.env(?:\..*)?|\.git|\.ssh|\.npmrc|\.netrc|mcp-tokens\.json|(?:credentials?|secrets?|tokens?)(?:\..*)?|id_(?:rsa|ed25519)|.*\.(?:key|pem|p12|pfx))$/i.test(name);
+}
+
+function scrub(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(scrub);
+  if (typeof value === "string") return value.startsWith("enc:v1:") ? "" : redactSensitiveText(value);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => {
+    const normalized = key.replace(/[_-]/g, "").toLowerCase();
+    if (/(?:apikey|password|token|secret|privatekey)$/.test(normalized) || /^(?:authorization|cookie)$/.test(normalized)) return [key, ""];
+    if (normalized === "headers" || normalized === "env") {
+      return [key, Object.fromEntries(Object.keys(fields(child ?? {})).map((name) => [name, ""]))];
+    }
+    return [key, scrub(child)];
+  }));
+}
+
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+
+export function sanitizeConfig(name: string, input: unknown): unknown {
+  if (name !== "calendar-feeds.json") return scrub(input);
+  if (!Array.isArray(input)) throw new Error("日历配置格式错误");
+  return input.map((item) => {
+    const feed = fields(scrub(item));
+    if (feed.sourceKind !== "ics_url") return feed;
+    const original = fields(item);
+    const fingerprint = typeof original.location === "string" && original.location
+      ? digest(original.location) : original.backupLocationHash;
+    return { ...feed, location: "", lastError: null, backupLocationHash: fingerprint };
+  });
+}
+
+export function sanitizeSkill(name: string, data: Buffer): Buffer {
+  let text: string;
+  try {
+    // Non-text assets such as icons and fonts remain byte-for-byte identical.
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data);
+  } catch {
+    return data;
+  }
+  if (name.toLowerCase().endsWith(".json")) {
+    try {
+      const original: unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
+      const sanitized = scrub(original);
+      return JSON.stringify(original) === JSON.stringify(sanitized) ? data : Buffer.from(JSON.stringify(sanitized, null, 2));
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
+  const clean = redactSensitiveText(text).replace(
+    /^([ \t]*(?:export[ \t]+)?["']?[\w.-]*(?:api[_-]?key|password|token|secret|authorization|cookie)["']?[ \t]*[:=][ \t]*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s#,\r\n]+)[ \t]*$/gim,
+    "$1\"\""
+  );
+  return clean === text ? data : Buffer.from(clean);
+}
+
+function mergeAccounts(
+  incoming: unknown, existing: unknown,
+  merge: (item: Fields, local?: Fields) => Fields
+): Fields[] {
+  if (!Array.isArray(incoming) || !Array.isArray(existing)) throw new Error("备份中的帐号列表格式错误");
+  const byId = new Map(existing.map((entry) => [fields(entry).id, fields(entry)]));
+  const seen = new Set<string>();
+  const result = incoming.map((entry) => {
+    const item = fields(entry);
+    if (typeof item.id !== "string" || !item.id || seen.has(item.id)) throw new Error("备份中的帐号标识无效或重复");
+    seen.add(item.id);
+    const local = byId.get(item.id);
+    byId.delete(item.id);
+    return merge(item, local);
+  });
+  return [...result, ...byId.values()];
+}
+
+function checkBinding(incoming: Fields, local: Fields | undefined, keys: string[], label: string): void {
+  if (!local) return;
+  if (keys.some((key) => JSON.stringify(incoming[key]) !== JSON.stringify(local[key]))) {
+    throw new Error(`${label}与本机同标识配置的帐号或连接目标不同，请先处理标识冲突`);
+  }
+}
+
+export function restoreConfig(name: string, data: Buffer, existing?: Buffer, tokenFile?: Buffer): Buffer {
+  const safe = sanitizeConfig(name, JSON.parse(data.toString("utf8")));
+  const local: unknown = existing && JSON.parse(existing.toString("utf8"));
+  let result = safe;
+  if (name === "api-providers.json") {
+    result = { profiles: mergeAccounts(fields(safe).profiles, fields(local ?? {}).profiles ?? [], (item, old) => {
+      checkBinding(item, old, ["protocol", "baseUrl"], "模型");
+      return { ...item, apiKey: old?.apiKey ?? "", headers: { ...fields(item.headers ?? {}), ...fields(old?.headers ?? {}) } };
+    }) };
+  } else if (name === "mail-accounts.json") {
+    result = mergeAccounts(safe, local ?? [], (item, old) => {
+      checkBinding(item, old, ["email", "username", "imapHost", "imapPort", "imapTls", "smtpHost", "smtpPort", "smtpTls"], "邮箱");
+      return { ...item, encryptedPassword: old?.encryptedPassword ?? "" };
+    });
+  } else if (name === "calendar-feeds.json") {
+    result = mergeAccounts(safe, local ?? [], (item, old) => {
+      const { backupLocationHash, ...feed } = item;
+      if (feed.sourceKind !== "ics_url") return feed;
+      const saved = old?.sourceKind === "ics_url" && typeof old.location === "string" ? old.location : "";
+      const same = saved && backupLocationHash === digest(saved);
+      if (saved && !same) throw new Error("私有日历与本机同标识订阅不同，请先处理标识冲突");
+      return same ? { ...feed, location: saved } : { ...feed, enabled: false, lastError: "请重新填写私有日历订阅地址" };
+    });
+  } else if (name === "mcp.json") {
+    const previous = fields(fields(local ?? {}).mcpServers ?? {});
+    const tokens = tokenFile ? fields(fields(JSON.parse(tokenFile.toString("utf8"))).tokens ?? {}) : {};
+    const restored = new Map(Object.entries(previous));
+    for (const [id, raw] of Object.entries(fields(fields(safe).mcpServers))) {
+      if (["__proto__", "prototype", "constructor"].includes(id)) throw new Error("MCP 标识无效");
+      const item = fields(raw);
+      const old = Object.hasOwn(previous, id) ? fields(previous[id]) : undefined;
+      if (!old && Object.hasOwn(tokens, id)) throw new Error("MCP 标识与本机已有授权冲突");
+      checkBinding(item, old, ["transport", "url", "command", "args"], "MCP");
+      restored.set(id, { ...item, headers: { ...fields(item.headers ?? {}), ...fields(old?.headers ?? {}) },
+        env: { ...fields(item.env ?? {}), ...fields(old?.env ?? {}) } });
+    }
+    result = { mcpServers: Object.fromEntries(restored) };
+  }
+  return Buffer.from(JSON.stringify(result, null, 2));
+}

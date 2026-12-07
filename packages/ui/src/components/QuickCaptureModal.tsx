@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Inbox, Image as ImageIcon, MessageSquare, Sparkles, X } from "lucide-react";
-import type { ProjectRecord } from "../../../shared/src/Types.js";
+import type { ProjectRecord, PromptAttachment } from "../../../shared/src/Types.js";
 
 interface QuickCaptureModalProps {
   open: boolean;
@@ -9,7 +9,7 @@ interface QuickCaptureModalProps {
   onClose: () => void;
   onPickProject: () => void;
   onSavedToInbox: (relativePath: string, triggerLoom: boolean) => void;
-  onSendToChat: (text: string) => void;
+  onSendToChat: (text: string, attachment?: PromptAttachment) => void;
 }
 
 export function QuickCaptureModal({
@@ -99,11 +99,17 @@ export function QuickCaptureModal({
     const combined = [title.trim() ? `【${title.trim()}】` : "", text.trim(), url.trim() ? `参考链接：${url.trim()}` : ""]
       .filter(Boolean)
       .join("\n\n");
-    if (!combined) {
+    if (!combined && !image) {
       setError("请先输入要发送到对话的内容");
       return;
     }
-    onSendToChat(combined);
+    onSendToChat(combined, image ? {
+      id: crypto.randomUUID(),
+      kind: "image",
+      name: image.fileName,
+      mimeType: image.mimeType,
+      dataBase64: image.dataBase64,
+    } : undefined);
     setTitle("");
     setText("");
     setUrl("");

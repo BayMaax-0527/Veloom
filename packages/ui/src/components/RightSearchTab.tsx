@@ -9,12 +9,12 @@ import {
   Search,
   X,
 } from "lucide-react";
-import type { ProjectContentSearchResult } from "../../../shared/src/Types.js";
+import type { ProjectContentSearchResult, SearchLocation } from "../../../shared/src/Types.js";
 
 interface RightSearchTabProps {
   projectRoot: string | null;
   active: boolean;
-  onOpenFileAtLine: (filePath: string, line: number) => void;
+  onOpenFileAtLine: (filePath: string, line: number, location?: SearchLocation) => void;
   onRegisterSendAction?: (fn: (() => Promise<boolean> | boolean) | null) => void;
   onSendSearchToChat?: (prompt: string) => void;
 }
@@ -213,7 +213,7 @@ export function RightSearchTab({
                             key={`${hit.line}:${hit.column}:${idx}`}
                             type="button"
                             className="vl-search-hit-row"
-                            onClick={() => onOpenFileAtLine(group.filePath, hit.line)}
+                            onClick={() => onOpenFileAtLine(group.filePath, hit.line, hit.location)}
                             title={`${group.relativePath}:${hit.line}`}
                           >
                             <span className="vl-search-ln">{hit.line}</span>

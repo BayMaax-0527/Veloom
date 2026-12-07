@@ -11,6 +11,7 @@ import {
   type LoomPhaseRunRequest,
 } from "../../../packages/context-loom/src/Index.js";
 import type { ApiProviderProfile, ProviderId, UsageInfo } from "../../../packages/shared/src/Types.js";
+import { extractAcpPromptUsage } from "./AcpPromptUsage.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
 
 /**
@@ -97,16 +98,21 @@ export function createAcpLoomPhaseRunner(options: {
   projectRoot: string;
   dataRoot: string;
   workspaceMcpScript: string;
+  modelId?: string | null;
+  thoughtLevel?: string | null;
+  onUsage?: (usage: UsageInfo) => void;
   env?: Record<string, string | undefined>;
   signal?: AbortSignal;
   onTextDelta?: (text: string) => void;
 }): LoomPhaseRunner {
   return async (req: LoomPhaseRunRequest) => {
+    options.signal?.throwIfAborted();
     const serverName = `veloom-loom-${req.phase}-${randomUUID().slice(0, 8)}`;
     const relayGuard = createScheduledAcpRelayGuard(options.providerId);
     let summaryText = "";
     let toolCallsExecuted = 0;
 
+    let lastUsage: UsageInfo | null = null;
     const mcpServer: acp.McpServer = {
       name: serverName,
       command: process.execPath,
@@ -115,6 +121,7 @@ export function createAcpLoomPhaseRunner(options: {
         { name: "ELECTRON_RUN_AS_NODE", value: "1" },
         { name: "VELOOM_WORKSPACE_NAME", value: options.projectName },
         { name: "VELOOM_PROJECT_ROOT", value: options.projectRoot },
+        { name: "VELOOM_OFFICE_WRITE_MODE", value: "disabled" },
         { name: "VELOOM_LOOM_DATA_ROOT", value: options.dataRoot },
         { name: "VELOOM_PROJECT_ID", value: options.projectId },
         { name: "VELOOM_LOOM_PHASE", value: req.phase },
@@ -129,6 +136,7 @@ export function createAcpLoomPhaseRunner(options: {
       cwd: options.projectRoot,
       env: options.env,
       onEvent: (ev, update) => {
+        if (ev.type === "usage_update") lastUsage = ev.usage;
         if (update) relayGuard.observe(update);
         if (ev.type === "text_delta" && ev.text) {
           summaryText += ev.text;
@@ -154,6 +162,18 @@ export function createAcpLoomPhaseRunner(options: {
       },
     });
 
+    let closing: Promise<void> | undefined;
+    let cancelTimeout: ReturnType<typeof setTimeout> | undefined;
+    const close = () => closing ??= client.close();
+    const stop = () => {
+      if (!client.sessionId) {
+        void close();
+        return;
+      }
+      void client.cancel().catch(close);
+      cancelTimeout = setTimeout(close, 250);
+    };
+    options.signal?.addEventListener("abort", stop, { once: true });
     try {
       await client.connect();
       options.signal?.throwIfAborted();
@@ -165,14 +185,32 @@ export function createAcpLoomPhaseRunner(options: {
         relayGuard.bind(created.sessionId, serverName, req.allowedTools);
       }
       options.signal?.throwIfAborted();
-      await client.prompt([
+      await client.applySessionPreferences(options, created.configOptions);
+      options.signal?.throwIfAborted();
+      const result = await client.prompt([
         {
           type: "text",
           text: `${req.systemPrompt}\n\n${req.workingMemoryPrompt}`,
         },
       ]);
+      const usage = extractAcpPromptUsage(result, lastUsage);
+      if (usage.tokensReported) {
+        options.onUsage?.({
+          used: usage.contextUsed, size: usage.contextSize,
+          inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
+          thoughtTokens: usage.thoughtTokens, cachedTokens: usage.cachedTokens, totalTokens: usage.totalTokens,
+          cost: usage.costAmount !== null && usage.costCurrency ? { amount: usage.costAmount, currency: usage.costCurrency } : null,
+        });
+      }
+      options.signal?.throwIfAborted();
+      if (result.stopReason === "cancelled") throw new Error("引擎已停止执行");
+    } catch (error) {
+      options.signal?.throwIfAborted();
+      throw error;
     } finally {
-      await client.close().catch(() => {});
+      options.signal?.removeEventListener("abort", stop);
+      clearTimeout(cancelTimeout);
+      await close();
     }
 
     return { summaryText: summaryText.trim(), toolCallsExecuted };
