@@ -4,11 +4,11 @@ import type * as acp from "@agentclientprotocol/sdk";
 import {
   AcpGatewaySession,
   buildApiProviderConfigState,
-  detectProviders,
   extractApiProfileId,
   extractProviderConfigState,
   isApiProviderId,
 } from "../../../packages/acp-gateway/src/Index.js";
+import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import { applyStreamEventToBlocks } from "../../../packages/shared/src/Timeline.js";
@@ -221,7 +221,7 @@ export async function probeProviderConfig(
   if (existingPromise) return existingPromise;
 
   const task = (async () => {
-    const providers = await detectProviders(rt.appRoot, rt.cachedPreferences.cliOverrides);
+    const providers = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false });
     const provider = providers.find((p) => p.id === providerId);
     if (!provider || !provider.ready || !provider.launchCommand) {
       return emptyProviderConfig(providerId);
@@ -281,7 +281,7 @@ export async function ensureLiveSession(
     await closeLiveSession(rt, sessionId);
   }
 
-  const providers = await detectProviders(rt.appRoot, rt.cachedPreferences.cliOverrides);
+  const providers = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false });
   const provider = providers.find((p) => p.id === sess.providerId);
   if (!provider || !provider.ready || !provider.launchCommand) {
     throw new Error(`引擎「${sess.providerId}」尚未就绪，请先确认对应 CLI 已安装。`);

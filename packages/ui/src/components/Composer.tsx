@@ -77,6 +77,7 @@ interface ComposerProps {
   onSelectProvider: (id: ProviderId) => void;
   onSelectModel: (modelId: string) => void;
   onSelectThoughtLevel: (level: string) => void;
+  onOpenEngineSettings?: () => void;
   onSend: () => void;
   onCancel: () => void;
 }
@@ -119,6 +120,7 @@ export function Composer({
   onSelectProvider,
   onSelectModel,
   onSelectThoughtLevel,
+  onOpenEngineSettings,
   onSend,
   onCancel,
 }: ComposerProps) {
@@ -709,6 +711,7 @@ export function Composer({
                   onSelectProvider={onSelectProvider}
                   onSelectModel={onSelectModel}
                   onSelectThoughtLevel={onSelectThoughtLevel}
+                  onOpenEngineSettings={onOpenEngineSettings}
                 />
 
                 {isStreaming ? (

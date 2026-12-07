@@ -3,7 +3,6 @@ import { basename, join } from "node:path";
 import { dialog, ipcMain, nativeTheme, shell } from "electron";
 import {
   buildApiProviderInfo,
-  detectProviders,
   extractApiProfileId,
   extractProviderConfigState,
   fetchApiModels,
@@ -28,6 +27,7 @@ import type {
   UsageRange,
 } from "../../../packages/shared/src/Types.js";
 import { probeProviderConfig } from "./MainAcpSession.js";
+import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   applyPreferencesSideEffects,
   assertInsideProject,
@@ -44,7 +44,7 @@ import { walkProjectFiles } from "./WorkspaceTools.js";
 export function registerCoreIpc(rt: MainRuntime): void {
   ipcMain.handle("veloom:providers:list", async () => {
     const [acpProviders, apiProfiles] = await Promise.all([
-      detectProviders(rt.appRoot, rt.cachedPreferences.cliOverrides),
+      detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true, includeAuthStatus: true }),
       rt.configStore.listApiProfiles(),
     ]);
     return [...acpProviders, ...apiProfiles.map(buildApiProviderInfo)];
@@ -55,11 +55,17 @@ export function registerCoreIpc(rt: MainRuntime): void {
     async (_e, providerId: AcpProviderId, customPath?: string | null) => {
       const effectivePath =
         customPath !== undefined ? customPath : rt.cachedPreferences.cliOverrides[providerId]?.cliPath ?? null;
+      const dynamicRecipes = await rt.cliAgentInstaller.loadCachedDynamicRecipes();
       return testSingleCliProvider(
         providerId,
         rt.appRoot,
         effectivePath,
-        buildCliSpawnEnv(rt.cachedPreferences.proxy, effectivePath)
+        buildCliSpawnEnv(rt.cachedPreferences.proxy, effectivePath, rt.cliAgentInstaller.getSearchDirs()),
+        {
+          cliOverrides: rt.cachedPreferences.cliOverrides,
+          extraSearchDirs: rt.cliAgentInstaller.getSearchDirs(),
+          dynamicRecipes,
+        }
       );
     }
   );
@@ -553,13 +559,19 @@ export function registerCoreIpc(rt: MainRuntime): void {
   ipcMain.handle("veloom:usage:getStats", (_e, range: UsageRange, projectId?: string | null) =>
     rt.db.getUsageStats(range, projectId ?? null)
   );
-  ipcMain.handle("veloom:usage:probeOfficialClis", () =>
-    probeOfficialCliUsage(
+  ipcMain.handle("veloom:usage:probeOfficialClis", async () => {
+    const dynamicRecipes = await rt.cliAgentInstaller.loadCachedDynamicRecipes();
+    return probeOfficialCliUsage(
       rt.appRoot,
       rt.cachedPreferences.cliOverrides,
-      buildCliSpawnEnv(rt.cachedPreferences.proxy)
-    )
-  );
+      buildCliSpawnEnv(rt.cachedPreferences.proxy, null, rt.cliAgentInstaller.getSearchDirs()),
+      {
+        extraSearchDirs: rt.cliAgentInstaller.getSearchDirs(),
+        hiddenProviderIds: rt.cachedPreferences.hiddenCliProviders,
+        dynamicRecipes,
+      }
+    );
+  });
 
   ipcMain.handle(
     "veloom:search:global",

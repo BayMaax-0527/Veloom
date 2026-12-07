@@ -7,7 +7,11 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { promisify } from "node:util";
 import { app, type BrowserWindow, nativeTheme, net, Notification, safeStorage, session, type Tray } from "electron";
 import type * as acp from "@agentclientprotocol/sdk";
-import type { AcpGatewaySession } from "../../../packages/acp-gateway/src/Index.js";
+import {
+  type AcpGatewaySession,
+  expandSearchBinDirs,
+  getProxyTargetUrlForProvider,
+} from "../../../packages/acp-gateway/src/Index.js";
 import { type ConfigStore, DEFAULT_APP_PREFERENCES, type SecretCodec } from "../../../packages/config-store/src/Store.js";
 import { DEFAULT_LOOM_DIR, resolveLoomDir } from "../../../packages/context-loom/src/Loom.js";
 import type { PostChatDistillationManager } from "../../../packages/context-loom/src/Index.js";
@@ -32,6 +36,8 @@ import type {
   UsageInfo,
 } from "../../../packages/shared/src/Types.js";
 import type { VeloomDatabase } from "./Database.js";
+import { CliAgentAuthManager } from "./CliAgentAuth.js";
+import { CliAgentInstaller } from "./CliAgentInstaller.js";
 import { probeDws } from "./Dingtalk.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
 import type { PluginAuthWindowManager } from "./PluginAuthWindow.js";
@@ -86,6 +92,8 @@ export interface MainRuntime {
   readonly providerProbeInFlight: Map<ProviderId, Promise<ProviderConfigState>>;
   readonly autoTitleEligibleSessions: Set<string>;
   readonly terminalManager: TerminalSessionManager;
+  readonly cliAgentInstaller: CliAgentInstaller;
+  readonly cliAgentAuth: CliAgentAuthManager;
   mainWindow: BrowserWindow | null;
   pluginAuthManager: PluginAuthWindowManager | null;
   tray: Tray | null;
@@ -143,6 +151,8 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     providerProbeInFlight: new Map<ProviderId, Promise<ProviderConfigState>>(),
     autoTitleEligibleSessions: new Set<string>(),
     terminalManager: null as unknown as TerminalSessionManager,
+    cliAgentInstaller: null as unknown as CliAgentInstaller,
+    cliAgentAuth: null as unknown as CliAgentAuthManager,
     mainWindow: null,
     pluginAuthManager: null,
     tray: null,
@@ -164,16 +174,39 @@ export function createMainRuntime(appRoot: string): MainRuntime {
       rt.mainWindow.webContents.send("veloom:terminal:event", event);
     }
   });
+  (rt as { cliAgentInstaller: CliAgentInstaller }).cliAgentInstaller = new CliAgentInstaller(
+    rt,
+    (event) => {
+      if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
+        rt.mainWindow.webContents.send("veloom:providers:cliInstallEvent", event);
+      }
+    },
+    electronFetch
+  );
+  (rt as { cliAgentAuth: CliAgentAuthManager }).cliAgentAuth = new CliAgentAuthManager(
+    rt,
+    (event) => {
+      if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
+        rt.mainWindow.webContents.send("veloom:providers:cliAuthEvent", event);
+      }
+    },
+    async () => {
+      const { detectDesktopAcpProviders } = await import("./MainIpcCliAgents.js");
+      return detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false, includeAuthStatus: false });
+    }
+  );
   return rt;
 }
 
 export function buildCliSpawnEnv(
   proxy: ProxySettings,
-  cliPath?: string | null
+  cliPath?: string | null,
+  extraSearchDirs?: string[]
 ): Record<string, string | undefined> {
   const extra: Record<string, string | undefined> = {};
   const pathDirs = [
     ...(cliPath && cliPath.includes("/") ? [dirname(cliPath)] : []),
+    ...expandSearchBinDirs(extraSearchDirs ?? []),
     ...(process.env.PATH ? process.env.PATH.split(":") : []),
     "/opt/homebrew/bin",
     "/usr/local/bin",
@@ -204,15 +237,16 @@ export function buildCliSpawnEnv(
 
 export async function engineSpawnEnv(rt: MainRuntime, provider: Pick<ProviderInfo, "id" | "cliPath">) {
   const proxy = rt.cachedPreferences.proxy;
-  const env = buildCliSpawnEnv(proxy, provider.cliPath);
-  const destination = providerProxyTargets[provider.id];
+  const searchDirs = rt.cliAgentInstaller?.getSearchDirs?.() ?? [];
+  const env = buildCliSpawnEnv(proxy, provider.cliPath, searchDirs);
+  const destination = providerProxyTargets[provider.id] ?? getProxyTargetUrlForProvider(provider.id) ?? undefined;
   const proxyKeys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"];
   if (destination && proxy.mode === "system" && !proxyKeys.some((key) => process.env[key])) {
     const pac = await session.defaultSession.resolveProxy(destination).catch(() => "");
     const url = systemCliProxy(pac);
     if (url) for (const key of proxyKeys) env[key] = url;
   }
-  if (provider.id === "codex" && rt.cachedPreferences.cliOverrides.codex?.cliPath?.trim() && provider.cliPath) {
+  if (provider.id === "codex" && provider.cliPath) {
     env.CODEX_PATH = provider.cliPath;
   }
   return env;

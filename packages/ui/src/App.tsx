@@ -106,6 +106,7 @@ export function App() {
     setPaletteOpen,
     settingsOpen,
     setSettingsOpen,
+    setSettingsSection,
     handleOpenLocalFile,
     handleOpenWebUrl,
     handlePreviewArtifact,
@@ -217,6 +218,10 @@ export function App() {
         onSelectProvider={(id) => void actions.handleSelectProvider(id)}
         onSelectModel={(modelId) => void actions.handleSelectModel(modelId)}
         onSelectThoughtLevel={(level) => void actions.handleSelectThoughtLevel(level)}
+        onOpenEngineSettings={() => {
+          setSettingsSection("engines");
+          setSettingsOpen(true);
+        }}
         onSend={() => void actions.handleSend(inline)}
         onCancel={() => activeSessionId && void window.veloom.chat.cancel(activeSessionId)}
       />

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Cpu, KeyRound, Loader2 } from "lucide-react";
+import { Check, ChevronDown, Cpu, KeyRound, Loader2, Plus } from "lucide-react";
 import type { ProviderConfigState, ProviderId, ProviderInfo } from "../../../shared/src/Types.js";
 
 interface Props {
@@ -13,6 +13,7 @@ interface Props {
   onSelectProvider: (providerId: ProviderId) => void;
   onSelectModel: (modelId: string) => void;
   onSelectThoughtLevel: (thoughtLevel: string) => void;
+  onOpenEngineSettings?: () => void;
 }
 
 export function EnginePicker({
@@ -26,6 +27,7 @@ export function EnginePicker({
   onSelectProvider,
   onSelectModel,
   onSelectThoughtLevel,
+  onOpenEngineSettings,
 }: Props) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -48,7 +50,7 @@ export function EnginePicker({
     };
   }, [open]);
 
-  const acpProviders = providers.filter((p) => p.kind !== "api");
+  const acpProviders = providers.filter((p) => p.kind !== "api" && !p.hidden);
   const apiProviders = providers.filter((p) => p.kind === "api");
 
   const activeProvider = providers.find((p) => p.id === providerId);
@@ -69,25 +71,33 @@ export function EnginePicker({
       {open && (
         <div className="engine-popover" role="dialog" aria-label="引擎、模型与思考强度设置">
           <div className="engine-section">
-            <div className="engine-section-label">本地引擎</div>
-            <div className="engine-provider-grid">
-              {acpProviders.map((p) => {
-                const isSelected = p.id === providerId;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className={`engine-provider-btn ${isSelected ? "active" : ""}`}
-                    disabled={!p.ready}
-                    title={p.ready ? `${p.label} (${p.cliVersion ?? "已就绪"})` : `${p.label}（本机未检测到 CLI）`}
-                    onClick={() => onSelectProvider(p.id)}
-                  >
-                    <span className={`status-dot ${p.ready ? "ready" : ""}`} />
-                    <span className="engine-provider-name">{p.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <div className="engine-section-label">本地引擎 (ACP)</div>
+            {acpProviders.length === 0 ? (
+              <div className="engine-empty">暂未检测到已安装的 CLI Agent，可在下方一键添加</div>
+            ) : (
+              <div className="engine-provider-grid">
+                {acpProviders.map((p) => {
+                  const isSelected = p.id === providerId;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`engine-provider-btn ${isSelected ? "active" : ""}`}
+                      disabled={!p.ready}
+                      title={
+                        p.ready
+                          ? `${p.label} (${p.cliVersion ?? "已就绪"})`
+                          : `${p.label}（需补齐 ACP 适配器）`
+                      }
+                      onClick={() => onSelectProvider(p.id)}
+                    >
+                      <span className={`status-dot ${p.ready ? "ready" : ""}`} />
+                      <span className="engine-provider-name">{p.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {apiProviders.length > 0 && (
               <>
@@ -171,6 +181,21 @@ export function EnginePicker({
               </div>
             )}
           </div>
+          {onOpenEngineSettings && (
+            <div className="engine-section">
+              <button
+                type="button"
+                className="engine-manage-btn"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenEngineSettings();
+                }}
+              >
+                <Plus size={13} />
+                <span>添加或管理 CLI / API 引擎…</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 

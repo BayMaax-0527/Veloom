@@ -1,0 +1,711 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import type { CliInstallOption } from "../../shared/src/Types.js";
+
+export const ACP_REGISTRY_URL = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
+export const ACP_REGISTRY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
+export interface CliLoginCommandSpec {
+  args: string[];
+  label?: string;
+  interactive?: boolean;
+}
+
+export interface CuratedCliRecipe {
+  id: string;
+  label: string;
+  vendor: string;
+  description: string;
+  protocol: "acp-native" | "acp-adapter";
+  probeCommand: string;
+  launchCommand: string;
+  launchArgs: string[];
+  versionArgs: string[];
+  adapterPackage?: string;
+  adapterBin?: string;
+  registryAliases?: string[];
+  website: string;
+  repository?: string;
+  proxyTargetUrl?: string;
+  loginHint?: string;
+  loginCommands?: CliLoginCommandSpec[];
+  preferAcpAuthenticate?: boolean;
+  authCheckArgs?: string[];
+  installOptions: CliInstallOption[];
+}
+
+export interface AcpRegistryBinaryTarget {
+  archive: string;
+  cmd: string;
+  args?: string[];
+  sha256?: string;
+}
+
+export interface AcpRegistryAgentRaw {
+  id: string;
+  name: string;
+  version?: string;
+  description?: string;
+  website?: string;
+  repository?: string;
+  authors?: string[];
+  icon?: string;
+  distribution?: {
+    npx?: { package: string; args?: string[]; env?: Record<string, string> };
+    uvx?: { package: string; args?: string[]; env?: Record<string, string> };
+    binary?: Record<string, AcpRegistryBinaryTarget>;
+  };
+}
+
+export interface AcpRegistryCachePayload {
+  version?: string;
+  fetchedAt: string;
+  agents: AcpRegistryAgentRaw[];
+}
+
+export interface DynamicCliAgentRecipe {
+  id: string;
+  label: string;
+  vendor: string;
+  description: string;
+  version: string | null;
+  website: string | null;
+  repository: string | null;
+  protocol: "acp-native" | "acp-adapter";
+  probeCommand: string;
+  launchCommand: string;
+  launchArgs: string[];
+  npxPackage?: string;
+  uvxPackage?: string;
+  binaryTarget?: AcpRegistryBinaryTarget;
+  installOptions: CliInstallOption[];
+}
+
+export interface AcpRegistryFetchResult {
+  status: "live" | "cache" | "offline";
+  updatedAt: string | null;
+  agents: AcpRegistryAgentRaw[];
+  error?: string;
+}
+
+export const CURATED_CLI_RECIPES: ReadonlyArray<CuratedCliRecipe> = [
+  {
+    id: "antigravity",
+    label: "Antigravity",
+    vendor: "Google",
+    description: "Google Antigravity 官方 CLI，原生支持 ACP 协议与多模态工具编排",
+    protocol: "acp-native",
+    probeCommand: "agy",
+    launchCommand: "agy",
+    launchArgs: ["acp"],
+    versionArgs: ["--version"],
+    registryAliases: ["antigravity-acp", "antigravity"],
+    website: "https://antigravity.google",
+    proxyTargetUrl: "https://generativelanguage.googleapis.com",
+    loginHint: "通过 ACP 官方授权或终端启动 agy 完成 Google 账号登录",
+    preferAcpAuthenticate: true,
+    loginCommands: [{ args: [], label: "启动 agy 官方登录", interactive: true }],
+    authCheckArgs: ["models"],
+    installOptions: [
+      {
+        id: "antigravity-manual",
+        label: "官方安装指引",
+        kind: "manual",
+        commandPreview: "前往 https://antigravity.google 安装 Antigravity CLI (agy)",
+        supportsCustomDir: false,
+        manualUrl: "https://antigravity.google",
+      },
+    ],
+  },
+  {
+    id: "codex",
+    label: "Codex",
+    vendor: "OpenAI",
+    description: "OpenAI 官方 Codex CLI，配合官方 codex-acp 适配器原生接入 Veloom",
+    protocol: "acp-adapter",
+    probeCommand: "codex",
+    launchCommand: "codex-acp",
+    launchArgs: [],
+    versionArgs: ["--version"],
+    adapterPackage: "@agentclientprotocol/codex-acp",
+    adapterBin: "codex-acp",
+    registryAliases: ["codex-acp", "codex"],
+    website: "https://developers.openai.com/codex",
+    repository: "https://github.com/openai/codex",
+    proxyTargetUrl: "https://api.openai.com",
+    loginHint: "点击“登录授权”将运行官方 codex login 并在系统浏览器完成 ChatGPT / OpenAI 授权",
+    loginCommands: [
+      { args: ["login"], label: "浏览器 OAuth 登录 (codex login)" },
+      { args: ["login", "--device-auth"], label: "设备码登录 (codex login --device-auth)" },
+    ],
+    authCheckArgs: ["login", "status"],
+    installOptions: [
+      {
+        id: "codex-npm",
+        label: "npm 官方包（推荐）",
+        kind: "npm_global",
+        commandPreview: "npm install -g @openai/codex @agentclientprotocol/codex-acp",
+        supportsCustomDir: true,
+        defaultSelected: true,
+        packageName: "@openai/codex",
+        adapterPackage: "@agentclientprotocol/codex-acp",
+      },
+      {
+        id: "codex-brew",
+        label: "Homebrew Cask (macOS)",
+        kind: "brew",
+        commandPreview: "brew install --cask codex",
+        supportsCustomDir: false,
+        packageName: "codex",
+        adapterPackage: "@agentclientprotocol/codex-acp",
+      },
+    ],
+  },
+  {
+    id: "claude",
+    label: "Claude Code",
+    vendor: "Anthropic",
+    description: "Anthropic 官方 Claude Code CLI，通过官方 claude-agent-acp 适配器接入",
+    protocol: "acp-adapter",
+    probeCommand: "claude",
+    launchCommand: "claude-agent-acp",
+    launchArgs: [],
+    versionArgs: ["--version"],
+    adapterPackage: "@agentclientprotocol/claude-agent-acp",
+    adapterBin: "claude-agent-acp",
+    registryAliases: ["claude-acp", "claude-code", "claude"],
+    website: "https://docs.anthropic.com/en/docs/claude-code",
+    repository: "https://github.com/anthropics/claude-code",
+    proxyTargetUrl: "https://api.anthropic.com",
+    loginHint: "点击“登录授权”将启动官方 claude auth login 并在系统浏览器完成 Anthropic 授权",
+    loginCommands: [
+      { args: ["auth", "login"], label: "官方浏览器登录 (claude auth login)" },
+      { args: ["setup-token"], label: "配置授权令牌 (claude setup-token)", interactive: true },
+    ],
+    authCheckArgs: ["auth", "status"],
+    installOptions: [
+      {
+        id: "claude-npm",
+        label: "npm 官方包（推荐）",
+        kind: "npm_global",
+        commandPreview: "npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp",
+        supportsCustomDir: true,
+        defaultSelected: true,
+        packageName: "@anthropic-ai/claude-code",
+        adapterPackage: "@agentclientprotocol/claude-agent-acp",
+      },
+      {
+        id: "claude-script",
+        label: "Anthropic 官方安装脚本",
+        kind: "script",
+        commandPreview: "curl -fsSL https://claude.ai/install.sh | bash",
+        supportsCustomDir: false,
+        scriptUrl: "https://claude.ai/install.sh",
+        adapterPackage: "@agentclientprotocol/claude-agent-acp",
+      },
+    ],
+  },
+  {
+    id: "gemini",
+    label: "Gemini CLI",
+    vendor: "Google",
+    description: "Google 官方 Gemini CLI，原生支持 --acp 协议与 Google 账号免费/专业额度",
+    protocol: "acp-native",
+    probeCommand: "gemini",
+    launchCommand: "gemini",
+    launchArgs: ["--acp"],
+    versionArgs: ["--version"],
+    registryAliases: ["gemini", "gemini-cli"],
+    website: "https://github.com/google-gemini/gemini-cli",
+    repository: "https://github.com/google-gemini/gemini-cli",
+    proxyTargetUrl: "https://generativelanguage.googleapis.com",
+    loginHint: "点击“登录授权”将通过 ACP 官方 OAuth 流程打开浏览器完成 Google 账号授权",
+    preferAcpAuthenticate: true,
+    loginCommands: [{ args: [], label: "启动 gemini 登录向导", interactive: true }],
+    installOptions: [
+      {
+        id: "gemini-npm",
+        label: "npm 官方包（推荐）",
+        kind: "npm_global",
+        commandPreview: "npm install -g @google/gemini-cli",
+        supportsCustomDir: true,
+        defaultSelected: true,
+        packageName: "@google/gemini-cli",
+      },
+      {
+        id: "gemini-brew",
+        label: "Homebrew (macOS / Linux)",
+        kind: "brew",
+        commandPreview: "brew install gemini-cli",
+        supportsCustomDir: false,
+        packageName: "gemini-cli",
+      },
+    ],
+  },
+  {
+    id: "qwen",
+    label: "Qwen Code",
+    vendor: "Alibaba Cloud",
+    description: "通义千问官方 Qwen Code CLI，原生支持 ACP 协议与代码代理能力",
+    protocol: "acp-native",
+    probeCommand: "qwen",
+    launchCommand: "qwen",
+    launchArgs: ["--acp"],
+    versionArgs: ["--version"],
+    registryAliases: ["qwen-code", "qwen"],
+    website: "https://github.com/QwenLM/qwen-code",
+    repository: "https://github.com/QwenLM/qwen-code",
+    proxyTargetUrl: "https://dashscope.aliyuncs.com",
+    loginHint: "点击“登录授权”将通过官方 ACP / Qwen OAuth 打开浏览器完成登录授权",
+    preferAcpAuthenticate: true,
+    loginCommands: [{ args: [], label: "启动 qwen 登录流程", interactive: true }],
+    installOptions: [
+      {
+        id: "qwen-npm",
+        label: "npm 官方包（推荐）",
+        kind: "npm_global",
+        commandPreview: "npm install -g @qwen-code/qwen-code",
+        supportsCustomDir: true,
+        defaultSelected: true,
+        packageName: "@qwen-code/qwen-code",
+      },
+    ],
+  },
+  {
+    id: "kimi",
+    label: "Kimi Code",
+    vendor: "Moonshot AI",
+    description: "月之暗面官方 Kimi Code CLI，原生支持 ACP 协议与长上下文工程任务",
+    protocol: "acp-native",
+    probeCommand: "kimi",
+    launchCommand: "kimi",
+    launchArgs: ["acp"],
+    versionArgs: ["--version"],
+    registryAliases: ["kimi-code", "kimi", "kimi-cli"],
+    website: "https://github.com/MoonshotAI/kimi-cli",
+    repository: "https://github.com/MoonshotAI/kimi-cli",
+    proxyTargetUrl: "https://api.moonshot.cn",
+    loginHint: "点击“登录授权”将运行官方 kimi login 并在系统浏览器完成 Moonshot 账号授权",
+    loginCommands: [{ args: ["login"], label: "官方浏览器登录 (kimi login)" }],
+    installOptions: [
+      {
+        id: "kimi-npm",
+        label: "npm 官方包（推荐）",
+        kind: "npm_global",
+        commandPreview: "npm install -g @moonshot-ai/kimi-code",
+        supportsCustomDir: true,
+        defaultSelected: true,
+        packageName: "@moonshot-ai/kimi-code",
+      },
+    ],
+  },
+  {
+    id: "copilot",
+    label: "GitHub Copilot CLI",
+    vendor: "GitHub",
+    description: "GitHub 官方 Copilot CLI，原生支持 --acp 协议与 GitHub 账号设备码登录",
+    protocol: "acp-native",
+    probeCommand: "copilot",
+    launchCommand: "copilot",
+    launchArgs: ["--acp"],
+    versionArgs: ["--version"],
+    registryAliases: ["github-copilot-cli", "copilot"],
+    website: "https://github.com/features/copilot/cli",
+    proxyTargetUrl: "https://api.github.com",
+    loginHint: "点击“登录授权”将运行官方 copilot login 并展示 GitHub 设备码与浏览器授权链接",
+    loginCommands: [{ args: ["login"], label: "GitHub 官方登录 (copilot login)" }],
+    installOptions: [
+      {
+        id: "copilot-npm",
+        label: "npm 官方包（推荐）",
+        kind: "npm_global",
+        commandPreview: "npm install -g @github/copilot",
+        supportsCustomDir: true,
+        defaultSelected: true,
+        packageName: "@github/copilot",
+      },
+    ],
+  },
+  {
+    id: "opencode",
+    label: "OpenCode",
+    vendor: "OpenCode",
+    description: "开源多模型终端 Agent，原生支持 acp 协议与多运营商账号授权",
+    protocol: "acp-native",
+    probeCommand: "opencode",
+    launchCommand: "opencode",
+    launchArgs: ["acp"],
+    versionArgs: ["--version"],
+    registryAliases: ["opencode"],
+    website: "https://opencode.ai",
+    repository: "https://github.com/sst/opencode",
+    loginHint: "点击“登录授权”将运行官方 opencode auth login 引导完成授权",
+    loginCommands: [{ args: ["auth", "login"], label: "官方账号登录 (opencode auth login)", interactive: true }],
+    installOptions: [
+      {
+        id: "opencode-npm",
+        label: "npm 官方包（推荐）",
+        kind: "npm_global",
+        commandPreview: "npm install -g opencode-ai",
+        supportsCustomDir: true,
+        defaultSelected: true,
+        packageName: "opencode-ai",
+      },
+      {
+        id: "opencode-brew",
+        label: "Homebrew (macOS / Linux)",
+        kind: "brew",
+        commandPreview: "brew install opencode",
+        supportsCustomDir: false,
+        packageName: "opencode",
+      },
+    ],
+  },
+];
+
+const CURATED_BY_ID = new Map<string, CuratedCliRecipe>(CURATED_CLI_RECIPES.map((r) => [r.id, r]));
+
+export function getCuratedCliRecipe(id: string): CuratedCliRecipe | undefined {
+  return CURATED_BY_ID.get(id);
+}
+
+export function getProxyTargetUrlForProvider(providerId: string): string | null {
+  const recipe = CURATED_BY_ID.get(providerId);
+  return recipe?.proxyTargetUrl ?? null;
+}
+
+export function getPlatformKey(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch
+): string {
+  const osPart = platform === "darwin" ? "darwin" : platform === "win32" ? "windows" : "linux";
+  const archPart = arch === "arm64" ? "aarch64" : arch === "x64" ? "x86_64" : arch;
+  return `${osPart}-${archPart}`;
+}
+
+export function stripNpmPackageVersion(spec: string): string {
+  const clean = spec.trim();
+  if (!clean) return "";
+  if (clean.startsWith("@")) {
+    const slashIdx = clean.indexOf("/");
+    if (slashIdx < 0) return clean;
+    const versionAt = clean.indexOf("@", slashIdx + 1);
+    return versionAt > 0 ? clean.slice(0, versionAt) : clean;
+  }
+  const versionAt = clean.indexOf("@");
+  return versionAt > 0 ? clean.slice(0, versionAt) : clean;
+}
+
+function guessBinNameFromPackage(pkgSpec: string, fallbackId: string): string {
+  const cleanPkg = stripNpmPackageVersion(pkgSpec);
+  const tail = cleanPkg.includes("/") ? cleanPkg.split("/").pop() || fallbackId : cleanPkg;
+  return tail.replace(/[^a-zA-Z0-9._-]/g, "") || fallbackId;
+}
+
+function normalizeBinaryCmdName(cmd: string, fallbackId: string): string {
+  const clean = cmd.trim().replace(/^\.\//, "").replace(/\.exe$/i, "");
+  const parts = clean.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || fallbackId;
+}
+
+export function buildCuratedWithRegistryEnrichment(
+  registryAgents: ReadonlyArray<AcpRegistryAgentRaw>,
+  platformKey = getPlatformKey()
+): {
+  curatedInstallExtras: Map<string, CliInstallOption[]>;
+  dynamicRecipes: DynamicCliAgentRecipe[];
+} {
+  const aliasToCuratedId = new Map<string, string>();
+  for (const recipe of CURATED_CLI_RECIPES) {
+    aliasToCuratedId.set(recipe.id.toLowerCase(), recipe.id);
+    for (const alias of recipe.registryAliases ?? []) {
+      aliasToCuratedId.set(alias.toLowerCase(), recipe.id);
+    }
+  }
+
+  const curatedInstallExtras = new Map<string, CliInstallOption[]>();
+  const dynamicRecipes: DynamicCliAgentRecipe[] = [];
+
+  for (const agent of registryAgents) {
+    if (!agent || typeof agent.id !== "string" || !agent.id.trim()) continue;
+    const rawId = agent.id.trim();
+    const matchedCuratedId = aliasToCuratedId.get(rawId.toLowerCase());
+    const binTarget = agent.distribution?.binary?.[platformKey];
+    const npxSpec = agent.distribution?.npx;
+    const uvxSpec = agent.distribution?.uvx;
+
+    if (matchedCuratedId) {
+      if (binTarget?.archive && binTarget?.cmd) {
+        const list = curatedInstallExtras.get(matchedCuratedId) ?? [];
+        const cmdBase = normalizeBinaryCmdName(binTarget.cmd, matchedCuratedId);
+        list.push({
+          id: `${matchedCuratedId}-registry-binary`,
+          label: `ACP 官方预编译包 (${platformKey})`,
+          kind: "binary_archive",
+          commandPreview: `下载并校验官方二进制归档 (${cmdBase})`,
+          supportsCustomDir: true,
+          defaultSelected: matchedCuratedId === "antigravity",
+          binaryArchiveUrl: binTarget.archive,
+          binarySha256: binTarget.sha256,
+          binaryCmd: binTarget.cmd,
+          binaryArgs: binTarget.args ?? [],
+        });
+        curatedInstallExtras.set(matchedCuratedId, list);
+      }
+      continue;
+    }
+
+    const installOptions: CliInstallOption[] = [];
+    if (npxSpec?.package) {
+      const pkgBase = stripNpmPackageVersion(npxSpec.package);
+      installOptions.push({
+        id: `${rawId}-npm`,
+        label: "npm 官方包（推荐）",
+        kind: "npm_global",
+        commandPreview: `npm install -g ${pkgBase}`,
+        supportsCustomDir: true,
+        defaultSelected: true,
+        packageName: pkgBase,
+      });
+    }
+    if (binTarget?.archive && binTarget?.cmd) {
+      installOptions.push({
+        id: `${rawId}-binary`,
+        label: `官方预编译二进制 (${platformKey})`,
+        kind: "binary_archive",
+        commandPreview: `下载并校验 ${normalizeBinaryCmdName(binTarget.cmd, rawId)}`,
+        supportsCustomDir: true,
+        defaultSelected: installOptions.length === 0,
+        binaryArchiveUrl: binTarget.archive,
+        binarySha256: binTarget.sha256,
+        binaryCmd: binTarget.cmd,
+        binaryArgs: binTarget.args ?? [],
+      });
+    }
+    if (uvxSpec?.package) {
+      installOptions.push({
+        id: `${rawId}-uvx`,
+        label: "uv tool 官方包",
+        kind: "uvx",
+        commandPreview: `uv tool install ${uvxSpec.package}`,
+        supportsCustomDir: false,
+        defaultSelected: installOptions.length === 0,
+        packageName: uvxSpec.package,
+      });
+    }
+    if (installOptions.length === 0 && (agent.website || agent.repository)) {
+      const manualUrl = agent.website || agent.repository || "";
+      installOptions.push({
+        id: `${rawId}-manual`,
+        label: "官方安装文档",
+        kind: "manual",
+        commandPreview: `前往 ${manualUrl} 安装`,
+        supportsCustomDir: false,
+        manualUrl,
+      });
+    }
+    if (installOptions.length === 0) continue;
+
+    const binCmd = binTarget?.cmd
+      ? normalizeBinaryCmdName(binTarget.cmd, rawId)
+      : npxSpec?.package
+        ? guessBinNameFromPackage(npxSpec.package, rawId)
+        : uvxSpec?.package
+          ? guessBinNameFromPackage(uvxSpec.package, rawId)
+          : rawId;
+    const launchArgs =
+      npxSpec?.args ??
+      binTarget?.args ??
+      uvxSpec?.args ??
+      [];
+    const vendor =
+      Array.isArray(agent.authors) && agent.authors.length > 0
+        ? String(agent.authors[0]).trim()
+        : "ACP Registry";
+
+    dynamicRecipes.push({
+      id: rawId,
+      label: (agent.name || rawId).trim(),
+      vendor: vendor || "ACP Registry",
+      description: (agent.description || `${agent.name || rawId} (ACP Registry 官方代理)`).trim(),
+      version: agent.version?.trim() || null,
+      website: agent.website?.trim() || null,
+      repository: agent.repository?.trim() || null,
+      protocol: "acp-native",
+      probeCommand: binCmd,
+      launchCommand: binCmd,
+      launchArgs,
+      npxPackage: npxSpec?.package ? stripNpmPackageVersion(npxSpec.package) : undefined,
+      uvxPackage: uvxSpec?.package?.trim() || undefined,
+      binaryTarget: binTarget,
+      installOptions,
+    });
+  }
+
+  return { curatedInstallExtras, dynamicRecipes };
+}
+
+export async function readCachedAcpRegistry(cachePath?: string): Promise<AcpRegistryCachePayload | null> {
+  if (!cachePath) return null;
+  try {
+    const raw = await readFile(cachePath, "utf8");
+    const parsed = JSON.parse(raw) as Partial<AcpRegistryCachePayload>;
+    if (!parsed || !Array.isArray(parsed.agents)) return null;
+    return {
+      version: typeof parsed.version === "string" ? parsed.version : undefined,
+      fetchedAt: typeof parsed.fetchedAt === "string" ? parsed.fetchedAt : new Date(0).toISOString(),
+      agents: parsed.agents,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchDynamicAcpRegistry(options: {
+  cachePath?: string;
+  forceRefresh?: boolean;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  registryUrl?: string;
+} = {}): Promise<AcpRegistryFetchResult> {
+  const {
+    cachePath,
+    forceRefresh = false,
+    fetchImpl = globalThis.fetch,
+    timeoutMs = 8000,
+    registryUrl = ACP_REGISTRY_URL,
+  } = options;
+
+  const cached = await readCachedAcpRegistry(cachePath);
+  if (cached && !forceRefresh) {
+    const ageMs = Date.now() - Date.parse(cached.fetchedAt);
+    if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs < ACP_REGISTRY_CACHE_TTL_MS && cached.agents.length > 0) {
+      return {
+        status: "cache",
+        updatedAt: cached.fetchedAt,
+        agents: cached.agents,
+      };
+    }
+  }
+
+  if (typeof fetchImpl !== "function") {
+    return {
+      status: cached ? "cache" : "offline",
+      updatedAt: cached?.fetchedAt ?? null,
+      agents: cached?.agents ?? [],
+      error: "当前运行环境不支持网络拉取",
+    };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(registryUrl, {
+      method: "GET",
+      headers: { Accept: "application/json", "User-Agent": "Veloom/0.1.0" },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as { version?: string; agents?: AcpRegistryAgentRaw[] };
+    if (!data || !Array.isArray(data.agents)) {
+      throw new Error("ACP Registry 返回格式异常");
+    }
+    const fetchedAt = new Date().toISOString();
+    if (cachePath) {
+      try {
+        await mkdir(dirname(cachePath), { recursive: true });
+        await writeFile(
+          cachePath,
+          JSON.stringify({ version: data.version, fetchedAt, agents: data.agents }, null, 2),
+          "utf8"
+        );
+      } catch {
+        // Non-fatal cache write error
+      }
+    }
+    return {
+      status: "live",
+      updatedAt: fetchedAt,
+      agents: data.agents,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (cached && cached.agents.length > 0) {
+      return {
+        status: "cache",
+        updatedAt: cached.fetchedAt,
+        agents: cached.agents,
+        error: `实时拉取失败（${message}），已使用本地缓存`,
+      };
+    }
+    return {
+      status: "offline",
+      updatedAt: null,
+      agents: [],
+      error: `无法连接 ACP 官方目录（${message}）`,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function stripAnsiAndControls(raw: string): string {
+  return raw
+    // OSC sequences (e.g. OSC-8 hyperlinks)
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    // CSI ANSI color/cursor sequences
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    // Other single-char ESC sequences
+    .replace(/\x1b[@-Z\\-_]/g, "");
+}
+
+export function isSafeExternalAuthUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "https:") return true;
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]")
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function parseAuthSignals(rawChunk: string): { authUrl: string | null; deviceCode: string | null } {
+  const clean = stripAnsiAndControls(rawChunk);
+  let authUrl: string | null = null;
+  const urlMatches = clean.match(/https?:\/\/[^\s"'<>`)\]]+/gi) ?? [];
+  for (const match of urlMatches) {
+    const candidate = match.replace(/[.,;:!?)\]]+$/g, "");
+    if (isSafeExternalAuthUrl(candidate)) {
+      authUrl = candidate;
+      break;
+    }
+  }
+
+  let deviceCode: string | null = null;
+  // Look for explicit device/one-time code prompts first
+  const contextualCode = /(?:one[- ]?time\s+code|device\s+code|enter\s+(?:the\s+)?code|user\s+code|verification\s+code|授权码|验证码)[^\nA-Z0-9]{0,24}([A-Z0-9]{4}-[A-Z0-9]{4,5})\b/i.exec(
+    clean
+  );
+  if (contextualCode?.[1]) {
+    deviceCode = contextualCode[1].toUpperCase();
+  } else {
+    // Also detect standalone uppercase 4-4 / 4-5 code lines (like GitHub / OpenAI device flow)
+    for (const line of clean.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (/^[A-Z0-9]{4}-[A-Z0-9]{4,5}$/.test(trimmed) && !/^\d{4}-\d{4}$/.test(trimmed)) {
+        deviceCode = trimmed;
+        break;
+      }
+    }
+  }
+
+  return { authUrl, deviceCode };
+}

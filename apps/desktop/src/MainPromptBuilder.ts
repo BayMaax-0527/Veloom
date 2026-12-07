@@ -3,10 +3,10 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
 import {
-  detectProviders,
   extractApiProfileId,
   isApiProviderId,
 } from "../../../packages/acp-gateway/src/Index.js";
+import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { readLoomFile } from "../../../packages/context-loom/src/Loom.js";
 import {
   buildAvailableDispatchChannels,
@@ -72,7 +72,7 @@ export async function buildLoomRunnerForProvider(
       onTextDelta: params.onTextDelta,
     });
   }
-  const providers = await detectProviders(rt.appRoot, rt.cachedPreferences.cliOverrides);
+  const providers = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false });
   const provider = providers.find((p) => p.id === params.providerId && p.cliInstalled && p.launchCommand);
   if (!provider || !provider.launchCommand) return null;
   return createAcpLoomPhaseRunner({

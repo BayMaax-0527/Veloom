@@ -259,7 +259,9 @@ export function ScheduleTaskEditor({
                   setPermissions((previous) => ({ ...previous, nativeAgent: false }));
                 }}>
                   {!provider && <option value={providerId} disabled>{providerId}（未就绪）</option>}
-                  {providers.filter((item) => !dws || item.id.startsWith("api:")).map((item) => (
+                  {providers
+                    .filter((item) => (!item.hidden || item.id === providerId) && (!dws || item.id.startsWith("api:")))
+                    .map((item) => (
                     <option key={item.id} value={item.id} disabled={!item.ready}>{item.label}{item.ready ? "" : "（未就绪）"}</option>
                   ))}
                 </select>

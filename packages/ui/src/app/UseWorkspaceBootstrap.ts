@@ -90,11 +90,17 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
       ]);
       setPreferences(savedPrefs);
       setProviders(provs);
+      const visibleProvs = provs.filter((p) => !p.hidden);
       const preferredReady =
-        savedPrefs.defaultProviderId && provs.some((p) => p.id === savedPrefs.defaultProviderId && p.ready)
+        savedPrefs.defaultProviderId &&
+        visibleProvs.some((p) => p.id === savedPrefs.defaultProviderId && p.ready)
           ? savedPrefs.defaultProviderId
           : null;
-      const firstReady = preferredReady ?? provs.find((p) => p.ready)?.id ?? "antigravity";
+      const firstReady =
+        preferredReady ??
+        visibleProvs.find((p) => p.ready)?.id ??
+        visibleProvs[0]?.id ??
+        "antigravity";
       setDraftProviderId(firstReady);
       if (preferredReady) {
         setDraftModelId(savedPrefs.defaultModelId);

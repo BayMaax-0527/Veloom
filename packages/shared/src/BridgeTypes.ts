@@ -1,4 +1,12 @@
 import type {
+  CliAuthEvent,
+  CliAuthStartResult,
+  CliAuthStatusResult,
+  CliCatalogResponse,
+  CliInstallEvent,
+  CliInstallRequest,
+} from "./CliAgentTypes.js";
+import type {
   AcpProviderId,
   ApiProviderProfile,
   ApiTestResult,
@@ -66,6 +74,18 @@ export interface VeloomApi {
     list: () => Promise<ProviderInfo[]>;
     getConfig: (providerId: ProviderId, sessionId?: string | null) => Promise<ProviderConfigState>;
     testCli: (providerId: AcpProviderId, customPath?: string | null) => Promise<CliTestResult>;
+    getCliCatalog: (forceRefresh?: boolean) => Promise<CliCatalogResponse>;
+    installCli: (req: CliInstallRequest) => Promise<{ ok: boolean; provider?: ProviderInfo; error?: string }>;
+    cancelCliInstall: (providerId: string) => Promise<{ ok: boolean }>;
+    installCliAdapter: (providerId: string) => Promise<{ ok: boolean; provider?: ProviderInfo; error?: string }>;
+    startCliAuth: (providerId: string) => Promise<CliAuthStartResult>;
+    sendCliAuthInput: (sessionId: string, input: string) => Promise<{ ok: boolean }>;
+    cancelCliAuth: (sessionId: string) => Promise<{ ok: boolean }>;
+    checkCliAuth: (providerId: string) => Promise<CliAuthStatusResult>;
+    setCliHidden: (providerId: string, hidden: boolean) => Promise<AppPreferences>;
+    pickCliInstallDir: () => Promise<string | null>;
+    onCliInstallEvent: (listener: (event: CliInstallEvent) => void) => () => void;
+    onCliAuthEvent: (listener: (event: CliAuthEvent) => void) => () => void;
     listApiProfiles: () => Promise<ApiProviderProfile[]>;
     upsertApiProfile: (profile: ApiProviderProfile) => Promise<ApiProviderProfile[]>;
     deleteApiProfile: (id: string) => Promise<ApiProviderProfile[]>;

@@ -21,7 +21,7 @@ function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers
   const rows = useMemo(() => {
     const names = providerNames(providers);
     const usageById = new Map(stats.byProvider.map((row) => [row.providerId, row]));
-    const available = new Map(providers.filter((p) => p.ready).map((p) => [p.id, p]));
+    const available = new Map(providers.filter((p) => p.ready && !p.hidden).map((p) => [p.id, p]));
     const ids = new Set<ProviderId>([...available.keys(), ...usageById.keys()]);
     const denominator = metric === "tokens" ? stats.totals.totalTokens : stats.totals.turns;
     return Array.from(ids).sort().map((id, index) => {

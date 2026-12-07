@@ -1,4 +1,4 @@
-export type AcpProviderId = "antigravity" | "codex" | "gemini" | "claude";
+export type AcpProviderId = string;
 export type ProviderId = AcpProviderId | `api:${string}`;
 
 export type ApiProtocol = "openai-compatible" | "anthropic" | "gemini";
@@ -37,6 +37,17 @@ export interface ProviderInfo {
   launchCommand: string | null;
   launchArgs: string[];
   ready: boolean;
+  authStatus?: "authenticated" | "needs_login" | "unknown";
+  authDetail?: string | null;
+  hidden?: boolean;
+  managedByVeloom?: boolean;
+  installDir?: string | null;
+  catalogSource?: "curated" | "acp_registry";
+  website?: string | null;
+  description?: string | null;
+  adapterPackage?: string | null;
+  canAutoInstallAdapter?: boolean;
+  loginSupported?: boolean;
 }
 
 export interface SelectOption {
@@ -230,6 +241,19 @@ export interface NotificationSettings {
 
 export interface CliOverrideConfig {
   cliPath?: string;
+  installDir?: string;
+  launchCommand?: string;
+  launchArgs?: string[];
+  addedByUser?: boolean;
+  label?: string;
+  vendor?: string;
+  protocol?: "acp-native" | "acp-adapter";
+  catalogSource?: "curated" | "acp_registry";
+  website?: string;
+  description?: string;
+  binaryCmd?: string;
+  npxPackage?: string;
+  uvxPackage?: string;
 }
 
 export interface AppPreferences {
@@ -245,6 +269,8 @@ export interface AppPreferences {
   openAtLogin: boolean;
   notifications: NotificationSettings;
   cliOverrides: Record<string, CliOverrideConfig>;
+  hiddenCliProviders: string[];
+  cliInstallDir: string | null;
 }
 
 export type AppPreferencesPatch = Partial<

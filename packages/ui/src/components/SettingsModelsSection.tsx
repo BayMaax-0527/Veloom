@@ -4,13 +4,18 @@ import {
   Activity,
   CheckCircle2,
   ChevronRight,
+  Eye,
+  EyeOff,
   FolderOpen,
   Globe,
+  KeyRound,
   Loader2,
   Plus,
   RefreshCw,
   RotateCcw,
+  Terminal,
   Trash2,
+  Wrench,
   XCircle,
 } from "lucide-react";
 import type {
@@ -26,6 +31,8 @@ import type {
   ProxyMode,
 } from "../../../shared/src/Types.js";
 import { SettingsApiProfileForm } from "./SettingsApiProfileForm.js";
+import { SettingsCliAddDialog } from "./SettingsCliAddDialog.js";
+import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
 
 interface SettingsModelsSectionProps {
   preferences: AppPreferences;
@@ -45,9 +52,19 @@ export function SettingsModelsSection({
   const [refreshingEngines, setRefreshingEngines] = useState(false);
 
   // Default Engine & Model Config state
+  const visibleProviders = providers.filter((p) => !p.hidden);
+  const visibleAcpProviders = visibleProviders.filter((p) => p.kind !== "api");
+  const hiddenAcpProviders = providers.filter((p) => p.kind !== "api" && p.hidden);
   const [defaultProviderCfg, setDefaultProviderCfg] = useState<ProviderConfigState | null>(null);
   const [loadingDefaultCfg, setLoadingDefaultCfg] = useState(false);
-  const targetProviderId = preferences.defaultProviderId ?? providers.find((p) => p.ready)?.id ?? null;
+  const targetProviderId = preferences.defaultProviderId ?? visibleProviders.find((p) => p.ready)?.id ?? null;
+
+  // CLI Add / Inline Auth / Adapter Install state
+  const [cliAddOpen, setCliAddOpen] = useState(false);
+  const [cliAddInitialTab, setCliAddInitialTab] = useState<"curated" | "acp_registry" | "hidden">("curated");
+  const [expandedCliIds, setExpandedCliIds] = useState<Record<string, boolean>>({});
+  const [activeAuthCliId, setActiveAuthCliId] = useState<string | null>(null);
+  const [installingAdapterId, setInstallingAdapterId] = useState<string | null>(null);
 
   // Network Proxy form drafts
   const [proxyUrlDraft, setProxyUrlDraft] = useState(preferences.proxy.url);
@@ -160,9 +177,15 @@ export function SettingsModelsSection({
 
   async function handleSaveCliPathOverride(providerId: AcpProviderId, rawPath: string | null) {
     const trimmed = rawPath?.trim() || "";
+    const existing = preferences.cliOverrides[providerId];
+    const nextEntry = trimmed
+      ? { ...(existing ?? {}), cliPath: trimmed }
+      : existing
+        ? { ...existing, cliPath: "" }
+        : null;
     await onUpdatePreferences({
       cliOverrides: {
-        [providerId]: trimmed ? { cliPath: trimmed } : null,
+        [providerId]: nextEntry,
       },
     });
     await onRefreshProviders();
@@ -172,6 +195,28 @@ export function SettingsModelsSection({
         ? `已更新 ${providerId} 可执行路径并重新探测。`
         : `已恢复 ${providerId} 自动探测 PATH。`
     );
+  }
+
+  async function handleHideCliProvider(p: ProviderInfo) {
+    await window.veloom.providers.setCliHidden(p.id, true);
+    if (activeAuthCliId === p.id) setActiveAuthCliId(null);
+    await onRefreshProviders();
+    onNotice(`已隐藏「${p.label}」（未卸载本机 CLI，可随时通过“添加 CLI Agent”恢复）。`);
+  }
+
+  async function handleInstallCliAdapter(p: ProviderInfo) {
+    setInstallingAdapterId(p.id);
+    try {
+      const res = await window.veloom.providers.installCliAdapter(p.id);
+      if (!res.ok) {
+        onNotice(res.error || `为 ${p.label} 安装 ACP 适配器失败`);
+        return;
+      }
+      await onRefreshProviders();
+      onNotice(`已为 ${p.label} 补齐官方 ACP 适配器，现可直接调用。`);
+    } finally {
+      setInstallingAdapterId(null);
+    }
   }
 
   async function handleSaveProxy(modeOverride?: ProxyMode) {
@@ -241,12 +286,13 @@ export function SettingsModelsSection({
               }}
             >
               <option value="">自动选择首个就绪引擎</option>
-              {preferences.defaultProviderId && !providers.some((p) => p.id === preferences.defaultProviderId) && (
-                <option value={preferences.defaultProviderId} disabled>
-                  {preferences.defaultProviderId} · 不可用
-                </option>
-              )}
-              {providers.map((p) => (
+              {preferences.defaultProviderId &&
+                !visibleProviders.some((p) => p.id === preferences.defaultProviderId) && (
+                  <option value={preferences.defaultProviderId} disabled>
+                    {preferences.defaultProviderId} · 不可用
+                  </option>
+                )}
+              {visibleProviders.map((p) => (
                 <option key={p.id} value={p.id} disabled={!p.ready}>
                   {p.label}（{p.kind === "api" ? "直连 API" : p.vendor}）{p.ready ? "" : " · 未就绪"}
                 </option>
@@ -323,34 +369,122 @@ export function SettingsModelsSection({
           <h3>模型通道</h3>
         </header>
         <div className="vl-provider-cards">
-          {providers
-            .filter((p) => p.kind !== "api")
-            .map((p) => {
-              const acpId = p.id as AcpProviderId;
-              const savedOverride = preferences.cliOverrides[acpId]?.cliPath ?? "";
-              const draftPath = cliPathDrafts[p.id] ?? savedOverride;
-              const cliTest = acpCliTestResults[p.id];
-              const isTestingCli = testingAcpCliId === p.id;
-              return (
-                <details className="vl-settings-disclosure vl-engine-entry" key={p.id}>
-                  <summary>
-                    <span className={`vl-cred-dot ${p.ready ? "ready" : "missing"}`} />
+          {visibleAcpProviders.length === 0 && apiProfiles.length === 0 && (
+            <div className="vl-cli-empty-channels">
+              本机暂未检测到已安装的 AI 运营商 CLI Agent。点击下方“添加 CLI Agent (ACP)”即可从主流官方及 ACP 生态目录中一键安装并完成浏览器登录授权，或添加直连 API。
+            </div>
+          )}
+
+          {visibleAcpProviders.map((p) => {
+            const acpId = p.id as AcpProviderId;
+            const savedOverride = preferences.cliOverrides[acpId]?.cliPath ?? "";
+            const draftPath = cliPathDrafts[p.id] ?? savedOverride;
+            const cliTest = acpCliTestResults[p.id];
+            const isTestingCli = testingAcpCliId === p.id;
+            const isExpanded = Boolean(expandedCliIds[p.id]);
+            const isAuthOpen = activeAuthCliId === p.id;
+            const isInstallingAdapter = installingAdapterId === p.id;
+            const needsAdapter = p.cliInstalled && !p.adapterAvailable && Boolean(p.canAutoInstallAdapter);
+            const needsLogin = p.authStatus === "needs_login";
+            const dotClass = !p.ready ? "missing" : needsLogin ? "warn" : "ready";
+            const stateLabel = needsAdapter
+              ? "缺少适配器"
+              : !p.ready
+                ? "未就绪"
+                : needsLogin
+                  ? "待登录授权"
+                  : p.authStatus === "authenticated"
+                    ? "已授权就绪"
+                    : "已就绪";
+            const pillClass = !p.ready || needsLogin ? "is-warn" : "is-ready";
+
+            return (
+              <div className="vl-cli-card" key={p.id}>
+                <div className="vl-cli-card-head">
+                  <button
+                    type="button"
+                    className="vl-cli-card-toggle"
+                    aria-expanded={isExpanded}
+                    onClick={() =>
+                      setExpandedCliIds((prev) => ({ ...prev, [p.id]: !prev[p.id] }))
+                    }
+                  >
+                    <span className={`vl-cred-dot ${dotClass}`} />
                     <strong>{p.label}</strong>
-                    <small>官方 CLI</small>
+                    <small>{p.catalogSource === "acp_registry" ? "ACP 生态" : "官方 CLI"}</small>
                     {p.id === targetProviderId && <span className="pill-tag">默认</span>}
-                    <span className="vl-engine-state">
-                      {p.ready ? "已就绪" : p.cliInstalled ? "适配器未就绪" : "未安装"}
-                    </span>
-                    <ChevronRight size={14} />
-                  </summary>
+                    <span className={`vl-cli-state-pill ${pillClass}`}>{stateLabel}</span>
+                    <ChevronRight size={14} className={`vl-cli-chevron ${isExpanded ? "open" : ""}`} />
+                  </button>
+
+                  <div className="vl-cli-card-actions">
+                    {needsAdapter && (
+                      <button
+                        type="button"
+                        className="btn-primary btn-sm"
+                        disabled={isInstallingAdapter}
+                        title={`一键安装官方适配器 ${p.adapterPackage ?? ""}`}
+                        onClick={() => void handleInstallCliAdapter(p)}
+                      >
+                        {isInstallingAdapter ? (
+                          <Loader2 size={12} className="spin" />
+                        ) : (
+                          <Wrench size={12} />
+                        )}
+                        <span>{isInstallingAdapter ? "补齐中…" : "补齐适配器"}</span>
+                      </button>
+                    )}
+
+                    {p.cliInstalled && (
+                      <button
+                        type="button"
+                        className={needsLogin ? "btn-primary btn-sm" : "btn-ghost btn-sm"}
+                        title={`打开 ${p.label} 官方浏览器登录授权`}
+                        onClick={() => setActiveAuthCliId(isAuthOpen ? null : p.id)}
+                      >
+                        <KeyRound size={12} />
+                        <span>{p.authStatus === "authenticated" ? "重新授权" : "登录授权"}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      className="icon-btn-sm"
+                      title={`隐藏 ${p.label}（不卸载本机 CLI，可随时恢复）`}
+                      aria-label={`隐藏 ${p.label}`}
+                      onClick={() => void handleHideCliProvider(p)}
+                    >
+                      <EyeOff size={13} />
+                    </button>
+                  </div>
+                </div>
+
+                {isAuthOpen && (
+                  <SettingsCliAuthPanel
+                    providerId={p.id}
+                    providerLabel={p.label}
+                    authStatus={p.authStatus}
+                    authDetail={p.authDetail}
+                    onAuthCompleted={async () => {
+                      await onRefreshProviders();
+                    }}
+                    onClose={() => setActiveAuthCliId(null)}
+                  />
+                )}
+
+                {isExpanded && (
                   <div className="vl-engine-details">
                     <p>
                       {p.protocol === "acp-native" ? "原生 ACP" : "官方 ACP 适配器"} · {p.vendor}
+                      {p.authDetail ? ` · ${p.authDetail}` : ""}
                     </p>
                     <p className="vl-engine-path">
                       {p.cliPath || "未找到可执行文件"}
                       {p.cliVersion && ` · ${p.cliVersion}`}
                     </p>
+                    {p.installDir && (
+                      <p className="vl-engine-path">安装目录：{p.installDir}</p>
+                    )}
                     <label className="vl-field-label" htmlFor={`cli-path-${acpId}`}>
                       可执行文件路径
                     </label>
@@ -420,9 +554,10 @@ export function SettingsModelsSection({
                       </div>
                     )}
                   </div>
-                </details>
-              );
-            })}
+                )}
+              </div>
+            );
+          })}
 
           {/* 已配置的直连模型 API */}
           {apiProfiles.map((prof) => {
@@ -517,15 +652,45 @@ export function SettingsModelsSection({
           })}
         </div>
 
+        {hiddenAcpProviders.length > 0 && (
+          <div className="vl-cli-hidden-bar">
+            <span>已隐藏 {hiddenAcpProviders.length} 个本机已安装的 CLI Agent</span>
+            <button
+              type="button"
+              className="btn-ghost btn-sm"
+              onClick={() => {
+                setCliAddInitialTab("hidden");
+                setCliAddOpen(true);
+              }}
+            >
+              <Eye size={12} />
+              <span>管理 / 恢复</span>
+            </button>
+          </div>
+        )}
+
         {!apiFormOpen ? (
-          <button
-            type="button"
-            className="vl-settings-add-dashed"
-            onClick={openNewApiForm}
-          >
-            <Plus size={15} />
-            <span>添加直连模型 API 提供方</span>
-          </button>
+          <div className="vl-settings-add-row">
+            <button
+              type="button"
+              className="vl-settings-add-dashed"
+              onClick={() => {
+                setCliAddInitialTab("curated");
+                setCliAddOpen(true);
+              }}
+            >
+              <Terminal size={15} />
+              <span>添加 CLI Agent (ACP)</span>
+            </button>
+            <button
+              type="button"
+              className="vl-settings-add-dashed"
+              onClick={openNewApiForm}
+            >
+              <Plus size={15} />
+              <span>添加直连模型 API 提供方</span>
+            </button>
+          </div>
         ) : (
           <SettingsApiProfileForm
             key={formSessionKey}
@@ -541,6 +706,16 @@ export function SettingsModelsSection({
             }}
           />
         )}
+
+        <SettingsCliAddDialog
+          open={cliAddOpen}
+          initialTab={cliAddInitialTab}
+          onOpenChange={setCliAddOpen}
+          onProvidersChanged={async () => {
+            await onRefreshProviders();
+          }}
+          onNotice={onNotice}
+        />
       </section>
 
       <details className="vl-settings-disclosure vl-proxy-details">

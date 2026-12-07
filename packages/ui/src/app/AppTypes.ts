@@ -95,6 +95,10 @@ export const FALLBACK_PROVIDER_LABELS: Record<string, string> = {
   codex: "Codex",
   claude: "Claude Code",
   gemini: "Gemini CLI",
+  qwen: "Qwen Code",
+  kimi: "Kimi Code",
+  copilot: "GitHub Copilot CLI",
+  opencode: "OpenCode",
 };
 
 export const DEFAULT_ORG: ConversationOrganization = {
@@ -135,6 +139,8 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
     permissionNeededInBackground: true,
   },
   cliOverrides: {},
+  hiddenCliProviders: [],
+  cliInstallDir: null,
 };
 
 export function addReference(list: PromptAttachment[], reference?: PromptAttachment): PromptAttachment[] {

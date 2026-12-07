@@ -109,6 +109,8 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
     permissionNeededInBackground: true,
   },
   cliOverrides: {},
+  hiddenCliProviders: [],
+  cliInstallDir: null,
 };
 
 export function isLocalCliManifest(manifest: RawPluginJson): boolean {
@@ -250,6 +252,29 @@ export function unsealGrant(secretCodec: SecretCodec | undefined, entry: VaultEn
   return undefined;
 }
 
+export function sanitizeCliOverrideEntry(raw: CliOverrideConfig | null | undefined): CliOverrideConfig | null {
+  if (!raw || typeof raw !== "object") return null;
+  const out: CliOverrideConfig = {};
+  if (typeof raw.cliPath === "string" && raw.cliPath.trim()) out.cliPath = raw.cliPath.trim();
+  if (typeof raw.installDir === "string" && raw.installDir.trim()) out.installDir = raw.installDir.trim();
+  if (typeof raw.launchCommand === "string" && raw.launchCommand.trim()) out.launchCommand = raw.launchCommand.trim();
+  if (Array.isArray(raw.launchArgs)) {
+    const cleanArgs = raw.launchArgs.map((item) => String(item ?? "").trim()).filter(Boolean);
+    if (cleanArgs.length > 0) out.launchArgs = cleanArgs;
+  }
+  if (raw.addedByUser === true) out.addedByUser = true;
+  if (typeof raw.label === "string" && raw.label.trim()) out.label = raw.label.trim();
+  if (typeof raw.vendor === "string" && raw.vendor.trim()) out.vendor = raw.vendor.trim();
+  if (raw.protocol === "acp-native" || raw.protocol === "acp-adapter") out.protocol = raw.protocol;
+  if (raw.catalogSource === "curated" || raw.catalogSource === "acp_registry") out.catalogSource = raw.catalogSource;
+  if (typeof raw.website === "string" && raw.website.trim()) out.website = raw.website.trim();
+  if (typeof raw.description === "string" && raw.description.trim()) out.description = raw.description.trim();
+  if (typeof raw.binaryCmd === "string" && raw.binaryCmd.trim()) out.binaryCmd = raw.binaryCmd.trim();
+  if (typeof raw.npxPackage === "string" && raw.npxPackage.trim()) out.npxPackage = raw.npxPackage.trim();
+  if (typeof raw.uvxPackage === "string" && raw.uvxPackage.trim()) out.uvxPackage = raw.uvxPackage.trim();
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefined): AppPreferences {
   const theme = raw?.theme === "light" || raw?.theme === "dark" || raw?.theme === "system" ? raw.theme : "system";
   const contentFontSize = [13, 14, 15, 16].includes(Number(raw?.contentFontSize)) ? Number(raw?.contentFontSize) : 14;
@@ -263,13 +288,19 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
   const cliOverrides: Record<string, CliOverrideConfig> = {};
   if (raw?.cliOverrides && typeof raw.cliOverrides === "object") {
     for (const [k, v] of Object.entries(raw.cliOverrides)) {
-      if (!v || typeof v !== "object") continue;
-      const trimmedPath = typeof v.cliPath === "string" ? v.cliPath.trim() : "";
-      if (trimmedPath) {
-        cliOverrides[k] = { cliPath: trimmedPath };
+      const cleanKey = k.trim();
+      if (!cleanKey) continue;
+      const cleanEntry = sanitizeCliOverrideEntry(v);
+      if (cleanEntry) {
+        cliOverrides[cleanKey] = cleanEntry;
       }
     }
   }
+  const hiddenCliProviders = Array.isArray(raw?.hiddenCliProviders)
+    ? Array.from(new Set(raw.hiddenCliProviders.map((id) => String(id ?? "").trim()).filter(Boolean)))
+    : [];
+  const cliInstallDir =
+    typeof raw?.cliInstallDir === "string" && raw.cliInstallDir.trim() ? raw.cliInstallDir.trim() : null;
   return {
     theme,
     contentFontSize,
@@ -298,5 +329,7 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
       permissionNeededInBackground: raw?.notifications?.permissionNeededInBackground !== false,
     },
     cliOverrides,
+    hiddenCliProviders,
+    cliInstallDir,
   };
 }

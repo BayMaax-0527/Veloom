@@ -2,12 +2,12 @@ import { dirname, join } from "node:path";
 import { dialog } from "electron";
 import {
   AcpGatewaySession,
-  detectProviders,
   extractApiProfileId,
   extractProviderConfigState,
   isApiProviderId,
   runApiTurn,
 } from "../../../packages/acp-gateway/src/Index.js";
+import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   getLoomContextInjection,
   readLoomFile,
@@ -392,7 +392,9 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
 
   if (lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
   const { prompt, additionalDirectories } = await buildScheduledPrompt(context);
-  const provider = (await detectProviders(rt.appRoot, rt.cachedPreferences.cliOverrides)).find((item) => item.id === task.providerId);
+  const provider = (await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false })).find(
+    (item) => item.id === task.providerId
+  );
   if (!provider?.ready || !provider.launchCommand) throw new Error(`引擎「${task.providerId}」尚未就绪`);
   signal.throwIfAborted();
   let lastUsage: UsageInfo | null = null;

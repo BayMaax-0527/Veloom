@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { app, nativeTheme } from "electron";
 import { ConfigStore } from "../../../packages/config-store/src/Store.js";
 import { VeloomDatabase } from "./Database.js";
+import { registerCliAgentIpc } from "./MainIpcCliAgents.js";
 import { registerCoreIpc } from "./MainIpcCore.js";
 import { registerLoomSchedulesIpc } from "./MainIpcLoomSchedules.js";
 import { registerPluginsIpc } from "./MainIpcPlugins.js";
@@ -42,6 +43,7 @@ rt.postChatDistiller = createPostChatDistiller(rt);
 
 function registerIpcHandlers(): void {
   registerCoreIpc(rt);
+  registerCliAgentIpc(rt);
   registerWorkspaceIpc(rt);
   registerPluginsIpc(rt);
   registerLoomSchedulesIpc(rt);
@@ -129,6 +131,8 @@ app.on("before-quit", (event) => {
   if (rt.shutdown) return;
   rt.isQuitting = true;
   rt.pluginAuthManager?.dispose();
+  rt.cliAgentInstaller.disposeAll();
+  void rt.cliAgentAuth.disposeAll();
   rt.terminalManager.disposeAll();
   stopActiveFileWatcher(rt);
   if (rt.tray && !rt.tray.isDestroyed()) {

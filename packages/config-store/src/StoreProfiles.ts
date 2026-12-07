@@ -22,6 +22,7 @@ import {
   encryptSecret,
   marketplaceSourceIdentity,
   readJson,
+  sanitizeCliOverrideEntry,
   sanitizePreferences,
   type SecretCodec,
 } from "./StoreHelpers.js";
@@ -204,10 +205,25 @@ export function setAppPreferencesOp(
     const nextCliOverrides: Record<string, CliOverrideConfig> = { ...current.cliOverrides };
     if (patch.cliOverrides) {
       for (const [k, v] of Object.entries(patch.cliOverrides)) {
-        if (v === null || !v.cliPath?.trim()) {
+        if (v === null) {
+          delete nextCliOverrides[k];
+          continue;
+        }
+        const mergedEntry: CliOverrideConfig = { ...(nextCliOverrides[k] ?? {}), ...v };
+        if (v.cliPath !== undefined && !v.cliPath.trim()) {
+          delete mergedEntry.cliPath;
+        }
+        if (v.installDir !== undefined && !v.installDir.trim()) {
+          delete mergedEntry.installDir;
+        }
+        if (v.launchCommand !== undefined && !v.launchCommand.trim()) {
+          delete mergedEntry.launchCommand;
+        }
+        const cleaned = sanitizeCliOverrideEntry(mergedEntry);
+        if (!cleaned) {
           delete nextCliOverrides[k];
         } else {
-          nextCliOverrides[k] = { cliPath: v.cliPath.trim() };
+          nextCliOverrides[k] = cleaned;
         }
       }
     }

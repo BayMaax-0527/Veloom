@@ -3,6 +3,9 @@ import type {
   AcpProviderId,
   ActiveCanvasState,
   AppPreferencesPatch,
+  CliAuthEvent,
+  CliInstallEvent,
+  CliInstallRequest,
   DraftResolutionInput,
   ApiProviderProfile,
   LocalAttachmentIntakeResult,
@@ -25,6 +28,29 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:providers:getConfig", providerId, sessionId ?? null),
     testCli: (providerId: AcpProviderId, customPath?: string | null) =>
       ipcRenderer.invoke("veloom:providers:testCli", providerId, customPath ?? null),
+    getCliCatalog: (forceRefresh?: boolean) =>
+      ipcRenderer.invoke("veloom:providers:getCliCatalog", Boolean(forceRefresh)),
+    installCli: (req: CliInstallRequest) => ipcRenderer.invoke("veloom:providers:installCli", req),
+    cancelCliInstall: (providerId: string) => ipcRenderer.invoke("veloom:providers:cancelCliInstall", providerId),
+    installCliAdapter: (providerId: string) => ipcRenderer.invoke("veloom:providers:installCliAdapter", providerId),
+    startCliAuth: (providerId: string) => ipcRenderer.invoke("veloom:providers:startCliAuth", providerId),
+    sendCliAuthInput: (sessionId: string, input: string) =>
+      ipcRenderer.invoke("veloom:providers:sendCliAuthInput", sessionId, input),
+    cancelCliAuth: (sessionId: string) => ipcRenderer.invoke("veloom:providers:cancelCliAuth", sessionId),
+    checkCliAuth: (providerId: string) => ipcRenderer.invoke("veloom:providers:checkCliAuth", providerId),
+    setCliHidden: (providerId: string, hidden: boolean) =>
+      ipcRenderer.invoke("veloom:providers:setCliHidden", providerId, Boolean(hidden)),
+    pickCliInstallDir: () => ipcRenderer.invoke("veloom:providers:pickCliInstallDir"),
+    onCliInstallEvent: (listener: (event: CliInstallEvent) => void) => {
+      const wrapped = (_event: Electron.IpcRendererEvent, payload: CliInstallEvent) => listener(payload);
+      ipcRenderer.on("veloom:providers:cliInstallEvent", wrapped);
+      return () => ipcRenderer.removeListener("veloom:providers:cliInstallEvent", wrapped);
+    },
+    onCliAuthEvent: (listener: (event: CliAuthEvent) => void) => {
+      const wrapped = (_event: Electron.IpcRendererEvent, payload: CliAuthEvent) => listener(payload);
+      ipcRenderer.on("veloom:providers:cliAuthEvent", wrapped);
+      return () => ipcRenderer.removeListener("veloom:providers:cliAuthEvent", wrapped);
+    },
     listApiProfiles: () => ipcRenderer.invoke("veloom:providers:listApiProfiles"),
     upsertApiProfile: (profile: ApiProviderProfile) =>
       ipcRenderer.invoke("veloom:providers:upsertApiProfile", profile),

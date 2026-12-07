@@ -495,6 +495,19 @@ export class AcpGatewaySession {
     }
   }
 
+  getInitializeResult(): acp.InitializeResponse | null {
+    return this.initializeResult;
+  }
+
+  async authenticate(methodId: string, timeoutMs = 120_000): Promise<acp.AuthenticateResponse> {
+    if (!this.connection) throw new Error("ACP connection not started");
+    return await this.waitForRequest(
+      this.connection.agent.request(acp.methods.agent.authenticate, { methodId }),
+      "ACP authenticate",
+      timeoutMs
+    );
+  }
+
   async createSession(
     params: {
       cwd?: string;
