@@ -19,7 +19,7 @@ export async function detectDesktopAcpProviders(
     extraSearchDirs: rt.cliAgentInstaller.getSearchDirs(),
     hiddenProviderIds: rt.cachedPreferences.hiddenCliProviders,
     dynamicRecipes,
-    extraEnv: options.extraEnv ?? buildCliSpawnEnv(rt.cachedPreferences.proxy),
+    extraEnv: options.extraEnv ?? buildCliSpawnEnv(null, rt.cliAgentInstaller.getSearchDirs()),
   });
 }
 

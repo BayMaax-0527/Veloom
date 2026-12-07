@@ -7,7 +7,6 @@ import {
   Eye,
   EyeOff,
   FolderOpen,
-  Globe,
   KeyRound,
   Loader2,
   Plus,
@@ -28,7 +27,6 @@ import type {
   ProviderConfigState,
   ProviderId,
   ProviderInfo,
-  ProxyMode,
 } from "../../../shared/src/Types.js";
 import { SettingsApiProfileForm } from "./SettingsApiProfileForm.js";
 import { SettingsCliAddDialog } from "./SettingsCliAddDialog.js";
@@ -66,10 +64,6 @@ export function SettingsModelsSection({
   const [activeAuthCliId, setActiveAuthCliId] = useState<string | null>(null);
   const [installingAdapterId, setInstallingAdapterId] = useState<string | null>(null);
 
-  // Network Proxy form drafts
-  const [proxyUrlDraft, setProxyUrlDraft] = useState(preferences.proxy.url);
-  const [proxyBypassDraft, setProxyBypassDraft] = useState(preferences.proxy.bypass);
-
   // ACP CLI custom path & test state
   const [cliPathDrafts, setCliPathDrafts] = useState<Record<string, string>>({});
   const [testingAcpCliId, setTestingAcpCliId] = useState<string | null>(null);
@@ -83,11 +77,6 @@ export function SettingsModelsSection({
   const [testingApiId, setTestingApiId] = useState<string | null>(null);
   const [apiTestResults, setApiTestResults] = useState<Record<string, ApiTestResult>>({});
   const [keychainEncrypted, setKeychainEncrypted] = useState<boolean>(false);
-
-  useEffect(() => {
-    setProxyUrlDraft(preferences.proxy.url);
-    setProxyBypassDraft(preferences.proxy.bypass);
-  }, [preferences.proxy.url, preferences.proxy.bypass]);
 
   useEffect(() => {
     if (!targetProviderId) {
@@ -217,24 +206,6 @@ export function SettingsModelsSection({
     } finally {
       setInstallingAdapterId(null);
     }
-  }
-
-  async function handleSaveProxy(modeOverride?: ProxyMode) {
-    const mode = modeOverride ?? preferences.proxy.mode;
-    await onUpdatePreferences({
-      proxy: {
-        mode,
-        url: proxyUrlDraft.trim(),
-        bypass: proxyBypassDraft.trim() || "localhost,127.0.0.1,::1",
-      },
-    });
-    onNotice(
-      mode === "manual"
-        ? `已应用手动代理：${proxyUrlDraft.trim() || "（未填写地址，将按系统代理回退）"}`
-        : mode === "direct"
-          ? "已切换为直连模式（忽略系统代理与环境变量代理）。"
-          : "已切换为跟随系统网络代理。"
-    );
   }
 
   return (
@@ -717,79 +688,6 @@ export function SettingsModelsSection({
           onNotice={onNotice}
         />
       </section>
-
-      <details className="vl-settings-disclosure vl-proxy-details">
-        <summary>
-          <span>网络与代理</span>
-          <small>{{ system: "跟随系统", manual: "手动代理", direct: "直连" }[preferences.proxy.mode]}</small>
-          <ChevronRight size={14} />
-        </summary>
-        <div className="vl-settings-list">
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">代理模式</div>
-              <p>用于模型 API、内置网页和 CLI。</p>
-            </div>
-            <div className="vl-segmented" role="tablist" aria-label="网络代理模式">
-              {(
-                [
-                  { id: "system", label: "跟随系统" },
-                  { id: "manual", label: "手动代理" },
-                  { id: "direct", label: "直连" },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={preferences.proxy.mode === opt.id}
-                  className="vl-segmented-tab"
-                  onClick={() => void handleSaveProxy(opt.id)}
-                >
-                  <span>{opt.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {preferences.proxy.mode === "manual" && (
-            <div className="vl-settings-proxy-box">
-              <div className="form-grid">
-                <label className="vl-field-block">
-                  <span className="vl-field-label">代理地址（HTTP / HTTPS / SOCKS5）</span>
-                  <input
-                    className="text-input"
-                    style={{ fontFamily: "var(--mono)" }}
-                    placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:7891"
-                    value={proxyUrlDraft}
-                    onChange={(e) => setProxyUrlDraft(e.target.value)}
-                  />
-                </label>
-                <label className="vl-field-block">
-                  <span className="vl-field-label">绕过列表（NO_PROXY）</span>
-                  <input
-                    className="text-input"
-                    style={{ fontFamily: "var(--mono)" }}
-                    placeholder="localhost,127.0.0.1,::1"
-                    value={proxyBypassDraft}
-                    onChange={(e) => setProxyBypassDraft(e.target.value)}
-                  />
-                </label>
-              </div>
-              <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 10 }}>
-                <button
-                  type="button"
-                  className="btn-primary btn-sm"
-                  onClick={() => void handleSaveProxy("manual")}
-                >
-                  <Globe size={12} />
-                  <span>保存并应用代理</span>
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </details>
     </div>
   );
 }

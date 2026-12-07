@@ -28,7 +28,6 @@ import type {
   ProviderConfigState,
   ProviderId,
   ProviderInfo,
-  ProxySettings,
   StreamEvent,
   TimelineBlock,
   ToolCallItem,
@@ -199,7 +198,6 @@ export function createMainRuntime(appRoot: string): MainRuntime {
 }
 
 export function buildCliSpawnEnv(
-  proxy: ProxySettings,
   cliPath?: string | null,
   extraSearchDirs?: string[]
 ): Record<string, string | undefined> {
@@ -213,35 +211,15 @@ export function buildCliSpawnEnv(
     join(homedir(), ".local", "bin"),
   ].filter(Boolean);
   extra.PATH = Array.from(new Set(pathDirs)).join(":");
-  if (proxy.mode === "manual" && proxy.url.trim()) {
-    const url = proxy.url.trim();
-    const bypass = proxy.bypass.trim() || "localhost,127.0.0.1,::1";
-    extra.HTTP_PROXY = url;
-    extra.HTTPS_PROXY = url;
-    extra.ALL_PROXY = url;
-    extra.http_proxy = url;
-    extra.https_proxy = url;
-    extra.all_proxy = url;
-    extra.NO_PROXY = bypass;
-    extra.no_proxy = bypass;
-  } else if (proxy.mode === "direct") {
-    extra.HTTP_PROXY = undefined;
-    extra.HTTPS_PROXY = undefined;
-    extra.ALL_PROXY = undefined;
-    extra.http_proxy = undefined;
-    extra.https_proxy = undefined;
-    extra.all_proxy = undefined;
-  }
   return extra;
 }
 
 export async function engineSpawnEnv(rt: MainRuntime, provider: Pick<ProviderInfo, "id" | "cliPath">) {
-  const proxy = rt.cachedPreferences.proxy;
   const searchDirs = rt.cliAgentInstaller?.getSearchDirs?.() ?? [];
-  const env = buildCliSpawnEnv(proxy, provider.cliPath, searchDirs);
+  const env = buildCliSpawnEnv(provider.cliPath, searchDirs);
   const destination = providerProxyTargets[provider.id] ?? getProxyTargetUrlForProvider(provider.id) ?? undefined;
   const proxyKeys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"];
-  if (destination && proxy.mode === "system" && !proxyKeys.some((key) => process.env[key])) {
+  if (destination && !proxyKeys.some((key) => process.env[key])) {
     const pac = await session.defaultSession.resolveProxy(destination).catch(() => "");
     const url = systemCliProxy(pac);
     if (url) for (const key of proxyKeys) env[key] = url;
@@ -252,38 +230,8 @@ export async function engineSpawnEnv(rt: MainRuntime, provider: Pick<ProviderInf
   return env;
 }
 
-export function networkProxyConfig(proxy: ProxySettings): Electron.ProxyConfig {
-  let proxyConfig: Electron.ProxyConfig;
-  if (proxy.mode === "direct") {
-    proxyConfig = { mode: "direct" };
-  } else if (proxy.mode === "manual" && proxy.url.trim()) {
-    proxyConfig = {
-      mode: "fixed_servers",
-      proxyRules: proxy.url.trim(),
-      proxyBypassRules: proxy.bypass.trim() || "localhost,127.0.0.1,::1",
-    };
-  } else {
-    proxyConfig = { mode: "system" };
-  }
-  return proxyConfig;
-}
-
-export async function applyNetworkProxy(proxy: ProxySettings): Promise<void> {
-  const proxyConfig = networkProxyConfig(proxy);
-  const sessionsToConfigure = [
-    session.defaultSession,
-    session.fromPartition("persist:veloom-browser"),
-  ];
-  await Promise.all(
-    sessionsToConfigure.map((sess) =>
-      sess.setProxy(proxyConfig).catch((err) => console.error("应用代理配置失败", err))
-    )
-  );
-}
-
 export async function applyPreferencesSideEffects(prefs: AppPreferences): Promise<void> {
   nativeTheme.themeSource = prefs.theme;
-  await applyNetworkProxy(prefs.proxy);
   try {
     if (process.env.VELOOM_SMOKE_TEST !== "1" && app.isPackaged) {
       app.setLoginItemSettings({ openAtLogin: prefs.openAtLogin });

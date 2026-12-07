@@ -60,7 +60,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         providerId,
         rt.appRoot,
         effectivePath,
-        buildCliSpawnEnv(rt.cachedPreferences.proxy, effectivePath, rt.cliAgentInstaller.getSearchDirs()),
+        buildCliSpawnEnv(effectivePath, rt.cliAgentInstaller.getSearchDirs()),
         {
           cliOverrides: rt.cachedPreferences.cliOverrides,
           extraSearchDirs: rt.cliAgentInstaller.getSearchDirs(),
@@ -523,15 +523,11 @@ export function registerCoreIpc(rt: MainRuntime): void {
   });
   ipcMain.handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferences());
   ipcMain.handle("veloom:settings:setPreferences", async (_e, patch: AppPreferencesPatch) => {
-    const prevProxy = JSON.stringify(rt.cachedPreferences.proxy);
     const prevOverrides = JSON.stringify(rt.cachedPreferences.cliOverrides);
     const updated = await rt.configStore.setAppPreferences(patch);
     rt.cachedPreferences = updated;
     await applyPreferencesSideEffects(updated);
-    if (
-      JSON.stringify(updated.proxy) !== prevProxy ||
-      JSON.stringify(updated.cliOverrides) !== prevOverrides
-    ) {
+    if (JSON.stringify(updated.cliOverrides) !== prevOverrides) {
       rt.providerConfigCache.clear();
       await closeAllLiveSessions(rt);
     }
@@ -564,7 +560,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     return probeOfficialCliUsage(
       rt.appRoot,
       rt.cachedPreferences.cliOverrides,
-      buildCliSpawnEnv(rt.cachedPreferences.proxy, null, rt.cliAgentInstaller.getSearchDirs()),
+      buildCliSpawnEnv(null, rt.cliAgentInstaller.getSearchDirs()),
       {
         extraSearchDirs: rt.cliAgentInstaller.getSearchDirs(),
         hiddenProviderIds: rt.cachedPreferences.hiddenCliProviders,

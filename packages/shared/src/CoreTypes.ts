@@ -225,13 +225,6 @@ export interface PermissionPolicy {
 export type ThemePreference = "light" | "dark" | "system";
 export type EnterKeyMode = "enter" | "cmd_enter";
 export type CloseWindowBehavior = "tray" | "quit";
-export type ProxyMode = "system" | "manual" | "direct";
-
-export interface ProxySettings {
-  mode: ProxyMode;
-  url: string;
-  bypass: string;
-}
 
 export interface NotificationSettings {
   chatCompletedInBackground: boolean;
@@ -264,7 +257,6 @@ export interface AppPreferences {
   defaultProviderId: ProviderId | null;
   defaultModelId: string | null;
   defaultThoughtLevel: string | null;
-  proxy: ProxySettings;
   closeBehavior: CloseWindowBehavior;
   openAtLogin: boolean;
   notifications: NotificationSettings;
@@ -274,9 +266,8 @@ export interface AppPreferences {
 }
 
 export type AppPreferencesPatch = Partial<
-  Omit<AppPreferences, "proxy" | "notifications" | "cliOverrides">
+  Omit<AppPreferences, "notifications" | "cliOverrides">
 > & {
-  proxy?: Partial<ProxySettings>;
   notifications?: Partial<NotificationSettings>;
   cliOverrides?: Record<string, CliOverrideConfig | null>;
 };

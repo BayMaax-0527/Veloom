@@ -96,11 +96,6 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   defaultProviderId: null,
   defaultModelId: null,
   defaultThoughtLevel: null,
-  proxy: {
-    mode: "system",
-    url: "",
-    bypass: "localhost,127.0.0.1,::1",
-  },
   closeBehavior: "tray",
   openAtLogin: false,
   notifications: {
@@ -281,10 +276,6 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
   const codeFontSize = [11, 12, 13, 14].includes(Number(raw?.codeFontSize)) ? Number(raw?.codeFontSize) : 12;
   const enterKeyMode = raw?.enterKeyMode === "cmd_enter" ? "cmd_enter" : "enter";
   const closeBehavior = raw?.closeBehavior === "quit" ? "quit" : "tray";
-  const proxyMode =
-    raw?.proxy?.mode === "manual" || raw?.proxy?.mode === "direct" || raw?.proxy?.mode === "system"
-      ? raw.proxy.mode
-      : "system";
   const cliOverrides: Record<string, CliOverrideConfig> = {};
   if (raw?.cliOverrides && typeof raw.cliOverrides === "object") {
     for (const [k, v] of Object.entries(raw.cliOverrides)) {
@@ -313,14 +304,6 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
     defaultModelId: typeof raw?.defaultModelId === "string" && raw.defaultModelId.trim() ? raw.defaultModelId.trim() : null,
     defaultThoughtLevel:
       typeof raw?.defaultThoughtLevel === "string" && raw.defaultThoughtLevel.trim() ? raw.defaultThoughtLevel.trim() : null,
-    proxy: {
-      mode: proxyMode,
-      url: typeof raw?.proxy?.url === "string" ? raw.proxy.url.trim() : "",
-      bypass:
-        typeof raw?.proxy?.bypass === "string"
-          ? raw.proxy.bypass.trim()
-          : DEFAULT_APP_PREFERENCES.proxy.bypass,
-    },
     closeBehavior,
     openAtLogin: Boolean(raw?.openAtLogin),
     notifications: {

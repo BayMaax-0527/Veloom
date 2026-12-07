@@ -756,12 +756,6 @@ button.vl-capsule-identity:hover:not(:disabled) {
   font-size: 13px;
 }
 
-.vl-settings-proxy-box {
-  padding: 14px 16px;
-  border-top: 0.5px solid var(--vl-border-l2);
-  background: var(--vl-subtle);
-}
-
 .vl-field-block {
   display: flex;
   flex-direction: column;

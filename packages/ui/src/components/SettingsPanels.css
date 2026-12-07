@@ -60,9 +60,6 @@
 .vl-mcp-details, .vl-header-details { border: 0; }
 .vl-header-details { grid-column: 1 / -1; }
 .vl-header-details textarea { width: 100%; font-family: var(--mono); }
-.vl-proxy-details { margin-top: 6px; }
-.vl-proxy-details > summary > small { margin-inline-start: auto; }
-.vl-proxy-details > summary > svg:last-child { margin-inline-start: 0; }
 
 @media (max-width: 720px) {
   .vl-settings-panel .vl-settings-options { padding-inline: 14px; }

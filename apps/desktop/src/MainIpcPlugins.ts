@@ -21,7 +21,6 @@ import {
   execFileAsync,
   getLoomPluginState,
   type MainRuntime,
-  networkProxyConfig,
   probeDingtalkConnector,
   probeLocalCliCommand,
   revokeExtensionConnections,
@@ -338,7 +337,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
   rt.pluginAuthManager = new PluginAuthWindowManager({
     getParentWindow: () => rt.mainWindow,
     fetchImpl: electronFetch,
-    configureAuthSession: (authSession) => authSession.setProxy(networkProxyConfig(rt.cachedPreferences.proxy)),
+    configureAuthSession: (authSession) => authSession.setProxy({ mode: "system" }),
     saveMcpToken: async (mcpServerId, grant, binding) => {
       await rt.configStore.setMcpOAuthGrant(mcpServerId, grant, binding);
       await revokeExtensionConnections(rt);

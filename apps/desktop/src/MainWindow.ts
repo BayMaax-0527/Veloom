@@ -140,7 +140,7 @@ export function createWindow(rt: MainRuntime): void {
     title: "Veloom",
     icon: windowIcon,
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
-    trafficLightPosition: process.platform === "darwin" ? { x: 16, y: 14 } : undefined,
+    trafficLightPosition: process.platform === "darwin" ? { x: 16, y: 18 } : undefined,
     backgroundColor: "#f7f7f7",
     webPreferences: {
       preload: join(rt.appRoot, "dist", "desktop", "preload.cjs"),

@@ -126,11 +126,6 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   defaultProviderId: null,
   defaultModelId: null,
   defaultThoughtLevel: null,
-  proxy: {
-    mode: "system",
-    url: "",
-    bypass: "localhost,127.0.0.1,::1",
-  },
   closeBehavior: "tray",
   openAtLogin: false,
   notifications: {
@@ -368,7 +363,7 @@ export function buildCommandPaletteActions(params: {
       id: "open-settings",
       label: "打开设置",
       subtitle: "管理外观、模型引擎、后台权限与用量统计 (⌘,)",
-      keywords: "settings config proxy theme 设置 权限 代理",
+      keywords: "settings config theme 设置 权限 模型",
       icon: "settings",
       onRun: onOpenSettings,
     },

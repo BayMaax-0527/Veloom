@@ -12,7 +12,7 @@ const projectB = { ...projectA, id: "b", name: "项目乙", path: "/fixture/b" }
 const provider: ProviderInfo = { id: "codex", label: "Codex", ready: true, kind: "acp", vendor: "OpenAI", protocol: "acp-adapter", cliInstalled: true, adapterAvailable: true, cliPath: "/fixture/codex", cliVersion: null, launchCommand: null, launchArgs: [] };
 const prefs: AppPreferences = {
   theme: "system", contentFontSize: 14, codeFontSize: 12, enterKeyMode: "enter", defaultProviderId: null, defaultModelId: null,
-  defaultThoughtLevel: null, proxy: { mode: "system", url: "", bypass: "" }, cliOverrides: {}, hiddenCliProviders: [], cliInstallDir: null,
+  defaultThoughtLevel: null, cliOverrides: {}, hiddenCliProviders: [], cliInstallDir: null,
   closeBehavior: "tray", openAtLogin: false,
   notifications: { chatCompletedInBackground: false, scheduleCompleted: false, permissionNeededInBackground: false },
 };

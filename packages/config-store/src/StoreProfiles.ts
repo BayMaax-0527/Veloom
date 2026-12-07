@@ -230,7 +230,6 @@ export function setAppPreferencesOp(
     const merged = sanitizePreferences({
       ...current,
       ...patch,
-      proxy: patch.proxy ? { ...current.proxy, ...patch.proxy } : current.proxy,
       notifications: patch.notifications ? { ...current.notifications, ...patch.notifications } : current.notifications,
       cliOverrides: nextCliOverrides,
     });

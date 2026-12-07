@@ -87,7 +87,7 @@ export class CliAgentInstaller {
       dynamicRecipes,
       onlyInstalledOrAdded: false,
       includeAuthStatus: false,
-      extraEnv: buildCliSpawnEnv(this.rt.cachedPreferences.proxy),
+      extraEnv: buildCliSpawnEnv(null, this.getSearchDirs()),
     });
     const byId = new Map<string, ProviderInfo>(detected.map((p) => [p.id, p]));
     const items: CliCatalogItem[] = [];
@@ -210,7 +210,7 @@ export class CliAgentInstaller {
         entry,
         "npm",
         ["install", "--prefix", targetDir, "--no-audit", "--no-fund", recipe.adapterPackage],
-        buildCliSpawnEnv(this.rt.cachedPreferences.proxy)
+        buildCliSpawnEnv(null, this.getSearchDirs())
       );
       return await this.finalizeInstalledProvider(providerId, {
         installDir: targetDir,
@@ -273,7 +273,7 @@ export class CliAgentInstaller {
     const entry: RunningInstall = { abortController: controller, canceled: false };
     this.running.set(providerId, entry);
 
-    const env = buildCliSpawnEnv(this.rt.cachedPreferences.proxy);
+    const env = buildCliSpawnEnv(null, this.getSearchDirs());
     const overridePatch: CliOverrideConfig = {
       addedByUser: true,
       label: item.label,
@@ -573,7 +573,7 @@ export class CliAgentInstaller {
       dynamicRecipes,
       onlyInstalledOrAdded: false,
       includeAuthStatus: false,
-      extraEnv: buildCliSpawnEnv(this.rt.cachedPreferences.proxy),
+      extraEnv: buildCliSpawnEnv(null, this.getSearchDirs()),
     });
     const provider = detected.find((p) => p.id === providerId);
     if (!provider || !provider.cliInstalled) {
@@ -584,7 +584,7 @@ export class CliAgentInstaller {
 
     const auth = await probeCliAuthStatus(
       provider,
-      buildCliSpawnEnv(this.rt.cachedPreferences.proxy, provider.cliPath),
+      buildCliSpawnEnv(provider.cliPath, this.getSearchDirs()),
       true
     );
     provider.authStatus = auth.authStatus;
