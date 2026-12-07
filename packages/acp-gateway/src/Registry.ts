@@ -16,6 +16,7 @@ import type {
 } from "../../shared/src/Types.js";
 import {
   CURATED_CLI_RECIPES,
+  RETIRED_ACP_REGISTRY_IDS,
   type DynamicCliAgentRecipe,
   stripAnsiAndControls,
 } from "./CliAgentCatalog.js";
@@ -253,7 +254,7 @@ export function getProviderDefinitions(
 
   if (cliOverrides && typeof cliOverrides === "object") {
     for (const [id, ov] of Object.entries(cliOverrides)) {
-      if (!id || seen.has(id) || !ov) continue;
+      if (!id || seen.has(id) || !ov || RETIRED_ACP_REGISTRY_IDS.has(id.toLowerCase())) continue;
       if (!ov.cliPath && !ov.launchCommand && !ov.addedByUser) continue;
       const probeCmd = ov.cliPath || ov.binaryCmd || ov.launchCommand || id;
       defs.push({

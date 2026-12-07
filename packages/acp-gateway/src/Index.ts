@@ -22,6 +22,7 @@ export {
   ACP_REGISTRY_CACHE_TTL_MS,
   ACP_REGISTRY_URL,
   CURATED_CLI_RECIPES,
+  RETIRED_ACP_REGISTRY_IDS,
   buildCuratedWithRegistryEnrichment,
   fetchDynamicAcpRegistry,
   getCuratedCliRecipe,

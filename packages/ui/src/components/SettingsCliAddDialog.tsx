@@ -304,7 +304,7 @@ export function SettingsCliAddDialog({
                   <Search size={13} />
                   <input
                     className="text-input"
-                    placeholder="搜索运营商或 CLI 名称，如 Codex、Claude、Gemini、Qwen、Kimi…"
+                    placeholder="搜索运营商或 CLI 名称，如 Codex、Claude、Qwen、Kimi、Copilot…"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                   />

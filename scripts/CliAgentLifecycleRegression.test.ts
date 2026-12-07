@@ -57,6 +57,14 @@ test("ACP catalog deduplicates flagship vendors and enriches curated binary inst
       },
     },
     {
+      id: "gemini",
+      name: "Gemini CLI",
+      version: "0.72.0",
+      distribution: {
+        npx: { package: "@google/gemini-cli@0.72.0", args: ["--acp"] },
+      },
+    },
+    {
       id: "cline",
       name: "Cline",
       version: "2.3.0",
@@ -99,7 +107,8 @@ test("ACP catalog deduplicates flagship vendors and enriches curated binary inst
     "darwin-aarch64"
   );
 
-  assert.equal(CURATED_CLI_RECIPES.length, 8);
+  assert.equal(CURATED_CLI_RECIPES.length, 7);
+  assert.equal(CURATED_CLI_RECIPES.some((r) => r.id === "gemini"), false);
   const agyExtras = curatedInstallExtras.get("antigravity") ?? [];
   assert.equal(agyExtras.length, 1);
   assert.equal(agyExtras[0].kind, "binary_archive");
@@ -107,6 +116,7 @@ test("ACP catalog deduplicates flagship vendors and enriches curated binary inst
 
   const dynamicIds = dynamicRecipes.map((r) => r.id);
   assert.deepEqual(dynamicIds, ["cline", "goose", "mistral-vibe"]);
+  assert.equal(dynamicIds.includes("gemini"), false);
   assert.equal(dynamicRecipes[0].installOptions[0].packageName, "cline");
   assert.equal(dynamicRecipes[0].launchArgs[0], "--acp");
   assert.equal(dynamicRecipes[1].installOptions[0].kind, "binary_archive");
@@ -192,6 +202,11 @@ test("detectProviders resolves custom install directories, omits uninstalled CLI
     const detected = await detectProviders(
       workDir,
       {
+        gemini: {
+          addedByUser: true,
+          label: "Gemini CLI",
+          launchArgs: ["--acp"],
+        },
         cline: {
           installDir: customDir,
           addedByUser: true,
@@ -221,6 +236,7 @@ test("detectProviders resolves custom install directories, omits uninstalled CLI
     assert.equal(cline.ready, true);
     assert.equal(cline.hidden, false);
     assert.deepEqual(cline.launchArgs, ["--acp"]);
+    assert.equal(detected.some((p) => p.id === "gemini"), false, "retired gemini CLI must never resurface");
 
     // Verify every entry returned with onlyInstalledOrAdded is installed or explicitly added
     for (const p of detected) {

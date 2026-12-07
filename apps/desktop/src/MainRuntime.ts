@@ -120,7 +120,6 @@ export const electronFetch: typeof fetch = (input, init) =>
 const providerProxyTargets: Record<string, string> = {
   codex: "https://chatgpt.com",
   antigravity: "https://cloudcode-pa.googleapis.com",
-  gemini: "https://generativelanguage.googleapis.com",
   claude: "https://api.anthropic.com",
 };
 

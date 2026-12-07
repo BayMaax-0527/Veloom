@@ -94,7 +94,6 @@ export const FALLBACK_PROVIDER_LABELS: Record<string, string> = {
   antigravity: "Antigravity",
   codex: "Codex",
   claude: "Claude Code",
-  gemini: "Gemini CLI",
   qwen: "Qwen Code",
   kimi: "Kimi Code",
   copilot: "GitHub Copilot CLI",

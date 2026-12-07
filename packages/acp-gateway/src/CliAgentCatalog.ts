@@ -5,6 +5,15 @@ import type { CliInstallOption } from "../../shared/src/Types.js";
 export const ACP_REGISTRY_URL = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 export const ACP_REGISTRY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
+/**
+ * Retired CLI Agent IDs that are no longer supported (e.g. Gemini CLI now redirects
+ * into Antigravity) and must not resurface from dynamic ACP Registry pulls or stale overrides.
+ */
+export const RETIRED_ACP_REGISTRY_IDS: ReadonlySet<string> = new Set([
+  "gemini",
+  "gemini-cli",
+]);
+
 export interface CliLoginCommandSpec {
   args: string[];
   label?: string;
@@ -206,43 +215,6 @@ export const CURATED_CLI_RECIPES: ReadonlyArray<CuratedCliRecipe> = [
     ],
   },
   {
-    id: "gemini",
-    label: "Gemini CLI",
-    vendor: "Google",
-    description: "Google 官方 Gemini CLI，原生支持 --acp 协议与 Google 账号免费/专业额度",
-    protocol: "acp-native",
-    probeCommand: "gemini",
-    launchCommand: "gemini",
-    launchArgs: ["--acp"],
-    versionArgs: ["--version"],
-    registryAliases: ["gemini", "gemini-cli"],
-    website: "https://github.com/google-gemini/gemini-cli",
-    repository: "https://github.com/google-gemini/gemini-cli",
-    proxyTargetUrl: "https://generativelanguage.googleapis.com",
-    loginHint: "点击“登录授权”将通过 ACP 官方 OAuth 流程打开浏览器完成 Google 账号授权",
-    preferAcpAuthenticate: true,
-    loginCommands: [{ args: [], label: "启动 gemini 登录向导", interactive: true }],
-    installOptions: [
-      {
-        id: "gemini-npm",
-        label: "npm 官方包（推荐）",
-        kind: "npm_global",
-        commandPreview: "npm install -g @google/gemini-cli",
-        supportsCustomDir: true,
-        defaultSelected: true,
-        packageName: "@google/gemini-cli",
-      },
-      {
-        id: "gemini-brew",
-        label: "Homebrew (macOS / Linux)",
-        kind: "brew",
-        commandPreview: "brew install gemini-cli",
-        supportsCustomDir: false,
-        packageName: "gemini-cli",
-      },
-    ],
-  },
-  {
     id: "qwen",
     label: "Qwen Code",
     vendor: "Alibaba Cloud",
@@ -429,6 +401,7 @@ export function buildCuratedWithRegistryEnrichment(
   for (const agent of registryAgents) {
     if (!agent || typeof agent.id !== "string" || !agent.id.trim()) continue;
     const rawId = agent.id.trim();
+    if (RETIRED_ACP_REGISTRY_IDS.has(rawId.toLowerCase())) continue;
     const matchedCuratedId = aliasToCuratedId.get(rawId.toLowerCase());
     const binTarget = agent.distribution?.binary?.[platformKey];
     const npxSpec = agent.distribution?.npx;
