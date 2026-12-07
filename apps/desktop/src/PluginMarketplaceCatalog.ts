@@ -12,10 +12,11 @@ import {
 } from "./PluginMarketplaceCommon.js";
 import {
   CURATED_OPEN_MCP_CATALOG,
+  OFFICIAL_NAME_TO_CURATED_ID,
   OFFICIAL_REPO_TO_CURATED_ID,
   type CuratedPluginSeed,
 } from "./PluginMarketplaceCuratedData.js";
-import { extractGithubRepoSlug } from "./PluginMarketplaceOfficialSources.js";
+import { LIVE_PUBLISHER_SIGNALS, extractGithubRepoSlug } from "./PluginMarketplaceOfficialSources.js";
 
 export { CURATED_OPEN_MCP_CATALOG, type CuratedPluginSeed };
 
@@ -39,7 +40,7 @@ const CATEGORY_RULES: ReadonlyArray<{ category: (typeof OPEN_MCP_CATEGORY_ORDER)
   {
     category: "开发与代码",
     pattern:
-      /\b(github|gitlab|bitbucket|git|code|coding|repo|repository|ide|editor|sdk|api|graphql|openapi|swagger|debug|test|testing|playwright|puppeteer|browser|chrome|devtools|terminal|shell|cli|npm|pypi|typescript|python|rust|java|go|swift|xcode|android|ios|frontend|backend|refactor|lint|ci|cd|developer|serena)\b/i,
+      /\b(github|gitlab|bitbucket|git|code|coding|repo|repository|ide|editor|sdk|api|graphql|openapi|swagger|debug|test|testing|playwright|puppeteer|browser|chrome|devtools|terminal|shell|cli|npm|pypi|typescript|python|rust|java|go|swift|xcode|android|ios|frontend|backend|refactor|lint|ci|cd|developer|serena|huggingface|hugging face|nuxt|svelte)\b/i,
   },
   {
     category: "搜索与联网",
@@ -59,7 +60,7 @@ const CATEGORY_RULES: ReadonlyArray<{ category: (typeof OPEN_MCP_CATEGORY_ORDER)
   {
     category: "协作与办公",
     pattern:
-      /\b(slack|teams|discord|email|gmail|outlook|mail|calendar|jira|linear|asana|trello|clickup|monday|zoom|justcall|telephony|todo|task|issue|ticket|meeting|crm|hubspot|salesforce|zendesk|intercom|feishu|lark|dingtalk|whatsapp|telegram|messaging|workspace|office|hr|recruiting)\b/i,
+      /\b(slack|teams|discord|email|gmail|outlook|mail|calendar|jira|linear|asana|trello|clickup|monday|zoom|justcall|telephony|todo|todoist|task|issue|ticket|meeting|crm|hubspot|salesforce|zendesk|intercom|feishu|lark|dingtalk|whatsapp|telegram|messaging|workspace|office|hr|recruiting)\b/i,
   },
   {
     category: "设计与媒体",
@@ -180,10 +181,23 @@ const curatedById = new Map<string, CuratedPluginSeed>(
 
 const curatedByEndpoint = new Map<string, CuratedPluginSeed>();
 const curatedByOfficialHost = new Map<string, CuratedPluginSeed>();
+const curatedByBrandTitle = new Map<string, CuratedPluginSeed>();
+
+function normalizeServiceBrandKey(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\b(?:remote|official|rovo|mcp|server|plugin|connector|app)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, "")
+    .trim();
+}
+
+function hasCustomFixedHeaders(spec: MarketplacePluginItem["installSpec"]): boolean {
+  return spec.kind === "mcp_http" && Boolean(spec.headers && Object.keys(spec.headers).length > 0);
+}
 
 function officialRemoteHostKey(spec: MarketplacePluginItem["installSpec"]): string | null {
-  if (spec.kind !== "mcp_http") return null;
-  if (spec.headers && Object.keys(spec.headers).length > 0) return null;
+  if (spec.kind !== "mcp_http" || hasCustomFixedHeaders(spec)) return null;
   try {
     const parsed = new URL(spec.url);
     const host = parsed.hostname.toLowerCase();
@@ -203,11 +217,27 @@ for (const seed of CURATED_OPEN_MCP_CATALOG) {
   if (exact) curatedByEndpoint.set(exact, seed);
   const hostKey = officialRemoteHostKey(seed.installSpec);
   if (hostKey && !curatedByOfficialHost.has(hostKey)) curatedByOfficialHost.set(hostKey, seed);
+  const brandKey = normalizeServiceBrandKey(seed.displayName);
+  if (brandKey && !curatedByBrandTitle.has(brandKey)) curatedByBrandTitle.set(brandKey, seed);
+}
+
+function extractNormalizedRepoSlug(item: MarketplacePluginItem): string | null {
+  const signals = LIVE_PUBLISHER_SIGNALS.get(item);
+  const fromRepo = extractGithubRepoSlug(signals?.repoUrl) ?? extractGithubRepoSlug(item.homepageUrl);
+  if (fromRepo) return fromRepo;
+  const stripped = item.name.replace(/^(?:io|com)\.github\./i, "");
+  if (/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(stripped) && !stripped.includes(".")) {
+    return stripped.toLowerCase();
+  }
+  return null;
 }
 
 function findCuratedSeed(item: MarketplacePluginItem): CuratedPluginSeed | undefined {
   const byId = curatedById.get(item.id);
   if (byId) return byId;
+
+  const byOfficialName = OFFICIAL_NAME_TO_CURATED_ID[item.name.toLowerCase()];
+  if (byOfficialName) return curatedById.get(byOfficialName);
 
   const exactKey = marketplaceMcpInstallKey(item.installSpec);
   if (exactKey) {
@@ -221,22 +251,45 @@ function findCuratedSeed(item: MarketplacePluginItem): CuratedPluginSeed | undef
     if (byHost) return byHost;
   }
 
-  const repoSlug =
-    extractGithubRepoSlug(item.homepageUrl) ??
-    (/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(item.name) ? item.name.toLowerCase() : null);
+  const repoSlug = extractNormalizedRepoSlug(item);
   if (repoSlug && OFFICIAL_REPO_TO_CURATED_ID[repoSlug]) {
     return curatedById.get(OFFICIAL_REPO_TO_CURATED_ID[repoSlug]);
+  }
+
+  if (!hasCustomFixedHeaders(item.installSpec)) {
+    const brandKey = normalizeServiceBrandKey(item.displayName);
+    if (brandKey && curatedByBrandTitle.has(brandKey)) {
+      const candidate = curatedByBrandTitle.get(brandKey)!;
+      const devLow = (item.developer ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const candDevLow = (candidate.developer ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (
+        (devLow && candDevLow && (devLow.includes(candDevLow) || candDevLow.includes(devLow))) ||
+        brandKey === normalizeServiceBrandKey(candidate.name)
+      ) {
+        return candidate;
+      }
+    }
   }
   return undefined;
 }
 
 function dedupeBucketKey(item: MarketplacePluginItem, curated?: CuratedPluginSeed): string {
   if (curated) return `curated:${curated.id}`;
-  const hostKey = officialRemoteHostKey(item.installSpec);
-  if (hostKey) return hostKey;
+  if (!hasCustomFixedHeaders(item.installSpec)) {
+    const normTitle = normalizeServiceBrandKey(item.displayName);
+    if (normTitle === "desktopcommander") return "service:desktopcommander";
+    if (item.name === "io.github.mapbox/mcp-devkit-server" || item.name === "io.github.mapbox/mcp-server") {
+      return "service:mapbox";
+    }
+    if (item.name === "io.github.ClickHouse/loom" || item.name === "io.github.ClickHouse/mcp-clickhouse") {
+      return "service:clickhouse";
+    }
+    const hostKey = officialRemoteHostKey(item.installSpec);
+    if (hostKey) return hostKey;
+  }
   const exact = marketplaceMcpInstallKey(item.installSpec);
   if (exact) return `install:${exact}`;
-  const repoSlug = extractGithubRepoSlug(item.homepageUrl);
+  const repoSlug = extractNormalizedRepoSlug(item);
   if (repoSlug) return `repo:${repoSlug}`;
   return `item:${item.id}`;
 }

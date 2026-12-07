@@ -30,12 +30,31 @@ export const OFFICIAL_REPO_TO_CURATED_ID: Readonly<Record<string, string>> = {
   "upstash/context7": "mcp:context7",
   "getsentry/sentry-mcp": "mcp:sentry",
   "stripe/agent-toolkit": "mcp:stripe",
+  "supabase/mcp": "mcp:supabase",
   "supabase-community/supabase-mcp": "mcp:supabase",
   "posthog/mcp": "mcp:posthog",
-  "cloudflare/mcp-server-cloudflare": "mcp:cloudflare",
+  "cloudflare/mcp-server-cloudflare": "mcp:cloudflare-platform",
   "linear/linear-mcp": "mcp:linear",
   "figma/mcp-server-guide": "mcp:figma",
   "vercel/mcp-adapter": "mcp:vercel",
+  "atlassian/atlassian-mcp-server": "mcp:atlassian",
+  "mondaycom/mcp": "mcp:monday",
+};
+
+/**
+ * Direct mapping from official reverse-DNS registry names to curated first-party Remote MCP IDs
+ * so live registry rows always collapse cleanly onto the single official card.
+ */
+export const OFFICIAL_NAME_TO_CURATED_ID: Readonly<Record<string, string>> = {
+  "io.github.github/github-mcp-server": "mcp:github",
+  "makenotion/notion-mcp-server": "mcp:notion",
+  "io.github.upstash/context7": "mcp:context7",
+  "io.github.getsentry/sentry-mcp": "mcp:sentry",
+  "com.stripe/mcp": "mcp:stripe",
+  "com.supabase/mcp": "mcp:supabase",
+  "com.figma.mcp/mcp": "mcp:figma",
+  "com.atlassian/atlassian-mcp-server": "mcp:atlassian",
+  "com.monday/monday.com": "mcp:monday",
 };
 
 /**
@@ -86,7 +105,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
     brandColor: "#191919",
-    logoUrl: "https://www.google.com/s2/favicons?domain=notion.so&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/4792552?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=notion.so&sz=128"],
     homepageUrl: "https://developers.notion.com/docs/mcp",
     defaultPrompts: ["检索 Notion 中关于本季度路线图的最新结论", "把刚才的讨论整理成 Notion 会议纪要草稿"],
     installSpec: {
@@ -111,7 +131,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
     brandColor: "#5E6AD2",
-    logoUrl: "https://www.google.com/s2/favicons?domain=linear.app&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/46686594?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=linear.app&sz=128"],
     homepageUrl: "https://linear.app/docs/mcp",
     defaultPrompts: ["梳理我负责的高优先级阻塞任务", "根据进展起草本周迭代同步草稿"],
     installSpec: {
@@ -136,7 +157,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Interactive", "OAuth 2.1"],
     brandColor: "#A259FF",
-    logoUrl: "https://www.google.com/s2/favicons?domain=figma.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/5155369?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=figma.com&sz=128"],
     homepageUrl: "https://help.figma.com/hc/en-us/articles/32132100833559",
     defaultPrompts: ["提取这份 Figma 设计稿的配色与间距规范", "汇总设计稿中的未解决评论"],
     installSpec: {
@@ -161,7 +183,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
     brandColor: "#0052CC",
-    logoUrl: "https://www.google.com/s2/favicons?domain=atlassian.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/168166?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=atlassian.com&sz=128"],
     homepageUrl: "https://support.atlassian.com/rovo/docs/getting-started-with-the-atlassian-remote-mcp-server/",
     defaultPrompts: ["汇总 Jira 中分配给我的待处理工单", "对照 Confluence 架构文档核对当前需求差异"],
     installSpec: {
@@ -186,7 +209,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
     brandColor: "#F38020",
-    logoUrl: "https://www.google.com/s2/favicons?domain=cloudflare.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/314135?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=cloudflare.com&sz=128"],
     homepageUrl: "https://developers.cloudflare.com/agents/model-context-protocol/",
     defaultPrompts: ["排查最近 1 小时内报错最多的 Cloudflare Worker", "列出当前账号下的 R2 存储桶与 D1 数据库"],
     installSpec: {
@@ -211,7 +235,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Remote MCP"],
     brandColor: "#F38020",
-    logoUrl: "https://www.google.com/s2/favicons?domain=cloudflare.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/314135?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=cloudflare.com&sz=128"],
     homepageUrl: "https://developers.cloudflare.com/agents/model-context-protocol/",
     defaultPrompts: ["查询 Cloudflare Workers 定时触发器的最新配置写法"],
     installSpec: {
@@ -236,7 +261,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Remote MCP"],
     brandColor: "#10B981",
-    logoUrl: "https://www.google.com/s2/favicons?domain=context7.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/74989412?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=context7.com&sz=128"],
     homepageUrl: "https://context7.com",
     defaultPrompts: ["查阅 Electron 35 WebContents 下载事件的官方最新用法"],
     installSpec: {
@@ -261,7 +287,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "OAuth 2.1"],
     brandColor: "#362D59",
-    logoUrl: "https://www.google.com/s2/favicons?domain=sentry.io&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/1396951?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=sentry.io&sz=128"],
     homepageUrl: "https://docs.sentry.io/product/sentry-mcp/",
     defaultPrompts: ["列出最近 24 小时新增的高频异常并给出排查建议"],
     installSpec: {
@@ -285,7 +312,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "OAuth 2.1"],
     brandColor: "#635BFF",
-    logoUrl: "https://www.google.com/s2/favicons?domain=stripe.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/856813?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=stripe.com&sz=128"],
     homepageUrl: "https://docs.stripe.com/mcp",
     installSpec: {
       kind: "mcp_http",
@@ -308,7 +336,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
     brandColor: "#00C4CC",
-    logoUrl: "https://www.google.com/s2/favicons?domain=canva.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/2562356?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=canva.com&sz=128"],
     homepageUrl: "https://www.canva.dev/docs/connect/",
     installSpec: {
       kind: "mcp_http",
@@ -331,7 +360,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
     brandColor: "#4A154B",
-    logoUrl: "https://www.google.com/s2/favicons?domain=slack.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/6962987?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=slack.com&sz=128"],
     homepageUrl: "https://slack.com",
     defaultPrompts: ["汇总今天关键项目频道里的未决事项", "根据讨论串起草一条简明进展回复"],
     installSpec: {
@@ -355,7 +385,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "OAuth 2.1"],
     brandColor: "#111111",
-    logoUrl: "https://www.google.com/s2/favicons?domain=vercel.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/14985020?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=vercel.com&sz=128"],
     homepageUrl: "https://vercel.com/docs/mcp/vercel-mcp",
     defaultPrompts: ["检查最近一次构建失败的 Vercel 部署日志"],
     installSpec: {
@@ -379,7 +410,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
     brandColor: "#3ECF8E",
-    logoUrl: "https://www.google.com/s2/favicons?domain=supabase.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/54469796?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=supabase.com&sz=128"],
     homepageUrl: "https://supabase.com/docs/guides/getting-started/mcp",
     defaultPrompts: ["列出当前 Supabase 项目的核心数据表及索引状态"],
     installSpec: {
@@ -403,7 +435,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "OAuth 2.1"],
     brandColor: "#F54E00",
-    logoUrl: "https://www.google.com/s2/favicons?domain=posthog.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/60330232?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=posthog.com&sz=128"],
     homepageUrl: "https://posthog.com/docs/model-context-protocol",
     installSpec: {
       kind: "mcp_http",
@@ -426,7 +459,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
     brandColor: "#18BFFF",
-    logoUrl: "https://www.google.com/s2/favicons?domain=airtable.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/9687261?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=airtable.com&sz=128"],
     homepageUrl: "https://airtable.com",
     installSpec: {
       kind: "mcp_http",
@@ -449,7 +483,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "OAuth 2.1"],
     brandColor: "#632CA6",
-    logoUrl: "https://www.google.com/s2/favicons?domain=datadoghq.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/365230?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=datadoghq.com&sz=128"],
     homepageUrl: "https://www.datadoghq.com",
     installSpec: {
       kind: "mcp_http",
@@ -541,7 +576,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "OAuth 2.1"],
     brandColor: "#0061FF",
-    logoUrl: "https://www.google.com/s2/favicons?domain=dropbox.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/559357?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=dropbox.com&sz=128"],
     homepageUrl: "https://www.dropbox.com",
     installSpec: {
       kind: "mcp_http",
@@ -564,7 +600,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
     brandColor: "#7B68EE",
-    logoUrl: "https://www.google.com/s2/favicons?domain=clickup.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/27873294?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=clickup.com&sz=128"],
     homepageUrl: "https://clickup.com",
     installSpec: {
       kind: "mcp_http",
@@ -587,7 +624,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "Write", "OAuth 2.1"],
     brandColor: "#FF3D57",
-    logoUrl: "https://www.google.com/s2/favicons?domain=monday.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/61420283?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=monday.com&sz=128"],
     homepageUrl: "https://monday.com",
     installSpec: {
       kind: "mcp_http",
@@ -633,7 +671,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "OAuth 2.1"],
     brandColor: "#2D8CFF",
-    logoUrl: "https://www.google.com/s2/favicons?domain=zoom.us&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/29114944?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=zoom.us&sz=128"],
     homepageUrl: "https://zoom.us",
     installSpec: {
       kind: "mcp_http",
@@ -656,7 +695,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp"],
     capabilityLabels: ["Read", "OAuth 2.1"],
     brandColor: "#95BF47",
-    logoUrl: "https://www.google.com/s2/favicons?domain=shopify.com&sz=128",
+    logoUrl: "https://avatars.githubusercontent.com/u/8085?s=128&v=4",
+    logoFallbacks: ["https://www.google.com/s2/favicons?domain=shopify.com&sz=128"],
     homepageUrl: "https://www.shopify.com",
     installSpec: {
       kind: "mcp_http",

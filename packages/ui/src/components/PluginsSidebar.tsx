@@ -174,7 +174,7 @@ export function PluginAvatar({
     if (candidateIdx + 1 >= candidates.length) return;
     const timer = window.setTimeout(() => {
       setCandidateIdx((idx) => (idx === candidateIdx ? idx + 1 : idx));
-    }, 3800);
+    }, 1500);
     return () => window.clearTimeout(timer);
   }, [currentUrl, isDataUri, imgState, candidateIdx, candidates.length]);
 

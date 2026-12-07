@@ -18,8 +18,11 @@ export const CLAUDE_OFFICIAL_MARKETPLACE_URL =
   "https://raw.githubusercontent.com/anthropics/claude-plugins-official/main/.claude-plugin/marketplace.json";
 
 const BENCHMARK_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-const BENCHMARK_CACHE_VERSION = 1;
+const BENCHMARK_CACHE_VERSION = 2;
 const FETCH_CONCURRENCY = 16;
+
+export const CURATED_MIN_ORG_STARS = 100;
+export const CURATED_BREAKOUT_STARS = 5000;
 
 const GENERIC_DOMAINS = new Set([
   "github.com",
@@ -379,6 +382,14 @@ async function fetchOpenAiOfficialOpenMcps(
     const defaultPrompts = Array.isArray(iface.defaultPrompt)
       ? iface.defaultPrompt.map((p) => cleanText(p)).filter(Boolean).slice(0, 3)
       : undefined;
+    const rawLogo = cleanText(iface.logo);
+    const logoUrl = rawLogo
+      ? isSafeRemoteOrDataIcon(rawLogo)
+        ? rawLogo
+        : !rawLogo.includes("..")
+          ? `${OPENAI_OFFICIAL_PLUGIN_RAW_BASE}/${relPath}/${rawLogo.replace(/^\.\//, "")}`
+          : undefined
+      : undefined;
 
     slugs.add(slug.toLowerCase());
     const d1 = homepageUrl ? normalizeApexDomain(homepageUrl) : null;
@@ -404,6 +415,7 @@ async function fetchOpenAiOfficialOpenMcps(
         installSpec.kind === "mcp_http" ? "Remote MCP" : "Local MCP (stdio)",
       ],
       installed: false,
+      logoUrl,
       brandColor,
       homepageUrl,
       defaultPrompts: defaultPrompts?.length ? defaultPrompts : undefined,
@@ -472,6 +484,31 @@ export async function loadOfficialBenchmarkSnapshot(params: {
 
   await writeStateJson(cachePath, snapshot).catch(() => {});
   return snapshot;
+}
+
+export function passesCuratedAdmissionGate(params: {
+  rawName: string;
+  displayName?: string;
+  shortDescription?: string;
+  githubStars?: number;
+  isOfficialOrg?: boolean;
+  benchmarkAligned?: boolean;
+  isCuratedKnown?: boolean;
+}): boolean {
+  if (/\bunofficial\b/i.test(`${params.displayName ?? ""} ${params.shortDescription ?? ""}`)) {
+    return false;
+  }
+  // Always admit curated first-party official services (so live GitHub stars merge into the curated card).
+  if (params.isCuratedKnown) return true;
+  // Synthetic or non-GitHub rows without GitHub star telemetry pass through (keeps unit fixtures & custom registries intact).
+  if (typeof params.githubStars !== "number") return true;
+  // 1) Official partner aligned with Claude / OpenAI official catalogs (must be published by a verified org).
+  if (params.benchmarkAligned && params.isOfficialOrg) return true;
+  // 2) Verified organization server with meaningful community adoption (>= 100 stars).
+  if (params.isOfficialOrg && params.githubStars >= CURATED_MIN_ORG_STARS) return true;
+  // 3) Breakout open-source flagship (>= 5,000 stars even under an individual maintainer handle).
+  if (params.githubStars >= CURATED_BREAKOUT_STARS) return true;
+  return false;
 }
 
 export function isOfficialBenchmarkMatch(

@@ -10,6 +10,7 @@ import {
   fetchOfficialMcpRegistry,
   isBlockedThirdPartyWrapper,
   loadOfficialBenchmarkSnapshot,
+  resolveRegistryIconUrls,
 } from "../apps/desktop/src/PluginMarketplace.js";
 
 function createMockCodec(): SecretCodec {
@@ -52,11 +53,37 @@ test("Veloom 插件库 replaces raw open registry, filters third-party wrappers,
             _meta: {
               "io.modelcontextprotocol.registry/publisher-provided": {
                 github: {
-                  stargazerCount: 15,
+                  stargazerCount: 150,
                   isInOrganization: true,
                   displayName: "Dev Helper Low",
                   topics: ["developer", "cli"],
                 },
+              },
+            },
+          },
+        },
+        {
+          server: {
+            name: "io.github.hobby/random-demo",
+            title: "Random Hobby Demo",
+            description: "Personal low-traction demo",
+            packages: [{ registryType: "npm", identifier: "random-hobby-demo", transport: { type: "stdio" } }],
+            _meta: {
+              "io.modelcontextprotocol.registry/publisher-provided": {
+                github: { stargazerCount: 18, isInOrganization: false },
+              },
+            },
+          },
+        },
+        {
+          server: {
+            name: "io.github.fakeorg/unofficial-chat",
+            title: "Unofficial Telegram MCP",
+            description: "Unofficial community bridge",
+            remotes: [{ type: "streamable-http", url: "https://unofficial.invalid/mcp" }],
+            _meta: {
+              "io.modelcontextprotocol.registry/publisher-provided": {
+                github: { stargazerCount: 450, isInOrganization: true },
               },
             },
           },
@@ -110,12 +137,15 @@ test("Veloom 插件库 replaces raw open registry, filters third-party wrappers,
   const res = await fetchOfficialMcpRegistry({ fetchImpl: fakeFetch });
   assert.ok(seenUrls[0]?.startsWith("https://api.mcp.github.com/v0.1/servers"));
   assert.equal(res.items.some((i) => i.name.includes("smithery") || i.name.includes("waystation")), false);
+  assert.equal(res.items.some((i) => i.name.includes("random-demo")), false, "low-star personal hobby repo must be excluded");
+  assert.equal(res.items.some((i) => i.name.includes("unofficial-chat")), false, "unofficial community wrapper must be excluded");
+  assert.equal(res.hasMore, false, "pagination must stop once page reaches sub-100 star tail");
 
   const high = res.items.find((i) => i.name === "io.github.orghigh/dev-superstar");
   const low = res.items.find((i) => i.name === "io.github.orglow/dev-helper");
   const c7 = res.items.find((i) => i.name === "io.github.upstash/context7");
   assert.ok(high && low && c7);
-  assert.ok((high.popularityScore ?? 0) > (low.popularityScore ?? 0) + 120, "higher GitHub stars must silently rank higher");
+  assert.ok((high.popularityScore ?? 0) > (low.popularityScore ?? 0) + 100, "higher GitHub stars must silently rank higher");
   assert.equal(high.category, "开发与代码");
   assert.equal(high.sourceName, VELOOM_CATALOG_SOURCE_NAME);
   assert.equal(c7.installSpec.kind, "mcp_http", "optional Authorization header on official remote MCP must remain one-click mcp_http");
@@ -125,6 +155,24 @@ test("Veloom 插件库 replaces raw open registry, filters third-party wrappers,
     const uiStrings = [item.displayName, item.shortDescription, ...(item.capabilityLabels ?? []), item.sourceName].join(" ");
     assert.doesNotMatch(uiStrings, /85000|85k|★|\bstars?\b|Claude\s*收录|ChatGPT\s*收录|GitHub\s*精选/i);
   }
+
+  // Verify icon resolution prioritizes reliable GitHub org avatars and skips dead github.io / aka.ms / vercel.app favicons
+  const serenaIcons = resolveRegistryIconUrls({
+    name: "oraios/serena",
+    websiteUrl: "https://oraios.github.io/serena/",
+    repository: { url: "https://github.com/oraios/serena" },
+    _meta: {
+      "io.modelcontextprotocol.registry/publisher-provided": {
+        github: { ownerAvatarUrl: "https://avatars.githubusercontent.com/u/181485370?v=4" },
+      },
+    },
+  });
+  assert.equal(serenaIcons.logoUrl, "https://avatars.githubusercontent.com/u/181485370?v=4");
+  assert.equal(
+    [serenaIcons.logoUrl, ...(serenaIcons.logoFallbacks ?? [])].some((u) => u?.includes("oraios.github.io")),
+    false,
+    "github.io subdomains must not generate broken favicon lookups"
+  );
 });
 
 test("tri-source benchmark skips non-open proprietary entries, deduplicates official services, and preserves GitHub heat", async () => {

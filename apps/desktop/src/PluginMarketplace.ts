@@ -48,7 +48,6 @@ import {
 import { isBlockedThirdPartyWrapper } from "./PluginMarketplaceCuratedData.js";
 import {
   GITHUB_MCP_REGISTRY_URL,
-  LIVE_PUBLISHER_SIGNALS,
   VELOOM_CATALOG_SOURCE_NAME,
   extractGithubRegistryMeta,
   isOfficialBenchmarkMatch,
@@ -81,7 +80,7 @@ export {
 };
 
 const CACHE_TTL_MS = 15 * 60 * 1000;
-const CATALOG_CACHE_VERSION = 3;
+const CATALOG_CACHE_VERSION = 5;
 
 interface MarketplaceCacheFile {
   version?: number;
@@ -240,7 +239,7 @@ export async function aggregateMarketplaceCatalog(params: {
       let fromCache = false;
       let fetchedAt = new Date().toISOString();
 
-      const benchmarkPromise = loadOfficialBenchmarkSnapshot({
+      const benchmark = await loadOfficialBenchmarkSnapshot({
         configDir: params.configDir,
         fetchImpl: params.fetchImpl,
         forceRefresh: params.forceRefresh,
@@ -253,7 +252,11 @@ export async function aggregateMarketplaceCatalog(params: {
         fromCache = true;
         fetchedAt = cached.fetchedAt;
       } else {
-        const live = await fetchOfficialMcpRegistry({ fetchImpl: params.fetchImpl, query: q });
+        const live = await fetchOfficialMcpRegistry({
+          fetchImpl: params.fetchImpl,
+          query: q,
+          benchmark,
+        });
         liveItems = live.items;
         nextCursor = live.nextCursor;
         hasMore = live.hasMore;
@@ -269,7 +272,6 @@ export async function aggregateMarketplaceCatalog(params: {
         }
       }
 
-      const benchmark = await benchmarkPromise;
       const officialOpenMcpItems: MarketplacePluginItem[] = benchmark.openaiMcpItems
         .map((item) => ({
           ...item,
@@ -292,33 +294,16 @@ export async function aggregateMarketplaceCatalog(params: {
         }))
         .filter((item) => matchesQuery(item, q));
 
-      const boostedLiveItems = liveItems.map((item) => {
-        const remoteUrl = item.installSpec.kind === "mcp_http" ? item.installSpec.url : undefined;
-        const signals = LIVE_PUBLISHER_SIGNALS.get(item);
-        const aligned = isOfficialBenchmarkMatch(
-          {
-            name: item.name,
-            displayName: item.displayName,
-            shortDescription: item.shortDescription,
-            homepageUrl: item.homepageUrl,
-            remoteUrl,
-            repoUrl: signals?.repoUrl ?? item.homepageUrl,
-            isOfficialOrg: signals?.isOfficialOrg === true,
-          },
-          benchmark
-        );
-        return {
-          ...item,
-          sourceId: src.id,
-          sourceName: src.name,
-          popularityScore: (item.popularityScore ?? 0) + (aligned ? 65 : 0),
-        };
-      });
+      const normalizedLiveItems = liveItems.map((item) => ({
+        ...item,
+        sourceId: src.id,
+        sourceName: src.name,
+      }));
 
       const merged = mergeRegistryItems([
         ...curatedBaseline.filter((item) => matchesQuery(item, q)),
         ...officialOpenMcpItems,
-        ...boostedLiveItems,
+        ...normalizedLiveItems,
       ]).map(ensureIconFallbacks);
       const list = merged.sort((a, b) => {
         const scoreDiff = (b.popularityScore ?? 0) - (a.popularityScore ?? 0);

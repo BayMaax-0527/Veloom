@@ -271,9 +271,12 @@ function extractGithubOwnerFromUrl(rawUrl: string): string | null {
   }
 }
 
+const NON_BRAND_HOST_PATTERN =
+  /(?:^|\.)(?:github\.com|github\.io|githubusercontent\.com|githubcopilot\.com|npmjs\.com|pypi\.org|vercel\.app|netlify\.app|pages\.dev|herokuapp\.com|onrender\.com|web\.app|firebaseapp\.com|readthedocs\.io|gitbook\.io|notion\.site|aka\.ms|bit\.ly|tinyurl\.com|t\.co|goo\.gl)$/i;
+
 function faviconCandidatesForHost(brandHost: string): string[] {
   const host = brandHost.trim().toLowerCase();
-  if (!host || host === "github.com" || host === "npmjs.com" || host === "pypi.org" || host === "github.io") {
+  if (!host || NON_BRAND_HOST_PATTERN.test(host)) {
     return [];
   }
   return [
@@ -319,7 +322,7 @@ export function resolveRegistryIconUrls(srv: Record<string, unknown>, remoteUrl?
 } {
   const candidates: string[] = [];
   const icons = Array.isArray(srv.icons) ? (srv.icons as Array<Record<string, unknown>>) : [];
-  // 1) Official `server.json` icons array (prefer light/neutral)
+  // 1) Official `server.json` icons array (prefer light/neutral, skip broken github.com/raw/ blobs)
   const sortedIcons = [...icons].sort((a, b) => {
     const aLight = a?.theme === "light" || !a?.theme ? 0 : 1;
     const bLight = b?.theme === "light" || !b?.theme ? 0 : 1;
@@ -327,7 +330,9 @@ export function resolveRegistryIconUrls(srv: Record<string, unknown>, remoteUrl?
   });
   for (const icon of sortedIcons) {
     const src = cleanText(icon?.src);
-    if (src && isSafeRemoteOrDataIcon(src)) candidates.push(src);
+    if (src && isSafeRemoteOrDataIcon(src) && !/^https:\/\/github\.com\/[^/]+\/[^/]+\/raw\//i.test(src)) {
+      candidates.push(src);
+    }
   }
   const directIcon = cleanText(srv.icon) || cleanText(srv.logo);
   if (directIcon && isSafeRemoteOrDataIcon(directIcon)) candidates.push(directIcon);
@@ -340,7 +345,17 @@ export function resolveRegistryIconUrls(srv: Record<string, unknown>, remoteUrl?
   const repoUrl = cleanText(repo?.url);
   const rawName = cleanText(srv.name);
 
-  // 2) Brand website or Remote MCP apex domain multi-provider favicons (gstatic faviconV2 -> DuckDuckGo -> direct /favicon.ico)
+  // 2) GitHub publisher organization avatar (CDN-hosted crisp square PNG, guaranteed fast & reliable)
+  const preferredImg = cleanText(ghMeta?.preferredImage);
+  if (preferredImg && isSafeRemoteOrDataIcon(preferredImg) && !/opengraph\.githubassets\.com/i.test(preferredImg)) {
+    candidates.push(preferredImg);
+  }
+  const ownerAvatar = cleanText(ghMeta?.ownerAvatarUrl);
+  if (ownerAvatar && isSafeRemoteOrDataIcon(ownerAvatar)) {
+    candidates.push(ownerAvatar);
+  }
+
+  // 3) Brand website or Remote MCP apex domain multi-provider favicons (skips github.io / vercel.app / shorteners)
   const seenHosts = new Set<string>();
   const ghOwners: string[] = [];
   for (const raw of [websiteUrl, cleanText(remoteUrl), repoUrl]) {
@@ -354,23 +369,15 @@ export function resolveRegistryIconUrls(srv: Record<string, unknown>, remoteUrl?
     }
   }
 
-  // 3) GitHub publisher avatar / organization 128px avatar (skip wide opengraph banners)
-  const preferredImg = cleanText(ghMeta?.preferredImage);
-  if (preferredImg && isSafeRemoteOrDataIcon(preferredImg) && !/opengraph\.githubassets\.com/i.test(preferredImg)) {
-    candidates.push(preferredImg);
-  }
-  const ownerAvatar = cleanText(ghMeta?.ownerAvatarUrl);
-  if (ownerAvatar && isSafeRemoteOrDataIcon(ownerAvatar)) {
-    candidates.push(ownerAvatar);
-  }
+  // 4) GitHub organization/owner 128px avatar fallback
   for (const owner of ghOwners) {
     candidates.push(`https://github.com/${encodeURIComponent(owner)}.png?size=128`);
   }
 
-  // 4) Reverse-DNS server namespace (`io.github.<owner>/...` or `com.vendor/...`)
+  // 5) Reverse-DNS server namespace (`io.github.<owner>/...` or `com.vendor/...`)
   candidates.push(...extractIconsFromReverseDnsName(rawName));
 
-  const unique = dedupeIconUrls(candidates, 5);
+  const unique = dedupeIconUrls(candidates, 8);
   return {
     logoUrl: unique[0],
     logoFallbacks: unique.length > 1 ? unique.slice(1) : undefined,
@@ -393,7 +400,18 @@ export function ensureIconFallbacks(item: MarketplacePluginItem): MarketplacePlu
     candidates.push(item.logoUrl);
   }
   if (Array.isArray(item.logoFallbacks)) {
-    candidates.push(...item.logoFallbacks);
+    for (const fb of item.logoFallbacks) {
+      const fbDomain = /^https:\/\/www\.google\.com\/s2\/favicons\?domain=([^&]+)/i.exec(fb)?.[1];
+      if (fbDomain) {
+        try {
+          candidates.push(...faviconCandidatesForHost(decodeURIComponent(fbDomain)));
+        } catch {
+          // ignore malformed
+        }
+      } else {
+        candidates.push(fb);
+      }
+    }
   }
   const remoteUrl = item.installSpec.kind === "mcp_http" ? item.installSpec.url : undefined;
   for (const raw of [item.homepageUrl, remoteUrl]) {
@@ -404,7 +422,7 @@ export function ensureIconFallbacks(item: MarketplacePluginItem): MarketplacePlu
     if (ghOwner) candidates.push(`https://github.com/${encodeURIComponent(ghOwner)}.png?size=128`);
   }
   candidates.push(...extractIconsFromReverseDnsName(item.name));
-  const unique = dedupeIconUrls(candidates, 5);
+  const unique = dedupeIconUrls(candidates, 8);
   if (!unique.length) return item;
   return {
     ...item,

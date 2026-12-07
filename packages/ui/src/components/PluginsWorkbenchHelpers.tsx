@@ -138,7 +138,7 @@ export function computeBaseMarketItems(
 export function computeMarketSections(
   baseMarketItems: MarketplacePluginItem[],
   selectedSourceId: string,
-  availableSources: MarketplaceSourceStatus[]
+  _availableSources: MarketplaceSourceStatus[]
 ): MarketCategorySection[] {
   const byCat = new Map<string, MarketplacePluginItem[]>();
   for (const item of baseMarketItems) {
@@ -169,19 +169,8 @@ export function computeMarketSections(
       return a.title.localeCompare(b.title);
     });
 
-  const hasPaginatedSource = availableSources.some(
-    (s) => (selectedSourceId === "all" || s.id === selectedSourceId) && Boolean(s.hasMore)
-  );
-  const shouldPrependHot =
-    baseMarketItems.length > HOME_SECTION_TOP_LIMIT &&
-    (grouped.length >= 2 || hasPaginatedSource);
-
-  if (shouldPrependHot) {
-    return [
-      { id: "__hot__", title: HOT_CATEGORY_TITLE, items: baseMarketItems },
-      ...grouped.map(({ id, title, items }) => ({ id, title, items })),
-    ];
-  }
+  // Render clean non-overlapping business categories (each shows top 6 hottest by default)
+  // so no plugin is duplicated across a redundant "热门" banner and its own category.
   return grouped.map(({ id, title, items }) => ({ id, title, items }));
 }
 

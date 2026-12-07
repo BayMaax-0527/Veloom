@@ -23,13 +23,20 @@ import {
   resolveMarketplaceLocalDirectory,
   resolveRegistryIconUrls,
 } from "./PluginMarketplaceCommon.js";
-import { isBlockedThirdPartyWrapper } from "./PluginMarketplaceCuratedData.js";
 import {
+  OFFICIAL_NAME_TO_CURATED_ID,
+  OFFICIAL_REPO_TO_CURATED_ID,
+  isBlockedThirdPartyWrapper,
+} from "./PluginMarketplaceCuratedData.js";
+import {
+  CURATED_MIN_ORG_STARS,
   GITHUB_MCP_REGISTRY_URL,
   LIVE_PUBLISHER_SIGNALS,
   VELOOM_CATALOG_SOURCE_NAME,
   extractGithubRegistryMeta,
+  extractGithubRepoSlug,
   isOfficialBenchmarkMatch,
+  passesCuratedAdmissionGate,
   type OfficialBenchmarkSnapshot,
 } from "./PluginMarketplaceOfficialSources.js";
 
@@ -146,6 +153,7 @@ function parseOfficialMcpRegistryPayload(
 ): {
   items: MarketplacePluginItem[];
   nextCursor: string | null;
+  reachedLowStarTail?: boolean;
 } {
   if (!payload || typeof payload !== "object") throw new Error("插件目录响应缺少服务器列表");
   const rec = payload as {
@@ -157,6 +165,7 @@ function parseOfficialMcpRegistryPayload(
   const rows = Array.isArray(rec.servers) ? rec.servers : (payload as unknown[]);
   const items: MarketplacePluginItem[] = [];
   const seen = new Set<string>();
+  let minObservedStars: number | null = null;
 
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
@@ -169,6 +178,11 @@ function parseOfficialMcpRegistryPayload(
     if (!rawName || seen.has(rawName) || isBlockedThirdPartyWrapper(rawName)) continue;
 
     const ghMeta = extractGithubRegistryMeta(srv, envelope._meta);
+    if (typeof ghMeta.stargazerCount === "number") {
+      minObservedStars =
+        minObservedStars === null ? ghMeta.stargazerCount : Math.min(minObservedStars, ghMeta.stargazerCount);
+    }
+
     const installSpec = registryInstallSpec(srv, rawName.split("/").at(-1) || rawName);
     seen.add(rawName);
     const shortName = rawName.split("/").pop() || rawName;
@@ -184,16 +198,17 @@ function parseOfficialMcpRegistryPayload(
     const repoUrl = cleanText(repo?.url) || undefined;
     const remoteUrl = installSpec.kind === "mcp_http" ? installSpec.url : undefined;
     const mergedSrv = envelope._meta && !srv._meta ? { ...srv, _meta: envelope._meta } : srv;
-    const hasExplicitIcon =
-      records(srv.icons).some((icon) => isSafeRemoteOrDataIcon(cleanText(icon.src))) ||
-      Boolean(ghMeta.preferredImage || ghMeta.ownerAvatarUrl);
-    const { logoUrl, logoFallbacks } = resolveRegistryIconUrls(mergedSrv, remoteUrl);
     const description = cleanText(srv.description) || `${displayName} 官方注册 MCP 服务`;
-    const category = classifyMcpServerCategory(mergedSrv, rawName, description);
-    const developer =
-      ghMeta.nameWithOwner?.split("/")[0] ||
-      (rawName.includes("/") ? rawName.split("/")[0] : "MCP");
     const homepageUrl = cleanText(srv.websiteUrl) || ghMeta.homepageUrl || repoUrl || undefined;
+    const normalizedRepoSlug =
+      extractGithubRepoSlug(repoUrl) ??
+      extractGithubRepoSlug(homepageUrl) ??
+      ghMeta.nameWithOwner?.toLowerCase() ??
+      rawName.replace(/^(?:io|com)\.github\./i, "").toLowerCase();
+    const isCuratedKnown = Boolean(
+      OFFICIAL_NAME_TO_CURATED_ID[rawName.toLowerCase()] ||
+        (normalizedRepoSlug && OFFICIAL_REPO_TO_CURATED_ID[normalizedRepoSlug])
+    );
     const benchmarkAligned = isOfficialBenchmarkMatch(
       {
         name: rawName,
@@ -206,6 +221,28 @@ function parseOfficialMcpRegistryPayload(
       },
       benchmark
     );
+    if (
+      !passesCuratedAdmissionGate({
+        rawName,
+        displayName,
+        shortDescription: description,
+        githubStars: ghMeta.stargazerCount,
+        isOfficialOrg: ghMeta.isInOrganization,
+        benchmarkAligned,
+        isCuratedKnown,
+      })
+    ) {
+      continue;
+    }
+
+    const hasExplicitIcon =
+      records(srv.icons).some((icon) => isSafeRemoteOrDataIcon(cleanText(icon.src))) ||
+      Boolean(ghMeta.preferredImage || ghMeta.ownerAvatarUrl);
+    const { logoUrl, logoFallbacks } = resolveRegistryIconUrls(mergedSrv, remoteUrl);
+    const category = classifyMcpServerCategory(mergedSrv, rawName, description);
+    const developer =
+      ghMeta.nameWithOwner?.split("/")[0] ||
+      (rawName.includes("/") ? rawName.split("/")[0] : "MCP");
     const popularityScore = computePluginPopularityScore({
       name: rawName,
       displayName,
@@ -254,7 +291,8 @@ function parseOfficialMcpRegistryPayload(
     });
     items.push(builtItem);
   }
-  return { items, nextCursor };
+  const reachedLowStarTail = minObservedStars !== null && minObservedStars < CURATED_MIN_ORG_STARS;
+  return { items, nextCursor, reachedLowStarTail };
 }
 
 async function fetchOfficialMcpRegistryPage(params: {
@@ -263,7 +301,7 @@ async function fetchOfficialMcpRegistryPage(params: {
   cursor?: string | null;
   limit?: number;
   benchmark?: OfficialBenchmarkSnapshot;
-}): Promise<{ items: MarketplacePluginItem[]; nextCursor: string | null; error?: string }> {
+}): Promise<{ items: MarketplacePluginItem[]; nextCursor: string | null; reachedLowStarTail?: boolean; error?: string }> {
   const q = cleanText(params.query);
   const limit = params.limit ?? 100;
   let lastError = "";
@@ -327,6 +365,12 @@ export async function fetchOfficialMcpRegistry(params: {
         seenIds.add(item.id);
         collected.push(item);
       }
+    }
+    if (res.reachedLowStarTail && !cleanText(params.query)) {
+      // GitHub registry is sorted by stargazerCount descending; once a page dips below the
+      // curated star threshold, stop pagination so 0-star tail repos never flood the catalog.
+      cursor = null;
+      break;
     }
     if (!res.nextCursor || requestedCursors.has(res.nextCursor)) {
       cursor = null;
