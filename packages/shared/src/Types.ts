@@ -15,3 +15,4 @@ export type {
   XlsxSheetSpec,
 } from "./OfficeDeliverables.js";
 export type { BatchOfficeActionKind, OfficeTemplateItem } from "./OfficeTemplates.js";
+export * from "./OfficeConnectorTypes.js";

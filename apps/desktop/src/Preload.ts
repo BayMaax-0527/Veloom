@@ -305,6 +305,13 @@ const api: VeloomApi = {
     probePluginAuth: (input) => ipcRenderer.invoke("veloom:ext:probePluginAuth", input),
     openPluginAuthWindow: (input) => ipcRenderer.invoke("veloom:ext:openPluginAuthWindow", input),
     clearMcpAuthToken: (mcpServerId: string) => ipcRenderer.invoke("veloom:ext:clearMcpAuthToken", mcpServerId),
+    listMailAccounts: () => ipcRenderer.invoke("veloom:ext:listMailAccounts"),
+    upsertMailAccount: (input) => ipcRenderer.invoke("veloom:ext:upsertMailAccount", input),
+    deleteMailAccount: (id: string) => ipcRenderer.invoke("veloom:ext:deleteMailAccount", id),
+    testMailAccount: (input) => ipcRenderer.invoke("veloom:ext:testMailAccount", input),
+    listCalendarFeeds: () => ipcRenderer.invoke("veloom:ext:listCalendarFeeds"),
+    upsertCalendarFeed: (input) => ipcRenderer.invoke("veloom:ext:upsertCalendarFeed", input),
+    deleteCalendarFeed: (id: string) => ipcRenderer.invoke("veloom:ext:deleteCalendarFeed", id),
   },
   settings: {
     getPermissionPolicy: () => ipcRenderer.invoke("veloom:settings:getPermissionPolicy"),
@@ -399,6 +406,10 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:loom2:rejectInference", projectId, params),
     deleteAction: (projectId: string, actionId: string) =>
       ipcRenderer.invoke("veloom:loom2:deleteAction", projectId, actionId),
+    exportActionDeliverable: (projectId: string, input) =>
+      ipcRenderer.invoke("veloom:loom2:exportActionDeliverable", projectId, input),
+    importMeetingNote: (projectId: string, input) =>
+      ipcRenderer.invoke("veloom:loom2:importMeetingNote", projectId, input),
     runFastCycleNow: (projectId: string) => ipcRenderer.invoke("veloom:loom2:runFastCycleNow", projectId),
     runSlowGardenerNow: (projectId: string) => ipcRenderer.invoke("veloom:loom2:runSlowGardenerNow", projectId),
     migrateLegacy: (projectId: string, legacyDir: string) =>

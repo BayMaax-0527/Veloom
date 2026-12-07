@@ -21,6 +21,7 @@ export interface TodoNoticeState {
   text: string;
   docLink?: { docId: string; anchorId?: string };
   actionLinkId?: string;
+  spaceFilePath?: string;
 }
 
 export function TodoNoProjectEmptyState({ onPickProject }: { onPickProject: () => void }) {
@@ -129,6 +130,7 @@ interface TodoActionBriefAndAlertsProps {
   onReconcile: (resolvedStatus: "dispatched" | "failed") => void;
   onSelectAction?: (actionId: string) => void;
   onOpenLoomDoc: (docId: string, anchorId?: string | null) => void;
+  onOpenSpaceFile?: (relOrAbsPath: string) => void;
 }
 
 export function TodoActionBriefAndAlerts({
@@ -145,6 +147,7 @@ export function TodoActionBriefAndAlerts({
   onReconcile,
   onSelectAction,
   onOpenLoomDoc,
+  onOpenSpaceFile,
 }: TodoActionBriefAndAlertsProps) {
   return (
     <>
@@ -163,6 +166,19 @@ export function TodoActionBriefAndAlerts({
         <div className="lv2-toast" role="status">
           <span>{notice.text}</span>
           <div className="lv2-action-group">
+            {notice.spaceFilePath && onOpenSpaceFile && (
+              <button
+                type="button"
+                className="lv2-btn sm accent"
+                onClick={() => {
+                  const target = notice.spaceFilePath!;
+                  onClearNotice();
+                  onOpenSpaceFile(target);
+                }}
+              >
+                在空间打开预览
+              </button>
+            )}
             {notice.actionLinkId && onSelectAction && (
               <button
                 type="button"

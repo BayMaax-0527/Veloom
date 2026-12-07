@@ -13,20 +13,41 @@ const PERMISSIONS = [
   { key: "loomWrites", label: "写入所选脉络", summary: "写回脉络" },
 ] as const;
 
-const TEMPLATES = [
+const TEMPLATES: Array<{
+  id: string;
+  label: string;
+  name: string;
+  cron: string;
+  prompt: string;
+  cycleMode?: "fast" | "slow";
+  projectWrites?: boolean;
+}> = [
+  {
+    id: "morning_brief", label: "晨间简报", name: "工作日晨间简报", cron: "50 8 * * 1-5",
+    prompt: "结合本空间脉络、未闭环待办、今日日历会议与最新邮件/文档变更，生成一份 1 分钟可读完的《晨间行动简报》：列出今日最重要 3 件事、即将召开的会议与待回复事项，并给出建议处理顺序。",
+  },
+  {
+    id: "pre_meeting", label: "会前背景简报", name: "工作日会前背景简报", cron: "30 9 * * 1-5",
+    prompt: "检查今日日历会议列表，结合空间脉络中的人物、历史决议与关联文档，为每场重要会议准备 3-5 条会前背景摘要、未决问题与建议确认口径。",
+  },
+  {
+    id: "evening_recap", label: "晚间收口复盘", name: "每日晚间收口复盘", cron: "0 18 * * 1-5",
+    prompt: "梳理今日项目空间内变动的文档、邮件与对话进展，提炼已完成事项、新达成的决议、遗留卡点以及明日优先跟进清单。",
+  },
+  {
+    id: "weekly_report_docx", label: "周五周报成稿", name: "周五周报自动成稿", cron: "0 16 * * 5",
+    prompt: "汇总本周空间内的项目进展、关键成果、下周计划与待协调风险，整理出结构化周报，并调用 veloom_generate_docx 将正式周报 Word 文档保存到 reports/本周工作周报.docx。",
+    projectWrites: true,
+  },
   {
     id: "loom_fast", label: "定时更新脉络与待办", name: "定时更新脉络与待办", cron: "0 */4 * * *",
     prompt: "检查近期开启脉络引用的对话、空间文档变更与已启用外部来源，沉淀更新脉络文档并生成需要处理的待办（无新变化时自动跳过）。",
-    cycleMode: "fast" as const,
+    cycleMode: "fast",
   },
   {
     id: "loom_slow", label: "定期整理归档脉络", name: "每周整理归档脉络", cron: "0 18 * * 5",
     prompt: "清理超过 45 天未活跃内容、合并重复碎片文档，并从近期审阅记录中归纳个人偏好。",
-    cycleMode: "slow" as const,
-  },
-  {
-    id: "daily", label: "每日归并工作进展", name: "每日项目进展归并到脉络", cron: "30 18 * * 1-5",
-    prompt: "检查当前项目今日变动的文档与记录，提炼关键进展、新决策与未解决卡点；将增量内容整理成清晰摘要。",
+    cycleMode: "slow",
   },
   {
     id: "mindmap", label: "按脑图剧本巡检", name: "按脑图剧本定时巡检", cron: "0 9 * * 1-5",
@@ -133,7 +154,7 @@ export function ScheduleTaskEditor({
     setPrompt(template.prompt);
     setCron(template.cron);
     setTimingVersion((previous) => previous + 1);
-    if ("cycleMode" in template && template.cycleMode) {
+    if (template.cycleMode) {
       setLoomCycleMode(template.cycleMode);
       changeLoom("");
     } else if (template.id === "mindmap") {
@@ -141,6 +162,9 @@ export function ScheduleTaskEditor({
       if (mindmaps[0]) setMindmapPath(mindmaps[0].relativePath);
     } else {
       setLoomCycleMode("");
+      if (template.projectWrites) {
+        setPermissions((previous) => ({ ...previous, projectWrites: true }));
+      }
       const target = loomId || (loomEnabled ? looms[0]?.id : "");
       if (target) {
         changeLoom(target);

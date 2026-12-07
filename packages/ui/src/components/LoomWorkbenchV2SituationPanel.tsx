@@ -5,6 +5,7 @@ import type {
   LoomRuleStrength,
   VeloomApi,
 } from "../../../shared/src/Types.js";
+import { OfficeConnectorsPanel } from "./OfficeConnectorsPanel.js";
 
 type LoomWorkspaceData = Awaited<ReturnType<VeloomApi["loom2"]["getWorkspaceState"]>>;
 type LoomRuleItem = LoomWorkspaceData["rules"][number];
@@ -425,6 +426,8 @@ export function LoomWorkbenchV2SituationPanel({
             </div>
           )}
         </section>
+
+        <OfficeConnectorsPanel />
 
         {/* Recent Few-Shot Feedback Ledger */}
         <details className="lv2-card">

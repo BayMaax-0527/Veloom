@@ -2,8 +2,10 @@ import React from "react";
 import {
   ClipboardCopy,
   FileDiff,
+  FileText,
   ListChecks,
   MessageSquare,
+  Presentation,
   Save,
   Send,
 } from "lucide-react";
@@ -31,6 +33,7 @@ interface TodoReviewHubDraftCardProps {
   onEscalateDraftToPlan: () => void;
   onSaveDraft: () => void;
   onAuthorizeDispatch: () => void;
+  onExportDeliverable?: (format: "markdown" | "docx" | "pptx") => void;
 }
 
 export function TodoReviewHubDraftCard({
@@ -50,6 +53,7 @@ export function TodoReviewHubDraftCard({
   onEscalateDraftToPlan,
   onSaveDraft,
   onAuthorizeDispatch,
+  onExportDeliverable,
 }: TodoReviewHubDraftCardProps) {
   return (
     <section className="lv2-card" aria-label="预制草稿与授权执行">
@@ -111,6 +115,30 @@ export function TodoReviewHubDraftCard({
             <ClipboardCopy size={13} />
             一键复制终稿
           </button>
+          {onExportDeliverable && (
+            <>
+              <button
+                type="button"
+                className="lv2-btn sm"
+                disabled={busy}
+                title="将此草稿与依据整理生成正式 Word (.docx) 落盘到当前空间"
+                onClick={() => onExportDeliverable("docx")}
+              >
+                <FileText size={13} />
+                生成 Word
+              </button>
+              <button
+                type="button"
+                className="lv2-btn sm"
+                disabled={busy}
+                title="将此草稿与依据生成 16:9 汇报 PPT (.pptx) 落盘到当前空间"
+                onClick={() => onExportDeliverable("pptx")}
+              >
+                <Presentation size={13} />
+                生成 PPT
+              </button>
+            </>
+          )}
           {isLocalWorkspaceDraft && !isClosed && (
             <button
               type="button"

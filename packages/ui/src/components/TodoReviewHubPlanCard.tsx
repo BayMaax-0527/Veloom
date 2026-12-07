@@ -6,6 +6,7 @@ import {
   MessageSquare,
   Pin,
   Play,
+  Presentation,
   RotateCcw,
   Save,
   Send,
@@ -59,6 +60,7 @@ interface TodoReviewHubPlanCardProps {
   onAcceptPlan: (withFollowUpDraft: boolean) => void;
   onOpenPlanQuickPanel: (sessionId: string, pinned?: boolean) => void;
   onOpenSpaceFile: (relOrAbsPath: string) => void;
+  onExportDeliverable?: (format: "markdown" | "docx" | "pptx") => void;
 }
 
 export function TodoReviewHubPlanCard({
@@ -91,6 +93,7 @@ export function TodoReviewHubPlanCard({
   onAcceptPlan,
   onOpenPlanQuickPanel,
   onOpenSpaceFile,
+  onExportDeliverable,
 }: TodoReviewHubPlanCardProps) {
   const artifactsCard = showPlanArtifactsCard ? (
     <section className="lv2-card" aria-label="产出物与验收">
@@ -239,6 +242,30 @@ export function TodoReviewHubPlanCard({
               <Save size={14} />
               暂存方案修改
             </button>
+            {onExportDeliverable && (
+              <>
+                <button
+                  type="button"
+                  className="lv2-btn sm"
+                  disabled={busy}
+                  title="将完整方案与跨源依据导出为 Word (.docx) 落盘到当前空间"
+                  onClick={() => onExportDeliverable("docx")}
+                >
+                  <FileText size={13} />
+                  导出方案 Word
+                </button>
+                <button
+                  type="button"
+                  className="lv2-btn sm"
+                  disabled={busy}
+                  title="将完整方案导出为汇报 PPT (.pptx) 落盘到当前空间"
+                  onClick={() => onExportDeliverable("pptx")}
+                >
+                  <Presentation size={13} />
+                  导出汇报 PPT
+                </button>
+              </>
+            )}
           </div>
 
           <button

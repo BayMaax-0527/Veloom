@@ -31,6 +31,14 @@ export interface DispatchExecutionContext {
   ) => Promise<{ ok: boolean; rawOutput: unknown; error?: string }>;
   /** Injectable CLI runner (defaults to execFile without shell interpolation). */
   runCli?: (command: string, args: string[], cwd: string) => Promise<{ stdout: string; stderr: string }>;
+  /** Injectable native channel handler (e.g. generic email/calendar transport registered by host). */
+  executeNativeChannel?: (params: {
+    actionName: string;
+    channelLabel: string;
+    targetLabel: string;
+    payload: Record<string, unknown>;
+    draftText: string | null;
+  }) => Promise<{ ok: boolean; receiptId?: string | null; rawOutput?: unknown; error?: string }>;
   /** Callback after local workspace file write so desktop file watcher ignores self-writes. */
   onWorkspaceFileWritten?: (absPath: string) => void;
 }
@@ -43,7 +51,7 @@ export interface DispatchExecutionResult {
 }
 
 export interface LoomAvailableDispatchChannel {
-  adapterKind: "local_workspace" | "generic_mcp" | "declared_cli" | "manual_copy";
+  adapterKind: "local_workspace" | "generic_mcp" | "declared_cli" | "native_channel" | "manual_copy";
   channelLabel: string;
   actionName: string;
   description: string;
@@ -55,11 +63,12 @@ export interface LoomAvailableDispatchChannel {
 
 /**
  * Dynamically enumerates every outbound dispatch channel available to a space
- * without hardcoding any vendor (LocalWorkspace + Declared CLI + Generic MCP + Manual Copy).
+ * without hardcoding any vendor (LocalWorkspace + Declared CLI + Generic MCP + Native Channels + Manual Copy).
  */
 export function buildAvailableDispatchChannels(params: {
   plugins: PluginManifest[];
   mcpServers?: Array<{ name: string; enabled: boolean }>;
+  extraChannels?: LoomAvailableDispatchChannel[];
 }): LoomAvailableDispatchChannel[] {
   const channels: LoomAvailableDispatchChannel[] = [
     {
@@ -102,6 +111,10 @@ export function buildAvailableDispatchChannels(params: {
       description: `经由已启用的 MCP 服务「${srv.name}」执行写工具（需在 dispatchPreview 指定 serverName 与 toolName）`,
       serverName: srv.name,
     });
+  }
+
+  for (const extra of params.extraChannels ?? []) {
+    channels.push(extra);
   }
 
   channels.push({
@@ -251,6 +264,9 @@ export class DispatchRegistry {
       }
       if (preview.adapterKind === "declared_cli") {
         return await this.runDeclaredCliTrack(kernel, attempt, action, context);
+      }
+      if (preview.adapterKind === "native_channel") {
+        return await this.runNativeChannelTrack(kernel, attempt, action, context);
       }
       if (preview.adapterKind === "manual_copy") {
         return kernel.completeDispatchAttempt({
@@ -482,6 +498,46 @@ export class DispatchRegistry {
       outcome: "dispatched",
       receiptId,
       receiptPayload: { pluginId, actionName: spec.actionName, raw: parsed },
+    });
+  }
+
+  private async runNativeChannelTrack(
+    kernel: LoomKernel,
+    attempt: LoomDispatchAuditRecord,
+    action: LoomActionItem,
+    context: DispatchExecutionContext
+  ): Promise<DispatchExecutionResult> {
+    const preview = action.dispatchPreview!;
+    if (!context.executeNativeChannel) {
+      throw new LoomGuardrailError("NATIVE_CHANNEL_UNAVAILABLE", "当前环境未挂载本地直连出站通道处理器");
+    }
+    const res = await context.executeNativeChannel({
+      actionName: preview.actionName,
+      channelLabel: preview.channelLabel,
+      targetLabel: preview.targetLabel,
+      payload: preview.payload,
+      draftText: action.draftText,
+    });
+    if (!res.ok) {
+      return kernel.completeDispatchAttempt({
+        attemptId: attempt.attemptId,
+        outcome: "unknown",
+        errorMessage: res.error ?? `通道 ${preview.channelLabel} 执行结果未确认，已锁定防重发`,
+      });
+    }
+    const receiptId = typeof res.receiptId === "string" && res.receiptId.trim() ? res.receiptId.trim() : null;
+    if (!receiptId) {
+      return kernel.completeDispatchAttempt({
+        attemptId: attempt.attemptId,
+        outcome: "unknown",
+        errorMessage: `通道 ${preview.channelLabel} 未返回可验证回执 ID，已锁定防重发`,
+      });
+    }
+    return kernel.completeDispatchAttempt({
+      attemptId: attempt.attemptId,
+      outcome: "dispatched",
+      receiptId,
+      receiptPayload: { channelLabel: preview.channelLabel, actionName: preview.actionName, rawOutput: res.rawOutput },
     });
   }
 }

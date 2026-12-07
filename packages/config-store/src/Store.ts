@@ -3,15 +3,30 @@ import type {
   ApiProviderProfile,
   AppPreferences,
   AppPreferencesPatch,
+  CalendarFeedConfig,
+  CalendarFeedUpsertInput,
   CliPluginCreateInput,
   LoomProfile,
   LoomRegistryState,
+  MailAccountConfig,
+  MailAccountUpsertInput,
   MarketplaceSourceConfig,
   McpServerConfig,
   PermissionPolicy,
   PluginManifest,
   SkillInfo,
 } from "../../shared/src/Types.js";
+import {
+  deleteCalendarFeedOp,
+  deleteMailAccountOp,
+  listCalendarFeedsOp,
+  listMailAccountsOp,
+  updateCalendarFeedStatusOp,
+  updateMailAccountStatusOp,
+  upsertCalendarFeedOp,
+  upsertMailAccountOp,
+  type StoreConnectorsContext,
+} from "./StoreConnectors.js";
 import {
   DEFAULT_APP_PREFERENCES,
   dirExists,
@@ -78,6 +93,8 @@ export class ConfigStore {
   private readonly apiProvidersPath: string;
   private readonly mcpTokensPath: string;
   private readonly marketplacesPath: string;
+  private readonly mailAccountsPath: string;
+  private readonly calendarFeedsPath: string;
   private readonly secretCodec?: SecretCodec;
 
   constructor(
@@ -97,6 +114,8 @@ export class ConfigStore {
     this.apiProvidersPath = join(configDir, "api-providers.json");
     this.mcpTokensPath = join(configDir, "mcp-tokens.json");
     this.marketplacesPath = join(configDir, "plugin-marketplaces.json");
+    this.mailAccountsPath = join(configDir, "mail-accounts.json");
+    this.calendarFeedsPath = join(configDir, "calendar-feeds.json");
   }
 
   isKeychainEncryptionActive(): boolean {
@@ -313,6 +332,54 @@ export class ConfigStore {
 
   removeMarketplaceSource(id: string): Promise<MarketplaceSourceConfig[]> {
     return removeMarketplaceSourceOp(this.configDir, this.marketplacesPath, (op) => this.serialize(op), id);
+  }
+
+  private connectorsContext(): StoreConnectorsContext {
+    return {
+      mailAccountsPath: this.mailAccountsPath,
+      calendarFeedsPath: this.calendarFeedsPath,
+      secretCodec: this.secretCodec,
+      serialize: (op) => this.serialize(op),
+    };
+  }
+
+  listMailAccounts(): Promise<MailAccountConfig[]> {
+    return this.serialize(() => listMailAccountsOp(this.connectorsContext(), false));
+  }
+
+  listMailAccountsWithSecrets(): Promise<MailAccountConfig[]> {
+    return this.serialize(() => listMailAccountsOp(this.connectorsContext(), true));
+  }
+
+  upsertMailAccount(input: MailAccountUpsertInput): Promise<MailAccountConfig> {
+    return upsertMailAccountOp(this.connectorsContext(), input);
+  }
+
+  updateMailAccountStatus(
+    id: string,
+    patch: { lastSyncAt?: string | null; lastError?: string | null; enabled?: boolean }
+  ): Promise<void> {
+    return updateMailAccountStatusOp(this.connectorsContext(), id, patch);
+  }
+
+  deleteMailAccount(id: string): Promise<void> {
+    return deleteMailAccountOp(this.connectorsContext(), id);
+  }
+
+  listCalendarFeeds(): Promise<CalendarFeedConfig[]> {
+    return this.serialize(() => listCalendarFeedsOp(this.connectorsContext()));
+  }
+
+  upsertCalendarFeed(input: CalendarFeedUpsertInput): Promise<CalendarFeedConfig> {
+    return upsertCalendarFeedOp(this.connectorsContext(), input);
+  }
+
+  updateCalendarFeedStatus(id: string, patch: { lastSyncAt?: string | null; lastError?: string | null }): Promise<void> {
+    return updateCalendarFeedStatusOp(this.connectorsContext(), id, patch);
+  }
+
+  deleteCalendarFeed(id: string): Promise<void> {
+    return deleteCalendarFeedOp(this.connectorsContext(), id);
   }
 
   dirExists(p: string): Promise<boolean> {

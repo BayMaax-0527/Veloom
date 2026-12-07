@@ -432,7 +432,7 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
       aiDraftText: z.string().optional(),
       dispatchPreview: z
         .object({
-          adapterKind: z.enum(["local_workspace", "generic_mcp", "declared_cli", "manual_copy"]),
+          adapterKind: z.enum(["local_workspace", "generic_mcp", "declared_cli", "native_channel", "manual_copy"]),
           channelLabel: z.string(),
           targetLabel: z.string(),
           actionName: z.string(),

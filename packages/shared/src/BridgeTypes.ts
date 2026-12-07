@@ -339,6 +339,19 @@ export interface VeloomApi {
       error?: string;
     }>;
     clearMcpAuthToken: (mcpServerId: string) => Promise<{ ok: boolean }>;
+    listMailAccounts: () => Promise<import("./OfficeConnectorTypes.js").MailAccountConfig[]>;
+    upsertMailAccount: (
+      input: import("./OfficeConnectorTypes.js").MailAccountUpsertInput
+    ) => Promise<import("./OfficeConnectorTypes.js").MailAccountConfig>;
+    deleteMailAccount: (id: string) => Promise<{ ok: boolean }>;
+    testMailAccount: (
+      input: import("./OfficeConnectorTypes.js").MailAccountUpsertInput
+    ) => Promise<import("./OfficeConnectorTypes.js").MailConnectionTestResult>;
+    listCalendarFeeds: () => Promise<import("./OfficeConnectorTypes.js").CalendarFeedConfig[]>;
+    upsertCalendarFeed: (
+      input: import("./OfficeConnectorTypes.js").CalendarFeedUpsertInput
+    ) => Promise<import("./OfficeConnectorTypes.js").CalendarFeedConfig>;
+    deleteCalendarFeed: (id: string) => Promise<{ ok: boolean }>;
   };
   settings: {
     getPermissionPolicy: () => Promise<PermissionPolicy>;
@@ -558,6 +571,14 @@ export interface VeloomApi {
       rootDocAnchorRefs: Array<{ docId: string; anchorId: string }>;
     }>;
     deleteAction: (projectId: string, actionId: string) => Promise<{ deleted: boolean }>;
+    exportActionDeliverable: (
+      projectId: string,
+      input: import("./OfficeConnectorTypes.js").LoomActionDeliverableExportInput
+    ) => Promise<import("./OfficeConnectorTypes.js").LoomActionDeliverableExportResult>;
+    importMeetingNote: (
+      projectId: string,
+      input: import("./OfficeConnectorTypes.js").LoomMeetingImportInput
+    ) => Promise<import("./OfficeConnectorTypes.js").LoomMeetingImportResult>;
     runFastCycleNow: (projectId: string) => Promise<unknown>;
     runSlowGardenerNow: (projectId: string) => Promise<unknown>;
     migrateLegacy: (projectId: string, legacyDir: string) => Promise<unknown>;

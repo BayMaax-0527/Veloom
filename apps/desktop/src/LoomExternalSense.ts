@@ -10,7 +10,9 @@ import type {
   LoomSenseDeltaItem,
   PluginManifest,
 } from "../../../packages/shared/src/Types.js";
+import { collectCalendarFeedEvents } from "./CalendarSense.js";
 import { collectDingtalk, createDwsReader, findDws } from "./Dingtalk.js";
+import { fetchRecentInboxMessages } from "./MailClient.js";
 
 export type EnhancedCliCollector = (params: {
   kernel: LoomKernel;
@@ -123,11 +125,12 @@ export async function collectOptedInExternalSources(params: {
 }): Promise<LoomSenseDeltaItem[]> {
   const { kernel, configStore, fetchImpl, signal } = params;
   const enabledSources = listExternalSources(kernel).filter((s) => s.enabled);
-  if (enabledSources.length === 0) return [];
 
-  const [plugins, mcpServers] = await Promise.all([
+  const [plugins, mcpServers, mailAccounts, calendarFeeds] = await Promise.all([
     configStore.listPlugins(),
     configStore.listMcpServersWithAuth(),
+    configStore.listMailAccountsWithSecrets(),
+    configStore.listCalendarFeeds(),
   ]);
   const out: LoomSenseDeltaItem[] = [];
 
@@ -200,6 +203,97 @@ export async function collectOptedInExternalSources(params: {
       }
     } catch (error) {
       console.warn(`外部只读源「${source.displayName}」巡检跳过：`, error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  // Universal IMAP Mail read-only incremental sense (zero third-party cloud relay)
+  for (const acc of mailAccounts.filter((a) => a.enabled && a.imapHost && a.password)) {
+    if (signal?.aborted) break;
+    const cursorKey = `mail:${acc.id}`;
+    const prevUid = Number(kernel.getIngestCursor(cursorKey)?.cursorValue ?? "0") || 0;
+    try {
+      const fetched = await fetchRecentInboxMessages(acc, { sinceUid: prevUid, limit: 10 });
+      const nowIso = new Date().toISOString();
+      for (const msg of fetched.messages) {
+        out.push({
+          sourceKey: `${cursorKey}:uid:${msg.uid}`,
+          sourceKind: "external_plugin",
+          sourceLocator: `mail://${acc.email}/INBOX#${msg.uid}`,
+          channelId: cursorKey,
+          isolationKey: `${cursorKey}:${msg.messageId}`,
+          actorPrincipal: msg.from,
+          eventAt: Number.isNaN(Date.parse(msg.date)) ? nowIso : new Date(msg.date).toISOString(),
+          excerpt: [
+            `[邮件 · ${acc.name || acc.email}]`,
+            `发件人：${msg.from}`,
+            `收件人：${msg.to}`,
+            `主题：${msg.subject}`,
+            `日期：${msg.date}`,
+            "",
+            msg.textBody,
+          ]
+            .join("\n")
+            .slice(0, 5500),
+          metadata: {
+            mailAccountId: acc.id,
+            messageId: msg.messageId,
+            from: msg.from,
+            subject: msg.subject,
+          },
+        });
+      }
+      if (fetched.maxUid > prevUid) {
+        kernel.setIngestCursor(cursorKey, String(fetched.maxUid));
+      }
+      await configStore.updateMailAccountStatus(acc.id, { lastSyncAt: nowIso, lastError: null });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      await configStore.updateMailAccountStatus(acc.id, { lastError: msg }).catch(() => {});
+      console.warn(`通用邮箱「${acc.email}」巡检跳过：`, msg);
+    }
+  }
+
+  // Calendar (.ics / local / macOS Calendar) read-only context sense
+  for (const feed of calendarFeeds.filter((f) => f.enabled)) {
+    if (signal?.aborted) break;
+    const cursorKey = `calendar:${feed.id}`;
+    try {
+      const events = await collectCalendarFeedEvents(feed, fetchImpl, signal);
+      const nowIso = new Date().toISOString();
+      if (events.length > 0) {
+        const digest = events
+          .slice(0, 15)
+          .map((ev) =>
+            [
+              `- ${ev.startIso.slice(0, 16).replace("T", " ")} | ${ev.summary}`,
+              ev.location ? `地点：${ev.location}` : "",
+              ev.attendees.length ? `参会人：${ev.attendees.slice(0, 6).join(", ")}` : "",
+              ev.description ? `备注：${ev.description.slice(0, 240)}` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          )
+          .join("\n");
+        const sig = `${events.length}:${events.map((e) => `${e.uid}@${e.startIso}`).join("|")}`;
+        if (kernel.getIngestCursor(cursorKey)?.cursorValue !== sig) {
+          out.push({
+            sourceKey: `${cursorKey}:window`,
+            sourceKind: "external_plugin",
+            sourceLocator: `calendar://${feed.id}`,
+            channelId: cursorKey,
+            isolationKey: `${cursorKey}:upcoming`,
+            eventAt: nowIso,
+            excerpt: `[日历会议上下文 · ${feed.name}]\n近期与未来 72 小时日程（共 ${events.length} 场）：\n${digest}`.slice(0, 5500),
+            metadata: { calendarFeedId: feed.id, eventCount: events.length },
+          });
+          kernel.setIngestCursor(cursorKey, sig);
+        }
+      }
+      await configStore.updateCalendarFeedStatus(feed.id, { lastSyncAt: nowIso, lastError: null });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      await configStore.updateCalendarFeedStatus(feed.id, { lastError: msg }).catch(() => {});
+      console.warn(`日程源「${feed.name}」巡检跳过：`, msg);
     }
   }
 

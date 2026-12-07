@@ -25,6 +25,7 @@ import type { ScheduledTaskRecord, UsageInfo } from "../../../packages/shared/sr
 import { createDwsReader, findDws, LEGACY_DINGTALK_PROMPT, verifyDwsProfile } from "./Dingtalk.js";
 import { clearDingtalkDigest, digestDingtalkWindow } from "./DingtalkDigest.js";
 import { approveScheduledExternal, type ToolPermission } from "./ExternalToolPermissions.js";
+import { buildNativeMailDispatchChannels } from "./LoomDeliverableOps.js";
 import { collectOptedInExternalSources } from "./LoomExternalSense.js";
 import { buildMcpServersForSession } from "./MainAcpSession.js";
 import { buildLoomRunnerForProvider } from "./MainPromptBuilder.js";
@@ -127,11 +128,16 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: project.id });
     try {
       if (task.loom.cycleMode === "fast") {
-        const [plugins, mcpServers] = await Promise.all([
+        const [plugins, mcpServers, mailAccounts] = await Promise.all([
           rt.configStore.listPlugins(),
           rt.configStore.listMcpServers(),
+          rt.configStore.listMailAccounts(),
         ]);
-        const availableDispatchChannels = buildAvailableDispatchChannels({ plugins, mcpServers });
+        const availableDispatchChannels = buildAvailableDispatchChannels({
+          plugins,
+          mcpServers,
+          extraChannels: buildNativeMailDispatchChannels(mailAccounts),
+        });
         const projectSessions = rt.db
           .listSessions(project.id)
           .filter((s) => Boolean(s.loomReferenceEnabled))

@@ -24,6 +24,7 @@ import type {
 } from "../../../packages/shared/src/Types.js";
 import { MAX_CHAT_IMAGES_PER_MESSAGE } from "./ChatAttachments.js";
 import { compileFileAttachmentForPrompt, compileLoomNoteForPrompt } from "./DocumentPromptCompiler.js";
+import { buildNativeMailDispatchChannels } from "./LoomDeliverableOps.js";
 import { createAcpLoomPhaseRunner, createDirectApiLoomPhaseRunner } from "./LoomRunner.js";
 import {
   assertInsideProject,
@@ -263,11 +264,16 @@ export function createPostChatDistiller(rt: MainRuntime): PostChatDistillationMa
         modelId: null,
       });
       if (!runner) return null;
-      const [plugins, mcpServers] = await Promise.all([
+      const [plugins, mcpServers, mailAccounts] = await Promise.all([
         rt.configStore.listPlugins(),
         rt.configStore.listMcpServers(),
+        rt.configStore.listMailAccounts(),
       ]);
-      const availableDispatchChannels = buildAvailableDispatchChannels({ plugins, mcpServers });
+      const availableDispatchChannels = buildAvailableDispatchChannels({
+        plugins,
+        mcpServers,
+        extraChannels: buildNativeMailDispatchChannels(mailAccounts),
+      });
       const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: project.id });
       try {
         const report = await runCoalaFastCycle({

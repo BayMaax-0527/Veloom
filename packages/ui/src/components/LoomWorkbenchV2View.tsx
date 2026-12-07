@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Compass,
+  FilePlus2,
   FolderInput,
   FolderOpen,
   RefreshCw,
@@ -24,6 +25,7 @@ import {
   type LoomExternalSourceCandidate,
 } from "./LoomWorkbenchV2SituationPanel.js";
 import { LoomWorkbenchV2DocDetail } from "./LoomWorkbenchV2DocDetail.js";
+import { MeetingImportModal } from "./MeetingImportModal.js";
 
 export type LoomSubView = "graph" | "situation" | "docs";
 export type LoomWorkspaceSnapshot = Awaited<ReturnType<VeloomApi["loom2"]["getWorkspaceState"]>>;
@@ -228,6 +230,7 @@ export function LoomWorkbenchV2View({
 
   // New human rule form state
   const [showAddRule, setShowAddRule] = useState(false);
+  const [meetingModalOpen, setMeetingModalOpen] = useState(false);
   const [ruleStrength, setRuleStrength] = useState<LoomRuleStrength>("hard");
   const [ruleAudience, setRuleAudience] = useState("all");
   const [ruleChannel, setRuleChannel] = useState("all");
@@ -509,6 +512,16 @@ export function LoomWorkbenchV2View({
             type="button"
             className="vl-capsule-pill vl-capsule-neutral"
             disabled={busy || runningCycle}
+            onClick={() => setMeetingModalOpen(true)}
+            title="导入会议纪要或逐字稿，自动抽取决议、行动项与截止时间进入脉络"
+          >
+            <FilePlus2 size={14} />
+            <span>导入会议纪要</span>
+          </button>
+          <button
+            type="button"
+            className="vl-capsule-pill vl-capsule-neutral"
+            disabled={busy || runningCycle}
             onClick={() => void handleMigrateLegacy()}
             title="从旧版脉络目录无损导入 Markdown 笔记"
           >
@@ -691,6 +704,21 @@ export function LoomWorkbenchV2View({
           onDeletePureDoc={handleDeletePureDoc}
           onAskHere={onAskHere}
           formatDate={formatDate}
+        />
+      )}
+      {project && (
+        <MeetingImportModal
+          open={meetingModalOpen}
+          projectId={project.id}
+          onClose={() => setMeetingModalOpen(false)}
+          onImported={({ relativePath, cycleTriggered }) => {
+            setNotice(
+              cycleTriggered
+                ? `已归档会议纪要「${relativePath}」并完成脉络行动项抽取。`
+                : `已归档会议纪要「${relativePath}」，可随时点击「立即更新」提炼行动项。`
+            );
+            void onRefreshAll();
+          }}
         />
       )}
     </div>

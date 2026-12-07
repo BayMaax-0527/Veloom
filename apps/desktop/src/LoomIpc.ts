@@ -15,14 +15,22 @@ import {
 import { makeCanvasDraft, writeCanvasDraft } from "../../../packages/shared/src/CanvasState.js";
 import { isMissingFile, readEditableText, resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import type {
+  LoomActionDeliverableExportInput,
   LoomActionItem,
   LoomExecutionPlanCategory,
   LoomExecutionPlanSpec,
   LoomExternalSourceConfig,
+  LoomMeetingImportInput,
   LoomStarMapProjection,
   ProviderId,
 } from "../../../packages/shared/src/Types.js";
 import type { VeloomDatabase } from "./Database.js";
+import {
+  buildNativeMailDispatchChannels,
+  executeNativeMailDispatch,
+  exportActionDeliverableToProject,
+  importMeetingNoteToProject,
+} from "./LoomDeliverableOps.js";
 import { collectOptedInExternalSources } from "./LoomExternalSense.js";
 
 const PLAN_CATEGORY_LABEL: Record<LoomExecutionPlanCategory, string> = {
@@ -407,9 +415,10 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
       const db = getDb();
       const project = db.getProject(projectId);
       if (!project) throw new Error("未找到对应的项目空间");
-      const [plugins, mcpServers] = await Promise.all([
+      const [plugins, mcpServers, mailAccounts] = await Promise.all([
         configStore.listPlugins(),
         configStore.listMcpServersWithAuth(),
+        configStore.listMailAccountsWithSecrets(),
       ]);
 
       return withKernelAsync(dataDir, projectId, async (kernel) =>
@@ -421,6 +430,11 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
             projectRoot: project.path,
             plugins,
             onWorkspaceFileWritten,
+            executeNativeChannel: (channelParams) =>
+              executeNativeMailDispatch({
+                accounts: mailAccounts,
+                ...channelParams,
+              }),
             callMcpTool: async (serverName, toolName, args) => {
               const targetServer = mcpServers.find((s) => s.enabled && s.name === serverName);
               if (!targetServer) return { ok: false, rawOutput: null, error: `未找到已启用的 MCP 服务：${serverName}` };
@@ -495,11 +509,16 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     const runner = await buildRunner({ providerId: prefs.defaultProviderId, project });
     if (!runner) throw new Error(`默认引擎（${prefs.defaultProviderId}）当前不可用`);
 
-    const [plugins, mcpServers] = await Promise.all([
+    const [plugins, mcpServers, mailAccounts] = await Promise.all([
       configStore.listPlugins(),
       configStore.listMcpServers(),
+      configStore.listMailAccounts(),
     ]);
-    const availableDispatchChannels = buildAvailableDispatchChannels({ plugins, mcpServers });
+    const availableDispatchChannels = buildAvailableDispatchChannels({
+      plugins,
+      mcpServers,
+      extraChannels: buildNativeMailDispatchChannels(mailAccounts),
+    });
 
     return withKernelAsync(dataDir, projectId, async (kernel) => {
       const chatSessions = db
@@ -554,6 +573,80 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
       return report;
     });
   });
+
+  ipcMain.handle(
+    "veloom:loom2:exportActionDeliverable",
+    async (_e, projectId: string, input: LoomActionDeliverableExportInput) => {
+      const db = getDb();
+      const project = db.getProject(projectId);
+      if (!project) return { ok: false, error: "未找到对应的项目空间" };
+      const action = withKernel(dataDir, projectId, (kernel) => kernel.getAction(input.actionId));
+      if (!action) return { ok: false, error: "未找到对应的待办事项" };
+      try {
+        const res = await exportActionDeliverableToProject({
+          projectRoot: project.path,
+          action,
+          input,
+          onWorkspaceFileWritten,
+        });
+        onLoomUpdated?.(projectId, "deliverable_exported");
+        return res;
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:loom2:importMeetingNote",
+    async (_e, projectId: string, input: LoomMeetingImportInput) => {
+      const db = getDb();
+      const project = db.getProject(projectId);
+      if (!project) return { ok: false, error: "未找到对应的项目空间" };
+      if (!input.content?.trim()) return { ok: false, error: "请先粘贴或输入会议纪要内容" };
+      try {
+        const saved = await importMeetingNoteToProject({
+          projectRoot: project.path,
+          input,
+          onWorkspaceFileWritten,
+        });
+        let cycleTriggered = false;
+        if (input.triggerFastCycle !== false) {
+          const prefs = await configStore.getAppPreferences();
+          if (prefs.defaultProviderId) {
+            const runner = await buildRunner({ providerId: prefs.defaultProviderId, project });
+            if (runner) {
+              const [plugins, mcpServers, mailAccounts] = await Promise.all([
+                configStore.listPlugins(),
+                configStore.listMcpServers(),
+                configStore.listMailAccounts(),
+              ]);
+              const availableDispatchChannels = buildAvailableDispatchChannels({
+                plugins,
+                mcpServers,
+                extraChannels: buildNativeMailDispatchChannels(mailAccounts),
+              });
+              await withKernelAsync(dataDir, projectId, async (kernel) => {
+                await runCoalaFastCycle({
+                  kernel,
+                  projectRoot: project.path,
+                  runner,
+                  onlyWorkspaceRelativePaths: [saved.relativePath],
+                  availableDispatchChannels,
+                  triggerSource: "scheduled_fast",
+                });
+              });
+              cycleTriggered = true;
+            }
+          }
+        }
+        onLoomUpdated?.(projectId, "meeting_imported");
+        return { ok: true, ...saved, cycleTriggered };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+  );
 
   ipcMain.handle("veloom:loom2:migrateLegacy", async (_e, projectId: string, legacyDir: string) => {
     const res = withKernel(dataDir, projectId, (kernel) => migrateLegacyLoomDir(legacyDir, kernel));

@@ -5,7 +5,9 @@ import { testMcpConnection } from "../../../packages/acp-gateway/src/McpBridge.j
 import { testSingleCliProvider } from "../../../packages/acp-gateway/src/Index.js";
 import { ensureLoomInitialized } from "../../../packages/context-loom/src/Loom.js";
 import type {
+  CalendarFeedUpsertInput,
   CliPluginCreateInput,
+  MailAccountUpsertInput,
   MarketplacePluginItem,
   MarketplaceSourceKind,
   McpServerConfig,
@@ -13,6 +15,7 @@ import type {
   PluginAuthProbeResult,
   PluginAuthWindowOpenInput,
 } from "../../../packages/shared/src/Types.js";
+import { testMailConnection } from "./MailClient.js";
 import {
   closeAllLiveSessions,
   dingtalkPlugin,
@@ -587,6 +590,47 @@ export function registerPluginsIpc(rt: MainRuntime): void {
   ipcMain.handle("veloom:ext:clearMcpAuthToken", async (_e, mcpServerId: string) => {
     await rt.configStore.clearMcpAuthToken(mcpServerId);
     await revokeExtensionConnections(rt);
+    return { ok: true };
+  });
+
+  ipcMain.handle("veloom:ext:listMailAccounts", () => rt.configStore.listMailAccounts());
+  ipcMain.handle("veloom:ext:upsertMailAccount", (_e, input: MailAccountUpsertInput) =>
+    rt.configStore.upsertMailAccount(input)
+  );
+  ipcMain.handle("veloom:ext:deleteMailAccount", async (_e, id: string) => {
+    await rt.configStore.deleteMailAccount(id);
+    return { ok: true };
+  });
+  ipcMain.handle("veloom:ext:testMailAccount", async (_e, input: MailAccountUpsertInput) => {
+    let password = input.password?.trim() || "";
+    if (!password && input.id) {
+      const stored = await rt.configStore.listMailAccountsWithSecrets();
+      password = stored.find((item) => item.id === input.id)?.password ?? "";
+    }
+    return testMailConnection({
+      id: input.id || "test",
+      name: input.name || input.email,
+      preset: input.preset,
+      email: input.email,
+      imapHost: input.imapHost,
+      imapPort: input.imapPort,
+      imapTls: input.imapTls,
+      smtpHost: input.smtpHost,
+      smtpPort: input.smtpPort,
+      smtpTls: input.smtpTls,
+      username: input.username || input.email,
+      password,
+      hasPassword: Boolean(password),
+      enabled: input.enabled,
+    });
+  });
+
+  ipcMain.handle("veloom:ext:listCalendarFeeds", () => rt.configStore.listCalendarFeeds());
+  ipcMain.handle("veloom:ext:upsertCalendarFeed", (_e, input: CalendarFeedUpsertInput) =>
+    rt.configStore.upsertCalendarFeed(input)
+  );
+  ipcMain.handle("veloom:ext:deleteCalendarFeed", async (_e, id: string) => {
+    await rt.configStore.deleteCalendarFeed(id);
     return { ok: true };
   });
 }

@@ -114,7 +114,12 @@ export interface LoomProducedArtifact {
   producedAt: string;
 }
 
-export type LoomDispatchAdapterKind = "local_workspace" | "generic_mcp" | "declared_cli" | "manual_copy";
+export type LoomDispatchAdapterKind =
+  | "local_workspace"
+  | "generic_mcp"
+  | "declared_cli"
+  | "native_channel"
+  | "manual_copy";
 
 export type LoomDispatchAttemptStatus = "issued" | "dispatched" | "failed" | "unknown" | "reconciled";
 

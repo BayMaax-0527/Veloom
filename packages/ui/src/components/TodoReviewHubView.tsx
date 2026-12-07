@@ -251,6 +251,22 @@ export function TodoReviewHubView({
     });
   };
 
+  const handleExportDeliverable = (format: "markdown" | "docx" | "pptx") => {
+    void runAction(async () => {
+      const res = await window.veloom.loom2.exportActionDeliverable(project.id, {
+        actionId: action.actionId,
+        format,
+      });
+      if (!res.ok || !res.relativePath) {
+        throw new Error(res.error || "导出方案文档失败");
+      }
+      setNotice({
+        text: `已将方案文档落盘到空间：${res.relativePath}`,
+        spaceFilePath: res.relativePath,
+      });
+    });
+  };
+
   const handleAuthorizeDispatch = () => {
     if (!action.approvalHash) {
       setError("当前授权校验摘要已失效，请先点击「保存终稿并锁定授权」。");
@@ -525,6 +541,7 @@ export function TodoReviewHubView({
             onReconcile={handleReconcile}
             onSelectAction={onSelectAction}
             onOpenLoomDoc={onOpenLoomDoc}
+            onOpenSpaceFile={onOpenSpaceFile}
           />
 
           {/* Interactive Work Surface by Action Kind */}
@@ -567,6 +584,7 @@ export function TodoReviewHubView({
               onEscalateDraftToPlan={handleEscalateDraftToPlan}
               onSaveDraft={handleSaveDraft}
               onAuthorizeDispatch={handleAuthorizeDispatch}
+              onExportDeliverable={handleExportDeliverable}
             />
           )}
 
@@ -621,6 +639,7 @@ export function TodoReviewHubView({
               onAcceptPlan={handleAcceptPlan}
               onOpenPlanQuickPanel={onOpenPlanQuickPanel}
               onOpenSpaceFile={onOpenSpaceFile}
+              onExportDeliverable={handleExportDeliverable}
             />
           )}
 
