@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   Archive,
@@ -105,8 +106,21 @@ export function ConversationSidebar(props: Props) {
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [orgMenuOpen, setOrgMenuOpen] = useState(false);
-  const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
-  const [openGroupMenuId, setOpenGroupMenuId] = useState<string | null>(null);
+  const [openRowMenu, setOpenRowMenu] = useState<{ id: string; top?: number; bottom?: number; left: number } | null>(null);
+  const [openGroupMenu, setOpenGroupMenu] = useState<{ id: string; top?: number; bottom?: number; left: number } | null>(null);
+  const openRowMenuId = openRowMenu?.id ?? null;
+  const openGroupMenuId = openGroupMenu?.id ?? null;
+
+  function computePortalMenuPos(triggerEl: HTMLElement, estimatedHeight: number, menuWidth = 176) {
+    const rect = triggerEl.getBoundingClientRect();
+    const minLeft = sidebarRef.current ? Math.round(sidebarRef.current.getBoundingClientRect().left) + 8 : 12;
+    const left = Math.max(minLeft, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 12));
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    if (spaceBelow < estimatedHeight && rect.top > estimatedHeight + 12) {
+      return { bottom: window.innerHeight - rect.top + 4, left };
+    }
+    return { top: rect.bottom + 4, left };
+  }
 
   const [groupModal, setGroupModal] = useState<{ mode: "create" | "edit"; group?: ConversationGroup } | null>(null);
   const [groupName, setGroupName] = useState("");
@@ -121,22 +135,28 @@ export function ConversationSidebar(props: Props) {
       if (target?.closest("[data-popover-root]")) return;
       setProjectMenuOpen(false);
       setOrgMenuOpen(false);
-      setOpenRowMenuId(null);
-      setOpenGroupMenuId(null);
+      setOpenRowMenu(null);
+      setOpenGroupMenu(null);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setProjectMenuOpen(false);
         setOrgMenuOpen(false);
-        setOpenRowMenuId(null);
-        setOpenGroupMenuId(null);
+        setOpenRowMenu(null);
+        setOpenGroupMenu(null);
       }
+    };
+    const closeFloating = () => {
+      setOpenRowMenu(null);
+      setOpenGroupMenu(null);
     };
     window.addEventListener("mousedown", closeMenus);
     window.addEventListener("keydown", onKey);
+    window.addEventListener("resize", closeFloating);
     return () => {
       window.removeEventListener("mousedown", closeMenus);
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", closeFloating);
     };
   }, []);
 
@@ -391,7 +411,13 @@ export function ConversationSidebar(props: Props) {
       )}
 
       {/* Sectioned conversation list */}
-      <div className="vl-session-list">
+      <div
+        className="vl-session-list"
+        onScroll={() => {
+          if (openRowMenu) setOpenRowMenu(null);
+          if (openGroupMenu) setOpenGroupMenu(null);
+        }}
+      >
         {sections.map((section) => (
           <div key={section.id} className="vl-session-section">
             {section.name && (
@@ -407,39 +433,56 @@ export function ConversationSidebar(props: Props) {
                       type="button"
                       className="vl-icon-button vl-icon-button-xs"
                       title="分组操作"
-                      onClick={() =>
-                        setOpenGroupMenuId((cur) => (cur === section.id ? null : section.id))
-                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenRowMenu(null);
+                        if (openGroupMenuId === section.id) {
+                          setOpenGroupMenu(null);
+                        } else {
+                          const pos = computePortalMenuPos(e.currentTarget, 84);
+                          setOpenGroupMenu({ id: section.id, ...pos });
+                        }
+                      }}
                     >
                       <MoreHorizontal size={14} />
                     </button>
-                    {openGroupMenuId === section.id && (
-                      <div className="vl-menu vl-menu-end">
-                        <button
-                          type="button"
-                          className="vl-menu-item"
-                          onClick={() => {
-                            setOpenGroupMenuId(null);
-                            setGroupName(section.group!.name);
-                            setGroupModal({ mode: "edit", group: section.group });
+                    {openGroupMenu?.id === section.id &&
+                      createPortal(
+                        <div
+                          className="vl-menu vl-menu-portal"
+                          data-popover-root
+                          style={{
+                            top: openGroupMenu.top,
+                            bottom: openGroupMenu.bottom,
+                            left: openGroupMenu.left,
                           }}
                         >
-                          <Pencil size={13} />
-                          <span>重命名分组</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="vl-menu-item danger"
-                          onClick={() => {
-                            setOpenGroupMenuId(null);
-                            void props.onRemoveGroup(section.group!.id);
-                          }}
-                        >
-                          <Trash2 size={13} />
-                          <span>删除分组</span>
-                        </button>
-                      </div>
-                    )}
+                          <button
+                            type="button"
+                            className="vl-menu-item"
+                            onClick={() => {
+                              setOpenGroupMenu(null);
+                              setGroupName(section.group!.name);
+                              setGroupModal({ mode: "edit", group: section.group });
+                            }}
+                          >
+                            <Pencil size={13} />
+                            <span>重命名分组</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="vl-menu-item danger"
+                            onClick={() => {
+                              setOpenGroupMenu(null);
+                              void props.onRemoveGroup(section.group!.id);
+                            }}
+                          >
+                            <Trash2 size={13} />
+                            <span>删除分组</span>
+                          </button>
+                        </div>,
+                        document.body
+                      )}
                   </div>
                 )}
               </div>
@@ -496,97 +539,116 @@ export function ConversationSidebar(props: Props) {
                         title="更多操作"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setOpenRowMenuId((cur) => (cur === item.id ? null : item.id));
+                          setOpenGroupMenu(null);
+                          if (openRowMenuId === item.id) {
+                            setOpenRowMenu(null);
+                          } else {
+                            const estimatedH =
+                              168 + (organization.groups.length > 0 ? 48 + organization.groups.length * 32 : 0);
+                            const pos = computePortalMenuPos(e.currentTarget, estimatedH);
+                            setOpenRowMenu({ id: item.id, ...pos });
+                          }
                         }}
                       >
                         <MoreHorizontal size={14} />
                       </button>
 
-                      {menuOpen && (
-                        <div className="vl-menu vl-menu-end">
-                          <button
-                            type="button"
-                            className="vl-menu-item"
-                            onClick={() => {
-                              setOpenRowMenuId(null);
-                              setRenameValue(item.title);
-                              setRenameModal(item);
+                      {menuOpen &&
+                        openRowMenu &&
+                        createPortal(
+                          <div
+                            className="vl-menu vl-menu-portal"
+                            data-popover-root
+                            style={{
+                              top: openRowMenu.top,
+                              bottom: openRowMenu.bottom,
+                              left: openRowMenu.left,
                             }}
                           >
-                            <Pencil size={13} />
-                            <span>重命名</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="vl-menu-item"
-                            onClick={() => {
-                              setOpenRowMenuId(null);
-                              void props.onToggleArchive(item.id, !item.archived);
-                            }}
-                          >
-                            <Archive size={13} />
-                            <span>{item.archived ? "取消归档" : "归档对话"}</span>
-                          </button>
-                          {!item.archived && (
                             <button
                               type="button"
                               className="vl-menu-item"
                               onClick={() => {
-                                setOpenRowMenuId(null);
-                                void props.onTogglePin(item.id, !item.pinned);
+                                setOpenRowMenu(null);
+                                setRenameValue(item.title);
+                                setRenameModal(item);
                               }}
                             >
-                              <Pin size={13} />
-                              <span>{item.pinned ? "取消置顶" : "置顶对话"}</span>
+                              <Pencil size={13} />
+                              <span>重命名</span>
                             </button>
-                          )}
-
-                          {organization.groups.length > 0 && (
-                            <>
-                              <div className="vl-menu-sep" />
-                              <div className="vl-menu-label">移动到分组</div>
+                            <button
+                              type="button"
+                              className="vl-menu-item"
+                              onClick={() => {
+                                setOpenRowMenu(null);
+                                void props.onToggleArchive(item.id, !item.archived);
+                              }}
+                            >
+                              <Archive size={13} />
+                              <span>{item.archived ? "取消归档" : "归档对话"}</span>
+                            </button>
+                            {!item.archived && (
                               <button
                                 type="button"
                                 className="vl-menu-item"
                                 onClick={() => {
-                                  setOpenRowMenuId(null);
-                                  void props.onMoveToGroup(item.id, null);
+                                  setOpenRowMenu(null);
+                                  void props.onTogglePin(item.id, !item.pinned);
                                 }}
                               >
-                                <span className="vl-menu-item-text">未分组</span>
-                                {!item.groupId && <Check size={13} />}
+                                <Pin size={13} />
+                                <span>{item.pinned ? "取消置顶" : "置顶对话"}</span>
                               </button>
-                              {organization.groups.map((g) => (
+                            )}
+
+                            {organization.groups.length > 0 && (
+                              <>
+                                <div className="vl-menu-sep" />
+                                <div className="vl-menu-label">移动到分组</div>
                                 <button
-                                  key={g.id}
                                   type="button"
                                   className="vl-menu-item"
                                   onClick={() => {
-                                    setOpenRowMenuId(null);
-                                    void props.onMoveToGroup(item.id, g.id);
+                                    setOpenRowMenu(null);
+                                    void props.onMoveToGroup(item.id, null);
                                   }}
                                 >
-                                  <span className="vl-menu-item-text">{g.name}</span>
-                                  {item.groupId === g.id && <Check size={13} />}
+                                  <span className="vl-menu-item-text">未分组</span>
+                                  {!item.groupId && <Check size={13} />}
                                 </button>
-                              ))}
-                            </>
-                          )}
+                                {organization.groups.map((g) => (
+                                  <button
+                                    key={g.id}
+                                    type="button"
+                                    className="vl-menu-item"
+                                    onClick={() => {
+                                      setOpenRowMenu(null);
+                                      void props.onMoveToGroup(item.id, g.id);
+                                    }}
+                                  >
+                                    <span className="vl-menu-item-text">{g.name}</span>
+                                    {item.groupId === g.id && <Check size={13} />}
+                                  </button>
+                                ))}
+                              </>
+                            )}
 
-                          <div className="vl-menu-sep" />
-                          <button
-                            type="button"
-                            className="vl-menu-item danger"
-                            onClick={() => {
-                              setOpenRowMenuId(null);
-                              void props.onDeleteSession(item.id);
-                            }}
-                          >
-                            <Trash2 size={13} />
-                            <span>删除对话</span>
-                          </button>
-                        </div>
-                      )}
+                            <div className="vl-menu-sep" />
+                            <button
+                              type="button"
+                              className="vl-menu-item danger"
+                              onClick={() => {
+                                setOpenRowMenu(null);
+                                void props.onDeleteSession(item.id);
+                              }}
+                            >
+                              <Trash2 size={13} />
+                              <span>删除对话</span>
+                            </button>
+                          </div>,
+                          document.body
+                        )}
                     </div>
 
                     <button

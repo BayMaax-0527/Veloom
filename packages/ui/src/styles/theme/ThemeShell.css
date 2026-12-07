@@ -411,6 +411,10 @@
   font-weight: 500;
 }
 
+.vl-session-row[data-actions-open="true"] {
+  z-index: 40;
+}
+
 .vl-session-open {
   display: flex;
   align-items: center;
@@ -499,6 +503,14 @@
 .vl-menu-end {
   left: auto;
   right: 0;
+}
+
+.vl-menu-portal {
+  position: fixed;
+  top: auto;
+  right: auto;
+  z-index: 1200;
+  background: var(--vl-layer-2);
 }
 
 .vl-menu-project {
