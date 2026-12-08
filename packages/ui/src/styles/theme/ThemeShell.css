@@ -71,11 +71,26 @@
   align-items: center;
   gap: 6px;
   width: calc(var(--vl-rail-width) + var(--vl-sidebar-width, 240px) - 90px);
+  padding-inline-end: 4px;
+  flex-shrink: 0;
+}
+
+.vl-window-history {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
   flex-shrink: 0;
 }
 
 .vl-shell[data-sidebar-collapsed="true"] .vl-window-leading {
   width: auto;
+  padding-inline-end: 0;
+}
+
+.vl-shell[data-sidebar-collapsed="true"] .vl-window-history,
+.vl-shell[data-rightbar-fullscreen="true"] .vl-window-history {
+  margin-inline-start: 0;
 }
 
 .vl-window-divider {

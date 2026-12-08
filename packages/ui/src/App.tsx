@@ -6,7 +6,9 @@ import {
   FolderKanban,
   Layers,
   MessageSquare,
+  Moon,
   Settings,
+  Sun,
 } from "lucide-react";
 import type { ProviderId } from "../../shared/src/Types.js";
 import { AuthAlertPill } from "./components/AuthAlertPill.js";
@@ -186,7 +188,7 @@ export function App() {
               : "继续提问，或描述你想完成的任务…"
             : undefined
         }
-        showContextBar={!inline}
+        showContextBar={!inline && !activeProject}
         acceptDocumentDrop={inline ? nav.quickVisible && !settingsOpen : navTab === "chat" && !settingsOpen}
         value={inline ? quickInput : input}
         onChange={inline ? setQuickInput : setInput}
@@ -284,7 +286,6 @@ export function App() {
         messageCount={messages.length}
         isStreaming={isStreaming}
         compactingSession={actions.compactingSession}
-        theme={prefs.theme}
         spaceCategory={nav.spaceCategory}
         spaceLocation={nav.spaceLocation}
         scheduleView={scheduleView}
@@ -307,7 +308,6 @@ export function App() {
         onExportConversationDocx={() => void actions.handleExportConversationDocx()}
         onOpenQuickCapture={() => void window.veloom.quickInbox.openWindow(activeProjectId)}
         onOpenPalette={() => setPaletteOpen(true)}
-        onChangeThemePreference={prefs.handleChangeThemePreference}
         onExpandRightPane={() => {
           nav.setRightFullscreen(false);
           setShowRightPane(true);
@@ -378,6 +378,15 @@ export function App() {
 
         <div className="vl-rail-spacer" />
 
+        <button
+          type="button"
+          className="vl-rail-button"
+          title={prefs.theme === "light" ? "切换深色主题" : "切换浅色主题"}
+          aria-label={prefs.theme === "light" ? "切换深色主题" : "切换浅色主题"}
+          onClick={() => prefs.handleChangeThemePreference(prefs.theme === "light" ? "dark" : "light")}
+        >
+          {prefs.theme === "light" ? <Moon size={18} /> : <Sun size={18} />}
+        </button>
         <button
           type="button"
           className="vl-rail-button"

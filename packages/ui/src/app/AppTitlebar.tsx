@@ -7,18 +7,15 @@ import {
   Inbox,
   Loader2,
   Minimize2,
-  Moon,
   PanelLeft,
   PanelRight,
   Search,
   SquarePen,
-  Sun,
 } from "lucide-react";
 import type {
   MarketplaceCatalogResponse,
   ProjectRecord,
   SessionRecord,
-  ThemePreference,
 } from "../../../shared/src/Types.js";
 import { FileMenuButton } from "../components/FileActionMenu.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
@@ -40,7 +37,6 @@ export interface AppTitlebarProps {
   messageCount: number;
   isStreaming: boolean;
   compactingSession: boolean;
-  theme: "light" | "dark";
   spaceCategory: SpaceCategory;
   spaceLocation: SpaceLocation;
   scheduleView: ScheduleSidebarView;
@@ -60,7 +56,6 @@ export interface AppTitlebarProps {
   onExportConversationDocx?: () => void;
   onOpenQuickCapture?: () => void;
   onOpenPalette: () => void;
-  onChangeThemePreference: (next: ThemePreference) => void;
   onExpandRightPane: () => void;
 }
 
@@ -78,7 +73,6 @@ export function AppTitlebar(props: AppTitlebarProps) {
     messageCount,
     isStreaming,
     compactingSession,
-    theme,
     spaceCategory,
     spaceLocation,
     scheduleView,
@@ -98,7 +92,6 @@ export function AppTitlebar(props: AppTitlebarProps) {
     onExportConversationDocx,
     onOpenQuickCapture,
     onOpenPalette,
-    onChangeThemePreference,
     onExpandRightPane,
   } = props;
 
@@ -115,6 +108,15 @@ export function AppTitlebar(props: AppTitlebarProps) {
         >
           <PanelLeft size={16} />
         </button>
+        <button
+          type="button"
+          className="vl-icon-button"
+          title="全局搜索与命令面板 (⌘K)"
+          aria-label="全局搜索与命令面板"
+          onClick={onOpenPalette}
+        >
+          <Search size={16} />
+        </button>
         {sidebarCollapsed && !rightbarFullscreen && navTab === "chat" && activeProject && (
           <button
             type="button"
@@ -126,24 +128,26 @@ export function AppTitlebar(props: AppTitlebarProps) {
             <SquarePen size={16} />
           </button>
         )}
-        <button
-          type="button"
-          className="vl-icon-button"
-          title="返回上一页"
-          disabled={!canGoBack}
-          onClick={() => onTravel(true)}
-        >
-          <ChevronLeft size={16} />
-        </button>
-        <button
-          type="button"
-          className="vl-icon-button"
-          title="前进一页"
-          disabled={!canGoForward}
-          onClick={() => onTravel(false)}
-        >
-          <ChevronRight size={16} />
-        </button>
+        <div className="vl-window-history">
+          <button
+            type="button"
+            className="vl-icon-button"
+            title="返回上一页"
+            disabled={!canGoBack}
+            onClick={() => onTravel(true)}
+          >
+            <ChevronLeft size={16} />
+          </button>
+          <button
+            type="button"
+            className="vl-icon-button"
+            title="前进一页"
+            disabled={!canGoForward}
+            onClick={() => onTravel(false)}
+          >
+            <ChevronRight size={16} />
+          </button>
+        </div>
       </div>
 
       <div className="vl-window-location">
@@ -270,23 +274,6 @@ export function AppTitlebar(props: AppTitlebarProps) {
             <Inbox size={16} />
           </button>
         )}
-        <button
-          type="button"
-          className="vl-icon-button"
-          title="全局搜索与命令面板 (⌘K)"
-          aria-label="全局搜索与命令面板"
-          onClick={onOpenPalette}
-        >
-          <Search size={16} />
-        </button>
-        <button
-          type="button"
-          className="vl-icon-button"
-          title={theme === "light" ? "切换深色主题" : "切换浅色主题"}
-          onClick={() => onChangeThemePreference(theme === "light" ? "dark" : "light")}
-        >
-          {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
-        </button>
         {!(navTab === "chat" && showRightPane) && (
           <button
             type="button"
