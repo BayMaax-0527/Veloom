@@ -471,11 +471,11 @@ export function LoomWorkbenchV2View({
         <div className="vl-catalog-start">
           <button
             type="button"
-            className={`vl-capsule-pill ${activeView === "graph" ? "vl-capsule-accent" : "vl-capsule-neutral"}`}
+            className={`vl-capsule-pill ${activeView === "graph" ? "vl-capsule-identity" : "vl-capsule-neutral"}`}
             onClick={() => onSubViewChange("graph")}
           >
-            <Compass size={14} />
-            <span>脉络星图</span>
+            <Compass size={15} />
+            <span className="vl-capsule-title">脉络星图</span>
           </button>
           {activeView === "docs" && activeDoc && (
             <span className="vl-loom-doc-crumb" title={activeDoc.index.title}>
