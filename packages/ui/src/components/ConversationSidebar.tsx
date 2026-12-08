@@ -173,11 +173,11 @@ export function ConversationSidebar(props: Props) {
           aria-expanded={projectMenuOpen}
           onClick={() => setProjectMenuOpen((v) => !v)}
         >
-          <Folder size={17} />
+          <Folder size={19} strokeWidth={1.85} />
           <span>
             <strong>{activeProject ? activeProject.name : "选择本地项目"}</strong>
           </span>
-          <ChevronDown size={14} />
+          <ChevronDown size={15} />
         </button>
 
         {projectMenuOpen && (
