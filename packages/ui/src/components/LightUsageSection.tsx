@@ -244,20 +244,22 @@ export function LightUsageSection({
                 <div className="vl-setting-label">每日预算上限（USD）</div>
                 <p>今日已上报：${(budgetStatus?.todayUsd ?? 0).toFixed(4)}（留空表示不限制）</p>
               </div>
-              <input
-                type="number"
-                min="0"
-                step="0.5"
-                className="text-input vl-budget-input"
-                aria-label="每日预算上限（USD）"
-                placeholder="不限"
-                value={dailyDraft}
-                onChange={(e) => setDailyDraft(e.target.value)}
-                onBlur={(e) => void commitBudgetField("dailyLimitUsd", e.currentTarget.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void commitBudgetField("dailyLimitUsd", e.currentTarget.value);
-                }}
-              />
+              <div className="vl-budget-field">
+                <span className="vl-budget-prefix" aria-hidden="true">$</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  className="vl-budget-input"
+                  aria-label="每日预算上限（USD）"
+                  placeholder="不限"
+                  value={dailyDraft}
+                  onChange={(e) => setDailyDraft(e.target.value.replace(/[^0-9.]/g, ""))}
+                  onBlur={(e) => void commitBudgetField("dailyLimitUsd", e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void commitBudgetField("dailyLimitUsd", e.currentTarget.value);
+                  }}
+                />
+              </div>
             </div>
 
             <div className="vl-settings-row">
@@ -265,20 +267,22 @@ export function LightUsageSection({
                 <div className="vl-setting-label">月度（近 30 天）预算上限（USD）</div>
                 <p>近 30 天已上报：${(budgetStatus?.monthUsd ?? 0).toFixed(4)}（留空表示不限制）</p>
               </div>
-              <input
-                type="number"
-                min="0"
-                step="1"
-                className="text-input vl-budget-input"
-                aria-label="月度预算上限（USD）"
-                placeholder="不限"
-                value={monthlyDraft}
-                onChange={(e) => setMonthlyDraft(e.target.value)}
-                onBlur={(e) => void commitBudgetField("monthlyLimitUsd", e.currentTarget.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void commitBudgetField("monthlyLimitUsd", e.currentTarget.value);
-                }}
-              />
+              <div className="vl-budget-field">
+                <span className="vl-budget-prefix" aria-hidden="true">$</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  className="vl-budget-input"
+                  aria-label="月度预算上限（USD）"
+                  placeholder="不限"
+                  value={monthlyDraft}
+                  onChange={(e) => setMonthlyDraft(e.target.value.replace(/[^0-9.]/g, ""))}
+                  onBlur={(e) => void commitBudgetField("monthlyLimitUsd", e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void commitBudgetField("monthlyLimitUsd", e.currentTarget.value);
+                  }}
+                />
+              </div>
             </div>
 
             <div className="vl-settings-row">

@@ -308,10 +308,54 @@
   flex: none;
 }
 
+.vl-budget-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 120px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--vl-radius-md);
+  border: 0.5px solid var(--vl-border-l4);
+  background: var(--vl-layer-3);
+  flex-shrink: 0;
+  transition: border-color 120ms ease;
+}
+
+.vl-budget-field:focus-within {
+  border-color: var(--vl-accent-blue);
+}
+
+.vl-budget-prefix {
+  font-size: 12.5px;
+  line-height: 1;
+  color: var(--vl-muted);
+  user-select: none;
+  flex: none;
+}
+
 .vl-budget-input {
-  width: 110px;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--vl-ink);
+  font-size: 13px;
+  line-height: 20px;
   text-align: right;
   font-family: var(--mono);
+  outline: none;
+}
+
+.vl-settings-page .vl-budget-input:focus-visible {
+  outline: none;
+}
+
+.vl-budget-input::placeholder {
+  color: var(--vl-caption);
+  font-family: inherit;
 }
 
 .vl-budget-alert {
