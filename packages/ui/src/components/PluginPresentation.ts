@@ -1,7 +1,53 @@
-import type {
-  MarketplaceCatalogResponse, MarketplacePluginItem, McpServerConfig, PluginAuthProbeResult, PluginAuthState, PluginManifest, ScheduledTaskRecord,
+import {
+  BUILTIN_CALENDAR_PLUGIN_ID,
+  BUILTIN_MAIL_PLUGIN_ID,
+  type MarketplaceCatalogResponse,
+  type MarketplacePluginItem,
+  type McpServerConfig,
+  type PluginAuthProbeResult,
+  type PluginAuthState,
+  type PluginManifest,
+  type ScheduledTaskRecord,
 } from "../../../shared/src/Types.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
+
+function inlineSvgDataUri(svg: string): string {
+  return `data:image/svg+xml;base64,${btoa(svg)}`;
+}
+
+const BUILTIN_PLUGIN_BRANDING: Record<string, { brandColor: string; logoUrl: string }> = {
+  [BUILTIN_CALENDAR_PLUGIN_ID]: {
+    brandColor: "#EF4444",
+    logoUrl: inlineSvgDataUri(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">` +
+        `<defs><linearGradient id="calHead" x1="3" y1="6" x2="45" y2="19" gradientUnits="userSpaceOnUse"><stop stop-color="#F87171"/><stop offset="1" stop-color="#DC2626"/></linearGradient></defs>` +
+        `<rect x="3.5" y="7" width="41" height="37.5" rx="9.5" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>` +
+        `<path d="M3.5 16.5C3.5 11.25 7.75 7 13 7H35C40.25 7 44.5 11.25 44.5 16.5V19H3.5V16.5Z" fill="url(#calHead)"/>` +
+        `<rect x="13" y="3" width="4.4" height="8.5" rx="2.2" fill="#334155"/>` +
+        `<rect x="30.6" y="3" width="4.4" height="8.5" rx="2.2" fill="#334155"/>` +
+        `<rect x="10" y="24" width="6.5" height="5.8" rx="1.8" fill="#CBD5E1"/>` +
+        `<rect x="20.75" y="24" width="6.5" height="5.8" rx="1.8" fill="#EF4444"/>` +
+        `<rect x="31.5" y="24" width="6.5" height="5.8" rx="1.8" fill="#CBD5E1"/>` +
+        `<rect x="10" y="33" width="6.5" height="5.8" rx="1.8" fill="#94A3B8"/>` +
+        `<rect x="20.75" y="33" width="6.5" height="5.8" rx="1.8" fill="#CBD5E1"/>` +
+        `<rect x="31.5" y="33" width="6.5" height="5.8" rx="1.8" fill="#CBD5E1"/>` +
+        `</svg>`
+    ),
+  },
+  [BUILTIN_MAIL_PLUGIN_ID]: {
+    brandColor: "#2563EB",
+    logoUrl: inlineSvgDataUri(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">` +
+        `<defs><linearGradient id="mailBg" x1="6" y1="8" x2="42" y2="41" gradientUnits="userSpaceOnUse"><stop stop-color="#38BDF8"/><stop offset="0.55" stop-color="#2563EB"/><stop offset="1" stop-color="#1D4ED8"/></linearGradient></defs>` +
+        `<rect x="3" y="8" width="42" height="32" rx="8.5" fill="url(#mailBg)"/>` +
+        `<path d="M5.5 37.5L24 23L42.5 37.5" fill="#1E3A8A" fill-opacity="0.22"/>` +
+        `<path d="M6 11.5L24 25.5L42 11.5H6Z" fill="#FFFFFF" fill-opacity="0.18"/>` +
+        `<path d="M6.5 36.5L18 25.5M41.5 36.5L30 25.5" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="2.2" stroke-linecap="round"/>` +
+        `<path d="M6.5 12.5L22.2 25.1C23.25 25.95 24.75 25.95 25.8 25.1L41.5 12.5" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>` +
+        `</svg>`
+    ),
+  },
+};
 
 export function readArgs(text: string): string[] {
   if (!text.trim()) return [];
@@ -74,6 +120,7 @@ export function buildInstalledPluginEntries(params: {
     const defaultAuthState: PluginAuthState = !p.enabled
       ? "disabled"
       : probe?.state ?? (isDingtalk || p.cli ? "checking" : "ready");
+    const builtinBrand = BUILTIN_PLUGIN_BRANDING[p.id];
     entries.push({
       key,
       name: p.id,
@@ -100,8 +147,9 @@ export function buildInstalledPluginEntries(params: {
       authHint: probe?.detail,
       brandColor:
         matchedMarket?.brandColor ??
+        builtinBrand?.brandColor ??
         (isDingtalk ? "#007FFF" : p.id === "veloom.context-loom" ? "#4F46E5" : undefined),
-      logoUrl: matchedMarket?.logoUrl,
+      logoUrl: matchedMarket?.logoUrl ?? builtinBrand?.logoUrl,
       logoFallbacks: matchedMarket?.logoFallbacks,
       homepageUrl: matchedMarket?.homepageUrl,
       defaultPrompts: matchedMarket?.defaultPrompts,

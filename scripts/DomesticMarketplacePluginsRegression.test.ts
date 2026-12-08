@@ -43,6 +43,7 @@ test("bundled plugins keep mail and calendar while moving DingTalk and CLI conne
     assert.equal(p.bundled, true);
     if (p.id === "veloom.connector.mail" || p.id === "veloom.connector.calendar") {
       assert.equal(p.enabled, true, `${p.id} must be enabled by default`);
+      assert.equal(p.name, p.id === "veloom.connector.mail" ? "邮箱" : "日历");
     }
   }
 

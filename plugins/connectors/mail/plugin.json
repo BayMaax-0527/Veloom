@@ -1,8 +1,8 @@
 {
   "id": "veloom.connector.mail",
-  "name": "邮箱直连（IMAP / SMTP）",
+  "name": "邮箱",
   "version": "1.0.0",
-  "description": "Veloom 随包自带的标准 IMAP4rev1 只读巡检与 SMTP 审批发信插件，零第三方云端中转；无需额外安装即可接入常用工作与个人邮箱，也可随时停用改用其他邮箱插件。",
+  "description": "Veloom 内置本地直连邮箱插件，通过标准 IMAP4rev1 只读巡检与 SMTP 审批发信接入工作与个人邮箱，零第三方云端中转；无需额外安装即可接入常用国内外邮箱，也可随时停用或改用其他邮箱插件。",
   "category": "connector",
   "defaultEnabled": true,
   "settings": {
