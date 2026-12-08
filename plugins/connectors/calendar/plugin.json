@@ -1,0 +1,13 @@
+{
+  "id": "veloom.connector.calendar",
+  "name": "日历与日程（.ics / 系统日历）",
+  "version": "1.0.0",
+  "description": "Veloom 随包自带的标准 .ics 日历订阅、本地日历文件与本机系统日历只读插件，自动为脉络补充会议议题与参会人上下文；也可随时停用改用其他日历插件。",
+  "category": "connector",
+  "defaultEnabled": true,
+  "settings": {
+    "builtinConnector": "calendar"
+  },
+  "skills": [],
+  "mcpServers": []
+}

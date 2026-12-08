@@ -6,7 +6,9 @@ import JSZip from "jszip";
 import mammoth from "mammoth";
 import type {
   LoomChatWindowMessage,
+  LoomDomainScope,
   LoomExternalSourceConfig,
+  LoomExternalSourceType,
   LoomSenseDeltaItem,
 } from "../../shared/src/LoomTypes.js";
 import { parseMindMapJson, serializeMindMapToPlaybook } from "../../shared/src/Mindmap.js";
@@ -43,6 +45,11 @@ export function filterReadOnlyToolNames(toolNames: string[]): string[] {
 // 2. Per-Space External Read-Only Plugin Source Configuration CRUD
 // ---------------------------------------------------------------------------
 
+function normalizeSourceType(raw: unknown): LoomExternalSourceType {
+  if (raw === "cli" || raw === "workspace" || raw === "builtin") return raw;
+  return "mcp";
+}
+
 export function listExternalSources(kernel: LoomKernel): LoomExternalSourceConfig[] {
   const rows = kernel.db
     .prepare(`SELECT * FROM loom_external_sources WHERE project_id = ? ORDER BY enabled DESC, display_name ASC`)
@@ -52,8 +59,9 @@ export function listExternalSources(kernel: LoomKernel): LoomExternalSourceConfi
     projectId: String(r.project_id),
     pluginId: String(r.plugin_id),
     displayName: String(r.display_name),
-    sourceType: (r.source_type === "cli" ? "cli" : "mcp") as "mcp" | "cli",
+    sourceType: normalizeSourceType(r.source_type),
     enabled: Number(r.enabled) === 1,
+    domainScope: r.domain_scope === "personal" ? "personal" : "work",
     scopeInstruction: String(r.scope_instruction ?? ""),
     allowedReadTools: parseJsonArray(r.allowed_read_tools_json),
     enhancedCollectorId: r.enhanced_collector_id ? String(r.enhanced_collector_id) : null,
@@ -67,18 +75,20 @@ export function upsertExternalSource(
 ): LoomExternalSourceConfig {
   const now = new Date().toISOString();
   const safeReadTools = filterReadOnlyToolNames(input.allowedReadTools);
+  const domainScope: LoomDomainScope = input.domainScope === "personal" ? "personal" : "work";
   runImmediateTx(kernel.db, () => {
     kernel.db
       .prepare(
         `INSERT INTO loom_external_sources (
-          project_id, source_id, plugin_id, display_name, source_type, enabled,
+          project_id, source_id, plugin_id, display_name, source_type, enabled, domain_scope,
           scope_instruction, allowed_read_tools_json, enhanced_collector_id, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(project_id, source_id) DO UPDATE SET
           plugin_id = excluded.plugin_id,
           display_name = excluded.display_name,
           source_type = excluded.source_type,
           enabled = excluded.enabled,
+          domain_scope = excluded.domain_scope,
           scope_instruction = excluded.scope_instruction,
           allowed_read_tools_json = excluded.allowed_read_tools_json,
           enhanced_collector_id = excluded.enhanced_collector_id,
@@ -91,6 +101,7 @@ export function upsertExternalSource(
         input.displayName.trim(),
         input.sourceType,
         input.enabled ? 1 : 0,
+        domainScope,
         input.scopeInstruction.trim(),
         JSON.stringify(safeReadTools),
         input.enhancedCollectorId ?? null,
@@ -99,6 +110,7 @@ export function upsertExternalSource(
   });
   return {
     ...input,
+    domainScope,
     projectId: kernel.projectId,
     allowedReadTools: safeReadTools,
     updatedAt: now,
@@ -394,12 +406,26 @@ export interface WorkspaceFileDeltaItem {
 export async function collectWorkspaceFileDeltas(
   kernel: LoomKernel,
   projectRoot: string,
-  options?: { onlyRelativePaths?: string[] }
+  options?: {
+    onlyRelativePaths?: string[];
+    workspaceId?: string;
+    workspaceName?: string;
+    domainScope?: LoomDomainScope;
+    scopeInstruction?: string;
+  }
 ): Promise<WorkspaceFileDeltaItem[]> {
   const root = resolve(projectRoot);
   const candidatePaths = options?.onlyRelativePaths
     ? options.onlyRelativePaths.map((rel) => resolve(root, rel)).filter((p) => p.startsWith(root))
     : await walkSupportedFiles(root);
+
+  const wsPrefix = options?.workspaceId ? `${options.workspaceId}:` : "";
+  const domainPrefix = options?.domainScope ? `[归属域：${options.domainScope === "personal" ? "个人" : "工作"}]` : "";
+  const wsHeader = options?.workspaceName
+    ? `${domainPrefix}[工作区：${options.workspaceName}]${options.scopeInstruction ? ` [范围：${options.scopeInstruction}]` : ""}\n`
+    : domainPrefix
+      ? `${domainPrefix}\n`
+      : "";
 
   const deltas: WorkspaceFileDeltaItem[] = [];
   for (const fullPath of candidatePaths) {
@@ -409,7 +435,7 @@ export async function collectWorkspaceFileDeltas(
       const rel = relative(root, fullPath).replace(/\\/g, "/");
       const ext = extname(fullPath).toLowerCase();
       if (!rel || rel.startsWith("..") || (!PLAIN_TEXT_EXTS.has(ext) && !OFFICE_EXTS.has(ext))) continue;
-      const sourceKey = `workspace_file:${rel}`;
+      const sourceKey = `workspace_file:${wsPrefix}${rel}`;
       const previous = kernel.getIngestCursor(sourceKey);
       const bytes = await readFile(fullPath);
       const contentHash = createHash("sha256").update(bytes).digest("hex");
@@ -435,14 +461,22 @@ export async function collectWorkspaceFileDeltas(
         delta: {
           sourceKey,
           sourceKind: "workspace_file",
-          sourceLocator: `workspace:${rel}`,
-          channelId: "veloom_workspace",
-          isolationKey: `file:${rel}:${contentHash.slice(0, 10)}`,
+          sourceLocator: options?.workspaceName ? `workspace:${options.workspaceName}/${rel}` : `workspace:${rel}`,
+          channelId: options?.workspaceId ? `workspace:${options.workspaceId}` : "veloom_workspace",
+          isolationKey: `file:${wsPrefix}${rel}:${contentHash.slice(0, 10)}`,
           eventAt: mtimeIso,
           actorPrincipal: kernel.getSelfAnchor()?.ownerPrincipal ?? "owner",
           isOwnerAction: true,
-          excerpt,
-          metadata: { relativePath: rel, contentHash, contentRevision: revision, bytes: info.size },
+          excerpt: wsHeader ? `${wsHeader}${excerpt}`.slice(0, MAX_EXCERPT_CHARS) : excerpt,
+          metadata: {
+            relativePath: rel,
+            ...(options?.workspaceId ? { workspaceProjectId: options.workspaceId } : {}),
+            ...(options?.workspaceName ? { workspaceName: options.workspaceName } : {}),
+            ...(options?.domainScope ? { domainScope: options.domainScope } : {}),
+            contentHash,
+            contentRevision: revision,
+            bytes: info.size,
+          },
         },
       });
     } catch {

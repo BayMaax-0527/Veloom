@@ -14,14 +14,17 @@ import {
 } from "../../../packages/context-loom/src/Index.js";
 import { makeCanvasDraft, writeCanvasDraft } from "../../../packages/shared/src/CanvasState.js";
 import { isMissingFile, readEditableText, resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
-import type {
-  LoomActionDeliverableExportInput,
-  LoomActionItem,
-  LoomExecutionPlanCategory,
-  LoomExecutionPlanSpec,
-  LoomExternalSourceConfig,
-  LoomStarMapProjection,
-  ProviderId,
+import {
+  BUILTIN_CALENDAR_PLUGIN_ID,
+  BUILTIN_MAIL_PLUGIN_ID,
+  GLOBAL_LOOM_ID,
+  type LoomActionDeliverableExportInput,
+  type LoomActionItem,
+  type LoomExecutionPlanCategory,
+  type LoomExecutionPlanSpec,
+  type LoomExternalSourceConfig,
+  type LoomStarMapProjection,
+  type ProviderId,
 } from "../../../packages/shared/src/Types.js";
 import type { VeloomDatabase } from "./Database.js";
 import {
@@ -112,8 +115,8 @@ export interface RegisterLoom2IpcDeps {
 
 const dispatchRegistry = new DispatchRegistry();
 
-function withKernel<T>(dataDir: string, projectId: string, fn: (kernel: LoomKernel) => T): T {
-  const kernel = new LoomKernel({ dataRoot: dataDir, projectId });
+function withKernel<T>(dataDir: string, _projectId: string | null | undefined, fn: (kernel: LoomKernel) => T): T {
+  const kernel = new LoomKernel({ dataRoot: dataDir, projectId: GLOBAL_LOOM_ID });
   try {
     return fn(kernel);
   } finally {
@@ -121,13 +124,21 @@ function withKernel<T>(dataDir: string, projectId: string, fn: (kernel: LoomKern
   }
 }
 
-async function withKernelAsync<T>(dataDir: string, projectId: string, fn: (kernel: LoomKernel) => Promise<T>): Promise<T> {
-  const kernel = new LoomKernel({ dataRoot: dataDir, projectId });
+async function withKernelAsync<T>(dataDir: string, _projectId: string | null | undefined, fn: (kernel: LoomKernel) => Promise<T>): Promise<T> {
+  const kernel = new LoomKernel({ dataRoot: dataDir, projectId: GLOBAL_LOOM_ID });
   try {
     return await fn(kernel);
   } finally {
     kernel.close();
   }
+}
+
+function resolveTargetWorkspace(db: VeloomDatabase, workspaceProjectId?: string | null) {
+  if (workspaceProjectId) {
+    const exact = db.getProject(workspaceProjectId);
+    if (exact) return exact;
+  }
+  return db.listProjects()[0] ?? null;
 }
 
 export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
@@ -144,12 +155,15 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     buildRunner,
   } = deps;
 
-  ipcMain.handle("veloom:loom2:getWorkspaceState", async (_e, projectId: string) => {
+  ipcMain.handle("veloom:loom2:getWorkspaceState", async (_e, _projectId?: string) => {
     const [plugins, mcpServers] = await Promise.all([
       configStore.listPlugins(),
       configStore.listMcpServers(),
     ]);
-    return withKernel(dataDir, projectId, (kernel) => {
+    const workspaces = getDb()
+      .listProjects()
+      .map((p) => ({ id: p.id, name: p.name, path: p.path }));
+    return withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) => {
       const docs = kernel.listAllDocs();
       const actions = kernel.listActions();
       const pendingActionCount = actions.filter(
@@ -162,19 +176,32 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
           a.status === "unknown"
       ).length;
       return {
-        projectId,
+        projectId: GLOBAL_LOOM_ID,
         spaceDir: kernel.paths.spaceDir,
         selfAnchor: kernel.getSelfAnchor(),
         docs,
         rules: kernel.listRules({ includeDisabled: true, includeSuppressed: false }),
         feedbackLedger: kernel.listFeedbackLedger(20),
         externalSources: listExternalSources(kernel),
+        workspaces,
         availablePlugins: plugins
           .filter((p) => p.enabled && p.id !== "veloom.context-loom")
           .map((p) => ({
             pluginId: p.id,
             displayName: p.name,
-            sourceType: p.cli ? ("cli" as const) : ("mcp" as const),
+            bundled: p.bundled,
+            builtinConnector:
+              p.id === BUILTIN_MAIL_PLUGIN_ID
+                ? ("mail" as const)
+                : p.id === BUILTIN_CALENDAR_PLUGIN_ID
+                  ? ("calendar" as const)
+                  : null,
+            sourceType:
+              p.id === BUILTIN_MAIL_PLUGIN_ID || p.id === BUILTIN_CALENDAR_PLUGIN_ID
+                ? ("builtin" as const)
+                : p.cli
+                  ? ("cli" as const)
+                  : ("mcp" as const),
             hasDispatchActions: Boolean(p.dispatchActions && p.dispatchActions.length > 0),
           })),
         availableMcpServers: mcpServers
@@ -306,11 +333,11 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
       }
     ) => {
       const db = getDb();
-      const project = db.getProject(projectId);
-      if (!project) throw new Error("未找到对应的项目空间");
+      const project = resolveTargetWorkspace(db, projectId);
+      if (!project) throw new Error("请先打开一个本地工作区文件夹再启动执行方案");
 
       const prefs = await configStore.getAppPreferences();
-      return withKernel(dataDir, projectId, (kernel) => {
+      return withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) => {
         const action = kernel.getAction(params.actionId);
         if (!action) throw new Error(`找不到行动卡：${params.actionId}`);
         if (action.actionKind !== "plan") throw new Error("仅执行方案类待办支持启动后台执行");
@@ -318,7 +345,7 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
         if (!plan) throw new Error("该执行方案缺少结构化步骤说明");
 
         let session = action.linkedSessionId ? db.getSession(action.linkedSessionId) : null;
-        if (session && session.projectId !== projectId) session = null;
+        if (session && session.projectId !== project.id) session = null;
 
         const chosenProviderId: ProviderId | null =
           params.providerId ?? session?.providerId ?? prefs.defaultProviderId ?? null;
@@ -327,7 +354,7 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
         }
 
         if (!session) {
-          session = db.createSession(projectId, chosenProviderId, `执行：${action.shortLabel.slice(0, 22)}`);
+          session = db.createSession(project.id, chosenProviderId, `执行：${action.shortLabel.slice(0, 22)}`);
         }
         session = db.updateSessionConfig(session.id, {
           providerId: chosenProviderId,
@@ -347,7 +374,7 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
           plan,
           enabledRules,
         });
-        onLoomUpdated?.(projectId, "plan_started");
+        onLoomUpdated?.(GLOBAL_LOOM_ID, "plan_started");
         return { action: startedAction, session, promptText };
       });
     }
@@ -374,8 +401,8 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     "veloom:loom2:stageDraftToWorkspaceRevision",
     async (_e, projectId: string, actionId: string) => {
       const db = getDb();
-      const project = db.getProject(projectId);
-      if (!project) return { ok: false, error: "未找到对应的项目空间" };
+      const project = resolveTargetWorkspace(db, projectId);
+      if (!project) return { ok: false, error: "请先打开一个本地工作区文件夹" };
       const action = withKernel(dataDir, projectId, (kernel) => kernel.getAction(actionId));
       if (!action) return { ok: false, error: "未找到对应的待办草稿" };
       const preview = action.dispatchPreview;
@@ -425,21 +452,20 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     "veloom:loom2:authorizeAndDispatch",
     async (_e, projectId: string, actionId: string, providedApprovalHash: string) => {
       const db = getDb();
-      const project = db.getProject(projectId);
-      if (!project) throw new Error("未找到对应的项目空间");
+      const project = resolveTargetWorkspace(db, projectId);
       const [plugins, mcpServers, mailAccounts] = await Promise.all([
         configStore.listPlugins(),
         configStore.listMcpServersWithAuth(),
         configStore.listMailAccountsWithSecrets(),
       ]);
 
-      return withKernelAsync(dataDir, projectId, async (kernel) =>
+      return withKernelAsync(dataDir, GLOBAL_LOOM_ID, async (kernel) =>
         dispatchRegistry.executeAuthorizedDispatch({
           kernel,
           actionId,
           providedApprovalHash,
           context: {
-            projectRoot: project.path,
+            projectRoot: project?.path ?? dataDir,
             plugins,
             onWorkspaceFileWritten,
             executeNativeChannel: (channelParams) =>
@@ -512,13 +538,13 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     return withKernel(dataDir, projectId, (kernel) => kernel.deleteAction(actionId));
   });
 
-  ipcMain.handle("veloom:loom2:runFastCycleNow", async (_e, projectId: string) => {
+  ipcMain.handle("veloom:loom2:runFastCycleNow", async (_e, projectId?: string) => {
     const db = getDb();
-    const project = db.getProject(projectId);
-    if (!project) throw new Error("未找到对应的项目空间");
+    const activeWorkspace = resolveTargetWorkspace(db, projectId);
+    const runnerProject = activeWorkspace ?? { id: GLOBAL_LOOM_ID, name: "个人脉络", path: dataDir };
     const prefs = await configStore.getAppPreferences();
     if (!prefs.defaultProviderId) throw new Error("请先在设置中选择默认模型引擎");
-    const runner = await buildRunner({ providerId: prefs.defaultProviderId, project });
+    const runner = await buildRunner({ providerId: prefs.defaultProviderId, project: runnerProject });
     if (!runner) throw new Error(`默认引擎（${prefs.defaultProviderId}）当前不可用`);
 
     const [plugins, mcpServers, mailAccounts] = await Promise.all([
@@ -529,14 +555,24 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     const availableDispatchChannels = buildAvailableDispatchChannels({
       plugins,
       mcpServers,
-      extraChannels: buildNativeMailDispatchChannels(mailAccounts),
+      extraChannels: buildNativeMailDispatchChannels(mailAccounts, plugins),
     });
 
-    return withKernelAsync(dataDir, projectId, async (kernel) => {
-      const chatSessions = db
-        .listSessions(projectId)
+    return withKernelAsync(dataDir, GLOBAL_LOOM_ID, async (kernel) => {
+      const allProjects = db.listProjects();
+      const optedInWorkspaces = listExternalSources(kernel)
+        .filter((s) => s.sourceType === "workspace" && s.enabled)
+        .flatMap((s) => {
+          const matched = allProjects.find((p) => `workspace:${p.id}` === s.sourceId || p.path === s.pluginId);
+          return matched
+            ? [{ projectId: matched.id, name: matched.name, path: matched.path, domainScope: s.domainScope ?? "work", scopeInstruction: s.scopeInstruction }]
+            : [];
+        });
+      const chatSessions = allProjects
+        .flatMap((p) => db.listSessions(p.id))
         .filter((s) => Boolean(s.loomReferenceEnabled))
-        .slice(0, 20)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, 30)
         .map((s) => ({
           sessionId: s.id,
           sessionTitle: s.title,
@@ -553,46 +589,46 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
           configStore,
           fetchImpl,
         }),
-        listPendingQuickInboxDeltas(dataDir, projectId),
+        listPendingQuickInboxDeltas(dataDir, GLOBAL_LOOM_ID),
       ]);
       const report = await runCoalaFastCycle({
         kernel,
-        projectRoot: project.path,
+        workspaceSources: optedInWorkspaces,
         runner,
         chatSessions,
         externalPluginItems: [...externalPluginItems, ...pendingInboxItems],
         availableDispatchChannels,
-        loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(dataDir, projectId, ev),
+        loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(dataDir, GLOBAL_LOOM_ID, ev),
         triggerSource: "scheduled_fast",
       });
       if (pendingInboxItems.length > 0) {
         await ackPendingQuickInboxDeltas(
           dataDir,
-          projectId,
+          GLOBAL_LOOM_ID,
           pendingInboxItems.map((item) => item.sourceKey)
         );
       }
-      if (!report.skippedZeroToken) onLoomUpdated?.(projectId, "fast_cycle");
+      if (!report.skippedZeroToken) onLoomUpdated?.(GLOBAL_LOOM_ID, "fast_cycle");
       return report;
     });
   });
 
-  ipcMain.handle("veloom:loom2:runSlowGardenerNow", async (_e, projectId: string) => {
+  ipcMain.handle("veloom:loom2:runSlowGardenerNow", async (_e, projectId?: string) => {
     const db = getDb();
-    const project = db.getProject(projectId);
-    if (!project) throw new Error("未找到对应的项目空间");
+    const activeWorkspace = resolveTargetWorkspace(db, projectId);
+    const runnerProject = activeWorkspace ?? { id: GLOBAL_LOOM_ID, name: "个人脉络", path: dataDir };
     const prefs = await configStore.getAppPreferences();
     const runner = prefs.defaultProviderId
-      ? await buildRunner({ providerId: prefs.defaultProviderId, project })
+      ? await buildRunner({ providerId: prefs.defaultProviderId, project: runnerProject })
       : null;
 
-    return withKernelAsync(dataDir, projectId, async (kernel) => {
+    return withKernelAsync(dataDir, GLOBAL_LOOM_ID, async (kernel) => {
       const report = await runCoalaSlowGardener({
         kernel,
         runner: runner ?? undefined,
         allowColdEviction: true,
       });
-      onLoomUpdated?.(projectId, "slow_gardener");
+      onLoomUpdated?.(GLOBAL_LOOM_ID, "slow_gardener");
       return report;
     });
   });
@@ -601,9 +637,9 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     "veloom:loom2:exportActionDeliverable",
     async (_e, projectId: string, input: LoomActionDeliverableExportInput) => {
       const db = getDb();
-      const project = db.getProject(projectId);
-      if (!project) return { ok: false, error: "未找到对应的项目空间" };
-      const action = withKernel(dataDir, projectId, (kernel) => kernel.getAction(input.actionId));
+      const project = resolveTargetWorkspace(db, projectId);
+      if (!project) return { ok: false, error: "请先打开一个本地工作区文件夹再导出成品" };
+      const action = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) => kernel.getAction(input.actionId));
       if (!action) return { ok: false, error: "未找到对应的待办事项" };
       try {
         const res = await exportActionDeliverableToProject({
@@ -612,7 +648,7 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
           input,
           onWorkspaceFileWritten,
         });
-        onLoomUpdated?.(projectId, "deliverable_exported");
+        onLoomUpdated?.(GLOBAL_LOOM_ID, "deliverable_exported");
         return res;
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -620,9 +656,9 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     }
   );
 
-  ipcMain.handle("veloom:loom2:migrateLegacy", async (_e, projectId: string, legacyDir: string) => {
-    const res = withKernel(dataDir, projectId, (kernel) => migrateLegacyLoomDir(legacyDir, kernel));
-    onLoomUpdated?.(projectId, "migrate_legacy");
+  ipcMain.handle("veloom:loom2:migrateLegacy", async (_e, _projectId: string, legacyDir: string) => {
+    const res = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) => migrateLegacyLoomDir(legacyDir, kernel));
+    onLoomUpdated?.(GLOBAL_LOOM_ID, "migrate_legacy");
     return res;
   });
 }

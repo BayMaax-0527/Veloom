@@ -10,6 +10,7 @@ import {
 } from "../../../packages/acp-gateway/src/Index.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
+import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import { applyStreamEventToBlocks } from "../../../packages/shared/src/Timeline.js";
 import type {
@@ -173,7 +174,7 @@ export async function buildMcpServersForSession(
     { name: "VELOOM_LOOM_DIR", value: useSingleSpaceLoom ? "" : (loomDir ?? "") },
     { name: "VELOOM_LOOM_WRITES", value: !task || task.permissions.loomWrites ? "1" : "0" },
     { name: "VELOOM_LOOM_DATA_ROOT", value: useSingleSpaceLoom ? rt.dataDir : "" },
-    { name: "VELOOM_PROJECT_ID", value: useSingleSpaceLoom ? (project.id ?? "") : "" },
+    { name: "VELOOM_PROJECT_ID", value: useSingleSpaceLoom ? GLOBAL_LOOM_ID : "" },
     { name: "VELOOM_LOOM_PHASE", value: useSingleSpaceLoom ? loomPhaseConfig!.phase : "" },
     { name: "VELOOM_LOOM_ISOLATION_KEY", value: loomPhaseConfig?.isolationKey ?? "" },
     { name: "VELOOM_LOOM_CYCLE_ID", value: loomPhaseConfig?.cycleRunId ?? "" },

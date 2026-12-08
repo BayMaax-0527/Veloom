@@ -19,15 +19,17 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import type {
-  DingTalkConnectorStatus,
-  LoomProfile,
-  MarketplacePluginItem,
-  PluginAuthProbeResult,
-  PluginAuthState,
-  PluginManifest,
-  ProjectRecord,
-  ProviderInfo,
+import {
+  BUILTIN_CALENDAR_PLUGIN_ID,
+  BUILTIN_MAIL_PLUGIN_ID,
+  type DingTalkConnectorStatus,
+  type LoomProfile,
+  type MarketplacePluginItem,
+  type PluginAuthProbeResult,
+  type PluginAuthState,
+  type PluginManifest,
+  type ProjectRecord,
+  type ProviderInfo,
 } from "../../../shared/src/Types.js";
 import {
   engineScopeLabel,
@@ -387,6 +389,8 @@ export function PluginsWorkbenchDetail({
                     </button>
                     {(entry.mcpServer ||
                       entry.manifest?.id === "veloom.connector.dingtalk" ||
+                      entry.manifest?.id === BUILTIN_MAIL_PLUGIN_ID ||
+                      entry.manifest?.id === BUILTIN_CALENDAR_PLUGIN_ID ||
                       entry.manifest?.cli) && (
                       <button
                         type="button"
@@ -511,7 +515,11 @@ export function PluginsWorkbenchDetail({
         {/* Inline Configuration Panel (MCP / DingTalk / Local CLI) */}
         {isInstalled && entry && (
           <PluginsWorkbenchDetailConfig
-            open={configOpen}
+            open={
+              configOpen ||
+              entry.manifest?.id === BUILTIN_MAIL_PLUGIN_ID ||
+              entry.manifest?.id === BUILTIN_CALENDAR_PLUGIN_ID
+            }
             entry={entry}
             plugins={plugins}
             project={project}

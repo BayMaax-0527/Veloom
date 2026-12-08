@@ -8,12 +8,17 @@ import {
 } from "../../../packages/context-loom/src/Index.js";
 import type {
   DingTalkScheduleSource,
+  LoomDomainScope,
   LoomExternalSourceConfig,
   LoomIngestCursor,
   LoomSenseDeltaItem,
   LoomSourceCheckpoint,
   PluginManifest,
 } from "../../../packages/shared/src/Types.js";
+import {
+  BUILTIN_CALENDAR_PLUGIN_ID,
+  BUILTIN_MAIL_PLUGIN_ID,
+} from "../../../packages/shared/src/OfficeConnectorTypes.js";
 import { collectCalendarFeedEvents } from "./CalendarSense.js";
 import { collectDingtalk, createDwsReader, findDws, readDwsProfileChoices, verifyDwsProfile, type DwsRead } from "./Dingtalk.js";
 import { fetchRecentInboxMessages } from "./MailClient.js";
@@ -102,13 +107,15 @@ export async function collectDingtalkSense({ kernel, source, binding, read, sign
     if (!concurrentProfile) kernel.setIngestCursor(profileKey, profile);
   }
   if (kernel.getIngestCursor(cursorKey)?.cursorValue !== prevCursor?.cursorValue) return [];
-  const scope = source.scopeInstruction ? `[巡检范围：${source.scopeInstruction}]\n` : "";
+  const domainScope: LoomDomainScope = source.domainScope === "personal" ? "personal" : "work";
+  const domainTag = `[归属域：${domainScope === "personal" ? "个人" : "工作"}]`;
+  const scope = source.scopeInstruction ? `${domainTag}[巡检范围：${source.scopeInstruction}]\n` : `${domainTag}\n`;
   const items: LoomSenseDeltaItem[] = [];
   const base = {
     sourceKind: "external_plugin" as const,
     channelId: source.sourceId,
     eventAt: until,
-    metadata: { pluginId: source.pluginId, scopeInstruction: source.scopeInstruction, observedAt: until },
+    metadata: { pluginId: source.pluginId, scopeInstruction: source.scopeInstruction, domainScope, observedAt: until },
   };
 
   function appendRows(kind: string, title: string, rows: Array<{ id?: unknown }>) {
@@ -175,7 +182,8 @@ export async function collectOptedInExternalSources(params: {
   signal?: AbortSignal;
 }): Promise<LoomSenseDeltaItem[]> {
   const { kernel, configStore, fetchImpl, signal } = params;
-  const enabledSources = listExternalSources(kernel).filter((s) => s.enabled);
+  const allConfiguredSources = listExternalSources(kernel);
+  const enabledSources = allConfiguredSources.filter((s) => s.enabled);
 
   const [plugins, mcpServers, mailAccounts, calendarFeeds] = await Promise.all([
     configStore.listPlugins(),
@@ -187,6 +195,9 @@ export async function collectOptedInExternalSources(params: {
 
   for (const source of enabledSources) {
     if (signal?.aborted) break;
+    if (source.sourceType === "workspace" || source.sourceType === "builtin") continue;
+    const sourceDomain: LoomDomainScope = source.domainScope === "personal" ? "personal" : "work";
+    const domainTag = `[归属域：${sourceDomain === "personal" ? "个人" : "工作"}]`;
     try {
       if (source.sourceType === "mcp") {
         const server = mcpServers.find(
@@ -222,6 +233,7 @@ export async function collectOptedInExternalSources(params: {
             const res = await bridge.callTool(tool.name, {}, signal);
             if (res.isError || !res.outputText.trim()) continue;
             const excerpt = [
+              domainTag,
               source.scopeInstruction ? `[巡检范围：${source.scopeInstruction}]` : "",
               `[${server.name} · ${shortName}]\n${res.outputText.trim()}`,
             ].filter(Boolean).join("\n");
@@ -239,6 +251,7 @@ export async function collectOptedInExternalSources(params: {
                 serverName: server.name,
                 toolName: shortName,
                 scopeInstruction: source.scopeInstruction,
+                domainScope: sourceDomain,
                 observedAt: nowIso,
               },
             }, [checkpoint]);
@@ -260,84 +273,105 @@ export async function collectOptedInExternalSources(params: {
     }
   }
 
-  // Universal IMAP Mail read-only incremental sense (zero third-party cloud relay)
-  for (const acc of mailAccounts.filter((a) => a.enabled && a.imapHost && a.password)) {
-    if (signal?.aborted) break;
-    const cursorKey = `mail:${acc.id}`;
-    const savedMailCursor = kernel.getIngestCursor(cursorKey)?.cursorValue ?? null;
-    const prevUid = Number(savedMailCursor) || 0;
-    try {
-      const fetched = await fetchRecentInboxMessages(acc, { sinceUid: prevUid, limit: 10 });
-      const nowIso = new Date().toISOString();
-      let previousCursorValue = savedMailCursor;
-      for (const msg of fetched.messages) {
-        out.push({
-          sourceKey: `${cursorKey}:uid:${msg.uid}`,
-          sourceCheckpoints: [{ sourceKey: cursorKey, cursorValue: String(msg.uid), previousCursorValue }],
-          sourceKind: "external_plugin",
-          sourceLocator: `mail://${acc.email}/INBOX#${msg.uid}`,
-          channelId: cursorKey,
-          isolationKey: `${cursorKey}:${msg.messageId}`,
-          actorPrincipal: msg.from,
-          eventAt: Number.isNaN(Date.parse(msg.date)) ? nowIso : new Date(msg.date).toISOString(),
-          excerpt: [
-            `[邮件 · ${acc.name || acc.email}]`,
-            `发件人：${msg.from}`,
-            `收件人：${msg.to}`,
-            `主题：${msg.subject}`,
-            `日期：${msg.date}`,
-            "",
-            msg.textBody,
-          ]
-            .join("\n")
-            .slice(0, 5500),
-          metadata: {
-            mailAccountId: acc.id,
-            messageId: msg.messageId,
-            from: msg.from,
-            subject: msg.subject,
-            contentRevision: sha256Hex(JSON.stringify([cursorKey, msg.uid])),
-          },
-        });
-        previousCursorValue = String(msg.uid);
+  // Built-in Mail Plugin (veloom.connector.mail) — active when plugin is enabled (or absent in unit tests) and not explicitly turned off in Loom sources
+  const mailPlugin = plugins.find((p) => p.id === BUILTIN_MAIL_PLUGIN_ID);
+  const mailLoomSource = allConfiguredSources.find(
+    (s) => s.sourceId === `builtin:${BUILTIN_MAIL_PLUGIN_ID}` || s.pluginId === BUILTIN_MAIL_PLUGIN_ID
+  );
+  const mailEnabled = (mailPlugin ? mailPlugin.enabled : true) && (mailLoomSource ? mailLoomSource.enabled : true);
+
+  if (mailEnabled) {
+    for (const acc of mailAccounts.filter((a) => a.enabled && a.imapHost && a.password)) {
+      if (signal?.aborted) break;
+      const cursorKey = `mail:${acc.id}`;
+      const accDomain: LoomDomainScope = acc.domainScope === "personal" ? "personal" : "work";
+      const savedMailCursor = kernel.getIngestCursor(cursorKey)?.cursorValue ?? null;
+      const prevUid = Number(savedMailCursor) || 0;
+      try {
+        const fetched = await fetchRecentInboxMessages(acc, { sinceUid: prevUid, limit: 10 });
+        const nowIso = new Date().toISOString();
+        let previousCursorValue = savedMailCursor;
+        for (const msg of fetched.messages) {
+          out.push({
+            sourceKey: `${cursorKey}:uid:${msg.uid}`,
+            sourceCheckpoints: [{ sourceKey: cursorKey, cursorValue: String(msg.uid), previousCursorValue }],
+            sourceKind: "external_plugin",
+            sourceLocator: `mail://${acc.email}/INBOX#${msg.uid}`,
+            channelId: cursorKey,
+            isolationKey: `${cursorKey}:${msg.messageId}`,
+            actorPrincipal: msg.from,
+            eventAt: Number.isNaN(Date.parse(msg.date)) ? nowIso : new Date(msg.date).toISOString(),
+            excerpt: [
+              `[归属域：${accDomain === "personal" ? "个人" : "工作"}][邮件 · ${acc.name || acc.email}]`,
+              mailLoomSource?.scopeInstruction ? `[巡检范围：${mailLoomSource.scopeInstruction}]` : "",
+              `发件人：${msg.from}`,
+              `收件人：${msg.to}`,
+              `主题：${msg.subject}`,
+              `日期：${msg.date}`,
+              "",
+              msg.textBody,
+            ]
+              .filter((line, idx) => idx !== 1 || Boolean(line))
+              .join("\n")
+              .slice(0, 5500),
+            metadata: {
+              mailAccountId: acc.id,
+              domainScope: accDomain,
+              messageId: msg.messageId,
+              from: msg.from,
+              subject: msg.subject,
+              contentRevision: sha256Hex(JSON.stringify([cursorKey, msg.uid])),
+            },
+          });
+          previousCursorValue = String(msg.uid);
+        }
+        await configStore.updateMailAccountStatus(acc.id, { lastSyncAt: nowIso, lastError: null });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        await configStore.updateMailAccountStatus(acc.id, { lastError: msg }).catch(() => {});
+        console.warn(`通用邮箱「${acc.email}」巡检跳过：`, msg);
       }
-      await configStore.updateMailAccountStatus(acc.id, { lastSyncAt: nowIso, lastError: null });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      await configStore.updateMailAccountStatus(acc.id, { lastError: msg }).catch(() => {});
-      console.warn(`通用邮箱「${acc.email}」巡检跳过：`, msg);
     }
   }
 
-  // Calendar (.ics / local / macOS Calendar) read-only context sense
-  for (const feed of calendarFeeds.filter((f) => f.enabled)) {
-    if (signal?.aborted) break;
-    const cursorKey = `calendar:${feed.id}`;
-    try {
-      const previous = kernel.getIngestCursor(cursorKey);
-      const events = await collectCalendarFeedEvents(feed, fetchImpl, signal);
-      const nowIso = new Date().toISOString();
-      const checkpoint = changedCheckpoint(kernel, cursorKey, JSON.stringify([feed.name, events]), previous);
-      if ((events.length || previous) && checkpoint) {
-        const digest = events.map((ev) => [
-          `- ${ev.startIso}${ev.endIso ? ` ～ ${ev.endIso}` : ""} | ${ev.summary}`,
-          ev.location ? `地点：${ev.location}` : "",
-          ev.attendees.length ? `参会人：${ev.attendees.join(", ")}` : "",
-          ev.description ? `备注：${ev.description}` : "",
-        ].filter(Boolean).join(" · ")).join("\n");
-        appendSenseChunks(out, {
-          sourceKey: `${cursorKey}:window`, sourceKind: "external_plugin",
-          sourceLocator: `calendar://${feed.id}`, channelId: cursorKey, isolationKey: `${cursorKey}:upcoming`,
-          eventAt: nowIso,
-          excerpt: `[日历会议上下文 · ${feed.name}]\n近期与未来 72 小时日程（共 ${events.length} 场）：\n${digest}`,
-          metadata: { calendarFeedId: feed.id, eventCount: events.length, observedAt: nowIso },
-        }, [checkpoint]);
+  // Built-in Calendar Plugin (veloom.connector.calendar) — active when plugin is enabled and not explicitly turned off in Loom sources
+  const calPlugin = plugins.find((p) => p.id === BUILTIN_CALENDAR_PLUGIN_ID);
+  const calLoomSource = allConfiguredSources.find(
+    (s) => s.sourceId === `builtin:${BUILTIN_CALENDAR_PLUGIN_ID}` || s.pluginId === BUILTIN_CALENDAR_PLUGIN_ID
+  );
+  const calEnabled = (calPlugin ? calPlugin.enabled : true) && (calLoomSource ? calLoomSource.enabled : true);
+
+  if (calEnabled) {
+    for (const feed of calendarFeeds.filter((f) => f.enabled)) {
+      if (signal?.aborted) break;
+      const cursorKey = `calendar:${feed.id}`;
+      const feedDomain: LoomDomainScope = feed.domainScope === "personal" ? "personal" : "work";
+      try {
+        const previous = kernel.getIngestCursor(cursorKey);
+        const events = await collectCalendarFeedEvents(feed, fetchImpl, signal);
+        const nowIso = new Date().toISOString();
+        const checkpoint = changedCheckpoint(kernel, cursorKey, JSON.stringify([feed.name, feedDomain, events]), previous);
+        if ((events.length || previous) && checkpoint) {
+          const digest = events.map((ev) => [
+            `- ${ev.startIso}${ev.endIso ? ` ～ ${ev.endIso}` : ""} | ${ev.summary}`,
+            ev.location ? `地点：${ev.location}` : "",
+            ev.attendees.length ? `参会人：${ev.attendees.join(", ")}` : "",
+            ev.description ? `备注：${ev.description}` : "",
+          ].filter(Boolean).join(" · ")).join("\n");
+          appendSenseChunks(out, {
+            sourceKey: `${cursorKey}:window`, sourceKind: "external_plugin",
+            sourceLocator: `calendar://${feed.id}`, channelId: cursorKey, isolationKey: `${cursorKey}:upcoming`,
+            eventAt: nowIso,
+            excerpt: `[归属域：${feedDomain === "personal" ? "个人" : "工作"}][日历会议上下文 · ${feed.name}]\n近期与未来 72 小时日程（共 ${events.length} 场）：\n${digest}`,
+            metadata: { calendarFeedId: feed.id, domainScope: feedDomain, eventCount: events.length, observedAt: nowIso },
+          }, [checkpoint]);
+        }
+        await configStore.updateCalendarFeedStatus(feed.id, { lastSyncAt: nowIso, lastError: null });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        await configStore.updateCalendarFeedStatus(feed.id, { lastError: msg }).catch(() => {});
+        console.warn(`日程源「${feed.name}」巡检跳过：`, msg);
       }
-      await configStore.updateCalendarFeedStatus(feed.id, { lastSyncAt: nowIso, lastError: null });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      await configStore.updateCalendarFeedStatus(feed.id, { lastError: msg }).catch(() => {});
-      console.warn(`日程源「${feed.name}」巡检跳过：`, msg);
     }
   }
 

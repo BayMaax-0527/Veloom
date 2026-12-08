@@ -476,6 +476,7 @@ export function mapActionRow(row: Record<string, unknown>): LoomActionItem {
     actionId: String(row.action_id),
     projectId: String(row.project_id),
     actionKind: row.action_kind as LoomActionItem["actionKind"],
+    domainScope: row.domain_scope === "personal" ? "personal" : "work",
     status: row.status as LoomActionItem["status"],
     title: String(row.title),
     shortLabel: String(row.short_label),

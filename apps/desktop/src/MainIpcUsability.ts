@@ -3,7 +3,7 @@ import { join, relative, sep } from "node:path";
 import { dialog, ipcMain, shell } from "electron";
 import { LoomKernel } from "../../../packages/context-loom/src/Index.js";
 import { createUniqueProjectFile } from "../../../packages/shared/src/ProjectFiles.js";
-import type { QuickInboxSubmitInput } from "../../../packages/shared/src/Types.js";
+import { GLOBAL_LOOM_ID, type QuickInboxSubmitInput } from "../../../packages/shared/src/Types.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import { registerBackupIpc } from "./BackupIpc.js";
 import { generateChatWord } from "./ChatWordExport.js";
@@ -133,51 +133,48 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
   });
 
   ipcMain.handle("veloom:quickInbox:submit", async (_e, input: QuickInboxSubmitInput) => {
-    const project = rt.db.getProject(input.projectId);
-    if (!project) return { ok: false, error: "未找到对应的项目空间" };
+    const workspace =
+      (input.projectId ? rt.db.getProject(input.projectId) : null) ??
+      (rt.activeProjectId ? rt.db.getProject(rt.activeProjectId) : null) ??
+      rt.db.listProjects()[0] ??
+      null;
     try {
-      const ownerPrincipal = getOwnerPrincipal(rt.dataDir, project.id);
+      const ownerPrincipal = getOwnerPrincipal(rt.dataDir, GLOBAL_LOOM_ID);
       const { result } = await saveQuickInboxCapture({
         dataDir: rt.dataDir,
-        projectId: project.id,
-        projectRoot: project.path,
+        projectId: GLOBAL_LOOM_ID,
+        projectRoot: workspace?.path ?? null,
         input,
         ownerPrincipal,
       });
-      rt.activeProjectId = project.id;
-      rt.quickInboxDistiller.enqueue(project.id);
-      notifyLoom2Updated(rt, project.id, "quick_inbox_saved");
+      rt.quickInboxDistiller.enqueue(GLOBAL_LOOM_ID);
+      notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "quick_inbox_saved");
       return result;
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
 
-  ipcMain.handle("veloom:quickInbox:listDays", (_e, projectId: string) => {
-    const project = rt.db.getProject(projectId);
-    if (!project) return [];
-    return listQuickInboxDays(rt.dataDir, project.id);
+  ipcMain.handle("veloom:quickInbox:listDays", (_e, _projectId?: string) => {
+    return listQuickInboxDays(rt.dataDir, GLOBAL_LOOM_ID);
   });
 
-  ipcMain.handle("veloom:quickInbox:readDay", (_e, projectId: string, date: string) => {
-    const project = rt.db.getProject(projectId);
-    if (!project) return null;
-    return readQuickInboxDay(rt.dataDir, project.id, date);
+  ipcMain.handle("veloom:quickInbox:readDay", (_e, _projectId: string, date: string) => {
+    return readQuickInboxDay(rt.dataDir, GLOBAL_LOOM_ID, date);
   });
 
-  ipcMain.handle("veloom:quickInbox:revealLocalPath", async (_e, projectId: string, targetPath: string, date?: string) => {
-    const project = rt.db.getProject(projectId);
-    if (!project || !targetPath?.trim()) return { ok: false };
+  ipcMain.handle("veloom:quickInbox:revealLocalPath", async (_e, _projectId: string, targetPath: string, date?: string) => {
+    if (!targetPath?.trim()) return { ok: false };
     try {
       const realTarget = await realpath(targetPath);
-      const inboxDir = await realpath(resolveQuickInboxDir(rt.dataDir, project.id)).catch(() =>
-        resolveQuickInboxDir(rt.dataDir, project.id)
+      const inboxDir = await realpath(resolveQuickInboxDir(rt.dataDir, GLOBAL_LOOM_ID)).catch(() =>
+        resolveQuickInboxDir(rt.dataDir, GLOBAL_LOOM_ID)
       );
       const rel = relative(inboxDir, realTarget);
       const insideInbox = rel === "" || (!rel.startsWith("..") && !rel.startsWith(sep));
       let allowed = insideInbox;
       if (!allowed && date) {
-        const day = await readQuickInboxDay(rt.dataDir, project.id, date);
+        const day = await readQuickInboxDay(rt.dataDir, GLOBAL_LOOM_ID, date);
         allowed = Boolean(day?.externalPaths.some((p) => p === targetPath || p === realTarget));
       }
       if (!allowed) return { ok: false };
@@ -189,12 +186,16 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
   });
 
   ipcMain.handle("veloom:quickInbox:promoteDayToProject", async (_e, projectId: string, date: string) => {
-    const project = rt.db.getProject(projectId);
-    if (!project) return { ok: false, error: "未找到对应的项目空间" };
+    const project =
+      (projectId && projectId !== GLOBAL_LOOM_ID ? rt.db.getProject(projectId) : null) ??
+      (rt.activeProjectId ? rt.db.getProject(rt.activeProjectId) : null) ??
+      rt.db.listProjects()[0] ??
+      null;
+    if (!project) return { ok: false, error: "请先打开一个本地工作区文件夹再转存" };
     try {
       const saved = await promoteQuickInboxDayToProject({
         dataDir: rt.dataDir,
-        projectId: project.id,
+        projectId: GLOBAL_LOOM_ID,
         projectRoot: project.path,
         date,
       });

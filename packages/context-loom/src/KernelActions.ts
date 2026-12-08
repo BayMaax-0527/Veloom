@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   LoomActionItem,
+  LoomDomainScope,
   LoomEvidenceRecord,
   LoomReasoningView,
   LoomSubmitActionInput,
@@ -94,6 +95,45 @@ export function submitAction(ctx: KernelDbContext, input: LoomSubmitActionInput)
     );
   }
 
+  // Guardrail #10: Work vs Personal Domain Isolation on generated drafts & execution plans
+  const citedDomains = new Set<LoomDomainScope>();
+  for (const evId of input.evidenceVersionIds) {
+    const evRow = ctx.db
+      .prepare(`SELECT metadata_json FROM loom_evidence WHERE project_id = ? AND version_id = ?`)
+      .get(ctx.projectId, evId) as { metadata_json?: string } | undefined;
+    if (evRow?.metadata_json) {
+      try {
+        const meta = JSON.parse(evRow.metadata_json) as Record<string, unknown>;
+        if (meta.domainScope === "personal" || meta.domainScope === "work") {
+          citedDomains.add(meta.domainScope);
+        }
+      } catch {
+        // ignore malformed metadata json
+      }
+    }
+  }
+  const domainScope: LoomDomainScope =
+    input.domainScope === "personal" || input.domainScope === "work"
+      ? input.domainScope
+      : citedDomains.has("personal") && !citedDomains.has("work")
+        ? "personal"
+        : "work";
+
+  if (input.actionKind === "draft" || input.actionKind === "plan") {
+    if (domainScope === "work" && citedDomains.has("personal")) {
+      throw new LoomGuardrailError(
+        "DOMAIN_ISOLATION_VIOLATION",
+        `工作/个人隔离拦截：工作${input.actionKind === "plan" ? "方案" : "草稿"}「${input.title}」引用了个人域证据，请拆分为独立个人事项`
+      );
+    }
+    if (domainScope === "personal" && citedDomains.has("work")) {
+      throw new LoomGuardrailError(
+        "DOMAIN_ISOLATION_VIOLATION",
+        `工作/个人隔离拦截：个人${input.actionKind === "plan" ? "方案" : "草稿"}「${input.title}」引用了工作域证据，请拆分处理避免串台`
+      );
+    }
+  }
+
   // Surface any soft-protected human-edit conflict notes transparently in reasoningView
   const conflictNotes = [...(input.reasoningView.humanEditConflictNotes ?? [])];
   for (const infId of input.compiledInferenceIds) {
@@ -126,19 +166,20 @@ export function submitAction(ctx: KernelDbContext, input: LoomSubmitActionInput)
     ctx.db
       .prepare(
         `INSERT INTO loom_actions (
-          project_id, action_id, action_kind, status, title, short_label, owner_principal,
+          project_id, action_id, action_kind, domain_scope, status, title, short_label, owner_principal,
           reasoning_view_json, compiled_anchor_ids_json, compiled_inference_ids_json,
           compiled_rule_ids_json, evidence_version_ids_json, conflict_slot_key, thread_key,
           fingerprint, cycle_run_id, stale_needs_refresh, stale_reason, approval_hash,
           ai_draft_text, draft_text, dispatch_preview_json,
           ai_execution_plan_json, execution_plan_json, linked_session_id, execution_summary, produced_artifacts_json,
           decision_options_json, chosen_option_id, chosen_summary, created_at, updated_at
-        ) VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, NULL, NULL, '[]', ?, NULL, NULL, ?, ?)`
+        ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, NULL, NULL, '[]', ?, NULL, NULL, ?, ?)`
       )
       .run(
         ctx.projectId,
         actionId,
         input.actionKind,
+        domainScope,
         input.title.trim(),
         (input.shortLabel ?? input.title).trim(),
         input.ownerPrincipal.trim(),

@@ -1,3 +1,6 @@
+export const BUILTIN_MAIL_PLUGIN_ID = "veloom.connector.mail";
+export const BUILTIN_CALENDAR_PLUGIN_ID = "veloom.connector.calendar";
+
 export type MailProviderPreset =
   | "gmail"
   | "outlook"
@@ -23,6 +26,8 @@ export interface MailAccountConfig {
   password?: string;
   hasPassword: boolean;
   enabled: boolean;
+  /** Work vs Personal isolation scope for messages & replies from this account. */
+  domainScope?: "work" | "personal";
   lastSyncAt?: string | null;
   lastError?: string | null;
 }
@@ -42,6 +47,7 @@ export interface MailAccountUpsertInput {
   /** An empty password can reuse the saved credential only for the same identity and servers. */
   password?: string;
   enabled: boolean;
+  domainScope?: "work" | "personal";
 }
 
 export interface MailConnectionTestResult {
@@ -95,6 +101,8 @@ export interface CalendarFeedConfig {
   /** HTTP(S) URL for ics_url, local file path for ics_file, optional calendar name filter for macos_calendar. */
   location: string;
   enabled: boolean;
+  /** Work vs Personal isolation scope for meetings & reminders from this calendar. */
+  domainScope?: "work" | "personal";
   lastSyncAt?: string | null;
   lastError?: string | null;
 }
@@ -105,6 +113,7 @@ export interface CalendarFeedUpsertInput {
   sourceKind: CalendarSourceKind;
   location: string;
   enabled: boolean;
+  domainScope?: "work" | "personal";
 }
 
 export interface LoomActionDeliverableExportInput {

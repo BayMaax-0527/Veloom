@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-export const LOOM_SCHEMA_VERSION = 2;
+export const LOOM_SCHEMA_VERSION = 3;
 
 export interface LoomSpacePaths {
   spaceDir: string;
@@ -114,14 +114,15 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
       FOREIGN KEY (project_id, cycle_id) REFERENCES loom_fast_cycles(project_id, cycle_id)
     );
 
-    -- Per-space external plugin read-only sources (explicitly opted-in by user)
+    -- Loom read-only sources (workspace folders, built-in connectors, external MCP/CLI plugins)
     CREATE TABLE IF NOT EXISTS loom_external_sources (
       project_id TEXT NOT NULL,
       source_id TEXT NOT NULL,
       plugin_id TEXT NOT NULL,
       display_name TEXT NOT NULL,
-      source_type TEXT NOT NULL CHECK (source_type IN ('mcp', 'cli')),
+      source_type TEXT NOT NULL CHECK (source_type IN ('mcp', 'cli', 'workspace', 'builtin')),
       enabled INTEGER NOT NULL DEFAULT 0,
+      domain_scope TEXT NOT NULL DEFAULT 'work',
       scope_instruction TEXT NOT NULL DEFAULT '',
       allowed_read_tools_json TEXT NOT NULL DEFAULT '[]',
       enhanced_collector_id TEXT,
@@ -314,6 +315,7 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
       project_id TEXT NOT NULL,
       action_id TEXT NOT NULL,
       action_kind TEXT NOT NULL CHECK (action_kind IN ('decision', 'draft', 'plan', 'todo')),
+      domain_scope TEXT NOT NULL DEFAULT 'work',
       status TEXT NOT NULL CHECK (status IN (
         'pending', 'draft_saved', 'plan_saved', 'decided', 'issued', 'dispatched',
         'executing', 'awaiting_review', 'completed',
@@ -473,6 +475,48 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
     } finally {
       db.exec(`PRAGMA foreign_keys = ON;`);
     }
+  }
+
+  // Seamless v2 -> v3 migration: work/personal domain_scope on actions & sources + workspace/builtin source types
+  const actionColsV3 = new Set(
+    (db.prepare(`PRAGMA table_info(loom_actions)`).all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!actionColsV3.has("domain_scope")) {
+    db.exec(`ALTER TABLE loom_actions ADD COLUMN domain_scope TEXT NOT NULL DEFAULT 'work';`);
+  }
+  const sourceColsV3 = new Set(
+    (db.prepare(`PRAGMA table_info(loom_external_sources)`).all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!sourceColsV3.has("domain_scope")) {
+    db.exec(`
+      BEGIN IMMEDIATE;
+      CREATE TABLE loom_external_sources_v3 (
+        project_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        plugin_id TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        source_type TEXT NOT NULL CHECK (source_type IN ('mcp', 'cli', 'workspace', 'builtin')),
+        enabled INTEGER NOT NULL DEFAULT 0,
+        domain_scope TEXT NOT NULL DEFAULT 'work',
+        scope_instruction TEXT NOT NULL DEFAULT '',
+        allowed_read_tools_json TEXT NOT NULL DEFAULT '[]',
+        enhanced_collector_id TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, source_id)
+      );
+      INSERT INTO loom_external_sources_v3 (
+        project_id, source_id, plugin_id, display_name, source_type, enabled, domain_scope,
+        scope_instruction, allowed_read_tools_json, enhanced_collector_id, updated_at
+      )
+      SELECT
+        project_id, source_id, plugin_id, display_name, source_type, enabled, 'work',
+        scope_instruction, allowed_read_tools_json, enhanced_collector_id, updated_at
+      FROM loom_external_sources;
+      DROP TABLE loom_external_sources;
+      ALTER TABLE loom_external_sources_v3 RENAME TO loom_external_sources;
+      UPDATE loom_meta SET schema_version = ${LOOM_SCHEMA_VERSION}, updated_at = '${now}' WHERE project_id = '${projectId.replace(/'/g, "''")}';
+      COMMIT;
+    `);
   }
 }
 

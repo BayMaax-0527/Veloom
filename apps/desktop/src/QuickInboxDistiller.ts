@@ -3,7 +3,7 @@ import {
   buildAvailableDispatchChannels,
   runCoalaFastCycle,
 } from "../../../packages/context-loom/src/Index.js";
-import type { ProviderId } from "../../../packages/shared/src/Types.js";
+import { GLOBAL_LOOM_ID, type ProviderId } from "../../../packages/shared/src/Types.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import { buildNativeMailDispatchChannels } from "./LoomDeliverableOps.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
@@ -130,13 +130,18 @@ export class QuickInboxDistiller {
     return task;
   }
 
-  async runOnce(projectId: string): Promise<void> {
-    const project = this.rt.db?.getProject(projectId);
-    if (!project) return;
-    const pending = await listPendingQuickInboxDeltas(this.rt.dataDir, projectId);
+  async runOnce(inboxId: string = GLOBAL_LOOM_ID): Promise<void> {
+    const targetInboxId = inboxId || GLOBAL_LOOM_ID;
+    const pending = await listPendingQuickInboxDeltas(this.rt.dataDir, targetInboxId);
     if (pending.length === 0) return;
 
-    const engine = await resolveActiveInboxEngine(this.rt, projectId);
+    const activeWorkspace =
+      (this.rt.activeProjectId ? this.rt.db?.getProject(this.rt.activeProjectId) : null) ??
+      this.rt.db?.listProjects()[0] ??
+      null;
+    const runnerProject = activeWorkspace ?? { id: GLOBAL_LOOM_ID, name: "个人脉络", path: this.rt.dataDir };
+
+    const engine = await resolveActiveInboxEngine(this.rt, activeWorkspace?.id ?? null);
     if (!engine) {
       appendRuntimeDiagnostic("warn", "quick_inbox", `No ready engine to distill ${pending.length} inbox item(s)`);
       return;
@@ -144,7 +149,7 @@ export class QuickInboxDistiller {
 
     const runner = await buildLoomRunnerForProvider(this.rt, {
       providerId: engine.providerId,
-      project,
+      project: runnerProject,
       modelId: engine.modelId,
       thoughtLevel: engine.thoughtLevel,
       usageSource: "loom_post_chat",
@@ -159,27 +164,26 @@ export class QuickInboxDistiller {
     const availableDispatchChannels = buildAvailableDispatchChannels({
       plugins,
       mcpServers,
-      extraChannels: buildNativeMailDispatchChannels(mailAccounts),
+      extraChannels: buildNativeMailDispatchChannels(mailAccounts, plugins),
     });
 
-    const kernel = new LoomKernel({ dataRoot: this.rt.dataDir, projectId: project.id });
+    const kernel = new LoomKernel({ dataRoot: this.rt.dataDir, projectId: GLOBAL_LOOM_ID });
     try {
       const report = await runCoalaFastCycle({
         kernel,
-        projectRoot: project.path,
         runner,
         externalPluginItems: pending,
         availableDispatchChannels,
-        loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(this.rt.dataDir, project.id, ev),
+        loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(this.rt.dataDir, targetInboxId, ev),
         triggerSource: "post_chat",
       });
       await ackPendingQuickInboxDeltas(
         this.rt.dataDir,
-        project.id,
+        targetInboxId,
         pending.map((item) => item.sourceKey)
       );
       if (!report.skippedZeroToken) {
-        notifyLoom2Updated(this.rt, project.id, "quick_inbox_distilled");
+        notifyLoom2Updated(this.rt, GLOBAL_LOOM_ID, "quick_inbox_distilled");
       }
       appendRuntimeDiagnostic(
         "info",

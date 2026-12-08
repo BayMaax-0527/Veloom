@@ -1,15 +1,18 @@
 import React, { useEffect, useState } from "react";
 import { CalendarPlus, Loader2, RefreshCw, Terminal } from "lucide-react";
-import type {
-  CliProbeResult,
-  DingTalkConnectorStatus,
-  LoomRegistryState,
-  McpTestResult,
-  PluginManifest,
-  ProjectRecord,
-  ProviderId,
-  ProviderInfo,
+import {
+  BUILTIN_CALENDAR_PLUGIN_ID,
+  BUILTIN_MAIL_PLUGIN_ID,
+  type CliProbeResult,
+  type DingTalkConnectorStatus,
+  type LoomRegistryState,
+  type McpTestResult,
+  type PluginManifest,
+  type ProjectRecord,
+  type ProviderId,
+  type ProviderInfo,
 } from "../../../shared/src/Types.js";
+import { OfficeConnectorsPanel } from "./OfficeConnectorsPanel.js";
 import type { InstalledPluginEntry, PluginsNavView } from "./PluginsSidebar.js";
 import { findDwsSchedule, readArgs } from "./PluginPresentation.js";
 import {
@@ -429,6 +432,14 @@ export function PluginsWorkbenchDetailConfig({
             </button>
           </div>
         </div>
+      )}
+
+      {entry.manifest?.id === BUILTIN_MAIL_PLUGIN_ID && (
+        <OfficeConnectorsPanel mode="mail" embedded onChanged={() => void onReloadExtensions()} />
+      )}
+
+      {entry.manifest?.id === BUILTIN_CALENDAR_PLUGIN_ID && (
+        <OfficeConnectorsPanel mode="calendar" embedded onChanged={() => void onReloadExtensions()} />
       )}
 
       {entry.manifest?.cli && entry.manifest.id !== "veloom.connector.dingtalk" && (

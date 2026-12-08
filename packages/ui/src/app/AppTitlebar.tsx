@@ -204,7 +204,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
                       ? "运行记录"
                       : activeProject?.name ?? "全部任务"
                     : navTab === "todo"
-                      ? activeProject?.name ?? "决策与执行待办"
+                      ? "个人脉络 · 决策与执行待办"
                       : navTab === "plugins"
                         ? pluginsNavView.kind === "skills"
                           ? "技能"
@@ -213,13 +213,9 @@ export function AppTitlebar(props: AppTitlebarProps) {
                               marketplaceCatalog?.items.find((i) => i.id === pluginsNavView.itemKey)?.displayName ??
                               "插件详情"
                             : pluginsNavView.category || "插件市场"
-                        : `${activeProject?.name ?? "当前空间"} · ${
-                            loomSubView === "graph"
-                              ? "脉络星图"
-                              : loomSubView === "situation"
-                                ? "规则与来源"
-                                : loom2Snapshot?.docs.find((d) => d.docId === loomSelectedDocId)?.title ?? "文档"
-                          }`}
+                        : loomSubView === "docs"
+                          ? loom2Snapshot?.docs.find((d) => d.docId === loomSelectedDocId)?.title ?? "脉络文档"
+                          : "个人脉络 · 脉络星图"}
                 </span>
               </li>
             </ol>

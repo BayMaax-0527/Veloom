@@ -410,6 +410,7 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
       "Submit a high-signal decision, lightweight pre-built draft (message/email/single short text/patch_file), structured execution plan (code, PPT/Word/Excel/PDF, images, >=2 files, or heavy docs), or manual todo into the foreground Todo Hub.",
     zodShape: {
       actionKind: z.enum(ACTION_KINDS),
+      domainScope: z.enum(["work", "personal"]).optional(),
       title: z.string(),
       shortLabel: z.string().optional(),
       ownerPrincipal: z.string(),
@@ -479,6 +480,7 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
       type: "object",
       properties: {
         actionKind: { type: "string", enum: [...ACTION_KINDS] },
+        domainScope: { type: "string", enum: ["work", "personal"] },
         title: { type: "string" },
         shortLabel: { type: "string" },
         ownerPrincipal: { type: "string" },
@@ -641,6 +643,7 @@ function runAllowedPrimitive(
     case "loom_submit_action":
       return kernel.submitAction({
         actionKind: String(args.actionKind ?? "todo") as LoomActionKind,
+        domainScope: args.domainScope === "personal" ? "personal" : args.domainScope === "work" ? "work" : undefined,
         title: String(args.title ?? ""),
         shortLabel: typeof args.shortLabel === "string" ? args.shortLabel : undefined,
         ownerPrincipal: String(args.ownerPrincipal ?? kernel.getSelfAnchor()?.ownerPrincipal ?? "owner"),

@@ -11,7 +11,10 @@ export interface QuickInboxFileInput {
 }
 
 export interface QuickInboxSubmitInput {
-  projectId: string;
+  /** Optional active workspace ID (only used when user explicitly opts to copy an external file into workspace). */
+  projectId?: string;
+  /** Work vs Personal domain scope for background Loom distillation & todo isolation. */
+  domainScope?: "work" | "personal";
   text?: string;
   images?: QuickInboxImageInput[];
   files?: QuickInboxFileInput[];
@@ -56,6 +59,8 @@ export interface QuickInboxDayDetail {
 export interface QuickInboxWindowContext {
   projects: Array<{ id: string; name: string; path: string }>;
   activeProjectId: string | null;
+  activeWorkspaceName?: string | null;
+  activeWorkspacePath?: string | null;
   activeEngineLabel: string | null;
   theme: "light" | "dark";
 }

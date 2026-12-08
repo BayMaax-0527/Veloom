@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  FileEntry,
-  LoomActionItem,
-  LoomOverview,
-  LoomRegistryState,
-  PluginManifest,
+import {
+  GLOBAL_LOOM_ID,
+  type FileEntry,
+  type LoomActionItem,
+  type LoomOverview,
+  type LoomRegistryState,
+  type PluginManifest,
 } from "../../../shared/src/Types.js";
 import { confirmAction } from "../components/ConfirmDialog.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
 import type { MarkdownEditorMode } from "../components/MarkdownEditor.js";
-import type { TodoFilterTab } from "../components/TodoReviewHubView.js";
+import type { TodoDomainFilter, TodoFilterTab } from "../components/TodoReviewHubView.js";
 import { LOOM_OVERVIEW_PATH, type AppNavTab } from "./AppTypes.js";
 
 export interface UseLoomStateParams {
@@ -48,6 +49,7 @@ export function useLoomState(params: UseLoomStateParams) {
   const [loom2Feedback, setLoom2Feedback] = useState<{ tone: "info" | "error"; text: string } | null>(null);
   const [loom2RefreshSignal, setLoom2RefreshSignal] = useState(0);
   const [todoFilter, setTodoFilter] = useState<TodoFilterTab>("open");
+  const [todoDomainFilter, setTodoDomainFilter] = useState<TodoDomainFilter>("all");
   const [selectedTodoActionId, setSelectedTodoActionId] = useState<string | null>(null);
   const [loomSubView, setLoomSubView] = useState<LoomSubView>("graph");
   const [loomStarMapMode, setLoomStarMapMode] = useState<"panorama" | "focus">("panorama");
@@ -69,9 +71,8 @@ export function useLoomState(params: UseLoomStateParams) {
   );
 
   const refreshLoom2State = useCallback(
-    async (projectIdOverride?: string | null) => {
-      const pid = projectIdOverride !== undefined ? projectIdOverride : activeProjectId;
-      if (!pid || !window.veloom?.loom2) {
+    async (_projectIdOverride?: string | null) => {
+      if (!window.veloom?.loom2) {
         setLoom2Snapshot(null);
         setLoom2Actions([]);
         setSelectedTodoActionId(null);
@@ -80,8 +81,8 @@ export function useLoomState(params: UseLoomStateParams) {
       setLoom2Loading(true);
       try {
         const [snap, actions] = await Promise.all([
-          window.veloom.loom2.getWorkspaceState(pid),
-          window.veloom.loom2.listActions(pid),
+          window.veloom.loom2.getWorkspaceState(GLOBAL_LOOM_ID),
+          window.veloom.loom2.listActions(GLOBAL_LOOM_ID),
         ]);
         setLoom2Snapshot(snap);
         const nonDeleted = actions.filter((a) => a.status !== "deleted");
@@ -106,41 +107,37 @@ export function useLoomState(params: UseLoomStateParams) {
         setLoom2Loading(false);
       }
     },
-    [activeProjectId]
+    []
   );
 
+  // Load global personal Loom once on mount (switching workspace folders does NOT reset Loom/Todo!)
   useEffect(() => {
-    setLoomSelectedDocId(null);
-    setLoomHighlightedAnchorId(null);
-    setLoomFocusedCoreId(null);
-    setLoomStarMapMode("panorama");
-    setLoom2Feedback(null);
-    void refreshLoom2State(activeProjectId);
-  }, [activeProjectId, refreshLoom2State]);
+    void refreshLoom2State();
+  }, [refreshLoom2State]);
 
   useEffect(() => {
     if (navTab === "todo" || navTab === "loom") {
-      void refreshLoom2State(activeProjectId);
+      void refreshLoom2State();
     }
-  }, [navTab, activeProjectId, refreshLoom2State]);
+  }, [navTab, refreshLoom2State]);
 
   const handleRunLoom2FastCycle = useCallback(async () => {
-    if (!activeProjectId || loom2RunningCycle) return;
+    if (loom2RunningCycle) return;
     setLoom2RunningCycle(true);
     setLoom2Feedback(null);
     try {
-      const report = (await window.veloom.loom2.runFastCycleNow(activeProjectId)) as {
+      const report = (await window.veloom.loom2.runFastCycleNow(activeProjectId ?? GLOBAL_LOOM_ID)) as {
         skippedZeroToken?: boolean;
         stage0DeltaCount?: number;
         touchedDocIds?: string[];
         submittedActionIds?: string[];
       } | null;
-      await refreshLoom2State(activeProjectId);
+      await refreshLoom2State();
       setLoom2RefreshSignal((n) => n + 1);
       if (report?.skippedZeroToken) {
         setLoom2Feedback({
           tone: "info",
-          text: "已是最新：未检测到新的对话、文件或外部变更，已跳过更新。",
+          text: "已是最新：未检测到新的对话、已纳入工作区文件或外部变更，已跳过更新。",
         });
       } else {
         const deltas = report?.stage0DeltaCount ?? 0;
@@ -160,11 +157,11 @@ export function useLoomState(params: UseLoomStateParams) {
   }, [activeProjectId, loom2RunningCycle, refreshLoom2State]);
 
   const handleRunLoom2SlowGardener = useCallback(async () => {
-    if (!activeProjectId || loom2RunningCycle) return;
+    if (loom2RunningCycle) return;
     setLoom2RunningCycle(true);
     setLoom2Feedback(null);
     try {
-      const report = (await window.veloom.loom2.runSlowGardenerNow(activeProjectId)) as {
+      const report = (await window.veloom.loom2.runSlowGardenerNow(activeProjectId ?? GLOBAL_LOOM_ID)) as {
         llmConsolidationRan?: boolean;
         deterministicReport?: {
           dormantCooledDocIds?: string[];
@@ -406,6 +403,8 @@ export function useLoomState(params: UseLoomStateParams) {
     setLoom2RefreshSignal,
     todoFilter,
     setTodoFilter,
+    todoDomainFilter,
+    setTodoDomainFilter,
     selectedTodoActionId,
     setSelectedTodoActionId,
     selectedTodoAction,

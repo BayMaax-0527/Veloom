@@ -396,7 +396,7 @@ export interface VeloomApi {
     scanTodos: (loomId?: string) => Promise<LoomTodoItem[]>;
   };
   loom2: {
-    getWorkspaceState: (projectId: string) => Promise<{
+    getWorkspaceState: (projectId?: string) => Promise<{
       projectId: string;
       spaceDir: string;
       selfAnchor: import("./LoomTypes.js").LoomSelfAnchor | null;
@@ -404,7 +404,15 @@ export interface VeloomApi {
       rules: import("./LoomTypes.js").LoomUserRule[];
       feedbackLedger: import("./LoomTypes.js").LoomFeedbackEntry[];
       externalSources: import("./LoomTypes.js").LoomExternalSourceConfig[];
-      availablePlugins: Array<{ pluginId: string; displayName: string; sourceType: "mcp" | "cli"; hasDispatchActions: boolean }>;
+      workspaces: Array<{ id: string; name: string; path: string }>;
+      availablePlugins: Array<{
+        pluginId: string;
+        displayName: string;
+        bundled?: boolean;
+        builtinConnector?: "mail" | "calendar" | null;
+        sourceType: import("./LoomTypes.js").LoomExternalSourceType;
+        hasDispatchActions: boolean;
+      }>;
       availableMcpServers: Array<{ id: string; name: string }>;
       clusters: import("./LoomTypes.js").LoomClusterRecord[];
       docCount: number;
@@ -587,7 +595,7 @@ export interface VeloomApi {
     submit: (
       input: import("./QuickInboxTypes.js").QuickInboxSubmitInput
     ) => Promise<import("./QuickInboxTypes.js").QuickInboxSubmitResult>;
-    listDays: (projectId: string) => Promise<import("./QuickInboxTypes.js").QuickInboxDaySummary[]>;
+    listDays: (projectId?: string) => Promise<import("./QuickInboxTypes.js").QuickInboxDaySummary[]>;
     readDay: (projectId: string, date: string) => Promise<import("./QuickInboxTypes.js").QuickInboxDayDetail | null>;
     revealLocalPath: (projectId: string, targetPath: string, date?: string) => Promise<{ ok: boolean }>;
     promoteDayToProject: (

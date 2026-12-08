@@ -125,16 +125,14 @@ export function App() {
     prevActiveSessionRef.current = activeSessionId;
   }, [activeSessionId]);
 
-  // Subscribe to Loom V2 live updates (contract verified by LoomGapClosureRegression)
+  // Subscribe to Loom V2 live updates (global personal Loom)
   useEffect(() => {
     if (!window.veloom?.loom2?.onUpdated) return;
-    return window.veloom.loom2.onUpdated(({ projectId }) => {
-      if (projectId && projectId === activeProjectId) {
-        void loom.refreshLoom2State(projectId);
-        loom.setLoom2RefreshSignal((n) => n + 1);
-      }
+    return window.veloom.loom2.onUpdated(() => {
+      void loom.refreshLoom2State();
+      loom.setLoom2RefreshSignal((n) => n + 1);
     });
-  }, [activeProjectId, loom.refreshLoom2State, loom.setLoom2RefreshSignal]);
+  }, [loom.refreshLoom2State, loom.setLoom2RefreshSignal]);
 
   // Plan execution contract verified by LoomPlanExecutionRegression.test.ts:
   // opens vl-quick-panel (setQuickOpen(true)) without switching navTab to "chat"
@@ -399,11 +397,13 @@ export function App() {
             actions={loom.loom2Actions}
             selectedActionId={loom.selectedTodoActionId}
             filter={loom.todoFilter}
+            domainFilter={loom.todoDomainFilter}
             loading={loom.loom2Loading}
             runningCycle={loom.loom2RunningCycle}
             onFilterChange={loom.setTodoFilter}
+            onDomainFilterChange={loom.setTodoDomainFilter}
             onSelectAction={loom.setSelectedTodoActionId}
-            onRefresh={() => void loom.refreshLoom2State(activeProjectId)}
+            onRefresh={() => void loom.refreshLoom2State()}
             onRunFastCycle={() => void loom.handleRunLoom2FastCycle()}
           />
         ) : navTab === "space" ? (
@@ -638,6 +638,7 @@ export function App() {
               cycleFeedback={loom.loom2Feedback}
               onClearCycleFeedback={() => loom.setLoom2Feedback(null)}
               onPickProject={() => void actions.handlePickProject()}
+              onOpenPlugins={() => nav.openPluginHome()}
               onSubViewChange={(view) => loom.setLoomSubView(view)}
               onStarMapModeChange={(mode, coreId) => {
                 loom.setLoomStarMapMode(mode);

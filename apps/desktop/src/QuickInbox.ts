@@ -131,7 +131,7 @@ async function saveClipboardImage(
 
 async function processDroppedFile(
   fileInput: QuickInboxFileInput,
-  realProjectRoot: string
+  realProjectRoot: string | null
 ): Promise<{
   record: QuickInboxRecordedFile;
   markdownLine: string;
@@ -147,8 +147,8 @@ async function processDroppedFile(
   const name = basename(realPath);
   const imageMime = inferImageMimeType(realPath);
 
-  // Case A: File is already inside the current project directory -> keep in place, reference relatively.
-  if (isInsideRoot(realPath, realProjectRoot)) {
+  // Case A: File is already inside the current workspace directory -> keep in place, reference relatively.
+  if (realProjectRoot && isInsideRoot(realPath, realProjectRoot)) {
     const rel = relative(realProjectRoot, realPath).split(sep).join("/");
     const text = imageMime ? null : await extractSupportedWorkspaceFileText(realPath).catch(() => null);
     return {
@@ -170,8 +170,11 @@ async function processDroppedFile(
   const sha = bytesForHash ? createHash("sha256").update(bytesForHash).digest("hex").slice(0, 16) : undefined;
   const text = imageMime ? null : await extractSupportedWorkspaceFileText(realPath).catch(() => null);
 
-  // Case B: External file with explicit user opt-in to copy into project directory
+  // Case B: External file with explicit user opt-in to copy into workspace directory
   if (fileInput.copyToProject) {
+    if (!realProjectRoot) {
+      throw new Error("当前未打开本地工作区，无法将文件复制入工作区（可切换为「留在原地」）");
+    }
     if (!bytesForHash) {
       throw new Error(`文件「${name}」超过 ${Math.round(MAX_COPY_TO_PROJECT_BYTES / 1024 / 1024)} MB，无法自动复制到项目目录`);
     }
@@ -210,7 +213,7 @@ async function processDroppedFile(
 export async function saveQuickInboxCapture(params: {
   dataDir: string;
   projectId: string;
-  projectRoot: string;
+  projectRoot?: string | null;
   input: QuickInboxSubmitInput;
   ownerPrincipal?: string | null;
   now?: Date;
@@ -219,12 +222,14 @@ export async function saveQuickInboxCapture(params: {
   const trimmedText = (input.text ?? "").trim();
   const images = (input.images ?? []).slice(0, MAX_INBOX_IMAGES);
   const files = (input.files ?? []).slice(0, MAX_INBOX_FILES);
+  const domainScope = input.domainScope === "personal" ? "personal" : "work";
+  const domainLabel = domainScope === "personal" ? "个人" : "工作";
 
   if (!trimmedText && images.length === 0 && files.length === 0) {
     throw new Error("请输入想法、粘贴截图或拖入本地文件");
   }
 
-  const realProjectRoot = await resolveProjectPath(projectRoot, projectRoot);
+  const realProjectRoot = projectRoot ? await resolveProjectPath(projectRoot, projectRoot) : null;
   const inboxDir = resolveQuickInboxDir(dataDir, projectId);
 
   return serializeInbox(inboxDir, async () => {
@@ -254,7 +259,7 @@ export async function saveQuickInboxCapture(params: {
     }
 
     // Build daily raw entry Markdown (never stored inside projectRoot!)
-    const entryLines: string[] = [`### ${hm} <!-- ${entryId} -->`, ""];
+    const entryLines: string[] = [`### ${hm} · ${domainLabel} <!-- ${entryId} -->`, ""];
     if (trimmedText) {
       entryLines.push(trimmedText, "");
     }
@@ -270,7 +275,7 @@ export async function saveQuickInboxCapture(params: {
     await appendFile(dayFile, `${prefix}${entryLines.join("\n")}`, "utf8");
 
     // Compose clean delta for silent background CoALA Loom fast cycle
-    const excerptParts: string[] = [`[快速收集 · ${date} ${hm} · 原件：inbox/${date}.md#${entryId}]`];
+    const excerptParts: string[] = [`[归属域：${domainLabel}][快速收集 · ${date} ${hm} · 原件：inbox/${date}.md#${entryId}]`];
     if (trimmedText) excerptParts.push(trimmedText);
     if (savedImages.length > 0) {
       excerptParts.push(
@@ -285,7 +290,7 @@ export async function saveQuickInboxCapture(params: {
     }
 
     const excerpt = excerptParts.join("\n").slice(0, 5800);
-    const contentRevision = sha256Hex(JSON.stringify([entryId, excerpt, imagePaths]));
+    const contentRevision = sha256Hex(JSON.stringify([entryId, domainScope, excerpt, imagePaths]));
     const delta: LoomSenseDeltaItem = {
       sourceKey: `quick_inbox:${date}:${entryId}`,
       sourceKind: "quick_inbox",
@@ -299,6 +304,7 @@ export async function saveQuickInboxCapture(params: {
       metadata: {
         entryId,
         date,
+        domainScope,
         rawFilePath: dayFile,
         imagePaths,
         externalFilePaths: recordedFiles.filter((f) => f.disposition === "external_in_place").map((f) => f.sourcePath),

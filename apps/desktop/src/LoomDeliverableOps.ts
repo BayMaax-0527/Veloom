@@ -1,13 +1,19 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, relative } from "node:path";
 import { LoomGuardrailError, type LoomAvailableDispatchChannel } from "../../../packages/context-loom/src/Index.js";
-import { canDispatchMail, formatMailSender, isNativeMailPreview } from "../../../packages/shared/src/OfficeConnectorTypes.js";
+import {
+  BUILTIN_MAIL_PLUGIN_ID,
+  canDispatchMail,
+  formatMailSender,
+  isNativeMailPreview,
+} from "../../../packages/shared/src/OfficeConnectorTypes.js";
 import type {
   LoomActionDeliverableExportInput,
   LoomActionDeliverableExportResult,
   LoomActionItem,
   LoomDispatchPreview,
   MailAccountConfig,
+  PluginManifest,
 } from "../../../packages/shared/src/Types.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import { sendSmtpMail } from "./MailClient.js";
@@ -24,16 +30,24 @@ function sanitizeFileSlug(raw: string, fallback: string): string {
   return cleaned || fallback;
 }
 
-export function buildNativeMailDispatchChannels(accounts: MailAccountConfig[]): LoomAvailableDispatchChannel[] {
+export function buildNativeMailDispatchChannels(
+  accounts: MailAccountConfig[],
+  plugins?: PluginManifest[]
+): LoomAvailableDispatchChannel[] {
+  const mailPlugin = plugins?.find((p) => p.id === BUILTIN_MAIL_PLUGIN_ID);
+  if (mailPlugin && !mailPlugin.enabled) return [];
   return accounts
     .filter(canDispatchMail)
-    .map((acc) => ({
-      adapterKind: "native_channel" as const,
-      channelLabel: `邮件 · ${formatMailSender(acc)}`,
-      actionName: "send_mail",
-      description: `经由 ${acc.email} 发信。待审预览的 payload 必须包含 accountId=${JSON.stringify(acc.id)} 和 from=${JSON.stringify(acc.email)}`,
-      requiredParams: ["accountId", "from", "to", "subject", "body"],
-    }));
+    .map((acc) => {
+      const domainLabel = acc.domainScope === "personal" ? "个人 (personal)" : "工作 (work)";
+      return {
+        adapterKind: "native_channel" as const,
+        channelLabel: `邮件 · ${formatMailSender(acc)}`,
+        actionName: "send_mail",
+        description: `经由 ${acc.email} 发信（归属域：${domainLabel}，严禁跨工作/个人域混用）。待审预览的 payload 必须包含 accountId=${JSON.stringify(acc.id)} 和 from=${JSON.stringify(acc.email)}`,
+        requiredParams: ["accountId", "from", "to", "subject", "body"],
+      };
+    });
 }
 
 function requireMailSender(accounts: MailAccountConfig[], id: unknown): MailAccountConfig {

@@ -1,28 +1,28 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Compass,
   FolderInput,
-  FolderOpen,
+  Inbox,
+  MoreHorizontal,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Wand2,
 } from "lucide-react";
-import type {
-  LoomDocFullRecord,
-  LoomDocRole,
-  LoomExternalSourceConfig,
-  LoomRuleStrength,
-  ProjectRecord,
-  VeloomApi,
-} from "../../../shared/src/Types.js";
-import { LOOM_MAX_DOC_CHARS } from "../../../shared/src/Types.js";
-import { LoomStarMapCanvas } from "./LoomStarMapCanvas.js";
 import {
-  LoomWorkbenchV2SituationPanel,
-  type LoomExternalSourceCandidate,
-} from "./LoomWorkbenchV2SituationPanel.js";
+  GLOBAL_LOOM_ID,
+  LOOM_MAX_DOC_CHARS,
+  type LoomDocFullRecord,
+  type LoomDocRole,
+  type LoomExternalSourceConfig,
+  type LoomRuleStrength,
+  type ProjectRecord,
+  type VeloomApi,
+} from "../../../shared/src/Types.js";
+import { LoomConfigModal, type LoomConfigSectionId } from "./LoomConfigModal.js";
+import type { LoomSourcePluginCandidate } from "./LoomConfigSourcesSection.js";
+import { LoomStarMapCanvas } from "./LoomStarMapCanvas.js";
 import { LoomWorkbenchV2DocDetail } from "./LoomWorkbenchV2DocDetail.js";
 
 export type LoomSubView = "graph" | "situation" | "docs";
@@ -59,7 +59,7 @@ function formatDate(iso: string | null | undefined): string {
 }
 
 // ---------------------------------------------------------------------------
-// Single-Space Left Sidebar (rendered in .vl-context-track when navTab === "loom")
+// Global Personal Loom Left Sidebar (rendered in .vl-context-track when navTab === "loom")
 // ---------------------------------------------------------------------------
 
 export interface LoomSidebarV2Props {
@@ -73,7 +73,6 @@ export interface LoomSidebarV2Props {
 }
 
 export function LoomSidebarV2({
-  project,
   snapshot,
   subView,
   selectedDocId,
@@ -89,22 +88,27 @@ export function LoomSidebarV2({
     return docs.filter((d) => d.role === roleFilter);
   }, [snapshot?.docs, roleFilter]);
 
+  const optedWorkspaceCount = useMemo(
+    () => (snapshot?.externalSources ?? []).filter((s) => s.sourceType === "workspace" && s.enabled).length,
+    [snapshot?.externalSources]
+  );
+
   return (
     <div className="lv2-sidebar">
       <header className="lv2-sidebar-header">
         <div className="lv2-sidebar-title-group">
           <div className="lv2-sidebar-title">
-            <span>空间脉络</span>
+            <span>个人脉络</span>
           </div>
-          <span className="lv2-sidebar-sub" title={project?.path ?? ""}>
-            {project ? project.name : "未选择项目空间"}
+          <span className="lv2-sidebar-sub">
+            {optedWorkspaceCount > 0 ? `已纳入 ${optedWorkspaceCount} 个工作区` : "完整个人知识与事件星图"}
           </span>
         </div>
         <button
           type="button"
           className="vl-icon-button"
-          title="刷新空间脉络"
-          disabled={!project || loading}
+          title="刷新脉络"
+          disabled={loading}
           onClick={onRefresh}
         >
           <RefreshCw size={14} className={loading ? "spin" : undefined} />
@@ -138,7 +142,7 @@ export function LoomSidebarV2({
       <div className="lv2-list" role="listbox" aria-label="脉络文档列表">
         {filteredDocs.length === 0 ? (
           <div style={{ padding: "18px 8px", textAlign: "center", fontSize: 12, color: "var(--vl-muted)" }}>
-            {project ? "当前分类暂无已沉淀文档。" : "请先打开一个项目空间。"}
+            当前分类暂无已沉淀文档。
           </div>
         ) : (
           filteredDocs.map((doc) => {
@@ -166,7 +170,7 @@ export function LoomSidebarV2({
 }
 
 // ---------------------------------------------------------------------------
-// Main Loom Calibration Workbench (rendered in .vl-main when navTab === "loom")
+// Main Global Loom Workbench (rendered in .vl-main when navTab === "loom")
 // ---------------------------------------------------------------------------
 
 export interface LoomWorkbenchV2ViewProps {
@@ -182,6 +186,7 @@ export interface LoomWorkbenchV2ViewProps {
   cycleFeedback?: { tone: "info" | "error"; text: string } | null;
   onClearCycleFeedback?: () => void;
   onPickProject: () => void;
+  onOpenPlugins?: () => void;
   onSubViewChange: (view: LoomSubView) => void;
   onStarMapModeChange: (mode: "panorama" | "focus", coreId?: string | null) => void;
   onSelectDoc: (docId: string | null, anchorId?: string | null) => void;
@@ -205,6 +210,7 @@ export function LoomWorkbenchV2View({
   cycleFeedback,
   onClearCycleFeedback,
   onPickProject,
+  onOpenPlugins,
   onSubViewChange,
   onStarMapModeChange,
   onSelectDoc,
@@ -218,6 +224,12 @@ export function LoomWorkbenchV2View({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Centered dual-pane Config Modal state + overflow menu
+  const [configOpen, setConfigOpen] = useState(false);
+  const [configInitialSection, setConfigInitialSection] = useState<LoomConfigSectionId>("identity");
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+
   // Self Anchor form state
   const [ownerName, setOwnerName] = useState("");
   const [ownerPrincipal, setOwnerPrincipal] = useState("");
@@ -226,18 +238,12 @@ export function LoomWorkbenchV2View({
   const [selfGoal, setSelfGoal] = useState("");
   const [selfBias, setSelfBias] = useState("");
 
-  // New human rule form state
-  const [showAddRule, setShowAddRule] = useState(false);
+  // Quick human rule state
   const [ruleStrength, setRuleStrength] = useState<LoomRuleStrength>("hard");
   const [ruleAudience, setRuleAudience] = useState("all");
   const [ruleChannel, setRuleChannel] = useState("all");
   const [ruleDocKind, setRuleDocKind] = useState("all");
   const [ruleStatement, setRuleStatement] = useState("");
-
-  // External source local edits keyed by sourceId
-  const [sourceDrafts, setSourceDrafts] = useState<
-    Record<string, { enabled: boolean; scopeInstruction: string }>
-  >({});
 
   // Pure Doc editor state
   const [activeDoc, setActiveDoc] = useState<LoomDocFullRecord | null>(null);
@@ -248,7 +254,34 @@ export function LoomWorkbenchV2View({
   const [showLensDrawer, setShowLensDrawer] = useState(false);
   const [docDeleteConfirmOpen, setDocDeleteConfirmOpen] = useState(false);
 
-  // Sync Self Anchor & external source drafts from snapshot
+  // Redirect legacy subView === "situation" jumps directly into the centered Config Modal ("sources")
+  useEffect(() => {
+    if (subView === "situation") {
+      setConfigInitialSection("sources");
+      setConfigOpen(true);
+      onSubViewChange("graph");
+    }
+  }, [subView, onSubViewChange]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [moreMenuOpen]);
+
+  // Sync Self Anchor from snapshot
   useEffect(() => {
     const sa = snapshot?.selfAnchor;
     setOwnerName(sa?.ownerName ?? "");
@@ -257,17 +290,11 @@ export function LoomWorkbenchV2View({
     setSelfRole(sa?.role ?? "");
     setSelfGoal(sa?.goal ?? "");
     setSelfBias(sa?.bias ?? "");
-
-    const nextDrafts: Record<string, { enabled: boolean; scopeInstruction: string }> = {};
-    for (const s of snapshot?.externalSources ?? []) {
-      nextDrafts[s.sourceId] = { enabled: s.enabled, scopeInstruction: s.scopeInstruction };
-    }
-    setSourceDrafts(nextDrafts);
-  }, [snapshot?.selfAnchor, snapshot?.externalSources]);
+  }, [snapshot?.selfAnchor]);
 
   // Load selected pure document
   const loadDoc = useCallback(async () => {
-    if (!project || !selectedDocId) {
+    if (!selectedDocId) {
       setActiveDoc(null);
       setDocTitleBuf("");
       setDocBodyBuf("");
@@ -275,7 +302,7 @@ export function LoomWorkbenchV2View({
       return;
     }
     try {
-      const full = await window.veloom.loom2.readDoc(project.id, selectedDocId, "full");
+      const full = await window.veloom.loom2.readDoc(GLOBAL_LOOM_ID, selectedDocId, "full");
       setActiveDoc(full);
       setDocTitleBuf(full?.index.title ?? "");
       setDocBodyBuf(full?.body ?? "");
@@ -286,7 +313,7 @@ export function LoomWorkbenchV2View({
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     }
-  }, [project?.id, selectedDocId, highlightedAnchorId]);
+  }, [selectedDocId, highlightedAnchorId]);
 
   useEffect(() => {
     if (subView === "docs") {
@@ -294,20 +321,21 @@ export function LoomWorkbenchV2View({
     }
   }, [subView, loadDoc, refreshSignal]);
 
-  const externalSourceCandidates = useMemo(() => {
+  const pluginCandidates = useMemo(() => {
     if (!snapshot) return [];
     const existingById = new Map<string, LoomExternalSourceConfig>();
     for (const s of snapshot.externalSources) existingById.set(s.sourceId, s);
 
-    const list: LoomExternalSourceCandidate[] = [];
-
+    const list: LoomSourcePluginCandidate[] = [];
     for (const p of snapshot.availablePlugins) {
-      const sourceId = `plugin:${p.pluginId}`;
+      const sourceId = p.sourceType === "builtin" ? `builtin:${p.pluginId}` : `plugin:${p.pluginId}`;
       list.push({
         sourceId,
         pluginId: p.pluginId,
         displayName: p.displayName,
         sourceType: p.sourceType,
+        bundled: p.bundled,
+        builtinConnector: p.builtinConnector ?? null,
         saved: existingById.get(sourceId) ?? null,
       });
     }
@@ -324,21 +352,6 @@ export function LoomWorkbenchV2View({
     return list;
   }, [snapshot]);
 
-  if (!project) {
-    return (
-      <div className="lv2-page">
-        <div className="lv2-empty-stage">
-          <FolderOpen size={28} />
-          <h3>请先打开一个项目空间</h3>
-          <p>每个项目空间拥有独立、互不污染的专属脉络与文档。</p>
-          <button type="button" className="lv2-btn primary" onClick={onPickProject}>
-            打开项目文件夹
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   const withBusy = async (fn: () => Promise<void>) => {
     setBusy(true);
     setError(null);
@@ -352,14 +365,14 @@ export function LoomWorkbenchV2View({
     }
   };
 
-  const handleSaveSelf = (e: React.FormEvent) => {
+  const handleSaveSelf = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ownerName.trim() || !ownerPrincipal.trim()) {
-      setError("请填写你的姓名与身份标识（用于识别哪些决定与发言属于你本人）。");
+      setError("请填写你的姓名与身份标识（用于区分哪些决定与发言属于你本人）。");
       return;
     }
-    void withBusy(async () => {
-      await window.veloom.loom2.setSelfAnchor(project.id, {
+    await withBusy(async () => {
+      await window.veloom.loom2.setSelfAnchor(GLOBAL_LOOM_ID, {
         ownerName: ownerName.trim(),
         ownerPrincipal: ownerPrincipal.trim(),
         ownerAliases: ownerAliases
@@ -370,18 +383,18 @@ export function LoomWorkbenchV2View({
         goal: selfGoal.trim(),
         bias: selfBias.trim(),
       });
-      setNotice("本空间自我定位已保存，后续推演与草稿都会据此对齐你的角色与立场。");
+      setNotice("个人身份定位已保存。");
     });
   };
 
-  const handleCreateHumanRule = (e: React.FormEvent) => {
+  const handleCreateHumanRule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ruleStatement.trim()) {
       setError("请填写规则内容。");
       return;
     }
-    void withBusy(async () => {
-      await window.veloom.loom2.setHumanRule(project.id, {
+    await withBusy(async () => {
+      await window.veloom.loom2.setHumanRule(GLOBAL_LOOM_ID, {
         strength: ruleStrength,
         audience: ruleAudience.trim() || "all",
         channel: ruleChannel.trim() || "all",
@@ -390,28 +403,13 @@ export function LoomWorkbenchV2View({
         enabled: true,
       });
       setRuleStatement("");
-      setShowAddRule(false);
-      setNotice("亲定规则已写入（受不可改写硬保护，AI 任何阶段都不得擅自篡改）。");
+      setNotice("亲定规则已写入（受不可改写硬保护）。");
     });
   };
 
-  const handleSaveExternalSource = (candidate: (typeof externalSourceCandidates)[number]) => {
-    const draft = sourceDrafts[candidate.sourceId] ?? {
-      enabled: candidate.saved?.enabled ?? false,
-      scopeInstruction: candidate.saved?.scopeInstruction ?? "",
-    };
-    void withBusy(async () => {
-      await window.veloom.loom2.upsertExternalSource(project.id, {
-        sourceId: candidate.sourceId,
-        pluginId: candidate.pluginId,
-        displayName: candidate.displayName,
-        sourceType: candidate.sourceType,
-        enabled: draft.enabled,
-        scopeInstruction: draft.scopeInstruction.trim(),
-        allowedReadTools: candidate.saved?.allowedReadTools ?? [],
-        enhancedCollectorId: candidate.saved?.enhancedCollectorId ?? null,
-      });
-      setNotice(`已更新外部只读输入源「${candidate.displayName}」。`);
+  const handleSaveSource = async (input: Omit<LoomExternalSourceConfig, "projectId" | "updatedAt">) => {
+    await withBusy(async () => {
+      await window.veloom.loom2.upsertExternalSource(GLOBAL_LOOM_ID, input);
     });
   };
 
@@ -423,7 +421,7 @@ export function LoomWorkbenchV2View({
     }
     void withBusy(async () => {
       const res = await window.veloom.loom2.humanEditDoc(
-        project.id,
+        GLOBAL_LOOM_ID,
         activeDoc.index.docId,
         docBodyBuf,
         docTitleBuf.trim() || activeDoc.index.title
@@ -443,7 +441,7 @@ export function LoomWorkbenchV2View({
     if (!activeDoc) return;
     const deletingId = activeDoc.index.docId;
     void withBusy(async () => {
-      const res = await window.veloom.loom2.deleteDoc(project.id, deletingId);
+      const res = await window.veloom.loom2.deleteDoc(GLOBAL_LOOM_ID, deletingId);
       setDocDeleteConfirmOpen(false);
       setActiveDoc(null);
       onSelectDoc(null, null);
@@ -455,17 +453,15 @@ export function LoomWorkbenchV2View({
   };
 
   const handleMigrateLegacy = async () => {
+    setMoreMenuOpen(false);
     try {
       const picked = await window.veloom.files.pickExternalPaths();
       if (!picked.length) return;
       await withBusy(async () => {
-        const res = (await window.veloom.loom2.migrateLegacy(project.id, picked[0])) as {
+        const res = (await window.veloom.loom2.migrateLegacy(GLOBAL_LOOM_ID, picked[0])) as {
           importedCount?: number;
-          skippedCount?: number;
         };
-        setNotice(
-          `旧脉络目录迁移完成：导入 ${res.importedCount ?? 0} 篇文档（已自动剥离机器元信息头并归入五类角色）。`
-        );
+        setNotice(`旧脉络目录迁移完成：导入 ${res.importedCount ?? 0} 篇文档。`);
       });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -474,67 +470,101 @@ export function LoomWorkbenchV2View({
 
   const humanRules = (snapshot?.rules ?? []).filter((r) => r.origin === "human_authored");
   const aiRules = (snapshot?.rules ?? []).filter((r) => r.origin === "ai_learned");
+  const activeView = subView === "docs" && activeDoc ? "docs" : "graph";
 
   return (
     <div className="lv2-page">
-      {/* Unified Space-style Capsule Toolbar */}
-      <div className="vl-catalog-toolbar" role="toolbar" aria-label="空间脉络">
+      {/* Focused Minimal Top Toolbar */}
+      <div className="vl-catalog-toolbar" role="toolbar" aria-label="个人脉络">
         <div className="vl-catalog-start">
-          <div className="vl-capsule-view" role="tablist" aria-label="脉络工作台视图">
-            <button
-              type="button"
-              role="tab"
-              className="vl-capsule-tab"
-              aria-selected={subView === "graph"}
-              onClick={() => onSubViewChange("graph")}
-            >
-              <Compass size={14} />
-              <span>脉络星图</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="vl-capsule-tab"
-              aria-selected={subView === "situation"}
-              onClick={() => onSubViewChange("situation")}
-            >
-              <SlidersHorizontal size={14} />
-              <span>规则与来源</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            className={`vl-capsule-pill ${activeView === "graph" ? "vl-capsule-accent" : "vl-capsule-neutral"}`}
+            onClick={() => onSubViewChange("graph")}
+          >
+            <Compass size={14} />
+            <span>脉络星图</span>
+          </button>
+          {activeView === "docs" && activeDoc && (
+            <span className="vl-loom-doc-crumb" title={activeDoc.index.title}>
+              / {activeDoc.index.title}
+            </span>
+          )}
         </div>
 
         <div className="vl-catalog-actions">
           <button
             type="button"
             className="vl-capsule-pill vl-capsule-neutral"
-            disabled={busy || runningCycle}
-            onClick={() => void handleMigrateLegacy()}
-            title="从旧版脉络目录无损导入 Markdown 笔记"
+            onClick={() => {
+              setConfigInitialSection("identity");
+              setConfigOpen(true);
+            }}
+            title="配置身份、规则、纳入的工作区文件夹、插件与收集原件"
           >
-            <FolderInput size={14} />
-            <span>导入旧脉络</span>
-          </button>
-          <button
-            type="button"
-            className="vl-capsule-pill vl-capsule-neutral"
-            disabled={busy || runningCycle}
-            onClick={() => void onRunSlowGardener()}
-            title="清理长期未活跃内容、合并重复文档，并从近期审阅记录中提炼习惯"
-          >
-            <Wand2 size={14} />
-            <span>整理归档</span>
+            <SlidersHorizontal size={14} />
+            <span>配置</span>
           </button>
           <button
             type="button"
             className="vl-capsule-pill vl-capsule-primary"
             disabled={busy || runningCycle}
             onClick={() => void onRunFastCycle()}
-            title="扫描最新对话、文件与已启用外部来源，更新脉络并生成待办"
+            title="扫描已纳入的工作区文件夹、脉络引用对话、快速收集与已启用插件源"
           >
             <Sparkles size={14} />
             <span>{runningCycle ? "正在更新…" : "立即更新"}</span>
           </button>
+          <div className="vl-loom-more-wrap" ref={moreMenuRef}>
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral vl-loom-more-btn"
+              aria-label="更多脉络维护操作"
+              aria-expanded={moreMenuOpen}
+              onClick={() => setMoreMenuOpen((v) => !v)}
+            >
+              <MoreHorizontal size={15} />
+            </button>
+            {moreMenuOpen && (
+              <div className="vl-dropdown-menu vl-loom-more-menu" role="menu">
+                <button
+                  type="button"
+                  className="vl-dropdown-item"
+                  role="menuitem"
+                  disabled={busy || runningCycle}
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    void onRunSlowGardener();
+                  }}
+                >
+                  <Wand2 size={14} />
+                  <span>整理归档</span>
+                </button>
+                <button
+                  type="button"
+                  className="vl-dropdown-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    void window.veloom.quickInbox.openWindow(GLOBAL_LOOM_ID);
+                  }}
+                >
+                  <Inbox size={14} />
+                  <span>打开快速收集浮窗</span>
+                </button>
+                <button
+                  type="button"
+                  className="vl-dropdown-item"
+                  role="menuitem"
+                  disabled={busy || runningCycle}
+                  onClick={() => void handleMigrateLegacy()}
+                >
+                  <FolderInput size={14} />
+                  <span>导入旧脉络目录…</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -567,10 +597,10 @@ export function LoomWorkbenchV2View({
         </div>
       )}
 
-      {/* Sub-view 1: Two-level Organic Star Map */}
-      {subView === "graph" && (
+      {/* Primary View: Two-level Organic Star Map */}
+      {activeView === "graph" && (
         <LoomStarMapCanvas
-          projectId={project.id}
+          projectId={GLOBAL_LOOM_ID}
           mode={starMapMode}
           focusedCoreId={focusedCoreId}
           refreshSignal={refreshSignal}
@@ -586,84 +616,13 @@ export function LoomWorkbenchV2View({
         />
       )}
 
-      {/* Sub-view 2: Self Anchor, Rules & Space Read-Only Sources */}
-      {subView === "situation" && (
-        <LoomWorkbenchV2SituationPanel
-          projectId={project.id}
-          refreshSignal={refreshSignal}
-          busy={busy}
-          ownerName={ownerName}
-          onOwnerNameChange={setOwnerName}
-          ownerPrincipal={ownerPrincipal}
-          onOwnerPrincipalChange={setOwnerPrincipal}
-          ownerAliases={ownerAliases}
-          onOwnerAliasesChange={setOwnerAliases}
-          selfRole={selfRole}
-          onSelfRoleChange={setSelfRole}
-          selfGoal={selfGoal}
-          onSelfGoalChange={setSelfGoal}
-          selfBias={selfBias}
-          onSelfBiasChange={setSelfBias}
-          onSaveSelf={handleSaveSelf}
-          showAddRule={showAddRule}
-          onShowAddRuleChange={setShowAddRule}
-          ruleStrength={ruleStrength}
-          onRuleStrengthChange={setRuleStrength}
-          ruleAudience={ruleAudience}
-          onRuleAudienceChange={setRuleAudience}
-          ruleChannel={ruleChannel}
-          onRuleChannelChange={setRuleChannel}
-          ruleDocKind={ruleDocKind}
-          onRuleDocKindChange={setRuleDocKind}
-          ruleStatement={ruleStatement}
-          onRuleStatementChange={setRuleStatement}
-          onCreateHumanRule={handleCreateHumanRule}
-          humanRules={humanRules}
-          aiRules={aiRules}
-          onToggleRule={(ruleId, enabled) =>
-            void withBusy(async () => {
-              await window.veloom.loom2.toggleRule(project.id, ruleId, enabled);
-            })
-          }
-          onPromoteAiRule={(rule) =>
-            void withBusy(async () => {
-              await window.veloom.loom2.setHumanRule(project.id, {
-                strength: rule.strength,
-                audience: rule.audience,
-                channel: rule.channel,
-                docKind: rule.docKind,
-                statement: rule.statement,
-                enabled: true,
-              });
-              setNotice("已将该条 AI 归纳经验升格为亲定规则。");
-            })
-          }
-          onSuppressRule={(ruleId) =>
-            void withBusy(async () => {
-              await window.veloom.loom2.suppressRule(project.id, ruleId);
-            })
-          }
-          externalSourceCandidates={externalSourceCandidates}
-          sourceDrafts={sourceDrafts}
-          onSourceDraftChange={(sourceId, next) =>
-            setSourceDrafts((prev) => ({
-              ...prev,
-              [sourceId]: next,
-            }))
-          }
-          onSaveExternalSource={handleSaveExternalSource}
-          feedbackLedger={snapshot?.feedbackLedger ?? []}
-          formatDate={formatDate}
-        />
-      )}
-
-      {/* Selected Doc Viewer & Editor (opened directly from left sidebar doc list or Star Map) */}
-      {subView === "docs" && activeDoc && (
+      {/* Selected Pure Doc Viewer & Editor */}
+      {activeView === "docs" && activeDoc && (
         <LoomWorkbenchV2DocDetail
           activeDoc={activeDoc}
           roleLabel={ROLE_LABEL[activeDoc.index.role]}
           lensLabel="摘要与段落锚点"
-          projectPath={project.path}
+          projectPath={project?.path ?? snapshot?.spaceDir ?? ""}
           highlightedAnchorId={highlightedAnchorId}
           busy={busy}
           docViewMode={docViewMode}
@@ -695,6 +654,73 @@ export function LoomWorkbenchV2View({
           formatDate={formatDate}
         />
       )}
+
+      {/* Centered Dual-Pane Loom Configuration Modal (matches SettingsModal aesthetic) */}
+      <LoomConfigModal
+        open={configOpen}
+        onOpenChange={setConfigOpen}
+        initialSection={configInitialSection}
+        activeWorkspaceId={project?.id ?? null}
+        refreshSignal={refreshSignal}
+        busy={busy}
+        ownerName={ownerName}
+        onOwnerNameChange={setOwnerName}
+        ownerPrincipal={ownerPrincipal}
+        onOwnerPrincipalChange={setOwnerPrincipal}
+        ownerAliases={ownerAliases}
+        onOwnerAliasesChange={setOwnerAliases}
+        selfRole={selfRole}
+        onSelfRoleChange={setSelfRole}
+        selfGoal={selfGoal}
+        onSelfGoalChange={setSelfGoal}
+        selfBias={selfBias}
+        onSelfBiasChange={setSelfBias}
+        onSaveSelf={handleSaveSelf}
+        ruleStrength={ruleStrength}
+        onRuleStrengthChange={setRuleStrength}
+        ruleAudience={ruleAudience}
+        onRuleAudienceChange={setRuleAudience}
+        ruleChannel={ruleChannel}
+        onRuleChannelChange={setRuleChannel}
+        ruleDocKind={ruleDocKind}
+        onRuleDocKindChange={setRuleDocKind}
+        ruleStatement={ruleStatement}
+        onRuleStatementChange={setRuleStatement}
+        onCreateHumanRule={handleCreateHumanRule}
+        humanRules={humanRules}
+        aiRules={aiRules}
+        onToggleRule={(ruleId, enabled) =>
+          void withBusy(async () => {
+            await window.veloom.loom2.toggleRule(GLOBAL_LOOM_ID, ruleId, enabled);
+          })
+        }
+        onPromoteAiRule={(rule) =>
+          void withBusy(async () => {
+            await window.veloom.loom2.setHumanRule(GLOBAL_LOOM_ID, {
+              strength: rule.strength,
+              audience: rule.audience,
+              channel: rule.channel,
+              docKind: rule.docKind,
+              statement: rule.statement,
+              enabled: true,
+            });
+            setNotice("已将该条归纳经验升格为亲定规则。");
+          })
+        }
+        onSuppressRule={(ruleId) =>
+          void withBusy(async () => {
+            await window.veloom.loom2.suppressRule(GLOBAL_LOOM_ID, ruleId);
+          })
+        }
+        workspaces={snapshot?.workspaces ?? []}
+        savedSources={snapshot?.externalSources ?? []}
+        pluginCandidates={pluginCandidates}
+        onSaveSource={handleSaveSource}
+        onPickProject={onPickProject}
+        onOpenPlugins={onOpenPlugins}
+        feedbackLedger={snapshot?.feedbackLedger ?? []}
+        formatDate={formatDate}
+      />
     </div>
   );
 }

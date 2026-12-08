@@ -15,10 +15,12 @@ import {
 } from "../../../packages/context-loom/src/Loom.js";
 import {
   buildAvailableDispatchChannels,
+  listExternalSources,
   LoomKernel,
   runCoalaFastCycle,
   runCoalaSlowGardener,
 } from "../../../packages/context-loom/src/Index.js";
+import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import { isMissingFile, resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import type { ScheduledTaskRecord, UsageInfo } from "../../../packages/shared/src/Types.js";
 import { createDwsReader, findDws, LEGACY_DINGTALK_PROMPT, verifyDwsProfile } from "./Dingtalk.js";
@@ -130,7 +132,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     });
     if (!runner) throw new Error(`未找到可用的模型引擎（${task.providerId}）`);
 
-    const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: project.id });
+    const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
     try {
       if (task.loom.cycleMode === "fast") {
         const [plugins, mcpServers, mailAccounts] = await Promise.all([
@@ -141,12 +143,22 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         const availableDispatchChannels = buildAvailableDispatchChannels({
           plugins,
           mcpServers,
-          extraChannels: buildNativeMailDispatchChannels(mailAccounts),
+          extraChannels: buildNativeMailDispatchChannels(mailAccounts, plugins),
         });
-        const projectSessions = rt.db
-          .listSessions(project.id)
+        const allProjects = rt.db.listProjects();
+        const optedInWorkspaces = listExternalSources(kernel)
+          .filter((s) => s.sourceType === "workspace" && s.enabled)
+          .flatMap((s) => {
+            const matched = allProjects.find((p) => `workspace:${p.id}` === s.sourceId || p.path === s.pluginId);
+            return matched
+              ? [{ projectId: matched.id, name: matched.name, path: matched.path, domainScope: s.domainScope ?? "work", scopeInstruction: s.scopeInstruction }]
+              : [];
+          });
+        const projectSessions = allProjects
+          .flatMap((p) => rt.db.listSessions(p.id))
           .filter((s) => Boolean(s.loomReferenceEnabled))
-          .slice(0, 20)
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          .slice(0, 30)
           .map((s) => ({
             sessionId: s.id,
             sessionTitle: s.title,
@@ -164,26 +176,26 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
             fetchImpl: electronFetch,
             signal,
           }),
-          listPendingQuickInboxDeltas(rt.dataDir, project.id),
+          listPendingQuickInboxDeltas(rt.dataDir, GLOBAL_LOOM_ID),
         ]);
         const report = await runCoalaFastCycle({
           kernel,
-          projectRoot: project.path,
+          workspaceSources: optedInWorkspaces,
           runner,
           chatSessions: projectSessions,
           externalPluginItems: [...externalPluginItems, ...pendingInboxItems],
           availableDispatchChannels,
-          loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(rt.dataDir, project.id, ev),
+          loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(rt.dataDir, GLOBAL_LOOM_ID, ev),
           triggerSource: "scheduled_fast",
         });
         if (pendingInboxItems.length > 0) {
           await ackPendingQuickInboxDeltas(
             rt.dataDir,
-            project.id,
+            GLOBAL_LOOM_ID,
             pendingInboxItems.map((item) => item.sourceKey)
           );
         }
-        if (!report.skippedZeroToken) notifyLoom2Updated(rt, project.id, "scheduled_fast");
+        if (!report.skippedZeroToken) notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "scheduled_fast");
         emit({
           type: "text_delta",
           sessionId: run.id,
@@ -197,7 +209,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           runner,
           allowColdEviction: true,
         });
-        notifyLoom2Updated(rt, project.id, "scheduled_slow");
+        notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "scheduled_slow");
         emit({
           type: "text_delta",
           sessionId: run.id,

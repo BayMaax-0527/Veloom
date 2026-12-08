@@ -1,14 +1,15 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Compass } from "lucide-react";
 import { canDispatchMail, isNativeMailPreview, type MailAccountConfig } from "../../../shared/src/OfficeConnectorTypes.js";
-import type {
-  LoomActionItem,
-  LoomDispatchAuditRecord,
-  LoomExecutionPlanCategory,
-  LoomExecutionPlanDeliverable,
-  ProjectRecord,
-  ProviderId,
-  ProviderInfo,
+import {
+  GLOBAL_LOOM_ID,
+  type LoomActionItem,
+  type LoomDispatchAuditRecord,
+  type LoomExecutionPlanCategory,
+  type LoomExecutionPlanDeliverable,
+  type ProjectRecord,
+  type ProviderId,
+  type ProviderInfo,
 } from "../../../shared/src/Types.js";
 import { TodoReviewHubDraftCard } from "./TodoReviewHubDraftCard.js";
 import {
@@ -24,13 +25,12 @@ import {
   TodoDecisionCard,
   TodoManualCard,
   TodoNoActionEmptyState,
-  TodoNoProjectEmptyState,
   type TodoNoticeState,
 } from "./TodoReviewHubPanels.js";
 import { TodoReviewHubPlanCard } from "./TodoReviewHubPlanCard.js";
 
 export type { TodoFilterTab } from "./TodoReviewHubHelpers.js";
-export { TodoSidebar, type TodoSidebarProps } from "./TodoSidebar.js";
+export { TodoSidebar, type TodoDomainFilter, type TodoSidebarProps } from "./TodoSidebar.js";
 
 const TODO_WORKFLOW_LABELS = {
   stageDraftRevision: "在空间查看修订",
@@ -204,17 +204,15 @@ export function TodoReviewHubView({
     );
     setSuppressStatement(`不再自动推送类似「${action.shortLabel || action.title}」的提醒`);
 
-    if (project && action.status === "unknown") {
+    if (action.status === "unknown") {
       void window.veloom.loom2
-        .getActiveUnknownAttempt(project.id, action.actionId)
+        .getActiveUnknownAttempt(project?.id ?? GLOBAL_LOOM_ID, action.actionId)
         .then((attempt) => setUnknownAttempt(attempt))
         .catch(() => setUnknownAttempt(null));
     }
   }, [project?.id, action?.actionId, action?.updatedAt, action?.status, defaultProviderId, readyProviders]);
 
-  if (!project) {
-    return <TodoNoProjectEmptyState onPickProject={onPickProject} />;
-  }
+  const targetProjectId = project?.id ?? GLOBAL_LOOM_ID;
 
   if (!action) {
     return (
@@ -253,7 +251,7 @@ export function TodoReviewHubView({
       return;
     }
     void runAction(async () => {
-      const res = await window.veloom.loom2.decideAction(project.id, {
+      const res = await window.veloom.loom2.decideAction(targetProjectId, {
         actionId: action.actionId,
         chosenOptionId: customSummary.trim() ? null : chosenOptionId || null,
         chosenSummary: summary,
@@ -270,7 +268,7 @@ export function TodoReviewHubView({
 
   const handleSaveDraft = () => {
     void runAction(async () => {
-      await window.veloom.loom2.saveDraftEdit(project.id, action.actionId, draftBuffer, isMailDraft ? mailAccountId : undefined);
+      await window.veloom.loom2.saveDraftEdit(targetProjectId, action.actionId, draftBuffer, isMailDraft ? mailAccountId : undefined);
       setDraftDirty(false);
       setNotice({ text: "草稿修改已暂存，授权校验摘要已刷新（暂存不修改脉络规则，也不会外发）。" });
     });
@@ -278,7 +276,7 @@ export function TodoReviewHubView({
 
   const handleExportDeliverable = (format: "markdown" | "docx" | "pptx") => {
     void runAction(async () => {
-      const res = await window.veloom.loom2.exportActionDeliverable(project.id, {
+      const res = await window.veloom.loom2.exportActionDeliverable(targetProjectId, {
         actionId: action.actionId,
         format,
       });
@@ -307,7 +305,7 @@ export function TodoReviewHubView({
     }
     void runAction(async () => {
       const res = await window.veloom.loom2.authorizeAndDispatch(
-        project.id,
+        targetProjectId,
         action.actionId,
         action.approvalHash!
       );
@@ -338,7 +336,7 @@ export function TodoReviewHubView({
       return;
     }
     void runAction(async () => {
-      await window.veloom.loom2.reconcileDispatch(project.id, {
+      await window.veloom.loom2.reconcileDispatch(targetProjectId, {
         attemptId: unknownAttempt.attemptId,
         resolvedStatus,
         receiptId: reconcileReceiptId.trim() || null,
@@ -355,7 +353,7 @@ export function TodoReviewHubView({
   const handleCompleteManual = () => {
     void runAction(async () => {
       const res = await window.veloom.loom2.completeActionManually(
-        project.id,
+        targetProjectId,
         action.actionId,
         completionNote.trim() || undefined
       );
@@ -369,7 +367,7 @@ export function TodoReviewHubView({
 
   const handleDismiss = () => {
     void runAction(async () => {
-      const res = await window.veloom.loom2.dismissAction(project.id, {
+      const res = await window.veloom.loom2.dismissAction(targetProjectId, {
         actionId: action.actionId,
         suppressCategory: suppressCategory
           ? {
@@ -395,7 +393,7 @@ export function TodoReviewHubView({
       return;
     }
     void runAction(async () => {
-      const res = await window.veloom.loom2.rejectActionAsWrong(project.id, {
+      const res = await window.veloom.loom2.rejectActionAsWrong(targetProjectId, {
         actionId: action.actionId,
         reason: rejectReason.trim(),
       });
@@ -410,7 +408,7 @@ export function TodoReviewHubView({
 
   const handleDelete = () => {
     void runAction(async () => {
-      await window.veloom.loom2.deleteAction(project.id, action.actionId);
+      await window.veloom.loom2.deleteAction(targetProjectId, action.actionId);
       setDeleteConfirmOpen(false);
       setNotice({ text: "已删除该条待办。" });
     });
@@ -437,7 +435,7 @@ export function TodoReviewHubView({
 
   const handleSavePlanEdit = () => {
     void runAction(async () => {
-      await window.veloom.loom2.savePlanEdit(project.id, action.actionId, getEditedPlanSpec());
+      await window.veloom.loom2.savePlanEdit(targetProjectId, action.actionId, getEditedPlanSpec());
       setPlanDirty(false);
       setNotice({ text: "执行方案修改已暂存（不会提前触发执行，也不会改动脉络规则）。" });
     });
@@ -446,7 +444,7 @@ export function TodoReviewHubView({
   const handleApproveAndRunPlan = () => {
     void runAction(async () => {
       if (planDirty) {
-        await window.veloom.loom2.savePlanEdit(project.id, action.actionId, getEditedPlanSpec());
+        await window.veloom.loom2.savePlanEdit(targetProjectId, action.actionId, getEditedPlanSpec());
         setPlanDirty(false);
       }
       const chosen = (selectedPlanProvider || defaultProviderId || readyProviders[0]?.id || undefined) as
@@ -462,7 +460,7 @@ export function TodoReviewHubView({
   const handleAcceptPlan = (withFollowUpDraft: boolean) => {
     void runAction(async () => {
       const followUpHint = (action.executionPlan ?? action.aiExecutionPlan)?.followUpHint;
-      const res = await window.veloom.loom2.acceptPlanArtifacts(project.id, {
+      const res = await window.veloom.loom2.acceptPlanArtifacts(targetProjectId, {
         actionId: action.actionId,
         note: acceptNote.trim() || undefined,
         createFollowUpDraft: withFollowUpDraft
@@ -489,7 +487,7 @@ export function TodoReviewHubView({
 
   const handleEscalateDraftToPlan = () => {
     void runAction(async () => {
-      await window.veloom.loom2.escalateDraftToPlan(project.id, { actionId: action.actionId });
+      await window.veloom.loom2.escalateDraftToPlan(targetProjectId, { actionId: action.actionId });
       setNotice({
         text: "已将该草稿升级为执行方案，原有来龙去脉与文档依据已完整保留。你可以补充产出清单与步骤后启动后台执行。",
       });
@@ -499,7 +497,7 @@ export function TodoReviewHubView({
   const handleStageDraftRevision = () => {
     void runAction(async () => {
       if (draftDirty) {
-        await window.veloom.loom2.saveDraftEdit(project.id, action.actionId, draftBuffer);
+        await window.veloom.loom2.saveDraftEdit(targetProjectId, action.actionId, draftBuffer);
         setDraftDirty(false);
       }
       await onStageDraftToRevision(action.actionId);
@@ -526,6 +524,9 @@ export function TodoReviewHubView({
           <div className="vl-capsule-pill vl-capsule-identity">
             <span className={`lv2-kind-dot kind-${action.actionKind}`} aria-hidden="true" />
             <span className="vl-capsule-title">{KIND_LABEL[action.actionKind]}</span>
+            <span className={`vl-domain-badge ${action.domainScope === "personal" ? "is-personal" : "is-work"}`}>
+              {action.domainScope === "personal" ? "个人事务" : "工作事项"}
+            </span>
             <span
               className={`vl-capsule-count ${
                 action.status === "unknown"

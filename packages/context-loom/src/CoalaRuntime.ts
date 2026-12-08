@@ -4,6 +4,7 @@ import {
   LOOM_RULE_GENERALIZE_MIN_SAMPLES,
   type LoomChatWindowMessage,
   type LoomConsolidateReport,
+  type LoomDomainScope,
   type LoomPhase,
   type LoomSenseDeltaItem,
   type LoomSourceCheckpoint,
@@ -106,14 +107,16 @@ export function assembleDistillWorkingMemory(params: {
     "3. 若来源为项目空间衍生文件，只提炼摘要/核心结论并引用原件，严禁整篇原文照搬进脉络。",
     "4. 本阶段严禁生成待办或草稿（loom_submit_action 已物理禁用），严禁混入其他来源强行跨源牵线。",
     "5. 严守「收到邀请/请求 ≠ 本人已同意/已参加」推理卫生；对邮件、会议日程与会议纪要切片，务必显式提炼明确负责人、截止时间（DDL）、关键承诺与待确认风险并落入对应 matter/entity 文档；若更新撞上用户手改过的段落（≤3次），系统会保留原修订并返回冲突提示，供 Stage 2 如实注明。",
+    "6. 完整记录用户的个人与工作全景上下文，但务必忠实标注该证据属于「工作 (work)」还是「个人 (personal)」域，便于 Stage 2 严格隔离待办与草稿。",
   ].join("\n");
 
+  const deltaDomain = delta.metadata?.domainScope === "personal" ? "个人 (personal)" : delta.metadata?.domainScope === "work" ? "工作 (work)" : "自动判断";
   const workingMemoryPrompt = [
     formatOwnerBlock(kernel),
     "",
     `[当前单源增量 · isolationKey=${delta.isolationKey}]`,
     `- evidenceVersionId: ${evidenceVersionId}`,
-    `- 来源类型: ${delta.sourceKind} | 位置: ${delta.sourceLocator} | 事件时间: ${delta.eventAt}`,
+    `- 来源类型: ${delta.sourceKind} | 归属域: ${deltaDomain} | 位置: ${delta.sourceLocator} | 事件时间: ${delta.eventAt}`,
     `- 发起方: ${delta.actorPrincipal ?? "未知"} | 是否本人动作: ${delta.isOwnerAction ? "是" : "否"}`,
     "--- 原件切片 ---",
     delta.excerpt.slice(0, 4_500),
@@ -158,7 +161,8 @@ export function assembleReasonWorkingMemory(params: {
     "   - 轻量单步纯文本/结构化动作（群消息/邮件回复、单条外部待办/日程、单篇简短 Markdown 新建、或对已有文档的局部精确修订 patch_file）→ 用 draft 直接给成品；",
     "   - 项目代码改动、办公文件（PPT/Word/Excel/PDF）、图片/视觉素材、涉及 ≥2 个文件联动、或高成本长篇整篇创作/完整方案汇报 → 必须用 plan 先提交结构化 executionPlan（分类/产物清单/分步计划/验收标准），绝不硬塞进纯文本 draft。",
     "5. 若某推演与用户过往手改文档段落冲突（≤3次），**不要为此单发多余冲突提醒卡**，照常做推断并在 reasoningView 中明确注明冲突。",
-    "6. 本阶段仅开放只读检索与 loom_submit_action（写文档已物理禁用，且零直接外部发送权限）。",
+    "6. **工作与个人事务严格隔离铁则**：脉络汇总完整的个人与工作上下文，但提交任何行动卡（loom_submit_action）时，必须显式标注 `domainScope: 'work' | 'personal'`；工作草稿/方案严禁引用或混入个人私事证据、严禁选用个人外发账号，个人草稿/方案严禁混入工作机密或工作外发通道，必须拆分为独立行动卡。",
+    "7. 本阶段仅开放只读检索与 loom_submit_action（写文档已物理禁用，且零直接外部发送权限）。",
   ].join("\n");
 
   const workingMemoryPrompt = [
@@ -226,9 +230,19 @@ export function assembleReasonWorkingMemory(params: {
 // Two-Stage CoALA Fast Cycle State Machine
 // ---------------------------------------------------------------------------
 
+export interface FastCycleWorkspaceSource {
+  projectId: string;
+  name: string;
+  path: string;
+  domainScope: LoomDomainScope;
+  scopeInstruction?: string;
+}
+
 export interface FastCycleInput {
   kernel: LoomKernel;
-  projectRoot: string;
+  projectRoot?: string;
+  /** Opted-in workspace folders to scan incrementally into the unified personal Loom. */
+  workspaceSources?: FastCycleWorkspaceSource[];
   runner: LoomPhaseRunner;
   /** Optional chat sessions to scan (all active sessions for scheduled, or 1 session for post-chat). */
   chatSessions?: Array<{
@@ -283,7 +297,38 @@ export async function runCoalaFastCycle(input: FastCycleInput): Promise<FastCycl
       if (found.delta) units.push({ delta: found.delta, checkpoint });
       else cursorOnly.push(checkpoint);
     }
-    if (input.triggerSource === "scheduled_fast" || derivativePaths.size) {
+    if (input.workspaceSources !== undefined) {
+      if (input.triggerSource === "scheduled_fast") {
+        for (const ws of input.workspaceSources) {
+          const files = await collectWorkspaceFileDeltas(kernel, ws.path, {
+            workspaceId: ws.projectId,
+            workspaceName: ws.name,
+            domainScope: ws.domainScope,
+            scopeInstruction: ws.scopeInstruction,
+          });
+          for (const file of files) {
+            units.push({
+              delta: file.delta,
+              checkpoint: { sourceKey: file.sourceKey, cursorValue: file.nextCursorValue, contentHash: file.contentHash },
+            });
+          }
+        }
+      } else if (derivativePaths.size && input.projectRoot) {
+        const matchedWs = input.workspaceSources.find((ws) => ws.path === input.projectRoot);
+        const files = await collectWorkspaceFileDeltas(kernel, input.projectRoot, {
+          onlyRelativePaths: [...derivativePaths],
+          workspaceId: matchedWs?.projectId,
+          workspaceName: matchedWs?.name,
+          domainScope: matchedWs?.domainScope,
+        });
+        for (const file of files) {
+          units.push({
+            delta: file.delta,
+            checkpoint: { sourceKey: file.sourceKey, cursorValue: file.nextCursorValue, contentHash: file.contentHash },
+          });
+        }
+      }
+    } else if ((input.triggerSource === "scheduled_fast" || derivativePaths.size) && input.projectRoot) {
       const files = await collectWorkspaceFileDeltas(kernel, input.projectRoot, {
         onlyRelativePaths: input.triggerSource === "post_chat" ? [...derivativePaths] : undefined,
       });

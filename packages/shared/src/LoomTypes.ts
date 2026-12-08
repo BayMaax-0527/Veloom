@@ -12,6 +12,12 @@
 // Capacity & Guardrail Constants
 // ---------------------------------------------------------------------------
 
+export const GLOBAL_LOOM_ID = "default";
+
+export type LoomDomainScope = "work" | "personal";
+
+export type LoomExternalSourceType = "mcp" | "cli" | "workspace" | "builtin";
+
 export const LOOM_MAX_DOCS = 100;
 export const LOOM_MAX_DOC_CHARS = 20_000;
 export const LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD = 3;
@@ -389,6 +395,7 @@ export interface LoomActionItem {
   actionId: string;
   projectId: string;
   actionKind: LoomActionKind;
+  domainScope: LoomDomainScope;
   status: LoomActionStatus;
   title: string;
   shortLabel: string;
@@ -443,14 +450,16 @@ export interface LoomIngestCursor {
   updatedAt: string;
 }
 
-/** Per-space external read-only plugin source configuration. */
+/** Loom read-only source configuration (external plugins, MCP servers, opted-in workspace folders, or built-in plugins). */
 export interface LoomExternalSourceConfig {
   sourceId: string;
   projectId: string;
   pluginId: string;
   displayName: string;
-  sourceType: "mcp" | "cli";
+  sourceType: LoomExternalSourceType;
   enabled: boolean;
+  /** Work vs Personal isolation scope for items ingested from this source. */
+  domainScope?: LoomDomainScope;
   /** User's plain-language read-only inspection scope. */
   scopeInstruction: string;
   /** Read-only tool/action names permitted during inspection (write tools strictly excluded). */
@@ -655,6 +664,8 @@ export interface LoomProposeRuleInput {
 
 export interface LoomSubmitActionInput {
   actionKind: LoomActionKind;
+  /** Work vs Personal isolation domain for this action/draft/plan. */
+  domainScope?: LoomDomainScope;
   title: string;
   shortLabel?: string;
   ownerPrincipal: string;

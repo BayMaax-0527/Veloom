@@ -362,7 +362,7 @@ const api: VeloomApi = {
     scanTodos: (loomId?: string) => ipcRenderer.invoke("veloom:loom:scanTodos", loomId),
   },
   loom2: {
-    getWorkspaceState: (projectId: string) => ipcRenderer.invoke("veloom:loom2:getWorkspaceState", projectId),
+    getWorkspaceState: (projectId?: string) => ipcRenderer.invoke("veloom:loom2:getWorkspaceState", projectId),
     projectStarMap: (projectId: string, mode: "panorama" | "focus", focusedCoreId?: string | null, includeComets = true) =>
       ipcRenderer.invoke("veloom:loom2:projectStarMap", projectId, mode, focusedCoreId ?? null, includeComets),
     setSelfAnchor: (projectId: string, input) => ipcRenderer.invoke("veloom:loom2:setSelfAnchor", projectId, input),
@@ -441,7 +441,7 @@ const api: VeloomApi = {
       return paths;
     },
     submit: (input) => ipcRenderer.invoke("veloom:quickInbox:submit", input),
-    listDays: (projectId: string) => ipcRenderer.invoke("veloom:quickInbox:listDays", projectId),
+    listDays: (projectId?: string) => ipcRenderer.invoke("veloom:quickInbox:listDays", projectId),
     readDay: (projectId: string, date: string) => ipcRenderer.invoke("veloom:quickInbox:readDay", projectId, date),
     revealLocalPath: (projectId: string, targetPath: string, date?: string) =>
       ipcRenderer.invoke("veloom:quickInbox:revealLocalPath", projectId, targetPath, date),

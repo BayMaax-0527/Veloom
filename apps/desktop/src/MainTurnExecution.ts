@@ -6,6 +6,7 @@ import {
   runApiTurn,
 } from "../../../packages/acp-gateway/src/Index.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
+import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import { applyStreamEventToBlocks, extractLegacySummaryFromBlocks } from "../../../packages/shared/src/Timeline.js";
 import type {
   MessageRecord,
@@ -183,7 +184,7 @@ async function executeReservedChatTurn(
         projectRoot: project.path,
         projectName: project.name,
         canvasFile: projectCanvasFile(rt.canvasRuntimeDir, project.path),
-        loomKernel: sessionLoomRef ? { dataRoot: rt.dataDir, projectId: project.id, phase: "chat_read" } : undefined,
+        loomKernel: sessionLoomRef ? { dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID, phase: "chat_read" } : undefined,
         draftsDir: rt.draftsDir,
         authorize: (permission, connectorSignal) => requestDirectPermission(rt, sessionId, permission, connectorSignal),
         skills: skillContext.skills,

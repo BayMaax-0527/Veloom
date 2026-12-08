@@ -28,10 +28,13 @@ export async function buildQuickInboxWindowContext(
     (rt.activeProjectId && projects.some((p) => p.id === rt.activeProjectId) ? rt.activeProjectId : null) ??
     projects[0]?.id ??
     null;
+  const activeWorkspace = projects.find((p) => p.id === activeProjectId) ?? null;
   const engine = await resolveActiveInboxEngine(rt, activeProjectId).catch(() => null);
   return {
     projects,
     activeProjectId,
+    activeWorkspaceName: activeWorkspace?.name ?? null,
+    activeWorkspacePath: activeWorkspace?.path ?? null,
     activeEngineLabel: engine?.label ?? null,
     theme: resolveEffectiveTheme(rt),
   };

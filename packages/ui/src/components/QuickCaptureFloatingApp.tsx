@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   File as FileIcon,
   FolderInput,
@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import type {
+  LoomDomainScope,
   QuickInboxImageInput,
   QuickInboxWindowContext,
 } from "../../../shared/src/Types.js";
@@ -19,7 +20,7 @@ interface StagedFile {
   id: string;
   path: string;
   name: string;
-  inProject: boolean;
+  inWorkspace: boolean;
   copyToProject: boolean;
 }
 
@@ -32,7 +33,7 @@ function fileBaseName(filePath: string): string {
   return parts[parts.length - 1] || filePath;
 }
 
-function isPathInsideProject(filePath: string, projectPath: string | undefined): boolean {
+function isPathInsideProject(filePath: string, projectPath: string | null | undefined): boolean {
   if (!projectPath) return false;
   const normFile = filePath.replace(/\\/g, "/");
   const normRoot = projectPath.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -43,10 +44,12 @@ export function QuickCaptureFloatingApp() {
   const [ctx, setCtx] = useState<QuickInboxWindowContext>({
     projects: [],
     activeProjectId: null,
+    activeWorkspaceName: null,
+    activeWorkspacePath: null,
     activeEngineLabel: null,
     theme: "light",
   });
-  const [selectedProjectId, setSelectedProjectId] = useState<string>("");
+  const [domainScope, setDomainScope] = useState<LoomDomainScope>("work");
   const [text, setText] = useState("");
   const [images, setImages] = useState<StagedImage[]>([]);
   const [files, setFiles] = useState<StagedFile[]>([]);
@@ -73,10 +76,6 @@ export function QuickCaptureFloatingApp() {
   useEffect(() => {
     const applyContext = (next: QuickInboxWindowContext) => {
       setCtx(next);
-      setSelectedProjectId((prev) => {
-        if (prev && next.projects.some((p) => p.id === prev)) return prev;
-        return next.activeProjectId || next.projects[0]?.id || "";
-      });
       setError(null);
       requestAnimationFrame(() => textareaRef.current?.focus());
     };
@@ -86,21 +85,17 @@ export function QuickCaptureFloatingApp() {
     return off;
   }, []);
 
-  const activeProject = useMemo(
-    () => ctx.projects.find((p) => p.id === selectedProjectId) ?? ctx.projects[0] ?? null,
-    [ctx.projects, selectedProjectId]
-  );
+  const activeWorkspacePath = ctx.activeWorkspacePath ?? ctx.projects.find((p) => p.id === ctx.activeProjectId)?.path ?? null;
+  const activeWorkspaceName = ctx.activeWorkspaceName ?? ctx.projects.find((p) => p.id === ctx.activeProjectId)?.name ?? null;
 
-  // Re-evaluate inProject status if the user switches target space
   useEffect(() => {
-    if (!activeProject) return;
     setFiles((prev) =>
       prev.map((item) => {
-        const inProject = isPathInsideProject(item.path, activeProject.path);
-        return { ...item, inProject, copyToProject: inProject ? false : item.copyToProject };
+        const inWorkspace = isPathInsideProject(item.path, activeWorkspacePath);
+        return { ...item, inWorkspace, copyToProject: inWorkspace ? false : item.copyToProject };
       })
     );
-  }, [activeProject]);
+  }, [activeWorkspacePath]);
 
   // Keep independent Electron window height synced cleanly to the card content
   useLayoutEffect(() => {
@@ -138,12 +133,12 @@ export function QuickCaptureFloatingApp() {
       for (const p of hostPaths) {
         if (!p || existing.has(p)) continue;
         existing.add(p);
-        const inProject = isPathInsideProject(p, activeProject?.path);
+        const inWorkspace = isPathInsideProject(p, activeWorkspacePath);
         added.push({
           id: crypto.randomUUID(),
           path: p,
           name: fileBaseName(p),
-          inProject,
+          inWorkspace,
           copyToProject: false,
         });
       }
@@ -197,10 +192,6 @@ export function QuickCaptureFloatingApp() {
   }
 
   async function handleSubmit() {
-    if (!activeProject) {
-      setError("请先在 Veloom 主窗口打开一个项目空间");
-      return;
-    }
     if (!text.trim() && images.length === 0 && files.length === 0) {
       setError("输入文字、粘贴截图或拖入本地文件后即可投入");
       return;
@@ -209,12 +200,13 @@ export function QuickCaptureFloatingApp() {
     setError(null);
     try {
       const res = await window.veloom.quickInbox.submit({
-        projectId: activeProject.id,
+        projectId: ctx.activeProjectId ?? undefined,
+        domainScope,
         text: text.trim() || undefined,
         images: images.map(({ fileName, mimeType, dataBase64 }) => ({ fileName, mimeType, dataBase64 })),
-        files: files.map(({ path, copyToProject, inProject }) => ({
+        files: files.map(({ path, copyToProject, inWorkspace }) => ({
           path,
-          copyToProject: inProject ? false : copyToProject,
+          copyToProject: inWorkspace ? false : copyToProject,
         })),
       });
       if (!res.ok) {
@@ -233,15 +225,7 @@ export function QuickCaptureFloatingApp() {
     }
   }
 
-  function handleChangeProject(nextProjectId: string) {
-    setSelectedProjectId(nextProjectId);
-    void window.veloom.quickInbox
-      .getContext(nextProjectId)
-      .then((next) => setCtx((prev) => ({ ...prev, activeEngineLabel: next.activeEngineLabel })))
-      .catch(() => {});
-  }
-
-  const canSubmit = Boolean(activeProject && (text.trim() || images.length > 0 || files.length > 0) && !submitting);
+  const canSubmit = Boolean((text.trim() || images.length > 0 || files.length > 0) && !submitting);
 
   return (
     <div
@@ -262,24 +246,24 @@ export function QuickCaptureFloatingApp() {
             <span className="vl-float-mark" aria-hidden="true">
               <Sparkles size={13} />
             </span>
-            {ctx.projects.length > 0 ? (
-              <select
-                className="vl-float-space-select"
-                aria-label="选择目标脉络空间"
-                value={activeProject?.id ?? ""}
-                onChange={(e) => handleChangeProject(e.target.value)}
+            <div className="vl-float-domain-toggle" role="group" aria-label="归属域隔离">
+              <button
+                type="button"
+                className={domainScope === "work" ? "is-active" : undefined}
+                onClick={() => setDomainScope("work")}
               >
-                {ctx.projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span className="vl-float-space-empty">未选择项目空间</span>
-            )}
+                工作
+              </button>
+              <button
+                type="button"
+                className={domainScope === "personal" ? "is-active" : undefined}
+                onClick={() => setDomainScope("personal")}
+              >
+                个人
+              </button>
+            </div>
             <span className="vl-float-engine-pill">
-              {ctx.activeEngineLabel ? `后台脉络 · ${ctx.activeEngineLabel}` : "暂存本地 · 待引擎就绪"}
+              {ctx.activeEngineLabel ? `后台脉络 · ${ctx.activeEngineLabel}` : "暂存本机 · 待引擎就绪"}
             </span>
           </div>
 
@@ -343,19 +327,22 @@ export function QuickCaptureFloatingApp() {
                 <span className="vl-float-chip-name" title={file.path}>
                   {file.name}
                 </span>
-                {file.inProject ? (
+                {file.inWorkspace ? (
                   <span className="vl-float-chip-tag">
                     <FolderOpen size={11} />
-                    项目内原件
+                    工作区内原件
                   </span>
                 ) : (
                   <button
                     type="button"
                     className={`vl-float-disposition-btn${file.copyToProject ? " is-copy" : ""}`}
+                    disabled={!activeWorkspacePath}
                     title={
-                      file.copyToProject
-                        ? "已开启：将复制一份到项目目录，点击切换回「留在原地」"
-                        : "默认留在原地不拷贝，点击切换为「复制入项目」"
+                      !activeWorkspacePath
+                        ? "当前未打开工作区，文件将留在原地"
+                        : file.copyToProject
+                          ? `已开启：将复制一份到「${activeWorkspaceName}」，点击切换回「留在原地」`
+                          : `默认留在原地不拷贝，点击切换为「复制入 ${activeWorkspaceName ?? "工作区"}」`
                     }
                     onClick={() =>
                       setFiles((prev) =>
@@ -366,7 +353,7 @@ export function QuickCaptureFloatingApp() {
                     }
                   >
                     <FolderInput size={11} />
-                    <span>{file.copyToProject ? "复制入项目" : "留在原地"}</span>
+                    <span>{file.copyToProject ? `复制入 ${activeWorkspaceName ?? "工作区"}` : "留在原地"}</span>
                   </button>
                 )}
                 <button
@@ -399,7 +386,7 @@ export function QuickCaptureFloatingApp() {
               <Paperclip size={13} />
               <span>添加本地文件</span>
             </button>
-            <span className="vl-float-hint">原件按天留在本地，不写入项目目录</span>
+            <span className="vl-float-hint">原件按天留在本地，待办自动按「{domainScope === "personal" ? "个人" : "工作"}」隔离</span>
           </div>
 
           <button

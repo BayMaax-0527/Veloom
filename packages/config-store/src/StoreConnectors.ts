@@ -41,6 +41,7 @@ function toPublicMailAccount(item: StoredMailAccount): MailAccountConfig {
     password: "",
     hasPassword: Boolean(item.encryptedPassword),
     enabled: item.enabled,
+    domainScope: item.domainScope === "personal" ? "personal" : "work",
     lastSyncAt: item.lastSyncAt ?? null,
     lastError: item.lastError ?? null,
   };
@@ -83,6 +84,7 @@ export async function upsertMailAccountOp(
       ...normalizeMailConnection(input),
       encryptedPassword: nextEncrypted,
       enabled: Boolean(input.enabled),
+      domainScope: input.domainScope === "personal" ? "personal" : prev?.domainScope === "personal" && input.domainScope === undefined ? "personal" : "work",
       lastSyncAt: prev?.lastSyncAt ?? null,
       lastError: null,
     };
@@ -124,7 +126,11 @@ export async function deleteMailAccountOp(ctx: StoreConnectorsContext, id: strin
 
 export async function listCalendarFeedsOp(ctx: StoreConnectorsContext): Promise<CalendarFeedConfig[]> {
   const raw = await readJson<CalendarFeedConfig[]>(ctx.calendarFeedsPath);
-  return Array.isArray(raw) ? raw : [];
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item) => ({
+    ...item,
+    domainScope: item.domainScope === "personal" ? "personal" : "work",
+  }));
 }
 
 export async function upsertCalendarFeedOp(
@@ -142,6 +148,7 @@ export async function upsertCalendarFeedOp(
       sourceKind: input.sourceKind,
       location: input.location.trim(),
       enabled: Boolean(input.enabled),
+      domainScope: input.domainScope === "personal" ? "personal" : prev?.domainScope === "personal" && input.domainScope === undefined ? "personal" : "work",
       lastSyncAt: prev?.lastSyncAt ?? null,
       lastError: null,
     };

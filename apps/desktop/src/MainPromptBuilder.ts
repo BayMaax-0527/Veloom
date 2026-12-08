@@ -15,6 +15,7 @@ import {
   runCoalaFastCycle,
   type LoomPhaseRunner,
 } from "../../../packages/context-loom/src/Index.js";
+import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import type {
   LoomProducedArtifact,
   MessageRecord,
@@ -97,7 +98,7 @@ export async function buildLoomRunnerForProvider(
     providerId: params.providerId,
     command: provider.launchCommand,
     args: provider.launchArgs ?? [],
-    projectId: params.project.id,
+    projectId: GLOBAL_LOOM_ID,
     projectName: params.project.name,
     projectRoot: params.project.path,
     dataRoot: rt.dataDir,
@@ -200,11 +201,11 @@ export async function diffProducedArtifacts(
 
 export function beginLinkedPlanTurn(
   rt: MainRuntime,
-  projectId: string,
+  _projectId: string,
   actionId: string,
   sessionId: string
 ): boolean {
-  const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId });
+  const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
   try {
     const action = kernel.getAction(actionId);
     if (!action || action.actionKind !== "plan") return false;
@@ -218,7 +219,7 @@ export function beginLinkedPlanTurn(
     }
     if (action.status !== "executing" || action.linkedSessionId !== sessionId) {
       kernel.startPlanExecution({ actionId, sessionId });
-      notifyLoom2Updated(rt, projectId, "plan_executing");
+      notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "plan_executing");
     }
     return true;
   } catch {
@@ -230,13 +231,13 @@ export function beginLinkedPlanTurn(
 
 export function completeLinkedPlanTurn(
   rt: MainRuntime,
-  projectId: string,
+  _projectId: string,
   actionId: string,
   sessionId: string,
   summary: string,
   producedArtifacts: LoomProducedArtifact[]
 ): void {
-  const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId });
+  const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
   try {
     kernel.recordPlanExecutionTurnResult({
       actionId,
@@ -244,7 +245,7 @@ export function completeLinkedPlanTurn(
       summary: summary.slice(0, 800),
       producedArtifacts,
     });
-    notifyLoom2Updated(rt, projectId, "plan_turn_completed");
+    notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "plan_turn_completed");
   } catch (err) {
     console.error("记录执行方案产出物失败", err);
   } finally {
@@ -254,14 +255,14 @@ export function completeLinkedPlanTurn(
 
 export function abortLinkedPlanTurn(
   rt: MainRuntime,
-  projectId: string,
+  _projectId: string,
   actionId: string,
   errorMessage?: string
 ): void {
-  const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId });
+  const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
   try {
     kernel.revertPlanExecutionOnAbort({ actionId, errorMessage });
-    notifyLoom2Updated(rt, projectId, "plan_turn_aborted");
+    notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "plan_turn_aborted");
   } catch {
     // ignore revert error
   } finally {
@@ -293,9 +294,9 @@ export function createPostChatDistiller(rt: MainRuntime): PostChatDistillationMa
       const availableDispatchChannels = buildAvailableDispatchChannels({
         plugins,
         mcpServers,
-        extraChannels: buildNativeMailDispatchChannels(mailAccounts),
+        extraChannels: buildNativeMailDispatchChannels(mailAccounts, plugins),
       });
-      const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: project.id });
+      const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
       try {
         const report = await runCoalaFastCycle({
           kernel,
@@ -306,7 +307,7 @@ export function createPostChatDistiller(rt: MainRuntime): PostChatDistillationMa
           availableDispatchChannels,
           triggerSource: "post_chat",
         });
-        if (!report.skippedZeroToken) notifyLoom2Updated(rt, project.id, "post_chat");
+        if (!report.skippedZeroToken) notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "post_chat");
         return report;
       } catch (error) {
         console.error("对话收尾脉络自动沉淀失败", error);
@@ -399,9 +400,9 @@ export async function buildPromptBlocks(
     } else if (att.kind === "loom_note") {
       let fullContent = att.previewText ?? "";
       let noteBaseDir: string | null = null;
-      if (!fullContent && att.id.startsWith("loom2:") && params.projectId) {
+      if (!fullContent && att.id.startsWith("loom2:")) {
         const docId = att.id.slice("loom2:".length);
-        const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: params.projectId });
+        const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
         try {
           const doc = kernel.readDoc(docId, "body");
           if (doc?.body) {

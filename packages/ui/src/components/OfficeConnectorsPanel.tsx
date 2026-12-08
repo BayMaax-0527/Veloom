@@ -23,9 +23,20 @@ const EMPTY_MAIL_FORM: MailAccountUpsertInput = {
   username: "",
   password: "",
   enabled: true,
+  domainScope: "work",
 };
 
-export function OfficeConnectorsPanel() {
+export interface OfficeConnectorsPanelProps {
+  mode?: "all" | "mail" | "calendar";
+  embedded?: boolean;
+  onChanged?: () => void;
+}
+
+export function OfficeConnectorsPanel({
+  mode = "all",
+  embedded = false,
+  onChanged,
+}: OfficeConnectorsPanelProps = {}) {
   const [mailAccounts, setMailAccounts] = useState<MailAccountConfig[]>([]);
   const [calendarFeeds, setCalendarFeeds] = useState<CalendarFeedConfig[]>([]);
   const [showMailForm, setShowMailForm] = useState(false);
@@ -38,6 +49,7 @@ export function OfficeConnectorsPanel() {
   const [calName, setCalName] = useState("");
   const [calKind, setCalKind] = useState<CalendarSourceKind>("ics_url");
   const [calLocation, setCalLocation] = useState("");
+  const [calDomain, setCalDomain] = useState<"work" | "personal">("work");
   const [savingCal, setSavingCal] = useState(false);
 
   const reload = useCallback(async () => {
@@ -88,6 +100,7 @@ export function OfficeConnectorsPanel() {
       username: acc.username,
       password: "",
       enabled: acc.enabled,
+      domainScope: acc.domainScope === "personal" ? "personal" : "work",
     });
     setTestResult(null);
     setShowMailForm(true);
@@ -120,6 +133,7 @@ export function OfficeConnectorsPanel() {
       setMailForm(EMPTY_MAIL_FORM);
       setTestResult(null);
       await reload();
+      onChanged?.();
     } finally {
       setSavingMail(false);
     }
@@ -139,13 +153,16 @@ export function OfficeConnectorsPanel() {
       smtpTls: acc.smtpTls,
       username: acc.username,
       enabled: !acc.enabled,
+      domainScope: acc.domainScope === "personal" ? "personal" : "work",
     });
     await reload();
+    onChanged?.();
   }
 
   async function handleDeleteMail(id: string) {
     await window.veloom.extensions.deleteMailAccount(id);
     await reload();
+    onChanged?.();
   }
 
   async function handleSaveCalendar(event: React.FormEvent) {
@@ -159,11 +176,14 @@ export function OfficeConnectorsPanel() {
         sourceKind: calKind,
         location: calLocation.trim(),
         enabled: true,
+        domainScope: calDomain,
       });
       setCalName("");
       setCalLocation("");
+      setCalDomain("work");
       setShowCalForm(false);
       await reload();
+      onChanged?.();
     } finally {
       setSavingCal(false);
     }
@@ -176,15 +196,21 @@ export function OfficeConnectorsPanel() {
       sourceKind: feed.sourceKind,
       location: feed.location,
       enabled: !feed.enabled,
+      domainScope: feed.domainScope === "personal" ? "personal" : "work",
     });
     await reload();
+    onChanged?.();
   }
 
   const activePresetDef = MAIL_PROVIDER_PRESETS.find((item) => item.preset === mailForm.preset);
+  const showMail = mode === "all" || mode === "mail";
+  const showCal = mode === "all" || mode === "calendar";
+  const cardClass = embedded ? "vl-connector-embedded" : "lv2-card";
 
   return (
     <>
-      <section className="lv2-card" aria-label="通用邮箱直连">
+      {showMail && (
+      <section className={cardClass} aria-label="通用邮箱直连">
         <div className="lv2-card-title">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <Mail size={15} />
@@ -245,6 +271,17 @@ export function OfficeConnectorsPanel() {
                   value={mailForm.name}
                   onChange={(e) => setMailForm((p) => ({ ...p, name: e.target.value }))}
                 />
+              </label>
+              <label className="lv2-field">
+                <span>归属域（待办与发信隔离）</span>
+                <select
+                  className="lv2-input"
+                  value={mailForm.domainScope ?? "work"}
+                  onChange={(e) => setMailForm((p) => ({ ...p, domainScope: e.target.value === "personal" ? "personal" : "work" }))}
+                >
+                  <option value="work">工作（仅用于工作待办与工作草稿）</option>
+                  <option value="personal">个人（与工作事务隔离）</option>
+                </select>
               </label>
               <label className="lv2-field">
                 <span>登录账号</span>
@@ -345,6 +382,9 @@ export function OfficeConnectorsPanel() {
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
                   <div className="lv2-chip-row">
                     <strong>{acc.name}</strong>
+                    <span className={`lv2-badge ${acc.domainScope === "personal" ? "tone-blue" : ""}`}>
+                      {acc.domainScope === "personal" ? "个人" : "工作"}
+                    </span>
                     <span style={{ fontSize: 12, color: "var(--vl-muted)" }}>{acc.email}</span>
                     <span className={`lv2-badge ${acc.lastError ? "tone-warn" : ""}`}>
                       {acc.lastError ? "需检查凭据" : acc.enabled ? "已启用巡检" : "已停用"}
@@ -373,8 +413,10 @@ export function OfficeConnectorsPanel() {
           </div>
         )}
       </section>
+      )}
 
-      <section className="lv2-card" aria-label="日历与会议上下文">
+      {showCal && (
+      <section className={cardClass} aria-label="日历与会议上下文">
         <div className="lv2-card-title">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <Calendar size={15} />
@@ -413,6 +455,17 @@ export function OfficeConnectorsPanel() {
                   <option value="ics_url">.ics 订阅链接 (HTTPS)</option>
                   <option value="ics_file">本地 .ics 文件路径</option>
                   <option value="macos_calendar">macOS 系统「日历」应用（只读）</option>
+                </select>
+              </label>
+              <label className="lv2-field">
+                <span>归属域（待办与会前简报隔离）</span>
+                <select
+                  className="lv2-input"
+                  value={calDomain}
+                  onChange={(e) => setCalDomain(e.target.value === "personal" ? "personal" : "work")}
+                >
+                  <option value="work">工作日程</option>
+                  <option value="personal">个人日程</option>
                 </select>
               </label>
               <label className="lv2-field full">
@@ -456,6 +509,9 @@ export function OfficeConnectorsPanel() {
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                   <div className="lv2-chip-row">
                     <strong>{feed.name}</strong>
+                    <span className={`lv2-badge ${feed.domainScope === "personal" ? "tone-blue" : ""}`}>
+                      {feed.domainScope === "personal" ? "个人" : "工作"}
+                    </span>
                     <span className="lv2-badge">
                       {feed.sourceKind === "ics_url"
                         ? "ICS 订阅"
@@ -473,7 +529,7 @@ export function OfficeConnectorsPanel() {
                       type="button"
                       className="lv2-btn sm danger"
                       aria-label={`删除日程源 ${feed.name}`}
-                      onClick={() => void window.veloom.extensions.deleteCalendarFeed(feed.id).then(reload)}
+                      onClick={() => void window.veloom.extensions.deleteCalendarFeed(feed.id).then(() => { void reload(); onChanged?.(); })}
                     >
                       <Trash2 size={12} />
                     </button>
@@ -485,6 +541,7 @@ export function OfficeConnectorsPanel() {
           </div>
         )}
       </section>
+      )}
     </>
   );
 }
