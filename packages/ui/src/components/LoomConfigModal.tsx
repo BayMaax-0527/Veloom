@@ -57,7 +57,8 @@ const NAV_ITEMS: ReadonlyArray<{ id: LoomConfigSectionId; label: string; Icon: t
 
 export interface LoomConfigModalProps {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onOpenChange: (open: boolean) => Promise<boolean | void> | boolean | void;
+  inboxDate?: string | null;
   initialSection?: LoomConfigSectionId;
   activeWorkspaceId: string | null;
   refreshSignal?: number;
@@ -74,7 +75,7 @@ export interface LoomConfigModalProps {
   onSelfGoalChange: (value: string) => void;
   selfBias: string;
   onSelfBiasChange: (value: string) => void;
-  onSaveSelf: (e: React.FormEvent) => Promise<void> | void;
+  onSaveSelf: (e: React.FormEvent) => Promise<boolean | void> | boolean | void;
   ruleStrength: LoomRuleStrength;
   onRuleStrengthChange: (value: LoomRuleStrength) => void;
   ruleAudience: string;
@@ -105,6 +106,7 @@ export function LoomConfigModal({
   open,
   onOpenChange,
   initialSection = "identity",
+  inboxDate,
   activeWorkspaceId,
   refreshSignal = 0,
   busy,
@@ -216,9 +218,8 @@ export function LoomConfigModal({
               <button
                 type="button"
                 className="vl-settings-nav-cell vl-settings-nav-shortcut"
-                onClick={() => {
-                  onOpenChange(false);
-                  onOpenPlugins();
+                onClick={async () => {
+                  if ((await onOpenChange(false)) !== false) onOpenPlugins();
                 }}
               >
                 <span className="vl-settings-nav-icon">
@@ -286,8 +287,7 @@ export function LoomConfigModal({
                       <form
                         className="vl-loom-inline-form"
                         onSubmit={async (e) => {
-                          await onSaveSelf(e);
-                          setEditingIdentity(false);
+                          if ((await onSaveSelf(e)) !== false) setEditingIdentity(false);
                         }}
                       >
                         <div className="lv2-form-grid">
@@ -544,9 +544,8 @@ export function LoomConfigModal({
                 onPickProject={onPickProject}
                 onOpenPlugins={
                   onOpenPlugins
-                    ? () => {
-                        onOpenChange(false);
-                        onOpenPlugins();
+                    ? async () => {
+                        if ((await onOpenChange(false)) !== false) onOpenPlugins();
                       }
                     : undefined
                 }
@@ -560,6 +559,7 @@ export function LoomConfigModal({
                 </header>
 
                 <QuickInboxHistoryCard
+                  requestedDate={inboxDate}
                   projectId={activeWorkspaceId ?? GLOBAL_LOOM_ID}
                   refreshSignal={refreshSignal}
                 />

@@ -58,6 +58,13 @@ export function QuickCaptureFloatingApp() {
   const [error, setError] = useState<string | null>(null);
   const [successNote, setSuccessNote] = useState<string | null>(null);
 
+  const draftRevision = useRef(0);
+  const textRevision = useRef(0);
+  const saving = useRef(false);
+  const successTimer = useRef<number | undefined>(undefined);
+  const markEdited = () => { draftRevision.current++; };
+  useEffect(() => () => window.clearTimeout(successTimer.current), []);
+
   const cardRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -76,6 +83,7 @@ export function QuickCaptureFloatingApp() {
 
   useEffect(() => {
     const applyContext = (next: QuickInboxWindowContext) => {
+      markEdited();
       setCtx(next);
       setError(null);
       requestAnimationFrame(() => textareaRef.current?.focus());
@@ -127,6 +135,7 @@ export function QuickCaptureFloatingApp() {
 
   function appendHostFilePaths(hostPaths: string[]) {
     if (!hostPaths.length) return;
+    markEdited();
     setError(null);
     setFiles((prev) => {
       const existing = new Set(prev.map((f) => f.path));
@@ -153,6 +162,7 @@ export function QuickCaptureFloatingApp() {
     const imageItems = Array.from(items).filter((item) => item.type.startsWith("image/"));
     if (imageItems.length === 0) return;
     event.preventDefault();
+    markEdited();
     setError(null);
     for (const item of imageItems) {
       const file = item.getAsFile();
@@ -162,6 +172,7 @@ export function QuickCaptureFloatingApp() {
         const result = typeof reader.result === "string" ? reader.result : "";
         const base64 = result.includes(",") ? result.split(",")[1] : "";
         if (!base64) return;
+        markEdited();
         setImages((prev) =>
           [
             ...prev,
@@ -200,16 +211,25 @@ export function QuickCaptureFloatingApp() {
   }
 
   async function handlePickFiles() {
+    markEdited();
     const picked = await window.veloom.quickInbox.pickFiles().catch(() => []);
     appendHostFilePaths(picked);
   }
 
   async function handleSubmit() {
+    if (saving.current) return;
     if (!text.trim() && images.length === 0 && files.length === 0) {
       setError("输入文字、粘贴截图或拖入本地文件后即可投入");
       return;
     }
+    saving.current = true;
+    window.clearTimeout(successTimer.current);
+    const submittedRevision = draftRevision.current;
+    const submittedTextRevision = textRevision.current;
+    const submittedImages = new Set(images.map((image) => image.id));
+    const submittedFiles = new Map(files.map((file) => [file.id, file]));
     setSubmitting(true);
+    setSuccessNote(null);
     setError(null);
     try {
       const res = await window.veloom.quickInbox.submit({
@@ -226,18 +246,22 @@ export function QuickCaptureFloatingApp() {
         setError(res.error || "收集失败，请重试");
         return;
       }
-      setText("");
-      setImages([]);
-      setFiles([]);
+      if (textRevision.current === submittedTextRevision) setText("");
+      setImages((current) => current.filter((item) => !submittedImages.has(item.id)));
+      setFiles((current) => current.filter((item) => {
+        const sent = submittedFiles.get(item.id);
+        return !sent || item.copyToProject !== sent.copyToProject || item.inWorkspace !== sent.inWorkspace;
+      }));
       setError(null);
-      setSuccessNote("已按天留存本机，后台正在按脉络规则静默整理…");
-      window.setTimeout(() => {
+      setSuccessNote("已按天保存到本机，已加入后台整理队列");
+      successTimer.current = window.setTimeout(() => {
         setSuccessNote(null);
-        void window.veloom.quickInbox.hideWindow();
+        if (draftRevision.current === submittedRevision) void window.veloom.quickInbox.hideWindow();
       }, 650);
     } catch (err) {
       setError(formatIpcError(err, "收集失败，请重试"));
     } finally {
+      saving.current = false;
       setSubmitting(false);
     }
   }
@@ -267,14 +291,14 @@ export function QuickCaptureFloatingApp() {
               <button
                 type="button"
                 className={domainScope === "work" ? "is-active" : undefined}
-                onClick={() => setDomainScope("work")}
+                onClick={() => { markEdited(); setDomainScope("work"); }}
               >
                 工作
               </button>
               <button
                 type="button"
                 className={domainScope === "personal" ? "is-active" : undefined}
-                onClick={() => setDomainScope("personal")}
+                onClick={() => { markEdited(); setDomainScope("personal"); }}
               >
                 个人
               </button>
@@ -302,7 +326,7 @@ export function QuickCaptureFloatingApp() {
           autoFocus
           placeholder="丢入灵感、链接、⌘V 粘贴截图，或拖入任意本地文件… 后台自动按脉络规则整理"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => { markEdited(); textRevision.current++; setText(e.target.value); }}
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && canSubmit) {
               e.preventDefault();
@@ -331,7 +355,7 @@ export function QuickCaptureFloatingApp() {
                   type="button"
                   className="vl-float-chip-remove"
                   aria-label="移除截图"
-                  onClick={() => setImages((prev) => prev.filter((item) => item.id !== img.id))}
+                  onClick={() => { markEdited(); setImages((prev) => prev.filter((item) => item.id !== img.id)); }}
                 >
                   <X size={12} />
                 </button>
@@ -361,13 +385,14 @@ export function QuickCaptureFloatingApp() {
                           ? `已开启：将复制一份到「${activeWorkspaceName}」，点击切换回「留在原地」`
                           : `默认留在原地不拷贝，点击切换为「复制入 ${activeWorkspaceName ?? "工作区"}」`
                     }
-                    onClick={() =>
+                    onClick={() => {
+                      markEdited();
                       setFiles((prev) =>
                         prev.map((item) =>
                           item.id === file.id ? { ...item, copyToProject: !item.copyToProject } : item
                         )
-                      )
-                    }
+                      );
+                    }}
                   >
                     <FolderInput size={11} />
                     <span>{file.copyToProject ? `复制入 ${activeWorkspaceName ?? "工作区"}` : "留在原地"}</span>
@@ -377,7 +402,7 @@ export function QuickCaptureFloatingApp() {
                   type="button"
                   className="vl-float-chip-remove"
                   aria-label="移除文件"
-                  onClick={() => setFiles((prev) => prev.filter((item) => item.id !== file.id))}
+                  onClick={() => { markEdited(); setFiles((prev) => prev.filter((item) => item.id !== file.id)); }}
                 >
                   <X size={12} />
                 </button>

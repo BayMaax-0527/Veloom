@@ -17,6 +17,7 @@ export type TodoDomainFilter = "all" | LoomDomainScope;
 export interface TodoSidebarProps {
   project: ProjectRecord | null;
   actions: LoomActionItem[];
+  nowMs: number;
   activeCategory: TodoSidebarCategory;
   isCreating?: boolean;
   onSelectCategory: (category: TodoSidebarCategory) => void;
@@ -43,11 +44,12 @@ const STATUS_CATEGORIES: Array<{
 
 export function TodoSidebar({
   actions,
+  nowMs,
   activeCategory,
   isCreating = false,
   onSelectCategory,
 }: TodoSidebarProps) {
-  const counts = useMemo(() => computeTodoCategoryCounts(actions), [actions]);
+  const counts = useMemo(() => computeTodoCategoryCounts(actions, nowMs), [actions, nowMs]);
 
   return (
     <aside className="vl-context" aria-label="待办导航">

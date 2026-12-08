@@ -119,6 +119,8 @@ export function SpaceView({
   const [editorDirty, setEditorDirty] = useState(false);
   const [externalConflict, setExternalConflict] = useState(false);
   const readSequence = useRef(0);
+  const watchReadSequence = useRef(0);
+  const [diskReloadVersion, setDiskReloadVersion] = useState(0);
   const refreshSequence = useRef(0);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -133,7 +135,8 @@ export function SpaceView({
   const [modalError, setModalError] = useState<string | null>(null);
   const toast = useFloatingToast();
   const revisionRef = useRef<string | undefined>(undefined);
-  const lastSelfSaveAtRef = useRef<number>(0);
+  const dirtyRef = useRef(editorDirty);
+  dirtyRef.current = editorDirty;
 
   const setStatusMessage = useCallback(
     (msg: string | null) => {
@@ -226,8 +229,14 @@ export function SpaceView({
 
   const returnToDirectory = useCallback(
     async (target?: string): Promise<boolean> => {
-      if (openFile && editorDirty) {
-        await flushAllAutoSaves();
+      if (openFile && dirtyRef.current && !(await flushAllAutoSaves("space"))) {
+        const discard = await confirmAction({
+          title: "当前文件自动保存失败",
+          description: "是否放弃未保存修改并返回文件列表？",
+          confirmLabel: "放弃并离开",
+          tone: "danger",
+        });
+        if (!discard) return false;
       }
       readSequence.current++;
       selectedAnchor.current = null;
@@ -244,7 +253,7 @@ export function SpaceView({
       }
       return true;
     },
-    [openFile, editorDirty]
+    [openFile]
   );
 
   const previousCategory = useRef(category);
@@ -355,16 +364,24 @@ export function SpaceView({
   }, [category, searchQuery, dirEntries, allProjectFiles, sortBy, sortDir]);
 
   const openEntry = useCallback(
-    async (entry: FileEntry, mode: MarkdownEditorMode = "preview", forceReload = false) => {
-      if (!projectRoot) return;
+    async (entry: FileEntry, mode: MarkdownEditorMode = "preview", reason: "open" | "reload" | "watch" = "open") => {
+      if (!projectRoot) return false;
       if (entry.isDirectory) return returnToDirectory(entry.path);
-      if (openFile?.path === entry.path && !forceReload) return true;
-      if (!forceReload && openFile && openFile.path !== entry.path && editorDirty) {
-        await flushAllAutoSaves();
+      if (openFile?.path === entry.path && reason === "open") return true;
+      if (reason === "open" && openFile && dirtyRef.current && !(await flushAllAutoSaves("space"))) {
+        const discard = await confirmAction({
+          title: "当前文件自动保存失败",
+          description: "是否放弃未保存修改并打开所选文件？",
+          confirmLabel: "放弃并切换",
+          tone: "danger",
+        });
+        if (!discard) return false;
       }
 
-      const sequence = ++readSequence.current;
-      setStatusMessage(null);
+      const watching = reason === "watch";
+      const watchRead = ++watchReadSequence.current;
+      const sequence = watching ? readSequence.current : ++readSequence.current;
+      if (!watching) setStatusMessage(null);
       try {
         const kind = classifyFileEntry(entry);
         const isSvg = entry.ext.toLowerCase() === ".svg";
@@ -380,7 +397,17 @@ export function SpaceView({
           kind === "office" ? await window.veloom.files.readOfficePreview(entry.path, projectRoot) : null;
         const snapshot = text ? await window.veloom.files.readText(entry.path, projectRoot) : null;
         if (sequence !== readSequence.current) return false;
-        if (!forceReload) selectedAnchor.current = null;
+        if (watching) {
+          if (watchRead !== watchReadSequence.current) return false;
+          if (snapshot && snapshot.revision === revisionRef.current) return false;
+          if (dirtyRef.current) {
+            setExternalConflict(true);
+            return false;
+          }
+        }
+        if (!watching) watchReadSequence.current++;
+        if (reason === "open") selectedAnchor.current = null;
+        if (reason === "reload") setDiskReloadVersion((v) => v + 1);
         setOpenFile(entry);
         setMediaZoom(1);
         setFileContent(snapshot?.content ?? "");
@@ -400,7 +427,7 @@ export function SpaceView({
         return false;
       }
     },
-    [projectRoot, openFile, editorDirty, returnToDirectory]
+    [projectRoot, openFile, returnToDirectory]
   );
 
   useEffect(() => {
@@ -462,13 +489,7 @@ export function SpaceView({
   useEffect(() => {
     if (!fileChangedSignal || !openFile || !projectRoot) return;
     if (fileChangedSignal.filePath !== openFile.path) return;
-    // Ignore file-watcher echo caused by our own auto-save
-    if (Date.now() - lastSelfSaveAtRef.current < 1600) return;
-    if (editorDirty) {
-      setExternalConflict(true);
-      return;
-    }
-    void openEntry(openFile, initialEditorMode, true).then((loaded) => {
+    void openEntry(openFile, initialEditorMode, "watch").then((loaded) => {
       if (loaded) toast.info("已同步外部文件更新");
     });
   }, [fileChangedSignal?.seq]);
@@ -730,6 +751,7 @@ export function SpaceView({
     const fileDrafts = drafts.filter((d) => d.status === "pending" && d.filePath === openFile.path);
     return (
       <SpaceViewEditorStage
+        key={`${openFile.path}:${diskReloadVersion}`}
         project={project}
         openFile={openFile}
         active={active}
@@ -751,11 +773,10 @@ export function SpaceView({
         onReturnToDirectory={() => {
           void returnToDirectory();
         }}
-        onReloadFromDisk={() => void openEntry(openFile, initialEditorMode, true)}
+        onReloadFromDisk={() => openEntry(openFile, initialEditorMode, "reload")}
         onDismissConflict={() => setExternalConflict(false)}
         onChangeMediaZoom={setMediaZoom}
         onUpdateSavedContent={(nextContent, nextRevision, message) => {
-          lastSelfSaveAtRef.current = Date.now();
           if (nextRevision !== undefined) {
             revisionRef.current = nextRevision;
             setRevision(nextRevision);

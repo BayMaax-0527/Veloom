@@ -84,6 +84,17 @@ export function canDispatchMail(account: MailAccountConfig): boolean {
   return account.enabled && Boolean(account.smtpHost && account.hasPassword);
 }
 
+export function eligibleMailSenders(
+  accounts: readonly MailAccountConfig[],
+  plugins?: readonly { id: string; enabled: boolean }[],
+  domainScope?: "work" | "personal"
+): MailAccountConfig[] {
+  if (plugins && !plugins.some((p) => p.id === BUILTIN_MAIL_PLUGIN_ID && p.enabled)) return [];
+  return accounts.filter((account) =>
+    canDispatchMail(account) && (!domainScope || (account.domainScope ?? "work") === domainScope)
+  );
+}
+
 export function formatMailSender(account: MailAccountConfig): string {
   return account.name && account.name !== account.email ? `${account.name} <${account.email}>` : account.email;
 }

@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { dialog, ipcMain, nativeImage, shell } from "electron";
@@ -19,6 +18,9 @@ import type {
   PluginAuthWindowOpenInput,
 } from "../../../packages/shared/src/Types.js";
 import { testMailConnection } from "./MailClient.js";
+import { tencentLocationEndpoint } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+import { installManagedConnectorCli, withTerminalLoginCommand } from "./ManagedConnectorCli.js";
+import { isDiscoveredHostSkillPath } from "./PluginMarketplaceCodex.js";
 import {
   buildCliSpawnEnv,
   closeAllLiveSessions,
@@ -95,7 +97,9 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     return testMcpConnection(target, electronFetch);
   });
 
-  ipcMain.handle("veloom:ext:listPlugins", () => rt.configStore.listPlugins());
+  ipcMain.handle("veloom:ext:listPlugins", async () =>
+    (await rt.configStore.listPlugins()).map((plugin) => withTerminalLoginCommand(plugin, rt.dataDir))
+  );
   ipcMain.handle("veloom:ext:togglePlugin", async (_e, id: string, enabled: boolean) => {
     const updated = await rt.configStore.togglePlugin(id, enabled);
     marketIndex.registrationChanged("installedPluginId", id);
@@ -194,7 +198,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       const rel = relative(root, resolved);
       return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
     });
-    if (!allowed) throw new Error("目标路径不在已授权插件或项目目录范围内");
+    if (!allowed && !(await isDiscoveredHostSkillPath(resolved))) throw new Error("目标路径不在已授权插件或项目目录范围内");
     shell.showItemInFolder(resolved);
     return { ok: true };
   });
@@ -247,6 +251,10 @@ export function registerPluginsIpc(rt: MainRuntime): void {
         return { pluginKey: input.pluginKey, state: "disabled", detail: "已停用" };
       }
       if (target.transport === "http" && target.url) {
+        const tencent = tencentLocationEndpoint(target.url);
+        if (tencent && !tencent.searchParams.get("key")?.trim()) {
+          return { pluginKey: input.pluginKey, state: "needs_config", detail: "请在服务 URL 的 key 参数填写腾讯位置服务 WebService Key" };
+        }
         const tested = await testMcpConnection(target, electronFetch);
         if (tested.ok) return { pluginKey: input.pluginKey, state: "ready", detail: `已连接，可用工具 ${tested.tools.length} 项（${tested.latencyMs}ms）` };
         if (!/\b(?:401|403)\b|unauthoriz|forbidden/i.test(tested.error ?? "")) {
@@ -339,7 +347,8 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     if (!plugin.enabled) return { pluginKey: input.pluginKey, state: "disabled", detail: "已停用" };
     const cmd = plugin.cli.command;
     const probed = await probeLocalCliCommand(cmd, plugin.cli.versionArgs, rt.cliAgentInstaller.getSearchDirs());
-    const loginTip = plugin.cli.loginCommand ? ` · 如需登录授权请在终端运行：${plugin.cli.loginCommand}` : "";
+    const loginCommand = withTerminalLoginCommand(plugin, rt.dataDir).cli?.loginCommand;
+    const loginTip = loginCommand ? ` · 如需登录授权请在终端运行：${loginCommand}` : "";
     const installTip = plugin.cli.installCommand ? `，请在终端执行：${plugin.cli.installCommand}` : "";
     return probed.installed
       ? {
@@ -504,8 +513,6 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     if (!/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+(?:@[a-z0-9._-]+)?$/i.test(cleanPkg)) {
       return { ok: false, error: "无效的 npm CLI 包名" };
     }
-    const prefixDir = join(rt.dataDir, "plugin-cli-runtime");
-    await mkdir(prefixDir, { recursive: true });
     const searchDirs = rt.cliAgentInstaller.getSearchDirs();
     const spawnEnv = { ...process.env, ...buildCliSpawnEnv(null, searchDirs) };
     const npmProbe = await probeLocalCliCommand("npm", ["--version"], searchDirs);
@@ -513,11 +520,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       return { ok: false, error: "本机未找到 npm，请手动安装官方 CLI" };
     }
     try {
-      await execFileAsync(
-        npmProbe.cliPath,
-        ["install", "--prefix", prefixDir, "--no-audit", "--no-fund", "--no-save", cleanPkg],
-        { timeout: 90_000, maxBuffer: 4 * 1024 * 1024, env: spawnEnv }
-      );
+      await installManagedConnectorCli(cleanPkg, rt.dataDir, npmProbe.cliPath, spawnEnv);
       return { ok: true };
     } catch (err) {
       const detail =

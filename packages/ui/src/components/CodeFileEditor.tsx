@@ -28,7 +28,7 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
+import { useDebouncedAutoSave, type AutoSaveScope } from "./AutoSaveRegistry.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import {
   bracketMatching,
@@ -63,6 +63,7 @@ interface CodeFileEditorProps {
   ext: string;
   compact?: boolean;
   initialMode?: "preview" | "edit";
+  autoSaveScope?: AutoSaveScope;
   initialLine?: number;
   lineLocation?: Extract<SearchLocation, { kind: "line" }>;
   fileActions?: React.ReactNode;
@@ -91,6 +92,7 @@ export function CodeFileEditor({
   ext,
   compact = false,
   initialMode = "preview",
+  autoSaveScope,
   initialLine,
   lineLocation,
   fileActions,
@@ -178,6 +180,7 @@ export function CodeFileEditor({
     dirty,
     changeKey: draft,
     delayMs: 650,
+    scope: autoSaveScope,
     onSave: persistCode,
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : "保存失败");

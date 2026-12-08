@@ -3,6 +3,7 @@ import type {
   McpServerConfig,
   PluginManifest,
 } from "../../../packages/shared/src/Types.js";
+import { tencentLocationEndpoint } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import {
   cleanText,
   marketplaceMcpIdentity,
@@ -419,9 +420,11 @@ export function decorateInstalledStatus(
         matches?.find((s) => s.id === marketplaceMcpInstallId(spec)) ??
         (matches?.length === 1 ? matches[0] : undefined);
       if (!match) return item;
+      const keyedEndpoint = match.transport === "http" ? tencentLocationEndpoint(match.url) : null;
       const authState = !match.enabled
         ? "disabled"
-        : spec.kind === "mcp_stdio" && spec.envKeys?.some((k) => !match.env?.[k])
+        : (keyedEndpoint && !keyedEndpoint.searchParams.get("key")?.trim()) ||
+          (spec.kind === "mcp_stdio" && spec.envKeys?.some((k) => !match.env?.[k]))
           ? "needs_config"
           : spec.kind === "mcp_http" &&
               spec.authRequired &&

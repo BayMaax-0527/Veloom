@@ -7,7 +7,7 @@ import { extractProviderConfigState } from "../packages/acp-gateway/src/Client.j
 import {
   collectProviderRules,
   dedupeMentionPlugins,
-  isAllowedRuleFilePath,
+  findProviderRule,
   normalizePluginDedupKey,
 } from "../apps/desktop/src/ProviderMentionHelpers.js";
 import {
@@ -127,9 +127,10 @@ test("collectProviderRules isolates global rules by provider, deduplicates symli
       ["workspace:AGENTS.md", "workspace:style.md", "provider:AGENTS.md"]
     );
 
-    assert.equal(isAllowedRuleFilePath(join(fakeHome, ".gemini", "GEMINI.md"), workspace, [], fakeHome), true);
-    assert.equal(isAllowedRuleFilePath(join(workspace, "AGENTS.md"), workspace, [], fakeHome), true);
-    assert.equal(isAllowedRuleFilePath("/etc/passwd", workspace, [], fakeHome), false);
+    assert.ok(findProviderRule(agyRules, join(fakeHome, ".gemini", "GEMINI.md")));
+    assert.ok(findProviderRule(agyRules, join(workspace, "AGENTS.md")));
+    assert.equal(findProviderRule(agyRules, join(fakeHome, ".codex", "AGENTS.md")), undefined);
+    assert.equal(findProviderRule(agyRules, "/etc/passwd"), undefined);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

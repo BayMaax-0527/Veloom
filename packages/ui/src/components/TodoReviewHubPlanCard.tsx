@@ -199,7 +199,7 @@ export function TodoReviewHubPlanCard({
   const planEditorBody = (
     <>
       <TodoReviewHubPlanEditor
-        disabled={isClosed || isPlanExecuting}
+        disabled={isClosed || isPlanExecuting || busy}
         planSummary={planSummary}
         planDeliverables={planDeliverables}
         planStepsText={planStepsText}

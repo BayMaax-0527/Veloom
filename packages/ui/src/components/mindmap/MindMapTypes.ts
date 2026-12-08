@@ -14,6 +14,7 @@ import {
   type MindMapRef,
 } from "../../../../shared/src/Mindmap.js";
 import type { CanvasDraftRecord, SearchLocation } from "../../../../shared/src/Types.js";
+import type { AutoSaveScope } from "../AutoSaveRegistry.js";
 import type { DocumentAiStatus } from "../DocumentAiStatusCapsule.js";
 import type { MindMapBox } from "./Layout.js";
 
@@ -41,6 +42,7 @@ export interface MindMapCanvasProps {
   rawContent: string;
   compact?: boolean;
   initialMode?: "read" | "edit";
+  autoSaveScope?: AutoSaveScope;
   searchLocation?: Extract<SearchLocation, { kind: "mindmap" }>;
   fileActions?: React.ReactNode;
   onBack?: () => void;

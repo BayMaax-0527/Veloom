@@ -9,6 +9,7 @@ export interface McpServerConfig {
   id: string;
   name: string;
   transport: "stdio" | "http";
+  httpMode?: "streamable" | "sse";
   command?: string;
   args?: string[];
   url?: string;
@@ -18,6 +19,18 @@ export interface McpServerConfig {
   env?: Record<string, string>;
   enabled: boolean;
   source: "user" | "plugin";
+}
+
+export const TENCENT_LOCATION_MCP_URL = "https://mcp.map.qq.com/sse";
+
+export function tencentLocationEndpoint(url?: string): URL | null {
+  const endpoint = URL.parse(url ?? "");
+  return endpoint && endpoint.origin + endpoint.pathname === TENCENT_LOCATION_MCP_URL ? endpoint : null;
+}
+
+export function resolvedMcpHttpMode(server: Pick<McpServerConfig, "httpMode" | "url">): "streamable" | "sse" {
+  // Existing installations of the catalog card were saved before the protocol was stored.
+  return server.httpMode ?? (tencentLocationEndpoint(server.url) ? "sse" : "streamable");
 }
 
 export interface SkillInfo {
@@ -63,6 +76,7 @@ export type MarketplaceInstallSpec =
   | {
       kind: "mcp_http";
       url: string;
+      httpMode?: "streamable" | "sse";
       headers?: Record<string, string>;
       authRequired?: boolean;
       serverName?: string;

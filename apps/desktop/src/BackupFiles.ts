@@ -1,7 +1,8 @@
 import {
-  closeSync, constants, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync,
+  closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync,
   realpathSync, renameSync, rmdirSync, rmSync, writeFileSync,
 } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 export function safeSegment(part: string): boolean {
@@ -80,6 +81,7 @@ export interface FileChange {
   rel: string;
   contents: Buffer;
   executable: boolean;
+  createOnly?: boolean;
 }
 
 interface StagedFile extends FileChange {
@@ -87,6 +89,7 @@ interface StagedFile extends FileChange {
   staged: string;
   moved: boolean;
   published: boolean;
+  createdStat?: { dev: number; ino: number };
 }
 
 // Stage and publish on each destination's filesystem. Directory entries are renamed,
@@ -107,13 +110,14 @@ export class BackupFileTransaction {
     this.dirs.add(path);
   }
 
-  stage(files: FileChange[]): void {
+  private *prepare(files: FileChange[]): Generator<StagedFile> {
     for (const { root, rel } of files) resolveUnder(root, rel);
     for (const file of files) {
       const dest = resolveUnder(file.root, file.rel);
       const parent = dirname(dest);
       this.ensureDirectory(parent);
       const local = inspect(dest);
+      if (local && file.createOnly) throw new Error(`文件已存在：${file.rel}`);
       if (local && Boolean(local.mode & 0o111) === file.executable && readOptional(dest)?.equals(file.contents)) continue;
       let area = this.stages.get(parent);
       if (!area) {
@@ -121,15 +125,45 @@ export class BackupFileTransaction {
         this.stages.set(parent, area);
       }
       const stem = join(area, String(this.files.length));
-      const staged = stem + ".new";
-      writeFileSync(staged, file.contents, { flag: "wx", mode: file.executable ? 0o700 : 0o600 });
-      this.files.push({ ...file, original: stem + ".original", staged, published: false, moved: false });
+      const entry = { ...file, original: stem + ".original", staged: stem + ".new", published: false, moved: false };
+      this.files.push(entry);
+      yield entry;
+    }
+  }
+
+  stage(files: FileChange[]): void {
+    for (const file of this.prepare(files)) {
+      writeFileSync(file.staged, file.contents, { flag: "wx", mode: file.executable ? 0o700 : 0o600 });
+    }
+  }
+
+  async stageAsync(files: FileChange[]): Promise<void> {
+    for (const file of this.prepare(files)) {
+      await writeFile(file.staged, file.contents, { flag: "wx", mode: file.executable ? 0o700 : 0o600 });
     }
   }
 
   publish(): void {
     for (const file of this.files) {
       const dest = resolveUnder(file.root, file.rel);
+      if (file.createOnly) {
+        try {
+          linkSync(file.staged, dest);
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code ?? "";
+          if (!["ENOTSUP", "EOPNOTSUPP", "EPERM"].includes(code)) throw error;
+          const fd = openSync(dest, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, file.executable ? 0o700 : 0o600);
+          try {
+            writeFileSync(fd, file.contents);
+            const info = fstatSync(fd);
+            file.createdStat = { dev: info.dev, ino: info.ino };
+          } finally {
+            closeSync(fd);
+          }
+        }
+        file.published = true;
+        continue;
+      }
       if (existingFile(dest)) {
         renameSync(dest, file.original);
         file.moved = true;
@@ -144,7 +178,13 @@ export class BackupFileTransaction {
       if (!file.moved && !file.published) continue;
       const dest = resolveUnder(file.root, file.rel);
       if (file.moved) renameSync(file.original, dest);
-      else if (file.published) rmSync(dest);
+      else if (file.createOnly) {
+        const created = file.createdStat ?? inspect(file.staged);
+        const current = inspect(dest);
+        if (created && current && current.dev === created.dev && current.ino === created.ino && readOptional(dest)?.equals(file.contents)) {
+          rmSync(dest);
+        }
+      } else if (file.published) rmSync(dest);
     }
   }
 

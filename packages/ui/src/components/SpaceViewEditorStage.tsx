@@ -23,7 +23,7 @@ import type {
   SearchLocation,
 } from "../../../shared/src/Types.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { canReviewDraftFile } from "./EditorDrafts.js";
+import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import type { FileMenuItem } from "./FileActionMenu.js";
 import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
@@ -61,7 +61,7 @@ interface SpaceViewEditorStageProps {
   inlineAiStatus: DocumentAiStatus | null;
   getSelectedAnchor: () => CanvasAnchor | undefined;
   onReturnToDirectory: () => void;
-  onReloadFromDisk: () => void;
+  onReloadFromDisk: () => Promise<boolean>;
   onDismissConflict: () => void;
   onChangeMediaZoom: React.Dispatch<React.SetStateAction<number>>;
   onUpdateSavedContent: (nextContent: string, nextRevision: string | undefined, message?: string | null) => void;
@@ -121,6 +121,7 @@ export function SpaceViewEditorStage({
   const projectRoot = project.path;
   const revisionRef = React.useRef(revision);
   revisionRef.current = revision;
+  const reloading = React.useRef(false);
   const kind = classifyFileEntry(openFile);
   const isSvg = openFile.ext.toLowerCase() === ".svg";
   const editable =
@@ -131,6 +132,25 @@ export function SpaceViewEditorStage({
     (isSvg || kind !== "media");
   const isMarkdownFile = editable && isMarkdownExt(openFile.ext);
   const hasDocumentToolbar = kind === "mindmap" || editable || (kind === "office" && Boolean(officeData));
+
+  async function saveText(content: string) {
+    // A retired editor must not save its buffer against the revision the user chose to load.
+    if (reloading.current) throw new DOMException("已切换到磁盘版本", "AbortError");
+    const saved = await window.veloom.files.writeText(openFile.path, project.path, content, revisionRef.current);
+    if (reloading.current) return;
+    revisionRef.current = saved.revision;
+    onUpdateSavedContent(content, saved.revision);
+    if (kind !== "mindmap") await onRefreshFiles();
+  }
+
+  async function reloadDiskVersion() {
+    reloading.current = true;
+    if (await onReloadFromDisk()) {
+      clearEditorDraft(openFile.path, kind === "mindmap" ? "map" : "md");
+    } else {
+      reloading.current = false;
+    }
+  }
 
   function askAboutFile(handler: SpaceAskAiHandler, selectedText?: string) {
     const anchor = getSelectedAnchor();
@@ -310,7 +330,7 @@ export function SpaceViewEditorStage({
         <div className="disk-conflict-banner">
           <span>该文件已在磁盘上被外部修改，当前有未保存内容：</span>
           <div className="disk-conflict-actions">
-            <button type="button" className="btn-primary mm-tool-btn" onClick={onReloadFromDisk}>
+            <button type="button" className="btn-primary mm-tool-btn" onClick={() => void reloadDiskVersion()}>
               加载磁盘最新
             </button>
             <button type="button" className="btn-ghost mm-tool-btn" onClick={onDismissConflict}>
@@ -326,6 +346,7 @@ export function SpaceViewEditorStage({
             searchLocation={location?.kind === "mindmap" ? location : undefined}
             key={openFile.path}
             initialMode={initialEditorMode === "preview" ? "read" : "edit"}
+            autoSaveScope="space"
             fileActions={fileActions}
             onBack={onReturnToDirectory}
             onAskHere={() => askAboutFile(onAskAiInChat)}
@@ -352,11 +373,7 @@ export function SpaceViewEditorStage({
               }
               await onRefreshDrafts?.();
             }}
-            onSave={async (nextJson) => {
-              const saved = await window.veloom.files.writeText(openFile.path, project.path, nextJson, revisionRef.current);
-              revisionRef.current = saved.revision;
-              onUpdateSavedContent(nextJson, saved.revision);
-            }}
+            onSave={saveText}
             onDirtyChange={onDirtyChange}
             onAnchorChange={(anchor) =>
               onRecordAnchor({
@@ -442,6 +459,7 @@ export function SpaceViewEditorStage({
             projectRoot={project.path}
             isMarkdown
             initialMode={initialEditorMode}
+            autoSaveScope="space"
             aiDrafts={fileDrafts}
             inlineAiStatus={inlineAiStatus}
             onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(openFile.path) : undefined}
@@ -478,12 +496,7 @@ export function SpaceViewEditorStage({
                 onAskAiInChat(refinePrompt, openFile.path);
               }
             }}
-            onSave={async (nextContent) => {
-              const saved = await window.veloom.files.writeText(openFile.path, project.path, nextContent, revisionRef.current);
-              revisionRef.current = saved.revision;
-              onUpdateSavedContent(nextContent, saved.revision);
-              await onRefreshFiles();
-            }}
+            onSave={saveText}
             onDirtyChange={onDirtyChange}
             onSelectionChange={(selected) => onRecordAnchor({ selectedText: selected || undefined })}
             onAskAiForSelection={(selected, instruction) => {
@@ -514,6 +527,7 @@ export function SpaceViewEditorStage({
             initialLine={location?.kind === "line" ? location.line : undefined}
             lineLocation={location?.kind === "line" ? location : undefined}
             initialMode={initialEditorMode === "edit" || initialEditorMode === "split" ? "edit" : "preview"}
+            autoSaveScope="space"
             fileActions={fileActions}
             onBack={onReturnToDirectory}
             onAskHere={() => askAboutFile(onAskAiInChat)}
@@ -551,12 +565,7 @@ export function SpaceViewEditorStage({
                 onAskAiInChat(refinePrompt, openFile.path);
               }
             }}
-            onSave={async (nextContent) => {
-              const saved = await window.veloom.files.writeText(openFile.path, project.path, nextContent, revisionRef.current);
-              revisionRef.current = saved.revision;
-              onUpdateSavedContent(nextContent, saved.revision);
-              await onRefreshFiles();
-            }}
+            onSave={saveText}
             onDirtyChange={onDirtyChange}
             onSelectionChange={(anchor) => onRecordAnchor({ selectedText: anchor?.text || undefined })}
             onAskAiForSelection={(prompt) => onAskAiInChat(prompt, openFile.path)}

@@ -7,7 +7,7 @@ import {
   buildAvailableDispatchChannels,
   buildLoomDocRewritePrompts,
   DispatchRegistry,
-  listExternalSources,
+  listOptedInWorkspaceSources,
   LoomKernel,
   migrateLegacyLoomDir,
   parseLoomDocRewriteResponse,
@@ -37,7 +37,7 @@ import {
   executeNativeMailDispatch,
   exportActionDeliverableToProject,
 } from "./LoomDeliverableOps.js";
-import { collectOptedInExternalSources } from "./LoomExternalSense.js";
+import { collectOptedInExternalSources, isLoomCliSource, isLoomPluginSource, listEffectiveLoomSources } from "./LoomExternalSense.js";
 import {
   ackPendingQuickInboxDeltas,
   listPendingQuickInboxDeltas,
@@ -101,7 +101,7 @@ function buildPlanExecutionPrompt(params: {
 }
 
 export interface RegisterLoom2IpcDeps {
-  ipcMain: IpcMain;
+  ipcMain: Pick<IpcMain, "handle">;
   dataDir: string;
   draftsDir: string;
   getDb: () => VeloomDatabase;
@@ -194,10 +194,10 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
         docs,
         rules: kernel.listRules({ includeDisabled: true, includeSuppressed: false }),
         feedbackLedger: kernel.listFeedbackLedger(20),
-        externalSources: listExternalSources(kernel),
+        externalSources: listEffectiveLoomSources(kernel, plugins, mcpServers),
         workspaces,
         availablePlugins: plugins
-          .filter((p) => p.enabled && p.id !== "veloom.context-loom")
+          .filter(isLoomPluginSource)
           .map((p) => ({
             pluginId: p.id,
             displayName: p.name,
@@ -266,6 +266,7 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
         mode: "selection" | "full";
         currentContent: string;
         selectedText?: string;
+        selectionStart?: number;
         instruction?: string;
         previousReplacement?: string;
       }
@@ -300,19 +301,19 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
         return { ok: false, error: "未能初始化所选模型引擎，请在「设置 → 模型引擎」中检查配置" };
       }
 
-      const built = buildLoomDocRewritePrompts({
-        title: snapshot.doc.index.title,
-        role: snapshot.doc.index.role,
-        mode: input.mode,
-        currentContent: input.currentContent,
-        selectedText: input.selectedText,
-        instruction: input.instruction,
-        previousReplacement: input.previousReplacement,
-        selfAnchor: snapshot.selfAnchor,
-        rules: snapshot.rules,
-      });
-
       try {
+        const built = buildLoomDocRewritePrompts({
+          title: snapshot.doc.index.title,
+          role: snapshot.doc.index.role,
+          mode: input.mode,
+          currentContent: input.currentContent,
+          selectedText: input.selectedText,
+          selectionStart: input.selectionStart,
+          instruction: input.instruction,
+          previousReplacement: input.previousReplacement,
+          selfAnchor: snapshot.selfAnchor,
+          rules: snapshot.rules,
+        });
         const result = await runner({
           phase: "consolidate",
           cycleRunId: `doc-rewrite:${Date.now()}`,
@@ -360,6 +361,12 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
   ipcMain.handle(
     "veloom:loom2:upsertExternalSource",
     async (_e, projectId: string, input: Omit<LoomExternalSourceConfig, "projectId" | "updatedAt">) => {
+      if (input.enabled && input.sourceType === "cli") {
+        const plugins = await configStore.listPlugins();
+        if (!plugins.some((plugin) => plugin.id === input.pluginId && isLoomCliSource(plugin))) {
+          throw new Error("该 CLI 插件没有可用的巡检采集器");
+        }
+      }
       return withKernel(dataDir, projectId, (kernel) => upsertExternalSource(kernel, input));
     }
   );
@@ -381,13 +388,18 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
   ipcMain.handle(
     "veloom:loom2:saveDraftEdit",
     async (_e, projectId: string, actionId: string, draftText: string, mailAccountId?: string) => {
-      const accounts = mailAccountId === undefined ? null : await configStore.listMailAccounts();
+      const mailConfig = mailAccountId === undefined ? null : await Promise.all([
+        configStore.listMailAccounts(), configStore.listPlugins(),
+      ]);
       return withKernel(dataDir, projectId, (kernel) => {
         const action = kernel.getAction(actionId);
         if (!action) throw new Error("未找到待审草稿");
         if (action.status === "unknown" || action.status === "issued") throw new Error("请先核对本次派发的回执");
-        const dispatchPreview = accounts && mailAccountId !== undefined
-          ? bindReviewedMailAccount(action.dispatchPreview, accounts, mailAccountId) : undefined;
+        const dispatchPreview = mailConfig && mailAccountId !== undefined
+          ? bindReviewedMailAccount(action.dispatchPreview, mailConfig[0], mailAccountId, {
+              plugins: mailConfig[1], domainScope: action.domainScope ?? "work",
+            })
+          : undefined;
         return kernel.saveDraftEdit({ actionId, draftText, dispatchPreview });
       });
     }
@@ -564,6 +576,7 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
             executeNativeChannel: (channelParams) =>
               executeNativeMailDispatch({
                 accounts: mailAccounts,
+                plugins,
                 ...channelParams,
               }),
             callMcpTool: async (serverName, toolName, args) => {
@@ -661,14 +674,7 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
 
     return withKernelAsync(dataDir, GLOBAL_LOOM_ID, async (kernel) => {
       const allProjects = db.listProjects();
-      const optedInWorkspaces = listExternalSources(kernel)
-        .filter((s) => s.sourceType === "workspace" && s.enabled)
-        .flatMap((s) => {
-          const matched = allProjects.find((p) => `workspace:${p.id}` === s.sourceId || p.path === s.pluginId);
-          return matched
-            ? [{ projectId: matched.id, name: matched.name, path: matched.path, domainScope: s.domainScope ?? "work", scopeInstruction: s.scopeInstruction }]
-            : [];
-        });
+      const optedInWorkspaces = listOptedInWorkspaceSources(kernel, allProjects);
       const chatSessions = allProjects
         .flatMap((p) => db.listSessions(p.id))
         .filter((s) => Boolean(s.loomReferenceEnabled))

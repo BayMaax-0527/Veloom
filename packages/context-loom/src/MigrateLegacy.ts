@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { LOOM_MAX_DOC_CHARS, LOOM_MAX_DOCS, type LoomDocRole } from "../../shared/src/LoomTypes.js";
 import type { LoomKernel } from "./Kernel.js";
 import { stripFrontmatter } from "./MarkdownSections.js";
+import { migrateProjectLoom } from "./MigrateProjectLoom.js";
 
 export interface LegacyMigrationReport {
   migratedCount: number;
@@ -61,6 +62,7 @@ function extractLegacyTitleAndTags(raw: string, fallbackSlug: string): { title: 
  * - notes/*.md -> strips YAML frontmatter into Pure Markdown docs under the 100-doc / 20k-char caps
  */
 export function migrateLegacyLoomDir(legacyDir: string, kernel: LoomKernel): LegacyMigrationReport {
+  if (existsSync(join(legacyDir, "loom.sqlite"))) return migrateProjectLoom(legacyDir, kernel);
   const report: LegacyMigrationReport = {
     migratedCount: 0,
     skippedCount: 0,

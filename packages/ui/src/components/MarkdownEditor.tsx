@@ -24,6 +24,7 @@ import {
 } from "./markdown/MarkdownEditorHelpers.js";
 import { MarkdownEditorHeader } from "./markdown/MarkdownEditorToolbar.js";
 import {
+  MarkdownDraftRecoveryBanner,
   MarkdownFindReplaceBar,
   MarkdownOutlineSidebar,
   MarkdownRevisionExitModal,
@@ -34,9 +35,9 @@ import {
   useMarkdownSourceOps,
   usePreviewReadingPosition,
 } from "./markdown/MarkdownEditorSourceOps.js";
-import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
+import { useDebouncedAutoSave, type AutoSaveScope } from "./AutoSaveRegistry.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import type { DraftEditMode } from "./EditorDrafts.js";
+import { useEditorDraft, type DraftEditMode } from "./EditorDrafts.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import {
   WorkspaceAttachmentPicker,
@@ -59,13 +60,14 @@ interface Props {
   onBack?: () => void;
   backLabel?: string;
   initialMode?: MarkdownEditorMode;
+  autoSaveScope?: AutoSaveScope;
   lineLocation?: Extract<SearchLocation, { kind: "line" }>;
   placeholder?: string;
   onSave: (nextContent: string) => Promise<void>;
   onContentChange?: (draft: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onSelectionChange?: (selectedText: string) => void;
-  onAskAiForSelection?: (selectedText: string, instruction?: string) => void;
+  onAskAiForSelection?: (selectedText: string, instruction?: string, selectionStart?: number) => void;
   onAskHere?: (selectedText: string) => void;
   onCreateFromDocument?: () => void;
   onRewriteDocument?: () => void;
@@ -99,6 +101,7 @@ function MarkdownEditorDocument({
   onBack,
   backLabel = "返回文件列表",
   initialMode = "preview",
+  autoSaveScope,
   lineLocation,
   placeholder = "开始编写 Markdown 内容…",
   onSave,
@@ -148,7 +151,10 @@ function MarkdownEditorDocument({
     setBrowseAiSignal((n) => n + 1);
   }, []);
 
-  const mode = requestedMode;
+  const recovery = useEditorDraft(documentFilePath, "md", value);
+  const recoverableDraft = recovery.candidate?.content !== draft ? recovery.candidate : undefined;
+  const recoveryPending = !!recoverableDraft || (recovery.checking && draft === value);
+  const mode = recoveryPending ? "preview" : requestedMode;
   const currentDraft = useRef(value);
   const source = useRef(value);
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
@@ -199,11 +205,17 @@ function MarkdownEditorDocument({
 
   const dirty = draft !== value;
   const setLocalDraft = useCallback(
-    (next: string, _editMode?: DraftEditMode) => {
+    (next: string, editMode?: DraftEditMode) => {
+      const previous = currentDraft.current;
       currentDraft.current = next;
+      if (next !== source.current) {
+        recovery.record(next, editMode ?? (mode === "preview" ? "edit" : mode));
+      } else {
+        recovery.forget(previous);
+      }
       setDraft(next);
     },
-    []
+    [recovery.record, recovery.forget, mode]
   );
 
   useEffect(() => {
@@ -285,12 +297,15 @@ function MarkdownEditorDocument({
     if (contentToSave === source.current) return;
     await onSave(contentToSave);
     source.current = contentToSave;
-  }, [onSave]);
+    recovery.forget(contentToSave);
+  }, [onSave, recovery.forget]);
 
   const { saving, flushNow: handleSave } = useDebouncedAutoSave({
     dirty,
+    enabled: !recoveryPending,
     changeKey: draft,
     delayMs: 650,
+    scope: autoSaveScope,
     onSave: persistDraft,
     onError: (error) => {
       toast.error(error instanceof Error ? error.message : String(error));
@@ -404,6 +419,7 @@ function MarkdownEditorDocument({
 
   const sourceOps = useMarkdownSourceOps({
     draft,
+    headerLength: header.length,
     mode,
     isMarkdown,
     projectRoot,
@@ -423,7 +439,7 @@ function MarkdownEditorDocument({
 
   const handledLine = useRef<typeof lineLocation>(undefined);
   useEffect(() => {
-    if (!lineLocation || handledLine.current === lineLocation) return;
+    if (!lineLocation || handledLine.current === lineLocation || recoveryPending) return;
     handledLine.current = lineLocation;
     let start = 0;
     for (let line = 1; line < lineLocation.line; line++) {
@@ -434,7 +450,7 @@ function MarkdownEditorDocument({
     start += lineLocation.column - 1;
     if (mode === "rich") setMode("edit");
     sourceOps.jumpToOffset(start, lineLocation.length);
-  }, [lineLocation, draft, mode, sourceOps]);
+  }, [lineLocation, draft, mode, recoveryPending, sourceOps]);
 
   function handleInsertPickedAttachments(items: PickedAttachmentItem[]) {
     if (items.length === 0) return;
@@ -483,7 +499,7 @@ function MarkdownEditorDocument({
         savedTip={false}
         copiedAll={copiedAll}
         exporting={exporting}
-        recoveryPending={false}
+        recoveryPending={recoveryPending}
         showOutline={showOutline}
         showFind={showFind}
         revisionActive={revisionActive}
@@ -496,14 +512,13 @@ function MarkdownEditorDocument({
         setToolbarHost={setToolbarHost}
         onBack={
           onBack
-            ? () => {
-                void handleSave();
-                onBack();
+            ? async () => {
+                if (await handleSave()) onBack();
               }
             : undefined
         }
-        onSetMode={(nextMode) => {
-          if (nextMode === "preview" && dirty) void handleSave();
+        onSetMode={async (nextMode) => {
+          if (nextMode === "preview" && dirty && !(await handleSave())) return;
           setMode(nextMode);
         }}
         onUndo={handleUndo}
@@ -519,7 +534,7 @@ function MarkdownEditorDocument({
           onCreateFromDocument
             ? () => {
                 void (async () => {
-                  if (dirty) await handleSave();
+                  if (dirty && !(await handleSave())) return;
                   onCreateFromDocument();
                 })();
               }
@@ -556,6 +571,28 @@ function MarkdownEditorDocument({
         onChange={sourceOps.handleSourceImageUpload}
       />
       {headerBanner}
+      {recovery.error && (
+        <div role="alert" className="disk-conflict-banner">
+          本地草稿空间不足，请保存文件以保留修改。
+        </div>
+      )}
+
+      {recoverableDraft && (
+        <MarkdownDraftRecoveryBanner
+          savedAt={recoverableDraft.savedAt}
+          onRestore={() => {
+            const restoredMode = isMarkdown ? recoverableDraft.mode ?? "edit" : "edit";
+            commitChange(recoverableDraft.content, true, restoredMode);
+            setMode(restoredMode);
+            flashToast("已恢复未保存草稿");
+          }}
+          onIgnore={() => {
+            recovery.forget(recoverableDraft.content);
+          }}
+        />
+      )}
+
+
 
       {(revisionActive || aiDrafts.length > 0) && (
         <RevisionReviewLayer
@@ -679,6 +716,7 @@ function MarkdownEditorDocument({
           >
             {isMarkdown ? (
               <MarkdownView
+                trackSourcePositions={Boolean(onAskAiForSelection)}
                 content={body || "（空文档）"}
                 documentFilePath={documentFilePath}
                 projectRoot={projectRoot}
@@ -720,7 +758,7 @@ function MarkdownEditorDocument({
               : undefined
           }
           onAskAiForSelection={
-            onAskAiForSelection ? () => onAskAiForSelection(selectedText) : undefined
+            onAskAiForSelection ? () => onAskAiForSelection(selectedText, undefined, sourceOps.selectedSourceStart(selectedText)) : undefined
           }
         />
       )}

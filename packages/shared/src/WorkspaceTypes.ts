@@ -391,7 +391,7 @@ export type StreamEvent =
     }
   | { type: "usage_update"; sessionId: string; usage: UsageInfo }
   | { type: "session_updated"; sessionId: string; session: SessionRecord }
-  | { type: "commands_updated"; sessionId: string; commands: AvailableCommandItem[] }
+  | { type: "commands_updated"; sessionId: string; providerId: ProviderId; commands: AvailableCommandItem[] }
   | { type: "permission_request"; sessionId: string; request: PermissionRequestPayload }
   | { type: "config_updated"; sessionId: string; config: ProviderConfigState }
   | { type: "turn_completed"; sessionId: string; stopReason: string; message: MessageRecord }

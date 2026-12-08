@@ -447,6 +447,7 @@ function DocumentPreviewFile({
             rawContent={content}
             fileActions={fileActions}
             initialMode={initialMode === "preview" ? "read" : "edit"}
+            autoSaveScope="workbench"
             compact
             aiDrafts={fileDrafts}
             inlineAiStatus={inlineAiStatus}
@@ -548,6 +549,7 @@ function DocumentPreviewFile({
             isMarkdown
             compact
             initialMode={initialMode}
+            autoSaveScope="workbench"
             fileActions={fileActions}
             aiDrafts={fileDrafts}
             inlineAiStatus={inlineAiStatus}
@@ -622,6 +624,7 @@ function DocumentPreviewFile({
             ext={entry.ext}
             compact
             initialMode={initialMode === "edit" || initialMode === "split" ? "edit" : "preview"}
+            autoSaveScope="workbench"
             initialLine={location?.kind === "line" ? location.line : initialLine}
             lineLocation={location?.kind === "line" ? location : undefined}
             fileActions={fileActions}

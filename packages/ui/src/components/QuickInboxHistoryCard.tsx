@@ -6,14 +6,19 @@ import { useFloatingToast } from "./FloatingToast.js";
 interface QuickInboxHistoryCardProps {
   projectId: string;
   refreshSignal?: number;
+  requestedDate?: string | null;
 }
 
-export function QuickInboxHistoryCard({ projectId, refreshSignal = 0 }: QuickInboxHistoryCardProps) {
+export function QuickInboxHistoryCard({ projectId, refreshSignal = 0, requestedDate }: QuickInboxHistoryCardProps) {
   const [days, setDays] = useState<QuickInboxDaySummary[]>([]);
-  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [selectedDate, setSelectedDate] = useState<string | null>(requestedDate ?? null);
   const [detail, setDetail] = useState<QuickInboxDayDetail | null>(null);
   const [busy, setBusy] = useState(false);
   const toast = useFloatingToast();
+
+  useEffect(() => {
+    if (requestedDate) setSelectedDate(requestedDate);
+  }, [requestedDate]);
 
   useEffect(() => {
     let active = true;
@@ -86,7 +91,7 @@ export function QuickInboxHistoryCard({ projectId, refreshSignal = 0 }: QuickInb
         ) : (
           <div className="vl-inbox-history">
             <div className="vl-inbox-day-pills" role="tablist" aria-label="按日期查看本地收集原件">
-              {days.slice(0, 14).map((day) => {
+              {days.map((day) => {
                 const active = selectedDate === day.date;
                 return (
                   <button

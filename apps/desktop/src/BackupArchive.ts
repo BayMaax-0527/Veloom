@@ -4,8 +4,13 @@ import JSZip from "jszip";
 import { backupConfigFiles, excludedBackupPart, restoreConfig, sanitizeConfig, sanitizeSkill } from "./BackupConfig.js";
 import { BackupDatabaseTransaction, checkLoomDocuments, exportDatabase } from "./BackupDatabase.js";
 import {
-  BackupFileTransaction, backupRoots, readDirectory, readOptional, resolveUnder, safeSegment, type FileChange,
+  BackupFileTransaction, backupRoots, readDirectory, readOptional, resolveUnder, safeSegment,
 } from "./BackupFiles.js";
+
+import {
+  collectInboxForBackup, planInboxMerge, portableInboxMetadata, requireSnapshotImages, sanitizeExportInboxImages,
+} from "./QuickInboxMigration.js";
+import { inboxArchiveName, withInboxLock } from "./QuickInboxStorage.js";
 
 interface Locations { dataDir: string; configDir?: string }
 type Archive = Map<string, Buffer>;
@@ -19,6 +24,7 @@ function allowedName(name: string, legacy: boolean): boolean {
   }
   if (parts[0] === "loom2") return parts.length >= 3 && !parts.slice(1).some(excludedBackupPart);
   if (legacy) return false;
+  if (inboxArchiveName(name)) return true;
   if (name === "state/workspace.json") return true;
   return parts[0] === "looms" && (
     (parts.length === 3 && parts[2] === "records.json") ||
@@ -51,6 +57,10 @@ function collectTree(
 export async function exportSanitizedBackupBuffer(params: Locations): Promise<{
   buffer: Buffer; fileCount: number; omittedCount: number;
 }> {
+  return withInboxLock(params.dataDir, () => exportLockedBackup(params));
+}
+
+async function exportLockedBackup(params: Locations) {
   const roots = backupRoots(params.dataDir, params.configDir);
   const archive: Archive = new Map();
   const omitted: string[] = [];
@@ -62,6 +72,7 @@ export async function exportSanitizedBackupBuffer(params: Locations): Promise<{
   collectTree(archive, roots.config, "config/skills", "skills", omitted, executable);
   collectTree(archive, roots.data, "loom2", "loom2", omitted, executable);
 
+  collectInboxForBackup(roots.data, archive, omitted);
   const workspace = exportDatabase(roots.data);
   if (workspace) archive.set("state/workspace.json", Buffer.from(JSON.stringify(workspace)));
   for (const entry of readDirectory(resolveUnder(roots.data, "looms", true))) {
@@ -73,6 +84,7 @@ export async function exportSanitizedBackupBuffer(params: Locations): Promise<{
     for (const dir of ["docs", ".archive"]) {
       collectTree(archive, roots.data, `${prefix}/${dir}`, `${prefix}/${dir}`, omitted, executable, (name) => name.endsWith(".md"));
     }
+    rewriteInboxEvidence(snapshot, entry.name, archive, undefined, omitted);
     checkLoomDocuments(entry.name, snapshot, archive);
     archive.set(`${prefix}/records.json`, Buffer.from(JSON.stringify(snapshot)));
   }
@@ -87,6 +99,28 @@ export async function exportSanitizedBackupBuffer(params: Locations): Promise<{
   }, null, 2));
   const buffer = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", platform: "UNIX" });
   return { buffer, fileCount: archive.size, omittedCount: omitted.length };
+}
+
+function rewriteInboxEvidence(
+  snapshot: NonNullable<ReturnType<typeof exportDatabase>>,
+  scope: string,
+  archive: Archive,
+  assetMap?: Map<string, string>,
+  omitted?: string[]
+): void {
+  for (const row of snapshot.tables.loom_evidence ?? []) {
+    if (row.source_kind !== "quick_inbox" || typeof row.metadata_json !== "string") continue;
+    const metadata = JSON.parse(row.metadata_json);
+    if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) continue;
+    if (assetMap) {
+      requireSnapshotImages(metadata, scope, archive);
+      row.metadata_json = JSON.stringify(portableInboxMetadata(metadata, scope, String(row.excerpt ?? ""), undefined, assetMap));
+    } else {
+      const normalized = portableInboxMetadata(metadata, scope, String(row.excerpt ?? ""), archive, undefined, omitted);
+      const sanitized = omitted ? sanitizeExportInboxImages(normalized, scope, archive, omitted) : normalized;
+      row.metadata_json = JSON.stringify(sanitized);
+    }
+  }
 }
 
 async function readArchive(buffer: Buffer): Promise<{ archive: Archive; executable: Set<string> }> {
@@ -115,6 +149,9 @@ async function readArchive(buffer: Buffer): Promise<{ archive: Archive; executab
     normalized.add(identity);
     const item = zip.file(name);
     if (!item || item.unsafeOriginalName !== name) throw new Error(`清单中的文件缺失或路径无效：${name}`);
+    if (typeof item.unixPermissions === "number" && (item.unixPermissions & 0o170000) === 0o120000) {
+      throw new Error(`备份文件包含符号链接：${name}`);
+    }
     if (name.startsWith("config/skills/") && typeof item.unixPermissions === "number" && (item.unixPermissions & 0o111)) executable.add(name);
     archive.set(name, await item.async("nodebuffer"));
   }
@@ -132,47 +169,57 @@ export async function restoreSanitizedBackupBuffer(params: Locations & { zipBuff
 }> {
   try {
     const { archive, executable } = await readArchive(params.zipBuffer);
-    const roots = backupRoots(params.dataDir, params.configDir);
-    const changes: FileChange[] = [];
-    for (const [name, contents] of archive) {
-      if (name === "state/workspace.json" || /^looms\/[^/]+\/records\.json$/.test(name)) continue;
-      const config = name.startsWith("config/");
-      const root = config ? roots.config : roots.data;
-      const rel = config ? name.slice(7) : name;
-      const dest = resolveUnder(root, rel);
-      let restored = contents;
-      if (config && backupConfigFiles.has(rel)) {
-        const vault = rel === "mcp.json" ? readOptional(resolveUnder(root, "mcp-tokens.json")) : undefined;
-        restored = restoreConfig(rel, contents, readOptional(dest), vault);
-      } else if (config) {
-        const local = readOptional(dest);
-        restored = sanitizeSkill(basename(dest), contents);
-        if (local && sanitizeSkill(basename(dest), local).equals(restored)) restored = local;
-      }
-      changes.push({ root, rel, contents: restored, executable: executable.has(name) });
-    }
-    const files = new BackupFileTransaction();
-    const databases = new BackupDatabaseTransaction(files);
-    let committed = false;
-    let rolledBack = false;
-    try {
-      files.stage(changes);
-      databases.prepare(roots.data, archive);
-      files.publish();
-      databases.commit();
-      committed = true;
-    } finally {
-      try {
-        if (!committed) files.rollback();
-        rolledBack = true;
-      } finally {
-        databases.close(!committed);
-        // Preserve originals in staging if the underlying filesystem also refused rollback.
-        if (committed || rolledBack) files.cleanup(!committed);
-      }
-    }
-    return { ok: true, restoredFiles: archive.size };
+    return await withInboxLock(params.dataDir, () => restoreLockedBackup(params, archive, executable));
   } catch (error) {
     return { ok: false, restoredFiles: 0, error: `恢复失败：${error instanceof Error ? error.message : String(error)}` };
   }
+}
+
+function restoreLockedBackup(params: Locations, archive: Archive, executable: Set<string>) {
+  const roots = backupRoots(params.dataDir, params.configDir);
+  const { changes, assetMap } = planInboxMerge(roots.data, archive);
+  for (const [name, contents] of archive) {
+    if (name === "state/workspace.json" || inboxArchiveName(name)) continue;
+    if (/^looms\/[^/]+\/records\.json$/.test(name)) {
+      const snapshot = JSON.parse(contents.toString("utf8"));
+      rewriteInboxEvidence(snapshot, name.split("/")[1], archive, assetMap);
+      archive.set(name, Buffer.from(JSON.stringify(snapshot)));
+      continue;
+    }
+    const config = name.startsWith("config/");
+    const root = config ? roots.config : roots.data;
+    const rel = config ? name.slice(7) : name;
+    const dest = resolveUnder(root, rel);
+    let restored = contents;
+    if (config && backupConfigFiles.has(rel)) {
+      const vault = rel === "mcp.json" ? readOptional(resolveUnder(root, "mcp-tokens.json")) : undefined;
+      restored = restoreConfig(rel, contents, readOptional(dest), vault);
+    } else if (config) {
+      const local = readOptional(dest);
+      restored = sanitizeSkill(basename(dest), contents);
+      if (local && sanitizeSkill(basename(dest), local).equals(restored)) restored = local;
+    }
+    changes.push({ root, rel, contents: restored, executable: executable.has(name) });
+  }
+  const files = new BackupFileTransaction();
+  const databases = new BackupDatabaseTransaction(files);
+  let committed = false;
+  let rolledBack = false;
+  try {
+    files.stage(changes);
+    databases.prepare(roots.data, archive);
+    files.publish();
+    databases.commit();
+    committed = true;
+  } finally {
+    try {
+      if (!committed) files.rollback();
+      rolledBack = true;
+    } finally {
+      databases.close(!committed);
+      // Preserve originals in staging if the underlying filesystem also refused rollback.
+      if (committed || rolledBack) files.cleanup(!committed);
+    }
+  }
+  return { ok: true, restoredFiles: archive.size };
 }

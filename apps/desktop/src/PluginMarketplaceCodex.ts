@@ -511,8 +511,8 @@ export async function discoverAntigravityPlugins(params: {
   return { available: true, items, installedItems: items };
 }
 
-export async function discoverClaudeInstalledPlugins(resizeIconPng?: IconResizer): Promise<MarketplacePluginItem[]> {
-  const pluginsRoot = join(homedir(), ".claude", "plugins");
+export async function discoverClaudeInstalledPlugins(resizeIconPng?: IconResizer, userDir = homedir()): Promise<MarketplacePluginItem[]> {
+  const pluginsRoot = join(userDir, ".claude", "plugins");
   const raw = await readJsonSafe<Record<string, unknown>>(join(pluginsRoot, "installed_plugins.json"), pluginsRoot);
   if (!raw || typeof raw !== "object") return [];
   const pluginMap = (raw.plugins && typeof raw.plugins === "object" ? raw.plugins : raw) as Record<string, unknown>;
@@ -565,8 +565,8 @@ export async function discoverClaudeInstalledPlugins(resizeIconPng?: IconResizer
   return items;
 }
 
-export async function discoverGeminiInstalledPlugins(resizeIconPng?: IconResizer): Promise<MarketplacePluginItem[]> {
-  const extRoot = join(homedir(), ".gemini", "extensions");
+export async function discoverGeminiInstalledPlugins(resizeIconPng?: IconResizer, userDir = homedir()): Promise<MarketplacePluginItem[]> {
+  const extRoot = join(userDir, ".gemini", "extensions");
   const entries = await readdir(extRoot, { withFileTypes: true }).catch(() => []);
   const items: MarketplacePluginItem[] = [];
   for (const dirEntry of entries) {
@@ -609,4 +609,16 @@ export async function discoverGeminiInstalledPlugins(resizeIconPng?: IconResizer
     });
   }
   return items;
+}
+
+export async function isDiscoveredHostSkillPath(target: string, userDir = homedir()): Promise<boolean> {
+  const normalizedTarget = resolve(target);
+  const catalogs = await Promise.all([
+    discoverClaudeInstalledPlugins(undefined, userDir), discoverGeminiInstalledPlugins(undefined, userDir),
+  ]);
+  return catalogs.flat().some(
+    (item) =>
+      (item.installPath ? resolve(item.installPath) === normalizedTarget : false) ||
+      Boolean(item.skills?.some((skill) => skill.path && resolve(skill.path) === normalizedTarget))
+  );
 }

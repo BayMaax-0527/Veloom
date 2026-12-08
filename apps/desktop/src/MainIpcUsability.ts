@@ -144,6 +144,7 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
         dataDir: rt.dataDir,
         projectId: GLOBAL_LOOM_ID,
         projectRoot: workspace?.path ?? null,
+        workspaceId: workspace?.id ?? null,
         input,
         ownerPrincipal,
       });

@@ -38,6 +38,7 @@ import { loadPersistedWorkspace, patchPersistedWorkspace } from "./WorkspaceSess
 
 export function useAppState() {
   const [navTab, selectTab] = useState<AppNavTab>(() => loadPersistedWorkspace().navTab ?? "chat");
+  const [inboxRequest, setInboxRequest] = useState<{ date: string } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -366,6 +367,7 @@ export function useAppState() {
     handleSelectLoomFile: loom.handleSelectLoomFile,
     setLoomSelectedDocId: loom.setLoomSelectedDocId,
     setLoomHighlightedAnchorId: loom.setLoomHighlightedAnchorId,
+    setInboxRequest,
     setLoomSubView: loom.setLoomSubView,
     setSelectedTodoActionId: loom.setSelectedTodoActionId,
     setTodoFilter: loom.setTodoFilter,
@@ -532,6 +534,8 @@ export function useAppState() {
     navTab,
     paletteOpen,
     setPaletteOpen,
+    inboxRequest,
+    setInboxRequest,
     onboardingOpen,
     setOnboardingOpen,
     settingsOpen,

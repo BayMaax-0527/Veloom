@@ -11,6 +11,7 @@ import type {
 } from "../../../shared/src/Types.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { FloatingToastViewport, ToastScopeProvider, pushFloatingToast } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { RightWorkbenchSendToAiPill } from "./RightWorkbenchSendToAiPill.js";
@@ -388,7 +389,15 @@ export function RightWorkbenchPane({
       (target.kind === "preview" || target.kind === "loom_note" || target.kind === "loom2_doc") &&
       target.dirty
     ) {
-      await flushAllAutoSaves();
+      if (!(await flushAllAutoSaves("workbench"))) {
+        const discard = await confirmAction({
+          title: "标签页自动保存失败",
+          description: "是否放弃当前标签页未保存的修改并关闭？",
+          confirmLabel: "放弃并关闭",
+          tone: "danger",
+        });
+        if (!discard) return;
+      }
     }
 
     const idx = tabs.findIndex((t) => t.id === tabId);

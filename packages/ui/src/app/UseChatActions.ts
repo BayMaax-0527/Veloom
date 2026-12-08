@@ -99,6 +99,7 @@ export interface UseChatActionsParams {
   handleSelectLoomFile: (relPath: string) => Promise<void>;
   setLoomSelectedDocId: React.Dispatch<React.SetStateAction<string | null>>;
   setLoomHighlightedAnchorId: React.Dispatch<React.SetStateAction<string | null>>;
+  setInboxRequest: (request: { date: string }) => void;
   setLoomSubView: React.Dispatch<React.SetStateAction<LoomSubView>>;
   setSelectedTodoActionId: React.Dispatch<React.SetStateAction<string | null>>;
   setTodoFilter: React.Dispatch<React.SetStateAction<"open" | "snoozed" | "closed" | "all">>;
@@ -177,6 +178,7 @@ export function useChatActions(params: UseChatActionsParams) {
     handleSelectLoomFile,
     setLoomSelectedDocId,
     setLoomHighlightedAnchorId,
+    setInboxRequest,
     setLoomSubView,
     setSelectedTodoActionId,
     setTodoFilter,
@@ -217,10 +219,10 @@ export function useChatActions(params: UseChatActionsParams) {
     setProviders(provs);
     const activeProv = provs.find((p) => p.id === currentProviderId);
     if (activeProv?.ready) {
-      const cfg = await window.veloom.providers.getConfig(currentProviderId, activeSessionId);
+      const cfg = await window.veloom.providers.getConfig(currentProviderId, activeSessionId, activeProjectId);
       setProviderConfigs((prev) => ({ ...prev, [currentProviderId]: cfg }));
     }
-  }, [activeSessionId, currentProviderId, setProviderConfigs, setProviders]);
+  }, [activeProjectId, activeSessionId, currentProviderId, setProviderConfigs, setProviders]);
 
   const handleToggleLoomReference = useCallback(async () => {
     if (isStreaming) return;
@@ -359,10 +361,14 @@ export function useChatActions(params: UseChatActionsParams) {
       setDraftModeId(modeId);
       return;
     }
-    const res = await window.veloom.sessions.updateConfig(activeSessionId, { modeId });
-    setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
-    if (res.config) {
-      setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
+    try {
+      const res = await window.veloom.sessions.updateConfig(activeSessionId, { modeId });
+      setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
+      if (res.config) {
+        setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
+      }
+    } catch (error) {
+      flashSessionToast(error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -392,8 +398,7 @@ export function useChatActions(params: UseChatActionsParams) {
       if (!projectId) {
         ensuredProject = await window.veloom.projects.ensureDefault();
         projectId = ensuredProject.id;
-        activeProjectPathRef.current = ensuredProject.path;
-        displayedProjectId.current = ensuredProject.id;
+        if (displayedProjectId.current !== activeProjectId || activeSessionRef.current !== sessionId) return;
       }
 
       if (!sessionId) {
@@ -411,8 +416,10 @@ export function useChatActions(params: UseChatActionsParams) {
           });
           finalSession = res.session;
         }
-        if (displayedProjectId.current !== projectId || activeSessionRef.current !== null) return;
+        if (displayedProjectId.current !== activeProjectId || activeSessionRef.current !== null) return;
         if (ensuredProject) {
+          activeProjectPathRef.current = ensuredProject.path;
+          displayedProjectId.current = ensuredProject.id;
           pendingJumpSessionIdRef.current = finalSession.id;
           setProjects((prev) =>
             prev.some((p) => p.id === ensuredProject!.id) ? prev : [ensuredProject!, ...prev]
@@ -462,7 +469,7 @@ export function useChatActions(params: UseChatActionsParams) {
       );
       if (!result.ok) throw new Error(result.error || "发送失败");
     } catch (error) {
-      if (displayedProjectId.current === projectId && activeSessionRef.current === sessionId) {
+      if ((displayedProjectId.current === projectId || displayedProjectId.current === activeProjectId) && activeSessionRef.current === sessionId) {
         setErrorText(error instanceof Error ? error.message : String(error));
         if (optimisticId) {
           setMessages((previous) => previous.filter((m) => m.id !== optimisticId));
@@ -752,7 +759,7 @@ export function useChatActions(params: UseChatActionsParams) {
       return;
     }
     if (item.kind === "quick_inbox") {
-      setLoomSubView("situation");
+      setInboxRequest({ date: item.targetId });
       setNavTab("loom");
       return;
     }

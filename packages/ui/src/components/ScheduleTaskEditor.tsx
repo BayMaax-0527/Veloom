@@ -65,6 +65,8 @@ interface EditorProps {
   task?: ScheduledTaskRecord;
   providers: ProviderInfo[];
   defaultProviderId?: ProviderId | null;
+  backgroundProviderId?: ProviderId | null;
+  backgroundModelId?: string | null;
   defaultModelId?: string | null;
   defaultThoughtLevel?: string | null;
   loomEnabled: boolean;
@@ -75,7 +77,7 @@ interface EditorProps {
 }
 
 export function ScheduleTaskEditor({
-  project, task, providers, defaultProviderId, defaultModelId, defaultThoughtLevel,
+  project, task, providers, defaultProviderId, defaultModelId, defaultThoughtLevel, backgroundProviderId, backgroundModelId,
   loomEnabled, onOpenLoom, onCancel, onSaved, hidden,
 }: EditorProps) {
   const defaultReady = providers.find((item) => item.id === defaultProviderId && item.ready) ?? providers.find((item) => item.ready);
@@ -87,6 +89,7 @@ export function ScheduleTaskEditor({
   const [providerId, setProviderId] = useState<ProviderId>(task?.providerId ?? defaultReady?.id ?? "antigravity");
   const [modelId, setModelId] = useState(task ? task.modelId ?? "" : providerId === defaultProviderId ? defaultModelId ?? "" : "");
   const [thoughtLevel, setThoughtLevel] = useState(task ? task.thoughtLevel ?? "" : providerId === defaultProviderId ? defaultThoughtLevel ?? "" : "");
+  const engineChosen = useRef(false);
   const [config, setConfig] = useState<ProviderConfigState | null>(null);
   const [showEngine, setShowEngine] = useState(false);
   const [permissions, setPermissions] = useState<Partial<ScheduledTaskPermissions>>(task?.permissions ?? {});
@@ -137,12 +140,12 @@ export function ScheduleTaskEditor({
     let active = true;
     setConfig(null);
     if (showEngine && !hidden && provider?.ready) {
-      void window.veloom.providers.getConfig(providerId, null)
+      void window.veloom.providers.getConfig(providerId, null, project.id)
         .then((result) => { if (active) setConfig(result); })
         .catch(() => { if (active) setConfig(null); });
     }
     return () => { active = false; };
-  }, [hidden, provider?.ready, providerId, showEngine]);
+  }, [hidden, project.id, provider?.ready, providerId, showEngine]);
 
   function changeLoom(value: string) {
     setLoomId(value);
@@ -150,19 +153,30 @@ export function ScheduleTaskEditor({
     if (!value) setPermissions((previous) => ({ ...previous, loomWrites: false }));
   }
 
+  function changeCycleMode(mode: "" | "fast" | "slow") {
+    setLoomCycleMode(mode);
+    if (task || engineChosen.current || mode === loomCycleMode) return;
+    const dedicated = Boolean(
+      mode && backgroundProviderId && providers.some((item) => item.id === backgroundProviderId && item.ready)
+    );
+    const provider = dedicated ? backgroundProviderId! : defaultReady?.id ?? "antigravity";
+    setProviderId(provider);
+    setModelId(dedicated ? backgroundModelId ?? "" : provider === defaultProviderId ? defaultModelId ?? "" : "");
+    setThoughtLevel(!dedicated && provider === defaultProviderId ? defaultThoughtLevel ?? "" : "");
+    if (provider !== providerId) setPermissions((previous) => ({ ...previous, nativeAgent: false }));
+  }
+
   function applyTemplate(template: typeof TEMPLATES[number]) {
     setName(template.name);
     setPrompt(template.prompt);
     setCron(template.cron);
     setTimingVersion((previous) => previous + 1);
+    changeCycleMode(template.cycleMode ?? "");
     if (template.cycleMode) {
-      setLoomCycleMode(template.cycleMode);
       changeLoom("");
     } else if (template.id === "mindmap") {
-      setLoomCycleMode("");
       if (mindmaps[0]) setMindmapPath(mindmaps[0].relativePath);
     } else {
-      setLoomCycleMode("");
       if (template.projectWrites) {
         setPermissions((previous) => ({ ...previous, projectWrites: true }));
       }
@@ -187,10 +201,7 @@ export function ScheduleTaskEditor({
     && task?.lastRunStatus !== "running");
 
   const formSignature = useMemo(() => JSON.stringify(buildTaskInput()), [buildTaskInput]);
-  const lastSavedSigRef = useRef<string | null>(null);
-  if (task && lastSavedSigRef.current === null && validCron === cron) {
-    lastSavedSigRef.current = formSignature;
-  }
+  const lastSavedSigRef = useRef(task ? formSignature : null);
   const existingDirty = Boolean(task && lastSavedSigRef.current !== null && formSignature !== lastSavedSigRef.current);
 
   const persistExistingTask = useCallback(async () => {
@@ -278,7 +289,7 @@ export function ScheduleTaskEditor({
                     value={loomCycleMode}
                     onChange={(event) => {
                       const mode = event.target.value as "" | "fast" | "slow";
-                      setLoomCycleMode(mode);
+                      changeCycleMode(mode);
                       if (mode) changeLoom("");
                     }}
                   >
@@ -317,6 +328,7 @@ export function ScheduleTaskEditor({
             <div className="schedule-option-body">
               <label className="schedule-field"><span>执行引擎</span>
                 <select className="text-input" value={providerId} onChange={(event) => {
+                  engineChosen.current = true;
                   setProviderId(event.target.value as ProviderId); setModelId(""); setThoughtLevel("");
                   setPermissions((previous) => ({ ...previous, nativeAgent: false }));
                 }}>
@@ -329,14 +341,14 @@ export function ScheduleTaskEditor({
                 </select>
               </label>
               <label className="schedule-field"><span>指定模型</span>
-                <select className="text-input" value={modelId} disabled={!config?.models.length} onChange={(event) => setModelId(event.target.value)}>
+                <select className="text-input" value={modelId} disabled={!config?.models.length} onChange={(event) => { engineChosen.current = true; setModelId(event.target.value); }}>
                   <option value="">使用引擎默认模型</option>
                   {modelId && !config?.models.some((item) => item.value === modelId) && <option value={modelId}>{modelId}</option>}
                   {config?.models.map((item) => <option key={item.value} value={item.value}>{item.name}</option>)}
                 </select>
               </label>
               <label className="schedule-field"><span>思考强度</span>
-                <select className="text-input" value={thoughtLevel} disabled={!config?.thoughtLevels.length} onChange={(event) => setThoughtLevel(event.target.value)}>
+                <select className="text-input" value={thoughtLevel} disabled={!config?.thoughtLevels.length} onChange={(event) => { engineChosen.current = true; setThoughtLevel(event.target.value); }}>
                   <option value="">默认思考强度</option>
                   {thoughtLevel && !config?.thoughtLevels.some((item) => item.value === thoughtLevel) && <option value={thoughtLevel}>{thoughtLevel}</option>}
                   {config?.thoughtLevels.map((item) => <option key={item.value} value={item.value}>{item.name}</option>)}
@@ -392,9 +404,9 @@ export function ScheduleTaskEditor({
               <button
                 type="button"
                 className="btn-ghost"
-                onClick={() => {
-                  void flushExistingSave();
-                  onCancel();
+                disabled={existingDirty && !canSave}
+                onClick={async () => {
+                  if (await flushExistingSave()) onCancel();
                 }}
               >
                 完成

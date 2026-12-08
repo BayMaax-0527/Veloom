@@ -89,7 +89,7 @@ export function collectDirectorySkills(
     if (s.scope === "project") {
       project.push(item);
     } else if (s.scope === "plugin") {
-      const dedupeKey = (s.path || s.name).toLowerCase();
+      const dedupeKey = s.path || `${s.sourceName ?? s.scope}:${s.name.toLowerCase()}`;
       if (!seenPluginKeys.has(dedupeKey)) {
         seenPluginKeys.add(dedupeKey);
         plugin.push(item);
@@ -102,11 +102,9 @@ export function collectDirectorySkills(
   for (const entry of installedEntries) {
     if (!entry.enabled || !entry.skills?.length) continue;
     for (const sk of entry.skills) {
-      const dedupeKey = (sk.path || `${entry.key}:${sk.name}`).toLowerCase();
-      const nameOnlyKey = `name:${sk.name.trim().toLowerCase()}`;
-      if (seenPluginKeys.has(dedupeKey) || seenPluginKeys.has(nameOnlyKey)) continue;
+      const dedupeKey = sk.path || `${entry.key}:${sk.name.toLowerCase()}`;
+      if (seenPluginKeys.has(dedupeKey)) continue;
       seenPluginKeys.add(dedupeKey);
-      seenPluginKeys.add(nameOnlyKey);
       plugin.push({
         key: `plugin:${entry.key}:${sk.path || sk.name}`,
         name: sk.name,
@@ -131,7 +129,7 @@ export function collectDirectorySkills(
   // Prioritize user-owned personal & project skills ahead of plugin-bundled skills so
   // the default top "已安装" preview highlights personal skills while the lower "插件" tab shows plugin skills without duplication.
   for (const item of [...personal, ...project, ...plugin]) {
-    const id = (item.path || `${item.category}:${item.name}`).toLowerCase();
+    const id = item.path || item.key;
     if (allSeen.has(id)) continue;
     allSeen.add(id);
     all.push(item);

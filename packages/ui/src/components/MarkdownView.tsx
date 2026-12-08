@@ -25,6 +25,7 @@ import {
 
 interface MarkdownViewProps {
   content: string;
+  trackSourcePositions?: boolean;
   className?: string;
   trailingCursor?: boolean;
   documentFilePath?: string;
@@ -35,6 +36,7 @@ interface MarkdownViewProps {
 }
 
 interface RenderContext {
+  trackSourcePositions?: boolean;
   documentFilePath?: string;
   projectRoot?: string;
   onOpenLocalFile?: (filePath: string, line?: number) => void;
@@ -232,6 +234,9 @@ function renderInlineNodes(
     const key = `${keyPrefix}-${idx}`;
     switch (node.type) {
       case "text":
+        if (ctx.trackSourcePositions && node.position) {
+          return <span key={key} data-md-start={node.position.start.offset} data-md-end={node.position.end.offset}>{node.value}</span>;
+        }
         return <React.Fragment key={key}>{node.value}</React.Fragment>;
       case "break":
         return <br key={key} />;
@@ -488,6 +493,7 @@ function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext)
 
 export function MarkdownView({
   content,
+  trackSourcePositions,
   className = "",
   trailingCursor = false,
   documentFilePath,
@@ -506,8 +512,8 @@ export function MarkdownView({
   }, [content]);
 
   const ctx = useMemo<RenderContext>(
-    () => ({ documentFilePath, projectRoot, onOpenLocalFile, onOpenWebUrl, onPreviewArtifact }),
-    [documentFilePath, projectRoot, onOpenLocalFile, onOpenWebUrl, onPreviewArtifact]
+    () => ({ trackSourcePositions, documentFilePath, projectRoot, onOpenLocalFile, onOpenWebUrl, onPreviewArtifact }),
+    [trackSourcePositions, documentFilePath, projectRoot, onOpenLocalFile, onOpenWebUrl, onPreviewArtifact]
   );
 
   return (

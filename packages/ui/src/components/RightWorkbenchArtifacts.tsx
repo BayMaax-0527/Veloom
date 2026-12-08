@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { MarkdownEditor } from "./LazyDocumentEditors.js";
 
 export function ArtifactPreviewTab({
@@ -174,18 +175,26 @@ export function LoomNoteRightTab({
   const loomFileActions = (
     <>
       {onOpenLoomView && (
-        <button type="button" onClick={() => onOpenLoomView(relativePath)}>
+        <button type="button" onClick={async () => { if (await flushAllAutoSaves("workbench")) onOpenLoomView(relativePath); }}>
           <Maximize2 size={14} />在「脉络」主视图打开
         </button>
       )}
-      <button type="button" onClick={onOpenCatalog}>
+      <button type="button" onClick={async () => { if (await flushAllAutoSaves("workbench")) onOpenCatalog(); }}>
         <Layers size={14} />返回内容索引
       </button>
       <button
         type="button"
         onClick={() => {
           void (async () => {
-            if (dirty) await flushAllAutoSaves();
+            if (dirty && !(await flushAllAutoSaves("workbench"))) {
+              const discard = await confirmAction({
+                title: "笔记自动保存失败",
+                description: "是否放弃当前修改并从磁盘重新读取？",
+                confirmLabel: "放弃并重读",
+                tone: "danger",
+              });
+              if (!discard) return;
+            }
             await loadNote();
           })();
         }}
@@ -213,6 +222,7 @@ export function LoomNoteRightTab({
           <div className="dp-placeholder">读取失败：{errorText}</div>
         ) : (
           <MarkdownEditor
+            autoSaveScope="workbench"
             key={`loom:${loomProfileId ?? "default"}:${relativePath}`}
             value={document.content}
             documentTitle={title || relativePath}

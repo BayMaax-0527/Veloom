@@ -13,6 +13,7 @@ import type {
   LoomIngestCursor,
   LoomSenseDeltaItem,
   LoomSourceCheckpoint,
+  McpServerConfig,
   PluginManifest,
 } from "../../../packages/shared/src/Types.js";
 import {
@@ -34,6 +35,33 @@ const enhancedCliCollectors = new Map<string, EnhancedCliCollector>();
 
 export function registerEnhancedCliCollector(pluginId: string, collector: EnhancedCliCollector): void {
   enhancedCliCollectors.set(pluginId, collector);
+}
+
+export function isLoomCliSource(plugin: PluginManifest): boolean {
+  return plugin.enabled && Boolean(plugin.cli) && enhancedCliCollectors.has(plugin.id);
+}
+
+export function isLoomPluginSource(plugin: PluginManifest): boolean {
+  return isLoomCliSource(plugin) ||
+    (plugin.enabled && (plugin.id === BUILTIN_MAIL_PLUGIN_ID || plugin.id === BUILTIN_CALENDAR_PLUGIN_ID));
+}
+
+export function listEffectiveLoomSources(
+  kernel: LoomKernel, plugins: PluginManifest[], mcpServers: McpServerConfig[]
+): LoomExternalSourceConfig[] {
+  const saved = listExternalSources(kernel);
+  const cliIds = new Set(plugins.filter(isLoomCliSource).map((plugin) => plugin.id));
+  const explicitIds = new Set(saved.map((source) => source.sourceId));
+  const availableIds = new Set(mcpServers.filter((server) => server.enabled && server.source === "plugin").map((server) => server.id));
+  return saved.flatMap((source) => {
+    if (source.sourceType === "cli" && !cliIds.has(source.pluginId)) return [];
+    if (source.sourceType !== "mcp" || source.sourceId !== `plugin:${source.pluginId}`) return [source];
+    const owner = plugins.find((plugin) => plugin.enabled && plugin.id === source.pluginId);
+    // An explicit switch on the individual service supersedes older plugin-wide settings.
+    return (owner?.mcpServers ?? []).filter((server) =>
+      server.enabled && availableIds.has(server.id) && !explicitIds.has(`mcp:${server.id}`)
+    ).map((server) => ({ ...source, sourceId: `mcp:${server.id}`, pluginId: server.id, displayName: server.name }));
+  });
 }
 
 // Keep each piece within the distiller's input budget; the final piece acknowledges the complete source.
@@ -182,15 +210,14 @@ export async function collectOptedInExternalSources(params: {
   signal?: AbortSignal;
 }): Promise<LoomSenseDeltaItem[]> {
   const { kernel, configStore, fetchImpl, signal } = params;
-  const allConfiguredSources = listExternalSources(kernel);
-  const enabledSources = allConfiguredSources.filter((s) => s.enabled);
-
   const [plugins, mcpServers, mailAccounts, calendarFeeds] = await Promise.all([
     configStore.listPlugins(),
     configStore.listMcpServersWithAuth(),
     configStore.listMailAccountsWithSecrets(),
     configStore.listCalendarFeeds(),
   ]);
+  const allConfiguredSources = listEffectiveLoomSources(kernel, plugins, mcpServers);
+  const enabledSources = allConfiguredSources.filter((s) => s.enabled);
   const out: LoomSenseDeltaItem[] = [];
 
   for (const source of enabledSources) {

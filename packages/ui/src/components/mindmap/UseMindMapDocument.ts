@@ -6,7 +6,8 @@ import {
   type MindMapDocument,
   type MindMapNode,
 } from "../../../../shared/src/Mindmap.js";
-import { useDebouncedAutoSave } from "../AutoSaveRegistry.js";
+import { useEditorDraft } from "../EditorDrafts.js";
+import { useDebouncedAutoSave, type AutoSaveScope } from "../AutoSaveRegistry.js";
 import { exportMindMapToFile, type MindMapExportFormat } from "./Export.js";
 import {
   makeId,
@@ -20,6 +21,7 @@ export interface UseMindMapDocumentParams {
   projectRoot: string | null;
   rawContent: string;
   initialMode: "read" | "edit";
+  autoSaveScope?: AutoSaveScope;
   onSave: (nextJson: string) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
   setNotice: (msg: string | null) => void;
@@ -33,6 +35,7 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     projectRoot,
     rawContent,
     initialMode,
+    autoSaveScope,
     onSave,
     onDirtyChange,
     setNotice,
@@ -43,15 +46,9 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     parseMindMapJson(rawContent, fileName.replace(/\.(mindmap|vmap|mm)\.json$/i, ""))
   );
   const [editMode, setEditMode] = useState(initialMode);
-  const recovery = {
-    candidate: undefined as undefined,
-    checking: false,
-    record: () => {},
-    forget: () => {},
-    error: false,
-  };
-  const recoveryPending = false;
-  const editing = editMode === "edit";
+  const recovery = useEditorDraft(filePath, "map", rawContent);
+  const recoveryPending = !!recovery.candidate || recovery.checking;
+  const editing = editMode === "edit" && !recoveryPending;
   const liveDoc = useRef(doc);
   const disk = useRef(rawContent);
   const pendingSave = useRef<string | null>(null);
@@ -103,8 +100,9 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
   const remember = useCallback((next: MindMapDocument) => {
     liveDoc.current = next;
     setDoc(next);
+    recovery.record(JSON.stringify(next, null, 2));
     setDirty(true);
-  }, []);
+  }, [recovery.record]);
 
   const commitDoc = useCallback((next: MindMapDocument, recordHistory = true) => {
     const previous = liveDoc.current;
@@ -145,11 +143,12 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     if (start.dirty) {
       remember(start.doc);
     } else {
+      recovery.forget(JSON.stringify(liveDoc.current, null, 2));
       liveDoc.current = start.doc;
       setDoc(start.doc);
       setDirty(false);
     }
-  }, [remember]);
+  }, [remember, recovery.forget]);
 
   const flushTypingToDoc = useCallback((): MindMapDocument => {
     if (!typing) return doc;
@@ -229,15 +228,18 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     pendingSave.current = serialized;
     await onSave(serialized);
     disk.current = serialized;
+    recovery.forget(serialized);
     if (liveDoc.current === snapshot) {
       setDirty(false);
     }
-  }, [onSave]);
+  }, [onSave, recovery.forget]);
 
   const { saving, flushNow } = useDebouncedAutoSave({
     dirty,
+    enabled: !recoveryPending,
     changeKey: doc,
     delayMs: 550,
+    scope: autoSaveScope,
     onSave: persistLiveDoc,
     onError: (error) => {
       pendingSave.current = null;
@@ -251,7 +253,7 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     textStart.current = null;
     setTyping(null);
     setRelation((current) => (current?.point ? { ...current, point: null } : current));
-    await flushNow();
+    return flushNow();
   }, [flushTypingToDoc, doc, remember, flushNow]);
 
   const addNode = useCallback(

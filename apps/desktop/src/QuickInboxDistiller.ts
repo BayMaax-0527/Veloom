@@ -15,6 +15,8 @@ import {
   loadQuickInboxEvidenceImages,
 } from "./QuickInbox.js";
 
+import { migrateQuickInbox } from "./QuickInboxMigration.js";
+
 export interface ResolvedInboxEngine {
   providerId: ProviderId;
   modelId: string | null;
@@ -103,43 +105,83 @@ export class QuickInboxDistiller {
   private readonly pendingRequeue = new Set<string>();
   private disposed = false;
 
+  private readonly retries = new Map<string, number>();
+  private migration?: Promise<void>;
+
   constructor(
     private readonly rt: MainRuntime,
-    private readonly debounceMs = 2_000
+    private readonly debounceMs = 2_000,
+    private readonly retryMs = 30_000
   ) {}
 
-  enqueue(projectId: string): void {
-    if (this.disposed) return;
-    const prev = this.timers.get(projectId);
-    if (prev) clearTimeout(prev);
-    const timer = setTimeout(() => {
-      this.timers.delete(projectId);
-      void this.triggerProject(projectId);
-    }, this.debounceMs);
-    this.timers.set(projectId, timer);
+  private prepareStorage(): Promise<void> {
+    return this.migration ??= migrateQuickInbox(this.rt.dataDir).catch((error) => {
+      this.migration = undefined;
+      throw error;
+    });
   }
 
-  private triggerProject(projectId: string): Promise<void> {
+  async resume(): Promise<void> {
+    try {
+      await this.prepareStorage();
+      if ((await listPendingQuickInboxDeltas(this.rt.dataDir, GLOBAL_LOOM_ID)).length) this.enqueue(GLOBAL_LOOM_ID);
+    } catch (error) {
+      appendRuntimeDiagnostic("error", "quick_inbox", `恢复速记队列失败：${String(error)}`);
+      this.schedule(GLOBAL_LOOM_ID, this.retryMs);
+    }
+  }
+
+  private schedule(id: string, delay: number): void {
+    if (this.disposed) return;
+    const existing = this.timers.get(id);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      this.timers.delete(id);
+      void this.runOnce(id);
+    }, delay);
+    timer.unref();
+    this.timers.set(id, timer);
+  }
+
+  enqueue(projectId: string): void {
+    this.schedule(projectId, this.debounceMs);
+  }
+
+  runOnce(id: string = GLOBAL_LOOM_ID): Promise<void> {
     if (this.disposed) return Promise.resolve();
-    const existing = this.inFlight.get(projectId);
+    const existing = this.inFlight.get(id);
     if (existing) {
-      this.pendingRequeue.add(projectId);
+      this.pendingRequeue.add(id);
       return existing;
     }
-    const task = this.runOnce(projectId).finally(() => {
-      this.inFlight.delete(projectId);
-      if (!this.disposed && this.pendingRequeue.delete(projectId)) {
-        void this.triggerProject(projectId);
+    const run = async () => {
+      let completed = false;
+      try {
+        do {
+          this.pendingRequeue.delete(id);
+          if (id === GLOBAL_LOOM_ID) await this.prepareStorage();
+          completed = await this.distill(id);
+        } while (completed && !this.disposed && this.pendingRequeue.has(id));
+      } catch (error) {
+        completed = false;
+        appendRuntimeDiagnostic("error", "quick_inbox", `后台速记整理失败：${String(error)}`);
       }
-    });
-    this.inFlight.set(projectId, task);
+      if (completed) this.retries.delete(id);
+      else {
+        const lastDelay = this.retries.get(id) ?? 0;
+        const delay = Math.min(lastDelay ? lastDelay * 2 : this.retryMs, 300_000);
+        this.retries.set(id, delay);
+        if (!this.timers.has(id)) this.schedule(id, delay);
+      }
+    };
+    const task = run().finally(() => this.inFlight.delete(id));
+    this.inFlight.set(id, task);
     return task;
   }
 
-  async runOnce(inboxId: string = GLOBAL_LOOM_ID): Promise<void> {
-    const targetInboxId = inboxId || GLOBAL_LOOM_ID;
+  private async distill(targetInboxId: string): Promise<boolean> {
     const pending = await listPendingQuickInboxDeltas(this.rt.dataDir, targetInboxId);
-    if (pending.length === 0) return;
+    if (!pending.length || this.disposed) return true;
 
     const activeWorkspace =
       (this.rt.activeProjectId ? this.rt.db?.getProject(this.rt.activeProjectId) : null) ??
@@ -150,7 +192,7 @@ export class QuickInboxDistiller {
     const engine = await resolveActiveInboxEngine(this.rt, activeWorkspace?.id ?? null);
     if (!engine) {
       appendRuntimeDiagnostic("warn", "quick_inbox", `No ready engine to distill ${pending.length} inbox item(s)`);
-      return;
+      return false;
     }
 
     const runner = await buildLoomRunnerForProvider(this.rt, {
@@ -160,7 +202,7 @@ export class QuickInboxDistiller {
       thoughtLevel: engine.thoughtLevel,
       usageSource: "loom_post_chat",
     });
-    if (!runner) return;
+    if (!runner) return false;
 
     const [plugins, mcpServers, mailAccounts] = await Promise.all([
       this.rt.configStore.listPlugins(),
@@ -196,25 +238,17 @@ export class QuickInboxDistiller {
         "quick_inbox",
         `Distilled ${pending.length} inbox item(s) via ${engine.providerId} (actions=${report.submittedActionIds.length})`
       );
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      appendRuntimeDiagnostic("error", "quick_inbox", `Background inbox distillation failed: ${msg}`);
+      return true;
     } finally {
       kernel.close();
     }
   }
 
   async flushAll(): Promise<void> {
-    const projectIds = [...this.timers.keys()];
-    for (const id of projectIds) {
-      const timer = this.timers.get(id);
-      if (timer) clearTimeout(timer);
-      this.timers.delete(id);
-    }
-    await Promise.all([
-      ...projectIds.map((id) => this.triggerProject(id)),
-      ...this.inFlight.values(),
-    ]);
+    const ids = new Set([GLOBAL_LOOM_ID, ...this.timers.keys(), ...this.inFlight.keys()]);
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+    await Promise.all([...ids].map((id) => this.runOnce(id)));
   }
 
   dispose(): void {
@@ -222,5 +256,6 @@ export class QuickInboxDistiller {
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
     this.pendingRequeue.clear();
+    this.retries.clear();
   }
 }

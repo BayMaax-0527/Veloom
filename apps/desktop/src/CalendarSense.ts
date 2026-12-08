@@ -78,14 +78,185 @@ function zonedIcsInstant(wallTime: string, timeZone: string): string | null {
   return new Date(candidates.length ? Math.min(...candidates) : wallMs - before).toISOString();
 }
 
-function parseIcsDate(raw: string, timeZone?: string): string | null {
+interface EmbeddedZoneObservance {
+  dtStart: { year: number; month: number; day: number; hour: number; minute: number; second: number };
+  offsetFromSec: number;
+  offsetToSec: number;
+  rrule?: string;
+  rdates: string[];
+}
+
+interface EmbeddedTimezone {
+  tzid: string;
+  observances: EmbeddedZoneObservance[];
+}
+
+const ICS_WEEKDAY: Record<string, number> = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
+
+function parseIcsUtcOffsetSeconds(raw: string): number | null {
+  const m = /^([+-])(\d{2})(\d{2})(\d{2})?$/.exec(raw.trim());
+  if (!m) return null;
+  const sign = m[1] === "-" ? -1 : 1;
+  return sign * (Number(m[2]) * 3600 + Number(m[3]) * 60 + Number(m[4] ?? 0));
+}
+
+function parseIcsWallParts(raw: string): EmbeddedZoneObservance["dtStart"] | null {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z?$/.exec(raw.trim());
+  if (!m) return null;
+  return {
+    year: Number(m[1]), month: Number(m[2]), day: Number(m[3]),
+    hour: Number(m[4]), minute: Number(m[5]), second: Number(m[6]),
+  };
+}
+
+function nthWeekdayDay(year: number, month: number, weekday: number, nth: number): number | null {
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (nth > 0) {
+    const firstDow = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+    const day = 1 + ((weekday - firstDow + 7) % 7) + (nth - 1) * 7;
+    return day <= daysInMonth ? day : null;
+  }
+  const lastDow = new Date(Date.UTC(year, month - 1, daysInMonth)).getUTCDay();
+  const day = daysInMonth - ((lastDow - weekday + 7) % 7) + (nth + 1) * 7;
+  return day >= 1 ? day : null;
+}
+
+function embeddedTimezones(icsText: string): Map<string, EmbeddedTimezone> {
+  const zones = new Map<string, EmbeddedTimezone>();
+  for (const match of icsText.matchAll(/^BEGIN:VTIMEZONE\r?$[\s\S]*?^END:VTIMEZONE\r?$/gim)) {
+    let tzid = "";
+    const observances: EmbeddedZoneObservance[] = [];
+    let current: { dtstart?: string; from?: string; to?: string; rrule?: string; rdates: string[] } | null = null;
+    let valid = true;
+    for (const rawLine of match[0].split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (/^BEGIN:(STANDARD|DAYLIGHT)$/i.test(line)) {
+        current = { rdates: [] };
+        continue;
+      }
+      if (/^END:(STANDARD|DAYLIGHT)$/i.test(line)) {
+        if (current) {
+          const dtStart = current.dtstart ? parseIcsWallParts(current.dtstart) : null;
+          const offsetFromSec = current.from ? parseIcsUtcOffsetSeconds(current.from) : null;
+          const offsetToSec = current.to ? parseIcsUtcOffsetSeconds(current.to) : null;
+          if (!dtStart || offsetFromSec === null || offsetToSec === null) {
+            valid = false;
+          } else {
+            observances.push({ dtStart, offsetFromSec, offsetToSec, rrule: current.rrule, rdates: current.rdates });
+          }
+          current = null;
+        }
+        continue;
+      }
+      const colon = line.indexOf(":");
+      if (colon <= 0) continue;
+      const key = line.slice(0, colon).split(";")[0].toUpperCase();
+      const val = line.slice(colon + 1).trim();
+      if (!current) {
+        if (key === "TZID") tzid = val;
+      } else if (key === "DTSTART") {
+        current.dtstart = val;
+      } else if (key === "TZOFFSETFROM") {
+        current.from = val;
+      } else if (key === "TZOFFSETTO") {
+        current.to = val;
+      } else if (key === "RRULE") {
+        current.rrule = val;
+      } else if (key === "RDATE") {
+        for (const item of val.split(",")) if (item.trim()) current.rdates.push(item.trim());
+      }
+    }
+    if (valid && tzid && observances.length > 0) zones.set(tzid, { tzid, observances });
+  }
+  return zones;
+}
+
+function embeddedIcsInstant(wallTime: string, zone: EmbeddedTimezone): string | null {
+  const wallMs = Date.parse(`${wallTime}Z`);
+  if (!Number.isFinite(wallMs)) return null;
+  const targetYear = Number(wallTime.slice(0, 4));
+  const transitions: Array<{ instantMs: number; prevSec: number; nextSec: number }> = [];
+  const pushWallTransition = (
+    p: EmbeddedZoneObservance["dtStart"],
+    prevSec: number,
+    nextSec: number
+  ) => {
+    const localMs = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+    transitions.push({ instantMs: localMs - prevSec * 1000, prevSec, nextSec });
+  };
+
+  for (const obs of zone.observances) {
+    pushWallTransition(obs.dtStart, obs.offsetFromSec, obs.offsetToSec);
+    for (const rdate of obs.rdates) {
+      const p = parseIcsWallParts(rdate);
+      if (p) pushWallTransition(p, obs.offsetFromSec, obs.offsetToSec);
+    }
+    if (obs.rrule) {
+      const parts = Object.fromEntries(
+        obs.rrule.split(";").map((kv) => {
+          const [k, v = ""] = kv.split("=");
+          return [k.toUpperCase(), v.toUpperCase()];
+        })
+      );
+      if (parts.FREQ === "YEARLY") {
+        const interval = Math.max(1, Number(parts.INTERVAL) || 1);
+        const month = parts.BYMONTH ? Number(parts.BYMONTH) : obs.dtStart.month;
+        const byDayMatch = parts.BYDAY ? /^([+-]?\d+)?(SU|MO|TU|WE|TH|FR|SA)$/.exec(parts.BYDAY) : null;
+        const untilParts = parts.UNTIL ? parseIcsWallParts(parts.UNTIL) : null;
+        const untilMs = untilParts
+          ? Date.UTC(untilParts.year, untilParts.month - 1, untilParts.day, untilParts.hour, untilParts.minute, untilParts.second)
+          : Infinity;
+        const startYear = Math.max(obs.dtStart.year, targetYear - 2);
+        const alignedStart =
+          startYear === obs.dtStart.year
+            ? startYear
+            : obs.dtStart.year + Math.ceil((startYear - obs.dtStart.year) / interval) * interval;
+        for (let year = alignedStart; year <= targetYear + 1; year += interval) {
+          let day: number | null = parts.BYMONTHDAY ? Number(parts.BYMONTHDAY) : obs.dtStart.day;
+          if (byDayMatch) {
+            day = nthWeekdayDay(year, month, ICS_WEEKDAY[byDayMatch[2]], Number(byDayMatch[1] ?? "1"));
+          }
+          if (!day) continue;
+          const localMs = Date.UTC(year, month - 1, day, obs.dtStart.hour, obs.dtStart.minute, obs.dtStart.second);
+          const instantMs = localMs - obs.offsetFromSec * 1000;
+          if (instantMs <= untilMs) {
+            transitions.push({ instantMs, prevSec: obs.offsetFromSec, nextSec: obs.offsetToSec });
+          }
+        }
+      }
+    }
+  }
+  if (!transitions.length) return null;
+  transitions.sort((a, b) => a.instantMs - b.instantMs);
+  let offsetSec = transitions[0].prevSec;
+  for (const change of transitions) {
+    const lastOldWallTime = change.instantMs + Math.max(change.prevSec, change.nextSec) * 1000;
+    if (wallMs < lastOldWallTime) break;
+    offsetSec = change.nextSec;
+  }
+  return new Date(wallMs - offsetSec * 1000).toISOString();
+}
+
+function parseIcsDate(raw: string, timeZone?: string, zones?: Map<string, EmbeddedTimezone>): string | null {
   const clean = raw.trim();
   // YYYYMMDDTHHMMSSZ or YYYYMMDDTHHMMSS
   const dt = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/.exec(clean);
   if (dt) {
     const [, y, mo, d, h, mi, s, z] = dt;
     const iso = `${y}-${mo}-${d}T${h}:${mi}:${s}${z || ""}`;
-    if (timeZone && !z) return zonedIcsInstant(iso, timeZone);
+    if (timeZone && !z) {
+      const zone = zones?.get(timeZone);
+      if (zone) {
+        try {
+          const instant = embeddedIcsInstant(iso, zone);
+          if (instant) return instant;
+        } catch {
+          // Keep the existing IANA, Windows and floating-time fallbacks for unreadable definitions.
+        }
+      }
+      return zonedIcsInstant(iso, timeZone);
+    }
     const parsed = new Date(iso);
     return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
   }
@@ -102,7 +273,9 @@ function parseIcsDate(raw: string, timeZone?: string): string | null {
 
 export function parseIcsEvents(icsText: string, nowMs = Date.now(), windowHoursBack = 24, windowHoursForward = 72): ParsedCalendarEvent[] {
   // RFC 5545 line unfolding (CRLF/LF followed by single space or tab)
-  const lines = icsText.replace(/\r?\n[ \t]/g, "").split(/\r?\n/);
+  const unfolded = icsText.replace(/\r?\n[ \t]/g, "");
+  const zones = embeddedTimezones(unfolded);
+  const lines = unfolded.split(/\r?\n/);
   const events: ParsedCalendarEvent[] = [];
   let inEvent = false;
   let current: Partial<ParsedCalendarEvent> & { attendees: string[] } = { attendees: [] };
@@ -146,8 +319,8 @@ export function parseIcsEvents(icsText: string, nowMs = Date.now(), windowHoursB
 
     if (key === "UID") current.uid = val.trim();
     else if (key === "SUMMARY") current.summary = unescapeIcsText(val);
-    else if (key === "DTSTART") current.startIso = parseIcsDate(val, timeZone) ?? undefined;
-    else if (key === "DTEND") current.endIso = parseIcsDate(val, timeZone) ?? undefined;
+    else if (key === "DTSTART") current.startIso = parseIcsDate(val, timeZone, zones) ?? undefined;
+    else if (key === "DTEND") current.endIso = parseIcsDate(val, timeZone, zones) ?? undefined;
     else if (key === "LOCATION") current.location = unescapeIcsText(val);
     else if (key === "DESCRIPTION") current.description = unescapeIcsText(val);
     else if (key === "ATTENDEE") {

@@ -15,7 +15,7 @@ import {
 } from "../../../packages/context-loom/src/Loom.js";
 import {
   buildAvailableDispatchChannels,
-  listExternalSources,
+  listOptedInWorkspaceSources,
   LoomKernel,
   runCoalaFastCycle,
   runCoalaSlowGardener,
@@ -151,14 +151,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           extraChannels: buildNativeMailDispatchChannels(mailAccounts, plugins),
         });
         const allProjects = rt.db.listProjects();
-        const optedInWorkspaces = listExternalSources(kernel)
-          .filter((s) => s.sourceType === "workspace" && s.enabled)
-          .flatMap((s) => {
-            const matched = allProjects.find((p) => `workspace:${p.id}` === s.sourceId || p.path === s.pluginId);
-            return matched
-              ? [{ projectId: matched.id, name: matched.name, path: matched.path, domainScope: s.domainScope ?? "work", scopeInstruction: s.scopeInstruction }]
-              : [];
-          });
+        const optedInWorkspaces = listOptedInWorkspaceSources(kernel, allProjects);
         const projectSessions = allProjects
           .flatMap((p) => rt.db.listSessions(p.id))
           .filter((s) => Boolean(s.loomReferenceEnabled))

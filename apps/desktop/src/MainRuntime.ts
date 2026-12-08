@@ -39,6 +39,7 @@ import type { VeloomDatabase } from "./Database.js";
 import { appendRuntimeDiagnostic, isWithinQuietHours } from "./BackupDiagnostics.js";
 import { CliAgentAuthManager } from "./CliAgentAuth.js";
 import { CliAgentInstaller } from "./CliAgentInstaller.js";
+import { ProviderConfigCache } from "./ProviderConfigCache.js";
 import { probeDws } from "./Dingtalk.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
 import type { PluginAuthWindowManager } from "./PluginAuthWindow.js";
@@ -85,13 +86,12 @@ export interface MainRuntime {
   readonly authorizedChatLocalPaths: Set<string>;
   readonly knownDraftIds: Set<string>;
   readonly resolvingDrafts: Set<string>;
-  readonly recentlyWrittenByApp: Map<string, number>;
   readonly liveSessions: Map<string, LiveSessionEntry>;
   readonly activeTurns: Map<string, AbortController>;
   readonly apiSessionApprovedPermissions: Map<string, Set<string>>;
   readonly pendingPermissions: Map<string, { sessionId: string; resolve: (optionId: string | null) => void }>;
-  readonly providerConfigCache: Map<ProviderId, ProviderConfigState>;
-  readonly providerProbeInFlight: Map<ProviderId, Promise<ProviderConfigState>>;
+  readonly providerConfigCache: ProviderConfigCache;
+  readonly sessionConfigUpdates: Map<string, Promise<unknown>>;
   readonly autoTitleEligibleSessions: Set<string>;
   readonly terminalManager: TerminalSessionManager;
   readonly cliAgentInstaller: CliAgentInstaller;
@@ -148,13 +148,12 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     authorizedChatLocalPaths: new Set<string>(),
     knownDraftIds: new Set<string>(),
     resolvingDrafts: new Set<string>(),
-    recentlyWrittenByApp: new Map<string, number>(),
     liveSessions: new Map<string, LiveSessionEntry>(),
     activeTurns: new Map<string, AbortController>(),
     apiSessionApprovedPermissions: new Map<string, Set<string>>(),
     pendingPermissions: new Map<string, { sessionId: string; resolve: (optionId: string | null) => void }>(),
-    providerConfigCache: new Map<ProviderId, ProviderConfigState>(),
-    providerProbeInFlight: new Map<ProviderId, Promise<ProviderConfigState>>(),
+    providerConfigCache: new ProviderConfigCache(),
+    sessionConfigUpdates: new Map(),
     autoTitleEligibleSessions: new Set<string>(),
     terminalManager: null as unknown as TerminalSessionManager,
     cliAgentInstaller: null as unknown as CliAgentInstaller,
@@ -370,17 +369,14 @@ async function applyNetworkProxy(proxy?: AppPreferences["networkProxy"]): Promis
   }
   try {
     if (app.isReady()) {
-      if (activeUrl) {
-        await session.defaultSession.setProxy({
-          proxyRules: activeUrl,
-          proxyBypassRules: bypass,
-        });
-      } else {
-        await session.defaultSession.setProxy({ mode: "system" });
-      }
+      const config: Electron.ProxyConfig = activeUrl
+        ? { proxyRules: activeUrl, proxyBypassRules: bypass }
+        : { mode: "system" };
+      await Promise.all([session.defaultSession, session.fromPartition("persist:veloom-browser")]
+        .map((target) => target.setProxy(config)));
     }
-  } catch {
-    // ignore proxy apply errors in headless tests
+  } catch (err) {
+    appendRuntimeDiagnostic("warn", "network_proxy", `代理配置应用失败：${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -525,7 +521,13 @@ export function assertInsideProject(
 }
 
 export function markAppWritten(rt: MainRuntime, filePath: string): void {
-  rt.recentlyWrittenByApp.set(resolve(filePath), Date.now());
+  const active = rt.activeFileWatcher;
+  if (!active || active.filePath !== resolve(filePath)) return;
+  if (active.timer) clearTimeout(active.timer);
+  active.timer = setTimeout(() => {
+    active.timer = null;
+    sendEvent(rt, { type: "file_changed", filePath: active.filePath });
+  }, 240);
 }
 
 export function stopActiveFileWatcher(rt: MainRuntime): void {
@@ -550,13 +552,7 @@ export function watchProjectFile(rt: MainRuntime, safeFile: string): void {
   try {
     const watcher = fsWatch(dir, (_eventType, filename) => {
       if (filename && filename.toString() !== targetName) return;
-      if (!rt.activeFileWatcher || rt.activeFileWatcher.filePath !== normalized) return;
-      if (rt.activeFileWatcher.timer) clearTimeout(rt.activeFileWatcher.timer);
-      rt.activeFileWatcher.timer = setTimeout(() => {
-        const lastWritten = rt.recentlyWrittenByApp.get(normalized) ?? 0;
-        if (Date.now() - lastWritten < 750) return;
-        sendEvent(rt, { type: "file_changed", filePath: normalized });
-      }, 240);
+      markAppWritten(rt, normalized);
     });
     watcher.on("error", () => {
       stopActiveFileWatcher(rt);

@@ -138,6 +138,7 @@ export function RightLoomV2DocTab({
     changeKey: `${titleBuf}\u0000${bodyBuf}`,
     enabled: Boolean(doc && editing),
     delayMs: 650,
+    scope: "workbench",
     onSave: persistLoomDoc,
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -195,9 +196,8 @@ export function RightLoomV2DocTab({
         type="button"
         className="vl-capsule-pill vl-capsule-neutral"
         title="完成编辑并返回阅读（内容已自动保存）"
-        onClick={() => {
-          void flushNow();
-          setEditing(false);
+        onClick={async () => {
+          if (await flushNow()) setEditing(false);
         }}
       >
         <Check size={14} />
@@ -225,9 +225,8 @@ export function RightLoomV2DocTab({
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               title="返回阅读"
               aria-label="返回阅读"
-              onClick={() => {
-                void flushNow();
-                setEditing(false);
+              onClick={async () => {
+                if (await flushNow()) setEditing(false);
               }}
             >
               <ArrowLeft size={15} />

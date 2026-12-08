@@ -61,6 +61,19 @@ function localDraft(key: string): Draft | undefined {
   } catch { /* Larger documents can live in IndexedDB. */ }
 }
 
+/** Discard any cached local draft for a file (e.g. when the user explicitly chooses "加载磁盘最新"). */
+export function clearEditorDraft(file: string | undefined, kind: "md" | "map"): void {
+  if (!file) return;
+  const key = `veloom:${kind}-draft:${file}`;
+  inFlight.delete(key);
+  try { localStorage.removeItem(key); } catch { /* ignore */ }
+  void trackWrite(openDrafts().then((db) => {
+    const tx = db.transaction("drafts", "readwrite", { durability: "strict" });
+    tx.objectStore("drafts").delete(key);
+    return committed(tx);
+  })).catch(() => {});
+}
+
 // Record each edit at its point of origin, before a tab, page or window can close.
 export function useEditorDraft(file: string | undefined, kind: "md" | "map", source: string) {
   const key = file ? `veloom:${kind}-draft:${file}` : "";

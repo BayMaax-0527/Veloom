@@ -60,7 +60,7 @@ export interface UseMindMapGraphParams {
   toggleFold: (id: string) => void;
   changeCaption: (text: string) => void;
   finishCaption: (cancel: boolean) => void;
-  saveNow: () => Promise<void>;
+  saveNow: () => Promise<boolean>;
   onOpenLocalFile?: (filePath: string) => void;
   onOpenWebUrl?: (url: string) => void;
 }

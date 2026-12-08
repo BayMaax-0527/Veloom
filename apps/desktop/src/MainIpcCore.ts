@@ -28,7 +28,7 @@ import type {
   UsageRange,
 } from "../../../packages/shared/src/Types.js";
 import { searchWorkspaceRichDocs } from "./FullTextIndexer.js";
-import { probeProviderConfig } from "./MainAcpSession.js";
+import { applyAcpMode, probeProviderConfig } from "./MainAcpSession.js";
 import { listProviderMentionContext } from "./ProviderMentionContext.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { registerUsabilityIpc } from "./MainIpcUsability.js";
@@ -41,6 +41,7 @@ import {
   closeAllLiveSessions,
   closeLiveSession,
   electronFetch,
+  sendEvent,
   type MainRuntime,
   testNetworkProxy,
 } from "./MainRuntime.js";
@@ -49,6 +50,17 @@ import { listQuickInboxDays, readQuickInboxDay } from "./QuickInbox.js";
 import { syncQuickCaptureWindowTheme } from "./QuickCaptureWindow.js";
 import { listSearchFiles } from "./DocumentSearch.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
+
+async function runSessionConfigUpdate<T>(rt: MainRuntime, sessionId: string, update: () => Promise<T>): Promise<T> {
+  const previous = rt.sessionConfigUpdates.get(sessionId);
+  const pending = previous ? previous.catch(() => undefined).then(update) : update();
+  rt.sessionConfigUpdates.set(sessionId, pending);
+  try {
+    return await pending;
+  } finally {
+    if (rt.sessionConfigUpdates.get(sessionId) === pending) rt.sessionConfigUpdates.delete(sessionId);
+  }
+}
 
 export function registerCoreIpc(rt: MainRuntime): void {
   registerUsabilityIpc(rt);
@@ -80,7 +92,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     }
   );
 
-  ipcMain.handle("veloom:providers:getConfig", async (_e, providerId: ProviderId, sessionId: string | null) => {
+  ipcMain.handle("veloom:providers:getConfig", async (_e, providerId: ProviderId, sessionId: string | null, projectId?: string | null) => {
     if (isApiProviderId(providerId)) {
       return probeProviderConfig(rt, providerId, rt.appRoot);
     }
@@ -90,8 +102,8 @@ export function registerCoreIpc(rt: MainRuntime): void {
         return live.configState;
       }
     }
-    const projects = rt.db.listProjects();
-    const cwd = projects[0]?.path ?? rt.appRoot;
+    const targetProject = (sessionId && rt.db.getSession(sessionId)?.projectId) || projectId || rt.activeProjectId;
+    const cwd = (targetProject ? rt.db.getProject(targetProject)?.path : rt.db.listProjects()[0]?.path) ?? rt.appRoot;
     return probeProviderConfig(rt, providerId, cwd);
   });
 
@@ -250,7 +262,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         loomReferenceEnabled?: boolean;
         linkedActionId?: string | null;
       }
-    ) => {
+    ) => runSessionConfigUpdate(rt, sessionId, async () => {
       const current = rt.db.getSession(sessionId);
       if (!current) throw new Error("会话不存在");
       const providerChanged = Boolean(patch.providerId && patch.providerId !== current.providerId);
@@ -261,9 +273,12 @@ export function registerCoreIpc(rt: MainRuntime): void {
         await closeLiveSession(rt, sessionId);
       }
 
-      let updatedSession = rt.db.updateSessionConfig(sessionId, patch);
-      let config: ProviderConfigState | null = null;
       const live = rt.liveSessions.get(sessionId);
+      const { modeId, ...otherChanges } = patch;
+      const applyLiveMode = Boolean(modeId && live?.client.isConnected && !providerChanged);
+      let updatedSession = rt.db.updateSessionConfig(sessionId, applyLiveMode ? otherChanges : patch);
+      let config: ProviderConfigState | null = null;
+      const projectPath = rt.db.getProject(current.projectId)?.path ?? rt.appRoot;
 
       const modelOrThoughtOrModeChanged =
         patch.modelId !== undefined || patch.thoughtLevel !== undefined || patch.modeId !== undefined;
@@ -286,25 +301,21 @@ export function registerCoreIpc(rt: MainRuntime): void {
           });
         }
         if (patch.modeId) {
-          if (live.configState.modeSource === "config_option" && live.configState.modeConfigId) {
-            const res = await live.client.setConfigOption(live.configState.modeConfigId, patch.modeId);
-            live.configState = extractProviderConfigState(live.providerId, res.configOptions, undefined, live.configState);
-            updatedSession = rt.db.updateSessionConfig(sessionId, {
-              modeId: live.configState.currentModeId ?? patch.modeId,
-            });
-          } else if (live.configState.modeSource === "session_mode") {
-            await live.client.setMode(patch.modeId);
-            live.configState = { ...live.configState, currentModeId: patch.modeId };
-            updatedSession = rt.db.updateSessionConfig(sessionId, {
-              modeId: patch.modeId,
-            });
+          try {
+            await applyAcpMode(live, patch.modeId);
+          } catch (error) {
+            const effectiveMode = live.configState.currentModeId;
+            if (effectiveMode && effectiveMode !== updatedSession.modeId) {
+              updatedSession = rt.db.updateSessionConfig(sessionId, { modeId: effectiveMode });
+              sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
+            }
+            throw error;
           }
+          updatedSession = rt.db.updateSessionConfig(sessionId, { modeId: live.configState.currentModeId });
         }
-        rt.providerConfigCache.set(live.providerId, live.configState);
         config = live.configState;
       } else if (providerChanged || modelOrThoughtOrModeChanged) {
-        const project = rt.db.getProject(updatedSession.projectId);
-        config = await probeProviderConfig(rt, updatedSession.providerId, project?.path ?? rt.appRoot);
+        config = await probeProviderConfig(rt, updatedSession.providerId, projectPath);
         if (providerChanged) {
           const preferredMode = rt.cachedPreferences.defaultModesByProvider?.[updatedSession.providerId] ?? null;
           updatedSession = rt.db.updateSessionConfig(sessionId, {
@@ -312,13 +323,14 @@ export function registerCoreIpc(rt: MainRuntime): void {
             thoughtLevel: config.currentThoughtLevel,
             modeId: preferredMode ?? config.currentModeId ?? null,
           });
+          sendEvent(rt, { type: "commands_updated", sessionId, providerId: updatedSession.providerId, commands: config.commands ?? [] });
         }
       } else {
-        config = rt.providerConfigCache.get(updatedSession.providerId) ?? null;
+        config = rt.providerConfigCache.scope(updatedSession.providerId, projectPath).state ?? null;
       }
 
       return { session: updatedSession, config };
-    }
+    })
   );
 
   ipcMain.handle("veloom:sessions:getMessages", (_e, sessionId: string) => rt.db.listMessages(sessionId));
@@ -698,7 +710,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       try {
         const days = await listQuickInboxDays(rt.dataDir, GLOBAL_LOOM_ID);
         let addedInbox = 0;
-        for (const day of days.slice(0, q ? 14 : 2)) {
+        for (const day of q ? days : days.slice(0, 2)) {
           if (addedInbox >= 5) break;
           let snippet = "";
           if (q) {

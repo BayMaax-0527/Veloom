@@ -1,5 +1,5 @@
 import type React from "react";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RichMarkdownSurfaceHandle } from "./RichMarkdownSurface.js";
 import {
   applyTextareaChange,
@@ -47,6 +47,7 @@ export function usePreviewReadingPosition(
 
 export interface UseMarkdownSourceOpsParams {
   draft: string;
+  headerLength?: number;
   mode: MarkdownEditorMode;
   isMarkdown: boolean;
   projectRoot?: string;
@@ -57,7 +58,7 @@ export interface UseMarkdownSourceOpsParams {
   setMode: (mode: MarkdownEditorMode) => void;
   setShowFind: (show: boolean) => void;
   commitChange: (next: string, forceHistory?: boolean) => void;
-  handleSave: () => Promise<void>;
+  handleSave: () => Promise<boolean>;
   handleUndo: () => void;
   handleRedo: () => void;
   updateSelection: (text: string) => void;
@@ -66,6 +67,7 @@ export interface UseMarkdownSourceOpsParams {
 
 export function useMarkdownSourceOps({
   draft,
+  headerLength = 0,
   mode,
   isMarkdown,
   projectRoot,
@@ -85,6 +87,7 @@ export function useMarkdownSourceOps({
   const [findQuery, setFindQuery] = useState("");
   const [replaceQuery, setReplaceQuery] = useState("");
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  const selectedSource = useRef<{ text: string; start: number; body: string } | null>(null);
 
   const matchOffsets = useMemo(() => {
     if (!findQuery) return [];
@@ -322,6 +325,7 @@ export function useMarkdownSourceOps({
     const el = textareaRef.current;
     if (!el) return;
     const selected = el.value.slice(el.selectionStart, el.selectionEnd);
+    selectedSource.current = { text: selected.trim(), start: el.selectionStart + selected.length - selected.trimStart().length, body: draft };
     updateSelection(selected);
   }
 
@@ -334,7 +338,32 @@ export function useMarkdownSourceOps({
   }
 
   function syncPreviewSelection() {
-    updateSelection(currentPreviewSelection());
+    const text = currentPreviewSelection();
+    const selection = window.getSelection();
+    selectedSource.current = null;
+    if (text && selection?.rangeCount) {
+      const range = selection.getRangeAt(0);
+      const container = range.startContainer;
+      const element = container.nodeType === Node.TEXT_NODE ? container.parentElement : container as Element;
+      const leaf = element?.closest<HTMLElement>("[data-md-start]");
+      if (leaf && previewRef.current?.contains(leaf) && leaf.contains(range.endContainer)) {
+        const prefix = range.cloneRange();
+        prefix.selectNodeContents(leaf);
+        prefix.setEnd(range.startContainer, range.startOffset);
+        const base = Number(leaf.dataset.mdStart) + headerLength;
+        const end = Number(leaf.dataset.mdEnd) + headerLength;
+        const start = base + prefix.toString().length + range.toString().length - range.toString().trimStart().length;
+        if (draft.slice(base, end) === leaf.textContent && draft.slice(start, start + text.length) === text) {
+          selectedSource.current = { text, start, body: draft };
+        }
+      }
+    }
+    updateSelection(text);
+  }
+
+  function selectedSourceStart(text: string) {
+    const saved = selectedSource.current;
+    return saved?.text === text.trim() && saved.body === draft ? saved.start : undefined;
   }
 
   return {
@@ -357,6 +386,7 @@ export function useMarkdownSourceOps({
     handleEditorKeyDown,
     handleEditorSelect,
     currentPreviewSelection,
+    selectedSourceStart,
     syncPreviewSelection,
   };
 }

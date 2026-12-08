@@ -14,6 +14,7 @@ import type { LoomDocCategoryFilter } from "../components/LoomSidebarV2.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
 import type { MarkdownEditorMode } from "../components/MarkdownEditor.js";
 import type { TodoDomainFilter, TodoFilterTab, TodoSidebarCategory } from "../components/TodoReviewHubView.js";
+import { computeTodoCategoryCounts, isOpenStatus } from "../components/TodoReviewHubHelpers.js";
 import { LOOM_OVERVIEW_PATH, type AppNavTab } from "./AppTypes.js";
 
 export interface UseLoomStateParams {
@@ -47,6 +48,8 @@ export function useLoomState(params: UseLoomStateParams) {
   // M7 Single-Space Loom & Foreground Todo Review Hub State
   const [loom2Snapshot, setLoom2Snapshot] = useState<LoomWorkspaceSnapshot | null>(null);
   const [loom2Actions, setLoom2Actions] = useState<LoomActionItem[]>([]);
+  const [todoNowMs, setTodoNowMs] = useState(Date.now);
+  const latestLoomRequest = useRef(0);
   const [loom2Loading, setLoom2Loading] = useState(false);
   const [loom2RunningCycle, setLoom2RunningCycle] = useState(false);
   const loom2Feedback: { tone: "info" | "error"; text: string } | null = null;
@@ -88,6 +91,7 @@ export function useLoomState(params: UseLoomStateParams) {
 
   const refreshLoom2State = useCallback(
     async (_projectIdOverride?: string | null) => {
+      const request = ++latestLoomRequest.current;
       if (!window.veloom?.loom2) {
         setLoom2Snapshot(null);
         setLoom2Actions([]);
@@ -100,6 +104,7 @@ export function useLoomState(params: UseLoomStateParams) {
           window.veloom.loom2.getWorkspaceState(GLOBAL_LOOM_ID),
           window.veloom.loom2.listActions(GLOBAL_LOOM_ID),
         ]);
+        if (latestLoomRequest.current !== request) return;
         setLoom2Snapshot(snap);
         const nonDeleted = actions.filter((a) => a.status !== "deleted");
         setLoom2Actions(nonDeleted);
@@ -109,7 +114,7 @@ export function useLoomState(params: UseLoomStateParams) {
       } catch {
         // Keep previous snapshot silently on transient refresh failure
       } finally {
-        setLoom2Loading(false);
+        if (latestLoomRequest.current === request) setLoom2Loading(false);
       }
     },
     []
@@ -209,20 +214,31 @@ export function useLoomState(params: UseLoomStateParams) {
     [loom2Actions, selectedTodoActionId]
   );
 
-  const pendingTodoCount = useMemo(() => {
-    const nowMs = Date.now();
-    return loom2Actions.filter(
-      (a) =>
-        (a.status === "pending" ||
-          a.status === "draft_saved" ||
-          a.status === "plan_saved" ||
-          a.status === "executing" ||
-          a.status === "awaiting_review" ||
-          a.status === "unknown" ||
-          a.status === "issued") &&
-        !(a.snoozedUntil && Date.parse(a.snoozedUntil) > nowMs)
-    ).length;
+  useEffect(() => {
+    let timer: number | undefined;
+    const updateClock = () => {
+      window.clearTimeout(timer);
+      const now = Date.now();
+      setTodoNowMs(now);
+      let next = Infinity;
+      for (const action of loom2Actions) {
+        if (!action.snoozedUntil || !isOpenStatus(action.status)) continue;
+        const expiry = Date.parse(action.snoozedUntil);
+        if (expiry > now && expiry < next) next = expiry;
+      }
+      if (Number.isFinite(next)) timer = window.setTimeout(updateClock, Math.min(next - now, 2_147_483_647));
+    };
+    updateClock();
+    window.addEventListener("focus", updateClock);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", updateClock);
+    };
   }, [loom2Actions]);
+  const pendingTodoCount = useMemo(
+    () => computeTodoCategoryCounts(loom2Actions, todoNowMs).open,
+    [loom2Actions, todoNowMs]
+  );
 
   useEffect(() => {
     const onTodoMutated = () => {
@@ -291,7 +307,7 @@ export function useLoomState(params: UseLoomStateParams) {
 
   const confirmDiscardLoomDirty = useCallback(async (): Promise<boolean> => {
     if (!loomDirtyRef.current) return true;
-    await flushAllAutoSaves();
+    if (!(await flushAllAutoSaves("loom"))) return false;
     loomDirtyRef.current = false;
     return true;
   }, []);
@@ -329,7 +345,7 @@ export function useLoomState(params: UseLoomStateParams) {
     const selection = loomSelection.current;
     if (!selection) return false;
     if (selection.file === "INDEX.md" && loomDirtyRef.current) {
-      await flushAllAutoSaves();
+      if (!(await flushAllAutoSaves("loom"))) return false;
       loomDirtyRef.current = false;
     }
     const overview = await window.veloom.loom.rebuildIndex(selection.loomId);
@@ -341,7 +357,7 @@ export function useLoomState(params: UseLoomStateParams) {
 
   const handlePickLoomDir = useCallback(async () => {
     if (loomDirtyRef.current) {
-      await flushAllAutoSaves();
+      if (!(await flushAllAutoSaves("loom"))) return false;
       loomDirtyRef.current = false;
     }
     const request = ++loomProfileRequest.current;
@@ -433,6 +449,7 @@ export function useLoomState(params: UseLoomStateParams) {
     setSelectedTodoActionId,
     selectedTodoAction,
     pendingTodoCount,
+    todoNowMs,
     loomSubView,
     setLoomSubView,
     loomDocRoleFilter,

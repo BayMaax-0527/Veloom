@@ -75,7 +75,7 @@ export function TodoReviewHubDraftCard({
             <span className="lv2-diff-tag">修订为（可直接微调）</span>
             <textarea
               className="lv2-diff-textarea"
-              disabled={isClosed}
+              disabled={isClosed || busy}
               rows={3}
               value={draftBuffer}
               placeholder="留空表示删除该段原文"
@@ -86,7 +86,7 @@ export function TodoReviewHubDraftCard({
       ) : (
         <textarea
           className="lv2-textarea"
-          disabled={isClosed}
+          disabled={isClosed || busy}
           value={draftBuffer}
           onChange={(e) => onChangeDraft(e.target.value)}
         />
@@ -99,40 +99,28 @@ export function TodoReviewHubDraftCard({
             <strong>即将执行的通道预览：{action.dispatchPreview.channelLabel}</strong>
             <span style={{ color: "var(--vl-muted)" }}>目标：{action.dispatchPreview.targetLabel}</span>
           </div>
-          {mail && !isClosed && (() => {
-            const actionDomain = action.domainScope === "personal" ? "personal" : "work";
-            const sortedAccounts = [...mail.accounts].sort((a, b) => {
-              const aMatch = (a.domainScope ?? "work") === actionDomain ? 0 : 1;
-              const bMatch = (b.domainScope ?? "work") === actionDomain ? 0 : 1;
-              return aMatch - bMatch;
-            });
-            const picked = mail.accounts.find((a) => a.id === mail.selectedId);
-            const domainMismatch = Boolean(picked && (picked.domainScope ?? "work") !== actionDomain);
-            return (
-              <label className="lv2-field">
-                <span>发件账号</span>
-                <select
-                  className="lv2-input"
-                  value={mail.selectedId}
-                  disabled={busy || action.status === "issued" || action.status === "unknown"}
-                  onChange={(event) => mail.onSelect(event.target.value)}
-                >
-                  <option value="">{mail.accounts.length ? "请选择并审阅发件账号" : "暂无可用发件账号"}</option>
-                  {sortedAccounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      [{a.domainScope === "personal" ? "个人" : "工作"}] {formatMailSender(a)}
-                    </option>
-                  ))}
-                </select>
-                {domainMismatch && (
-                  <span style={{ fontSize: 11.5, color: "var(--vl-warn-label)" }}>
-                    提示：当前为{actionDomain === "personal" ? "个人" : "工作"}草稿，你选择的邮箱标记为
-                    {picked?.domainScope === "personal" ? "个人" : "工作"}域，请确认避免串发。
-                  </span>
-                )}
-              </label>
-            );
-          })()}
+          {mail && !isClosed && (
+            <label className="lv2-field">
+              <span>发件账号</span>
+              <select
+                className="lv2-input"
+                value={mail.selectedId}
+                disabled={busy || action.status === "issued" || action.status === "unknown" || !mail.accounts.length}
+                onChange={(event) => mail.onSelect(event.target.value)}
+              >
+                <option value="">
+                  {mail.accounts.length
+                    ? "请选择并审阅发件账号"
+                    : `暂无可用的${action.domainScope === "personal" ? "个人" : "工作"}发件账号`}
+                </option>
+                {mail.accounts.map((account) => (
+                  <option key={account.id} value={account.id}>
+                    [{account.domainScope === "personal" ? "个人" : "工作"}] {formatMailSender(account)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {action.dispatchPreview.readableFields.length > 0 && (
             <div className="lv2-preview-table">
               {action.dispatchPreview.readableFields.map((field, idx) => (

@@ -12,6 +12,7 @@ import {
   buildAvailableDispatchChannels,
   LoomKernel,
   PostChatDistillationManager,
+  listOptedInWorkspaceSources,
   runCoalaFastCycle,
   type LoomPhaseRunner,
 } from "../../../packages/context-loom/src/Index.js";
@@ -35,7 +36,7 @@ import {
   type MainRuntime,
   notifyLoom2Updated,
 } from "./MainRuntime.js";
-import { isAllowedRuleFilePath } from "./ProviderMentionHelpers.js";
+import { loadQuickInboxEvidenceImages } from "./QuickInbox.js";
 import { isBackgroundPausedByBudget } from "./SecurityRules.js";
 import { computeBudgetStatus } from "./SettingsSystemIpc.js";
 
@@ -312,7 +313,9 @@ export function createPostChatDistiller(rt: MainRuntime): PostChatDistillationMa
           projectRoot: project.path,
           runner,
           chatSessions: [{ sessionId: snap.sessionId, sessionTitle: snap.sessionTitle, messages: snap.messages }],
+          workspaceSources: listOptedInWorkspaceSources(kernel, [project]),
           onlyWorkspaceRelativePaths: snap.writtenWorkspaceFiles,
+          loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(rt.dataDir, GLOBAL_LOOM_ID, ev),
           availableDispatchChannels,
           triggerSource: "post_chat",
         });
@@ -454,45 +457,11 @@ export async function buildPromptBlocks(
           data: img.data,
         });
       }
-    } else if (att.kind === "rule" && att.path) {
-      if (isAllowedRuleFilePath(att.path, params.projectRoot, [rt.dataDir])) {
-        try {
-          const raw = (await readFile(att.path, "utf8")).trim();
-          const clipped = raw.length > 16_000 ? `${raw.slice(0, 16_000)}\n…（规则正文已截断）` : raw;
-          refLines.push(
-            `<referenced_rule name="${att.name}" scope="${att.sourceLabel || "规则"}" path="${att.relativePath || att.path}">\n${clipped}\n</referenced_rule>`
-          );
-        } catch {
-          refLines.push(
-            `<referenced_rule name="${att.name}" scope="${att.sourceLabel || "规则"}" path="${att.relativePath || att.path}">（未能读取规则文件内容）</referenced_rule>`
-          );
-        }
-      }
-    } else if (att.kind === "conversation" && att.sessionId) {
-      const refSession = rt.db.getSession(att.sessionId);
-      const refMessages = rt.db.listMessages(att.sessionId);
-      const turns: string[] = [];
-      let totalChars = 0;
-      for (const msg of refMessages.slice(-12)) {
-        const body = (msg.content || "").trim();
-        if (!body) continue;
-        const snippet = body.length > 900 ? `${body.slice(0, 900)}…` : body;
-        const line = `${msg.role === "user" ? "用户" : "助手"}：${snippet}`;
-        if (totalChars + line.length > 6000 && turns.length > 0) break;
-        turns.push(line);
-        totalChars += line.length;
-      }
-      const title = refSession?.title || att.name;
-      refLines.push(
-        `<referenced_conversation title="${title}" session_id="${att.sessionId}">\n${
-          turns.length > 0 ? turns.join("\n\n") : "（该历史对话暂无可提取正文）"
-        }\n</referenced_conversation>`
-      );
-    } else if (att.kind === "plugin") {
-      const desc = (att.previewText || att.name).trim();
-      refLines.push(
-        `<referenced_plugin name="${att.name}" source="${att.sourceLabel || "插件"}">\n${desc}\n用户已显式引用该插件/MCP 能力，请优先结合其提供的工具、技能或数据接口完成本次任务。\n</referenced_plugin>`
-      );
+    } else if (
+      (att.kind === "rule" || att.kind === "conversation" || att.kind === "plugin") &&
+      att.resolvedReferenceText
+    ) {
+      refLines.push(att.resolvedReferenceText);
     }
   }
 

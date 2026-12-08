@@ -16,6 +16,7 @@ export async function syncRuntimeAfterBackupRestore(rt: MainRuntime): Promise<vo
   await applyPreferencesSideEffects(rt.cachedPreferences);
   rt.providerConfigCache.clear();
   await closeAllLiveSessions(rt);
+  await rt.quickInboxDistiller.resume();
   for (const task of rt.db.listAllEnabledScheduledTasks()) {
     if (lacksNativeAuthorization(task)) rt.db.toggleScheduledTask(task.id, false);
   }

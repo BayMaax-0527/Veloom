@@ -19,15 +19,14 @@ import { isPluginCompatibleWithEngine } from "./PluginMarketplaceCommon.js";
 import {
   collectProviderRules,
   dedupeMentionPlugins,
-  normalizePluginDedupKey,
+  type MentionPluginCandidate,
   scanAntigravityPluginsFallback,
 } from "./ProviderMentionHelpers.js";
 
 export {
   collectProviderRules,
   dedupeMentionPlugins,
-  getAllowedGlobalRuleRoots,
-  isAllowedRuleFilePath,
+  findProviderRule,
   normalizePluginDedupKey,
 } from "./ProviderMentionHelpers.js";
 
@@ -121,7 +120,7 @@ async function discoverNativePluginsForProvider(
   return items;
 }
 
-function mapMarketplaceToMentionPlugin(item: MarketplacePluginItem): ProviderMentionPluginItem {
+function mapMarketplaceToMentionPlugin(item: MarketplacePluginItem): MentionPluginCandidate {
   const skillNames = (item.skills ?? []).map((s) => s.name).filter(Boolean);
   return {
     id: `plugin:${item.id}`,
@@ -132,10 +131,12 @@ function mapMarketplaceToMentionPlugin(item: MarketplacePluginItem): ProviderMen
     capabilities: item.capabilities ?? [],
     skillNames: skillNames.length > 0 ? skillNames : undefined,
     targetId: item.installedMcpId || item.installedPluginId || item.id,
+    registrationKey: item.installedMcpId ? `mcp:${item.installedMcpId}`
+      : item.installedPluginId ? `plugin:${item.installedPluginId}` : `native:${item.id}`,
   };
 }
 
-function mapVeloomPluginToMentionPlugin(plugin: PluginManifest): ProviderMentionPluginItem {
+function mapVeloomPluginToMentionPlugin(plugin: PluginManifest): MentionPluginCandidate {
   const skillNames = (plugin.skills ?? []).map((s) => s.name).filter(Boolean);
   const caps = plugin.capabilities?.length
     ? plugin.capabilities
@@ -153,10 +154,11 @@ function mapVeloomPluginToMentionPlugin(plugin: PluginManifest): ProviderMention
     capabilities: caps,
     skillNames: skillNames.length > 0 ? skillNames : undefined,
     targetId: plugin.id,
+    registrationKey: `plugin:${plugin.id}`,
   };
 }
 
-function mapMcpToMentionPlugin(server: McpServerConfig): ProviderMentionPluginItem {
+function mapMcpToMentionPlugin(server: McpServerConfig): MentionPluginCandidate {
   return {
     id: `plugin:mcp:${server.id}`,
     name: server.name || server.id,
@@ -165,6 +167,7 @@ function mapMcpToMentionPlugin(server: McpServerConfig): ProviderMentionPluginIt
     sourceLabel: "MCP 服务",
     capabilities: ["mcp"],
     targetId: server.id,
+    registrationKey: `mcp:${server.id}`,
   };
 }
 
@@ -180,9 +183,8 @@ export async function listProviderMentionContext(
     rt.configStore.listMcpServers().catch(() => [] as McpServerConfig[]),
   ]);
 
-  const rawPlugins: ProviderMentionPluginItem[] = [];
+  const rawPlugins: MentionPluginCandidate[] = [];
   const ownedMcpIds = new Set<string>();
-  const ownedMcpNames = new Set<string>();
 
   for (const item of nativePlugins) {
     rawPlugins.push(item);
@@ -195,13 +197,12 @@ export async function listProviderMentionContext(
     rawPlugins.push(mapVeloomPluginToMentionPlugin(plugin));
     for (const srv of plugin.mcpServers ?? []) {
       ownedMcpIds.add(srv.id);
-      if (srv.name) ownedMcpNames.add(normalizePluginDedupKey(srv.name));
     }
   }
 
   for (const srv of mcpServers) {
     if (!srv.enabled || srv.name === "veloom-workspace") continue;
-    if (ownedMcpIds.has(srv.id) || ownedMcpNames.has(normalizePluginDedupKey(srv.name))) continue;
+    if (srv.source === "plugin" && ownedMcpIds.has(srv.id)) continue;
     rawPlugins.push(mapMcpToMentionPlugin(srv));
   }
 

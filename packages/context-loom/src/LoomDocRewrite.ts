@@ -18,6 +18,7 @@ export interface LoomDocRewritePromptInput {
   mode: LoomDocRewriteMode;
   currentContent: string;
   selectedText?: string;
+  selectionStart?: number;
   instruction?: string;
   previousReplacement?: string;
   selfAnchor?: LoomSelfAnchor | null;
@@ -104,19 +105,30 @@ function splitMarkdownBlockSpans(markdown: string): MarkdownBlockSpan[] {
 export function locateLoomSelectionSlice(
   currentContent: string,
   mode: LoomDocRewriteMode,
-  selectedText?: string
+  selectedText?: string,
+  selectionStart?: number
 ): LoomDocRewriteSlice {
   if (mode === "full") {
     return { originalText: currentContent, matchedScope: "full" };
   }
   const needle = (selectedText ?? "").trim();
   if (!needle) {
-    return { originalText: currentContent, matchedScope: "full" };
+    throw new Error("请先选中需要改写的正文。");
+  }
+  if (selectionStart !== undefined) {
+    if (!Number.isSafeInteger(selectionStart) || selectionStart < 0 ||
+        currentContent.slice(selectionStart, selectionStart + needle.length) !== needle) {
+      throw new Error("文档内容已变化，请重新选中需要改写的文字。");
+    }
+    return { originalText: needle, matchedScope: "exact" };
   }
 
   // 1. Exact literal match (unique occurrence)
   const exactIdx = currentContent.indexOf(needle);
-  if (exactIdx >= 0 && currentContent.indexOf(needle, exactIdx + 1) < 0) {
+  if (exactIdx >= 0) {
+    if (currentContent.indexOf(needle, exactIdx + 1) >= 0) {
+      throw new Error("这段文字出现了多次，请在源码中选中目标位置，或扩大选区后重试。");
+    }
     return { originalText: needle, matchedScope: "exact" };
   }
 
@@ -144,19 +156,20 @@ export function locateLoomSelectionSlice(
         const chosen = minimal[0];
         const rawSlice = currentContent.slice(chosen.start, chosen.end);
         const verifyIdx = currentContent.indexOf(rawSlice);
-        if (verifyIdx >= 0 && currentContent.indexOf(rawSlice, verifyIdx + 1) < 0) {
+        const normalized = normalizeForLooseMatch(rawSlice);
+        if (normalized.indexOf(normalizedNeedle) === normalized.lastIndexOf(normalizedNeedle) &&
+            verifyIdx >= 0 && currentContent.indexOf(rawSlice, verifyIdx + 1) < 0) {
           return { originalText: rawSlice, matchedScope: "block" };
         }
       }
     }
   }
 
-  // 3. Fallback: whole document so replacement always applies cleanly
-  return { originalText: currentContent, matchedScope: "full" };
+  throw new Error("无法唯一定位这段文字，请在源码中选择目标片段，或扩大选区后重试。");
 }
 
 export function buildLoomDocRewritePrompts(input: LoomDocRewritePromptInput): LoomDocRewritePrompts {
-  const slice = locateLoomSelectionSlice(input.currentContent, input.mode, input.selectedText);
+  const slice = locateLoomSelectionSlice(input.currentContent, input.mode, input.selectedText, input.selectionStart);
   const roleLabel = ROLE_LABELS[input.role] ?? input.role;
   const enabledRules = (input.rules ?? []).filter((r) => r.enabled && !r.suppressed);
 
@@ -206,9 +219,7 @@ export function buildLoomDocRewritePrompts(input: LoomDocRewritePromptInput): Lo
         ? "仅改写下方【待替换片段】（必须可直接原位替换该片段，不要重复输出上下文其他段落）"
         : slice.matchedScope === "block"
           ? "改写下方【待替换段落】中与用户选中内容相关的部分，同时保留该段落内未涉及的其他内容，使输出可直接原位替换整段"
-          : input.mode === "selection"
-            ? "用户选中了局部内容，请输出完整文档 Markdown，仅修订所选相关内容，其余部分尽量保持原样"
-            : "整篇重写与整理，输出完整文档 Markdown 正文"
+          : "整篇重写与整理，输出完整文档 Markdown 正文"
     }`,
     "",
     `改写要求：${instruction}`,

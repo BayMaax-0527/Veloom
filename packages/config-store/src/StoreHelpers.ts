@@ -15,6 +15,7 @@ export interface PersistedMcpFile {
     string,
     {
       transport?: "stdio" | "http";
+      httpMode?: "streamable" | "sse";
       command?: string;
       args?: string[];
       url?: string;

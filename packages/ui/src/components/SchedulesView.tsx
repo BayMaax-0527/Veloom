@@ -14,6 +14,8 @@ interface Props {
   project: ProjectRecord | null;
   providers: ProviderInfo[];
   defaultProviderId?: ProviderId | null;
+  backgroundProviderId?: ProviderId | null;
+  backgroundModelId?: string | null;
   defaultModelId?: string | null;
   defaultThoughtLevel?: string | null;
   activeView: ScheduleSidebarView;
@@ -44,7 +46,7 @@ export function SchedulesView(props: Props) {
 }
 
 function ScheduleWorkspace({
-  project, providers, defaultProviderId, defaultModelId, defaultThoughtLevel, activeView, selectedTaskId, createSignal,
+  project, providers, defaultProviderId, defaultModelId, defaultThoughtLevel, backgroundProviderId, backgroundModelId, activeView, selectedTaskId, createSignal,
   latestRunUpdate, loomEnabled = false, onTasksChange, onClearSelection, onOpenLocalFile, onOpenLoom, onDistillRunToLoom,
 }: Props & { project: ProjectRecord }) {
   const [tasks, setTasks] = useState<ScheduledTaskRecord[]>([]);
@@ -377,7 +379,7 @@ function ScheduleWorkspace({
             </div>
           </header>
           {(panel?.kind === "new" || activeTask) && <ScheduleTaskEditor key={activeTask?.id ?? "new"}
-            task={activeTask} project={project} providers={providers} defaultProviderId={defaultProviderId} defaultModelId={defaultModelId} defaultThoughtLevel={defaultThoughtLevel}
+            task={activeTask} project={project} providers={providers} backgroundProviderId={backgroundProviderId} backgroundModelId={backgroundModelId} defaultProviderId={defaultProviderId} defaultModelId={defaultModelId} defaultThoughtLevel={defaultThoughtLevel}
             loomEnabled={loomEnabled} onOpenLoom={onOpenLoom} hidden={panel?.kind === "task" && panel.tab === "runs"}
             onCancel={closePanel} onSaved={(saved, opts) => {
               if (!alive.current) return;

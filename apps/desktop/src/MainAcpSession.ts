@@ -11,6 +11,7 @@ import {
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
 import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
+import { resolvedMcpHttpMode } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import { applyStreamEventToBlocks } from "../../../packages/shared/src/Timeline.js";
 import type {
@@ -222,7 +223,7 @@ export async function buildMcpServersForSession(
       });
     } else if (srv.transport === "http" && srv.url) {
       servers.push({
-        type: "http",
+        type: resolvedMcpHttpMode(srv) === "sse" ? "sse" : "http",
         name,
         url: srv.url,
         headers: Object.entries(srv.headers ?? {}).map(([headerName, value]) => ({ name: headerName, value })),
@@ -237,16 +238,17 @@ export async function probeProviderConfig(
   providerId: ProviderId,
   cwd: string
 ): Promise<ProviderConfigState> {
+  const scope = rt.providerConfigCache.scope(providerId, cwd);
   if (isApiProviderId(providerId)) {
     const profileId = extractApiProfileId(providerId);
     const profiles = await rt.configStore.listApiProfiles();
     const profile = profiles.find((p) => p.id === profileId);
     if (!profile) return emptyProviderConfig(providerId);
     const cfg = buildApiProviderConfigState(profile);
-    rt.providerConfigCache.set(providerId, cfg);
+    scope.state = cfg;
     return cfg;
   }
-  const cached = rt.providerConfigCache.get(providerId);
+  const cached = scope.state;
   if (
     cached &&
     (cached.models.length > 0 ||
@@ -256,8 +258,7 @@ export async function probeProviderConfig(
   ) {
     return cached;
   }
-  const existingPromise = rt.providerProbeInFlight.get(providerId);
-  if (existingPromise) return existingPromise;
+  if (scope.pending) return scope.pending;
 
   const task = (async () => {
     const providers = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false });
@@ -266,6 +267,7 @@ export async function probeProviderConfig(
       return emptyProviderConfig(providerId);
     }
     let capturedCommands: ProviderConfigState["commands"] = [];
+    let receivedCommands = false;
     let resolveCommands: (() => void) | null = null;
     const commandsReady = new Promise<void>((resolve) => {
       resolveCommands = resolve;
@@ -276,7 +278,8 @@ export async function probeProviderConfig(
       cwd,
       env: await engineSpawnEnv(rt, provider),
       onEvent: (ev) => {
-        if (ev.type === "available_commands_update" && ev.commands.length > 0) {
+        if (ev.type === "available_commands_update") {
+          receivedCommands = true;
           capturedCommands = ev.commands;
           resolveCommands?.();
           resolveCommands = null;
@@ -286,7 +289,7 @@ export async function probeProviderConfig(
     try {
       await probeClient.connect();
       const created = await probeClient.createSession({ cwd, mcpServers: [] });
-      if (!capturedCommands.length) {
+      if (!receivedCommands) {
         let timer: NodeJS.Timeout | undefined;
         await Promise.race([
           commandsReady,
@@ -300,18 +303,36 @@ export async function probeProviderConfig(
         ...extractProviderConfigState(providerId, created.configOptions, created.modes),
         commands: capturedCommands,
       };
-      rt.providerConfigCache.set(providerId, state);
+      scope.state = state;
       return state;
     } catch {
       return emptyProviderConfig(providerId);
     } finally {
       await probeClient.close();
-      rt.providerProbeInFlight.delete(providerId);
     }
   })();
 
-  rt.providerProbeInFlight.set(providerId, task);
-  return task;
+  scope.pending = task;
+  try {
+    return await task;
+  } finally {
+    delete scope.pending;
+  }
+}
+
+export async function applyAcpMode(entry: LiveSessionEntry, desiredMode: string): Promise<void> {
+  if (entry.configState.currentModeId === desiredMode) return;
+  const config = entry.configState;
+  if (config.modeSource === "config_option" && config.modeConfigId) {
+    const response = await entry.client.setConfigOption(config.modeConfigId, desiredMode);
+    entry.configState = extractProviderConfigState(entry.providerId, response.configOptions, undefined, config);
+  } else if (config.modeSource === "session_mode") {
+    await entry.client.setMode(desiredMode);
+    entry.configState = { ...entry.configState, currentModeId: desiredMode };
+  }
+  if (entry.configState.currentModeId !== desiredMode) {
+    throw new Error(`引擎未确认所选授权模式「${desiredMode}」`);
+  }
 }
 
 export async function ensureLiveSession(
@@ -325,6 +346,7 @@ export async function ensureLiveSession(
   if (!sess) throw new Error("会话不存在");
   const project = rt.db.getProject(sess.projectId);
   if (!project) throw new Error("关联项目不存在");
+  const scope = rt.providerConfigCache.scope(sess.providerId, project.path);
 
   await resolveProjectPath(project.path, project.path);
   const configuredServers = await rt.configStore.listMcpServersWithAuth();
@@ -358,7 +380,7 @@ export async function ensureLiveSession(
     providerLabel: provider.label,
     projectPath: project.path,
     client: null as unknown as AcpGatewaySession,
-    configState: emptyProviderConfig(sess.providerId),
+    configState: { ...emptyProviderConfig(sess.providerId), commands: undefined },
     inTurn: false,
     loomInjected: false,
     handoffInjected: false,
@@ -384,7 +406,14 @@ export async function ensureLiveSession(
       if (update) officeGuard.observe(update);
       if (ev.type === "config_option_update") {
         entry.configState = extractProviderConfigState(entry.providerId, ev.configOptions, undefined, entry.configState);
-        rt.providerConfigCache.set(entry.providerId, entry.configState);
+        if (rt.liveSessions.get(sessionId) === entry && entry.configState.currentModeId) {
+          try {
+            const updated = rt.db.updateSessionConfig(sessionId, { modeId: entry.configState.currentModeId });
+            sendEvent(rt, { type: "session_updated", sessionId, session: updated });
+          } catch {
+            // session may have been deleted while ACP notification was in flight
+          }
+        }
         sendEvent(rt, { type: "config_updated", sessionId, config: entry.configState });
         return;
       }
@@ -394,11 +423,13 @@ export async function ensureLiveSession(
           ...entry.configState,
           currentModeId: ev.currentModeId,
         };
-        rt.providerConfigCache.set(entry.providerId, entry.configState);
-        try {
-          rt.db.updateSessionConfig(sessionId, { modeId: ev.currentModeId });
-        } catch {
-          // ignore if session was removed
+        if (rt.liveSessions.get(sessionId) === entry) {
+          try {
+            const updated = rt.db.updateSessionConfig(sessionId, { modeId: ev.currentModeId });
+            sendEvent(rt, { type: "session_updated", sessionId, session: updated });
+          } catch {
+            // session may have been deleted while ACP notification was in flight
+          }
         }
         sendEvent(rt, { type: "config_updated", sessionId, config: entry.configState });
         return;
@@ -410,8 +441,7 @@ export async function ensureLiveSession(
           ...entry.configState,
           commands: ev.commands,
         };
-        rt.providerConfigCache.set(entry.providerId, entry.configState);
-        sendEvent(rt, { type: "commands_updated", sessionId, commands: ev.commands });
+        sendEvent(rt, { type: "commands_updated", sessionId, providerId: entry.providerId, commands: ev.commands });
         return;
       }
 
@@ -581,7 +611,7 @@ export async function ensureLiveSession(
 
   entry.client = client;
   try {
-    await client.connect();
+    const initialized = await client.connect();
     if (emitStartupStages) {
       emitStage(rt, sessionId, entry, "creating_session", "正在建立 ACP 会话与挂载 MCP…");
     }
@@ -608,20 +638,28 @@ export async function ensureLiveSession(
     );
     const installedSkills = await rt.configStore.listSkills(project.path);
     const additionalDirectories = [...new Set(installedSkills.map((skill) => dirname(skill.path)))];
+    const capabilities = initialized.agentCapabilities?.mcpCapabilities;
+    const unsupported: string[] = [];
+    const supportedServers = mcpServers.filter((server) => {
+      if (!("type" in server)) return true;
+      if (capabilities?.[server.type]) return true;
+      unsupported.push(`${server.name}（${server.type}）`);
+      return false;
+    });
+    if (unsupported.length) {
+      sendEvent(rt, { type: "notice", sessionId, severity: "warning", title: "引擎不支持部分 MCP 传输方式", description: unsupported.join("、") });
+    }
     const created = await client.createSession({
       cwd: project.path,
-      mcpServers,
+      mcpServers: supportedServers,
       additionalDirectories,
     });
     officeGuard.bind(created.sessionId, "veloom-workspace", OFFICE_TOOL_NAMES);
-    const priorForCommands = entry.configState.commands?.length
-      ? entry.configState
-      : rt.providerConfigCache.get(sess.providerId);
     entry.configState = extractProviderConfigState(
       sess.providerId,
       created.configOptions,
       created.modes,
-      priorForCommands
+      { ...entry.configState, commands: entry.configState.commands ?? scope.state?.commands }
     );
     if (entry.nativeCommands.size === 0 && entry.configState.commands?.length) {
       entry.nativeCommands = new Set(
@@ -651,21 +689,10 @@ export async function ensureLiveSession(
       }
     }
     const desiredModeId = sess.modeId ?? rt.cachedPreferences.defaultModesByProvider?.[sess.providerId] ?? null;
-    if (desiredModeId && desiredModeId !== entry.configState.currentModeId) {
-      try {
-        if (entry.configState.modeSource === "config_option" && entry.configState.modeConfigId) {
-          const updated = await client.setConfigOption(entry.configState.modeConfigId, desiredModeId);
-          entry.configState = extractProviderConfigState(sess.providerId, updated.configOptions, undefined, entry.configState);
-        } else if (entry.configState.modeSource === "session_mode") {
-          await client.setMode(desiredModeId);
-          entry.configState = { ...entry.configState, currentModeId: desiredModeId };
-        }
-      } catch {
-        // keep default mode if target mode is unavailable for this CLI version
-      }
+    if (desiredModeId && (entry.configState.modeSource !== null || (entry.configState.modes?.length ?? 0) > 0)) {
+      await applyAcpMode(entry, desiredModeId);
     }
 
-    rt.providerConfigCache.set(sess.providerId, entry.configState);
     if (revision !== rt.liveSessionRevision) throw new Error("插件或会话配置已变更，请重新连接");
     if (!staged) rt.db.updateSessionAcpId(sessionId, created.sessionId);
     rt.liveSessions.set(sessionId, entry);
