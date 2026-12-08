@@ -18,6 +18,7 @@ import { writeOfficeDeliverableToProject } from "../apps/desktop/src/OfficeWorks
 import { searchProjectContent } from "../apps/desktop/src/ProjectDevtools.js";
 import { createDefaultMindMap } from "../packages/shared/src/Mindmap.js";
 import { applyStreamEventToBlocks } from "../packages/shared/src/Timeline.js";
+import { formatIpcError } from "../packages/ui/src/app/ErrorMessages.js";
 
 test("FullTextIndexer and searchProjectContent index and match inside DOCX, XLSX, PPTX, MindMap, and Markdown", async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-fulltext-")));
@@ -207,4 +208,10 @@ test("QuietHours midnight wrap, diagnostics redaction, and Timeline image_block 
     assert.equal(blocks[0].mimeType, "image/png");
     assert.equal(blocks[0].alt, "架构图");
   }
+
+  assert.equal(
+    formatIpcError(new Error("Error invoking remote method 'veloom:settings:setPreferences': Error: 快捷键「Alt+Space」已被占用")),
+    "快捷键「Alt+Space」已被占用"
+  );
+  assert.equal(formatIpcError("   ", "默认错误"), "默认错误");
 });

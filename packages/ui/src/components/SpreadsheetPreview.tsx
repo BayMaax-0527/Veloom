@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Search, Sparkles, X } from "lucide-react";
 import type { SpreadsheetPreviewData, SpreadsheetSearchLocation } from "../../../shared/src/Types.js";
+import { formatIpcError } from "../app/ErrorMessages.js";
 
 interface Props {
   relativePath: string;
@@ -44,7 +45,7 @@ export function SpreadsheetPreview(props: Props) {
     void window.veloom.files.readSpreadsheet(filePath, projectRoot, target).then((next) => {
       if (!cancelled) setWindowResult({ source: data, target, data: next });
     }, (error) => {
-      if (!cancelled) setWindowResult({ source: data, target, error: String(error) });
+      if (!cancelled) setWindowResult({ source: data, target, error: formatIpcError(error, "读取表格定位失败") });
     });
     return () => { cancelled = true; };
   }, [target, data, needsWindow, filePath, projectRoot]);

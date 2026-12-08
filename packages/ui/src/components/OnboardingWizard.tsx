@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { CheckCircle2, Cpu, FolderOpen, Sparkles, UserCheck } from "lucide-react";
 import type { ProjectRecord, ProviderInfo } from "../../../shared/src/Types.js";
+import { formatIpcError } from "../app/ErrorMessages.js";
 
 const emptyForm = { ownerName: "", ownerPrincipal: "", role: "", goal: "" };
 
@@ -48,7 +49,7 @@ export function OnboardingWizard({
         };
         setForm(initial);
         setLoaded({ projectId, form: initial });
-      }).catch((err) => { if (current === generation.current) setError(String(err)); });
+      }).catch((err) => { if (current === generation.current) setError(formatIpcError(err, "读取空间自我锚点失败")); });
     }
     return () => { generation.current++; };
   }, [open, projectId]);
@@ -67,7 +68,7 @@ export function OnboardingWizard({
       }
       if (current === generation.current) await onComplete();
     } catch (err) {
-      if (current === generation.current) setError(String(err));
+      if (current === generation.current) setError(formatIpcError(err, "保存引导设置失败"));
     } finally {
       if (current === generation.current) setSaving(false);
     }

@@ -100,10 +100,12 @@ export function TodoReviewHubDraftCard({
             <span style={{ color: "var(--vl-muted)" }}>目标：{action.dispatchPreview.targetLabel}</span>
           </div>
           {mail && !isClosed && (
-            <label>
-              发件账号{" "}
+            <label className="lv2-field">
+              <span>发件账号</span>
               <select
-                value={mail.selectedId} disabled={busy || action.status === "issued" || action.status === "unknown"}
+                className="lv2-input"
+                value={mail.selectedId}
+                disabled={busy || action.status === "issued" || action.status === "unknown"}
                 onChange={(event) => mail.onSelect(event.target.value)}
               >
                 <option value="">{mail.accounts.length ? "请选择并审阅发件账号" : "暂无可用发件账号"}</option>

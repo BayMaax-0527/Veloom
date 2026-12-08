@@ -165,3 +165,18 @@ test("PDF text search retains the actual page number after page 20", async (t) =
     assert.deepEqual((await searchProjectContent(root, query)).files[0]?.matches[0]?.location, { kind: "pdf", page });
   }
 });
+
+test("regex search handles escaped literals in Office docs and preserves ripgrep hits for Rust-only flags", async (t) => {
+  const root = await workspace(t);
+  await writeFile(join(root, "notes.txt"), "alpha-beta\nAlphaBeta\n");
+  const document = new Document({ sections: [{ children: [new Paragraph("alpha-beta in docx")] }] });
+  await writeFile(join(root, "spec.docx"), await Packer.toBuffer(document));
+  const escaped = await searchProjectContent(root, "alpha\\-beta", { regex: true });
+  assert.equal(escaped.totalMatches, 2);
+  assert.ok(escaped.files.some((f) => f.relativePath === "spec.docx"));
+  const rustFlag = await searchProjectContent(root, "(?i)alphabeta", { regex: true, caseSensitive: true });
+  if (rustFlag.engine === "rg") {
+    assert.equal(rustFlag.totalMatches, 1);
+    assert.equal(rustFlag.files[0]?.relativePath, "notes.txt");
+  }
+});

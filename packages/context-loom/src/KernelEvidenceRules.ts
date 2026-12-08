@@ -58,8 +58,8 @@ export function setSelfAnchor(
     const current = getSelfAnchor(ctx);
     const record: LoomSelfAnchor = {
       projectId: ctx.projectId,
-      ownerPrincipal: input.ownerPrincipal?.trim() ?? current?.ownerPrincipal ?? "owner",
-      ownerName: input.ownerName?.trim() ?? current?.ownerName ?? "我",
+      ownerPrincipal: input.ownerPrincipal?.trim() || current?.ownerPrincipal || "owner",
+      ownerName: input.ownerName?.trim() || current?.ownerName || "我",
       ownerAliases: input.ownerAliases
         ? [...new Set(input.ownerAliases.map((a) => a.trim()).filter(Boolean))]
         : current?.ownerAliases ?? [],

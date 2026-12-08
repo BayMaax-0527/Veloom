@@ -105,16 +105,21 @@ export async function searchProjectContent(
 
   if (!baseResult.truncated) {
     const remaining = maxMatches - baseResult.totalMatches;
-    const richHits = await searchWorkspaceRichDocs(safeRoot, query, {
-      ...opts,
-      onlyBinaryOffice: true,
-      maxHits: remaining + 1,
-    });
-    const visible = richHits.slice(0, remaining);
-    baseResult.files.push(...groupRichHitsForProjectSearch(visible));
-    baseResult.files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
-    baseResult.totalMatches += visible.length;
-    baseResult.truncated = richHits.length > remaining;
+    try {
+      const richHits = await searchWorkspaceRichDocs(safeRoot, query, {
+        ...opts,
+        onlyBinaryOffice: true,
+        maxHits: remaining + 1,
+      });
+      const visible = richHits.slice(0, remaining);
+      baseResult.files.push(...groupRichHitsForProjectSearch(visible));
+      baseResult.files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+      baseResult.totalMatches += visible.length;
+      baseResult.truncated = richHits.length > remaining;
+    } catch (err) {
+      // Preserve valid ripgrep matches when a Rust-only regex syntax (e.g. inline `(?i)`) is unsupported by JS RegExp.
+      if (!(baseResult.engine === "rg" && opts.regex && err instanceof SyntaxError)) throw err;
+    }
   }
 
   return baseResult;

@@ -29,7 +29,14 @@ export async function listSearchFiles(root: string): Promise<SearchFile[]> {
 
 export function createSearchPattern(query: string, options: ProjectContentSearchOptions): RegExp {
   const pattern = options.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(pattern, options.caseSensitive ? "gmu" : "gimu");
+  const baseFlags = options.caseSensitive ? "gm" : "gim";
+  try {
+    return new RegExp(pattern, `${baseFlags}u`);
+  } catch (err) {
+    if (!options.regex || !(err instanceof SyntaxError)) throw err;
+    // Allow common non-Unicode identity escapes (e.g. `\-` / `\_`) accepted by ripgrep.
+    return new RegExp(pattern, baseFlags);
+  }
 }
 
 export function createGlobFilter(input?: string): (file: SearchFile) => boolean {

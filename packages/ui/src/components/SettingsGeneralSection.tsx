@@ -17,6 +17,7 @@ import type {
   ProjectRecord,
   ThemePreference,
 } from "../../../shared/src/Types.js";
+import { formatIpcError } from "../app/ErrorMessages.js";
 
 interface SettingsGeneralSectionProps {
   themePreference: ThemePreference;
@@ -198,7 +199,7 @@ export function SettingsGeneralSection({
                   className="vl-segmented-tab"
                   onClick={() => void onUpdatePreferences({ globalShortcut: opt.value })
                     .then(() => onNotice?.(null))
-                    .catch((err) => onNotice?.(String(err)))}
+                    .catch((err) => onNotice?.(formatIpcError(err, "快捷键设置失败")))}
                 >
                   <span>{opt.label}</span>
                 </button>

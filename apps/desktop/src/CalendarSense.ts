@@ -24,13 +24,46 @@ function unescapeIcsText(raw: string): string {
     .trim();
 }
 
+const WINDOWS_TIMEZONE_MAP: Record<string, string> = {
+  "china standard time": "Asia/Shanghai",
+  "taipei standard time": "Asia/Taipei",
+  "singapore standard time": "Asia/Singapore",
+  "tokyo standard time": "Asia/Tokyo",
+  "korea standard time": "Asia/Seoul",
+  "india standard time": "Asia/Kolkata",
+  "aus eastern standard time": "Australia/Sydney",
+  "utc": "Etc/UTC",
+  "gmt standard time": "Europe/London",
+  "w. europe standard time": "Europe/Berlin",
+  "central europe standard time": "Europe/Budapest",
+  "central european standard time": "Europe/Warsaw",
+  "romance standard time": "Europe/Paris",
+  "eastern standard time": "America/New_York",
+  "central standard time": "America/Chicago",
+  "mountain standard time": "America/Denver",
+  "pacific standard time": "America/Los_Angeles",
+};
+
+function resolveIanaTimeZone(raw: string): string {
+  const cleaned = raw.trim().replace(/^\/+/, "");
+  return WINDOWS_TIMEZONE_MAP[cleaned.toLowerCase()] ?? cleaned;
+}
+
 function zonedIcsInstant(wallTime: string, timeZone: string): string | null {
   const wallMs = Date.parse(`${wallTime}Z`);
   if (!Number.isFinite(wallMs)) return null;
-  const formatter = new Intl.DateTimeFormat("en-GB", {
-    timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit",
-  });
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat("en-GB", {
+      timeZone: resolveIanaTimeZone(timeZone),
+      hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit",
+    });
+  } catch {
+    // Unknown/custom VTIMEZONE identifiers fall back to local wall time rather than aborting the entire feed.
+    const fallback = new Date(wallTime);
+    return Number.isNaN(fallback.getTime()) ? null : fallback.toISOString();
+  }
   const offsetAt = (instant: number) => {
     const parts = Object.fromEntries(formatter.formatToParts(instant).map((p) => [p.type, p.value]));
     return Date.parse(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}Z`) - instant;
@@ -130,7 +163,7 @@ export function parseIcsEvents(icsText: string, nowMs = Date.now(), windowHoursB
 
 async function readMacOsCalendarEvents(calendarFilter: string): Promise<ParsedCalendarEvent[]> {
   if (process.platform !== "darwin") throw new Error("当前系统无法读取 macOS 日历");
-  const safeFilter = calendarFilter.trim().replace(/"/g, '\\"');
+  const safeFilter = calendarFilter.trim().replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]+/g, " ");
   const script = [
     'set nowDate to current date',
     'set startDate to nowDate - (1 * days)',
@@ -142,8 +175,10 @@ async function readMacOsCalendarEvents(calendarFilter: string): Promise<ParsedCa
     '      set evs to (every event of cal whose start date >= startDate and start date <= endDate)',
     '      repeat with ev in evs',
     '        set s to summary of ev',
+    '        if s is missing value then set s to ""',
     '        set st to (start date of ev) as «class isot» as string',
     '        set uidVal to uid of ev',
+    '        if uidVal is missing value then set uidVal to ""',
     '        set end of outLines to (uidVal & "\t" & st & "\t" & s)',
     '      end repeat',
     '    end if',

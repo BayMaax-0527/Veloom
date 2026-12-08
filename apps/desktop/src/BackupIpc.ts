@@ -3,7 +3,26 @@ import { app, dialog, ipcMain } from "electron";
 import { appendRuntimeDiagnostic, buildSanitizedDiagnosticsMarkdown } from "./BackupDiagnostics.js";
 import { exportSanitizedBackupBuffer, restoreSanitizedBackupBuffer } from "./BackupArchive.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import type { MainRuntime } from "./MainRuntime.js";
+import {
+  applyPreferencesSideEffects,
+  closeAllLiveSessions,
+  notifyLoom2Updated,
+  type MainRuntime,
+} from "./MainRuntime.js";
+import { lacksNativeAuthorization } from "./TaskPermissions.js";
+
+export async function syncRuntimeAfterBackupRestore(rt: MainRuntime): Promise<void> {
+  rt.cachedPreferences = await rt.configStore.getAppPreferences();
+  await applyPreferencesSideEffects(rt.cachedPreferences);
+  rt.providerConfigCache.clear();
+  await closeAllLiveSessions(rt);
+  for (const task of rt.db.listAllEnabledScheduledTasks()) {
+    if (lacksNativeAuthorization(task)) rt.db.toggleScheduledTask(task.id, false);
+  }
+  for (const project of rt.db.listProjects()) {
+    notifyLoom2Updated(rt, project.id, "backup_restore");
+  }
+}
 
 function backupAction<T>(action: () => Promise<T>): () => Promise<T | { ok: false; error: string }> {
   return async () => {
@@ -44,7 +63,7 @@ export function registerBackupIpc(rt: MainRuntime): void {
     const res = await rt.configStore.withBackupLock(() =>
       restoreSanitizedBackupBuffer({ zipBuffer: buf, dataDir: rt.dataDir }));
     if (res.ok) {
-      rt.cachedPreferences = await rt.configStore.getAppPreferences();
+      await syncRuntimeAfterBackupRestore(rt);
       appendRuntimeDiagnostic("info", "backup", `Restored backup (${res.restoredFiles} files)`);
     }
     return res;

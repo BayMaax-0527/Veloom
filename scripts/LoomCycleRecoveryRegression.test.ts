@@ -178,3 +178,24 @@ test("a pre-journal interrupted receipt can resume without replacing its evidenc
   assert.equal(report.stage2ReasonRan, true);
   assert.equal(kernel.db.prepare("SELECT count(*) AS n FROM loom_evidence").get()!.n, 1);
 });
+
+test("setSelfAnchor partial patch preserves non-empty identity fields while allowing role and goal updates", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "veloom-anchor-patch-"));
+  const kernel = new LoomKernel({ dataRoot: root, projectId: "anchor" });
+  t.after(() => { kernel.close(); rmSync(root, { recursive: true, force: true }); });
+  kernel.setSelfAnchor({
+    ownerPrincipal: "alice@corp.local",
+    ownerName: "Alice",
+    ownerAliases: ["小爱"],
+    role: "PM",
+    goal: "Q2",
+    bias: "先验证后推进",
+  });
+  const updated = kernel.setSelfAnchor({ ownerName: "   ", ownerPrincipal: "", role: "产品负责人", goal: "" });
+  assert.equal(updated.ownerPrincipal, "alice@corp.local");
+  assert.equal(updated.ownerName, "Alice");
+  assert.deepEqual(updated.ownerAliases, ["小爱"]);
+  assert.equal(updated.role, "产品负责人");
+  assert.equal(updated.goal, "");
+  assert.equal(updated.bias, "先验证后推进");
+});

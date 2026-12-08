@@ -297,8 +297,12 @@ export function TodoReviewHubView({
       setError("当前授权校验摘要已失效，请先点击「保存终稿并锁定授权」。");
       return;
     }
-    if (draftDirty || senderChanged || (isMailDraft && !selectedSender)) {
-      setError("你刚刚编辑了草稿，请先点击「暂存终稿」以锁定最新内容后再授权执行。");
+    if (isMailDraft && !selectedSender) {
+      setError("请先选择可用的发件账号，再点击「暂存终稿」以锁定发件身份后授权执行。");
+      return;
+    }
+    if (draftDirty || senderChanged) {
+      setError("你刚刚编辑了草稿或切换了发件账号，请先点击「暂存终稿」以锁定最新内容后再授权执行。");
       return;
     }
     void runAction(async () => {
