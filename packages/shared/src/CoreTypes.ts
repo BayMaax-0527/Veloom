@@ -217,6 +217,8 @@ export interface PromptAttachment {
   isExternal?: boolean;
   dataBase64?: string;
   previewText?: string;
+  /** Reference text resolved by the desktop host for replay in this conversation. */
+  resolvedReferenceText?: string;
   /** Optional mindmap node IDs scoping compilation to selected branch(es) */
   nodeIds?: string[];
   /** Optional intent distinguishing free creation from in-place editing */

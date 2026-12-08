@@ -50,6 +50,12 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS loom_project_imports (
+      project_id TEXT NOT NULL,
+      source_project_id TEXT NOT NULL,
+      PRIMARY KEY (project_id, source_project_id)
+    );
+
     -- Singleton self-positioning anchor per space (injected with Owner Block)
     CREATE TABLE IF NOT EXISTS loom_self_anchor (
       project_id TEXT PRIMARY KEY,
@@ -360,9 +366,10 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
     CREATE TABLE IF NOT EXISTS loom_sticky_dismissals (
       project_id TEXT NOT NULL,
       fingerprint TEXT NOT NULL,
+      domain_scope TEXT NOT NULL DEFAULT '',
       reason_kind TEXT NOT NULL CHECK (reason_kind IN ('dismissed', 'deleted_tombstone', 'deleted_doc')),
       created_at TEXT NOT NULL,
-      PRIMARY KEY (project_id, fingerprint)
+      PRIMARY KEY (project_id, fingerprint, domain_scope)
     );
 
     -- Outbound Dispatch Audit Log (Approval Hash binding + unknown lock anti-double-send)
@@ -528,6 +535,26 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
       UPDATE loom_meta SET schema_version = ${LOOM_SCHEMA_VERSION}, updated_at = '${now}' WHERE project_id = '${projectId.replace(/'/g, "''")}';
       COMMIT;
     `);
+  }
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('loom_sticky_dismissals') WHERE name = 'domain_scope'").get()) {
+    runImmediateTx(db, () => {
+      db.exec(`
+        ALTER TABLE loom_sticky_dismissals RENAME TO loom_sticky_legacy;
+        CREATE TABLE loom_sticky_dismissals (
+          project_id TEXT NOT NULL, fingerprint TEXT NOT NULL, domain_scope TEXT NOT NULL DEFAULT '',
+          reason_kind TEXT NOT NULL CHECK (reason_kind IN ('dismissed', 'deleted_tombstone', 'deleted_doc')),
+          created_at TEXT NOT NULL, PRIMARY KEY (project_id, fingerprint, domain_scope)
+        );
+        INSERT INTO loom_sticky_dismissals
+          SELECT s.project_id, s.fingerprint,
+            CASE WHEN s.reason_kind = 'deleted_doc' THEN '' ELSE COALESCE(a.domain_scope, 'work') END,
+            s.reason_kind, MAX(s.created_at)
+          FROM loom_sticky_legacy s LEFT JOIN loom_actions a
+            ON a.project_id=s.project_id AND a.fingerprint=s.fingerprint AND a.status IN ('dismissed','deleted')
+          GROUP BY 1,2,3,4;
+        DROP TABLE loom_sticky_legacy;
+      `);
+    });
   }
 }
 

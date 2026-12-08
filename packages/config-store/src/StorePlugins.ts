@@ -145,6 +145,7 @@ function parsePluginMcpServers(plugin: Pick<PluginManifest, "id" | "path">, mani
       command: command.startsWith("./") ? resolve(dirname(plugin.path), command) : command || undefined,
       args: Array.isArray(entry.args) ? entry.args.filter((arg): arg is string => typeof arg === "string") : [],
       url: url || undefined,
+      httpMode: transport === "http" && entry.httpMode === "sse" ? "sse" : undefined,
       headers:
         transport === "http" && entry.headers && typeof entry.headers === "object" && !Array.isArray(entry.headers)
           ? Object.fromEntries(Object.entries(entry.headers).filter(([, value]) => typeof value === "string"))

@@ -24,8 +24,8 @@ import type {
 const api: VeloomApi = {
   providers: {
     list: () => ipcRenderer.invoke("veloom:providers:list"),
-    getConfig: (providerId: ProviderId, sessionId?: string | null) =>
-      ipcRenderer.invoke("veloom:providers:getConfig", providerId, sessionId ?? null),
+    getConfig: (providerId: ProviderId, sessionId?: string | null, projectId?: string | null) =>
+      ipcRenderer.invoke("veloom:providers:getConfig", providerId, sessionId ?? null, projectId ?? null),
     listMentionContext: (providerId: ProviderId, projectRoot?: string | null) =>
       ipcRenderer.invoke("veloom:providers:listMentionContext", providerId, projectRoot ?? null),
     testCli: (providerId: AcpProviderId, customPath?: string | null) =>

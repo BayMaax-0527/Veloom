@@ -1,25 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-type FlushHandler = () => Promise<void> | void;
-
+type FlushHandler = () => Promise<boolean>;
 const flushHandlers = new Set<FlushHandler>();
 
 export function registerAutoSaveFlush(handler: FlushHandler): () => void {
   flushHandlers.add(handler);
-  return () => {
-    flushHandlers.delete(handler);
-  };
+  return () => { flushHandlers.delete(handler); };
 }
 
-export async function flushAllAutoSaves(): Promise<void> {
-  if (flushHandlers.size === 0) return;
-  const tasks = [...flushHandlers].map((fn) => Promise.resolve().then(() => fn()));
-  await Promise.allSettled(tasks);
+export async function flushAllAutoSaves(): Promise<boolean> {
+  const results = await Promise.allSettled([...flushHandlers].map((flush) => flush()));
+  return results.every((result) => result.status === "fulfilled" && result.value);
 }
 
 export interface UseDebouncedAutoSaveOptions {
   dirty: boolean;
-  /** Change trigger value (e.g., draft string, serialized form key, or edit version) */
   changeKey: unknown;
   enabled?: boolean;
   delayMs?: number;
@@ -27,114 +22,70 @@ export interface UseDebouncedAutoSaveOptions {
   onError?: (error: unknown) => void;
 }
 
-/**
- * Serialized debounced auto-save hook:
- * - Debounces rapid keystrokes (`delayMs`, default 650ms)
- * - Prevents overlapping saves and automatically triggers one trailing save if edits arrive mid-flight
- * - Flushes immediately on unmount, tab hide, window close (`flushAllAutoSaves`), or explicit `flushNow()`
- */
-export function useDebouncedAutoSave({
-  dirty,
-  changeKey,
-  enabled = true,
-  delayMs = 650,
-  onSave,
-  onError,
-}: UseDebouncedAutoSaveOptions) {
+export function useDebouncedAutoSave(options: UseDebouncedAutoSaveOptions) {
+  const { dirty, changeKey, enabled = true, delayMs = 650 } = options;
   const [saving, setSaving] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
-
-  const dirtyRef = useRef(dirty);
-  const enabledRef = useRef(enabled);
-  const onSaveRef = useRef(onSave);
-  const onErrorRef = useRef(onError);
-  const timerRef = useRef<number | null>(null);
-  const inFlightRef = useRef<Promise<void> | null>(null);
-  const rerunRef = useRef(false);
-  const mountedRef = useRef(true);
-
-  dirtyRef.current = dirty;
-  enabledRef.current = enabled;
-  onSaveRef.current = onSave;
-  onErrorRef.current = onError;
+  const latest = useRef(options);
+  latest.current = options;
+  const timer = useRef<number | null>(null);
+  const inFlight = useRef<Promise<boolean> | null>(null);
+  const mounted = useRef(true);
 
   const clearTimer = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = null;
   }, []);
 
-  const runSave = useCallback(async () => {
+  const flushNow = useCallback((): Promise<boolean> => {
     clearTimer();
-    if (!enabledRef.current || !dirtyRef.current) return;
-    if (inFlightRef.current) {
-      rerunRef.current = true;
-      await inFlightRef.current;
-      return;
-    }
+    if (inFlight.current) return inFlight.current;
+    if (!latest.current.dirty || latest.current.enabled === false) return Promise.resolve(true);
 
-    const work = (async () => {
-      if (mountedRef.current) setSaving(true);
+    // Every caller, including navigation, waits for edits made during the first write.
+    const work = Promise.resolve().then(async () => {
+      if (mounted.current) setSaving(true);
       try {
-        await onSaveRef.current();
-        if (mountedRef.current) setLastSavedAt(Date.now());
-      } catch (err) {
-        onErrorRef.current?.(err);
+        let savedKey: unknown;
+        do {
+          const snapshot = latest.current;
+          savedKey = snapshot.changeKey;
+          await snapshot.onSave();
+        } while (latest.current.dirty && latest.current.enabled !== false &&
+          !Object.is(latest.current.changeKey, savedKey));
+        if (mounted.current) setLastSavedAt(Date.now());
+        return true;
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "AbortError")) latest.current.onError?.(error);
+        return false;
       } finally {
-        inFlightRef.current = null;
-        if (mountedRef.current) setSaving(false);
-        if (rerunRef.current) {
-          rerunRef.current = false;
-          if (enabledRef.current && dirtyRef.current) {
-            void runSave();
-          }
-        }
+        inFlight.current = null;
+        if (mounted.current) setSaving(false);
       }
-    })();
-
-    inFlightRef.current = work;
-    await work;
+    });
+    inFlight.current = work;
+    return work;
   }, [clearTimer]);
 
-  // Schedule debounced save whenever dirty & changeKey updates
   useEffect(() => {
-    if (!enabled || !dirty) {
-      clearTimer();
-      return;
-    }
-    clearTimer();
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
-      void runSave();
-    }, delayMs);
+    if (enabled && dirty) timer.current = window.setTimeout(() => { void flushNow(); }, delayMs);
     return clearTimer;
-  }, [dirty, changeKey, enabled, delayMs, clearTimer, runSave]);
+  }, [enabled, dirty, changeKey, delayMs, clearTimer, flushNow]);
 
-  // Register global flush handler (for window close / tab switches) and flush on unmount / visibility hidden
   useEffect(() => {
-    mountedRef.current = true;
-    const unregister = registerAutoSaveFlush(() => runSave());
-    const onVisChange = () => {
-      if (document.visibilityState === "hidden" && enabledRef.current && dirtyRef.current) {
-        void runSave();
-      }
+    mounted.current = true;
+    const unregister = registerAutoSaveFlush(flushNow);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") void flushNow();
     };
-    document.addEventListener("visibilitychange", onVisChange);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
-      mountedRef.current = false;
+      mounted.current = false;
       unregister();
-      document.removeEventListener("visibilitychange", onVisChange);
-      clearTimer();
-      if (enabledRef.current && dirtyRef.current) {
-        void runSave();
-      }
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      void flushNow();
     };
-  }, [clearTimer, runSave]);
+  }, [flushNow]);
 
-  return {
-    saving,
-    lastSavedAt,
-    flushNow: runSave,
-  };
+  return { saving, lastSavedAt, flushNow };
 }

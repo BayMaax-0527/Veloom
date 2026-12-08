@@ -81,6 +81,7 @@ async function start() {
     (grant) => refreshRemoteMcpGrant(grant, electronFetch)
   );
   rt.cachedPreferences = await rt.configStore.getAppPreferences();
+  await rt.quickInboxDistiller.resume();
   setQuickCaptureShortcutHandler(() => {
     toggleQuickCaptureWindow(rt);
   });

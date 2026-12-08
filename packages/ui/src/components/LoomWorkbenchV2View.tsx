@@ -82,6 +82,8 @@ export interface LoomWorkbenchV2ViewProps {
   onRunFastCycle: () => Promise<void>;
   onRunSlowGardener: () => Promise<void>;
   onAskHere?: (prompt: string, label?: string) => void;
+  inboxRequest?: { date: string } | null;
+  onInboxRequestHandled?: () => void;
 }
 
 export function LoomWorkbenchV2View({
@@ -111,6 +113,8 @@ export function LoomWorkbenchV2View({
   onRunFastCycle,
   onRunSlowGardener,
   onAskHere,
+  inboxRequest,
+  onInboxRequestHandled,
 }: LoomWorkbenchV2ViewProps) {
   const toast = useFloatingToast();
   const notice: string | null = null;
@@ -126,6 +130,12 @@ export function LoomWorkbenchV2View({
   // Centered dual-pane Config Modal state + overflow menu
   const [configOpen, setConfigOpen] = useState(false);
   const [configInitialSection, setConfigInitialSection] = useState<LoomConfigSectionId>("identity");
+  const [inboxDate, setInboxDate] = useState<string>();
+  const openConfig = useCallback((section: LoomConfigSectionId, date?: string) => {
+    setInboxDate(date);
+    setConfigInitialSection(section);
+    setConfigOpen(true);
+  }, []);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
 
@@ -153,11 +163,16 @@ export function LoomWorkbenchV2View({
   // Redirect legacy subView === "situation" jumps directly into the centered Config Modal ("sources")
   useEffect(() => {
     if (subView === "situation") {
-      setConfigInitialSection("sources");
-      setConfigOpen(true);
+      openConfig("sources");
       onSubViewChange("graph");
     }
-  }, [subView, onSubViewChange]);
+  }, [subView, onSubViewChange, openConfig]);
+
+  useEffect(() => {
+    if (!inboxRequest) return;
+    openConfig("records", inboxRequest.date);
+    onInboxRequestHandled?.();
+  }, [inboxRequest, onInboxRequestHandled, openConfig]);
 
   useEffect(() => {
     if (!moreMenuOpen) return;
@@ -176,17 +191,6 @@ export function LoomWorkbenchV2View({
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [moreMenuOpen]);
-
-  // Sync Self Anchor from snapshot
-  useEffect(() => {
-    const sa = snapshot?.selfAnchor;
-    setOwnerName(sa?.ownerName ?? "");
-    setOwnerPrincipal(sa?.ownerPrincipal ?? "");
-    setOwnerAliases(sa?.ownerAliases.join(", ") ?? "");
-    setSelfRole(sa?.role ?? "");
-    setSelfGoal(sa?.goal ?? "");
-    setSelfBias(sa?.bias ?? "");
-  }, [snapshot?.selfAnchor]);
 
   // Load selected pure document
   const loadDoc = useCallback(async () => {
@@ -284,6 +288,21 @@ export function LoomWorkbenchV2View({
     [ownerName, ownerPrincipal, ownerAliases, selfRole, selfGoal, selfBias]
   );
 
+  const previousSelfSnapshot = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const previous = previousSelfSnapshot.current;
+    previousSelfSnapshot.current = selfSnapshotSig;
+    // An acknowledged save can refresh the snapshot after the next keystroke.
+    if (currentSelfSig === selfSnapshotSig || (configOpen && previous !== undefined && currentSelfSig !== previous)) return;
+    const anchor = snapshot?.selfAnchor;
+    setOwnerName(anchor?.ownerName ?? "");
+    setOwnerPrincipal(anchor?.ownerPrincipal ?? "");
+    setOwnerAliases(anchor?.ownerAliases.join(", ") ?? "");
+    setSelfRole(anchor?.role ?? "");
+    setSelfGoal(anchor?.goal ?? "");
+    setSelfBias(anchor?.bias ?? "");
+  }, [selfSnapshotSig, configOpen, currentSelfSig, snapshot?.selfAnchor]);
+
   const selfDirty = currentSelfSig !== selfSnapshotSig;
 
   const persistSelfAnchor = useCallback(async () => {
@@ -315,9 +334,15 @@ export function LoomWorkbenchV2View({
     e.preventDefault();
     if (!ownerName.trim() || !ownerPrincipal.trim()) {
       toast.error("请填写你的姓名与身份标识（用于区分哪些决定与发言属于你本人）。");
-      return;
+      return false;
     }
-    await flushSelfSave();
+    return await flushSelfSave();
+  };
+
+  const changeConfigOpen = async (open: boolean) => {
+    if (!open && !(await flushSelfSave())) return false;
+    setConfigOpen(open);
+    return true;
   };
 
   const handleCreateHumanRule = async (e: React.FormEvent) => {
@@ -401,10 +426,9 @@ export function LoomWorkbenchV2View({
       const picked = await window.veloom.files.pickExternalPaths();
       if (!picked.length) return;
       await withBusy(async () => {
-        const res = (await window.veloom.loom2.migrateLegacy(GLOBAL_LOOM_ID, picked[0])) as {
-          importedCount?: number;
-        };
-        setNotice(`旧脉络目录迁移完成：导入 ${res.importedCount ?? 0} 篇文档。`);
+        const res = await window.veloom.loom2.migrateLegacy(GLOBAL_LOOM_ID, picked[0]);
+        const skipped = res.skippedCount ? `跳过 ${res.skippedCount} 篇。` : "";
+        setNotice(`旧脉络目录迁移完成：导入 ${res.migratedCount} 篇文档。${skipped}${res.warnings.join(" ")}`);
       });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -443,10 +467,7 @@ export function LoomWorkbenchV2View({
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-neutral"
-                onClick={() => {
-                  setConfigInitialSection("identity");
-                  setConfigOpen(true);
-                }}
+                onClick={() => openConfig("identity")}
                 title="配置身份、规则、纳入的工作区文件夹、插件与收集原件"
               >
                 <SlidersHorizontal size={14} />
@@ -558,10 +579,7 @@ export function LoomWorkbenchV2View({
             }}
             onInferenceRejected={() => void onRefreshAll()}
             onRunFastCycle={() => void onRunFastCycle()}
-            onOpenSourcesConfig={() => {
-              setConfigInitialSection("sources");
-              setConfigOpen(true);
-            }}
+            onOpenSourcesConfig={() => openConfig("sources")}
             runningCycle={runningCycle}
           />
         </>
@@ -586,10 +604,7 @@ export function LoomWorkbenchV2View({
           onClearCycleFeedback={onClearCycleFeedback}
           onClearNotice={() => setNotice(null)}
           onSearchQueryChange={onSearchQueryChange}
-          onOpenConfig={(section) => {
-            setConfigInitialSection(section);
-            setConfigOpen(true);
-          }}
+          onOpenConfig={(section) => openConfig(section)}
           onRefresh={() => void onRefreshAll()}
           onRunFastCycle={onRunFastCycle}
           onRunSlowGardener={onRunSlowGardener}
@@ -635,7 +650,8 @@ export function LoomWorkbenchV2View({
       {/* Centered Dual-Pane Loom Configuration Modal (Scheme B) */}
       <LoomConfigModal
         open={configOpen}
-        onOpenChange={setConfigOpen}
+        onOpenChange={changeConfigOpen}
+        inboxDate={inboxDate}
         initialSection={configInitialSection}
         activeWorkspaceId={project?.id ?? null}
         refreshSignal={refreshSignal}

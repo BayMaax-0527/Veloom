@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { shell } from "electron";
+import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import {
   CURATED_CLI_RECIPES,
   buildCuratedWithRegistryEnrichment,
@@ -58,7 +59,7 @@ export class CliAgentInstaller {
     const customDir = this.rt.cachedPreferences.cliInstallDir?.trim();
     if (customDir) dirs.push(customDir);
     dirs.push(this.getDefaultCustomInstallDir());
-    dirs.push(join(this.rt.dataDir, "plugin-cli-runtime"));
+    dirs.push(...managedConnectorSearchDirs(this.rt.dataDir));
     dirs.push(join(homedir(), ".local", "share", "veloom", "cli-agents"));
     return Array.from(new Set(dirs));
   }

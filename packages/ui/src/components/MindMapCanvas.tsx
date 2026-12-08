@@ -313,9 +313,7 @@ function MindMapInner({
     async (scopeNodeIds?: string[]) => {
       if (!onCreateFromMap) return;
       finishTyping();
-      if (dirty) {
-        await saveNow();
-      }
+      if (dirty && !(await saveNow())) return;
       onCreateFromMap(scopeNodeIds);
     },
     [dirty, finishTyping, onCreateFromMap, saveNow]
@@ -346,9 +344,8 @@ function MindMapInner({
         effectiveAiStatus={ai.effectiveAiStatus}
         onOpenInlineAiReply={onOpenInlineAiReply}
         onBrowseAiChanges={ai.browseAiChanges}
-        onExitEditMode={() => {
-          finishTyping();
-          void saveNow();
+        onExitEditMode={async () => {
+          if (!(await saveNow())) return;
           setMode(null);
           setRelation(null);
           setNoteId(null);
@@ -388,12 +385,18 @@ function MindMapInner({
       />
 
       <MindMapRecoveryAndModeBanners
-        hasRecoveryCandidate={false}
-        recoveryError={false}
+        hasRecoveryCandidate={Boolean(recovery.candidate)}
+        recoveryError={Boolean(recovery.error)}
         mode={mode}
         selectedCount={selected.length}
-        onRestoreRecovery={() => {}}
-        onForgetRecovery={() => {}}
+        onRestoreRecovery={() => {
+          if (!recovery.candidate) return;
+          const restored = parseMindMapJson(recovery.candidate.content, fileName);
+          remember(restored);
+          setSelected([restored.rootId]);
+          setEditMode("edit");
+        }}
+        onForgetRecovery={() => recovery.candidate && recovery.forget(recovery.candidate.content)}
         onAddFrameForSelected={() => addFrameForIds(selected)}
         onCancelMode={() => setMode(null)}
       />

@@ -174,18 +174,18 @@ export function LoomNoteRightTab({
   const loomFileActions = (
     <>
       {onOpenLoomView && (
-        <button type="button" onClick={() => onOpenLoomView(relativePath)}>
+        <button type="button" onClick={async () => { if (await flushAllAutoSaves()) onOpenLoomView(relativePath); }}>
           <Maximize2 size={14} />在「脉络」主视图打开
         </button>
       )}
-      <button type="button" onClick={onOpenCatalog}>
+      <button type="button" onClick={async () => { if (await flushAllAutoSaves()) onOpenCatalog(); }}>
         <Layers size={14} />返回内容索引
       </button>
       <button
         type="button"
         onClick={() => {
           void (async () => {
-            if (dirty) await flushAllAutoSaves();
+            if (dirty && !(await flushAllAutoSaves())) return;
             await loadNote();
           })();
         }}

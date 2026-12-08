@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { LoomActionItem, ProviderId } from "../../shared/src/Types.js";
 import { AuthAlertPill } from "./components/AuthAlertPill.js";
+import { flushAllAutoSaves } from "./components/AutoSaveRegistry.js";
 import { Composer } from "./components/Composer.js";
 import { FloatingToastViewport } from "./components/FloatingToast.js";
 import { LoomSidebarV2, LoomWorkbenchV2View } from "./components/LoomWorkbenchV2View.js";
@@ -251,8 +252,8 @@ export function App() {
         loomReferenceEnabled={activeSession ? Boolean(activeSession.loomReferenceEnabled) : draftLoomRef}
         onToggleLoomReference={() => void actions.handleToggleLoomReference()}
         availableCommands={
-          activeSessionId && (stream.commandsBySession[activeSessionId]?.length ?? 0) > 0
-            ? stream.commandsBySession[activeSessionId]!
+          activeSessionId && stream.commandsBySession[activeSessionId]?.providerId === currentProviderId
+            ? stream.commandsBySession[activeSessionId]!.commands
             : currentProviderConfig?.commands ?? []
         }
         skills={ext.skills}
@@ -473,7 +474,9 @@ export function App() {
             actions={loom.loom2Actions}
             activeCategory={loom.todoCategory}
             isCreating={todoCreating}
-            onSelectCategory={(category) => {
+            nowMs={loom.todoNowMs}
+            onSelectCategory={async (category) => {
+              if (!(await flushAllAutoSaves())) return;
               loom.setTodoCategory(category);
               loom.setSelectedTodoActionId(null);
               setTodoCreating(false);
@@ -617,6 +620,8 @@ export function App() {
           )}
           {navTab === "schedules" && (
             <SchedulesView
+              backgroundProviderId={prefs.preferences.loomBackgroundProviderId}
+              backgroundModelId={prefs.preferences.loomBackgroundModelId}
               project={activeProject}
               providers={providers}
               defaultProviderId={prefs.preferences.defaultProviderId}
@@ -645,6 +650,9 @@ export function App() {
           )}
           {navTab === "todo" && (
             <TodoReviewHubView
+              key={loom.selectedTodoAction?.actionId ?? "catalog"}
+              nowMs={loom.todoNowMs}
+              creatingTodo={todoCreating}
               project={activeProject}
               actions={loom.loom2Actions}
               action={loom.selectedTodoAction}
@@ -709,6 +717,8 @@ export function App() {
           )}
           {navTab === "loom" && (
             <LoomWorkbenchV2View
+              inboxRequest={app.inboxRequest}
+              onInboxRequestHandled={() => app.setInboxRequest(null)}
               project={activeProject}
               snapshot={loom.loom2Snapshot}
               subView={loom.loomSubView}

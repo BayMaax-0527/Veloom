@@ -2,8 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, relative } from "node:path";
 import { LoomGuardrailError, type LoomAvailableDispatchChannel } from "../../../packages/context-loom/src/Index.js";
 import {
-  BUILTIN_MAIL_PLUGIN_ID,
-  canDispatchMail,
+  eligibleMailSenders,
   formatMailSender,
   isNativeMailPreview,
 } from "../../../packages/shared/src/OfficeConnectorTypes.js";
@@ -34,10 +33,7 @@ export function buildNativeMailDispatchChannels(
   accounts: MailAccountConfig[],
   plugins?: PluginManifest[]
 ): LoomAvailableDispatchChannel[] {
-  const mailPlugin = plugins?.find((p) => p.id === BUILTIN_MAIL_PLUGIN_ID);
-  if (mailPlugin && !mailPlugin.enabled) return [];
-  return accounts
-    .filter(canDispatchMail)
+  return eligibleMailSenders(accounts, plugins)
     .map((acc) => {
       const domainLabel = acc.domainScope === "personal" ? "个人 (personal)" : "工作 (work)";
       return {
@@ -50,8 +46,13 @@ export function buildNativeMailDispatchChannels(
     });
 }
 
-function requireMailSender(accounts: MailAccountConfig[], id: unknown): MailAccountConfig {
-  const account = accounts.find((a) => a.id === id && canDispatchMail(a));
+interface MailReviewContext {
+  plugins?: PluginManifest[];
+  domainScope?: "personal" | "work";
+}
+
+function requireMailSender(accounts: MailAccountConfig[], id: unknown, context: MailReviewContext): MailAccountConfig {
+  const account = eligibleMailSenders(accounts, context.plugins, context.domainScope ?? "work").find((a) => a.id === id);
   if (!account) {
     throw new LoomGuardrailError("MAIL_SENDER_UNAVAILABLE", "请重新选择可用的发件账号，保存终稿后重新审阅");
   }
@@ -59,10 +60,10 @@ function requireMailSender(accounts: MailAccountConfig[], id: unknown): MailAcco
 }
 
 export function bindReviewedMailAccount(
-  preview: LoomDispatchPreview | null, accounts: MailAccountConfig[], mailAccountId: string
+  preview: LoomDispatchPreview | null, accounts: MailAccountConfig[], mailAccountId: string, context: MailReviewContext = {}
 ): LoomDispatchPreview {
   if (!preview || !isNativeMailPreview(preview)) throw new Error("该草稿没有直连邮件派发预览");
-  const account = requireMailSender(accounts, mailAccountId);
+  const account = requireMailSender(accounts, mailAccountId, context);
   const sender = formatMailSender(account);
   return {
     ...preview, channelLabel: `邮件 · ${sender}`,
@@ -76,6 +77,8 @@ export function bindReviewedMailAccount(
 
 export async function executeNativeMailDispatch(params: {
   accounts: MailAccountConfig[];
+  plugins?: PluginManifest[];
+  domainScope?: "personal" | "work";
   actionName: string;
   channelLabel: string;
   targetLabel: string;
@@ -85,7 +88,7 @@ export async function executeNativeMailDispatch(params: {
   if (params.actionName !== "send_mail" && params.actionName !== "reply_mail") {
     return { ok: false, error: `不支持的直连通道动作：${params.actionName}` };
   }
-  const account = requireMailSender(params.accounts, params.payload.accountId);
+  const account = requireMailSender(params.accounts, params.payload.accountId, params);
   if (!account.password || params.payload.from !== account.email) {
     throw new LoomGuardrailError("MAIL_SENDER_REVIEW_REQUIRED", "发件身份或凭据已变更，请重新选择发件账号并审阅终稿");
   }

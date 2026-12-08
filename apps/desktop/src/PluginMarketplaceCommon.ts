@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { open, readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
+import { resolvedMcpHttpMode, TENCENT_LOCATION_MCP_URL, tencentLocationEndpoint } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import type {
   MarketplaceInstallSpec,
   MarketplacePluginItem,
@@ -96,6 +97,12 @@ export function marketplaceMcpIdentity(spec: MarketplaceInstallSpec | McpServerC
   }
   if (spec.transport === "http") {
     const url = httpUrl(spec.url);
+    const configured = tencentLocationEndpoint(url ?? undefined);
+    if (configured && spec.id === marketplaceMcpInstallId({ kind: "mcp_http", url: TENCENT_LOCATION_MCP_URL })) {
+      // The built-in card keeps the same registration when its owner supplies the required key.
+      configured.searchParams.delete("key");
+      return JSON.stringify(["http", configured.href]);
+    }
     return url ? JSON.stringify(["http", url]) : null;
   }
   if (spec.transport === "stdio" && spec.command?.trim()) {
@@ -124,6 +131,7 @@ export function marketplaceMcpInstallId(spec: McpInstallSpec): string {
 }
 
 export function marketplaceMcpMatches(spec: McpInstallSpec, server: McpServerConfig): boolean {
+  if (spec.kind === "mcp_http" && resolvedMcpHttpMode(spec) !== resolvedMcpHttpMode(server)) return false;
   const transport = marketplaceMcpIdentity(spec);
   if (!transport || transport !== marketplaceMcpIdentity(server)) return false;
   if (/^mcp-[0-9a-f]{24}$/.test(server.id) && server.id !== marketplaceMcpInstallId(spec)) return false;

@@ -19,6 +19,8 @@ export interface TodoReviewHubViewProps {
   actions: LoomActionItem[];
   action: LoomActionItem | null;
   activeCategory: TodoSidebarCategory;
+  nowMs: number;
+  creatingTodo: boolean;
   searchQuery: string;
   createSignal?: number;
   loading?: boolean;
@@ -29,7 +31,7 @@ export interface TodoReviewHubViewProps {
   onClearCycleFeedback?: () => void;
   onSearchQueryChange: (query: string) => void;
   onBackToList: () => void;
-  onCreatingChange?: (creating: boolean) => void;
+  onCreatingChange: (creating: boolean) => void;
   onPickProject: () => void;
   onRefresh: () => Promise<void>;
   onRunFastCycle: () => Promise<void>;
@@ -169,12 +171,7 @@ export function getDetailIdentityLabel(
 }
 
 export function extractUserTodoNotes(action: LoomActionItem): string {
-  const goal = (action.reasoningView.goal ?? "").trim();
-  if (!goal) return "";
-  if (goal === action.title.trim() && (action.reasoningView.origin ?? "").includes("手动创建")) {
-    return "";
-  }
-  return goal;
+  return (action.reasoningView.goal ?? "").trim();
 }
 
 export function buildTodoQuickContext(action: LoomActionItem): {
@@ -203,6 +200,16 @@ export function buildTodoQuickContext(action: LoomActionItem): {
   const draft = (action.draftText ?? action.aiDraftText ?? "").trim();
   if (draft) {
     lines.push(`- 当前草稿：\n${draft}`);
+  }
+  const plan = action.executionPlan ?? action.aiExecutionPlan;
+  if (action.actionKind === "plan" && plan) {
+    lines.push(`- 执行方案：${plan.summary}`);
+    if (plan.steps.length) lines.push("执行步骤", ...plan.steps.map((step, i) => `${i + 1}. ${step}`));
+    if (plan.deliverables.length) {
+      lines.push("交付物", ...plan.deliverables.map((item) => [item.path, item.description, item.format].filter(Boolean).join(" · ")));
+    }
+    if (plan.acceptanceCriteria?.length) lines.push("验收标准", ...plan.acceptanceCriteria);
+    if (plan.expectedTools?.length) lines.push(`- 所需工具：${plan.expectedTools.join("、")}`);
   }
   return {
     label: `待办：${action.shortLabel || action.title}`,
@@ -249,7 +256,7 @@ export function isOpenStatus(status: LoomActionStatus): boolean {
 }
 
 export function isActionSnoozed(action: LoomActionItem, nowMs = Date.now()): boolean {
-  if (!action.snoozedUntil) return false;
+  if (!action.snoozedUntil || !isOpenStatus(action.status)) return false;
   const ts = Date.parse(action.snoozedUntil);
   return Number.isFinite(ts) && ts > nowMs;
 }
@@ -265,8 +272,8 @@ export function localDateOffsetIso(daysOffset: number): string {
 
 export function nextFridayIso(): string {
   const d = new Date();
-  const diff = (5 - d.getDay() + 7) % 7 || 7;
-  return localDateOffsetIso(diff);
+  const daysSinceMonday = (d.getDay() + 6) % 7;
+  return localDateOffsetIso(4 - daysSinceMonday);
 }
 
 export function buildSnoozePreset(kind: "tomorrow_morning" | "next_monday"): string {

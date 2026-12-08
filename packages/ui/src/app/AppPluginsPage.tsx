@@ -20,7 +20,7 @@ export function AppPluginsPage({ app }: { app: AppState }) {
         onRebuildLoomIndex={loom.handleRebuildLoomIndex}
         confirmDisableLoom={async () => {
           if (loom.loomDirtyRef.current) {
-            await flushAllAutoSaves();
+            if (!(await flushAllAutoSaves())) return false;
             loom.loomDirtyRef.current = false;
           }
           return true;

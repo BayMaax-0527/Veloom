@@ -54,6 +54,7 @@ const CATEGORY_ICON: Record<TodoSidebarCategory, React.ComponentType<{ size?: nu
 
 export interface TodoCatalogListProps {
   actions: LoomActionItem[];
+  nowMs: number;
   activeCategory: TodoSidebarCategory;
   searchQuery: string;
   loading?: boolean;
@@ -75,6 +76,7 @@ export interface TodoCatalogListProps {
 
 export function TodoCatalogList({
   actions,
+  nowMs,
   activeCategory,
   searchQuery,
   loading = false,
@@ -96,7 +98,6 @@ export function TodoCatalogList({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<LoomActionItem | null>(null);
 
-  const nowMs = Date.now();
   const visibleActions = useMemo(
     () => filterTodosByCategory(actions, activeCategory, searchQuery, nowMs),
     [actions, activeCategory, searchQuery, nowMs]
@@ -134,6 +135,9 @@ export function TodoCatalogList({
   };
 
   const getRowTimeOrStatus = (item: LoomActionItem): { text: string; tone?: "blue" | "success" | "warn" | "muted" } => {
+    if (!isOpenStatus(item.status)) {
+      return { text: `${STATUS_LABEL[item.status]} · ${formatShortTime(item.updatedAt)}`, tone: "muted" };
+    }
     if (isActionSnoozed(item, nowMs) && item.snoozedUntil) {
       return { text: `延后至 ${formatShortTime(item.snoozedUntil)}`, tone: "muted" };
     }
@@ -142,9 +146,6 @@ export function TodoCatalogList({
       return { text: `待验收（${item.producedArtifacts.length} 个产物）`, tone: "success" };
     }
     if (item.staleNeedsRefresh) return { text: "上游有变动", tone: "warn" };
-    if (!isOpenStatus(item.status)) {
-      return { text: `${STATUS_LABEL[item.status]} · ${formatShortTime(item.updatedAt)}`, tone: "muted" };
-    }
     if (item.dueAt) return { text: `截止 ${item.dueAt.slice(0, 10)}` };
     return { text: formatShortTime(item.updatedAt), tone: "muted" };
   };

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { canDispatchMail, type MailAccountConfig } from "../../../shared/src/OfficeConnectorTypes.js";
+import { useEffect, useRef, useState } from "react";
+import { eligibleMailSenders, type MailAccountConfig } from "../../../shared/src/OfficeConnectorTypes.js";
 import type {
   LoomActionItem,
   LoomDomainScope,
@@ -10,29 +10,25 @@ import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 export function useTodoMailAccounts(
   isMailDraft: boolean,
   actionId: string | undefined,
-  updatedAt: string | undefined,
+  domainScope: LoomDomainScope,
   reviewedMailId: unknown,
   reviewedSender: unknown,
   onError: (msg: string) => void
 ) {
   const [mailAccounts, setMailAccounts] = useState<MailAccountConfig[]>([]);
-  const [mailAccountId, setMailAccountId] = useState("");
+  const [choice, setChoice] = useState<Pick<MailAccountConfig, "id" | "email"> | null>(null);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
 
   useEffect(() => {
     let active = true;
     setMailAccounts([]);
-    setMailAccountId("");
+    setChoice(null);
     if (isMailDraft) {
-      void window.veloom.extensions
-        .listMailAccounts()
-        .then((accounts) => {
+      void Promise.all([window.veloom.extensions.listMailAccounts(), window.veloom.extensions.listPlugins()])
+        .then(([accounts, plugins]) => {
           if (!active) return;
-          const available = accounts.filter(canDispatchMail);
-          setMailAccounts(available);
-          const saved = available.find((a) => a.id === reviewedMailId && a.email === reviewedSender);
-          setMailAccountId(saved?.id ?? "");
+          setMailAccounts(eligibleMailSenders(accounts, plugins, domainScope));
         })
         .catch((reason: unknown) => {
           if (active) onErrorRef.current(reason instanceof Error ? reason.message : "读取发件账号失败");
@@ -41,8 +37,16 @@ export function useTodoMailAccounts(
     return () => {
       active = false;
     };
-  }, [isMailDraft, actionId, updatedAt, reviewedMailId, reviewedSender]);
+  }, [isMailDraft, actionId, domainScope]);
 
+  const selected = mailAccounts.find((account) =>
+    account.id === (choice?.id ?? reviewedMailId) && account.email === (choice?.email ?? reviewedSender)
+  );
+  const mailAccountId = selected?.id ?? "";
+  const setMailAccountId = (id: string) => {
+    const selected = mailAccounts.find((account) => account.id === id);
+    setChoice({ id, email: selected?.email ?? "" });
+  };
   return { mailAccounts, mailAccountId, setMailAccountId };
 }
 
@@ -79,15 +83,14 @@ export interface UseTodoAutoSaveParams {
 export function useTodoAutoSave(params: UseTodoAutoSaveParams) {
   const latestRef = useRef(params);
   latestRef.current = params;
-  const selfSavedActionIdRef = useRef<string | null>(null);
+  const savedRevision = useRef<Pick<LoomActionItem, "actionId" | "updatedAt"> | null>(null);
 
-  const persistUserTodo = useCallback(async () => {
-    const p = latestRef.current;
+  const persistUserTodo = async () => {
+    const p = params;
     if (!p.action || !p.isUserEditableTodo || p.isClosed) return;
     const cleanTitle = p.editTitle.trim();
     if (!cleanTitle) return;
-    selfSavedActionIdRef.current = p.action.actionId;
-    await window.veloom.loom2.updateManualTodo({
+    savedRevision.current = await window.veloom.loom2.updateManualTodo({
       actionId: p.action.actionId,
       title: cleanTitle,
       domainScope: p.editDomain,
@@ -95,38 +98,44 @@ export function useTodoAutoSave(params: UseTodoAutoSaveParams) {
       dueAt: p.editDueDate ? `${p.editDueDate}T18:00:00` : null,
     });
     await p.onRefresh();
-  }, []);
+  };
 
-  const persistDraft = useCallback(async () => {
-    const p = latestRef.current;
+  const persistDraft = async () => {
+    const p = params;
     if (!p.action || !p.isDraftAction || p.isClosed) return;
     if (p.action.status === "issued" || p.action.status === "unknown") return;
     if (p.isMailDraft && !p.mailAccountId) return;
-    selfSavedActionIdRef.current = p.action.actionId;
-    await window.veloom.loom2.saveDraftEdit(
+    const saved = await window.veloom.loom2.saveDraftEdit(
       p.targetProjectId,
       p.action.actionId,
       p.draftBuffer,
       p.isMailDraft ? p.mailAccountId : undefined
     );
-    p.onClearDraftDirty();
+    savedRevision.current = saved;
+    const current = latestRef.current;
+    if (current.action?.actionId === saved.actionId && current.draftBuffer === p.draftBuffer && current.mailAccountId === p.mailAccountId) {
+      current.onClearDraftDirty();
+    }
     await p.onRefresh();
-  }, []);
+  };
 
-  const persistPlan = useCallback(async () => {
-    const p = latestRef.current;
+  const persistPlan = async () => {
+    const p = params;
     if (!p.action || !p.isPlanAction || p.isClosed) return;
     const spec = p.buildPlanSpec();
     if (!spec) return;
-    selfSavedActionIdRef.current = p.action.actionId;
-    await window.veloom.loom2.savePlanEdit(p.targetProjectId, p.action.actionId, spec);
-    p.onClearPlanDirty();
+    const saved = await window.veloom.loom2.savePlanEdit(p.targetProjectId, p.action.actionId, spec);
+    savedRevision.current = saved;
+    const current = latestRef.current;
+    if (current.action?.actionId === saved.actionId && current.planChangeKey === p.planChangeKey) {
+      current.onClearPlanDirty();
+    }
     await p.onRefresh();
-  }, []);
+  };
 
   const userSave = useDebouncedAutoSave({
     dirty: params.userEditDirty,
-    changeKey: `${params.action?.actionId ?? ""}|${params.editTitle}|${params.editDomain}|${params.editDueDate}|${params.editNotes}`,
+    changeKey: JSON.stringify([params.action?.actionId, params.editTitle, params.editDomain, params.editDueDate, params.editNotes]),
     enabled: Boolean(params.action && params.isUserEditableTodo && !params.isClosed && params.editTitle.trim()),
     delayMs: 650,
     onSave: persistUserTodo,
@@ -135,7 +144,7 @@ export function useTodoAutoSave(params: UseTodoAutoSaveParams) {
 
   const draftSave = useDebouncedAutoSave({
     dirty: params.draftDirty || params.senderChanged,
-    changeKey: `${params.action?.actionId ?? ""}|${params.draftBuffer}|${params.mailAccountId}`,
+    changeKey: JSON.stringify([params.action?.actionId, params.draftBuffer, params.mailAccountId]),
     enabled: Boolean(
       params.action &&
         params.isDraftAction &&
@@ -165,6 +174,7 @@ export function useTodoAutoSave(params: UseTodoAutoSaveParams) {
     flushUserTodo: userSave.flushNow,
     flushDraft: draftSave.flushNow,
     flushPlan: planSave.flushNow,
-    selfSavedActionIdRef,
+    flushCurrent: async () => (await Promise.all([userSave.flushNow(), draftSave.flushNow(), planSave.flushNow()])).every(Boolean),
+    savedRevision,
   };
 }

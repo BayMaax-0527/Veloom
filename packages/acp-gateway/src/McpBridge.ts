@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { delimiter } from "node:path";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
+import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { McpServerConfig, McpTestResult } from "../../shared/src/Types.js";
+import { resolvedMcpHttpMode } from "../../shared/src/PluginMarketplaceTypes.js";
 import type { ApiToolDefinition, ApiToolExecResult } from "./ApiClient.js";
 
 export function mcpConnectionError(error: unknown) {
@@ -16,7 +18,8 @@ export function createMcpClientTransport(server: McpServerConfig, fetchImpl?: ty
     if (!server.url?.trim()) throw new Error("缺少服务 URL");
     const url = new URL(server.url);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("MCP 需要有效的 HTTP/S 服务地址");
-    return new StreamableHTTPClientTransport(url, {
+    const RemoteTransport = resolvedMcpHttpMode(server) === "sse" ? SSEClientTransport : StreamableHTTPClientTransport;
+    return new RemoteTransport(url, {
       fetch: fetchImpl,
       requestInit: { headers: server.headers, credentials: "omit" },
     });
@@ -87,7 +90,7 @@ export async function testMcpConnection(srv: McpServerConfig, fetchImpl?: typeof
 interface ConnectedMcpServer {
   server: McpServerConfig;
   client: McpClient;
-  transport: StdioClientTransport | StreamableHTTPClientTransport;
+  transport: ReturnType<typeof createMcpClientTransport>;
 }
 
 interface RoutedMcpTool {
@@ -186,7 +189,7 @@ export class ExternalMcpBridge {
     const results = await Promise.all(
       enabled.map(async (srv) => {
         const client = new McpClient({ name: "veloom-api-mcp-bridge", version: "0.1.0" });
-        let transport: StdioClientTransport | StreamableHTTPClientTransport | null = null;
+        let transport: ReturnType<typeof createMcpClientTransport> | null = null;
         try {
           transport = createMcpClientTransport(srv, this.fetchImpl);
           const deadline = AbortSignal.timeout(connectTimeoutMs);

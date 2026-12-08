@@ -1,3 +1,4 @@
+import { resolveActionDomain } from "./ActionDomains.js";
 import { randomUUID } from "node:crypto";
 import type {
   LoomActionItem,
@@ -32,6 +33,10 @@ import { runImmediateTx } from "./Schema.js";
 // ---------------------------------------------------------------------------
 
 export function submitAction(ctx: KernelDbContext, input: LoomSubmitActionInput): LoomActionItem {
+  return runImmediateTx(ctx.db, () => submitActionInTransaction(ctx, input));
+}
+
+function submitActionInTransaction(ctx: KernelDbContext, input: LoomSubmitActionInput): LoomActionItem {
   // Guardrail #1: Evidence required
   assertEvidenceRequired(input.evidenceVersionIds, `行动卡「${input.title}」`);
   const selfAnchor = getSelfAnchor(ctx);
@@ -39,10 +44,12 @@ export function submitAction(ctx: KernelDbContext, input: LoomSubmitActionInput)
   // Guardrail #3: Owner accountability
   assertOwnerAccountableForAction(selfAnchor, input.ownerPrincipal);
 
+  const domainScope = resolveActionDomain(ctx, input);
+
   // Guardrail #7: Already-Handled gate, sticky dismissal, cycle action cap
   const stickyRow = ctx.db
-    .prepare(`SELECT reason_kind FROM loom_sticky_dismissals WHERE project_id = ? AND fingerprint = ?`)
-    .get(ctx.projectId, input.fingerprint) as { reason_kind: string } | undefined;
+    .prepare(`SELECT reason_kind FROM loom_sticky_dismissals WHERE project_id = ? AND fingerprint = ? AND domain_scope = ?`)
+    .get(ctx.projectId, input.fingerprint, domainScope) as { reason_kind: string } | undefined;
 
   const cycleCount = input.cycleRunId
     ? Number(
@@ -58,11 +65,14 @@ export function submitAction(ctx: KernelDbContext, input: LoomSubmitActionInput)
   const dupRow = ctx.db
     .prepare(
       `SELECT action_id FROM loom_actions
-       WHERE project_id = ? AND fingerprint = ? AND status IN ('pending', 'draft_saved', 'plan_saved', 'executing', 'awaiting_review', 'issued', 'unknown')`
+       WHERE project_id = ? AND fingerprint = ? AND domain_scope = ? AND status IN ('pending', 'draft_saved', 'plan_saved', 'executing', 'awaiting_review', 'issued', 'unknown')`
     )
-    .get(ctx.projectId, input.fingerprint) as { action_id: string } | undefined;
+    .get(ctx.projectId, input.fingerprint, domainScope) as { action_id: string } | undefined;
   if (dupRow) {
-    return getAction(ctx, dupRow.action_id)!;
+    const existing = getAction(ctx, dupRow.action_id)!;
+    // Before this guard existed, indirect cross-domain evidence could already have been persisted.
+    if (existing.actionKind === "draft" || existing.actionKind === "plan") resolveActionDomain(ctx, existing);
+    return existing;
   }
 
   assertActionNotAlreadyHandled({
@@ -93,45 +103,6 @@ export function submitAction(ctx: KernelDbContext, input: LoomSubmitActionInput)
       "MISSING_EXECUTION_PLAN",
       `提交执行方案「${input.title}」时必须附带结构化 executionPlan（包含分类、产物清单与分步计划）`
     );
-  }
-
-  // Guardrail #10: Work vs Personal Domain Isolation on generated drafts & execution plans
-  const citedDomains = new Set<LoomDomainScope>();
-  for (const evId of input.evidenceVersionIds) {
-    const evRow = ctx.db
-      .prepare(`SELECT metadata_json FROM loom_evidence WHERE project_id = ? AND version_id = ?`)
-      .get(ctx.projectId, evId) as { metadata_json?: string } | undefined;
-    if (evRow?.metadata_json) {
-      try {
-        const meta = JSON.parse(evRow.metadata_json) as Record<string, unknown>;
-        if (meta.domainScope === "personal" || meta.domainScope === "work") {
-          citedDomains.add(meta.domainScope);
-        }
-      } catch {
-        // ignore malformed metadata json
-      }
-    }
-  }
-  const domainScope: LoomDomainScope =
-    input.domainScope === "personal" || input.domainScope === "work"
-      ? input.domainScope
-      : citedDomains.has("personal") && !citedDomains.has("work")
-        ? "personal"
-        : "work";
-
-  if (input.actionKind === "draft" || input.actionKind === "plan") {
-    if (domainScope === "work" && citedDomains.has("personal")) {
-      throw new LoomGuardrailError(
-        "DOMAIN_ISOLATION_VIOLATION",
-        `工作/个人隔离拦截：工作${input.actionKind === "plan" ? "方案" : "草稿"}「${input.title}」引用了个人域证据，请拆分为独立个人事项`
-      );
-    }
-    if (domainScope === "personal" && citedDomains.has("work")) {
-      throw new LoomGuardrailError(
-        "DOMAIN_ISOLATION_VIOLATION",
-        `工作/个人隔离拦截：个人${input.actionKind === "plan" ? "方案" : "草稿"}「${input.title}」引用了工作域证据，请拆分处理避免串台`
-      );
-    }
   }
 
   // Surface any soft-protected human-edit conflict notes transparently in reasoningView
@@ -404,10 +375,10 @@ export function dismissAction(
 
     ctx.db
       .prepare(
-        `INSERT OR REPLACE INTO loom_sticky_dismissals (project_id, fingerprint, reason_kind, created_at)
-         VALUES (?, ?, 'dismissed', ?)`
+        `INSERT OR REPLACE INTO loom_sticky_dismissals (project_id, fingerprint, domain_scope, reason_kind, created_at)
+         VALUES (?, ?, ?, 'dismissed', ?)`
       )
-      .run(ctx.projectId, action.fingerprint, now);
+      .run(ctx.projectId, action.fingerprint, action.domainScope, now);
 
     appendFeedbackTx(ctx, {
       kind: "dismiss",
@@ -521,10 +492,10 @@ export function deleteAction(ctx: KernelDbContext, actionId: string): { deleted:
       .run(now, ctx.projectId, actionId);
     ctx.db
       .prepare(
-        `INSERT OR REPLACE INTO loom_sticky_dismissals (project_id, fingerprint, reason_kind, created_at)
-         VALUES (?, ?, 'deleted_tombstone', ?)`
+        `INSERT OR REPLACE INTO loom_sticky_dismissals (project_id, fingerprint, domain_scope, reason_kind, created_at)
+         VALUES (?, ?, ?, 'deleted_tombstone', ?)`
       )
-      .run(ctx.projectId, action.fingerprint, now);
+      .run(ctx.projectId, action.fingerprint, action.domainScope, now);
   });
   return { deleted: true };
 }

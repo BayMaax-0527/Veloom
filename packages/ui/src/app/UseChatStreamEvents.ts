@@ -62,7 +62,9 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
   const [pendingPermissionsBySession, setPendingPermissionsBySession] = useState<
     Record<string, PermissionRequestPayload | undefined>
   >({});
-  const [commandsBySession, setCommandsBySession] = useState<Record<string, AvailableCommandItem[]>>({});
+  const [commandsBySession, setCommandsBySession] = useState<
+    Record<string, { providerId: ProviderId; commands: AvailableCommandItem[] }>
+  >({});
   const [fileChangedSignal, setFileChangedSignal] = useState<{ filePath: string; seq: number } | null>(null);
   const [latestScheduleRun, setLatestScheduleRun] = useState<{
     taskId: string;
@@ -97,7 +99,9 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "config_updated") {
-        setProviderConfigs((prev) => ({ ...prev, [ev.config.providerId]: ev.config }));
+        if (activeSessionRef.current === ev.sessionId) {
+          setProviderConfigs((prev) => ({ ...prev, [ev.config.providerId]: ev.config }));
+        }
         return;
       }
 
@@ -112,7 +116,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "commands_updated") {
-        setCommandsBySession((prev) => ({ ...prev, [ev.sessionId]: ev.commands }));
+        setCommandsBySession((prev) => ({ ...prev, [ev.sessionId]: { providerId: ev.providerId, commands: ev.commands } }));
         return;
       }
 

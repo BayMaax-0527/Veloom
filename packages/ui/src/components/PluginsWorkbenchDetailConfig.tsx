@@ -130,6 +130,7 @@ export function PluginsWorkbenchDetailConfig({
       id: srv.id,
       name: srv.name,
       transport: srv.transport,
+      httpMode: srv.httpMode,
       url: srv.transport === "http" ? inlineMcpUrl.trim() : undefined,
       headers: srv.transport === "http" ? (parseKeyValueLines(inlineMcpHeaders, ":") ?? {}) : undefined,
       command: srv.transport === "stdio" ? inlineMcpCommand.trim() : undefined,

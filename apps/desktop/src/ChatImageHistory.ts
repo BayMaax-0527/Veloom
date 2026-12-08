@@ -3,6 +3,7 @@ import type { ApiChatTurnMessage } from "../../../packages/acp-gateway/src/Index
 import type { MessageRecord, PromptAttachment } from "../../../packages/shared/src/Types.js";
 import { inferImageMimeType, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGE_BASE64_LENGTH, MAX_CHAT_IMAGES_PER_MESSAGE } from "./ChatAttachments.js";
 import { resolveAuthorizedReadableFile } from "./DocumentPromptExtractors.js";
+import { isChatMention } from "./ChatMentionReferences.js";
 
 interface ImageAccess {
   projectRoot: string;
@@ -63,7 +64,8 @@ export async function restoreChatImageAttachments(items: PromptAttachment[], acc
 export async function buildApiChatHistory(
   messages: MessageRecord[],
   getAttachments: (message: MessageRecord) => PromptAttachment[],
-  access: ImageAccess
+  access: ImageAccess,
+  restoreMentions?: (items: PromptAttachment[], fromHistory: boolean) => Promise<PromptAttachment[]>
 ): Promise<ApiChatTurnMessage[]> {
   const history: ApiChatTurnMessage[] = [];
   for (const message of messages.slice(-18)) {
@@ -77,6 +79,11 @@ export async function buildApiChatHistory(
       const items = await restoreChatImageAttachments(getAttachments(message), access);
       entry.images = items.flatMap((item) => item.kind === "image" && item.dataBase64
         ? [{ mimeType: item.mimeType || "image/png", dataBase64: item.dataBase64 }] : []);
+    }
+    if (message.role === "user" && restoreMentions && message.attachments?.some(isChatMention)) {
+      const references = await restoreMentions(message.attachments.filter(isChatMention), true);
+      const body = references.map((item) => item.resolvedReferenceText).filter(Boolean).join("\n\n");
+      if (body) entry.content = `<veloom_referenced_context>\n${body}\n</veloom_referenced_context>\n\n${message.content}`;
     }
     history.push(entry);
   }

@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { copyFile, cp, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { chooseChatAttachmentPaths } from "./ChatAttachmentPicker.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
 import {
   createTextFile,
@@ -426,14 +427,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   });
 
   ipcMain.handle("veloom:files:pickLocalAttachments", async (_e, projectRoot?: string | null) => {
-    const properties: Array<"openFile" | "openDirectory" | "multiSelections"> =
-      process.platform === "darwin"
-        ? ["openFile", "openDirectory", "multiSelections"]
-        : ["openFile", "multiSelections"];
-    const result = await dialog.showOpenDialog({
-      title: "选择文件、图片或文件夹",
-      properties,
-    });
+    const result = await chooseChatAttachmentPaths(process.platform, dialog);
     if (result.canceled || result.filePaths.length === 0) {
       return { attachments: [], warnings: [] };
     }

@@ -277,7 +277,9 @@ export function writeMcpServerOp(
     else if (previous?.enabled !== false && server.enabled === false) await invalidateMcpGrants(ctx.mcpTokensPath, [key], true);
     file.mcpServers[key] = {
       transport: server.transport,
-      ...(server.transport === "stdio" ? { command: server.command ?? "", args: server.args ?? [] } : { url: server.url ?? "", headers }),
+      ...(server.transport === "stdio" ? { command: server.command ?? "", args: server.args ?? [] } : {
+        url: server.url ?? "", headers, httpMode: server.httpMode ?? (sameTarget ? previous?.httpMode : undefined),
+      }),
       env,
       enabled: server.enabled,
     };

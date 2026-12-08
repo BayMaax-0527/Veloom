@@ -145,11 +145,15 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
   // Active provider config (models + thought levels)
   useEffect(() => {
     const prov = providers.find((p) => p.id === currentProviderId);
+    setProviderConfigs((prev) => {
+      const { [currentProviderId]: previous, ...otherProviders } = prev;
+      return previous ? otherProviders : prev;
+    });
     if (!prov?.ready) return;
     let cancelled = false;
     setLoadingConfig(true);
     window.veloom.providers
-      .getConfig(currentProviderId, activeSessionId)
+      .getConfig(currentProviderId, activeSessionId, activeProjectId)
       .then((cfg) => {
         if (cancelled) return;
         setProviderConfigs((prev) => ({ ...prev, [currentProviderId]: cfg }));
@@ -158,13 +162,16 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
           setDraftThoughtLevel((t) => t ?? cfg.currentThoughtLevel);
         }
       })
+      .catch((error) => {
+        if (!cancelled) setErrorText(String(error));
+      })
       .finally(() => {
         if (!cancelled) setLoadingConfig(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [currentProviderId, activeSessionId, providers]);
+  }, [currentProviderId, activeSessionId, activeProjectId, providers]);
 
   // Sessions & conversation organization for active project
   useEffect(() => {

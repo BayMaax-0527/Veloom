@@ -145,7 +145,7 @@ export async function registerMarketplaceMcp(spec: Extract<MarketplaceInstallSpe
   const input = { id, name: spec.serverName || displayName, enabled: true };
   try {
     const registered = await store.createMcpServerIfAbsent(spec.kind === "mcp_http" ? {
-      ...input, transport: "http", url: spec.url, headers: spec.headers,
+      ...input, transport: "http", url: spec.url, headers: spec.headers, httpMode: spec.httpMode,
     } : {
       ...input, transport: "stdio", command: spec.command, args: spec.args,
       env: Object.fromEntries((spec.envKeys ?? []).map((key) => [key, ""])),
@@ -163,7 +163,7 @@ export async function registerMarketplaceMcp(spec: Extract<MarketplaceInstallSpe
 
 export function nativeMcpHeaderKey(servers: McpServerConfig[]) {
   const connections = servers.filter(server => server.enabled && server.transport === "http").map(server => [
-    server.id, server.url, Object.entries(server.headers ?? {}).map(([key, value]) => [key.toLowerCase(), value]).sort(),
+    server.id, server.url, server.httpMode, Object.entries(server.headers ?? {}).map(([key, value]) => [key.toLowerCase(), value]).sort(),
   ]).sort();
   return createHash("sha256").update(JSON.stringify(connections)).digest("hex");
 }

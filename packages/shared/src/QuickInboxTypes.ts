@@ -24,6 +24,8 @@ export interface QuickInboxRecordedFile {
   name: string;
   sourcePath: string;
   disposition: "project_in_place" | "external_in_place" | "copied_to_project";
+  workspaceId?: string;
+  workspaceRoot?: string;
   projectRelativePath?: string;
   sha256?: string;
   sizeBytes?: number;

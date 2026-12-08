@@ -1,6 +1,6 @@
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
   ProviderId,
   ProviderMentionPluginItem,
@@ -10,31 +10,13 @@ import type {
 const RULE_FILE_EXT_RE = /\.(md|mdc|rules|txt)$/i;
 const MAX_RULES_PER_DIR = 30;
 
-export function getAllowedGlobalRuleRoots(home = homedir()): string[] {
-  return [
-    join(home, ".gemini"),
-    join(home, ".codex"),
-    join(home, ".claude"),
-    join(home, ".qwen"),
-    join(home, ".kimi"),
-    join(home, ".copilot"),
-    join(home, ".agents"),
-    join(home, ".veloom"),
-  ].map((dir) => resolve(dir));
-}
-
-export function isAllowedRuleFilePath(
+export function findProviderRule(
+  rules: ProviderMentionRuleItem[],
   filePath: string,
-  projectRoot?: string | null,
-  extraRoots: string[] = [],
-  home = homedir()
-): boolean {
-  const abs = resolve(filePath);
-  const roots = [...getAllowedGlobalRuleRoots(home), ...extraRoots.map((r) => resolve(r))];
-  if (projectRoot?.trim()) {
-    roots.unshift(resolve(projectRoot));
-  }
-  return roots.some((root) => abs === root || abs.startsWith(`${root}${sep}`));
+  selectedId?: string
+): ProviderMentionRuleItem | undefined {
+  const absolutePath = resolve(filePath);
+  return rules.find((rule) => rule.path === absolutePath && (selectedId === undefined || rule.id === selectedId));
 }
 
 export function normalizePluginDedupKey(raw: string): string {
@@ -48,74 +30,33 @@ export function normalizePluginDedupKey(raw: string): string {
   return cleaned || raw.trim().toLowerCase();
 }
 
-export function dedupeMentionPlugins(items: ProviderMentionPluginItem[]): ProviderMentionPluginItem[] {
-  const byKey = new Map<string, ProviderMentionPluginItem>();
-  const aliasToPrimary = new Map<string, string>();
+export type MentionPluginCandidate = ProviderMentionPluginItem & { registrationKey?: string };
 
-  for (const item of items) {
-    const keys = [
-      normalizePluginDedupKey(item.name),
-      normalizePluginDedupKey(item.displayName),
-      item.targetId ? normalizePluginDedupKey(item.targetId) : "",
-    ].filter(Boolean);
-    if (keys.length === 0) continue;
-
-    let existingKey: string | undefined;
-    for (const k of keys) {
-      const mapped = aliasToPrimary.get(k);
-      if (mapped && byKey.has(mapped)) {
-        existingKey = mapped;
-        break;
-      }
-      if (byKey.has(k)) {
-        existingKey = k;
-        break;
-      }
+export function dedupeMentionPlugins(items: MentionPluginCandidate[]): ProviderMentionPluginItem[] {
+  const merged = new Map<string, ProviderMentionPluginItem>();
+  const legacyAliases = new Map<string, string>();
+  for (const { registrationKey, ...item } of items) {
+    let key = registrationKey || (item.targetId && `target:${item.targetId}`);
+    if (!key) {
+      // Unregistered native descriptions can have different source labels and no shared ID.
+      const aliases = [item.name, item.displayName].map(normalizePluginDedupKey).filter(Boolean);
+      if (!aliases.length) continue;
+      key = aliases.map((alias) => legacyAliases.get(alias)).find(Boolean) || `name:${aliases[0]}`;
+      for (const alias of aliases) legacyAliases.set(alias, key);
     }
-
-    if (existingKey) {
-      const prev = byKey.get(existingKey)!;
-      const mergedSkills = Array.from(new Set([...(prev.skillNames ?? []), ...(item.skillNames ?? [])]));
-      const mergedCaps = Array.from(new Set([...prev.capabilities, ...item.capabilities]));
-      const preferNewDesc =
-        item.description.length > prev.description.length && !prev.description.includes("（");
-      byKey.set(existingKey, {
-        ...prev,
-        description: preferNewDesc ? item.description : prev.description || item.description,
-        capabilities: mergedCaps,
-        skillNames: mergedSkills.length > 0 ? mergedSkills : undefined,
-      });
-      for (const k of keys) aliasToPrimary.set(k, existingKey);
-      continue;
-    }
-
-    const primary = keys[0];
-    byKey.set(primary, {
-      ...item,
-      capabilities: Array.from(new Set(item.capabilities)),
-      skillNames: item.skillNames?.length ? Array.from(new Set(item.skillNames)) : undefined,
+    const previous = merged.get(key);
+    const skills = [...new Set([...(previous?.skillNames ?? []), ...(item.skillNames ?? [])])];
+    const keepDescription = previous?.description && (
+      previous.description.length >= item.description.length || previous.description.includes("（")
+    );
+    merged.set(key, {
+      ...(previous ?? item),
+      description: keepDescription ? previous.description : item.description,
+      capabilities: [...new Set([...(previous?.capabilities ?? []), ...item.capabilities])],
+      skillNames: skills.length ? skills : undefined,
     });
-    for (const k of keys) aliasToPrimary.set(k, primary);
   }
-
-  return Array.from(byKey.values());
-}
-
-async function isRegularFile(filePath: string): Promise<boolean> {
-  try {
-    const st = await stat(filePath);
-    return st.isFile() && st.size > 0;
-  } catch {
-    return false;
-  }
-}
-
-async function canonicalFileKey(filePath: string): Promise<string> {
-  try {
-    return await realpath(filePath);
-  } catch {
-    return resolve(filePath);
-  }
+  return [...merged.values()];
 }
 
 function formatHomeRelative(filePath: string, home: string): string {
@@ -144,23 +85,7 @@ async function collectRuleFilesFromDir(
     const fullPath = join(dirPath, entry.name);
     if (!entry.isFile() && !entry.isSymbolicLink()) continue;
     if (!RULE_FILE_EXT_RE.test(entry.name)) continue;
-    if (!(await isRegularFile(fullPath))) continue;
-    const canon = await canonicalFileKey(fullPath);
-    if (seen.has(canon)) continue;
-    seen.add(canon);
-    const rel =
-      scope === "workspace"
-        ? relative(baseRoot, fullPath).replaceAll("\\", "/")
-        : formatHomeRelative(fullPath, home);
-    out.push({
-      id: `rule:${canon}`,
-      name: entry.name,
-      path: resolve(fullPath),
-      relativePath: rel,
-      scope,
-      sourceLabel,
-    });
-    added += 1;
+    if (await maybePushRuleFile(fullPath, scope, sourceLabel, baseRoot, home, seen, out)) added += 1;
   }
 }
 
@@ -172,10 +97,15 @@ async function maybePushRuleFile(
   home: string,
   seen: Set<string>,
   out: ProviderMentionRuleItem[]
-): Promise<void> {
-  if (!(await isRegularFile(filePath))) return;
-  const canon = await canonicalFileKey(filePath);
-  if (seen.has(canon)) return;
+): Promise<boolean> {
+  const canon = await realpath(filePath).catch(() => null);
+  const allowedRoot = await realpath(baseRoot).catch(() => null);
+  if (!canon || !allowedRoot) return false;
+  const relativeTarget = relative(allowedRoot, canon);
+  if (relativeTarget === ".." || relativeTarget.startsWith(`..${sep}`) || isAbsolute(relativeTarget)) return false;
+  if (seen.has(canon)) return false;
+  const info = await stat(canon).catch(() => null);
+  if (!info?.isFile() || !info.size) return false;
   seen.add(canon);
   const rel =
     scope === "workspace"
@@ -189,15 +119,17 @@ async function maybePushRuleFile(
     scope,
     sourceLabel,
   });
+  return true;
 }
 
 function getProviderGlobalRuleSpecs(
   providerId: ProviderId,
   home: string
-): { label: string; files: string[]; dirs: string[] } {
+): { label: string; root: string; files: string[]; dirs: string[] } {
   if (providerId === "antigravity") {
     return {
       label: "Antigravity 全局规则",
+      root: join(home, ".gemini"),
       files: [join(home, ".gemini", "GEMINI.md"), join(home, ".gemini", "AGENTS.md")],
       dirs: [
         join(home, ".gemini", "rules"),
@@ -209,6 +141,7 @@ function getProviderGlobalRuleSpecs(
   if (providerId === "codex") {
     return {
       label: "Codex 全局规则",
+      root: join(home, ".codex"),
       files: [join(home, ".codex", "AGENTS.md"), join(home, ".codex", "AGENTS.override.md")],
       dirs: [join(home, ".codex", "rules")],
     };
@@ -216,6 +149,7 @@ function getProviderGlobalRuleSpecs(
   if (providerId === "claude") {
     return {
       label: "Claude 全局规则",
+      root: join(home, ".claude"),
       files: [join(home, ".claude", "CLAUDE.md")],
       dirs: [join(home, ".claude", "rules")],
     };
@@ -223,6 +157,7 @@ function getProviderGlobalRuleSpecs(
   if (providerId === "qwen") {
     return {
       label: "Qwen 全局规则",
+      root: join(home, ".qwen"),
       files: [join(home, ".qwen", "QWEN.md"), join(home, ".qwen", "AGENTS.md")],
       dirs: [join(home, ".qwen", "rules")],
     };
@@ -230,6 +165,7 @@ function getProviderGlobalRuleSpecs(
   if (providerId === "kimi") {
     return {
       label: "Kimi 全局规则",
+      root: join(home, ".kimi"),
       files: [join(home, ".kimi", "AGENTS.md")],
       dirs: [join(home, ".kimi", "rules")],
     };
@@ -237,12 +173,14 @@ function getProviderGlobalRuleSpecs(
   if (providerId === "copilot") {
     return {
       label: "Copilot 全局规则",
+      root: join(home, ".copilot"),
       files: [join(home, ".copilot", "copilot-instructions.md")],
       dirs: [],
     };
   }
   return {
     label: "全局规则",
+    root: join(home, ".agents"),
     files: [join(home, ".agents", "AGENTS.md")],
     dirs: [join(home, ".agents", "rules")],
   };
@@ -325,10 +263,10 @@ export async function collectProviderRules(
 
   const globalSpec = getProviderGlobalRuleSpecs(providerId, home);
   for (const filePath of globalSpec.files) {
-    await maybePushRuleFile(filePath, "provider", globalSpec.label, home, home, seen, rules);
+    await maybePushRuleFile(filePath, "provider", globalSpec.label, globalSpec.root, home, seen, rules);
   }
   for (const dirPath of globalSpec.dirs) {
-    await collectRuleFilesFromDir(dirPath, "provider", globalSpec.label, home, home, seen, rules);
+    await collectRuleFilesFromDir(dirPath, "provider", globalSpec.label, globalSpec.root, home, seen, rules);
   }
 
   return rules;

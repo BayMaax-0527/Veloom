@@ -495,7 +495,8 @@ export const CURATED_DOMESTIC_OFFICIAL_CATALOG: ReadonlyArray<CuratedPluginSeed>
     installSpec: {
       kind: "mcp_http",
       url: "https://mcp.map.qq.com/sse",
-      authRequired: true,
+      httpMode: "sse",
+      authRequired: false,
       serverName: "腾讯位置服务",
     },
     featured: true,

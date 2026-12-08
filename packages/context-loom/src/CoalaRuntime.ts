@@ -20,6 +20,7 @@ import {
 import {
   collectChatSessionWindowDelta,
   collectWorkspaceFileDeltas,
+  listExternalSources,
 } from "./SenseCollector.js";
 
 // ---------------------------------------------------------------------------
@@ -238,6 +239,20 @@ export interface FastCycleWorkspaceSource {
   scopeInstruction?: string;
 }
 
+export function listOptedInWorkspaceSources(
+  kernel: LoomKernel,
+  projects: readonly { id: string; name: string; path: string }[]
+): FastCycleWorkspaceSource[] {
+  const sources = listExternalSources(kernel).filter((source) => source.sourceType === "workspace");
+  return projects.flatMap((project) => {
+    const source = sources.find((entry) => entry.sourceId === `workspace:${project.id}`)
+      ?? sources.find((entry) => entry.pluginId === project.path);
+    return source?.enabled
+      ? [{ projectId: project.id, name: project.name, path: project.path, domainScope: source.domainScope ?? "work", scopeInstruction: source.scopeInstruction }]
+      : [];
+  });
+}
+
 export interface FastCycleInput {
   kernel: LoomKernel;
   projectRoot?: string;
@@ -298,28 +313,15 @@ export async function runCoalaFastCycle(input: FastCycleInput): Promise<FastCycl
       else cursorOnly.push(checkpoint);
     }
     if (input.workspaceSources !== undefined) {
-      if (input.triggerSource === "scheduled_fast") {
-        for (const ws of input.workspaceSources) {
-          const files = await collectWorkspaceFileDeltas(kernel, ws.path, {
-            workspaceId: ws.projectId,
-            workspaceName: ws.name,
-            domainScope: ws.domainScope,
-            scopeInstruction: ws.scopeInstruction,
-          });
-          for (const file of files) {
-            units.push({
-              delta: file.delta,
-              checkpoint: { sourceKey: file.sourceKey, cursorValue: file.nextCursorValue, contentHash: file.contentHash },
-            });
-          }
-        }
-      } else if (derivativePaths.size && input.projectRoot) {
-        const matchedWs = input.workspaceSources.find((ws) => ws.path === input.projectRoot);
-        const files = await collectWorkspaceFileDeltas(kernel, input.projectRoot, {
-          onlyRelativePaths: [...derivativePaths],
-          workspaceId: matchedWs?.projectId,
-          workspaceName: matchedWs?.name,
-          domainScope: matchedWs?.domainScope,
+      const scheduled = input.triggerSource === "scheduled_fast";
+      for (const ws of input.workspaceSources) {
+        if (!scheduled && (!derivativePaths.size || ws.path !== input.projectRoot)) continue;
+        const files = await collectWorkspaceFileDeltas(kernel, ws.path, {
+          onlyRelativePaths: scheduled ? undefined : [...derivativePaths],
+          workspaceId: ws.projectId,
+          workspaceName: ws.name,
+          domainScope: ws.domainScope,
+          scopeInstruction: ws.scopeInstruction,
         });
         for (const file of files) {
           units.push({
@@ -359,7 +361,7 @@ export async function runCoalaFastCycle(input: FastCycleInput): Promise<FastCycl
       if (!evidence) throw new Error(`找不到待蒸馏的证据：${unit.evidence_id}`);
       const delta: LoomSenseDeltaItem = { ...evidence, sourceKey: unit.source_key };
       const prompts = assembleDistillWorkingMemory({ kernel, evidenceVersionId: unit.evidence_id, delta });
-      const images = input.loadEvidenceImages ? await input.loadEvidenceImages(evidence).catch(() => []) : undefined;
+      const images = await input.loadEvidenceImages?.(evidence);
       const ctx = { phase: "distill" as const, cycleRunId, forcedIsolationKey: delta.isolationKey };
       await input.runner({
         ...ctx, ...prompts, images: images?.length ? images : undefined, allowedTools: getAllowedToolsForPhase("distill"),

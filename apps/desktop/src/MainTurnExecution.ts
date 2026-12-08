@@ -15,6 +15,7 @@ import type {
   TimelineBlock,
 } from "../../../packages/shared/src/Types.js";
 import { buildApiChatHistory, restoreChatImageAttachments } from "./ChatImageHistory.js";
+import { createChatMentionResolver } from "./ChatMentionReferences.js";
 import type { MessageInput } from "./Database.js";
 import { ensureLiveSession, requestDirectPermission } from "./MainAcpSession.js";
 import {
@@ -61,6 +62,7 @@ export async function executeChatTurn(
   rt.activeTurns.set(sessionId, controller);
   let succeeded = false;
   try {
+    await rt.sessionConfigUpdates.get(sessionId);
     if (retry) await closeLiveSession(rt, sessionId);
     controller.signal.throwIfAborted();
     const result = await executeReservedChatTurn(rt, sessionId, text, attachments, controller.signal, retry);
@@ -106,7 +108,8 @@ async function executeReservedChatTurn(
     authorizedLocalPaths: rt.authorizedChatLocalPaths,
     assertInsideProject: (path: string, root: string) => assertInsideProject(rt, path, root),
   };
-  const safeAttachments = await restoreChatImageAttachments(supplied, imageAccess);
+  const resolveMentions = createChatMentionResolver(rt.db, sess.providerId, project.path);
+  const safeAttachments = await resolveMentions(await restoreChatImageAttachments(supplied, imageAccess), Boolean(retry));
   const fallbackTitle =
     trimmed ||
     safeAttachments
@@ -216,7 +219,7 @@ async function executeReservedChatTurn(
       ];
       if (skillContext.prompt) systemParts.push(skillContext.prompt);
 
-      const history = await buildApiChatHistory(prior, (msg) => rt.db.getMessageAttachmentsForPrompt(msg), imageAccess);
+      const history = await buildApiChatHistory(prior, (msg) => rt.db.getMessageAttachmentsForPrompt(msg), imageAccess, resolveMentions);
       const promptBlocks = await buildPromptBlocks(rt, {
         text: trimmed,
         attachments: safeAttachments,

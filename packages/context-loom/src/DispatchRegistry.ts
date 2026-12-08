@@ -33,6 +33,7 @@ export interface DispatchExecutionContext {
   runCli?: (command: string, args: string[], cwd: string) => Promise<{ stdout: string; stderr: string }>;
   /** Injectable native channel handler (e.g. generic email/calendar transport registered by host). */
   executeNativeChannel?: (params: {
+    domainScope: "work" | "personal";
     actionName: string;
     channelLabel: string;
     targetLabel: string;
@@ -513,6 +514,7 @@ export class DispatchRegistry {
       throw new LoomGuardrailError("NATIVE_CHANNEL_UNAVAILABLE", "当前环境未挂载本地直连出站通道处理器");
     }
     const res = await context.executeNativeChannel({
+      domainScope: action.domainScope ?? "work",
       actionName: preview.actionName,
       channelLabel: preview.channelLabel,
       targetLabel: preview.targetLabel,

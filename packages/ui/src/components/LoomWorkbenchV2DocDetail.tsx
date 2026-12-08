@@ -17,7 +17,17 @@ import {
   type LoomDocFullRecord,
 } from "../../../shared/src/Types.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { MarkdownEditor } from "./MarkdownEditor.js";
+import { makeLoomRevisionTarget } from "./markdown/LoomRevisionTarget.js";
+
+const MarkdownEditor = React.lazy(() => import("./MarkdownEditor.js").then((module) => ({ default: module.MarkdownEditor })));
+
+interface RewriteInput {
+  mode: "full" | "selection";
+  selectedText?: string;
+  selectionStart?: number;
+  instruction?: string;
+  previousReplacement?: string;
+}
 
 const FULL_REWRITE_PRESETS = [
   {
@@ -94,6 +104,8 @@ export function LoomWorkbenchV2DocDetail({
   const [rewriteBarOpen, setRewriteBarOpen] = useState(false);
   const [rewriteMode, setRewriteMode] = useState<"full" | "selection">("full");
   const [rewriteSelectedText, setRewriteSelectedText] = useState("");
+  const [selectionStart, setSelectionStart] = useState<number>();
+  const lastRewrite = useRef<{ input: RewriteInput; replacement: string; body: string } | null>(null);
   const [rewriteInstruction, setRewriteInstruction] = useState("");
   const [rewriteBusy, setRewriteBusy] = useState(false);
   const [rewriteError, setRewriteError] = useState<string | null>(null);
@@ -147,12 +159,7 @@ export function LoomWorkbenchV2DocDetail({
   }, [rewriteBarOpen, rewriteMode]);
 
   const executeAiRewrite = useCallback(
-    async (params: {
-      mode: "full" | "selection";
-      selectedText?: string;
-      instruction?: string;
-      previousReplacement?: string;
-    }) => {
+    async (params: RewriteInput) => {
       if (rewriteBusy) return;
       setRewriteBusy(true);
       setRewriteError(null);
@@ -164,10 +171,11 @@ export function LoomWorkbenchV2DocDetail({
           mode: params.mode,
           currentContent: liveBody,
           selectedText: params.selectedText,
+          selectionStart: params.selectionStart,
           instruction: params.instruction,
           previousReplacement: params.previousReplacement,
         });
-        if (!res.ok || !res.replacement) {
+        if (!res.ok || !res.replacement || (params.mode === "selection" && (!res.originalText || res.matchedScope === "full"))) {
           setRewriteError(res.error || "AI 改写未返回有效内容，请重试。");
           setInlineAiStatus(null);
           return;
@@ -177,12 +185,12 @@ export function LoomWorkbenchV2DocDetail({
           targetId: activeDoc.index.docId,
           filePath: docFileKey,
           kind: "text",
-          originalText: res.originalText ?? liveBody,
-          replacement: res.replacement,
+          ...makeLoomRevisionTarget(liveBody, res.originalText ?? liveBody, res.replacement, params.selectionStart),
           rationale: res.rationale || "已完成脉络文档 AI 整理",
           status: "pending",
           createdAt: new Date().toISOString(),
         };
+        lastRewrite.current = { input: params, replacement: res.replacement, body: liveBody };
         setAiDrafts([draftRecord]);
         setInlineAiStatus(null);
         setRewriteBarOpen(false);
@@ -198,19 +206,21 @@ export function LoomWorkbenchV2DocDetail({
   );
 
   const handleAskAiForSelection = useCallback(
-    (selectedText: string, instruction?: string) => {
+    (selectedText: string, instruction?: string, start?: number) => {
       const cleaned = selectedText.trim();
       if (!cleaned) return;
       if (instruction && instruction.trim()) {
         void executeAiRewrite({
           mode: "selection",
           selectedText: cleaned,
+          selectionStart: start,
           instruction: instruction.trim(),
         });
         return;
       }
       setRewriteMode("selection");
       setRewriteSelectedText(cleaned);
+      setSelectionStart(start);
       setRewriteError(null);
       setRewriteBarOpen(true);
     },
@@ -245,11 +255,12 @@ export function LoomWorkbenchV2DocDetail({
 
   const handleAcceptAiDraft = useCallback(
     async (_draft: CanvasDraftRecord, nextContent: string) => {
+      if (lastRewrite.current?.body !== liveBody) throw new Error("文档内容已变化，请重新生成修订。");
       await onSaveDoc(nextContent, activeDoc.index.title);
       setAiDrafts([]);
       setInlineAiStatus(null);
     },
-    [activeDoc.index.title, onSaveDoc]
+    [activeDoc.index.title, liveBody, onSaveDoc]
   );
 
   const handleRejectAiDraft = useCallback(async (draftId: string) => {
@@ -258,13 +269,17 @@ export function LoomWorkbenchV2DocDetail({
   }, []);
 
   const handleRefineAiDraft = useCallback(
-    (draft: CanvasDraftRecord, instruction: string) => {
-      const isWholeDoc = draft.originalText === liveBody;
+    (_draft: CanvasDraftRecord, instruction: string) => {
+      const previous = lastRewrite.current;
+      if (!previous || previous.body !== liveBody) {
+        setRewriteError("文档内容已变化，请重新选中目标片段。");
+        setRewriteBarOpen(true);
+        return;
+      }
       void executeAiRewrite({
-        mode: isWholeDoc ? "full" : "selection",
-        selectedText: isWholeDoc ? undefined : draft.originalText,
+        ...previous.input,
         instruction,
-        previousReplacement: draft.replacement,
+        previousReplacement: previous.replacement,
       });
     },
     [executeAiRewrite, liveBody]
@@ -400,6 +415,7 @@ export function LoomWorkbenchV2DocDetail({
                     void executeAiRewrite({
                       mode: rewriteMode,
                       selectedText: rewriteMode === "selection" ? rewriteSelectedText : undefined,
+                      selectionStart: rewriteMode === "selection" ? selectionStart : undefined,
                       instruction: preset.instruction,
                     })
                   }
@@ -434,6 +450,7 @@ export function LoomWorkbenchV2DocDetail({
               void executeAiRewrite({
                 mode: rewriteMode,
                 selectedText: rewriteMode === "selection" ? rewriteSelectedText : undefined,
+                selectionStart: rewriteMode === "selection" ? selectionStart : undefined,
                 instruction: rewriteInstruction,
               });
             }}
@@ -632,6 +649,7 @@ export function LoomWorkbenchV2DocDetail({
 
   return (
     <div className="space-page space-editor-page vl-loom-doc-editor-stage">
+      <React.Suspense fallback={<div role="status">正在打开文档…</div>}>
       <MarkdownEditor
         value={activeDoc.body}
         documentTitle={activeDoc.index.title}
@@ -662,6 +680,7 @@ export function LoomWorkbenchV2DocDetail({
         onRejectAiDraft={handleRejectAiDraft}
         onRefineAiDraft={handleRefineAiDraft}
       />
+      </React.Suspense>
     </div>
   );
 }

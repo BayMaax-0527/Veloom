@@ -74,7 +74,7 @@ import type {
 export interface VeloomApi {
   providers: {
     list: () => Promise<ProviderInfo[]>;
-    getConfig: (providerId: ProviderId, sessionId?: string | null) => Promise<ProviderConfigState>;
+    getConfig: (providerId: ProviderId, sessionId?: string | null, projectId?: string | null) => Promise<ProviderConfigState>;
     listMentionContext: (providerId: ProviderId, projectRoot?: string | null) => Promise<ProviderMentionContext>;
     testCli: (providerId: AcpProviderId, customPath?: string | null) => Promise<CliTestResult>;
     getCliCatalog: (forceRefresh?: boolean) => Promise<CliCatalogResponse>;
@@ -460,6 +460,7 @@ export interface VeloomApi {
       mode: "selection" | "full";
       currentContent: string;
       selectedText?: string;
+      selectionStart?: number;
       instruction?: string;
       previousReplacement?: string;
     }) => Promise<{
@@ -627,7 +628,9 @@ export interface VeloomApi {
     ) => Promise<import("./OfficeConnectorTypes.js").LoomActionDeliverableExportResult>;
     runFastCycleNow: (projectId: string) => Promise<unknown>;
     runSlowGardenerNow: (projectId: string) => Promise<unknown>;
-    migrateLegacy: (projectId: string, legacyDir: string) => Promise<unknown>;
+    migrateLegacy: (projectId: string, legacyDir: string) => Promise<{
+      migratedCount: number; skippedCount: number; migratedSelfAnchor: boolean; warnings: string[];
+    }>;
     onUpdated: (listener: (payload: { projectId: string; reason: string }) => void) => () => void;
     onTrayNavigate: (
       listener: (payload: { tab: "todo" | "loom" | "chat"; actionId?: string; runCycle?: boolean }) => void

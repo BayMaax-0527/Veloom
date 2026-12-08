@@ -388,7 +388,7 @@ export function RightWorkbenchPane({
       (target.kind === "preview" || target.kind === "loom_note" || target.kind === "loom2_doc") &&
       target.dirty
     ) {
-      await flushAllAutoSaves();
+      if (!(await flushAllAutoSaves())) return;
     }
 
     const idx = tabs.findIndex((t) => t.id === tabId);

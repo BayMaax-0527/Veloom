@@ -153,7 +153,9 @@ function parseFileUriToLocalPath(rawUri: string): string | null {
 export function isOsPathDropTransfer(dt: DataTransfer | null | undefined): boolean {
   if (!dt) return false;
   const types = Array.from(dt.types ?? []);
-  return types.includes("Files") || types.includes("text/uri-list");
+  if (types.includes("Files")) return true;
+  if (!types.includes("text/uri-list")) return false;
+  return dt.getData("text/uri-list").split(/\r?\n/).some((line) => parseFileUriToLocalPath(line) !== null);
 }
 
 export function extractDroppedPayload(dt: DataTransfer | null | undefined): {

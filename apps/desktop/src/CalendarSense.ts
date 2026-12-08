@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
+import ICAL from "ical.js";
 import type { CalendarFeedConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
 
 const execFileAsync = promisify(execFile);
@@ -78,14 +79,59 @@ function zonedIcsInstant(wallTime: string, timeZone: string): string | null {
   return new Date(candidates.length ? Math.min(...candidates) : wallMs - before).toISOString();
 }
 
-function parseIcsDate(raw: string, timeZone?: string): string | null {
+function embeddedTimezones(icsText: string): Map<string, ICAL.Timezone> {
+  const zones = new Map<string, ICAL.Timezone>();
+  for (const match of icsText.matchAll(/^BEGIN:VTIMEZONE\r?$[\s\S]*?^END:VTIMEZONE\r?$/gim)) {
+    try {
+      const component = ICAL.Component.fromString(match[0]);
+      const observations = component.getAllSubcomponents().filter((part) => part.name === "standard" || part.name === "daylight");
+      if (!observations.length || !observations.every((part) =>
+        part.hasProperty("dtstart") && part.hasProperty("tzoffsetfrom") && part.hasProperty("tzoffsetto")
+      )) continue;
+      const zone = ICAL.Timezone.fromData(component);
+      if (zone.tzid) zones.set(zone.tzid, zone);
+    } catch {
+      // A malformed definition should not discard unrelated events in the feed.
+    }
+  }
+  return zones;
+}
+
+function embeddedIcsInstant(wallTime: string, zone: ICAL.Timezone): string | null {
+  const wallMs = Date.parse(wallTime + "Z");
+  // Expand DTSTART, RDATE and RRULE using ical.js. Compare local transition bounds so
+  // ambiguous or missing wall times use the preceding offset, as required by RFC 5545.
+  zone.utcOffset(ICAL.Time.fromDateTimeString(wallTime));
+  if (!zone.changes.length) return null;
+  let offset = zone.changes[0].prevUtcOffset;
+  for (const change of zone.changes) {
+    const instant = Date.UTC(change.year, change.month - 1, change.day, change.hour, change.minute, change.second);
+    const lastOldWallTime = instant + Math.max(change.prevUtcOffset, change.utcOffset) * 1000;
+    if (wallMs < lastOldWallTime) break;
+    offset = change.utcOffset;
+  }
+  return new Date(wallMs - offset * 1000).toISOString();
+}
+
+function parseIcsDate(raw: string, timeZone?: string, zones?: Map<string, ICAL.Timezone>): string | null {
   const clean = raw.trim();
   // YYYYMMDDTHHMMSSZ or YYYYMMDDTHHMMSS
   const dt = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/.exec(clean);
   if (dt) {
     const [, y, mo, d, h, mi, s, z] = dt;
     const iso = `${y}-${mo}-${d}T${h}:${mi}:${s}${z || ""}`;
-    if (timeZone && !z) return zonedIcsInstant(iso, timeZone);
+    if (timeZone && !z) {
+      const zone = zones?.get(timeZone);
+      if (zone) {
+        try {
+          const instant = embeddedIcsInstant(iso, zone);
+          if (instant) return instant;
+        } catch {
+          // Keep the existing IANA, Windows and floating-time fallbacks for unreadable definitions.
+        }
+      }
+      return zonedIcsInstant(iso, timeZone);
+    }
     const parsed = new Date(iso);
     return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
   }
@@ -102,7 +148,9 @@ function parseIcsDate(raw: string, timeZone?: string): string | null {
 
 export function parseIcsEvents(icsText: string, nowMs = Date.now(), windowHoursBack = 24, windowHoursForward = 72): ParsedCalendarEvent[] {
   // RFC 5545 line unfolding (CRLF/LF followed by single space or tab)
-  const lines = icsText.replace(/\r?\n[ \t]/g, "").split(/\r?\n/);
+  const unfolded = icsText.replace(/\r?\n[ \t]/g, "");
+  const zones = embeddedTimezones(unfolded);
+  const lines = unfolded.split(/\r?\n/);
   const events: ParsedCalendarEvent[] = [];
   let inEvent = false;
   let current: Partial<ParsedCalendarEvent> & { attendees: string[] } = { attendees: [] };
@@ -146,8 +194,8 @@ export function parseIcsEvents(icsText: string, nowMs = Date.now(), windowHoursB
 
     if (key === "UID") current.uid = val.trim();
     else if (key === "SUMMARY") current.summary = unescapeIcsText(val);
-    else if (key === "DTSTART") current.startIso = parseIcsDate(val, timeZone) ?? undefined;
-    else if (key === "DTEND") current.endIso = parseIcsDate(val, timeZone) ?? undefined;
+    else if (key === "DTSTART") current.startIso = parseIcsDate(val, timeZone, zones) ?? undefined;
+    else if (key === "DTEND") current.endIso = parseIcsDate(val, timeZone, zones) ?? undefined;
     else if (key === "LOCATION") current.location = unescapeIcsText(val);
     else if (key === "DESCRIPTION") current.description = unescapeIcsText(val);
     else if (key === "ATTENDEE") {
