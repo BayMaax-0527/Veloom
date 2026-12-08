@@ -423,6 +423,7 @@ const api: VeloomApi = {
     deleteAction: (projectId: string, actionId: string) =>
       ipcRenderer.invoke("veloom:loom2:deleteAction", projectId, actionId),
     createManualTodo: (input) => ipcRenderer.invoke("veloom:loom2:createManualTodo", input),
+    updateManualTodo: (input) => ipcRenderer.invoke("veloom:loom2:updateManualTodo", input),
     updateActionDomain: (actionId: string, domainScope) =>
       ipcRenderer.invoke("veloom:loom2:updateActionDomain", actionId, domainScope),
     snoozeAction: (actionId: string, snoozedUntil: string | null) =>

@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, ChevronDown, Clock, Compass, Plus, Sparkles, User } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { CheckCircle2, Compass, Sparkles } from "lucide-react";
 import { canDispatchMail, isNativeMailPreview, type MailAccountConfig } from "../../../shared/src/OfficeConnectorTypes.js";
 import {
   GLOBAL_LOOM_ID,
@@ -12,27 +12,27 @@ import {
   type ProviderId,
   type ProviderInfo,
 } from "../../../shared/src/Types.js";
+import { TodoDetailToolbar } from "./TodoDetailToolbar.js";
 import { TodoReviewHubDraftCard } from "./TodoReviewHubDraftCard.js";
 import {
   buildEditedPlanSpec,
   buildSnoozePreset,
+  extractUserTodoNotes,
   formatShortTime,
-  getDetailIdentityLabel,
   isActionSnoozed,
   isOpenStatus,
   isUserOrigin,
-  STATUS_LABEL,
 } from "./TodoReviewHubHelpers.js";
 import {
   TodoActionBriefAndAlerts,
-  TodoCalibrationBar,
   TodoDecisionCard,
-  TodoManualCard,
+  TodoInlineActionPrompts,
   TodoManualCreateStage,
   TodoNoActionEmptyState,
   type TodoNoticeState,
 } from "./TodoReviewHubPanels.js";
 import { TodoReviewHubPlanCard } from "./TodoReviewHubPlanCard.js";
+import { TodoUserDetailEditor } from "./TodoUserDetailEditor.js";
 
 export type { TodoFilterTab } from "./TodoReviewHubHelpers.js";
 export { TodoSidebar, type TodoDomainFilter, type TodoSidebarProps } from "./TodoSidebar.js";
@@ -149,8 +149,11 @@ export function TodoReviewHubView({
   const [selectedPlanProvider, setSelectedPlanProvider] = useState<string>("");
   const [acceptNote, setAcceptNote] = useState<string>("");
 
-  // Manual todo input
-  const [completionNote, setCompletionNote] = useState<string>("");
+  // User-created todo editable fields
+  const [editTitle, setEditTitle] = useState<string>("");
+  const [editDomain, setEditDomain] = useState<LoomDomainScope>("work");
+  const [editDueDate, setEditDueDate] = useState<string>("");
+  const [editNotes, setEditNotes] = useState<string>("");
 
   // Unknown dispatch audit lookup
   const [unknownAttempt, setUnknownAttempt] = useState<LoomDispatchAuditRecord | null>(null);
@@ -163,26 +166,6 @@ export function TodoReviewHubView({
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-  const [snoozeOpen, setSnoozeOpen] = useState(false);
-  const snoozeRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!snoozeOpen) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (snoozeRef.current && !snoozeRef.current.contains(event.target as Node)) {
-        setSnoozeOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSnoozeOpen(false);
-    };
-    window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [snoozeOpen]);
 
   const readyProviders = useMemo(() => providers.filter((p) => p.ready), [providers]);
 
@@ -193,13 +176,15 @@ export function TodoReviewHubView({
     setRejectOpen(false);
     setRejectReason("");
     setDeleteConfirmOpen(false);
-    setSnoozeOpen(false);
-    setCompletionNote("");
     setAcceptNote("");
     setReconcileReceiptId("");
     setUnknownAttempt(null);
 
     if (!action) {
+      setEditTitle("");
+      setEditDomain("work");
+      setEditDueDate("");
+      setEditNotes("");
       setChosenOptionId("");
       setCustomSummary("");
       setDecisionRationale("");
@@ -213,6 +198,10 @@ export function TodoReviewHubView({
       return;
     }
 
+    setEditTitle(action.title);
+    setEditDomain(action.domainScope === "personal" ? "personal" : "work");
+    setEditDueDate(action.dueAt ? action.dueAt.slice(0, 10) : "");
+    setEditNotes(extractUserTodoNotes(action));
     setChosenOptionId(action.chosenOptionId ?? action.decisionOptions[0]?.optionId ?? "");
     setCustomSummary(action.chosenSummary ?? "");
     setDecisionRationale("");
@@ -249,6 +238,7 @@ export function TodoReviewHubView({
 
   useEffect(() => {
     if (action?.actionId) setCreatingTodo(false);
+    setNotice(null);
   }, [action?.actionId]);
 
   const targetProjectId = project?.id ?? GLOBAL_LOOM_ID;
@@ -434,17 +424,65 @@ export function TodoReviewHubView({
     });
   };
 
+  const isUserCreated = isUserOrigin(action);
+  const isUserEditableTodo = isUserCreated && action.actionKind === "todo";
+  const initialDueDate = action.dueAt ? action.dueAt.slice(0, 10) : "";
+  const initialNotes = extractUserTodoNotes(action);
+  const userEditDirty =
+    isUserEditableTodo &&
+    (editTitle.trim() !== action.title.trim() ||
+      editDomain !== (action.domainScope === "personal" ? "personal" : "work") ||
+      editDueDate !== initialDueDate ||
+      editNotes.trim() !== initialNotes.trim());
+
+  const handleSaveUserTodo = () => {
+    const cleanTitle = editTitle.trim();
+    if (!cleanTitle) {
+      setError("待办标题不能为空。");
+      return;
+    }
+    void runAction(async () => {
+      await window.veloom.loom2.updateManualTodo({
+        actionId: action.actionId,
+        title: cleanTitle,
+        domainScope: editDomain,
+        notes: editNotes.trim(),
+        dueAt: editDueDate ? `${editDueDate}T18:00:00` : null,
+      });
+      setNotice({ text: "待办修改已保存。" });
+    });
+  };
+
+  const handleResetUserTodo = () => {
+    setEditTitle(action.title);
+    setEditDomain(action.domainScope === "personal" ? "personal" : "work");
+    setEditDueDate(initialDueDate);
+    setEditNotes(initialNotes);
+    setError(null);
+  };
+
   const handleCompleteManual = () => {
     void runAction(async () => {
+      if (userEditDirty && editTitle.trim()) {
+        await window.veloom.loom2.updateManualTodo({
+          actionId: action.actionId,
+          title: editTitle.trim(),
+          domainScope: editDomain,
+          notes: editNotes.trim(),
+          dueAt: editDueDate ? `${editDueDate}T18:00:00` : null,
+        });
+      }
       const res = await window.veloom.loom2.completeActionManually(
         targetProjectId,
         action.actionId,
-        completionNote.trim() || undefined
+        undefined
       );
       setNotice({
-        text: `已标记完成${
-          res.clearedBlockingEdgeIds.length ? `，并解除 ${res.clearedBlockingEdgeIds.length} 条阻塞关联` : ""
-        }。`,
+        text: isUserCreated
+          ? "已标记完成。"
+          : `已标记完成${
+              res.clearedBlockingEdgeIds.length ? `，并解除 ${res.clearedBlockingEdgeIds.length} 条阻塞关联` : ""
+            }。`,
       });
     });
   };
@@ -602,9 +640,25 @@ export function TodoReviewHubView({
       Boolean(action.executionSummary));
 
   const isSnoozed = isActionSnoozed(action);
-  const isUserCreated = isUserOrigin(action);
   const hasStarMapLineage =
     !isUserCreated || action.compiledAnchorIds.length > 0 || action.compiledInferenceIds.length > 0;
+
+  const handleDelegateWithLatestContext = () => {
+    if (!onDelegateTodoToQuickAi) return;
+    if (!isUserEditableTodo) {
+      onDelegateTodoToQuickAi(action);
+      return;
+    }
+    const effectiveTitle = editTitle.trim() || action.title;
+    onDelegateTodoToQuickAi({
+      ...action,
+      title: effectiveTitle,
+      shortLabel: effectiveTitle.length > 24 ? `${effectiveTitle.slice(0, 23)}…` : effectiveTitle,
+      domainScope: editDomain,
+      dueAt: editDueDate ? `${editDueDate}T18:00:00` : null,
+      reasoningView: { ...action.reasoningView, goal: editNotes.trim() },
+    });
+  };
 
   const handleToggleDomainScope = () => {
     const nextScope = action.domainScope === "personal" ? "work" : "personal";
@@ -616,7 +670,6 @@ export function TodoReviewHubView({
   };
 
   const handleSnooze = (preset: "tomorrow_morning" | "next_monday" | "clear") => {
-    setSnoozeOpen(false);
     const until = preset === "clear" ? null : buildSnoozePreset(preset);
     void runAction(async () => {
       await window.veloom.loom2.snoozeAction(action.actionId, until);
@@ -631,133 +684,67 @@ export function TodoReviewHubView({
 
   return (
     <div className="lv2-page">
-      <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办操作">
-        <div className="vl-catalog-start">
-          <div className="vl-capsule-pill vl-capsule-identity vl-todo-detail-identity">
-            {isUserCreated ? (
-              <User size={13} className="vl-todo-origin-icon is-user" aria-hidden="true" />
-            ) : (
-              <Sparkles size={13} className={`vl-todo-origin-icon kind-${action.actionKind}`} aria-hidden="true" />
-            )}
-            <span className="vl-capsule-title">{getDetailIdentityLabel(action)}</span>
-            <button
-              type="button"
-              className={`vl-domain-badge is-clickable ${action.domainScope === "personal" ? "is-personal" : "is-work"}`}
-              disabled={busy}
-              title={`点击切换为「${action.domainScope === "personal" ? "工作事项" : "个人事务"}」`}
-              onClick={handleToggleDomainScope}
-            >
-              {action.domainScope === "personal" ? "个人事务" : "工作事项"}
-            </button>
-            <span
-              className={`vl-capsule-count ${
-                action.status === "unknown"
-                  ? "lv2-status-tone-danger"
-                  : action.status === "awaiting_review" || isClosed
-                  ? "lv2-status-tone-success"
-                  : action.status === "executing"
-                  ? "lv2-status-tone-blue"
-                  : ""
-              }`}
-            >
-              {STATUS_LABEL[action.status]}
-            </span>
-            {action.dueAt ? (
-              <span className="vl-capsule-count">· 截止 {action.dueAt.slice(0, 10)}</span>
-            ) : (
-              <span className="vl-capsule-count">· 更新于 {formatShortTime(action.updatedAt)}</span>
-            )}
-          </div>
-        </div>
-        <div className="vl-catalog-actions">
-          {!isClosed &&
-            (isSnoozed && action.snoozedUntil ? (
-              <button
-                type="button"
-                className="vl-capsule-pill vl-capsule-neutral"
-                disabled={busy}
-                title="点击立即解除延后"
-                onClick={() => handleSnooze("clear")}
-              >
-                <Clock size={14} />
-                <span>已延后至 {formatShortTime(action.snoozedUntil)} · 解除</span>
-              </button>
-            ) : (
-              <div className="vl-snooze-anchor" ref={snoozeRef}>
-                <button
-                  type="button"
-                  className="vl-capsule-pill vl-capsule-neutral"
-                  aria-label="延后处理"
-                  aria-haspopup="menu"
-                  aria-expanded={snoozeOpen}
-                  disabled={busy}
-                  onClick={() => setSnoozeOpen((v) => !v)}
-                >
-                  <Clock size={14} />
-                  <span>延后</span>
-                  <ChevronDown size={13} />
-                </button>
-                {snoozeOpen && (
-                  <div className="vl-snooze-popover" role="menu">
-                    <button type="button" role="menuitem" onClick={() => handleSnooze("tomorrow_morning")}>
-                      延后至明早 9:00
-                    </button>
-                    <button type="button" role="menuitem" onClick={() => handleSnooze("next_monday")}>
-                      延后至下周一 9:00
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
-          {!isClosed && onDelegateTodoToQuickAi && (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral"
-              title="带入当前待办上下文，在右下角快捷 AI 入口继续处理"
-              onClick={() => onDelegateTodoToQuickAi(action)}
-            >
-              <Sparkles size={14} />
-              <span>交给 AI</span>
-            </button>
-          )}
-          {hasStarMapLineage && (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral"
-              onClick={() => onInspectStarMap(action.actionId)}
-            >
-              <Compass size={15} />
-              <span>查看来龙去脉</span>
-            </button>
-          )}
-          <span className="vl-todo-toolbar-sep" aria-hidden="true" />
-          <button
-            type="button"
-            className="vl-capsule-pill vl-capsule-neutral"
-            title="新建手动待办"
-            onClick={() => setCreatingTodo(true)}
-          >
-            <Plus size={15} />
-            <span>新建</span>
-          </button>
-          <button
-            type="button"
-            className="vl-capsule-pill vl-capsule-neutral"
-            title="立即检查脉络与待办更新"
-            disabled={runningCycle}
-            onClick={() => void onRunFastCycle()}
-          >
-            <Sparkles size={15} />
-            <span>{runningCycle ? "检查中…" : "检查更新"}</span>
-          </button>
-        </div>
-      </div>
+      <TodoDetailToolbar
+        action={action}
+        isUserCreated={isUserCreated}
+        isUserEditableTodo={isUserEditableTodo}
+        userEditDirty={userEditDirty}
+        canSaveEdit={Boolean(editTitle.trim())}
+        isClosed={isClosed}
+        isSnoozed={isSnoozed}
+        hasStarMapLineage={hasStarMapLineage}
+        busy={busy}
+        onToggleDomainScope={handleToggleDomainScope}
+        onResetUserTodo={handleResetUserTodo}
+        onSaveUserTodo={handleSaveUserTodo}
+        onCompleteManual={handleCompleteManual}
+        onSnooze={handleSnooze}
+        onDelegateToQuickAi={onDelegateTodoToQuickAi ? handleDelegateWithLatestContext : undefined}
+        onInspectStarMap={() => onInspectStarMap(action.actionId)}
+        onStartCreate={() => setCreatingTodo(true)}
+        onToggleDelete={() => {
+          setDeleteConfirmOpen((v) => !v);
+          setDismissOpen(false);
+          setRejectOpen(false);
+        }}
+        onToggleDismiss={() => {
+          setDismissOpen((v) => !v);
+          setRejectOpen(false);
+          setDeleteConfirmOpen(false);
+        }}
+        onToggleReject={() => {
+          setRejectOpen((v) => !v);
+          setDismissOpen(false);
+          setDeleteConfirmOpen(false);
+        }}
+      />
 
       <div className="lv2-scroll-body">
         <div className="lv2-center-column">
+          <TodoInlineActionPrompts
+            isUserCreated={isUserCreated}
+            busy={busy}
+            dismissOpen={dismissOpen}
+            suppressCategory={suppressCategory}
+            suppressStatement={suppressStatement}
+            rejectOpen={rejectOpen}
+            rejectReason={rejectReason}
+            deleteConfirmOpen={deleteConfirmOpen}
+            onCloseDelete={() => setDeleteConfirmOpen(false)}
+            onCloseDismiss={() => setDismissOpen(false)}
+            onCloseReject={() => setRejectOpen(false)}
+            onChangeSuppressCategory={setSuppressCategory}
+            onChangeSuppressStatement={setSuppressStatement}
+            onChangeRejectReason={setRejectReason}
+            onConfirmDelete={handleDelete}
+            onConfirmDismiss={handleDismiss}
+            onConfirmReject={handleRejectAsWrong}
+          />
+
           <TodoActionBriefAndAlerts
             action={action}
             busy={busy}
+            hideHeadingAndBrief={isUserEditableTodo}
             cycleFeedback={cycleFeedback}
             onClearCycleFeedback={onClearCycleFeedback}
             notice={notice}
@@ -771,6 +758,23 @@ export function TodoReviewHubView({
             onOpenLoomDoc={onOpenLoomDoc}
             onOpenSpaceFile={onOpenSpaceFile}
           />
+
+          {isUserEditableTodo && (
+            <TodoUserDetailEditor
+              title={editTitle}
+              domain={editDomain}
+              dueDate={editDueDate}
+              notes={editNotes}
+              dirty={userEditDirty}
+              busy={busy}
+              isClosed={isClosed}
+              onChangeTitle={setEditTitle}
+              onChangeDomain={setEditDomain}
+              onChangeDueDate={setEditDueDate}
+              onChangeNotes={setEditNotes}
+              onSaveShortcut={handleSaveUserTodo}
+            />
+          )}
 
           {/* Interactive Work Surface by Action Kind */}
           {action.actionKind === "decision" && (
@@ -872,53 +876,6 @@ export function TodoReviewHubView({
             />
           )}
 
-          {action.actionKind === "todo" && (
-            <TodoManualCard
-              isUserCreated={isUserCreated}
-              isClosed={isClosed}
-              busy={busy}
-              completionNote={completionNote}
-              onChangeCompletionNote={setCompletionNote}
-              onCompleteManual={handleCompleteManual}
-            />
-          )}
-
-          {/* Secondary Calibration Bar: Dismiss / Reject as Wrong / Delete */}
-          <TodoCalibrationBar
-            isUserCreated={isUserCreated}
-            isClosed={isClosed}
-            busy={busy}
-            dismissOpen={dismissOpen}
-            suppressCategory={suppressCategory}
-            suppressStatement={suppressStatement}
-            rejectOpen={rejectOpen}
-            rejectReason={rejectReason}
-            deleteConfirmOpen={deleteConfirmOpen}
-            onToggleDismiss={() => {
-              setDismissOpen((v) => !v);
-              setRejectOpen(false);
-              setDeleteConfirmOpen(false);
-            }}
-            onToggleReject={() => {
-              setRejectOpen((v) => !v);
-              setDismissOpen(false);
-              setDeleteConfirmOpen(false);
-            }}
-            onToggleDelete={() => {
-              setDeleteConfirmOpen((v) => !v);
-              setDismissOpen(false);
-              setRejectOpen(false);
-            }}
-            onCloseDelete={() => setDeleteConfirmOpen(false)}
-            onCloseDismiss={() => setDismissOpen(false)}
-            onCloseReject={() => setRejectOpen(false)}
-            onChangeSuppressCategory={setSuppressCategory}
-            onChangeSuppressStatement={setSuppressStatement}
-            onChangeRejectReason={setRejectReason}
-            onConfirmDelete={handleDelete}
-            onConfirmDismiss={handleDismiss}
-            onConfirmReject={handleRejectAsWrong}
-          />
         </div>
       </div>
     </div>

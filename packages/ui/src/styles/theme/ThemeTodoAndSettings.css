@@ -136,12 +136,120 @@
   text-overflow: clip;
 }
 
-.vl-todo-toolbar-sep {
-  width: 1px;
-  height: 18px;
-  background: var(--vl-border-l2);
-  margin: 0 2px;
-  flex: none;
+.vl-todo-delete-pill:hover:not(:disabled) {
+  color: var(--vl-danger, #dc2626);
+  border-color: color-mix(in srgb, var(--vl-danger, #dc2626) 36%, var(--vl-capsule-stroke));
+}
+
+.vl-dropdown-item.is-danger {
+  color: var(--vl-danger, #dc2626);
+}
+
+.vl-todo-inline-prompts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Editable Document-Style User Todo Surface */
+.vl-todo-doc-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px 28px 20px;
+  border-radius: 16px;
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  background: var(--vl-surface);
+}
+
+.vl-todo-doc-title-input {
+  width: 100%;
+  border: 0;
+  padding: 2px 0;
+  background: transparent;
+  color: var(--vl-ink);
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+  outline: none;
+}
+
+.vl-todo-doc-title-input::placeholder {
+  color: var(--vl-muted);
+}
+
+.vl-todo-doc-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 12px 0;
+  border-top: var(--vl-border-width) solid var(--vl-border-l2);
+  border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
+}
+
+.vl-todo-doc-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vl-todo-doc-meta-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--vl-muted);
+}
+
+.vl-todo-doc-meta-strip .vl-domain-toggle {
+  height: 32px;
+  align-items: center;
+  border-radius: 9px;
+}
+
+.vl-todo-doc-notes {
+  width: 100%;
+  min-height: 220px;
+  border: 0;
+  padding: 2px 0;
+  background: transparent;
+  color: var(--vl-ink);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.72;
+  resize: vertical;
+  outline: none;
+}
+
+.vl-todo-doc-notes::placeholder {
+  color: var(--vl-muted);
+}
+
+.vl-todo-doc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 10px;
+  border-top: var(--vl-border-width) solid var(--vl-border-l2);
+}
+
+.vl-todo-doc-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--vl-muted);
+}
+
+.vl-todo-doc-status.is-dirty {
+  color: var(--vl-accent-blue);
+  font-weight: 500;
+}
+
+.vl-todo-doc-status.is-done {
+  color: var(--vl-success-ink);
+  font-weight: 500;
 }
 
 .vl-todo-due-picker {

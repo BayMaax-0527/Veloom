@@ -148,6 +148,21 @@ export function isActionSnoozed(action: LoomActionItem, nowMs = Date.now()): boo
   return Number.isFinite(ts) && ts > nowMs;
 }
 
+export function localDateOffsetIso(daysOffset: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + daysOffset);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function nextFridayIso(): string {
+  const d = new Date();
+  const diff = (5 - d.getDay() + 7) % 7 || 7;
+  return localDateOffsetIso(diff);
+}
+
 export function buildSnoozePreset(kind: "tomorrow_morning" | "next_monday"): string {
   const d = new Date();
   if (kind === "tomorrow_morning") {

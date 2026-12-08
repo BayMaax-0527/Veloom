@@ -599,6 +599,64 @@ export function createManualTodo(
   return getAction(ctx, actionId)!;
 }
 
+/** Update an existing todo item's title, work/personal scope, due date, and notes. */
+export function updateManualTodo(
+  ctx: KernelDbContext,
+  input: {
+    actionId: string;
+    title: string;
+    domainScope: LoomDomainScope;
+    notes?: string;
+    dueAt?: string | null;
+  }
+): LoomActionItem {
+  const existing = getAction(ctx, input.actionId);
+  if (!existing) throw new Error(`待办 ${input.actionId} 不存在`);
+  const title = input.title.trim();
+  if (!title) throw new Error("待办标题不能为空");
+  const domainScope: LoomDomainScope = input.domainScope === "personal" ? "personal" : "work";
+  const notes = (input.notes ?? "").trim();
+  const dueAt = input.dueAt && input.dueAt.trim() ? input.dueAt.trim() : null;
+  const shortLabel = title.length > 24 ? `${title.slice(0, 23)}…` : title;
+  const now = new Date().toISOString();
+  const nextReasoningView: LoomReasoningView =
+    existing.origin === "user"
+      ? {
+          origin: "手动创建",
+          goal: notes,
+          considerations: "",
+          appliedRules: [],
+          risks: [],
+          simulationCheck: "",
+        }
+      : {
+          ...existing.reasoningView,
+          goal: notes || existing.reasoningView.goal,
+        };
+
+  runImmediateTx(ctx.db, () => {
+    ctx.db
+      .prepare(
+        `UPDATE loom_actions
+         SET title = ?, short_label = ?, domain_scope = ?, due_at = ?,
+             reasoning_view_json = ?, updated_at = ?
+         WHERE project_id = ? AND action_id = ?`
+      )
+      .run(
+        title,
+        shortLabel,
+        domainScope,
+        dueAt,
+        JSON.stringify(nextReasoningView),
+        now,
+        ctx.projectId,
+        input.actionId
+      );
+  });
+
+  return getAction(ctx, input.actionId)!;
+}
+
 /** Manually switch an action card between Work and Personal domain scope, recording a correction entry. */
 export function updateActionDomain(
   ctx: KernelDbContext,

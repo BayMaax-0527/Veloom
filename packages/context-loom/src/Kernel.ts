@@ -41,6 +41,7 @@ import {
   snoozeAction,
   submitAction,
   updateActionDomain,
+  updateManualTodo,
 } from "./KernelActions.js";
 import {
   type KernelDbContext,
@@ -437,6 +438,16 @@ export class LoomKernel implements KernelDbContext {
     dueAt?: string | null;
   }): LoomActionItem {
     return createManualTodo(this, input);
+  }
+
+  updateManualTodo(input: {
+    actionId: string;
+    title: string;
+    domainScope: import("../../shared/src/LoomTypes.js").LoomDomainScope;
+    notes?: string;
+    dueAt?: string | null;
+  }): LoomActionItem {
+    return updateManualTodo(this, input);
   }
 
   updateActionDomain(

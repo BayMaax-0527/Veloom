@@ -688,6 +688,24 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
   );
 
   ipcMain.handle(
+    "veloom:loom2:updateManualTodo",
+    async (
+      _e,
+      input: {
+        actionId: string;
+        title: string;
+        domainScope: "work" | "personal";
+        notes?: string;
+        dueAt?: string | null;
+      }
+    ) => {
+      const updated = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) => kernel.updateManualTodo(input));
+      onLoomUpdated?.(GLOBAL_LOOM_ID, "manual_todo_updated");
+      return updated;
+    }
+  );
+
+  ipcMain.handle(
     "veloom:loom2:updateActionDomain",
     async (_e, actionId: string, domainScope: "work" | "personal") => {
       const updated = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) =>

@@ -169,6 +169,18 @@ test("LoomKernel supports manual todos, work/personal domain switching, and snoo
     assert.equal(getOriginBadgeLabel(aiAction), "AI 建议");
     assert.equal(getDetailIdentityLabel(aiAction), "AI 决策建议");
 
+    // Edit existing manual todo (title, domain, due date, notes)
+    const edited = kernel.updateManualTodo({
+      actionId: created.actionId,
+      title: "周五前寄出法务盖章合同（含附件）",
+      domainScope: "work",
+      notes: "附带最新报价单与签署页扫描件",
+      dueAt: "2026-12-12T18:00:00",
+    });
+    assert.equal(edited.title, "周五前寄出法务盖章合同（含附件）");
+    assert.equal(edited.dueAt, "2026-12-12T18:00:00");
+    assert.equal(extractUserTodoNotes(edited), "附带最新报价单与签署页扫描件");
+
     // Switch domain to personal and verify human correction ledger entry
     const switched = kernel.updateActionDomain(created.actionId, "personal");
     assert.equal(switched.domainScope, "personal");

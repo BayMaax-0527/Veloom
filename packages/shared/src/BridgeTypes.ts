@@ -591,6 +591,13 @@ export interface VeloomApi {
       notes?: string;
       dueAt?: string | null;
     }) => Promise<import("./LoomTypes.js").LoomActionItem>;
+    updateManualTodo: (input: {
+      actionId: string;
+      title: string;
+      domainScope: import("./LoomTypes.js").LoomDomainScope;
+      notes?: string;
+      dueAt?: string | null;
+    }) => Promise<import("./LoomTypes.js").LoomActionItem>;
     updateActionDomain: (
       actionId: string,
       domainScope: import("./LoomTypes.js").LoomDomainScope
