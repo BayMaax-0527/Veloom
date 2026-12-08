@@ -6,6 +6,10 @@ import { App } from "./App.js";
 import { QuickCaptureFloatingApp } from "./components/QuickCaptureFloatingApp.js";
 
 const isQuickCaptureWindow = window.location.hash === "#quick-capture";
+if (isQuickCaptureWindow) {
+  document.documentElement.classList.add("vl-float-root");
+  document.body.classList.add("vl-float-root");
+}
 
 const rootEl = document.getElementById("root");
 if (rootEl) {

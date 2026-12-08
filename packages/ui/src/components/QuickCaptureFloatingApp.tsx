@@ -109,7 +109,7 @@ export function QuickCaptureFloatingApp() {
     const syncSize = () => {
       const rect = el.getBoundingClientRect();
       if (rect.height > 0) {
-        void window.veloom.quickInbox.resizeWindow(Math.ceil(rect.height) + 20);
+        void window.veloom.quickInbox.resizeWindow(Math.ceil(rect.height));
       }
     };
     syncSize();

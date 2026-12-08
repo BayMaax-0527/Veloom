@@ -4,10 +4,10 @@ import type { QuickInboxWindowContext } from "../../../packages/shared/src/Types
 import type { MainRuntime } from "./MainRuntime.js";
 import { resolveActiveInboxEngine } from "./QuickInboxDistiller.js";
 
-const FLOAT_WIDTH = 608;
-const FLOAT_DEFAULT_HEIGHT = 236;
-const FLOAT_MIN_HEIGHT = 176;
-const FLOAT_MAX_HEIGHT = 480;
+const FLOAT_WIDTH = 588;
+const FLOAT_DEFAULT_HEIGHT = 200;
+const FLOAT_MIN_HEIGHT = 156;
+const FLOAT_MAX_HEIGHT = 460;
 
 function resolveEffectiveTheme(rt: MainRuntime): "light" | "dark" {
   const pref = rt.cachedPreferences.theme;
@@ -136,6 +136,7 @@ export function showQuickCaptureWindow(rt: MainRuntime, preferredProjectId?: str
     return;
   }
   win.show();
+  if (process.platform === "darwin") win.invalidateShadow();
   win.focus();
 }
 
@@ -160,8 +161,9 @@ export function resizeQuickCaptureWindow(rt: MainRuntime, height: number): void 
   if (!win || win.isDestroyed()) return;
   const clamped = Math.max(FLOAT_MIN_HEIGHT, Math.min(FLOAT_MAX_HEIGHT, Math.round(height)));
   const [w, h] = win.getSize();
-  if (Math.abs(h - clamped) >= 4) {
+  if (h !== clamped) {
     win.setSize(w, clamped, false);
+    if (process.platform === "darwin") win.invalidateShadow();
   }
 }
 
