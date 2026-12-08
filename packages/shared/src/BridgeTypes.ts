@@ -361,12 +361,18 @@ export interface VeloomApi {
     getPreferences: () => Promise<AppPreferences>;
     setPreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences>;
     pickCliExecutable: () => Promise<string | null>;
+    pickDirectory: (title?: string) => Promise<string | null>;
     setThemeSource: (theme: ThemePreference) => Promise<{ ok: boolean; resolvedTheme: "light" | "dark" }>;
     openDataDir: () => Promise<{ ok: boolean; path: string }>;
     exportBackup: () => Promise<{ ok: boolean; savedPath?: string; fileCount?: number; omittedCount?: number; canceled?: boolean; error?: string }>;
     restoreBackup: () => Promise<{ ok: boolean; restoredFiles?: number; canceled?: boolean; error?: string }>;
     exportDiagnostics: () => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
     testProxy: (proxyUrl: string) => Promise<{ ok: boolean; latencyMs: number; error?: string }>;
+    getRuntimeEnvCheck: () => Promise<import("./CoreTypes.js").RuntimeEnvProbeResult>;
+    getStorageBreakdown: () => Promise<import("./CoreTypes.js").StorageBreakdownResult>;
+    cleanupStorage: () => Promise<{ ok: boolean; freedBytes: number; prunedRuns: number; error?: string }>;
+    runAutoBackupNow: () => Promise<{ ok: boolean; savedPath?: string; fileCount?: number; totalCopies?: number; error?: string }>;
+    getBudgetStatus: () => Promise<import("./CoreTypes.js").BudgetStatusSnapshot>;
   };
   usage: {
     getStats: (range: UsageRange, projectId?: string | null) => Promise<UsageStatsSummary>;

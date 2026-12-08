@@ -1,6 +1,16 @@
-import React, { useMemo, useState } from "react";
-import { ChevronRight, Loader2, RefreshCw } from "lucide-react";
-import type { ProjectRecord, ProviderId, ProviderInfo, UsageRange, UsageStatsSummary } from "../../../shared/src/Types.js";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import * as Switch from "@radix-ui/react-switch";
+import { AlertTriangle, ChevronRight, Loader2, RefreshCw } from "lucide-react";
+import type {
+  AppPreferences,
+  AppPreferencesPatch,
+  BudgetStatusSnapshot,
+  ProjectRecord,
+  ProviderId,
+  ProviderInfo,
+  UsageRange,
+  UsageStatsSummary,
+} from "../../../shared/src/Types.js";
 import { OfficialCliDiagnostics, UsageLedgerDetails, UsagePerformance, UsageTrend } from "./UsageStatsDetails.js";
 import { formatCosts, formatReportedTokens, formatTokens, providerNames, RANGE_OPTIONS, useUsageLedger } from "./UsageData.js";
 import "./LightUsage.css";
@@ -89,21 +99,70 @@ function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers
 interface LightUsageSectionProps {
   project: ProjectRecord | null;
   providers: ProviderInfo[];
+  preferences?: AppPreferences;
+  onUpdatePreferences?: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
 }
 
-export function LightUsageSection({ project, providers }: LightUsageSectionProps) {
+export function LightUsageSection({
+  project,
+  providers,
+  preferences,
+  onUpdatePreferences,
+}: LightUsageSectionProps) {
   const [range, setRange] = useState<UsageRange>("7d");
   const [projectOnly, setProjectOnly] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  const [budgetStatus, setBudgetStatus] = useState<BudgetStatusSnapshot | null>(null);
+  const [dailyDraft, setDailyDraft] = useState(
+    preferences?.budget?.dailyLimitUsd ? String(preferences.budget.dailyLimitUsd) : ""
+  );
+  const [monthlyDraft, setMonthlyDraft] = useState(
+    preferences?.budget?.monthlyLimitUsd ? String(preferences.budget.monthlyLimitUsd) : ""
+  );
   const projectMissing = projectOnly && !project;
   const ledger = useUsageLedger(range, projectOnly ? project?.id ?? null : null, !projectMissing);
   const { stats } = ledger;
 
+  useEffect(() => {
+    setDailyDraft(preferences?.budget?.dailyLimitUsd ? String(preferences.budget.dailyLimitUsd) : "");
+    setMonthlyDraft(preferences?.budget?.monthlyLimitUsd ? String(preferences.budget.monthlyLimitUsd) : "");
+  }, [preferences?.budget?.dailyLimitUsd, preferences?.budget?.monthlyLimitUsd]);
+
+  const refreshBudget = useCallback(async () => {
+    try {
+      const snap = await window.veloom.settings.getBudgetStatus();
+      setBudgetStatus(snap);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshBudget();
+  }, [refreshBudget, preferences?.budget?.dailyLimitUsd, preferences?.budget?.monthlyLimitUsd, preferences?.budget?.pauseBackgroundOnLimit]);
+
+  const commitBudgetField = async (field: "dailyLimitUsd" | "monthlyLimitUsd", raw: string) => {
+    if (!onUpdatePreferences) return;
+    const trimmed = raw.trim();
+    const num = trimmed ? Number(trimmed) : null;
+    const clean = num !== null && Number.isFinite(num) && num > 0 ? Math.round(num * 100) / 100 : null;
+    await onUpdatePreferences({ budget: { [field]: clean } });
+    await refreshBudget();
+  };
+
   return (
     <div className="vl-settings-stack vl-light-usage">
       <header className="vl-settings-page-head vl-light-usage-head">
-        <h2>用量与统计</h2>
-        <button type="button" className="btn-ghost btn-sm" onClick={ledger.refresh} disabled={ledger.loading || projectMissing}>
+        <h2>用量与预算</h2>
+        <button
+          type="button"
+          className="btn-ghost btn-sm"
+          onClick={() => {
+            ledger.refresh();
+            void refreshBudget();
+          }}
+          disabled={ledger.loading || projectMissing}
+        >
           <RefreshCw size={13} className={ledger.loading ? "spin" : ""} />刷新账本
         </button>
       </header>
@@ -163,6 +222,84 @@ export function LightUsageSection({ project, providers }: LightUsageSectionProps
         <summary><ChevronRight size={14} /><span>本机官方 CLI 状态</span><small>此设备</small></summary>
         <OfficialCliDiagnostics />
       </details>
+
+      {onUpdatePreferences && (
+        <section className="vl-settings-section">
+          <header>
+            <h3>费用预算预警与后台护栏（USD）</h3>
+            <p>按本地账本已上报的 USD 费用计算，防止后台定时任务与自动整理超支。</p>
+          </header>
+          <div className="vl-settings-list">
+            {(budgetStatus?.dailyExceeded || budgetStatus?.monthlyExceeded) && (
+              <div className="vl-budget-alert" role="alert">
+                <AlertTriangle size={14} />
+                <span>
+                  {budgetStatus.dailyExceeded ? "今日费用已达上限" : "近 30 天费用已达上限"}
+                  {budgetStatus.pauseBackgroundOnLimit ? "，已自动暂停后台脉络沉淀与定时任务。" : "。"}
+                </span>
+              </div>
+            )}
+            <div className="vl-settings-row">
+              <div>
+                <div className="vl-setting-label">每日预算上限（USD）</div>
+                <p>今日已上报：${(budgetStatus?.todayUsd ?? 0).toFixed(4)}（留空表示不限制）</p>
+              </div>
+              <input
+                type="number"
+                min="0"
+                step="0.5"
+                className="text-input vl-budget-input"
+                aria-label="每日预算上限（USD）"
+                placeholder="不限"
+                value={dailyDraft}
+                onChange={(e) => setDailyDraft(e.target.value)}
+                onBlur={(e) => void commitBudgetField("dailyLimitUsd", e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void commitBudgetField("dailyLimitUsd", e.currentTarget.value);
+                }}
+              />
+            </div>
+
+            <div className="vl-settings-row">
+              <div>
+                <div className="vl-setting-label">月度（近 30 天）预算上限（USD）</div>
+                <p>近 30 天已上报：${(budgetStatus?.monthUsd ?? 0).toFixed(4)}（留空表示不限制）</p>
+              </div>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                className="text-input vl-budget-input"
+                aria-label="月度预算上限（USD）"
+                placeholder="不限"
+                value={monthlyDraft}
+                onChange={(e) => setMonthlyDraft(e.target.value)}
+                onBlur={(e) => void commitBudgetField("monthlyLimitUsd", e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void commitBudgetField("monthlyLimitUsd", e.currentTarget.value);
+                }}
+              />
+            </div>
+
+            <div className="vl-settings-row">
+              <div>
+                <div className="vl-setting-label">超额时自动暂停后台任务</div>
+                <p>触发日/月预算上限后，暂停自动脉络沉淀与 Cron 定时任务（手动发起的对话不受影响）。</p>
+              </div>
+              <Switch.Root
+                className="switch-root"
+                aria-label="超额时自动暂停后台任务"
+                checked={Boolean(preferences?.budget?.pauseBackgroundOnLimit)}
+                onCheckedChange={(checked) =>
+                  void onUpdatePreferences({ budget: { pauseBackgroundOnLimit: checked } })
+                }
+              >
+                <Switch.Thumb className="switch-thumb" />
+              </Switch.Root>
+            </div>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

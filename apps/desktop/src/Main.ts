@@ -10,6 +10,7 @@ import { registerCoreIpc } from "./MainIpcCore.js";
 import { registerLoomSchedulesIpc } from "./MainIpcLoomSchedules.js";
 import { registerPluginsIpc } from "./MainIpcPlugins.js";
 import { registerWorkspaceIpc } from "./MainIpcWorkspace.js";
+import { registerSettingsSystemIpc, startSettingsMaintenanceLoop } from "./SettingsSystemIpc.js";
 import { createPostChatDistiller } from "./MainPromptBuilder.js";
 import {
   applyPreferencesSideEffects,
@@ -59,6 +60,7 @@ function registerIpcHandlers(): void {
   registerWorkspaceIpc(rt);
   registerPluginsIpc(rt);
   registerLoomSchedulesIpc(rt);
+  registerSettingsSystemIpc(rt);
 }
 
 const primaryInstance = app.requestSingleInstanceLock();
@@ -126,6 +128,8 @@ async function start() {
   ensureTray(rt);
   syncSystemIconsForCurrentAppearance(rt);
   rt.scheduler.start();
+  const stopMaintenance = startSettingsMaintenanceLoop(rt);
+  app.once("before-quit", stopMaintenance);
 
   if (process.env.VELOOM_SMOKE_TEST === "1") {
     rt.mainWindow?.webContents.once("did-finish-load", () => {

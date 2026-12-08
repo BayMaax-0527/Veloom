@@ -36,6 +36,8 @@ import {
   notifyLoom2Updated,
 } from "./MainRuntime.js";
 import { isAllowedRuleFilePath } from "./ProviderMentionHelpers.js";
+import { isBackgroundPausedByBudget } from "./SecurityRules.js";
+import { computeBudgetStatus } from "./SettingsSystemIpc.js";
 
 const PLAN_SNAPSHOT_SKIP_DIRS = new Set([
   ".git",
@@ -278,12 +280,18 @@ export function createPostChatDistiller(rt: MainRuntime): PostChatDistillationMa
       const project = rt.db?.getProject(snap.projectId);
       if (!project) return null;
       const prefs = await rt.configStore.getAppPreferences();
-      const providerId = prefs.defaultProviderId;
+      if (prefs.agent?.postChatAutoDistill === false || prefs.agent?.loomAutoCycleEnabled === false) {
+        return null;
+      }
+      if (isBackgroundPausedByBudget(computeBudgetStatus(rt))) {
+        return null;
+      }
+      const providerId = prefs.loomBackgroundProviderId ?? prefs.defaultProviderId;
       if (!providerId) return null;
       const runner = await buildLoomRunnerForProvider(rt, {
         providerId,
         project,
-        modelId: null,
+        modelId: prefs.loomBackgroundProviderId ? prefs.loomBackgroundModelId ?? null : null,
         usageSource: "loom_post_chat",
       });
       if (!runner) return null;

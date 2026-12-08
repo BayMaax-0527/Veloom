@@ -38,6 +38,11 @@ import {
 } from "./MainRuntime.js";
 import { acpTurnEvent } from "./TurnEvents.js";
 import { sendAppNavigate } from "./MainWindow.js";
+import {
+  evaluateShellCommandPolicy,
+  isPathInsideTrustedExternalDirs,
+  isProtectedSensitiveFile,
+} from "./SecurityRules.js";
 
 function summarizePermission(params: acp.RequestPermissionRequest): { title: string; kind: string; summary: string } {
   const tc = params.toolCall;
@@ -87,17 +92,34 @@ export async function requestDirectPermission(
 ): Promise<boolean> {
   const policy = await rt.configStore.getPermissionPolicy();
   if (rt.activeTurns.get(sessionId)?.signal.aborted || connectorSignal?.aborted) return false;
-  if (params.isReadOnly && policy.autoApproveProjectReads) {
-    return true;
-  }
-  if (params.kind === "edit" && params.permKey.startsWith("edit::") && policy.autoApproveProjectWrites) {
-    return true;
-  }
-  if (params.kind === "execute" && !policy.requireConfirmForShell) {
-    return true;
+  const isMcpCall = params.permKey.startsWith('["mcp",');
+  if (isMcpCall) {
+    if (params.isReadOnly && policy.autoApproveExternalMcpReads) {
+      return true;
+    }
+    if (!params.isReadOnly && policy.requireConfirmForExternalWrites !== false) {
+      // Force confirmation card even if session remembered other approvals
+    }
+  } else {
+    if (params.isReadOnly && policy.autoApproveProjectReads) {
+      return true;
+    }
+    if (params.kind === "edit" && params.permKey.startsWith("edit::") && policy.autoApproveProjectWrites) {
+      const targetRel = params.permKey.slice("edit::".length);
+      if (!isProtectedSensitiveFile(targetRel, policy.protectedFilePatterns).protected) {
+        return true;
+      }
+    }
+    if (params.kind === "execute") {
+      const cmd = params.permKey.startsWith("execute::") ? params.permKey.slice("execute::".length) : params.title;
+      const verdict = evaluateShellCommandPolicy(cmd, policy);
+      if (verdict.decision === "deny") return false;
+      if (verdict.decision === "allow") return true;
+    }
   }
   const approvedSet = rt.apiSessionApprovedPermissions.get(sessionId) ?? new Set<string>();
-  if (!params.onceOnly && policy.rememberSessionApprovals && approvedSet.has(params.permKey)) {
+  const skipRemember = isMcpCall && !params.isReadOnly && policy.requireConfirmForExternalWrites !== false;
+  if (!params.onceOnly && !skipRemember && policy.rememberSessionApprovals && approvedSet.has(params.permKey)) {
     return true;
   }
 
@@ -464,14 +486,31 @@ export async function ensureLiveSession(
 
       const locations = params.toolCall.locations ?? [];
       const scoped = await Promise.all(
-        locations.map((location) => resolveProjectPath(project.path, location.path, true).then(() => true, () => false))
+        locations.map(async (location) => {
+          const inProject = await resolveProjectPath(project.path, location.path, true).then(() => true, () => false);
+          if (inProject) return true;
+          return (params.toolCall.kind ?? "other") === "read"
+            ? isPathInsideTrustedExternalDirs(location.path, policy.trustedExternalReadDirs)
+            : false;
+        })
+      );
+      const hasProtectedFile = locations.some(
+        (loc) => isProtectedSensitiveFile(loc.path, policy.protectedFilePatterns).protected
       );
       const toolKind = params.toolCall.kind ?? "other";
-      if (allowOpt && policy.autoApproveProjectReads && toolKind === "read" && scoped.length > 0 && scoped.every(Boolean)) {
+      if (
+        allowOpt &&
+        !hasProtectedFile &&
+        policy.autoApproveProjectReads &&
+        toolKind === "read" &&
+        scoped.length > 0 &&
+        scoped.every(Boolean)
+      ) {
         return { outcome: { outcome: "selected", optionId: allowOpt.optionId } };
       }
       if (
         allowOpt &&
+        !hasProtectedFile &&
         policy.autoApproveProjectWrites &&
         toolKind === "edit" &&
         scoped.length > 0 &&
@@ -479,8 +518,16 @@ export async function ensureLiveSession(
       ) {
         return { outcome: { outcome: "selected", optionId: allowOpt.optionId } };
       }
-      if (allowOpt && !policy.requireConfirmForShell && toolKind === "execute") {
-        return { outcome: { outcome: "selected", optionId: allowOpt.optionId } };
+      if (toolKind === "execute") {
+        const rawInput = params.toolCall.rawInput as { command?: string; cmd?: string } | undefined;
+        const cmdText = String(rawInput?.command ?? rawInput?.cmd ?? params.toolCall.title ?? "").trim();
+        const verdict = evaluateShellCommandPolicy(cmdText, policy);
+        if (verdict.decision === "deny") {
+          return { outcome: { outcome: "cancelled" } };
+        }
+        if (allowOpt && verdict.decision === "allow") {
+          return { outcome: { outcome: "selected", optionId: allowOpt.optionId } };
+        }
       }
       if (allowOpt && policy.rememberSessionApprovals && entry.approvedPermissionKeys.has(permKey)) {
         return { outcome: { outcome: "selected", optionId: allowOpt.optionId } };

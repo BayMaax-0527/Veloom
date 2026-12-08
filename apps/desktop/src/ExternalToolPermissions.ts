@@ -46,6 +46,7 @@ export async function callExternalTool(
     title: `${route.serverName} / ${route.originalToolName}`,
     summary: JSON.stringify(payload, null, 2),
     permKey: JSON.stringify(["mcp", route.serverId, route.originalToolName, route.readTrustKey]),
+    isReadOnly: Boolean(route.readTrustKey),
     onceOnly: !route.readTrustKey,
     readTrustKey: options.scheduled ? route.readTrustKey : undefined,
   }, options.signal);

@@ -48,6 +48,7 @@ import { executeChatTurn } from "./MainTurnExecution.js";
 import { listQuickInboxDays, readQuickInboxDay } from "./QuickInbox.js";
 import { syncQuickCaptureWindowTheme } from "./QuickCaptureWindow.js";
 import { listSearchFiles } from "./DocumentSearch.js";
+import { compactSessionHistory } from "./SettingsSystemIpc.js";
 
 export function registerCoreIpc(rt: MainRuntime): void {
   registerUsabilityIpc(rt);
@@ -322,87 +323,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
 
   ipcMain.handle("veloom:sessions:getMessages", (_e, sessionId: string) => rt.db.listMessages(sessionId));
 
-  ipcMain.handle("veloom:sessions:compact", async (_e, sessionId: string) => {
-    const sess = rt.db.getSession(sessionId);
-    if (!sess) return { ok: false, compactedCount: 0, error: "会话不存在" };
-    const allMessages = rt.db.listMessages(sessionId);
-    if (allMessages.length < 5) {
-      return { ok: false, compactedCount: 0, error: "当前对话轮次较少，暂无需压缩上下文。" };
-    }
-
-    const keepRecent = 4;
-    const toCompact = allMessages.slice(0, allMessages.length - keepRecent);
-    const buildExtractiveFallback = (): string => {
-      const lines: string[] = [
-        `### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）`,
-        "",
-      ];
-      for (const m of toCompact) {
-        const who = m.role === "user" ? "用户" : m.role === "assistant" ? "助手" : "背景摘要";
-        const body = (m.content || "").replace(/\s+/g, " ").trim();
-        if (!body) continue;
-        lines.push(`- **${who}**：${body.length > 220 ? `${body.slice(0, 220)}…` : body}`);
-      }
-      return lines.join("\n").slice(0, 4800);
-    };
-
-    let summary = "";
-    try {
-      const profiles = await rt.configStore.listApiProfiles();
-      const targetProfile = isApiProviderId(sess.providerId)
-        ? profiles.find((p) => p.id === extractApiProfileId(sess.providerId) && p.enabled)
-        : profiles.find((p) => p.enabled);
-
-      if (targetProfile) {
-        const transcript = toCompact
-          .map((m) => {
-            const roleLabel = m.role === "user" ? "用户" : m.role === "assistant" ? "助手" : "历史摘要";
-            const body = (m.content || "").trim();
-            return `[${roleLabel}]\n${body.length > 1400 ? `${body.slice(0, 1400)}…` : body}`;
-          })
-          .join("\n\n---\n\n")
-          .slice(0, 24000);
-
-        const abort = new AbortController();
-        const timer = setTimeout(() => abort.abort(), 18_000);
-        try {
-          let collected = "";
-          await runApiTurn({
-            profile: targetProfile,
-            modelId: isApiProviderId(sess.providerId) ? sess.modelId : targetProfile.defaultModel,
-            thoughtLevel: null,
-            systemPrompt:
-              "你是对话上下文压缩专家。请将历史对话浓缩为简明清晰的中文 Markdown 摘要（包含：核心目标、已达成结论、涉及文件路径与关键代码/数据事实、待跟进事项），控制在 500 字以内，不要客套。",
-            messages: [{ role: "user", content: `请压缩以下 ${toCompact.length} 条对话记录：\n\n${transcript}` }],
-            tools: [],
-            executeTool: async () => ({ outputText: "" }),
-            signal: abort.signal,
-            fetchImpl: electronFetch,
-            callbacks: {
-              onTextDelta: (d) => {
-                collected += d;
-              },
-            },
-          });
-          if (collected.trim()) {
-            summary = `### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）\n\n${collected.trim()}`;
-          }
-        } finally {
-          clearTimeout(timer);
-        }
-      }
-    } catch {
-      summary = "";
-    }
-
-    if (!summary) {
-      summary = buildExtractiveFallback();
-    }
-
-    await closeLiveSession(rt, sessionId);
-    const { compactedCount } = rt.db.replaceSessionMessagesWithCompaction(sessionId, summary, keepRecent);
-    return { ok: true, compactedCount, summary };
-  });
+  ipcMain.handle("veloom:sessions:compact", async (_e, sessionId: string) =>
+    compactSessionHistory(rt, sessionId)
+  );
 
   ipcMain.handle(
     "veloom:sessions:exportMarkdown",

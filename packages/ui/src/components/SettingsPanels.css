@@ -68,3 +68,261 @@
   .vl-settings-page .vl-segmented-tab { padding-inline: 7px; }
   .vl-settings-page .ext-card-top { flex-wrap: wrap; }
 }
+
+.vl-settings-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vl-settings-textarea {
+  width: 100%;
+  min-height: 92px;
+  resize: vertical;
+  line-height: 1.55;
+  padding: 8px 10px;
+}
+
+.vl-settings-inline-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--vl-muted);
+}
+
+.vl-rule-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vl-rule-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vl-rule-empty {
+  font-size: 12px;
+  color: var(--vl-muted);
+}
+
+.vl-rule-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--vl-border-l2);
+  background: var(--vl-subtle);
+  color: var(--vl-ink);
+  font-size: 12px;
+}
+
+.vl-rule-chip code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.vl-rule-chip.is-danger {
+  border-color: rgba(220, 38, 38, 0.28);
+  background: rgba(220, 38, 38, 0.08);
+  color: var(--vl-danger, #dc2626);
+}
+
+.vl-rule-chip-rm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: inherit;
+  opacity: 0.7;
+}
+
+.vl-rule-chip-rm:hover {
+  opacity: 1;
+  background: var(--vl-hover);
+}
+
+.vl-rule-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.vl-rule-input-row > input {
+  flex: 1 1 220px;
+}
+
+.vl-trusted-dir-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vl-trusted-dir-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--vl-border-l2);
+  background: var(--vl-subtle);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--vl-ink-2);
+}
+
+.vl-trusted-dir-item > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-env-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+  padding: 10px 0;
+}
+
+.vl-env-card {
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--vl-border-l2);
+  background: var(--vl-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vl-settings-section > header h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vl-ink);
+}
+
+.vl-settings-section > header p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--vl-ink-2);
+}
+
+.vl-env-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.vl-env-card-head strong {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.vl-env-ok {
+  color: var(--vl-accent-green, #16a34a);
+  flex: none;
+}
+
+.vl-env-miss {
+  color: var(--vl-muted);
+  flex: none;
+}
+
+.vl-env-ver {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--vl-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-env-path {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--vl-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-storage-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0;
+}
+
+.vl-storage-bar {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--vl-subtle);
+  overflow: hidden;
+  display: flex;
+  gap: 2px;
+}
+
+.vl-storage-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.vl-storage-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 6px 14px;
+}
+
+.vl-storage-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--vl-ink-2);
+}
+
+.vl-storage-legend-item strong {
+  margin-left: auto;
+  font-weight: 500;
+  color: var(--vl-ink);
+  font-family: var(--mono);
+}
+
+.vl-storage-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.vl-budget-input {
+  width: 110px;
+  text-align: right;
+  font-family: var(--mono);
+}
+
+.vl-budget-alert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(217, 119, 6, 0.32);
+  background: rgba(217, 119, 6, 0.09);
+  color: var(--vl-ink);
+  font-size: 12.5px;
+  margin-bottom: 6px;
+}

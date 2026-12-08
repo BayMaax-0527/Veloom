@@ -55,6 +55,8 @@ import { loadSkillContext } from "./SkillContext.js";
 import { lacksNativeAuthorization, nativeAuthorizationMessage, scheduledAcpPermission } from "./TaskPermissions.js";
 import { acpTurnEvent, apiTurnEvents } from "./TurnEvents.js";
 import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
+import { isBackgroundPausedByBudget } from "./SecurityRules.js";
+import { computeBudgetStatus } from "./SettingsSystemIpc.js";
 
 async function resolveScheduledLoom(rt: MainRuntime, task: ScheduledTaskRecord): Promise<string | undefined> {
   if (!task.loom) return undefined;
@@ -106,6 +108,9 @@ async function confirmScheduledExternal(
 export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunContext): Promise<void> {
   const { task, project, run, signal, window, emit } = context;
   const runStartedAt = Date.now();
+  if (isBackgroundPausedByBudget(computeBudgetStatus(rt))) {
+    throw new Error("已超出设定预算上限，后台定时任务已自动暂停（可在 设置 → 用量与预算 中调整）");
+  }
   if (!task.dingtalk && task.prompt.startsWith(LEGACY_DINGTALK_PROMPT)) {
     throw new Error("请在设置的钉钉连接器中重新绑定账号和脉络");
   }

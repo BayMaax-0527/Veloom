@@ -8,11 +8,24 @@ import { LoomKernel } from "../../../packages/context-loom/src/Kernel.js";
 import { executeLoomPrimitive, getAllowedToolsForPhase, isToolAllowedInPhase, LOOM_TOOL_SPECS } from "../../../packages/context-loom/src/PhaseTools.js";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "../../../packages/shared/src/CanvasState.js";
 import { createTextFile, isMissingFile, readEditableText, resolveProjectPath, saveEditableText } from "../../../packages/shared/src/ProjectFiles.js";
-import type { FileEntry, LoomPhase, McpServerConfig, ScheduledTaskRecord, SkillInfo } from "../../../packages/shared/src/Types.js";
+import type {
+  FileEntry,
+  LoomPhase,
+  McpServerConfig,
+  PermissionPolicy,
+  RuntimeEnvConfig,
+  ScheduledTaskRecord,
+  SkillInfo,
+} from "../../../packages/shared/src/Types.js";
 import { readExternalReference } from "./ScheduledContext.js";
 import { allowsScheduledTool } from "./TaskPermissions.js";
 import { callExternalTool, type ToolPermission } from "./ExternalToolPermissions.js";
 import { writeOfficeDeliverableToProject } from "./OfficeWorkspaceOps.js";
+import {
+  evaluateShellCommandPolicy,
+  isPathInsideTrustedExternalDirs,
+  isProtectedSensitiveFile,
+} from "./SecurityRules.js";
 import { readSkillInstructions } from "./SkillContext.js";
 
 const execFileAsync = promisify(execFile);
@@ -34,6 +47,8 @@ interface WorkspaceToolsInput {
     cycleRunId?: string;
   };
   listMcpServers: () => Promise<McpServerConfig[]>;
+  permissionPolicy?: PermissionPolicy;
+  runtimeEnv?: RuntimeEnvConfig;
   authorize?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
   confirmExternal?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
   skills?: SkillInfo[];
@@ -438,8 +453,33 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       }
 
       if (name === "read_project_file") {
-        const path = await resolveProjectTarget(String(args.path ?? ""));
-        return { outputText: clipped((await readEditableText(path)).content), locations: [{ path }] };
+        const rawPath = String(args.path ?? "");
+        const protectedCheck = isProtectedSensitiveFile(rawPath, input.permissionPolicy?.protectedFilePatterns);
+        if (protectedCheck.protected) {
+          return {
+            outputText: `拒绝读取敏感文件（命中保护规则「${protectedCheck.matchedRule}」；可在设置 → 权限与安全中调整）`,
+            isError: true,
+          };
+        }
+        let targetPath: string;
+        try {
+          targetPath = await resolveProjectTarget(rawPath);
+        } catch (err) {
+          const trusted = await isPathInsideTrustedExternalDirs(
+            rawPath,
+            input.permissionPolicy?.trustedExternalReadDirs
+          );
+          if (!trusted) throw err;
+          targetPath = rawPath;
+        }
+        const resolvedCheck = isProtectedSensitiveFile(targetPath, input.permissionPolicy?.protectedFilePatterns);
+        if (resolvedCheck.protected) {
+          return {
+            outputText: `拒绝读取敏感文件（命中保护规则「${resolvedCheck.matchedRule}」）`,
+            isError: true,
+          };
+        }
+        return { outputText: clipped((await readEditableText(targetPath)).content), locations: [{ path: targetPath }] };
       }
 
       if (name === "read_external_reference" && task) {
@@ -450,7 +490,21 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         if (typeof args.path !== "string" || !args.path.trim() || typeof args.content !== "string") {
           return { outputText: "请提供文件路径和完整文本", isError: true };
         }
+        const protectedCheck = isProtectedSensitiveFile(args.path, input.permissionPolicy?.protectedFilePatterns);
+        if (protectedCheck.protected) {
+          return {
+            outputText: `拒绝写入受保护敏感文件（命中规则「${protectedCheck.matchedRule}」；可在设置 → 权限与安全中调整）`,
+            isError: true,
+          };
+        }
         const path = await resolveProjectTarget(args.path, true);
+        const resolvedCheck = isProtectedSensitiveFile(path, input.permissionPolicy?.protectedFilePatterns);
+        if (resolvedCheck.protected) {
+          return {
+            outputText: `拒绝写入受保护敏感文件（命中规则「${resolvedCheck.matchedRule}」）`,
+            isError: true,
+          };
+        }
         const previous = await readEditableText(path).catch((error: unknown) => {
           if (isMissingFile(error)) return null;
           throw error;
@@ -535,6 +589,15 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       if (name === "veloom_run_command") {
         const command = String(args.command ?? "").trim();
         if (!command) return { outputText: "命令不能为空", isError: true };
+        if (input.permissionPolicy) {
+          const verdict = evaluateShellCommandPolicy(command, input.permissionPolicy);
+          if (verdict.decision === "deny") {
+            return {
+              outputText: `Shell 命令被安全黑名单拦截（命中规则「${verdict.matchedRule ?? "deny"}」；可在设置 → 权限与安全中调整）`,
+              isError: true,
+            };
+          }
+        }
         const runCwd =
           typeof args.cwd === "string" && args.cwd.trim() ? await resolveProjectTarget(args.cwd.trim()) : projectRoot;
         if (!await permit({
@@ -546,6 +609,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         signal?.throwIfAborted();
         await resolveProjectPath(projectRoot, runCwd);
         try {
+          const extraPath = (input.runtimeEnv?.extraPathDirs ?? []).filter(Boolean).join(":");
+          const mergedPath = [extraPath, process.env.PATH ?? "", "/opt/homebrew/bin", "/usr/local/bin"]
+            .filter(Boolean)
+            .join(":");
           const { stdout, stderr } = await execFileAsync("/bin/zsh", ["-lc", command], {
             cwd: runCwd,
             timeout: 30_000,
@@ -553,7 +620,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
             maxBuffer: 512 * 1024,
             env: {
               ...process.env,
-              PATH: `${process.env.PATH ?? ""}:/opt/homebrew/bin:/usr/local/bin`,
+              ...(input.runtimeEnv?.customVars ?? {}),
+              PATH: mergedPath,
             },
           });
           const merged = [stdout?.trim(), stderr?.trim() ? `[stderr]\n${stderr.trim()}` : ""]

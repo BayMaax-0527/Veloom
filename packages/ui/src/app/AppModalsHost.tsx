@@ -115,6 +115,30 @@ export function AppModalsHost({ app }: { app: AppState }) {
           pushFloatingToast("正在检查更新脉络与待办…");
         },
       },
+      {
+        id: "open-settings-security",
+        label: "打开设置：权限与安全",
+        subtitle: "管理 Shell 黑白名单、敏感文件保护、外部 MCP 与信任目录",
+        keywords: "security permission shell allow deny env mcp 权限 安全 黑名单 白名单",
+        icon: "settings",
+        group: "快捷动作",
+        onRun: () => {
+          setSettingsSection("security");
+          setSettingsOpen(true);
+        },
+      },
+      {
+        id: "open-settings-agent",
+        label: "打开设置：Agent 与脉络",
+        subtitle: "配置全局指令、自动上下文压缩、最大工具步数与脉络策略",
+        keywords: "agent instructions compact loom rounds 指令 压缩 步数 脉络",
+        icon: "settings",
+        group: "快捷动作",
+        onRun: () => {
+          setSettingsSection("agent");
+          setSettingsOpen(true);
+        },
+      },
     ];
 
     const projectSwitchActions: PaletteAction[] = projects
@@ -172,7 +196,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
     try {
       const created = await window.veloom.loom2.createManualTodo({
         title: clean.slice(0, 80),
-        domainScope: "work",
+        domainScope: prefs.preferences.agent?.defaultTodoDomain ?? "work",
       });
       await loom.refreshLoom2State(activeProjectId);
       pushFloatingToast(`已新建待办：${created.title}`, {

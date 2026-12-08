@@ -265,6 +265,12 @@ export interface PermissionPolicy {
   autoApproveProjectWrites: boolean;
   requireConfirmForShell: boolean;
   rememberSessionApprovals: boolean;
+  shellAllowPatterns?: string[];
+  shellDenyPatterns?: string[];
+  protectedFilePatterns?: string[];
+  autoApproveExternalMcpReads?: boolean;
+  requireConfirmForExternalWrites?: boolean;
+  trustedExternalReadDirs?: string[];
 }
 
 export type ThemePreference = "light" | "dark" | "system";
@@ -275,6 +281,8 @@ export interface NotificationSettings {
   chatCompletedInBackground: boolean;
   scheduleCompleted: boolean;
   permissionNeededInBackground: boolean;
+  todoDueReminder?: boolean;
+  loomDecisionReady?: boolean;
 }
 
 export interface QuietHoursConfig {
@@ -287,6 +295,77 @@ export interface NetworkProxyConfig {
   enabled: boolean;
   url: string;
   bypass?: string;
+}
+
+export interface AgentRuntimeConfig {
+  customInstructions: string;
+  autoCompactEnabled: boolean;
+  autoCompactThresholdPercent: number;
+  autoCompactKeepRecentMessages: number;
+  maxToolRounds: number;
+  postChatAutoDistill: boolean;
+  loomAutoCycleEnabled: boolean;
+  defaultTodoDomain: "work" | "personal";
+}
+
+export interface RuntimeEnvConfig {
+  customVars: Record<string, string>;
+  extraPathDirs: string[];
+}
+
+export interface AutoBackupConfig {
+  enabled: boolean;
+  intervalDays: 1 | 7;
+  maxCopies: number;
+  lastBackupAt?: string | null;
+}
+
+export interface UsageBudgetConfig {
+  dailyLimitUsd: number | null;
+  monthlyLimitUsd: number | null;
+  pauseBackgroundOnLimit: boolean;
+}
+
+export interface RuntimeToolProbeItem {
+  id: string;
+  label: string;
+  command: string;
+  available: boolean;
+  version: string | null;
+  path: string | null;
+}
+
+export interface RuntimeEnvProbeResult {
+  appVersion: string;
+  platform: string;
+  arch: string;
+  electronVersion: string;
+  nodeVersion: string;
+  proxySummary: string;
+  tools: RuntimeToolProbeItem[];
+}
+
+export interface StorageBreakdownResult {
+  dataDir: string;
+  databaseBytes: number;
+  loomBytes: number;
+  cacheAndDraftsBytes: number;
+  backupsBytes: number;
+  totalBytes: number;
+  sessionCount: number;
+  scheduledRunCount: number;
+  autoBackupCount: number;
+  lastAutoBackupAt: string | null;
+}
+
+export interface BudgetStatusSnapshot {
+  todayUsd: number;
+  monthUsd: number;
+  dailyLimitUsd: number | null;
+  monthlyLimitUsd: number | null;
+  dailyExceeded: boolean;
+  monthlyExceeded: boolean;
+  pauseBackgroundOnLimit: boolean;
 }
 
 export interface CliOverrideConfig {
@@ -318,6 +397,8 @@ export interface AppPreferences {
   defaultLoomReferenceEnabled?: boolean;
   loomBackgroundProviderId?: ProviderId | null;
   loomBackgroundModelId?: string | null;
+  summaryProviderId?: ProviderId | null;
+  summaryModelId?: string | null;
   closeBehavior: CloseWindowBehavior;
   openAtLogin: boolean;
   notifications: NotificationSettings;
@@ -327,17 +408,36 @@ export interface AppPreferences {
   globalShortcut?: string | null;
   quietHours?: QuietHoursConfig;
   networkProxy?: NetworkProxyConfig;
+  agent?: AgentRuntimeConfig;
+  runtimeEnv?: RuntimeEnvConfig;
+  autoBackup?: AutoBackupConfig;
+  budget?: UsageBudgetConfig;
   onboardingCompleted?: boolean;
 }
 
 export type AppPreferencesPatch = Partial<
-  Omit<AppPreferences, "notifications" | "cliOverrides" | "quietHours" | "networkProxy" | "defaultModesByProvider">
+  Omit<
+    AppPreferences,
+    | "notifications"
+    | "cliOverrides"
+    | "quietHours"
+    | "networkProxy"
+    | "defaultModesByProvider"
+    | "agent"
+    | "runtimeEnv"
+    | "autoBackup"
+    | "budget"
+  >
 > & {
   notifications?: Partial<NotificationSettings>;
   cliOverrides?: Record<string, CliOverrideConfig | null>;
   quietHours?: Partial<QuietHoursConfig>;
   networkProxy?: Partial<NetworkProxyConfig>;
   defaultModesByProvider?: Record<string, string | null>;
+  agent?: Partial<AgentRuntimeConfig>;
+  runtimeEnv?: Partial<RuntimeEnvConfig>;
+  autoBackup?: Partial<AutoBackupConfig>;
+  budget?: Partial<UsageBudgetConfig>;
 };
 
 export interface CliTestResult {

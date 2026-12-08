@@ -334,6 +334,7 @@ const api: VeloomApi = {
     setPreferences: (patch: AppPreferencesPatch) =>
       ipcRenderer.invoke("veloom:settings:setPreferences", patch),
     pickCliExecutable: () => ipcRenderer.invoke("veloom:settings:pickCliExecutable"),
+    pickDirectory: (title?: string) => ipcRenderer.invoke("veloom:settings:pickDirectory", title),
     setThemeSource: (theme: ThemePreference) =>
       ipcRenderer.invoke("veloom:settings:setThemeSource", theme),
     openDataDir: () => ipcRenderer.invoke("veloom:settings:openDataDir"),
@@ -341,6 +342,11 @@ const api: VeloomApi = {
     restoreBackup: () => ipcRenderer.invoke("veloom:settings:restoreBackup"),
     exportDiagnostics: () => ipcRenderer.invoke("veloom:settings:exportDiagnostics"),
     testProxy: (proxyUrl: string) => ipcRenderer.invoke("veloom:settings:testProxy", proxyUrl),
+    getRuntimeEnvCheck: () => ipcRenderer.invoke("veloom:settings:getRuntimeEnvCheck"),
+    getStorageBreakdown: () => ipcRenderer.invoke("veloom:settings:getStorageBreakdown"),
+    cleanupStorage: () => ipcRenderer.invoke("veloom:settings:cleanupStorage"),
+    runAutoBackupNow: () => ipcRenderer.invoke("veloom:settings:runAutoBackupNow"),
+    getBudgetStatus: () => ipcRenderer.invoke("veloom:settings:getBudgetStatus"),
   },
   usage: {
     getStats: (range: UsageRange, projectId?: string | null) =>

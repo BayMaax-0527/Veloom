@@ -782,6 +782,19 @@ export class VeloomDatabase {
     return queryUsageStats(this.db, range, projectId);
   }
 
+  pruneOldScheduledRuns(olderThanDays = 30): number {
+    const cutoff = new Date(Date.now() - Math.max(1, olderThanDays) * 24 * 60 * 60 * 1000).toISOString();
+    const res = this.db
+      .prepare("DELETE FROM scheduled_task_runs WHERE status != 'running' AND started_at < ?")
+      .run(cutoff);
+    try {
+      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } catch {
+      // ignore if DB is busy
+    }
+    return Number(res.changes ?? 0);
+  }
+
   close(): void {
     this.db.close();
   }

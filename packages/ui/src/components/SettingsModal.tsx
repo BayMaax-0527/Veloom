@@ -1,6 +1,17 @@
 import React, { useLayoutEffect, useRef } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { BarChart3, Blocks, Cpu, ShieldCheck, SlidersHorizontal, X } from "lucide-react";
+import {
+  BarChart3,
+  Bell,
+  Blocks,
+  Cpu,
+  Database,
+  Globe,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  X,
+} from "lucide-react";
 import type {
   AppPreferences,
   AppPreferencesPatch,
@@ -32,10 +43,14 @@ const NAV_ITEMS: ReadonlyArray<{
   label: string;
   Icon: typeof SlidersHorizontal;
 }> = [
-  { id: "general", label: "通用与外观", Icon: SlidersHorizontal },
+  { id: "general", label: "常规与外观", Icon: SlidersHorizontal },
   { id: "engines", label: "模型与引擎", Icon: Cpu },
-  { id: "background", label: "后台与权限", Icon: ShieldCheck },
-  { id: "usage", label: "用量与统计", Icon: BarChart3 },
+  { id: "agent", label: "Agent 与脉络", Icon: Sparkles },
+  { id: "security", label: "权限与安全", Icon: ShieldCheck },
+  { id: "notifications", label: "通知与提醒", Icon: Bell },
+  { id: "network", label: "网络与环境", Icon: Globe },
+  { id: "data", label: "数据与存储", Icon: Database },
+  { id: "usage", label: "用量与预算", Icon: BarChart3 },
 ];
 
 export function SettingsModal({
@@ -141,7 +156,6 @@ export function SettingsModal({
               providers={providers}
               onRefreshProviders={onRefreshProviders}
               onPickProject={onPickProject}
-              onOpenUsage={() => onChangeSection("usage")}
               onReopenOnboarding={
                 onReopenOnboarding
                   ? () => {

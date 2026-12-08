@@ -437,6 +437,59 @@ export function SettingsModelsSection({
               )}
             </div>
           </div>
+
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">对话摘要与上下文压缩专用模型</div>
+              <p>长对话自动压缩与手动浓缩时优先使用的轻量直连 API 模型，兼顾速度与成本。</p>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flexShrink: 0 }}>
+              <select
+                className="text-input vl-settings-select"
+                aria-label="对话摘要与压缩引擎"
+                value={preferences.summaryProviderId ?? ""}
+                onChange={(e) =>
+                  void onUpdatePreferences({
+                    summaryProviderId: (e.target.value || null) as ProviderId | null,
+                    summaryModelId: null,
+                  })
+                }
+              >
+                <option value="">跟随当前会话或首个可用 API</option>
+                {apiProfiles
+                  .filter((p) => p.enabled)
+                  .map((p) => (
+                    <option key={p.id} value={`api:${p.id}`}>
+                      {p.name}（直连 API）
+                    </option>
+                  ))}
+              </select>
+              {(() => {
+                const sid = preferences.summaryProviderId;
+                const matchedProfile = sid?.startsWith("api:")
+                  ? apiProfiles.find((p) => `api:${p.id}` === sid && p.enabled)
+                  : null;
+                if (!matchedProfile || matchedProfile.models.length === 0) return null;
+                return (
+                  <select
+                    className="text-input vl-settings-select"
+                    aria-label="对话摘要与压缩模型"
+                    value={preferences.summaryModelId ?? ""}
+                    onChange={(e) =>
+                      void onUpdatePreferences({ summaryModelId: e.target.value || null })
+                    }
+                  >
+                    <option value="">使用该通道默认模型（{matchedProfile.defaultModel}）</option>
+                    {matchedProfile.models.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                );
+              })()}
+            </div>
+          </div>
         </div>
       </section>
 

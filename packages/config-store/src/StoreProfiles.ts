@@ -23,6 +23,7 @@ import {
   marketplaceSourceIdentity,
   readJson,
   sanitizeCliOverrideEntry,
+  sanitizePermissionPolicy,
   sanitizePreferences,
   type SecretCodec,
 } from "./StoreHelpers.js";
@@ -148,19 +149,9 @@ export async function getPermissionPolicyOp(permissionPolicyPath: string): Promi
   try {
     const raw = await readFile(permissionPolicyPath, "utf8");
     const parsed = JSON.parse(raw) as Partial<PermissionPolicy>;
-    return {
-      autoApproveProjectReads: parsed.autoApproveProjectReads !== false,
-      autoApproveProjectWrites: Boolean(parsed.autoApproveProjectWrites),
-      requireConfirmForShell: parsed.requireConfirmForShell !== false,
-      rememberSessionApprovals: parsed.rememberSessionApprovals !== false,
-    };
+    return sanitizePermissionPolicy(parsed);
   } catch {
-    return {
-      autoApproveProjectReads: true,
-      autoApproveProjectWrites: false,
-      requireConfirmForShell: true,
-      rememberSessionApprovals: true,
-    };
+    return sanitizePermissionPolicy(null);
   }
 }
 
@@ -171,16 +162,10 @@ export function setPermissionPolicyOp(
 ): Promise<PermissionPolicy> {
   return serialize(async () => {
     const current = await getPermissionPolicyOp(permissionPolicyPath);
-    const clean: PermissionPolicy = {
-      autoApproveProjectReads:
-        policy.autoApproveProjectReads !== undefined ? Boolean(policy.autoApproveProjectReads) : current.autoApproveProjectReads,
-      autoApproveProjectWrites:
-        policy.autoApproveProjectWrites !== undefined ? Boolean(policy.autoApproveProjectWrites) : current.autoApproveProjectWrites,
-      requireConfirmForShell:
-        policy.requireConfirmForShell !== undefined ? Boolean(policy.requireConfirmForShell) : current.requireConfirmForShell,
-      rememberSessionApprovals:
-        policy.rememberSessionApprovals !== undefined ? Boolean(policy.rememberSessionApprovals) : current.rememberSessionApprovals,
-    };
+    const clean = sanitizePermissionPolicy({
+      ...current,
+      ...policy,
+    });
     await writeStateJson(permissionPolicyPath, clean);
     return clean;
   });
@@ -258,6 +243,21 @@ export function setAppPreferencesOp(
             bypass: patch.networkProxy.bypass ?? current.networkProxy?.bypass ?? "localhost,127.0.0.1,::1",
           }
         : current.networkProxy,
+      agent: patch.agent ? { ...current.agent!, ...patch.agent } : current.agent,
+      runtimeEnv: patch.runtimeEnv
+        ? {
+            customVars:
+              patch.runtimeEnv.customVars !== undefined
+                ? patch.runtimeEnv.customVars
+                : current.runtimeEnv?.customVars ?? {},
+            extraPathDirs:
+              patch.runtimeEnv.extraPathDirs !== undefined
+                ? patch.runtimeEnv.extraPathDirs
+                : current.runtimeEnv?.extraPathDirs ?? [],
+          }
+        : current.runtimeEnv,
+      autoBackup: patch.autoBackup ? { ...current.autoBackup!, ...patch.autoBackup } : current.autoBackup,
+      budget: patch.budget ? { ...current.budget!, ...patch.budget } : current.budget,
       cliOverrides: nextCliOverrides,
     });
     const change = prepare?.(merged);

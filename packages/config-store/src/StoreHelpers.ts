@@ -88,6 +88,57 @@ export type TokenVault = Record<string, VaultEntry | string>;
 export const MASKED_SECRET = "••••••••";
 export const ENCRYPTED_PREFIX = "enc:v1:";
 
+export const DEFAULT_PERMISSION_POLICY: import("../../shared/src/Types.js").PermissionPolicy = {
+  autoApproveProjectReads: true,
+  autoApproveProjectWrites: false,
+  requireConfirmForShell: true,
+  rememberSessionApprovals: true,
+  shellAllowPatterns: ["ls *", "pwd", "cat *", "head *", "tail *", "git status*", "git diff*", "git log*"],
+  shellDenyPatterns: ["rm -rf /*", "rm -rf ~*", "sudo *", "mkfs*", "dd if=*", "git push --force*", "git push -f*"],
+  protectedFilePatterns: [".env", ".env.*", "*.pem", "*.key", "id_rsa", "id_ed25519", "*credentials*", "*secret*"],
+  autoApproveExternalMcpReads: false,
+  requireConfirmForExternalWrites: true,
+  trustedExternalReadDirs: [],
+};
+
+function sanitizeStringList(list: unknown, maxItems = 64): string[] {
+  if (!Array.isArray(list)) return [];
+  return Array.from(
+    new Set(
+      list
+        .map((v) => (typeof v === "string" ? v.trim() : ""))
+        .filter((v) => v.length > 0 && v.length <= 240)
+    )
+  ).slice(0, maxItems);
+}
+
+export function sanitizePermissionPolicy(
+  raw: Partial<import("../../shared/src/Types.js").PermissionPolicy> | null | undefined
+): import("../../shared/src/Types.js").PermissionPolicy {
+  return {
+    autoApproveProjectReads: raw?.autoApproveProjectReads !== false,
+    autoApproveProjectWrites: Boolean(raw?.autoApproveProjectWrites),
+    requireConfirmForShell: raw?.requireConfirmForShell !== false,
+    rememberSessionApprovals: raw?.rememberSessionApprovals !== false,
+    shellAllowPatterns:
+      raw?.shellAllowPatterns !== undefined
+        ? sanitizeStringList(raw.shellAllowPatterns)
+        : [...(DEFAULT_PERMISSION_POLICY.shellAllowPatterns ?? [])],
+    shellDenyPatterns:
+      raw?.shellDenyPatterns !== undefined
+        ? sanitizeStringList(raw.shellDenyPatterns)
+        : [...(DEFAULT_PERMISSION_POLICY.shellDenyPatterns ?? [])],
+    protectedFilePatterns:
+      raw?.protectedFilePatterns !== undefined
+        ? sanitizeStringList(raw.protectedFilePatterns)
+        : [...(DEFAULT_PERMISSION_POLICY.protectedFilePatterns ?? [])],
+    autoApproveExternalMcpReads: Boolean(raw?.autoApproveExternalMcpReads),
+    requireConfirmForExternalWrites: raw?.requireConfirmForExternalWrites !== false,
+    trustedExternalReadDirs:
+      raw?.trustedExternalReadDirs !== undefined ? sanitizeStringList(raw.trustedExternalReadDirs, 32) : [],
+  };
+}
+
 export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   theme: "system",
   contentFontSize: 14,
@@ -100,12 +151,16 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   defaultLoomReferenceEnabled: false,
   loomBackgroundProviderId: null,
   loomBackgroundModelId: null,
+  summaryProviderId: null,
+  summaryModelId: null,
   closeBehavior: "tray",
   openAtLogin: false,
   notifications: {
     chatCompletedInBackground: true,
     scheduleCompleted: true,
     permissionNeededInBackground: true,
+    todoDueReminder: true,
+    loomDecisionReady: true,
   },
   cliOverrides: {},
   hiddenCliProviders: [],
@@ -120,6 +175,31 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
     enabled: false,
     url: "",
     bypass: "localhost,127.0.0.1,::1",
+  },
+  agent: {
+    customInstructions: "",
+    autoCompactEnabled: true,
+    autoCompactThresholdPercent: 80,
+    autoCompactKeepRecentMessages: 6,
+    maxToolRounds: 12,
+    postChatAutoDistill: true,
+    loomAutoCycleEnabled: true,
+    defaultTodoDomain: "work",
+  },
+  runtimeEnv: {
+    customVars: {},
+    extraPathDirs: [],
+  },
+  autoBackup: {
+    enabled: false,
+    intervalDays: 7,
+    maxCopies: 5,
+    lastBackupAt: null,
+  },
+  budget: {
+    dailyLimitUsd: null,
+    monthlyLimitUsd: null,
+    pauseBackgroundOnLimit: false,
   },
   onboardingCompleted: false,
 };
@@ -344,12 +424,22 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
       typeof raw?.loomBackgroundModelId === "string" && raw.loomBackgroundModelId.trim()
         ? raw.loomBackgroundModelId.trim()
         : null,
+    summaryProviderId:
+      typeof raw?.summaryProviderId === "string" && raw.summaryProviderId.trim()
+        ? (raw.summaryProviderId.trim() as AppPreferences["summaryProviderId"])
+        : null,
+    summaryModelId:
+      typeof raw?.summaryModelId === "string" && raw.summaryModelId.trim()
+        ? raw.summaryModelId.trim()
+        : null,
     closeBehavior,
     openAtLogin: Boolean(raw?.openAtLogin),
     notifications: {
       chatCompletedInBackground: raw?.notifications?.chatCompletedInBackground !== false,
       scheduleCompleted: raw?.notifications?.scheduleCompleted !== false,
       permissionNeededInBackground: raw?.notifications?.permissionNeededInBackground !== false,
+      todoDueReminder: raw?.notifications?.todoDueReminder !== false,
+      loomDecisionReady: raw?.notifications?.loomDecisionReady !== false,
     },
     cliOverrides,
     hiddenCliProviders,
@@ -375,6 +465,69 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
       enabled: Boolean(rawProxy?.enabled) && Boolean(proxyUrl),
       url: proxyUrl,
       bypass: proxyBypass,
+    },
+    agent: {
+      customInstructions:
+        typeof raw?.agent?.customInstructions === "string"
+          ? raw.agent.customInstructions.slice(0, 6000)
+          : "",
+      autoCompactEnabled: raw?.agent?.autoCompactEnabled !== false,
+      autoCompactThresholdPercent: (() => {
+        const n = Number(raw?.agent?.autoCompactThresholdPercent);
+        return Number.isFinite(n) ? Math.max(50, Math.min(95, Math.round(n))) : 80;
+      })(),
+      autoCompactKeepRecentMessages: (() => {
+        const n = Number(raw?.agent?.autoCompactKeepRecentMessages);
+        return Number.isFinite(n) ? Math.max(2, Math.min(20, Math.round(n))) : 6;
+      })(),
+      maxToolRounds: (() => {
+        const n = Number(raw?.agent?.maxToolRounds);
+        return Number.isFinite(n) ? Math.max(3, Math.min(30, Math.round(n))) : 12;
+      })(),
+      postChatAutoDistill: raw?.agent?.postChatAutoDistill !== false,
+      loomAutoCycleEnabled: raw?.agent?.loomAutoCycleEnabled !== false,
+      defaultTodoDomain: raw?.agent?.defaultTodoDomain === "personal" ? "personal" : "work",
+    },
+    runtimeEnv: {
+      customVars: (() => {
+        const out: Record<string, string> = {};
+        if (raw?.runtimeEnv?.customVars && typeof raw.runtimeEnv.customVars === "object") {
+          for (const [k, v] of Object.entries(raw.runtimeEnv.customVars)) {
+            const cleanK = k.trim();
+            if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(cleanK)) continue;
+            if (typeof v === "string") out[cleanK] = v.slice(0, 2000);
+          }
+        }
+        return out;
+      })(),
+      extraPathDirs: sanitizeStringList(raw?.runtimeEnv?.extraPathDirs, 24),
+    },
+    autoBackup: {
+      enabled: Boolean(raw?.autoBackup?.enabled),
+      intervalDays: raw?.autoBackup?.intervalDays === 1 ? 1 : 7,
+      maxCopies: (() => {
+        const n = Number(raw?.autoBackup?.maxCopies);
+        return Number.isFinite(n) ? Math.max(1, Math.min(30, Math.round(n))) : 5;
+      })(),
+      lastBackupAt:
+        typeof raw?.autoBackup?.lastBackupAt === "string" && raw.autoBackup.lastBackupAt.trim()
+          ? raw.autoBackup.lastBackupAt.trim()
+          : null,
+    },
+    budget: {
+      dailyLimitUsd: (() => {
+        const rawVal = raw?.budget?.dailyLimitUsd;
+        if (rawVal === null || rawVal === undefined) return null;
+        const n = Number(rawVal);
+        return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
+      })(),
+      monthlyLimitUsd: (() => {
+        const rawVal = raw?.budget?.monthlyLimitUsd;
+        if (rawVal === null || rawVal === undefined) return null;
+        const n = Number(rawVal);
+        return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
+      })(),
+      pauseBackgroundOnLimit: Boolean(raw?.budget?.pauseBackgroundOnLimit),
     },
     onboardingCompleted: Boolean(raw?.onboardingCompleted),
   };

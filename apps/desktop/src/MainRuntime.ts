@@ -226,8 +226,15 @@ export function buildCliSpawnEnv(
 }
 
 export async function engineSpawnEnv(rt: MainRuntime, provider: Pick<ProviderInfo, "id" | "cliPath">) {
-  const searchDirs = rt.cliAgentInstaller?.getSearchDirs?.() ?? [];
-  const env = buildCliSpawnEnv(provider.cliPath, searchDirs);
+  const runtimeEnv = rt.cachedPreferences?.runtimeEnv;
+  const searchDirs = [
+    ...(runtimeEnv?.extraPathDirs ?? []),
+    ...(rt.cliAgentInstaller?.getSearchDirs?.() ?? []),
+  ];
+  const env: Record<string, string | undefined> = {
+    ...(runtimeEnv?.customVars ?? {}),
+    ...buildCliSpawnEnv(provider.cliPath, searchDirs),
+  };
   const destination = providerProxyTargets[provider.id] ?? getProxyTargetUrlForProvider(provider.id) ?? undefined;
   const proxyKeys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"];
   if (destination && !proxyKeys.some((key) => process.env[key])) {

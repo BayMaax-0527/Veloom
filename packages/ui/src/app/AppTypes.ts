@@ -133,10 +133,37 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
     chatCompletedInBackground: true,
     scheduleCompleted: true,
     permissionNeededInBackground: true,
+    todoDueReminder: true,
+    loomDecisionReady: true,
   },
   cliOverrides: {},
   hiddenCliProviders: [],
   cliInstallDir: null,
+  agent: {
+    customInstructions: "",
+    autoCompactEnabled: true,
+    autoCompactThresholdPercent: 80,
+    autoCompactKeepRecentMessages: 6,
+    maxToolRounds: 12,
+    postChatAutoDistill: true,
+    loomAutoCycleEnabled: true,
+    defaultTodoDomain: "work",
+  },
+  runtimeEnv: {
+    customVars: {},
+    extraPathDirs: [],
+  },
+  autoBackup: {
+    enabled: false,
+    intervalDays: 7,
+    maxCopies: 5,
+    lastBackupAt: null,
+  },
+  budget: {
+    dailyLimitUsd: null,
+    monthlyLimitUsd: null,
+    pauseBackgroundOnLimit: false,
+  },
 };
 
 export function addReference(list: PromptAttachment[], reference?: PromptAttachment): PromptAttachment[] {

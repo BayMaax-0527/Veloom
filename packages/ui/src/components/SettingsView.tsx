@@ -9,11 +9,23 @@ import type {
 } from "../../../shared/src/Types.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import { LightUsageSection } from "./LightUsageSection.js";
-import { SettingsBackgroundSection } from "./SettingsBackgroundSection.js";
+import { SettingsAgentSection } from "./SettingsAgentSection.js";
+import { SettingsDataStorageSection } from "./SettingsDataStorageSection.js";
 import { SettingsGeneralSection } from "./SettingsGeneralSection.js";
 import { SettingsModelsSection } from "./SettingsModelsSection.js";
+import { SettingsNetworkEnvSection } from "./SettingsNetworkEnvSection.js";
+import { SettingsNotificationsSection } from "./SettingsNotificationsSection.js";
+import { SettingsSecuritySection } from "./SettingsSecuritySection.js";
 
-export type SettingsSection = "general" | "engines" | "background" | "usage";
+export type SettingsSection =
+  | "general"
+  | "engines"
+  | "agent"
+  | "security"
+  | "notifications"
+  | "network"
+  | "data"
+  | "usage";
 
 interface Props {
   inModal?: boolean;
@@ -26,7 +38,6 @@ interface Props {
   providers: ProviderInfo[];
   onRefreshProviders: () => Promise<void>;
   onPickProject?: () => Promise<void>;
-  onOpenUsage?: () => void;
   onReopenOnboarding?: () => void;
 }
 
@@ -41,7 +52,6 @@ export function SettingsView({
   providers,
   onRefreshProviders,
   onPickProject,
-  onOpenUsage,
   onReopenOnboarding,
 }: Props) {
   const toast = useFloatingToast();
@@ -61,9 +71,6 @@ export function SettingsView({
             onChangeThemePreference={onChangeThemePreference}
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
-            project={project}
-            onPickProject={onPickProject}
-            onOpenUsage={onOpenUsage}
             onReopenOnboarding={onReopenOnboarding}
             onNotice={handleNotice}
           />
@@ -79,15 +86,49 @@ export function SettingsView({
           />
         )}
 
-        {section === "background" && (
-          <SettingsBackgroundSection
+        {section === "agent" && (
+          <SettingsAgentSection
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
             onNotice={handleNotice}
           />
         )}
 
-        {section === "usage" && <LightUsageSection project={project} providers={providers} />}
+        {section === "security" && <SettingsSecuritySection onNotice={handleNotice} />}
+
+        {section === "notifications" && (
+          <SettingsNotificationsSection
+            preferences={preferences}
+            onUpdatePreferences={onUpdatePreferences}
+          />
+        )}
+
+        {section === "network" && (
+          <SettingsNetworkEnvSection
+            preferences={preferences}
+            onUpdatePreferences={onUpdatePreferences}
+            onNotice={handleNotice}
+          />
+        )}
+
+        {section === "data" && (
+          <SettingsDataStorageSection
+            preferences={preferences}
+            onUpdatePreferences={onUpdatePreferences}
+            project={project}
+            onPickProject={onPickProject}
+            onNotice={handleNotice}
+          />
+        )}
+
+        {section === "usage" && (
+          <LightUsageSection
+            project={project}
+            providers={providers}
+            preferences={preferences}
+            onUpdatePreferences={onUpdatePreferences}
+          />
+        )}
       </div>
     </div>
   );

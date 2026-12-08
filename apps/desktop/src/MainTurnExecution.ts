@@ -42,6 +42,7 @@ import {
 } from "./MainRuntime.js";
 import { loadSkillContext } from "./SkillContext.js";
 import { sendAppNavigate } from "./MainWindow.js";
+import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { apiTurnEvents } from "./TurnEvents.js";
 import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
 
@@ -179,6 +180,7 @@ async function executeReservedChatTurn(
       const turnWrittenFiles: string[] = [];
       const sessionLoomRef = Boolean(sess.loomReferenceEnabled);
       // M7-2: Zero forced Loom prompt pre-injection; expose phase='chat_read' tools ONLY when per-session「脉络引用」is ON
+      const permissionPolicy = await rt.configStore.getPermissionPolicy();
       const toolset = await buildApiWorkspaceToolset({
         mcpFetch: electronFetch,
         mcpSignal: rt.extensionConnections.signal,
@@ -187,6 +189,8 @@ async function executeReservedChatTurn(
         canvasFile: projectCanvasFile(rt.canvasRuntimeDir, project.path),
         loomKernel: sessionLoomRef ? { dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID, phase: "chat_read" } : undefined,
         draftsDir: rt.draftsDir,
+        permissionPolicy,
+        runtimeEnv: rt.cachedPreferences.runtimeEnv,
         authorize: (permission, connectorSignal) => requestDirectPermission(rt, sessionId, permission, connectorSignal),
         skills: skillContext.skills,
         listMcpServers: () => rt.configStore.listMcpServersWithAuth(),
@@ -215,6 +219,10 @@ async function executeReservedChatTurn(
         `你是 Veloom 本地工作台中的 AI 助手。当前项目名称：${project.name}，项目根目录：${project.path}。`,
         "请尽量直接给出结构清晰的 Markdown 回复；需要查看/修改项目文件或运行命令时可调用内置工作区与 MCP 工具；修改用户正在查看的文档时请优先调用 veloom_propose_edit 提交可对比采纳的草稿，修改思维导图 (.mindmap.json) 时优先调用 veloom_propose_mindmap_edit 提交可逐项勾选的修订；当用户需要产出正式 Word (.docx)、带公式的 Excel (.xlsx) 或 16:9 汇报 PPT (.pptx) 成品时，直接调用 veloom_generate_docx、veloom_generate_xlsx 或 veloom_generate_pptx 落盘到当前空间。",
       ];
+      const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
+      if (customInstructions) {
+        systemParts.push(`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`);
+      }
       if (skillContext.prompt) systemParts.push(skillContext.prompt);
 
       const history = await buildApiChatHistory(prior, (msg) => rt.db.getMessageAttachmentsForPrompt(msg), imageAccess);
@@ -250,6 +258,7 @@ async function executeReservedChatTurn(
         messages: history,
         tools: toolset.tools,
         executeTool: toolset.executeTool,
+        maxToolRounds: rt.cachedPreferences.agent?.maxToolRounds ?? 12,
         signal,
         fetchImpl: electronFetch,
         callbacks: {
@@ -338,6 +347,13 @@ async function executeReservedChatTurn(
         });
       }
       if (
+        rt.cachedPreferences.agent?.autoCompactEnabled &&
+        maxContextSize > 0 &&
+        (maxContextUsed / maxContextSize) * 100 >= (rt.cachedPreferences.agent?.autoCompactThresholdPercent ?? 80)
+      ) {
+        void compactSessionHistory(rt, sessionId).catch(() => {});
+      }
+      if (
         rt.cachedPreferences.notifications.chatCompletedInBackground &&
         (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
       ) {
@@ -398,12 +414,18 @@ async function executeReservedChatTurn(
     const skillContext = nativeCommand
       ? null
       : await loadSkillContext(rt.configStore, project.path, trimmed, { allowCommands: true, native: true });
+    const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
+    const customPrefix =
+      !nativeCommand && customInstructions && prior.length === 0
+        ? `<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`
+        : "";
+    const injectedLead = [customPrefix, skillContext?.prompt ?? ""].filter(Boolean).join("\n\n");
     const contentBlocks = await buildPromptBlocks(rt, {
       text: trimmed,
       attachments: safeAttachments,
       projectRoot: project.path,
       projectId: project.id,
-      loomInjection: skillContext?.prompt ?? "",
+      loomInjection: injectedLead,
       handoff,
     });
 
