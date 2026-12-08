@@ -37,18 +37,24 @@ export function registerEnhancedCliCollector(pluginId: string, collector: Enhanc
   enhancedCliCollectors.set(pluginId, collector);
 }
 
+export function isLoomCliSource(plugin: PluginManifest): boolean {
+  return plugin.enabled && Boolean(plugin.cli) && enhancedCliCollectors.has(plugin.id);
+}
+
 export function isLoomPluginSource(plugin: PluginManifest): boolean {
-  return plugin.enabled && (plugin.id === BUILTIN_MAIL_PLUGIN_ID || plugin.id === BUILTIN_CALENDAR_PLUGIN_ID ||
-    Boolean(plugin.cli && enhancedCliCollectors.has(plugin.id)));
+  return isLoomCliSource(plugin) ||
+    (plugin.enabled && (plugin.id === BUILTIN_MAIL_PLUGIN_ID || plugin.id === BUILTIN_CALENDAR_PLUGIN_ID));
 }
 
 export function listEffectiveLoomSources(
   kernel: LoomKernel, plugins: PluginManifest[], mcpServers: McpServerConfig[]
 ): LoomExternalSourceConfig[] {
   const saved = listExternalSources(kernel);
+  const cliIds = new Set(plugins.filter(isLoomCliSource).map((plugin) => plugin.id));
   const explicitIds = new Set(saved.map((source) => source.sourceId));
   const availableIds = new Set(mcpServers.filter((server) => server.enabled && server.source === "plugin").map((server) => server.id));
   return saved.flatMap((source) => {
+    if (source.sourceType === "cli" && !cliIds.has(source.pluginId)) return [];
     if (source.sourceType !== "mcp" || source.sourceId !== `plugin:${source.pluginId}`) return [source];
     const owner = plugins.find((plugin) => plugin.enabled && plugin.id === source.pluginId);
     // An explicit switch on the individual service supersedes older plugin-wide settings.

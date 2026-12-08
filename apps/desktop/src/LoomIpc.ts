@@ -37,7 +37,7 @@ import {
   executeNativeMailDispatch,
   exportActionDeliverableToProject,
 } from "./LoomDeliverableOps.js";
-import { collectOptedInExternalSources, isLoomPluginSource, listEffectiveLoomSources } from "./LoomExternalSense.js";
+import { collectOptedInExternalSources, isLoomCliSource, isLoomPluginSource, listEffectiveLoomSources } from "./LoomExternalSense.js";
 import {
   ackPendingQuickInboxDeltas,
   listPendingQuickInboxDeltas,
@@ -101,7 +101,7 @@ function buildPlanExecutionPrompt(params: {
 }
 
 export interface RegisterLoom2IpcDeps {
-  ipcMain: IpcMain;
+  ipcMain: Pick<IpcMain, "handle">;
   dataDir: string;
   draftsDir: string;
   getDb: () => VeloomDatabase;
@@ -361,6 +361,12 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
   ipcMain.handle(
     "veloom:loom2:upsertExternalSource",
     async (_e, projectId: string, input: Omit<LoomExternalSourceConfig, "projectId" | "updatedAt">) => {
+      if (input.enabled && input.sourceType === "cli") {
+        const plugins = await configStore.listPlugins();
+        if (!plugins.some((plugin) => plugin.id === input.pluginId && isLoomCliSource(plugin))) {
+          throw new Error("该 CLI 插件没有可用的巡检采集器");
+        }
+      }
       return withKernel(dataDir, projectId, (kernel) => upsertExternalSource(kernel, input));
     }
   );

@@ -10,6 +10,8 @@ import { promisify } from "node:util";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import type { IpcMain, IpcMainInvokeEvent } from "electron";
+import { registerLoom2Ipc } from "../apps/desktop/src/LoomIpc.js";
 import { parseIcsEvents } from "../apps/desktop/src/CalendarSense.js";
 import { bindReviewedMailAccount, executeNativeMailDispatch } from "../apps/desktop/src/LoomDeliverableOps.js";
 import { isLoomPluginSource, listEffectiveLoomSources } from "../apps/desktop/src/LoomExternalSense.js";
@@ -20,9 +22,9 @@ import { CURATED_DOMESTIC_OFFICIAL_CATALOG } from "../apps/desktop/src/PluginMar
 import { marketplaceMcpMatches } from "../apps/desktop/src/PluginMarketplaceCommon.js";
 import { testMcpConnection } from "../packages/acp-gateway/src/McpBridge.js";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
-import { LoomKernel, upsertExternalSource } from "../packages/context-loom/src/Index.js";
+import { listExternalSources, LoomKernel, upsertExternalSource } from "../packages/context-loom/src/Index.js";
 import {
-  BUILTIN_MAIL_PLUGIN_ID, eligibleMailSenders, resolvedMcpHttpMode, type LoomDispatchPreview,
+  BUILTIN_MAIL_PLUGIN_ID, GLOBAL_LOOM_ID, eligibleMailSenders, resolvedMcpHttpMode, type LoomDispatchPreview,
   type MailAccountConfig, type MarketplaceCatalogResponse, type McpServerConfig
 } from "../packages/shared/src/Types.js";
 import { buildInstalledPluginEntries } from "../packages/ui/src/components/PluginPresentation.js";
@@ -80,6 +82,39 @@ test("Loom enumerates supported collectors and applies an older plugin-wide swit
     upsertExternalSource(k, { ...saved, ...canonical, enabled: false });
     assert.deepEqual(listEffectiveLoomSources(k, [owner], [server]).map((s) => [s.sourceId, s.enabled]), [[canonical.sourceId, false]]);
   } finally { k.close(); }
+});
+
+test("the source-settings IPC accepts supported CLI collectors and lets older unsupported sources be disabled", async (t) => {
+  const { dir, store } = await fixture(t);
+  for (const id of ["feishu", "wecom", "volcengine", "dingtalk"]) await store.installConnectorTemplate(id);
+  const handlers = new Map<string, Parameters<IpcMain["handle"]>[1]>();
+  registerLoom2Ipc({
+    ipcMain: { handle(channel, listener) { handlers.set(channel, listener); } },
+    dataDir: dir, draftsDir: join(dir, "drafts"), configStore: store, fetchImpl: fetch,
+    getDb: () => { throw new Error("unexpected workspace database access"); },
+    onWorkspaceFileWritten: () => {}, buildRunner: async () => null,
+  });
+  const save = handlers.get("veloom:loom2:upsertExternalSource")!;
+  const source = (id: string) => ({
+    pluginId: "veloom.connector." + id, sourceId: "plugin:veloom.connector." + id,
+    displayName: id, sourceType: "cli" as const, enabled: true, scopeInstruction: "",
+    allowedReadTools: [], enhancedCollectorId: null,
+  });
+  const kernel = new LoomKernel({ dataRoot: dir, projectId: GLOBAL_LOOM_ID });
+  t.after(() => kernel.close());
+  const sender = {} as IpcMainInvokeEvent;
+  for (const id of ["feishu", "wecom", "volcengine"]) {
+    await assert.rejects(save(sender, GLOBAL_LOOM_ID, source(id)), /采集器/);
+  }
+  assert.equal(listExternalSources(kernel).length, 0);
+  await save(sender, GLOBAL_LOOM_ID, source("dingtalk"));
+  const old = source("feishu");
+  upsertExternalSource(kernel, old);
+  assert.equal(listExternalSources(kernel).length, 2);
+  const effective = listEffectiveLoomSources(kernel, await store.listPlugins(), []);
+  assert.deepEqual(effective.map((s) => s.pluginId), [source("dingtalk").pluginId]);
+  await save(sender, GLOBAL_LOOM_ID, { ...old, enabled: false });
+  assert.equal(listExternalSources(kernel).find((s) => s.sourceId === old.sourceId)?.enabled, false);
 });
 
 test("the managed installer retains each connector and returns executable login commands for an ordinary shell", { skip: process.platform === "win32" }, async (t) => {
