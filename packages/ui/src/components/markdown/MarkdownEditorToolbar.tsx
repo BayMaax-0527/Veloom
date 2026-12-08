@@ -290,7 +290,7 @@ export function MarkdownEditorHeader({
 
   const primaryButton = (
     <>
-      {mode === "preview" && (
+      {mode === "preview" ? (
         <button
           type="button"
           className="vl-capsule-pill vl-capsule-primary"
@@ -301,17 +301,18 @@ export function MarkdownEditorHeader({
           <Edit3 size={14} />
           <span>编辑</span>
         </button>
-      )}
-      {(mode !== "preview" || dirty) && (
+      ) : (
         <button
           type="button"
-          className="vl-capsule-pill vl-capsule-primary"
-          disabled={!dirty || saving}
-          title="保存 (Cmd+S)"
-          onClick={onSave}
+          className="vl-capsule-pill vl-capsule-neutral"
+          title="完成编辑并返回阅读（内容已自动保存）"
+          onClick={() => {
+            if (dirty) onSave();
+            onSetMode("preview");
+          }}
         >
-          <Save size={14} />
-          <span>{saving ? "保存中…" : savedTip ? "已保存" : "保存"}</span>
+          <Check size={14} />
+          <span>{saving ? "保存中…" : "完成"}</span>
         </button>
       )}
     </>
@@ -345,7 +346,6 @@ export function MarkdownEditorHeader({
           <FileText size={14} />
           <strong>{documentTitle}</strong>
           {documentBadge && <span className="mde-identity-badge">{documentBadge}</span>}
-          {dirty && <span className="dp-dirty-dot" title="有未保存修改">●</span>}
         </span>
       </div>
       {isRichMode && <div className="editor-rich-seat" ref={setToolbarHost} />}

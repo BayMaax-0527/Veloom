@@ -1,13 +1,13 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Check,
   ChevronDown,
   ChevronUp,
   Edit3,
   Layers,
   Maximize2,
   RefreshCw,
-  Save,
   Sparkles,
 } from "lucide-react";
 import type {
@@ -15,7 +15,9 @@ import type {
   LoomDocFullRecord,
   LoomDocRole,
 } from "../../../shared/src/Types.js";
+import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import { MarkdownView } from "./MarkdownView.js";
 
 const ROLE_LABEL: Record<LoomDocRole, string> = {
@@ -66,9 +68,12 @@ export function RightLoomV2DocTab({
   const [editing, setEditing] = useState(false);
   const [titleBuf, setTitleBuf] = useState(fallbackTitle);
   const [bodyBuf, setBodyBuf] = useState("");
-  const [saving, setSaving] = useState(false);
   const [showAnchors, setShowAnchors] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const toast = useFloatingToast();
+  const titleRef = useRef(titleBuf);
+  const bodyRef = useRef(bodyBuf);
+  titleRef.current = titleBuf;
+  bodyRef.current = bodyBuf;
 
   const dirty = Boolean(doc && (titleBuf !== doc.index.title || bodyBuf !== doc.body));
 
@@ -118,24 +123,26 @@ export function RightLoomV2DocTab({
     };
   }, [active, doc, titleBuf, bodyBuf, onRegisterSendAction, onSendDocPromptToChat]);
 
-  const handleSave = async () => {
-    if (!doc || !dirty || saving) return;
-    setSaving(true);
-    try {
-      const res = await window.veloom.loom2.humanEditDoc(projectId, doc.index.docId, bodyBuf, titleBuf.trim() || doc.index.title);
-      setDoc(res.doc);
-      setTitleBuf(res.doc.index.title);
-      setBodyBuf(res.doc.body);
-      setEditing(false);
-      setNotice("已保存脉络文档修订");
-      window.setTimeout(() => setNotice(null), 2000);
-      await onSaved?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
+  const persistLoomDoc = useCallback(async () => {
+    if (!doc) return;
+    const nextTitle = titleRef.current.trim() || doc.index.title;
+    const nextBody = bodyRef.current;
+    if (nextTitle === doc.index.title && nextBody === doc.body) return;
+    const res = await window.veloom.loom2.humanEditDoc(projectId, doc.index.docId, nextBody, nextTitle);
+    setDoc(res.doc);
+    await onSaved?.();
+  }, [doc, projectId, onSaved]);
+
+  const { saving, flushNow } = useDebouncedAutoSave({
+    dirty,
+    changeKey: `${titleBuf}\u0000${bodyBuf}`,
+    enabled: Boolean(doc && editing),
+    delayMs: 650,
+    onSave: persistLoomDoc,
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : String(err));
+    },
+  });
 
   const menuItems: ToolbarActionItem[] = [
     ...(doc
@@ -186,12 +193,15 @@ export function RightLoomV2DocTab({
     editing ? (
       <button
         type="button"
-        className="vl-capsule-pill vl-capsule-primary"
-        disabled={!dirty || saving}
-        onClick={() => void handleSave()}
+        className="vl-capsule-pill vl-capsule-neutral"
+        title="完成编辑并返回阅读（内容已自动保存）"
+        onClick={() => {
+          void flushNow();
+          setEditing(false);
+        }}
       >
-        <Save size={14} />
-        <span>{saving ? "保存中…" : "保存"}</span>
+        <Check size={14} />
+        <span>{saving ? "保存中…" : "完成"}</span>
       </button>
     ) : (
       <button
@@ -215,7 +225,10 @@ export function RightLoomV2DocTab({
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               title="返回阅读"
               aria-label="返回阅读"
-              onClick={() => setEditing(false)}
+              onClick={() => {
+                void flushNow();
+                setEditing(false);
+              }}
             >
               <ArrowLeft size={15} />
             </button>
@@ -230,8 +243,6 @@ export function RightLoomV2DocTab({
           <ResponsiveToolbarActions items={menuItems} primary={primaryBtn} menuLabel="更多脉络文档操作" />
         </div>
       </header>
-
-      {notice && <div className="draft-feedback">{notice}</div>}
 
       <div className="dp-body vl-loom2-right-body">
         {loading ? (

@@ -30,6 +30,7 @@ import { createDefaultMindMap } from "../../../shared/src/Mindmap.js";
 import type { FileEntry, PromptAttachment } from "../../../shared/src/Types.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { FileActionMenu, FileMenuButton, type FileMenuAnchor, type FileMenuItem } from "./FileActionMenu.js";
+import { useFloatingToast } from "./FloatingToast.js";
 
 interface WorkspaceFileTreeProps {
   projectRoot: string | null;
@@ -163,14 +164,14 @@ export function WorkspaceFileTree({
   const renameFinished = useRef(false);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
-  const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const toast = useFloatingToast();
 
-  const showToast = useCallback((msg: string) => {
-    setFeedbackMsg(msg);
-    window.setTimeout(() => {
-      setFeedbackMsg((cur) => (cur === msg ? null : cur));
-    }, 2400);
-  }, []);
+  const showToast = useCallback(
+    (msg: string) => {
+      toast.show(msg);
+    },
+    [toast]
+  );
 
   const loadDir = useCallback(
     async (dirPath: string, hiddenFlag: boolean) => {
@@ -761,8 +762,6 @@ export function WorkspaceFileTree({
           </div>
         </div>
       )}
-
-      {feedbackMsg && <div className="draft-feedback">{feedbackMsg}</div>}
 
       <div className="rft-scroll" onScroll={() => contextMenu && setContextMenu(null)}>
         {searchQuery.trim() ? (

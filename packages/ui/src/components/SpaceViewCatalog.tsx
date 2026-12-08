@@ -467,8 +467,6 @@ export function SpaceViewCatalog({
         );
       })()}
 
-      {statusMessage && <div className="draft-feedback">{statusMessage}</div>}
-
       <div className="space-list-scroll">
         {loading ? (
           <div className="space-empty">正在读取项目文件…</div>

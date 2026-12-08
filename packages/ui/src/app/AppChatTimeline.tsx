@@ -387,7 +387,6 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
             </div>
           )}
 
-          {sessionToast && <div className="draft-feedback">{sessionToast}</div>}
           {errorText && <div className="error-banner">{errorText}</div>}
           <div ref={chatEndRef} />
         </div>

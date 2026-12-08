@@ -1,0 +1,170 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { canDispatchMail, type MailAccountConfig } from "../../../shared/src/OfficeConnectorTypes.js";
+import type {
+  LoomActionItem,
+  LoomDomainScope,
+  LoomExecutionPlanSpec,
+} from "../../../shared/src/Types.js";
+import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
+
+export function useTodoMailAccounts(
+  isMailDraft: boolean,
+  actionId: string | undefined,
+  updatedAt: string | undefined,
+  reviewedMailId: unknown,
+  reviewedSender: unknown,
+  onError: (msg: string) => void
+) {
+  const [mailAccounts, setMailAccounts] = useState<MailAccountConfig[]>([]);
+  const [mailAccountId, setMailAccountId] = useState("");
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+
+  useEffect(() => {
+    let active = true;
+    setMailAccounts([]);
+    setMailAccountId("");
+    if (isMailDraft) {
+      void window.veloom.extensions
+        .listMailAccounts()
+        .then((accounts) => {
+          if (!active) return;
+          const available = accounts.filter(canDispatchMail);
+          setMailAccounts(available);
+          const saved = available.find((a) => a.id === reviewedMailId && a.email === reviewedSender);
+          setMailAccountId(saved?.id ?? "");
+        })
+        .catch((reason: unknown) => {
+          if (active) onErrorRef.current(reason instanceof Error ? reason.message : "读取发件账号失败");
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [isMailDraft, actionId, updatedAt, reviewedMailId, reviewedSender]);
+
+  return { mailAccounts, mailAccountId, setMailAccountId };
+}
+
+export interface UseTodoAutoSaveParams {
+  targetProjectId: string;
+  action: LoomActionItem | null;
+  isClosed: boolean;
+  // User manual todo
+  isUserEditableTodo: boolean;
+  userEditDirty: boolean;
+  editTitle: string;
+  editDomain: LoomDomainScope;
+  editDueDate: string;
+  editNotes: string;
+  // AI draft
+  isDraftAction: boolean;
+  draftDirty: boolean;
+  senderChanged: boolean;
+  draftBuffer: string;
+  isMailDraft: boolean;
+  mailAccountId: string;
+  onClearDraftDirty: () => void;
+  // AI plan
+  isPlanAction: boolean;
+  planDirty: boolean;
+  planChangeKey: string;
+  buildPlanSpec: () => LoomExecutionPlanSpec | null;
+  onClearPlanDirty: () => void;
+  // Refresh & error
+  onRefresh: () => Promise<void>;
+  onError: (msg: string) => void;
+}
+
+export function useTodoAutoSave(params: UseTodoAutoSaveParams) {
+  const latestRef = useRef(params);
+  latestRef.current = params;
+  const selfSavedActionIdRef = useRef<string | null>(null);
+
+  const persistUserTodo = useCallback(async () => {
+    const p = latestRef.current;
+    if (!p.action || !p.isUserEditableTodo || p.isClosed) return;
+    const cleanTitle = p.editTitle.trim();
+    if (!cleanTitle) return;
+    selfSavedActionIdRef.current = p.action.actionId;
+    await window.veloom.loom2.updateManualTodo({
+      actionId: p.action.actionId,
+      title: cleanTitle,
+      domainScope: p.editDomain,
+      notes: p.editNotes.trim(),
+      dueAt: p.editDueDate ? `${p.editDueDate}T18:00:00` : null,
+    });
+    await p.onRefresh();
+  }, []);
+
+  const persistDraft = useCallback(async () => {
+    const p = latestRef.current;
+    if (!p.action || !p.isDraftAction || p.isClosed) return;
+    if (p.action.status === "issued" || p.action.status === "unknown") return;
+    if (p.isMailDraft && !p.mailAccountId) return;
+    selfSavedActionIdRef.current = p.action.actionId;
+    await window.veloom.loom2.saveDraftEdit(
+      p.targetProjectId,
+      p.action.actionId,
+      p.draftBuffer,
+      p.isMailDraft ? p.mailAccountId : undefined
+    );
+    p.onClearDraftDirty();
+    await p.onRefresh();
+  }, []);
+
+  const persistPlan = useCallback(async () => {
+    const p = latestRef.current;
+    if (!p.action || !p.isPlanAction || p.isClosed) return;
+    const spec = p.buildPlanSpec();
+    if (!spec) return;
+    selfSavedActionIdRef.current = p.action.actionId;
+    await window.veloom.loom2.savePlanEdit(p.targetProjectId, p.action.actionId, spec);
+    p.onClearPlanDirty();
+    await p.onRefresh();
+  }, []);
+
+  const userSave = useDebouncedAutoSave({
+    dirty: params.userEditDirty,
+    changeKey: `${params.action?.actionId ?? ""}|${params.editTitle}|${params.editDomain}|${params.editDueDate}|${params.editNotes}`,
+    enabled: Boolean(params.action && params.isUserEditableTodo && !params.isClosed && params.editTitle.trim()),
+    delayMs: 650,
+    onSave: persistUserTodo,
+    onError: (err) => latestRef.current.onError(err instanceof Error ? err.message : String(err)),
+  });
+
+  const draftSave = useDebouncedAutoSave({
+    dirty: params.draftDirty || params.senderChanged,
+    changeKey: `${params.action?.actionId ?? ""}|${params.draftBuffer}|${params.mailAccountId}`,
+    enabled: Boolean(
+      params.action &&
+        params.isDraftAction &&
+        !params.isClosed &&
+        params.action.status !== "issued" &&
+        params.action.status !== "unknown" &&
+        (!params.isMailDraft || Boolean(params.mailAccountId))
+    ),
+    delayMs: 700,
+    onSave: persistDraft,
+    onError: (err) => latestRef.current.onError(err instanceof Error ? err.message : String(err)),
+  });
+
+  const planSave = useDebouncedAutoSave({
+    dirty: params.planDirty,
+    changeKey: `${params.action?.actionId ?? ""}|${params.planChangeKey}`,
+    enabled: Boolean(params.action && params.isPlanAction && !params.isClosed),
+    delayMs: 700,
+    onSave: persistPlan,
+    onError: (err) => latestRef.current.onError(err instanceof Error ? err.message : String(err)),
+  });
+
+  return {
+    savingUserTodo: userSave.saving,
+    savingDraft: draftSave.saving,
+    savingPlan: planSave.saving,
+    flushUserTodo: userSave.flushNow,
+    flushDraft: draftSave.flushNow,
+    flushPlan: planSave.flushNow,
+    selfSavedActionIdRef,
+  };
+}

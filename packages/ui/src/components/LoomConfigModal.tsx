@@ -346,13 +346,14 @@ export function LoomConfigModal({
                             />
                           </label>
                         </div>
-                        <div className="lv2-action-group" style={{ justifyContent: "flex-end" }}>
-                          <button type="button" className="lv2-btn sm" onClick={() => setEditingIdentity(false)}>
-                            取消
-                          </button>
-                          <button type="submit" className="lv2-btn sm primary" disabled={busy}>
-                            <Save size={12} />
-                            保存定位
+                        <div className="lv2-action-group" style={{ justifyContent: "space-between", width: "100%", alignItems: "center" }}>
+                          <span style={{ fontSize: 12, color: "var(--vl-muted)" }}>
+                            {!ownerName.trim() || !ownerPrincipal.trim()
+                              ? "填写称呼与身份标识后自动保存"
+                              : "修改后自动保存"}
+                          </span>
+                          <button type="submit" className="lv2-btn sm" disabled={busy}>
+                            完成
                           </button>
                         </div>
                       </form>

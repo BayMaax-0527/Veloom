@@ -7,7 +7,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
-import { confirmAction } from "./ConfirmDialog.js";
+import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { MarkdownEditor } from "./LazyDocumentEditors.js";
 
 export function ArtifactPreviewTab({
@@ -185,17 +185,8 @@ export function LoomNoteRightTab({
         type="button"
         onClick={() => {
           void (async () => {
-            if (
-              !dirty ||
-              (await confirmAction({
-                title: "重新读取脉络笔记？",
-                description: "重新读取会放弃当前未保存的修改。",
-                confirmLabel: "放弃并重载",
-                tone: "danger",
-              }))
-            ) {
-              await loadNote();
-            }
+            if (dirty) await flushAllAutoSaves();
+            await loadNote();
           })();
         }}
       >

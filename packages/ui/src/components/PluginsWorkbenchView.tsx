@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { useFloatingToast } from "./FloatingToast.js";
 import type {
   DingTalkConnectorStatus,
   LoomProfile,
@@ -122,7 +122,7 @@ export function PluginsWorkbenchView({
   >(new Map());
   const [repeatProbes, setRepeatProbes] = useState<readonly string[]>([]);
   const [loggingInKey, setLoggingInKey] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+  const toast = useFloatingToast();
 
   const workbenchRef = useRef<HTMLDivElement | null>(null);
   const mounted = useRef(true);
@@ -174,9 +174,12 @@ export function PluginsWorkbenchView({
     };
   }, []);
 
-  const showNotice = useCallback((text: string, kind: "info" | "error" = "info") => {
-    if (mounted.current) setNotice({ kind, text });
-  }, []);
+  const showNotice = useCallback(
+    (text: string, kind: "info" | "error" = "info") => {
+      if (mounted.current) toast.show(text, { tone: kind === "error" ? "error" : "info" });
+    },
+    [toast]
+  );
 
   async function runAction(key: string, action: () => Promise<void>) {
     if (pendingActions.current.has(key)) return;
@@ -340,7 +343,6 @@ export function PluginsWorkbenchView({
     if (manualReason(item.installSpec)) return;
     const from = latestView.current;
     await runAction("install:" + item.id, async () => {
-      setNotice(null);
       const res = await window.veloom.extensions.installMarketplaceItem(item);
       if (!res.ok) {
         showNotice(`安装「${item.displayName}」失败：${res.error || "未知错误"}`, "error");
@@ -392,7 +394,6 @@ export function PluginsWorkbenchView({
     const request = startAuthRequest(entry.key);
     setLoggingInKey(entry.key);
     const origin = latestView.current;
-    setNotice(null);
     try {
       const targetKind = entry.mcpServer
         ? "mcp_oauth"
@@ -650,23 +651,6 @@ export function PluginsWorkbenchView({
           </button>
         </div>
       )}
-      {notice && (
-        <div
-          className={`vl-plugins-toast ${notice.kind === "error" ? "is-error" : ""}`}
-          role="status"
-        >
-          <span>{notice.text}</span>
-          <button
-            type="button"
-            title="关闭提示"
-            aria-label="关闭提示"
-            className="vl-input-clear"
-            onClick={() => setNotice(null)}
-          >
-            <X size={13} />
-          </button>
-        </div>
-      )}
 
       {activeView.kind === "marketplace" && (
         <PluginsWorkbenchCatalog
@@ -807,7 +791,7 @@ export function PluginsWorkbenchView({
 
       <PluginsWorkbenchDialogs
         catalog={catalog}
-        notice={notice}
+        notice={null}
         busyKeys={busyKeys}
         uninstallTarget={uninstallTarget}
         onCloseUninstall={() => setUninstallTarget(null)}

@@ -7,6 +7,7 @@ import { ScheduleTaskEditor } from "./ScheduleTaskEditor.js";
 import { scheduleFrequencyLabel } from "./ScheduleTiming.js";
 import type { ScheduleSidebarView } from "./SchedulesSidebar.js";
 import { confirmAction } from "./ConfirmDialog.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import "./SchedulesView.css";
 
 interface Props {
@@ -53,7 +54,14 @@ function ScheduleWorkspace({
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<StatusFilter>(activeView === "history" ? "all" : activeView);
   const [panel, setPanel] = useState<Panel | null>(null);
-  const [feedback, setFeedback] = useState<{ error?: boolean; message: string } | null>(null);
+  const toast = useFloatingToast();
+  const setFeedback = useCallback(
+    (next: { error?: boolean; message: string } | null) => {
+      if (!next?.message) return;
+      toast.show(next.message, { tone: next.error ? "error" : "info" });
+    },
+    [toast]
+  );
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   const activeActions = useRef(new Set<string>());
   const requestVersion = useRef(0);
@@ -118,11 +126,6 @@ function ScheduleWorkspace({
   useEffect(() => {
     if (panelIdentity && panelIdentity !== "new") closeButton.current?.focus({ preventScroll: true });
   }, [panelIdentity]);
-  useEffect(() => {
-    if (!feedback || feedback.error) return;
-    const timer = window.setTimeout(() => setFeedback(null), 3500);
-    return () => window.clearTimeout(timer);
-  }, [feedback]);
 
   function openPanel(next: Panel, button: HTMLElement) {
     opener.current = button;
@@ -198,10 +201,6 @@ function ScheduleWorkspace({
   const hasPanel = panel?.kind === "new" || Boolean(activeTask || activeRun);
   return (
     <section className="space-page vl-management-page schedule-page" aria-label="定时任务工作区">
-      {feedback && <div className={feedback.error ? "schedule-alert schedule-error" : "schedule-alert"} role={feedback.error ? "alert" : "status"}>
-        <span>{feedback.message}</span>
-        <button type="button" className="icon-btn-sm" title="关闭提示" aria-label="关闭提示" onClick={() => setFeedback(null)}><X size={13} /></button>
-      </div>}
       <div className="schedule-shell" data-panel={hasPanel || undefined} onKeyDown={(event) => {
         if (hasPanel && event.key === "Escape" && !event.defaultPrevented && !(event.target instanceof HTMLSelectElement)) closePanel();
       }}>
@@ -380,10 +379,14 @@ function ScheduleWorkspace({
           {(panel?.kind === "new" || activeTask) && <ScheduleTaskEditor key={activeTask?.id ?? "new"}
             task={activeTask} project={project} providers={providers} defaultProviderId={defaultProviderId} defaultModelId={defaultModelId} defaultThoughtLevel={defaultThoughtLevel}
             loomEnabled={loomEnabled} onOpenLoom={onOpenLoom} hidden={panel?.kind === "task" && panel.tab === "runs"}
-            onCancel={closePanel} onSaved={(saved) => {
+            onCancel={closePanel} onSaved={(saved, opts) => {
               if (!alive.current) return;
+              if (opts?.auto) {
+                setTasks((prev) => prev.map((t) => (t.id === saved.id ? saved : t)));
+                return;
+              }
               setPanel((current) => current === panel ? null : current);
-              setFeedback({ message: `已${activeTask ? "更新" : "创建"}定时任务「${saved.name}」` });
+              setFeedback({ message: `已创建定时任务「${saved.name}」` });
               void refresh();
             }} />}
           {panel?.kind === "task" && panel.tab === "runs" && activeTask && <ScheduleTaskHistory key={`runs-${activeTask.id}`} task={activeTask}

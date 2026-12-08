@@ -16,6 +16,7 @@ import {
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 import type { ElectronWebviewElement } from "../Global.d.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { useFloatingToast } from "./FloatingToast.js";
 
 interface RightBrowserTabProps {
   initialUrl?: string;
@@ -170,8 +171,8 @@ export function RightBrowserTab({
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
+  const toast = useFloatingToast();
 
   // Persistent bookmarks & history
   const [bookmarks, setBookmarks] = useState<BrowserBookmark[]>(() => loadBookmarks());
@@ -180,10 +181,7 @@ export function RightBrowserTab({
   const [historyFilter, setHistoryFilter] = useState("");
 
   function flashToast(msg: string) {
-    setToastMsg(msg);
-    window.setTimeout(() => {
-      setToastMsg((cur) => (cur === msg ? null : cur));
-    }, 2400);
+    toast.show(msg);
   }
 
   function recordHistoryVisit(url: string, title?: string) {
@@ -636,8 +634,6 @@ export function RightBrowserTab({
           )}
         </div>
       </div>
-
-      {toastMsg && <div className="draft-feedback">{toastMsg}</div>}
 
       {errorMsg && (
         <div className="disk-conflict-banner">

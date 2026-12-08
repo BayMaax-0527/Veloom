@@ -10,7 +10,8 @@ import type {
   SearchLocation,
 } from "../../../shared/src/Types.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { confirmAction } from "./ConfirmDialog.js";
+import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
+import { FloatingToastViewport, ToastScopeProvider, pushFloatingToast } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { RightWorkbenchSendToAiPill } from "./RightWorkbenchSendToAiPill.js";
 import { RightWorkbenchTabBody } from "./RightWorkbenchTabBody.js";
@@ -117,7 +118,6 @@ export function RightWorkbenchPane({
   React.useLayoutEffect(() => {
     onTabsChange({ tabs, activeTabId });
   }, [tabs, activeTabId, onTabsChange]);
-  const [draftFeedback, setDraftFeedback] = useState<string | null>(null);
   const tabSendActionRef = useRef<(() => Promise<boolean> | boolean) | null>(null);
 
   const registerActiveTabSendAction = useCallback((fn: (() => Promise<boolean> | boolean) | null) => {
@@ -386,15 +386,9 @@ export function RightWorkbenchPane({
     if (!target) return;
     if (
       (target.kind === "preview" || target.kind === "loom_note" || target.kind === "loom2_doc") &&
-      target.dirty &&
-      !(await confirmAction({
-        title: `关闭「${target.title}」？`,
-        description: "当前标签页有尚未保存的修改，关闭后会丢失这些改动。",
-        confirmLabel: "放弃并关闭",
-        tone: "danger",
-      }))
+      target.dirty
     ) {
-      return;
+      await flushAllAutoSaves();
     }
 
     const idx = tabs.findIndex((t) => t.id === tabId);
@@ -478,10 +472,10 @@ export function RightWorkbenchPane({
     if (!projectRoot) return;
     const res = await window.veloom.files.applyDraft(draft.draftId, projectRoot);
     if (!res.ok) {
-      setDraftFeedback(res.error || "采纳草稿失败");
+      pushFloatingToast(res.error || "采纳草稿失败", { scope: "right", tone: "error" });
       return;
     }
-    setDraftFeedback(`已采纳修订并写回：${draft.targetId}`);
+    pushFloatingToast(`已采纳修订并写回：${draft.targetId}`, { scope: "right", tone: "success" });
     await onRefreshDrafts();
     if (draft.filePath && draft.filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
       openFileInTab(buildFileEntryFromPath(draft.filePath, projectRoot));
@@ -492,10 +486,10 @@ export function RightWorkbenchPane({
     if (!projectRoot) return;
     const res = await window.veloom.files.rejectDraft(draftId, projectRoot);
     if (!res.ok) {
-      setDraftFeedback(res.error);
+      pushFloatingToast(res.error, { scope: "right", tone: "error" });
       return;
     }
-    setDraftFeedback("已拒绝该修订草稿。");
+    pushFloatingToast("已拒绝该修订草稿", { scope: "right" });
     await onRefreshDrafts();
   }
 
@@ -530,27 +524,27 @@ export function RightWorkbenchPane({
       />
 
       {/* Content Shell below the 48px Titlebar Seam */}
-      <div className="rp-content-shell">
-        {/* Compact Pending Drafts Banner (opens aggregated Changes & Drafts tab instead of crowding viewport) */}
-        {externalDrafts.length > 0 && activeTab?.kind !== "changes" && (
-          <div className="rp-draft-strip" role="status">
-            <span className="rp-draft-strip-text">
-              <FileDiff size={13} />
-              <span>有 {externalDrafts.length} 条待审 AI 修订草稿</span>
-            </span>
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral rp-draft-strip-btn"
-              onClick={() => openOrFocusChanges("drafts")}
-            >
-              <span>集中审阅</span>
-            </button>
-          </div>
-        )}
+      <ToastScopeProvider scope="right">
+        <div className="rp-content-shell">
+          <FloatingToastViewport scope="right" />
+          {/* Compact Pending Drafts Banner (opens aggregated Changes & Drafts tab instead of crowding viewport) */}
+          {externalDrafts.length > 0 && activeTab?.kind !== "changes" && (
+            <div className="rp-draft-strip" role="status">
+              <span className="rp-draft-strip-text">
+                <FileDiff size={13} />
+                <span>有 {externalDrafts.length} 条待审 AI 修订草稿</span>
+              </span>
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral rp-draft-strip-btn"
+                onClick={() => openOrFocusChanges("drafts")}
+              >
+                <span>集中审阅</span>
+              </button>
+            </div>
+          )}
 
-        {draftFeedback && <div className="draft-feedback">{draftFeedback}</div>}
-
-        {/* Tab Content Host (keepMounted for live browser, preview editors, catalog, and file tree) */}
+          {/* Tab Content Host (keepMounted for live browser, preview editors, catalog, and file tree) */}
         <RightWorkbenchTabBody
           tabs={tabs}
           activeTabId={activeTabId}
@@ -610,7 +604,8 @@ export function RightWorkbenchPane({
           onAskAiForSelection={onAskAiForSelection}
           onAttachFileToChat={onAttachFileToChat}
         />
-      </div>
+        </div>
+      </ToastScopeProvider>
     </aside>
   );
 }

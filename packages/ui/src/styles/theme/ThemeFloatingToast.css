@@ -1,0 +1,132 @@
+/* ── Global & Right-Pane Floating Auto-Dismiss Toast System ── */
+.vl-toast-viewport {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  width: max-content;
+  max-width: calc(100% - 32px);
+}
+
+.vl-toast-viewport.is-app {
+  position: fixed;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1400;
+  max-width: min(560px, calc(100vw - 48px));
+}
+
+.vl-toast-viewport.is-right {
+  position: absolute;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 160;
+  max-width: calc(100% - 28px);
+}
+
+.vl-floating-toast {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 8px 10px 8px 13px;
+  border-radius: 14px;
+  background: var(--vl-layer-2);
+  border: var(--vl-border-width) solid var(--vl-border-l3);
+  box-shadow: var(--vl-elevation-prominent);
+  color: var(--vl-ink);
+  font-size: 12.5px;
+  line-height: 18px;
+  animation: vl-toast-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-theme="dark"] .vl-floating-toast {
+  background: var(--vl-layer-3);
+  border-color: var(--vl-border-l4);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 0 0.5px var(--vl-border-l3);
+}
+
+.vl-floating-toast.is-error {
+  border-color: color-mix(in srgb, var(--vl-danger) 36%, var(--vl-border-l3));
+  color: var(--vl-danger);
+}
+
+.vl-floating-toast-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--vl-icon-active);
+}
+
+.vl-floating-toast.is-success .vl-floating-toast-icon {
+  color: var(--vl-success-ink);
+}
+
+.vl-floating-toast.is-error .vl-floating-toast-icon {
+  color: var(--vl-danger);
+}
+
+.vl-floating-toast-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.vl-floating-toast-action {
+  flex-shrink: 0;
+  padding: 2px 9px;
+  border: 0.5px solid var(--vl-border-l3);
+  border-radius: 999px;
+  background: var(--vl-subtle);
+  color: var(--vl-ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.vl-floating-toast-action:hover {
+  background: var(--vl-nav-active);
+}
+
+.vl-floating-toast-close {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--vl-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.vl-floating-toast-close:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+@keyframes vl-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vl-floating-toast {
+    animation: none;
+  }
+}

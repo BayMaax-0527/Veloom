@@ -6,7 +6,7 @@ import {
   type MindMapDocument,
   type MindMapNode,
 } from "../../../../shared/src/Mindmap.js";
-import { useEditorDraft } from "../EditorDrafts.js";
+import { useDebouncedAutoSave } from "../AutoSaveRegistry.js";
 import { exportMindMapToFile, type MindMapExportFormat } from "./Export.js";
 import {
   makeId,
@@ -43,9 +43,15 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     parseMindMapJson(rawContent, fileName.replace(/\.(mindmap|vmap|mm)\.json$/i, ""))
   );
   const [editMode, setEditMode] = useState(initialMode);
-  const recovery = useEditorDraft(filePath, "map", rawContent);
-  const recoveryPending = !!recovery.candidate || recovery.checking;
-  const editing = editMode === "edit" && !recoveryPending;
+  const recovery = {
+    candidate: undefined as undefined,
+    checking: false,
+    record: () => {},
+    forget: () => {},
+    error: false,
+  };
+  const recoveryPending = false;
+  const editing = editMode === "edit";
   const liveDoc = useRef(doc);
   const disk = useRef(rawContent);
   const pendingSave = useRef<string | null>(null);
@@ -53,7 +59,6 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
   const [past, setPast] = useState<MindMapDocument[]>([]);
   const [future, setFuture] = useState<MindMapDocument[]>([]);
   const [dirty, setDirty] = useState(false);
-  const [saving, setSaving] = useState(false);
 
   const [selected, setSelected] = useState<string[]>([doc.rootId]);
   const [typing, setTyping] = useState<{ id: string; text: string } | null>(null);
@@ -98,9 +103,8 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
   const remember = useCallback((next: MindMapDocument) => {
     liveDoc.current = next;
     setDoc(next);
-    recovery.record(JSON.stringify(next, null, 2));
     setDirty(true);
-  }, [recovery.record]);
+  }, []);
 
   const commitDoc = useCallback((next: MindMapDocument, recordHistory = true) => {
     const previous = liveDoc.current;
@@ -141,12 +145,11 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     if (start.dirty) {
       remember(start.doc);
     } else {
-      recovery.forget(JSON.stringify(liveDoc.current, null, 2));
       liveDoc.current = start.doc;
       setDoc(start.doc);
       setDirty(false);
     }
-  }, [remember, recovery.forget]);
+  }, [remember]);
 
   const flushTypingToDoc = useCallback((): MindMapDocument => {
     if (!typing) return doc;
@@ -216,30 +219,40 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     setRelation(null);
   }, [future, doc, remember]);
 
+  const persistLiveDoc = useCallback(async () => {
+    const snapshot = liveDoc.current;
+    const serialized = JSON.stringify(snapshot, null, 2);
+    if (serialized === disk.current) {
+      setDirty(false);
+      return;
+    }
+    pendingSave.current = serialized;
+    await onSave(serialized);
+    disk.current = serialized;
+    if (liveDoc.current === snapshot) {
+      setDirty(false);
+    }
+  }, [onSave]);
+
+  const { saving, flushNow } = useDebouncedAutoSave({
+    dirty,
+    changeKey: doc,
+    delayMs: 550,
+    onSave: persistLiveDoc,
+    onError: (error) => {
+      pendingSave.current = null;
+      setNotice(error instanceof Error ? error.message : String(error));
+    },
+  });
+
   const saveNow = useCallback(async () => {
     const finalized = flushTypingToDoc();
-    if (!editing || !dirty || saving) return;
     if (finalized !== doc) remember(finalized);
     textStart.current = null;
     setTyping(null);
-    setRelation((current) => current?.point ? { ...current, point: null } : current);
-    setSaving(true);
-    const saved = JSON.stringify(finalized, null, 2);
-    pendingSave.current = saved;
-    try {
-      await onSave(saved);
-      if (liveDoc.current === finalized) {
-        recovery.forget(saved);
-        setDirty(false);
-      }
-      setNotice("思维导图已保存");
-    } catch (error) {
-      pendingSave.current = null;
-      setNotice(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSaving(false);
-    }
-  }, [flushTypingToDoc, doc, editing, dirty, saving, remember, onSave, recovery.forget, setNotice]);
+    setRelation((current) => (current?.point ? { ...current, point: null } : current));
+    await flushNow();
+  }, [flushTypingToDoc, doc, remember, flushNow]);
 
   const addNode = useCallback(
     (asSibling: boolean) => {

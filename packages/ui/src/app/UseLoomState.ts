@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
+import { pushFloatingToast } from "../components/FloatingToast.js";
 import {
   GLOBAL_LOOM_ID,
   type FileEntry,
@@ -47,7 +49,14 @@ export function useLoomState(params: UseLoomStateParams) {
   const [loom2Actions, setLoom2Actions] = useState<LoomActionItem[]>([]);
   const [loom2Loading, setLoom2Loading] = useState(false);
   const [loom2RunningCycle, setLoom2RunningCycle] = useState(false);
-  const [loom2Feedback, setLoom2Feedback] = useState<{ tone: "info" | "error"; text: string } | null>(null);
+  const loom2Feedback: { tone: "info" | "error"; text: string } | null = null;
+  const setLoom2Feedback = useCallback(
+    (next: { tone: "info" | "error"; text: string } | null) => {
+      if (!next?.text) return;
+      pushFloatingToast(next.text, { tone: next.tone === "error" ? "error" : "info" });
+    },
+    []
+  );
   const [loom2RefreshSignal, setLoom2RefreshSignal] = useState(0);
   const [todoFilter, setTodoFilter] = useState<TodoFilterTab>("open");
   const [todoDomainFilter, setTodoDomainFilter] = useState<TodoDomainFilter>("all");
@@ -274,14 +283,9 @@ export function useLoomState(params: UseLoomStateParams) {
 
   const confirmDiscardLoomDirty = useCallback(async (): Promise<boolean> => {
     if (!loomDirtyRef.current) return true;
-    const ok = await confirmAction({
-      title: "放弃未保存的修改？",
-      description: "当前脉络文档有尚未保存的更改，切换后会丢失这些改动。",
-      confirmLabel: "放弃并切换",
-      tone: "danger",
-    });
-    if (ok) loomDirtyRef.current = false;
-    return ok;
+    await flushAllAutoSaves();
+    loomDirtyRef.current = false;
+    return true;
   }, []);
 
   const handleSelectLoomFile = useCallback(
@@ -316,17 +320,9 @@ export function useLoomState(params: UseLoomStateParams) {
   const handleRebuildLoomIndex = useCallback(async () => {
     const selection = loomSelection.current;
     if (!selection) return false;
-    if (
-      selection.file === "INDEX.md" &&
-      loomDirtyRef.current &&
-      !(await confirmAction({
-        title: "重建脉络索引？",
-        description: "索引文档当前有未保存的修改，重建会覆盖这些更改。",
-        confirmLabel: "仍要重建",
-        tone: "danger",
-      }))
-    ) {
-      return false;
+    if (selection.file === "INDEX.md" && loomDirtyRef.current) {
+      await flushAllAutoSaves();
+      loomDirtyRef.current = false;
     }
     const overview = await window.veloom.loom.rebuildIndex(selection.loomId);
     if (loomSelection.current !== selection) return false;
@@ -336,16 +332,9 @@ export function useLoomState(params: UseLoomStateParams) {
   }, [loomEditorMode, openLoomFile]);
 
   const handlePickLoomDir = useCallback(async () => {
-    if (
-      loomDirtyRef.current &&
-      !(await confirmAction({
-        title: "改用其他脉络目录？",
-        description: "当前脉络文档有未保存的修改，切换目录后会放弃这些更改。",
-        confirmLabel: "继续切换",
-        tone: "danger",
-      }))
-    ) {
-      return false;
+    if (loomDirtyRef.current) {
+      await flushAllAutoSaves();
+      loomDirtyRef.current = false;
     }
     const request = ++loomProfileRequest.current;
     const loomId = activeLoomProfile?.id;

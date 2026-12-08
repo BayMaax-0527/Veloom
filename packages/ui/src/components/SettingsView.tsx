@@ -1,6 +1,5 @@
-import React, { useState } from "react";
+import React, { useCallback } from "react";
 import "./SettingsPanels.css";
-import { X } from "lucide-react";
 import type {
   AppPreferences,
   AppPreferencesPatch,
@@ -8,6 +7,7 @@ import type {
   ProviderInfo,
   ThemePreference,
 } from "../../../shared/src/Types.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import { LightUsageSection } from "./LightUsageSection.js";
 import { SettingsBackgroundSection } from "./SettingsBackgroundSection.js";
 import { SettingsGeneralSection } from "./SettingsGeneralSection.js";
@@ -44,23 +44,17 @@ export function SettingsView({
   onOpenUsage,
   onReopenOnboarding,
 }: Props) {
-  const [notice, setNotice] = useState<string | null>(null);
+  const toast = useFloatingToast();
+  const handleNotice = useCallback(
+    (msg: string | null) => {
+      if (msg) toast.show(msg);
+    },
+    [toast]
+  );
 
   return (
     <div className={inModal ? "vl-settings-page" : "ext-page"}>
       <div className={inModal ? "vl-settings-inner" : "ext-container"}>
-        {notice && (
-          <div
-            className="draft-feedback"
-            style={{ borderRadius: 12, display: "flex", justifyContent: "space-between", alignItems: "center" }}
-          >
-            <span>{notice}</span>
-            <button type="button" className="icon-btn-sm" title="关闭提示" aria-label="关闭提示" onClick={() => setNotice(null)}>
-              <X size={12} />
-            </button>
-          </div>
-        )}
-
         {section === "general" && (
           <SettingsGeneralSection
             themePreference={themePreference}
@@ -71,7 +65,7 @@ export function SettingsView({
             onPickProject={onPickProject}
             onOpenUsage={onOpenUsage}
             onReopenOnboarding={onReopenOnboarding}
-            onNotice={setNotice}
+            onNotice={handleNotice}
           />
         )}
 
@@ -81,7 +75,7 @@ export function SettingsView({
             onUpdatePreferences={onUpdatePreferences}
             providers={providers}
             onRefreshProviders={onRefreshProviders}
-            onNotice={setNotice}
+            onNotice={handleNotice}
           />
         )}
 
@@ -89,7 +83,7 @@ export function SettingsView({
           <SettingsBackgroundSection
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
-            onNotice={setNotice}
+            onNotice={handleNotice}
           />
         )}
 

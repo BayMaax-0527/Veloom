@@ -18,6 +18,8 @@ import {
   type ProjectRecord,
   type VeloomApi,
 } from "../../../shared/src/Types.js";
+import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import { LoomConfigModal, type LoomConfigSectionId } from "./LoomConfigModal.js";
 import type { LoomSourcePluginCandidate } from "./LoomConfigSourcesSection.js";
 import { LoomDocCatalogList } from "./LoomDocCatalogList.js";
@@ -110,7 +112,14 @@ export function LoomWorkbenchV2View({
   onRunSlowGardener,
   onAskHere,
 }: LoomWorkbenchV2ViewProps) {
-  const [notice, setNotice] = useState<string | null>(null);
+  const toast = useFloatingToast();
+  const notice: string | null = null;
+  const setNotice = useCallback(
+    (msg: string | null) => {
+      if (msg) toast.show(msg);
+    },
+    [toast]
+  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -247,14 +256,21 @@ export function LoomWorkbenchV2View({
     }
   };
 
-  const handleSaveSelf = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!ownerName.trim() || !ownerPrincipal.trim()) {
-      setError("请填写你的姓名与身份标识（用于区分哪些决定与发言属于你本人）。");
-      return;
-    }
-    await withBusy(async () => {
-      await window.veloom.loom2.setSelfAnchor(GLOBAL_LOOM_ID, {
+  const selfSnapshotSig = useMemo(() => {
+    const s = snapshot?.selfAnchor;
+    return JSON.stringify({
+      ownerName: (s?.ownerName ?? "").trim(),
+      ownerPrincipal: (s?.ownerPrincipal ?? "").trim(),
+      ownerAliases: (s?.ownerAliases ?? []).map((a) => a.trim()).filter(Boolean),
+      role: (s?.role ?? "").trim(),
+      goal: (s?.goal ?? "").trim(),
+      bias: (s?.bias ?? "").trim(),
+    });
+  }, [snapshot?.selfAnchor]);
+
+  const currentSelfSig = useMemo(
+    () =>
+      JSON.stringify({
         ownerName: ownerName.trim(),
         ownerPrincipal: ownerPrincipal.trim(),
         ownerAliases: ownerAliases
@@ -264,9 +280,44 @@ export function LoomWorkbenchV2View({
         role: selfRole.trim(),
         goal: selfGoal.trim(),
         bias: selfBias.trim(),
-      });
-      setNotice("个人身份定位已保存。");
+      }),
+    [ownerName, ownerPrincipal, ownerAliases, selfRole, selfGoal, selfBias]
+  );
+
+  const selfDirty = currentSelfSig !== selfSnapshotSig;
+
+  const persistSelfAnchor = useCallback(async () => {
+    if (!ownerName.trim() || !ownerPrincipal.trim()) return;
+    await window.veloom.loom2.setSelfAnchor(GLOBAL_LOOM_ID, {
+      ownerName: ownerName.trim(),
+      ownerPrincipal: ownerPrincipal.trim(),
+      ownerAliases: ownerAliases
+        .split(/[,，\n]/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      role: selfRole.trim(),
+      goal: selfGoal.trim(),
+      bias: selfBias.trim(),
     });
+    await onRefreshAll();
+  }, [ownerName, ownerPrincipal, ownerAliases, selfRole, selfGoal, selfBias, onRefreshAll]);
+
+  const { flushNow: flushSelfSave } = useDebouncedAutoSave({
+    dirty: selfDirty,
+    changeKey: currentSelfSig,
+    enabled: Boolean(configOpen && ownerName.trim() && ownerPrincipal.trim()),
+    delayMs: 650,
+    onSave: persistSelfAnchor,
+    onError: (reason) => toast.error(reason instanceof Error ? reason.message : String(reason)),
+  });
+
+  const handleSaveSelf = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ownerName.trim() || !ownerPrincipal.trim()) {
+      toast.error("请填写你的姓名与身份标识（用于区分哪些决定与发言属于你本人）。");
+      return;
+    }
+    await flushSelfSave();
   };
 
   const handleCreateHumanRule = async (e: React.FormEvent) => {
@@ -298,21 +349,21 @@ export function LoomWorkbenchV2View({
   const handleSaveDocFromEditor = useCallback(
     async (nextBody: string, nextTitle?: string) => {
       if (!activeDoc) return;
+      const trimmedTitle = nextTitle?.trim() || activeDoc.index.title;
+      const titleChanged = trimmedTitle !== activeDoc.index.title;
       const res = await window.veloom.loom2.humanEditDoc(
         GLOBAL_LOOM_ID,
         activeDoc.index.docId,
         nextBody,
-        nextTitle?.trim() || activeDoc.index.title
+        trimmedTitle
       );
       setActiveDoc(res.doc);
       await onRefreshAll();
-      setNotice(
-        `已保存正文修订：更新 ${res.modifiedAnchors.length} 处段落锚点并进入 3 次碰撞软保护${
-          res.invalidatedActionIds.length ? `，已同步标记 ${res.invalidatedActionIds.length} 条关联待办需刷新` : ""
-        }。`
-      );
+      if (titleChanged) {
+        toast.success(`已重命名为「${trimmedTitle}」`);
+      }
     },
-    [activeDoc, onRefreshAll]
+    [activeDoc, onRefreshAll, toast]
   );
 
   const handleDeleteDocById = useCallback(

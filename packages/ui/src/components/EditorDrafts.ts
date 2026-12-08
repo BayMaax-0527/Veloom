@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
+import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 
 export function canReviewDraftFile(ext: string): boolean {
   return isTextReviewableExt(ext);
@@ -29,9 +30,10 @@ declare global {
   interface Window { veloomFlushEditorDrafts?: () => Promise<void> }
 }
 
-// Electron waits for active IndexedDB transactions before destroying its renderer.
+// Electron waits for active auto-saves and draft writes before destroying its renderer.
 if (typeof window !== "undefined") {
   window.veloomFlushEditorDrafts = async () => {
+    await flushAllAutoSaves();
     let failure: PromiseRejectedResult | undefined;
     while (pendingWrites.size) {
       const results = await Promise.allSettled([...pendingWrites]);

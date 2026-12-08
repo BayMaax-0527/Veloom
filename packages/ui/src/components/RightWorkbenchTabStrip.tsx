@@ -131,9 +131,6 @@ export function RightWorkbenchTabStrip({
           const isSoleGuide = tabs.length === 1 && tab.kind === "guide";
           const canClose = !isSoleGuide;
           const displayTitle = tab.kind === "guide" ? "开始" : tab.title;
-          const isDirty =
-            (tab.kind === "preview" || tab.kind === "loom_note" || tab.kind === "loom2_doc") &&
-            Boolean(tab.dirty);
           return (
             <div
               key={tab.id}
@@ -173,7 +170,6 @@ export function RightWorkbenchTabStrip({
                   <TabIcon tab={tab} />
                 </span>
                 <span className="rp-tab-title">{displayTitle}</span>
-                {isDirty && <span className="rp-tab-dirty" title="有未保存修改" />}
                 {canClose && (
                   <button
                     type="button"

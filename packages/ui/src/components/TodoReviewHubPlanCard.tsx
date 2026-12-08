@@ -8,7 +8,6 @@ import {
   Play,
   Presentation,
   RotateCcw,
-  Save,
   Send,
   Sparkles,
 } from "lucide-react";
@@ -233,15 +232,6 @@ export function TodoReviewHubPlanCard({
                 </select>
               </label>
             )}
-            <button
-              type="button"
-              className="lv2-btn"
-              disabled={busy || !planDirty}
-              onClick={onSavePlanEdit}
-            >
-              <Save size={14} />
-              暂存方案修改
-            </button>
             {onExportDeliverable && (
               <>
                 <button
@@ -329,7 +319,7 @@ export function TodoReviewHubPlanCard({
               <div className="lv2-title-cluster">
                 <span>执行方案详情</span>
                 <span className="lv2-badge kind-plan">{PLAN_CATEGORY_LABEL[planCategory]}</span>
-                {planDirty && <span className="lv2-badge tone-warn">有未暂存修改</span>}
+                {planDirty && <span className="lv2-badge">自动保存中…</span>}
               </div>
               <span className="lv2-collapsible-hint">展开查看或修订后重新执行</span>
             </summary>
@@ -343,7 +333,7 @@ export function TodoReviewHubPlanCard({
               <span>执行方案</span>
               <span className="lv2-badge kind-plan">{PLAN_CATEGORY_LABEL[planCategory]}</span>
             </div>
-            {planDirty && <span className="lv2-badge tone-warn">有未暂存修改</span>}
+            {planDirty && <span className="lv2-badge">自动保存中…</span>}
           </div>
           {planEditorBody}
         </section>

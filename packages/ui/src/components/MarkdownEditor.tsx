@@ -22,7 +22,6 @@ import {
 } from "./markdown/MarkdownEditorHelpers.js";
 import { MarkdownEditorHeader } from "./markdown/MarkdownEditorToolbar.js";
 import {
-  MarkdownDraftRecoveryBanner,
   MarkdownFindReplaceBar,
   MarkdownOutlineSidebar,
   MarkdownRevisionExitModal,
@@ -33,8 +32,10 @@ import {
   useMarkdownSourceOps,
   usePreviewReadingPosition,
 } from "./markdown/MarkdownEditorSourceOps.js";
+import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { useEditorDraft, type DraftEditMode } from "./EditorDrafts.js";
+import type { DraftEditMode } from "./EditorDrafts.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import {
   WorkspaceAttachmentPicker,
   type PickedAttachmentItem,
@@ -123,13 +124,12 @@ function MarkdownEditorDocument({
   const [draft, setDraft] = useState(value);
   const [past, setPast] = useState<string[]>([]);
   const [future, setFuture] = useState<string[]>([]);
-  const [saving, setSaving] = useState(false);
   const [showAttachmentPicker, setShowAttachmentPicker] = useState(false);
-  const [savedTip, setSavedTip] = useState(false);
   const [copiedAll, setCopiedAll] = useState(false);
   const [selectedText, setSelectedText] = useState("");
   const [browseAiSignal, setBrowseAiSignal] = useState(0);
   const [browsedAi, setBrowsedAi] = useState(false);
+  const toast = useFloatingToast();
 
   const effectiveAiStatus = useMemo<DocumentAiStatus | null>(() => {
     if (inlineAiStatus) return inlineAiStatus;
@@ -146,10 +146,7 @@ function MarkdownEditorDocument({
     setBrowseAiSignal((n) => n + 1);
   }, []);
 
-  const recovery = useEditorDraft(documentFilePath, "md", value);
-  const recoverableDraft = recovery.candidate?.content !== draft ? recovery.candidate : undefined;
-  const recoveryPending = !!recoverableDraft || (recovery.checking && draft === value);
-  const mode = recoveryPending ? "preview" : requestedMode;
+  const mode = requestedMode;
   const currentDraft = useRef(value);
   const source = useRef(value);
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
@@ -162,9 +159,8 @@ function MarkdownEditorDocument({
   const [showOutline, setShowOutline] = useState(false);
   const [showFind, setShowFind] = useState(false);
 
-  // Export menu & toast
+  // Export menu
   const [exporting, setExporting] = useState(false);
-  const [toastText, setToastText] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
@@ -175,12 +171,12 @@ function MarkdownEditorDocument({
 
   usePreviewReadingPosition(previewRef, documentFilePath, compact, mode);
 
-  const flashToast = useCallback((msg: string, duration = 2600) => {
-    setToastText(msg);
-    setTimeout(() => {
-      setToastText((cur) => (cur === msg ? null : cur));
-    }, duration);
-  }, []);
+  const flashToast = useCallback(
+    (msg: string, duration = 2600) => {
+      toast.show(msg, { durationMs: duration });
+    },
+    [toast]
+  );
 
   // Keep edits entered while an earlier save is still awaiting the filesystem.
   useLayoutEffect(() => {
@@ -201,17 +197,11 @@ function MarkdownEditorDocument({
 
   const dirty = draft !== value;
   const setLocalDraft = useCallback(
-    (next: string, editMode?: DraftEditMode) => {
-      const previous = currentDraft.current;
+    (next: string, _editMode?: DraftEditMode) => {
       currentDraft.current = next;
-      if (next !== source.current) {
-        recovery.record(next, editMode ?? (mode === "preview" ? "edit" : mode));
-      } else {
-        recovery.forget(previous);
-      }
       setDraft(next);
     },
-    [recovery.record, recovery.forget, mode]
+    []
   );
 
   useEffect(() => {
@@ -288,23 +278,22 @@ function MarkdownEditorDocument({
     setLocalDraft(next);
   }, [future, draft, setLocalDraft]);
 
-  const handleSave = useCallback(async () => {
-    if (!dirty || saving) return;
-    setSaving(true);
-    try {
-      await onSave(draft);
-      if (currentDraft.current === draft) recovery.forget(draft);
-      if (revisionBase !== null) {
-        setRevisionBase(draft);
-      }
-      setSavedTip(true);
-      setTimeout(() => setSavedTip(false), 1600);
-    } catch (error) {
-      flashToast(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSaving(false);
-    }
-  }, [dirty, saving, onSave, draft, recovery.forget, revisionBase, flashToast]);
+  const persistDraft = useCallback(async () => {
+    const contentToSave = currentDraft.current;
+    if (contentToSave === source.current) return;
+    await onSave(contentToSave);
+    source.current = contentToSave;
+  }, [onSave]);
+
+  const { saving, flushNow: handleSave } = useDebouncedAutoSave({
+    dirty,
+    changeKey: draft,
+    delayMs: 650,
+    onSave: persistDraft,
+    onError: (error) => {
+      toast.error(error instanceof Error ? error.message : String(error));
+    },
+  });
 
   const handleCopyMarkdown = useCallback(() => {
     void navigator.clipboard?.writeText(draft).then(() => {
@@ -432,7 +421,7 @@ function MarkdownEditorDocument({
 
   const handledLine = useRef<typeof lineLocation>(undefined);
   useEffect(() => {
-    if (!lineLocation || handledLine.current === lineLocation || recoveryPending) return;
+    if (!lineLocation || handledLine.current === lineLocation) return;
     handledLine.current = lineLocation;
     let start = 0;
     for (let line = 1; line < lineLocation.line; line++) {
@@ -443,7 +432,7 @@ function MarkdownEditorDocument({
     start += lineLocation.column - 1;
     if (mode === "rich") setMode("edit");
     sourceOps.jumpToOffset(start, lineLocation.length);
-  }, [lineLocation, draft, mode, recoveryPending, sourceOps]);
+  }, [lineLocation, draft, mode, sourceOps]);
 
   function handleInsertPickedAttachments(items: PickedAttachmentItem[]) {
     if (items.length === 0) return;
@@ -489,10 +478,10 @@ function MarkdownEditorDocument({
         documentBadge={documentBadge}
         dirty={dirty}
         saving={saving}
-        savedTip={savedTip}
+        savedTip={false}
         copiedAll={copiedAll}
         exporting={exporting}
-        recoveryPending={recoveryPending}
+        recoveryPending={false}
         showOutline={showOutline}
         showFind={showFind}
         revisionActive={revisionActive}
@@ -503,8 +492,18 @@ function MarkdownEditorDocument({
         effectiveAiStatus={effectiveAiStatus}
         browsedAi={browsedAi}
         setToolbarHost={setToolbarHost}
-        onBack={onBack}
-        onSetMode={setMode}
+        onBack={
+          onBack
+            ? () => {
+                void handleSave();
+                onBack();
+              }
+            : undefined
+        }
+        onSetMode={(nextMode) => {
+          if (nextMode === "preview" && dirty) void handleSave();
+          setMode(nextMode);
+        }}
         onUndo={handleUndo}
         onRedo={handleRedo}
         onApplyWrap={sourceOps.applyWrap}
@@ -555,32 +554,6 @@ function MarkdownEditorDocument({
         onChange={sourceOps.handleSourceImageUpload}
       />
       {headerBanner}
-
-      {toastText && (
-        <div role="status" className="editor-notice">
-          {toastText}
-        </div>
-      )}
-      {recovery.error && (
-        <div role="alert" className="disk-conflict-banner">
-          本地草稿空间不足，请保存文件以保留修改。
-        </div>
-      )}
-
-      {recoverableDraft && (
-        <MarkdownDraftRecoveryBanner
-          savedAt={recoverableDraft.savedAt}
-          onRestore={() => {
-            const restoredMode = isMarkdown ? recoverableDraft.mode ?? "edit" : "edit";
-            commitChange(recoverableDraft.content, true, restoredMode);
-            setMode(restoredMode);
-            flashToast("已恢复未保存草稿");
-          }}
-          onIgnore={() => {
-            recovery.forget(recoverableDraft.content);
-          }}
-        />
-      )}
 
       {(revisionActive || aiDrafts.length > 0) && (
         <RevisionReviewLayer
@@ -744,6 +717,7 @@ function MarkdownEditorDocument({
         revisionActive={revisionActive}
         pendingRevisionCount={manualRevisions.length}
         dirty={dirty}
+        saving={saving}
       />
 
       <WorkspaceAttachmentPicker

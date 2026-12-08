@@ -574,6 +574,17 @@ export function SettingsModelsSection({
                         onChange={(e) =>
                           setCliPathDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))
                         }
+                        onBlur={() => {
+                          if (draftPath.trim() !== savedOverride.trim()) {
+                            void handleSaveCliPathOverride(acpId, draftPath);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && draftPath.trim() !== savedOverride.trim()) {
+                            e.preventDefault();
+                            void handleSaveCliPathOverride(acpId, draftPath);
+                          }
+                        }}
                       />
                       <button
                         type="button"
@@ -582,6 +593,7 @@ export function SettingsModelsSection({
                           const picked = await window.veloom.settings.pickCliExecutable();
                           if (picked) {
                             setCliPathDrafts((prev) => ({ ...prev, [p.id]: picked }));
+                            void handleSaveCliPathOverride(acpId, picked);
                           }
                         }}
                       >
@@ -608,13 +620,6 @@ export function SettingsModelsSection({
                       >
                         {isTestingCli ? <Loader2 size={12} className="spin" /> : <Activity size={12} />}
                         <span>{isTestingCli ? "检测中…" : "测试启动"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-primary btn-sm"
-                        onClick={() => void handleSaveCliPathOverride(acpId, draftPath)}
-                      >
-                        <span>保存路径</span>
                       </button>
                     </div>
                     {cliTest && (

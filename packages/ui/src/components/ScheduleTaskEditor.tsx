@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, FolderPlus, Layers, ShieldCheck, X } from "lucide-react";
 import type {
   FileEntry, LoomProfile, ProjectRecord, ProviderConfigState, ProviderId, ProviderInfo,
   ScheduledTaskInput, ScheduledTaskPermissions, ScheduledTaskRecord,
 } from "../../../shared/src/Types.js";
+import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { ScheduleTiming } from "./ScheduleTiming.js";
 
 const PERMISSIONS = [
@@ -69,7 +70,7 @@ interface EditorProps {
   loomEnabled: boolean;
   onOpenLoom?: (id: string) => void;
   onCancel: () => void;
-  onSaved: (saved: ScheduledTaskRecord) => void;
+  onSaved: (saved: ScheduledTaskRecord, opts?: { auto?: boolean }) => void;
   hidden: boolean;
 }
 
@@ -173,22 +174,61 @@ export function ScheduleTaskEditor({
     }
   }
 
+  const buildTaskInput = useCallback((): ScheduledTaskInput => ({
+    id: task?.id, projectId: project.id, name: name.trim(), prompt: prompt.trim(), cron: cron.trim(),
+    enabled: task?.enabled ?? true, providerId, modelId: modelId || null, thoughtLevel: thoughtLevel || null,
+    permissions: { ...permissions, nativeAgent: native && Boolean(permissions.nativeAgent), loomWrites: Boolean(!loomCycleMode && loomId && permissions.loomWrites) },
+    loomId: loomCycleMode ? null : (task?.loom && !task.loom.cycleMode && !loomChanged ? undefined : loomId || null),
+    loomCycleMode: loomCycleMode || null,
+    mindmapPath: mindmapPath || null, docPaths, externalPaths,
+  }), [task, project.id, name, prompt, cron, providerId, modelId, thoughtLevel, permissions, native, loomCycleMode, loomId, loomChanged, mindmapPath, docPaths, externalPaths]);
+
+  const canSave = Boolean(name.trim() && prompt.trim() && validCron === cron && !needsNative && (!dws || loomId)
+    && task?.lastRunStatus !== "running");
+
+  const formSignature = useMemo(() => JSON.stringify(buildTaskInput()), [buildTaskInput]);
+  const lastSavedSigRef = useRef<string | null>(null);
+  if (task && lastSavedSigRef.current === null && validCron === cron) {
+    lastSavedSigRef.current = formSignature;
+  }
+  const existingDirty = Boolean(task && lastSavedSigRef.current !== null && formSignature !== lastSavedSigRef.current);
+
+  const persistExistingTask = useCallback(async () => {
+    if (!task || !canSave) return;
+    const input = buildTaskInput();
+    const sig = JSON.stringify(input);
+    if (sig === lastSavedSigRef.current) return;
+    const saved = await window.veloom.schedules.upsert(input);
+    lastSavedSigRef.current = sig;
+    if (mounted.current) {
+      setError("");
+      onSaved(saved, { auto: true });
+    }
+  }, [task, canSave, buildTaskInput, onSaved]);
+
+  const { saving: autoSaving, flushNow: flushExistingSave } = useDebouncedAutoSave({
+    dirty: existingDirty,
+    changeKey: formSignature,
+    enabled: Boolean(task && canSave),
+    delayMs: 650,
+    onSave: persistExistingTask,
+    onError: (reason) => {
+      if (mounted.current) setError(reason instanceof Error ? reason.message : String(reason));
+    },
+  });
+
   async function save(event: React.FormEvent) {
     event.preventDefault();
+    if (task) {
+      await flushExistingSave();
+      return;
+    }
     if (savePending.current || !canSave) return;
     savePending.current = true;
     setSaving(true);
     setError("");
     try {
-      const input: ScheduledTaskInput = {
-        id: task?.id, projectId: project.id, name: name.trim(), prompt: prompt.trim(), cron: cron.trim(),
-        enabled: task?.enabled ?? true, providerId, modelId: modelId || null, thoughtLevel: thoughtLevel || null,
-        permissions: { ...permissions, nativeAgent: native && Boolean(permissions.nativeAgent), loomWrites: Boolean(!loomCycleMode && loomId && permissions.loomWrites) },
-        loomId: loomCycleMode ? null : (task?.loom && !task.loom.cycleMode && !loomChanged ? undefined : loomId || null),
-        loomCycleMode: loomCycleMode || null,
-        mindmapPath: mindmapPath || null, docPaths, externalPaths,
-      };
-      const saved = await window.veloom.schedules.upsert(input);
+      const saved = await window.veloom.schedules.upsert(buildTaskInput());
       onSaved(saved);
     } catch (reason) {
       if (mounted.current) setError(reason instanceof Error ? reason.message : String(reason));
@@ -207,8 +247,6 @@ export function ScheduleTaskEditor({
     }
   }
 
-  const canSave = Boolean(name.trim() && prompt.trim() && validCron === cron && !needsNative && (!dws || loomId)
-    && task?.lastRunStatus !== "running");
   const dwsSummary = dws && `钉钉账号 ${dws.profile} 的待办与听记摘要${dws.groupId ? `、群聊 ${dws.groupId} 的消息` : ""}，交给所选模型整理并写入「${loomName || "请选择脉络"}」。`;
 
   return (
@@ -346,8 +384,28 @@ export function ScheduleTaskEditor({
         {error && <p className="schedule-error" role="alert">{error}</p>}
         {task?.lastRunStatus === "running" && <p className="schedule-feedback">本次运行结束后即可保存修改。</p>}
         <div className="schedule-footer-actions">
-          <button type="button" className="btn-ghost" disabled={saving} onClick={onCancel}>取消</button>
-          <button type="submit" className="btn-primary" disabled={saving || !canSave}>{saving ? "保存中…" : task ? "保存修改" : "创建任务"}</button>
+          {task ? (
+            <>
+              <span className="schedule-feedback" style={{ marginInlineEnd: "auto", color: "var(--vl-muted)" }}>
+                {autoSaving ? "保存中…" : existingDirty ? "待自动保存…" : "修改已自动保存"}
+              </span>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => {
+                  void flushExistingSave();
+                  onCancel();
+                }}
+              >
+                完成
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="btn-ghost" disabled={saving} onClick={onCancel}>取消</button>
+              <button type="submit" className="btn-primary" disabled={saving || !canSave}>{saving ? "保存中…" : "创建任务"}</button>
+            </>
+          )}
         </div>
       </footer>
     </form>

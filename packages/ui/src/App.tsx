@@ -13,6 +13,7 @@ import {
 import type { LoomActionItem, ProviderId } from "../../shared/src/Types.js";
 import { AuthAlertPill } from "./components/AuthAlertPill.js";
 import { Composer } from "./components/Composer.js";
+import { FloatingToastViewport } from "./components/FloatingToast.js";
 import { LoomSidebarV2, LoomWorkbenchV2View } from "./components/LoomWorkbenchV2View.js";
 import { PluginsSidebar } from "./components/PluginsSidebar.js";
 import { collectDirectorySkills } from "./components/PluginsSkillsDirectory.js";
@@ -770,7 +771,6 @@ export function App() {
                   <div className="empty-state hero">
                     <h2>今天想推进什么？</h2>
                   </div>
-                  {sessionToast && <div className="draft-feedback">{sessionToast}</div>}
                   {errorText && <div className="error-banner">{errorText}</div>}
                   <AuthAlertPill
                     refreshSignal={loom.loom2RefreshSignal}
@@ -880,6 +880,7 @@ export function App() {
       </section>
 
       <AppModalsHost app={app} />
+      <FloatingToastViewport scope="app" />
     </div>
   );
 }

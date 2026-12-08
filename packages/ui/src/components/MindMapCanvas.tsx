@@ -8,6 +8,7 @@ import {
 } from "../../../shared/src/Mindmap.js";
 import { frameBounds, pathMidpoint } from "./mindmap/Layout.js";
 import { DocumentAiStatusCapsule } from "./DocumentAiStatusCapsule.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import { InlineAiRewritePopover } from "./InlineAiRewritePopover.js";
 import {
   CanvasApiContext,
@@ -69,7 +70,19 @@ function MindMapInner({
   const [dialogValue, setDialogValue] = useState("");
   const [dialogError, setDialogError] = useState("");
   const [analysisScope, setAnalysisScope] = useState<"map" | "branch">("map");
-  const [notice, setNotice] = useState<string | null>(null);
+  const toast = useFloatingToast();
+  const notice: string | null = null;
+  const setNotice = useCallback(
+    (msg: string | null) => {
+      if (!msg) return;
+      if (msg.includes("失败") || msg.includes("错误") || msg.includes("请选择")) {
+        toast.error(msg);
+      } else {
+        toast.show(msg);
+      }
+    },
+    [toast]
+  );
   const [showMiniMap, setShowMiniMap] = useState(!compact);
   const [followSubmenu, setFollowSubmenu] = useState<FollowSubmenuKind>(null);
 
@@ -235,12 +248,6 @@ function MindMapInner({
     setFollowSubmenu(null);
   }, [selected, editing]);
 
-  useEffect(() => {
-    if (!notice) return;
-    const t = window.setTimeout(() => setNotice(null), 3200);
-    return () => window.clearTimeout(t);
-  }, [notice]);
-
   // Close menus on outside click (allow clicks inside dropdown menu items to fire!)
   useEffect(() => {
     if (!openMenu) return;
@@ -341,6 +348,7 @@ function MindMapInner({
         onBrowseAiChanges={ai.browseAiChanges}
         onExitEditMode={() => {
           finishTyping();
+          void saveNow();
           setMode(null);
           setRelation(null);
           setNoteId(null);
@@ -380,18 +388,12 @@ function MindMapInner({
       />
 
       <MindMapRecoveryAndModeBanners
-        hasRecoveryCandidate={Boolean(recovery.candidate)}
-        recoveryError={Boolean(recovery.error)}
+        hasRecoveryCandidate={false}
+        recoveryError={false}
         mode={mode}
         selectedCount={selected.length}
-        onRestoreRecovery={() => {
-          if (!recovery.candidate) return;
-          const restored = parseMindMapJson(recovery.candidate.content, fileName);
-          remember(restored);
-          setSelected([restored.rootId]);
-          setEditMode("edit");
-        }}
-        onForgetRecovery={() => recovery.candidate && recovery.forget(recovery.candidate.content)}
+        onRestoreRecovery={() => {}}
+        onForgetRecovery={() => {}}
         onAddFrameForSelected={() => addFrameForIds(selected)}
         onCancelMode={() => setMode(null)}
       />

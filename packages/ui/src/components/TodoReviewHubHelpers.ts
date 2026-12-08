@@ -5,11 +5,46 @@ import type {
   LoomExecutionPlanCategory,
   LoomExecutionPlanDeliverable,
   LoomExecutionPlanSpec,
+  ProjectRecord,
+  ProviderId,
+  ProviderInfo,
 } from "../../../shared/src/Types.js";
 
 export type TodoFilterTab = "open" | "snoozed" | "closed" | "all";
 
 export type TodoSidebarCategory = "open" | "work" | "personal" | "snoozed" | "closed";
+
+export interface TodoReviewHubViewProps {
+  project: ProjectRecord | null;
+  actions: LoomActionItem[];
+  action: LoomActionItem | null;
+  activeCategory: TodoSidebarCategory;
+  searchQuery: string;
+  createSignal?: number;
+  loading?: boolean;
+  providers: ProviderInfo[];
+  defaultProviderId: ProviderId | null;
+  runningCycle: boolean;
+  cycleFeedback?: { tone: "info" | "error"; text: string } | null;
+  onClearCycleFeedback?: () => void;
+  onSearchQueryChange: (query: string) => void;
+  onBackToList: () => void;
+  onCreatingChange?: (creating: boolean) => void;
+  onPickProject: () => void;
+  onRefresh: () => Promise<void>;
+  onRunFastCycle: () => Promise<void>;
+  onSelectAction: (actionId: string) => void;
+  onTodoCreated?: (action: LoomActionItem) => void;
+  onInspectStarMap: (actionId: string) => void;
+  onOpenLoomDoc: (docId: string, anchorId?: string | null) => void;
+  onOpenLoomPanorama: () => void;
+  onOpenSpaceFile: (relOrAbsPath: string) => void;
+  onApproveAndRunPlan: (actionId: string, providerId?: ProviderId) => Promise<void>;
+  onOpenPlanQuickPanel: (sessionId: string, pinned?: boolean) => void;
+  onStageDraftToRevision: (actionId: string) => Promise<void>;
+  onOpenQuickChatPrompt: (prompt: string) => void;
+  onDelegateTodoToQuickAi?: (action: LoomActionItem) => void;
+}
 
 export const TODO_CATEGORY_LABEL: Record<TodoSidebarCategory, string> = {
   open: "待处理",

@@ -186,13 +186,12 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
   const primaryButton = editing ? (
     <button
       type="button"
-      className="vl-capsule-pill vl-capsule-primary"
-      title="保存 (Cmd+S)"
-      disabled={!dirty || saving}
-      onClick={onSaveNow}
+      className="vl-capsule-pill vl-capsule-neutral"
+      title="完成编辑并返回阅读（内容已自动保存）"
+      onClick={onExitEditMode}
     >
-      <Save size={14} />
-      <span>{saving ? "保存中…" : "保存"}</span>
+      <Check size={14} />
+      <span>{saving ? "保存中…" : "完成"}</span>
     </button>
   ) : (
     <button
@@ -234,7 +233,6 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
         <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={fileName}>
           <GitFork size={14} />
           <strong>{fileName}</strong>
-          {dirty && <span className="dp-dirty-dot" title="有未保存修改">●</span>}
         </span>
       </div>
       {editing && (

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { pushFloatingToast } from "../components/FloatingToast.js";
 import type {
   CanvasDraftRecord,
   ConversationOrganization,
@@ -51,7 +52,11 @@ export function useAppState() {
   const [searchQuery, setSearchQuery] = useState("");
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<MessageRecord[]>([]);
-  const [sessionToast, setSessionToast] = useState<string | null>(null);
+  const sessionToast: string | null = null;
+  const setSessionToast = useCallback<React.Dispatch<React.SetStateAction<string | null>>>((next) => {
+    const resolved = typeof next === "function" ? next(null) : next;
+    if (resolved) pushFloatingToast(resolved);
+  }, []);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [messageTarget, setMessageTarget] = useState<{ sessionId: string; id: string; query: string } | null>(null);
   const [drafts, setDrafts] = useState<CanvasDraftRecord[]>([]);
@@ -121,10 +126,7 @@ export function useAppState() {
   const currentProviderConfig = providerConfigs[currentProviderId] ?? null;
 
   const flashSessionToast = useCallback((msg: string) => {
-    setSessionToast(msg);
-    window.setTimeout(() => {
-      setSessionToast((cur) => (cur === msg ? null : cur));
-    }, 3000);
+    pushFloatingToast(msg);
   }, []);
 
   const refreshDrafts = useCallback(async () => {

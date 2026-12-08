@@ -28,6 +28,8 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import {
   bracketMatching,
   foldGutter,
@@ -124,9 +126,11 @@ export function CodeFileEditor({
   const [jsonFilter, setJsonFilter] = useState("");
   const [jsonOpenDepth, setJsonOpenDepth] = useState(2);
   const [copiedJsonPath, setCopiedJsonPath] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const toast = useFloatingToast();
 
   const dirty = draft !== value;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const hostRef = useRef<HTMLDivElement>(null);
   const bodyHostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -137,10 +141,12 @@ export function CodeFileEditor({
 
   const langInfo = useMemo(() => resolveLanguageExtension(ext, fileName), [ext, fileName]);
 
-  const flashToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2000);
-  }, []);
+  const flashToast = useCallback(
+    (msg: string) => {
+      toast.show(msg);
+    },
+    [toast]
+  );
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -161,19 +167,22 @@ export function CodeFileEditor({
     }
   }, [value, dirty]);
 
-  const handleSave = useCallback(async () => {
-    if (!dirty || saving) return;
-    setSaving(true);
-    try {
-      await onSave(draft);
-      lastExternalValue.current = draft;
-      flashToast("已保存");
-    } catch (err) {
-      flashToast(err instanceof Error ? err.message : "保存失败");
-    } finally {
-      setSaving(false);
-    }
-  }, [dirty, saving, onSave, draft, flashToast]);
+  const persistCode = useCallback(async () => {
+    const contentToSave = draftRef.current;
+    if (contentToSave === lastExternalValue.current) return;
+    await onSave(contentToSave);
+    lastExternalValue.current = contentToSave;
+  }, [onSave]);
+
+  const { saving: autoSaving, flushNow: handleSave } = useDebouncedAutoSave({
+    dirty,
+    changeKey: draft,
+    delayMs: 650,
+    onSave: persistCode,
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : "保存失败");
+    },
+  });
 
   const saveRef = useRef(handleSave);
   saveRef.current = handleSave;
@@ -497,13 +506,15 @@ export function CodeFileEditor({
   const primaryButton = editing ? (
     <button
       type="button"
-      className="vl-capsule-pill vl-capsule-primary"
-      disabled={!dirty || saving}
-      title="保存 (Cmd+S)"
-      onClick={() => void handleSave()}
+      className="vl-capsule-pill vl-capsule-neutral"
+      title="完成编辑并返回阅读（内容已自动保存）"
+      onClick={() => {
+        if (dirty) void handleSave();
+        setEditing(false);
+      }}
     >
-      <Save size={14} />
-      <span>{saving ? "保存中…" : "保存"}</span>
+      <Check size={14} />
+      <span>{autoSaving ? "保存中…" : "完成"}</span>
     </button>
   ) : (
     <button
@@ -530,7 +541,10 @@ export function CodeFileEditor({
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               title="退出编辑"
               aria-label="退出编辑"
-              onClick={() => setEditing(false)}
+              onClick={() => {
+                if (dirty) void handleSave();
+                setEditing(false);
+              }}
             >
               <ArrowLeft size={15} />
             </button>
@@ -548,7 +562,6 @@ export function CodeFileEditor({
           <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={filePath || relativePath}>
             <FileCode2 size={14} />
             <strong>{fileName}</strong>
-            {dirty && <span className="dp-dirty-dot" title="有未保存修改">●</span>}
           </span>
         </div>
 
@@ -561,8 +574,6 @@ export function CodeFileEditor({
           />
         </div>
       </header>
-
-      {toast && <div className="draft-feedback">{toast}</div>}
 
       {aiDrafts.length > 0 && (
         <RevisionReviewLayer
@@ -669,7 +680,9 @@ export function CodeFileEditor({
         <span>
           {langInfo.label} · {lineCount} 行 · {draft.length} 字符
         </span>
-        <span>{dirty ? "未保存修改" : editing ? "编辑模式" : "只读预览"}</span>
+        <span>
+          {autoSaving ? "保存中…" : dirty ? "待自动保存…" : editing ? "已自动保存" : "只读预览"}
+        </span>
       </div>
     </div>
   );

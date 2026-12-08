@@ -215,15 +215,17 @@ export function TodoReviewHubDraftCard({
 
         {!isClosed && (
           <div className="lv2-action-group">
-            <button
-              type="button"
-              className="lv2-btn"
-              disabled={busy || action.status === "issued" || action.status === "unknown" || (mail && !mail.selectedId) || (!draftDirty && Boolean(action.approvalHash) && !action.staleNeedsRefresh)}
-              onClick={onSaveDraft}
-            >
-              <Save size={14} />
-              {action.staleNeedsRefresh || !action.approvalHash ? "确认终稿并锁定授权" : "暂存修改"}
-            </button>
+            {(action.staleNeedsRefresh || !action.approvalHash) && (
+              <button
+                type="button"
+                className="lv2-btn"
+                disabled={busy || action.status === "issued" || action.status === "unknown" || (mail && !mail.selectedId)}
+                onClick={onSaveDraft}
+              >
+                <Save size={14} />
+                确认终稿并锁定授权
+              </button>
+            )}
 
             {action.dispatchPreview && action.dispatchPreview.adapterKind !== "manual_copy" && (
               <button
@@ -231,17 +233,12 @@ export function TodoReviewHubDraftCard({
                 className="lv2-btn accent"
                 disabled={
                   busy ||
-                  draftDirty ||
                   (mail && !mail.selectedId) ||
-                  !action.approvalHash ||
-                  action.staleNeedsRefresh ||
                   action.status === "unknown"
                 }
                 title={
                   draftDirty
-                    ? "请先暂存修改以刷新授权校验摘要"
-                    : !action.approvalHash || action.staleNeedsRefresh
-                    ? "请先点击「确认终稿并锁定授权」"
+                    ? "草稿修改自动保存中，点击将先落盘再授权执行"
                     : undefined
                 }
                 onClick={onAuthorizeDispatch}

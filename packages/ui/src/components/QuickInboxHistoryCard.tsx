@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { CalendarDays, ExternalLink, FolderInput, Inbox } from "lucide-react";
 import type { QuickInboxDayDetail, QuickInboxDaySummary } from "../../../shared/src/Types.js";
+import { useFloatingToast } from "./FloatingToast.js";
 
 interface QuickInboxHistoryCardProps {
   projectId: string;
@@ -11,8 +12,8 @@ export function QuickInboxHistoryCard({ projectId, refreshSignal = 0 }: QuickInb
   const [days, setDays] = useState<QuickInboxDaySummary[]>([]);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [detail, setDetail] = useState<QuickInboxDayDetail | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const toast = useFloatingToast();
 
   useEffect(() => {
     let active = true;
@@ -52,10 +53,13 @@ export function QuickInboxHistoryCard({ projectId, refreshSignal = 0 }: QuickInb
 
   async function handlePromote(date: string) {
     setBusy(true);
-    setNotice(null);
     try {
       const res = await window.veloom.quickInbox.promoteDayToProject(projectId, date);
-      setNotice(res.ok && res.relativePath ? `已转存到当前工作区：${res.relativePath}` : res.error || "转存失败");
+      if (res.ok && res.relativePath) {
+        toast.success(`已转存到当前工作区：${res.relativePath}`);
+      } else {
+        toast.error(res.error || "转存失败");
+      }
     } finally {
       setBusy(false);
     }
@@ -75,8 +79,6 @@ export function QuickInboxHistoryCard({ projectId, refreshSignal = 0 }: QuickInb
         </button>
       </header>
       <div className="vl-settings-list" style={{ padding: 12 }}>
-        {notice && <div className="lv2-notice" style={{ marginBottom: 8 }}>{notice}</div>}
-
         {days.length === 0 ? (
           <p style={{ margin: 0, fontSize: 12.5, color: "var(--vl-muted)" }}>
             暂无本地收集记录。随时按下 ⌥Space 唤起独立悬浮窗，丢入想法、截图或本地文件后，原件按天留存在本机，后台静默按脉络规则整理。

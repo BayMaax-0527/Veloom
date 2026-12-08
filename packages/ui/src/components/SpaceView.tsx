@@ -11,9 +11,11 @@ import type {
   SpreadsheetPreviewData,
   SearchLocation,
 } from "../../../shared/src/Types.js";
+import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { canReviewDraftFile } from "./EditorDrafts.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import type { FileMenuAnchor } from "./FileActionMenu.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
@@ -128,7 +130,27 @@ export function SpaceView({
   const [createName, setCreateName] = useState("");
   const [renameTarget, setRenameTarget] = useState<FileEntry | null>(null);
   const [renameValue, setRenameValue] = useState("");
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const toast = useFloatingToast();
+  const revisionRef = useRef<string | undefined>(undefined);
+  const lastSelfSaveAtRef = useRef<number>(0);
+
+  const setStatusMessage = useCallback(
+    (msg: string | null) => {
+      if (!msg) {
+        setModalError(null);
+        return;
+      }
+      if (msg.includes("失败") || msg.includes("冲突") || msg.includes("错误")) {
+        setModalError(msg);
+        toast.error(msg);
+      } else {
+        setModalError(null);
+        toast.show(msg);
+      }
+    },
+    [toast]
+  );
 
   const projectRoot = project?.path ?? null;
   const previousProject = useRef(projectRoot);
@@ -204,17 +226,8 @@ export function SpaceView({
 
   const returnToDirectory = useCallback(
     async (target?: string): Promise<boolean> => {
-      if (
-        openFile &&
-        editorDirty &&
-        !(await confirmAction({
-          title: `放弃对「${openFile.name}」的修改？`,
-          description: "当前文件有尚未保存的更改，返回列表后会丢失这些修改。",
-          confirmLabel: "放弃并返回",
-          tone: "danger",
-        }))
-      ) {
-        return false;
+      if (openFile && editorDirty) {
+        await flushAllAutoSaves();
       }
       readSequence.current++;
       selectedAnchor.current = null;
@@ -346,19 +359,8 @@ export function SpaceView({
       if (!projectRoot) return;
       if (entry.isDirectory) return returnToDirectory(entry.path);
       if (openFile?.path === entry.path && !forceReload) return true;
-      if (
-        !forceReload &&
-        openFile &&
-        openFile.path !== entry.path &&
-        editorDirty &&
-        !(await confirmAction({
-          title: `放弃对「${openFile.name}」的修改？`,
-          description: "当前文件有尚未保存的更改，切换文件后会丢失这些修改。",
-          confirmLabel: "放弃并切换",
-          tone: "danger",
-        }))
-      ) {
-        return "cancelled";
+      if (!forceReload && openFile && openFile.path !== entry.path && editorDirty) {
+        await flushAllAutoSaves();
       }
 
       const sequence = ++readSequence.current;
@@ -382,7 +384,9 @@ export function SpaceView({
         setOpenFile(entry);
         setMediaZoom(1);
         setFileContent(snapshot?.content ?? "");
-        setRevision(snapshot?.revision ?? "");
+        const nextRev = snapshot?.revision ?? "";
+        revisionRef.current = nextRev;
+        setRevision(nextRev);
         setSpreadsheetData(nextSpreadsheet);
         setOfficeData(nextOffice);
         setInitialEditorMode(mode);
@@ -458,12 +462,14 @@ export function SpaceView({
   useEffect(() => {
     if (!fileChangedSignal || !openFile || !projectRoot) return;
     if (fileChangedSignal.filePath !== openFile.path) return;
+    // Ignore file-watcher echo caused by our own auto-save
+    if (Date.now() - lastSelfSaveAtRef.current < 1600) return;
     if (editorDirty) {
       setExternalConflict(true);
       return;
     }
     void openEntry(openFile, initialEditorMode, true).then((loaded) => {
-      if (loaded) setStatusMessage("磁盘文件已由外部更新，已自动刷新内容");
+      if (loaded) toast.info("已同步外部文件更新");
     });
   }, [fileChangedSignal?.seq]);
 
@@ -492,10 +498,7 @@ export function SpaceView({
       ext: dot >= 0 ? name.slice(dot).toLowerCase() : "",
     }).then((result) => {
       if (handledFileRequest.current !== requestedFilePath) return;
-      if (result === "cancelled" && openFile) {
-        onNavigationCancelled?.();
-        onLocationChange?.(openFile.relativePath, false);
-      } else if (result === true) previousCategory.current = category;
+      if (result === true) previousCategory.current = category;
       onConsumeRequestedFile?.();
     });
   }, [
@@ -738,7 +741,7 @@ export function SpaceView({
         officeData={officeData}
         mediaZoom={mediaZoom}
         externalConflict={externalConflict}
-        statusMessage={statusMessage}
+        statusMessage={modalError}
         fileDrafts={fileDrafts}
         loomEnabled={loomEnabled}
         inlineAiStatus={inlineAiStatusByFile?.[openFile.path] ?? null}
@@ -752,10 +755,14 @@ export function SpaceView({
         onDismissConflict={() => setExternalConflict(false)}
         onChangeMediaZoom={setMediaZoom}
         onUpdateSavedContent={(nextContent, nextRevision, message) => {
-          if (nextRevision !== undefined) setRevision(nextRevision);
+          lastSelfSaveAtRef.current = Date.now();
+          if (nextRevision !== undefined) {
+            revisionRef.current = nextRevision;
+            setRevision(nextRevision);
+          }
           setFileContent(nextContent);
           setExternalConflict(false);
-          setStatusMessage(message);
+          if (message) setStatusMessage(message);
         }}
         onStatusMessage={setStatusMessage}
         onDirtyChange={setEditorDirty}
@@ -792,7 +799,7 @@ export function SpaceView({
         showHidden={showHidden}
         selectionMode={selectionMode}
         selectedPaths={selectedPaths}
-        statusMessage={statusMessage}
+        statusMessage={modalError}
         loomEnabled={loomEnabled}
         contextMenu={contextMenu}
         moveTargets={moveTargets}

@@ -1,17 +1,16 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Plus } from "lucide-react";
-import { canDispatchMail, isNativeMailPreview, type MailAccountConfig } from "../../../shared/src/OfficeConnectorTypes.js";
+import { isNativeMailPreview } from "../../../shared/src/OfficeConnectorTypes.js";
 import {
   GLOBAL_LOOM_ID,
-  type LoomActionItem,
   type LoomDispatchAuditRecord,
   type LoomDomainScope,
   type LoomExecutionPlanCategory,
   type LoomExecutionPlanDeliverable,
-  type ProjectRecord,
   type ProviderId,
-  type ProviderInfo,
 } from "../../../shared/src/Types.js";
+import { useFloatingToast } from "./FloatingToast.js";
+import { useTodoAutoSave, useTodoMailAccounts } from "./UseTodoAutoSave.js";
 import { TodoCatalogList } from "./TodoCatalogList.js";
 import { TodoDetailToolbar } from "./TodoDetailToolbar.js";
 import { TodoReviewHubDraftCard } from "./TodoReviewHubDraftCard.js";
@@ -23,7 +22,7 @@ import {
   isActionSnoozed,
   isOpenStatus,
   isUserOrigin,
-  type TodoSidebarCategory,
+  type TodoReviewHubViewProps,
 } from "./TodoReviewHubHelpers.js";
 import {
   TodoActionBriefAndAlerts,
@@ -35,7 +34,7 @@ import {
 import { TodoReviewHubPlanCard } from "./TodoReviewHubPlanCard.js";
 import { TodoUserDetailEditor } from "./TodoUserDetailEditor.js";
 
-export type { TodoFilterTab, TodoSidebarCategory } from "./TodoReviewHubHelpers.js";
+export type { TodoFilterTab, TodoReviewHubViewProps, TodoSidebarCategory } from "./TodoReviewHubHelpers.js";
 export { TodoSidebar, type TodoDomainFilter, type TodoSidebarProps } from "./TodoSidebar.js";
 
 const TODO_WORKFLOW_LABELS = {
@@ -48,42 +47,6 @@ const TODO_WORKFLOW_LABELS = {
   acceptPlanWithDraft: "验收通过并生成通知草稿",
   approveAndRunPlan: "批准并后台执行",
 } as const;
-
-// ---------------------------------------------------------------------------
-// Main Foreground Review Hub (rendered in .vl-main when navTab === "todo")
-// ---------------------------------------------------------------------------
-
-export interface TodoReviewHubViewProps {
-  project: ProjectRecord | null;
-  actions: LoomActionItem[];
-  action: LoomActionItem | null;
-  activeCategory: TodoSidebarCategory;
-  searchQuery: string;
-  createSignal?: number;
-  loading?: boolean;
-  providers: ProviderInfo[];
-  defaultProviderId: ProviderId | null;
-  runningCycle: boolean;
-  cycleFeedback?: { tone: "info" | "error"; text: string } | null;
-  onClearCycleFeedback?: () => void;
-  onSearchQueryChange: (query: string) => void;
-  onBackToList: () => void;
-  onCreatingChange?: (creating: boolean) => void;
-  onPickProject: () => void;
-  onRefresh: () => Promise<void>;
-  onRunFastCycle: () => Promise<void>;
-  onSelectAction: (actionId: string) => void;
-  onTodoCreated?: (action: LoomActionItem) => void;
-  onInspectStarMap: (actionId: string) => void;
-  onOpenLoomDoc: (docId: string, anchorId?: string | null) => void;
-  onOpenLoomPanorama: () => void;
-  onOpenSpaceFile: (relOrAbsPath: string) => void;
-  onApproveAndRunPlan: (actionId: string, providerId?: ProviderId) => Promise<void>;
-  onOpenPlanQuickPanel: (sessionId: string, pinned?: boolean) => void;
-  onStageDraftToRevision: (actionId: string) => Promise<void>;
-  onOpenQuickChatPrompt: (prompt: string) => void;
-  onDelegateTodoToQuickAi?: (action: LoomActionItem) => void;
-}
 
 export function TodoReviewHubView({
   project,
@@ -118,7 +81,26 @@ export function TodoReviewHubView({
 }: TodoReviewHubViewProps) {
   const [busy, setBusy] = useState(false);
   const [creatingTodo, setCreatingTodo] = useState(false);
-  const [notice, setNotice] = useState<TodoNoticeState | null>(null);
+  const toast = useFloatingToast();
+  const notice: TodoNoticeState | null = null;
+  const setNotice = useCallback(
+    (next: TodoNoticeState | null) => {
+      if (!next?.text) return;
+      const actionBtn =
+        next.spaceFilePath && onOpenSpaceFile
+          ? { label: "在空间打开预览", onClick: () => onOpenSpaceFile(next.spaceFilePath!) }
+          : next.actionLinkId && onSelectAction
+            ? { label: "去查看通知草稿", onClick: () => onSelectAction(next.actionLinkId!) }
+            : next.docLink
+              ? {
+                  label: "打开相关脉络文档",
+                  onClick: () => onOpenLoomDoc(next.docLink!.docId, next.docLink!.anchorId),
+                }
+              : undefined;
+      toast.show(next.text, { action: actionBtn });
+    },
+    [toast, onOpenSpaceFile, onSelectAction, onOpenLoomDoc]
+  );
   const [error, setError] = useState<string | null>(null);
 
   // Decision inputs
@@ -129,28 +111,17 @@ export function TodoReviewHubView({
   // Draft inputs
   const [draftBuffer, setDraftBuffer] = useState<string>("");
   const [draftDirty, setDraftDirty] = useState(false);
-  const [mailAccounts, setMailAccounts] = useState<MailAccountConfig[]>([]);
-  const [mailAccountId, setMailAccountId] = useState("");
   const isMailDraft = action?.actionKind === "draft" && isNativeMailPreview(action.dispatchPreview);
   const reviewedMailId = action?.dispatchPreview?.payload.accountId;
   const reviewedSender = action?.dispatchPreview?.payload.from;
-  useEffect(() => {
-    let active = true;
-    setMailAccounts([]);
-    setMailAccountId("");
-    if (isMailDraft) {
-      void window.veloom.extensions.listMailAccounts().then((accounts) => {
-        if (!active) return;
-        const available = accounts.filter(canDispatchMail);
-        setMailAccounts(available);
-        const saved = available.find((a) => a.id === reviewedMailId && a.email === reviewedSender);
-        setMailAccountId(saved?.id ?? "");
-      }).catch((reason: unknown) => {
-        if (active) setError(reason instanceof Error ? reason.message : "读取发件账号失败");
-      });
-    }
-    return () => { active = false; };
-  }, [isMailDraft, action?.actionId, action?.updatedAt, reviewedMailId, reviewedSender]);
+  const { mailAccounts, mailAccountId, setMailAccountId } = useTodoMailAccounts(
+    isMailDraft,
+    action?.actionId,
+    action?.updatedAt,
+    reviewedMailId,
+    reviewedSender,
+    setError
+  );
 
   // Execution Plan inputs
   const [planCategory, setPlanCategory] = useState<LoomExecutionPlanCategory>("document");
@@ -181,6 +152,60 @@ export function TodoReviewHubView({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const readyProviders = useMemo(() => providers.filter((p) => p.ready), [providers]);
+  const targetProjectId = project?.id ?? GLOBAL_LOOM_ID;
+  const isClosed = action ? !isOpenStatus(action.status) : false;
+  const selectedSender = mailAccounts.find((a) => a.id === mailAccountId);
+  const senderChanged = Boolean(
+    isMailDraft && (mailAccountId !== reviewedMailId || selectedSender?.email !== reviewedSender)
+  );
+  const isUserCreated = action ? isUserOrigin(action) : false;
+  const isUserEditableTodo = Boolean(action && isUserCreated && action.actionKind === "todo");
+  const initialDueDate = action?.dueAt ? action.dueAt.slice(0, 10) : "";
+  const initialNotes = action ? extractUserTodoNotes(action) : "";
+  const userEditDirty = Boolean(
+    action &&
+      isUserEditableTodo &&
+      (editTitle.trim() !== action.title.trim() ||
+        editDomain !== (action.domainScope === "personal" ? "personal" : "work") ||
+        editDueDate !== initialDueDate ||
+        editNotes.trim() !== initialNotes.trim())
+  );
+
+  const autoSave = useTodoAutoSave({
+    targetProjectId,
+    action,
+    isClosed,
+    isUserEditableTodo,
+    userEditDirty,
+    editTitle,
+    editDomain,
+    editDueDate,
+    editNotes,
+    isDraftAction: action?.actionKind === "draft",
+    draftDirty,
+    senderChanged,
+    draftBuffer,
+    isMailDraft,
+    mailAccountId,
+    onClearDraftDirty: () => setDraftDirty(false),
+    isPlanAction: action?.actionKind === "plan",
+    planDirty,
+    planChangeKey: `${planCategory}|${planSummary}|${JSON.stringify(planDeliverables)}|${planStepsText}|${planAcceptanceText}`,
+    buildPlanSpec: () =>
+      action
+        ? buildEditedPlanSpec({
+            action,
+            planCategory,
+            planSummary,
+            planDeliverables,
+            planStepsText,
+            planAcceptanceText,
+          })
+        : null,
+    onClearPlanDirty: () => setPlanDirty(false),
+    onRefresh,
+    onError: (msg) => toast.error(msg),
+  });
 
   useEffect(() => {
     setError(null);
@@ -194,6 +219,7 @@ export function TodoReviewHubView({
     setUnknownAttempt(null);
 
     if (!action) {
+      autoSave.selfSavedActionIdRef.current = null;
       setEditTitle("");
       setEditDomain("work");
       setEditDueDate("");
@@ -208,6 +234,12 @@ export function TodoReviewHubView({
       setPlanStepsText("");
       setPlanAcceptanceText("");
       setPlanDirty(false);
+      return;
+    }
+
+    // Avoid overwriting in-progress keystrokes when our own debounced auto-save updates `action.updatedAt`
+    if (autoSave.selfSavedActionIdRef.current === action.actionId) {
+      autoSave.selfSavedActionIdRef.current = null;
       return;
     }
 
@@ -266,7 +298,6 @@ export function TodoReviewHubView({
     onCreatingChange?.(creatingTodo);
   }, [creatingTodo, onCreatingChange]);
 
-  const targetProjectId = project?.id ?? GLOBAL_LOOM_ID;
   const defaultCreateDomain: LoomDomainScope =
     activeCategory === "personal" ? "personal" : "work";
 
@@ -275,13 +306,7 @@ export function TodoReviewHubView({
       <div className="lv2-page">
         <div className="vl-catalog-toolbar" role="toolbar" aria-label="新建待办">
           <div className="vl-catalog-start">
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title="返回待办列表"
-              aria-label="返回待办列表"
-              onClick={() => setCreatingTodo(false)}
-            >
+            <button type="button" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon" title="返回待办列表" aria-label="返回待办列表" onClick={() => setCreatingTodo(false)}>
               <ArrowLeft size={15} />
             </button>
             <div className="vl-capsule-pill vl-capsule-identity">
@@ -313,7 +338,7 @@ export function TodoReviewHubView({
         loading={loading}
         runningCycle={runningCycle}
         cycleFeedback={cycleFeedback}
-        noticeText={notice?.text ?? null}
+        noticeText={null}
         onClearCycleFeedback={onClearCycleFeedback}
         onClearNotice={() => setNotice(null)}
         onSearchQueryChange={onSearchQueryChange}
@@ -336,10 +361,6 @@ export function TodoReviewHubView({
       />
     );
   }
-
-  const isClosed = !isOpenStatus(action.status);
-  const selectedSender = mailAccounts.find((a) => a.id === mailAccountId);
-  const senderChanged = isMailDraft && (mailAccountId !== reviewedMailId || selectedSender?.email !== reviewedSender);
 
   const runAction = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -381,7 +402,7 @@ export function TodoReviewHubView({
     void runAction(async () => {
       await window.veloom.loom2.saveDraftEdit(targetProjectId, action.actionId, draftBuffer, isMailDraft ? mailAccountId : undefined);
       setDraftDirty(false);
-      setNotice({ text: "草稿修改已暂存，授权校验摘要已刷新（暂存不修改脉络规则，也不会外发）。" });
+      setNotice({ text: "已确认终稿并锁定授权校验摘要。" });
     });
   };
 
@@ -402,23 +423,30 @@ export function TodoReviewHubView({
   };
 
   const handleAuthorizeDispatch = () => {
-    if (!action.approvalHash) {
-      setError("当前授权校验摘要已失效，请先点击「保存终稿并锁定授权」。");
-      return;
-    }
     if (isMailDraft && !selectedSender) {
-      setError("请先选择可用的发件账号，再点击「暂存终稿」以锁定发件身份后授权执行。");
-      return;
-    }
-    if (draftDirty || senderChanged) {
-      setError("你刚刚编辑了草稿或切换了发件账号，请先点击「暂存终稿」以锁定最新内容后再授权执行。");
+      setError("请先选择可用的发件账号后再授权执行。");
       return;
     }
     void runAction(async () => {
+      if (draftDirty || senderChanged || !action.approvalHash || action.staleNeedsRefresh) {
+        await window.veloom.loom2.saveDraftEdit(
+          targetProjectId,
+          action.actionId,
+          draftBuffer,
+          isMailDraft ? mailAccountId : undefined
+        );
+        setDraftDirty(false);
+      }
+      const latestHash = action.approvalHash;
+      if (!latestHash) {
+        await onRefresh();
+        setNotice({ text: "终稿已自动保存并刷新授权摘要，请再次点击「授权执行」确认发出。" });
+        return;
+      }
       const res = await window.veloom.loom2.authorizeAndDispatch(
         targetProjectId,
         action.actionId,
-        action.approvalHash!
+        latestHash
       );
       if (res.attempt.status === "dispatched") {
         const diffNote = res.diffFeedback?.changed
@@ -461,33 +489,8 @@ export function TodoReviewHubView({
     });
   };
 
-  const isUserCreated = isUserOrigin(action);
-  const isUserEditableTodo = isUserCreated && action.actionKind === "todo";
-  const initialDueDate = action.dueAt ? action.dueAt.slice(0, 10) : "";
-  const initialNotes = extractUserTodoNotes(action);
-  const userEditDirty =
-    isUserEditableTodo &&
-    (editTitle.trim() !== action.title.trim() ||
-      editDomain !== (action.domainScope === "personal" ? "personal" : "work") ||
-      editDueDate !== initialDueDate ||
-      editNotes.trim() !== initialNotes.trim());
-
   const handleSaveUserTodo = () => {
-    const cleanTitle = editTitle.trim();
-    if (!cleanTitle) {
-      setError("待办标题不能为空。");
-      return;
-    }
-    void runAction(async () => {
-      await window.veloom.loom2.updateManualTodo({
-        actionId: action.actionId,
-        title: cleanTitle,
-        domainScope: editDomain,
-        notes: editNotes.trim(),
-        dueAt: editDueDate ? `${editDueDate}T18:00:00` : null,
-      });
-      setNotice({ text: "待办修改已保存。" });
-    });
+    void autoSave.flushUserTodo();
   };
 
   const handleResetUserTodo = () => {
@@ -593,11 +596,7 @@ export function TodoReviewHubView({
     });
 
   const handleSavePlanEdit = () => {
-    void runAction(async () => {
-      await window.veloom.loom2.savePlanEdit(targetProjectId, action.actionId, getEditedPlanSpec());
-      setPlanDirty(false);
-      setNotice({ text: "执行方案修改已暂存（不会提前触发执行，也不会改动脉络规则）。" });
-    });
+    void autoSave.flushPlan();
   };
 
   const handleApproveAndRunPlan = () => {
@@ -711,11 +710,7 @@ export function TodoReviewHubView({
     void runAction(async () => {
       await window.veloom.loom2.snoozeAction(action.actionId, until);
       await onRefresh();
-      setNotice({
-        text: until
-          ? `已延后处理至 ${formatShortTime(until)}（可在「已延后」筛选中随时查看）。`
-          : "已解除延后，重新回到待处理列表。",
-      });
+      setNotice({ text: until ? `已延后处理至 ${formatShortTime(until)}。` : "已解除延后，重新回到待处理列表。" });
     });
   };
 
@@ -738,7 +733,12 @@ export function TodoReviewHubView({
         onSnooze={handleSnooze}
         onDelegateToQuickAi={onDelegateTodoToQuickAi ? handleDelegateWithLatestContext : undefined}
         onInspectStarMap={() => onInspectStarMap(action.actionId)}
-        onBackToList={onBackToList}
+        onBackToList={() => {
+          void autoSave.flushUserTodo();
+          void autoSave.flushDraft();
+          void autoSave.flushPlan();
+          onBackToList();
+        }}
         onToggleDelete={() => {
           setDeleteConfirmOpen((v) => !v);
           setDismissOpen(false);
@@ -803,6 +803,7 @@ export function TodoReviewHubView({
               dueDate={editDueDate}
               notes={editNotes}
               dirty={userEditDirty}
+              saving={autoSave.savingUserTodo}
               busy={busy}
               isClosed={isClosed}
               onChangeTitle={setEditTitle}

@@ -9,6 +9,7 @@ export interface TodoUserDetailEditorProps {
   dueDate: string;
   notes: string;
   dirty: boolean;
+  saving?: boolean;
   busy: boolean;
   isClosed: boolean;
   onChangeTitle: (value: string) => void;
@@ -24,6 +25,7 @@ export function TodoUserDetailEditor({
   dueDate,
   notes,
   dirty,
+  saving = false,
   busy,
   isClosed,
   onChangeTitle,
@@ -151,10 +153,10 @@ export function TodoUserDetailEditor({
             <CheckCircle2 size={13} />
             该待办已完成归档
           </span>
-        ) : dirty ? (
-          <span className="vl-todo-doc-status is-dirty">有未保存的修改 · 按 ⌘S 或点击顶部「保存」生效</span>
         ) : (
-          <span className="vl-todo-doc-status">直接修改标题、截止日期或说明，按 ⌘S 保存</span>
+          <span className="vl-todo-doc-status">
+            {saving ? "保存中…" : dirty ? "待自动保存…" : "已自动保存"}
+          </span>
         )}
       </div>
     </section>

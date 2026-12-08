@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
+import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import {
   Activity,
   Archive,
@@ -149,25 +150,49 @@ export function SettingsGeneralSection({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [recordingShortcut, onUpdatePreferences, onNotice]);
 
+  const persistProxy = useCallback(
+    async (nextEnabled = proxyEnabled, silent = false) => {
+      setProxyTestMsg(null);
+      const trimmed = proxyUrl.trim();
+      const nextBypass = proxyBypass.trim() || "localhost,127.0.0.1,::1";
+      if (nextEnabled && !trimmed) {
+        if (!silent) {
+          setProxyTestMsg({ ok: false, text: "启用代理前请先填写代理地址（如 http://127.0.0.1:7890）" });
+        }
+        return;
+      }
+      try {
+        await onUpdatePreferences({
+          networkProxy: {
+            enabled: nextEnabled && Boolean(trimmed),
+            url: trimmed,
+            bypass: nextBypass,
+          },
+        });
+        if (!silent) {
+          onNotice?.(nextEnabled && trimmed ? `已启用网络代理：${trimmed}` : "已关闭自定义代理（恢复跟随系统网络）");
+        }
+      } catch (err) {
+        onNotice?.(formatIpcError(err, "保存代理配置失败"));
+      }
+    },
+    [proxyEnabled, proxyUrl, proxyBypass, onUpdatePreferences, onNotice]
+  );
+
+  const proxyDirty =
+    proxyUrl.trim() !== (preferences.networkProxy?.url ?? "").trim() ||
+    (proxyBypass.trim() || "localhost,127.0.0.1,::1") !==
+      (preferences.networkProxy?.bypass ?? "localhost,127.0.0.1,::1");
+
+  const { flushNow: flushProxySave } = useDebouncedAutoSave({
+    dirty: proxyDirty,
+    changeKey: `${proxyEnabled}|${proxyUrl}|${proxyBypass}`,
+    delayMs: 650,
+    onSave: () => persistProxy(proxyEnabled, true),
+  });
+
   async function handleSaveProxy(nextEnabled = proxyEnabled) {
-    setProxyTestMsg(null);
-    const trimmed = proxyUrl.trim();
-    if (nextEnabled && !trimmed) {
-      setProxyTestMsg({ ok: false, text: "启用代理前请先填写代理地址（如 http://127.0.0.1:7890）" });
-      return;
-    }
-    try {
-      await onUpdatePreferences({
-        networkProxy: {
-          enabled: nextEnabled && Boolean(trimmed),
-          url: trimmed,
-          bypass: proxyBypass.trim() || "localhost,127.0.0.1,::1",
-        },
-      });
-      onNotice?.(nextEnabled && trimmed ? `已启用网络代理：${trimmed}` : "已关闭自定义代理（恢复跟随系统网络）");
-    } catch (err) {
-      onNotice?.(formatIpcError(err, "保存代理配置失败"));
-    }
+    await persistProxy(nextEnabled, false);
   }
 
   async function handleTestProxy() {
@@ -497,6 +522,7 @@ export function SettingsGeneralSection({
                 style={{ flex: "1 1 240px" }}
                 value={proxyUrl}
                 onChange={(e) => setProxyUrl(e.target.value)}
+                onBlur={() => void flushProxySave()}
               />
               <button
                 type="button"
@@ -507,13 +533,6 @@ export function SettingsGeneralSection({
                 {testingProxy ? <Loader2 size={12} className="spin" /> : <Activity size={12} />}
                 <span>测试连通</span>
               </button>
-              <button
-                type="button"
-                className="btn-primary btn-sm"
-                onClick={() => void handleSaveProxy(proxyEnabled)}
-              >
-                <span>保存代理</span>
-              </button>
             </div>
             <input
               type="text"
@@ -522,6 +541,7 @@ export function SettingsGeneralSection({
               placeholder="绕过列表（逗号分隔）：localhost,127.0.0.1,::1"
               value={proxyBypass}
               onChange={(e) => setProxyBypass(e.target.value)}
+              onBlur={() => void flushProxySave()}
             />
             {proxyTestMsg && (
               <div

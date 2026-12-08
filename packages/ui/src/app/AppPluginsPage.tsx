@@ -1,5 +1,5 @@
 import React from "react";
-import { confirmAction } from "../components/ConfirmDialog.js";
+import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
 import { PluginsWorkbenchView } from "../components/PluginsWorkbenchView.js";
 import type { AppState } from "./UseAppState.js";
 
@@ -18,15 +18,13 @@ export function AppPluginsPage({ app }: { app: AppState }) {
         activeLoom={loom.activeLoomProfile}
         onPickLoomDir={loom.handlePickLoomDir}
         onRebuildLoomIndex={loom.handleRebuildLoomIndex}
-        confirmDisableLoom={async () =>
-          !loom.loomDirtyRef.current ||
-          confirmAction({
-            title: "停用脉络插件？",
-            description: "当前脉络文档有未保存的修改，停用后会放弃这些更改。",
-            confirmLabel: "停用",
-            tone: "danger",
-          })
-        }
+        confirmDisableLoom={async () => {
+          if (loom.loomDirtyRef.current) {
+            await flushAllAutoSaves();
+            loom.loomDirtyRef.current = false;
+          }
+          return true;
+        }}
         activeView={nav.pluginsNavView}
         onSelectView={nav.openPluginView}
         catalog={ext.marketplace.catalog}

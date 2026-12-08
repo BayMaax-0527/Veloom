@@ -344,16 +344,20 @@ export function LoomWorkbenchV2DocDetail({
             className="lv2-input"
             value={titleInput}
             onChange={(e) => setTitleInput(e.target.value)}
-            placeholder="输入新的文档标题…"
+            onBlur={() => {
+              if (!renameBusy) {
+                void handleSaveTitle({ preventDefault() {} } as React.FormEvent);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setTitleInput(activeDoc.index.title);
+                setRenamingTitle(false);
+              }
+            }}
+            placeholder="输入新的文档标题（回车或失焦自动保存）…"
             autoFocus
           />
-          <button type="submit" className="lv2-btn sm primary" disabled={renameBusy || !titleInput.trim()}>
-            <Check size={13} />
-            保存
-          </button>
-          <button type="button" className="lv2-btn sm" onClick={() => setRenamingTitle(false)}>
-            取消
-          </button>
         </form>
       )}
 

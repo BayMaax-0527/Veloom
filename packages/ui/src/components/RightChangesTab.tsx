@@ -22,6 +22,7 @@ import type {
 } from "../../../shared/src/Types.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { useFloatingToast } from "./FloatingToast.js";
 
 interface RightChangesTabProps {
   projectRoot: string | null;
@@ -152,12 +153,14 @@ export function RightChangesTab({
   const [diffData, setDiffData] = useState<GitDiffResult | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffLayout, setDiffLayout] = useState<"unified" | "split">("unified");
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const toast = useFloatingToast();
 
-  const flash = useCallback((msg: string) => {
-    setFeedback(msg);
-    window.setTimeout(() => setFeedback((cur) => (cur === msg ? null : cur)), 2200);
-  }, []);
+  const flash = useCallback(
+    (msg: string) => {
+      toast.show(msg);
+    },
+    [toast]
+  );
 
   const loadGitStatus = useCallback(async () => {
     if (!projectRoot) {
@@ -415,8 +418,6 @@ export function RightChangesTab({
           <ResponsiveToolbarActions items={toolbarItems} menuLabel="更多变更操作" />
         </div>
       </header>
-
-      {feedback && <div className="draft-feedback">{feedback}</div>}
 
       <div className="dp-body vl-changes-body">
         {subTab === "drafts" ? (

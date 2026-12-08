@@ -64,7 +64,7 @@ interface SpaceViewEditorStageProps {
   onReloadFromDisk: () => void;
   onDismissConflict: () => void;
   onChangeMediaZoom: React.Dispatch<React.SetStateAction<number>>;
-  onUpdateSavedContent: (nextContent: string, nextRevision: string | undefined, message: string) => void;
+  onUpdateSavedContent: (nextContent: string, nextRevision: string | undefined, message?: string | null) => void;
   onStatusMessage: (message: string | null) => void;
   onDirtyChange: (dirty: boolean) => void;
   onRecordAnchor: (value: CanvasAnchor) => void;
@@ -119,6 +119,8 @@ export function SpaceViewEditorStage({
   onOpenFullChat,
 }: SpaceViewEditorStageProps) {
   const projectRoot = project.path;
+  const revisionRef = React.useRef(revision);
+  revisionRef.current = revision;
   const kind = classifyFileEntry(openFile);
   const isSvg = openFile.ext.toLowerCase() === ".svg";
   const editable =
@@ -318,8 +320,6 @@ export function SpaceViewEditorStage({
         </div>
       )}
 
-      {statusMessage && <div className="draft-feedback">{statusMessage}</div>}
-
       <div className={`space-canvas-host${hasDocumentToolbar ? " is-doc-editor" : ""}`}>
         {kind === "mindmap" ? (
           <MindMapCanvas
@@ -353,8 +353,9 @@ export function SpaceViewEditorStage({
               await onRefreshDrafts?.();
             }}
             onSave={async (nextJson) => {
-              const saved = await window.veloom.files.writeText(openFile.path, project.path, nextJson, revision);
-              onUpdateSavedContent(nextJson, saved.revision, "思维导图已保存");
+              const saved = await window.veloom.files.writeText(openFile.path, project.path, nextJson, revisionRef.current);
+              revisionRef.current = saved.revision;
+              onUpdateSavedContent(nextJson, saved.revision);
             }}
             onDirtyChange={onDirtyChange}
             onAnchorChange={(anchor) =>
@@ -478,8 +479,9 @@ export function SpaceViewEditorStage({
               }
             }}
             onSave={async (nextContent) => {
-              const saved = await window.veloom.files.writeText(openFile.path, project.path, nextContent, revision);
-              onUpdateSavedContent(nextContent, saved.revision, "已保存到本地文件");
+              const saved = await window.veloom.files.writeText(openFile.path, project.path, nextContent, revisionRef.current);
+              revisionRef.current = saved.revision;
+              onUpdateSavedContent(nextContent, saved.revision);
               await onRefreshFiles();
             }}
             onDirtyChange={onDirtyChange}
@@ -550,8 +552,9 @@ export function SpaceViewEditorStage({
               }
             }}
             onSave={async (nextContent) => {
-              const saved = await window.veloom.files.writeText(openFile.path, project.path, nextContent, revision);
-              onUpdateSavedContent(nextContent, saved.revision, "已保存到本地文件");
+              const saved = await window.veloom.files.writeText(openFile.path, project.path, nextContent, revisionRef.current);
+              revisionRef.current = saved.revision;
+              onUpdateSavedContent(nextContent, saved.revision);
               await onRefreshFiles();
             }}
             onDirtyChange={onDirtyChange}

@@ -149,31 +149,10 @@ export function TodoDetailToolbar({
       </div>
 
       <div className="vl-catalog-actions">
-        {isUserEditableTodo && userEditDirty && !isClosed && (
-          <>
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral"
-              disabled={busy}
-              onClick={onResetUserTodo}
-            >
-              <span>放弃</span>
-            </button>
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-primary"
-              disabled={busy || !canSaveEdit}
-              onClick={onSaveUserTodo}
-            >
-              <Save size={14} />
-              <span>{busy ? "保存中…" : "保存"}</span>
-            </button>
-          </>
-        )}
         {!isClosed && action.actionKind === "todo" && (
           <button
             type="button"
-            className={`vl-capsule-pill ${userEditDirty ? "vl-capsule-neutral" : "vl-capsule-primary"}`}
+            className="vl-capsule-pill vl-capsule-primary"
             disabled={busy}
             onClick={onCompleteManual}
           >

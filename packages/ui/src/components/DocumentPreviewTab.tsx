@@ -31,6 +31,7 @@ import type {
   SearchLocation,
 } from "../../../shared/src/Types.js";
 import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
@@ -123,10 +124,12 @@ function DocumentPreviewFile({
   const [imageZoom, setImageZoom] = useState(1);
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState<string | null>(null);
-  const [noticeText, setNoticeText] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [externalConflict, setExternalConflict] = useState(false);
   const mapSelection = useRef("");
+  const revisionRef = useRef("");
+  const lastSelfSaveAtRef = useRef(0);
+  const toast = useFloatingToast();
 
   const isMap = isMindMapFile(entry.name);
   const isSheet = isSpreadsheetFile(entry.ext);
@@ -149,6 +152,7 @@ function DocumentPreviewFile({
         const res = await window.veloom.files.readText(entry.path, projectRoot);
         if (sequence !== loadSequence.current) return;
         setContent(res.content);
+        revisionRef.current = res.revision;
         setRevision(res.revision);
         setSpreadsheetData(null);
         setOfficeData(null);
@@ -228,13 +232,14 @@ function DocumentPreviewFile({
   // Handle external disk updates
   useEffect(() => {
     if (!fileChangedSignal || fileChangedSignal.filePath !== entry.path) return;
+    // Ignore file-watcher echo triggered by our own auto-save
+    if (Date.now() - lastSelfSaveAtRef.current < 1600) return;
     if (dirty) {
       setExternalConflict(true);
       return;
     }
     void loadContent().then(() => {
-      setNoticeText("文件已在磁盘上更新，已自动刷新");
-      setTimeout(() => setNoticeText(null), 2600);
+      toast.info("已同步外部文件更新");
     });
   }, [fileChangedSignal?.seq]);
 
@@ -427,8 +432,6 @@ function DocumentPreviewFile({
         </div>
       )}
 
-      {noticeText && <div className="draft-feedback">{noticeText}</div>}
-
       <div className="dp-body">
         {loading ? (
           <div className="dp-placeholder">正在读取文件…</div>
@@ -465,7 +468,10 @@ function DocumentPreviewFile({
               await onRefreshDrafts?.();
             }}
             onSave={async (nextJson) => {
-              const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextJson, revision);
+              lastSelfSaveAtRef.current = Date.now();
+              const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextJson, revisionRef.current || revision);
+              lastSelfSaveAtRef.current = Date.now();
+              revisionRef.current = saved.revision;
               setRevision(saved.revision);
               setContent(nextJson);
               setExternalConflict(false);
@@ -578,7 +584,10 @@ function DocumentPreviewFile({
               }
             }}
             onSave={async (nextContent) => {
-              const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextContent, revision);
+              lastSelfSaveAtRef.current = Date.now();
+              const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextContent, revisionRef.current || revision);
+              lastSelfSaveAtRef.current = Date.now();
+              revisionRef.current = saved.revision;
               setRevision(saved.revision);
               setContent(nextContent);
               setExternalConflict(false);
@@ -649,7 +658,10 @@ function DocumentPreviewFile({
               }
             }}
             onSave={async (nextContent) => {
-              const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextContent, revision);
+              lastSelfSaveAtRef.current = Date.now();
+              const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextContent, revisionRef.current || revision);
+              lastSelfSaveAtRef.current = Date.now();
+              revisionRef.current = saved.revision;
               setRevision(saved.revision);
               setContent(nextContent);
               setExternalConflict(false);
