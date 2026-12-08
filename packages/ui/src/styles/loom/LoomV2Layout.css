@@ -246,6 +246,39 @@
   color: var(--vl-accent-blue);
 }
 
+.lv2-badge.origin-user {
+  background: color-mix(in srgb, var(--vl-ink) 6%, transparent);
+  border-color: var(--vl-border-l2);
+  color: var(--vl-ink-2);
+}
+
+[data-theme="dark"] .lv2-badge.origin-user {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: var(--vl-ink);
+}
+
+.vl-todo-origin-icon {
+  flex: none;
+  color: var(--vl-accent-blue);
+}
+
+.vl-todo-origin-icon.is-user {
+  color: var(--vl-ink-2);
+}
+
+.vl-todo-origin-icon.kind-decision {
+  color: var(--vl-loom-decision);
+}
+
+.vl-todo-origin-icon.kind-draft {
+  color: var(--vl-loom-draft);
+}
+
+.vl-todo-origin-icon.kind-plan {
+  color: var(--vl-loom-plan);
+}
+
 .lv2-badge.tone-warn {
   background: var(--vl-warn-soft);
   border-color: rgba(245, 158, 11, 0.28);

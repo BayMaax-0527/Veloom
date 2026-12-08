@@ -52,6 +52,8 @@ export interface QuickSourceItem {
   label: string;
   text: string;
   reference?: PromptAttachment;
+  kind?: "file" | "todo";
+  actionId?: string;
 }
 
 export interface InlineAiTaskState {

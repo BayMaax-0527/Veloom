@@ -1,3 +1,5 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import type { IpcMain } from "electron";
 import { ExternalMcpBridge } from "../../../packages/acp-gateway/src/Index.js";
 import type { ConfigStore } from "../../../packages/config-store/src/Store.js";
@@ -133,12 +135,20 @@ async function withKernelAsync<T>(dataDir: string, _projectId: string | null | u
   }
 }
 
-function resolveTargetWorkspace(db: VeloomDatabase, workspaceProjectId?: string | null) {
+function resolveTargetWorkspace(
+  db: VeloomDatabase,
+  workspaceProjectId?: string | null,
+  fallbackDataDir?: string
+) {
   if (workspaceProjectId) {
     const exact = db.getProject(workspaceProjectId);
     if (exact) return exact;
   }
-  return db.listProjects()[0] ?? null;
+  const first = db.listProjects()[0] ?? null;
+  if (first || !fallbackDataDir) return first;
+  const personalDir = join(fallbackDataDir, "personal-workspace");
+  mkdirSync(personalDir, { recursive: true });
+  return db.upsertProject("个人工作区", personalDir);
 }
 
 export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
@@ -333,8 +343,8 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
       }
     ) => {
       const db = getDb();
-      const project = resolveTargetWorkspace(db, projectId);
-      if (!project) throw new Error("请先打开一个本地工作区文件夹再启动执行方案");
+      const project = resolveTargetWorkspace(db, projectId, dataDir);
+      if (!project) throw new Error("无法准备执行工作区");
 
       const prefs = await configStore.getAppPreferences();
       return withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) => {

@@ -594,9 +594,14 @@
   background: var(--vl-subtle);
 }
 
-.vl-quick-source.is-create {
+.vl-quick-source.is-create,
+.vl-quick-source.is-todo {
   border-color: var(--vl-border-strong);
   background: var(--vl-surface);
+}
+
+.vl-quick-source.is-todo summary svg {
+  color: var(--vl-accent-blue);
 }
 
 .vl-quick-create-body {

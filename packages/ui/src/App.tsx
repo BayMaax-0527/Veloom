@@ -10,7 +10,7 @@ import {
   Settings,
   Sun,
 } from "lucide-react";
-import type { ProviderId } from "../../shared/src/Types.js";
+import type { LoomActionItem, ProviderId } from "../../shared/src/Types.js";
 import { AuthAlertPill } from "./components/AuthAlertPill.js";
 import { Composer } from "./components/Composer.js";
 import { LoomSidebarV2, LoomWorkbenchV2View } from "./components/LoomWorkbenchV2View.js";
@@ -20,6 +20,7 @@ import { SchedulesSidebar } from "./components/SchedulesSidebar.js";
 import { SchedulesView } from "./components/SchedulesView.js";
 import { SpaceSidebar } from "./components/SpaceSidebar.js";
 import { SpaceView } from "./components/SpaceView.js";
+import { buildTodoQuickContext, isOpenStatus } from "./components/TodoReviewHubHelpers.js";
 import { TodoReviewHubView, TodoSidebar } from "./components/TodoReviewHubView.js";
 import { AppChatSidebar } from "./app/AppChatSidebar.js";
 import { AppChatTimeline } from "./app/AppChatTimeline.js";
@@ -46,9 +47,11 @@ export function App() {
     actions,
     providers,
     projects,
+    setProjects,
     activeProject,
     activeProjectId,
     setActiveProjectId,
+    pendingJumpSessionIdRef,
     sessions,
     setSessions,
     organization,
@@ -157,20 +160,38 @@ export function App() {
     });
   }, [loom.handleRunLoom2FastCycle, loom.setSelectedTodoActionId, loom.setTodoFilter, nav.setNavTab]);
 
+  function openTodoInQuickAi(action: LoomActionItem) {
+    const ctx = buildTodoQuickContext(action);
+    nav.askHere(ctx.text, undefined, ctx.label, { kind: "todo", actionId: ctx.actionId });
+  }
+
   // Plan execution contract verified by LoomPlanExecutionRegression.test.ts:
   // opens vl-quick-panel (setQuickOpen(true)) without switching navTab to "chat"
   async function handleApproveAndRunPlan(actionId: string, providerId?: ProviderId) {
-    if (!activeProjectId) throw new Error("请先打开一个项目空间");
-    const res = await window.veloom.loom2.approveAndStartPlan(activeProjectId, {
+    let targetProjectId = activeProjectId;
+    let ensuredProject = null as Awaited<ReturnType<typeof window.veloom.projects.ensureDefault>> | null;
+    if (!targetProjectId) {
+      ensuredProject = await window.veloom.projects.ensureDefault();
+      targetProjectId = ensuredProject.id;
+      nav.displayedProjectId.current = ensuredProject.id;
+    }
+    const res = await window.veloom.loom2.approveAndStartPlan(targetProjectId, {
       actionId,
       providerId,
     });
+    if (ensuredProject) {
+      pendingJumpSessionIdRef.current = res.session.id;
+      setProjects((prev) =>
+        prev.some((p) => p.id === ensuredProject!.id) ? prev : [ensuredProject!, ...prev]
+      );
+      setActiveProjectId(ensuredProject.id);
+    }
     setSessions((prev) => [res.session, ...prev.filter((s) => s.id !== res.session.id)]);
     activeSessionRef.current = res.session.id;
     setActiveSessionId(res.session.id);
     setQuickOpen(true);
     setQuickShowTranscript(true);
-    void loom.refreshLoom2State(activeProjectId);
+    void loom.refreshLoom2State(targetProjectId);
     loom.setLoom2RefreshSignal((n) => n + 1);
 
     // Fire the background turn inside the bound quick-panel session without jumping away from Todo
@@ -179,12 +200,12 @@ export function App() {
         setErrorText(sendRes.error);
         loom.setLoom2Feedback({ tone: "error", text: `方案后台执行中断：${sendRes.error}` });
       }
-      void loom.refreshLoom2State(activeProjectId);
+      void loom.refreshLoom2State(targetProjectId);
     }).catch((err) => {
       const msg = err instanceof Error ? err.message : String(err);
       setErrorText(msg);
       loom.setLoom2Feedback({ tone: "error", text: `方案后台执行出错：${msg}` });
-      void loom.refreshLoom2State(activeProjectId);
+      void loom.refreshLoom2State(targetProjectId);
     });
   }
 
@@ -206,6 +227,8 @@ export function App() {
           quickMode === "bar"
             ? quickSources.some((s) => s.reference?.promptIntent === "create")
               ? "告诉 AI 想基于此素材生成什么，例如：生成 8 页汇报 PPT…"
+              : quickSources.some((s) => s.kind === "todo")
+              ? "输入给 AI 的执行要求或补充内容，例如：帮我整理思路、起草邮件或生成方案…"
               : "继续提问，或描述你想完成的任务…"
             : undefined
         }
@@ -241,7 +264,7 @@ export function App() {
         loadingConfig={loadingConfig}
         isStreaming={isStreaming}
         hasContext={inline && quickSources.length > 0}
-        sending={actions.sendingKey === (activeSessionId ?? "new:" + activeProjectId)}
+        sending={actions.sendingKey === (activeSessionId ?? "new:" + (activeProjectId ?? "personal"))}
         enterKeyMode={prefs.preferences.enterKeyMode}
         onSelectProvider={(id) => void actions.handleSelectProvider(id)}
         onSelectModel={(modelId) => void actions.handleSelectModel(modelId)}
@@ -670,6 +693,7 @@ export function App() {
               onOpenQuickChatPrompt={(prompt) => {
                 nav.askHere(prompt, undefined, "草稿改写");
               }}
+              onDelegateTodoToQuickAi={openTodoInQuickAi}
             />
           )}
           {navTab === "loom" && (
@@ -789,7 +813,17 @@ export function App() {
             currentThoughtLevel={currentThoughtLevel}
             loomReferenceEnabled={activeSession ? Boolean(activeSession.loomReferenceEnabled) : draftLoomRef}
             onRememberQuickFocus={nav.rememberQuickFocus}
-            onOpenQuick={() => setQuickOpen(true)}
+            onOpenQuick={() => {
+              if (
+                navTab === "todo" &&
+                loom.selectedTodoAction &&
+                isOpenStatus(loom.selectedTodoAction.status)
+              ) {
+                openTodoInQuickAi(loom.selectedTodoAction);
+              } else {
+                setQuickOpen(true);
+              }
+            }}
             onCollapseQuick={nav.collapseQuickChat}
             onShowTranscript={setQuickShowTranscript}
             onTogglePinned={() => setQuickPinned((v) => !v)}

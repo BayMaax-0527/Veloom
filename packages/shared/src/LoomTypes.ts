@@ -76,6 +76,8 @@ export type LoomEvidenceSourceKind =
 
 export type LoomActionKind = "decision" | "draft" | "plan" | "todo";
 
+export type LoomActionOrigin = "user" | "ai";
+
 export type LoomActionStatus =
   | "pending"
   | "draft_saved"
@@ -395,6 +397,7 @@ export interface LoomActionItem {
   actionId: string;
   projectId: string;
   actionKind: LoomActionKind;
+  origin: LoomActionOrigin;
   domainScope: LoomDomainScope;
   status: LoomActionStatus;
   dueAt?: string | null;

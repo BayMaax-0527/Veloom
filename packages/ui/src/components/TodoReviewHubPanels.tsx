@@ -19,6 +19,7 @@ import type {
   LoomDispatchAuditRecord,
   LoomDomainScope,
 } from "../../../shared/src/Types.js";
+import { extractUserTodoNotes, isUserOrigin } from "./TodoReviewHubHelpers.js";
 
 export interface TodoNoticeState {
   text: string;
@@ -439,42 +440,64 @@ export function TodoActionBriefAndAlerts({
         <h2 className="lv2-page-h2">{action.title}</h2>
       </header>
 
-      {/* Compact Flat Thought-Chain Brief (no nested cards; keeps primary action above the fold) */}
-      <section className="lv2-brief" aria-label="推演脉络说明">
-        <div className="lv2-brief-head">
-          <span className="lv2-brief-title">起因与目的</span>
-          <span className="lv2-brief-provenance">
-            采纳 {action.compiledAnchorIds.length} 处文档段落 · {action.evidenceVersionIds.length} 条事实来源
-          </span>
-        </div>
-        <p className="lv2-brief-line">
-          {action.reasoningView.origin}
-          {action.reasoningView.goal ? ` — ${action.reasoningView.goal}` : ""}
-        </p>
-        {action.reasoningView.considerations && (
-          <p className="lv2-brief-sub">{action.reasoningView.considerations}</p>
-        )}
-        {(action.reasoningView.appliedRules.length > 0 || action.reasoningView.risks.length > 0) && (
-          <div className="lv2-chip-row">
-            {action.reasoningView.appliedRules.map((rule, i) => (
-              <span key={`r-${i}`} className="lv2-badge tone-blue">
-                遵循规则：{rule}
-              </span>
-            ))}
-            {action.reasoningView.risks.map((risk, i) => (
-              <span key={`k-${i}`} className="lv2-badge tone-warn">
-                风险：{risk}
-              </span>
-            ))}
+      {/* Brief section: clean note view for user-created todos, full provenance brief for AI-generated todos */}
+      {isUserOrigin(action) ? (
+        (() => {
+          const userNotes = extractUserTodoNotes(action);
+          return (
+            <section className="lv2-brief" aria-label="待办说明">
+              <div className="lv2-brief-head">
+                <span className="lv2-brief-title">待办说明</span>
+              </div>
+              {userNotes ? (
+                <p className="lv2-brief-line" style={{ whiteSpace: "pre-wrap" }}>
+                  {userNotes}
+                </p>
+              ) : (
+                <p className="lv2-brief-sub">
+                  暂无补充说明。你可以直接标记完成，或点击「交给 AI」/ 右下角快捷入口带入该待办让 AI 协助处理。
+                </p>
+              )}
+            </section>
+          );
+        })()
+      ) : (
+        <section className="lv2-brief" aria-label="推演脉络说明">
+          <div className="lv2-brief-head">
+            <span className="lv2-brief-title">起因与目的</span>
+            <span className="lv2-brief-provenance">
+              采纳 {action.compiledAnchorIds.length} 处文档段落 · {action.evidenceVersionIds.length} 条事实来源
+            </span>
           </div>
-        )}
-        {action.reasoningView.simulationCheck && (
-          <details className="lv2-brief-check">
-            <summary>生成前自检</summary>
-            <p>{action.reasoningView.simulationCheck}</p>
-          </details>
-        )}
-      </section>
+          <p className="lv2-brief-line">
+            {action.reasoningView.origin}
+            {action.reasoningView.goal ? ` — ${action.reasoningView.goal}` : ""}
+          </p>
+          {action.reasoningView.considerations && (
+            <p className="lv2-brief-sub">{action.reasoningView.considerations}</p>
+          )}
+          {(action.reasoningView.appliedRules.length > 0 || action.reasoningView.risks.length > 0) && (
+            <div className="lv2-chip-row">
+              {action.reasoningView.appliedRules.map((rule, i) => (
+                <span key={`r-${i}`} className="lv2-badge tone-blue">
+                  遵循规则：{rule}
+                </span>
+              ))}
+              {action.reasoningView.risks.map((risk, i) => (
+                <span key={`k-${i}`} className="lv2-badge tone-warn">
+                  风险：{risk}
+                </span>
+              ))}
+            </div>
+          )}
+          {action.reasoningView.simulationCheck && (
+            <details className="lv2-brief-check">
+              <summary>生成前自检</summary>
+              <p>{action.reasoningView.simulationCheck}</p>
+            </details>
+          )}
+        </section>
+      )}
 
       {/* Stale Source Warning */}
       {action.staleNeedsRefresh && (
@@ -636,6 +659,7 @@ export function TodoDecisionCard({
 }
 
 interface TodoManualCardProps {
+  isUserCreated?: boolean;
   isClosed: boolean;
   busy: boolean;
   completionNote: string;
@@ -644,6 +668,7 @@ interface TodoManualCardProps {
 }
 
 export function TodoManualCard({
+  isUserCreated = false,
   isClosed,
   busy,
   completionNote,
@@ -651,16 +676,18 @@ export function TodoManualCard({
   onCompleteManual,
 }: TodoManualCardProps) {
   return (
-    <section className="lv2-card" aria-label="人工待办完成">
+    <section className="lv2-card" aria-label={isUserCreated ? "完成待办" : "人工待办完成"}>
       <div className="lv2-card-title">
-        <span>人工跟进闭环</span>
+        <span>{isUserCreated ? "完成待办" : "人工跟进闭环"}</span>
       </div>
       <label className="lv2-field">
-        <span>完成备注（可选，会作为事实记录解除下游阻塞）</span>
+        <span>
+          {isUserCreated ? "完成备注（可选）" : "完成备注（可选，会作为事实记录解除下游阻塞）"}
+        </span>
         <input
           className="lv2-input"
           disabled={isClosed}
-          placeholder="例如：已当面与负责人确认完毕"
+          placeholder={isUserCreated ? "例如：已发送给相关方并确认" : "例如：已当面与负责人确认完毕"}
           value={completionNote}
           onChange={(e) => onChangeCompletionNote(e.target.value)}
         />
@@ -668,11 +695,13 @@ export function TodoManualCard({
       {!isClosed && (
         <div className="lv2-action-bar">
           <span style={{ fontSize: 12, color: "var(--vl-muted)" }}>
-            标记完成后将自动清理关联阻塞状态，防止重复提醒。
+            {isUserCreated
+              ? "标记完成后将归档至「已闭环」列表。"
+              : "标记完成后将自动清理关联阻塞状态，防止重复提醒。"}
           </span>
           <button type="button" className="lv2-btn primary" disabled={busy} onClick={onCompleteManual}>
             <CheckCircle2 size={14} />
-            标记我已完成
+            {isUserCreated ? "标记已完成" : "标记我已完成"}
           </button>
         </div>
       )}
@@ -681,6 +710,7 @@ export function TodoManualCard({
 }
 
 interface TodoCalibrationBarProps {
+  isUserCreated?: boolean;
   isClosed: boolean;
   busy: boolean;
   dismissOpen: boolean;
@@ -704,6 +734,7 @@ interface TodoCalibrationBarProps {
 }
 
 export function TodoCalibrationBar({
+  isUserCreated = false,
   isClosed,
   busy,
   dismissOpen,
@@ -730,7 +761,7 @@ export function TodoCalibrationBar({
       <div className="lv2-secondary-row">
         <span className="lv2-muted-note">其他操作</span>
         <div className="lv2-action-group">
-          {!isClosed && (
+          {!isClosed && !isUserCreated && (
             <>
               <button
                 type="button"
@@ -766,7 +797,11 @@ export function TodoCalibrationBar({
 
       {deleteConfirmOpen && (
         <div className="lv2-inline-confirm">
-          <span>确定删除此条待办吗？删除待办不会修改你的脉络文档或规则。</span>
+          <span>
+            {isUserCreated
+              ? "确定删除这条待办吗？删除后将无法恢复。"
+              : "确定删除此条待办吗？删除待办不会修改你的脉络文档或规则。"}
+          </span>
           <div className="lv2-action-group">
             <button type="button" className="lv2-btn sm" onClick={onCloseDelete}>
               取消

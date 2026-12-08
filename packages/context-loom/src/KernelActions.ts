@@ -557,12 +557,12 @@ export function createManualTodo(
   }).record;
 
   const reasoningView: LoomReasoningView = {
-    origin: "由你在待办中心或对话中手动创建",
-    goal: notes || title,
-    considerations: domainScope === "personal" ? "个人事务（与工作事项隔离）" : "工作事项（与个人事务隔离）",
+    origin: "手动创建",
+    goal: notes,
+    considerations: "",
     appliedRules: [],
     risks: [],
-    simulationCheck: "人工创建待办",
+    simulationCheck: "",
   };
   const shortLabel = title.length > 24 ? `${title.slice(0, 23)}…` : title;
   const fingerprint = `manual:${actionId}`;
@@ -571,14 +571,14 @@ export function createManualTodo(
     ctx.db
       .prepare(
         `INSERT INTO loom_actions (
-           project_id, action_id, action_kind, domain_scope, status, due_at, snoozed_until,
+           project_id, action_id, action_kind, origin, domain_scope, status, due_at, snoozed_until,
            title, short_label, owner_principal, reasoning_view_json,
            compiled_anchor_ids_json, compiled_inference_ids_json, compiled_rule_ids_json,
            evidence_version_ids_json, conflict_slot_key, thread_key, fingerprint,
            cycle_run_id, stale_needs_refresh, stale_reason, approval_hash,
            ai_draft_text, draft_text, dispatch_preview_json, decision_options_json,
            chosen_option_id, chosen_summary, created_at, updated_at
-         ) VALUES (?, ?, 'todo', ?, 'pending', ?, NULL, ?, ?, ?, ?, '[]', '[]', '[]', ?, NULL, NULL, ?, NULL, 0, NULL, NULL, NULL, NULL, NULL, '[]', NULL, NULL, ?, ?)`
+         ) VALUES (?, ?, 'todo', 'user', ?, 'pending', ?, NULL, ?, ?, ?, ?, '[]', '[]', '[]', ?, NULL, NULL, ?, NULL, 0, NULL, NULL, NULL, NULL, NULL, '[]', NULL, NULL, ?, ?)`
       )
       .run(
         ctx.projectId,

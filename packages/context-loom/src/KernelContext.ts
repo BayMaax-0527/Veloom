@@ -476,6 +476,10 @@ export function mapActionRow(row: Record<string, unknown>): LoomActionItem {
     actionId: String(row.action_id),
     projectId: String(row.project_id),
     actionKind: row.action_kind as LoomActionItem["actionKind"],
+    origin:
+      row.origin === "user" || String(row.fingerprint ?? "").startsWith("manual:")
+        ? "user"
+        : "ai",
     domainScope: row.domain_scope === "personal" ? "personal" : "work",
     status: row.status as LoomActionItem["status"],
     dueAt: row.due_at ? String(row.due_at) : null,

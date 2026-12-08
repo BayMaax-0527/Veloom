@@ -7,6 +7,13 @@ import { extractProviderConfigState } from "../packages/acp-gateway/src/Index.js
 import { sanitizePreferences } from "../packages/config-store/src/StoreHelpers.js";
 import { LoomKernel } from "../packages/context-loom/src/Index.js";
 import { GLOBAL_LOOM_ID } from "../packages/shared/src/Types.js";
+import {
+  buildTodoQuickContext,
+  extractUserTodoNotes,
+  getDetailIdentityLabel,
+  getOriginBadgeLabel,
+  isUserOrigin,
+} from "../packages/ui/src/components/TodoReviewHubHelpers.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 
 test("ACP extractProviderConfigState reads official modes from both configOptions and session_mode", () => {
@@ -117,9 +124,50 @@ test("LoomKernel supports manual todos, work/personal domain switching, and snoo
       dueAt: "2026-12-11T18:00:00",
     });
     assert.equal(created.actionKind, "todo");
+    assert.equal(created.origin, "user");
+    assert.equal(isUserOrigin(created), true);
+    assert.equal(getOriginBadgeLabel(created), "自建待办");
+    assert.equal(getDetailIdentityLabel(created), "自建待办");
+    assert.equal(extractUserTodoNotes(created), "附带最新报价单附件");
+    const quickCtx = buildTodoQuickContext(created);
+    assert.ok(quickCtx.label.includes("周五前寄出法务盖章合同"));
+    assert.ok(quickCtx.text.includes("用户自建待办"));
+    assert.ok(quickCtx.text.includes("附带最新报价单附件"));
     assert.equal(created.domainScope, "work");
     assert.equal(created.dueAt, "2026-12-11T18:00:00");
     assert.equal(created.snoozedUntil, null);
+
+    // AI-generated todo keeps distinct origin="ai"
+    const ev = kernel.recordEvidence({
+      sourceKind: "chat_window",
+      sourceLocator: "chat:legal-review",
+      channelId: "chat",
+      isolationKey: "work-legal",
+      eventAt: "2026-12-08T10:00:00.000Z",
+      isOwnerAction: true,
+      excerpt: "法务同事询问周五前需要由哪位负责人终审合同。",
+    });
+    const aiAction = kernel.submitAction({
+      actionKind: "decision",
+      title: "确认合同审批人",
+      ownerPrincipal: "owner",
+      reasoningView: {
+        origin: "邮件同步",
+        goal: "确认法务终审人",
+        considerations: "需在周五前完成",
+        appliedRules: [],
+        risks: [],
+        simulationCheck: "通过",
+      },
+      compiledAnchorIds: [],
+      compiledInferenceIds: [],
+      evidenceVersionIds: [ev.record.versionId],
+      fingerprint: "ai-decision-test",
+    });
+    assert.equal(aiAction.origin, "ai");
+    assert.equal(isUserOrigin(aiAction), false);
+    assert.equal(getOriginBadgeLabel(aiAction), "AI 建议");
+    assert.equal(getDetailIdentityLabel(aiAction), "AI 决策建议");
 
     // Switch domain to personal and verify human correction ledger entry
     const switched = kernel.updateActionDomain(created.actionId, "personal");

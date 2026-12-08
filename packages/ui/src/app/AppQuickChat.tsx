@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  CheckSquare,
   ChevronRight,
   Expand,
   FileText,
@@ -106,10 +107,11 @@ export function AppQuickChat(props: AppQuickChatProps) {
       <div className={`vl-quick-sources${compactBar ? " is-bar" : ""}`} aria-label="本次询问的来源">
         {quickSources.map((source) => {
           const isCreate = source.reference?.promptIntent === "create" && !source.text;
+          const isTodo = source.kind === "todo";
           return (
             <div
-              className={`vl-quick-source${isCreate ? " is-create" : ""}`}
-              key={source.reference?.path || source.label}
+              className={`vl-quick-source${isCreate ? " is-create" : ""}${isTodo ? " is-todo" : ""}`}
+              key={source.actionId || source.reference?.path || source.label}
             >
               {isCreate ? (
                 <div className="vl-quick-create-body">
@@ -125,8 +127,9 @@ export function AppQuickChat(props: AppQuickChatProps) {
               ) : (
                 <details>
                   <summary title={source.label}>
-                    <FileText size={13} />
+                    {isTodo ? <CheckSquare size={13} /> : <FileText size={13} />}
                     <span>{source.label}</span>
+                    {isTodo && <span className="vl-quick-create-tag">待办上下文</span>}
                   </summary>
                   <p>{source.text}</p>
                 </details>

@@ -386,20 +386,40 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   }
 
   function quickPrompt() {
-    return [quickInput.trim(), ...quickSources.map((source) => source.text)].filter(Boolean).join("\n\n");
+    const userText = quickInput.trim();
+    const sourceTexts = quickSources.map((source) => source.text).filter(Boolean);
+    if (!userText && sourceTexts.length > 0 && quickSources.some((s) => s.kind === "todo")) {
+      return ["请帮我处理以下待办事项：", ...sourceTexts].join("\n\n");
+    }
+    return [userText, ...sourceTexts].filter(Boolean).join("\n\n");
   }
 
-  function askHere(prompt: string, reference?: PromptAttachment, label?: string) {
-    if (!activeProject) {
+  function askHere(
+    prompt: string,
+    reference?: PromptAttachment,
+    label?: string,
+    meta?: { kind?: "file" | "todo"; actionId?: string }
+  ) {
+    if (!activeProject && meta?.kind !== "todo") {
       flashSessionToast("请先选择一个项目");
       return;
     }
     rememberQuickFocus();
     const sourceLabel = label || reference?.relativePath || "当前页面";
     const matchPath = reference?.path;
+    const isTodoSource = meta?.kind === "todo";
     setQuickSources((previous) => [
-      ...previous.filter((s) => (matchPath ? s.reference?.path !== matchPath : s.label !== sourceLabel)),
-      { label: sourceLabel, text: prompt, reference },
+      ...previous.filter((s) => {
+        if (isTodoSource) return s.kind !== "todo";
+        return matchPath ? s.reference?.path !== matchPath : s.label !== sourceLabel;
+      }),
+      {
+        label: sourceLabel,
+        text: prompt,
+        reference,
+        kind: meta?.kind,
+        actionId: meta?.actionId,
+      },
     ]);
     if (!quickPinned) setQuickShowTranscript(false);
     setQuickOpen(true);
@@ -432,7 +452,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   }
 
   const rightbarVisible = navTab === "chat" && showRightPane;
-  const quickAvailable = navTab !== "chat" && Boolean(activeProject);
+  const quickAvailable = navTab !== "chat";
   const quickVisible = quickAvailable && quickOpen;
   const quickTranscriptActive = quickVisible && (quickShowTranscript || quickPinned);
   const columns = workspaceColumns(

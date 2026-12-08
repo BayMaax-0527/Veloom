@@ -371,35 +371,60 @@ export function useChatActions(params: UseChatActionsParams) {
     const sentAttachments = inline
       ? quickSources.reduce((list, source) => addReference(list, source.reference), quickAttachments)
       : attachments;
+    const todoSource = inline ? quickSources.find((s) => s.kind === "todo" && s.actionId) : undefined;
     const changeInput = inline ? setQuickInput : setInput;
     const changeAttachments = inline ? setQuickAttachments : setAttachments;
-    const key = activeSessionId ?? "new:" + activeProjectId;
-    const projectId = activeProjectId;
-    if (!projectId || (!text && !sentAttachments.length) || isStreaming || sending.current.has(key)) return;
-    sending.current.add(key);
-    setSendingKey(key);
+    const initialKey = activeSessionId ?? "new:" + (activeProjectId ?? "personal");
+    let projectId = activeProjectId;
+    if ((!text && !sentAttachments.length) || isStreaming || sending.current.has(initialKey)) return;
+    if (!projectId && !inline) return;
+    sending.current.add(initialKey);
+    setSendingKey(initialKey);
     let sessionId = activeSessionId;
     let optimisticId: string | undefined;
     try {
+      let ensuredProject: ProjectRecord | null = null;
+      if (!projectId) {
+        ensuredProject = await window.veloom.projects.ensureDefault();
+        projectId = ensuredProject.id;
+        activeProjectPathRef.current = ensuredProject.path;
+        displayedProjectId.current = ensuredProject.id;
+      }
+
       if (!sessionId) {
-        const created = await window.veloom.sessions.create(projectId, draftProviderId);
+        const initialTitle = todoSource ? todoSource.label.slice(0, 36) : undefined;
+        const created = await window.veloom.sessions.create(projectId, draftProviderId, initialTitle);
         let finalSession = created;
-        if (draftModelId || draftThoughtLevel || draftModeId || draftLoomRef) {
+        const needLoomRef = draftLoomRef || Boolean(todoSource);
+        if (draftModelId || draftThoughtLevel || draftModeId || needLoomRef || todoSource?.actionId) {
           const res = await window.veloom.sessions.updateConfig(created.id, {
             modelId: draftModelId,
             thoughtLevel: draftThoughtLevel,
             modeId: draftModeId,
-            loomReferenceEnabled: draftLoomRef,
+            loomReferenceEnabled: needLoomRef,
+            linkedActionId: todoSource?.actionId ?? null,
           });
           finalSession = res.session;
         }
         if (displayedProjectId.current !== projectId || activeSessionRef.current !== null) return;
+        if (ensuredProject) {
+          pendingJumpSessionIdRef.current = finalSession.id;
+          setProjects((prev) =>
+            prev.some((p) => p.id === ensuredProject!.id) ? prev : [ensuredProject!, ...prev]
+          );
+          setActiveProjectId(ensuredProject.id);
+        }
         setSessions((prev) => [finalSession, ...prev]);
         setActiveSessionId(finalSession.id);
         activeSessionRef.current = finalSession.id;
         sessionId = finalSession.id;
         sending.current.add(sessionId);
         setSendingKey(sessionId);
+      } else if (ensuredProject) {
+        setProjects((prev) =>
+          prev.some((p) => p.id === ensuredProject!.id) ? prev : [ensuredProject!, ...prev]
+        );
+        setActiveProjectId(ensuredProject.id);
       }
 
       const optimisticUser: MessageRecord = {
@@ -447,9 +472,9 @@ export function useChatActions(params: UseChatActionsParams) {
         }
       }
     } finally {
-      sending.current.delete(key);
+      sending.current.delete(initialKey);
       if (sessionId) sending.current.delete(sessionId);
-      setSendingKey((previous) => (previous === key || previous === sessionId ? null : previous));
+      setSendingKey((previous) => (previous === initialKey || previous === sessionId ? null : previous));
     }
   }
 

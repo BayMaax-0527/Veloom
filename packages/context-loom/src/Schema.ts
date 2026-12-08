@@ -315,6 +315,7 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
       project_id TEXT NOT NULL,
       action_id TEXT NOT NULL,
       action_kind TEXT NOT NULL CHECK (action_kind IN ('decision', 'draft', 'plan', 'todo')),
+      origin TEXT NOT NULL DEFAULT 'ai',
       domain_scope TEXT NOT NULL DEFAULT 'work',
       status TEXT NOT NULL CHECK (status IN (
         'pending', 'draft_saved', 'plan_saved', 'decided', 'issued', 'dispatched',
@@ -489,6 +490,10 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
   }
   if (!actionColsV3.has("snoozed_until")) {
     db.exec(`ALTER TABLE loom_actions ADD COLUMN snoozed_until TEXT;`);
+  }
+  if (!actionColsV3.has("origin")) {
+    db.exec(`ALTER TABLE loom_actions ADD COLUMN origin TEXT NOT NULL DEFAULT 'ai';`);
+    db.exec(`UPDATE loom_actions SET origin = 'user' WHERE fingerprint LIKE 'manual:%';`);
   }
   const sourceColsV3 = new Set(
     (db.prepare(`PRAGMA table_info(loom_external_sources)`).all() as Array<{ name: string }>).map((c) => c.name)

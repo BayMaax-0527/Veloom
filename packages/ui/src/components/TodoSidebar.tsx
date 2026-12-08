@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from "react";
-import { Clock, RefreshCw, Search } from "lucide-react";
+import { Clock, RefreshCw, Search, Sparkles, User } from "lucide-react";
 import type { LoomActionItem, LoomDomainScope, ProjectRecord } from "../../../shared/src/Types.js";
 import {
   formatShortTime,
+  getOriginBadgeLabel,
   isActionSnoozed,
   isOpenStatus,
-  KIND_LABEL,
+  isUserOrigin,
   STATUS_LABEL,
   type TodoFilterTab,
 } from "./TodoReviewHubHelpers.js";
@@ -160,6 +161,7 @@ export function TodoSidebar({
             const selected = item.actionId === selectedActionId;
             const isPersonal = item.domainScope === "personal";
             const snoozed = isActionSnoozed(item, nowMs);
+            const userOrig = isUserOrigin(item);
             return (
               <button
                 key={item.actionId}
@@ -171,7 +173,10 @@ export function TodoSidebar({
               >
                 <div className="lv2-list-item-top">
                   <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                    <span className={`lv2-badge kind-${item.actionKind}`}>{KIND_LABEL[item.actionKind]}</span>
+                    <span className={`lv2-badge ${userOrig ? "origin-user" : `kind-${item.actionKind}`}`}>
+                      {userOrig ? <User size={10} /> : <Sparkles size={10} />}
+                      {getOriginBadgeLabel(item)}
+                    </span>
                     <span className={`vl-domain-badge ${isPersonal ? "is-personal" : "is-work"}`}>
                       {isPersonal ? "个人" : "工作"}
                     </span>

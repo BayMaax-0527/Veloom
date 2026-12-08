@@ -102,6 +102,7 @@ export interface VeloomApi {
   projects: {
     list: () => Promise<ProjectRecord[]>;
     pickAndOpen: () => Promise<ProjectRecord | null>;
+    ensureDefault: () => Promise<ProjectRecord>;
     remove: (projectId: string) => Promise<{ ok: boolean }>;
   };
   files: {

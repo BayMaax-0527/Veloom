@@ -141,6 +141,14 @@ export function registerCoreIpc(rt: MainRuntime): void {
     return rt.db.upsertProject(basename(folderPath), folderPath);
   });
 
+  ipcMain.handle("veloom:projects:ensureDefault", async () => {
+    const existing = rt.db.listProjects()[0];
+    if (existing) return existing;
+    const personalDir = join(rt.dataDir, "personal-workspace");
+    await mkdir(personalDir, { recursive: true });
+    return rt.db.upsertProject("个人工作区", personalDir);
+  });
+
   ipcMain.handle("veloom:projects:remove", async (_e, projectId: string) => {
     const tasks = rt.db.listScheduledTasks(projectId);
     for (const task of tasks) rt.db.toggleScheduledTask(task.id, false);

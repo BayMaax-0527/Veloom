@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, ChevronDown, Clock, Compass, Plus, Sparkles } from "lucide-react";
+import { CheckCircle2, ChevronDown, Clock, Compass, Plus, Sparkles, User } from "lucide-react";
 import { canDispatchMail, isNativeMailPreview, type MailAccountConfig } from "../../../shared/src/OfficeConnectorTypes.js";
 import {
   GLOBAL_LOOM_ID,
@@ -17,9 +17,10 @@ import {
   buildEditedPlanSpec,
   buildSnoozePreset,
   formatShortTime,
+  getDetailIdentityLabel,
   isActionSnoozed,
   isOpenStatus,
-  KIND_LABEL,
+  isUserOrigin,
   STATUS_LABEL,
 } from "./TodoReviewHubHelpers.js";
 import {
@@ -74,6 +75,7 @@ export interface TodoReviewHubViewProps {
   onOpenPlanQuickPanel: (sessionId: string, pinned?: boolean) => void;
   onStageDraftToRevision: (actionId: string) => Promise<void>;
   onOpenQuickChatPrompt: (prompt: string) => void;
+  onDelegateTodoToQuickAi?: (action: LoomActionItem) => void;
 }
 
 export function TodoReviewHubView({
@@ -99,6 +101,7 @@ export function TodoReviewHubView({
   onOpenPlanQuickPanel,
   onStageDraftToRevision,
   onOpenQuickChatPrompt,
+  onDelegateTodoToQuickAi,
 }: TodoReviewHubViewProps) {
   const [busy, setBusy] = useState(false);
   const [creatingTodo, setCreatingTodo] = useState(false);
@@ -599,6 +602,9 @@ export function TodoReviewHubView({
       Boolean(action.executionSummary));
 
   const isSnoozed = isActionSnoozed(action);
+  const isUserCreated = isUserOrigin(action);
+  const hasStarMapLineage =
+    !isUserCreated || action.compiledAnchorIds.length > 0 || action.compiledInferenceIds.length > 0;
 
   const handleToggleDomainScope = () => {
     const nextScope = action.domainScope === "personal" ? "work" : "personal";
@@ -628,8 +634,12 @@ export function TodoReviewHubView({
       <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办操作">
         <div className="vl-catalog-start">
           <div className="vl-capsule-pill vl-capsule-identity vl-todo-detail-identity">
-            <span className={`lv2-kind-dot kind-${action.actionKind}`} aria-hidden="true" />
-            <span className="vl-capsule-title">{KIND_LABEL[action.actionKind]}</span>
+            {isUserCreated ? (
+              <User size={13} className="vl-todo-origin-icon is-user" aria-hidden="true" />
+            ) : (
+              <Sparkles size={13} className={`vl-todo-origin-icon kind-${action.actionKind}`} aria-hidden="true" />
+            )}
+            <span className="vl-capsule-title">{getDetailIdentityLabel(action)}</span>
             <button
               type="button"
               className={`vl-domain-badge is-clickable ${action.domainScope === "personal" ? "is-personal" : "is-work"}`}
@@ -699,14 +709,27 @@ export function TodoReviewHubView({
                 )}
               </div>
             ))}
-          <button
-            type="button"
-            className="vl-capsule-pill vl-capsule-neutral"
-            onClick={() => onInspectStarMap(action.actionId)}
-          >
-            <Compass size={15} />
-            <span>查看来龙去脉</span>
-          </button>
+          {!isClosed && onDelegateTodoToQuickAi && (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral"
+              title="带入当前待办上下文，在右下角快捷 AI 入口继续处理"
+              onClick={() => onDelegateTodoToQuickAi(action)}
+            >
+              <Sparkles size={14} />
+              <span>交给 AI</span>
+            </button>
+          )}
+          {hasStarMapLineage && (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral"
+              onClick={() => onInspectStarMap(action.actionId)}
+            >
+              <Compass size={15} />
+              <span>查看来龙去脉</span>
+            </button>
+          )}
           <span className="vl-todo-toolbar-sep" aria-hidden="true" />
           <button
             type="button"
@@ -851,6 +874,7 @@ export function TodoReviewHubView({
 
           {action.actionKind === "todo" && (
             <TodoManualCard
+              isUserCreated={isUserCreated}
               isClosed={isClosed}
               busy={busy}
               completionNote={completionNote}
@@ -861,6 +885,7 @@ export function TodoReviewHubView({
 
           {/* Secondary Calibration Bar: Dismiss / Reject as Wrong / Delete */}
           <TodoCalibrationBar
+            isUserCreated={isUserCreated}
             isClosed={isClosed}
             busy={busy}
             dismissOpen={dismissOpen}

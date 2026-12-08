@@ -23,8 +23,87 @@ export const KIND_LABEL: Record<LoomActionKind, string> = {
   decision: "决策建议",
   draft: "预制草稿",
   plan: "执行方案",
-  todo: "人工待办",
+  todo: "跟进待办",
 };
+
+export function isUserOrigin(action: Pick<LoomActionItem, "origin" | "fingerprint">): boolean {
+  return action.origin === "user" || action.fingerprint.startsWith("manual:");
+}
+
+export function getOriginBadgeLabel(
+  action: Pick<LoomActionItem, "origin" | "actionKind" | "fingerprint">
+): string {
+  if (isUserOrigin(action)) return "自建待办";
+  switch (action.actionKind) {
+    case "decision":
+      return "AI 建议";
+    case "draft":
+      return "AI 草稿";
+    case "plan":
+      return "AI 方案";
+    default:
+      return "AI 待办";
+  }
+}
+
+export function getDetailIdentityLabel(
+  action: Pick<LoomActionItem, "origin" | "actionKind" | "fingerprint">
+): string {
+  if (isUserOrigin(action)) return "自建待办";
+  switch (action.actionKind) {
+    case "decision":
+      return "AI 决策建议";
+    case "draft":
+      return "AI 预制草稿";
+    case "plan":
+      return "AI 执行方案";
+    default:
+      return "AI 跟进待办";
+  }
+}
+
+export function extractUserTodoNotes(action: LoomActionItem): string {
+  const goal = (action.reasoningView.goal ?? "").trim();
+  if (!goal) return "";
+  if (goal === action.title.trim() && (action.reasoningView.origin ?? "").includes("手动创建")) {
+    return "";
+  }
+  return goal;
+}
+
+export function buildTodoQuickContext(action: LoomActionItem): {
+  label: string;
+  text: string;
+  actionId: string;
+} {
+  const userOrig = isUserOrigin(action);
+  const lines = [
+    "【关联待办上下文】",
+    `- 标题：${action.title}`,
+    `- 来源：${userOrig ? "用户自建待办" : getDetailIdentityLabel(action)}`,
+    `- 归属：${action.domainScope === "personal" ? "个人事务" : "工作事项"}`,
+  ];
+  if (action.dueAt) {
+    lines.push(`- 截止日期：${action.dueAt.slice(0, 10)}`);
+  }
+  const detailText = userOrig
+    ? extractUserTodoNotes(action)
+    : [action.reasoningView.origin, action.reasoningView.goal, action.reasoningView.considerations]
+        .filter(Boolean)
+        .join("；");
+  if (detailText) {
+    lines.push(`- 说明与背景：${detailText}`);
+  }
+  const draft = (action.draftText ?? action.aiDraftText ?? "").trim();
+  if (draft) {
+    lines.push(`- 当前草稿：\n${draft}`);
+  }
+  return {
+    label: `待办：${action.shortLabel || action.title}`,
+    text: lines.join("\n"),
+    actionId: action.actionId,
+  };
+}
 
 export const PLAN_CATEGORY_LABEL: Record<LoomExecutionPlanCategory, string> = {
   code: "代码修改",
