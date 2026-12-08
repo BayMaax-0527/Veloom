@@ -10,6 +10,7 @@ import {
   ListChecks,
   Plus,
   RefreshCw,
+  Search,
   Sparkles,
   Trash2,
   User,
@@ -61,7 +62,7 @@ export interface TodoCatalogListProps {
   noticeText?: string | null;
   onClearCycleFeedback?: () => void;
   onClearNotice?: () => void;
-  onClearSearch: () => void;
+  onSearchQueryChange: (query: string) => void;
   onSelectAction: (actionId: string) => void;
   onStartCreate: () => void;
   onRefresh: () => void;
@@ -82,7 +83,7 @@ export function TodoCatalogList({
   noticeText,
   onClearCycleFeedback,
   onClearNotice,
-  onClearSearch,
+  onSearchQueryChange,
   onSelectAction,
   onStartCreate,
   onRefresh,
@@ -169,20 +170,30 @@ export function TodoCatalogList({
             <span className="vl-capsule-title">{categoryTitle}</span>
             <span className="vl-capsule-count">{visibleActions.length} 项</span>
           </div>
-          {searchQuery.trim() && (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral"
-              title="清空搜索筛选"
-              onClick={onClearSearch}
-            >
-              <span>搜索：{searchQuery.trim()}</span>
-              <X size={13} />
-            </button>
-          )}
         </div>
 
         <div className="vl-catalog-actions">
+          <div className="vl-capsule-search">
+            <Search size={15} className="vl-capsule-search-icon" />
+            <input
+              type="text"
+              placeholder="搜索待办"
+              aria-label="搜索待办"
+              value={searchQuery}
+              onChange={(e) => onSearchQueryChange(e.target.value)}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="vl-capsule-search-clear"
+                title="清空搜索"
+                aria-label="清空搜索"
+                onClick={() => onSearchQueryChange("")}
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
           <button
             type="button"
             className="vl-capsule-pill vl-capsule-neutral"
@@ -281,7 +292,7 @@ export function TodoCatalogList({
               <p>{emptyCopy}</p>
               <div className="lv2-empty-actions">
                 {searchQuery.trim() ? (
-                  <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onClearSearch}>
+                  <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={() => onSearchQueryChange("")}>
                     <X size={14} />
                     <span>清空搜索</span>
                   </button>

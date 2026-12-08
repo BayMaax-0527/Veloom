@@ -373,10 +373,26 @@
   gap: 6px;
 }
 
+.vl-nav-label-flex > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-nav-meta-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .vl-nav-label-flex small {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--vl-muted);
+  flex-shrink: 0;
 }
 
 .sched-side-dot {

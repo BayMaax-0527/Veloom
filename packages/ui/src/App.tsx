@@ -464,23 +464,11 @@ export function App() {
             project={activeProject}
             actions={loom.loom2Actions}
             activeCategory={loom.todoCategory}
-            searchQuery={loom.todoSearchQuery}
             isCreating={todoCreating}
             onSelectCategory={(category) => {
               loom.setTodoCategory(category);
               loom.setSelectedTodoActionId(null);
               setTodoCreating(false);
-            }}
-            onSearchQueryChange={(q) => {
-              loom.setTodoSearchQuery(q);
-              if (q.trim()) {
-                loom.setSelectedTodoActionId(null);
-                setTodoCreating(false);
-              }
-            }}
-            onNewTodo={() => {
-              loom.setSelectedTodoActionId(null);
-              loom.setTodoCreateSignal((n) => n + 1);
             }}
           />
         ) : navTab === "space" ? (
@@ -499,7 +487,6 @@ export function App() {
             snapshot={loom.loom2Snapshot}
             subView={loom.loomSubView}
             activeRoleFilter={loom.loomDocRoleFilter}
-            searchQuery={loom.loomDocSearchQuery}
             onOpenStarMap={() => {
               loom.setLoomSelectedDocId(null);
               loom.setLoomHighlightedAnchorId(null);
@@ -510,14 +497,6 @@ export function App() {
               loom.setLoomSelectedDocId(null);
               loom.setLoomHighlightedAnchorId(null);
               loom.setLoomSubView("docs");
-            }}
-            onSearchQueryChange={(q) => {
-              loom.setLoomDocSearchQuery(q);
-              if (q.trim()) {
-                loom.setLoomSelectedDocId(null);
-                loom.setLoomHighlightedAnchorId(null);
-                loom.setLoomSubView("docs");
-              }
             }}
           />
         ) : navTab === "schedules" ? (
@@ -535,11 +514,6 @@ export function App() {
               if (taskId !== selectedScheduleTaskId || scheduleView === "history") nav.recordVisit();
               if (scheduleView === "history") setScheduleView("all");
               setSelectedScheduleTaskId(taskId);
-            }}
-            onNewTask={() => {
-              setScheduleView("all");
-              setSelectedScheduleTaskId(null);
-              setScheduleCreateSignal((n) => n + 1);
             }}
           />
         ) : navTab === "plugins" ? (
@@ -675,7 +649,7 @@ export function App() {
               runningCycle={loom.loom2RunningCycle}
               cycleFeedback={loom.loom2Feedback}
               onClearCycleFeedback={() => loom.setLoom2Feedback(null)}
-              onClearSearch={() => loom.setTodoSearchQuery("")}
+              onSearchQueryChange={(q) => loom.setTodoSearchQuery(q)}
               onBackToList={() => loom.setSelectedTodoActionId(null)}
               onCreatingChange={setTodoCreating}
               onPickProject={() => void actions.handlePickProject()}
@@ -742,7 +716,7 @@ export function App() {
               runningCycle={loom.loom2RunningCycle}
               cycleFeedback={loom.loom2Feedback}
               onClearCycleFeedback={() => loom.setLoom2Feedback(null)}
-              onClearSearch={() => loom.setLoomDocSearchQuery("")}
+              onSearchQueryChange={(q) => loom.setLoomDocSearchQuery(q)}
               onPickProject={() => void actions.handlePickProject()}
               onOpenPlugins={() => nav.openPluginHome()}
               onSubViewChange={(view) => loom.setLoomSubView(view)}

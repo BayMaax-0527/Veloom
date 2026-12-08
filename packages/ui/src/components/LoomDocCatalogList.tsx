@@ -9,6 +9,7 @@ import {
   Lightbulb,
   MoreHorizontal,
   RefreshCw,
+  Search,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -58,7 +59,7 @@ export interface LoomDocCatalogListProps {
   onCloseMoreMenu: () => void;
   onClearCycleFeedback?: () => void;
   onClearNotice: () => void;
-  onClearSearch: () => void;
+  onSearchQueryChange: (query: string) => void;
   onOpenConfig: (section: "identity" | "sources") => void;
   onRefresh: () => void;
   onRunFastCycle: () => Promise<void>;
@@ -87,7 +88,7 @@ export function LoomDocCatalogList({
   onCloseMoreMenu,
   onClearCycleFeedback,
   onClearNotice,
-  onClearSearch,
+  onSearchQueryChange,
   onOpenConfig,
   onRefresh,
   onRunFastCycle,
@@ -156,20 +157,30 @@ export function LoomDocCatalogList({
             <span className="vl-capsule-title">{categoryTitle}</span>
             <span className="vl-capsule-count">{visibleDocs.length} 篇</span>
           </div>
-          {searchQuery.trim() && (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral"
-              title="清空搜索筛选"
-              onClick={onClearSearch}
-            >
-              <span>搜索：{searchQuery.trim()}</span>
-              <X size={13} />
-            </button>
-          )}
         </div>
 
         <div className="vl-catalog-actions">
+          <div className="vl-capsule-search">
+            <Search size={15} className="vl-capsule-search-icon" />
+            <input
+              type="text"
+              placeholder="搜索脉络文档"
+              aria-label="搜索脉络文档"
+              value={searchQuery}
+              onChange={(e) => onSearchQueryChange(e.target.value)}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="vl-capsule-search-clear"
+                title="清空搜索"
+                aria-label="清空搜索"
+                onClick={() => onSearchQueryChange("")}
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
           <button
             type="button"
             className="vl-capsule-pill vl-capsule-neutral"
@@ -316,7 +327,7 @@ export function LoomDocCatalogList({
               <p>{emptyCopy}</p>
               <div className="lv2-empty-actions">
                 {searchQuery.trim() ? (
-                  <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onClearSearch}>
+                  <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={() => onSearchQueryChange("")}>
                     <X size={14} />
                     <span>清空搜索</span>
                   </button>

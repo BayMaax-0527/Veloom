@@ -66,7 +66,7 @@ export interface TodoReviewHubViewProps {
   runningCycle: boolean;
   cycleFeedback?: { tone: "info" | "error"; text: string } | null;
   onClearCycleFeedback?: () => void;
-  onClearSearch: () => void;
+  onSearchQueryChange: (query: string) => void;
   onBackToList: () => void;
   onCreatingChange?: (creating: boolean) => void;
   onPickProject: () => void;
@@ -98,7 +98,7 @@ export function TodoReviewHubView({
   runningCycle,
   cycleFeedback,
   onClearCycleFeedback,
-  onClearSearch,
+  onSearchQueryChange,
   onBackToList,
   onCreatingChange,
   onPickProject: _onPickProject,
@@ -316,7 +316,7 @@ export function TodoReviewHubView({
         noticeText={notice?.text ?? null}
         onClearCycleFeedback={onClearCycleFeedback}
         onClearNotice={() => setNotice(null)}
-        onClearSearch={onClearSearch}
+        onSearchQueryChange={onSearchQueryChange}
         onSelectAction={onSelectAction}
         onStartCreate={() => setCreatingTodo(true)}
         onRefresh={() => void onRefresh()}

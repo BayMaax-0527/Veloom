@@ -5,10 +5,8 @@ import {
   Compass,
   Layers,
   Lightbulb,
-  Search,
   Users,
   Wrench,
-  X,
 } from "lucide-react";
 import type { LoomDocRole, ProjectRecord } from "../../../shared/src/Types.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "./LoomWorkbenchV2View.js";
@@ -40,20 +38,16 @@ export interface LoomSidebarV2Props {
   snapshot: LoomWorkspaceSnapshot | null;
   subView: LoomSubView;
   activeRoleFilter: LoomDocCategoryFilter;
-  searchQuery: string;
   onOpenStarMap: () => void;
   onSelectRoleFilter: (role: LoomDocCategoryFilter) => void;
-  onSearchQueryChange: (query: string) => void;
 }
 
 export function LoomSidebarV2({
   snapshot,
   subView,
   activeRoleFilter,
-  searchQuery,
   onOpenStarMap,
   onSelectRoleFilter,
-  onSearchQueryChange,
 }: LoomSidebarV2Props) {
   const docs = snapshot?.docs ?? [];
 
@@ -80,30 +74,6 @@ export function LoomSidebarV2({
   return (
     <aside className="vl-context" aria-label="脉络导航">
       <div className="vl-context-heading">脉络</div>
-
-      <div className="vl-todo-side-controls">
-        <label className="lv2-search-box vl-todo-side-search">
-          <Search size={14} />
-          <input
-            type="search"
-            aria-label="搜索脉络文档"
-            placeholder="搜索脉络文档…"
-            value={searchQuery}
-            onChange={(e) => onSearchQueryChange(e.target.value)}
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              className="vl-todo-side-clear"
-              title="清空搜索"
-              aria-label="清空搜索"
-              onClick={() => onSearchQueryChange("")}
-            >
-              <X size={12} />
-            </button>
-          )}
-        </label>
-      </div>
 
       <div className="vl-sidebar-group">视图</div>
       <nav className="vl-context-nav" aria-label="脉络视图">

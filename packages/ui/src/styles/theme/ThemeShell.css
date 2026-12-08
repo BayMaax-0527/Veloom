@@ -380,6 +380,16 @@
   padding: 6px 8px 4px 12px;
 }
 
+.vl-context-nav + .vl-sidebar-group {
+  margin-top: 12px;
+}
+
+.vl-context-nav-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .vl-conversation-group {
   display: flex;
   align-items: center;

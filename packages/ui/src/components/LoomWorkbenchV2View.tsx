@@ -69,7 +69,7 @@ export interface LoomWorkbenchV2ViewProps {
   runningCycle: boolean;
   cycleFeedback?: { tone: "info" | "error"; text: string } | null;
   onClearCycleFeedback?: () => void;
-  onClearSearch: () => void;
+  onSearchQueryChange: (query: string) => void;
   onPickProject: () => void;
   onOpenPlugins?: () => void;
   onSubViewChange: (view: LoomSubView) => void;
@@ -98,7 +98,7 @@ export function LoomWorkbenchV2View({
   runningCycle,
   cycleFeedback,
   onClearCycleFeedback,
-  onClearSearch,
+  onSearchQueryChange,
   onPickProject,
   onOpenPlugins,
   onSubViewChange,
@@ -534,7 +534,7 @@ export function LoomWorkbenchV2View({
           onCloseMoreMenu={() => setMoreMenuOpen(false)}
           onClearCycleFeedback={onClearCycleFeedback}
           onClearNotice={() => setNotice(null)}
-          onClearSearch={onClearSearch}
+          onSearchQueryChange={onSearchQueryChange}
           onOpenConfig={(section) => {
             setConfigInitialSection(section);
             setConfigOpen(true);

@@ -245,64 +245,62 @@ export function PluginsSidebar({
   );
 
   return (
-    <aside className="vl-context-sidebar vl-plugins-sidebar" aria-label="插件与技能导航">
-      <div className="vl-plugins-side-head">
-        <span className="vl-plugins-side-title">插件与技能</span>
-      </div>
+    <aside className="vl-context" aria-label="插件与技能导航">
+      <div className="vl-context-heading">插件与技能</div>
 
-      <div className="vl-plugins-top-links">
+      <div className="vl-sidebar-group">探索</div>
+      <nav className="vl-context-nav" aria-label="探索与发现">
         <button
           type="button"
-          className={`vl-plugin-nav-row ${activeView.kind === "marketplace" ? "active" : ""}`}
+          className="vl-nav-row"
           aria-current={activeView.kind === "marketplace" ? "page" : undefined}
           onClick={() => onSelectView({ kind: "marketplace", category: null })}
         >
-          <span className="vl-plugin-nav-icon">
-            <Compass size={15} />
+          <Compass size={15} />
+          <span className="vl-nav-label-flex">
+            <span>插件市场</span>
           </span>
-          <span className="vl-plugin-nav-label">插件市场</span>
         </button>
 
         <button
           type="button"
-          className={`vl-plugin-nav-row ${activeView.kind === "skills" ? "active" : ""}`}
+          className="vl-nav-row"
           aria-current={activeView.kind === "skills" ? "page" : undefined}
           onClick={() => onSelectView({ kind: "skills" })}
         >
-          <span className="vl-plugin-nav-icon">
-            <Sparkles size={15} />
+          <Sparkles size={15} />
+          <span className="vl-nav-label-flex">
+            <span>技能</span>
+            {skillsCount > 0 && <small>{skillsCount}</small>}
           </span>
-          <span className="vl-plugin-nav-label">技能</span>
-          {skillsCount > 0 && <span className="vl-plugin-nav-count">{skillsCount}</span>}
         </button>
-      </div>
+      </nav>
 
-      <div className="vl-plugins-installed-head">
-        <span>已安装</span>
-      </div>
-
-      <nav className="vl-plugins-installed-list" aria-label="已安装插件分组">
+      <div className="vl-sidebar-group">已安装</div>
+      <nav className="vl-context-nav vl-context-nav-scroll" aria-label="已安装插件分组">
         {installedGroups.map((group) => {
           const active = activeView.kind === "installed" && activeView.groupId === group.id;
           return (
             <button
               key={group.id}
               type="button"
-              className={`vl-plugin-nav-row ${active ? "active" : ""}`}
+              className="vl-nav-row"
               aria-current={active ? "page" : undefined}
               onClick={() => onSelectView({ kind: "installed", groupId: group.id })}
             >
-              <span className="vl-plugin-nav-icon">
-                {group.kind === "common" ? <Blocks size={15} /> : <Terminal size={15} />}
+              {group.kind === "common" ? <Blocks size={15} /> : <Terminal size={15} />}
+              <span className="vl-nav-label-flex">
+                <span>{group.label}</span>
+                <span className="vl-nav-meta-end">
+                  {group.needsActionCount > 0 && (
+                    <span
+                      className="vl-plugin-status-dot warn"
+                      title={`有 ${group.needsActionCount} 个插件需要登录或完成配置`}
+                    />
+                  )}
+                  <small>{group.entries.length}</small>
+                </span>
               </span>
-              <span className="vl-plugin-nav-label">{group.label}</span>
-              {group.needsActionCount > 0 && (
-                <span
-                  className="vl-plugin-status-dot warn"
-                  title={`有 ${group.needsActionCount} 个插件需要登录或完成配置`}
-                />
-              )}
-              <span className="vl-plugin-nav-count">{group.entries.length}</span>
             </button>
           );
         })}
