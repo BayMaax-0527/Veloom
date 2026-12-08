@@ -416,8 +416,11 @@
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border-radius: var(--vl-radius-md);
-  background: var(--vl-hover);
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--vl-capsule-bg);
+  border: 0.5px solid var(--vl-capsule-stroke);
+  filter: var(--vl-capsule-filter);
   flex-shrink: 0;
 }
 
@@ -427,25 +430,26 @@
   justify-content: center;
   gap: 5px;
   height: 28px;
-  padding: 0 12px;
-  border-radius: var(--vl-radius-sm);
+  padding: 0 11px;
+  border-radius: 999px;
+  corner-shape: round;
   font-size: 13px;
   line-height: 20px;
-  font-weight: 500;
+  font-weight: 450;
   color: var(--vl-ink-2);
   background: transparent;
-  transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  transition: background 120ms ease, color 120ms ease;
 }
 
 .vl-segmented-tab:hover {
   color: var(--vl-ink);
 }
 
-.vl-segmented-tab[aria-selected="true"] {
-  background: var(--vl-layer-1);
+.vl-segmented-tab[aria-selected="true"],
+.vl-segmented-tab[aria-pressed="true"] {
+  background: var(--vl-nav-active);
   color: var(--vl-ink);
-  --vl-elevation-stroke-color: var(--vl-border-l2);
-  box-shadow: var(--vl-elevation-soft);
+  font-weight: 500;
 }
 
 /* Models & Providers cards (1:1 ModelsSection.module.css) */

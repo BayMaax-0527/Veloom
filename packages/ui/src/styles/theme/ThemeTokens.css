@@ -298,7 +298,6 @@
 
 /* Re-evaluate elevation only on surfaces that locally override --vl-elevation-stroke-color */
 .vl-menu,
-.vl-segmented-tab[aria-selected="true"],
 .composer-box,
 .engine-popover,
 .mm-menu-pop {

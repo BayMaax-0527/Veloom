@@ -9,8 +9,7 @@
 }
 .vl-light-usage .vl-segmented-tab[aria-pressed="true"] {
   color: var(--vl-ink);
-  background: var(--vl-layer-1);
-  box-shadow: var(--vl-elevation-soft);
+  background: var(--vl-nav-active);
 }
 .vl-light-usage .vl-segmented-tab:disabled { opacity: .48; }
 .vl-light-usage .vl-segmented { max-width: 100%; min-width: 0; }

@@ -201,7 +201,7 @@ export function TodoCatalogList({
             aria-label="前往脉络"
             onClick={onOpenLoomPanorama}
           >
-            <Compass size={15} />
+            <Compass size={16} strokeWidth={1.85} />
           </button>
           <button
             type="button"

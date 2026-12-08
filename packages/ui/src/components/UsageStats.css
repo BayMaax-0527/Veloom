@@ -39,8 +39,7 @@
 
 .vl-usage-panel .vl-segmented-tab[aria-pressed="true"] {
   color: var(--vl-ink);
-  background: var(--vl-layer-1);
-  box-shadow: var(--vl-elevation-soft);
+  background: var(--vl-nav-active);
 }
 .vl-official-probe { align-self: flex-start; }
 .vl-usage-cli-title small { color: var(--vl-ink-2); }

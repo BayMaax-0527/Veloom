@@ -212,21 +212,6 @@ function ScheduleWorkspace({
                 <span className="vl-capsule-title">{title}</span>
                 <span className="vl-capsule-count">{(history ? visibleRuns : visibleTasks).length} 项</span>
               </h2>
-              {!history && (
-                <div className="vl-capsule-view schedule-filters" role="group" aria-label="任务状态">
-                  {Object.entries(FILTERS).map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      className="vl-capsule-tab"
-                      aria-pressed={filter === key}
-                      onClick={() => setFilter(key as StatusFilter)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
             <div className="vl-catalog-actions">
               <div className="vl-capsule-search schedule-search">
@@ -250,6 +235,21 @@ function ScheduleWorkspace({
                   </button>
                 )}
               </div>
+              {!history && (
+                <div className="vl-capsule-view schedule-filters" role="group" aria-label="任务状态">
+                  {Object.entries(FILTERS).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className="vl-capsule-tab"
+                      aria-pressed={filter === key}
+                      onClick={() => setFilter(key as StatusFilter)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon schedule-refresh"

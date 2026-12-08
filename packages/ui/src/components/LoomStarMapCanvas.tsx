@@ -543,18 +543,18 @@ export function LoomStarMapCanvas({
                   {showComets ? "隐藏未采纳段落" : "显示未采纳段落"}
                 </button>
                 <span className="lv2-starmap-divider" aria-hidden="true" />
-                <button type="button" className="lv2-btn sm subtle" title="缩小" aria-label="缩小星图" onClick={() => zoomBy(0.85)}>
+                <button type="button" className="vl-capsule-view-btn" title="缩小" aria-label="缩小星图" onClick={() => zoomBy(0.85)}>
                   <Minus size={13} />
                 </button>
-                <button type="button" className="lv2-btn sm subtle" title="重置视图" aria-label="重置视图" onClick={resetView}>
+                <button type="button" className="vl-capsule-view-btn" title="重置视图" aria-label="重置视图" onClick={resetView}>
                   <RotateCcw size={13} />
                 </button>
-                <button type="button" className="lv2-btn sm subtle" title="放大" aria-label="放大星图" onClick={() => zoomBy(1.18)}>
+                <button type="button" className="vl-capsule-view-btn" title="放大" aria-label="放大星图" onClick={() => zoomBy(1.18)}>
                   <Plus size={13} />
                 </button>
                 <button
                   type="button"
-                  className="lv2-btn sm subtle"
+                  className="vl-capsule-view-btn"
                   title="刷新星图"
                   aria-label="刷新星图"
                   onClick={() => void loadProjection()}

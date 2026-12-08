@@ -249,7 +249,7 @@ export function TodoDetailToolbar({
           <div className="vl-loom-more-wrap" ref={moreMenuRef}>
             <button
               type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-loom-more-btn"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               title="更多操作"
               aria-label="更多操作"
               aria-haspopup="menu"

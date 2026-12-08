@@ -213,12 +213,12 @@ export function LoomDocCatalogList({
           <div className="vl-loom-more-wrap" ref={moreMenuRef}>
             <button
               type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-loom-more-btn"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               aria-label="更多脉络维护操作"
               aria-expanded={moreMenuOpen}
               onClick={onToggleMoreMenu}
             >
-              <MoreHorizontal size={15} />
+              <MoreHorizontal size={16} />
             </button>
             {moreMenuOpen && (
               <div className="vl-dropdown-menu vl-loom-more-menu" role="menu">

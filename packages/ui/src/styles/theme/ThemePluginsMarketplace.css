@@ -459,10 +459,10 @@
 }
 
 .vl-mp-pill.active {
-  background: var(--vl-subtle);
-  border-color: var(--vl-border-l2);
+  background: var(--vl-nav-active);
+  border-color: transparent;
   color: var(--vl-ink);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .vl-mp-pill-count {

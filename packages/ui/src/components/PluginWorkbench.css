@@ -232,7 +232,7 @@
 .vl-skills-tab-pill.active {
   background: var(--vl-nav-active);
   color: var(--vl-ink);
-  font-weight: 560;
+  font-weight: 500;
 }
 
 .vl-skills-tab-count {

@@ -881,10 +881,10 @@
   cursor: pointer;
 }
 
-/* Search option active toggle inside .vl-capsule-view */
+/* Search option active toggle inside .vl-capsule-view (aligned with unified capsule view button) */
 .vl-capsule-view-btn.is-active {
-  background: var(--vl-accent-blue-soft);
-  color: var(--vl-accent-blue);
+  background: var(--vl-nav-active);
+  color: var(--vl-icon-active);
 }
 
 @media (prefers-reduced-motion: reduce) {
