@@ -621,6 +621,7 @@ export interface VeloomApi {
       actionId: string,
       snoozedUntil: string | null
     ) => Promise<import("./LoomTypes.js").LoomActionItem>;
+    reopenAction: (actionId: string) => Promise<import("./LoomTypes.js").LoomActionItem>;
     exportActionDeliverable: (
       projectId: string,
       input: import("./OfficeConnectorTypes.js").LoomActionDeliverableExportInput
@@ -630,7 +631,14 @@ export interface VeloomApi {
     migrateLegacy: (projectId: string, legacyDir: string) => Promise<unknown>;
     onUpdated: (listener: (payload: { projectId: string; reason: string }) => void) => () => void;
     onTrayNavigate: (
-      listener: (payload: { tab: "todo" | "loom" | "chat"; actionId?: string; runCycle?: boolean }) => void
+      listener: (payload: {
+        tab: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
+        actionId?: string;
+        projectId?: string;
+        sessionId?: string;
+        scheduleTaskId?: string;
+        runCycle?: boolean;
+      }) => void
     ) => () => void;
   };
   quickInbox: {

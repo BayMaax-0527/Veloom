@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Check, Copy, GitFork, Pencil, ShieldAlert } from "lucide-react";
 import { getRenderableBlocks } from "../../../shared/src/Timeline.js";
 import type {
@@ -14,6 +14,7 @@ import {
   attachmentCategory,
   attachmentMetaText,
 } from "../components/ChatAttachments.js";
+import { ChatInPageSearchBar } from "../components/ChatInPageSearchBar.js";
 import { ChatTurnNavigator, type ChatTurnRailItem } from "../components/ChatTurnNavigator.js";
 import { MessageTimeline } from "../components/MessageTimeline.js";
 import { VeloomBrandMark } from "../components/VeloomBrandMark.js";
@@ -92,7 +93,46 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
   const [editingUserMsgText, setEditingUserMsgText] = useState("");
   const [copiedUserMsgId, setCopiedUserMsgId] = useState<string | null>(null);
   const [flashedTurnMsgId, setFlashedTurnMsgId] = useState<string | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findIndex, setFindIndex] = useState(0);
+  const [findMatchedMsgId, setFindMatchedMsgId] = useState<string | null>(null);
   const flashTimerRef = useRef<number | null>(null);
+
+  // Cmd/Ctrl+F opens in-conversation search when viewing main chat timeline
+  useEffect(() => {
+    if (inline) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "f") return;
+      const target = e.target;
+      if (
+        target instanceof Element &&
+        target.closest(".right-pane, .vl-modal-backdrop, .vl-pasted-preview-backdrop, .cmdk-backdrop, .mde-root, .cm-editor")
+      ) {
+        return;
+      }
+      e.preventDefault();
+      setFindOpen(true);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [inline]);
+
+  useEffect(() => {
+    setFindMatchedMsgId(null);
+    setFindIndex(0);
+  }, [activeSession?.id]);
+
+  const handleJumpToSearchMatch = useCallback(
+    (msgId: string) => {
+      stickToBottomRef.current = false;
+      setFindMatchedMsgId(msgId);
+      const container = chatScrollRef.current;
+      const el = container?.querySelector(`[data-message-id="${CSS.escape(msgId)}"]`) as HTMLElement | null;
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    },
+    [chatScrollRef, stickToBottomRef]
+  );
 
   const turnRailItems = useMemo<ChatTurnRailItem[]>(
     () => buildChatTurnRailItems(messages, activeLiveTurn),
@@ -127,8 +167,25 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     if (lastUserIdx >= 0 && lastAssistantIdx >= 0) break;
   }
 
+  const effectiveSearchTargetId = findOpen && findMatchedMsgId ? findMatchedMsgId : messageTargetId;
+
   return (
     <div className="chat-transcript-frame">
+      {!inline && (
+        <ChatInPageSearchBar
+          open={findOpen}
+          query={findQuery}
+          activeIndex={findIndex}
+          messages={messages}
+          onChangeQuery={setFindQuery}
+          onChangeActiveIndex={setFindIndex}
+          onClose={() => {
+            setFindOpen(false);
+            setFindMatchedMsgId(null);
+          }}
+          onJumpToMessage={handleJumpToSearchMatch}
+        />
+      )}
       <div className="chat-scroll" ref={chatScrollRef} onScroll={onScroll}>
         <div className="chat-container">
           {inline && messages.length === 0 && !activeLiveTurn && (
@@ -147,7 +204,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                 data-turn-anchor={m.id}
                 data-turn-flash={flashedTurnMsgId === m.id ? "true" : undefined}
                 data-actions-reveal={idx === lastUserIdx ? "always" : "hover"}
-                data-search-target={messageTargetId === m.id || undefined}
+                data-search-target={effectiveSearchTargetId === m.id || undefined}
                 tabIndex={0}
               >
                 {editingUserMsgId === m.id ? (
@@ -303,7 +360,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                 className="msg-row"
                 key={m.id}
                 data-message-id={m.id}
-                data-search-target={messageTargetId === m.id || undefined}
+                data-search-target={effectiveSearchTargetId === m.id || undefined}
                 tabIndex={0}
               >
                 <MessageTimeline

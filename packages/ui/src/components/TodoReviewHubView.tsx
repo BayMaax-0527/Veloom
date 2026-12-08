@@ -350,12 +350,14 @@ export function TodoReviewHubView({
         onCompleteTodo={async (item) => {
           await window.veloom.loom2.completeActionManually(targetProjectId, item.actionId, undefined);
           await onRefresh();
-          setNotice({ text: `已完成「${item.shortLabel || item.title}」。` });
+        }}
+        onReopenTodo={async (item) => {
+          await window.veloom.loom2.reopenAction(item.actionId);
+          await onRefresh();
         }}
         onDeleteTodo={async (item) => {
           await window.veloom.loom2.deleteAction(targetProjectId, item.actionId);
           await onRefresh();
-          setNotice({ text: `已删除「${item.shortLabel || item.title}」。` });
         }}
         onDelegateTodoToQuickAi={onDelegateTodoToQuickAi}
       />
@@ -730,6 +732,12 @@ export function TodoReviewHubView({
         onResetUserTodo={handleResetUserTodo}
         onSaveUserTodo={handleSaveUserTodo}
         onCompleteManual={handleCompleteManual}
+        onReopen={() =>
+          void runAction(async () => {
+            await window.veloom.loom2.reopenAction(action.actionId);
+            setNotice({ text: "已重新打开该待办。" });
+          })
+        }
         onSnooze={handleSnooze}
         onDelegateToQuickAi={onDelegateTodoToQuickAi ? handleDelegateWithLatestContext : undefined}
         onInspectStarMap={() => onInspectStarMap(action.actionId)}

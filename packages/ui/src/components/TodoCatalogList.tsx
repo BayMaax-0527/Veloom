@@ -1,8 +1,10 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowUpDown,
   Briefcase,
   Check,
   CheckCircle2,
+  CheckSquare,
   Clock,
   Compass,
   FileText,
@@ -10,14 +12,26 @@ import {
   ListChecks,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Sparkles,
+  Square,
   Trash2,
   User,
   X,
 } from "lucide-react";
-import type { LoomActionItem } from "../../../shared/src/Types.js";
+import type { LoomActionItem, LoomDomainScope } from "../../../shared/src/Types.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import {
+  sortTodoActions,
+  TODO_SORT_LABELS,
+  TodoBatchBar,
+  TodoInlineScheduleMenu,
+  TodoQuickAddBar,
+  type TodoSortMode,
+} from "./TodoCatalogControls.js";
+import {
+  computeSnoozeUntilIso,
   extractUserTodoNotes,
   filterTodosByCategory,
   formatShortTime,
@@ -65,10 +79,11 @@ export interface TodoCatalogListProps {
   onSearchQueryChange: (query: string) => void;
   onSelectAction: (actionId: string) => void;
   onStartCreate: () => void;
-  onRefresh: () => void;
+  onRefresh: () => Promise<void> | void;
   onRunFastCycle: () => Promise<void>;
   onOpenLoomPanorama: () => void;
   onCompleteTodo: (action: LoomActionItem) => Promise<void>;
+  onReopenTodo?: (action: LoomActionItem) => Promise<void>;
   onDeleteTodo: (action: LoomActionItem) => Promise<void>;
   onDelegateTodoToQuickAi?: (action: LoomActionItem) => void;
 }
@@ -90,20 +105,78 @@ export function TodoCatalogList({
   onRunFastCycle,
   onOpenLoomPanorama,
   onCompleteTodo,
+  onReopenTodo,
   onDeleteTodo,
   onDelegateTodoToQuickAi,
 }: TodoCatalogListProps) {
+  const toast = useFloatingToast();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<LoomActionItem | null>(null);
+  const [sortMode, setSortMode] = useState<TodoSortMode>("default");
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [scheduleMenuRowId, setScheduleMenuRowId] = useState<string | null>(null);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [dropActive, setDropActive] = useState(false);
+  const sortMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Route residual cycleFeedback & noticeText props cleanly into unified floating toasts
+  useEffect(() => {
+    if (!cycleFeedback?.text) return;
+    if (cycleFeedback.tone === "error") toast.error(cycleFeedback.text);
+    else toast.info(cycleFeedback.text);
+    onClearCycleFeedback?.();
+  }, [cycleFeedback, onClearCycleFeedback, toast]);
+
+  useEffect(() => {
+    if (!noticeText) return;
+    toast.info(noticeText);
+    onClearNotice?.();
+  }, [noticeText, onClearNotice, toast]);
+
+  useEffect(() => {
+    if (!sortMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (sortMenuRef.current && !sortMenuRef.current.contains(e.target as Node)) setSortMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [sortMenuOpen]);
 
   const nowMs = Date.now();
-  const visibleActions = useMemo(
-    () => filterTodosByCategory(actions, activeCategory, searchQuery, nowMs),
-    [actions, activeCategory, searchQuery, nowMs]
-  );
+  const visibleActions = useMemo(() => {
+    const filtered = filterTodosByCategory(actions, activeCategory, searchQuery, nowMs);
+    return sortTodoActions(filtered, sortMode);
+  }, [actions, activeCategory, searchQuery, nowMs, sortMode]);
+
+  useEffect(() => {
+    setSelectedIds((prev) => prev.filter((id) => visibleActions.some((a) => a.actionId === id)));
+  }, [visibleActions]);
 
   const CategoryIcon = CATEGORY_ICON[activeCategory];
   const categoryTitle = TODO_CATEGORY_LABEL[activeCategory];
+  const defaultDomain: LoomDomainScope = activeCategory === "personal" ? "personal" : "work";
+  const showQuickAdd = activeCategory !== "closed" && activeCategory !== "snoozed";
+
+  const handleQuickCreate = async (input: {
+    title: string;
+    domainScope: LoomDomainScope;
+    dueAt: string | null;
+    notes?: string;
+  }) => {
+    try {
+      await window.veloom.loom2.createManualTodo({
+        title: input.title,
+        domainScope: input.domainScope,
+        dueAt: input.dueAt,
+        notes: input.notes,
+      });
+      await onRefresh();
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "创建待办失败");
+    }
+  };
 
   const handleRowComplete = async (event: React.MouseEvent, item: LoomActionItem) => {
     event.stopPropagation();
@@ -111,6 +184,76 @@ export function TodoCatalogList({
     setBusyId(item.actionId);
     try {
       await onCompleteTodo(item);
+      toast.show(`已完成「${item.shortLabel || item.title}」`, {
+        tone: "success",
+        durationMs: 5200,
+        action: {
+          label: "撤销",
+          onClick: () => {
+            void (async () => {
+              try {
+                if (onReopenTodo) await onReopenTodo(item);
+                else {
+                  await window.veloom.loom2.reopenAction(item.actionId);
+                  await onRefresh();
+                }
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "撤销失败");
+              }
+            })();
+          },
+        },
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRowReopen = async (event: React.MouseEvent, item: LoomActionItem) => {
+    event.stopPropagation();
+    if (busyId) return;
+    setBusyId(item.actionId);
+    try {
+      if (onReopenTodo) await onReopenTodo(item);
+      else {
+        await window.veloom.loom2.reopenAction(item.actionId);
+        await onRefresh();
+      }
+      toast.info(`已重新打开「${item.shortLabel || item.title}」`);
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "重新打开失败");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleInlineDueDate = async (item: LoomActionItem, dueAt: string | null) => {
+    setBusyId(item.actionId);
+    try {
+      await window.veloom.loom2.updateManualTodo({
+        actionId: item.actionId,
+        title: item.title,
+        domainScope: item.domainScope,
+        notes: extractUserTodoNotes(item),
+        dueAt,
+      });
+      await onRefresh();
+      toast.info(dueAt ? `已设置截止日期 ${dueAt.slice(0, 10)}` : "已清除截止日期");
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "更新截止日期失败");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleInlineSnooze = async (item: LoomActionItem, snoozedUntil: string | null) => {
+    setBusyId(item.actionId);
+    try {
+      await window.veloom.loom2.snoozeAction(item.actionId, snoozedUntil);
+      await onRefresh();
+      toast.info(snoozedUntil ? `已延后至 ${formatShortTime(snoozedUntil)}` : "已恢复到待处理列表");
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "更新延后状态失败");
     } finally {
       setBusyId(null);
     }
@@ -126,6 +269,74 @@ export function TodoCatalogList({
     } finally {
       setBusyId(null);
     }
+  };
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const selectedItems = useMemo(
+    () => visibleActions.filter((a) => selectedIds.includes(a.actionId)),
+    [visibleActions, selectedIds]
+  );
+
+  const handleBatchComplete = async () => {
+    const targets = selectedItems.filter((a) => isOpenStatus(a.status) && a.actionKind === "todo");
+    if (!targets.length || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      for (const item of targets) await onCompleteTodo(item);
+      setSelectedIds([]);
+      setSelectionMode(false);
+      toast.success(`已批量完成 ${targets.length} 项待办`);
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleBatchSnoozeTomorrow = async () => {
+    if (!selectedItems.length || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      const until = computeSnoozeUntilIso("tomorrow_morning");
+      for (const item of selectedItems) {
+        await window.veloom.loom2.snoozeAction(item.actionId, until);
+      }
+      await onRefresh();
+      setSelectedIds([]);
+      setSelectionMode(false);
+      toast.info(`已将 ${selectedItems.length} 项待办延后到明天 09:00`);
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleBatchDelete = async () => {
+    if (!selectedItems.length || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      const count = selectedItems.length;
+      for (const item of selectedItems) await onDeleteTodo(item);
+      setSelectedIds([]);
+      setSelectionMode(false);
+      toast.info(`已批量删除 ${count} 项待办`);
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleDropFiles = async (event: React.DragEvent) => {
+    event.preventDefault();
+    setDropActive(false);
+    const files = Array.from(event.dataTransfer.files ?? []);
+    if (!files.length) return;
+    const paths = window.veloom?.quickInbox?.getDroppedFilePaths?.(files) ?? [];
+    const names = files.map((f) => f.name).filter(Boolean);
+    if (!names.length) return;
+    const title = names.length === 1 ? `处理文件：${names[0]}` : `处理 ${names.length} 个文件（${names[0]} 等）`;
+    const notes = paths.length ? `关联文件：\n${paths.join("\n")}` : `关联文件：${names.join("、")}`;
+    await handleQuickCreate({ title, domainScope: defaultDomain, dueAt: null, notes });
+    toast.success(`已从拖入文件创建待办「${title}」`);
   };
 
   const getRowSummary = (item: LoomActionItem): string => {
@@ -145,24 +356,39 @@ export function TodoCatalogList({
     if (!isOpenStatus(item.status)) {
       return { text: `${STATUS_LABEL[item.status]} · ${formatShortTime(item.updatedAt)}`, tone: "muted" };
     }
-    if (item.dueAt) return { text: `截止 ${item.dueAt.slice(0, 10)}` };
+    if (item.dueAt) {
+      const overdue = Date.parse(item.dueAt) < nowMs;
+      return { text: `${overdue ? "已逾期 · " : "截止 "}${item.dueAt.slice(0, 10)}`, tone: overdue ? "warn" : undefined };
+    }
     return { text: formatShortTime(item.updatedAt), tone: "muted" };
   };
 
   const emptyCopy = searchQuery.trim()
     ? `没有与「${searchQuery.trim()}」匹配的待办。`
     : activeCategory === "work"
-    ? "当前没有待处理的工作事项，可以直接新建或等待脉络自动整理。"
+    ? "当前没有待处理的工作事项，可以直接在上方输入回车快建或等待脉络自动整理。"
     : activeCategory === "personal"
-    ? "当前没有待处理的个人事务，可以随时手动记录一条待办。"
+    ? "当前没有待处理的个人事务，可以随时在上方输入回车记录一条待办。"
     : activeCategory === "snoozed"
     ? "当前没有延后中的待办事项。"
     : activeCategory === "closed"
     ? "还没有已完成或已闭环的待办记录。"
-    : "对话结束或定时整理后，需要你拍板、确认发送或跟进的事项会自动汇总到这里；也可以随时手动记录一条待办。";
+    : "对话结束或定时整理后，需要你拍板、确认发送或跟进的事项会自动汇总到这里；也可以直接在上方回车快速记录。";
 
   return (
-    <div className="lv2-page vl-management-page vl-todo-catalog-page">
+    <div
+      className={`lv2-page vl-management-page vl-todo-catalog-page${dropActive ? " is-drop-active" : ""}`}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          if (!dropActive) setDropActive(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropActive(false);
+      }}
+      onDrop={(e) => void handleDropFiles(e)}
+    >
       <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办列表操作">
         <div className="vl-catalog-start">
           <div className="vl-capsule-pill vl-capsule-identity">
@@ -194,6 +420,53 @@ export function TodoCatalogList({
               </button>
             )}
           </div>
+          <div className="vl-loom-more-wrap" ref={sortMenuRef}>
+            <button
+              type="button"
+              className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon${sortMode !== "default" ? " is-active" : ""}`}
+              title={`排序：${TODO_SORT_LABELS[sortMode]}`}
+              aria-label={`排序：${TODO_SORT_LABELS[sortMode]}`}
+              aria-haspopup="menu"
+              aria-expanded={sortMenuOpen}
+              onClick={() => setSortMenuOpen((v) => !v)}
+            >
+              <ArrowUpDown size={15} />
+            </button>
+            {sortMenuOpen && (
+              <div className="vl-dropdown-menu vl-loom-more-menu" role="menu">
+                {(Object.entries(TODO_SORT_LABELS) as Array<[TodoSortMode, string]>).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`vl-dropdown-item${sortMode === key ? " is-active" : ""}`}
+                    role="menuitemradio"
+                    aria-checked={sortMode === key}
+                    onClick={() => {
+                      setSortMode(key);
+                      setSortMenuOpen(false);
+                    }}
+                  >
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {visibleActions.length > 0 && (
+            <button
+              type="button"
+              className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon${selectionMode ? " is-active" : ""}`}
+              title={selectionMode ? "退出批量选择" : "批量管理待办"}
+              aria-label={selectionMode ? "退出批量选择" : "批量管理待办"}
+              aria-pressed={selectionMode}
+              onClick={() => {
+                setSelectionMode((v) => !v);
+                setSelectedIds([]);
+              }}
+            >
+              <CheckSquare size={15} />
+            </button>
+          )}
           <button
             type="button"
             className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
@@ -218,7 +491,7 @@ export function TodoCatalogList({
             title="刷新待办列表"
             aria-label="刷新待办列表"
             disabled={loading}
-            onClick={onRefresh}
+            onClick={() => void onRefresh()}
           >
             <RefreshCw size={15} className={loading ? "spin" : undefined} />
           </button>
@@ -233,46 +506,49 @@ export function TodoCatalogList({
         </div>
       </div>
 
-      {(cycleFeedback || noticeText || confirmDelete) && (
+      {selectionMode && (
+        <TodoBatchBar
+          selectedCount={selectedIds.length}
+          allSelected={visibleActions.length > 0 && selectedIds.length === visibleActions.length}
+          busy={batchBusy}
+          canComplete={selectedItems.some((a) => isOpenStatus(a.status) && a.actionKind === "todo")}
+          onToggleSelectAll={() =>
+            setSelectedIds(selectedIds.length === visibleActions.length ? [] : visibleActions.map((a) => a.actionId))
+          }
+          onBatchComplete={() => void handleBatchComplete()}
+          onBatchSnoozeTomorrow={() => void handleBatchSnoozeTomorrow()}
+          onBatchDelete={() => void handleBatchDelete()}
+          onExit={() => {
+            setSelectionMode(false);
+            setSelectedIds([]);
+          }}
+        />
+      )}
+
+      {showQuickAdd && !selectionMode && (
+        <div className="vl-todo-quick-add-wrap">
+          <TodoQuickAddBar defaultDomain={defaultDomain} onCreate={handleQuickCreate} />
+        </div>
+      )}
+
+      {confirmDelete && (
         <div className="vl-todo-catalog-banners">
-          {confirmDelete && (
-            <div className="lv2-inline-confirm">
-              <span>确定删除「{confirmDelete.title}」吗？删除后将无法恢复。</span>
-              <div className="lv2-action-group">
-                <button type="button" className="lv2-btn sm" onClick={() => setConfirmDelete(null)}>
-                  取消
-                </button>
-                <button
-                  type="button"
-                  className="lv2-btn sm danger"
-                  disabled={Boolean(busyId)}
-                  onClick={() => void handleConfirmDelete()}
-                >
-                  确认删除
-                </button>
-              </div>
+          <div className="lv2-inline-confirm">
+            <span>确定删除「{confirmDelete.title}」吗？删除后将无法恢复。</span>
+            <div className="lv2-action-group">
+              <button type="button" className="lv2-btn sm" onClick={() => setConfirmDelete(null)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="lv2-btn sm danger"
+                disabled={Boolean(busyId)}
+                onClick={() => void handleConfirmDelete()}
+              >
+                确认删除
+              </button>
             </div>
-          )}
-          {cycleFeedback && (
-            <div className={cycleFeedback.tone === "error" ? "lv2-callout danger" : "lv2-toast"} role="status">
-              <div className="lv2-callout-body">{cycleFeedback.text}</div>
-              {onClearCycleFeedback && (
-                <button type="button" className="lv2-btn sm subtle" onClick={onClearCycleFeedback}>
-                  知道了
-                </button>
-              )}
-            </div>
-          )}
-          {noticeText && (
-            <div className="lv2-toast" role="status">
-              <span>{noticeText}</span>
-              {onClearNotice && (
-                <button type="button" className="lv2-btn sm subtle" onClick={onClearNotice}>
-                  知道了
-                </button>
-              )}
-            </div>
-          )}
+          </div>
         </div>
       )}
 
@@ -300,7 +576,7 @@ export function TodoCatalogList({
                 ) : (
                   <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onStartCreate}>
                     <Plus size={14} />
-                    <span>手动新建待办</span>
+                    <span>详细表单新建</span>
                   </button>
                 )}
               </div>
@@ -324,15 +600,26 @@ export function TodoCatalogList({
               const summary = getRowSummary(item);
               const timeMeta = getRowTimeOrStatus(item);
               const isBusy = busyId === item.actionId;
+              const isSelected = selectedIds.includes(item.actionId);
+              const canReopen = !open && item.status !== "dispatched";
 
               return (
                 <div
                   key={item.actionId}
                   role="listitem"
-                  className={`vl-todo-row${!open ? " is-closed" : ""}`}
+                  className={`vl-todo-row${!open ? " is-closed" : ""}${isSelected ? " is-selected" : ""}`}
                 >
                   <div className="vl-todo-row-main">
-                    {open && item.actionKind === "todo" ? (
+                    {selectionMode ? (
+                      <button
+                        type="button"
+                        className="icon-btn-sm"
+                        aria-label={isSelected ? `取消选择 ${item.title}` : `选择 ${item.title}`}
+                        onClick={() => toggleSelect(item.actionId)}
+                      >
+                        {isSelected ? <CheckSquare size={15} /> : <Square size={15} />}
+                      </button>
+                    ) : open && item.actionKind === "todo" ? (
                       <button
                         type="button"
                         className="vl-todo-row-check"
@@ -360,7 +647,7 @@ export function TodoCatalogList({
                     <button
                       type="button"
                       className="vl-todo-row-open"
-                      onClick={() => onSelectAction(item.actionId)}
+                      onClick={() => (selectionMode ? toggleSelect(item.actionId) : onSelectAction(item.actionId))}
                     >
                       <strong className="vl-todo-row-title">{item.title}</strong>
                       {summary && <small className="vl-todo-row-summary">{summary}</small>}
@@ -380,11 +667,49 @@ export function TodoCatalogList({
                     </span>
                   </div>
 
-                  <div className={`vl-todo-row-time${timeMeta.tone ? ` is-${timeMeta.tone}` : ""}`}>
-                    {timeMeta.text}
+                  <div className="vl-todo-row-time-wrap">
+                    {open ? (
+                      <button
+                        type="button"
+                        className={`vl-todo-row-time is-clickable${timeMeta.tone ? ` is-${timeMeta.tone}` : ""}`}
+                        title="点击快捷修改截止时间或延后提醒"
+                        disabled={isBusy}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setScheduleMenuRowId((cur) => (cur === item.actionId ? null : item.actionId));
+                        }}
+                      >
+                        {timeMeta.text}
+                      </button>
+                    ) : (
+                      <div className={`vl-todo-row-time${timeMeta.tone ? ` is-${timeMeta.tone}` : ""}`}>
+                        {timeMeta.text}
+                      </div>
+                    )}
+                    {scheduleMenuRowId === item.actionId && (
+                      <TodoInlineScheduleMenu
+                        item={item}
+                        nowMs={nowMs}
+                        onClose={() => setScheduleMenuRowId(null)}
+                        onSetDueDate={(dueAt) => handleInlineDueDate(item, dueAt)}
+                        onSnooze={(until) => handleInlineSnooze(item, until)}
+                      />
+                    )}
                   </div>
 
                   <div className="vl-todo-row-actions">
+                    {canReopen && (
+                      <button
+                        type="button"
+                        className="icon-btn-sm"
+                        title="重新打开为待处理"
+                        aria-label={`重新打开「${item.title}」`}
+                        disabled={isBusy}
+                        onClick={(e) => void handleRowReopen(e, item)}
+                      >
+                        <RotateCcw size={14} />
+                      </button>
+                    )}
                     {open && onDelegateTodoToQuickAi && (
                       <button
                         type="button"

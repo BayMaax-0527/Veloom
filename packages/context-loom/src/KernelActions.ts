@@ -705,3 +705,21 @@ export function snoozeAction(
   });
   return getAction(ctx, actionId)!;
 }
+
+/** Reopen a completed/dismissed (or snoozed) action card back to active pending status. */
+export function reopenAction(ctx: KernelDbContext, actionId: string): LoomActionItem {
+  const action = getAction(ctx, actionId);
+  if (!action) throw new Error(`行动卡 ${actionId} 不存在`);
+  if (action.status === "dispatched" || action.status === "issued" || action.status === "unknown") {
+    throw new Error("已外部发出的草稿无法重新打开");
+  }
+  const now = new Date().toISOString();
+  runImmediateTx(ctx.db, () => {
+    ctx.db
+      .prepare(
+        `UPDATE loom_actions SET status = 'pending', snoozed_until = NULL, updated_at = ? WHERE project_id = ? AND action_id = ?`
+      )
+      .run(now, ctx.projectId, actionId);
+  });
+  return getAction(ctx, actionId)!;
+}

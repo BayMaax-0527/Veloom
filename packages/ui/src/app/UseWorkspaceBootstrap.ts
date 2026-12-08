@@ -13,6 +13,7 @@ import type {
   SessionRecord,
 } from "../../../shared/src/Types.js";
 import { DEFAULT_ORG, DEFAULT_PREFERENCES } from "./AppTypes.js";
+import { loadPersistedWorkspace } from "./WorkspaceSessionStorage.js";
 
 export interface UseWorkspaceBootstrapParams {
   setOnboardingOpen: (open: boolean) => void;
@@ -117,7 +118,9 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
       setProjects(projs);
       setLoomRegistry(registry);
       if (projs.length > 0) {
-        setActiveProjectId(projs[0].id);
+        const savedProjectId = loadPersistedWorkspace().lastProjectId;
+        const matched = savedProjectId ? projs.find((p) => p.id === savedProjectId) : null;
+        setActiveProjectId(matched?.id ?? projs[0].id);
       }
       if (persistedPrefs && !persistedPrefs.onboardingCompleted && (!projs.length || !provs.some((p) => p.ready))) {
         setOnboardingOpen(true);
@@ -189,7 +192,12 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
         pendingJumpSessionIdRef.current = null;
         setActiveSessionId(jumpTarget);
       } else {
-        setActiveSessionId((cur) => (cur && list.some((s) => s.id === cur) ? cur : list[0]?.id ?? null));
+        const persistedSessionId = loadPersistedWorkspace().lastSessionByProject?.[activeProjectId];
+        setActiveSessionId((cur) => {
+          if (cur && list.some((s) => s.id === cur)) return cur;
+          if (persistedSessionId && list.some((s) => s.id === persistedSessionId)) return persistedSessionId;
+          return list[0]?.id ?? null;
+        });
       }
     })();
     return () => {

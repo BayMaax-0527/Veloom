@@ -41,6 +41,7 @@ import {
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
 import { loadSkillContext } from "./SkillContext.js";
+import { sendAppNavigate } from "./MainWindow.js";
 import { apiTurnEvents } from "./TurnEvents.js";
 import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
 
@@ -340,7 +341,9 @@ async function executeReservedChatTurn(
         rt.cachedPreferences.notifications.chatCompletedInBackground &&
         (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
       ) {
-        showDesktopNotification("Veloom 对话已完成", sess.title || "AI 已生成回复");
+        showDesktopNotification("Veloom 对话已完成", sess.title || "AI 已生成回复", () =>
+          sendAppNavigate(rt, { tab: "chat", projectId: sess.projectId, sessionId })
+        );
       }
       return { ok: true };
     } catch (error) {
@@ -468,7 +471,9 @@ async function executeReservedChatTurn(
       rt.cachedPreferences.notifications.chatCompletedInBackground &&
       (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
     ) {
-      showDesktopNotification("Veloom 对话已完成", sess.title || "AI 已生成回复");
+      showDesktopNotification("Veloom 对话已完成", sess.title || "AI 已生成回复", () =>
+        sendAppNavigate(rt, { tab: "chat", projectId: sess.projectId, sessionId })
+      );
     }
     return { ok: true };
   } catch (error) {

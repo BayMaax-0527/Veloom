@@ -240,15 +240,22 @@
 }
 
 .selection-bar {
-  padding: 8px 12px;
+  padding: 8px 36px 8px 12px;
   border-top: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-surface);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   font-size: 12px;
   color: var(--vl-ink);
+}
+
+.selection-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 /* Extensions view */

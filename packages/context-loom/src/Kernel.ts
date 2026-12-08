@@ -38,6 +38,7 @@ import {
   deleteAction,
   dismissAction,
   rejectActionAsWrong,
+  reopenAction,
   snoozeAction,
   submitAction,
   updateActionDomain,
@@ -459,6 +460,10 @@ export class LoomKernel implements KernelDbContext {
 
   snoozeAction(actionId: string, snoozedUntil: string | null): LoomActionItem {
     return snoozeAction(this, actionId, snoozedUntil);
+  }
+
+  reopenAction(actionId: string): LoomActionItem {
+    return reopenAction(this, actionId);
   }
 
   // -------------------------------------------------------------------------

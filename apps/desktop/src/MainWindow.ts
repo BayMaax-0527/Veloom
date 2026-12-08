@@ -11,6 +11,7 @@ import {
 import { isAllowedGuestUrl, registerVeloomMediaProtocol } from "./MediaSession.js";
 import { assertInsideProject, type MainRuntime, registeredRoot, sendEvent } from "./MainRuntime.js";
 import { showQuickCaptureWindow } from "./QuickCaptureWindow.js";
+import { attachWindowStatePersistence, loadWindowState } from "./WindowState.js";
 
 const ALLOWED_WEBVIEW_PARTITIONS = new Set(["persist:veloom-browser"]);
 
@@ -76,14 +77,33 @@ export function showMainWindow(rt: MainRuntime): void {
   rt.mainWindow.focus();
 }
 
-function sendTrayNavigate(
-  rt: MainRuntime,
-  payload: { tab: "todo" | "loom" | "chat"; actionId?: string; runCycle?: boolean }
-): void {
+export interface AppNavigatePayload {
+  tab: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
+  actionId?: string;
+  projectId?: string;
+  sessionId?: string;
+  scheduleTaskId?: string;
+  runCycle?: boolean;
+}
+
+export function sendAppNavigate(rt: MainRuntime, payload: AppNavigatePayload): void {
   showMainWindow(rt);
   if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
-    rt.mainWindow.webContents.send("veloom:tray:navigate", payload);
+    const dispatch = () => {
+      if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
+        rt.mainWindow.webContents.send("veloom:tray:navigate", payload);
+      }
+    };
+    if (rt.mainWindow.webContents.isLoading()) {
+      rt.mainWindow.webContents.once("did-finish-load", dispatch);
+    } else {
+      dispatch();
+    }
   }
+}
+
+function sendTrayNavigate(rt: MainRuntime, payload: AppNavigatePayload): void {
+  sendAppNavigate(rt, payload);
 }
 
 export function refreshTrayMenu(rt: MainRuntime): void {
@@ -135,6 +155,13 @@ export function refreshTrayMenu(rt: MainRuntime): void {
   }
 
   const totalTodos = workCount + personalCount;
+  try {
+    if (process.platform === "darwin" && process.env.VELOOM_SMOKE_TEST !== "1" && app.dock) {
+      app.dock.setBadge(totalTodos > 0 ? (totalTodos > 99 ? "99+" : String(totalTodos)) : "");
+    }
+  } catch {
+    // ignore dock badge error
+  }
   const todoHeader =
     totalTodos > 0
       ? `待处理待办：工作 ${workCount} · 个人 ${personalCount}`
@@ -205,9 +232,12 @@ export function createWindow(rt: MainRuntime): void {
     process.platform !== "darwin"
       ? loadNativeAppIcon(nativeImage, rt.appRoot, resolveSystemAppearance(nativeTheme)) ?? undefined
       : undefined;
+  const savedBounds = rt.dataDir ? loadWindowState(rt.dataDir) : { width: 1360, height: 860 };
   rt.mainWindow = new BrowserWindow({
-    width: 1360,
-    height: 860,
+    x: savedBounds.x,
+    y: savedBounds.y,
+    width: savedBounds.width,
+    height: savedBounds.height,
     minWidth: 980,
     minHeight: 640,
     title: "Veloom",
@@ -224,6 +254,12 @@ export function createWindow(rt: MainRuntime): void {
       navigateOnDragDrop: false,
     },
   });
+  if (savedBounds.maximized) {
+    rt.mainWindow.maximize();
+  }
+  if (rt.dataDir) {
+    attachWindowStatePersistence(rt.dataDir, rt.mainWindow);
+  }
 
   // Harden embedded <webview> guests (right-pane browser + Media Studio official portals)
   rt.mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {

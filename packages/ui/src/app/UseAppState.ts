@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { mergePromptAttachments } from "../components/ComposerHelpers.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import type {
   CanvasDraftRecord,
@@ -27,14 +28,16 @@ import {
 import { useAppNavigation } from "./UseAppNavigation.js";
 import { useAppPreferences } from "./UseAppPreferences.js";
 import { useChatActions } from "./UseChatActions.js";
+import { useChatSessionMemory } from "./UseChatSessionMemory.js";
 import { useChatScroll } from "./UseChatScroll.js";
 import { useChatStreamEvents } from "./UseChatStreamEvents.js";
 import { useExtensionsState } from "./UseExtensionsState.js";
 import { useLoomState } from "./UseLoomState.js";
 import { useWorkspaceBootstrap } from "./UseWorkspaceBootstrap.js";
+import { loadPersistedWorkspace, patchPersistedWorkspace } from "./WorkspaceSessionStorage.js";
 
 export function useAppState() {
-  const [navTab, selectTab] = useState<AppNavTab>("chat");
+  const [navTab, selectTab] = useState<AppNavTab>(() => loadPersistedWorkspace().navTab ?? "chat");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -95,6 +98,20 @@ export function useAppState() {
   const [scheduleCreateSignal, setScheduleCreateSignal] = useState(0);
 
   const [showRightPane, setShowRightPane] = useState(false);
+
+  useEffect(() => {
+    patchPersistedWorkspace({ navTab });
+  }, [navTab]);
+
+  useEffect(() => {
+    if (activeProjectId) patchPersistedWorkspace({ lastProjectId: activeProjectId });
+  }, [activeProjectId]);
+
+  useEffect(() => {
+    if (activeProjectId && activeSessionId) {
+      patchPersistedWorkspace({ projectSession: { projectId: activeProjectId, sessionId: activeSessionId } });
+    }
+  }, [activeProjectId, activeSessionId]);
   const [requestedFilePath, setRequestedFilePath] = useState<string | null>(null);
   const [requestedFileLine, setRequestedFileLine] = useState<number | null>(null);
   const [requestedWebUrl, setRequestedWebUrl] = useState<string | null>(null);
@@ -427,6 +444,47 @@ export function useAppState() {
     [inlineAiStatusByFile]
   );
 
+  const chatMemory = useChatSessionMemory({
+    activeProjectId,
+    activeSessionId,
+    isStreaming,
+    input,
+    attachments,
+    setInput,
+    setAttachments,
+    onSendPayload: (payload) => actions.handleSend(false, payload),
+  });
+
+  const handleDropFilesToQuick = useCallback(
+    async (files: FileList | File[], extraPaths: string[] = []) => {
+      const arr = Array.from(files ?? []);
+      if (arr.length === 0 && extraPaths.length === 0) return;
+      setQuickOpen(true);
+      if (typeof window.veloom?.files?.resolveDroppedFiles !== "function") return;
+      try {
+        const res = await window.veloom.files.resolveDroppedFiles(arr, activeProjectPath, extraPaths);
+        let addedCount = 0;
+        let warningMsg: string | null = null;
+        setQuickAttachments((prev) => {
+          const merged = mergePromptAttachments(prev, res.attachments ?? [], res.warnings ?? []);
+          addedCount = merged.added.length;
+          warningMsg = merged.warning;
+          return merged.nextAttachments;
+        });
+        if (addedCount > 0) {
+          pushFloatingToast(`已附带 ${addedCount} 份文件到快捷对话`, { tone: "success" });
+        } else if (warningMsg) {
+          pushFloatingToast(warningMsg, { tone: "error" });
+        }
+      } catch (err) {
+        pushFloatingToast(err instanceof Error ? err.message : "添加文件到快捷对话失败", {
+          tone: "error",
+        });
+      }
+    },
+    [activeProjectPath]
+  );
+
   const activeEngineLabel = useMemo(() => {
     const matched = providers.find((p) => p.id === currentProviderId);
     return matched?.label ?? FALLBACK_PROVIDER_LABELS[currentProviderId] ?? currentProviderId;
@@ -487,6 +545,7 @@ export function useAppState() {
     nav,
     scroll,
     actions,
+    chatMemory,
     providers,
     projects,
     setProjects,
@@ -568,6 +627,7 @@ export function useAppState() {
     handleOpenWebUrl,
     handlePreviewArtifact,
     handleOpenArtifactInSpace,
+    handleDropFilesToQuick,
     getProviderLabel,
     shellStyle,
   };

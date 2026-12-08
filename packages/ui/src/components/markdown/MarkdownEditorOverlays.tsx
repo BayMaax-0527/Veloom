@@ -1,5 +1,5 @@
 import React from "react";
-import { ChevronDown, ChevronUp, MessageCircle, Replace, RotateCcw, Sparkles, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Inbox, ListTodo, MessageCircle, Replace, RotateCcw, Sparkles, X } from "lucide-react";
 import type { HeadingItem } from "./MarkdownEditorHelpers.js";
 
 export interface MarkdownDraftRecoveryBannerProps {
@@ -208,12 +208,16 @@ export function MarkdownRevisionExitModal({
 
 export interface MarkdownSelectionBarProps {
   selectedLength: number;
+  onSaveAsTodo?: () => void;
+  onSendToLoom?: () => void;
   onAskHere?: () => void;
   onAskAiForSelection?: () => void;
 }
 
 export function MarkdownSelectionBar({
   selectedLength,
+  onSaveAsTodo,
+  onSendToLoom,
   onAskHere,
   onAskAiForSelection,
 }: MarkdownSelectionBarProps) {
@@ -222,23 +226,47 @@ export function MarkdownSelectionBar({
       <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
         已选中 {selectedLength} 字
       </span>
-      {onAskHere && (
-        <button
-          type="button"
-          className="btn-ghost mm-tool-btn"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={onAskHere}
-        >
-          <MessageCircle size={12} />
-          在此询问
-        </button>
-      )}
-      {onAskAiForSelection && (
-        <button type="button" className="btn-primary mm-tool-btn" onClick={onAskAiForSelection}>
-          <Sparkles size={12} />
-          <span>定点让 AI 修改</span>
-        </button>
-      )}
+      <div className="selection-bar-actions">
+        {onSaveAsTodo && (
+          <button
+            type="button"
+            className="btn-ghost mm-tool-btn"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onSaveAsTodo}
+          >
+            <ListTodo size={12} />
+            <span>存为待办</span>
+          </button>
+        )}
+        {onSendToLoom && (
+          <button
+            type="button"
+            className="btn-ghost mm-tool-btn"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onSendToLoom}
+          >
+            <Inbox size={12} />
+            <span>投入脉络</span>
+          </button>
+        )}
+        {onAskHere && (
+          <button
+            type="button"
+            className="btn-ghost mm-tool-btn"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onAskHere}
+          >
+            <MessageCircle size={12} />
+            在此询问
+          </button>
+        )}
+        {onAskAiForSelection && (
+          <button type="button" className="btn-primary mm-tool-btn" onClick={onAskAiForSelection}>
+            <Sparkles size={12} />
+            <span>定点让 AI 修改</span>
+          </button>
+        )}
+      </div>
     </div>
   );
 }

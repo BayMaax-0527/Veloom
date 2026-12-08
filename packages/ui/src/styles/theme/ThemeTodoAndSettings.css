@@ -103,6 +103,96 @@
   width: clamp(108px, 22cqi, 190px);
 }
 
+.vl-todo-catalog-page.is-drop-active {
+  outline: 2px dashed var(--vl-ink);
+  outline-offset: -8px;
+}
+
+.vl-todo-quick-add-wrap {
+  padding: 0 20px 10px;
+}
+
+.vl-todo-quick-add {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 5px 10px 5px 14px;
+  border-radius: 12px;
+  background: var(--vl-layer-1);
+  border: 0.5px solid var(--vl-border-l2);
+  transition: border-color 120ms ease;
+}
+
+.vl-todo-quick-add:focus-within {
+  border-color: var(--vl-border-l3);
+}
+
+.vl-todo-quick-add-icon {
+  color: var(--vl-muted);
+  flex: none;
+}
+
+.vl-todo-quick-add-input {
+  flex: 1;
+  min-width: 140px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--vl-ink);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.vl-todo-quick-add-input::placeholder {
+  color: var(--vl-muted);
+}
+
+.vl-todo-quick-add-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.vl-todo-batch-bar {
+  margin: 0 20px 10px;
+}
+
+.vl-todo-row.is-selected {
+  background: var(--vl-hover);
+}
+
+.vl-todo-row-time-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.vl-todo-row-time.is-clickable {
+  border: 0;
+  background: transparent;
+  padding: 3px 7px;
+  margin-left: -7px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.vl-todo-row-time.is-clickable:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+.vl-todo-schedule-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 176px;
+  z-index: 45;
+}
+
 .vl-todo-catalog-banners {
   display: flex;
   flex-direction: column;

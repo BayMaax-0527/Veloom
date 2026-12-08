@@ -7,7 +7,7 @@ import {
   Compass,
   EyeOff,
   MoreHorizontal,
-  Save,
+  RotateCcw,
   Sparkles,
   Trash2,
   User,
@@ -34,6 +34,7 @@ export interface TodoDetailToolbarProps {
   onResetUserTodo: () => void;
   onSaveUserTodo: () => void;
   onCompleteManual: () => void;
+  onReopen?: () => void;
   onSnooze: (preset: "tomorrow_morning" | "next_monday" | "clear") => void;
   onDelegateToQuickAi?: () => void;
   onInspectStarMap: () => void;
@@ -57,6 +58,7 @@ export function TodoDetailToolbar({
   onResetUserTodo,
   onSaveUserTodo,
   onCompleteManual,
+  onReopen,
   onSnooze,
   onDelegateToQuickAi,
   onInspectStarMap,
@@ -158,6 +160,17 @@ export function TodoDetailToolbar({
           >
             <Check size={14} />
             <span>标记完成</span>
+          </button>
+        )}
+        {isClosed && action.status !== "dispatched" && onReopen && (
+          <button
+            type="button"
+            className="vl-capsule-pill vl-capsule-neutral"
+            disabled={busy}
+            onClick={onReopen}
+          >
+            <RotateCcw size={14} />
+            <span>重新打开</span>
           </button>
         )}
         {!isClosed &&

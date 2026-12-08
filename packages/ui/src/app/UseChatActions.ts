@@ -366,9 +366,14 @@ export function useChatActions(params: UseChatActionsParams) {
     }
   }
 
-  async function handleSend(inline = false) {
-    const text = (inline ? quickPrompt() : input).trim();
-    const sentAttachments = inline
+  async function handleSend(
+    inline = false,
+    override?: { text: string; attachments: PromptAttachment[] }
+  ) {
+    const text = (override ? override.text : inline ? quickPrompt() : input).trim();
+    const sentAttachments = override
+      ? override.attachments
+      : inline
       ? quickSources.reduce((list, source) => addReference(list, source.reference), quickAttachments)
       : attachments;
     const todoSource = inline ? quickSources.find((s) => s.kind === "todo" && s.actionId) : undefined;

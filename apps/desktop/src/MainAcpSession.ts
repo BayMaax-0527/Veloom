@@ -37,6 +37,7 @@ import {
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
 import { acpTurnEvent } from "./TurnEvents.js";
+import { sendAppNavigate } from "./MainWindow.js";
 
 function summarizePermission(params: acp.RequestPermissionRequest): { title: string; kind: string; summary: string } {
   const tc = params.toolCall;
@@ -120,7 +121,10 @@ export async function requestDirectPermission(
     rt.cachedPreferences.notifications.permissionNeededInBackground &&
     (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
   ) {
-    showDesktopNotification("Veloom 需要你的权限确认", params.title);
+    const targetSess = rt.db.getSession(sessionId);
+    showDesktopNotification("Veloom 需要你的权限确认", params.title, () =>
+      sendAppNavigate(rt, { tab: "chat", projectId: targetSess?.projectId, sessionId })
+    );
   }
 
   const chosen = await new Promise<string | null>((resolveChoice) => {
@@ -502,7 +506,10 @@ export async function ensureLiveSession(
         rt.cachedPreferences.notifications.permissionNeededInBackground &&
         (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
       ) {
-        showDesktopNotification("Veloom 需要你的权限确认", summary.title);
+        const targetSess = rt.db.getSession(sessionId);
+        showDesktopNotification("Veloom 需要你的权限确认", summary.title, () =>
+          sendAppNavigate(rt, { tab: "chat", projectId: targetSess?.projectId, sessionId })
+        );
       }
       const chosenOptionId = await new Promise<string | null>((resolveChoice) => {
         rt.pendingPermissions.set(requestId, { sessionId, resolve: resolveChoice });

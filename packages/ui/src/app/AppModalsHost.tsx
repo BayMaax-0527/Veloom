@@ -1,11 +1,17 @@
-import React from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { AttachmentImageLightbox } from "../components/ChatAttachments.js";
-import { CommandPalette } from "../components/CommandPalette.js";
+import { CommandPalette, type PaletteAction } from "../components/CommandPalette.js";
 import { ConfirmDialogHost } from "../components/ConfirmDialog.js";
+import { pushFloatingToast } from "../components/FloatingToast.js";
 import { OnboardingWizard } from "../components/OnboardingWizard.js";
 import { SettingsModal } from "../components/SettingsModal.js";
 import { buildCommandPaletteActions } from "./AppTypes.js";
 import type { AppState } from "./UseAppState.js";
+import {
+  loadRecentPaletteItems,
+  recordRecentPaletteItem,
+  type RecentPaletteRecord,
+} from "./WorkspaceSessionStorage.js";
 
 export function AppModalsHost({ app }: { app: AppState }) {
   const {
@@ -13,8 +19,16 @@ export function AppModalsHost({ app }: { app: AppState }) {
     setPaletteOpen,
     onboardingOpen,
     setOnboardingOpen,
+    projects,
     activeProjectId,
+    setActiveProjectId,
     activeProject,
+    activeSession,
+    activeSessionId,
+    setActiveSessionId,
+    pendingJumpSessionIdRef,
+    draftLoomRef,
+    currentProviderId,
     loom,
     prefs,
     actions,
@@ -28,6 +42,199 @@ export function AppModalsHost({ app }: { app: AppState }) {
     setPreviewMessageImage,
   } = app;
 
+  const [recentItems, setRecentItems] = useState<RecentPaletteRecord[]>([]);
+
+  // Record recently opened session automatically for Cmd+K Recent Visits
+  useEffect(() => {
+    if (!activeSessionId || !activeSession) return;
+    recordRecentPaletteItem({
+      id: `session:${activeSessionId}`,
+      kind: "session",
+      title: activeSession.title || "未命名对话",
+      subtitle: activeProject?.name ? `对话 · ${activeProject.name}` : "历史对话",
+      projectId: activeSession.projectId,
+      targetId: activeSessionId,
+    });
+  }, [activeProject?.name, activeSession, activeSessionId]);
+
+  useEffect(() => {
+    if (paletteOpen) {
+      setRecentItems(loadRecentPaletteItems());
+    }
+  }, [paletteOpen]);
+
+  const loomRefOn = activeSession ? Boolean(activeSession.loomReferenceEnabled) : draftLoomRef;
+
+  const paletteActions = useMemo<PaletteAction[]>(() => {
+    const base = buildCommandPaletteActions({
+      theme: prefs.theme,
+      onNewSession: () => void actions.handleNewSession(),
+      onSelectTab: nav.setNavTab,
+      onOpenPluginHome: nav.openPluginHome,
+      onOpenUsage: () => {
+        setSettingsSection("usage");
+        setSettingsOpen(true);
+      },
+      onOpenSettings: () => setSettingsOpen(true),
+      onToggleTheme: () => prefs.handleChangeThemePreference(prefs.theme === "light" ? "dark" : "light"),
+    });
+
+    const quickUtilityActions: PaletteAction[] = [
+      {
+        id: "open-quick-inbox",
+        label: "打开快速收集箱",
+        subtitle: "随时速记灵感、文本或附件进入脉络",
+        keywords: "inbox quick note capture 速记 快速收集 收集箱",
+        icon: "inbox",
+        group: "快捷动作",
+        badge: "⌘⇧L",
+        onRun: () => void window.veloom.quickInbox?.openWindow(activeProjectId),
+      },
+      {
+        id: "toggle-loom-ref",
+        label: loomRefOn ? "关闭当前会话的脉络引用" : "开启当前会话的脉络引用",
+        subtitle: loomRefOn ? "后续对话将不再自动附带个人脉络上下文" : "后续对话将自动引入个人脉络背景与规则",
+        keywords: "loom reference memory context toggle 脉络 引用 开关 记忆",
+        icon: "loom-toggle",
+        group: "快捷动作",
+        badge: loomRefOn ? "已开启" : "已关闭",
+        onRun: () => {
+          void actions.handleToggleLoomReference();
+          pushFloatingToast(loomRefOn ? "已关闭当前会话脉络引用" : "已开启当前会话脉络引用");
+        },
+      },
+      {
+        id: "refresh-loom-cycle",
+        label: "检查更新脉络与待办",
+        subtitle: "立即扫描最近对话与空间变更，整理脉络并提炼待办",
+        keywords: "loom refresh sync distill update 脉络 检查 更新 整理 同步",
+        icon: "loom-refresh",
+        group: "快捷动作",
+        onRun: () => {
+          void loom.handleRunLoom2FastCycle();
+          pushFloatingToast("正在检查更新脉络与待办…");
+        },
+      },
+    ];
+
+    const projectSwitchActions: PaletteAction[] = projects
+      .filter((p) => p.id !== activeProjectId)
+      .slice(0, 8)
+      .map((p) => ({
+        id: `switch-project:${p.id}`,
+        label: `切换到空间：${p.name}`,
+        subtitle: p.path,
+        keywords: `project workspace space switch 切换 空间 项目 ${p.name}`,
+        icon: "project",
+        group: "切换空间",
+        onRun: () => {
+          setActiveProjectId(p.id);
+          pushFloatingToast(`已切换到空间「${p.name}」`);
+        },
+      }));
+
+    const engineSwitchActions: PaletteAction[] = providers
+      .filter((p) => !p.hidden && p.ready && p.id !== currentProviderId)
+      .slice(0, 8)
+      .map((p) => ({
+        id: `switch-engine:${p.id}`,
+        label: `切换 AI 引擎：${p.label}`,
+        subtitle: `将当前会话引擎切换为 ${p.label}`,
+        keywords: `engine provider model cli switch 切换 引擎 模型 ${p.label} ${p.id}`,
+        icon: "engine",
+        group: "切换引擎",
+        onRun: () => {
+          void actions.handleSelectProvider(p.id);
+          pushFloatingToast(`已切换 AI 引擎为 ${p.label}`);
+        },
+      }));
+
+    return [...base.slice(0, 2), ...quickUtilityActions, ...base.slice(2), ...projectSwitchActions, ...engineSwitchActions];
+  }, [
+    actions,
+    activeProjectId,
+    currentProviderId,
+    loom,
+    loomRefOn,
+    nav.openPluginHome,
+    nav.setNavTab,
+    prefs,
+    projects,
+    providers,
+    setActiveProjectId,
+    setSettingsOpen,
+    setSettingsSection,
+  ]);
+
+  async function handleQuickCreateTodo(title: string) {
+    const clean = title.trim();
+    if (!clean) return;
+    try {
+      const created = await window.veloom.loom2.createManualTodo({
+        title: clean.slice(0, 80),
+        domainScope: "work",
+      });
+      await loom.refreshLoom2State(activeProjectId);
+      pushFloatingToast(`已新建待办：${created.title}`, {
+        tone: "success",
+        action: {
+          label: "查看",
+          onClick: () => {
+            loom.setTodoFilter("all");
+            loom.setSelectedTodoActionId(created.actionId);
+            nav.setNavTab("todo");
+          },
+        },
+      });
+    } catch (err) {
+      pushFloatingToast(err instanceof Error ? err.message : "新建待办失败", { tone: "error" });
+    }
+  }
+
+  async function handleQuickInboxNote(text: string) {
+    const clean = text.trim();
+    if (!clean) return;
+    try {
+      const res = await window.veloom.quickInbox.submit({
+        projectId: activeProjectId ?? undefined,
+        domainScope: "work",
+        text: clean,
+      });
+      if (!res.ok) throw new Error(res.error || "速记写入失败");
+      pushFloatingToast("已投入快速收集箱，将在后台整理进脉络", { tone: "success" });
+    } catch (err) {
+      pushFloatingToast(err instanceof Error ? err.message : "速记写入失败", { tone: "error" });
+    }
+  }
+
+  function handleOpenRecentItem(rec: RecentPaletteRecord) {
+    if (rec.kind === "session") {
+      if (rec.projectId && rec.projectId !== activeProjectId) {
+        pendingJumpSessionIdRef.current = rec.targetId;
+        setActiveProjectId(rec.projectId);
+      } else {
+        setActiveSessionId(rec.targetId);
+      }
+      nav.setNavTab("chat");
+      return;
+    }
+    if (rec.kind === "file") {
+      nav.openSpaceFile(rec.targetId);
+      return;
+    }
+    if (rec.kind === "todo") {
+      loom.setTodoFilter("all");
+      loom.setSelectedTodoActionId(rec.targetId);
+      nav.setNavTab("todo");
+      return;
+    }
+    if (rec.kind === "loom") {
+      loom.setLoomSelectedDocId(rec.targetId);
+      loom.setLoomSubView("docs");
+      nav.setNavTab("loom");
+    }
+  }
+
   return (
     <>
       <CommandPalette
@@ -37,19 +244,49 @@ export function AppModalsHost({ app }: { app: AppState }) {
         projectName={activeProject?.name}
         loomName={loom.loomEnabled ? loom.activeLoomProfile?.name : undefined}
         theme={prefs.theme}
-        actions={buildCommandPaletteActions({
-          theme: prefs.theme,
-          onNewSession: () => void actions.handleNewSession(),
-          onSelectTab: nav.setNavTab,
-          onOpenPluginHome: nav.openPluginHome,
-          onOpenUsage: () => {
-            setSettingsSection("usage");
-            setSettingsOpen(true);
-          },
-          onOpenSettings: () => setSettingsOpen(true),
-          onToggleTheme: () => prefs.handleChangeThemePreference(prefs.theme === "light" ? "dark" : "light"),
-        })}
-        onOpenSearchItem={(item, query) => void actions.handleOpenSearchItem(item, query)}
+        actions={paletteActions}
+        recentItems={recentItems}
+        onOpenRecentItem={handleOpenRecentItem}
+        onQuickCreateTodo={(title) => void handleQuickCreateTodo(title)}
+        onQuickInboxNote={(text) => void handleQuickInboxNote(text)}
+        onOpenSearchItem={(item, query) => {
+          if (item.kind === "session" || item.kind === "message") {
+            recordRecentPaletteItem({
+              id: `session:${item.targetId}`,
+              kind: "session",
+              title: item.title,
+              subtitle: item.subtitle,
+              projectId: item.projectId ?? activeProjectId,
+              targetId: item.targetId,
+            });
+          } else if (item.kind === "file" && item.path) {
+            recordRecentPaletteItem({
+              id: `file:${item.path}`,
+              kind: "file",
+              title: item.title,
+              subtitle: item.subtitle,
+              projectId: item.projectId ?? activeProjectId,
+              targetId: item.path,
+            });
+          } else if (item.kind === "todo") {
+            recordRecentPaletteItem({
+              id: `todo:${item.targetId}`,
+              kind: "todo",
+              title: item.title,
+              subtitle: item.subtitle,
+              targetId: item.targetId,
+            });
+          } else if (item.kind === "loom_note" && item.id.startsWith("loom2:")) {
+            recordRecentPaletteItem({
+              id: `loom:${item.targetId}`,
+              kind: "loom",
+              title: item.title,
+              subtitle: item.subtitle,
+              targetId: item.targetId,
+            });
+          }
+          void actions.handleOpenSearchItem(item, query);
+        }}
       />
 
       <OnboardingWizard

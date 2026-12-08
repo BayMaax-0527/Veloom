@@ -30,6 +30,7 @@ import {
   createWindow,
   ensureTray,
   registerMediaProtocol,
+  sendAppNavigate,
   showMainWindow,
   syncSystemIconsForCurrentAppearance,
 } from "./MainWindow.js";
@@ -109,7 +110,8 @@ async function start() {
             run.status === "succeeded"
               ? `Veloom 定时任务完成：${task.name}`
               : `Veloom 定时任务失败：${task.name}`,
-            run.status === "succeeded" ? run.summary : run.error || run.summary
+            run.status === "succeeded" ? run.summary : run.error || run.summary,
+            () => sendAppNavigate(rt, { tab: "schedules", projectId: task.projectId, scheduleTaskId: task.id })
           );
         }
       }

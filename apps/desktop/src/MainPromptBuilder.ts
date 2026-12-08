@@ -398,6 +398,9 @@ export async function buildPromptBlocks(
           data: img.data,
         });
       }
+    } else if (att.kind === "pasted_text" && att.previewText) {
+      const safeName = (att.name || "粘贴文本").replace(/"/g, "'");
+      refLines.push(`<veloom_pasted_text name="${safeName}">\n${att.previewText}\n</veloom_pasted_text>`);
     } else if (att.kind === "loom_note") {
       let fullContent = att.previewText ?? "";
       let noteBaseDir: string | null = null;

@@ -1,3 +1,4 @@
+import { pushFloatingToast } from "../FloatingToast.js";
 import type { PickedAttachmentItem } from "../WorkspaceAttachmentPicker.js";
 
 export const SOURCE_TOOL_PRIORITY = [
@@ -170,4 +171,47 @@ export function formatPickedAttachmentsAsMarkdown(
 
   if (formatted.length === 1) return `${formatted[0]}\n`;
   return `${formatted.map((line) => `- ${line}`).join("\n")}\n`;
+}
+
+export async function captureSelectedTextAsTodo(text: string, sourceLabel?: string): Promise<void> {
+  const clean = text.trim();
+  if (!clean) return;
+  const firstLine = clean
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^#+\s*|^\s*[-*•]\s*|\*\*/g, "").trim())
+    .find((line) => line.length > 0);
+  const rawTitle = firstLine || sourceLabel || "文档摘录待办";
+  const title = rawTitle.length > 48 ? `${rawTitle.slice(0, 47)}…` : rawTitle;
+  const notes = sourceLabel ? `【摘录自 ${sourceLabel}】\n${clean.slice(0, 1500)}` : clean.slice(0, 1500);
+  try {
+    await window.veloom.loom2.createManualTodo({
+      title,
+      domainScope: "work",
+      notes,
+    });
+    window.dispatchEvent(new CustomEvent("veloom:todo-mutated"));
+    pushFloatingToast(`已存为待办：${title}`, { tone: "success" });
+  } catch (err) {
+    pushFloatingToast(err instanceof Error ? `存为待办失败：${err.message}` : "存为待办失败", {
+      tone: "error",
+    });
+  }
+}
+
+export async function captureSelectedTextToLoom(text: string, sourceLabel?: string): Promise<void> {
+  const clean = text.trim();
+  if (!clean) return;
+  const payload = sourceLabel ? `【摘录自 ${sourceLabel}】\n${clean.slice(0, 4000)}` : clean.slice(0, 4000);
+  try {
+    const res = await window.veloom.quickInbox.submit({
+      domainScope: "work",
+      text: payload,
+    });
+    if (!res.ok) throw new Error(res.error || "写入失败");
+    pushFloatingToast("已投入脉络快速收集箱", { tone: "success" });
+  } catch (err) {
+    pushFloatingToast(err instanceof Error ? `投入脉络失败：${err.message}` : "投入脉络失败", {
+      tone: "error",
+    });
+  }
 }

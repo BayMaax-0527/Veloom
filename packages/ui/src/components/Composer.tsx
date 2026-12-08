@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle,
   ArrowUp,
+  CornerDownLeft,
   Square,
-  X,
 } from "lucide-react";
 import type {
   AvailableCommandItem,
@@ -27,6 +26,7 @@ import {
   isOsPathDropTransfer,
 } from "./ChatAttachments.js";
 import { EnginePicker } from "./EnginePicker.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import {
   MAX_IMAGES_PER_MESSAGE,
   MAX_IMAGE_BYTES,
@@ -55,6 +55,7 @@ interface ComposerProps {
   quickSourcesSlot?: React.ReactNode;
   quickOptionsSlot?: React.ReactNode;
   quickCollapseSlot?: React.ReactNode;
+  followUpQueueSlot?: React.ReactNode;
   autoFocus?: boolean;
   placeholder?: string;
   showContextBar?: boolean;
@@ -93,6 +94,7 @@ interface ComposerProps {
   onSelectMode?: (modeId: string) => void;
   onOpenEngineSettings?: () => void;
   onSend: () => void;
+  onQueueSend?: () => void;
   onCancel: () => void;
 }
 
@@ -102,6 +104,7 @@ export function Composer({
   quickSourcesSlot,
   quickOptionsSlot,
   quickCollapseSlot,
+  followUpQueueSlot,
   autoFocus = false,
   placeholder,
   showContextBar = false,
@@ -140,8 +143,10 @@ export function Composer({
   onSelectMode,
   onOpenEngineSettings,
   onSend,
+  onQueueSend,
   onCancel,
 }: ComposerProps) {
+  const floatingToast = useFloatingToast();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isQuickBar = quickMode === "bar";
@@ -168,9 +173,6 @@ export function Composer({
   const [highlightIdx, setHighlightIdx] = useState(0);
   const [popoverDismissed, setPopoverDismissed] = useState(false);
   const [dragActive, setDragActive] = useState(false);
-  const [toast, setToast] = useState<{ seq: number; text: string } | null>(null);
-  const toastSeqRef = useRef(0);
-  const toastTimerRef = useRef<number | null>(null);
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const [addOpen, setAddOpen] = useState(false);
@@ -284,23 +286,14 @@ export function Composer({
     setHighlightIdx(0);
   }, [activePopoverMode, atTrigger?.query, slashTrigger?.query]);
 
-  const showToast = useCallback((text: string) => {
-    const clean = text.trim();
-    if (!clean) return;
-    toastSeqRef.current += 1;
-    setToast({ seq: toastSeqRef.current, text: clean });
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => {
-      setToast(null);
-      toastTimerRef.current = null;
-    }, 4200);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    };
-  }, []);
+  const showToast = useCallback(
+    (text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+      floatingToast.error(clean);
+    },
+    [floatingToast]
+  );
 
   const canAcceptDrop = Boolean(projectRoot) && !isStreaming && !sending;
 
@@ -502,8 +495,12 @@ export function Composer({
           : !e.shiftKey && !e.altKey;
       if (shouldSend) {
         e.preventDefault();
-        if (!sending && !isStreaming && (value.trim() || attachments.length > 0 || hasContext)) {
-          onSend();
+        if (!sending && (value.trim() || attachments.length > 0 || hasContext)) {
+          if (isStreaming) {
+            onQueueSend?.();
+          } else {
+            onSend();
+          }
         }
       }
     }
@@ -526,6 +523,27 @@ export function Composer({
     if (files.length > 0) {
       e.preventDefault();
       void intakeFiles(files);
+      return;
+    }
+    const pastedText = e.clipboardData?.getData("text/plain") ?? "";
+    const lineCount = pastedText ? pastedText.split(/\r?\n/).length : 0;
+    if (pastedText.length >= 1800 || lineCount >= 35) {
+      e.preventDefault();
+      const firstLine =
+        pastedText
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .find(Boolean)
+          ?.slice(0, 28) || "粘贴长文本";
+      const nextAtt: PromptAttachment = {
+        id: `paste-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind: "pasted_text",
+        name: firstLine,
+        size: pastedText.length,
+        previewText: pastedText,
+      };
+      onChangeAttachments([...attachmentsRef.current, nextAtt]);
+      floatingToast.info(`已折叠长文本为附件胶囊（${pastedText.length} 字 · 点击可预览或展开）`);
     }
   }
 
@@ -569,21 +587,7 @@ export function Composer({
         />
       )}
 
-      {toast && (
-        <div className="vl-composer-toast" role="alert" key={toast.seq}>
-          <AlertCircle size={14} />
-          <span>{toast.text}</span>
-          <button
-            type="button"
-            className="vl-composer-toast-close"
-            title="关闭提示"
-            aria-label="关闭提示"
-            onClick={() => setToast(null)}
-          >
-            <X size={12} />
-          </button>
-        </div>
-      )}
+      {followUpQueueSlot}
 
       <div
         className={`composer-box${isQuickBar ? " is-quick-bar" : ""}${isQuickPanel ? " is-quick-panel" : ""}${!acceptDocumentDrop && dragActive ? " drag-active" : ""}`}
@@ -617,6 +621,12 @@ export function Composer({
         <ComposerAttachmentRail
           attachments={attachments}
           onRemove={(id) => onChangeAttachments(attachments.filter((a) => a.id !== id))}
+          onExpandPastedText={(att) => {
+            onChangeAttachments(attachments.filter((a) => a.id !== att.id));
+            const extra = att.previewText ?? "";
+            onChange(value ? `${value}\n\n${extra}` : extra);
+            requestAnimationFrame(() => textareaRef.current?.focus());
+          }}
         />
 
         {isQuickBar ? (
@@ -758,15 +768,28 @@ export function Composer({
                 />
 
                 {isStreaming ? (
-                  <button
-                    type="button"
-                    className="composer-send-circle is-stop"
-                    title="停止生成"
-                    aria-label="停止生成"
-                    onClick={onCancel}
-                  >
-                    <Square size={12} fill="currentColor" />
-                  </button>
+                  <>
+                    {onQueueSend && canSend && (
+                      <button
+                        type="button"
+                        className="composer-send-circle is-queue"
+                        title="排队发送（本轮回复完成后自动发送）"
+                        aria-label="排队发送"
+                        onClick={onQueueSend}
+                      >
+                        <CornerDownLeft size={14} strokeWidth={2.2} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="composer-send-circle is-stop"
+                      title="停止生成"
+                      aria-label="停止生成"
+                      onClick={onCancel}
+                    >
+                      <Square size={12} fill="currentColor" />
+                    </button>
+                  </>
                 ) : (
                   <button
                     type="button"

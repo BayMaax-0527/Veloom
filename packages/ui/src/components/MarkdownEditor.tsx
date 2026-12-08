@@ -14,6 +14,8 @@ import {
 } from "./markdown/Revisions.js";
 import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
 import {
+  captureSelectedTextAsTodo,
+  captureSelectedTextToLoom,
   estimateReadingMinutes,
   extractHeadings,
   formatPickedAttachmentsAsMarkdown,
@@ -690,9 +692,23 @@ function MarkdownEditorDocument({
         )}
       </div>
 
-      {selectedText && (onAskAiForSelection || onAskHere) && !isRichMode && (
+      {selectedText && !isRichMode && (
         <MarkdownSelectionBar
           selectedLength={selectedText.length}
+          onSaveAsTodo={() => {
+            const text =
+              mode === "preview"
+                ? sourceOps.currentPreviewSelection(selectedText)
+                : selectedText;
+            void captureSelectedTextAsTodo(text, documentTitle);
+          }}
+          onSendToLoom={() => {
+            const text =
+              mode === "preview"
+                ? sourceOps.currentPreviewSelection(selectedText)
+                : selectedText;
+            void captureSelectedTextToLoom(text, documentTitle);
+          }}
           onAskHere={
             onAskHere
               ? () =>

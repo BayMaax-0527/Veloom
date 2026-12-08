@@ -224,6 +224,14 @@ export function useLoomState(params: UseLoomStateParams) {
     ).length;
   }, [loom2Actions]);
 
+  useEffect(() => {
+    const onTodoMutated = () => {
+      void refreshLoom2State(activeProjectId);
+    };
+    window.addEventListener("veloom:todo-mutated", onTodoMutated);
+    return () => window.removeEventListener("veloom:todo-mutated", onTodoMutated);
+  }, [activeProjectId, refreshLoom2State]);
+
   const beginLoomSelection = useCallback((loomId: string, file: string, mode: MarkdownEditorMode) => {
     const selection = { loomId, file };
     if (loomSelection.current?.loomId !== loomId) setLoomOverview(null);

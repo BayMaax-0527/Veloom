@@ -9,10 +9,12 @@ import {
   Eraser,
   Heading,
   Highlighter,
+  Inbox,
   Italic,
   Link2,
   List,
   ListOrdered,
+  ListTodo,
   MessageCircle,
   PaintRoller,
   Palette,
@@ -36,6 +38,7 @@ import {
   type SelectionFormatFlags,
   type SelectionSnapshot,
 } from "./RichMarkdownConfig.js";
+import { captureSelectedTextAsTodo, captureSelectedTextToLoom } from "./MarkdownEditorHelpers.js";
 import { DocumentAiStatusCapsule, type DocumentAiStatus } from "../DocumentAiStatusCapsule.js";
 import { InlineAiRewritePopover } from "../InlineAiRewritePopover.js";
 
@@ -563,23 +566,47 @@ export function RichMarkdownSelectionOverlay({
                           <Eraser size={13} />
                           <span>清除格式</span>
                         </button>
+                        <div className="vl-rich-menu-sep" />
+                        <button
+                          type="button"
+                          className="vl-rich-menu-item"
+                          onMouseDown={preventFocusLoss}
+                          onClick={() => {
+                            const t = selectionSnap.text;
+                            setFloatMenu(null);
+                            void captureSelectedTextAsTodo(t, documentTitle);
+                          }}
+                        >
+                          <ListTodo size={13} />
+                          <span>存为待办</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="vl-rich-menu-item"
+                          onMouseDown={preventFocusLoss}
+                          onClick={() => {
+                            const t = selectionSnap.text;
+                            setFloatMenu(null);
+                            void captureSelectedTextToLoom(t, documentTitle);
+                          }}
+                        >
+                          <Inbox size={13} />
+                          <span>投入脉络</span>
+                        </button>
                         {onAskHere && (
-                          <>
-                            <div className="vl-rich-menu-sep" />
-                            <button
-                              type="button"
-                              className="vl-rich-menu-item"
-                              onMouseDown={preventFocusLoss}
-                              onClick={() => {
-                                const t = selectionSnap.text;
-                                setFloatMenu(null);
-                                onAskHere(t);
-                              }}
-                            >
-                              <MessageCircle size={13} />
-                              <span>在此询问</span>
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            className="vl-rich-menu-item"
+                            onMouseDown={preventFocusLoss}
+                            onClick={() => {
+                              const t = selectionSnap.text;
+                              setFloatMenu(null);
+                              onAskHere(t);
+                            }}
+                          >
+                            <MessageCircle size={13} />
+                            <span>在此询问</span>
+                          </button>
                         )}
                       </div>
                     )}

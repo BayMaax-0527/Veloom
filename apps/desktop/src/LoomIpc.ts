@@ -810,6 +810,12 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     }
   );
 
+  ipcMain.handle("veloom:loom2:reopenAction", async (_e, actionId: string) => {
+    const updated = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) => kernel.reopenAction(actionId));
+    onLoomUpdated?.(GLOBAL_LOOM_ID, "action_reopened");
+    return updated;
+  });
+
   ipcMain.handle("veloom:loom2:migrateLegacy", async (_e, _projectId: string, legacyDir: string) => {
     const res = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) => migrateLegacyLoomDir(legacyDir, kernel));
     onLoomUpdated?.(GLOBAL_LOOM_ID, "migrate_legacy");

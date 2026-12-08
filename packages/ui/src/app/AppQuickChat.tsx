@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   CheckSquare,
   ChevronRight,
@@ -17,6 +17,7 @@ import type {
   ProviderInfo,
   SessionRecord,
 } from "../../../shared/src/Types.js";
+import { extractDroppedPayload } from "../components/ChatAttachments.js";
 import { QuickConversationOptions } from "../components/QuickConversationOptions.js";
 import { VeloomBrandMark } from "../components/VeloomBrandMark.js";
 import type { QuickSourceItem } from "./AppTypes.js";
@@ -43,6 +44,7 @@ export interface AppQuickChatProps {
   loomReferenceEnabled: boolean;
   onRememberQuickFocus: () => void;
   onOpenQuick: () => void;
+  onDropFilesToQuick?: (files: FileList | File[], extraPaths?: string[]) => void;
   onCollapseQuick: () => void;
   onShowTranscript: (show: boolean) => void;
   onTogglePinned: () => void;
@@ -86,6 +88,7 @@ export function AppQuickChat(props: AppQuickChatProps) {
     loomReferenceEnabled,
     onRememberQuickFocus,
     onOpenQuick,
+    onDropFilesToQuick,
     onCollapseQuick,
     onShowTranscript,
     onTogglePinned,
@@ -100,6 +103,8 @@ export function AppQuickChat(props: AppQuickChatProps) {
     renderComposer,
     renderTimeline,
   } = props;
+
+  const [launcherDragOver, setLauncherDragOver] = useState(false);
 
   const renderQuickSources = (compactBar = false) => {
     if (!quickSources.length) return null;
@@ -168,11 +173,40 @@ export function AppQuickChat(props: AppQuickChatProps) {
         <button
           ref={quickLauncherRef}
           type="button"
-          className={`vl-quick-launcher${isStreaming || hasAnyInlineAiRunning ? " is-busy" : ""}`}
+          className={`vl-quick-launcher${isStreaming || hasAnyInlineAiRunning ? " is-busy" : ""}${launcherDragOver ? " is-drop-active" : ""}`}
           aria-label="展开快捷对话"
           aria-controls="vl-quick-conversation"
           aria-expanded={false}
-          title="快捷对话"
+          title="快捷对话（支持拖入文件直接提问）"
+          onDragEnter={(e) => {
+            if (!onDropFilesToQuick) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setLauncherDragOver(true);
+          }}
+          onDragOver={(e) => {
+            if (!onDropFilesToQuick) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = "copy";
+            if (!launcherDragOver) setLauncherDragOver(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setLauncherDragOver(false);
+            }
+          }}
+          onDrop={(e) => {
+            if (!onDropFilesToQuick) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setLauncherDragOver(false);
+            const { files, extraPaths } = extractDroppedPayload(e.dataTransfer);
+            if (files.length > 0 || extraPaths.length > 0) {
+              onRememberQuickFocus();
+              onDropFilesToQuick(files, extraPaths);
+            }
+          }}
           onClick={() => {
             onRememberQuickFocus();
             onOpenQuick();

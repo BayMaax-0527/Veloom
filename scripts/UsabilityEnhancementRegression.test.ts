@@ -16,9 +16,16 @@ import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { clearRichTextSearchCache, searchWorkspaceRichDocs } from "../apps/desktop/src/FullTextIndexer.js";
 import { writeOfficeDeliverableToProject } from "../apps/desktop/src/OfficeWorkspaceOps.js";
 import { searchProjectContent } from "../apps/desktop/src/ProjectDevtools.js";
+import { LoomKernel } from "../packages/context-loom/src/Index.js";
 import { createDefaultMindMap } from "../packages/shared/src/Mindmap.js";
 import { applyStreamEventToBlocks } from "../packages/shared/src/Timeline.js";
 import { formatIpcError } from "../packages/ui/src/app/ErrorMessages.js";
+import { findMatchingChatMessageIds } from "../packages/ui/src/components/ChatInPageSearchBar.js";
+import { sortTodoActions } from "../packages/ui/src/components/TodoCatalogControls.js";
+import {
+  computeDuePresetDate,
+  computeSnoozeUntilIso,
+} from "../packages/ui/src/components/TodoReviewHubHelpers.js";
 
 test("FullTextIndexer and searchProjectContent index and match inside DOCX, XLSX, PPTX, MindMap, and Markdown", async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-fulltext-")));
@@ -214,4 +221,133 @@ test("QuietHours midnight wrap, diagnostics redaction, and Timeline image_block 
     "快捷键「Alt+Space」已被占用"
   );
   assert.equal(formatIpcError("   ", "默认错误"), "默认错误");
+});
+
+test("LoomKernel.reopenAction restores decided or snoozed todos cleanly to pending", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-reopen-")));
+  const kernel = new LoomKernel({ dataRoot: dir, projectId: "reopen-space" });
+  try {
+    const todo = kernel.createManualTodo({
+      title: "核对下周客户方案报价",
+      domainScope: "work",
+      notes: "重点检查二期实施人天",
+    });
+    assert.equal(todo.status, "pending");
+
+    const done = kernel.decideAction({
+      actionId: todo.actionId,
+      chosenSummary: "已完成报价核对",
+    });
+    assert.equal(done.action.status, "decided");
+
+    const reopened = kernel.reopenAction(todo.actionId);
+    assert.equal(reopened.status, "pending");
+    assert.equal(reopened.snoozedUntil ?? null, null);
+
+    // Snoozing then reopening clears snoozedUntil as well
+    const snoozed = kernel.snoozeAction(todo.actionId, new Date(Date.now() + 86_400_000).toISOString());
+    assert.ok(snoozed.snoozedUntil);
+    const reopened2 = kernel.reopenAction(todo.actionId);
+    assert.equal(reopened2.status, "pending");
+    assert.equal(reopened2.snoozedUntil ?? null, null);
+  } finally {
+    kernel.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Todo sort modes, due/snooze presets, and in-chat message search match accurately", () => {
+  const base = {
+    projectId: "p1",
+    actionKind: "todo" as const,
+    origin: "user" as const,
+    domainScope: "work" as const,
+    status: "pending" as const,
+    dueAt: null as string | null,
+    snoozedUntil: null as string | null,
+    title: "",
+    shortLabel: "待办",
+    ownerPrincipal: "u_me",
+    reasoningView: {
+      origin: "",
+      goal: "",
+      considerations: "",
+      appliedRules: [],
+      risks: [],
+      simulationCheck: "",
+    },
+    compiledAnchorIds: [],
+    compiledInferenceIds: [],
+    compiledRuleIds: [],
+    evidenceVersionIds: [],
+    conflictSlotKey: null,
+    threadKey: null,
+    fingerprint: "fp",
+    staleNeedsRefresh: false,
+    staleReason: null,
+    approvalHash: null,
+    aiDraftText: null,
+    draftText: null,
+    dispatchPreview: null,
+    aiExecutionPlan: null,
+    executionPlan: null,
+    linkedSessionId: null,
+    executionSummary: null,
+    producedArtifacts: [],
+    decisionOptions: [],
+    chosenOptionId: null,
+    chosenSummary: null,
+    createdAt: "2026-12-01T10:00:00.000Z",
+    updatedAt: "2026-12-01T10:00:00.000Z",
+  };
+  const items = [
+    {
+      ...base,
+      actionId: "a1",
+      title: "最早截止人工待办",
+      origin: "user" as const,
+      dueAt: "2026-12-09T18:00:00",
+      updatedAt: "2026-12-01T10:00:00.000Z",
+    },
+    {
+      ...base,
+      actionId: "a2",
+      title: "AI 建议待办",
+      origin: "ai" as const,
+      dueAt: "2026-12-20T18:00:00",
+      updatedAt: "2026-12-04T10:00:00.000Z",
+    },
+    {
+      ...base,
+      actionId: "a3",
+      title: "最新无截止人工待办",
+      origin: "user" as const,
+      dueAt: null,
+      updatedAt: "2026-12-08T10:00:00.000Z",
+    },
+  ];
+
+  assert.deepEqual(sortTodoActions(items, "due").map((x) => x.actionId), ["a1", "a2", "a3"]);
+  assert.deepEqual(sortTodoActions(items, "updated").map((x) => x.actionId), ["a3", "a2", "a1"]);
+  assert.deepEqual(sortTodoActions(items, "ai").map((x) => x.actionId), ["a2", "a3", "a1"]);
+
+  const today = computeDuePresetDate("today");
+  const tomorrow = computeDuePresetDate("tomorrow");
+  assert.match(today, /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(tomorrow, /^\d{4}-\d{2}-\d{2}$/);
+  assert.notEqual(today, tomorrow);
+
+  const snoozeIso = computeSnoozeUntilIso("tomorrow_morning");
+  assert.ok(Date.parse(snoozeIso) > Date.now());
+
+  const matched = findMatchingChatMessageIds(
+    [
+      { id: "m1", sessionId: "s1", role: "user", content: "请整理华东区复盘报告", thought: "", toolCalls: [], providerId: null, createdAt: "" },
+      { id: "m2", sessionId: "s1", role: "assistant", content: "已完成摘要", thought: "内部推理：检查华东区指标", toolCalls: [], providerId: "codex", createdAt: "" },
+      { id: "m3", sessionId: "s1", role: "assistant", content: "无关内容", thought: "", toolCalls: [], providerId: "codex", createdAt: "" },
+    ],
+    "华东区"
+  );
+  assert.deepEqual(matched, ["m1", "m2"]);
+  assert.deepEqual(findMatchingChatMessageIds([], "   "), []);
 });

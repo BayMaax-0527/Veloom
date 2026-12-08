@@ -503,3 +503,198 @@
   margin-top: 6px;
   letter-spacing: 0.02em;
 }
+
+/* ── In-Chat Cmd+F Search Bar, Follow-Up Queue & Long-Paste Preview ── */
+.vl-chat-find-bar {
+  position: absolute;
+  top: 12px;
+  right: 20px;
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 8px 0 12px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--vl-capsule-bg);
+  border: 0.5px solid var(--vl-capsule-stroke);
+  box-shadow: var(--vl-elevation-panel);
+}
+
+.vl-chat-find-icon {
+  color: var(--vl-muted);
+  flex: none;
+}
+
+.vl-chat-find-input {
+  width: 190px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--vl-ink);
+  font-size: 13px;
+}
+
+.vl-chat-find-input::placeholder {
+  color: var(--vl-muted);
+}
+
+.vl-chat-find-count {
+  font-size: 11.5px;
+  color: var(--vl-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding-inline: 2px;
+}
+
+.vl-followup-queue {
+  margin-bottom: 8px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: var(--vl-layer-1);
+  border: 0.5px solid var(--vl-border-l2);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vl-followup-queue-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--vl-muted);
+}
+
+.vl-followup-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vl-followup-queue-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--vl-ink);
+  min-width: 0;
+}
+
+.vl-followup-queue-arrow {
+  color: var(--vl-muted);
+  flex: none;
+}
+
+.vl-followup-queue-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-followup-queue-att {
+  flex: none;
+  font-size: 11px;
+  color: var(--vl-muted);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--vl-subtle);
+}
+
+.composer-send-circle.is-queue {
+  background: var(--vl-nav-active);
+  color: var(--vl-ink);
+}
+
+.composer-send-circle.is-queue:hover {
+  background: var(--vl-selected);
+}
+
+.vl-att-file-card.is-clickable {
+  cursor: pointer;
+}
+
+.vl-att-file-card.is-clickable:hover {
+  border-color: var(--vl-border-l3);
+}
+
+.vl-pasted-preview-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(0, 0, 0, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.vl-pasted-preview-modal {
+  width: min(680px, 88vw);
+  max-height: 76vh;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 18px;
+  gap: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--vl-border-strong);
+  background: var(--vl-surface);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+}
+
+.vl-pasted-preview-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vl-pasted-preview-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vl-pasted-preview-head strong {
+  font-size: 14px;
+  color: var(--vl-ink);
+}
+
+.vl-pasted-preview-head span {
+  font-size: 12px;
+  color: var(--vl-muted);
+}
+
+.vl-pasted-preview-body {
+  flex: 1;
+  min-height: 160px;
+  margin: 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--vl-subtle);
+  border: 0.5px solid var(--vl-border-l2);
+  color: var(--vl-ink);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.vl-pasted-preview-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.vl-pasted-preview-foot .vl-capsule-pill {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  corner-shape: round;
+  font-size: 13px;
+}

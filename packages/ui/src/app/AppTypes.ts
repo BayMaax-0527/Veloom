@@ -310,6 +310,7 @@ export function buildCommandPaletteActions(params: {
       subtitle: "在当前项目中发起新的 AI 会话",
       keywords: "new chat session 对话 新建",
       icon: "new-chat",
+      badge: "⌘N",
       onRun: onNewSession,
     },
     {
@@ -317,7 +318,8 @@ export function buildCommandPaletteActions(params: {
       label: "打开待办",
       subtitle: "审阅当前空间的决策建议、预制草稿与人工待办",
       keywords: "todo action decision draft 待办 决策 草稿 审批",
-      icon: "loom",
+      icon: "todo",
+      badge: "⌘2",
       onRun: () => onSelectTab("todo"),
     },
     {

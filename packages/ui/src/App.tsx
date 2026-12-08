@@ -13,6 +13,7 @@ import {
 import type { LoomActionItem, ProviderId } from "../../shared/src/Types.js";
 import { AuthAlertPill } from "./components/AuthAlertPill.js";
 import { Composer } from "./components/Composer.js";
+import { ComposerFollowUpQueue } from "./components/ComposerFollowUpQueue.js";
 import { FloatingToastViewport } from "./components/FloatingToast.js";
 import { LoomSidebarV2, LoomWorkbenchV2View } from "./components/LoomWorkbenchV2View.js";
 import { PluginsSidebar } from "./components/PluginsSidebar.js";
@@ -48,6 +49,7 @@ export function App() {
     nav,
     scroll,
     actions,
+    chatMemory,
     providers,
     projects,
     setProjects,
@@ -144,10 +146,16 @@ export function App() {
     });
   }, [loom.refreshLoom2State, loom.setLoom2RefreshSignal]);
 
-  // Subscribe to macOS Menu Bar Tray navigation shortcuts
+  // Subscribe to macOS Menu Bar Tray & Desktop Notification deep-link navigation
   useEffect(() => {
     if (!window.veloom?.loom2?.onTrayNavigate) return;
     return window.veloom.loom2.onTrayNavigate((payload) => {
+      if (payload.projectId && payload.projectId !== activeProjectId) {
+        if (payload.sessionId) pendingJumpSessionIdRef.current = payload.sessionId;
+        setActiveProjectId(payload.projectId);
+      } else if (payload.sessionId) {
+        setActiveSessionId(payload.sessionId);
+      }
       if (payload.tab === "todo") {
         if (payload.actionId) {
           loom.setTodoCategory("open");
@@ -157,11 +165,32 @@ export function App() {
       } else if (payload.tab === "loom") {
         nav.setNavTab("loom");
         if (payload.runCycle) void loom.handleRunLoom2FastCycle();
+      } else if (payload.tab === "schedules") {
+        if (payload.scheduleTaskId) {
+          setScheduleView("all");
+          setSelectedScheduleTaskId(payload.scheduleTaskId);
+        }
+        nav.setNavTab("schedules");
+      } else if (payload.tab === "space") {
+        nav.setNavTab("space");
+      } else if (payload.tab === "plugins") {
+        nav.setNavTab("plugins");
       } else {
         nav.setNavTab("chat");
       }
     });
-  }, [loom.handleRunLoom2FastCycle, loom.setSelectedTodoActionId, loom.setTodoCategory, nav.setNavTab]);
+  }, [
+    activeProjectId,
+    loom.handleRunLoom2FastCycle,
+    loom.setSelectedTodoActionId,
+    loom.setTodoCategory,
+    nav.setNavTab,
+    pendingJumpSessionIdRef,
+    setActiveProjectId,
+    setActiveSessionId,
+    setScheduleView,
+    setSelectedScheduleTaskId,
+  ]);
 
   function openTodoInQuickAi(action: LoomActionItem) {
     const ctx = buildTodoQuickContext(action);
@@ -225,6 +254,15 @@ export function App() {
         quickSourcesSlot={quickSlots?.sources}
         quickOptionsSlot={quickSlots?.options}
         quickCollapseSlot={quickSlots?.collapse}
+        followUpQueueSlot={
+          !inline ? (
+            <ComposerFollowUpQueue
+              items={chatMemory.activeQueuedItems}
+              onEdit={chatMemory.editQueuedFollowUp}
+              onRemove={chatMemory.removeQueuedFollowUp}
+            />
+          ) : undefined
+        }
         autoFocus={quickMode === "bar"}
         placeholder={
           quickMode === "bar"
@@ -278,6 +316,7 @@ export function App() {
           setSettingsOpen(true);
         }}
         onSend={() => void actions.handleSend(inline)}
+        onQueueSend={!inline ? chatMemory.enqueueFollowUp : undefined}
         onCancel={() => activeSessionId && void window.veloom.chat.cancel(activeSessionId)}
       />
     );
@@ -841,6 +880,7 @@ export function App() {
               }
             }}
             onCollapseQuick={nav.collapseQuickChat}
+            onDropFilesToQuick={(files, extraPaths) => void app.handleDropFilesToQuick(files, extraPaths)}
             onShowTranscript={setQuickShowTranscript}
             onTogglePinned={() => setQuickPinned((v) => !v)}
             onExpandFullChat={nav.expandQuickChat}

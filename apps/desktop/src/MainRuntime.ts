@@ -391,12 +391,28 @@ export async function applyPreferencesSideEffects(prefs: AppPreferences, syncSho
   }
 }
 
-export function showDesktopNotification(title: string, body: string): void {
+const liveNotifications = new Set<Notification>();
+
+export function showDesktopNotification(title: string, body: string, onClick?: () => void): void {
   if (process.env.VELOOM_SMOKE_TEST === "1") return;
   if (isWithinQuietHours(activeQuietHours)) return;
   if (!Notification.isSupported()) return;
   try {
-    new Notification({ title, body }).show();
+    const notification = new Notification({ title, body });
+    liveNotifications.add(notification);
+    const cleanup = () => liveNotifications.delete(notification);
+    notification.on("close", cleanup);
+    if (onClick) {
+      notification.on("click", () => {
+        cleanup();
+        try {
+          onClick();
+        } catch {
+          // ignore navigation handler error
+        }
+      });
+    }
+    notification.show();
   } catch {
     // ignore notification error
   }

@@ -269,6 +269,24 @@ export function nextFridayIso(): string {
   return localDateOffsetIso(diff);
 }
 
+export type SnoozePreset = "today_evening" | "tomorrow_morning" | "next_week";
+
+export function computeDuePresetDate(preset: "today" | "tomorrow" | "friday"): string {
+  if (preset === "today") return localDateOffsetIso(0);
+  if (preset === "tomorrow") return localDateOffsetIso(1);
+  return nextFridayIso();
+}
+
+export function computeSnoozeUntilIso(preset: SnoozePreset): string {
+  if (preset === "today_evening") {
+    const d = new Date();
+    d.setHours(18, 0, 0, 0);
+    if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1);
+    return d.toISOString();
+  }
+  return buildSnoozePreset(preset === "next_week" ? "next_monday" : "tomorrow_morning");
+}
+
 export function buildSnoozePreset(kind: "tomorrow_morning" | "next_monday"): string {
   const d = new Date();
   if (kind === "tomorrow_morning") {

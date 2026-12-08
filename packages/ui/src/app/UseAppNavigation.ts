@@ -11,6 +11,7 @@ import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
 import type { MarketplaceCatalog } from "../MarketplaceCatalog.js";
 import { COLLAPSE_WIDTH, workspaceColumns } from "../WorkspaceLayout.js";
+import { loadPersistedLayout, savePersistedLayout } from "./WorkspaceSessionStorage.js";
 import {
   DEFAULT_SPACE_CATEGORY_COUNTS,
   addReference,
@@ -131,10 +132,14 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   const [pluginNavigation, setPluginNavigation] = useState(0);
   const [pluginsNavView, setPluginsNavView] = useState<PluginsNavView>({ kind: "marketplace" });
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [sidebarWidth, setSidebarWidth] = useState(240);
-  const [rightPreference, setRightPreference] = useState<number | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => loadPersistedLayout().sidebarCollapsed);
+  const [sidebarWidth, setSidebarWidth] = useState(() => loadPersistedLayout().sidebarWidth);
+  const [rightPreference, setRightPreference] = useState<number | null>(() => loadPersistedLayout().rightPreference);
   const [rightFullscreen, setRightFullscreen] = useState(false);
+
+  useEffect(() => {
+    savePersistedLayout({ sidebarCollapsed, sidebarWidth, rightPreference });
+  }, [sidebarCollapsed, sidebarWidth, rightPreference]);
   const [draggingSide, setDraggingSide] = useState<"left" | "right" | null>(null);
   const [viewport, setViewport] = useState(() => window.innerWidth);
 

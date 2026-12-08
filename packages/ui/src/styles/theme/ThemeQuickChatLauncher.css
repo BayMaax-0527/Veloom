@@ -46,9 +46,15 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
 }
 
 .vl-quick-launcher:hover,
-.vl-quick-launcher:focus-visible {
+.vl-quick-launcher:focus-visible,
+.vl-quick-launcher.is-drop-active {
   transform: translateX(-12px);
   transition-delay: 0ms;
+}
+
+.vl-quick-launcher.is-drop-active {
+  transform: translateX(-14px) scale(1.06);
+  box-shadow: 0 0 0 3px var(--vl-accent-blue), 0 8px 24px rgba(0, 0, 0, 0.24);
 }
 
 .vl-quick-launcher:focus-visible {

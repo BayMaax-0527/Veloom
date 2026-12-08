@@ -43,6 +43,7 @@ export function attachmentExtLabel(name: string): string {
 }
 
 export function attachmentCategory(att: PromptAttachment): string {
+  if (att.kind === "pasted_text") return "text";
   if (att.kind === "loom_note") return "loom";
   if (att.kind === "rule") return "rule";
   if (att.kind === "conversation") return "conversation";
@@ -101,6 +102,11 @@ export function AttachmentTypeGlyph({ attachment, size = 18 }: { attachment: Pro
 
 export function attachmentMetaText(att: PromptAttachment): string {
   const createSuffix = att.promptIntent === "create" ? " · 创作素材" : "";
+  if (att.kind === "pasted_text") {
+    const chars = att.previewText?.length ?? att.size ?? 0;
+    const lines = att.previewText ? att.previewText.split(/\r?\n/).length : 0;
+    return lines > 0 ? `粘贴文本 · ${chars} 字 · ${lines} 行` : `粘贴文本 · ${chars} 字`;
+  }
   if (att.kind === "loom_note") {
     return `${att.relativePath ? `个人脉络 · ${att.relativePath}` : "个人脉络"}${createSuffix}`;
   }
@@ -421,14 +427,17 @@ export function AttachmentImageLightbox({
 export function ComposerAttachmentRail({
   attachments,
   onRemove,
+  onExpandPastedText,
 }: {
   attachments: PromptAttachment[];
   onRemove: (id: string) => void;
+  onExpandPastedText?: (att: PromptAttachment) => void;
 }) {
   const railRef = useRef<HTMLDivElement | null>(null);
   const countRef = useRef<number | null>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
   const [previewImg, setPreviewImg] = useState<{ src: string; alt: string } | null>(null);
+  const [previewPasted, setPreviewPasted] = useState<PromptAttachment | null>(null);
 
   const updateEdges = useCallback(() => {
     const el = railRef.current;
@@ -541,13 +550,18 @@ export function ComposerAttachmentRail({
 
             const cat = attachmentCategory(att);
             const displayTitle = att.isDirectory ? `${att.name}/` : att.name;
-            const tooltip = att.path || att.relativePath || att.name;
+            const tooltip =
+              att.kind === "pasted_text"
+                ? `${att.name} · 点击预览或展开到输入框`
+                : att.path || att.relativePath || att.name;
+            const isPasted = att.kind === "pasted_text";
             return (
               <div
-                className="vl-att-item vl-att-file-card"
+                className={`vl-att-item vl-att-file-card${isPasted ? " is-clickable" : ""}`}
                 key={att.id}
                 title={tooltip}
                 data-att-category={cat}
+                onClick={isPasted ? () => setPreviewPasted(att) : undefined}
               >
                 <span className={`vl-att-file-icon is-${cat}`} aria-hidden="true">
                   <AttachmentTypeGlyph attachment={att} size={18} />
@@ -559,9 +573,12 @@ export function ComposerAttachmentRail({
                 <button
                   type="button"
                   className="vl-att-remove"
-                  title={`移除${att.isDirectory ? "文件夹" : "文件"} ${att.name}`}
-                  aria-label={`移除${att.isDirectory ? "文件夹" : "文件"} ${att.name}`}
-                  onClick={() => onRemove(att.id)}
+                  title={`移除${isPasted ? "粘贴文本" : att.isDirectory ? "文件夹" : "文件"} ${att.name}`}
+                  aria-label={`移除${isPasted ? "粘贴文本" : att.isDirectory ? "文件夹" : "文件"} ${att.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRemove(att.id);
+                  }}
                 >
                   <X size={11} strokeWidth={2.4} />
                 </button>
@@ -589,6 +606,57 @@ export function ComposerAttachmentRail({
           onClose={() => setPreviewImg(null)}
         />
       )}
+      {previewPasted &&
+        createPortal(
+          <div className="vl-pasted-preview-backdrop" onMouseDown={() => setPreviewPasted(null)}>
+            <div
+              className="vl-pasted-preview-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label={previewPasted.name}
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <div className="vl-pasted-preview-head">
+                <div>
+                  <strong>{previewPasted.name}</strong>
+                  <span>{attachmentMetaText(previewPasted)}</span>
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn-sm"
+                  aria-label="关闭预览"
+                  onClick={() => setPreviewPasted(null)}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              <pre className="vl-pasted-preview-body">{previewPasted.previewText ?? ""}</pre>
+              <div className="vl-pasted-preview-foot">
+                {onExpandPastedText && (
+                  <button
+                    type="button"
+                    className="vl-capsule-pill vl-capsule-neutral"
+                    onClick={() => {
+                      const target = previewPasted;
+                      setPreviewPasted(null);
+                      onExpandPastedText(target);
+                    }}
+                  >
+                    展开回输入框
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="vl-capsule-pill vl-capsule-primary"
+                  onClick={() => setPreviewPasted(null)}
+                >
+                  关闭
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </>
   );
 }

@@ -204,7 +204,7 @@ export type TurnStage =
 
 export interface PromptAttachment {
   id: string;
-  kind: "image" | "file" | "loom_note" | "rule" | "conversation" | "plugin";
+  kind: "image" | "file" | "loom_note" | "rule" | "conversation" | "plugin" | "pasted_text";
   name: string;
   path?: string;
   relativePath?: string;
