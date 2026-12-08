@@ -673,10 +673,7 @@
 .vl-chat-ctx-group {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding-right: 4px;
-  margin-right: 2px;
-  border-right: 1px solid var(--vl-border);
+  gap: 6px;
   -webkit-app-region: no-drag;
 }
 
