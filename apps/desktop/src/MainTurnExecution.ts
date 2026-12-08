@@ -6,6 +6,7 @@ import {
   runApiTurn,
 } from "../../../packages/acp-gateway/src/Index.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
+import { buildGatedLoomChatRecall, LoomKernel } from "../../../packages/context-loom/src/Index.js";
 import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import { applyStreamEventToBlocks, extractLegacySummaryFromBlocks } from "../../../packages/shared/src/Timeline.js";
 import type {
@@ -50,6 +51,19 @@ import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
 export interface RetryTurn {
   messages: MessageRecord[];
   fromIndex: number;
+}
+
+function resolveGatedChatLoomRecall(dataDir: string, enabled: boolean, queryText: string): string | null {
+  if (!enabled || !queryText.trim()) return null;
+  let kernel: LoomKernel | null = null;
+  try {
+    kernel = new LoomKernel({ dataRoot: dataDir, projectId: GLOBAL_LOOM_ID });
+    return buildGatedLoomChatRecall(kernel, queryText)?.promptBlock ?? null;
+  } catch {
+    return null;
+  } finally {
+    kernel?.close();
+  }
 }
 
 export async function executeChatTurn(
@@ -226,6 +240,8 @@ async function executeReservedChatTurn(
       if (customInstructions) {
         systemParts.push(`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`);
       }
+      const gatedLoomRecall = resolveGatedChatLoomRecall(rt.dataDir, sessionLoomRef, trimmed);
+      if (gatedLoomRecall) systemParts.push(gatedLoomRecall);
       if (skillContext.prompt) systemParts.push(skillContext.prompt);
 
       const history = await buildApiChatHistory(prior, (msg) => rt.db.getMessageAttachmentsForPrompt(msg), imageAccess, resolveMentions);
@@ -422,7 +438,10 @@ async function executeReservedChatTurn(
       !nativeCommand && customInstructions && prior.length === 0
         ? `<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`
         : "";
-    const injectedLead = [customPrefix, skillContext?.prompt ?? ""].filter(Boolean).join("\n\n");
+    const gatedLoomRecall = !nativeCommand
+      ? resolveGatedChatLoomRecall(rt.dataDir, Boolean(sess.loomReferenceEnabled), trimmed)
+      : null;
+    const injectedLead = [customPrefix, gatedLoomRecall ?? "", skillContext?.prompt ?? ""].filter(Boolean).join("\n\n");
     const contentBlocks = await buildPromptBlocks(rt, {
       text: trimmed,
       attachments: safeAttachments,

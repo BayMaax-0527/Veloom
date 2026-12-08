@@ -46,6 +46,9 @@ const ROLE_ICON: Record<LoomDocCategoryFilter, React.ComponentType<{ size?: numb
 export interface LoomDocCatalogListProps {
   docs: LoomDocSummaryCard[];
   activeRoleFilter: LoomDocCategoryFilter;
+  maxDocs?: number;
+  totalChars?: number;
+  maxTotalChars?: number;
   searchQuery: string;
   loading?: boolean;
   busy?: boolean;
@@ -75,6 +78,9 @@ export interface LoomDocCatalogListProps {
 export function LoomDocCatalogList({
   docs,
   activeRoleFilter,
+  maxDocs = 300,
+  totalChars,
+  maxTotalChars = 1_000_000,
   searchQuery,
   loading = false,
   busy = false,
@@ -155,7 +161,11 @@ export function LoomDocCatalogList({
           <div className="vl-capsule-pill vl-capsule-identity">
             <HeaderIcon size={15} />
             <span className="vl-capsule-title">{categoryTitle}</span>
-            <span className="vl-capsule-count">{visibleDocs.length} 篇</span>
+            <span className="vl-capsule-count">
+              {activeRoleFilter === "all" && !searchQuery.trim() && typeof totalChars === "number"
+                ? `${docs.length}/${maxDocs} 篇 · ${(totalChars / 10000).toFixed(1)}/${Math.round(maxTotalChars / 10000)} 万字`
+                : `${visibleDocs.length} 篇`}
+            </span>
           </div>
         </div>
 

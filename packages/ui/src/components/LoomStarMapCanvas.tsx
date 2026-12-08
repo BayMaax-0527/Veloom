@@ -537,10 +537,16 @@ export function LoomStarMapCanvas({
                   type="button"
                   className="lv2-btn sm subtle"
                   onClick={() => setShowComets((v) => !v)}
-                  title="未采纳段落同样来自已总结的脉络文档，只是在当前视角下未被采纳为依据来源"
+                  title={
+                    mode === "panorama"
+                      ? "展示脉络库中的全部文档及其线索关系网"
+                      : "未采纳段落同样来自已总结的脉络文档，只是在当前视角下未被采纳为依据来源"
+                  }
                 >
                   {showComets ? <Eye size={13} /> : <EyeOff size={13} />}
-                  {showComets ? "隐藏未采纳段落" : "显示未采纳段落"}
+                  {mode === "panorama"
+                    ? showComets ? "隐藏外围线索文档" : "显示外围线索文档"
+                    : showComets ? "隐藏未采纳段落" : "显示未采纳段落"}
                 </button>
                 <span className="lv2-starmap-divider" aria-hidden="true" />
                 <button type="button" className="vl-capsule-view-btn" title="缩小" aria-label="缩小星图" onClick={() => zoomBy(0.85)}>
@@ -678,6 +684,94 @@ export function LoomStarMapCanvas({
                   </div>
                 )}
               </div>
+            )}
+
+            {/* Panorama document-level clue node details */}
+            {selectedNode.entityKind === "doc" && (
+              <>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {selectedNode.docRhythmLabel && (
+                    <span className="lv2-badge tone-blue">周期：{selectedNode.docRhythmLabel}</span>
+                  )}
+                  {selectedNode.docCadence === "evergreen" && (
+                    <span className="lv2-badge">常青滚动</span>
+                  )}
+                  {selectedNode.docSensitivity === "confidential" && (
+                    <span className="lv2-badge tone-warn">
+                      <Lock size={11} />
+                      高敏 · 禁外发引用
+                    </span>
+                  )}
+                </div>
+
+                {(() => {
+                  const connectedEdges = (projection?.edges ?? []).filter(
+                    (e) =>
+                      (e.source === selectedNode.id || e.target === selectedNode.id) &&
+                      (e.source.startsWith("doc:") && e.target.startsWith("doc:"))
+                  );
+                  if (connectedEdges.length === 0) return null;
+                  const nodeById = new Map((projection?.nodes ?? []).map((n) => [n.id, n]));
+                  return (
+                    <div className="lv2-thought-block">
+                      <span className="lv2-thought-label">关联线索（{connectedEdges.length} 条）</span>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 4 }}>
+                        {connectedEdges.slice(0, 8).map((edge, idx) => {
+                          const outgoing = edge.source === selectedNode.id;
+                          const other = nodeById.get(outgoing ? edge.target : edge.source);
+                          if (!other?.docId) return null;
+                          return (
+                            <button
+                              key={`${edge.source}-${edge.target}-${idx}`}
+                              type="button"
+                              className="lv2-btn sm subtle"
+                              style={{ justifyContent: "flex-start", textAlign: "left" }}
+                              onClick={() => setSelectedNodeId(other.id)}
+                            >
+                              <span style={{ color: "var(--vl-muted)" }}>
+                                {outgoing ? `${edge.relation} →` : `← ${edge.relation}`}
+                              </span>
+                              <strong>{other.label}</strong>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {selectedNode.adoptedByCoreIds && selectedNode.adoptedByCoreIds.length > 0 && (
+                  <div className="lv2-callout info">
+                    <div className="lv2-callout-body">
+                      <strong>正支撑 {selectedNode.adoptedByCoreIds.length} 条活跃待办</strong>
+                      <div className="lv2-chip-row" style={{ marginTop: 4 }}>
+                        {selectedNode.adoptedByCoreIds.map((coreId) => (
+                          <button
+                            key={coreId}
+                            type="button"
+                            className="lv2-btn sm"
+                            onClick={() => onModeChange("focus", coreId)}
+                          >
+                            <Focus size={12} />
+                            查看该事项溯源
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {selectedNode.docId && (
+                  <button
+                    type="button"
+                    className="lv2-btn primary"
+                    onClick={() => onOpenDoc(selectedNode.docId!, null)}
+                  >
+                    <BookOpen size={14} />
+                    打开此脉络文档
+                  </button>
+                )}
+              </>
             )}
 
             {/* Planet / Comet unified doc paragraph details */}

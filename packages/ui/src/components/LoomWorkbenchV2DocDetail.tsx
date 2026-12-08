@@ -15,9 +15,13 @@ import {
   LOOM_MAX_DOC_CHARS,
   type CanvasDraftRecord,
   type LoomDocFullRecord,
+  type LoomDocLinkRecord,
+  type LoomDocMetaPatch,
+  type LoomDocSummaryCard,
 } from "../../../shared/src/Types.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { MarkdownEditor } from "./LazyDocumentEditors.js";
+import { LoomDocMetaBar } from "./LoomDocMetaBar.js";
 import { makeLoomRevisionTarget } from "./markdown/LoomRevisionTarget.js";
 
 interface RewriteInput {
@@ -74,6 +78,10 @@ export interface LoomWorkbenchV2DocDetailProps {
   onToggleLensDrawer: () => void;
   onDocDeleteConfirmOpenChange: (open: boolean) => void;
   onDeletePureDoc: () => void;
+  onUpdateDocMeta?: (patch: LoomDocMetaPatch) => Promise<void>;
+  docLinks?: LoomDocLinkRecord[];
+  allDocs?: LoomDocSummaryCard[];
+  onOpenLinkedDoc?: (docId: string) => void;
   onAskHere?: (prompt: string, label?: string) => void;
   onConsumeAutoOpenAiOrganize?: () => void;
   formatDate: (iso: string | null | undefined) => string;
@@ -95,6 +103,10 @@ export function LoomWorkbenchV2DocDetail({
   onToggleLensDrawer,
   onDocDeleteConfirmOpenChange,
   onDeletePureDoc,
+  onUpdateDocMeta,
+  docLinks = [],
+  allDocs = [],
+  onOpenLinkedDoc,
   onAskHere,
   onConsumeAutoOpenAiOrganize,
   formatDate,
@@ -354,8 +366,24 @@ export function LoomWorkbenchV2DocDetail({
 
   const presets = rewriteMode === "full" ? FULL_REWRITE_PRESETS : SELECTION_REWRITE_PRESETS;
 
+  const relatedLinks = useMemo(() => {
+    const id = activeDoc.index.docId;
+    const byId = new Map(allDocs.map((d) => [d.docId, d]));
+    return docLinks
+      .filter((l) => l.sourceDocId === id || l.targetDocId === id)
+      .map((l) => {
+        const outgoing = l.sourceDocId === id;
+        const otherId = outgoing ? l.targetDocId : l.sourceDocId;
+        const other = byId.get(otherId);
+        return { link: l, outgoing, otherId, otherTitle: other?.title ?? otherId };
+      });
+  }, [activeDoc.index.docId, allDocs, docLinks]);
+
   const headerBanner = (
     <>
+      {onUpdateDocMeta && (
+        <LoomDocMetaBar doc={activeDoc} busy={busy} onUpdateMeta={onUpdateDocMeta} />
+      )}
       {renamingTitle && (
         <form className="vl-loom-doc-banner vl-loom-rename-bar" onSubmit={(e) => void handleSaveTitle(e)}>
           <span className="vl-loom-banner-label">重命名标题</span>
@@ -627,6 +655,29 @@ export function LoomWorkbenchV2DocDetail({
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+
+            {relatedLinks.length > 0 && (
+              <div>
+                <strong style={{ fontSize: 12.5 }}>
+                  文档线索关联（{relatedLinks.length} 条）
+                </strong>
+                <div className="lv2-chip-row" style={{ marginTop: 6 }}>
+                  {relatedLinks.map(({ link, outgoing, otherId, otherTitle }) => (
+                    <button
+                      key={link.linkId}
+                      type="button"
+                      className="lv2-btn sm subtle"
+                      onClick={() => onOpenLinkedDoc?.(otherId)}
+                    >
+                      <span style={{ color: "var(--vl-muted)" }}>
+                        {outgoing ? `${link.label} →` : `← ${link.label}`}
+                      </span>
+                      <strong>{otherTitle}</strong>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 

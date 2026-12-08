@@ -3,6 +3,7 @@ import {
   LOOM_MAX_ACTIONS_PER_CYCLE,
   LOOM_MAX_DOC_CHARS,
   LOOM_MAX_DOCS,
+  LOOM_MAX_TOTAL_CHARS,
   type LoomActionItem,
   type LoomClaim,
   type LoomDispatchAuditRecord,
@@ -269,8 +270,32 @@ export function assertValidCaseDocument(
   }
 }
 
+const DELIVERABLE_PERIODIC_TITLE_RE =
+  /(?:(?:^|[\s\-_（(])(?:(?:20\d{2}\s*年?\s*)?(?:第?\s*\d{1,2}\s*周|W\d{1,2}|第?\s*[1-4一二三四]\s*季度|Q[1-4]|H[12]|上半年度?|下半年度?|\d{1,2}\s*月份?)\s*(?:工作)?(?:周报|月报|季报|年报|总结汇报|汇报\s*PPT|汇报稿|复盘稿|盘点报告|盘点\s*PPT)|(?:周报|月报|季报|年报|汇报)\s*(?:W\d{1,2}|第?\d{1,2}周|\d{4}[-./]\d{1,2}|草稿|终稿|原文))|(?:完整)?逐字稿|录音转写原文)/i;
+const DURABLE_COGNITIVE_FRAMING_RE =
+  /(口径|模板|打法|框架|原则|方法论?|套路|指南|机制|规律|优化项?|踩坑|教训|复盘|洞察|偏好|画像|标准|清单|SOP|playbook|checklist|rubric|lesson|pattern)/i;
+
+/**
+ * Guardrail #5b: Context Loom vs Deliverable Artifact separation.
+ * Periodic deliverables/outputs belong in Workspace / Evidence — ONLY distilled experience,
+ * patterns, playbooks, preferences, or ongoing core matters may enter the Loom document corpus.
+ */
+export function assertNotDeliverableArtifact(role: LoomDocRole, title: string, body: string): void {
+  const trimmedTitle = title.trim();
+  if (!DELIVERABLE_PERIODIC_TITLE_RE.test(trimmedTitle)) return;
+  if (role === "playbook" || role === "case") {
+    if (DURABLE_COGNITIVE_FRAMING_RE.test(`${trimmedTitle}\n${body.slice(0, 600)}`)) return;
+  } else if (DURABLE_COGNITIVE_FRAMING_RE.test(trimmedTitle)) {
+    return;
+  }
+  throw new LoomGuardrailError(
+    "DELIVERABLE_NOT_LOOM_DOC",
+    `脉络与产出分离拦截：「${trimmedTitle}」属于单期产出或原始记录，禁止直接作为脉络文档入库；请只提炼其中的规律口径、优化项、经验复盘（playbook/case）、人物认知（entity）或持续推进事项（matter）写入脉络`
+  );
+}
+
 // ---------------------------------------------------------------------------
-// Guardrail #6: Bounded Distillation Capacity (<=100 docs, <=20,000 chars)
+// Guardrail #6: Bounded Distillation Capacity (<=300 docs, <=1,000,000 total chars, <=50,000 per doc)
 // ---------------------------------------------------------------------------
 
 export function assertDocCharLimit(body: string): void {
@@ -282,10 +307,31 @@ export function assertDocCharLimit(body: string): void {
     };
     throw new LoomGuardrailError(
       "DOC_CHAR_LIMIT_EXCEEDED",
-      `铁律 #6 拦截：单篇脉络文档硬上限 ${LOOM_MAX_DOC_CHARS} 字，当前 ${body.length} 字，请先精炼压缩或拆分`,
+      `铁律 #6 拦截：单篇脉络文档防爆上限 ${LOOM_MAX_DOC_CHARS.toLocaleString()} 字，当前 ${body.length.toLocaleString()} 字，请先精炼压缩或拆分`,
       details
     );
   }
+}
+
+export function assertTotalCharLimit(
+  currentTotalChars: number,
+  existingDocChars: number,
+  nextDocChars: number,
+  coldCandidates: Array<{ docId: string; title: string; temperature: LoomTemperature; salienceScore: number; updatedAt: string }>
+): void {
+  const projectedTotal = Math.max(0, currentTotalChars - existingDocChars) + nextDocChars;
+  if (projectedTotal <= LOOM_MAX_TOTAL_CHARS) return;
+  const details: LoomQuotaErrorDetails = {
+    code: "TOTAL_CHAR_LIMIT_EXCEEDED",
+    currentCount: projectedTotal,
+    maxCount: LOOM_MAX_TOTAL_CHARS,
+    coldCandidates,
+  };
+  throw new LoomGuardrailError(
+    "TOTAL_CHAR_LIMIT_EXCEEDED",
+    `铁律 #6 拦截：脉络总字数将达 ${projectedTotal.toLocaleString()} 字，超出 ${LOOM_MAX_TOTAL_CHARS.toLocaleString()} 字上限；请先精炼或归并冗余文档`,
+    details
+  );
 }
 
 export function assertDocCountLimit(
@@ -302,7 +348,7 @@ export function assertDocCountLimit(
   };
   throw new LoomGuardrailError(
     "DOC_LIMIT_REACHED",
-    `铁律 #6 拦截：单空间脉络已达 ${LOOM_MAX_DOCS} 篇上限，拒绝新建碎片文档；请先合并或淘汰 cold 候选文档`,
+    `铁律 #6 拦截：脉络已达 ${LOOM_MAX_DOCS} 篇上限，拒绝新建碎片文档；请先合并或淘汰可归档的冷文档`,
     details
   );
 }

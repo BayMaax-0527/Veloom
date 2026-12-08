@@ -24,9 +24,9 @@ export const GROUP_META: Record<
   inference: { name: "推断结论", light: "#3b6fe0", dark: "#6fa0ff", tierHint: "star" },
   conflict: { name: "冲突与风险", light: "#dc3b3b", dark: "#f87171", tierHint: "star" },
   experience: { name: "规则与经验", light: "#c97b18", dark: "#fbbf24", tierHint: "star" },
-  doc: { name: "已采纳段落", light: "#64748b", dark: "#94a3b8", tierHint: "planet" },
+  doc: { name: "支撑脉络", light: "#4f6d9a", dark: "#7fa4d8", tierHint: "planet" },
   evidence: { name: "事实来源", light: "#9ca3af", dark: "#6b7280", tierHint: "satellite" },
-  comet: { name: "未采纳段落", light: "#94a3b8", dark: "#64748b", tierHint: "comet" },
+  comet: { name: "线索文档", light: "#7c8aa0", dark: "#64748b", tierHint: "comet" },
 };
 
 export const TIER_RADIUS: Record<LoomStarMapEffectiveTier, number> = {
@@ -125,10 +125,12 @@ export function seedStarMapPositions(
       const r = 78 + (i % 2) * 52;
       nextPos.set(n.id, { x: Math.cos(angle) * r, y: Math.sin(angle) * r * 0.85, vx: 0, vy: 0 });
     });
+    const ringBase = cores.length === 0 ? 185 : 265;
     others.forEach((n, i) => {
       const angle = (i / Math.max(1, others.length)) * Math.PI * 2 + 0.7;
-      const r = 265;
-      nextPos.set(n.id, { x: Math.cos(angle) * r, y: Math.sin(angle) * r * 0.68, vx: 0, vy: 0 });
+      const ringOffset = others.length > 36 ? (i % 3) * 42 : 0;
+      const r = ringBase + ringOffset;
+      nextPos.set(n.id, { x: Math.cos(angle) * r, y: Math.sin(angle) * r * 0.72, vx: 0, vy: 0 });
     });
   } else {
     const byTier: Record<LoomStarMapEffectiveTier, LoomStarMapNode[]> = {
@@ -187,7 +189,9 @@ export function stepStarMapPhysics(
     }
   }
 
-  const repStrength = curMode === "focus" ? 3800 : 6800;
+  // Scale repulsion cleanly so graphs up to 300 docs stay balanced without exploding off-screen
+  const densityScale = nodes.length > 48 ? Math.max(0.28, 48 / nodes.length) : 1;
+  const repStrength = (curMode === "focus" ? 3800 : 6200) * densityScale;
   for (let i = 0; i < nodes.length; i++) {
     for (let j = i + 1; j < nodes.length; j++) {
       const a = pos.get(nodes[i].id)!;
@@ -206,7 +210,7 @@ export function stepStarMapPhysics(
     }
   }
 
-  const restLen = curMode === "focus" ? 96 : 142;
+  const restLen = curMode === "focus" ? 96 : 132;
   for (const e of edges) {
     const a = pos.get(e.source);
     const b = pos.get(e.target);
@@ -214,7 +218,10 @@ export function stepStarMapPhysics(
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-    const force = (dist - restLen) * 0.018 * sim.alpha;
+    const isDocLink = e.source.startsWith("doc:") && e.target.startsWith("doc:");
+    const targetLen = isDocLink ? 105 : restLen;
+    const k = isDocLink ? 0.024 * (e.strength ?? 0.75) : 0.018;
+    const force = (dist - targetLen) * k * sim.alpha;
     const fx = (dx / dist) * force;
     const fy = (dy / dist) * force;
     a.vx += fx;
@@ -244,8 +251,10 @@ export function stepStarMapPhysics(
         p.vy += (p.y / dist) * pull;
       }
     } else if (n.effectiveTier === "comet") {
-      const desiredR = 255;
-      const pull = (desiredR - dist) * 0.018 * sim.alpha;
+      // Linked outer docs float closer to constellations; unlinked docs settle softly on outer orbit
+      const hasLinks = (n.docLinkCount ?? 0) > 0;
+      const desiredR = hasLinks ? 205 : 270;
+      const pull = (desiredR - dist) * (hasLinks ? 0.01 : 0.016) * sim.alpha;
       p.vx += (p.x / dist) * pull;
       p.vy += (p.y / dist) * pull;
     } else {

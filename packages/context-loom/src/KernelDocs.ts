@@ -3,7 +3,9 @@ import { join } from "node:path";
 import {
   LOOM_MAX_DOCS,
   type LoomClaim,
+  type LoomDocCadence,
   type LoomDocFullRecord,
+  type LoomDocRhythm,
   type LoomDocRole,
   type LoomDocSummaryCard,
   type LoomLifecycle,
@@ -18,11 +20,14 @@ import {
   assertDocCountLimit,
   assertEvidenceRequired,
   assertInferenceHygiene,
+  assertNotDeliverableArtifact,
   assertNotThirdPartyOwnerDoc,
   assertSingleSourceIsolation,
+  assertTotalCharLimit,
   assertValidCaseDocument,
   sha256Hex,
 } from "./Guardrails.js";
+import { countTotalDocChars, normalizeDocCadence } from "./KernelCadence.js";
 import {
   type KernelDbContext,
   PENDING_STALE_STATUSES,
@@ -30,6 +35,8 @@ import {
   appendFeedbackTx,
   archiveDocFile,
   countDocs,
+  findDuplicateTopicDoc,
+  findEntityDocByAlias,
   getDocIdsReferencedByOpenActions,
   invalidatePendingActionsForAnchors,
   listActions,
@@ -42,6 +49,7 @@ import {
   syncFtsRow,
   writeFileAtomicallySync,
 } from "./KernelContext.js";
+import { repointDocLinksForMerge } from "./KernelDocLinks.js";
 import { getSelfAnchor, readEvidence } from "./KernelEvidenceRules.js";
 import {
   computeBodyHash,
@@ -94,8 +102,8 @@ export function searchDocs(
       const ftsExpr = tokens.map((t) => `"${t.replace(/"/g, "")}"*`).join(" OR ");
       try {
         const hits = ctx.db
-          .prepare(`SELECT doc_id FROM loom_doc_fts WHERE project_id = ? AND loom_doc_fts MATCH ? LIMIT 100`)
-          .all(ctx.projectId, ftsExpr) as Array<{ doc_id: string }>;
+          .prepare(`SELECT doc_id FROM loom_doc_fts WHERE project_id = ? AND loom_doc_fts MATCH ? LIMIT ?`)
+          .all(ctx.projectId, ftsExpr, LOOM_MAX_DOCS) as Array<{ doc_id: string }>;
         for (const h of hits) ftsDocIds.add(h.doc_id);
       } catch {
         // FTS syntax edge-case falls back to LIKE below
@@ -119,7 +127,7 @@ export function searchDocs(
 
   const rows = ctx.db
     .prepare(
-      `SELECT i.*, s.semantic_summary
+      `SELECT i.*, s.semantic_summary, s.sensitivity
        FROM loom_doc_index i
        JOIN loom_doc_semantics s ON s.project_id = i.project_id AND s.doc_id = i.doc_id
        WHERE ${where.join(" AND ")}
@@ -138,6 +146,9 @@ export function searchDocs(
     role: row.role as LoomDocRole,
     lifecycle: row.lifecycle as LoomLifecycle,
     temperature: row.temperature as LoomTemperature,
+    cadence: ((row.cadence as LoomDocCadence | undefined) ?? (row.role === "matter" ? "one_off" : "evergreen")) as LoomDocCadence,
+    rhythm: parseJson<LoomDocRhythm | null>(row.rhythm_json, null),
+    sensitivity: (row.sensitivity as LoomDocSummaryCard["sensitivity"]) ?? "internal",
     semanticSummary: String(row.semantic_summary ?? ""),
     eventAt: String(row.event_at),
     bodyCharCount: Number(row.body_char_count),
@@ -189,9 +200,9 @@ export function listColdEvictionCandidates(ctx: KernelDbContext) {
   const activeActionDocIds = getDocIdsReferencedByOpenActions(ctx);
   const rows = ctx.db
     .prepare(
-      `SELECT doc_id, title, temperature, salience_score, updated_at
+      `SELECT doc_id, title, temperature, cadence, salience_score, updated_at
        FROM loom_doc_index
-       WHERE project_id = ?
+       WHERE project_id = ? AND cadence = 'one_off'
        ORDER BY CASE temperature WHEN 'cold' THEN 0 WHEN 'warm' THEN 1 ELSE 2 END, salience_score ASC, updated_at ASC
        LIMIT 10`
     )
@@ -233,22 +244,40 @@ export function upsertDoc(ctx: KernelDbContext, input: LoomUpsertDocInput): Loom
   assertNotThirdPartyOwnerDoc(selfAnchor, input.role, input.title, input.entityKeys ?? []);
   assertSingleSourceIsolation(evidenceRows, input.isolationKey);
 
-  // Case anti-bloat rule
+  // Deliverable vs Loom separation & Case anti-bloat rules
+  assertNotDeliverableArtifact(input.role, input.title, input.body);
   assertValidCaseDocument(input.role, input.title, input.body, input.caseMeta);
 
-  // Guardrail #6: Char limit pre-check
+  // Guardrail #6: Per-doc char limit pre-check
   assertDocCharLimit(input.body);
 
-  const existing = input.docId
+  let existing = input.docId
     ? readDoc(ctx, input.docId, "full")
     : input.slug
       ? readDoc(ctx, input.slug, "full")
       : null;
 
+  // Lightweight alias merge fallback for `entity` docs; strict title dedup guard for non-entity docs
+  if (!existing && !input.docId) {
+    if (input.role === "entity") {
+      const matchedId = findEntityDocByAlias(ctx, input.title, input.entityKeys ?? []);
+      if (matchedId) existing = readDoc(ctx, matchedId, "full");
+    } else {
+      const dup = findDuplicateTopicDoc(ctx, input.role, input.title);
+      if (dup) {
+        throw new LoomGuardrailError(
+          "DUPLICATE_DOC_TITLE",
+          `同类脉络中已存在同名文档《${dup.title}》（docId=${dup.docId}），请传 docId 更新合并而非重复新建`
+        );
+      }
+    }
+  }
+
   const isNew = !existing;
+  const coldCandidates = listColdEvictionCandidates(ctx);
   if (isNew) {
-    assertDocCountLimit(countDocs(ctx), true, listColdEvictionCandidates(ctx));
-  } else if (input.baseBodyHash && existing.index.bodyHash !== input.baseBodyHash) {
+    assertDocCountLimit(countDocs(ctx), true, coldCandidates);
+  } else if (existing && input.baseBodyHash && existing.index.bodyHash !== input.baseBodyHash) {
     throw new LoomGuardrailError(
       "OPTIMISTIC_LOCK_CONFLICT",
       `文档《${existing.index.title}》正文版本已变更，请重新读取最新正文后再合并更新`
@@ -326,6 +355,16 @@ export function upsertDoc(ctx: KernelDbContext, input: LoomUpsertDocInput): Loom
   }
 
   const finalBodyHash = computeBodyHash(finalBody);
+  assertTotalCharLimit(countTotalDocChars(ctx), existing?.index.bodyCharCount ?? 0, finalBody.length, coldCandidates);
+  const { cadence, rhythm } = normalizeDocCadence(
+    input.role,
+    input.cadence ?? existing?.index.cadence,
+    input.rhythm === undefined ? existing?.index.rhythm : input.rhythm
+  );
+  const lastTriggeredCycleKey =
+    cadence === "cyclic" && JSON.stringify(rhythm) === JSON.stringify(existing?.index.rhythm ?? null)
+      ? existing?.index.lastTriggeredCycleKey ?? null
+      : null;
   const defaultAnchorId = finalAnchors[0]?.anchorId ?? `${docId}::overview`;
   const incomingClaims: LoomClaim[] = (input.claims ?? []).map((c) => {
     assertInferenceHygiene(c.statement, evidenceRows);
@@ -366,16 +405,19 @@ export function upsertDoc(ctx: KernelDbContext, input: LoomUpsertDocInput): Loom
     ctx.db
       .prepare(
         `INSERT INTO loom_doc_index (
-          project_id, doc_id, slug, title, role, lifecycle, temperature,
+          project_id, doc_id, slug, title, role, lifecycle, temperature, cadence, rhythm_json, last_triggered_cycle_key,
           entity_keys_json, tags_json, keywords_text, event_at, valid_from, valid_until,
           owner_principal, decider_principal, body_hash, body_char_count, semantic_stale,
           salience_score, last_human_edit_at, evidence_ids_json, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
         ON CONFLICT(project_id, doc_id) DO UPDATE SET
           title = excluded.title,
           role = excluded.role,
           lifecycle = excluded.lifecycle,
           temperature = excluded.temperature,
+          cadence = excluded.cadence,
+          rhythm_json = excluded.rhythm_json,
+          last_triggered_cycle_key = excluded.last_triggered_cycle_key,
           entity_keys_json = excluded.entity_keys_json,
           tags_json = excluded.tags_json,
           keywords_text = excluded.keywords_text,
@@ -399,6 +441,9 @@ export function upsertDoc(ctx: KernelDbContext, input: LoomUpsertDocInput): Loom
         input.role,
         lifecycle,
         temperature,
+        cadence,
+        rhythm ? JSON.stringify(rhythm) : null,
+        lastTriggeredCycleKey,
         JSON.stringify(entityKeys),
         JSON.stringify(tags),
         keywordsText,
@@ -491,6 +536,7 @@ export function humanEditDoc(
   const nextTitle = (params.title ?? existing.index.title).trim();
   const parsed = parseMarkdownSections(existing.index.docId, params.body, nextTitle);
   assertDocCharLimit(parsed.cleanBody);
+  assertTotalCharLimit(countTotalDocChars(ctx), existing.index.bodyCharCount, parsed.cleanBody.length, listColdEvictionCandidates(ctx));
 
   const diff = diffSectionAnchors(existing.semantics.sectionAnchors, parsed.sections);
   const prevById = new Map(existing.semantics.sectionAnchors.map((a) => [a.anchorId, a]));
@@ -706,6 +752,8 @@ export function mergeDocs(
           .run(JSON.stringify([...new Set(nextAnchorIds)]), now, ctx.projectId, act.actionId);
       }
     }
+
+    repointedEdgeCount += repointDocLinksForMerge(ctx, removedDocIds, target.index.docId, now);
 
     for (const srcId of removedDocIds) {
       ctx.db

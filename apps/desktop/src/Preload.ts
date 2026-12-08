@@ -389,6 +389,10 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:loom2:readDoc", projectId, docIdOrSlug, layer ?? "full"),
     humanEditDoc: (projectId: string, docId: string, body: string, title?: string) =>
       ipcRenderer.invoke("veloom:loom2:humanEditDoc", projectId, docId, body, title),
+    updateDocMeta: (projectId: string, docId: string, patch) =>
+      ipcRenderer.invoke("veloom:loom2:updateDocMeta", projectId, docId, patch),
+    listDocLinks: (projectId: string, docIds?: string[]) =>
+      ipcRenderer.invoke("veloom:loom2:listDocLinks", projectId, docIds),
     rewriteDoc: (input) => ipcRenderer.invoke("veloom:loom2:rewriteDoc", input),
     deleteDoc: (projectId: string, docId: string) => ipcRenderer.invoke("veloom:loom2:deleteDoc", projectId, docId),
     setHumanRule: (projectId: string, input) => ipcRenderer.invoke("veloom:loom2:setHumanRule", projectId, input),

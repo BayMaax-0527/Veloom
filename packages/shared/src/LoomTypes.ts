@@ -18,8 +18,9 @@ export type LoomDomainScope = "work" | "personal";
 
 export type LoomExternalSourceType = "mcp" | "cli" | "workspace" | "builtin";
 
-export const LOOM_MAX_DOCS = 100;
-export const LOOM_MAX_DOC_CHARS = 20_000;
+export const LOOM_MAX_DOCS = 300;
+export const LOOM_MAX_TOTAL_CHARS = 1_000_000;
+export const LOOM_MAX_DOC_CHARS = 50_000;
 export const LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD = 3;
 export const LOOM_FEW_SHOT_WINDOW = 20;
 export const LOOM_RULE_GENERALIZE_MIN_SAMPLES = 6;
@@ -30,8 +31,66 @@ export const LOOM_MAX_ACTIONS_PER_CYCLE = 5;
 // CoALA Memory Roles, Lifecycles, Temperatures & Phases
 // ---------------------------------------------------------------------------
 
-/** Five orthogonal memory document roles inside the <=100 Loom docs cap. */
+/** Five orthogonal memory document roles inside the <=300 Loom docs cap. */
 export type LoomDocRole = "entity" | "matter" | "domain" | "case" | "playbook";
+
+export type LoomDocCadence = "evergreen" | "one_off" | "cyclic";
+
+export type LoomCyclicFrequency = "weekly" | "monthly" | "quarterly" | "semiannual" | "yearly";
+
+export interface LoomDocRhythm {
+  frequency: LoomCyclicFrequency;
+  /** Human-readable cue, e.g. "每年 4 月/10 月" or "每周五". */
+  anchorHint?: string;
+  /** 1-12 months for semiannual/yearly/quarterly rhythms (e.g. [4, 10]). */
+  anchorMonths?: number[];
+  /** 1-31 day of month for monthly/yearly rhythms (default 15 or 1). */
+  anchorDayOfMonth?: number;
+  /** 0 (Sun) - 6 (Sat) for weekly rhythms (e.g. 5 = Friday). */
+  anchorWeekday?: number;
+  /** Days before anchor date to automatically warm up and trigger forward reasoning. */
+  leadDays?: number;
+}
+
+/** Restrained strong semantic clue link kinds between Loom documents. */
+export type LoomDocLinkKind =
+  | "involves"
+  | "owned_by"
+  | "depends_on"
+  | "constrains"
+  | "contradicts"
+  | "informs"
+  | "derived_from"
+  | "part_of"
+  | "continues";
+
+export interface LoomDocLinkRecord {
+  linkId: string;
+  projectId: string;
+  sourceDocId: string;
+  targetDocId: string;
+  linkKind: LoomDocLinkKind;
+  label: string;
+  strength: number;
+  evidenceVersionIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LoomUpsertDocLinkInput {
+  sourceDocId: string;
+  targetDocId: string;
+  linkKind: LoomDocLinkKind;
+  label?: string;
+  strength?: number;
+  evidenceVersionIds?: string[];
+}
+
+export interface LoomDocMetaPatch {
+  cadence?: LoomDocCadence;
+  rhythm?: LoomDocRhythm | null;
+  sensitivity?: "public" | "internal" | "confidential";
+}
 
 export type LoomLifecycle = "active" | "disputed" | "superseded" | "hypothesis";
 
@@ -219,6 +278,9 @@ export interface LoomDocIndexRecord {
   role: LoomDocRole;
   lifecycle: LoomLifecycle;
   temperature: LoomTemperature;
+  cadence: LoomDocCadence;
+  rhythm: LoomDocRhythm | null;
+  lastTriggeredCycleKey: string | null;
   entityKeys: string[];
   tags: string[];
   keywordsText: string;
@@ -265,6 +327,9 @@ export interface LoomDocSummaryCard {
   role: LoomDocRole;
   lifecycle: LoomLifecycle;
   temperature: LoomTemperature;
+  cadence: LoomDocCadence;
+  rhythm: LoomDocRhythm | null;
+  sensitivity: "public" | "internal" | "confidential";
   semanticSummary: string;
   eventAt: string;
   bodyCharCount: number;
@@ -505,7 +570,7 @@ export type LoomStarMapGroup =
 export interface LoomStarMapNode {
   id: string;
   entityId: string;
-  entityKind: "action" | "inference" | "rule" | "doc_anchor" | "evidence";
+  entityKind: "action" | "inference" | "rule" | "doc" | "doc_anchor" | "evidence";
   effectiveTier: LoomStarMapEffectiveTier;
   group: LoomStarMapGroup;
   label: string;
@@ -515,6 +580,11 @@ export interface LoomStarMapNode {
   docId?: string;
   docTitle?: string;
   docRole?: LoomDocRole;
+  docCadence?: LoomDocCadence;
+  docTemperature?: LoomTemperature;
+  docSensitivity?: "public" | "internal" | "confidential";
+  docRhythmLabel?: string;
+  docLinkCount?: number;
   sectionHeading?: string;
   paragraphQuote?: string;
   locator?: string;
@@ -530,7 +600,8 @@ export interface LoomStarMapEdge {
   source: string;
   target: string;
   relation: string;
-  edgeKind?: LoomEdgeKind | "derived_from" | "evidenced_by" | "drives" | "governed_by";
+  edgeKind?: LoomEdgeKind | LoomDocLinkKind | "derived_from" | "evidenced_by" | "drives" | "governed_by" | "doc_link";
+  strength?: number;
 }
 
 export interface LoomStarMapProjection {
@@ -542,6 +613,9 @@ export interface LoomStarMapProjection {
   stats: {
     docCount: number;
     maxDocs: number;
+    totalChars?: number;
+    maxTotalChars?: number;
+    docLinkCount?: number;
     activeCoreCount: number;
     adoptedAnchorCount: number;
     unadoptedAnchorCount: number;
@@ -582,7 +656,9 @@ export interface LoomUpsertDocInput {
   role: LoomDocRole;
   lifecycle?: LoomLifecycle;
   temperature?: LoomTemperature;
-  /** Pure Markdown body (<= 20,000 chars, zero YAML frontmatter). */
+  cadence?: LoomDocCadence;
+  rhythm?: LoomDocRhythm | null;
+  /** Pure Markdown body (<= 50,000 chars, zero YAML frontmatter). */
   body: string;
   semanticSummary: string;
   claims?: Array<Omit<LoomClaim, "claimId"> & { claimId?: string }>;
@@ -709,6 +785,7 @@ export interface LoomConsolidateOptions {
 
 export interface LoomConsolidateReport {
   dormantCooledDocIds: string[];
+  warmedCyclicDocIds?: string[];
   mergedDocIds: string[];
   repointedEdgeCount: number;
   evictedDocIds: string[];
@@ -722,10 +799,11 @@ export interface LoomConsolidateReport {
     sampleCount: number;
   }>;
   docCountAfter: number;
+  totalCharsAfter?: number;
 }
 
 export interface LoomQuotaErrorDetails {
-  code: "DOC_LIMIT_REACHED" | "DOC_CHAR_LIMIT_EXCEEDED";
+  code: "DOC_LIMIT_REACHED" | "DOC_CHAR_LIMIT_EXCEEDED" | "TOTAL_CHAR_LIMIT_EXCEEDED";
   currentCount: number;
   maxCount: number;
   coldCandidates?: Array<{ docId: string; title: string; temperature: LoomTemperature; salienceScore: number; updatedAt: string }>;

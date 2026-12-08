@@ -2,6 +2,9 @@ import { z } from "zod";
 import type {
   LoomActionKind,
   LoomConsolidateOptions,
+  LoomDocCadence,
+  LoomDocLinkKind,
+  LoomDocRhythm,
   LoomDocRole,
   LoomEdgeKind,
   LoomInferenceKind,
@@ -19,11 +22,13 @@ export type LoomPrimitiveName =
   | "loom_list_clusters"
   | "loom_search_docs"
   | "loom_read_doc"
+  | "loom_list_doc_links"
   | "loom_traverse_inferences"
   | "loom_get_user_context"
   | "loom_read_evidence"
   | "loom_record_evidence"
   | "loom_upsert_doc"
+  | "loom_link_docs"
   | "loom_upsert_inference"
   | "loom_propose_user_rule"
   | "loom_consolidate_loom"
@@ -41,6 +46,7 @@ export const PHASE_ALLOWED_TOOLS: Record<LoomPhase, ReadonlySet<LoomPrimitiveNam
     "loom_list_clusters",
     "loom_search_docs",
     "loom_read_doc",
+    "loom_list_doc_links",
     "loom_traverse_inferences",
     "loom_get_user_context",
     "loom_read_evidence",
@@ -49,16 +55,19 @@ export const PHASE_ALLOWED_TOOLS: Record<LoomPhase, ReadonlySet<LoomPrimitiveNam
     "loom_list_clusters",
     "loom_search_docs",
     "loom_read_doc",
+    "loom_list_doc_links",
     "loom_traverse_inferences",
     "loom_read_evidence",
     "loom_record_evidence",
     "loom_upsert_doc",
+    "loom_link_docs",
     "loom_upsert_inference",
   ]),
   reason: new Set<LoomPrimitiveName>([
     "loom_list_clusters",
     "loom_search_docs",
     "loom_read_doc",
+    "loom_list_doc_links",
     "loom_traverse_inferences",
     "loom_get_user_context",
     "loom_read_evidence",
@@ -68,10 +77,12 @@ export const PHASE_ALLOWED_TOOLS: Record<LoomPhase, ReadonlySet<LoomPrimitiveNam
     "loom_list_clusters",
     "loom_search_docs",
     "loom_read_doc",
+    "loom_list_doc_links",
     "loom_traverse_inferences",
     "loom_get_user_context",
     "loom_read_evidence",
     "loom_upsert_doc",
+    "loom_link_docs",
     "loom_upsert_inference",
     "loom_propose_user_rule",
     "loom_consolidate_loom",
@@ -263,10 +274,24 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
       required: ["sourceKind", "sourceLocator", "channelId", "isolationKey", "eventAt", "excerpt"],
     },
   },
+  loom_list_doc_links: {
+    name: "loom_list_doc_links",
+    title: "List Explicit Doc-to-Doc Clue Links",
+    description: "Read restrained strong semantic clue links between Loom documents (optionally filtered by docIds) to traverse cross-document context.",
+    zodShape: {
+      docIds: z.array(z.string()).optional(),
+    },
+    jsonSchema: {
+      type: "object",
+      properties: {
+        docIds: { type: "array", items: { type: "string" } },
+      },
+    },
+  },
   loom_upsert_doc: {
     name: "loom_upsert_doc",
     title: "Upsert Loom Document (Body + Anchors + Semantic + Index)",
-    description: "Atomically create or update one of the <=100 pure Markdown Loom docs (<=20,000 chars) with section anchors, claims, 3-hit human-edit soft protection, and cascade invalidation.",
+    description: "Atomically create or update one of the <=300 pure Markdown Loom docs (<=50,000 chars per doc, <=1,000,000 total chars) with section anchors, cadence/rhythm, sensitivity, 3-hit human-edit soft protection, and deliverable separation.",
     zodShape: {
       docId: z.string().optional(),
       slug: z.string().optional(),
@@ -274,7 +299,17 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
       role: z.enum(DOC_ROLES),
       lifecycle: z.enum(LIFECYCLES).optional(),
       temperature: z.enum(TEMPS).optional(),
-      body: z.string().describe("Pure Markdown body with ## headings (zero YAML frontmatter, <=20,000 chars)"),
+      cadence: z.enum(["evergreen", "one_off", "cyclic"]).optional(),
+      rhythm: z.object({
+        frequency: z.enum(["weekly", "monthly", "quarterly", "semiannual", "yearly"]),
+        anchorHint: z.string().optional(),
+        anchorMonths: z.array(z.number().int().min(1).max(12)).optional(),
+        anchorDayOfMonth: z.number().int().min(1).max(31).optional(),
+        anchorWeekday: z.number().int().min(0).max(6).optional(),
+        leadDays: z.number().int().min(0).max(60).optional(),
+      }).nullable().optional(),
+      sensitivity: z.enum(["public", "internal", "confidential"]).optional(),
+      body: z.string().describe("Pure Markdown body with ## headings (zero YAML frontmatter, <=50,000 chars)"),
       semanticSummary: z.string(),
       tags: z.array(z.string()).optional(),
       entityKeys: z.array(z.string()).optional(),
@@ -291,6 +326,9 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
         role: { type: "string", enum: [...DOC_ROLES] },
         lifecycle: { type: "string", enum: [...LIFECYCLES] },
         temperature: { type: "string", enum: [...TEMPS] },
+        cadence: { type: "string", enum: ["evergreen", "one_off", "cyclic"] },
+        rhythm: { type: "object" },
+        sensitivity: { type: "string", enum: ["public", "internal", "confidential"] },
         body: { type: "string" },
         semanticSummary: { type: "string" },
         tags: { type: "array", items: { type: "string" } },
@@ -300,6 +338,31 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
         baseBodyHash: { type: "string" },
       },
       required: ["title", "role", "body", "semanticSummary", "eventAt", "evidenceVersionIds"],
+    },
+  },
+  loom_link_docs: {
+    name: "loom_link_docs",
+    title: "Upsert Strong Semantic Clue Link Between Docs",
+    description: "Connect two existing Loom documents with a restrained strong semantic clue edge (involves, owned_by, depends_on, constrains, contradicts, informs, derived_from, part_of, continues). Avoid generic weak links.",
+    zodShape: {
+      sourceDocId: z.string(),
+      targetDocId: z.string(),
+      linkKind: z.enum(["involves", "owned_by", "depends_on", "constrains", "contradicts", "informs", "derived_from", "part_of", "continues"]),
+      label: z.string().optional(),
+      strength: z.number().min(0.2).max(1).optional(),
+      evidenceVersionIds: z.array(z.string()).optional(),
+    },
+    jsonSchema: {
+      type: "object",
+      properties: {
+        sourceDocId: { type: "string" },
+        targetDocId: { type: "string" },
+        linkKind: { type: "string", enum: ["involves", "owned_by", "depends_on", "constrains", "contradicts", "informs", "derived_from", "part_of", "continues"] },
+        label: { type: "string" },
+        strength: { type: "number" },
+        evidenceVersionIds: { type: "array", items: { type: "string" } },
+      },
+      required: ["sourceDocId", "targetDocId", "linkKind"],
     },
   },
   loom_upsert_inference: {
@@ -561,6 +624,12 @@ function runAllowedPrimitive(
       if (!doc) return { found: false };
       return { found: true, doc };
     }
+    case "loom_list_doc_links":
+      return {
+        links: kernel.listDocLinks({
+          docIds: Array.isArray(args.docIds) ? args.docIds.map(String) : undefined,
+        }),
+      };
     case "loom_traverse_inferences":
       return kernel.traverseInferences({
         seedIds: Array.isArray(args.seedIds) ? args.seedIds.map(String) : undefined,
@@ -596,6 +665,12 @@ function runAllowedPrimitive(
         role: String(args.role ?? "matter") as LoomDocRole,
         lifecycle: typeof args.lifecycle === "string" ? (args.lifecycle as LoomLifecycle) : undefined,
         temperature: typeof args.temperature === "string" ? (args.temperature as LoomTemperature) : undefined,
+        cadence: typeof args.cadence === "string" ? (args.cadence as LoomDocCadence) : undefined,
+        rhythm: args.rhythm && typeof args.rhythm === "object" ? (args.rhythm as LoomDocRhythm) : args.rhythm === null ? null : undefined,
+        sensitivity:
+          args.sensitivity === "confidential" || args.sensitivity === "internal" || args.sensitivity === "public"
+            ? args.sensitivity
+            : undefined,
         body: String(args.body ?? ""),
         semanticSummary: String(args.semanticSummary ?? ""),
         tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
@@ -604,6 +679,15 @@ function runAllowedPrimitive(
         evidenceVersionIds: Array.isArray(args.evidenceVersionIds) ? args.evidenceVersionIds.map(String) : [],
         baseBodyHash: typeof args.baseBodyHash === "string" ? args.baseBodyHash : undefined,
         isolationKey: ctx.forcedIsolationKey,
+      });
+    case "loom_link_docs":
+      return kernel.upsertDocLink({
+        sourceDocId: String(args.sourceDocId ?? ""),
+        targetDocId: String(args.targetDocId ?? ""),
+        linkKind: String(args.linkKind ?? "informs") as LoomDocLinkKind,
+        label: typeof args.label === "string" ? args.label : undefined,
+        strength: typeof args.strength === "number" ? args.strength : undefined,
+        evidenceVersionIds: Array.isArray(args.evidenceVersionIds) ? args.evidenceVersionIds.map(String) : undefined,
       });
     case "loom_upsert_inference":
       return kernel.upsertInference({

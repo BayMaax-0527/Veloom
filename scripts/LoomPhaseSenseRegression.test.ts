@@ -144,7 +144,7 @@ test("L3 PhaseActionRouter enforces identical phase-scoped tool subsets across D
   });
   seedKernel.close();
 
-  // 1. Direct API: chat_read exposes ONLY the 6 read-only loom_* primitives (zero write tools!)
+  // 1. Direct API: chat_read exposes ONLY the 7 read-only loom_* primitives (zero write tools!)
   const apiChat = await buildApiWorkspaceToolset({
     projectRoot,
     projectName: "PhaseTest",
@@ -160,6 +160,7 @@ test("L3 PhaseActionRouter enforces identical phase-scoped tool subsets across D
   assert.deepEqual(apiChatLoomTools, [
     "loom_get_user_context",
     "loom_list_clusters",
+    "loom_list_doc_links",
     "loom_read_doc",
     "loom_read_evidence",
     "loom_search_docs",
@@ -185,6 +186,7 @@ test("L3 PhaseActionRouter enforces identical phase-scoped tool subsets across D
   t.after(() => apiDistill.dispose());
   const distillNames = apiDistill.tools.map((tool) => tool.name).filter((n) => n.startsWith("loom_"));
   assert.ok(distillNames.includes("loom_upsert_doc"));
+  assert.ok(distillNames.includes("loom_link_docs"));
   assert.ok(distillNames.includes("loom_record_evidence"));
   assert.ok(!distillNames.includes("loom_submit_action"));
 
@@ -201,7 +203,9 @@ test("L3 PhaseActionRouter enforces identical phase-scoped tool subsets across D
   t.after(() => apiReason.dispose());
   const reasonNames = apiReason.tools.map((tool) => tool.name).filter((n) => n.startsWith("loom_"));
   assert.ok(reasonNames.includes("loom_submit_action"));
+  assert.ok(reasonNames.includes("loom_list_doc_links"));
   assert.ok(!reasonNames.includes("loom_upsert_doc"));
+  assert.ok(!reasonNames.includes("loom_link_docs"));
 
   // 4. Real stdio workspace-mcp server: chat_read exposes the EXACT SAME 6 read-only tools!
   const client = new Client({ name: "phase-mcp-test", version: "1" });

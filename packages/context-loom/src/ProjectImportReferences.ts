@@ -3,7 +3,7 @@ import { sha256Hex } from "./Guardrails.js";
 
 export type ImportRow = Record<string, SQLInputValue>;
 export const identityTables = {
-  doc: ["loom_doc_index", "doc_id"], inference: ["loom_inferences", "id"], edge: ["loom_inference_edges", "id"],
+  doc: ["loom_doc_index", "doc_id"], docLink: ["loom_doc_links", "link_id"], inference: ["loom_inferences", "id"], edge: ["loom_inference_edges", "id"],
   evidence: ["loom_evidence", "version_id"], rule: ["loom_user_rules", "rule_id"], action: ["loom_actions", "action_id"],
   feedback: ["loom_feedback_ledger", "feedback_id"], attempt: ["loom_dispatch_audit", "attempt_id"],
   cluster: ["loom_clusters", "cluster_id"], cycle: ["loom_fast_cycles", "cycle_id"],
@@ -12,7 +12,7 @@ type Kind = keyof typeof identityTables;
 type Reference = Kind | "anchor";
 
 const sqlReferences: Record<string, Reference> = {
-  doc_id: "doc", source_doc_id: "doc", source_anchor_id: "anchor", version_id: "evidence",
+  doc_id: "doc", source_doc_id: "doc", target_doc_id: "doc", source_anchor_id: "anchor", version_id: "evidence",
   evidence_id: "evidence", evidence_version_id: "evidence", action_id: "action", feedback_id: "feedback",
   source_id: "inference", target_id: "inference", rule_id: "rule", cycle_run_id: "cycle", cycle_id: "cycle",
   attempt_id: "attempt", cluster_id: "cluster",

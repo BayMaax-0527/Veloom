@@ -22,8 +22,11 @@ import {
   BUILTIN_CALENDAR_PLUGIN_ID,
   BUILTIN_MAIL_PLUGIN_ID,
   GLOBAL_LOOM_ID,
+  LOOM_MAX_DOCS,
+  LOOM_MAX_TOTAL_CHARS,
   type LoomActionDeliverableExportInput,
   type LoomActionItem,
+  type LoomDocMetaPatch,
   type LoomExecutionPlanCategory,
   type LoomExecutionPlanSpec,
   type LoomExternalSourceConfig,
@@ -220,12 +223,32 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
           .filter((s) => s.enabled && s.name !== "veloom-workspace")
           .map((s) => ({ id: s.id, name: s.name })),
         clusters: kernel.listClusters(),
+        docLinks: kernel.listDocLinks(),
         docCount: docs.length,
-        maxDocs: 100,
+        maxDocs: LOOM_MAX_DOCS,
+        totalChars: kernel.countTotalDocChars(),
+        maxTotalChars: LOOM_MAX_TOTAL_CHARS,
         pendingActionCount,
       };
     });
   });
+
+  ipcMain.handle(
+    "veloom:loom2:updateDocMeta",
+    async (_e, projectId: string, docId: string, patch: LoomDocMetaPatch) => {
+      return withKernel(dataDir, projectId, (kernel) => {
+        kernel.updateDocMeta(docId, patch);
+        return kernel.readDoc(docId, "full");
+      });
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:loom2:listDocLinks",
+    async (_e, projectId: string, docIds?: string[]) => {
+      return withKernel(dataDir, projectId, (kernel) => kernel.listDocLinks({ docIds }));
+    }
+  );
 
   ipcMain.handle(
     "veloom:loom2:projectStarMap",

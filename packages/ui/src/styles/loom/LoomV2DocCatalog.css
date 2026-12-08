@@ -14,6 +14,11 @@
 
 .vl-loom-doc-catalog-page .vl-capsule-identity {
   flex-shrink: 0;
+  max-width: none;
+}
+
+.vl-loom-doc-catalog-page .vl-capsule-identity .vl-capsule-count {
+  max-width: none;
 }
 
 .vl-loom-doc-catalog-page .vl-capsule-search {
@@ -36,6 +41,12 @@
 }
 
 @container loom-doc-catalog (max-width: 560px) {
+  .vl-loom-doc-catalog-page .vl-capsule-identity {
+    max-width: 240px;
+  }
+  .vl-loom-doc-catalog-page .vl-capsule-identity .vl-capsule-count {
+    max-width: 140px;
+  }
   .vl-loom-doc-catalog-page .vl-catalog-toolbar {
     padding-inline: 12px;
   }

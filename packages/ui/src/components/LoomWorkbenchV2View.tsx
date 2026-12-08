@@ -11,7 +11,10 @@ import {
 } from "lucide-react";
 import {
   GLOBAL_LOOM_ID,
+  LOOM_MAX_DOCS,
+  LOOM_MAX_TOTAL_CHARS,
   type LoomDocFullRecord,
+  type LoomDocMetaPatch,
   type LoomDocSummaryCard,
   type LoomExternalSourceConfig,
   type LoomRuleStrength,
@@ -404,6 +407,17 @@ export function LoomWorkbenchV2View({
     [activeDoc, onRefreshAll, toast]
   );
 
+  const handleUpdateDocMeta = useCallback(
+    async (patch: LoomDocMetaPatch) => {
+      if (!activeDoc) return;
+      const updated = await window.veloom.loom2.updateDocMeta(GLOBAL_LOOM_ID, activeDoc.index.docId, patch);
+      if (updated) setActiveDoc(updated);
+      await onRefreshAll();
+      toast.show(patch.sensitivity !== undefined ? "已更新文档敏感度保护" : "已更新文档生命节律");
+    },
+    [activeDoc, onRefreshAll, toast]
+  );
+
   const handleDeleteDocById = useCallback(
     async (deletingId: string) => {
       await withBusy(async () => {
@@ -603,6 +617,9 @@ export function LoomWorkbenchV2View({
         <LoomDocCatalogList
           docs={snapshot?.docs ?? []}
           activeRoleFilter={activeRoleFilter}
+          maxDocs={snapshot?.maxDocs ?? LOOM_MAX_DOCS}
+          totalChars={snapshot?.totalChars}
+          maxTotalChars={snapshot?.maxTotalChars ?? LOOM_MAX_TOTAL_CHARS}
           searchQuery={searchQuery}
           loading={loading}
           busy={busy}
@@ -654,6 +671,13 @@ export function LoomWorkbenchV2View({
           onToggleLensDrawer={() => setShowLensDrawer((v) => !v)}
           onDocDeleteConfirmOpenChange={setDocDeleteConfirmOpen}
           onDeletePureDoc={handleDeletePureDoc}
+          onUpdateDocMeta={handleUpdateDocMeta}
+          docLinks={snapshot?.docLinks ?? []}
+          allDocs={snapshot?.docs ?? []}
+          onOpenLinkedDoc={(docId) => {
+            setAutoOpenAiOrganize(false);
+            onSelectDoc(docId, null, docReturnTarget);
+          }}
           onAskHere={onAskHere}
           onConsumeAutoOpenAiOrganize={() => setAutoOpenAiOrganize(false)}
           formatDate={formatDate}

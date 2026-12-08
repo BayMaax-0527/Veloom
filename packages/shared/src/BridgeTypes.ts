@@ -431,8 +431,11 @@ export interface VeloomApi {
       }>;
       availableMcpServers: Array<{ id: string; name: string }>;
       clusters: import("./LoomTypes.js").LoomClusterRecord[];
+      docLinks?: import("./LoomTypes.js").LoomDocLinkRecord[];
       docCount: number;
       maxDocs: number;
+      totalChars?: number;
+      maxTotalChars?: number;
       pendingActionCount: number;
     }>;
     projectStarMap: (
@@ -461,6 +464,15 @@ export interface VeloomApi {
       deletedAnchors: string[];
       invalidatedActionIds: string[];
     }>;
+    updateDocMeta: (
+      projectId: string,
+      docId: string,
+      patch: import("./LoomTypes.js").LoomDocMetaPatch
+    ) => Promise<import("./LoomTypes.js").LoomDocFullRecord | null>;
+    listDocLinks: (
+      projectId: string,
+      docIds?: string[]
+    ) => Promise<import("./LoomTypes.js").LoomDocLinkRecord[]>;
     rewriteDoc: (input: {
       docId: string;
       mode: "selection" | "full";

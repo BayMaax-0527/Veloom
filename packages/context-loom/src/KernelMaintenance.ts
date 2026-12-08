@@ -1,14 +1,17 @@
 import {
   LOOM_DORMANT_DAYS,
   LOOM_MAX_DOCS,
+  LOOM_MAX_TOTAL_CHARS,
   LOOM_RULE_GENERALIZE_MIN_SAMPLES,
   type LoomClusterRecord,
   type LoomConsolidateOptions,
   type LoomConsolidateReport,
+  type LoomDocCadence,
   type LoomDocRole,
   type LoomTemperature,
 } from "../../shared/src/LoomTypes.js";
 import { sha256Hex } from "./Guardrails.js";
+import { countTotalDocChars, findDueCyclicDocs, warmDueCyclicDocs } from "./KernelCadence.js";
 import {
   type KernelDbContext,
   archiveDocFile,
@@ -69,20 +72,22 @@ export function consolidateLoom(
     repointedEdgeCount += res.repointedEdgeCount;
   }
 
-  // 2. Dormancy cooling: cool stale matter docs (>45 days) not pinned by active actions
+  // 2. Dormancy cooling: cool stale one_off/cyclic docs (>45 days) not pinned by active actions; evergreen NEVER cools
   runImmediateTx(ctx.db, () => {
     const docs = ctx.db
-      .prepare(`SELECT doc_id, role, temperature, event_at, last_human_edit_at FROM loom_doc_index WHERE project_id = ?`)
+      .prepare(`SELECT doc_id, role, cadence, temperature, event_at, last_human_edit_at FROM loom_doc_index WHERE project_id = ?`)
       .all(ctx.projectId) as Array<{
       doc_id: string;
       role: LoomDocRole;
+      cadence: LoomDocCadence | null;
       temperature: LoomTemperature;
       event_at: string;
       last_human_edit_at: string | null;
     }>;
 
     for (const d of docs) {
-      if (d.role !== "matter" || d.temperature === "cold") continue;
+      const cadence: LoomDocCadence = d.cadence ?? (d.role === "matter" ? "one_off" : "evergreen");
+      if (cadence === "evergreen" || d.temperature === "cold") continue;
       if (activeActionDocIds.has(d.doc_id)) continue;
       // Judge dormancy by real event_at (and recent human edits), NOT capture/ingestion updated_at!
       const latestActivityMs = Math.max(
@@ -98,21 +103,26 @@ export function consolidateLoom(
     }
   });
 
-  // 3. Optional cold eviction when at or near cap (physically protects docs referenced by open actions!)
+  // 2b. Proactive cyclic re-warming: wake cyclic docs entering their warmup window
+  const warmedCyclicDocIds = warmDueCyclicDocs(ctx, findDueCyclicDocs(ctx, nowIso), nowIso);
+
+  // 3. Optional cold eviction when at or near doc/char cap (physically protects open-action, evergreen & cyclic docs!)
   if (options.allowColdEviction) {
     const coldRows = ctx.db
       .prepare(
-        `SELECT doc_id, slug, salience_score, last_human_edit_at, updated_at
+        `SELECT doc_id, slug, cadence, body_char_count, salience_score, last_human_edit_at, updated_at
          FROM loom_doc_index
          WHERE project_id = ? AND temperature = 'cold'
          ORDER BY CASE WHEN last_human_edit_at IS NULL THEN 0 ELSE 1 END, salience_score ASC, updated_at ASC`
       )
-      .all(ctx.projectId) as Array<{ doc_id: string; slug: string }>;
+      .all(ctx.projectId) as Array<{ doc_id: string; slug: string; cadence: LoomDocCadence | null; body_char_count: number }>;
 
     let count = countDocs(ctx);
+    let totalChars = countTotalDocChars(ctx);
     for (const row of coldRows) {
-      if (count < LOOM_MAX_DOCS) break;
-      if (activeActionDocIds.has(row.doc_id)) {
+      if (count < LOOM_MAX_DOCS && totalChars <= LOOM_MAX_TOTAL_CHARS) break;
+      const cadence: LoomDocCadence = row.cadence ?? "one_off";
+      if (activeActionDocIds.has(row.doc_id) || cadence === "evergreen" || cadence === "cyclic") {
         protectedFromEvictionDocIds.push(row.doc_id);
         continue;
       }
@@ -123,6 +133,7 @@ export function consolidateLoom(
       archiveDocFile(ctx, row.slug);
       evictedDocIds.push(row.doc_id);
       count--;
+      totalChars = Math.max(0, totalChars - Number(row.body_char_count ?? 0));
     }
   }
 
@@ -153,6 +164,7 @@ export function consolidateLoom(
 
   return {
     dormantCooledDocIds,
+    warmedCyclicDocIds,
     mergedDocIds,
     repointedEdgeCount,
     evictedDocIds,
@@ -166,6 +178,7 @@ export function consolidateLoom(
       sampleCount: Number(b.cnt),
     })),
     docCountAfter: countDocs(ctx),
+    totalCharsAfter: countTotalDocChars(ctx),
   };
 }
 

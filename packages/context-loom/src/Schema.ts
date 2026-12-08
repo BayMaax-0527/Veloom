@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-export const LOOM_SCHEMA_VERSION = 3;
+export const LOOM_SCHEMA_VERSION = 4;
 
 export interface LoomSpacePaths {
   spaceDir: string;
@@ -175,7 +175,7 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
     );
     CREATE INDEX IF NOT EXISTS idx_loom_feedback_bucket ON loom_feedback_ledger(project_id, audience, channel, doc_kind, created_at DESC);
 
-    -- Hidden Index Layer for <=100 Loom Docs (5 orthogonal roles: entity/matter/domain/case/playbook)
+    -- Hidden Index Layer for <=300 Loom Docs (<=1,000,000 total chars, 5 orthogonal roles)
     CREATE TABLE IF NOT EXISTS loom_doc_index (
       project_id TEXT NOT NULL,
       doc_id TEXT NOT NULL,
@@ -184,6 +184,9 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
       role TEXT NOT NULL CHECK (role IN ('entity', 'matter', 'domain', 'case', 'playbook')),
       lifecycle TEXT NOT NULL CHECK (lifecycle IN ('active', 'disputed', 'superseded', 'hypothesis')),
       temperature TEXT NOT NULL CHECK (temperature IN ('hot', 'warm', 'cold')),
+      cadence TEXT NOT NULL DEFAULT 'evergreen' CHECK (cadence IN ('evergreen', 'one_off', 'cyclic')),
+      rhythm_json TEXT,
+      last_triggered_cycle_key TEXT,
       entity_keys_json TEXT NOT NULL DEFAULT '[]',
       tags_json TEXT NOT NULL DEFAULT '[]',
       keywords_text TEXT NOT NULL DEFAULT '',
@@ -204,6 +207,26 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
       UNIQUE (project_id, slug)
     );
     CREATE INDEX IF NOT EXISTS idx_loom_doc_role_temp ON loom_doc_index(project_id, temperature, role, salience_score DESC);
+
+    -- Explicit Doc-to-Doc Clue Links (forward clue constellation for Star Map & Stage 2 reasoning)
+    CREATE TABLE IF NOT EXISTS loom_doc_links (
+      project_id TEXT NOT NULL,
+      link_id TEXT NOT NULL,
+      source_doc_id TEXT NOT NULL,
+      target_doc_id TEXT NOT NULL,
+      link_kind TEXT NOT NULL,
+      label TEXT NOT NULL DEFAULT '',
+      strength REAL NOT NULL DEFAULT 0.7,
+      evidence_version_ids_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, link_id),
+      UNIQUE (project_id, source_doc_id, target_doc_id, link_kind),
+      FOREIGN KEY (project_id, source_doc_id) REFERENCES loom_doc_index(project_id, doc_id) ON DELETE CASCADE,
+      FOREIGN KEY (project_id, target_doc_id) REFERENCES loom_doc_index(project_id, doc_id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_loom_doc_links_src ON loom_doc_links(project_id, source_doc_id);
+    CREATE INDEX IF NOT EXISTS idx_loom_doc_links_dst ON loom_doc_links(project_id, target_doc_id);
 
     -- Hidden Semantic Layer (summary, paragraph anchors with 3-hit soft protection, atomic claims)
     CREATE TABLE IF NOT EXISTS loom_doc_semantics (
@@ -556,6 +579,22 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
       `);
     });
   }
+
+  // Seamless v3 -> v4 migration: document cadence/rhythm & explicit doc-to-doc clue links
+  const docColsV4 = new Set(
+    (db.prepare(`PRAGMA table_info(loom_doc_index)`).all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!docColsV4.has("cadence")) {
+    db.exec(`ALTER TABLE loom_doc_index ADD COLUMN cadence TEXT NOT NULL DEFAULT 'evergreen';`);
+    db.exec(`UPDATE loom_doc_index SET cadence = 'one_off' WHERE role = 'matter';`);
+  }
+  if (!docColsV4.has("rhythm_json")) {
+    db.exec(`ALTER TABLE loom_doc_index ADD COLUMN rhythm_json TEXT;`);
+  }
+  if (!docColsV4.has("last_triggered_cycle_key")) {
+    db.exec(`ALTER TABLE loom_doc_index ADD COLUMN last_triggered_cycle_key TEXT;`);
+  }
+  db.exec(`UPDATE loom_meta SET schema_version = ${LOOM_SCHEMA_VERSION}, updated_at = '${now}' WHERE project_id = '${projectId.replace(/'/g, "''")}' AND schema_version < ${LOOM_SCHEMA_VERSION};`);
 }
 
 export function runImmediateTx<T>(db: DatabaseSync, fn: () => T): T {

@@ -11,7 +11,7 @@ import { LOOM_SCHEMA_VERSION, runImmediateTx } from "./Schema.js";
 
 const tables = [
   "loom_self_anchor", "loom_external_sources", "loom_evidence", "loom_doc_index", "loom_doc_semantics",
-  "loom_inferences", "loom_inference_edges", "loom_user_rules", "loom_actions", "loom_feedback_ledger",
+  "loom_doc_links", "loom_inferences", "loom_inference_edges", "loom_user_rules", "loom_actions", "loom_feedback_ledger",
   "loom_dispatch_audit", "loom_clusters", "loom_sticky_dismissals", "loom_ingest_cursors", "loom_chat_revisions",
   "loom_fast_cycles", "loom_fast_units", "loom_fast_writes",
 ];

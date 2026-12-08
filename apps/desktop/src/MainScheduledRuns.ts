@@ -211,7 +211,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         emit({
           type: "text_delta",
           sessionId: run.id,
-          text: `本轮脉络慢循环园丁整理完成：降冷休眠 ${report.deterministicReport.dormantCooledDocIds.length} 篇，归并 ${report.deterministicReport.mergedDocIds.length} 篇，刷新聚落 ${report.deterministicReport.clustersRebuilt} 个，当前容量 ${report.deterministicReport.docCountAfter}/100 篇。`,
+          text: `本轮脉络慢循环园丁整理完成：降冷休眠 ${report.deterministicReport.dormantCooledDocIds.length} 篇，唤醒周期文档 ${report.deterministicReport.warmedCyclicDocIds?.length ?? 0} 篇，归并 ${report.deterministicReport.mergedDocIds.length} 篇，刷新聚落 ${report.deterministicReport.clustersRebuilt} 个，当前容量 ${report.deterministicReport.docCountAfter}/300 篇（约 ${((report.deterministicReport.totalCharsAfter ?? 0) / 10000).toFixed(1)}/100 万字）。`,
         });
       }
     } finally {

@@ -9,7 +9,9 @@ import {
   type LoomDecisionOption,
   type LoomDispatchAuditRecord,
   type LoomDispatchPreview,
+  type LoomDocCadence,
   type LoomDocIndexRecord,
+  type LoomDocRhythm,
   type LoomDocRole,
   type LoomDocSemanticsRecord,
   type LoomEdgeKind,
@@ -81,6 +83,45 @@ export function countDocs(ctx: KernelDbContext): number {
     .prepare(`SELECT COUNT(*) AS cnt FROM loom_doc_index WHERE project_id = ?`)
     .get(ctx.projectId) as { cnt: number };
   return Number(row.cnt ?? 0);
+}
+
+function normalizeDedupKey(raw: string): string {
+  return raw.toLowerCase().replace(/[\s·\-_—–/:：,，.。()（）【】[\]「」《》"'`]+/g, "").trim();
+}
+
+/** Lightweight alias fallback for `entity` docs (merges nickname / real name / English name hits). */
+export function findEntityDocByAlias(ctx: KernelDbContext, title: string, entityKeys: string[]): string | null {
+  const candidates = new Set<string>(
+    [title, ...entityKeys].map(normalizeDedupKey).filter((k) => k.length >= 2)
+  );
+  if (candidates.size === 0) return null;
+  const rows = ctx.db
+    .prepare(`SELECT doc_id, title, entity_keys_json FROM loom_doc_index WHERE project_id = ? AND role = 'entity'`)
+    .all(ctx.projectId) as Array<{ doc_id: string; title: string; entity_keys_json: string }>;
+  for (const row of rows) {
+    const existingKeys = [row.title, ...parseJson<string[]>(row.entity_keys_json, [])]
+      .map(normalizeDedupKey)
+      .filter((k) => k.length >= 2);
+    if (existingKeys.some((k) => candidates.has(k))) return String(row.doc_id);
+  }
+  return null;
+}
+
+/** Strict title/topic dedup lookup for non-entity docs (matter/domain/case/playbook). */
+export function findDuplicateTopicDoc(
+  ctx: KernelDbContext,
+  role: LoomDocRole,
+  title: string
+): { docId: string; title: string } | null {
+  const key = normalizeDedupKey(title);
+  if (key.length < 2) return null;
+  const rows = ctx.db
+    .prepare(`SELECT doc_id, title FROM loom_doc_index WHERE project_id = ? AND role = ?`)
+    .all(ctx.projectId, role) as Array<{ doc_id: string; title: string }>;
+  for (const row of rows) {
+    if (normalizeDedupKey(row.title) === key) return { docId: String(row.doc_id), title: String(row.title) };
+  }
+  return null;
 }
 
 export function getInference(ctx: KernelDbContext, id: string): LoomInferenceNode | null {
@@ -375,6 +416,9 @@ export function mapDocIndexRow(row: Record<string, unknown>): LoomDocIndexRecord
     role: row.role as LoomDocRole,
     lifecycle: row.lifecycle as LoomLifecycle,
     temperature: row.temperature as LoomTemperature,
+    cadence: ((row.cadence as LoomDocCadence | undefined) ?? (row.role === "matter" ? "one_off" : "evergreen")) as LoomDocCadence,
+    rhythm: parseJson<LoomDocRhythm | null>(row.rhythm_json, null),
+    lastTriggeredCycleKey: row.last_triggered_cycle_key ? String(row.last_triggered_cycle_key) : null,
     entityKeys: parseJson<string[]>(row.entity_keys_json, []),
     tags: parseJson<string[]>(row.tags_json, []),
     keywordsText: String(row.keywords_text ?? ""),

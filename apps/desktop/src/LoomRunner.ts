@@ -34,6 +34,7 @@ export function createDirectApiLoomPhaseRunner(options: {
         name === "loom_list_clusters" ||
         name === "loom_search_docs" ||
         name === "loom_read_doc" ||
+        name === "loom_list_doc_links" ||
         name === "loom_traverse_inferences" ||
         name === "loom_get_user_context" ||
         name === "loom_read_evidence" ||

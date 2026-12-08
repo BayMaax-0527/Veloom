@@ -1,7 +1,9 @@
 import {
   LOOM_MAX_DOCS,
+  LOOM_MAX_TOTAL_CHARS,
   type LoomActionItem,
   type LoomDocIndexRecord,
+  type LoomDocSemanticsRecord,
   type LoomInferenceNode,
   type LoomSectionAnchor,
   type LoomStarMapEdge,
@@ -9,6 +11,7 @@ import {
   type LoomStarMapProjection,
   type LoomUserRule,
 } from "../../shared/src/LoomTypes.js";
+import { countTotalDocChars, formatRhythmSummary } from "./KernelCadence.js";
 import {
   ACTIVE_ACTION_STATUSES,
   type KernelDbContext,
@@ -19,6 +22,7 @@ import {
   listRules,
   mapDocIndexRow,
 } from "./KernelContext.js";
+import { DOC_LINK_KIND_LABEL, listDocLinks } from "./KernelDocLinks.js";
 import { readEvidence } from "./KernelEvidenceRules.js";
 
 // ---------------------------------------------------------------------------
@@ -40,14 +44,31 @@ export function projectStarMap(
   const infById = new Map(allInfs.map((i) => [i.id, i]));
   const rulesById = new Map(listRules(ctx, { includeDisabled: true, includeSuppressed: false }).map((r) => [r.ruleId, r]));
 
-  // Collect all summarized doc anchors across the <=100 docs (ZERO separate comet table!)
+  // Collect all docs (<=300) with summary/sensitivity + explicit doc-to-doc clue links
   const docsMap = new Map<string, LoomDocIndexRecord>();
+  const docMetaMap = new Map<string, { summary: string; sensitivity: LoomDocSemanticsRecord["sensitivity"] }>();
   const docRows = ctx.db
-    .prepare(`SELECT * FROM loom_doc_index WHERE project_id = ?`)
+    .prepare(
+      `SELECT i.*, s.semantic_summary, s.sensitivity
+       FROM loom_doc_index i
+       LEFT JOIN loom_doc_semantics s ON s.project_id = i.project_id AND s.doc_id = i.doc_id
+       WHERE i.project_id = ?`
+    )
     .all(ctx.projectId) as Array<Record<string, unknown>>;
   for (const r of docRows) {
     const idx = mapDocIndexRow(r);
     docsMap.set(idx.docId, idx);
+    docMetaMap.set(idx.docId, {
+      summary: String(r.semantic_summary ?? ""),
+      sensitivity: (r.sensitivity as LoomDocSemanticsRecord["sensitivity"]) ?? "internal",
+    });
+  }
+  const totalChars = countTotalDocChars(ctx);
+  const docLinks = listDocLinks(ctx);
+  const docLinkCountByDoc = new Map<string, number>();
+  for (const link of docLinks) {
+    docLinkCountByDoc.set(link.sourceDocId, (docLinkCountByDoc.get(link.sourceDocId) ?? 0) + 1);
+    docLinkCountByDoc.set(link.targetDocId, (docLinkCountByDoc.get(link.targetDocId) ?? 0) + 1);
   }
   const anchorMap = getAllSectionAnchorsMap(ctx);
 
@@ -168,7 +189,35 @@ export function projectStarMap(
     };
   };
 
+  const makeDocNode = (doc: LoomDocIndexRecord, adoptedCores: string[], asComet: boolean): LoomStarMapNode => {
+    const meta = docMetaMap.get(doc.docId);
+    const linkCount = docLinkCountByDoc.get(doc.docId) ?? 0;
+    const rhythmLabel = doc.cadence === "cyclic" ? formatRhythmSummary(doc.cadence, doc.rhythm) : undefined;
+    return {
+      id: `doc:${doc.docId}`,
+      entityId: doc.docId,
+      entityKind: "doc",
+      effectiveTier: asComet ? "comet" : "planet",
+      group: asComet ? "comet" : "doc",
+      label: doc.title,
+      shortLabel: clipLabel(doc.title, 14),
+      status: asComet ? (linkCount > 0 ? `${linkCount} 条线索关联` : "独立沉淀") : "支撑当前待办",
+      summary: meta?.summary || doc.title,
+      docId: doc.docId,
+      docTitle: doc.title,
+      docRole: doc.role,
+      docCadence: doc.cadence,
+      docTemperature: doc.temperature,
+      docSensitivity: meta?.sensitivity ?? "internal",
+      docRhythmLabel: rhythmLabel,
+      docLinkCount: linkCount,
+      adoptedByCoreIds: adoptedCores,
+    };
+  };
+
   if (params.mode === "panorama") {
+    const docAdoptedByCores = new Map<string, Set<string>>();
+    const docSupportedStars = new Map<string, Set<string>>();
     for (const act of activeActions) {
       addNode(makeCoreNode(act));
       for (const sid of coreSupportedStars.get(act.actionId) ?? []) {
@@ -178,6 +227,19 @@ export function projectStarMap(
         if (act.compiledInferenceIds.includes(sid)) {
           edges.push({ source: `star:${sid}`, target: `core:${act.actionId}`, relation: "支撑", edgeKind: "drives" });
         }
+        for (const ref of inf.anchorRefs) {
+          if (!docsMap.has(ref.docId)) continue;
+          const starSet = docSupportedStars.get(ref.docId) ?? new Set<string>();
+          starSet.add(sid);
+          docSupportedStars.set(ref.docId, starSet);
+        }
+      }
+      for (const aid of coreAdoptedAnchors.get(act.actionId) ?? []) {
+        const anc = anchorMap.get(aid);
+        if (!anc) continue;
+        const set = docAdoptedByCores.get(anc.docId) ?? new Set<string>();
+        set.add(act.actionId);
+        docAdoptedByCores.set(anc.docId, set);
       }
       for (const rid of act.compiledRuleIds) {
         const rule = rulesById.get(rid);
@@ -192,15 +254,44 @@ export function projectStarMap(
       }
     }
 
+    // Forward Clue Constellation: render document-level nodes (<=300) linked by explicit loom_doc_links
+    // Even when 0 active actions exist, the clue constellation remains alive and connected!
+    const showOuterDocs = includeComets || activeActions.length === 0;
     let adoptedAnchorCount = 0;
     let unadoptedAnchorCount = 0;
     for (const anchor of anchorMap.values()) {
-      const cores = anchorAdoptedByCores.get(anchor.anchorId)?.size ?? 0;
-      if (cores > 0) {
-        adoptedAnchorCount++;
-      } else {
-        unadoptedAnchorCount++;
-        if (includeComets) addNode(makeAnchorNode(anchor, true));
+      if ((anchorAdoptedByCores.get(anchor.anchorId)?.size ?? 0) > 0) adoptedAnchorCount++;
+      else unadoptedAnchorCount++;
+    }
+
+    for (const doc of docsMap.values()) {
+      const cores = [...(docAdoptedByCores.get(doc.docId) ?? [])];
+      const stars = docSupportedStars.get(doc.docId);
+      const adopted = cores.length > 0 || (stars && stars.size > 0);
+      if (adopted) {
+        addNode(makeDocNode(doc, cores, false));
+        for (const sid of stars ?? []) {
+          if (addedNodeIds.has(`star:${sid}`)) {
+            edges.push({ source: `doc:${doc.docId}`, target: `star:${sid}`, relation: "支撑线索", edgeKind: "derived_from" });
+          }
+        }
+      } else if (showOuterDocs) {
+        addNode(makeDocNode(doc, cores, true));
+      }
+    }
+
+    // Connect explicit restrained Doc-to-Doc clue edges across all rendered docs
+    for (const link of docLinks) {
+      const src = `doc:${link.sourceDocId}`;
+      const dst = `doc:${link.targetDocId}`;
+      if (addedNodeIds.has(src) && addedNodeIds.has(dst)) {
+        edges.push({
+          source: src,
+          target: dst,
+          relation: link.label || DOC_LINK_KIND_LABEL[link.linkKind],
+          edgeKind: link.linkKind,
+          strength: link.strength,
+        });
       }
     }
 
@@ -213,6 +304,9 @@ export function projectStarMap(
       stats: {
         docCount: docsMap.size,
         maxDocs: LOOM_MAX_DOCS,
+        totalChars,
+        maxTotalChars: LOOM_MAX_TOTAL_CHARS,
+        docLinkCount: docLinks.length,
         activeCoreCount: activeActions.length,
         adoptedAnchorCount,
         unadoptedAnchorCount,
@@ -236,6 +330,9 @@ export function projectStarMap(
       stats: {
         docCount: docsMap.size,
         maxDocs: LOOM_MAX_DOCS,
+        totalChars,
+        maxTotalChars: LOOM_MAX_TOTAL_CHARS,
+        docLinkCount: docLinks.length,
         activeCoreCount: 0,
         adoptedAnchorCount: 0,
         unadoptedAnchorCount: anchorMap.size,
@@ -338,6 +435,9 @@ export function projectStarMap(
     stats: {
       docCount: docsMap.size,
       maxDocs: LOOM_MAX_DOCS,
+      totalChars,
+      maxTotalChars: LOOM_MAX_TOTAL_CHARS,
+      docLinkCount: docLinks.length,
       activeCoreCount: activeActions.length,
       adoptedAnchorCount: focusedAnchors.size,
       unadoptedAnchorCount,

@@ -335,7 +335,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     for (const toolName of allowedLoomTools) {
       const spec = LOOM_TOOL_SPECS[toolName];
       const isRead = toolName === "loom_list_clusters" || toolName === "loom_search_docs" ||
-        toolName === "loom_read_doc" || toolName === "loom_traverse_inferences" ||
+        toolName === "loom_read_doc" || toolName === "loom_list_doc_links" || toolName === "loom_traverse_inferences" ||
         toolName === "loom_get_user_context" || toolName === "loom_read_evidence" || toolName === "loom_sense_delta";
       tools.push({
         name: spec.name,

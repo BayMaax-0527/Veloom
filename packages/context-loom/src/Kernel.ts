@@ -8,6 +8,8 @@ import {
   type LoomDispatchAuditRecord,
   type LoomDispatchPreview,
   type LoomDocFullRecord,
+  type LoomDocLinkRecord,
+  type LoomDocMetaPatch,
   type LoomDocRole,
   type LoomDocSummaryCard,
   type LoomEvidenceRecord,
@@ -27,6 +29,7 @@ import {
   type LoomStarMapProjection,
   type LoomSubmitActionInput,
   type LoomUpsertDocInput,
+  type LoomUpsertDocLinkInput,
   type LoomUpsertDocResult,
   type LoomUpsertInferenceInput,
   type LoomUserRule,
@@ -44,6 +47,20 @@ import {
   updateActionDomain,
   updateManualTodo,
 } from "./KernelActions.js";
+import {
+  countTotalDocChars,
+  findDueCyclicDocs,
+  markCyclicDocTriggered,
+  updateDocMeta,
+  warmDueCyclicDocs,
+  type DueCyclicDoc,
+} from "./KernelCadence.js";
+import {
+  getDocLinkNeighbors,
+  listDocLinks,
+  removeDocLink,
+  upsertDocLink,
+} from "./KernelDocLinks.js";
 import {
   type KernelDbContext,
   countDocs,
@@ -541,6 +558,45 @@ export class LoomKernel implements KernelDbContext {
 
   countDocs(): number {
     return countDocs(this);
+  }
+
+  countTotalDocChars(): number {
+    return countTotalDocChars(this);
+  }
+
+  upsertDocLink(input: LoomUpsertDocLinkInput): LoomDocLinkRecord {
+    return upsertDocLink(this, input);
+  }
+
+  removeDocLink(linkId: string): boolean {
+    return removeDocLink(this, linkId);
+  }
+
+  listDocLinks(params?: { docIds?: string[]; minStrength?: number }): LoomDocLinkRecord[] {
+    return listDocLinks(this, params);
+  }
+
+  getDocLinkNeighbors(seedDocIds: string[], hops: 1 | 2 = 1, maxNeighbors = 16): {
+    neighborDocIds: string[];
+    links: LoomDocLinkRecord[];
+  } {
+    return getDocLinkNeighbors(this, seedDocIds, hops, maxNeighbors);
+  }
+
+  findDueCyclicDocs(nowIso?: string): DueCyclicDoc[] {
+    return findDueCyclicDocs(this, nowIso);
+  }
+
+  warmDueCyclicDocs(dueDocs: DueCyclicDoc[], nowIso?: string): string[] {
+    return warmDueCyclicDocs(this, dueDocs, nowIso ?? new Date().toISOString());
+  }
+
+  markCyclicDocTriggered(docId: string, cycleKey: string, nowIso?: string): void {
+    return markCyclicDocTriggered(this, docId, cycleKey, nowIso);
+  }
+
+  updateDocMeta(docId: string, patch: LoomDocMetaPatch): void {
+    return updateDocMeta(this, docId, patch);
   }
 
   listAllDocs(): LoomDocSummaryCard[] {
