@@ -1,13 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Blocks,
-  CheckSquare,
   Clock,
   FolderKanban,
   Layers,
   MessageSquare,
   Moon,
   Settings,
+  SquareCheck,
   Sun,
 } from "lucide-react";
 import type { LoomActionItem, ProviderId } from "../../shared/src/Types.js";
@@ -399,7 +399,7 @@ export function App() {
           title="待办（决策拍板 · 预制草稿授权 · 人工待办）"
           onClick={() => nav.setNavTab("todo")}
         >
-          <CheckSquare size={18} />
+          <SquareCheck size={18} />
           {loom.pendingTodoCount > 0 && (
             <span className="vl-rail-badge" aria-label={`${loom.pendingTodoCount} 条待处理待办`}>
               {loom.pendingTodoCount > 99 ? "99+" : loom.pendingTodoCount}
