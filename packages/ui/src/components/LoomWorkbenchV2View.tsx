@@ -5,16 +5,14 @@ import {
   FolderInput,
   Inbox,
   MoreHorizontal,
-  RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Wand2,
 } from "lucide-react";
 import {
   GLOBAL_LOOM_ID,
-  LOOM_MAX_DOC_CHARS,
   type LoomDocFullRecord,
-  type LoomDocRole,
+  type LoomDocSummaryCard,
   type LoomExternalSourceConfig,
   type LoomRuleStrength,
   type ProjectRecord,
@@ -22,28 +20,21 @@ import {
 } from "../../../shared/src/Types.js";
 import { LoomConfigModal, type LoomConfigSectionId } from "./LoomConfigModal.js";
 import type { LoomSourcePluginCandidate } from "./LoomConfigSourcesSection.js";
+import { LoomDocCatalogList } from "./LoomDocCatalogList.js";
+import {
+  LOOM_ROLE_LABEL,
+  LoomSidebarV2,
+  type LoomDocCategoryFilter,
+  type LoomSidebarV2Props,
+} from "./LoomSidebarV2.js";
 import { LoomStarMapCanvas } from "./LoomStarMapCanvas.js";
 import { LoomWorkbenchV2DocDetail } from "./LoomWorkbenchV2DocDetail.js";
 
+export { LoomSidebarV2 };
+export type { LoomDocCategoryFilter, LoomSidebarV2Props };
+
 export type LoomSubView = "graph" | "situation" | "docs";
 export type LoomWorkspaceSnapshot = Awaited<ReturnType<VeloomApi["loom2"]["getWorkspaceState"]>>;
-
-const DOC_ROLES: Array<{ key: LoomDocRole | "all"; label: string }> = [
-  { key: "all", label: "全部" },
-  { key: "entity", label: "人物与组织" },
-  { key: "matter", label: "事项与项目" },
-  { key: "domain", label: "领域与知识" },
-  { key: "case", label: "案例与复盘" },
-  { key: "playbook", label: "方法与套路" },
-];
-
-const ROLE_LABEL: Record<LoomDocRole, string> = {
-  entity: "人物与组织",
-  matter: "事项与项目",
-  domain: "领域与知识",
-  case: "案例与复盘",
-  playbook: "方法与套路",
-};
 
 function formatDate(iso: string | null | undefined): string {
   if (!iso) return "—";
@@ -59,109 +50,6 @@ function formatDate(iso: string | null | undefined): string {
 }
 
 // ---------------------------------------------------------------------------
-// Global Personal Loom Left Sidebar (rendered in .vl-context-track when navTab === "loom")
-// ---------------------------------------------------------------------------
-
-export interface LoomSidebarV2Props {
-  project: ProjectRecord | null;
-  snapshot: LoomWorkspaceSnapshot | null;
-  subView: LoomSubView;
-  selectedDocId: string | null;
-  onSelectDoc: (docId: string) => void;
-  onRefresh: () => void;
-  loading: boolean;
-}
-
-export function LoomSidebarV2({
-  snapshot,
-  subView,
-  selectedDocId,
-  onSelectDoc,
-  onRefresh,
-  loading,
-}: LoomSidebarV2Props) {
-  const [roleFilter, setRoleFilter] = useState<LoomDocRole | "all">("all");
-
-  const filteredDocs = useMemo(() => {
-    const docs = snapshot?.docs ?? [];
-    if (roleFilter === "all") return docs;
-    return docs.filter((d) => d.role === roleFilter);
-  }, [snapshot?.docs, roleFilter]);
-
-  const optedWorkspaceCount = useMemo(
-    () => (snapshot?.externalSources ?? []).filter((s) => s.sourceType === "workspace" && s.enabled).length,
-    [snapshot?.externalSources]
-  );
-
-  return (
-    <div className="lv2-sidebar">
-      <header className="lv2-sidebar-header">
-        <div className="lv2-sidebar-title-group">
-          <div className="lv2-sidebar-title">
-            <span>个人脉络</span>
-          </div>
-          <span className="lv2-sidebar-sub">
-            {optedWorkspaceCount > 0 ? `已纳入 ${optedWorkspaceCount} 个工作区` : "完整个人知识与事件星图"}
-          </span>
-        </div>
-        <button
-          type="button"
-          className="vl-icon-button"
-          title="刷新脉络"
-          disabled={loading}
-          onClick={onRefresh}
-        >
-          <RefreshCw size={14} className={loading ? "spin" : undefined} />
-        </button>
-      </header>
-
-      <div className="lv2-sidebar-filter-row">
-        <span className="lv2-sidebar-filter-label">脉络文档目录</span>
-        <select
-          aria-label="按角色筛选文档"
-          className="lv2-sidebar-filter-select"
-          value={roleFilter}
-          onChange={(e) => setRoleFilter(e.target.value as LoomDocRole | "all")}
-        >
-          {DOC_ROLES.map((r) => (
-            <option key={r.key} value={r.key}>
-              {r.label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div className="lv2-list" role="listbox" aria-label="脉络文档列表">
-        {filteredDocs.length === 0 ? (
-          <div style={{ padding: "18px 8px", textAlign: "center", fontSize: 12, color: "var(--vl-muted)" }}>
-            当前分类暂无已沉淀文档。
-          </div>
-        ) : (
-          filteredDocs.map((doc) => {
-            const selected = subView === "docs" && selectedDocId === doc.docId;
-            return (
-              <button
-                key={doc.docId}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                className={`lv2-list-item${selected ? " is-selected" : ""}`}
-                onClick={() => onSelectDoc(doc.docId)}
-              >
-                <div className="lv2-list-item-top">
-                  <span className="lv2-badge">{ROLE_LABEL[doc.role]}</span>
-                </div>
-                <div className="lv2-list-item-title">{doc.title}</div>
-              </button>
-            );
-          })
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
 // Main Global Loom Workbench (rendered in .vl-main when navTab === "loom")
 // ---------------------------------------------------------------------------
 
@@ -169,19 +57,24 @@ export interface LoomWorkbenchV2ViewProps {
   project: ProjectRecord | null;
   snapshot: LoomWorkspaceSnapshot | null;
   subView: LoomSubView;
+  activeRoleFilter: LoomDocCategoryFilter;
+  searchQuery: string;
+  docReturnTarget: "graph" | "list";
   starMapMode: "panorama" | "focus";
   focusedCoreId: string | null;
   selectedDocId: string | null;
   highlightedAnchorId: string | null;
   refreshSignal: number;
+  loading?: boolean;
   runningCycle: boolean;
   cycleFeedback?: { tone: "info" | "error"; text: string } | null;
   onClearCycleFeedback?: () => void;
+  onClearSearch: () => void;
   onPickProject: () => void;
   onOpenPlugins?: () => void;
   onSubViewChange: (view: LoomSubView) => void;
   onStarMapModeChange: (mode: "panorama" | "focus", coreId?: string | null) => void;
-  onSelectDoc: (docId: string | null, anchorId?: string | null) => void;
+  onSelectDoc: (docId: string | null, anchorId?: string | null, returnTarget?: "graph" | "list") => void;
   onOpenTodoAction: (actionId: string) => void;
   onRefreshAll: () => Promise<void>;
   onRunFastCycle: () => Promise<void>;
@@ -193,14 +86,19 @@ export function LoomWorkbenchV2View({
   project,
   snapshot,
   subView,
+  activeRoleFilter,
+  searchQuery,
+  docReturnTarget,
   starMapMode,
   focusedCoreId,
   selectedDocId,
   highlightedAnchorId,
   refreshSignal,
+  loading = false,
   runningCycle,
   cycleFeedback,
   onClearCycleFeedback,
+  onClearSearch,
   onPickProject,
   onOpenPlugins,
   onSubViewChange,
@@ -237,14 +135,11 @@ export function LoomWorkbenchV2View({
   const [ruleDocKind, setRuleDocKind] = useState("all");
   const [ruleStatement, setRuleStatement] = useState("");
 
-  // Pure Doc editor state
+  // Pure Doc viewer/editor state
   const [activeDoc, setActiveDoc] = useState<LoomDocFullRecord | null>(null);
-  const [docViewMode, setDocViewMode] = useState<"preview" | "edit">("preview");
-  const [docTitleBuf, setDocTitleBuf] = useState("");
-  const [docBodyBuf, setDocBodyBuf] = useState("");
-  const [docDirty, setDocDirty] = useState(false);
   const [showLensDrawer, setShowLensDrawer] = useState(false);
   const [docDeleteConfirmOpen, setDocDeleteConfirmOpen] = useState(false);
+  const [autoOpenAiOrganize, setAutoOpenAiOrganize] = useState(false);
 
   // Redirect legacy subView === "situation" jumps directly into the centered Config Modal ("sources")
   useEffect(() => {
@@ -288,20 +183,15 @@ export function LoomWorkbenchV2View({
   const loadDoc = useCallback(async () => {
     if (!selectedDocId) {
       setActiveDoc(null);
-      setDocTitleBuf("");
-      setDocBodyBuf("");
-      setDocDirty(false);
+      setShowLensDrawer(false);
+      setDocDeleteConfirmOpen(false);
       return;
     }
     try {
       const full = await window.veloom.loom2.readDoc(GLOBAL_LOOM_ID, selectedDocId, "full");
       setActiveDoc(full);
-      setDocTitleBuf(full?.index.title ?? "");
-      setDocBodyBuf(full?.body ?? "");
-      setDocDirty(false);
-      setDocViewMode("preview");
       setDocDeleteConfirmOpen(false);
-      if (highlightedAnchorId) setShowLensDrawer(true);
+      setShowLensDrawer(Boolean(highlightedAnchorId));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     }
@@ -405,43 +295,53 @@ export function LoomWorkbenchV2View({
     });
   };
 
-  const handleSavePureDoc = () => {
-    if (!activeDoc) return;
-    if (docBodyBuf.length > LOOM_MAX_DOC_CHARS) {
-      setError("文档正文过长，请先精简后再保存。");
-      return;
-    }
-    void withBusy(async () => {
+  const handleSaveDocFromEditor = useCallback(
+    async (nextBody: string, nextTitle?: string) => {
+      if (!activeDoc) return;
       const res = await window.veloom.loom2.humanEditDoc(
         GLOBAL_LOOM_ID,
         activeDoc.index.docId,
-        docBodyBuf,
-        docTitleBuf.trim() || activeDoc.index.title
+        nextBody,
+        nextTitle?.trim() || activeDoc.index.title
       );
       setActiveDoc(res.doc);
-      setDocDirty(false);
-      setDocViewMode("preview");
+      await onRefreshAll();
       setNotice(
         `已保存正文修订：更新 ${res.modifiedAnchors.length} 处段落锚点并进入 3 次碰撞软保护${
           res.invalidatedActionIds.length ? `，已同步标记 ${res.invalidatedActionIds.length} 条关联待办需刷新` : ""
         }。`
       );
-    });
-  };
+    },
+    [activeDoc, onRefreshAll]
+  );
+
+  const handleDeleteDocById = useCallback(
+    async (deletingId: string) => {
+      await withBusy(async () => {
+        const res = await window.veloom.loom2.deleteDoc(GLOBAL_LOOM_ID, deletingId);
+        if (activeDoc?.index.docId === deletingId) {
+          setDocDeleteConfirmOpen(false);
+          setActiveDoc(null);
+          onSelectDoc(null, null);
+          if (docReturnTarget === "graph") {
+            onSubViewChange("graph");
+          }
+        }
+        setNotice(
+          `已删除文档（解除 ${res.detachedInferenceIds.length} 条推演挂载，作废 ${res.cancelledActionIds.length} 条关联待办）。`
+        );
+      });
+    },
+    [activeDoc?.index.docId, docReturnTarget, onSelectDoc, onSubViewChange]
+  );
 
   const handleDeletePureDoc = () => {
     if (!activeDoc) return;
-    const deletingId = activeDoc.index.docId;
-    void withBusy(async () => {
-      const res = await window.veloom.loom2.deleteDoc(GLOBAL_LOOM_ID, deletingId);
-      setDocDeleteConfirmOpen(false);
-      setActiveDoc(null);
-      onSelectDoc(null, null);
-      onSubViewChange("graph");
-      setNotice(
-        `已删除文档（解除 ${res.detachedInferenceIds.length} 条推演挂载，作废 ${res.cancelledActionIds.length} 条关联待办）。`
-      );
-    });
+    void handleDeleteDocById(activeDoc.index.docId);
+  };
+
+  const handleDeleteDocFromCatalog = async (doc: LoomDocSummaryCard) => {
+    await handleDeleteDocById(doc.docId);
   };
 
   const handleMigrateLegacy = async () => {
@@ -460,198 +360,228 @@ export function LoomWorkbenchV2View({
     }
   };
 
+  const handleBackFromDoc = () => {
+    setActiveDoc(null);
+    setAutoOpenAiOrganize(false);
+    onSelectDoc(null, null);
+    if (docReturnTarget === "graph") {
+      onSubViewChange("graph");
+    }
+  };
+
   const humanRules = (snapshot?.rules ?? []).filter((r) => r.origin === "human_authored");
   const aiRules = (snapshot?.rules ?? []).filter((r) => r.origin === "ai_learned");
-  const activeView = subView === "docs" && activeDoc ? "docs" : "graph";
+
+  const viewKind: "graph" | "doc-list" | "doc-detail" =
+    subView === "docs" ? (selectedDocId ? "doc-detail" : "doc-list") : "graph";
 
   return (
     <div className="lv2-page">
-      {/* Focused Minimal Top Toolbar */}
-      <div className="vl-catalog-toolbar" role="toolbar" aria-label="个人脉络">
-        <div className="vl-catalog-start">
-          <button
-            type="button"
-            className={`vl-capsule-pill ${activeView === "graph" ? "vl-capsule-identity" : "vl-capsule-neutral"}`}
-            onClick={() => onSubViewChange("graph")}
-          >
-            <Compass size={15} />
-            <span className="vl-capsule-title">脉络星图</span>
-          </button>
-          {activeView === "docs" && activeDoc && (
-            <span className="vl-loom-doc-crumb" title={activeDoc.index.title}>
-              / {activeDoc.index.title}
-            </span>
-          )}
-        </div>
-
-        <div className="vl-catalog-actions">
-          <button
-            type="button"
-            className="vl-capsule-pill vl-capsule-neutral"
-            onClick={() => {
-              setConfigInitialSection("identity");
-              setConfigOpen(true);
-            }}
-            title="配置身份、规则、纳入的工作区文件夹、插件与收集原件"
-          >
-            <SlidersHorizontal size={14} />
-            <span>配置</span>
-          </button>
-          <button
-            type="button"
-            className="vl-capsule-pill vl-capsule-primary"
-            disabled={busy || runningCycle}
-            onClick={() => void onRunFastCycle()}
-            title="扫描已纳入的工作区文件夹、已开启「脉络」的对话、快速收集与已启用插件源"
-          >
-            <Sparkles size={14} />
-            <span>{runningCycle ? "正在更新…" : "立即更新"}</span>
-          </button>
-          <div className="vl-loom-more-wrap" ref={moreMenuRef}>
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-loom-more-btn"
-              aria-label="更多脉络维护操作"
-              aria-expanded={moreMenuOpen}
-              onClick={() => setMoreMenuOpen((v) => !v)}
-            >
-              <MoreHorizontal size={15} />
-            </button>
-            {moreMenuOpen && (
-              <div className="vl-dropdown-menu vl-loom-more-menu" role="menu">
-                <button
-                  type="button"
-                  className="vl-dropdown-item"
-                  role="menuitem"
-                  disabled={busy || runningCycle}
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    void onRunSlowGardener();
-                  }}
-                >
-                  <Wand2 size={14} />
-                  <span>整理归档</span>
-                </button>
-                <button
-                  type="button"
-                  className="vl-dropdown-item"
-                  role="menuitem"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    void window.veloom.quickInbox.openWindow(GLOBAL_LOOM_ID);
-                  }}
-                >
-                  <Inbox size={14} />
-                  <span>打开快速收集浮窗</span>
-                </button>
-                <button
-                  type="button"
-                  className="vl-dropdown-item"
-                  role="menuitem"
-                  disabled={busy || runningCycle}
-                  onClick={() => void handleMigrateLegacy()}
-                >
-                  <FolderInput size={14} />
-                  <span>导入旧脉络目录…</span>
-                </button>
+      {/* View 1: Primary Two-level Organic Star Map (Default) */}
+      {viewKind === "graph" && (
+        <>
+          <div className="vl-catalog-toolbar" role="toolbar" aria-label="个人脉络">
+            <div className="vl-catalog-start">
+              <div className="vl-capsule-pill vl-capsule-identity">
+                <Compass size={15} />
+                <span className="vl-capsule-title">脉络星图</span>
               </div>
-            )}
-          </div>
-        </div>
-      </div>
+            </div>
 
-      {(cycleFeedback || notice || error) && (
-        <div style={{ padding: "10px 20px 0", flexShrink: 0, display: "flex", flexDirection: "column", gap: 8 }}>
-          {cycleFeedback && (
-            <div className={cycleFeedback.tone === "error" ? "lv2-callout danger" : "lv2-toast"} role="status">
-              <div className="lv2-callout-body">{cycleFeedback.text}</div>
-              {onClearCycleFeedback && (
-                <button type="button" className="lv2-btn sm subtle" onClick={onClearCycleFeedback}>
-                  知道了
+            <div className="vl-catalog-actions">
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral"
+                onClick={() => {
+                  setConfigInitialSection("identity");
+                  setConfigOpen(true);
+                }}
+                title="配置身份、规则、纳入的工作区文件夹、插件与收集原件"
+              >
+                <SlidersHorizontal size={14} />
+                <span>配置</span>
+              </button>
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-primary"
+                disabled={busy || runningCycle}
+                onClick={() => void onRunFastCycle()}
+                title="扫描已纳入的工作区文件夹、已开启「脉络」的对话、快速收集与已启用插件源"
+              >
+                <Sparkles size={14} />
+                <span>{runningCycle ? "正在更新…" : "立即更新"}</span>
+              </button>
+              <div className="vl-loom-more-wrap" ref={moreMenuRef}>
+                <button
+                  type="button"
+                  className="vl-capsule-pill vl-capsule-neutral vl-loom-more-btn"
+                  aria-label="更多脉络维护操作"
+                  aria-expanded={moreMenuOpen}
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                >
+                  <MoreHorizontal size={15} />
                 </button>
+                {moreMenuOpen && (
+                  <div className="vl-dropdown-menu vl-loom-more-menu" role="menu">
+                    <button
+                      type="button"
+                      className="vl-dropdown-item"
+                      role="menuitem"
+                      disabled={busy || runningCycle}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        void onRunSlowGardener();
+                      }}
+                    >
+                      <Wand2 size={14} />
+                      <span>整理归档</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="vl-dropdown-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        void window.veloom.quickInbox.openWindow(GLOBAL_LOOM_ID);
+                      }}
+                    >
+                      <Inbox size={14} />
+                      <span>打开快速收集浮窗</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="vl-dropdown-item"
+                      role="menuitem"
+                      disabled={busy || runningCycle}
+                      onClick={() => void handleMigrateLegacy()}
+                    >
+                      <FolderInput size={14} />
+                      <span>导入旧脉络目录…</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {(cycleFeedback || notice || error) && (
+            <div className="vl-todo-catalog-banners">
+              {cycleFeedback && (
+                <div className={cycleFeedback.tone === "error" ? "lv2-callout danger" : "lv2-toast"} role="status">
+                  <div className="lv2-callout-body">{cycleFeedback.text}</div>
+                  {onClearCycleFeedback && (
+                    <button type="button" className="lv2-btn sm subtle" onClick={onClearCycleFeedback}>
+                      知道了
+                    </button>
+                  )}
+                </div>
+              )}
+              {notice && (
+                <div className="lv2-toast" role="status">
+                  <span>{notice}</span>
+                  <button type="button" className="lv2-btn sm subtle" onClick={() => setNotice(null)}>
+                    知道了
+                  </button>
+                </div>
+              )}
+              {error && (
+                <div className="lv2-callout danger" role="alert">
+                  <AlertTriangle size={15} />
+                  <div className="lv2-callout-body">{error}</div>
+                </div>
               )}
             </div>
           )}
-          {notice && (
-            <div className="lv2-toast" role="status">
-              <span>{notice}</span>
-              <button type="button" className="lv2-btn sm subtle" onClick={() => setNotice(null)}>
-                知道了
-              </button>
-            </div>
-          )}
-          {error && (
-            <div className="lv2-callout danger" role="alert">
-              <AlertTriangle size={15} />
-              <div className="lv2-callout-body">{error}</div>
-            </div>
-          )}
-        </div>
+
+          <LoomStarMapCanvas
+            projectId={GLOBAL_LOOM_ID}
+            mode={starMapMode}
+            focusedCoreId={focusedCoreId}
+            refreshSignal={refreshSignal}
+            onModeChange={onStarMapModeChange}
+            onOpenTodoAction={onOpenTodoAction}
+            onOpenDoc={(docId, anchorId) => {
+              setAutoOpenAiOrganize(false);
+              onSelectDoc(docId, anchorId ?? null, "graph");
+              onSubViewChange("docs");
+            }}
+            onInferenceRejected={() => void onRefreshAll()}
+            onRunFastCycle={() => void onRunFastCycle()}
+            onOpenSourcesConfig={() => {
+              setConfigInitialSection("sources");
+              setConfigOpen(true);
+            }}
+            runningCycle={runningCycle}
+          />
+        </>
       )}
 
-      {/* Primary View: Two-level Organic Star Map */}
-      {activeView === "graph" && (
-        <LoomStarMapCanvas
-          projectId={GLOBAL_LOOM_ID}
-          mode={starMapMode}
-          focusedCoreId={focusedCoreId}
-          refreshSignal={refreshSignal}
-          onModeChange={onStarMapModeChange}
-          onOpenTodoAction={onOpenTodoAction}
-          onOpenDoc={(docId, anchorId) => {
-            onSelectDoc(docId, anchorId ?? null);
-            onSubViewChange("docs");
-          }}
-          onInferenceRejected={() => void onRefreshAll()}
-          onRunFastCycle={() => void onRunFastCycle()}
-          onOpenSourcesConfig={() => {
-            setConfigInitialSection("sources");
+      {/* View 2: Space-Aligned Document Catalog List */}
+      {viewKind === "doc-list" && (
+        <LoomDocCatalogList
+          docs={snapshot?.docs ?? []}
+          activeRoleFilter={activeRoleFilter}
+          searchQuery={searchQuery}
+          loading={loading}
+          busy={busy}
+          runningCycle={runningCycle}
+          cycleFeedback={cycleFeedback}
+          notice={notice}
+          error={error}
+          moreMenuOpen={moreMenuOpen}
+          moreMenuRef={moreMenuRef}
+          onToggleMoreMenu={() => setMoreMenuOpen((v) => !v)}
+          onCloseMoreMenu={() => setMoreMenuOpen(false)}
+          onClearCycleFeedback={onClearCycleFeedback}
+          onClearNotice={() => setNotice(null)}
+          onClearSearch={onClearSearch}
+          onOpenConfig={(section) => {
+            setConfigInitialSection(section);
             setConfigOpen(true);
           }}
-          runningCycle={runningCycle}
-        />
-      )}
-
-      {/* Selected Pure Doc Viewer & Editor */}
-      {activeView === "docs" && activeDoc && (
-        <LoomWorkbenchV2DocDetail
-          activeDoc={activeDoc}
-          roleLabel={ROLE_LABEL[activeDoc.index.role]}
-          lensLabel="摘要与段落锚点"
-          projectPath={project?.path ?? snapshot?.spaceDir ?? ""}
-          highlightedAnchorId={highlightedAnchorId}
-          busy={busy}
-          docViewMode={docViewMode}
-          onDocViewModeChange={setDocViewMode}
-          docTitleBuf={docTitleBuf}
-          onDocTitleChange={(val) => {
-            setDocTitleBuf(val);
-            setDocDirty(true);
+          onRefresh={() => void onRefreshAll()}
+          onRunFastCycle={onRunFastCycle}
+          onRunSlowGardener={onRunSlowGardener}
+          onOpenQuickInbox={() => void window.veloom.quickInbox.openWindow(GLOBAL_LOOM_ID)}
+          onMigrateLegacy={handleMigrateLegacy}
+          onSelectDoc={(docId) => {
+            setAutoOpenAiOrganize(false);
+            onSelectDoc(docId, null, "list");
           }}
-          docBodyBuf={docBodyBuf}
-          onDocBodyChange={(val) => {
-            setDocBodyBuf(val);
-            setDocDirty(true);
+          onOpenDocForAiRewrite={(docId) => {
+            setAutoOpenAiOrganize(true);
+            onSelectDoc(docId, null, "list");
           }}
-          docDirty={docDirty}
-          onCancelDocEdit={() => {
-            setDocTitleBuf(activeDoc.index.title);
-            setDocBodyBuf(activeDoc.body);
-            setDocDirty(false);
-            setDocViewMode("preview");
-          }}
-          onSavePureDoc={handleSavePureDoc}
-          showLensDrawer={showLensDrawer}
-          onToggleLensDrawer={() => setShowLensDrawer((v) => !v)}
-          docDeleteConfirmOpen={docDeleteConfirmOpen}
-          onDocDeleteConfirmOpenChange={setDocDeleteConfirmOpen}
-          onDeletePureDoc={handleDeletePureDoc}
-          onAskHere={onAskHere}
+          onDeleteDoc={handleDeleteDocFromCatalog}
           formatDate={formatDate}
         />
       )}
 
-      {/* Centered Dual-Pane Loom Configuration Modal (matches SettingsModal aesthetic) */}
+      {/* View 3: Full-Bleed Universal MarkdownEditor for Selected Loom Document */}
+      {viewKind === "doc-detail" && activeDoc && (
+        <LoomWorkbenchV2DocDetail
+          activeDoc={activeDoc}
+          roleLabel={LOOM_ROLE_LABEL[activeDoc.index.role]}
+          lensLabel="摘要与段落锚点"
+          projectPath={project?.path ?? snapshot?.spaceDir ?? ""}
+          highlightedAnchorId={highlightedAnchorId}
+          backLabel={docReturnTarget === "graph" ? "返回脉络星图" : "返回文档列表"}
+          autoOpenAiOrganize={autoOpenAiOrganize}
+          busy={busy}
+          showLensDrawer={showLensDrawer}
+          docDeleteConfirmOpen={docDeleteConfirmOpen}
+          onBack={handleBackFromDoc}
+          onSaveDoc={handleSaveDocFromEditor}
+          onToggleLensDrawer={() => setShowLensDrawer((v) => !v)}
+          onDocDeleteConfirmOpenChange={setDocDeleteConfirmOpen}
+          onDeletePureDoc={handleDeletePureDoc}
+          onAskHere={onAskHere}
+          onConsumeAutoOpenAiOrganize={() => setAutoOpenAiOrganize(false)}
+          formatDate={formatDate}
+        />
+      )}
+
+      {/* Centered Dual-Pane Loom Configuration Modal (Scheme B) */}
       <LoomConfigModal
         open={configOpen}
         onOpenChange={setConfigOpen}

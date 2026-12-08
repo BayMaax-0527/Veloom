@@ -52,7 +52,7 @@ export interface QuickSourceItem {
   label: string;
   text: string;
   reference?: PromptAttachment;
-  kind?: "file" | "todo";
+  kind?: "file" | "todo" | "loom";
   actionId?: string;
 }
 

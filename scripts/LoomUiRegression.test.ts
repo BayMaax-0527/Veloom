@@ -3,7 +3,12 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { LoomKernel } from "../packages/context-loom/src/Index.js";
+import {
+  buildLoomDocRewritePrompts,
+  locateLoomSelectionSlice,
+  LoomKernel,
+  parseLoomDocRewriteResponse,
+} from "../packages/context-loom/src/Index.js";
 
 const REPO_ROOT = process.cwd();
 
@@ -14,6 +19,9 @@ function readSrc(relPath: string): string {
 test("L4 UI and loom2 IPC contain zero hardcoded vendor names", () => {
   const files = [
     "packages/ui/src/components/TodoReviewHubView.tsx",
+    "packages/ui/src/components/LoomSidebarV2.tsx",
+    "packages/ui/src/components/LoomDocCatalogList.tsx",
+    "packages/ui/src/components/LoomWorkbenchV2DocDetail.tsx",
     "packages/ui/src/components/LoomWorkbenchV2View.tsx",
     "packages/ui/src/components/LoomStarMapCanvas.tsx",
     "apps/desktop/src/LoomIpc.ts",
@@ -30,6 +38,9 @@ test("L4 UI and loom2 IPC contain zero hardcoded vendor names", () => {
 test("L4 UI exposes zero CoALA academic jargon to human users", () => {
   const files = [
     "packages/ui/src/components/TodoReviewHubView.tsx",
+    "packages/ui/src/components/LoomSidebarV2.tsx",
+    "packages/ui/src/components/LoomDocCatalogList.tsx",
+    "packages/ui/src/components/LoomWorkbenchV2DocDetail.tsx",
     "packages/ui/src/components/LoomWorkbenchV2View.tsx",
     "packages/ui/src/components/LoomStarMapCanvas.tsx",
   ];
@@ -67,13 +78,17 @@ test("App shell wires permanent Todo tab, badge, single-space Loom V2, and Sched
   }
 
   const loomSrc = readSrc("packages/ui/src/components/LoomWorkbenchV2View.tsx");
+  const loomSideSrc = readSrc("packages/ui/src/components/LoomSidebarV2.tsx");
+  const loomDetailSrc = readSrc("packages/ui/src/components/LoomWorkbenchV2DocDetail.tsx");
   for (const roleLabel of ["人物与组织", "事项与项目", "领域与知识", "案例与复盘", "方法与套路"]) {
-    assert.ok(loomSrc.includes(roleLabel), `LoomWorkbenchV2View must include 5-role label ${roleLabel}`);
+    assert.ok(loomSideSrc.includes(roleLabel), `LoomSidebarV2 must include 5-role label ${roleLabel}`);
   }
   assert.ok(loomSrc.includes("摘要与段落锚点"), "LoomWorkbenchV2View must provide collapsible understanding lens");
   assert.ok(loomSrc.includes("setSelfAnchor"), "LoomWorkbenchV2View must wire self anchor");
   assert.ok(loomSrc.includes("setHumanRule"), "LoomWorkbenchV2View must wire immutable human rules");
   assert.ok(loomSrc.includes("humanEditDoc"), "LoomWorkbenchV2View must wire pure doc human edit");
+  assert.ok(loomDetailSrc.includes("<MarkdownEditor"), "Loom doc detail must use universal MarkdownEditor");
+  assert.ok(loomDetailSrc.includes("rewriteDoc"), "Loom doc detail must wire local/full AI rewrite IPC");
 
   const starSrc = readSrc("packages/ui/src/components/LoomStarMapCanvas.tsx");
   assert.ok(starSrc.includes("projectStarMap"), "Star map must read live projectStarMap IPC");
@@ -213,4 +228,44 @@ test("Star Map live projection dynamically classifies same doc anchors as Planet
     kernel.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("LoomDocRewrite resolves exact, rendered-markdown-block, and full-doc slices and parses XML output", () => {
+  const md = [
+    "## 项目进展",
+    "核心模块 **Alpha** 预计在周五完成联调。",
+    "",
+    "## 风险与阻塞",
+    "- 供应商报价尚未盖章确认。",
+    "- 联调环境需要额外扩容。",
+  ].join("\n");
+
+  const exact = locateLoomSelectionSlice(md, "selection", "联调环境需要额外扩容。");
+  assert.equal(exact.matchedScope, "exact");
+  assert.equal(exact.originalText, "联调环境需要额外扩容。");
+
+  // Selection copied from rendered preview (missing ** markdown markers) maps to its unique Markdown block
+  const block = locateLoomSelectionSlice(md, "selection", "核心模块 Alpha 预计在周五完成联调");
+  assert.equal(block.matchedScope, "block");
+  assert.ok(block.originalText.includes("**Alpha**"));
+
+  const full = locateLoomSelectionSlice(md, "full");
+  assert.equal(full.matchedScope, "full");
+  assert.equal(full.originalText, md);
+
+  const built = buildLoomDocRewritePrompts({
+    title: "Alpha 发布计划",
+    role: "matter",
+    mode: "full",
+    currentContent: md,
+    instruction: "按优先级重新排序风险项",
+  });
+  assert.match(built.userPrompt, /按优先级重新排序风险项/);
+  assert.match(built.systemPrompt, /<replacement>/);
+
+  const parsed = parseLoomDocRewriteResponse(
+    `<rationale>合并重复条目并明确负责人</rationale>\n<replacement>\n\`\`\`markdown\n## 项目进展\n已完成核心联调。\n\`\`\`\n</replacement>`
+  );
+  assert.equal(parsed.rationale, "合并重复条目并明确负责人");
+  assert.equal(parsed.replacement, "## 项目进展\n已完成核心联调。");
 });

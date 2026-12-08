@@ -455,6 +455,21 @@ export interface VeloomApi {
       deletedAnchors: string[];
       invalidatedActionIds: string[];
     }>;
+    rewriteDoc: (input: {
+      docId: string;
+      mode: "selection" | "full";
+      currentContent: string;
+      selectedText?: string;
+      instruction?: string;
+      previousReplacement?: string;
+    }) => Promise<{
+      ok: boolean;
+      originalText?: string;
+      replacement?: string;
+      rationale?: string;
+      matchedScope?: "exact" | "block" | "full";
+      error?: string;
+    }>;
     deleteDoc: (
       projectId: string,
       docId: string

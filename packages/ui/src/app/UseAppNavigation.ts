@@ -398,9 +398,9 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     prompt: string,
     reference?: PromptAttachment,
     label?: string,
-    meta?: { kind?: "file" | "todo"; actionId?: string }
+    meta?: { kind?: "file" | "todo" | "loom"; actionId?: string }
   ) {
-    if (!activeProject && meta?.kind !== "todo") {
+    if (!activeProject && reference && meta?.kind !== "todo" && meta?.kind !== "loom") {
       flashSessionToast("请先选择一个项目");
       return;
     }

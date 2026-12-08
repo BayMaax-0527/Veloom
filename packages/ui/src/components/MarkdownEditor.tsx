@@ -45,23 +45,29 @@ export type { MarkdownEditorMode };
 interface Props {
   value: string;
   documentTitle?: string;
+  documentBadge?: string;
   documentFilePath?: string;
   projectRoot?: string;
   isMarkdown?: boolean;
   separateFrontmatter?: boolean;
   compact?: boolean;
   fileActions?: React.ReactNode;
+  headerBanner?: React.ReactNode;
   onBack?: () => void;
   backLabel?: string;
   initialMode?: MarkdownEditorMode;
   lineLocation?: Extract<SearchLocation, { kind: "line" }>;
   placeholder?: string;
   onSave: (nextContent: string) => Promise<void>;
+  onContentChange?: (draft: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onSelectionChange?: (selectedText: string) => void;
   onAskAiForSelection?: (selectedText: string, instruction?: string) => void;
   onAskHere?: (selectedText: string) => void;
   onCreateFromDocument?: () => void;
+  onRewriteDocument?: () => void;
+  rewriteDocumentLabel?: string;
+  rewriteDocumentActive?: boolean;
   onOpenLocalFile?: (filePath: string) => void;
   onOpenWebUrl?: (url: string) => void;
   aiDrafts?: CanvasDraftRecord[];
@@ -79,23 +85,29 @@ export function MarkdownEditor(props: Props) {
 function MarkdownEditorDocument({
   value,
   documentTitle = "未命名文档",
+  documentBadge,
   documentFilePath,
   projectRoot,
   isMarkdown = true,
   separateFrontmatter = false,
   compact = false,
   fileActions,
+  headerBanner,
   onBack,
   backLabel = "返回文件列表",
   initialMode = "preview",
   lineLocation,
   placeholder = "开始编写 Markdown 内容…",
   onSave,
+  onContentChange,
   onDirtyChange,
   onSelectionChange,
   onAskAiForSelection,
   onAskHere,
   onCreateFromDocument,
+  onRewriteDocument,
+  rewriteDocumentLabel,
+  rewriteDocumentActive = false,
   onOpenLocalFile,
   onOpenWebUrl,
   aiDrafts = [],
@@ -205,6 +217,10 @@ function MarkdownEditorDocument({
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, value, onDirtyChange]);
+
+  useEffect(() => {
+    onContentChange?.(draft);
+  }, [draft, onContentChange]);
 
   // Slice the original file header verbatim, including custom YAML, comments, BOM and CRLFs.
   const header =
@@ -470,6 +486,7 @@ function MarkdownEditorDocument({
         isRichMode={isRichMode}
         isSourceEditing={isSourceEditing}
         documentTitle={documentTitle}
+        documentBadge={documentBadge}
         dirty={dirty}
         saving={saving}
         savedTip={savedTip}
@@ -507,6 +524,9 @@ function MarkdownEditorDocument({
               }
             : undefined
         }
+        onTriggerRewriteDocument={onRewriteDocument}
+        rewriteDocumentLabel={rewriteDocumentLabel}
+        rewriteDocumentActive={rewriteDocumentActive}
         onTriggerAskHere={
           onAskHere
             ? () =>
@@ -534,6 +554,8 @@ function MarkdownEditorDocument({
         style={{ display: "none" }}
         onChange={sourceOps.handleSourceImageUpload}
       />
+      {headerBanner}
+
       {toastText && (
         <div role="status" className="editor-notice">
           {toastText}

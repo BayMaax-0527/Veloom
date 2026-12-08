@@ -18,6 +18,7 @@ import type {
   SessionRecord,
 } from "../../../shared/src/Types.js";
 import { FileMenuButton } from "../components/FileActionMenu.js";
+import { LOOM_ROLE_LABEL, type LoomDocCategoryFilter } from "../components/LoomSidebarV2.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
 import type { InstalledPluginEntry, PluginsNavView } from "../components/PluginsSidebar.js";
 import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
@@ -44,6 +45,7 @@ export interface AppTitlebarProps {
   installedPluginEntries: InstalledPluginEntry[];
   marketplaceCatalog: MarketplaceCatalogResponse | null;
   loomSubView: LoomSubView;
+  loomDocRoleFilter: LoomDocCategoryFilter;
   loom2Snapshot: LoomWorkspaceSnapshot | null;
   loomSelectedDocId: string | null;
   onToggleSidebar: () => void;
@@ -80,6 +82,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
     installedPluginEntries,
     marketplaceCatalog,
     loomSubView,
+    loomDocRoleFilter,
     loom2Snapshot,
     loomSelectedDocId,
     onToggleSidebar,
@@ -218,8 +221,12 @@ export function AppTitlebar(props: AppTitlebarProps) {
                               "插件详情"
                             : pluginsNavView.category || "插件市场"
                         : loomSubView === "docs"
-                          ? loom2Snapshot?.docs.find((d) => d.docId === loomSelectedDocId)?.title ?? "脉络文档"
-                          : "个人脉络 · 脉络星图"}
+                          ? loomSelectedDocId
+                            ? loom2Snapshot?.docs.find((d) => d.docId === loomSelectedDocId)?.title ?? "脉络文档"
+                            : loomDocRoleFilter === "all"
+                              ? "全部文档"
+                              : LOOM_ROLE_LABEL[loomDocRoleFilter]
+                          : "脉络星图"}
                 </span>
               </li>
             </ol>

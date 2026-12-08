@@ -48,6 +48,7 @@ export interface MarkdownEditorHeaderProps {
   isRichMode: boolean;
   isSourceEditing: boolean;
   documentTitle: string;
+  documentBadge?: string;
   dirty: boolean;
   saving: boolean;
   savedTip: boolean;
@@ -76,6 +77,9 @@ export interface MarkdownEditorHeaderProps {
   onBrowseAiChanges: () => void;
   onOpenInlineAiReply?: () => void;
   onTriggerCreateFromDocument?: () => void;
+  onTriggerRewriteDocument?: () => void;
+  rewriteDocumentLabel?: string;
+  rewriteDocumentActive?: boolean;
   onTriggerAskHere?: () => void;
   onToggleOutline: () => void;
   onToggleFind: () => void;
@@ -91,6 +95,7 @@ export function MarkdownEditorHeader({
   isRichMode,
   isSourceEditing,
   documentTitle,
+  documentBadge,
   dirty,
   saving,
   savedTip,
@@ -119,6 +124,9 @@ export function MarkdownEditorHeader({
   onBrowseAiChanges,
   onOpenInlineAiReply,
   onTriggerCreateFromDocument,
+  onTriggerRewriteDocument,
+  rewriteDocumentLabel,
+  rewriteDocumentActive = false,
   onTriggerAskHere,
   onToggleOutline,
   onToggleFind,
@@ -154,6 +162,20 @@ export function MarkdownEditorHeader({
             priority: 10,
             menuOnly: mode !== "preview",
             onSelect: onTriggerCreateFromDocument,
+          },
+        ]
+      : []),
+    ...(onTriggerRewriteDocument
+      ? [
+          {
+            id: "rewrite-doc",
+            label: rewriteDocumentLabel || "AI 整理",
+            icon: <Wand2 size={14} />,
+            display: "pill" as const,
+            priority: 12,
+            menuOnly: mode !== "preview",
+            active: rewriteDocumentActive,
+            onSelect: onTriggerRewriteDocument,
           },
         ]
       : []),
@@ -322,6 +344,7 @@ export function MarkdownEditorHeader({
         <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={documentTitle}>
           <FileText size={14} />
           <strong>{documentTitle}</strong>
+          {documentBadge && <span className="mde-identity-badge">{documentBadge}</span>}
           {dirty && <span className="dp-dirty-dot" title="有未保存修改">●</span>}
         </span>
       </div>

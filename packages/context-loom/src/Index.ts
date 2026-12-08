@@ -7,3 +7,4 @@ export * from "./PhaseTools.js";
 export * from "./SenseCollector.js";
 export * from "./CoalaRuntime.js";
 export * from "./DispatchRegistry.js";
+export * from "./LoomDocRewrite.js";

@@ -8,6 +8,7 @@ import {
   type PluginManifest,
 } from "../../../shared/src/Types.js";
 import { confirmAction } from "../components/ConfirmDialog.js";
+import type { LoomDocCategoryFilter } from "../components/LoomSidebarV2.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
 import type { MarkdownEditorMode } from "../components/MarkdownEditor.js";
 import type { TodoDomainFilter, TodoFilterTab, TodoSidebarCategory } from "../components/TodoReviewHubView.js";
@@ -55,6 +56,9 @@ export function useLoomState(params: UseLoomStateParams) {
   const [todoCreateSignal, setTodoCreateSignal] = useState(0);
   const [selectedTodoActionId, setSelectedTodoActionId] = useState<string | null>(null);
   const [loomSubView, setLoomSubView] = useState<LoomSubView>("graph");
+  const [loomDocRoleFilter, setLoomDocRoleFilter] = useState<LoomDocCategoryFilter>("all");
+  const [loomDocSearchQuery, setLoomDocSearchQuery] = useState("");
+  const [loomDocReturnTarget, setLoomDocReturnTarget] = useState<"graph" | "list">("graph");
   const [loomStarMapMode, setLoomStarMapMode] = useState<"panorama" | "focus">("panorama");
   const [loomFocusedCoreId, setLoomFocusedCoreId] = useState<string | null>(null);
   const [loomSelectedDocId, setLoomSelectedDocId] = useState<string | null>(null);
@@ -434,6 +438,12 @@ export function useLoomState(params: UseLoomStateParams) {
     pendingTodoCount,
     loomSubView,
     setLoomSubView,
+    loomDocRoleFilter,
+    setLoomDocRoleFilter,
+    loomDocSearchQuery,
+    setLoomDocSearchQuery,
+    loomDocReturnTarget,
+    setLoomDocReturnTarget,
     loomStarMapMode,
     setLoomStarMapMode,
     loomFocusedCoreId,

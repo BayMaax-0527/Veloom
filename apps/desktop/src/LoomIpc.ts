@@ -5,10 +5,12 @@ import { ExternalMcpBridge } from "../../../packages/acp-gateway/src/Index.js";
 import type { ConfigStore } from "../../../packages/config-store/src/Store.js";
 import {
   buildAvailableDispatchChannels,
+  buildLoomDocRewritePrompts,
   DispatchRegistry,
   listExternalSources,
   LoomKernel,
   migrateLegacyLoomDir,
+  parseLoomDocRewriteResponse,
   runCoalaFastCycle,
   runCoalaSlowGardener,
   upsertExternalSource,
@@ -252,6 +254,87 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     "veloom:loom2:humanEditDoc",
     async (_e, projectId: string, docId: string, body: string, title?: string) => {
       return withKernel(dataDir, projectId, (kernel) => kernel.humanEditDoc({ docId, body, title }));
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:loom2:rewriteDoc",
+    async (
+      _e,
+      input: {
+        docId: string;
+        mode: "selection" | "full";
+        currentContent: string;
+        selectedText?: string;
+        instruction?: string;
+        previousReplacement?: string;
+      }
+    ) => {
+      const snapshot = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) => ({
+        doc: kernel.readDoc(input.docId, "full"),
+        selfAnchor: kernel.getSelfAnchor(),
+        rules: kernel.listRules({ includeDisabled: false, includeSuppressed: false }),
+      }));
+      if (!snapshot.doc) {
+        return { ok: false, error: "未找到对应的脉络文档" };
+      }
+
+      const prefs = await configStore.getAppPreferences();
+      const chosenProvider = prefs.defaultProviderId || prefs.loomBackgroundProviderId;
+      const chosenModel = prefs.defaultProviderId
+        ? prefs.defaultModelId ?? null
+        : prefs.loomBackgroundModelId ?? null;
+      if (!chosenProvider) {
+        return { ok: false, error: "请先在「设置 → 模型引擎」中配置并选择一个默认模型引擎" };
+      }
+
+      const db = getDb();
+      const activeWorkspace = resolveTargetWorkspace(db, null);
+      const runnerProject = activeWorkspace ?? { id: GLOBAL_LOOM_ID, name: "个人脉络", path: dataDir };
+      const runner = await buildRunner({
+        providerId: chosenProvider,
+        modelId: chosenModel,
+        project: runnerProject,
+      });
+      if (!runner) {
+        return { ok: false, error: "未能初始化所选模型引擎，请在「设置 → 模型引擎」中检查配置" };
+      }
+
+      const built = buildLoomDocRewritePrompts({
+        title: snapshot.doc.index.title,
+        role: snapshot.doc.index.role,
+        mode: input.mode,
+        currentContent: input.currentContent,
+        selectedText: input.selectedText,
+        instruction: input.instruction,
+        previousReplacement: input.previousReplacement,
+        selfAnchor: snapshot.selfAnchor,
+        rules: snapshot.rules,
+      });
+
+      try {
+        const result = await runner({
+          phase: "consolidate",
+          cycleRunId: `doc-rewrite:${Date.now()}`,
+          systemPrompt: built.systemPrompt,
+          workingMemoryPrompt: built.userPrompt,
+          allowedTools: [],
+          executeTool: () => ({ ok: false }),
+        });
+        const parsed = parseLoomDocRewriteResponse(result.summaryText);
+        return {
+          ok: true,
+          originalText: built.slice.originalText,
+          replacement: parsed.replacement,
+          rationale: parsed.rationale,
+          matchedScope: built.slice.matchedScope,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
     }
   );
 

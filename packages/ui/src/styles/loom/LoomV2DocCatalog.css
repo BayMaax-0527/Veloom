@@ -1,0 +1,247 @@
+/* ============================================================================
+ * Loom V2 Document Catalog Table & Universal Markdown Editor Stage
+ * Mirrors Space & Todo airy table grammar + inline AI rewrite controls
+ * ========================================================================== */
+
+.vl-loom-doc-table {
+  display: flex;
+  flex-direction: column;
+  min-width: 580px;
+}
+
+.vl-loom-doc-columns,
+.vl-loom-doc-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 2.6fr) 118px 124px 128px 82px;
+  column-gap: 14px;
+  align-items: center;
+  border-bottom: 0.5px solid var(--vl-border-l1);
+}
+
+.vl-loom-doc-columns {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 10px 12px;
+  background: var(--vl-layer-1);
+  color: var(--vl-ink-2);
+  font-size: 12px;
+  line-height: 18px;
+  border-start-start-radius: var(--vl-radius-md);
+  border-start-end-radius: var(--vl-radius-md);
+}
+
+.vl-loom-doc-row {
+  min-height: 58px;
+  padding: 6px 12px;
+  background: transparent;
+  transition: background 100ms ease;
+}
+
+.vl-loom-doc-row:hover {
+  background: var(--vl-hover);
+}
+
+.vl-loom-doc-row:hover .vl-todo-row-actions,
+.vl-loom-doc-row:focus-within .vl-todo-row-actions {
+  opacity: 1;
+}
+
+.vl-loom-doc-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.vl-loom-doc-chars {
+  font-size: 12.5px;
+  color: var(--vl-ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ── MarkdownEditor Identity Role Badge ── */
+.mde-identity-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--vl-subtle);
+  border: 0.5px solid var(--vl-border-l2);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--vl-ink-2);
+  flex-shrink: 0;
+}
+
+.vl-menu-item-danger {
+  color: var(--vl-danger, #dc2626);
+}
+
+.vl-menu-item-danger:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.08);
+  color: var(--vl-danger, #dc2626);
+}
+
+/* ── Full-bleed Loom Document Editor Stage & Inline Banners ── */
+.vl-loom-doc-editor-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.vl-loom-doc-banner {
+  flex-shrink: 0;
+  padding: 10px 20px;
+  border-bottom: 0.5px solid var(--vl-border-l2);
+  background: var(--vl-layer-1);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vl-loom-rename-bar {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.vl-loom-rename-bar .lv2-input {
+  max-width: 420px;
+}
+
+.vl-loom-banner-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--vl-ink-2);
+  white-space: nowrap;
+}
+
+/* ── Inline AI Rewrite / Organize Bar ── */
+.vl-loom-ai-bar {
+  background: color-mix(in srgb, var(--vl-layer-1) 92%, var(--vl-accent-blue-soft));
+}
+
+.vl-loom-ai-bar-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vl-loom-ai-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--vl-subtle);
+  border: 0.5px solid var(--vl-border-l2);
+}
+
+.vl-loom-ai-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--vl-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.vl-loom-ai-tab.is-active {
+  background: var(--vl-bg);
+  color: var(--vl-ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.vl-loom-ai-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.vl-loom-ai-preset {
+  height: 25px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 0.5px solid var(--vl-border-l3);
+  background: var(--vl-bg);
+  color: var(--vl-ink-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.vl-loom-ai-preset:hover:not(:disabled) {
+  border-color: var(--vl-accent-blue);
+  color: var(--vl-accent-blue);
+  background: var(--vl-accent-blue-soft);
+}
+
+.vl-loom-ai-preset:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.vl-loom-ai-selection-preview {
+  padding: 6px 10px;
+  border-radius: var(--vl-radius-sm);
+  background: var(--vl-bg);
+  border: 0.5px solid var(--vl-border-l2);
+  font-size: 12px;
+  color: var(--vl-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vl-loom-ai-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vl-loom-ai-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── Collapsible Semantic & Anchor Lens Drawer ── */
+.vl-loom-lens-drawer {
+  max-height: 44vh;
+  overflow: auto;
+  background: var(--vl-layer-1);
+}
+
+.vl-loom-lens-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vl-loom-lens-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--vl-ink);
+  flex-wrap: wrap;
+}
+
+.vl-loom-lens-hint {
+  font-size: 11.5px;
+  color: var(--vl-muted);
+}

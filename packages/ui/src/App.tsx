@@ -350,6 +350,7 @@ export function App() {
         installedPluginEntries={ext.installedPluginEntries}
         marketplaceCatalog={ext.marketplace.catalog}
         loomSubView={loom.loomSubView}
+        loomDocRoleFilter={loom.loomDocRoleFilter}
         loom2Snapshot={loom.loom2Snapshot}
         loomSelectedDocId={loom.loomSelectedDocId}
         onToggleSidebar={() => nav.setSidebarCollapsed((v) => !v)}
@@ -502,16 +503,26 @@ export function App() {
             project={activeProject}
             snapshot={loom.loom2Snapshot}
             subView={loom.loomSubView}
-            selectedDocId={loom.loomSelectedDocId}
-            loading={loom.loom2Loading}
-            onSelectDoc={(docId) => {
-              loom.setLoomSelectedDocId(docId);
+            activeRoleFilter={loom.loomDocRoleFilter}
+            searchQuery={loom.loomDocSearchQuery}
+            onOpenStarMap={() => {
+              loom.setLoomSelectedDocId(null);
+              loom.setLoomHighlightedAnchorId(null);
+              loom.setLoomSubView("graph");
+            }}
+            onSelectRoleFilter={(role) => {
+              loom.setLoomDocRoleFilter(role);
+              loom.setLoomSelectedDocId(null);
               loom.setLoomHighlightedAnchorId(null);
               loom.setLoomSubView("docs");
             }}
-            onRefresh={() => {
-              void loom.refreshLoom2State(activeProjectId);
-              loom.setLoom2RefreshSignal((n) => n + 1);
+            onSearchQueryChange={(q) => {
+              loom.setLoomDocSearchQuery(q);
+              if (q.trim()) {
+                loom.setLoomSelectedDocId(null);
+                loom.setLoomHighlightedAnchorId(null);
+                loom.setLoomSubView("docs");
+              }
             }}
           />
         ) : navTab === "schedules" ? (
@@ -695,6 +706,7 @@ export function App() {
                 nav.setNavTab("loom");
               }}
               onOpenLoomDoc={(docId, anchorId) => {
+                loom.setLoomDocReturnTarget("list");
                 loom.setLoomSelectedDocId(docId);
                 loom.setLoomHighlightedAnchorId(anchorId ?? null);
                 loom.setLoomSubView("docs");
@@ -721,14 +733,19 @@ export function App() {
               project={activeProject}
               snapshot={loom.loom2Snapshot}
               subView={loom.loomSubView}
+              activeRoleFilter={loom.loomDocRoleFilter}
+              searchQuery={loom.loomDocSearchQuery}
+              docReturnTarget={loom.loomDocReturnTarget}
               starMapMode={loom.loomStarMapMode}
               focusedCoreId={loom.loomFocusedCoreId}
               selectedDocId={loom.loomSelectedDocId}
               highlightedAnchorId={loom.loomHighlightedAnchorId}
               refreshSignal={loom.loom2RefreshSignal}
+              loading={loom.loom2Loading}
               runningCycle={loom.loom2RunningCycle}
               cycleFeedback={loom.loom2Feedback}
               onClearCycleFeedback={() => loom.setLoom2Feedback(null)}
+              onClearSearch={() => loom.setLoomDocSearchQuery("")}
               onPickProject={() => void actions.handlePickProject()}
               onOpenPlugins={() => nav.openPluginHome()}
               onSubViewChange={(view) => loom.setLoomSubView(view)}
@@ -736,7 +753,8 @@ export function App() {
                 loom.setLoomStarMapMode(mode);
                 loom.setLoomFocusedCoreId(coreId ?? null);
               }}
-              onSelectDoc={(docId, anchorId) => {
+              onSelectDoc={(docId, anchorId, returnTarget) => {
+                if (returnTarget) loom.setLoomDocReturnTarget(returnTarget);
                 loom.setLoomSelectedDocId(docId);
                 loom.setLoomHighlightedAnchorId(anchorId ?? null);
               }}
@@ -763,7 +781,7 @@ export function App() {
               }}
               onRunFastCycle={loom.handleRunLoom2FastCycle}
               onRunSlowGardener={loom.handleRunLoom2SlowGardener}
-              onAskHere={(prompt, label) => nav.askHere(prompt, undefined, label)}
+              onAskHere={(prompt, label) => nav.askHere(prompt, undefined, label, { kind: "loom" })}
             />
           )}
           {navTab === "plugins" && <AppPluginsPage app={app} />}
