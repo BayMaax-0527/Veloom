@@ -86,6 +86,23 @@
 }
 
 /* Right-pane Space-aligned Todo Catalog List */
+.vl-todo-catalog-page {
+  container: todo-catalog / inline-size;
+}
+
+.vl-todo-catalog-page .vl-catalog-start {
+  flex: 1 0 auto;
+  flex-wrap: nowrap;
+}
+
+.vl-todo-catalog-page .vl-capsule-identity {
+  flex-shrink: 0;
+}
+
+.vl-todo-catalog-page .vl-capsule-search {
+  width: clamp(108px, 22cqi, 190px);
+}
+
 .vl-todo-catalog-banners {
   display: flex;
   flex-direction: column;
@@ -103,16 +120,34 @@
 .vl-todo-table {
   display: flex;
   flex-direction: column;
-  min-width: 580px;
+  min-width: 0;
 }
 
 .vl-todo-table-columns,
 .vl-todo-row {
   display: grid;
-  grid-template-columns: minmax(220px, 2.5fr) 112px 72px minmax(126px, 1fr) 82px;
-  column-gap: 14px;
+  grid-template-columns: minmax(0, 2.4fr) minmax(82px, 108px) 58px minmax(96px, 1fr) 68px;
+  column-gap: clamp(8px, 1.4cqi, 14px);
   align-items: center;
   border-bottom: 0.5px solid var(--vl-border-l1);
+}
+
+@container todo-catalog (max-width: 560px) {
+  .vl-todo-catalog-page .vl-catalog-toolbar {
+    padding-inline: 12px;
+  }
+  .vl-todo-catalog-scroll {
+    padding-inline: 12px;
+  }
+  .vl-todo-table-columns,
+  .vl-todo-row {
+    grid-template-columns: minmax(0, 2fr) minmax(76px, 98px) minmax(88px, 0.9fr) 64px;
+    padding-inline: 6px;
+  }
+  .vl-todo-col-domain,
+  .vl-todo-row-domain {
+    display: none;
+  }
 }
 
 .vl-todo-table-columns {

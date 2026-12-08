@@ -10,7 +10,7 @@ import {
 import type { SkillInfo } from "../../../shared/src/Types.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 
-const SKILL_PREVIEW_LIMIT = 6;
+const SKILL_PREVIEW_LIMIT = 12;
 
 const ACRONYMS = new Set([
   "AI",
@@ -35,6 +35,7 @@ const ACRONYMS = new Set([
 ]);
 
 export type SkillCategoryTab = "personal" | "plugin" | "project";
+type SkillFilterTab = "all" | SkillCategoryTab;
 
 export interface DirectorySkillItem {
   key: string;
@@ -270,28 +271,18 @@ export function PluginsSkillsDirectory({
     [skills, installedEntries]
   );
 
-  const [installedExpanded, setInstalledExpanded] = useState(false);
   const [categoryExpanded, setCategoryExpanded] = useState(false);
-  const [userPickedCategory, setUserPickedCategory] = useState(false);
-  const [activeCategory, setActiveCategory] = useState<SkillCategoryTab>(() =>
-    directory.plugin.length > 0 ? "plugin" : directory.personal.length > 0 ? "personal" : "project"
-  );
+  const [activeCategory, setActiveCategory] = useState<SkillFilterTab>("all");
 
   useEffect(() => {
     setCategoryExpanded(false);
   }, [activeCategory]);
 
   useEffect(() => {
-    if (!userPickedCategory && activeCategory !== "plugin" && directory.plugin.length > 0) {
-      setActiveCategory("plugin");
-    }
-  }, [userPickedCategory, activeCategory, directory.plugin.length]);
-
-  useEffect(() => {
     if (activeCategory === "project" && !hasProject && directory.project.length === 0) {
-      setActiveCategory(directory.plugin.length > 0 ? "plugin" : "personal");
+      setActiveCategory("all");
     }
-  }, [activeCategory, hasProject, directory.plugin.length, directory.project.length]);
+  }, [activeCategory, hasProject, directory.project.length]);
 
   const query = skillSearch.trim().toLowerCase();
   const searchResults = useMemo(() => {
@@ -306,7 +297,8 @@ export function PluginsSkillsDirectory({
   }, [directory.all, query]);
 
   const categoryTabs = useMemo(() => {
-    const tabs: Array<{ id: SkillCategoryTab; label: string; count: number }> = [
+    const tabs: Array<{ id: SkillFilterTab; label: string; count: number }> = [
+      { id: "all", label: "全部", count: directory.all.length },
       { id: "personal", label: "个人", count: directory.personal.length },
       { id: "plugin", label: "插件", count: directory.plugin.length },
     ];
@@ -314,18 +306,16 @@ export function PluginsSkillsDirectory({
       tabs.push({ id: "project", label: "项目", count: directory.project.length });
     }
     return tabs;
-  }, [directory.personal.length, directory.plugin.length, directory.project.length, hasProject]);
+  }, [directory.all.length, directory.personal.length, directory.plugin.length, directory.project.length, hasProject]);
 
   const activeCategoryItems =
-    activeCategory === "personal"
-      ? directory.personal
-      : activeCategory === "project"
-        ? directory.project
-        : directory.plugin;
-
-  const visibleInstalled = installedExpanded
-    ? directory.all
-    : directory.all.slice(0, SKILL_PREVIEW_LIMIT);
+    activeCategory === "all"
+      ? directory.all
+      : activeCategory === "personal"
+        ? directory.personal
+        : activeCategory === "project"
+          ? directory.project
+          : directory.plugin;
 
   const visibleCategoryItems = categoryExpanded
     ? activeCategoryItems
@@ -452,32 +442,6 @@ export function PluginsSkillsDirectory({
           </div>
         ) : (
           <div className="vl-skills-sections">
-            <section className="vl-skills-section" aria-label="已安装技能">
-              <div className="vl-skills-section-head">
-                <h2>已安装</h2>
-                {installedExpanded && directory.all.length > SKILL_PREVIEW_LIMIT && (
-                  <button
-                    type="button"
-                    className="vl-skills-head-action"
-                    onClick={() => setInstalledExpanded(false)}
-                  >
-                    收起
-                  </button>
-                )}
-              </div>
-              <div className="vl-mp-grid">{visibleInstalled.map(renderSkillCard)}</div>
-              {directory.all.length > SKILL_PREVIEW_LIMIT && (
-                <button
-                  type="button"
-                  className="vl-skill-disclosure-btn"
-                  aria-expanded={installedExpanded}
-                  onClick={() => setInstalledExpanded((prev) => !prev)}
-                >
-                  {buildDisclosureText(directory.all, installedExpanded)}
-                </button>
-              )}
-            </section>
-
             <section className="vl-skills-section" aria-label="按分类浏览技能">
               <div className="vl-skills-category-bar">
                 <div className="vl-skills-category-tabs" role="tablist" aria-label="技能归类切换">
@@ -490,12 +454,10 @@ export function PluginsSkillsDirectory({
                         role="tab"
                         aria-selected={active}
                         className={`vl-skills-tab-pill ${active ? "active" : ""}`}
-                        onClick={() => {
-                          setUserPickedCategory(true);
-                          setActiveCategory(tab.id);
-                        }}
+                        onClick={() => setActiveCategory(tab.id)}
                       >
                         <span>{tab.label}</span>
+                        <span className="vl-skills-tab-count">{tab.count}</span>
                       </button>
                     );
                   })}

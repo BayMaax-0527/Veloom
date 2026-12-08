@@ -584,16 +584,18 @@
   width: 34px;
   height: 20px;
   border-radius: 999px;
+  corner-shape: round;
   border: 0;
-  background: var(--vl-border-l4);
+  background: var(--vl-border-l3);
   position: relative;
   cursor: pointer;
+  flex-shrink: 0;
   transition: background-color 140ms ease;
   padding: 0;
 }
 
 .vl-switch[data-state="checked"] {
-  background: var(--vl-accent-blue);
+  background: var(--primary-bg);
 }
 
 .vl-switch-thumb {
@@ -601,11 +603,17 @@
   width: 16px;
   height: 16px;
   border-radius: 999px;
+  corner-shape: round;
   background: #ffffff;
   transform: translateX(2px);
-  transition: transform 140ms ease;
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+
+[data-theme="dark"] .vl-switch[data-state="unchecked"] .vl-switch-thumb {
+  background: #adb2b8;
 }
 
 .vl-switch[data-state="checked"] .vl-switch-thumb {
   transform: translateX(16px);
+  background: var(--primary-fg);
 }

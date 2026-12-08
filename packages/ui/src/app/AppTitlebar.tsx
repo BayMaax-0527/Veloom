@@ -25,6 +25,7 @@ import { getInstalledGroupLabel } from "../components/PluginPresentation.js";
 import type { InstalledPluginEntry, PluginsNavView } from "../components/PluginsSidebar.js";
 import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
+import { TODO_CATEGORY_LABEL, type TodoSidebarCategory } from "../components/TodoReviewHubHelpers.js";
 import { NAV_LABEL, SPACE_LABEL, type AppNavTab, type SpaceLocation } from "./AppTypes.js";
 
 export interface AppTitlebarProps {
@@ -51,6 +52,10 @@ export interface AppTitlebarProps {
   loomDocRoleFilter: LoomDocCategoryFilter;
   loom2Snapshot: LoomWorkspaceSnapshot | null;
   loomSelectedDocId: string | null;
+  todoCategory: TodoSidebarCategory;
+  todoSelectedTitle: string | null;
+  todoCreating: boolean;
+  onReturnTodoList: () => void;
   onToggleSidebar: () => void;
   onNewSession: () => void;
   onTravel: (back: boolean) => void;
@@ -89,6 +94,10 @@ export function AppTitlebar(props: AppTitlebarProps) {
     loomDocRoleFilter,
     loom2Snapshot,
     loomSelectedDocId,
+    todoCategory,
+    todoSelectedTitle,
+    todoCreating,
+    onReturnTodoList,
     onToggleSidebar,
     onNewSession,
     onTravel,
@@ -195,6 +204,40 @@ export function AppTitlebar(props: AppTitlebarProps) {
                 ))}
             </ol>
           </nav>
+        ) : navTab === "todo" ? (
+          <nav className="vl-window-breadcrumbs" aria-label="待办位置">
+            <ol>
+              <li>
+                {todoSelectedTitle || todoCreating ? (
+                  <button type="button" onClick={onReturnTodoList}>
+                    {NAV_LABEL.todo}
+                  </button>
+                ) : (
+                  <span>{NAV_LABEL.todo}</span>
+                )}
+              </li>
+              <li>
+                <ChevronRight size={13} className="vl-bc-sep" />
+                {todoCreating ? (
+                  <span className="vl-bc-current">新建待办</span>
+                ) : todoSelectedTitle ? (
+                  <button type="button" onClick={onReturnTodoList}>
+                    {TODO_CATEGORY_LABEL[todoCategory]}
+                  </button>
+                ) : (
+                  <span className="vl-bc-current">{TODO_CATEGORY_LABEL[todoCategory]}</span>
+                )}
+              </li>
+              {!todoCreating && todoSelectedTitle && (
+                <li>
+                  <ChevronRight size={13} className="vl-bc-sep" />
+                  <span className="vl-bc-current" title={todoSelectedTitle}>
+                    {todoSelectedTitle}
+                  </span>
+                </li>
+              )}
+            </ol>
+          </nav>
         ) : (
           <nav className="vl-window-breadcrumbs" aria-label="当前位置">
             <ol>
@@ -214,25 +257,23 @@ export function AppTitlebar(props: AppTitlebarProps) {
                     ? scheduleView === "history"
                       ? "运行记录"
                       : activeProject?.name ?? "全部任务"
-                    : navTab === "todo"
-                      ? "个人脉络 · 决策与执行待办"
-                      : navTab === "plugins"
-                        ? pluginsNavView.kind === "skills"
-                          ? "技能"
-                          : pluginsNavView.kind === "installed"
-                            ? getInstalledGroupLabel(pluginsNavView.groupId, providers)
-                            : pluginsNavView.kind === "detail"
-                              ? installedPluginEntries.find((e) => e.key === pluginsNavView.itemKey)?.displayName ??
-                                marketplaceCatalog?.items.find((i) => i.id === pluginsNavView.itemKey)?.displayName ??
-                                "插件详情"
-                              : pluginsNavView.category || "插件市场"
-                        : loomSubView === "docs"
-                          ? loomSelectedDocId
-                            ? loom2Snapshot?.docs.find((d) => d.docId === loomSelectedDocId)?.title ?? "脉络文档"
-                            : loomDocRoleFilter === "all"
-                              ? "全部文档"
-                              : LOOM_ROLE_LABEL[loomDocRoleFilter]
-                          : "脉络星图"}
+                    : navTab === "plugins"
+                      ? pluginsNavView.kind === "skills"
+                        ? "技能"
+                        : pluginsNavView.kind === "installed"
+                          ? getInstalledGroupLabel(pluginsNavView.groupId, providers)
+                          : pluginsNavView.kind === "detail"
+                            ? installedPluginEntries.find((e) => e.key === pluginsNavView.itemKey)?.displayName ??
+                              marketplaceCatalog?.items.find((i) => i.id === pluginsNavView.itemKey)?.displayName ??
+                              "插件详情"
+                            : pluginsNavView.category || "插件市场"
+                      : loomSubView === "docs"
+                        ? loomSelectedDocId
+                          ? loom2Snapshot?.docs.find((d) => d.docId === loomSelectedDocId)?.title ?? "脉络文档"
+                          : loomDocRoleFilter === "all"
+                            ? "全部文档"
+                            : LOOM_ROLE_LABEL[loomDocRoleFilter]
+                        : "脉络星图"}
                 </span>
               </li>
             </ol>

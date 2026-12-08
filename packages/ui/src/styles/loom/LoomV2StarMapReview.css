@@ -232,14 +232,15 @@
   width: 26px;
   height: 15px;
   border-radius: 999px;
-  background: var(--vl-border-l4);
+  corner-shape: round;
+  background: var(--vl-border-l3);
   position: relative;
   flex: none;
   transition: background-color 150ms var(--vl-ease);
 }
 
 .lv2-composer-loom-switch.is-active .lv2-composer-loom-switch-track {
-  background: var(--vl-accent-blue);
+  background: var(--primary-bg);
 }
 
 .lv2-composer-loom-switch-thumb {
@@ -247,16 +248,22 @@
   width: 11px;
   height: 11px;
   border-radius: 999px;
+  corner-shape: round;
   background: #ffffff;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
   position: absolute;
   top: 2px;
   left: 2px;
-  transition: transform 150ms var(--vl-ease);
+  transition: transform 150ms var(--vl-ease), background-color 150ms var(--vl-ease);
+}
+
+[data-theme="dark"] .lv2-composer-loom-switch:not(.is-active) .lv2-composer-loom-switch-thumb {
+  background: #adb2b8;
 }
 
 .lv2-composer-loom-switch.is-active .lv2-composer-loom-switch-thumb {
   transform: translateX(11px);
+  background: var(--primary-fg);
 }
 
 /* ── Loom Document Formatted Reading Surface ── */

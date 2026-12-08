@@ -211,8 +211,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 5px;
   height: 30px;
-  padding: 0 14px;
+  padding: 0 13px;
   border-radius: 999px;
   border: 0;
   background: transparent;
@@ -229,9 +230,20 @@
 }
 
 .vl-skills-tab-pill.active {
-  background: var(--vl-subtle);
+  background: var(--vl-nav-active);
   color: var(--vl-ink);
   font-weight: 560;
+}
+
+.vl-skills-tab-count {
+  font-size: 11.5px;
+  font-weight: 450;
+  color: var(--vl-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.vl-skills-tab-pill.active .vl-skills-tab-count {
+  color: var(--vl-ink-2);
 }
 
 .vl-skills-empty-inline {

@@ -537,7 +537,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 12px;
+  padding: 4px 40px 4px 12px;
   border-top: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-subtle);
   font-size: 11px;

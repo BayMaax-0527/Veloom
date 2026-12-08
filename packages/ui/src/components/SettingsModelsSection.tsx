@@ -398,7 +398,7 @@ export function SettingsModelsSection({
               <div className="vl-setting-label">后台脉络整理专用引擎</div>
               <p>用于快速收集静默整理与定时脉络巡检，可单独指定更快速或低成本的引擎与模型。</p>
             </div>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flexShrink: 0 }}>
               <select
                 className="text-input vl-settings-select"
                 aria-label="后台脉络整理引擎"

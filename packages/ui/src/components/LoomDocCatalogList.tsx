@@ -149,7 +149,7 @@ export function LoomDocCatalogList({
       : `当前「${categoryTitle}」分类暂无已沉淀文档，可在对话中开启脉络或点击「立即更新」自动沉淀。`;
 
   return (
-    <div className="lv2-page vl-management-page">
+    <div className="lv2-page vl-management-page vl-loom-doc-catalog-page">
       <div className="vl-catalog-toolbar" role="toolbar" aria-label="脉络文档列表">
         <div className="vl-catalog-start">
           <div className="vl-capsule-pill vl-capsule-identity">
@@ -362,7 +362,7 @@ export function LoomDocCatalogList({
             <div className="vl-loom-doc-columns" aria-hidden="true">
               <span>脉络文档</span>
               <span>分类</span>
-              <span>字数 / 状态</span>
+              <span className="vl-loom-doc-col-meta">字数 / 状态</span>
               <span>更新时间</span>
               <span className="space-col-actions">操作</span>
             </div>
@@ -391,7 +391,7 @@ export function LoomDocCatalogList({
                     <span className="lv2-badge">{LOOM_ROLE_LABEL[doc.role]}</span>
                   </div>
 
-                  <div className="vl-loom-doc-meta">
+                  <div className="vl-loom-doc-meta vl-loom-doc-row-meta">
                     <span className="vl-loom-doc-chars">{doc.bodyCharCount} 字</span>
                     {doc.semanticStale && <span className="lv2-badge tone-warn">待刷新</span>}
                     {doc.temperature === "cold" && <span className="lv2-badge">已归档</span>}

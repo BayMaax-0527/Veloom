@@ -15,7 +15,7 @@
 }
 
 .vl-space-folder-trigger {
-  max-width: 196px;
+  max-width: clamp(96px, 16.5cqi, 188px);
 }
 
 .vl-space-folder-name {
@@ -79,8 +79,12 @@
 }
 
 .file-catalog .vl-catalog-start {
-  flex: 1 1 80px;
+  flex: 1 0 auto;
   flex-wrap: nowrap;
+}
+
+.file-catalog .vl-capsule-identity {
+  flex-shrink: 0;
 }
 
 .file-catalog .vl-catalog-actions {
@@ -88,7 +92,7 @@
 }
 
 .file-catalog .vl-capsule-search {
-  width: clamp(94px, 19cqi, 190px);
+  width: clamp(104px, 18.5cqi, 186px);
 }
 
 @container file-catalog (max-width: 560px) {
@@ -101,6 +105,8 @@
   .file-catalog .space-row-size { display: none; }
   .file-catalog .space-list-scroll { padding-inline: 12px; }
   .file-catalog .vl-catalog-toolbar { padding-inline: 12px; }
+  .file-catalog .vl-catalog-start { flex: 1 1 80px; }
+  .file-catalog .vl-capsule-identity { flex-shrink: 1; }
 }
 
 @container file-catalog (max-width: 420px) {

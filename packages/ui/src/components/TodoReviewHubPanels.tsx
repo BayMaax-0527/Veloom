@@ -504,7 +504,11 @@ export function TodoDecisionCard({
                   {selected && <Check size={14} style={{ color: "var(--vl-accent-blue)" }} />}
                 </div>
                 <div className="lv2-option-quote">{opt.quote}</div>
-                <span style={{ fontSize: 11.5, color: "var(--vl-muted)" }}>依据：{opt.sourceLabel}</span>
+                {opt.sourceLabel?.trim() && (
+                  <span style={{ fontSize: 11.5, color: "var(--vl-muted)" }}>
+                    依据：{opt.sourceLabel.trim()}
+                  </span>
+                )}
               </button>
             );
           })}

@@ -354,6 +354,13 @@ export function App() {
         loomDocRoleFilter={loom.loomDocRoleFilter}
         loom2Snapshot={loom.loom2Snapshot}
         loomSelectedDocId={loom.loomSelectedDocId}
+        todoCategory={loom.todoCategory}
+        todoSelectedTitle={loom.selectedTodoAction?.title ?? null}
+        todoCreating={todoCreating}
+        onReturnTodoList={() => {
+          loom.setSelectedTodoActionId(null);
+          setTodoCreating(false);
+        }}
         onToggleSidebar={() => nav.setSidebarCollapsed((v) => !v)}
         onNewSession={() => void actions.handleNewSession()}
         onTravel={(back) => void nav.travel(back)}

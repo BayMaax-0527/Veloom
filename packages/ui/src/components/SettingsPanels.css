@@ -64,7 +64,7 @@
 @media (max-width: 720px) {
   .vl-settings-panel .vl-settings-options { padding-inline: 14px; }
   .vl-settings-page .vl-settings-row { flex-wrap: wrap; gap: 8px; }
-  .vl-settings-page .vl-settings-select { min-width: min(165px, 100%); max-width: 100%; }
+  .vl-settings-page .vl-settings-select { width: 100%; min-width: min(165px, 100%); max-width: 100%; }
   .vl-settings-page .vl-segmented-tab { padding-inline: 7px; }
   .vl-settings-page .ext-card-top { flex-wrap: wrap; }
 }

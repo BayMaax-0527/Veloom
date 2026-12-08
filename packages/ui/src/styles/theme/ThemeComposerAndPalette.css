@@ -86,7 +86,7 @@
 
 .composer-popover-hint {
   font-size: 11px;
-  font-family: var(--vl-font-mono);
+  font-family: var(--mono);
   color: var(--vl-muted);
   background: var(--vl-subtle);
   padding: 1px 5px;

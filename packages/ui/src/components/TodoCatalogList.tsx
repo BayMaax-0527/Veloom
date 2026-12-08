@@ -162,7 +162,7 @@ export function TodoCatalogList({
     : "对话结束或定时整理后，需要你拍板、确认发送或跟进的事项会自动汇总到这里；也可以随时手动记录一条待办。";
 
   return (
-    <div className="lv2-page vl-management-page">
+    <div className="lv2-page vl-management-page vl-todo-catalog-page">
       <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办列表操作">
         <div className="vl-catalog-start">
           <div className="vl-capsule-pill vl-capsule-identity">
@@ -196,11 +196,12 @@ export function TodoCatalogList({
           </div>
           <button
             type="button"
-            className="vl-capsule-pill vl-capsule-neutral"
+            className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+            title="前往脉络"
+            aria-label="前往脉络"
             onClick={onOpenLoomPanorama}
           >
             <Compass size={15} />
-            <span>前往脉络</span>
           </button>
           <button
             type="button"
@@ -312,7 +313,7 @@ export function TodoCatalogList({
             <div className="vl-todo-table-columns" aria-hidden="true">
               <span>待办事项</span>
               <span>来源</span>
-              <span>归属</span>
+              <span className="vl-todo-col-domain">归属</span>
               <span>截止 / 状态</span>
               <span className="space-col-actions">操作</span>
             </div>
@@ -373,7 +374,7 @@ export function TodoCatalogList({
                     </span>
                   </div>
 
-                  <div className="vl-todo-row-cell">
+                  <div className="vl-todo-row-cell vl-todo-row-domain">
                     <span className={`vl-domain-badge ${isPersonal ? "is-personal" : "is-work"}`}>
                       {isPersonal ? "个人" : "工作"}
                     </span>

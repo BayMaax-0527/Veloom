@@ -3,19 +3,54 @@
  * Mirrors Space & Todo airy table grammar + inline AI rewrite controls
  * ========================================================================== */
 
+.vl-loom-doc-catalog-page {
+  container: loom-doc-catalog / inline-size;
+}
+
+.vl-loom-doc-catalog-page .vl-catalog-start {
+  flex: 1 0 auto;
+  flex-wrap: nowrap;
+}
+
+.vl-loom-doc-catalog-page .vl-capsule-identity {
+  flex-shrink: 0;
+}
+
+.vl-loom-doc-catalog-page .vl-capsule-search {
+  width: clamp(108px, 22cqi, 190px);
+}
+
 .vl-loom-doc-table {
   display: flex;
   flex-direction: column;
-  min-width: 580px;
+  min-width: 0;
 }
 
 .vl-loom-doc-columns,
 .vl-loom-doc-row {
   display: grid;
-  grid-template-columns: minmax(220px, 2.6fr) 118px 124px 128px 82px;
-  column-gap: 14px;
+  grid-template-columns: minmax(0, 2.4fr) minmax(84px, 108px) minmax(74px, 104px) minmax(86px, 112px) 68px;
+  column-gap: clamp(8px, 1.4cqi, 14px);
   align-items: center;
   border-bottom: 0.5px solid var(--vl-border-l1);
+}
+
+@container loom-doc-catalog (max-width: 560px) {
+  .vl-loom-doc-catalog-page .vl-catalog-toolbar {
+    padding-inline: 12px;
+  }
+  .vl-loom-doc-catalog-page .vl-todo-catalog-scroll {
+    padding-inline: 12px;
+  }
+  .vl-loom-doc-columns,
+  .vl-loom-doc-row {
+    grid-template-columns: minmax(0, 2fr) minmax(78px, 100px) minmax(82px, 100px) 64px;
+    padding-inline: 6px;
+  }
+  .vl-loom-doc-col-meta,
+  .vl-loom-doc-row-meta {
+    display: none;
+  }
 }
 
 .vl-loom-doc-columns {

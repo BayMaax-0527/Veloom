@@ -157,7 +157,7 @@
 .schedule-templates { align-items: flex-start; gap: 4px; }
 .schedule-text-action { display: inline-flex; width: fit-content; align-items: center; justify-content: center; gap: 5px; padding: 3px 4px; border-radius: 5px; color: var(--vl-ink); font: inherit; font-size: 12px; }
 .schedule-text-action:hover { background: var(--vl-hover); }
-.schedule-editor-footer { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px var(--schedule-gutter) 16px; border-top: 1px solid var(--vl-border); background: var(--vl-bg); }
+.schedule-editor-footer { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px calc(var(--schedule-gutter) + 28px) 16px var(--schedule-gutter); border-top: 1px solid var(--vl-border); background: var(--vl-bg); }
 .schedule-permission-summary { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--vl-ink-2); font-size: 12px; line-height: 18px; }
 .schedule-permission-summary > button { flex: none; padding-inline: 0; font-weight: 550; }
 .schedule-permission-summary > span { min-width: 0; overflow-wrap: anywhere; }
@@ -183,12 +183,21 @@
 .schedule-page .sched-ext-tag { min-width: 0; }
 .schedule-page .sched-ext-tag > button { flex: none; }
 
-@container schedule-list (max-width: 660px) {
-  .schedule-toolbar { padding-inline: 16px; }
-  .schedule-toolbar .vl-catalog-actions { flex: 1 1 100%; margin-inline-start: 0; }
-  .schedule-toolbar .vl-capsule-search { flex: 1 1 120px; width: auto; }
+@container schedule-list (max-width: 680px) {
+  .schedule-toolbar { padding-inline: 14px; gap: 6px; }
+  .schedule-toolbar .vl-catalog-start,
+  .schedule-toolbar .vl-catalog-actions { gap: 6px; }
+  .schedule-toolbar .vl-capsule-identity { padding-inline: 10px; }
+  .schedule-toolbar .vl-capsule-tab { padding: 0 8px; font-size: 12.5px; }
+  .schedule-toolbar .vl-capsule-search { width: clamp(96px, 20cqi, 146px); padding: 0 9px; }
+  .schedule-toolbar .vl-capsule-primary { padding-inline: 11px; }
   .schedule-rows { padding-inline: 10px; }
   .schedule-row-actions { gap: 0; padding-right: 4px; }
+}
+
+@container schedule-list (max-width: 530px) {
+  .schedule-toolbar .vl-catalog-actions { flex: 1 1 100%; margin-inline-start: 0; }
+  .schedule-toolbar .vl-capsule-search { flex: 1 1 120px; width: auto; }
 }
 
 @container schedule-list (max-width: 420px) {
