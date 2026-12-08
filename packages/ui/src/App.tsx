@@ -15,6 +15,7 @@ import { AuthAlertPill } from "./components/AuthAlertPill.js";
 import { Composer } from "./components/Composer.js";
 import { LoomSidebarV2, LoomWorkbenchV2View } from "./components/LoomWorkbenchV2View.js";
 import { PluginsSidebar } from "./components/PluginsSidebar.js";
+import { collectDirectorySkills } from "./components/PluginsSkillsDirectory.js";
 import { SchedulesSidebar } from "./components/SchedulesSidebar.js";
 import { SchedulesView } from "./components/SchedulesView.js";
 import { SpaceSidebar } from "./components/SpaceSidebar.js";
@@ -508,7 +509,7 @@ export function App() {
               view.kind === "marketplace" && !view.category ? nav.openPluginHome() : nav.openPluginView(view)
             }
             installedEntries={ext.installedPluginEntries}
-            skillsCount={ext.skills.length}
+            skillsCount={collectDirectorySkills(ext.skills, ext.installedPluginEntries).all.length}
             activeProviderId={currentProviderId}
             activeEngineLabel={activeEngineLabel}
             engineFilterOnlyCurrent={ext.engineFilterOnlyCurrent}

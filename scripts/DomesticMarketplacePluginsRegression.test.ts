@@ -11,6 +11,7 @@ import {
   aggregateMarketplaceCatalog,
   decorateInstalledStatus,
 } from "../apps/desktop/src/PluginMarketplace.js";
+import { collectDirectorySkills, formatSkillTitle } from "../packages/ui/src/components/PluginsSkillsDirectory.js";
 
 function createMockCodec(): SecretCodec {
   return {
@@ -251,4 +252,63 @@ test("all 19 curated domestic official plugins stay in existing categories, rank
   assert.equal(feishuCard?.installed, true);
   assert.equal(feishuCard?.installedPluginId, "veloom.connector.feishu");
   assert.equal(wecomCard?.installed, false);
+});
+
+test("skills directory groups personal/project/plugin skills cleanly, prioritizes user skills in Installed preview, and formats titles", () => {
+  assert.equal(formatSkillTitle("agent-reach"), "Agent Reach");
+  assert.equal(formatSkillTitle("debug-optimize-lcp"), "Debug Optimize LCP");
+  assert.equal(formatSkillTitle("钉钉技能"), "钉钉技能");
+
+  const dir = collectDirectorySkills(
+    [
+      { name: "dingtalk-aisearch", description: "AI 搜索", path: "/u/.agents/skills/dingtalk-aisearch/SKILL.md", scope: "global" },
+      { name: "agent-reach", description: "Web retrieval", path: "/u/.agents/skills/agent-reach/SKILL.md", scope: "global" },
+      { name: "repo-deploy", description: "Project deploy", path: "/proj/.agents/skills/repo-deploy/SKILL.md", scope: "project" },
+    ],
+    [
+      {
+        key: "ext:chrome",
+        name: "chrome-devtools",
+        displayName: "Chrome DevTools",
+        shortDescription: "DevTools",
+        category: "开发与代码",
+        sourceName: "Antigravity",
+        sourceKind: "antigravity",
+        engineScope: "antigravity",
+        capabilities: ["skill"],
+        enabled: true,
+        authState: "ready",
+        skills: [
+          { name: "a11y-debugging", description: "A11y checks", path: "/g/chrome/a11y/SKILL.md" },
+          { name: "a11y-debugging", description: "Duplicate", path: "/g/chrome/a11y/SKILL.md" },
+        ],
+      },
+      {
+        key: "ext:disabled",
+        name: "disabled-plugin",
+        displayName: "Disabled",
+        shortDescription: "Disabled",
+        category: "其他工具",
+        sourceName: "Antigravity",
+        sourceKind: "antigravity",
+        engineScope: "antigravity",
+        capabilities: ["skill"],
+        enabled: false,
+        authState: "disabled",
+        skills: [{ name: "should-skip", description: "Hidden", path: "/g/disabled/SKILL.md" }],
+      },
+    ]
+  );
+
+  assert.deepEqual(dir.personal.map((s) => s.displayName), ["Agent Reach", "Dingtalk Aisearch"]);
+  assert.deepEqual(dir.project.map((s) => s.displayName), ["Repo Deploy"]);
+  assert.deepEqual(dir.plugin.map((s) => s.displayName), ["A11Y Debugging"]);
+  assert.equal(dir.all.length, 4);
+  // Personal & project skills appear before plugin skills in the unified Installed list
+  assert.deepEqual(dir.all.map((s) => s.displayName), [
+    "Agent Reach",
+    "Dingtalk Aisearch",
+    "Repo Deploy",
+    "A11Y Debugging",
+  ]);
 });

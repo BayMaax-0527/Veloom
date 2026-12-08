@@ -25,7 +25,8 @@ import {
   probeInstalledPluginAuth,
   type ActivePluginDetail,
 } from "./PluginsWorkbenchHelpers.js";
-import { PluginsSkillsDirectory, PluginsWorkbenchCatalog } from "./PluginsWorkbenchCatalog.js";
+import { PluginsSkillsDirectory } from "./PluginsSkillsDirectory.js";
+import { PluginsWorkbenchCatalog } from "./PluginsWorkbenchCatalog.js";
 import { PluginsWorkbenchDetail } from "./PluginsWorkbenchDetail.js";
 import { PluginsWorkbenchDialogs } from "./PluginsWorkbenchDialogs.js";
 import "./PluginWorkbench.css";
@@ -711,6 +712,8 @@ export function PluginsWorkbenchView({
       {activeView.kind === "skills" && (
         <PluginsSkillsDirectory
           skills={skills}
+          installedEntries={installedEntries}
+          hasProject={Boolean(project)}
           skillSearch={skillSearch}
           onSkillSearchChange={setSkillSearch}
           busyKeys={busyKeys}

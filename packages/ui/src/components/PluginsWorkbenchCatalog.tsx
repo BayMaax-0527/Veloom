@@ -1,11 +1,10 @@
-import React, { useMemo } from "react";
+import React from "react";
 import {
   AlertCircle,
   ArrowLeft,
   Blocks,
   ChevronDown,
   ChevronRight,
-  FolderOpen,
   FolderPlus,
   Globe,
   Loader2,
@@ -16,7 +15,6 @@ import {
   Search,
   Settings2,
   SlidersHorizontal,
-  Sparkles,
   Terminal,
   X,
 } from "lucide-react";
@@ -25,7 +23,6 @@ import type {
   MarketplacePluginItem,
   MarketplaceSourceStatus,
   ProviderId,
-  SkillInfo,
 } from "../../../shared/src/Types.js";
 import {
   engineScopeLabel,
@@ -556,137 +553,6 @@ export function PluginsWorkbenchCatalog({
               </div>
             )}
           </>
-        )}
-      </div>
-    </>
-  );
-}
-
-export interface PluginsSkillsDirectoryProps {
-  skills: SkillInfo[];
-  skillSearch: string;
-  onSkillSearchChange: (value: string) => void;
-  busyKeys: ReadonlySet<string>;
-  runAction: (key: string, action: () => Promise<void>) => Promise<void>;
-  onReloadExtensions: () => Promise<void>;
-  showNotice: (text: string, kind?: "info" | "error") => void;
-}
-
-export function PluginsSkillsDirectory({
-  skills,
-  skillSearch,
-  onSkillSearchChange,
-  busyKeys,
-  runAction,
-  onReloadExtensions,
-  showNotice,
-}: PluginsSkillsDirectoryProps) {
-  const groupedSkills = useMemo(() => {
-    const q = skillSearch.trim().toLowerCase();
-    const list = skills.filter(
-      (s) => !q || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q)
-    );
-    return [
-      { title: "插件内置技能", items: list.filter((s) => s.scope === "plugin") },
-      { title: "本机全局技能（~/.agents/skills）", items: list.filter((s) => s.scope === "global") },
-      { title: "当前项目技能（.agents/skills）", items: list.filter((s) => s.scope === "project") },
-    ].filter((g) => g.items.length > 0);
-  }, [skills, skillSearch]);
-
-  return (
-    <>
-      <div className="vl-catalog-toolbar" role="toolbar" aria-label="技能目录">
-        <div className="vl-catalog-start">
-          <h1 tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
-            <Sparkles size={15} />
-            <span className="vl-capsule-title">技能</span>
-            <span className="vl-capsule-count">{skills.length} 项</span>
-          </h1>
-        </div>
-        <div className="vl-catalog-actions">
-          <div className="vl-capsule-search">
-            <Search size={15} className="vl-capsule-search-icon" />
-            <input
-              type="text"
-              value={skillSearch}
-              onChange={(e) => onSkillSearchChange(e.target.value)}
-              aria-label="搜索技能"
-              placeholder="搜索技能"
-            />
-            {skillSearch && (
-              <button
-                type="button"
-                className="vl-capsule-search-clear"
-                title="清除技能搜索"
-                aria-label="清除技能搜索"
-                onClick={() => onSkillSearchChange("")}
-              >
-                <X size={13} />
-              </button>
-            )}
-          </div>
-          <button
-            type="button"
-            className="vl-capsule-pill vl-capsule-primary"
-            disabled={busyKeys.has("import-skill")}
-            onClick={() =>
-              void runAction("import-skill", async () => {
-                const res = await window.veloom.extensions.importSkillFolder();
-                if (res.ok) {
-                  await onReloadExtensions();
-                  showNotice("已导入本地技能目录。");
-                } else if (res.error) {
-                  showNotice(res.error, "error");
-                }
-              })
-            }
-          >
-            <FolderPlus size={15} />
-            <span>导入技能</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="vl-plugins-container">
-        {groupedSkills.length === 0 ? (
-          <div className="vl-mp-empty">
-            <Sparkles size={22} />
-            <span>{skillSearch ? "未匹配到相关技能" : "尚未发现任何本地或插件技能"}</span>
-          </div>
-        ) : (
-          <div className="vl-mp-sections">
-            {groupedSkills.map((group) => (
-              <section className="vl-mp-section" key={group.title}>
-                <h2 className="vl-mp-section-title">
-                  <span>{group.title}</span>
-                  <span className="vl-mp-section-count">{group.items.length}</span>
-                </h2>
-                <div className="vl-detail-skills-list">
-                  {group.items.map((skill) => (
-                    <div className="vl-detail-skill-row" key={skill.path}>
-                      <span className="vl-skill-cube-badge">
-                        <Sparkles size={13} />
-                      </span>
-                      <div className="vl-detail-skill-body">
-                        <div className="vl-detail-skill-name">{skill.name}</div>
-                        <div className="vl-detail-skill-desc">
-                          {skill.description || "标准 SKILL.md 能力规范"}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="vl-mp-card-icon-btn"
-                        title="在 Finder 中显示 SKILL.md"
-                        onClick={() => void window.veloom.extensions.revealExtensionPath(skill.path)}
-                      >
-                        <FolderOpen size={14} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            ))}
-          </div>
         )}
       </div>
     </>
