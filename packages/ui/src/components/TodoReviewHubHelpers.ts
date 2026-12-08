@@ -9,6 +9,77 @@ import type {
 
 export type TodoFilterTab = "open" | "snoozed" | "closed" | "all";
 
+export type TodoSidebarCategory = "open" | "work" | "personal" | "snoozed" | "closed";
+
+export const TODO_CATEGORY_LABEL: Record<TodoSidebarCategory, string> = {
+  open: "待处理",
+  work: "工作事项",
+  personal: "个人事务",
+  snoozed: "已延后",
+  closed: "已闭环",
+};
+
+export interface TodoCategoryCounts {
+  open: number;
+  work: number;
+  personal: number;
+  snoozed: number;
+  closed: number;
+}
+
+export function computeTodoCategoryCounts(
+  actions: LoomActionItem[],
+  nowMs = Date.now()
+): TodoCategoryCounts {
+  let open = 0;
+  let work = 0;
+  let personal = 0;
+  let snoozed = 0;
+  let closed = 0;
+  for (const item of actions) {
+    if (item.status === "deleted") continue;
+    if (isOpenStatus(item.status)) {
+      if (isActionSnoozed(item, nowMs)) {
+        snoozed += 1;
+      } else {
+        open += 1;
+        if (item.domainScope === "personal") personal += 1;
+        else work += 1;
+      }
+    } else {
+      closed += 1;
+    }
+  }
+  return { open, work, personal, snoozed, closed };
+}
+
+export function filterTodosByCategory(
+  actions: LoomActionItem[],
+  category: TodoSidebarCategory,
+  searchQuery: string,
+  nowMs = Date.now()
+): LoomActionItem[] {
+  const q = searchQuery.trim().toLowerCase();
+  return actions.filter((item) => {
+    if (item.status === "deleted") return false;
+    const open = isOpenStatus(item.status);
+    const snoozed = isActionSnoozed(item, nowMs);
+    const isPersonal = item.domainScope === "personal";
+    if (category === "open" && (!open || snoozed)) return false;
+    if (category === "work" && (!open || snoozed || isPersonal)) return false;
+    if (category === "personal" && (!open || snoozed || !isPersonal)) return false;
+    if (category === "snoozed" && (!open || !snoozed)) return false;
+    if (category === "closed" && open) return false;
+    if (!q) return true;
+    return (
+      item.title.toLowerCase().includes(q) ||
+      item.shortLabel.toLowerCase().includes(q) ||
+      (item.reasoningView.goal ?? "").toLowerCase().includes(q) ||
+      (item.reasoningView.origin ?? "").toLowerCase().includes(q)
+    );
+  });
+}
+
 export const OPEN_STATUSES = new Set<LoomActionStatus>([
   "pending",
   "draft_saved",

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Compass, Sparkles } from "lucide-react";
+import { ArrowLeft, Plus } from "lucide-react";
 import { canDispatchMail, isNativeMailPreview, type MailAccountConfig } from "../../../shared/src/OfficeConnectorTypes.js";
 import {
   GLOBAL_LOOM_ID,
@@ -12,6 +12,7 @@ import {
   type ProviderId,
   type ProviderInfo,
 } from "../../../shared/src/Types.js";
+import { TodoCatalogList } from "./TodoCatalogList.js";
 import { TodoDetailToolbar } from "./TodoDetailToolbar.js";
 import { TodoReviewHubDraftCard } from "./TodoReviewHubDraftCard.js";
 import {
@@ -22,19 +23,19 @@ import {
   isActionSnoozed,
   isOpenStatus,
   isUserOrigin,
+  type TodoSidebarCategory,
 } from "./TodoReviewHubHelpers.js";
 import {
   TodoActionBriefAndAlerts,
   TodoDecisionCard,
   TodoInlineActionPrompts,
   TodoManualCreateStage,
-  TodoNoActionEmptyState,
   type TodoNoticeState,
 } from "./TodoReviewHubPanels.js";
 import { TodoReviewHubPlanCard } from "./TodoReviewHubPlanCard.js";
 import { TodoUserDetailEditor } from "./TodoUserDetailEditor.js";
 
-export type { TodoFilterTab } from "./TodoReviewHubHelpers.js";
+export type { TodoFilterTab, TodoSidebarCategory } from "./TodoReviewHubHelpers.js";
 export { TodoSidebar, type TodoDomainFilter, type TodoSidebarProps } from "./TodoSidebar.js";
 
 const TODO_WORKFLOW_LABELS = {
@@ -54,18 +55,24 @@ const TODO_WORKFLOW_LABELS = {
 
 export interface TodoReviewHubViewProps {
   project: ProjectRecord | null;
+  actions: LoomActionItem[];
   action: LoomActionItem | null;
-  openCount?: number;
-  activeDomainFilter?: "all" | LoomDomainScope;
+  activeCategory: TodoSidebarCategory;
+  searchQuery: string;
+  createSignal?: number;
+  loading?: boolean;
   providers: ProviderInfo[];
   defaultProviderId: ProviderId | null;
   runningCycle: boolean;
   cycleFeedback?: { tone: "info" | "error"; text: string } | null;
   onClearCycleFeedback?: () => void;
+  onClearSearch: () => void;
+  onBackToList: () => void;
+  onCreatingChange?: (creating: boolean) => void;
   onPickProject: () => void;
   onRefresh: () => Promise<void>;
   onRunFastCycle: () => Promise<void>;
-  onSelectAction?: (actionId: string) => void;
+  onSelectAction: (actionId: string) => void;
   onTodoCreated?: (action: LoomActionItem) => void;
   onInspectStarMap: (actionId: string) => void;
   onOpenLoomDoc: (docId: string, anchorId?: string | null) => void;
@@ -80,14 +87,20 @@ export interface TodoReviewHubViewProps {
 
 export function TodoReviewHubView({
   project,
+  actions,
   action,
-  openCount = 0,
-  activeDomainFilter = "all",
+  activeCategory,
+  searchQuery,
+  createSignal = 0,
+  loading = false,
   providers,
   defaultProviderId,
   runningCycle,
   cycleFeedback,
   onClearCycleFeedback,
+  onClearSearch,
+  onBackToList,
+  onCreatingChange,
   onPickProject: _onPickProject,
   onRefresh,
   onRunFastCycle,
@@ -241,35 +254,40 @@ export function TodoReviewHubView({
     setNotice(null);
   }, [action?.actionId]);
 
+  useEffect(() => {
+    if (createSignal > 0) setCreatingTodo(true);
+  }, [createSignal]);
+
+  useEffect(() => {
+    setCreatingTodo(false);
+  }, [activeCategory, searchQuery]);
+
+  useEffect(() => {
+    onCreatingChange?.(creatingTodo);
+  }, [creatingTodo, onCreatingChange]);
+
   const targetProjectId = project?.id ?? GLOBAL_LOOM_ID;
   const defaultCreateDomain: LoomDomainScope =
-    activeDomainFilter === "personal" ? "personal" : "work";
+    activeCategory === "personal" ? "personal" : "work";
 
   if (creatingTodo) {
     return (
       <div className="lv2-page">
         <div className="vl-catalog-toolbar" role="toolbar" aria-label="新建待办">
           <div className="vl-catalog-start">
-            <div className="vl-capsule-pill vl-capsule-identity">
-              <CheckCircle2 size={15} />
-              <span className="vl-capsule-title">决策待办</span>
-              <span className="vl-capsule-count">{openCount} 项待处理</span>
-            </div>
-          </div>
-          <div className="vl-catalog-actions">
-            <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onOpenLoomPanorama}>
-              <Compass size={15} />
-              <span>前往脉络</span>
-            </button>
             <button
               type="button"
-              className="vl-capsule-pill vl-capsule-neutral"
-              disabled={runningCycle}
-              onClick={() => void onRunFastCycle()}
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              title="返回待办列表"
+              aria-label="返回待办列表"
+              onClick={() => setCreatingTodo(false)}
             >
-              <Sparkles size={15} />
-              <span>{runningCycle ? "正在检查更新…" : "立即检查更新"}</span>
+              <ArrowLeft size={15} />
             </button>
+            <div className="vl-capsule-pill vl-capsule-identity">
+              <Plus size={15} />
+              <span className="vl-capsule-title">新建待办</span>
+            </div>
           </div>
         </div>
         <TodoManualCreateStage
@@ -278,7 +296,7 @@ export function TodoReviewHubView({
           onCreated={(created) => {
             setCreatingTodo(false);
             onTodoCreated?.(created);
-            onSelectAction?.(created.actionId);
+            setNotice({ text: `已创建待办「${created.shortLabel || created.title}」。` });
             void onRefresh();
           }}
         />
@@ -288,14 +306,33 @@ export function TodoReviewHubView({
 
   if (!action) {
     return (
-      <TodoNoActionEmptyState
-        openCount={openCount}
+      <TodoCatalogList
+        actions={actions}
+        activeCategory={activeCategory}
+        searchQuery={searchQuery}
+        loading={loading}
         runningCycle={runningCycle}
         cycleFeedback={cycleFeedback}
+        noticeText={notice?.text ?? null}
         onClearCycleFeedback={onClearCycleFeedback}
+        onClearNotice={() => setNotice(null)}
+        onClearSearch={onClearSearch}
+        onSelectAction={onSelectAction}
+        onStartCreate={() => setCreatingTodo(true)}
+        onRefresh={() => void onRefresh()}
         onRunFastCycle={onRunFastCycle}
         onOpenLoomPanorama={onOpenLoomPanorama}
-        onStartCreate={() => setCreatingTodo(true)}
+        onCompleteTodo={async (item) => {
+          await window.veloom.loom2.completeActionManually(targetProjectId, item.actionId, undefined);
+          await onRefresh();
+          setNotice({ text: `已完成「${item.shortLabel || item.title}」。` });
+        }}
+        onDeleteTodo={async (item) => {
+          await window.veloom.loom2.deleteAction(targetProjectId, item.actionId);
+          await onRefresh();
+          setNotice({ text: `已删除「${item.shortLabel || item.title}」。` });
+        }}
+        onDelegateTodoToQuickAi={onDelegateTodoToQuickAi}
       />
     );
   }
@@ -701,7 +738,7 @@ export function TodoReviewHubView({
         onSnooze={handleSnooze}
         onDelegateToQuickAi={onDelegateTodoToQuickAi ? handleDelegateWithLatestContext : undefined}
         onInspectStarMap={() => onInspectStarMap(action.actionId)}
-        onStartCreate={() => setCreatingTodo(true)}
+        onBackToList={onBackToList}
         onToggleDelete={() => {
           setDeleteConfirmOpen((v) => !v);
           setDismissOpen(false);

@@ -10,7 +10,7 @@ import {
 import { confirmAction } from "../components/ConfirmDialog.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
 import type { MarkdownEditorMode } from "../components/MarkdownEditor.js";
-import type { TodoDomainFilter, TodoFilterTab } from "../components/TodoReviewHubView.js";
+import type { TodoDomainFilter, TodoFilterTab, TodoSidebarCategory } from "../components/TodoReviewHubView.js";
 import { LOOM_OVERVIEW_PATH, type AppNavTab } from "./AppTypes.js";
 
 export interface UseLoomStateParams {
@@ -50,6 +50,9 @@ export function useLoomState(params: UseLoomStateParams) {
   const [loom2RefreshSignal, setLoom2RefreshSignal] = useState(0);
   const [todoFilter, setTodoFilter] = useState<TodoFilterTab>("open");
   const [todoDomainFilter, setTodoDomainFilter] = useState<TodoDomainFilter>("all");
+  const [todoCategory, setTodoCategory] = useState<TodoSidebarCategory>("open");
+  const [todoSearchQuery, setTodoSearchQuery] = useState("");
+  const [todoCreateSignal, setTodoCreateSignal] = useState(0);
   const [selectedTodoActionId, setSelectedTodoActionId] = useState<string | null>(null);
   const [loomSubView, setLoomSubView] = useState<LoomSubView>("graph");
   const [loomStarMapMode, setLoomStarMapMode] = useState<"panorama" | "focus">("panorama");
@@ -87,20 +90,9 @@ export function useLoomState(params: UseLoomStateParams) {
         setLoom2Snapshot(snap);
         const nonDeleted = actions.filter((a) => a.status !== "deleted");
         setLoom2Actions(nonDeleted);
-        setSelectedTodoActionId((prev) => {
-          if (prev && nonDeleted.some((a) => a.actionId === prev)) return prev;
-          const firstOpen = nonDeleted.find(
-            (a) =>
-              a.status === "pending" ||
-              a.status === "draft_saved" ||
-              a.status === "plan_saved" ||
-              a.status === "executing" ||
-              a.status === "awaiting_review" ||
-              a.status === "unknown" ||
-              a.status === "issued"
-          );
-          return firstOpen?.actionId ?? nonDeleted[0]?.actionId ?? null;
-        });
+        setSelectedTodoActionId((prev) =>
+          prev && nonDeleted.some((a) => a.actionId === prev) ? prev : null
+        );
       } catch {
         // Keep previous snapshot silently on transient refresh failure
       } finally {
@@ -430,6 +422,12 @@ export function useLoomState(params: UseLoomStateParams) {
     setTodoFilter,
     todoDomainFilter,
     setTodoDomainFilter,
+    todoCategory,
+    setTodoCategory,
+    todoSearchQuery,
+    setTodoSearchQuery,
+    todoCreateSignal,
+    setTodoCreateSignal,
     selectedTodoActionId,
     setSelectedTodoActionId,
     selectedTodoAction,

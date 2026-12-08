@@ -2,13 +2,10 @@ import React, { useState } from "react";
 import {
   AlertTriangle,
   Check,
-  CheckCircle2,
-  Compass,
   FilePenLine,
   FolderOpen,
   Plus,
   ShieldAlert,
-  Sparkles,
   X,
 } from "lucide-react";
 import type {
@@ -44,20 +41,6 @@ export function TodoNoProjectEmptyState({ onPickProject }: { onPickProject: () =
         </button>
       </div>
     </div>
-  );
-}
-
-function TodoChecklistMark() {
-  return (
-    <span className="lv2-empty-constellation" aria-hidden="true">
-      <svg viewBox="0 0 64 64" width="52" height="52" fill="none">
-        <rect x="14" y="13" width="36" height="38" rx="9" stroke="currentColor" strokeOpacity="0.24" strokeWidth="1.5" />
-        <path d="M23 26.5L26 29.5L31.5 23.5" stroke="var(--vl-accent-blue)" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M35.5 26.5H42.5" stroke="currentColor" strokeOpacity="0.52" strokeWidth="2" strokeLinecap="round" />
-        <circle cx="26.5" cy="37.5" r="2.5" stroke="currentColor" strokeOpacity="0.32" strokeWidth="1.5" />
-        <path d="M35.5 37.5H42.5" stroke="currentColor" strokeOpacity="0.28" strokeWidth="2" strokeLinecap="round" />
-      </svg>
-    </span>
   );
 }
 
@@ -235,90 +218,6 @@ export function TodoManualCreateStage({
             </button>
           </div>
         </form>
-      </div>
-    </div>
-  );
-}
-
-export function TodoNoActionEmptyState({
-  openCount,
-  runningCycle,
-  cycleFeedback,
-  onClearCycleFeedback,
-  onRunFastCycle,
-  onOpenLoomPanorama,
-  onStartCreate,
-}: {
-  openCount: number;
-  runningCycle: boolean;
-  cycleFeedback?: { tone: "info" | "error"; text: string } | null;
-  onClearCycleFeedback?: () => void;
-  onRunFastCycle: () => Promise<void>;
-  onOpenLoomPanorama: () => void;
-  onStartCreate: () => void;
-}) {
-  return (
-    <div className="lv2-page">
-      <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办工作台">
-        <div className="vl-catalog-start">
-          <div className="vl-capsule-pill vl-capsule-identity">
-            <CheckCircle2 size={15} />
-            <span className="vl-capsule-title">决策待办</span>
-            <span className="vl-capsule-count">{openCount} 项待处理</span>
-          </div>
-        </div>
-        <div className="vl-catalog-actions">
-          <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onStartCreate}>
-            <Plus size={15} />
-            <span>新建待办</span>
-          </button>
-          <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onOpenLoomPanorama}>
-            <Compass size={15} />
-            <span>前往脉络</span>
-          </button>
-          <button
-            type="button"
-            className="vl-capsule-pill vl-capsule-primary"
-            disabled={runningCycle}
-            onClick={() => void onRunFastCycle()}
-          >
-            <Sparkles size={15} />
-            <span>{runningCycle ? "正在检查更新…" : "立即检查更新"}</span>
-          </button>
-        </div>
-      </div>
-      {cycleFeedback && (
-        <div style={{ padding: "2px 18px 8px", flexShrink: 0 }}>
-          <div className={cycleFeedback.tone === "error" ? "lv2-callout danger" : "lv2-toast"} role="status">
-            <div className="lv2-callout-body">{cycleFeedback.text}</div>
-            {onClearCycleFeedback && (
-              <button type="button" className="lv2-btn sm subtle" onClick={onClearCycleFeedback}>
-                知道了
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-      <div className="lv2-todo-stage-wrap">
-        <div className="lv2-todo-stage-frame">
-          <div className="lv2-empty-stage">
-            <TodoChecklistMark />
-            <h3>当前没有待处理事项</h3>
-            <p>
-              对话结束或定时整理后，需要你拍板、确认发送或跟进的事项会自动汇总到这里；也可以随时手动记录一条待办。
-            </p>
-            <div className="lv2-empty-actions">
-              <button
-                type="button"
-                className="vl-capsule-pill vl-capsule-neutral"
-                onClick={onStartCreate}
-              >
-                <Plus size={14} />
-                <span>手动新建待办</span>
-              </button>
-            </div>
-          </div>
-        </div>
       </div>
     </div>
   );

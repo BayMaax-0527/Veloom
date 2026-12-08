@@ -44,6 +44,235 @@
   color: var(--vl-muted);
 }
 
+/* Space-aligned Todo Left Sidebar Controls */
+.vl-todo-side-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 0 8px;
+}
+
+.vl-todo-side-search {
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 9px;
+}
+
+.vl-todo-side-clear {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--vl-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.vl-todo-side-clear:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+.vl-todo-side-new {
+  font-weight: 500;
+}
+
+.vl-todo-side-new.is-active {
+  background: var(--vl-nav-active);
+  color: var(--vl-ink);
+}
+
+/* Right-pane Space-aligned Todo Catalog List */
+.vl-todo-catalog-banners {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 20px 8px;
+}
+
+.vl-todo-catalog-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 20px 28px;
+}
+
+.vl-todo-table {
+  display: flex;
+  flex-direction: column;
+  min-width: 580px;
+}
+
+.vl-todo-table-columns,
+.vl-todo-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 2.5fr) 112px 72px minmax(126px, 1fr) 82px;
+  column-gap: 14px;
+  align-items: center;
+  border-bottom: 0.5px solid var(--vl-border-l1);
+}
+
+.vl-todo-table-columns {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 10px 12px;
+  background: var(--vl-layer-1);
+  color: var(--vl-ink-2);
+  font-size: 12px;
+  line-height: 18px;
+  border-start-start-radius: var(--vl-radius-md);
+  border-start-end-radius: var(--vl-radius-md);
+}
+
+.vl-todo-row {
+  min-height: 58px;
+  padding: 6px 12px;
+  background: transparent;
+  transition: background 100ms ease;
+}
+
+.vl-todo-row:hover {
+  background: var(--vl-hover);
+}
+
+.vl-todo-row.is-closed {
+  opacity: 0.68;
+}
+
+.vl-todo-row-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.vl-todo-row-check {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1.5px solid var(--vl-border-strong);
+  background: transparent;
+  color: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.vl-todo-row-check:hover:not(:disabled) {
+  border-color: var(--vl-accent-blue);
+  background: var(--vl-accent-blue-soft);
+  color: var(--vl-accent-blue);
+}
+
+.vl-todo-row-glyph {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--vl-icon);
+  flex-shrink: 0;
+}
+
+.vl-todo-row-glyph.is-closed {
+  color: var(--vl-success-ink);
+}
+
+.vl-todo-row-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vl-todo-row-title {
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--vl-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-todo-row.is-closed .vl-todo-row-title {
+  text-decoration: line-through;
+  color: var(--vl-muted);
+}
+
+.vl-todo-row-summary {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--vl-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-todo-row-cell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.vl-todo-row-time {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--vl-ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vl-todo-row-time.is-muted {
+  color: var(--vl-muted);
+}
+
+.vl-todo-row-time.is-blue {
+  color: var(--vl-accent-blue);
+  font-weight: 500;
+}
+
+.vl-todo-row-time.is-success {
+  color: var(--vl-success-ink);
+  font-weight: 500;
+}
+
+.vl-todo-row-time.is-warn {
+  color: var(--vl-warn-label);
+}
+
+.vl-todo-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  opacity: 0.72;
+  transition: opacity 120ms ease;
+}
+
+.vl-todo-row:hover .vl-todo-row-actions,
+.vl-todo-row:focus-within .vl-todo-row-actions {
+  opacity: 1;
+}
+
+.vl-todo-row-delete:hover:not(:disabled) {
+  color: var(--vl-danger, #dc2626);
+}
+
 /* Framed Todo Main Stage (Empty & Create states harmonized with framed Star Map stage) */
 .lv2-todo-stage-wrap {
   flex: 1;

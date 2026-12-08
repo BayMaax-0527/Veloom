@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  ArrowLeft,
   Check,
   ChevronDown,
   Clock,
   Compass,
   EyeOff,
   MoreHorizontal,
-  Plus,
   Save,
   Sparkles,
   Trash2,
@@ -37,7 +37,7 @@ export interface TodoDetailToolbarProps {
   onSnooze: (preset: "tomorrow_morning" | "next_monday" | "clear") => void;
   onDelegateToQuickAi?: () => void;
   onInspectStarMap: () => void;
-  onStartCreate: () => void;
+  onBackToList: () => void;
   onToggleDelete: () => void;
   onToggleDismiss: () => void;
   onToggleReject: () => void;
@@ -60,7 +60,7 @@ export function TodoDetailToolbar({
   onSnooze,
   onDelegateToQuickAi,
   onInspectStarMap,
-  onStartCreate,
+  onBackToList,
   onToggleDelete,
   onToggleDismiss,
   onToggleReject,
@@ -102,6 +102,15 @@ export function TodoDetailToolbar({
   return (
     <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办操作">
       <div className="vl-catalog-start">
+        <button
+          type="button"
+          className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+          title="返回待办列表"
+          aria-label="返回待办列表"
+          onClick={onBackToList}
+        >
+          <ArrowLeft size={15} />
+        </button>
         <div className="vl-capsule-pill vl-capsule-identity vl-todo-detail-identity">
           {isUserCreated ? (
             <User size={13} className="vl-todo-origin-icon is-user" aria-hidden="true" />
@@ -246,15 +255,6 @@ export function TodoDetailToolbar({
             <span>查看来龙去脉</span>
           </button>
         )}
-        <button
-          type="button"
-          className="vl-capsule-pill vl-capsule-neutral"
-          title="新建手动待办"
-          onClick={onStartCreate}
-        >
-          <Plus size={15} />
-          <span>新建</span>
-        </button>
         {isUserCreated ? (
           <button
             type="button"

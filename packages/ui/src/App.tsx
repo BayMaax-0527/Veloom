@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Blocks,
   CheckSquare,
@@ -36,6 +36,8 @@ type NavTab = "chat" | "todo" | "space" | "loom" | "schedules" | "plugins";
 
 export function App() {
   const app = useAppState();
+  const [todoCreating, setTodoCreating] = useState(false);
+
   const navTab: NavTab = app.navTab;
   const {
     prefs,
@@ -147,7 +149,7 @@ export function App() {
     return window.veloom.loom2.onTrayNavigate((payload) => {
       if (payload.tab === "todo") {
         if (payload.actionId) {
-          loom.setTodoFilter("open");
+          loom.setTodoCategory("open");
           loom.setSelectedTodoActionId(payload.actionId);
         }
         nav.setNavTab("todo");
@@ -158,7 +160,7 @@ export function App() {
         nav.setNavTab("chat");
       }
     });
-  }, [loom.handleRunLoom2FastCycle, loom.setSelectedTodoActionId, loom.setTodoFilter, nav.setNavTab]);
+  }, [loom.handleRunLoom2FastCycle, loom.setSelectedTodoActionId, loom.setTodoCategory, nav.setNavTab]);
 
   function openTodoInQuickAi(action: LoomActionItem) {
     const ctx = buildTodoQuickContext(action);
@@ -459,14 +461,25 @@ export function App() {
           <TodoSidebar
             project={activeProject}
             actions={loom.loom2Actions}
-            selectedActionId={loom.selectedTodoActionId}
-            filter={loom.todoFilter}
-            domainFilter={loom.todoDomainFilter}
-            loading={loom.loom2Loading}
-            onFilterChange={loom.setTodoFilter}
-            onDomainFilterChange={loom.setTodoDomainFilter}
-            onSelectAction={loom.setSelectedTodoActionId}
-            onRefresh={() => void loom.refreshLoom2State()}
+            activeCategory={loom.todoCategory}
+            searchQuery={loom.todoSearchQuery}
+            isCreating={todoCreating}
+            onSelectCategory={(category) => {
+              loom.setTodoCategory(category);
+              loom.setSelectedTodoActionId(null);
+              setTodoCreating(false);
+            }}
+            onSearchQueryChange={(q) => {
+              loom.setTodoSearchQuery(q);
+              if (q.trim()) {
+                loom.setSelectedTodoActionId(null);
+                setTodoCreating(false);
+              }
+            }}
+            onNewTodo={() => {
+              loom.setSelectedTodoActionId(null);
+              loom.setTodoCreateSignal((n) => n + 1);
+            }}
           />
         ) : navTab === "space" ? (
           <SpaceSidebar
@@ -643,14 +656,20 @@ export function App() {
           {navTab === "todo" && (
             <TodoReviewHubView
               project={activeProject}
+              actions={loom.loom2Actions}
               action={loom.selectedTodoAction}
-              openCount={loom.pendingTodoCount}
-              activeDomainFilter={loom.todoDomainFilter}
+              activeCategory={loom.todoCategory}
+              searchQuery={loom.todoSearchQuery}
+              createSignal={loom.todoCreateSignal}
+              loading={loom.loom2Loading}
               providers={providers}
               defaultProviderId={prefs.preferences.defaultProviderId}
               runningCycle={loom.loom2RunningCycle}
               cycleFeedback={loom.loom2Feedback}
               onClearCycleFeedback={() => loom.setLoom2Feedback(null)}
+              onClearSearch={() => loom.setTodoSearchQuery("")}
+              onBackToList={() => loom.setSelectedTodoActionId(null)}
+              onCreatingChange={setTodoCreating}
               onPickProject={() => void actions.handlePickProject()}
               onRefresh={async () => {
                 await loom.refreshLoom2State(activeProjectId);
@@ -658,15 +677,16 @@ export function App() {
               }}
               onRunFastCycle={loom.handleRunLoom2FastCycle}
               onSelectAction={(actionId) => {
-                loom.setTodoFilter("open");
                 loom.setSelectedTodoActionId(actionId);
               }}
               onTodoCreated={(created) => {
-                if (loom.todoDomainFilter !== "all" && loom.todoDomainFilter !== created.domainScope) {
-                  loom.setTodoDomainFilter("all");
+                if (
+                  loom.todoCategory !== "open" &&
+                  loom.todoCategory !== created.domainScope
+                ) {
+                  loom.setTodoCategory("open");
                 }
-                loom.setTodoFilter("open");
-                loom.setSelectedTodoActionId(created.actionId);
+                loom.setSelectedTodoActionId(null);
               }}
               onInspectStarMap={(actionId) => {
                 loom.setLoomSubView("graph");
