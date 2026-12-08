@@ -56,6 +56,7 @@ export function QuickCaptureFloatingApp() {
   const [dragging, setDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [successNote, setSuccessNote] = useState<string | null>(null);
 
   const cardRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -181,9 +182,21 @@ export function QuickCaptureFloatingApp() {
     event.preventDefault();
     setDragging(false);
     const dropped = Array.from(event.dataTransfer.files ?? []);
-    if (dropped.length === 0) return;
-    const paths = window.veloom.quickInbox.getDroppedFilePaths(dropped);
-    appendHostFilePaths(paths);
+    const paths = dropped.length > 0 ? window.veloom.quickInbox.getDroppedFilePaths(dropped) : [];
+    const uriList = event.dataTransfer.getData("text/uri-list");
+    if (uriList) {
+      for (const line of uriList.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith("file://")) continue;
+        try {
+          const decoded = decodeURIComponent(new URL(trimmed).pathname);
+          if (decoded && !paths.includes(decoded)) paths.push(decoded);
+        } catch {
+          // ignore invalid URI
+        }
+      }
+    }
+    if (paths.length > 0) appendHostFilePaths(paths);
   }
 
   async function handlePickFiles() {
@@ -217,7 +230,11 @@ export function QuickCaptureFloatingApp() {
       setImages([]);
       setFiles([]);
       setError(null);
-      await window.veloom.quickInbox.hideWindow();
+      setSuccessNote("已按天留存本机，后台正在按脉络规则静默整理…");
+      window.setTimeout(() => {
+        setSuccessNote(null);
+        void window.veloom.quickInbox.hideWindow();
+      }, 650);
     } catch (err) {
       setError(formatIpcError(err, "收集失败，请重试"));
     } finally {
@@ -372,6 +389,11 @@ export function QuickCaptureFloatingApp() {
         {error && (
           <div className="vl-float-error" role="alert">
             {error}
+          </div>
+        )}
+        {successNote && (
+          <div className="vl-float-success" role="status">
+            {successNote}
           </div>
         )}
 

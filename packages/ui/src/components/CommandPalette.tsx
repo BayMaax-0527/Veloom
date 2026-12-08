@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   Blocks,
+  CheckSquare,
   Clock,
   FileText,
   FolderOpen,
+  Inbox,
   Layers,
   MessageSquare,
   Moon,
@@ -41,8 +43,10 @@ type PaletteEntry =
 
 function resultGroup(entry: PaletteEntry) {
   if (entry.kind === "action") return "快捷动作";
-  if (entry.item.kind === "file") return "项目文件";
-  if (entry.item.kind === "loom_note") return "脉络专题";
+  if (entry.item.kind === "todo") return "决策待办";
+  if (entry.item.kind === "file") return "工作区文件";
+  if (entry.item.kind === "loom_note") return "个人脉络";
+  if (entry.item.kind === "quick_inbox") return "快速收集";
   return "历史对话";
 }
 
@@ -124,7 +128,7 @@ export function CommandPalette({
         a.subtitle.toLowerCase().includes(q) ||
         a.keywords.toLowerCase().includes(q)
     );
-    const ordered = (["message", "session", "file", "loom_note"] as const)
+    const ordered = (["todo", "message", "session", "file", "loom_note", "quick_inbox"] as const)
       .flatMap(kind => searchItems.filter(item => item.kind === kind));
     return [
       ...ordered.map(item => ({ kind: "search" as const, id: item.id, item })),
@@ -170,7 +174,7 @@ export function CommandPalette({
             aria-activedescendant={entries.length ? "palette-result-" + activeIndex : undefined}
             ref={inputRef}
             className="cmdk-input"
-            placeholder="搜索历史对话、空间文档、脉络笔记，或执行快捷动作…"
+            placeholder="搜索待办、历史对话、工作区文档、个人脉络或执行快捷动作…"
             value={query}
             onChange={e => {
               setQuery(e.target.value);
@@ -204,7 +208,10 @@ export function CommandPalette({
           <kbd className="cmdk-kbd">Esc</kbd>
         </div>
 
-        <div className="cmdk-scope">{projectName ? "项目 · " + projectName : "所有项目的对话"}{loomName && <span>脉络 · {loomName}</span>}</div>
+        <div className="cmdk-scope">
+          {projectName ? `工作区 · ${projectName}` : "全局对话"}
+          <span>个人脉络 · 待办与文档</span>
+        </div>
         <div className="cmdk-list" role="listbox" aria-label="搜索结果" id="palette-results">
           {entries.length === 0 ? (
             <div className="cmdk-empty">{loading ? "检索中…" : "未找到匹配的对话、文档或命令"}</div>
@@ -228,7 +235,19 @@ export function CommandPalette({
                     onClick={() => runEntry(entry)}
                   >
                     <span className="cmdk-item-icon">
-                      {action ? <ActionIcon icon={action.icon} theme={theme} /> : item?.kind === "file" ? <FileText size={14} /> : item?.kind === "loom_note" ? <Layers size={14} /> : <MessageSquare size={14} />}
+                      {action ? (
+                        <ActionIcon icon={action.icon} theme={theme} />
+                      ) : item?.kind === "todo" ? (
+                        <CheckSquare size={14} />
+                      ) : item?.kind === "quick_inbox" ? (
+                        <Inbox size={14} />
+                      ) : item?.kind === "file" ? (
+                        <FileText size={14} />
+                      ) : item?.kind === "loom_note" ? (
+                        <Layers size={14} />
+                      ) : (
+                        <MessageSquare size={14} />
+                      )}
                     </span>
                     <span className="cmdk-item-texts">
                       <span className="cmdk-item-title">{action?.label ?? item?.title}</span>

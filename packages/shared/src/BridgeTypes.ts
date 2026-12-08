@@ -225,6 +225,7 @@ export interface VeloomApi {
         providerId?: ProviderId;
         modelId?: string | null;
         thoughtLevel?: string | null;
+        modeId?: string | null;
         loomReferenceEnabled?: boolean;
         linkedActionId?: string | null;
       }
@@ -362,6 +363,7 @@ export interface VeloomApi {
     exportBackup: () => Promise<{ ok: boolean; savedPath?: string; fileCount?: number; omittedCount?: number; canceled?: boolean; error?: string }>;
     restoreBackup: () => Promise<{ ok: boolean; restoredFiles?: number; canceled?: boolean; error?: string }>;
     exportDiagnostics: () => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
+    testProxy: (proxyUrl: string) => Promise<{ ok: boolean; latencyMs: number; error?: string }>;
   };
   usage: {
     getStats: (range: UsageRange, projectId?: string | null) => Promise<UsageStatsSummary>;
@@ -580,6 +582,20 @@ export interface VeloomApi {
       rootDocAnchorRefs: Array<{ docId: string; anchorId: string }>;
     }>;
     deleteAction: (projectId: string, actionId: string) => Promise<{ deleted: boolean }>;
+    createManualTodo: (input: {
+      title: string;
+      domainScope: import("./LoomTypes.js").LoomDomainScope;
+      notes?: string;
+      dueAt?: string | null;
+    }) => Promise<import("./LoomTypes.js").LoomActionItem>;
+    updateActionDomain: (
+      actionId: string,
+      domainScope: import("./LoomTypes.js").LoomDomainScope
+    ) => Promise<import("./LoomTypes.js").LoomActionItem>;
+    snoozeAction: (
+      actionId: string,
+      snoozedUntil: string | null
+    ) => Promise<import("./LoomTypes.js").LoomActionItem>;
     exportActionDeliverable: (
       projectId: string,
       input: import("./OfficeConnectorTypes.js").LoomActionDeliverableExportInput
@@ -588,6 +604,9 @@ export interface VeloomApi {
     runSlowGardenerNow: (projectId: string) => Promise<unknown>;
     migrateLegacy: (projectId: string, legacyDir: string) => Promise<unknown>;
     onUpdated: (listener: (payload: { projectId: string; reason: string }) => void) => () => void;
+    onTrayNavigate: (
+      listener: (payload: { tab: "todo" | "loom" | "chat"; actionId?: string; runCycle?: boolean }) => void
+    ) => () => void;
   };
   quickInbox: {
     openWindow: (projectId?: string | null) => Promise<{ ok: boolean }>;

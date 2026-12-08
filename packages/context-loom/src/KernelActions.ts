@@ -528,3 +528,122 @@ export function deleteAction(ctx: KernelDbContext, actionId: string): { deleted:
   });
   return { deleted: true };
 }
+
+/** Manually create a user-authored todo action card with explicit work/personal isolation & optional due date. */
+export function createManualTodo(
+  ctx: KernelDbContext,
+  input: { title: string; domainScope: LoomDomainScope; notes?: string; dueAt?: string | null }
+): LoomActionItem {
+  const title = input.title.trim();
+  if (!title) throw new Error("待办标题不能为空");
+  const domainScope: LoomDomainScope = input.domainScope === "personal" ? "personal" : "work";
+  const notes = (input.notes ?? "").trim();
+  const dueAt = input.dueAt && input.dueAt.trim() ? input.dueAt.trim() : null;
+  const now = new Date().toISOString();
+  const actionId = `act_${randomUUID().slice(0, 12)}`;
+  const selfAnchor = getSelfAnchor(ctx);
+  const ownerPrincipal = selfAnchor?.ownerPrincipal?.trim() || "owner";
+
+  const ev = recordEvidence(ctx, {
+    sourceKind: "human_edit",
+    sourceLocator: `manual:todo:${actionId}`,
+    channelId: "manual_todo",
+    isolationKey: `manual:${domainScope}`,
+    eventAt: now,
+    actorPrincipal: ownerPrincipal,
+    isOwnerAction: true,
+    excerpt: notes ? `${title}\n${notes}` : title,
+    metadata: { domainScope, manualTodo: true, dueAt },
+  }).record;
+
+  const reasoningView: LoomReasoningView = {
+    origin: "由你在待办中心或对话中手动创建",
+    goal: notes || title,
+    considerations: domainScope === "personal" ? "个人事务（与工作事项隔离）" : "工作事项（与个人事务隔离）",
+    appliedRules: [],
+    risks: [],
+    simulationCheck: "人工创建待办",
+  };
+  const shortLabel = title.length > 24 ? `${title.slice(0, 23)}…` : title;
+  const fingerprint = `manual:${actionId}`;
+
+  runImmediateTx(ctx.db, () => {
+    ctx.db
+      .prepare(
+        `INSERT INTO loom_actions (
+           project_id, action_id, action_kind, domain_scope, status, due_at, snoozed_until,
+           title, short_label, owner_principal, reasoning_view_json,
+           compiled_anchor_ids_json, compiled_inference_ids_json, compiled_rule_ids_json,
+           evidence_version_ids_json, conflict_slot_key, thread_key, fingerprint,
+           cycle_run_id, stale_needs_refresh, stale_reason, approval_hash,
+           ai_draft_text, draft_text, dispatch_preview_json, decision_options_json,
+           chosen_option_id, chosen_summary, created_at, updated_at
+         ) VALUES (?, ?, 'todo', ?, 'pending', ?, NULL, ?, ?, ?, ?, '[]', '[]', '[]', ?, NULL, NULL, ?, NULL, 0, NULL, NULL, NULL, NULL, NULL, '[]', NULL, NULL, ?, ?)`
+      )
+      .run(
+        ctx.projectId,
+        actionId,
+        domainScope,
+        dueAt,
+        title,
+        shortLabel,
+        ownerPrincipal,
+        JSON.stringify(reasoningView),
+        JSON.stringify([ev.versionId]),
+        fingerprint,
+        now,
+        now
+      );
+  });
+
+  return getAction(ctx, actionId)!;
+}
+
+/** Manually switch an action card between Work and Personal domain scope, recording a correction entry. */
+export function updateActionDomain(
+  ctx: KernelDbContext,
+  actionId: string,
+  domainScope: LoomDomainScope
+): LoomActionItem {
+  const action = getAction(ctx, actionId);
+  if (!action) throw new Error(`行动卡 ${actionId} 不存在`);
+  const nextScope: LoomDomainScope = domainScope === "personal" ? "personal" : "work";
+  if (action.domainScope === nextScope) return action;
+  const now = new Date().toISOString();
+
+  runImmediateTx(ctx.db, () => {
+    ctx.db
+      .prepare(`UPDATE loom_actions SET domain_scope = ?, updated_at = ? WHERE project_id = ? AND action_id = ?`)
+      .run(nextScope, now, ctx.projectId, actionId);
+    appendFeedbackTx(ctx, {
+      kind: "human_edit",
+      audience: action.dispatchPreview?.targetLabel ?? "通用",
+      channel: action.dispatchPreview?.channelLabel ?? "todo",
+      docKind: action.actionKind,
+      summary: `用户将「${action.title}」归属域调整为「${nextScope === "personal" ? "个人" : "工作"}」`,
+      factOnly: true,
+      actionId,
+      evidenceVersionId: null,
+    });
+  });
+
+  return getAction(ctx, actionId)!;
+}
+
+/** Snooze or unsnooze an action card until an ISO timestamp (null clears snooze). */
+export function snoozeAction(
+  ctx: KernelDbContext,
+  actionId: string,
+  snoozedUntil: string | null
+): LoomActionItem {
+  const action = getAction(ctx, actionId);
+  if (!action) throw new Error(`行动卡 ${actionId} 不存在`);
+  const cleanUntil = snoozedUntil && snoozedUntil.trim() ? snoozedUntil.trim() : null;
+  const now = new Date().toISOString();
+  runImmediateTx(ctx.db, () => {
+    ctx.db
+      .prepare(`UPDATE loom_actions SET snoozed_until = ?, updated_at = ? WHERE project_id = ? AND action_id = ?`)
+      .run(cleanUntil, now, ctx.projectId, actionId);
+  });
+  return getAction(ctx, actionId)!;
+}

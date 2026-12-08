@@ -204,20 +204,20 @@ export function useLoomState(params: UseLoomStateParams) {
     [loom2Actions, selectedTodoActionId]
   );
 
-  const pendingTodoCount = useMemo(
-    () =>
-      loom2Snapshot?.pendingActionCount ??
-      loom2Actions.filter(
-        (a) =>
-          a.status === "pending" ||
+  const pendingTodoCount = useMemo(() => {
+    const nowMs = Date.now();
+    return loom2Actions.filter(
+      (a) =>
+        (a.status === "pending" ||
           a.status === "draft_saved" ||
           a.status === "plan_saved" ||
           a.status === "executing" ||
           a.status === "awaiting_review" ||
-          a.status === "unknown"
-      ).length,
-    [loom2Snapshot?.pendingActionCount, loom2Actions]
-  );
+          a.status === "unknown" ||
+          a.status === "issued") &&
+        !(a.snoozedUntil && Date.parse(a.snoozedUntil) > nowMs)
+    ).length;
+  }, [loom2Actions]);
 
   const beginLoomSelection = useCallback((loomId: string, file: string, mode: MarkdownEditorMode) => {
     const selection = { loomId, file };
@@ -385,6 +385,31 @@ export function useLoomState(params: UseLoomStateParams) {
     [handleRunLoom2FastCycle, setSessionToast]
   );
 
+  const handleCreateTodoFromMessage = useCallback(
+    async (snippet: string, sourceLabel: string, domainScope: "work" | "personal") => {
+      const firstLine = snippet
+        .split(/\r?\n/)
+        .map((line) => line.replace(/^#+\s*|^\s*[-*•]\s*|\*\*/g, "").trim())
+        .find((line) => line.length > 0);
+      const rawTitle = firstLine || sourceLabel || "对话跟进事项";
+      const title = rawTitle.length > 48 ? `${rawTitle.slice(0, 47)}…` : rawTitle;
+      const notes = snippet.trim().slice(0, 1500);
+      try {
+        const created = await window.veloom.loom2.createManualTodo({
+          title,
+          domainScope,
+          notes,
+        });
+        await refreshLoom2State();
+        setSelectedTodoActionId(created.actionId);
+        setSessionToast(`已转为「${domainScope === "personal" ? "个人" : "工作"}」待办：${title}`);
+      } catch (err) {
+        setSessionToast(err instanceof Error ? `创建待办失败：${err.message}` : "创建待办失败");
+      }
+    },
+    [refreshLoom2State, setSessionToast]
+  );
+
   return {
     loomRegistry,
     setLoomRegistry,
@@ -431,5 +456,6 @@ export function useLoomState(params: UseLoomStateParams) {
     handlePickLoomDir,
     handleDistillContentToLoom,
     handleDistillFileToLoom,
+    handleCreateTodoFromMessage,
   };
 }

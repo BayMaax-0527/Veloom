@@ -51,12 +51,15 @@ export interface UseChatActionsParams {
   currentProviderId: ProviderId;
   currentModelId: string | null;
   currentThoughtLevel: string | null;
+  currentModeId: string | null;
   draftProviderId: ProviderId;
   setDraftProviderId: React.Dispatch<React.SetStateAction<ProviderId>>;
   draftModelId: string | null;
   setDraftModelId: React.Dispatch<React.SetStateAction<string | null>>;
   draftThoughtLevel: string | null;
   setDraftThoughtLevel: React.Dispatch<React.SetStateAction<string | null>>;
+  draftModeId: string | null;
+  setDraftModeId: React.Dispatch<React.SetStateAction<string | null>>;
   draftLoomRef: boolean;
   setDraftLoomRef: React.Dispatch<React.SetStateAction<boolean>>;
   setProviderConfigs: React.Dispatch<React.SetStateAction<Partial<Record<ProviderId, ProviderConfigState>>>>;
@@ -97,6 +100,8 @@ export interface UseChatActionsParams {
   setLoomSelectedDocId: React.Dispatch<React.SetStateAction<string | null>>;
   setLoomHighlightedAnchorId: React.Dispatch<React.SetStateAction<string | null>>;
   setLoomSubView: React.Dispatch<React.SetStateAction<LoomSubView>>;
+  setSelectedTodoActionId: React.Dispatch<React.SetStateAction<string | null>>;
+  setTodoFilter: React.Dispatch<React.SetStateAction<"open" | "snoozed" | "closed" | "all">>;
   rightTabsByProject: React.MutableRefObject<Map<string, WorkbenchTabs>>;
   spacesByProject: React.MutableRefObject<Map<string, { space: SpaceLocation; category: SpaceCategory }>>;
   composerByProject: React.MutableRefObject<Map<string, ProjectComposerCache>>;
@@ -126,12 +131,15 @@ export function useChatActions(params: UseChatActionsParams) {
     currentProviderId,
     currentModelId,
     currentThoughtLevel,
+    currentModeId,
     draftProviderId,
     setDraftProviderId,
     draftModelId,
     setDraftModelId,
     draftThoughtLevel,
     setDraftThoughtLevel,
+    draftModeId,
+    setDraftModeId,
     draftLoomRef,
     setDraftLoomRef,
     setProviderConfigs,
@@ -170,6 +178,8 @@ export function useChatActions(params: UseChatActionsParams) {
     setLoomSelectedDocId,
     setLoomHighlightedAnchorId,
     setLoomSubView,
+    setSelectedTodoActionId,
+    setTodoFilter,
     rightTabsByProject,
     spacesByProject,
     composerByProject,
@@ -274,12 +284,18 @@ export function useChatActions(params: UseChatActionsParams) {
       preferredProvider === preferences.defaultProviderId ? preferences.defaultModelId : currentModelId;
     const preferredThought =
       preferredProvider === preferences.defaultProviderId ? preferences.defaultThoughtLevel : currentThoughtLevel;
+    const preferredMode =
+      preferences.defaultModesByProvider?.[preferredProvider] ??
+      (preferredProvider === currentProviderId ? currentModeId : null);
+    const defaultLoom = Boolean(preferences.defaultLoomReferenceEnabled);
     const created = await window.veloom.sessions.create(activeProjectId, preferredProvider);
     let finalSession = created;
-    if (preferredModel || preferredThought) {
+    if (preferredModel || preferredThought || preferredMode || defaultLoom) {
       const updated = await window.veloom.sessions.updateConfig(created.id, {
         modelId: preferredModel,
         thoughtLevel: preferredThought,
+        modeId: preferredMode,
+        loomReferenceEnabled: defaultLoom,
       });
       finalSession = updated.session;
     }
@@ -296,6 +312,7 @@ export function useChatActions(params: UseChatActionsParams) {
       setDraftProviderId(providerId);
       setDraftModelId(null);
       setDraftThoughtLevel(null);
+      setDraftModeId(preferences.defaultModesByProvider?.[providerId] ?? null);
       return;
     }
     setLoadingConfig(true);
@@ -336,6 +353,19 @@ export function useChatActions(params: UseChatActionsParams) {
     }
   }
 
+  async function handleSelectMode(modeId: string) {
+    if (isStreaming) return;
+    if (!activeSessionId) {
+      setDraftModeId(modeId);
+      return;
+    }
+    const res = await window.veloom.sessions.updateConfig(activeSessionId, { modeId });
+    setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
+    if (res.config) {
+      setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
+    }
+  }
+
   async function handleSend(inline = false) {
     const text = (inline ? quickPrompt() : input).trim();
     const sentAttachments = inline
@@ -354,10 +384,11 @@ export function useChatActions(params: UseChatActionsParams) {
       if (!sessionId) {
         const created = await window.veloom.sessions.create(projectId, draftProviderId);
         let finalSession = created;
-        if (draftModelId || draftThoughtLevel || draftLoomRef) {
+        if (draftModelId || draftThoughtLevel || draftModeId || draftLoomRef) {
           const res = await window.veloom.sessions.updateConfig(created.id, {
             modelId: draftModelId,
             thoughtLevel: draftThoughtLevel,
+            modeId: draftModeId,
             loomReferenceEnabled: draftLoomRef,
           });
           finalSession = res.session;
@@ -448,10 +479,11 @@ export function useChatActions(params: UseChatActionsParams) {
       if (!sessionId) {
         const created = await window.veloom.sessions.create(projectId, draftProviderId);
         let finalSession = created;
-        if (draftModelId || draftThoughtLevel || draftLoomRef) {
+        if (draftModelId || draftThoughtLevel || draftModeId || draftLoomRef) {
           const res = await window.veloom.sessions.updateConfig(created.id, {
             modelId: draftModelId,
             thoughtLevel: draftThoughtLevel,
+            modeId: draftModeId,
             loomReferenceEnabled: draftLoomRef,
           });
           finalSession = res.session;
@@ -683,6 +715,17 @@ export function useChatActions(params: UseChatActionsParams) {
       openSpaceFile(item.path, item.location);
       return;
     }
+    if (item.kind === "todo") {
+      setTodoFilter("all");
+      setSelectedTodoActionId(item.targetId);
+      setNavTab("todo");
+      return;
+    }
+    if (item.kind === "quick_inbox") {
+      setLoomSubView("situation");
+      setNavTab("loom");
+      return;
+    }
     if (item.kind === "loom_note") {
       if (item.id.startsWith("loom2:")) {
         setLoomSelectedDocId(item.targetId);
@@ -769,6 +812,7 @@ export function useChatActions(params: UseChatActionsParams) {
     handleSelectProvider,
     handleSelectModel,
     handleSelectThoughtLevel,
+    handleSelectMode,
     handleSend,
     handleRunInlineAiRewrite,
     handleOpenInlineAiReply,

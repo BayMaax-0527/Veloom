@@ -74,6 +74,7 @@ interface ComposerProps {
   config: ProviderConfigState | null;
   selectedModelId: string | null;
   selectedThoughtLevel: string | null;
+  selectedModeId?: string | null;
   loadingConfig: boolean;
   isStreaming: boolean;
   sending?: boolean;
@@ -82,6 +83,7 @@ interface ComposerProps {
   onSelectProvider: (id: ProviderId) => void;
   onSelectModel: (modelId: string) => void;
   onSelectThoughtLevel: (level: string) => void;
+  onSelectMode?: (modeId: string) => void;
   onOpenEngineSettings?: () => void;
   onSend: () => void;
   onCancel: () => void;
@@ -117,6 +119,7 @@ export function Composer({
   config,
   selectedModelId,
   selectedThoughtLevel,
+  selectedModeId = null,
   loadingConfig,
   isStreaming,
   sending = false,
@@ -125,6 +128,7 @@ export function Composer({
   onSelectProvider,
   onSelectModel,
   onSelectThoughtLevel,
+  onSelectMode,
   onOpenEngineSettings,
   onSend,
   onCancel,
@@ -764,11 +768,13 @@ export function Composer({
                   config={config}
                   selectedModelId={selectedModelId}
                   selectedThoughtLevel={selectedThoughtLevel}
+                  selectedModeId={selectedModeId}
                   loadingConfig={loadingConfig}
                   disabled={isStreaming}
                   onSelectProvider={onSelectProvider}
                   onSelectModel={onSelectModel}
                   onSelectThoughtLevel={onSelectThoughtLevel}
+                  onSelectMode={onSelectMode}
                   onOpenEngineSettings={onOpenEngineSettings}
                 />
 

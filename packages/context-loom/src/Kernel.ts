@@ -33,11 +33,14 @@ import {
 } from "../../shared/src/LoomTypes.js";
 import {
   completeActionManually,
+  createManualTodo,
   decideAction,
   deleteAction,
   dismissAction,
   rejectActionAsWrong,
+  snoozeAction,
   submitAction,
+  updateActionDomain,
 } from "./KernelActions.js";
 import {
   type KernelDbContext,
@@ -425,6 +428,26 @@ export class LoomKernel implements KernelDbContext {
   /** State #8: Delete action card -> tombstone only, ZERO doc mutation & ZERO negative style learning! */
   deleteAction(actionId: string): { deleted: boolean } {
     return deleteAction(this, actionId);
+  }
+
+  createManualTodo(input: {
+    title: string;
+    domainScope: import("../../shared/src/LoomTypes.js").LoomDomainScope;
+    notes?: string;
+    dueAt?: string | null;
+  }): LoomActionItem {
+    return createManualTodo(this, input);
+  }
+
+  updateActionDomain(
+    actionId: string,
+    domainScope: import("../../shared/src/LoomTypes.js").LoomDomainScope
+  ): LoomActionItem {
+    return updateActionDomain(this, actionId, domainScope);
+  }
+
+  snoozeAction(actionId: string, snoozedUntil: string | null): LoomActionItem {
+    return snoozeAction(this, actionId, snoozedUntil);
   }
 
   // -------------------------------------------------------------------------

@@ -230,9 +230,19 @@ export function setAppPreferencesOp(
         }
       }
     }
+    const nextDefaultModes: Record<string, string> = { ...(current.defaultModesByProvider ?? {}) };
+    if (patch.defaultModesByProvider) {
+      for (const [k, v] of Object.entries(patch.defaultModesByProvider)) {
+        const cleanK = k.trim();
+        if (!cleanK) continue;
+        if (v === null || !v.trim()) delete nextDefaultModes[cleanK];
+        else nextDefaultModes[cleanK] = v.trim();
+      }
+    }
     const merged = sanitizePreferences({
       ...current,
       ...patch,
+      defaultModesByProvider: nextDefaultModes,
       notifications: patch.notifications ? { ...current.notifications, ...patch.notifications } : current.notifications,
       quietHours: patch.quietHours
         ? {
@@ -241,6 +251,13 @@ export function setAppPreferencesOp(
             end: patch.quietHours.end ?? current.quietHours?.end ?? "08:30",
           }
         : current.quietHours,
+      networkProxy: patch.networkProxy
+        ? {
+            enabled: patch.networkProxy.enabled ?? current.networkProxy?.enabled ?? false,
+            url: patch.networkProxy.url ?? current.networkProxy?.url ?? "",
+            bypass: patch.networkProxy.bypass ?? current.networkProxy?.bypass ?? "localhost,127.0.0.1,::1",
+          }
+        : current.networkProxy,
       cliOverrides: nextCliOverrides,
     });
     const change = prepare?.(merged);

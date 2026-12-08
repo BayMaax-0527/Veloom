@@ -397,6 +397,8 @@ export interface LoomActionItem {
   actionKind: LoomActionKind;
   domainScope: LoomDomainScope;
   status: LoomActionStatus;
+  dueAt?: string | null;
+  snoozedUntil?: string | null;
   title: string;
   shortLabel: string;
   ownerPrincipal: string;

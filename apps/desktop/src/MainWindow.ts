@@ -1,5 +1,7 @@
 import { join } from "node:path";
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, Tray } from "electron";
+import { LoomKernel } from "../../../packages/context-loom/src/Index.js";
+import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import {
   loadNativeAppIcon,
   loadNativeTrayIcon,
@@ -74,6 +76,16 @@ export function showMainWindow(rt: MainRuntime): void {
   rt.mainWindow.focus();
 }
 
+function sendTrayNavigate(
+  rt: MainRuntime,
+  payload: { tab: "todo" | "loom" | "chat"; actionId?: string; runCycle?: boolean }
+): void {
+  showMainWindow(rt);
+  if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
+    rt.mainWindow.webContents.send("veloom:tray:navigate", payload);
+  }
+}
+
 export function refreshTrayMenu(rt: MainRuntime): void {
   if (!rt.tray || rt.tray.isDestroyed()) return;
   let enabledCount = 0;
@@ -82,10 +94,63 @@ export function refreshTrayMenu(rt: MainRuntime): void {
   } catch {
     enabledCount = 0;
   }
-  const menu = Menu.buildFromTemplate([
-    { label: `Veloom · 后台定时任务 (${enabledCount} 个已启用)`, enabled: false },
+
+  let workCount = 0;
+  let personalCount = 0;
+  let topTodos: Array<{ actionId: string; title: string; domainScope: "work" | "personal" }> = [];
+  try {
+    if (rt.dataDir) {
+      const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
+      try {
+        const nowMs = Date.now();
+        const openStatuses = new Set([
+          "pending",
+          "draft_saved",
+          "plan_saved",
+          "executing",
+          "awaiting_review",
+          "issued",
+          "unknown",
+        ]);
+        const open = kernel.listActions().filter((a) => {
+          if (!openStatuses.has(a.status)) return false;
+          if (a.snoozedUntil && Date.parse(a.snoozedUntil) > nowMs) return false;
+          return true;
+        });
+        for (const item of open) {
+          if (item.domainScope === "personal") personalCount += 1;
+          else workCount += 1;
+        }
+        topTodos = open.slice(0, 3).map((item) => ({
+          actionId: item.actionId,
+          title: item.title,
+          domainScope: item.domainScope === "personal" ? "personal" : "work",
+        }));
+      } finally {
+        kernel.close();
+      }
+    }
+  } catch {
+    // ignore uninitialized loom
+  }
+
+  const totalTodos = workCount + personalCount;
+  const todoHeader =
+    totalTodos > 0
+      ? `待处理待办：工作 ${workCount} · 个人 ${personalCount}`
+      : "待处理待办：暂无待拍板事项";
+
+  const template: Electron.MenuItemConstructorOptions[] = [
+    { label: todoHeader, click: () => sendTrayNavigate(rt, { tab: "todo" }) },
+    ...topTodos.map((t) => ({
+      label: `  [${t.domainScope === "personal" ? "个人" : "工作"}] ${t.title.length > 26 ? `${t.title.slice(0, 25)}…` : t.title}`,
+      click: () => sendTrayNavigate(rt, { tab: "todo", actionId: t.actionId }),
+    })),
     { type: "separator" },
     { label: "打开快速收集浮窗", click: () => showQuickCaptureWindow(rt) },
+    { label: "立即更新脉络", click: () => sendTrayNavigate(rt, { tab: "loom", runCycle: true }) },
+    { label: `后台定时任务（${enabledCount} 个已启用）`, enabled: false },
+    { type: "separator" },
     { label: "打开 Veloom 主窗口", click: () => showMainWindow(rt) },
     {
       label: "隐藏窗口到菜单栏",
@@ -101,13 +166,19 @@ export function refreshTrayMenu(rt: MainRuntime): void {
         app.quit();
       },
     },
-  ]);
-  rt.tray.setToolTip(`Veloom (${enabledCount} 个定时任务已启用)`);
+  ];
+  const menu = Menu.buildFromTemplate(template);
+  rt.tray.setToolTip(
+    totalTodos > 0
+      ? `Veloom · 待办 ${totalTodos} 条（工作 ${workCount} / 个人 ${personalCount}）`
+      : `Veloom（${enabledCount} 个定时任务已启用）`
+  );
   rt.tray.setContextMenu(menu);
 }
 
 export function ensureTray(rt: MainRuntime): void {
   if (process.env.VELOOM_SMOKE_TEST === "1") return;
+  rt.refreshTray = () => refreshTrayMenu(rt);
   if (rt.tray && !rt.tray.isDestroyed()) {
     refreshTrayMenu(rt);
     return;

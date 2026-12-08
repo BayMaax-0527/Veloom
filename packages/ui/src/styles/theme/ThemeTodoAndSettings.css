@@ -1,0 +1,199 @@
+/* =========================================================
+   Todo Hub Slim Controls, Manual Create, Snooze, Chat-to-Todo,
+   Onboarding Loom Opt-in & Settings Controls
+   ========================================================= */
+
+.vl-domain-badge.is-clickable {
+  cursor: pointer;
+  transition: filter 120ms ease, transform 120ms ease;
+}
+
+.vl-domain-badge.is-clickable:hover:not(:disabled) {
+  filter: brightness(0.95);
+}
+
+.vl-todo-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vl-todo-status-select {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: var(--vl-border-width) solid var(--vl-border);
+  background: var(--vl-surface);
+  color: var(--vl-ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.vl-todo-status-select:hover {
+  border-color: var(--vl-border-strong);
+  color: var(--vl-ink);
+}
+
+.vl-todo-create-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px;
+  border-radius: 10px;
+  border: var(--vl-border-width) solid var(--vl-border);
+  background: var(--vl-surface);
+}
+
+.vl-todo-create-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.vl-todo-create-row .vl-domain-toggle {
+  flex-shrink: 0;
+}
+
+.vl-todo-due-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 118px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: var(--vl-border-width) solid var(--vl-border);
+  color: var(--vl-muted);
+  font-size: 11px;
+}
+
+.vl-todo-due-input input {
+  border: 0;
+  background: transparent;
+  color: var(--vl-ink-2);
+  font-size: 11px;
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+}
+
+.vl-todo-create-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.vl-todo-create-err {
+  font-size: 11.5px;
+  color: var(--vl-danger, #dc2626);
+}
+
+.vl-snooze-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.vl-snooze-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  min-width: 152px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 10px;
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  background: var(--vl-layer-2);
+  box-shadow: var(--vl-elevation-prominent);
+}
+
+.vl-snooze-popover button {
+  border: 0;
+  background: transparent;
+  color: var(--vl-ink);
+  font-size: 12.5px;
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 7px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.vl-snooze-popover button:hover {
+  background: var(--vl-hover);
+}
+
+.vl-msg-todo-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.vl-msg-todo-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 20;
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 9px;
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  background: var(--vl-layer-2);
+  box-shadow: var(--vl-elevation-prominent);
+  white-space: nowrap;
+}
+
+.vl-msg-todo-popover button {
+  border: 0;
+  background: transparent;
+  color: var(--vl-ink);
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.vl-msg-todo-popover button:hover {
+  background: var(--vl-hover);
+}
+
+.vl-onboarding-loom-optin {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--vl-subtle);
+  font-size: 12.5px;
+}
+
+.vl-onboarding-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--vl-ink);
+}
+
+.vl-float-success {
+  padding: 6px 14px;
+  font-size: 12px;
+  color: #15803d;
+  background: rgba(22, 163, 74, 0.08);
+  border-top: var(--vl-border-width) solid rgba(22, 163, 74, 0.2);
+}
+
+.is-active-recording {
+  border-color: var(--vl-accent-blue) !important;
+  color: var(--vl-accent-blue) !important;
+}

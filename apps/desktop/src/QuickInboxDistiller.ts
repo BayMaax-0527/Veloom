@@ -67,6 +67,12 @@ export async function resolveActiveInboxEngine(
     return null;
   };
 
+  // 0. Honor dedicated background Loom engine if explicitly configured in Settings
+  if (prefs.loomBackgroundProviderId) {
+    const dedicated = describe(prefs.loomBackgroundProviderId, prefs.loomBackgroundModelId ?? null, null);
+    if (dedicated) return dedicated;
+  }
+
   // 1. Prefer the engine currently in use in the active/most-recent session of this space
   if (projectId && rt.db) {
     const recentSessions = rt.db.listSessions(projectId);

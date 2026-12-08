@@ -484,6 +484,12 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
   if (!actionColsV3.has("domain_scope")) {
     db.exec(`ALTER TABLE loom_actions ADD COLUMN domain_scope TEXT NOT NULL DEFAULT 'work';`);
   }
+  if (!actionColsV3.has("due_at")) {
+    db.exec(`ALTER TABLE loom_actions ADD COLUMN due_at TEXT;`);
+  }
+  if (!actionColsV3.has("snoozed_until")) {
+    db.exec(`ALTER TABLE loom_actions ADD COLUMN snoozed_until TEXT;`);
+  }
   const sourceColsV3 = new Set(
     (db.prepare(`PRAGMA table_info(loom_external_sources)`).all() as Array<{ name: string }>).map((c) => c.name)
   );

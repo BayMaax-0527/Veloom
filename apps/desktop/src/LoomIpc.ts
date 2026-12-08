@@ -543,9 +543,17 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     const activeWorkspace = resolveTargetWorkspace(db, projectId);
     const runnerProject = activeWorkspace ?? { id: GLOBAL_LOOM_ID, name: "个人脉络", path: dataDir };
     const prefs = await configStore.getAppPreferences();
-    if (!prefs.defaultProviderId) throw new Error("请先在设置中选择默认模型引擎");
-    const runner = await buildRunner({ providerId: prefs.defaultProviderId, project: runnerProject });
-    if (!runner) throw new Error(`默认引擎（${prefs.defaultProviderId}）当前不可用`);
+    const chosenProvider = prefs.loomBackgroundProviderId || prefs.defaultProviderId;
+    const chosenModel = prefs.loomBackgroundProviderId
+      ? prefs.loomBackgroundModelId ?? null
+      : prefs.defaultModelId ?? null;
+    if (!chosenProvider) throw new Error("请先在设置中选择默认模型引擎");
+    const runner = await buildRunner({
+      providerId: chosenProvider,
+      modelId: chosenModel,
+      project: runnerProject,
+    });
+    if (!runner) throw new Error(`脉络整理引擎（${chosenProvider}）当前不可用`);
 
     const [plugins, mcpServers, mailAccounts] = await Promise.all([
       configStore.listPlugins(),
@@ -618,8 +626,12 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     const activeWorkspace = resolveTargetWorkspace(db, projectId);
     const runnerProject = activeWorkspace ?? { id: GLOBAL_LOOM_ID, name: "个人脉络", path: dataDir };
     const prefs = await configStore.getAppPreferences();
-    const runner = prefs.defaultProviderId
-      ? await buildRunner({ providerId: prefs.defaultProviderId, project: runnerProject })
+    const chosenProvider = prefs.loomBackgroundProviderId || prefs.defaultProviderId;
+    const chosenModel = prefs.loomBackgroundProviderId
+      ? prefs.loomBackgroundModelId ?? null
+      : prefs.defaultModelId ?? null;
+    const runner = chosenProvider
+      ? await buildRunner({ providerId: chosenProvider, modelId: chosenModel, project: runnerProject })
       : null;
 
     return withKernelAsync(dataDir, GLOBAL_LOOM_ID, async (kernel) => {
@@ -653,6 +665,37 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:loom2:createManualTodo",
+    async (_e, input: { title: string; domainScope: "work" | "personal"; notes?: string; dueAt?: string | null }) => {
+      const created = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) => kernel.createManualTodo(input));
+      onLoomUpdated?.(GLOBAL_LOOM_ID, "manual_todo_created");
+      return created;
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:loom2:updateActionDomain",
+    async (_e, actionId: string, domainScope: "work" | "personal") => {
+      const updated = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) =>
+        kernel.updateActionDomain(actionId, domainScope)
+      );
+      onLoomUpdated?.(GLOBAL_LOOM_ID, "action_domain_updated");
+      return updated;
+    }
+  );
+
+  ipcMain.handle(
+    "veloom:loom2:snoozeAction",
+    async (_e, actionId: string, snoozedUntil: string | null) => {
+      const updated = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) =>
+        kernel.snoozeAction(actionId, snoozedUntil)
+      );
+      onLoomUpdated?.(GLOBAL_LOOM_ID, "action_snoozed");
+      return updated;
     }
   );
 

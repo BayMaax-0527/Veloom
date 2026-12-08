@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Check,
+  CheckSquare,
   ChevronDown,
   Copy,
   Download,
@@ -47,6 +48,7 @@ interface MessageTimelineProps {
   onForkFromMessage?: () => void;
   onExportToSpace?: () => void;
   onDistillToLoom?: () => void;
+  onCreateTodo?: (domainScope: "work" | "personal") => void;
 }
 
 function isProcessBlock(block: TimelineBlock): boolean {
@@ -72,9 +74,11 @@ export function MessageTimeline({
   onForkFromMessage,
   onExportToSpace,
   onDistillToLoom,
+  onCreateTodo,
 }: MessageTimelineProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
   const [copiedReply, setCopiedReply] = useState(false);
+  const [todoPickerOpen, setTodoPickerOpen] = useState(false);
   const [savedImgBlockIds, setSavedImgBlockIds] = useState<Record<string, string>>({});
   const [processGroupOpen, setProcessGroupOpen] = useState(false);
   const [showAllDeliverables, setShowAllDeliverables] = useState(false);
@@ -402,12 +406,50 @@ export function MessageTimeline({
             <button
               type="button"
               className="msg-icon-action"
-              title="提炼关键结论并沉淀到空间脉络"
+              title="提炼关键结论并沉淀到个人脉络"
               aria-label="沉淀到脉络"
               onClick={onDistillToLoom}
             >
               <Layers size={15} />
             </button>
+          )}
+          {plainReplyText && onCreateTodo && (
+            <span className="vl-msg-todo-anchor">
+              <button
+                type="button"
+                className="msg-icon-action"
+                title="将此回复转为待办（可选工作/个人）"
+                aria-label="转为待办"
+                aria-expanded={todoPickerOpen}
+                onClick={() => setTodoPickerOpen((v) => !v)}
+              >
+                <CheckSquare size={15} />
+              </button>
+              {todoPickerOpen && (
+                <span className="vl-msg-todo-popover" role="menu" aria-label="选择待办归属">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setTodoPickerOpen(false);
+                      onCreateTodo("work");
+                    }}
+                  >
+                    工作待办
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setTodoPickerOpen(false);
+                      onCreateTodo("personal");
+                    }}
+                  >
+                    个人待办
+                  </button>
+                </span>
+              )}
+            </span>
           )}
           {onForkFromMessage && (
             <button

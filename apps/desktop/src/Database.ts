@@ -105,6 +105,7 @@ export class VeloomDatabase {
       providerId: String(r.provider_id) as ProviderId,
       modelId: r.model_id ? String(r.model_id) : null,
       thoughtLevel: r.thought_level ? String(r.thought_level) : null,
+      modeId: r.mode_id ? String(r.mode_id) : null,
       acpSessionId: r.acp_session_id ? String(r.acp_session_id) : null,
       title: String(r.title),
       groupId: r.group_id ? String(r.group_id) : null,
@@ -179,7 +180,7 @@ export class VeloomDatabase {
     if (!trimmed) {
       const rows = this.db
         .prepare(
-          `SELECT id, project_id, provider_id, model_id, thought_level, acp_session_id, title,
+          `SELECT id, project_id, provider_id, model_id, thought_level, mode_id, acp_session_id, title,
                   group_id, pinned, archived, loom_reference_enabled, linked_action_id, sort_order, created_at, updated_at
            FROM sessions WHERE project_id = ? ORDER BY sort_order ASC, updated_at DESC`
         )
@@ -190,7 +191,7 @@ export class VeloomDatabase {
     const pattern = `%${trimmed}%`;
     const rows = this.db
       .prepare(
-        `SELECT DISTINCT s.id, s.project_id, s.provider_id, s.model_id, s.thought_level, s.acp_session_id, s.title,
+        `SELECT DISTINCT s.id, s.project_id, s.provider_id, s.model_id, s.thought_level, s.mode_id, s.acp_session_id, s.title,
                 s.group_id, s.pinned, s.archived, s.loom_reference_enabled, s.linked_action_id, s.sort_order, s.created_at, s.updated_at
          FROM sessions s
          LEFT JOIN messages m ON m.session_id = s.id
@@ -204,7 +205,7 @@ export class VeloomDatabase {
   getSession(sessionId: string): SessionRecord | null {
     const r = this.db
       .prepare(
-        `SELECT id, project_id, provider_id, model_id, thought_level, acp_session_id, title,
+        `SELECT id, project_id, provider_id, model_id, thought_level, mode_id, acp_session_id, title,
                 group_id, pinned, archived, loom_reference_enabled, linked_action_id, sort_order, created_at, updated_at
          FROM sessions WHERE id = ?`
       )
@@ -358,6 +359,7 @@ export class VeloomDatabase {
       providerId?: ProviderId;
       modelId?: string | null;
       thoughtLevel?: string | null;
+      modeId?: string | null;
       loomReferenceEnabled?: boolean;
       linkedActionId?: string | null;
       resetAcp?: boolean;
@@ -371,6 +373,7 @@ export class VeloomDatabase {
     const nextModel = patch.modelId !== undefined ? patch.modelId : providerChanged ? null : current.modelId;
     const nextThought =
       patch.thoughtLevel !== undefined ? patch.thoughtLevel : providerChanged ? null : current.thoughtLevel;
+    const nextMode = patch.modeId !== undefined ? patch.modeId : providerChanged ? null : current.modeId ?? null;
     const nextLoomRef =
       patch.loomReferenceEnabled !== undefined ? patch.loomReferenceEnabled : Boolean(current.loomReferenceEnabled);
     const nextLinkedActionId =
@@ -379,9 +382,9 @@ export class VeloomDatabase {
 
     this.db
       .prepare(
-        "UPDATE sessions SET provider_id = ?, model_id = ?, thought_level = ?, loom_reference_enabled = ?, linked_action_id = ?, acp_session_id = ?, updated_at = ? WHERE id = ?"
+        "UPDATE sessions SET provider_id = ?, model_id = ?, thought_level = ?, mode_id = ?, loom_reference_enabled = ?, linked_action_id = ?, acp_session_id = ?, updated_at = ? WHERE id = ?"
       )
-      .run(nextProvider, nextModel, nextThought, nextLoomRef ? 1 : 0, nextLinkedActionId, nextAcpId, now, sessionId);
+      .run(nextProvider, nextModel, nextThought, nextMode, nextLoomRef ? 1 : 0, nextLinkedActionId, nextAcpId, now, sessionId);
     return this.getSession(sessionId)!;
   }
 
@@ -419,6 +422,7 @@ export class VeloomDatabase {
       this.updateSessionConfig(forked.id, {
         modelId: source.modelId,
         thoughtLevel: source.thoughtLevel,
+        modeId: source.modeId ?? null,
         loomReferenceEnabled: Boolean(source.loomReferenceEnabled),
       });
       const insertStmt = this.db.prepare(

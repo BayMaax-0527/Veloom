@@ -42,7 +42,9 @@ function flattenSelectOptions(options: unknown): SelectOption[] {
 
 export function extractProviderConfigState(
   providerId: ProviderId,
-  configOptions?: acp.SessionConfigOption[] | null
+  configOptions?: acp.SessionConfigOption[] | null,
+  modesState?: acp.SessionModeState | null,
+  previous?: ProviderConfigState | null
 ): ProviderConfigState {
   const list = Array.isArray(configOptions) ? configOptions : [];
   const modelOpt = list.find((o) => o.type === "select" && (o.category === "model" || o.id === "model"));
@@ -51,6 +53,37 @@ export function extractProviderConfigState(
       o.type === "select" &&
       (o.category === "thought_level" || o.id === "thought_level" || o.id === "reasoning_effort")
   );
+  const modeOpt = list.find(
+    (o) =>
+      o.type === "select" &&
+      (o.category === "mode" || o.id === "mode" || o.id === "approval_mode" || o.id === "permission_mode")
+  );
+  let modeConfigId: string | null = null;
+  let modeSource: "config_option" | "session_mode" | null = null;
+  let currentModeId: string | null = null;
+  let modes: SelectOption[] = [];
+
+  if (modeOpt && modeOpt.type === "select") {
+    modeConfigId = modeOpt.id;
+    modeSource = "config_option";
+    currentModeId = modeOpt.currentValue ?? null;
+    modes = flattenSelectOptions(modeOpt.options);
+  } else if (modesState && Array.isArray(modesState.availableModes) && modesState.availableModes.length > 0) {
+    modeConfigId = null;
+    modeSource = "session_mode";
+    currentModeId = modesState.currentModeId ?? null;
+    modes = modesState.availableModes.map((m) => ({
+      value: m.id,
+      name: m.name || m.id,
+      description: typeof m.description === "string" && m.description.trim() ? m.description.trim() : undefined,
+    }));
+  } else if (previous?.modeSource === "session_mode" && previous.modes && previous.modes.length > 0) {
+    modeConfigId = null;
+    modeSource = "session_mode";
+    currentModeId = previous.currentModeId ?? null;
+    modes = previous.modes;
+  }
+
   return {
     providerId,
     modelConfigId: modelOpt?.id ?? null,
@@ -59,6 +92,10 @@ export function extractProviderConfigState(
     thoughtConfigId: thoughtOpt?.id ?? null,
     currentThoughtLevel: thoughtOpt && thoughtOpt.type === "select" ? thoughtOpt.currentValue : null,
     thoughtLevels: thoughtOpt && thoughtOpt.type === "select" ? flattenSelectOptions(thoughtOpt.options) : [],
+    modeConfigId,
+    modeSource,
+    currentModeId,
+    modes,
   };
 }
 
@@ -192,6 +229,7 @@ export type NormalizedAcpEvent =
     }
   | { type: "plan_removed"; sessionId: string; planId: string }
   | { type: "config_option_update"; sessionId: string; configOptions: acp.SessionConfigOption[] }
+  | { type: "current_mode_update"; sessionId: string; currentModeId: string }
   | { type: "available_commands_update"; sessionId: string; commands: AvailableCommandItem[] }
   | { type: "session_info_update"; sessionId: string; title?: string | null; updatedAt?: string | null }
   | { type: "usage_update"; sessionId: string; usage: UsageInfo }
@@ -326,6 +364,13 @@ function normalizeUpdate(params: acp.SessionNotification): NormalizedAcpEvent {
         type: "config_option_update",
         sessionId,
         configOptions: update.configOptions ?? [],
+      };
+
+    case "current_mode_update":
+      return {
+        type: "current_mode_update",
+        sessionId,
+        currentModeId: update.currentModeId,
       };
 
     case "available_commands_update":
@@ -552,18 +597,42 @@ export class AcpGatewaySession {
     }), "ACP session configuration", 10_000);
   }
 
+  async setMode(modeId: string): Promise<acp.SetSessionModeResponse> {
+    if (!this.connection || !this.sessionId) {
+      throw new Error("ACP session not created");
+    }
+    return await this.waitForRequest(
+      this.connection.agent.request(acp.methods.agent.session.setMode, {
+        sessionId: this.sessionId,
+        modeId,
+      }),
+      "ACP session mode",
+      10_000
+    );
+  }
+
   async applySessionPreferences(
-    prefs: { providerId: ProviderId; modelId?: string | null; thoughtLevel?: string | null },
-    options: acp.NewSessionResponse["configOptions"]
+    prefs: { providerId: ProviderId; modelId?: string | null; thoughtLevel?: string | null; modeId?: string | null },
+    options: acp.NewSessionResponse["configOptions"],
+    modes?: acp.NewSessionResponse["modes"]
   ): Promise<ProviderConfigState> {
-    let config = extractProviderConfigState(prefs.providerId, options);
+    let config = extractProviderConfigState(prefs.providerId, options, modes);
     if (prefs.modelId && config.modelConfigId && prefs.modelId !== config.currentModelId) {
       const updated = await this.setConfigOption(config.modelConfigId, prefs.modelId);
-      config = extractProviderConfigState(prefs.providerId, updated.configOptions);
+      config = extractProviderConfigState(prefs.providerId, updated.configOptions, undefined, config);
     }
     if (prefs.thoughtLevel && config.thoughtConfigId && prefs.thoughtLevel !== config.currentThoughtLevel) {
       const updated = await this.setConfigOption(config.thoughtConfigId, prefs.thoughtLevel);
-      config = extractProviderConfigState(prefs.providerId, updated.configOptions);
+      config = extractProviderConfigState(prefs.providerId, updated.configOptions, undefined, config);
+    }
+    if (prefs.modeId && prefs.modeId !== config.currentModeId) {
+      if (config.modeSource === "config_option" && config.modeConfigId) {
+        const updated = await this.setConfigOption(config.modeConfigId, prefs.modeId);
+        config = extractProviderConfigState(prefs.providerId, updated.configOptions, undefined, config);
+      } else if (config.modeSource === "session_mode") {
+        await this.setMode(prefs.modeId);
+        config = { ...config, currentModeId: prefs.modeId };
+      }
     }
     return config;
   }

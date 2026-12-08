@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { watch as fsWatch, type FSWatcher } from "node:fs";
 import { stat } from "node:fs/promises";
+import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -101,6 +102,7 @@ export interface MainRuntime {
   activeProjectId: string | null;
   pluginAuthManager: PluginAuthWindowManager | null;
   tray: Tray | null;
+  refreshTray?: () => void;
   isQuitting: boolean;
   shutdown: Promise<void> | null;
   shutdownComplete: boolean;
@@ -289,10 +291,97 @@ export function unregisterGlobalShortcuts(): void {
   }
 }
 
+const INITIAL_PROXY_ENV = {
+  HTTP_PROXY: process.env.HTTP_PROXY,
+  HTTPS_PROXY: process.env.HTTPS_PROXY,
+  ALL_PROXY: process.env.ALL_PROXY,
+  NO_PROXY: process.env.NO_PROXY,
+};
+
+function restoreEnvKey(key: keyof typeof INITIAL_PROXY_ENV): void {
+  const orig = INITIAL_PROXY_ENV[key];
+  if (orig === undefined) delete process.env[key];
+  else process.env[key] = orig;
+}
+
+export async function testNetworkProxy(
+  rawUrl: string
+): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return { ok: false, latencyMs: 0, error: "请输入代理地址（如 http://127.0.0.1:7890）" };
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, latencyMs: 0, error: "代理地址格式无效，请包含协议（如 http:// 或 socks5://）" };
+  }
+  const proto = parsed.protocol.toLowerCase();
+  if (!["http:", "https:", "socks5:", "socks5h:", "socks4:"].includes(proto)) {
+    return { ok: false, latencyMs: 0, error: `不支持的代理协议：${proto}` };
+  }
+  const host = parsed.hostname;
+  const port = Number(parsed.port || (proto === "https:" ? 443 : proto.startsWith("socks") ? 1080 : 80));
+  if (!host || !Number.isFinite(port) || port <= 0 || port > 65535) {
+    return { ok: false, latencyMs: 0, error: "代理主机或端口无效" };
+  }
+  const started = Date.now();
+  return new Promise((resolveProbe) => {
+    let settled = false;
+    const finish = (res: { ok: boolean; latencyMs: number; error?: string }) => {
+      if (settled) return;
+      settled = true;
+      try {
+        socket.destroy();
+      } catch {
+        // ignore
+      }
+      resolveProbe(res);
+    };
+    const socket = createConnection({ host, port });
+    socket.setTimeout(4000);
+    socket.once("connect", () => finish({ ok: true, latencyMs: Date.now() - started }));
+    socket.once("timeout", () => finish({ ok: false, latencyMs: Date.now() - started, error: `连接 ${host}:${port} 超时` }));
+    socket.once("error", (err) =>
+      finish({ ok: false, latencyMs: Date.now() - started, error: `无法连接 ${host}:${port}：${err.message}` })
+    );
+  });
+}
+
+async function applyNetworkProxy(proxy?: AppPreferences["networkProxy"]): Promise<void> {
+  const activeUrl = proxy?.enabled && proxy.url?.trim() ? proxy.url.trim() : "";
+  const bypass = proxy?.bypass?.trim() || "localhost,127.0.0.1,::1";
+  if (activeUrl) {
+    process.env.HTTP_PROXY = activeUrl;
+    process.env.HTTPS_PROXY = activeUrl;
+    process.env.ALL_PROXY = activeUrl;
+    process.env.NO_PROXY = bypass;
+  } else {
+    restoreEnvKey("HTTP_PROXY");
+    restoreEnvKey("HTTPS_PROXY");
+    restoreEnvKey("ALL_PROXY");
+    restoreEnvKey("NO_PROXY");
+  }
+  try {
+    if (app.isReady()) {
+      if (activeUrl) {
+        await session.defaultSession.setProxy({
+          proxyRules: activeUrl,
+          proxyBypassRules: bypass,
+        });
+      } else {
+        await session.defaultSession.setProxy({ mode: "system" });
+      }
+    }
+  } catch {
+    // ignore proxy apply errors in headless tests
+  }
+}
+
 export async function applyPreferencesSideEffects(prefs: AppPreferences, syncShortcut = true): Promise<void> {
   nativeTheme.themeSource = prefs.theme;
   activeQuietHours = prefs.quietHours;
   if (syncShortcut) syncGlobalShortcut(prefs.globalShortcut);
+  await applyNetworkProxy(prefs.networkProxy);
   try {
     if (process.env.VELOOM_SMOKE_TEST !== "1" && app.isPackaged) {
       app.setLoginItemSettings({ openAtLogin: prefs.openAtLogin });
@@ -370,6 +459,10 @@ export function emptyProviderConfig(providerId: ProviderId): ProviderConfigState
     thoughtConfigId: null,
     currentThoughtLevel: null,
     thoughtLevels: [],
+    modeConfigId: null,
+    modeSource: null,
+    currentModeId: null,
+    modes: [],
   };
 }
 
@@ -382,6 +475,11 @@ export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
 export function notifyLoom2Updated(rt: MainRuntime, projectId: string, reason: string): void {
   if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
     rt.mainWindow.webContents.send("veloom:loom2:updated", { projectId, reason });
+  }
+  try {
+    rt.refreshTray?.();
+  } catch {
+    // ignore tray refresh error
   }
 }
 

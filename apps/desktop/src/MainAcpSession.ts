@@ -221,7 +221,7 @@ export async function probeProviderConfig(
     return cfg;
   }
   const cached = rt.providerConfigCache.get(providerId);
-  if (cached && (cached.models.length > 0 || cached.thoughtLevels.length > 0)) {
+  if (cached && (cached.models.length > 0 || cached.thoughtLevels.length > 0 || (cached.modes?.length ?? 0) > 0)) {
     return cached;
   }
   const existingPromise = rt.providerProbeInFlight.get(providerId);
@@ -242,7 +242,7 @@ export async function probeProviderConfig(
     try {
       await probeClient.connect();
       const created = await probeClient.createSession({ cwd, mcpServers: [] });
-      const state = extractProviderConfigState(providerId, created.configOptions);
+      const state = extractProviderConfigState(providerId, created.configOptions, created.modes);
       rt.providerConfigCache.set(providerId, state);
       return state;
     } catch {
@@ -326,8 +326,23 @@ export async function ensureLiveSession(
     onEvent: (ev, update) => {
       if (update) officeGuard.observe(update);
       if (ev.type === "config_option_update") {
-        entry.configState = extractProviderConfigState(entry.providerId, ev.configOptions);
+        entry.configState = extractProviderConfigState(entry.providerId, ev.configOptions, undefined, entry.configState);
         rt.providerConfigCache.set(entry.providerId, entry.configState);
+        sendEvent(rt, { type: "config_updated", sessionId, config: entry.configState });
+        return;
+      }
+
+      if (ev.type === "current_mode_update") {
+        entry.configState = {
+          ...entry.configState,
+          currentModeId: ev.currentModeId,
+        };
+        rt.providerConfigCache.set(entry.providerId, entry.configState);
+        try {
+          rt.db.updateSessionConfig(sessionId, { modeId: ev.currentModeId });
+        } catch {
+          // ignore if session was removed
+        }
         sendEvent(rt, { type: "config_updated", sessionId, config: entry.configState });
         return;
       }
@@ -509,13 +524,13 @@ export async function ensureLiveSession(
       additionalDirectories,
     });
     officeGuard.bind(created.sessionId, "veloom-workspace", OFFICE_TOOL_NAMES);
-    entry.configState = extractProviderConfigState(sess.providerId, created.configOptions);
+    entry.configState = extractProviderConfigState(sess.providerId, created.configOptions, created.modes);
 
-    // Sync persisted model & thinking level into the newly launched ACP session
+    // Sync persisted model, thinking level, and official ACP authorization mode into the newly launched session
     if (sess.modelId && entry.configState.modelConfigId && sess.modelId !== entry.configState.currentModelId) {
       try {
         const updated = await client.setConfigOption(entry.configState.modelConfigId, sess.modelId);
-        entry.configState = extractProviderConfigState(sess.providerId, updated.configOptions);
+        entry.configState = extractProviderConfigState(sess.providerId, updated.configOptions, undefined, entry.configState);
       } catch {
         // keep default if model no longer exists
       }
@@ -527,9 +542,23 @@ export async function ensureLiveSession(
     ) {
       try {
         const updated = await client.setConfigOption(entry.configState.thoughtConfigId, sess.thoughtLevel);
-        entry.configState = extractProviderConfigState(sess.providerId, updated.configOptions);
+        entry.configState = extractProviderConfigState(sess.providerId, updated.configOptions, undefined, entry.configState);
       } catch {
         // keep default if thought level not valid for selected model
+      }
+    }
+    const desiredModeId = sess.modeId ?? rt.cachedPreferences.defaultModesByProvider?.[sess.providerId] ?? null;
+    if (desiredModeId && desiredModeId !== entry.configState.currentModeId) {
+      try {
+        if (entry.configState.modeSource === "config_option" && entry.configState.modeConfigId) {
+          const updated = await client.setConfigOption(entry.configState.modeConfigId, desiredModeId);
+          entry.configState = extractProviderConfigState(sess.providerId, updated.configOptions, undefined, entry.configState);
+        } else if (entry.configState.modeSource === "session_mode") {
+          await client.setMode(desiredModeId);
+          entry.configState = { ...entry.configState, currentModeId: desiredModeId };
+        }
+      } catch {
+        // keep default mode if target mode is unavailable for this CLI version
       }
     }
 

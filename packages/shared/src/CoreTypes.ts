@@ -64,6 +64,11 @@ export interface ProviderConfigState {
   thoughtConfigId: string | null;
   currentThoughtLevel: string | null;
   thoughtLevels: SelectOption[];
+  /** Official ACP authorization / approval mode (via configOptions category="mode" or session/set_mode) */
+  modeConfigId?: string | null;
+  modeSource?: "config_option" | "session_mode" | null;
+  currentModeId?: string | null;
+  modes?: SelectOption[];
 }
 
 export interface ProjectRecord {
@@ -80,6 +85,7 @@ export interface SessionRecord {
   providerId: ProviderId;
   modelId: string | null;
   thoughtLevel: string | null;
+  modeId?: string | null;
   acpSessionId: string | null;
   title: string;
   groupId: string | null;
@@ -246,6 +252,12 @@ export interface QuietHoursConfig {
   end: string;
 }
 
+export interface NetworkProxyConfig {
+  enabled: boolean;
+  url: string;
+  bypass?: string;
+}
+
 export interface CliOverrideConfig {
   cliPath?: string;
   installDir?: string;
@@ -271,6 +283,10 @@ export interface AppPreferences {
   defaultProviderId: ProviderId | null;
   defaultModelId: string | null;
   defaultThoughtLevel: string | null;
+  defaultModesByProvider?: Record<string, string>;
+  defaultLoomReferenceEnabled?: boolean;
+  loomBackgroundProviderId?: ProviderId | null;
+  loomBackgroundModelId?: string | null;
   closeBehavior: CloseWindowBehavior;
   openAtLogin: boolean;
   notifications: NotificationSettings;
@@ -279,15 +295,18 @@ export interface AppPreferences {
   cliInstallDir: string | null;
   globalShortcut?: string | null;
   quietHours?: QuietHoursConfig;
+  networkProxy?: NetworkProxyConfig;
   onboardingCompleted?: boolean;
 }
 
 export type AppPreferencesPatch = Partial<
-  Omit<AppPreferences, "notifications" | "cliOverrides" | "quietHours">
+  Omit<AppPreferences, "notifications" | "cliOverrides" | "quietHours" | "networkProxy" | "defaultModesByProvider">
 > & {
   notifications?: Partial<NotificationSettings>;
   cliOverrides?: Record<string, CliOverrideConfig | null>;
   quietHours?: Partial<QuietHoursConfig>;
+  networkProxy?: Partial<NetworkProxyConfig>;
+  defaultModesByProvider?: Record<string, string | null>;
 };
 
 export interface CliTestResult {
@@ -318,7 +337,7 @@ export type SearchLocation =
 export interface GlobalSearchItem {
   location?: SearchLocation;
   id: string;
-  kind: "session" | "message" | "file" | "loom_note";
+  kind: "session" | "message" | "file" | "loom_note" | "todo" | "quick_inbox";
   title: string;
   subtitle: string;
   targetId: string;
@@ -326,6 +345,7 @@ export interface GlobalSearchItem {
   projectId?: string;
   sessionId?: string;
   snippet?: string;
+  domainScope?: "work" | "personal";
 }
 
 export interface MessageRecord {

@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Compass } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, Clock, Compass } from "lucide-react";
 import { canDispatchMail, isNativeMailPreview, type MailAccountConfig } from "../../../shared/src/OfficeConnectorTypes.js";
 import {
   GLOBAL_LOOM_ID,
@@ -14,7 +14,9 @@ import {
 import { TodoReviewHubDraftCard } from "./TodoReviewHubDraftCard.js";
 import {
   buildEditedPlanSpec,
+  buildSnoozePreset,
   formatShortTime,
+  isActionSnoozed,
   isOpenStatus,
   KIND_LABEL,
   STATUS_LABEL,
@@ -149,6 +151,26 @@ export function TodoReviewHubView({
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const snoozeRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!snoozeOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (snoozeRef.current && !snoozeRef.current.contains(event.target as Node)) {
+        setSnoozeOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSnoozeOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [snoozeOpen]);
 
   const readyProviders = useMemo(() => providers.filter((p) => p.ready), [providers]);
 
@@ -159,6 +181,7 @@ export function TodoReviewHubView({
     setRejectOpen(false);
     setRejectReason("");
     setDeleteConfirmOpen(false);
+    setSnoozeOpen(false);
     setCompletionNote("");
     setAcceptNote("");
     setReconcileReceiptId("");
@@ -517,6 +540,31 @@ export function TodoReviewHubView({
       action.producedArtifacts.length > 0 ||
       Boolean(action.executionSummary));
 
+  const isSnoozed = isActionSnoozed(action);
+
+  const handleToggleDomainScope = () => {
+    const nextScope = action.domainScope === "personal" ? "work" : "personal";
+    void runAction(async () => {
+      await window.veloom.loom2.updateActionDomain(action.actionId, nextScope);
+      await onRefresh();
+      setNotice({ text: `已将此事项归属调整为「${nextScope === "personal" ? "个人事务" : "工作事项"}」。` });
+    });
+  };
+
+  const handleSnooze = (preset: "tomorrow_morning" | "next_monday" | "clear") => {
+    setSnoozeOpen(false);
+    const until = preset === "clear" ? null : buildSnoozePreset(preset);
+    void runAction(async () => {
+      await window.veloom.loom2.snoozeAction(action.actionId, until);
+      await onRefresh();
+      setNotice({
+        text: until
+          ? `已延后处理至 ${formatShortTime(until)}（可在「已延后」筛选中随时查看）。`
+          : "已解除延后，重新回到待处理列表。",
+      });
+    });
+  };
+
   return (
     <div className="lv2-page">
       <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办操作">
@@ -524,9 +572,15 @@ export function TodoReviewHubView({
           <div className="vl-capsule-pill vl-capsule-identity">
             <span className={`lv2-kind-dot kind-${action.actionKind}`} aria-hidden="true" />
             <span className="vl-capsule-title">{KIND_LABEL[action.actionKind]}</span>
-            <span className={`vl-domain-badge ${action.domainScope === "personal" ? "is-personal" : "is-work"}`}>
+            <button
+              type="button"
+              className={`vl-domain-badge is-clickable ${action.domainScope === "personal" ? "is-personal" : "is-work"}`}
+              disabled={busy}
+              title={`点击切换为「${action.domainScope === "personal" ? "工作事项" : "个人事务"}」`}
+              onClick={handleToggleDomainScope}
+            >
               {action.domainScope === "personal" ? "个人事务" : "工作事项"}
-            </span>
+            </button>
             <span
               className={`vl-capsule-count ${
                 action.status === "unknown"
@@ -540,10 +594,50 @@ export function TodoReviewHubView({
             >
               {STATUS_LABEL[action.status]}
             </span>
+            {action.dueAt && <span className="vl-capsule-count">· 截止 {action.dueAt.slice(0, 10)}</span>}
             <span className="vl-capsule-count">· 更新于 {formatShortTime(action.updatedAt)}</span>
           </div>
         </div>
         <div className="vl-catalog-actions">
+          {!isClosed &&
+            (isSnoozed && action.snoozedUntil ? (
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral"
+                disabled={busy}
+                title="点击立即解除延后"
+                onClick={() => handleSnooze("clear")}
+              >
+                <Clock size={14} />
+                <span>已延后至 {formatShortTime(action.snoozedUntil)} · 解除</span>
+              </button>
+            ) : (
+              <div className="vl-snooze-anchor" ref={snoozeRef}>
+                <button
+                  type="button"
+                  className="vl-capsule-pill vl-capsule-neutral"
+                  aria-label="延后处理"
+                  aria-haspopup="menu"
+                  aria-expanded={snoozeOpen}
+                  disabled={busy}
+                  onClick={() => setSnoozeOpen((v) => !v)}
+                >
+                  <Clock size={14} />
+                  <span>延后</span>
+                  <ChevronDown size={13} />
+                </button>
+                {snoozeOpen && (
+                  <div className="vl-snooze-popover" role="menu">
+                    <button type="button" role="menuitem" onClick={() => handleSnooze("tomorrow_morning")}>
+                      延后至明早 9:00
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => handleSnooze("next_monday")}>
+                      延后至下周一 9:00
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
           <button
             type="button"
             className="vl-capsule-pill vl-capsule-neutral"

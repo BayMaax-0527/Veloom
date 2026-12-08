@@ -96,6 +96,10 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   defaultProviderId: null,
   defaultModelId: null,
   defaultThoughtLevel: null,
+  defaultModesByProvider: {},
+  defaultLoomReferenceEnabled: false,
+  loomBackgroundProviderId: null,
+  loomBackgroundModelId: null,
   closeBehavior: "tray",
   openAtLogin: false,
   notifications: {
@@ -111,6 +115,11 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
     enabled: false,
     start: "22:00",
     end: "08:30",
+  },
+  networkProxy: {
+    enabled: false,
+    url: "",
+    bypass: "localhost,127.0.0.1,::1",
   },
   onboardingCompleted: false,
 };
@@ -299,6 +308,20 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
     : [];
   const cliInstallDir =
     typeof raw?.cliInstallDir === "string" && raw.cliInstallDir.trim() ? raw.cliInstallDir.trim() : null;
+  const defaultModesByProvider: Record<string, string> = {};
+  if (raw?.defaultModesByProvider && typeof raw.defaultModesByProvider === "object") {
+    for (const [k, v] of Object.entries(raw.defaultModesByProvider)) {
+      const cleanK = k.trim();
+      const cleanV = typeof v === "string" ? v.trim() : "";
+      if (cleanK && cleanV) defaultModesByProvider[cleanK] = cleanV;
+    }
+  }
+  const rawProxy = raw?.networkProxy;
+  const proxyUrl = typeof rawProxy?.url === "string" ? rawProxy.url.trim() : "";
+  const proxyBypass =
+    typeof rawProxy?.bypass === "string" && rawProxy.bypass.trim()
+      ? rawProxy.bypass.trim()
+      : "localhost,127.0.0.1,::1";
   return {
     theme,
     contentFontSize,
@@ -311,6 +334,16 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
     defaultModelId: typeof raw?.defaultModelId === "string" && raw.defaultModelId.trim() ? raw.defaultModelId.trim() : null,
     defaultThoughtLevel:
       typeof raw?.defaultThoughtLevel === "string" && raw.defaultThoughtLevel.trim() ? raw.defaultThoughtLevel.trim() : null,
+    defaultModesByProvider,
+    defaultLoomReferenceEnabled: Boolean(raw?.defaultLoomReferenceEnabled),
+    loomBackgroundProviderId:
+      typeof raw?.loomBackgroundProviderId === "string" && raw.loomBackgroundProviderId.trim()
+        ? (raw.loomBackgroundProviderId.trim() as AppPreferences["loomBackgroundProviderId"])
+        : null,
+    loomBackgroundModelId:
+      typeof raw?.loomBackgroundModelId === "string" && raw.loomBackgroundModelId.trim()
+        ? raw.loomBackgroundModelId.trim()
+        : null,
     closeBehavior,
     openAtLogin: Boolean(raw?.openAtLogin),
     notifications: {
@@ -337,6 +370,11 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
         typeof raw?.quietHours?.end === "string" && /^\d{1,2}:\d{2}$/.test(raw.quietHours.end.trim())
           ? raw.quietHours.end.trim()
           : "08:30",
+    },
+    networkProxy: {
+      enabled: Boolean(rawProxy?.enabled) && Boolean(proxyUrl),
+      url: proxyUrl,
+      bypass: proxyBypass,
     },
     onboardingCompleted: Boolean(raw?.onboardingCompleted),
   };

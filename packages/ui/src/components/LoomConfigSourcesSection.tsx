@@ -190,9 +190,9 @@ export function LoomConfigSourcesSection({
             <div className="vl-loom-src-info">
               <div className="vl-setting-label">
                 <MessageSquare size={14} />
-                <span>脉络引用对话</span>
+                <span>已开启「脉络」的对话</span>
               </div>
-              <p>任意工作区中开启「脉络引用」的会话，静默或切换后自动提炼摘要。</p>
+              <p>任意工作区中开启「脉络」开关的会话，静默或切换后自动提炼摘要。</p>
             </div>
             <span className="lv2-badge tone-success">自动启用</span>
           </div>

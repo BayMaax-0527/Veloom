@@ -510,7 +510,7 @@ export function LoomWorkbenchV2View({
             className="vl-capsule-pill vl-capsule-primary"
             disabled={busy || runningCycle}
             onClick={() => void onRunFastCycle()}
-            title="扫描已纳入的工作区文件夹、脉络引用对话、快速收集与已启用插件源"
+            title="扫描已纳入的工作区文件夹、已开启「脉络」的对话、快速收集与已启用插件源"
           >
             <Sparkles size={14} />
             <span>{runningCycle ? "正在更新…" : "立即更新"}</span>

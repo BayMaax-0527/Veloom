@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from "react";
-import { RefreshCw, Search, Sparkles } from "lucide-react";
+import { Calendar, Clock, Plus, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import type { LoomActionItem, LoomDomainScope, ProjectRecord } from "../../../shared/src/Types.js";
 import {
   formatShortTime,
+  isActionSnoozed,
   isOpenStatus,
   KIND_LABEL,
   STATUS_LABEL,
@@ -24,6 +25,7 @@ export interface TodoSidebarProps {
   onSelectAction: (actionId: string) => void;
   onRefresh: () => void;
   onRunFastCycle: () => void;
+  onTodoCreated?: (action: LoomActionItem) => void;
 }
 
 export function TodoSidebar({
@@ -38,24 +40,40 @@ export function TodoSidebar({
   onSelectAction,
   onRefresh,
   onRunFastCycle,
+  onTodoCreated,
 }: TodoSidebarProps) {
   const [query, setQuery] = useState("");
   const [localDomain, setLocalDomain] = useState<TodoDomainFilter>("all");
+  const [creating, setCreating] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newDomain, setNewDomain] = useState<LoomDomainScope>("work");
+  const [newDueDate, setNewDueDate] = useState("");
+  const [savingNew, setSavingNew] = useState(false);
+  const [createErr, setCreateErr] = useState<string | null>(null);
+
   const activeDomain = domainFilter ?? localDomain;
   const setDomain = (next: TodoDomainFilter) => {
     if (onDomainFilterChange) onDomainFilterChange(next);
     else setLocalDomain(next);
   };
 
-  const openActions = useMemo(() => actions.filter((a) => isOpenStatus(a.status)), [actions]);
-  const openCount = openActions.length;
+  const nowMs = Date.now();
+  const activeOpenActions = useMemo(
+    () => actions.filter((a) => isOpenStatus(a.status) && !isActionSnoozed(a, nowMs)),
+    [actions, nowMs]
+  );
+  const snoozedCount = useMemo(
+    () => actions.filter((a) => isOpenStatus(a.status) && isActionSnoozed(a, nowMs)).length,
+    [actions, nowMs]
+  );
+  const openCount = activeOpenActions.length;
   const workOpenCount = useMemo(
-    () => openActions.filter((a) => (a.domainScope ?? "work") === "work").length,
-    [openActions]
+    () => activeOpenActions.filter((a) => (a.domainScope ?? "work") === "work").length,
+    [activeOpenActions]
   );
   const personalOpenCount = useMemo(
-    () => openActions.filter((a) => a.domainScope === "personal").length,
-    [openActions]
+    () => activeOpenActions.filter((a) => a.domainScope === "personal").length,
+    [activeOpenActions]
   );
 
   const visibleActions = useMemo(() => {
@@ -64,7 +82,9 @@ export function TodoSidebar({
       if (item.status === "deleted") return false;
       const itemDomain: LoomDomainScope = item.domainScope === "personal" ? "personal" : "work";
       if (activeDomain !== "all" && itemDomain !== activeDomain) return false;
-      if (filter === "open" && !isOpenStatus(item.status)) return false;
+      const snoozed = isActionSnoozed(item, nowMs);
+      if (filter === "open" && (!isOpenStatus(item.status) || snoozed)) return false;
+      if (filter === "snoozed" && (!isOpenStatus(item.status) || !snoozed)) return false;
       if (filter === "closed" && isOpenStatus(item.status)) return false;
       if (!q) return true;
       return (
@@ -73,7 +93,34 @@ export function TodoSidebar({
         item.reasoningView.origin.toLowerCase().includes(q)
       );
     });
-  }, [actions, activeDomain, filter, query]);
+  }, [actions, activeDomain, filter, query, nowMs]);
+
+  async function handleCreateSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    const title = newTitle.trim();
+    if (!title || savingNew) return;
+    setSavingNew(true);
+    setCreateErr(null);
+    try {
+      const created = await window.veloom.loom2.createManualTodo({
+        title,
+        domainScope: newDomain,
+        dueAt: newDueDate ? `${newDueDate}T18:00:00` : null,
+      });
+      setNewTitle("");
+      setNewDueDate("");
+      setCreating(false);
+      if (filter !== "open" && filter !== "all") onFilterChange("open");
+      if (activeDomain !== "all" && activeDomain !== newDomain) setDomain("all");
+      onTodoCreated?.(created);
+      onSelectAction(created.actionId);
+      onRefresh();
+    } catch (err) {
+      setCreateErr(err instanceof Error ? err.message : "创建待办失败");
+    } finally {
+      setSavingNew(false);
+    }
+  }
 
   return (
     <div className="lv2-sidebar">
@@ -85,7 +132,21 @@ export function TodoSidebar({
           </div>
           <span className="lv2-sidebar-sub">个人脉络 · 工作与个人隔离</span>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
+          <button
+            type="button"
+            className="vl-icon-button"
+            title={creating ? "收起新建待办" : "手动新建待办"}
+            aria-label="手动新建待办"
+            aria-expanded={creating}
+            onClick={() => {
+              setCreateErr(null);
+              if (!creating && activeDomain !== "all") setNewDomain(activeDomain);
+              setCreating((v) => !v);
+            }}
+          >
+            {creating ? <X size={15} /> : <Plus size={15} />}
+          </button>
           <button
             type="button"
             className="vl-icon-button"
@@ -107,10 +168,61 @@ export function TodoSidebar({
         </div>
       </header>
 
-      {/* Work vs Personal Domain Isolation Filter */}
+      {/* Inline Quick Manual Todo Creator */}
+      {creating && (
+        <form className="vl-todo-create-card" onSubmit={(e) => void handleCreateSubmit(e)}>
+          <input
+            type="text"
+            className="text-input"
+            placeholder="输入待办事项标题…"
+            aria-label="待办标题"
+            autoFocus
+            value={newTitle}
+            onChange={(e) => setNewTitle(e.target.value)}
+          />
+          <div className="vl-todo-create-row">
+            <div className="vl-domain-toggle sm" role="group" aria-label="待办归属域">
+              <button
+                type="button"
+                className={newDomain === "work" ? "is-active" : undefined}
+                onClick={() => setNewDomain("work")}
+              >
+                工作
+              </button>
+              <button
+                type="button"
+                className={newDomain === "personal" ? "is-active" : undefined}
+                onClick={() => setNewDomain("personal")}
+              >
+                个人
+              </button>
+            </div>
+            <label className="vl-todo-due-input" title="可选截止日期">
+              <Calendar size={12} />
+              <input
+                type="date"
+                aria-label="截止日期"
+                value={newDueDate}
+                onChange={(e) => setNewDueDate(e.target.value)}
+              />
+            </label>
+          </div>
+          {createErr && <div className="vl-todo-create-err">{createErr}</div>}
+          <div className="vl-todo-create-actions">
+            <button type="button" className="btn-ghost btn-sm" onClick={() => setCreating(false)}>
+              取消
+            </button>
+            <button type="submit" className="btn-primary btn-sm" disabled={savingNew || !newTitle.trim()}>
+              {savingNew ? "创建中…" : "新建"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Single Clean Segmented Control: Work vs Personal Isolation */}
       <div className="lv2-segmented" role="tablist" aria-label="工作与个人隔离筛选">
         <button type="button" aria-pressed={activeDomain === "all"} onClick={() => setDomain("all")}>
-          全部
+          全部{openCount > 0 ? ` ${openCount}` : ""}
         </button>
         <button type="button" aria-pressed={activeDomain === "work"} onClick={() => setDomain("work")}>
           工作{workOpenCount > 0 ? ` ${workOpenCount}` : ""}
@@ -120,27 +232,29 @@ export function TodoSidebar({
         </button>
       </div>
 
-      <div className="lv2-segmented" role="tablist" aria-label="待办状态筛选">
-        <button type="button" aria-pressed={filter === "open"} onClick={() => onFilterChange("open")}>
-          待处理{openCount > 0 ? ` ${openCount}` : ""}
-        </button>
-        <button type="button" aria-pressed={filter === "closed"} onClick={() => onFilterChange("closed")}>
-          已闭环
-        </button>
-        <button type="button" aria-pressed={filter === "all"} onClick={() => onFilterChange("all")}>
-          全部状态
-        </button>
+      {/* Single Compact Filter Row: Search + Inline Status Select */}
+      <div className="vl-todo-filter-row">
+        <label className="lv2-search-box" style={{ flex: 1, minWidth: 0 }}>
+          <Search size={13} />
+          <input
+            type="search"
+            placeholder="搜索待办…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        <select
+          className="vl-todo-status-select"
+          aria-label="待办状态筛选"
+          value={filter}
+          onChange={(e) => onFilterChange(e.target.value as TodoFilterTab)}
+        >
+          <option value="open">待处理{openCount > 0 ? ` (${openCount})` : ""}</option>
+          <option value="snoozed">已延后{snoozedCount > 0 ? ` (${snoozedCount})` : ""}</option>
+          <option value="closed">已闭环</option>
+          <option value="all">全部状态</option>
+        </select>
       </div>
-
-      <label className="lv2-search-box">
-        <Search size={13} />
-        <input
-          type="search"
-          placeholder="筛选待办标题或起因…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </label>
 
       <div className="lv2-list" role="listbox" aria-label="待办列表">
         {visibleActions.length === 0 ? (
@@ -151,12 +265,15 @@ export function TodoSidebar({
                 : activeDomain === "work"
                   ? "当前没有待处理的工作事项。"
                   : "当前没有待你拍板或授权的事项。"
-              : "暂无匹配的待办记录。"}
+              : filter === "snoozed"
+                ? "暂无延后处理的事项。"
+                : "暂无匹配的待办记录。"}
           </div>
         ) : (
           visibleActions.map((item) => {
             const selected = item.actionId === selectedActionId;
             const isPersonal = item.domainScope === "personal";
+            const snoozed = isActionSnoozed(item, nowMs);
             return (
               <button
                 key={item.actionId}
@@ -177,18 +294,23 @@ export function TodoSidebar({
                 </div>
                 <div className="lv2-list-item-title">{item.title}</div>
                 <div className="lv2-list-item-meta">
-                  {item.status === "executing" ? (
-                    <span className="lv2-badge tone-blue">后台执行中</span>
+                  {snoozed && item.snoozedUntil ? (
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 3, color: "var(--vl-muted)" }}>
+                      <Clock size={11} />
+                      延后至 {formatShortTime(item.snoozedUntil)}
+                    </span>
+                  ) : item.status === "executing" ? (
+                    <span style={{ color: "var(--vl-accent-blue)", fontWeight: 500 }}>后台执行中…</span>
                   ) : item.status === "awaiting_review" ? (
-                    <span className="lv2-badge tone-success">待验收</span>
-                  ) : item.status === "unknown" ? (
-                    <span className="lv2-badge tone-danger">结果待核验</span>
+                    <span style={{ color: "#15803d", fontWeight: 500 }}>
+                      待验收（{item.producedArtifacts.length} 个产物）
+                    </span>
+                  ) : item.staleNeedsRefresh ? (
+                    <span style={{ color: "#b45309" }}>上游有变动 · 建议复核</span>
+                  ) : item.dueAt ? (
+                    <span>截止 {item.dueAt.slice(0, 10)}</span>
                   ) : (
                     <span>{STATUS_LABEL[item.status]}</span>
-                  )}
-                  {item.staleNeedsRefresh && <span className="lv2-badge tone-warn">依据已变动</span>}
-                  {Boolean(item.reasoningView.humanEditConflictNotes?.length) && (
-                    <span className="lv2-badge tone-warn">含改写冲突</span>
                   )}
                 </div>
               </button>

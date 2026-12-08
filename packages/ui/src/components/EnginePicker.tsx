@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { ProviderConfigState, ProviderId, ProviderInfo } from "../../../shared/src/Types.js";
 
-type PickerPane = "root" | "provider" | "model" | "effort";
+type PickerPane = "root" | "provider" | "model" | "effort" | "mode";
 
 interface Props {
   providers: ProviderInfo[];
@@ -21,11 +21,13 @@ interface Props {
   config: ProviderConfigState | null;
   selectedModelId: string | null;
   selectedThoughtLevel: string | null;
+  selectedModeId?: string | null;
   loadingConfig: boolean;
   disabled?: boolean;
   onSelectProvider: (providerId: ProviderId) => void;
   onSelectModel: (modelId: string) => void;
   onSelectThoughtLevel: (thoughtLevel: string) => void;
+  onSelectMode?: (modeId: string) => void;
   onOpenEngineSettings?: () => void;
 }
 
@@ -35,11 +37,13 @@ export function EnginePicker({
   config,
   selectedModelId,
   selectedThoughtLevel,
+  selectedModeId = null,
   loadingConfig,
   disabled,
   onSelectProvider,
   onSelectModel,
   onSelectThoughtLevel,
+  onSelectMode,
   onOpenEngineSettings,
 }: Props) {
   const [open, setOpen] = useState(false);
@@ -95,6 +99,9 @@ export function EnginePicker({
   const activeModel = config?.models.find((m) => m.value === effectiveModelId);
   const effectiveThought = selectedThoughtLevel ?? config?.currentThoughtLevel ?? null;
   const activeThought = config?.thoughtLevels.find((t) => t.value === effectiveThought);
+  const modes = config?.modes ?? [];
+  const effectiveModeId = selectedModeId ?? config?.currentModeId ?? null;
+  const activeMode = modes.find((m) => m.value === effectiveModeId);
 
   const models = config?.models ?? [];
   const thoughtLevels = config?.thoughtLevels ?? [];
@@ -121,6 +128,7 @@ export function EnginePicker({
   const providerLabel = activeProvider?.label ?? providerId;
   const modelLabel = activeModel?.name ?? (loadingConfig ? "加载模型…" : "默认模型");
   const effortLabel = activeThought?.name ?? null;
+  const modeLabel = activeMode?.name ?? null;
 
   const triggerPrimary =
     activeModel?.name && activeModel.name !== providerLabel
@@ -128,7 +136,7 @@ export function EnginePicker({
       : loadingConfig && !activeModel
         ? `${providerLabel} · 加载模型…`
         : providerLabel;
-  const fullTooltip = [providerLabel, activeModel?.name ?? null, effortLabel]
+  const fullTooltip = [providerLabel, activeModel?.name ?? null, effortLabel, modeLabel ? `授权：${modeLabel}` : null]
     .filter(Boolean)
     .join(" · ");
 
@@ -204,6 +212,20 @@ export function EnginePicker({
                 </span>
                 <ChevronRight size={13} className="ec-engine-cell-chevron" />
               </button>
+
+              {!isApiActive && modes.length > 0 && onSelectMode && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ec-engine-cell"
+                  title={`当前官方授权模式：${modeLabel ?? "默认"}`}
+                  onClick={() => setPane("mode")}
+                >
+                  <span className="ec-engine-cell-label">授权模式</span>
+                  <span className="ec-engine-cell-value">{modeLabel ?? "默认"}</span>
+                  <ChevronRight size={13} className="ec-engine-cell-chevron" />
+                </button>
+              )}
 
               {onOpenEngineSettings && (
                 <div className="ec-engine-footer">
@@ -469,6 +491,57 @@ export function EnginePicker({
               </div>
             </div>
           )}
+
+          {pane === "mode" && (
+            <div className="ec-engine-pane">
+              <div className="ec-engine-subhead">
+                <button
+                  type="button"
+                  className="ec-engine-back-btn"
+                  title="返回上级菜单"
+                  onClick={() => setPane("root")}
+                >
+                  <ChevronLeft size={14} />
+                  <span>返回</span>
+                </button>
+                <span className="ec-engine-subhead-title">官方授权模式</span>
+              </div>
+
+              <div className="ec-engine-scroll">
+                {modes.length === 0 ? (
+                  <div className="ec-engine-empty">当前引擎未返回可选官方授权模式</div>
+                ) : (
+                  modes.map((m) => {
+                    const isSelected = m.value === effectiveModeId;
+                    return (
+                      <button
+                        key={m.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={isSelected}
+                        className="ec-engine-option"
+                        title={m.description || m.name}
+                        onClick={() => {
+                          onSelectMode?.(m.value);
+                          closeMenu();
+                        }}
+                      >
+                        <span className="ec-engine-option-copy">
+                          <span className="ec-engine-option-name">{m.name}</span>
+                          {m.description && (
+                            <span className="ec-engine-option-desc">{m.description}</span>
+                          )}
+                        </span>
+                        <span className="ec-engine-check">
+                          {isSelected ? <Check size={14} /> : null}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -477,7 +550,7 @@ export function EnginePicker({
         className={`engine-trigger ${open ? "open" : ""}`}
         disabled={disabled}
         onClick={toggleMenu}
-        aria-label="选择供应商、模型与思考强度"
+        aria-label="选择供应商、模型、思考强度与授权模式"
         aria-haspopup="menu"
         aria-expanded={open}
         title={fullTooltip}
@@ -485,6 +558,7 @@ export function EnginePicker({
         {isApiActive ? <KeyRound size={13} /> : <Cpu size={13} />}
         <span className="engine-trigger-text">{triggerPrimary}</span>
         {effortLabel && <span className="engine-trigger-effort">{effortLabel}</span>}
+        {!isApiActive && modeLabel && <span className="engine-trigger-effort">{modeLabel}</span>}
         <ChevronDown size={13} className={`engine-trigger-chevron ${open ? "open" : ""}`} />
       </button>
     </div>

@@ -7,7 +7,7 @@ import type {
   LoomExecutionPlanSpec,
 } from "../../../shared/src/Types.js";
 
-export type TodoFilterTab = "open" | "closed" | "all";
+export type TodoFilterTab = "open" | "snoozed" | "closed" | "all";
 
 export const OPEN_STATUSES = new Set<LoomActionStatus>([
   "pending",
@@ -61,6 +61,25 @@ export function formatBytes(bytes: number): string {
 
 export function isOpenStatus(status: LoomActionStatus): boolean {
   return OPEN_STATUSES.has(status);
+}
+
+export function isActionSnoozed(action: LoomActionItem, nowMs = Date.now()): boolean {
+  if (!action.snoozedUntil) return false;
+  const ts = Date.parse(action.snoozedUntil);
+  return Number.isFinite(ts) && ts > nowMs;
+}
+
+export function buildSnoozePreset(kind: "tomorrow_morning" | "next_monday"): string {
+  const d = new Date();
+  if (kind === "tomorrow_morning") {
+    d.setDate(d.getDate() + 1);
+  } else {
+    const day = d.getDay();
+    const diff = day === 0 ? 1 : 8 - day;
+    d.setDate(d.getDate() + diff);
+  }
+  d.setHours(9, 0, 0, 0);
+  return d.toISOString();
 }
 
 export function formatShortTime(iso: string): string {

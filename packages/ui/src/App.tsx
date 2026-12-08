@@ -72,6 +72,7 @@ export function App() {
     currentProviderId,
     currentModelId,
     currentThoughtLevel,
+    currentModeId,
     currentProviderConfig,
     draftLoomRef,
     loadingConfig,
@@ -135,6 +136,25 @@ export function App() {
       loom.setLoom2RefreshSignal((n) => n + 1);
     });
   }, [loom.refreshLoom2State, loom.setLoom2RefreshSignal]);
+
+  // Subscribe to macOS Menu Bar Tray navigation shortcuts
+  useEffect(() => {
+    if (!window.veloom?.loom2?.onTrayNavigate) return;
+    return window.veloom.loom2.onTrayNavigate((payload) => {
+      if (payload.tab === "todo") {
+        if (payload.actionId) {
+          loom.setTodoFilter("open");
+          loom.setSelectedTodoActionId(payload.actionId);
+        }
+        nav.setNavTab("todo");
+      } else if (payload.tab === "loom") {
+        nav.setNavTab("loom");
+        if (payload.runCycle) void loom.handleRunLoom2FastCycle();
+      } else {
+        nav.setNavTab("chat");
+      }
+    });
+  }, [loom.handleRunLoom2FastCycle, loom.setSelectedTodoActionId, loom.setTodoFilter, nav.setNavTab]);
 
   // Plan execution contract verified by LoomPlanExecutionRegression.test.ts:
   // opens vl-quick-panel (setQuickOpen(true)) without switching navTab to "chat"
@@ -210,6 +230,7 @@ export function App() {
         config={currentProviderConfig}
         selectedModelId={currentModelId}
         selectedThoughtLevel={currentThoughtLevel}
+        selectedModeId={currentModeId}
         loadingConfig={loadingConfig}
         isStreaming={isStreaming}
         hasContext={inline && quickSources.length > 0}
@@ -218,6 +239,7 @@ export function App() {
         onSelectProvider={(id) => void actions.handleSelectProvider(id)}
         onSelectModel={(modelId) => void actions.handleSelectModel(modelId)}
         onSelectThoughtLevel={(level) => void actions.handleSelectThoughtLevel(level)}
+        onSelectMode={(modeId) => void actions.handleSelectMode(modeId)}
         onOpenEngineSettings={() => {
           setSettingsSection("engines");
           setSettingsOpen(true);
@@ -260,6 +282,9 @@ export function App() {
         onForkFromMessage={(id) => void actions.handleForkFromMessage(id)}
         onExportMessageToSpace={(id) => void actions.handleExportConversation(id)}
         onDistillToLoom={loom.handleDistillContentToLoom}
+        onCreateTodoFromMessage={(content, title, domain) =>
+          void loom.handleCreateTodoFromMessage(content, title, domain)
+        }
         onPermissionDecision={(optionId) => void actions.handlePermissionDecision(optionId)}
       />
     );

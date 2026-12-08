@@ -13,6 +13,7 @@ import {
   testSingleCliProvider,
 } from "../../../packages/acp-gateway/src/Index.js";
 import { LoomKernel } from "../../../packages/context-loom/src/Index.js";
+import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import { createTextFile, isExistingFile } from "../../../packages/shared/src/ProjectFiles.js";
 import type {
   AcpProviderId,
@@ -40,8 +41,10 @@ import {
   closeLiveSession,
   electronFetch,
   type MainRuntime,
+  testNetworkProxy,
 } from "./MainRuntime.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
+import { listQuickInboxDays, readQuickInboxDay } from "./QuickInbox.js";
 import { syncQuickCaptureWindowTheme } from "./QuickCaptureWindow.js";
 import { listSearchFiles } from "./DocumentSearch.js";
 
@@ -226,6 +229,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         providerId?: ProviderId;
         modelId?: string | null;
         thoughtLevel?: string | null;
+        modeId?: string | null;
         loomReferenceEnabled?: boolean;
         linkedActionId?: string | null;
       }
@@ -244,34 +248,52 @@ export function registerCoreIpc(rt: MainRuntime): void {
       let config: ProviderConfigState | null = null;
       const live = rt.liveSessions.get(sessionId);
 
-      const modelOrThoughtChanged =
-        patch.modelId !== undefined || patch.thoughtLevel !== undefined;
+      const modelOrThoughtOrModeChanged =
+        patch.modelId !== undefined || patch.thoughtLevel !== undefined || patch.modeId !== undefined;
 
       if (live && live.client.isConnected && !providerChanged) {
         if (patch.modelId && live.configState.modelConfigId) {
           const res = await live.client.setConfigOption(live.configState.modelConfigId, patch.modelId);
-          live.configState = extractProviderConfigState(live.providerId, res.configOptions);
+          live.configState = extractProviderConfigState(live.providerId, res.configOptions, undefined, live.configState);
           updatedSession = rt.db.updateSessionConfig(sessionId, {
             modelId: live.configState.currentModelId,
             thoughtLevel: live.configState.currentThoughtLevel,
+            modeId: live.configState.currentModeId ?? updatedSession.modeId ?? null,
           });
         }
         if (patch.thoughtLevel && live.configState.thoughtConfigId) {
           const res = await live.client.setConfigOption(live.configState.thoughtConfigId, patch.thoughtLevel);
-          live.configState = extractProviderConfigState(live.providerId, res.configOptions);
+          live.configState = extractProviderConfigState(live.providerId, res.configOptions, undefined, live.configState);
           updatedSession = rt.db.updateSessionConfig(sessionId, {
             thoughtLevel: live.configState.currentThoughtLevel,
           });
         }
+        if (patch.modeId) {
+          if (live.configState.modeSource === "config_option" && live.configState.modeConfigId) {
+            const res = await live.client.setConfigOption(live.configState.modeConfigId, patch.modeId);
+            live.configState = extractProviderConfigState(live.providerId, res.configOptions, undefined, live.configState);
+            updatedSession = rt.db.updateSessionConfig(sessionId, {
+              modeId: live.configState.currentModeId ?? patch.modeId,
+            });
+          } else if (live.configState.modeSource === "session_mode") {
+            await live.client.setMode(patch.modeId);
+            live.configState = { ...live.configState, currentModeId: patch.modeId };
+            updatedSession = rt.db.updateSessionConfig(sessionId, {
+              modeId: patch.modeId,
+            });
+          }
+        }
         rt.providerConfigCache.set(live.providerId, live.configState);
         config = live.configState;
-      } else if (providerChanged || modelOrThoughtChanged) {
+      } else if (providerChanged || modelOrThoughtOrModeChanged) {
         const project = rt.db.getProject(updatedSession.projectId);
         config = await probeProviderConfig(rt, updatedSession.providerId, project?.path ?? rt.appRoot);
         if (providerChanged) {
+          const preferredMode = rt.cachedPreferences.defaultModesByProvider?.[updatedSession.providerId] ?? null;
           updatedSession = rt.db.updateSessionConfig(sessionId, {
             modelId: config.currentModelId,
             thoughtLevel: config.currentThoughtLevel,
+            modeId: preferredMode ?? config.currentModeId ?? null,
           });
         }
       } else {
@@ -564,6 +586,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
     await shell.openPath(rt.dataDir);
     return { ok: true, path: rt.dataDir };
   });
+  ipcMain.handle("veloom:settings:testProxy", async (_e, proxyUrl: string) =>
+    testNetworkProxy(proxyUrl)
+  );
 
   ipcMain.handle("veloom:usage:getStats", (_e, range: UsageRange, projectId?: string | null) =>
     rt.db.getUsageStats(range, projectId ?? null)
@@ -673,27 +698,92 @@ export function registerCoreIpc(rt: MainRuntime): void {
         }
       }
 
-      if (projectId) {
-        const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId });
-        try {
-          const docs = q
-            ? kernel.searchDocs({ query: query.trim(), includeCold: true, limit: 8 })
-            : kernel.listAllDocs().slice(0, 6);
-          for (const doc of docs) {
-            results.push({
-              id: `loom2:${doc.docId}`,
-              kind: "loom_note",
-              title: doc.title,
-              subtitle: `本空间脉络 · ${doc.role} · ${doc.bodyCharCount} 字`,
-              targetId: doc.docId,
-              path: `docs/${doc.slug}.md`,
-            });
-          }
-        } catch {
-          // ignore uninitialized space loom
-        } finally {
-          kernel.close();
+      const roleLabels: Record<string, string> = {
+        entity: "人物与组织",
+        matter: "事项与项目",
+        domain: "领域与知识",
+        case: "案例与复盘",
+        method: "方法与套路",
+      };
+      const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
+      try {
+        // 1. Global Personal Loom Docs (independent of workspace!)
+        const docs = q
+          ? kernel.searchDocs({ query: query.trim(), includeCold: true, limit: 8 })
+          : kernel.listAllDocs().slice(0, 6);
+        for (const doc of docs) {
+          results.push({
+            id: `loom2:${doc.docId}`,
+            kind: "loom_note",
+            title: doc.title,
+            subtitle: `个人脉络 · ${roleLabels[doc.role] ?? doc.role} · ${doc.bodyCharCount} 字`,
+            targetId: doc.docId,
+            path: `docs/${doc.slug}.md`,
+          });
         }
+
+        // 2. Global Todo / Decision Actions
+        const allActions = kernel.listActions().filter((a) => a.status !== "deleted");
+        const matchedActions = (
+          q
+            ? allActions.filter(
+                (a) =>
+                  a.title.toLowerCase().includes(q) ||
+                  a.shortLabel.toLowerCase().includes(q) ||
+                  a.reasoningView.origin.toLowerCase().includes(q)
+              )
+            : allActions.filter((a) =>
+                ["pending", "draft_saved", "plan_saved", "executing", "awaiting_review", "issued", "unknown"].includes(
+                  a.status
+                )
+              )
+        ).slice(0, 8);
+        for (const act of matchedActions) {
+          const domLabel = act.domainScope === "personal" ? "个人" : "工作";
+          results.push({
+            id: `todo:${act.actionId}`,
+            kind: "todo",
+            title: act.title,
+            subtitle: `决策待办 · ${domLabel} · ${act.reasoningView.origin || act.shortLabel}`,
+            targetId: act.actionId,
+            domainScope: act.domainScope,
+          });
+        }
+      } catch {
+        // ignore uninitialized global loom
+      } finally {
+        kernel.close();
+      }
+
+      // 3. Local Daily QuickInbox Records (matches date & markdown body content)
+      try {
+        const days = await listQuickInboxDays(rt.dataDir, GLOBAL_LOOM_ID);
+        let addedInbox = 0;
+        for (const day of days.slice(0, q ? 14 : 2)) {
+          if (addedInbox >= 5) break;
+          let snippet = "";
+          if (q) {
+            const detail = await readQuickInboxDay(rt.dataDir, GLOBAL_LOOM_ID, day.date);
+            const body = detail?.markdown ?? "";
+            const idx = body.toLowerCase().indexOf(q);
+            if (!day.date.toLowerCase().includes(q) && idx < 0) continue;
+            if (idx >= 0) {
+              const start = Math.max(0, idx - 24);
+              snippet = body.slice(start, start + 110).replace(/\s+/g, " ").trim();
+            }
+          }
+          results.push({
+            id: `inbox:${day.date}`,
+            kind: "quick_inbox",
+            title: `快速收集 · ${day.date}`,
+            subtitle: `${day.entryCount} 条记录 · 按天留存本机`,
+            targetId: day.date,
+            snippet: snippet || undefined,
+          });
+          addedInbox += 1;
+        }
+      } catch {
+        // ignore missing quick inbox
       }
 
       return results;

@@ -101,6 +101,7 @@ export function migrateDatabase(db: DatabaseSync): FtsState {
       provider_id TEXT NOT NULL,
       model_id TEXT,
       thought_level TEXT,
+      mode_id TEXT,
       acp_session_id TEXT,
       title TEXT NOT NULL,
       group_id TEXT,
@@ -217,6 +218,7 @@ export function migrateDatabase(db: DatabaseSync): FtsState {
   const colNames = new Set(cols.map((c) => c.name));
   if (!colNames.has("model_id")) db.exec("ALTER TABLE sessions ADD COLUMN model_id TEXT;");
   if (!colNames.has("thought_level")) db.exec("ALTER TABLE sessions ADD COLUMN thought_level TEXT;");
+  if (!colNames.has("mode_id")) db.exec("ALTER TABLE sessions ADD COLUMN mode_id TEXT;");
   if (!colNames.has("group_id")) db.exec("ALTER TABLE sessions ADD COLUMN group_id TEXT;");
   if (!colNames.has("pinned")) db.exec("ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;");
   if (!colNames.has("archived")) db.exec("ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;");

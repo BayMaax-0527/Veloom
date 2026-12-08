@@ -478,6 +478,8 @@ export function mapActionRow(row: Record<string, unknown>): LoomActionItem {
     actionKind: row.action_kind as LoomActionItem["actionKind"],
     domainScope: row.domain_scope === "personal" ? "personal" : "work",
     status: row.status as LoomActionItem["status"],
+    dueAt: row.due_at ? String(row.due_at) : null,
+    snoozedUntil: row.snoozed_until ? String(row.snoozed_until) : null,
     title: String(row.title),
     shortLabel: String(row.short_label),
     ownerPrincipal: String(row.owner_principal),

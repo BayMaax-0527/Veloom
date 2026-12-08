@@ -60,9 +60,19 @@ export function useAppState() {
   const [draftProviderId, setDraftProviderId] = useState<ProviderId>("antigravity");
   const [draftModelId, setDraftModelId] = useState<string | null>(null);
   const [draftThoughtLevel, setDraftThoughtLevel] = useState<string | null>(null);
+  const [draftModeId, setDraftModeId] = useState<string | null>(null);
   const [draftLoomRef, setDraftLoomRef] = useState<boolean>(false);
   const [providerConfigs, setProviderConfigs] = useState<Partial<Record<ProviderId, ProviderConfigState>>>({});
   const [loadingConfig, setLoadingConfig] = useState(false);
+
+  // Sync draft defaults when preferences load or change (only affects unsent draft before session creation)
+  useEffect(() => {
+    setDraftLoomRef(Boolean(prefs.preferences.defaultLoomReferenceEnabled));
+  }, [prefs.preferences.defaultLoomReferenceEnabled]);
+
+  useEffect(() => {
+    setDraftModeId(prefs.preferences.defaultModesByProvider?.[draftProviderId] ?? null);
+  }, [draftProviderId, prefs.preferences.defaultModesByProvider]);
 
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
@@ -107,6 +117,7 @@ export function useAppState() {
   const currentProviderId: ProviderId = activeSession?.providerId ?? draftProviderId;
   const currentModelId: string | null = activeSession ? activeSession.modelId : draftModelId;
   const currentThoughtLevel: string | null = activeSession ? activeSession.thoughtLevel : draftThoughtLevel;
+  const currentModeId: string | null = activeSession ? (activeSession.modeId ?? null) : draftModeId;
   const currentProviderConfig = providerConfigs[currentProviderId] ?? null;
 
   const flashSessionToast = useCallback((msg: string) => {
@@ -290,12 +301,15 @@ export function useAppState() {
     currentProviderId,
     currentModelId,
     currentThoughtLevel,
+    currentModeId,
     draftProviderId,
     setDraftProviderId,
     draftModelId,
     setDraftModelId,
     draftThoughtLevel,
     setDraftThoughtLevel,
+    draftModeId,
+    setDraftModeId,
     draftLoomRef,
     setDraftLoomRef,
     setProviderConfigs,
@@ -334,6 +348,8 @@ export function useAppState() {
     setLoomSelectedDocId: loom.setLoomSelectedDocId,
     setLoomHighlightedAnchorId: loom.setLoomHighlightedAnchorId,
     setLoomSubView: loom.setLoomSubView,
+    setSelectedTodoActionId: loom.setSelectedTodoActionId,
+    setTodoFilter: loom.setTodoFilter,
     rightTabsByProject,
     spacesByProject: nav.spacesByProject,
     composerByProject: nav.composerByProject,
@@ -499,6 +515,7 @@ export function useAppState() {
     currentProviderId,
     currentModelId,
     currentThoughtLevel,
+    currentModeId,
     currentProviderConfig,
     draftLoomRef,
     loadingConfig,

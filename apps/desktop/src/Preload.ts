@@ -249,6 +249,7 @@ const api: VeloomApi = {
         providerId?: ProviderId;
         modelId?: string | null;
         thoughtLevel?: string | null;
+        modeId?: string | null;
         loomReferenceEnabled?: boolean;
         linkedActionId?: string | null;
       }
@@ -336,6 +337,7 @@ const api: VeloomApi = {
     exportBackup: () => ipcRenderer.invoke("veloom:settings:exportBackup"),
     restoreBackup: () => ipcRenderer.invoke("veloom:settings:restoreBackup"),
     exportDiagnostics: () => ipcRenderer.invoke("veloom:settings:exportDiagnostics"),
+    testProxy: (proxyUrl: string) => ipcRenderer.invoke("veloom:settings:testProxy", proxyUrl),
   },
   usage: {
     getStats: (range: UsageRange, projectId?: string | null) =>
@@ -417,6 +419,11 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:loom2:rejectInference", projectId, params),
     deleteAction: (projectId: string, actionId: string) =>
       ipcRenderer.invoke("veloom:loom2:deleteAction", projectId, actionId),
+    createManualTodo: (input) => ipcRenderer.invoke("veloom:loom2:createManualTodo", input),
+    updateActionDomain: (actionId: string, domainScope) =>
+      ipcRenderer.invoke("veloom:loom2:updateActionDomain", actionId, domainScope),
+    snoozeAction: (actionId: string, snoozedUntil: string | null) =>
+      ipcRenderer.invoke("veloom:loom2:snoozeAction", actionId, snoozedUntil),
     exportActionDeliverable: (projectId: string, input) =>
       ipcRenderer.invoke("veloom:loom2:exportActionDeliverable", projectId, input),
     runFastCycleNow: (projectId: string) => ipcRenderer.invoke("veloom:loom2:runFastCycleNow", projectId),
@@ -427,6 +434,16 @@ const api: VeloomApi = {
       const wrapped = (_event: Electron.IpcRendererEvent, payload: { projectId: string; reason: string }) => listener(payload);
       ipcRenderer.on("veloom:loom2:updated", wrapped);
       return () => ipcRenderer.off("veloom:loom2:updated", wrapped);
+    },
+    onTrayNavigate: (
+      listener: (payload: { tab: "todo" | "loom" | "chat"; actionId?: string; runCycle?: boolean }) => void
+    ) => {
+      const wrapped = (
+        _event: Electron.IpcRendererEvent,
+        payload: { tab: "todo" | "loom" | "chat"; actionId?: string; runCycle?: boolean }
+      ) => listener(payload);
+      ipcRenderer.on("veloom:tray:navigate", wrapped);
+      return () => ipcRenderer.off("veloom:tray:navigate", wrapped);
     },
   },
   quickInbox: {

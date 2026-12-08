@@ -56,6 +56,9 @@ export function SettingsModelsSection({
   const [defaultProviderCfg, setDefaultProviderCfg] = useState<ProviderConfigState | null>(null);
   const [loadingDefaultCfg, setLoadingDefaultCfg] = useState(false);
   const targetProviderId = preferences.defaultProviderId ?? visibleProviders.find((p) => p.ready)?.id ?? null;
+  const [loomBgCfg, setLoomBgCfg] = useState<ProviderConfigState | null>(null);
+  const [loadingLoomBgCfg, setLoadingLoomBgCfg] = useState(false);
+  const loomBgProviderId = preferences.loomBackgroundProviderId ?? null;
 
   // CLI Add / Inline Auth / Adapter Install state
   const [cliAddOpen, setCliAddOpen] = useState(false);
@@ -102,6 +105,31 @@ export function SettingsModelsSection({
       cancelled = true;
     };
   }, [targetProviderId, providers]);
+
+  useEffect(() => {
+    if (!loomBgProviderId) {
+      setLoomBgCfg(null);
+      setLoadingLoomBgCfg(false);
+      return;
+    }
+    let cancelled = false;
+    setLoomBgCfg(null);
+    setLoadingLoomBgCfg(true);
+    void window.veloom.providers
+      .getConfig(loomBgProviderId, null)
+      .then((cfg) => {
+        if (!cancelled) setLoomBgCfg(cfg);
+      })
+      .catch(() => {
+        if (!cancelled) setLoomBgCfg(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingLoomBgCfg(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [loomBgProviderId, providers]);
 
   useEffect(() => {
     let active = true;
@@ -332,6 +360,83 @@ export function SettingsModelsSection({
               </select>
             </div>
           )}
+
+          {targetProviderId && (defaultProviderCfg?.modes?.length ?? 0) > 0 && (
+            <div className="vl-settings-row">
+              <div>
+                <div className="vl-setting-label">默认官方授权模式 (ACP)</div>
+                <p>新建会话启动该 CLI 时自动带入此官方授权模式。</p>
+              </div>
+              <select
+                className="text-input vl-settings-select"
+                aria-label="默认官方授权模式"
+                value={preferences.defaultModesByProvider?.[targetProviderId] ?? ""}
+                onChange={(e) =>
+                  void onUpdatePreferences({
+                    defaultModesByProvider: {
+                      [targetProviderId]: e.target.value || null,
+                    },
+                  })
+                }
+              >
+                <option value="">
+                  {defaultProviderCfg?.currentModeId
+                    ? `跟随 CLI 默认 · ${defaultProviderCfg.modes?.find((m) => m.value === defaultProviderCfg.currentModeId)?.name ?? defaultProviderCfg.currentModeId}`
+                    : "跟随 CLI 默认授权模式"}
+                </option>
+                {(defaultProviderCfg?.modes ?? []).map((mode) => (
+                  <option key={mode.value} value={mode.value}>
+                    {mode.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">后台脉络整理专用引擎</div>
+              <p>用于快速收集静默整理与定时脉络巡检，可单独指定更快速或低成本的引擎与模型。</p>
+            </div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+              <select
+                className="text-input vl-settings-select"
+                aria-label="后台脉络整理引擎"
+                value={preferences.loomBackgroundProviderId ?? ""}
+                onChange={(e) =>
+                  void onUpdatePreferences({
+                    loomBackgroundProviderId: (e.target.value || null) as ProviderId | null,
+                    loomBackgroundModelId: null,
+                  })
+                }
+              >
+                <option value="">跟随主对话默认引擎</option>
+                {visibleProviders.map((p) => (
+                  <option key={p.id} value={p.id} disabled={!p.ready}>
+                    {p.label}（{p.kind === "api" ? "直连 API" : p.vendor}）{p.ready ? "" : " · 未就绪"}
+                  </option>
+                ))}
+              </select>
+              {loomBgProviderId && (loomBgCfg?.models.length ?? 0) > 0 && (
+                <select
+                  className="text-input vl-settings-select"
+                  aria-label="后台脉络整理模型"
+                  disabled={loadingLoomBgCfg}
+                  value={preferences.loomBackgroundModelId ?? ""}
+                  onChange={(e) =>
+                    void onUpdatePreferences({ loomBackgroundModelId: e.target.value || null })
+                  }
+                >
+                  <option value="">使用该引擎默认模型</option>
+                  {(loomBgCfg?.models ?? []).map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </div>
         </div>
       </section>
 
