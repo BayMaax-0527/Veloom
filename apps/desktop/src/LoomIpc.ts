@@ -20,7 +20,6 @@ import type {
   LoomExecutionPlanCategory,
   LoomExecutionPlanSpec,
   LoomExternalSourceConfig,
-  LoomMeetingImportInput,
   LoomStarMapProjection,
   ProviderId,
 } from "../../../packages/shared/src/Types.js";
@@ -30,9 +29,13 @@ import {
   buildNativeMailDispatchChannels,
   executeNativeMailDispatch,
   exportActionDeliverableToProject,
-  importMeetingNoteToProject,
 } from "./LoomDeliverableOps.js";
 import { collectOptedInExternalSources } from "./LoomExternalSense.js";
+import {
+  ackPendingQuickInboxDeltas,
+  listPendingQuickInboxDeltas,
+  loadQuickInboxEvidenceImages,
+} from "./QuickInbox.js";
 
 const PLAN_CATEGORY_LABEL: Record<LoomExecutionPlanCategory, string> = {
   code: "代码修改",
@@ -544,20 +547,31 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
             createdAt: m.createdAt,
           })),
         }));
-      const externalPluginItems = await collectOptedInExternalSources({
-        kernel,
-        configStore,
-        fetchImpl,
-      });
+      const [externalPluginItems, pendingInboxItems] = await Promise.all([
+        collectOptedInExternalSources({
+          kernel,
+          configStore,
+          fetchImpl,
+        }),
+        listPendingQuickInboxDeltas(dataDir, projectId),
+      ]);
       const report = await runCoalaFastCycle({
         kernel,
         projectRoot: project.path,
         runner,
         chatSessions,
-        externalPluginItems,
+        externalPluginItems: [...externalPluginItems, ...pendingInboxItems],
         availableDispatchChannels,
+        loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(dataDir, projectId, ev),
         triggerSource: "scheduled_fast",
       });
+      if (pendingInboxItems.length > 0) {
+        await ackPendingQuickInboxDeltas(
+          dataDir,
+          projectId,
+          pendingInboxItems.map((item) => item.sourceKey)
+        );
+      }
       if (!report.skippedZeroToken) onLoomUpdated?.(projectId, "fast_cycle");
       return report;
     });
@@ -600,57 +614,6 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
         });
         onLoomUpdated?.(projectId, "deliverable_exported");
         return res;
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      }
-    }
-  );
-
-  ipcMain.handle(
-    "veloom:loom2:importMeetingNote",
-    async (_e, projectId: string, input: LoomMeetingImportInput) => {
-      const db = getDb();
-      const project = db.getProject(projectId);
-      if (!project) return { ok: false, error: "未找到对应的项目空间" };
-      if (!input.content?.trim()) return { ok: false, error: "请先粘贴或输入会议纪要内容" };
-      try {
-        const saved = await importMeetingNoteToProject({
-          projectRoot: project.path,
-          input,
-          onWorkspaceFileWritten,
-        });
-        let cycleTriggered = false;
-        if (input.triggerFastCycle !== false) {
-          const prefs = await configStore.getAppPreferences();
-          if (prefs.defaultProviderId) {
-            const runner = await buildRunner({ providerId: prefs.defaultProviderId, project });
-            if (runner) {
-              const [plugins, mcpServers, mailAccounts] = await Promise.all([
-                configStore.listPlugins(),
-                configStore.listMcpServers(),
-                configStore.listMailAccounts(),
-              ]);
-              const availableDispatchChannels = buildAvailableDispatchChannels({
-                plugins,
-                mcpServers,
-                extraChannels: buildNativeMailDispatchChannels(mailAccounts),
-              });
-              await withKernelAsync(dataDir, projectId, async (kernel) => {
-                await runCoalaFastCycle({
-                  kernel,
-                  projectRoot: project.path,
-                  runner,
-                  onlyWorkspaceRelativePaths: [saved.relativePath],
-                  availableDispatchChannels,
-                  triggerSource: "scheduled_fast",
-                });
-              });
-              cycleTriggered = true;
-            }
-          }
-        }
-        onLoomUpdated?.(projectId, "meeting_imported");
-        return { ok: true, ...saved, cycleTriggered };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }

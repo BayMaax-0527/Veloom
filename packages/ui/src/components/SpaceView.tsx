@@ -17,7 +17,6 @@ import { canReviewDraftFile } from "./EditorDrafts.js";
 import type { FileMenuAnchor } from "./FileActionMenu.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
-import { OfficeTemplateModal } from "./OfficeTemplateModal.js";
 import { useSpaceOfficeHandlers } from "./SpaceOfficeActions.js";
 import { SpaceViewCatalog } from "./SpaceViewCatalog.js";
 import { SpaceViewEditorStage } from "./SpaceViewEditorStage.js";
@@ -123,7 +122,6 @@ export function SpaceView({
   // Create / Rename modal
   const [createModal, setCreateModal] = useState<"markdown" | "mindmap" | "folder" | null>(null);
   const [createName, setCreateName] = useState("");
-  const [templateModalMode, setTemplateModalMode] = useState<"create" | "draft" | null>(null);
   const [renameTarget, setRenameTarget] = useState<FileEntry | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -696,10 +694,8 @@ export function SpaceView({
   }, []);
   const officeHandlers = useSpaceOfficeHandlers({
     project,
-    currentDir,
     selectedFileEntries,
     refreshFiles,
-    openEntry,
     setStatusMessage,
     clearSelection,
     onOpenFullChat,
@@ -851,23 +847,11 @@ export function SpaceView({
         onDuplicate={(entry) => void handleDuplicate(entry)}
         onDelete={(entry) => void handleDelete(entry)}
         onBatchDelete={() => void handleBatchDelete()}
-        onOpenTemplateModal={(mode) => setTemplateModalMode(mode)}
         onBatchOfficeAction={officeHandlers.handleBatchOfficeAction}
         onConvertEntryToOffice={(entry, format) => void officeHandlers.handleConvertEntryToOffice(entry, format)}
-        onSaveEntryAsTemplate={(entry) => void officeHandlers.handleSaveEntryAsTemplate(entry)}
         onSetContextMenu={setContextMenu}
         onAttachEntryToChat={onAttachEntryToChat}
         onDistillFileToLoom={onDistillFileToLoom}
-      />
-      <OfficeTemplateModal
-        open={active && templateModalMode !== null}
-        mode={templateModalMode ?? "create"}
-        project={project}
-        currentDir={currentDir}
-        selectedFiles={selectedFileEntries}
-        onClose={() => setTemplateModalMode(null)}
-        onCreateFile={officeHandlers.handleCreateFromTemplate}
-        onDraftWithTemplate={officeHandlers.handleDraftWithTemplate}
       />
     </>
   );

@@ -156,29 +156,6 @@ export interface VeloomApi {
       xlsx?: import("./OfficeDeliverables.js").XlsxGenerationInput;
       pptx?: import("./OfficeDeliverables.js").PptxGenerationInput;
     }) => Promise<{ ok: boolean; path?: string; relativePath?: string; bytes?: number; error?: string }>;
-    listOfficeTemplates: (projectRoot: string) => Promise<import("./OfficeTemplates.js").OfficeTemplateItem[]>;
-    saveOfficeTemplate: (params: {
-      projectRoot: string;
-      name: string;
-      content: string;
-      description?: string;
-      category?: string;
-      defaultFormat?: "markdown" | "docx" | "xlsx" | "pptx";
-    }) => Promise<import("./OfficeTemplates.js").OfficeTemplateItem>;
-    createFromTemplate: (params: {
-      projectRoot: string;
-      templateId: string;
-      targetDir?: string | null;
-      fileName?: string;
-    }) => Promise<{ ok: boolean; path?: string; relativePath?: string; error?: string }>;
-    quickCaptureSave: (params: {
-      projectRoot: string;
-      projectId?: string;
-      title?: string;
-      text?: string;
-      url?: string;
-      image?: { fileName: string; mimeType: string; dataBase64: string } | null;
-    }) => Promise<{ ok: boolean; path?: string; relativePath?: string; error?: string }>;
     watchFile: (filePath: string, projectRoot: string) => Promise<{ ok: boolean }>;
     unwatchFile: () => Promise<{ ok: boolean }>;
     setActiveCanvas: (projectRoot: string, canvas: ActiveCanvasState | null) => Promise<{ ok: boolean }>;
@@ -594,13 +571,29 @@ export interface VeloomApi {
       projectId: string,
       input: import("./OfficeConnectorTypes.js").LoomActionDeliverableExportInput
     ) => Promise<import("./OfficeConnectorTypes.js").LoomActionDeliverableExportResult>;
-    importMeetingNote: (
-      projectId: string,
-      input: import("./OfficeConnectorTypes.js").LoomMeetingImportInput
-    ) => Promise<import("./OfficeConnectorTypes.js").LoomMeetingImportResult>;
     runFastCycleNow: (projectId: string) => Promise<unknown>;
     runSlowGardenerNow: (projectId: string) => Promise<unknown>;
     migrateLegacy: (projectId: string, legacyDir: string) => Promise<unknown>;
     onUpdated: (listener: (payload: { projectId: string; reason: string }) => void) => () => void;
+  };
+  quickInbox: {
+    openWindow: (projectId?: string | null) => Promise<{ ok: boolean }>;
+    hideWindow: () => Promise<{ ok: boolean }>;
+    resizeWindow: (height: number) => Promise<{ ok: boolean }>;
+    getContext: (projectId?: string | null) => Promise<import("./QuickInboxTypes.js").QuickInboxWindowContext>;
+    setActiveProject: (projectId: string | null) => Promise<{ ok: boolean }>;
+    pickFiles: () => Promise<string[]>;
+    getDroppedFilePaths: (files: File[]) => string[];
+    submit: (
+      input: import("./QuickInboxTypes.js").QuickInboxSubmitInput
+    ) => Promise<import("./QuickInboxTypes.js").QuickInboxSubmitResult>;
+    listDays: (projectId: string) => Promise<import("./QuickInboxTypes.js").QuickInboxDaySummary[]>;
+    readDay: (projectId: string, date: string) => Promise<import("./QuickInboxTypes.js").QuickInboxDayDetail | null>;
+    revealLocalPath: (projectId: string, targetPath: string, date?: string) => Promise<{ ok: boolean }>;
+    promoteDayToProject: (
+      projectId: string,
+      date: string
+    ) => Promise<{ ok: boolean; path?: string; relativePath?: string; error?: string }>;
+    onContext: (listener: (ctx: import("./QuickInboxTypes.js").QuickInboxWindowContext) => void) => () => void;
   };
 }

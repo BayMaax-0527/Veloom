@@ -60,6 +60,7 @@ export type LoomEvidenceSourceKind =
   | "chat_window"
   | "workspace_file"
   | "external_plugin"
+  | "quick_inbox"
   | "human_decision"
   | "human_edit"
   | "human_marked_done"

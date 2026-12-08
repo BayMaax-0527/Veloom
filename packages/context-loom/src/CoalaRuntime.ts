@@ -56,6 +56,7 @@ export interface LoomPhaseRunRequest {
   cycleRunId: string;
   systemPrompt: string;
   workingMemoryPrompt: string;
+  images?: Array<{ mimeType: string; dataBase64: string }>;
   allowedTools: LoomPrimitiveName[];
   forcedIsolationKey?: string;
   executeTool: (toolName: string, args: Record<string, unknown>) => unknown;
@@ -241,6 +242,8 @@ export interface FastCycleInput {
   externalPluginItems?: LoomSenseDeltaItem[];
   /** Outbound channels available to this space (injected into Stage 2 working memory). */
   availableDispatchChannels?: LoomAvailableDispatchChannel[];
+  /** Optional desktop-layer loader for multimodal images attached to a single evidence slice. */
+  loadEvidenceImages?: (evidence: import("../../shared/src/LoomTypes.js").LoomEvidenceRecord) => Promise<Array<{ mimeType: string; dataBase64: string }>>;
   /** Trigger origin for audit logs. */
   triggerSource: "scheduled_fast" | "post_chat";
 }
@@ -311,9 +314,10 @@ export async function runCoalaFastCycle(input: FastCycleInput): Promise<FastCycl
       if (!evidence) throw new Error(`找不到待蒸馏的证据：${unit.evidence_id}`);
       const delta: LoomSenseDeltaItem = { ...evidence, sourceKey: unit.source_key };
       const prompts = assembleDistillWorkingMemory({ kernel, evidenceVersionId: unit.evidence_id, delta });
+      const images = input.loadEvidenceImages ? await input.loadEvidenceImages(evidence).catch(() => []) : undefined;
       const ctx = { phase: "distill" as const, cycleRunId, forcedIsolationKey: delta.isolationKey };
       await input.runner({
-        ...ctx, ...prompts, allowedTools: getAllowedToolsForPhase("distill"),
+        ...ctx, ...prompts, images: images?.length ? images : undefined, allowedTools: getAllowedToolsForPhase("distill"),
         executeTool: (name, args) => executeLoomPrimitive(kernel, name, args, ctx),
       });
       kernel.db.prepare("UPDATE loom_fast_units SET distilled = 1 WHERE project_id = ? AND evidence_id = ?")

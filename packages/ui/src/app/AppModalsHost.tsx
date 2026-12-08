@@ -3,7 +3,6 @@ import { AttachmentImageLightbox } from "../components/ChatAttachments.js";
 import { CommandPalette } from "../components/CommandPalette.js";
 import { ConfirmDialogHost } from "../components/ConfirmDialog.js";
 import { OnboardingWizard } from "../components/OnboardingWizard.js";
-import { QuickCaptureModal } from "../components/QuickCaptureModal.js";
 import { SettingsModal } from "../components/SettingsModal.js";
 import { buildCommandPaletteActions } from "./AppTypes.js";
 import type { AppState } from "./UseAppState.js";
@@ -12,8 +11,6 @@ export function AppModalsHost({ app }: { app: AppState }) {
   const {
     paletteOpen,
     setPaletteOpen,
-    quickCaptureOpen,
-    setQuickCaptureOpen,
     onboardingOpen,
     setOnboardingOpen,
     activeProjectId,
@@ -29,8 +26,6 @@ export function AppModalsHost({ app }: { app: AppState }) {
     providers,
     previewMessageImage,
     setPreviewMessageImage,
-    setInput,
-    setAttachments,
   } = app;
 
   return (
@@ -55,26 +50,6 @@ export function AppModalsHost({ app }: { app: AppState }) {
           onToggleTheme: () => prefs.handleChangeThemePreference(prefs.theme === "light" ? "dark" : "light"),
         })}
         onOpenSearchItem={(item, query) => void actions.handleOpenSearchItem(item, query)}
-      />
-
-      <QuickCaptureModal
-        open={quickCaptureOpen}
-        project={activeProject}
-        onClose={() => setQuickCaptureOpen(false)}
-        onPickProject={() => void actions.handlePickProject()}
-        onSavedToInbox={(relPath, triggerLoom) => {
-          if (triggerLoom) {
-            void loom.handleRunLoom2FastCycle();
-          }
-          if (activeProject) {
-            nav.openSpaceFile(`${activeProject.path.replace(/\/$/, "")}/${relPath}`);
-          }
-        }}
-        onSendToChat={(capturedText, attachment) => {
-          if (attachment) setAttachments((prev) => [...prev, attachment]);
-          setInput((prev) => [prev.trimEnd(), capturedText].filter(Boolean).join("\n\n"));
-          nav.setNavTab("chat");
-        }}
       />
 
       <OnboardingWizard

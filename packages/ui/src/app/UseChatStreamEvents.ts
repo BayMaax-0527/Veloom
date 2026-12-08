@@ -33,7 +33,6 @@ export interface UseChatStreamEventsParams {
   setPluginAuthProbes: React.Dispatch<React.SetStateAction<Record<string, PluginAuthProbeResult>>>;
   setInlineAiTasksByFile: React.Dispatch<React.SetStateAction<Record<string, InlineAiTaskState>>>;
   setErrorText: React.Dispatch<React.SetStateAction<string | null>>;
-  onOpenQuickCapture?: () => void;
 }
 
 export function useChatStreamEvents(params: UseChatStreamEventsParams) {
@@ -56,7 +55,6 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     setPluginAuthProbes,
     setInlineAiTasksByFile,
     setErrorText,
-    onOpenQuickCapture,
   } = params;
 
   const [liveTurns, setLiveTurns] = useState<Record<string, LiveTurnState>>({});
@@ -239,7 +237,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "ui_quick_capture") {
-        onOpenQuickCapture?.();
+        void window.veloom.quickInbox?.openWindow();
         return;
       }
 

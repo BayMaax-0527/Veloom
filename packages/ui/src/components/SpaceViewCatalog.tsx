@@ -22,7 +22,6 @@ import {
   Image as ImageIcon,
   Layers,
   LayoutGrid,
-  LayoutTemplate,
   List,
   MoreHorizontal,
   Pencil,
@@ -102,10 +101,8 @@ interface SpaceViewCatalogProps {
   onDuplicate: (entry: FileEntry) => void;
   onDelete: (entry: FileEntry) => void;
   onBatchDelete: () => void;
-  onOpenTemplateModal: (mode: "create" | "draft") => void;
-  onBatchOfficeAction: (action: Exclude<BatchOfficeActionKind, "draft_from_template">) => void;
+  onBatchOfficeAction: (action: BatchOfficeActionKind) => void;
   onConvertEntryToOffice: (entry: FileEntry, format: "docx" | "pptx") => void;
-  onSaveEntryAsTemplate: (entry: FileEntry) => void;
   onSetContextMenu: (menu: { anchor: FileMenuAnchor; entry: FileEntry } | null) => void;
   onAttachEntryToChat?: (entry: FileEntry) => void;
   onDistillFileToLoom?: (entry: FileEntry) => void;
@@ -164,10 +161,8 @@ export function SpaceViewCatalog({
   onDuplicate,
   onDelete,
   onBatchDelete,
-  onOpenTemplateModal,
   onBatchOfficeAction,
   onConvertEntryToOffice,
-  onSaveEntryAsTemplate,
   onSetContextMenu,
   onAttachEntryToChat,
   onDistillFileToLoom,
@@ -185,7 +180,6 @@ export function SpaceViewCatalog({
         ),
       run: () => onOpenCreateModal(kind),
     })),
-    { label: "从办公模板新建…", icon: <LayoutTemplate size={14} />, run: () => onOpenTemplateModal("create") },
     null,
     { label: "导入本地文件…", icon: <Upload size={14} />, run: onImport },
   ];
@@ -231,11 +225,6 @@ export function SpaceViewCatalog({
               label: "一键生成 PPT (.pptx)",
               icon: <Presentation size={14} />,
               run: () => onConvertEntryToOffice(entry, "pptx"),
-            },
-            {
-              label: "存为办公模板",
-              icon: <LayoutTemplate size={14} />,
-              run: () => onSaveEntryAsTemplate(entry),
             },
           ]
         : []),
@@ -408,11 +397,11 @@ export function SpaceViewCatalog({
               type="button"
               className="vl-capsule-pill vl-capsule-accent"
               disabled={selectedFileCount < 1}
-              title="结合所选资料按办公模板起草新文档"
-              onClick={() => onOpenTemplateModal("draft")}
+              title="将所选资料（含参考文档/导图）带入对话起草新文档"
+              onClick={() => onBatchOfficeAction("draft_document")}
             >
-              <LayoutTemplate size={13} />
-              按模板起草…
+              <FileText size={13} />
+              参考起草
             </button>
             <span className="space-batch-divider" aria-hidden="true" />
             <button

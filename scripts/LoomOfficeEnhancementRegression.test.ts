@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { parseIcsEvents } from "../apps/desktop/src/CalendarSense.js";
+import { clearRichTextSearchCache, searchWorkspaceRichDocs } from "../apps/desktop/src/FullTextIndexer.js";
 import { collectOptedInExternalSources } from "../apps/desktop/src/LoomExternalSense.js";
 import {
   bindReviewedMailAccount,
   buildNativeMailDispatchChannels,
   executeNativeMailDispatch,
   exportActionDeliverableToProject,
-  importMeetingNoteToProject,
 } from "../apps/desktop/src/LoomDeliverableOps.js";
 import {
   buildRfc822Mail,
@@ -22,7 +22,13 @@ import {
 } from "../apps/desktop/src/MailClient.js";
 import { readOfficePreviewData } from "../apps/desktop/src/OfficePreview.js";
 import { ConfigStore, type SecretCodec } from "../packages/config-store/src/Store.js";
-import { DispatchRegistry, LoomKernel, runCoalaFastCycle } from "../packages/context-loom/src/Index.js";
+import {
+  collectWorkspaceFileDeltas,
+  DispatchRegistry,
+  LoomKernel,
+  normalizeSubtitleTranscript,
+  runCoalaFastCycle,
+} from "../packages/context-loom/src/Index.js";
 import { hasSameMailCredentialBinding } from "../packages/shared/src/OfficeConnectorTypes.js";
 import type { MailAccountConfig } from "../packages/shared/src/Types.js";
 
@@ -450,27 +456,70 @@ test("Native mail dispatch preserves approvalHash guardrails & deliverable expor
     assert.equal(pptxRes.ok, true);
     const pptPreview = await readOfficePreviewData(pptxRes.path!, join(dir, ".cache"));
     assert.equal(pptPreview.kind, "ppt");
-
-    const meetingRes = await importMeetingNoteToProject({
-      projectRoot: dir,
-      input: {
-        title: "Q2 启动会",
-        meetingDate: "2026-12-07",
-        participants: "张明、李四",
-        content: "决议：本周五前交付方案初稿，张明负责。",
-      },
-    });
-    const meetingText = await readFile(meetingRes.path, "utf8");
-    assert.match(meetingText, /_meetings\//i.test(meetingRes.relativePath) ? /张明负责/ : /^NEVER$/);
-    const next = await importMeetingNoteToProject({
-      projectRoot: dir, input: { title: "Q2 启动会", meetingDate: "2026-12-07", content: "第二场纪要" },
-    });
-    assert.notEqual(next.path, meetingRes.path);
-    assert.equal(await readFile(meetingRes.path, "utf8"), meetingText);
-    assert.match(await readFile(next.path, "utf8"), /第二场纪要/);
   } finally {
     kernel.close();
     await smtp.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("VTT and SRT meeting transcripts are ingested natively as equal workspace files and indexed in full-text search", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-transcript-")));
+  const dataRoot = join(dir, ".data");
+  const kernel = new LoomKernel({ dataRoot, projectId: "proj-transcript" });
+  clearRichTextSearchCache();
+  try {
+    const vtt = [
+      "WEBVTT",
+      "",
+      "00:00:01.000 --> 00:00:04.200",
+      "<v 张明>本周五前必须完成方案初稿交付</v>",
+      "",
+      "00:00:04.500 --> 00:00:07.800",
+      "<v 张明>本周五前必须完成方案初稿交付</v>",
+      "",
+      "00:00:08.000 --> 00:00:12.000",
+      "<v 李四>收到，我来同步星辰客户法务条款</v>",
+    ].join("\n");
+
+    const srt = [
+      "1",
+      "00:00:01,000 --> 00:00:03,500",
+      "主持人：确认下周二上午十点评审",
+      "",
+      "2",
+      "00:00:04,000 --> 00:00:06,200",
+      "王五：报价维持方案A不变",
+    ].join("\n");
+
+    const cleanedVtt = normalizeSubtitleTranscript(vtt);
+    assert.ok(!cleanedVtt.includes("WEBVTT"));
+    assert.ok(!cleanedVtt.includes("-->"));
+    assert.equal(cleanedVtt.split("\n").length, 2, "consecutive duplicate subtitle cues should deduplicate");
+    assert.match(cleanedVtt, /张明: 本周五前必须完成方案初稿交付/);
+    assert.match(cleanedVtt, /李四: 收到，我来同步星辰客户法务条款/);
+
+    const cleanedSrt = normalizeSubtitleTranscript(srt);
+    assert.ok(!cleanedSrt.includes("-->"));
+    assert.match(cleanedSrt, /报价维持方案A不变/);
+
+    await writeFile(join(dir, "Q2启动会录音转写.vtt"), vtt, "utf8");
+    await writeFile(join(dir, "客户沟通字幕.srt"), srt, "utf8");
+
+    const deltas = await collectWorkspaceFileDeltas(kernel, dir);
+    assert.equal(deltas.length, 2);
+    const vttDelta = deltas.find((d) => d.delta.sourceLocator === "workspace:Q2启动会录音转写.vtt")?.delta;
+    const srtDelta = deltas.find((d) => d.delta.sourceLocator === "workspace:客户沟通字幕.srt")?.delta;
+    assert.ok(vttDelta && vttDelta.sourceKind === "workspace_file");
+    assert.ok(srtDelta && srtDelta.sourceKind === "workspace_file");
+    assert.match(vttDelta.excerpt, /星辰客户法务条款/);
+    assert.ok(!vttDelta.excerpt.includes("-->"));
+    assert.match(srtDelta.excerpt, /报价维持方案A不变/);
+
+    const hits = await searchWorkspaceRichDocs(dir, "星辰客户", { maxHits: 10, maxHitsPerFile: 2 });
+    assert.ok(hits.some((h) => h.relativePath === "Q2启动会录音转写.vtt" && h.kindLabel === "字幕稿"));
+  } finally {
+    kernel.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

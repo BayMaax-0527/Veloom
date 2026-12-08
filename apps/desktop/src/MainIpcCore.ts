@@ -42,6 +42,7 @@ import {
   type MainRuntime,
 } from "./MainRuntime.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
+import { syncQuickCaptureWindowTheme } from "./QuickCaptureWindow.js";
 import { listSearchFiles } from "./DocumentSearch.js";
 
 export function registerCoreIpc(rt: MainRuntime): void {
@@ -532,6 +533,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       patch.globalShortcut === undefined ? undefined : (prefs) => prepareGlobalShortcut(prefs.globalShortcut));
     rt.cachedPreferences = updated;
     await applyPreferencesSideEffects(updated, false);
+    if (patch.theme !== undefined) syncQuickCaptureWindowTheme(rt);
     if (JSON.stringify(updated.cliOverrides) !== prevOverrides) {
       rt.providerConfigCache.clear();
       await closeAllLiveSessions(rt);
@@ -550,6 +552,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     const normalized: ThemePreference =
       theme === "dark" || theme === "light" || theme === "system" ? theme : "system";
     nativeTheme.themeSource = normalized;
+    syncQuickCaptureWindowTheme(rt);
     return { ok: true, resolvedTheme: nativeTheme.shouldUseDarkColors ? "dark" : "light" };
   });
   ipcMain.handle("veloom:settings:openDataDir", async () => {

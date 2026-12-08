@@ -419,6 +419,8 @@ textarea {
 .mde-textarea:focus-visible,
 .msg-user-edit-textarea:focus,
 .msg-user-edit-textarea:focus-visible,
+.vl-float-input:focus,
+.vl-float-input:focus-visible,
 .vl-ref-menu-search input:focus,
 .vl-ref-menu-search input:focus-visible {
   outline: none;

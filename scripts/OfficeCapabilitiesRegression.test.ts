@@ -6,15 +6,10 @@ import test from "node:test";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { readOfficePreviewData } from "../apps/desktop/src/OfficePreview.js";
-import {
-  createFileFromOfficeTemplate,
-  listProjectOfficeTemplates,
-  saveProjectOfficeTemplate,
-  writeOfficeDeliverableToProject,
-} from "../apps/desktop/src/OfficeWorkspaceOps.js";
+import { writeOfficeDeliverableToProject } from "../apps/desktop/src/OfficeWorkspaceOps.js";
 import { readSpreadsheetPreview } from "../apps/desktop/src/Spreadsheet.js";
 import { buildApiWorkspaceToolset } from "../apps/desktop/src/WorkspaceTools.js";
-import { buildBatchOfficePrompt, BUILTIN_OFFICE_TEMPLATES } from "../packages/shared/src/OfficeTemplates.js";
+import { buildBatchOfficePrompt } from "../packages/shared/src/OfficeBatchPrompts.js";
 
 test("DOCX generation round-trips through OfficePreview with headings, paragraphs, and table", async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-office-docx-")));
@@ -147,42 +142,34 @@ test("PPTX generation produces standards-compliant 16:9 OOXML readable by Office
   }
 });
 
-test("Office templates support built-ins, custom save, create-from-template, and batch prompts", async () => {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-office-tpl-")));
-  try {
-    const initial = await listProjectOfficeTemplates(dir);
-    assert.ok(initial.length >= BUILTIN_OFFICE_TEMPLATES.length);
-    assert.ok(initial.some((t) => t.id === "builtin:weekly-report"));
+test("Batch office prompts cover compare_table, diff_risk, summarize_deck, and native reference drafting", () => {
+  const compare = buildBatchOfficePrompt({
+    action: "compare_table",
+    fileRelativePaths: ["quotes/A.pdf", "quotes/B.docx"],
+  });
+  assert.match(compare, /quotes\/A\.pdf/);
+  assert.match(compare, /veloom_generate_xlsx/);
 
-    const saved = await saveProjectOfficeTemplate({
-      projectRoot: dir,
-      name: "客户回访纪要",
-      description: "标准客户拜访与回访记录模板",
-      content: "# 客户回访纪要\n\n## 客户诉求\n-\n\n## 后续跟进\n-",
-    });
-    assert.equal(saved.builtin, false);
-    assert.match(saved.relativePath ?? "", /\.veloom\/templates\//);
+  const diff = buildBatchOfficePrompt({
+    action: "diff_risk",
+    fileRelativePaths: ["contracts/v1.docx", "contracts/v2.docx"],
+  });
+  assert.match(diff, /contracts\/v2\.docx/);
+  assert.match(diff, /总体变化摘要与风险等级/);
 
-    const listed = await listProjectOfficeTemplates(dir);
-    assert.equal(listed[0].id, saved.id);
+  const deck = buildBatchOfficePrompt({
+    action: "summarize_deck",
+    fileRelativePaths: ["notes/Q2汇报.md"],
+  });
+  assert.match(deck, /veloom_generate_pptx/);
 
-    const created = await createFileFromOfficeTemplate({
-      projectRoot: dir,
-      templateId: saved.id,
-      fileName: "12月大客户回访",
-    });
-    const text = await readFile(created.path, "utf8");
-    assert.match(text, /客户诉求/);
-
-    const prompt = buildBatchOfficePrompt({
-      action: "compare_table",
-      fileRelativePaths: ["quotes/A.pdf", "quotes/B.docx"],
-    });
-    assert.match(prompt, /quotes\/A\.pdf/);
-    assert.match(prompt, /veloom_generate_xlsx/);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  const draft = buildBatchOfficePrompt({
+    action: "draft_document",
+    fileRelativePaths: ["docs/结构参考.md", "maps/框架.mindmap.json"],
+  });
+  assert.match(draft, /docs\/结构参考\.md/);
+  assert.match(draft, /maps\/框架\.mindmap\.json/);
+  assert.match(draft, /参考其风格与章节框架/);
 });
 
 test("Direct API WorkspaceTools exposes and executes veloom_generate_docx/xlsx/pptx with permission guard", async () => {

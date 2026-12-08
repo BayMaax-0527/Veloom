@@ -17,7 +17,8 @@ import type { LoomKernel } from "./Kernel.js";
 import { runImmediateTx } from "./Schema.js";
 
 // Phase 1 built-in supported extensions (strictly excludes images & videos per locked decision #9)
-const PLAIN_TEXT_EXTS = new Set([".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".toml", ".csv", ".tsv"]);
+const PLAIN_TEXT_EXTS = new Set([".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".toml", ".csv", ".tsv", ".vtt", ".srt"]);
+const SUBTITLE_EXTS = new Set([".vtt", ".srt"]);
 const OFFICE_EXTS = new Set([".docx", ".xlsx", ".pptx", ".pdf"]);
 const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", ".next", ".turbo", ".cache"]);
 const MAX_FILE_BYTES = 6 * 1024 * 1024;
@@ -269,13 +270,40 @@ async function extractPdfText(buf: Buffer): Promise<string> {
   }
 }
 
+export function normalizeSubtitleTranscript(raw: string): string {
+  const blocks = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split(/\n{2,}/);
+  const lines: string[] = [];
+  for (const block of blocks) {
+    const trimmed = block.trim();
+    if (!trimmed || /^WEBVTT\b/i.test(trimmed) || /^(?:NOTE|STYLE|REGION)\b/i.test(trimmed)) continue;
+    const rawLines = trimmed.split("\n");
+    const contentLines: string[] = [];
+    for (const line of rawLines) {
+      const clean = line.trim();
+      if (!clean) continue;
+      if (/^\d+$/.test(clean) && contentLines.length === 0) continue;
+      if (/^(?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3}\s*-->\s*(?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3}/.test(clean)) continue;
+      const spoken = clean
+        .replace(/<v(?:\.[^>\s]+)?\s+([^>]+)>/gi, "$1: ")
+        .replace(/<\/?[^>]+>/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (spoken) contentLines.push(spoken);
+    }
+    const joined = contentLines.join(" ");
+    if (joined && lines[lines.length - 1] !== joined) lines.push(joined);
+  }
+  return lines.join("\n").trim();
+}
+
 async function extractFileText(fullPath: string, buf: Buffer): Promise<string | null> {
   const lower = fullPath.toLowerCase();
   const ext = extname(lower);
   if (lower.endsWith(".mindmap.json")) return extractMindmapOutline(buf.toString("utf8"));
   if (PLAIN_TEXT_EXTS.has(ext)) {
     const text = buf.toString("utf8");
-    return text.includes("\0") ? null : text.trim();
+    if (text.includes("\0")) return null;
+    return SUBTITLE_EXTS.has(ext) ? normalizeSubtitleTranscript(text) : text.trim();
   }
   if (ext === ".docx") return (await mammoth.extractRawText({ buffer: buf })).value.trim();
   if (ext === ".xlsx") return extractXlsxText(buf);

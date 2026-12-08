@@ -14,6 +14,7 @@ import {
 import { type ConfigStore, DEFAULT_APP_PREFERENCES, type SecretCodec } from "../../../packages/config-store/src/Store.js";
 import { DEFAULT_LOOM_DIR, resolveLoomDir } from "../../../packages/context-loom/src/Loom.js";
 import type { PostChatDistillationManager } from "../../../packages/context-loom/src/Index.js";
+import type { QuickInboxDistiller } from "./QuickInboxDistiller.js";
 import { readCanvasDrafts, writeCanvasDraft } from "../../../packages/shared/src/CanvasState.js";
 import { readEditableText, resolveProjectPath, saveEditableText } from "../../../packages/shared/src/ProjectFiles.js";
 import { applyTextReplacement } from "../../../packages/shared/src/TextDrafts.js";
@@ -95,6 +96,9 @@ export interface MainRuntime {
   readonly cliAgentInstaller: CliAgentInstaller;
   readonly cliAgentAuth: CliAgentAuthManager;
   mainWindow: BrowserWindow | null;
+  quickCaptureWindow: BrowserWindow | null;
+  quickCaptureKeepOpen: boolean;
+  activeProjectId: string | null;
   pluginAuthManager: PluginAuthWindowManager | null;
   tray: Tray | null;
   isQuitting: boolean;
@@ -104,6 +108,7 @@ export interface MainRuntime {
   configStore: ConfigStore;
   scheduler: TaskScheduler;
   postChatDistiller: PostChatDistillationManager;
+  quickInboxDistiller: QuickInboxDistiller;
   canvasUpdates: Promise<void>;
   activeFileWatcher: ActiveFileWatcher | null;
   liveSessionRevision: number;
@@ -153,6 +158,9 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     cliAgentInstaller: null as unknown as CliAgentInstaller,
     cliAgentAuth: null as unknown as CliAgentAuthManager,
     mainWindow: null,
+    quickCaptureWindow: null,
+    quickCaptureKeepOpen: false,
+    activeProjectId: null,
     pluginAuthManager: null,
     tray: null,
     isQuitting: false,
@@ -162,6 +170,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     configStore: undefined as unknown as ConfigStore,
     scheduler: undefined as unknown as TaskScheduler,
     postChatDistiller: undefined as unknown as PostChatDistillationManager,
+    quickInboxDistiller: undefined as unknown as QuickInboxDistiller,
     canvasUpdates: Promise.resolve(),
     activeFileWatcher: null,
     liveSessionRevision: 0,

@@ -1,0 +1,180 @@
+import { join } from "node:path";
+import { BrowserWindow, nativeTheme, screen } from "electron";
+import type { QuickInboxWindowContext } from "../../../packages/shared/src/Types.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { resolveActiveInboxEngine } from "./QuickInboxDistiller.js";
+
+const FLOAT_WIDTH = 608;
+const FLOAT_DEFAULT_HEIGHT = 236;
+const FLOAT_MIN_HEIGHT = 176;
+const FLOAT_MAX_HEIGHT = 480;
+
+function resolveEffectiveTheme(rt: MainRuntime): "light" | "dark" {
+  const pref = rt.cachedPreferences.theme;
+  if (pref === "light" || pref === "dark") return pref;
+  return nativeTheme.shouldUseDarkColors ? "dark" : "light";
+}
+
+export async function buildQuickInboxWindowContext(
+  rt: MainRuntime,
+  preferredProjectId?: string | null
+): Promise<QuickInboxWindowContext> {
+  const projects = (rt.db?.listProjects() ?? []).map((p) => ({ id: p.id, name: p.name, path: p.path }));
+  const validPreferred = preferredProjectId && projects.some((p) => p.id === preferredProjectId)
+    ? preferredProjectId
+    : null;
+  const activeProjectId =
+    validPreferred ??
+    (rt.activeProjectId && projects.some((p) => p.id === rt.activeProjectId) ? rt.activeProjectId : null) ??
+    projects[0]?.id ??
+    null;
+  const engine = await resolveActiveInboxEngine(rt, activeProjectId).catch(() => null);
+  return {
+    projects,
+    activeProjectId,
+    activeEngineLabel: engine?.label ?? null,
+    theme: resolveEffectiveTheme(rt),
+  };
+}
+
+function positionOnActiveDisplay(win: BrowserWindow): void {
+  const cursor = screen.getCursorScreenPoint();
+  const display = screen.getDisplayNearestPoint(cursor);
+  const { x, y, width, height } = display.workArea;
+  const bounds = win.getBounds();
+  const targetX = Math.round(x + (width - bounds.width) / 2);
+  const targetY = Math.round(y + Math.max(56, Math.min(140, height * 0.16)));
+  win.setPosition(targetX, targetY, false);
+}
+
+function pushContextToWindow(rt: MainRuntime, win: BrowserWindow, preferredProjectId?: string | null): void {
+  void buildQuickInboxWindowContext(rt, preferredProjectId).then((ctx) => {
+    if (!win.isDestroyed()) {
+      win.webContents.send("veloom:quickInbox:context", ctx);
+    }
+  });
+}
+
+export function ensureQuickCaptureWindow(rt: MainRuntime): BrowserWindow {
+  if (rt.quickCaptureWindow && !rt.quickCaptureWindow.isDestroyed()) {
+    return rt.quickCaptureWindow;
+  }
+
+  const win = new BrowserWindow({
+    width: FLOAT_WIDTH,
+    height: FLOAT_DEFAULT_HEIGHT,
+    minWidth: FLOAT_WIDTH,
+    maxWidth: FLOAT_WIDTH,
+    minHeight: FLOAT_MIN_HEIGHT,
+    maxHeight: FLOAT_MAX_HEIGHT,
+    frame: false,
+    transparent: true,
+    hasShadow: true,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    show: false,
+    backgroundColor: "#00000000",
+    webPreferences: {
+      preload: join(rt.appRoot, "dist", "desktop", "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      webviewTag: false,
+      navigateOnDragDrop: false,
+    },
+  });
+
+  if (process.platform === "darwin") {
+    win.setAlwaysOnTop(true, "floating");
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  }
+
+  win.on("blur", () => {
+    if (rt.quickCaptureKeepOpen) return;
+    if (!win.isDestroyed() && win.isVisible()) {
+      win.hide();
+    }
+  });
+
+  win.on("close", (event) => {
+    if (rt.isQuitting || rt.shutdown) return;
+    event.preventDefault();
+    win.hide();
+  });
+
+  win.webContents.on("did-finish-load", () => {
+    pushContextToWindow(rt, win);
+  });
+
+  const devUrl = process.env.VELOOM_DEV_URL;
+  if (devUrl) {
+    const cleanBase = devUrl.replace(/#.*$/, "");
+    void win.loadURL(`${cleanBase}#quick-capture`);
+  } else {
+    void win.loadFile(join(rt.appRoot, "dist", "ui", "index.html"), { hash: "quick-capture" });
+  }
+
+  rt.quickCaptureWindow = win;
+  return win;
+}
+
+export function showQuickCaptureWindow(rt: MainRuntime, preferredProjectId?: string | null): void {
+  const win = ensureQuickCaptureWindow(rt);
+  positionOnActiveDisplay(win);
+  pushContextToWindow(rt, win, preferredProjectId);
+  if (win.webContents.isLoading()) {
+    win.webContents.once("did-finish-load", () => {
+      if (!win.isDestroyed()) {
+        win.show();
+        win.focus();
+      }
+    });
+    return;
+  }
+  win.show();
+  win.focus();
+}
+
+export function hideQuickCaptureWindow(rt: MainRuntime): void {
+  const win = rt.quickCaptureWindow;
+  if (win && !win.isDestroyed() && win.isVisible()) {
+    win.hide();
+  }
+}
+
+export function toggleQuickCaptureWindow(rt: MainRuntime, preferredProjectId?: string | null): void {
+  const win = rt.quickCaptureWindow;
+  if (win && !win.isDestroyed() && win.isVisible()) {
+    win.hide();
+    return;
+  }
+  showQuickCaptureWindow(rt, preferredProjectId);
+}
+
+export function resizeQuickCaptureWindow(rt: MainRuntime, height: number): void {
+  const win = rt.quickCaptureWindow;
+  if (!win || win.isDestroyed()) return;
+  const clamped = Math.max(FLOAT_MIN_HEIGHT, Math.min(FLOAT_MAX_HEIGHT, Math.round(height)));
+  const [w, h] = win.getSize();
+  if (Math.abs(h - clamped) >= 4) {
+    win.setSize(w, clamped, false);
+  }
+}
+
+export function syncQuickCaptureWindowTheme(rt: MainRuntime): void {
+  const win = rt.quickCaptureWindow;
+  if (!win || win.isDestroyed()) return;
+  pushContextToWindow(rt, win);
+}
+
+export function destroyQuickCaptureWindow(rt: MainRuntime): void {
+  const win = rt.quickCaptureWindow;
+  rt.quickCaptureWindow = null;
+  if (win && !win.isDestroyed()) {
+    win.destroy();
+  }
+}

@@ -35,6 +35,13 @@ import {
 } from "./MainWindow.js";
 import { registerVeloomMediaSchemePrivileges } from "./MediaSession.js";
 import { refreshRemoteMcpGrant } from "./PluginAuthWindow.js";
+import {
+  destroyQuickCaptureWindow,
+  ensureQuickCaptureWindow,
+  syncQuickCaptureWindowTheme,
+  toggleQuickCaptureWindow,
+} from "./QuickCaptureWindow.js";
+import { QuickInboxDistiller } from "./QuickInboxDistiller.js";
 import { TaskScheduler } from "./Scheduler.js";
 
 registerVeloomMediaSchemePrivileges();
@@ -43,6 +50,7 @@ const currentDir = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(currentDir, "../..");
 const rt = createMainRuntime(appRoot);
 rt.postChatDistiller = createPostChatDistiller(rt);
+rt.quickInboxDistiller = new QuickInboxDistiller(rt);
 
 function registerIpcHandlers(): void {
   registerCoreIpc(rt);
@@ -74,12 +82,12 @@ async function start() {
   );
   rt.cachedPreferences = await rt.configStore.getAppPreferences();
   setQuickCaptureShortcutHandler(() => {
-    showMainWindow(rt);
-    sendEvent(rt, { type: "ui_quick_capture" });
+    toggleQuickCaptureWindow(rt);
   });
   await applyPreferencesSideEffects(rt.cachedPreferences);
   nativeTheme.on("updated", () => {
     syncSystemIconsForCurrentAppearance(rt);
+    syncQuickCaptureWindowTheme(rt);
     sendEvent(rt, {
       type: "theme_changed",
       resolvedTheme: nativeTheme.shouldUseDarkColors ? "dark" : "light",
@@ -110,6 +118,9 @@ async function start() {
   registerMediaProtocol(rt);
   registerIpcHandlers();
   createWindow(rt);
+  if (process.env.VELOOM_SMOKE_TEST !== "1") {
+    ensureQuickCaptureWindow(rt);
+  }
   ensureTray(rt);
   syncSystemIconsForCurrentAppearance(rt);
   rt.scheduler.start();
@@ -139,6 +150,7 @@ app.on("before-quit", (event) => {
   if (rt.shutdown) return;
   rt.isQuitting = true;
   unregisterGlobalShortcuts();
+  destroyQuickCaptureWindow(rt);
   rt.pluginAuthManager?.dispose();
   rt.cliAgentInstaller.disposeAll();
   void rt.cliAgentAuth.disposeAll();
@@ -160,10 +172,14 @@ app.on("before-quit", (event) => {
           .catch((error) => console.error("关闭前保存编辑器草稿失败", error))
       : Promise.resolve();
   const flushLoomBeforeQuit = Promise.race([
-    rt.postChatDistiller.flushAll().catch((error) => console.error("退出前沉淀脉络失败", error)),
+    Promise.all([
+      rt.postChatDistiller.flushAll().catch((error) => console.error("退出前沉淀脉络失败", error)),
+      rt.quickInboxDistiller.flushAll().catch((error) => console.error("退出前沉淀收集箱失败", error)),
+    ]),
     new Promise<void>((resolveWait) => setTimeout(resolveWait, 4000)),
   ]).finally(() => {
     rt.postChatDistiller.dispose();
+    rt.quickInboxDistiller.dispose();
   });
   rt.shutdown = Promise.all([flushDrafts, flushLoomBeforeQuit, rt.scheduler?.stop(), closeAllLiveSessions(rt)])
     .then(async () => {

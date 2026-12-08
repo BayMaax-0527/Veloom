@@ -27,6 +27,11 @@ import { approveScheduledExternal, type ToolPermission } from "./ExternalToolPer
 import { OFFICE_TOOL_NAMES } from "../../../packages/workspace-mcp/src/OfficeWriteApproval.js";
 import { buildNativeMailDispatchChannels } from "./LoomDeliverableOps.js";
 import { collectOptedInExternalSources } from "./LoomExternalSense.js";
+import {
+  ackPendingQuickInboxDeltas,
+  listPendingQuickInboxDeltas,
+  loadQuickInboxEvidenceImages,
+} from "./QuickInbox.js";
 import { buildMcpServersForSession } from "./MainAcpSession.js";
 import { buildLoomRunnerForProvider } from "./MainPromptBuilder.js";
 import {
@@ -152,21 +157,32 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
               createdAt: m.createdAt,
             })),
           }));
-        const externalPluginItems = await collectOptedInExternalSources({
-          kernel,
-          configStore: rt.configStore,
-          fetchImpl: electronFetch,
-          signal,
-        });
+        const [externalPluginItems, pendingInboxItems] = await Promise.all([
+          collectOptedInExternalSources({
+            kernel,
+            configStore: rt.configStore,
+            fetchImpl: electronFetch,
+            signal,
+          }),
+          listPendingQuickInboxDeltas(rt.dataDir, project.id),
+        ]);
         const report = await runCoalaFastCycle({
           kernel,
           projectRoot: project.path,
           runner,
           chatSessions: projectSessions,
-          externalPluginItems,
+          externalPluginItems: [...externalPluginItems, ...pendingInboxItems],
           availableDispatchChannels,
+          loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(rt.dataDir, project.id, ev),
           triggerSource: "scheduled_fast",
         });
+        if (pendingInboxItems.length > 0) {
+          await ackPendingQuickInboxDeltas(
+            rt.dataDir,
+            project.id,
+            pendingInboxItems.map((item) => item.sourceKey)
+          );
+        }
         if (!report.skippedZeroToken) notifyLoom2Updated(rt, project.id, "scheduled_fast");
         emit({
           type: "text_delta",

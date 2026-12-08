@@ -1,12 +1,26 @@
-import { writeFile } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
-import { dialog, ipcMain } from "electron";
-import { generateChatWord } from "./ChatWordExport.js";
-import { createUniqueProjectFile, resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
+import { realpath, writeFile } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
+import { dialog, ipcMain, shell } from "electron";
+import { LoomKernel } from "../../../packages/context-loom/src/Index.js";
+import { createUniqueProjectFile } from "../../../packages/shared/src/ProjectFiles.js";
+import type { QuickInboxSubmitInput } from "../../../packages/shared/src/Types.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import { registerBackupIpc } from "./BackupIpc.js";
-import { saveImageAssetToProject } from "./DocumentPromptCompiler.js";
-import { assertInsideProject, type MainRuntime, notifyLoom2Updated } from "./MainRuntime.js";
+import { generateChatWord } from "./ChatWordExport.js";
+import { type MainRuntime, notifyLoom2Updated } from "./MainRuntime.js";
+import {
+  buildQuickInboxWindowContext,
+  hideQuickCaptureWindow,
+  resizeQuickCaptureWindow,
+  showQuickCaptureWindow,
+} from "./QuickCaptureWindow.js";
+import {
+  listQuickInboxDays,
+  promoteQuickInboxDayToProject,
+  readQuickInboxDay,
+  resolveQuickInboxDir,
+  saveQuickInboxCapture,
+} from "./QuickInbox.js";
 
 function safeDocTitle(raw: string, fallback = "对话记录"): string {
   return (
@@ -16,6 +30,19 @@ function safeDocTitle(raw: string, fallback = "对话记录"): string {
       .trim()
       .slice(0, 48) || fallback
   );
+}
+
+function getOwnerPrincipal(dataDir: string, projectId: string): string | null {
+  try {
+    const kernel = new LoomKernel({ dataRoot: dataDir, projectId });
+    try {
+      return kernel.getSelfAnchor()?.ownerPrincipal ?? null;
+    } finally {
+      kernel.close();
+    }
+  } catch {
+    return null;
+  }
 }
 
 export function registerUsabilityIpc(rt: MainRuntime): void {
@@ -61,60 +88,121 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
     }
   );
 
-  ipcMain.handle(
-    "veloom:files:quickCaptureSave",
-    async (
-      _e,
-      params: {
-        projectRoot: string;
-        projectId?: string;
-        title?: string;
-        text?: string;
-        url?: string;
-        image?: { fileName: string; mimeType: string; dataBase64: string } | null;
-      }
-    ) => {
-      const project = params.projectId
-        ? rt.db.getProject(params.projectId)
-        : rt.db.listProjects().find((item) => resolve(item.path) === resolve(params.projectRoot));
-      if (!project || resolve(project.path) !== resolve(params.projectRoot)) {
-        throw new Error("速记目标与已登记的项目目录不符");
-      }
-      const safeRoot = await resolveProjectPath(project.path, project.path);
-      const now = new Date();
-      const pad = (n: number) => String(n).padStart(2, "0");
-      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-      const slug = safeDocTitle(params.title || params.text?.split(/\r?\n/)[0] || "速记", "速记").slice(0, 28);
-      const relPath = `_inbox/capture-${stamp}-${slug}.md`;
-      const absPath = await resolveProjectPath(safeRoot, relPath, true);
+  // -------------------------------------------------------------------------
+  // Independent Floating Quick Inbox (Local Storage + Silent Loom Distiller)
+  // -------------------------------------------------------------------------
+  ipcMain.handle("veloom:quickInbox:openWindow", (_e, projectId?: string | null) => {
+    showQuickCaptureWindow(rt, projectId);
+    return { ok: true };
+  });
 
-      let imageMarkdown = "";
-      if (params.image?.dataBase64) {
-        const savedImg = await saveImageAssetToProject({
-          projectRoot: safeRoot,
-          fileName: params.image.fileName || `capture-${stamp}.png`,
-          mimeType: params.image.mimeType || "image/png",
-          dataBase64: params.image.dataBase64,
-          documentPath: absPath,
-          assertInsideProject: (target, root, allowMissing) => assertInsideProject(rt, target, root, allowMissing),
-        });
-        imageMarkdown = `\n![速记截图](${savedImg.markdownPath})\n`;
-      }
+  ipcMain.handle("veloom:quickInbox:hideWindow", () => {
+    hideQuickCaptureWindow(rt);
+    return { ok: true };
+  });
 
-      const lines = [
-        `# ${params.title?.trim() || `速记 ${stamp}`}`,
-        "",
-        `- 记录时间：${now.toLocaleString("zh-CN", { hour12: false })}`,
-        ...(params.url?.trim() ? [`- 来源链接：${params.url.trim()}`] : []),
-        "",
-        ...(params.text?.trim() ? [params.text.trim(), ""] : []),
-        ...(imageMarkdown ? [imageMarkdown] : []),
-      ];
-      const savedPath = await createUniqueProjectFile(safeRoot, relPath, lines.join("\n"));
-      notifyLoom2Updated(rt, project.id, "quick_capture");
-      return { ok: true, path: savedPath, relativePath: relative(safeRoot, savedPath) };
-    }
+  ipcMain.handle("veloom:quickInbox:resizeWindow", (_e, height: number) => {
+    if (Number.isFinite(height)) resizeQuickCaptureWindow(rt, height);
+    return { ok: true };
+  });
+
+  ipcMain.handle("veloom:quickInbox:getContext", (_e, projectId?: string | null) =>
+    buildQuickInboxWindowContext(rt, projectId)
   );
+
+  ipcMain.handle("veloom:quickInbox:setActiveProject", (_e, projectId: string | null) => {
+    rt.activeProjectId = projectId || null;
+    return { ok: true };
+  });
+
+  ipcMain.handle("veloom:quickInbox:pickFiles", async () => {
+    rt.quickCaptureKeepOpen = true;
+    try {
+      const parent = rt.quickCaptureWindow && !rt.quickCaptureWindow.isDestroyed() ? rt.quickCaptureWindow : undefined;
+      const picked = parent
+        ? await dialog.showOpenDialog(parent, { title: "选择要收集的本地文件", properties: ["openFile", "multiSelections"] })
+        : await dialog.showOpenDialog({ title: "选择要收集的本地文件", properties: ["openFile", "multiSelections"] });
+      if (picked.canceled || picked.filePaths.length === 0) return [];
+      return picked.filePaths;
+    } finally {
+      rt.quickCaptureKeepOpen = false;
+      if (rt.quickCaptureWindow && !rt.quickCaptureWindow.isDestroyed() && rt.quickCaptureWindow.isVisible()) {
+        rt.quickCaptureWindow.focus();
+      }
+    }
+  });
+
+  ipcMain.handle("veloom:quickInbox:submit", async (_e, input: QuickInboxSubmitInput) => {
+    const project = rt.db.getProject(input.projectId);
+    if (!project) return { ok: false, error: "未找到对应的项目空间" };
+    try {
+      const ownerPrincipal = getOwnerPrincipal(rt.dataDir, project.id);
+      const { result } = await saveQuickInboxCapture({
+        dataDir: rt.dataDir,
+        projectId: project.id,
+        projectRoot: project.path,
+        input,
+        ownerPrincipal,
+      });
+      rt.activeProjectId = project.id;
+      rt.quickInboxDistiller.enqueue(project.id);
+      notifyLoom2Updated(rt, project.id, "quick_inbox_saved");
+      return result;
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle("veloom:quickInbox:listDays", (_e, projectId: string) => {
+    const project = rt.db.getProject(projectId);
+    if (!project) return [];
+    return listQuickInboxDays(rt.dataDir, project.id);
+  });
+
+  ipcMain.handle("veloom:quickInbox:readDay", (_e, projectId: string, date: string) => {
+    const project = rt.db.getProject(projectId);
+    if (!project) return null;
+    return readQuickInboxDay(rt.dataDir, project.id, date);
+  });
+
+  ipcMain.handle("veloom:quickInbox:revealLocalPath", async (_e, projectId: string, targetPath: string, date?: string) => {
+    const project = rt.db.getProject(projectId);
+    if (!project || !targetPath?.trim()) return { ok: false };
+    try {
+      const realTarget = await realpath(targetPath);
+      const inboxDir = await realpath(resolveQuickInboxDir(rt.dataDir, project.id)).catch(() =>
+        resolveQuickInboxDir(rt.dataDir, project.id)
+      );
+      const rel = relative(inboxDir, realTarget);
+      const insideInbox = rel === "" || (!rel.startsWith("..") && !rel.startsWith(sep));
+      let allowed = insideInbox;
+      if (!allowed && date) {
+        const day = await readQuickInboxDay(rt.dataDir, project.id, date);
+        allowed = Boolean(day?.externalPaths.some((p) => p === targetPath || p === realTarget));
+      }
+      if (!allowed) return { ok: false };
+      shell.showItemInFolder(realTarget);
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  });
+
+  ipcMain.handle("veloom:quickInbox:promoteDayToProject", async (_e, projectId: string, date: string) => {
+    const project = rt.db.getProject(projectId);
+    if (!project) return { ok: false, error: "未找到对应的项目空间" };
+    try {
+      const saved = await promoteQuickInboxDayToProject({
+        dataDir: rt.dataDir,
+        projectId: project.id,
+        projectRoot: project.path,
+        date,
+      });
+      return { ok: true, ...saved };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
 
   registerBackupIpc(rt);
 }

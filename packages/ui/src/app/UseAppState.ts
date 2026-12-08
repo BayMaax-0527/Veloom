@@ -35,7 +35,6 @@ import { useWorkspaceBootstrap } from "./UseWorkspaceBootstrap.js";
 export function useAppState() {
   const [navTab, selectTab] = useState<AppNavTab>("chat");
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
@@ -162,8 +161,11 @@ export function useAppState() {
     setPluginAuthProbes: ext.setPluginAuthProbes,
     setInlineAiTasksByFile,
     setErrorText,
-    onOpenQuickCapture: () => setQuickCaptureOpen(true),
   });
+
+  useEffect(() => {
+    void window.veloom.quickInbox?.setActiveProject(activeProjectId).catch(() => {});
+  }, [activeProjectId]);
 
   const activeLiveTurn = activeSessionId ? stream.liveTurns[activeSessionId] ?? null : null;
   const isStreaming = activeLiveTurn !== null;
@@ -437,7 +439,7 @@ export function useAppState() {
         if (navTab === "chat") setShowRightPane((v) => !v);
       } else if (e.shiftKey && !e.altKey && key === "l") {
         e.preventDefault();
-        setQuickCaptureOpen((v) => !v);
+        void window.veloom.quickInbox?.openWindow(activeProjectId);
       } else if (!e.shiftKey && !e.altKey && key >= "1" && key <= "6") {
         const target = NAV_TABS[Number(key) - 1];
         if (target) {
@@ -454,8 +456,6 @@ export function useAppState() {
     navTab,
     paletteOpen,
     setPaletteOpen,
-    quickCaptureOpen,
-    setQuickCaptureOpen,
     onboardingOpen,
     setOnboardingOpen,
     settingsOpen,

@@ -14,5 +14,15 @@ export type {
   XlsxGenerationInput,
   XlsxSheetSpec,
 } from "./OfficeDeliverables.js";
-export type { BatchOfficeActionKind, OfficeTemplateItem } from "./OfficeTemplates.js";
+export type { BatchOfficeActionKind } from "./OfficeBatchPrompts.js";
+export type {
+  QuickInboxDayDetail,
+  QuickInboxDaySummary,
+  QuickInboxFileInput,
+  QuickInboxImageInput,
+  QuickInboxRecordedFile,
+  QuickInboxSubmitInput,
+  QuickInboxSubmitResult,
+  QuickInboxWindowContext,
+} from "./QuickInboxTypes.js";
 export * from "./OfficeConnectorTypes.js";

@@ -42,7 +42,7 @@ export function isBinaryOfficeOrRichFile(name: string, ext: string): boolean {
 }
 
 export function isRichIndexableFile(name: string, ext: string): boolean {
-  return isBinaryOfficeOrRichFile(name, ext) || [".md", ".markdown", ".txt"].includes(ext.toLowerCase());
+  return isBinaryOfficeOrRichFile(name, ext) || [".md", ".markdown", ".txt", ".vtt", ".srt"].includes(ext.toLowerCase());
 }
 
 async function readBlocks(file: SearchFile): Promise<SearchBlock[]> {
@@ -122,7 +122,11 @@ function describeLocation(location: SearchLocation, file: SearchFile, blockNumbe
     case "word": return ["Word", `第 ${location.block} 段`, location.block];
     case "ppt": return ["PPT", `第 ${location.slide} 页`, location.slide];
     case "mindmap": return ["思维导图", `节点 ${location.nodeId}`, blockNumber];
-    case "line": return [file.ext === ".txt" ? "文档" : "Markdown", `第 ${location.line} 行`, location.line];
+    case "line": return [
+      file.ext === ".vtt" || file.ext === ".srt" ? "字幕稿" : file.ext === ".txt" ? "文档" : "Markdown",
+      `第 ${location.line} 行`,
+      location.line,
+    ];
   }
 }
 

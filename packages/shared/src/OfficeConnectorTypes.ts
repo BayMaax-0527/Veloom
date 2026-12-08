@@ -121,22 +121,6 @@ export interface LoomActionDeliverableExportResult {
   error?: string;
 }
 
-export interface LoomMeetingImportInput {
-  title: string;
-  content: string;
-  meetingDate?: string;
-  participants?: string;
-  triggerFastCycle?: boolean;
-}
-
-export interface LoomMeetingImportResult {
-  ok: boolean;
-  path?: string;
-  relativePath?: string;
-  cycleTriggered?: boolean;
-  error?: string;
-}
-
 export interface MailPresetDefinition {
   preset: MailProviderPreset;
   label: string;

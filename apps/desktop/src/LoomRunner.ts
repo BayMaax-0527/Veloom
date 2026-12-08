@@ -57,7 +57,7 @@ export function createDirectApiLoomPhaseRunner(options: {
       signal: options.signal,
       maxToolRounds: 12,
       systemPrompt: req.systemPrompt,
-      messages: [{ role: "user", content: req.workingMemoryPrompt }],
+      messages: [{ role: "user", content: req.workingMemoryPrompt, images: req.images }],
       tools,
       executeTool: async (name, args) => {
         toolCallsExecuted++;
@@ -187,12 +187,25 @@ export function createAcpLoomPhaseRunner(options: {
       options.signal?.throwIfAborted();
       await client.applySessionPreferences(options, created.configOptions);
       options.signal?.throwIfAborted();
-      const result = await client.prompt([
+      const promptBlocks: acp.ContentBlock[] = [
         {
           type: "text",
           text: `${req.systemPrompt}\n\n${req.workingMemoryPrompt}`,
         },
-      ]);
+        ...(req.images ?? []).map((img) => ({
+          type: "image" as const,
+          mimeType: img.mimeType,
+          data: img.dataBase64,
+        })),
+      ];
+      let result: acp.PromptResponse;
+      try {
+        result = await client.prompt(promptBlocks);
+      } catch (err) {
+        if (!req.images?.length || options.signal?.aborted) throw err;
+        // Fallback to text-only if the selected ACP agent does not support inline image blocks.
+        result = await client.prompt([promptBlocks[0]]);
+      }
       const usage = extractAcpPromptUsage(result, lastUsage);
       if (usage.tokensReported) {
         options.onUsage?.({

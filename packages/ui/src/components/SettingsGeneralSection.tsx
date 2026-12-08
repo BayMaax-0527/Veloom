@@ -32,7 +32,7 @@ interface SettingsGeneralSectionProps {
 }
 
 const SHORTCUT_CHEATSHEET = [
-  { label: "全局快速速记", keys: "⌥ Space" },
+  { label: "快速收集独立浮窗", keys: "⌥ Space" },
   { label: "全局搜索与命令", keys: "⌘ K" },
   { label: "新建对话", keys: "⌘ N" },
   { label: "切换右侧工作台", keys: "⌘ \\" },
@@ -182,10 +182,10 @@ export function SettingsGeneralSection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">全局速记快捷键</div>
-              <p>任意应用前台按下即可唤起 Veloom 快速收件箱，记录想法或粘贴截图入 _inbox/。</p>
+              <div className="vl-setting-label">快速收集独立浮窗快捷键</div>
+              <p>任意应用前台按下即可唤起独立悬浮窗，丢入想法、截图或本地文件；原件按天留在本机，后台静默整理入脉络。</p>
             </div>
-            <div className="vl-segmented" role="tablist" aria-label="全局速记快捷键">
+            <div className="vl-segmented" role="tablist" aria-label="快速收集独立浮窗快捷键">
               {[
                 { label: "⌥Space", value: "Alt+Space" },
                 { label: "⌘⇧Space", value: "CommandOrControl+Shift+Space" },

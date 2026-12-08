@@ -104,7 +104,6 @@ export function App() {
     showRightPane,
     setShowRightPane,
     setPaletteOpen,
-    setQuickCaptureOpen,
     settingsOpen,
     setSettingsOpen,
     setSettingsSection,
@@ -308,7 +307,7 @@ export function App() {
         onCompactSession={() => void actions.handleCompactSession()}
         onExportConversation={() => void actions.handleExportConversation()}
         onExportConversationDocx={() => void actions.handleExportConversationDocx()}
-        onOpenQuickCapture={() => setQuickCaptureOpen(true)}
+        onOpenQuickCapture={() => void window.veloom.quickInbox.openWindow(activeProjectId)}
         onOpenPalette={() => setPaletteOpen(true)}
         onChangeThemePreference={prefs.handleChangeThemePreference}
         onExpandRightPane={() => {

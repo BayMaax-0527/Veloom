@@ -6,6 +6,7 @@ import type {
   VeloomApi,
 } from "../../../shared/src/Types.js";
 import { OfficeConnectorsPanel } from "./OfficeConnectorsPanel.js";
+import { QuickInboxHistoryCard } from "./QuickInboxHistoryCard.js";
 
 type LoomWorkspaceData = Awaited<ReturnType<VeloomApi["loom2"]["getWorkspaceState"]>>;
 type LoomRuleItem = LoomWorkspaceData["rules"][number];
@@ -36,6 +37,8 @@ function formatRuleScope(value: string): string {
 }
 
 export interface LoomWorkbenchV2SituationPanelProps {
+  projectId: string;
+  refreshSignal?: number;
   busy: boolean;
   ownerName: string;
   onOwnerNameChange: (value: string) => void;
@@ -77,6 +80,8 @@ export interface LoomWorkbenchV2SituationPanelProps {
 }
 
 export function LoomWorkbenchV2SituationPanel({
+  projectId,
+  refreshSignal,
   busy,
   ownerName,
   onOwnerNameChange,
@@ -373,7 +378,10 @@ export function LoomWorkbenchV2SituationPanel({
                 1. 本空间中开启「脉络引用」的对话窗口（会话静默或切换后自动沉淀对话记录，衍生文件留在本空间、仅提炼摘要入脉络）；
               </span>
               <span>
-                2. 本空间本地文档与脑图（支持 Markdown、脑图、PDF、Word、Excel、PPT 文本增量提取，自动跳过图片与视频）。
+                2. 本空间本地文档与脑图（支持 Markdown、脑图、PDF、Word、Excel、PPT 以及 .vtt/.srt 字幕逐字稿文本增量提取）；
+              </span>
+              <span>
+                3. 独立快速收集浮窗（⌥Space）：文字与截图按天留存在本机收集库、本地文件默认留在原地，后台静默按脉络规则沉淀，不污染项目目录。
               </span>
             </div>
           </div>
@@ -428,6 +436,8 @@ export function LoomWorkbenchV2SituationPanel({
         </section>
 
         <OfficeConnectorsPanel />
+
+        <QuickInboxHistoryCard projectId={projectId} refreshSignal={refreshSignal} />
 
         {/* Recent Few-Shot Feedback Ledger */}
         <details className="lv2-card">

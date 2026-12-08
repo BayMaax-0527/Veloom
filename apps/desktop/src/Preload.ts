@@ -104,11 +104,6 @@ const api: VeloomApi = {
     readOfficePreview: (filePath: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:readOfficePreview", filePath, projectRoot),
     generateOffice: (params) => ipcRenderer.invoke("veloom:files:generateOffice", params),
-    listOfficeTemplates: (projectRoot: string) =>
-      ipcRenderer.invoke("veloom:files:listOfficeTemplates", projectRoot),
-    saveOfficeTemplate: (params) => ipcRenderer.invoke("veloom:files:saveOfficeTemplate", params),
-    createFromTemplate: (params) => ipcRenderer.invoke("veloom:files:createFromTemplate", params),
-    quickCaptureSave: (params) => ipcRenderer.invoke("veloom:files:quickCaptureSave", params),
     watchFile: (filePath: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:watchFile", filePath, projectRoot),
     unwatchFile: () => ipcRenderer.invoke("veloom:files:unwatchFile"),
@@ -416,8 +411,6 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:loom2:deleteAction", projectId, actionId),
     exportActionDeliverable: (projectId: string, input) =>
       ipcRenderer.invoke("veloom:loom2:exportActionDeliverable", projectId, input),
-    importMeetingNote: (projectId: string, input) =>
-      ipcRenderer.invoke("veloom:loom2:importMeetingNote", projectId, input),
     runFastCycleNow: (projectId: string) => ipcRenderer.invoke("veloom:loom2:runFastCycleNow", projectId),
     runSlowGardenerNow: (projectId: string) => ipcRenderer.invoke("veloom:loom2:runSlowGardenerNow", projectId),
     migrateLegacy: (projectId: string, legacyDir: string) =>
@@ -426,6 +419,39 @@ const api: VeloomApi = {
       const wrapped = (_event: Electron.IpcRendererEvent, payload: { projectId: string; reason: string }) => listener(payload);
       ipcRenderer.on("veloom:loom2:updated", wrapped);
       return () => ipcRenderer.off("veloom:loom2:updated", wrapped);
+    },
+  },
+  quickInbox: {
+    openWindow: (projectId?: string | null) => ipcRenderer.invoke("veloom:quickInbox:openWindow", projectId ?? null),
+    hideWindow: () => ipcRenderer.invoke("veloom:quickInbox:hideWindow"),
+    resizeWindow: (height: number) => ipcRenderer.invoke("veloom:quickInbox:resizeWindow", height),
+    getContext: (projectId?: string | null) => ipcRenderer.invoke("veloom:quickInbox:getContext", projectId ?? null),
+    setActiveProject: (projectId: string | null) => ipcRenderer.invoke("veloom:quickInbox:setActiveProject", projectId),
+    pickFiles: () => ipcRenderer.invoke("veloom:quickInbox:pickFiles"),
+    getDroppedFilePaths: (files: File[]) => {
+      const paths: string[] = [];
+      for (const file of Array.from(files ?? [])) {
+        try {
+          const p = webUtils.getPathForFile(file);
+          if (p) paths.push(p);
+        } catch {
+          // ignore non-host file
+        }
+      }
+      return paths;
+    },
+    submit: (input) => ipcRenderer.invoke("veloom:quickInbox:submit", input),
+    listDays: (projectId: string) => ipcRenderer.invoke("veloom:quickInbox:listDays", projectId),
+    readDay: (projectId: string, date: string) => ipcRenderer.invoke("veloom:quickInbox:readDay", projectId, date),
+    revealLocalPath: (projectId: string, targetPath: string, date?: string) =>
+      ipcRenderer.invoke("veloom:quickInbox:revealLocalPath", projectId, targetPath, date),
+    promoteDayToProject: (projectId: string, date: string) =>
+      ipcRenderer.invoke("veloom:quickInbox:promoteDayToProject", projectId, date),
+    onContext: (listener) => {
+      const wrapped = (_event: Electron.IpcRendererEvent, ctx: import("../../../packages/shared/src/Types.js").QuickInboxWindowContext) =>
+        listener(ctx);
+      ipcRenderer.on("veloom:quickInbox:context", wrapped);
+      return () => ipcRenderer.off("veloom:quickInbox:context", wrapped);
     },
   },
 };

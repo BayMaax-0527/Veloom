@@ -8,6 +8,7 @@ import {
 } from "./AppIcons.js";
 import { isAllowedGuestUrl, registerVeloomMediaProtocol } from "./MediaSession.js";
 import { assertInsideProject, type MainRuntime, registeredRoot, sendEvent } from "./MainRuntime.js";
+import { showQuickCaptureWindow } from "./QuickCaptureWindow.js";
 
 const ALLOWED_WEBVIEW_PARTITIONS = new Set(["persist:veloom-browser"]);
 
@@ -84,6 +85,7 @@ export function refreshTrayMenu(rt: MainRuntime): void {
   const menu = Menu.buildFromTemplate([
     { label: `Veloom · 后台定时任务 (${enabledCount} 个已启用)`, enabled: false },
     { type: "separator" },
+    { label: "打开快速收集浮窗", click: () => showQuickCaptureWindow(rt) },
     { label: "打开 Veloom 主窗口", click: () => showMainWindow(rt) },
     {
       label: "隐藏窗口到菜单栏",

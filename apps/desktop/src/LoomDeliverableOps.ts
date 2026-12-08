@@ -7,10 +7,9 @@ import type {
   LoomActionDeliverableExportResult,
   LoomActionItem,
   LoomDispatchPreview,
-  LoomMeetingImportInput,
   MailAccountConfig,
 } from "../../../packages/shared/src/Types.js";
-import { createUniqueProjectFile, resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
+import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import { sendSmtpMail } from "./MailClient.js";
 import { writeOfficeDeliverableToProject } from "./OfficeWorkspaceOps.js";
 
@@ -191,31 +190,4 @@ export async function exportActionDeliverableToProject(params: {
   });
   params.onWorkspaceFileWritten?.(saved.path);
   return { ok: true, ...saved };
-}
-
-export async function importMeetingNoteToProject(params: {
-  projectRoot: string;
-  input: LoomMeetingImportInput;
-  onWorkspaceFileWritten?: (absPath: string) => void;
-}): Promise<{ path: string; relativePath: string }> {
-  const cleanTitle = params.input.title.trim() || "会议纪要";
-  const dateStr = (params.input.meetingDate?.trim() || new Date().toISOString().slice(0, 10)).replace(/[^0-9-]/g, "");
-  const slug = sanitizeFileSlug(cleanTitle, "meeting-note");
-  const rel = `_meetings/${dateStr || "meeting"}-${slug}.md`;
-  const body = [
-    `# ${cleanTitle}`,
-    "",
-    `- 会议日期：${dateStr || new Date().toISOString().slice(0, 10)}`,
-    ...(params.input.participants?.trim() ? [`- 参会人员：${params.input.participants.trim()}`] : []),
-    "- 来源：会议纪要 / 逐字稿导入（待抽取行动项、负责人与截止时间）",
-    "",
-    "---",
-    "",
-    params.input.content.trim(),
-    "",
-  ].join("\n");
-
-  const absPath = await createUniqueProjectFile(params.projectRoot, rel, body);
-  params.onWorkspaceFileWritten?.(absPath);
-  return { path: absPath, relativePath: relative(params.projectRoot, absPath) };
 }

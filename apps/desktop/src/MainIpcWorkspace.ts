@@ -35,9 +35,6 @@ import {
 } from "./MainRuntime.js";
 import { readOfficePreviewData } from "./OfficePreview.js";
 import {
-  createFileFromOfficeTemplate,
-  listProjectOfficeTemplates,
-  saveProjectOfficeTemplate,
   writeOfficeDeliverableToProject,
   type GenerateOfficeRequest,
 } from "./OfficeWorkspaceOps.js";
@@ -477,46 +474,6 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
-
-  ipcMain.handle("veloom:files:listOfficeTemplates", async (_e, projectRoot: string) => {
-    const safeRoot = registeredRoot(rt, projectRoot);
-    return listProjectOfficeTemplates(safeRoot);
-  });
-
-  ipcMain.handle(
-    "veloom:files:saveOfficeTemplate",
-    async (
-      _e,
-      params: {
-        projectRoot: string;
-        name: string;
-        content: string;
-        description?: string;
-        category?: string;
-        defaultFormat?: "markdown" | "docx" | "xlsx" | "pptx";
-      }
-    ) => {
-      const safeRoot = registeredRoot(rt, params.projectRoot);
-      return saveProjectOfficeTemplate({ ...params, projectRoot: safeRoot });
-    }
-  );
-
-  ipcMain.handle(
-    "veloom:files:createFromTemplate",
-    async (
-      _e,
-      params: { projectRoot: string; templateId: string; targetDir?: string | null; fileName?: string }
-    ) => {
-      try {
-        const safeRoot = registeredRoot(rt, params.projectRoot);
-        const created = await createFileFromOfficeTemplate({ ...params, projectRoot: safeRoot });
-        markAppWritten(rt, created.path);
-        return { ok: true, ...created };
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      }
-    }
-  );
 
   ipcMain.handle("veloom:git:status", async (_e, projectRoot: string) => {
     const safeRoot = await assertInside(projectRoot, projectRoot);
