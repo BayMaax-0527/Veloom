@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Clock, Compass } from "lucide-react";
+import { CheckCircle2, ChevronDown, Clock, Compass, Plus, Sparkles } from "lucide-react";
 import { canDispatchMail, isNativeMailPreview, type MailAccountConfig } from "../../../shared/src/OfficeConnectorTypes.js";
 import {
   GLOBAL_LOOM_ID,
   type LoomActionItem,
   type LoomDispatchAuditRecord,
+  type LoomDomainScope,
   type LoomExecutionPlanCategory,
   type LoomExecutionPlanDeliverable,
   type ProjectRecord,
@@ -26,6 +27,7 @@ import {
   TodoCalibrationBar,
   TodoDecisionCard,
   TodoManualCard,
+  TodoManualCreateStage,
   TodoNoActionEmptyState,
   type TodoNoticeState,
 } from "./TodoReviewHubPanels.js";
@@ -52,6 +54,8 @@ const TODO_WORKFLOW_LABELS = {
 export interface TodoReviewHubViewProps {
   project: ProjectRecord | null;
   action: LoomActionItem | null;
+  openCount?: number;
+  activeDomainFilter?: "all" | LoomDomainScope;
   providers: ProviderInfo[];
   defaultProviderId: ProviderId | null;
   runningCycle: boolean;
@@ -61,6 +65,7 @@ export interface TodoReviewHubViewProps {
   onRefresh: () => Promise<void>;
   onRunFastCycle: () => Promise<void>;
   onSelectAction?: (actionId: string) => void;
+  onTodoCreated?: (action: LoomActionItem) => void;
   onInspectStarMap: (actionId: string) => void;
   onOpenLoomDoc: (docId: string, anchorId?: string | null) => void;
   onOpenLoomPanorama: () => void;
@@ -74,15 +79,18 @@ export interface TodoReviewHubViewProps {
 export function TodoReviewHubView({
   project,
   action,
+  openCount = 0,
+  activeDomainFilter = "all",
   providers,
   defaultProviderId,
   runningCycle,
   cycleFeedback,
   onClearCycleFeedback,
-  onPickProject,
+  onPickProject: _onPickProject,
   onRefresh,
   onRunFastCycle,
   onSelectAction,
+  onTodoCreated,
   onInspectStarMap,
   onOpenLoomDoc,
   onOpenLoomPanorama,
@@ -93,6 +101,7 @@ export function TodoReviewHubView({
   onOpenQuickChatPrompt,
 }: TodoReviewHubViewProps) {
   const [busy, setBusy] = useState(false);
+  const [creatingTodo, setCreatingTodo] = useState(false);
   const [notice, setNotice] = useState<TodoNoticeState | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -235,16 +244,65 @@ export function TodoReviewHubView({
     }
   }, [project?.id, action?.actionId, action?.updatedAt, action?.status, defaultProviderId, readyProviders]);
 
+  useEffect(() => {
+    if (action?.actionId) setCreatingTodo(false);
+  }, [action?.actionId]);
+
   const targetProjectId = project?.id ?? GLOBAL_LOOM_ID;
+  const defaultCreateDomain: LoomDomainScope =
+    activeDomainFilter === "personal" ? "personal" : "work";
+
+  if (creatingTodo) {
+    return (
+      <div className="lv2-page">
+        <div className="vl-catalog-toolbar" role="toolbar" aria-label="新建待办">
+          <div className="vl-catalog-start">
+            <div className="vl-capsule-pill vl-capsule-identity">
+              <CheckCircle2 size={15} />
+              <span className="vl-capsule-title">决策待办</span>
+              <span className="vl-capsule-count">{openCount} 项待处理</span>
+            </div>
+          </div>
+          <div className="vl-catalog-actions">
+            <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onOpenLoomPanorama}>
+              <Compass size={15} />
+              <span>前往脉络</span>
+            </button>
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral"
+              disabled={runningCycle}
+              onClick={() => void onRunFastCycle()}
+            >
+              <Sparkles size={15} />
+              <span>{runningCycle ? "正在检查更新…" : "立即检查更新"}</span>
+            </button>
+          </div>
+        </div>
+        <TodoManualCreateStage
+          defaultDomain={defaultCreateDomain}
+          onCancel={() => setCreatingTodo(false)}
+          onCreated={(created) => {
+            setCreatingTodo(false);
+            onTodoCreated?.(created);
+            onSelectAction?.(created.actionId);
+            void onRefresh();
+          }}
+        />
+      </div>
+    );
+  }
 
   if (!action) {
     return (
       <TodoNoActionEmptyState
+        openCount={openCount}
         runningCycle={runningCycle}
         cycleFeedback={cycleFeedback}
         onClearCycleFeedback={onClearCycleFeedback}
         onRunFastCycle={onRunFastCycle}
         onOpenLoomPanorama={onOpenLoomPanorama}
+        onStartCreate={() => setCreatingTodo(true)}
       />
     );
   }
@@ -569,7 +627,7 @@ export function TodoReviewHubView({
     <div className="lv2-page">
       <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办操作">
         <div className="vl-catalog-start">
-          <div className="vl-capsule-pill vl-capsule-identity">
+          <div className="vl-capsule-pill vl-capsule-identity vl-todo-detail-identity">
             <span className={`lv2-kind-dot kind-${action.actionKind}`} aria-hidden="true" />
             <span className="vl-capsule-title">{KIND_LABEL[action.actionKind]}</span>
             <button
@@ -594,8 +652,11 @@ export function TodoReviewHubView({
             >
               {STATUS_LABEL[action.status]}
             </span>
-            {action.dueAt && <span className="vl-capsule-count">· 截止 {action.dueAt.slice(0, 10)}</span>}
-            <span className="vl-capsule-count">· 更新于 {formatShortTime(action.updatedAt)}</span>
+            {action.dueAt ? (
+              <span className="vl-capsule-count">· 截止 {action.dueAt.slice(0, 10)}</span>
+            ) : (
+              <span className="vl-capsule-count">· 更新于 {formatShortTime(action.updatedAt)}</span>
+            )}
           </div>
         </div>
         <div className="vl-catalog-actions">
@@ -645,6 +706,26 @@ export function TodoReviewHubView({
           >
             <Compass size={15} />
             <span>查看来龙去脉</span>
+          </button>
+          <span className="vl-todo-toolbar-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="vl-capsule-pill vl-capsule-neutral"
+            title="新建手动待办"
+            onClick={() => setCreatingTodo(true)}
+          >
+            <Plus size={15} />
+            <span>新建</span>
+          </button>
+          <button
+            type="button"
+            className="vl-capsule-pill vl-capsule-neutral"
+            title="立即检查脉络与待办更新"
+            disabled={runningCycle}
+            onClick={() => void onRunFastCycle()}
+          >
+            <Sparkles size={15} />
+            <span>{runningCycle ? "检查中…" : "检查更新"}</span>
           </button>
         </div>
       </div>

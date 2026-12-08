@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Calendar, Clock, Plus, RefreshCw, Search, Sparkles, X } from "lucide-react";
+import { Clock, RefreshCw, Search } from "lucide-react";
 import type { LoomActionItem, LoomDomainScope, ProjectRecord } from "../../../shared/src/Types.js";
 import {
   formatShortTime,
@@ -19,13 +19,10 @@ export interface TodoSidebarProps {
   filter: TodoFilterTab;
   domainFilter?: TodoDomainFilter;
   loading: boolean;
-  runningCycle: boolean;
   onFilterChange: (filter: TodoFilterTab) => void;
   onDomainFilterChange?: (domain: TodoDomainFilter) => void;
   onSelectAction: (actionId: string) => void;
   onRefresh: () => void;
-  onRunFastCycle: () => void;
-  onTodoCreated?: (action: LoomActionItem) => void;
 }
 
 export function TodoSidebar({
@@ -34,22 +31,13 @@ export function TodoSidebar({
   filter,
   domainFilter,
   loading,
-  runningCycle,
   onFilterChange,
   onDomainFilterChange,
   onSelectAction,
   onRefresh,
-  onRunFastCycle,
-  onTodoCreated,
 }: TodoSidebarProps) {
   const [query, setQuery] = useState("");
   const [localDomain, setLocalDomain] = useState<TodoDomainFilter>("all");
-  const [creating, setCreating] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
-  const [newDomain, setNewDomain] = useState<LoomDomainScope>("work");
-  const [newDueDate, setNewDueDate] = useState("");
-  const [savingNew, setSavingNew] = useState(false);
-  const [createErr, setCreateErr] = useState<string | null>(null);
 
   const activeDomain = domainFilter ?? localDomain;
   const setDomain = (next: TodoDomainFilter) => {
@@ -95,33 +83,6 @@ export function TodoSidebar({
     });
   }, [actions, activeDomain, filter, query, nowMs]);
 
-  async function handleCreateSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    const title = newTitle.trim();
-    if (!title || savingNew) return;
-    setSavingNew(true);
-    setCreateErr(null);
-    try {
-      const created = await window.veloom.loom2.createManualTodo({
-        title,
-        domainScope: newDomain,
-        dueAt: newDueDate ? `${newDueDate}T18:00:00` : null,
-      });
-      setNewTitle("");
-      setNewDueDate("");
-      setCreating(false);
-      if (filter !== "open" && filter !== "all") onFilterChange("open");
-      if (activeDomain !== "all" && activeDomain !== newDomain) setDomain("all");
-      onTodoCreated?.(created);
-      onSelectAction(created.actionId);
-      onRefresh();
-    } catch (err) {
-      setCreateErr(err instanceof Error ? err.message : "创建待办失败");
-    } finally {
-      setSavingNew(false);
-    }
-  }
-
   return (
     <div className="lv2-sidebar">
       <header className="lv2-sidebar-header">
@@ -132,92 +93,17 @@ export function TodoSidebar({
           </div>
           <span className="lv2-sidebar-sub">个人脉络 · 工作与个人隔离</span>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
-          <button
-            type="button"
-            className="vl-icon-button"
-            title={creating ? "收起新建待办" : "手动新建待办"}
-            aria-label="手动新建待办"
-            aria-expanded={creating}
-            onClick={() => {
-              setCreateErr(null);
-              if (!creating && activeDomain !== "all") setNewDomain(activeDomain);
-              setCreating((v) => !v);
-            }}
-          >
-            {creating ? <X size={15} /> : <Plus size={15} />}
-          </button>
-          <button
-            type="button"
-            className="vl-icon-button"
-            title="立即检查更新待办"
-            disabled={runningCycle}
-            onClick={onRunFastCycle}
-          >
-            <Sparkles size={15} />
-          </button>
-          <button
-            type="button"
-            className="vl-icon-button"
-            title="刷新待办"
-            disabled={loading}
-            onClick={onRefresh}
-          >
-            <RefreshCw size={14} className={loading ? "spin" : undefined} />
-          </button>
-        </div>
+        <button
+          type="button"
+          className="vl-icon-button"
+          title="刷新待办列表"
+          aria-label="刷新待办列表"
+          disabled={loading}
+          onClick={onRefresh}
+        >
+          <RefreshCw size={14} className={loading ? "spin" : undefined} />
+        </button>
       </header>
-
-      {/* Inline Quick Manual Todo Creator */}
-      {creating && (
-        <form className="vl-todo-create-card" onSubmit={(e) => void handleCreateSubmit(e)}>
-          <input
-            type="text"
-            className="text-input"
-            placeholder="输入待办事项标题…"
-            aria-label="待办标题"
-            autoFocus
-            value={newTitle}
-            onChange={(e) => setNewTitle(e.target.value)}
-          />
-          <div className="vl-todo-create-row">
-            <div className="vl-domain-toggle sm" role="group" aria-label="待办归属域">
-              <button
-                type="button"
-                className={newDomain === "work" ? "is-active" : undefined}
-                onClick={() => setNewDomain("work")}
-              >
-                工作
-              </button>
-              <button
-                type="button"
-                className={newDomain === "personal" ? "is-active" : undefined}
-                onClick={() => setNewDomain("personal")}
-              >
-                个人
-              </button>
-            </div>
-            <label className="vl-todo-due-input" title="可选截止日期">
-              <Calendar size={12} />
-              <input
-                type="date"
-                aria-label="截止日期"
-                value={newDueDate}
-                onChange={(e) => setNewDueDate(e.target.value)}
-              />
-            </label>
-          </div>
-          {createErr && <div className="vl-todo-create-err">{createErr}</div>}
-          <div className="vl-todo-create-actions">
-            <button type="button" className="btn-ghost btn-sm" onClick={() => setCreating(false)}>
-              取消
-            </button>
-            <button type="submit" className="btn-primary btn-sm" disabled={savingNew || !newTitle.trim()}>
-              {savingNew ? "创建中…" : "新建"}
-            </button>
-          </div>
-        </form>
-      )}
 
       {/* Single Clean Segmented Control: Work vs Personal Isolation */}
       <div className="lv2-segmented" role="tablist" aria-label="工作与个人隔离筛选">
@@ -258,13 +144,13 @@ export function TodoSidebar({
 
       <div className="lv2-list" role="listbox" aria-label="待办列表">
         {visibleActions.length === 0 ? (
-          <div style={{ padding: "24px 10px", textAlign: "center", fontSize: 12.5, color: "var(--vl-muted)" }}>
+          <div className="vl-todo-list-empty">
             {filter === "open"
               ? activeDomain === "personal"
                 ? "当前没有待处理的个人事务。"
                 : activeDomain === "work"
                   ? "当前没有待处理的工作事项。"
-                  : "当前没有待你拍板或授权的事项。"
+                  : "当前没有待处理事项。"
               : filter === "snoozed"
                 ? "暂无延后处理的事项。"
                 : "暂无匹配的待办记录。"}

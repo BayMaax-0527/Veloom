@@ -440,12 +440,10 @@ export function App() {
             filter={loom.todoFilter}
             domainFilter={loom.todoDomainFilter}
             loading={loom.loom2Loading}
-            runningCycle={loom.loom2RunningCycle}
             onFilterChange={loom.setTodoFilter}
             onDomainFilterChange={loom.setTodoDomainFilter}
             onSelectAction={loom.setSelectedTodoActionId}
             onRefresh={() => void loom.refreshLoom2State()}
-            onRunFastCycle={() => void loom.handleRunLoom2FastCycle()}
           />
         ) : navTab === "space" ? (
           <SpaceSidebar
@@ -623,6 +621,8 @@ export function App() {
             <TodoReviewHubView
               project={activeProject}
               action={loom.selectedTodoAction}
+              openCount={loom.pendingTodoCount}
+              activeDomainFilter={loom.todoDomainFilter}
               providers={providers}
               defaultProviderId={prefs.preferences.defaultProviderId}
               runningCycle={loom.loom2RunningCycle}
@@ -637,6 +637,13 @@ export function App() {
               onSelectAction={(actionId) => {
                 loom.setTodoFilter("open");
                 loom.setSelectedTodoActionId(actionId);
+              }}
+              onTodoCreated={(created) => {
+                if (loom.todoDomainFilter !== "all" && loom.todoDomainFilter !== created.domainScope) {
+                  loom.setTodoDomainFilter("all");
+                }
+                loom.setTodoFilter("open");
+                loom.setSelectedTodoActionId(created.actionId);
               }}
               onInspectStarMap={(actionId) => {
                 loom.setLoomSubView("graph");

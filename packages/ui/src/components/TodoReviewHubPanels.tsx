@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -7,14 +7,17 @@ import {
   EyeOff,
   FilePenLine,
   FolderOpen,
+  Plus,
   ShieldAlert,
   Sparkles,
   Trash2,
+  X,
   XCircle,
 } from "lucide-react";
 import type {
   LoomActionItem,
   LoomDispatchAuditRecord,
+  LoomDomainScope,
 } from "../../../shared/src/Types.js";
 
 export interface TodoNoticeState {
@@ -41,18 +44,230 @@ export function TodoNoProjectEmptyState({ onPickProject }: { onPickProject: () =
   );
 }
 
+function TodoChecklistMark() {
+  return (
+    <span className="lv2-empty-constellation" aria-hidden="true">
+      <svg viewBox="0 0 64 64" width="52" height="52" fill="none">
+        <rect x="14" y="13" width="36" height="38" rx="9" stroke="currentColor" strokeOpacity="0.24" strokeWidth="1.5" />
+        <path d="M23 26.5L26 29.5L31.5 23.5" stroke="var(--vl-accent-blue)" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M35.5 26.5H42.5" stroke="currentColor" strokeOpacity="0.52" strokeWidth="2" strokeLinecap="round" />
+        <circle cx="26.5" cy="37.5" r="2.5" stroke="currentColor" strokeOpacity="0.32" strokeWidth="1.5" />
+        <path d="M35.5 37.5H42.5" stroke="currentColor" strokeOpacity="0.28" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    </span>
+  );
+}
+
+function localDateOffsetIso(daysOffset: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + daysOffset);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function nextFridayIso(): string {
+  const d = new Date();
+  const diff = (5 - d.getDay() + 7) % 7 || 7;
+  return localDateOffsetIso(diff);
+}
+
+export function TodoManualCreateStage({
+  defaultDomain,
+  onCreated,
+  onCancel,
+}: {
+  defaultDomain: LoomDomainScope;
+  onCreated: (action: LoomActionItem) => void;
+  onCancel: () => void;
+}) {
+  const [title, setTitle] = useState("");
+  const [domain, setDomain] = useState<LoomDomainScope>(defaultDomain);
+  const [dueDate, setDueDate] = useState("");
+  const [notes, setNotes] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const todayIso = localDateOffsetIso(0);
+  const tomorrowIso = localDateOffsetIso(1);
+  const fridayIso = nextFridayIso();
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    const cleanTitle = title.trim();
+    if (!cleanTitle || saving) return;
+    setSaving(true);
+    setErr(null);
+    try {
+      const created = await window.veloom.loom2.createManualTodo({
+        title: cleanTitle,
+        domainScope: domain,
+        notes: notes.trim() || undefined,
+        dueAt: dueDate ? `${dueDate}T18:00:00` : null,
+      });
+      onCreated(created);
+    } catch (reason) {
+      setErr(reason instanceof Error ? reason.message : "创建待办失败");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="lv2-todo-stage-wrap">
+      <div className="lv2-todo-stage-frame">
+        <form
+          className="vl-todo-create-stage-card"
+          onSubmit={(e) => void handleSubmit(e)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") onCancel();
+          }}
+        >
+          <div className="vl-todo-create-stage-head">
+            <div>
+              <h3>新建待办</h3>
+              <p>手动记录的工作或个人事项将直接纳入统一待办列表。</p>
+            </div>
+            <button
+              type="button"
+              className="vl-icon-button"
+              aria-label="关闭新建待办"
+              title="关闭"
+              onClick={onCancel}
+            >
+              <X size={15} />
+            </button>
+          </div>
+
+          <label className="lv2-field">
+            <span>待办标题</span>
+            <input
+              type="text"
+              className="lv2-input"
+              placeholder="例如：周五前向客户发送 Q4 方案终稿"
+              autoFocus
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+          </label>
+
+          <div className="vl-todo-create-stage-meta">
+            <div className="lv2-field">
+              <span>归属域</span>
+              <div className="vl-domain-toggle" role="group" aria-label="待办归属域">
+                <button
+                  type="button"
+                  className={domain === "work" ? "is-active" : undefined}
+                  onClick={() => setDomain("work")}
+                >
+                  工作事项
+                </button>
+                <button
+                  type="button"
+                  className={domain === "personal" ? "is-active" : undefined}
+                  onClick={() => setDomain("personal")}
+                >
+                  个人事务
+                </button>
+              </div>
+            </div>
+
+            <div className="lv2-field" style={{ flex: 1, minWidth: 200 }}>
+              <span>截止日期（可选）</span>
+              <div className="vl-todo-due-row">
+                <div className="vl-todo-due-picker">
+                  <input
+                    type="date"
+                    aria-label="截止日期"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                  />
+                </div>
+                <div className="vl-todo-due-presets">
+                  <button
+                    type="button"
+                    className={`vl-todo-preset-chip${dueDate === todayIso ? " is-active" : ""}`}
+                    onClick={() => setDueDate(todayIso)}
+                  >
+                    今天
+                  </button>
+                  <button
+                    type="button"
+                    className={`vl-todo-preset-chip${dueDate === tomorrowIso ? " is-active" : ""}`}
+                    onClick={() => setDueDate(tomorrowIso)}
+                  >
+                    明天
+                  </button>
+                  <button
+                    type="button"
+                    className={`vl-todo-preset-chip${dueDate === fridayIso ? " is-active" : ""}`}
+                    onClick={() => setDueDate(fridayIso)}
+                  >
+                    本周五
+                  </button>
+                  {dueDate && (
+                    <button
+                      type="button"
+                      className="vl-todo-preset-chip"
+                      onClick={() => setDueDate("")}
+                    >
+                      清除
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <label className="lv2-field">
+            <span>补充说明 / 背景（可选）</span>
+            <textarea
+              className="lv2-textarea"
+              rows={3}
+              placeholder="记录关键背景、涉及干系人或预期产出…"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+          </label>
+
+          {err && <div className="vl-todo-create-err">{err}</div>}
+
+          <div className="vl-todo-create-stage-footer">
+            <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onCancel}>
+              取消
+            </button>
+            <button
+              type="submit"
+              className="vl-capsule-pill vl-capsule-primary"
+              disabled={saving || !title.trim()}
+            >
+              <Plus size={14} />
+              <span>{saving ? "创建中…" : "创建待办"}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 export function TodoNoActionEmptyState({
+  openCount,
   runningCycle,
   cycleFeedback,
   onClearCycleFeedback,
   onRunFastCycle,
   onOpenLoomPanorama,
+  onStartCreate,
 }: {
+  openCount: number;
   runningCycle: boolean;
   cycleFeedback?: { tone: "info" | "error"; text: string } | null;
   onClearCycleFeedback?: () => void;
   onRunFastCycle: () => Promise<void>;
   onOpenLoomPanorama: () => void;
+  onStartCreate: () => void;
 }) {
   return (
     <div className="lv2-page">
@@ -61,10 +276,14 @@ export function TodoNoActionEmptyState({
           <div className="vl-capsule-pill vl-capsule-identity">
             <CheckCircle2 size={15} />
             <span className="vl-capsule-title">决策待办</span>
-            <span className="vl-capsule-count">0 项待处理</span>
+            <span className="vl-capsule-count">{openCount} 项待处理</span>
           </div>
         </div>
         <div className="vl-catalog-actions">
+          <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onStartCreate}>
+            <Plus size={15} />
+            <span>新建待办</span>
+          </button>
           <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onOpenLoomPanorama}>
             <Compass size={15} />
             <span>前往脉络</span>
@@ -81,7 +300,7 @@ export function TodoNoActionEmptyState({
         </div>
       </div>
       {cycleFeedback && (
-        <div style={{ padding: "12px 20px 0", flexShrink: 0 }}>
+        <div style={{ padding: "2px 18px 8px", flexShrink: 0 }}>
           <div className={cycleFeedback.tone === "error" ? "lv2-callout danger" : "lv2-toast"} role="status">
             <div className="lv2-callout-body">{cycleFeedback.text}</div>
             {onClearCycleFeedback && (
@@ -92,24 +311,25 @@ export function TodoNoActionEmptyState({
           </div>
         </div>
       )}
-      <div className="lv2-empty-stage">
-        <CheckCircle2 size={28} />
-        <h3>当前空间没有待审阅事项</h3>
-        <p>对话结束或定时整理后，需要你拍板、确认发送或跟进的事项会出现在这里。</p>
-        <div className="lv2-action-group">
-          <button
-            type="button"
-            className="lv2-btn primary"
-            disabled={runningCycle}
-            onClick={() => void onRunFastCycle()}
-          >
-            <Sparkles size={14} />
-            {runningCycle ? "正在检查更新…" : "立即检查更新"}
-          </button>
-          <button type="button" className="lv2-btn" onClick={onOpenLoomPanorama}>
-            <Compass size={14} />
-            前往脉络
-          </button>
+      <div className="lv2-todo-stage-wrap">
+        <div className="lv2-todo-stage-frame">
+          <div className="lv2-empty-stage">
+            <TodoChecklistMark />
+            <h3>当前没有待处理事项</h3>
+            <p>
+              对话结束或定时整理后，需要你拍板、确认发送或跟进的事项会自动汇总到这里；也可以随时手动记录一条待办。
+            </p>
+            <div className="lv2-empty-actions">
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral"
+                onClick={onStartCreate}
+              >
+                <Plus size={14} />
+                <span>手动新建待办</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
