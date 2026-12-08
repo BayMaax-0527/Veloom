@@ -19,8 +19,8 @@ import type {
   ProjectRecord,
   SessionRecord,
   ThemePreference,
-  UsageInfo,
 } from "../../../shared/src/Types.js";
+import { FileMenuButton } from "../components/FileActionMenu.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
 import type { InstalledPluginEntry, PluginsNavView } from "../components/PluginsSidebar.js";
 import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
@@ -38,8 +38,6 @@ export interface AppTitlebarProps {
   activeSession: SessionRecord | null;
   activeSessionId: string | null;
   messageCount: number;
-  activeUsage: UsageInfo | null;
-  estimatedContextTokens: number;
   isStreaming: boolean;
   compactingSession: boolean;
   theme: "light" | "dark";
@@ -78,8 +76,6 @@ export function AppTitlebar(props: AppTitlebarProps) {
     activeSession,
     activeSessionId,
     messageCount,
-    activeUsage,
-    estimatedContextTokens,
     isStreaming,
     compactingSession,
     theme,
@@ -234,19 +230,6 @@ export function AppTitlebar(props: AppTitlebarProps) {
       <div className="vl-window-actions">
         {navTab === "chat" && activeSessionId && messageCount > 0 && (
           <div className="vl-chat-ctx-group">
-            <span
-              className="vl-ctx-token-pill"
-              title={
-                activeUsage?.size
-                  ? `上下文用量：${estimatedContextTokens.toLocaleString()} / ${activeUsage.size.toLocaleString()} tokens`
-                  : `当前会话估算上下文：约 ${estimatedContextTokens.toLocaleString()} tokens`
-              }
-            >
-              {estimatedContextTokens >= 1000
-                ? `~${(estimatedContextTokens / 1000).toFixed(1)}k`
-                : `~${estimatedContextTokens}`}
-              {" tok"}
-            </span>
             {messageCount >= 5 && (
               <button
                 type="button"
@@ -258,25 +241,26 @@ export function AppTitlebar(props: AppTitlebarProps) {
                 {compactingSession ? <Loader2 size={15} className="spin" /> : <Minimize2 size={15} />}
               </button>
             )}
-            <button
-              type="button"
+            <FileMenuButton
+              label="更多对话操作"
               className="vl-icon-button"
-              title={activeProject ? "将当前对话导出归档到空间 Markdown" : "导出当前对话为 Markdown"}
-              onClick={onExportConversation}
-            >
-              <FileDown size={15} />
-            </button>
-            {onExportConversationDocx && (
-              <button
-                type="button"
-                className="vl-icon-button"
-                title="将当前对话导出为正式 Word (.docx) 文档"
-                aria-label="导出为 Word 文档"
-                onClick={onExportConversationDocx}
-              >
-                <FileText size={15} />
-              </button>
-            )}
+              items={[
+                {
+                  label: activeProject ? "导出归档到空间 Markdown" : "导出为 Markdown",
+                  icon: <FileDown size={14} />,
+                  run: onExportConversation,
+                },
+                ...(onExportConversationDocx
+                  ? [
+                      {
+                        label: "导出为 Word 文档 (.docx)",
+                        icon: <FileText size={14} />,
+                        run: onExportConversationDocx,
+                      },
+                    ]
+                  : []),
+              ]}
+            />
           </div>
         )}
         {onOpenQuickCapture && (

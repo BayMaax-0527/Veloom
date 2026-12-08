@@ -18,7 +18,6 @@ import {
   DEFAULT_ORG,
   FALLBACK_PROVIDER_LABELS,
   buildInlineAiStatusMap,
-  estimateConversationTokens,
   resolveProviderDisplayLabel,
   type AppNavTab,
   type InlineAiTaskState,
@@ -385,11 +384,6 @@ export function useAppState() {
     [activeProjectId]
   );
 
-  const estimatedContextTokens = useMemo(
-    () => estimateConversationTokens(messages, activeUsage),
-    [activeUsage, messages]
-  );
-
   const thisProjectDrafts = useMemo(
     () =>
       drafts.filter(
@@ -514,7 +508,6 @@ export function useAppState() {
     streamingSessionId,
     pendingPermission,
     activeUsage,
-    estimatedContextTokens,
     input,
     setInput,
     attachments,

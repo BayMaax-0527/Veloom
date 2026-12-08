@@ -79,7 +79,6 @@ export function App() {
     streamingSessionId,
     pendingPermission,
     activeUsage,
-    estimatedContextTokens,
     input,
     setInput,
     attachments,
@@ -286,8 +285,6 @@ export function App() {
         activeSession={activeSession}
         activeSessionId={activeSessionId}
         messageCount={messages.length}
-        activeUsage={activeUsage}
-        estimatedContextTokens={estimatedContextTokens}
         isStreaming={isStreaming}
         compactingSession={actions.compactingSession}
         theme={prefs.theme}
