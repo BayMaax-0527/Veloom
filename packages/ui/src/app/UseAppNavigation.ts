@@ -245,6 +245,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     const changed =
       view.kind !== pluginsNavView.kind ||
       (view.kind === "detail" && pluginsNavView.kind === "detail" && view.itemKey !== pluginsNavView.itemKey) ||
+      (view.kind === "installed" && pluginsNavView.kind === "installed" && view.groupId !== pluginsNavView.groupId) ||
       (view.kind === "marketplace" &&
         pluginsNavView.kind === "marketplace" &&
         (view.categoryId ?? view.category ?? "") !== (pluginsNavView.categoryId ?? pluginsNavView.category ?? ""));

@@ -7,9 +7,70 @@ import {
   type PluginAuthProbeResult,
   type PluginAuthState,
   type PluginManifest,
+  type ProviderInfo,
   type ScheduledTaskRecord,
 } from "../../../shared/src/Types.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
+
+export interface InstalledPluginGroup {
+  id: string;
+  label: string;
+  kind: "common" | "cli";
+  provider?: ProviderInfo;
+  entries: InstalledPluginEntry[];
+  needsActionCount: number;
+}
+
+export function buildInstalledPluginGroups(
+  installedEntries: readonly InstalledPluginEntry[],
+  providers: readonly ProviderInfo[]
+): InstalledPluginGroup[] {
+  const visibleEntries = installedEntries.filter(
+    (entry) => !(entry.manifest?.id === "veloom.context-loom" && !entry.enabled)
+  );
+  const countNeedsAction = (list: readonly InstalledPluginEntry[]) =>
+    list.filter((e) => e.enabled && (e.authState === "needs_login" || e.authState === "needs_config")).length;
+
+  const commonEntries = visibleEntries.filter((entry) => entry.engineScope === "all");
+  const groups: InstalledPluginGroup[] = [
+    {
+      id: "common",
+      label: "通用插件",
+      kind: "common",
+      entries: commonEntries,
+      needsActionCount: countNeedsAction(commonEntries),
+    },
+  ];
+
+  const configuredClis = providers.filter((p) => p.kind !== "api" && !p.hidden && p.ready);
+  const seenIds = new Set<string>(["common"]);
+  for (const cli of configuredClis) {
+    if (seenIds.has(cli.id)) continue;
+    seenIds.add(cli.id);
+    const cliEntries = visibleEntries.filter((entry) => entry.engineScope === cli.id);
+    groups.push({
+      id: cli.id,
+      label: cli.label,
+      kind: "cli",
+      provider: cli,
+      entries: cliEntries,
+      needsActionCount: countNeedsAction(cliEntries),
+    });
+  }
+
+  return groups;
+}
+
+export function getInstalledGroupLabel(groupId: string, providers: readonly ProviderInfo[]): string {
+  if (groupId === "common") return "通用插件";
+  const matched = providers.find((p) => p.id === groupId);
+  if (matched) return matched.label;
+  if (groupId === "antigravity") return "Antigravity";
+  if (groupId === "codex") return "Codex";
+  if (groupId === "claude") return "Claude Code";
+  if (groupId === "gemini") return "Gemini";
+  return groupId;
+}
 
 function inlineSvgDataUri(svg: string): string {
   return `data:image/svg+xml;base64,${btoa(svg)}`;

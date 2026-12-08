@@ -15,6 +15,7 @@ import type {
 } from "../../../shared/src/Types.js";
 import type { InstalledPluginEntry, PluginsNavView } from "./PluginsSidebar.js";
 export { buildInstalledPluginEntries } from "./PluginPresentation.js";
+import { getInstalledGroupLabel } from "./PluginPresentation.js";
 import {
   computeActiveFlatItems,
   computeBaseMarketItems,
@@ -25,6 +26,7 @@ import {
   probeInstalledPluginAuth,
   type ActivePluginDetail,
 } from "./PluginsWorkbenchHelpers.js";
+import { PluginsInstalledGroupView } from "./PluginsInstalledGroupView.js";
 import { PluginsSkillsDirectory } from "./PluginsSkillsDirectory.js";
 import { PluginsWorkbenchCatalog } from "./PluginsWorkbenchCatalog.js";
 import { PluginsWorkbenchDetail } from "./PluginsWorkbenchDetail.js";
@@ -573,6 +575,14 @@ export function PluginsWorkbenchView({
     onSelectView({ kind: "detail", itemKey: key });
   }
 
+  function openInstalledDetail(entry: InstalledPluginEntry) {
+    setOpenedMarketItem(entry.marketplaceItem ?? null);
+    returnView.current = activeView;
+    returnFocus.current = entry.key;
+    positions.current.set(`installed:${activeView.kind === "installed" ? activeView.groupId : ""}`, workbenchRef.current?.scrollTop ?? 0);
+    onSelectView({ kind: "detail", itemKey: entry.key });
+  }
+
   useEffect(() => {
     if (activeView.kind === "detail") {
       workbenchRef.current?.scrollTo({ top: 0 });
@@ -620,9 +630,11 @@ export function PluginsWorkbenchView({
   }, [catalog?.sources, selectedSourceId]);
 
   const returnLabel =
-    returnView.current.kind === "marketplace" && returnView.current.category
-      ? returnView.current.category
-      : "返回插件市场";
+    returnView.current.kind === "installed"
+      ? `返回 ${getInstalledGroupLabel(returnView.current.groupId, providers)}`
+      : returnView.current.kind === "marketplace" && returnView.current.category
+        ? returnView.current.category
+        : "返回插件市场";
 
   return (
     <div className="vl-plugins-workbench" ref={workbenchRef}>
@@ -720,6 +732,27 @@ export function PluginsWorkbenchView({
           runAction={runAction}
           onReloadExtensions={onReloadExtensions}
           showNotice={showNotice}
+        />
+      )}
+
+      {activeView.kind === "installed" && (
+        <PluginsInstalledGroupView
+          key={activeView.groupId}
+          groupId={activeView.groupId}
+          installedEntries={installedEntries}
+          providers={providers}
+          loadingCatalog={loadingCatalog}
+          onRefresh={async () => {
+            await onReloadExtensions();
+            await onRefreshCatalog(true);
+          }}
+          onOpenDetail={openInstalledDetail}
+          onOpenMarketplace={() => onSelectView({ kind: "marketplace", category: null })}
+          onOpenSourceManager={() => openDialog(() => setSourceManagerOpen(true))}
+          onImportLocalPlugin={handleImportLocalPlugin}
+          onOpenMcpModal={() => openDialog(() => setMcpModalOpen(true))}
+          onOpenCliModal={() => openDialog(() => setCliModalOpen(true))}
+          runAction={runAction}
         />
       )}
 

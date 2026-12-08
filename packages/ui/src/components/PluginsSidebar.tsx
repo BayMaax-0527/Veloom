@@ -2,9 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Blocks,
   Compass,
-  Search,
   Sparkles,
-  X,
+  Terminal,
 } from "lucide-react";
 import type {
   MarketplacePluginItem,
@@ -14,11 +13,14 @@ import type {
   PluginEngineScope,
   PluginManifest,
   ProviderId,
+  ProviderInfo,
 } from "../../../shared/src/Types.js";
+import { buildInstalledPluginGroups } from "./PluginPresentation.js";
 
 export type PluginsNavView =
   | { kind: "marketplace"; category?: string | null; categoryId?: string }
   | { kind: "skills" }
+  | { kind: "installed"; groupId: string }
   | { kind: "detail"; itemKey: string };
 
 export interface InstalledPluginEntry {
@@ -226,89 +228,27 @@ interface PluginsSidebarProps {
   activeView: PluginsNavView;
   onSelectView: (view: PluginsNavView) => void;
   installedEntries: InstalledPluginEntry[];
+  providers: ProviderInfo[];
   skillsCount: number;
-  activeProviderId: ProviderId;
-  activeEngineLabel: string;
-  engineFilterOnlyCurrent: boolean;
-  onToggleEngineFilter: (onlyCurrent: boolean) => void;
 }
 
 export function PluginsSidebar({
   activeView,
   onSelectView,
   installedEntries,
+  providers,
   skillsCount,
-  activeProviderId,
-  activeEngineLabel,
-  engineFilterOnlyCurrent,
-  onToggleEngineFilter,
 }: PluginsSidebarProps) {
-  const [searchOpen, setSearchOpen] = useState(false);
-  const searchButton = useRef<HTMLButtonElement>(null);
-  const [query, setQuery] = useState("");
-
-  const hasEngineExclusive = useMemo(
-    () => installedEntries.some((entry) => entry.engineScope !== "all"),
-    [installedEntries]
+  const installedGroups = useMemo(
+    () => buildInstalledPluginGroups(installedEntries, providers),
+    [installedEntries, providers]
   );
-
-  const visibleInstalled = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return installedEntries.filter((entry) => {
-      // Built-in single-space Loom is now native; hide the retired legacy Loom plugin when disabled
-      if (entry.manifest?.id === "veloom.context-loom" && !entry.enabled) {
-        return false;
-      }
-      if (engineFilterOnlyCurrent && !matchesEngineScope(entry.engineScope, activeProviderId)) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        entry.displayName.toLowerCase().includes(q) ||
-        entry.name.toLowerCase().includes(q) ||
-        entry.shortDescription.toLowerCase().includes(q)
-      );
-    });
-  }, [installedEntries, engineFilterOnlyCurrent, activeProviderId, query]);
 
   return (
     <aside className="vl-context-sidebar vl-plugins-sidebar" aria-label="插件与技能导航">
       <div className="vl-plugins-side-head">
         <span className="vl-plugins-side-title">插件与技能</span>
-        <button
-          type="button"
-          className={`vl-icon-button vl-icon-btn-xs ${searchOpen ? "active" : ""}`}
-          title={searchOpen ? "收起筛选" : "筛选已安装插件"}
-          ref={searchButton} aria-expanded={searchOpen} aria-label={searchOpen ? "收起已安装插件筛选" : "筛选已安装插件"}
-          onClick={() => {
-            setSearchOpen((prev) => {
-              if (prev) setQuery("");
-              return !prev;
-            });
-          }}
-        >
-          {searchOpen ? <X size={14} /> : <Search size={14} />}
-        </button>
       </div>
-
-      {searchOpen && (
-        <div className="vl-plugins-side-search">
-          <Search size={13} />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="筛选已安装插件…" aria-label="已安装插件筛选" onKeyDown={(e) => {
-              if (e.key === "Escape") { setQuery(""); setSearchOpen(false); searchButton.current?.focus(); }
-            }} autoFocus
-          />
-          {query && (
-            <button type="button" title="清除已安装插件筛选" aria-label="清除已安装插件筛选" className="vl-input-clear" onClick={() => setQuery("")}>
-              <X size={12} />
-            </button>
-          )}
-        </div>
-      )}
 
       <div className="vl-plugins-top-links">
         <button
@@ -339,64 +279,34 @@ export function PluginsSidebar({
 
       <div className="vl-plugins-installed-head">
         <span>已安装</span>
-        {hasEngineExclusive && (
-          <button
-            type="button"
-            aria-pressed={engineFilterOnlyCurrent} className={`vl-plugin-engine-mini ${engineFilterOnlyCurrent ? "active" : ""}`}
-            title={
-              engineFilterOnlyCurrent
-                ? `仅显示当前引擎（${activeEngineLabel}）可用插件，点击显示全部`
-                : `点击只看当前引擎（${activeEngineLabel}）可用插件`
-            }
-            onClick={() => onToggleEngineFilter(!engineFilterOnlyCurrent)}
-          >
-            {engineFilterOnlyCurrent ? activeEngineLabel : "全部"}
-          </button>
-        )}
       </div>
 
-      <div className="vl-plugins-installed-list">
-        {visibleInstalled.length === 0 ? (
-          <div className="vl-plugins-side-empty">
-            <Blocks size={16} />
-            <span>{query ? "未匹配到已安装插件" : "暂无已安装插件"}</span>
-          </div>
-        ) : (
-          visibleInstalled.map((entry) => {
-            const active = activeView.kind === "detail" && activeView.itemKey === entry.key;
-            const needsAction = entry.enabled && (entry.authState === "needs_login" || entry.authState === "needs_config");
-            return (
-              <button
-                key={entry.key}
-                type="button"
-                className={`vl-plugin-nav-row ${active ? "active" : ""} ${!entry.enabled ? "is-disabled" : ""}`}
-                aria-current={active ? "page" : undefined}
-                title={`${entry.displayName} — ${engineScopeLabel(entry.engineScope)}`}
-                onClick={() => onSelectView({ kind: "detail", itemKey: entry.key })}
-              >
-                <PluginAvatar
-                  name={entry.displayName}
-                  brandColor={entry.brandColor}
-                  logoUrl={entry.logoUrl}
-                  logoFallbacks={entry.logoFallbacks}
-                  size={20}
+      <nav className="vl-plugins-installed-list" aria-label="已安装插件分组">
+        {installedGroups.map((group) => {
+          const active = activeView.kind === "installed" && activeView.groupId === group.id;
+          return (
+            <button
+              key={group.id}
+              type="button"
+              className={`vl-plugin-nav-row ${active ? "active" : ""}`}
+              aria-current={active ? "page" : undefined}
+              onClick={() => onSelectView({ kind: "installed", groupId: group.id })}
+            >
+              <span className="vl-plugin-nav-icon">
+                {group.kind === "common" ? <Blocks size={15} /> : <Terminal size={15} />}
+              </span>
+              <span className="vl-plugin-nav-label">{group.label}</span>
+              {group.needsActionCount > 0 && (
+                <span
+                  className="vl-plugin-status-dot warn"
+                  title={`有 ${group.needsActionCount} 个插件需要登录或完成配置`}
                 />
-                <span className="vl-plugin-nav-label">{entry.displayName}</span>
-                {needsAction && (
-                  <span
-                    className="vl-plugin-status-dot warn"
-                    title={entry.authState === "needs_login" ? "需要登录授权" : "需要完成配置"}
-                  />
-                )}
-                {!entry.enabled && <span className="vl-plugin-nav-tag">已停用</span>}
-                {entry.enabled && entry.engineScope !== "all" && (
-                  <span className="vl-plugin-nav-tag">{engineScopeLabel(entry.engineScope).replace(/^仅 /, "")}</span>
-                )}
-              </button>
-            );
-          })
-        )}
-      </div>
+              )}
+              <span className="vl-plugin-nav-count">{group.entries.length}</span>
+            </button>
+          );
+        })}
+      </nav>
     </aside>
   );
 }

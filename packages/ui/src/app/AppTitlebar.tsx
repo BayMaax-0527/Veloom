@@ -15,11 +15,13 @@ import {
 import type {
   MarketplaceCatalogResponse,
   ProjectRecord,
+  ProviderInfo,
   SessionRecord,
 } from "../../../shared/src/Types.js";
 import { FileMenuButton } from "../components/FileActionMenu.js";
 import { LOOM_ROLE_LABEL, type LoomDocCategoryFilter } from "../components/LoomSidebarV2.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
+import { getInstalledGroupLabel } from "../components/PluginPresentation.js";
 import type { InstalledPluginEntry, PluginsNavView } from "../components/PluginsSidebar.js";
 import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
@@ -42,6 +44,7 @@ export interface AppTitlebarProps {
   spaceLocation: SpaceLocation;
   scheduleView: ScheduleSidebarView;
   pluginsNavView: PluginsNavView;
+  providers: ProviderInfo[];
   installedPluginEntries: InstalledPluginEntry[];
   marketplaceCatalog: MarketplaceCatalogResponse | null;
   loomSubView: LoomSubView;
@@ -79,6 +82,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
     spaceLocation,
     scheduleView,
     pluginsNavView,
+    providers,
     installedPluginEntries,
     marketplaceCatalog,
     loomSubView,
@@ -215,11 +219,13 @@ export function AppTitlebar(props: AppTitlebarProps) {
                       : navTab === "plugins"
                         ? pluginsNavView.kind === "skills"
                           ? "技能"
-                          : pluginsNavView.kind === "detail"
-                            ? installedPluginEntries.find((e) => e.key === pluginsNavView.itemKey)?.displayName ??
-                              marketplaceCatalog?.items.find((i) => i.id === pluginsNavView.itemKey)?.displayName ??
-                              "插件详情"
-                            : pluginsNavView.category || "插件市场"
+                          : pluginsNavView.kind === "installed"
+                            ? getInstalledGroupLabel(pluginsNavView.groupId, providers)
+                            : pluginsNavView.kind === "detail"
+                              ? installedPluginEntries.find((e) => e.key === pluginsNavView.itemKey)?.displayName ??
+                                marketplaceCatalog?.items.find((i) => i.id === pluginsNavView.itemKey)?.displayName ??
+                                "插件详情"
+                              : pluginsNavView.category || "插件市场"
                         : loomSubView === "docs"
                           ? loomSelectedDocId
                             ? loom2Snapshot?.docs.find((d) => d.docId === loomSelectedDocId)?.title ?? "脉络文档"

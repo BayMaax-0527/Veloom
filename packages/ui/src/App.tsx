@@ -347,6 +347,7 @@ export function App() {
         spaceLocation={nav.spaceLocation}
         scheduleView={scheduleView}
         pluginsNavView={nav.pluginsNavView}
+        providers={providers}
         installedPluginEntries={ext.installedPluginEntries}
         marketplaceCatalog={ext.marketplace.catalog}
         loomSubView={loom.loomSubView}
@@ -554,11 +555,8 @@ export function App() {
               view.kind === "marketplace" && !view.category ? nav.openPluginHome() : nav.openPluginView(view)
             }
             installedEntries={ext.installedPluginEntries}
+            providers={providers}
             skillsCount={collectDirectorySkills(ext.skills, ext.installedPluginEntries).all.length}
-            activeProviderId={currentProviderId}
-            activeEngineLabel={activeEngineLabel}
-            engineFilterOnlyCurrent={ext.engineFilterOnlyCurrent}
-            onToggleEngineFilter={ext.setEngineFilterOnlyCurrent}
           />
         ) : (
           <AppChatSidebar

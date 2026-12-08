@@ -241,3 +241,30 @@
   color: var(--vl-muted);
   font-size: 12.5px;
 }
+
+/* ── Installed Plugin Group View (Marketplace Card Grid) ── */
+.vl-plugins-workbench .vl-mp-card.is-disabled {
+  opacity: 0.62;
+}
+
+.vl-mp-scope-tag.is-warn {
+  background: rgba(245, 158, 11, 0.14);
+  color: var(--vl-warn-label, #b45309);
+}
+
+.vl-installed-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--vl-ink);
+}
+
+.vl-installed-section-count {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--vl-muted);
+  font-variant-numeric: tabular-nums;
+}
