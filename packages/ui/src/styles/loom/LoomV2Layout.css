@@ -435,7 +435,8 @@
 .lv2-list-item:focus-visible,
 .lv2-option-card:focus-visible,
 .lv2-segmented button:focus-visible,
-.lv2-legend-chip:focus-visible,
+.lv2-starmap-legend-trigger:focus-visible,
+.lv2-legend-item:focus-visible,
 .lv2-role-pill:focus-visible,
 .lv2-collapsible-summary:focus-visible {
   outline: 2px solid var(--vl-accent-blue);

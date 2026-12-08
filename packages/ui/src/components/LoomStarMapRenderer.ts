@@ -24,9 +24,9 @@ export const GROUP_META: Record<
   inference: { name: "推断结论", light: "#3b6fe0", dark: "#6fa0ff", tierHint: "star" },
   conflict: { name: "冲突与风险", light: "#dc3b3b", dark: "#f87171", tierHint: "star" },
   experience: { name: "规则与经验", light: "#c97b18", dark: "#fbbf24", tierHint: "star" },
-  doc: { name: "已采纳段落（行星）", light: "#64748b", dark: "#94a3b8", tierHint: "planet" },
-  evidence: { name: "事实来源（卫星）", light: "#9ca3af", dark: "#6b7280", tierHint: "satellite" },
-  comet: { name: "未采纳段落（彗星）", light: "#94a3b8", dark: "#64748b", tierHint: "comet" },
+  doc: { name: "已采纳段落", light: "#64748b", dark: "#94a3b8", tierHint: "planet" },
+  evidence: { name: "事实来源", light: "#9ca3af", dark: "#6b7280", tierHint: "satellite" },
+  comet: { name: "未采纳段落", light: "#94a3b8", dark: "#64748b", tierHint: "comet" },
 };
 
 export const TIER_RADIUS: Record<LoomStarMapEffectiveTier, number> = {
@@ -309,10 +309,10 @@ export function drawStarMapCanvas(
   if (options.mode === "focus" && nodes.length > 0) {
     const c = worldToScreen(sim, 0, 0);
     const rings = [
-      { r: 105, text: "推断结论与经验（恒星）" },
-      { r: 185, text: "本次采纳文档段落（行星）" },
-      { r: 255, text: "底层事实来源（卫星）" },
-      ...(options.showComets ? [{ r: 325, text: "本次未采纳文档段落（彗星）" }] : []),
+      { r: 105, text: "推断结论与经验" },
+      { r: 185, text: "已采纳文档段落" },
+      { r: 255, text: "底层事实来源" },
+      ...(options.showComets ? [{ r: 325, text: "未采纳文档段落" }] : []),
     ];
     ctx.save();
     ctx.setLineDash([3, 5]);

@@ -157,7 +157,7 @@ export function projectStarMap(
       group: asComet ? "comet" : "doc",
       label: `${doc?.title ?? anchor.docId} · ${anchor.sectionHeading}`,
       shortLabel: `${clipLabel(doc?.title ?? anchor.docId, 8)} · ${clipLabel(anchor.sectionHeading, 8)}`,
-      status: asComet ? "本次未采纳（彗星）" : "已采纳段落（行星）",
+      status: asComet ? "未采纳段落" : "已采纳段落",
       summary: anchor.excerpt,
       docId: anchor.docId,
       docTitle: doc?.title,

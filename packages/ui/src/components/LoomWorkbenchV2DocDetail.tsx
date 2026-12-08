@@ -228,7 +228,7 @@ export function LoomWorkbenchV2DocDetail({
 
               <div>
                 <strong style={{ fontSize: 12.5 }}>
-                  段落级锚点（{activeDoc.semantics.sectionAnchors.length} 个 — 在星图中动态投影为行星或彗星）
+                  段落级锚点（{activeDoc.semantics.sectionAnchors.length} 个）
                 </strong>
                 <table className="lv2-mini-table" style={{ marginTop: 6 }}>
                   <thead>

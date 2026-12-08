@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   ArrowLeft,
   BookOpen,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Eye,
   EyeOff,
@@ -83,6 +85,7 @@ export function LoomStarMapCanvas({
   const [error, setError] = useState<string | null>(null);
   const [showComets, setShowComets] = useState(true);
   const [hiddenGroups, setHiddenGroups] = useState<Set<LoomStarMapGroup>>(() => new Set());
+  const [legendOpen, setLegendOpen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
@@ -91,6 +94,25 @@ export function LoomStarMapCanvas({
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const legendRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!legendOpen) return;
+    const onMouseDown = (ev: MouseEvent) => {
+      if (legendRef.current && !legendRef.current.contains(ev.target as Node)) {
+        setLegendOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setLegendOpen(false);
+    };
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [legendOpen]);
 
   const simRef = useRef(createInitialStarMapSimState());
 
@@ -307,20 +329,43 @@ export function LoomStarMapCanvas({
     sim.alpha = 0.7;
   };
 
-  const legendGroups: LoomStarMapGroup[] =
-    mode === "panorama"
-      ? ["decision", "plan", "output", "inference", "conflict", "experience", ...(showComets ? (["comet"] as const) : [])]
-      : [
-          "decision",
-          "plan",
-          "output",
-          "inference",
-          "conflict",
-          "experience",
-          "doc",
-          "evidence",
-          ...(showComets ? (["comet"] as const) : []),
-        ];
+  const groupCounts = useMemo(() => {
+    const counts = new Map<LoomStarMapGroup, number>();
+    for (const n of projection?.nodes ?? []) {
+      counts.set(n.group, (counts.get(n.group) ?? 0) + 1);
+    }
+    return counts;
+  }, [projection]);
+
+  const legendSections = useMemo(() => {
+    const actionAndReasoning: LoomStarMapGroup[] = [
+      "decision",
+      "plan",
+      "output",
+      "inference",
+      "conflict",
+      "experience",
+    ];
+    const docAndEvidence: LoomStarMapGroup[] =
+      mode === "panorama"
+        ? [...(showComets ? (["comet"] as const) : [])]
+        : ["doc", "evidence", ...(showComets ? (["comet"] as const) : [])];
+    return [
+      { key: "reasoning", title: "行动与结论", groups: actionAndReasoning },
+      ...(docAndEvidence.length > 0
+        ? [{ key: "sources", title: "文档与依据", groups: docAndEvidence }]
+        : []),
+    ];
+  }, [mode, showComets]);
+
+  const activeLegendGroups = useMemo(
+    () => new Set(legendSections.flatMap((s) => s.groups)),
+    [legendSections]
+  );
+  const hiddenActiveCount = useMemo(
+    () => [...hiddenGroups].filter((g) => activeLegendGroups.has(g)).length,
+    [hiddenGroups, activeLegendGroups]
+  );
 
   const dark = isDarkMode();
   const hasNodes = Boolean(projection && projection.nodes.length > 0);
@@ -417,22 +462,73 @@ export function LoomStarMapCanvas({
         {/* Bottom Canvas Controls: Legend on left, View & Zoom dock on right */}
         {hasNodes && (
           <>
-            <div className="lv2-starmap-legend" aria-label="星图图例筛选">
-              {legendGroups.map((group) => {
-                const meta = GROUP_META[group];
-                const isHidden = hiddenGroups.has(group);
-                return (
-                  <button
-                    key={group}
-                    type="button"
-                    className={`lv2-legend-chip${isHidden ? " is-hidden" : ""}`}
-                    onClick={() => toggleGroup(group)}
-                  >
-                    <span className="lv2-legend-dot" style={{ background: getGroupColor(group, dark) }} />
-                    {meta.name}
-                  </button>
-                );
-              })}
+            <div className="lv2-starmap-legend-anchor" ref={legendRef}>
+              {legendOpen && (
+                <div className="lv2-starmap-legend-popover" role="dialog" aria-label="图例与筛选">
+                  <div className="lv2-legend-popover-head">
+                    <span>图例与筛选</span>
+                    {hiddenActiveCount > 0 ? (
+                      <button
+                        type="button"
+                        className="lv2-legend-reset"
+                        onClick={() => setHiddenGroups(new Set())}
+                      >
+                        恢复全部
+                      </button>
+                    ) : (
+                      <span className="lv2-legend-hint">点击切换显隐</span>
+                    )}
+                  </div>
+                  <div className="lv2-legend-sections">
+                    {legendSections.map((section) => (
+                      <div key={section.key} className="lv2-legend-section">
+                        <div className="lv2-legend-section-title">{section.title}</div>
+                        <div className="lv2-legend-grid">
+                          {section.groups.map((group) => {
+                            const meta = GROUP_META[group];
+                            const isHidden = hiddenGroups.has(group);
+                            const count = groupCounts.get(group) ?? 0;
+                            return (
+                              <button
+                                key={group}
+                                type="button"
+                                className={`lv2-legend-item${isHidden ? " is-hidden" : ""}${count === 0 ? " is-zero" : ""}`}
+                                aria-pressed={!isHidden}
+                                onClick={() => toggleGroup(group)}
+                              >
+                                <span
+                                  className="lv2-legend-dot"
+                                  style={{ background: getGroupColor(group, dark) }}
+                                />
+                                <span className="lv2-legend-label">{meta.name}</span>
+                                {count > 0 && <span className="lv2-legend-count">{count}</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <button
+                type="button"
+                className={`lv2-starmap-pill lv2-starmap-legend-trigger${legendOpen ? " is-open" : ""}${hiddenActiveCount > 0 ? " has-filter" : ""}`}
+                aria-expanded={legendOpen}
+                aria-haspopup="dialog"
+                onClick={() => setLegendOpen((v) => !v)}
+              >
+                <span className="lv2-legend-swatches" aria-hidden="true">
+                  <i style={{ background: getGroupColor("decision", dark) }} />
+                  <i style={{ background: getGroupColor("inference", dark) }} />
+                  <i style={{ background: getGroupColor("output", dark) }} />
+                </span>
+                <span>图例</span>
+                {hiddenActiveCount > 0 && (
+                  <span className="lv2-legend-filter-badge">已隐 {hiddenActiveCount}</span>
+                )}
+                {legendOpen ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+              </button>
             </div>
 
             <div className="lv2-starmap-hud-bottom-right" aria-label="星图画布控制">
@@ -441,7 +537,7 @@ export function LoomStarMapCanvas({
                   type="button"
                   className="lv2-btn sm subtle"
                   onClick={() => setShowComets((v) => !v)}
-                  title="未采纳段落（彗星）同样来自已总结的脉络文档，只是在当前视角下未被采纳为来源点"
+                  title="未采纳段落同样来自已总结的脉络文档，只是在当前视角下未被采纳为依据来源"
                 >
                   {showComets ? <Eye size={13} /> : <EyeOff size={13} />}
                   {showComets ? "隐藏未采纳段落" : "显示未采纳段落"}
@@ -603,14 +699,14 @@ export function LoomStarMapCanvas({
                 {selectedNode.effectiveTier === "comet" ? (
                   <div className="lv2-callout info">
                     <div className="lv2-callout-body">
-                      <strong>为何显示为彗星？</strong>
+                      <strong>为何未被采纳？</strong>
                       <span>
-                        该段落同样是本空间已总结的脉络文档内容，只是在当前视角 / 当前事项推演中未被采纳为来源点。
+                        该段落同样是本空间已总结的脉络文档内容，只是在当前视角 / 当前事项推演中未被采纳为依据来源。
                       </span>
                       {selectedNode.adoptedByCoreIds && selectedNode.adoptedByCoreIds.length > 0 && (
                         <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
                           <span style={{ fontSize: 11.5, color: "var(--vl-muted)" }}>
-                            但在其他活跃事项中被采纳为行星来源：
+                            但在其他活跃事项中被采纳为依据来源：
                           </span>
                           <div className="lv2-chip-row">
                             {selectedNode.adoptedByCoreIds.map((coreId) => (
@@ -632,7 +728,7 @@ export function LoomStarMapCanvas({
                 ) : (
                   <div className="lv2-callout">
                     <div className="lv2-callout-body">
-                      <span>该段落已被本次推演正式采纳为证据来源（行星）。</span>
+                      <span>该段落已被本次推演正式采纳为证据来源。</span>
                     </div>
                   </div>
                 )}
