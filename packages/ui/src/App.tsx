@@ -2,12 +2,12 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Blocks,
   Clock,
-  FolderKanban,
+  Folder,
   Layers,
+  ListTodo,
   MessageSquare,
   Moon,
   Settings,
-  SquareCheck,
   Sun,
 } from "lucide-react";
 import type { LoomActionItem, ProviderId } from "../../shared/src/Types.js";
@@ -399,7 +399,7 @@ export function App() {
           title="待办（决策拍板 · 预制草稿授权 · 人工待办）"
           onClick={() => nav.setNavTab("todo")}
         >
-          <SquareCheck size={18} />
+          <ListTodo size={18} />
           {loom.pendingTodoCount > 0 && (
             <span className="vl-rail-badge" aria-label={`${loom.pendingTodoCount} 条待处理待办`}>
               {loom.pendingTodoCount > 99 ? "99+" : loom.pendingTodoCount}
@@ -413,7 +413,7 @@ export function App() {
           title="空间（Markdown · 思维导图 · 文件管理）"
           onClick={() => nav.setNavTab("space")}
         >
-          <FolderKanban size={18} />
+          <Folder size={18} />
         </button>
         <button
           type="button"
