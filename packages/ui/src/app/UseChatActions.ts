@@ -219,7 +219,11 @@ export function useChatActions(params: UseChatActionsParams) {
       return;
     }
     const current = sessions.find((s) => s.id === activeSessionId);
-    const next = !Boolean(current?.loomReferenceEnabled);
+    const prevEnabled = Boolean(current?.loomReferenceEnabled);
+    const next = !prevEnabled;
+    setSessions((prev) =>
+      prev.map((s) => (s.id === activeSessionId ? { ...s, loomReferenceEnabled: next } : s))
+    );
     try {
       const res = await window.veloom.sessions.updateConfig(activeSessionId, {
         loomReferenceEnabled: next,
@@ -227,10 +231,13 @@ export function useChatActions(params: UseChatActionsParams) {
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
       setSessionToast(
         next
-          ? "已为本会话开启「脉络引用」：将按需只读查脉络，并在对话结束后自动沉淀新增内容与衍生品摘要。"
-          : "已关闭本会话「脉络引用」：恢复为临时对话。"
+          ? "已为本会话开启「脉络」：将按需只读查阅个人脉络，并在对话结束后自动沉淀新增要点与衍生品摘要。"
+          : "已关闭本会话「脉络」：恢复为临时对话。"
       );
     } catch (reason) {
+      setSessions((prev) =>
+        prev.map((s) => (s.id === activeSessionId ? { ...s, loomReferenceEnabled: prevEnabled } : s))
+      );
       setErrorText(reason instanceof Error ? reason.message : String(reason));
     }
   }, [activeSessionId, isStreaming, sessions, setDraftLoomRef, setErrorText, setSessions, setSessionToast]);

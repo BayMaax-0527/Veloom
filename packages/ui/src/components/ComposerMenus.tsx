@@ -4,14 +4,16 @@ import {
   Check,
   ChevronDown,
   FileText,
+  Folder,
   FolderOpen,
   GitBranch,
   Layers,
   Paperclip,
   Plus,
   Search,
-  Slash,
   Sparkles,
+  SquareSlash,
+  Terminal,
   X,
 } from "lucide-react";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
@@ -367,50 +369,95 @@ export function ComposerAutocompletePopover({
   onSelectMention,
   onSelectSlash,
 }: ComposerAutocompletePopoverProps) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const active = listRef.current?.querySelector<HTMLElement>(".composer-popover-item.active");
+    active?.scrollIntoView({ block: "nearest" });
+  }, [highlightIdx, mode]);
+
+  const loomEntries = useMemo(
+    () =>
+      mode === "at"
+        ? mentionOptions
+            .map((opt, idx) => ({ opt, idx }))
+            .filter(({ opt }) => opt.kind === "loom_note")
+        : [],
+    [mode, mentionOptions]
+  );
+
+  const fileEntries = useMemo(
+    () =>
+      mode === "at"
+        ? mentionOptions
+            .map((opt, idx) => ({ opt, idx }))
+            .filter(({ opt }) => opt.kind !== "loom_note")
+        : [],
+    [mode, mentionOptions]
+  );
+
+  const renderMentionRow = (opt: MentionOption, idx: number) => (
+    <button
+      key={opt.id}
+      type="button"
+      role="option"
+      aria-selected={idx === highlightIdx}
+      className={`composer-popover-item ${idx === highlightIdx ? "active" : ""}`}
+      onMouseEnter={() => onHighlightChange(idx)}
+      onMouseDown={(e) => {
+        e.preventDefault();
+        onSelectMention(opt);
+      }}
+    >
+      <span className="composer-popover-icon">
+        {opt.kind === "loom_note" ? (
+          <Layers size={14} />
+        ) : opt.isDirectory ? (
+          <Folder size={14} />
+        ) : opt.name.endsWith(".vmap") ? (
+          <GitBranch size={14} />
+        ) : (
+          <FileText size={14} />
+        )}
+      </span>
+      <span className="composer-popover-title">
+        {opt.isDirectory ? `${opt.name}/` : opt.name}
+      </span>
+      {opt.subtitle && opt.subtitle !== opt.name && (
+        <span className="composer-popover-sub">{opt.subtitle}</span>
+      )}
+    </button>
+  );
+
   return (
-    <div className="composer-popover" role="listbox">
-      <div className="composer-popover-head">
-        {mode === "at"
-          ? "引用空间文件或脉络笔记（↑↓ 选择，Enter 确认）"
-          : "执行 ACP 命令或 Agent Skill（↑↓ 选择，Enter 确认）"}
-      </div>
-      <div className="composer-popover-list">
+    <div className="composer-popover" role="listbox" aria-label={mode === "at" ? "引用工作区或脉络" : "技能与命令"}>
+      <div className="composer-popover-list" ref={listRef}>
         {mode === "at" ? (
           mentionOptions.length > 0 ? (
-            mentionOptions.map((opt, idx) => (
-              <button
-                key={opt.id}
-                type="button"
-                className={`composer-popover-item ${idx === highlightIdx ? "active" : ""}`}
-                onMouseEnter={() => onHighlightChange(idx)}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  onSelectMention(opt);
-                }}
-              >
-                <span className="composer-popover-icon">
-                  {opt.kind === "loom_note" ? (
-                    <Layers size={13} />
-                  ) : opt.name.endsWith(".vmap") ? (
-                    <GitBranch size={13} />
-                  ) : (
-                    <FileText size={13} />
-                  )}
-                </span>
-                <span className="composer-popover-texts">
-                  <span className="composer-popover-title">{opt.name}</span>
-                  <span className="composer-popover-sub">{opt.subtitle}</span>
-                </span>
-              </button>
-            ))
+            <>
+              {loomEntries.length > 0 && (
+                <>
+                  <div className="composer-popover-group">脉络文档</div>
+                  {loomEntries.map(({ opt, idx }) => renderMentionRow(opt, idx))}
+                </>
+              )}
+              {fileEntries.length > 0 && (
+                <>
+                  <div className="composer-popover-group">工作区</div>
+                  {fileEntries.map(({ opt, idx }) => renderMentionRow(opt, idx))}
+                </>
+              )}
+            </>
           ) : (
-            <div className="composer-popover-empty">当前空间暂无匹配的文件或脉络文档</div>
+            <div className="composer-popover-empty">暂无匹配的工作区文件、文件夹或脉络文档</div>
           )
         ) : slashOptions.length > 0 ? (
           slashOptions.map((opt, idx) => (
             <button
               key={opt.name}
               type="button"
+              role="option"
+              aria-selected={idx === highlightIdx}
               className={`composer-popover-item ${idx === highlightIdx ? "active" : ""}`}
               onMouseEnter={() => onHighlightChange(idx)}
               onMouseDown={(e) => {
@@ -419,12 +466,10 @@ export function ComposerAutocompletePopover({
               }}
             >
               <span className="composer-popover-icon">
-                <Sparkles size={13} />
+                {opt.source === "acp" ? <Terminal size={14} /> : <Sparkles size={14} />}
               </span>
-              <span className="composer-popover-texts">
-                <span className="composer-popover-title">/{opt.name}</span>
-                <span className="composer-popover-sub">{opt.description}</span>
-              </span>
+              <span className="composer-popover-title">{opt.name}</span>
+              {opt.description && <span className="composer-popover-sub">{opt.description}</span>}
               <span className="composer-popover-tag">
                 {opt.source === "acp" ? "命令" : "Skill"}
               </span>
@@ -485,8 +530,8 @@ export function ComposerAddMenu({
       <button
         type="button"
         className={buttonClassName}
-        title="添加文件或调用指令"
-        aria-label="添加文件或调用指令"
+        title="添加上下文或调用技能"
+        aria-label="添加上下文或调用技能"
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
@@ -498,8 +543,8 @@ export function ComposerAddMenu({
         <Plus size={iconSize} />
       </button>
       {open && (
-        <div className="composer-add-menu" role="menu" aria-label="添加内容">
-          <div className="composer-add-section">添加</div>
+        <div className="composer-add-menu" role="menu" aria-label="添加上下文">
+          <div className="composer-add-section">添加上下文</div>
           <button
             type="button"
             role="menuitem"
@@ -508,10 +553,9 @@ export function ComposerAddMenu({
               onPickLocalFiles();
             }}
           >
-            <Paperclip size={14} />
-            <span>添加本地文件或图片</span>
+            <Paperclip size={15} />
+            <span>文件或文件夹</span>
           </button>
-          <div className="composer-add-section">快捷入口</div>
           <button
             type="button"
             role="menuitem"
@@ -520,9 +564,8 @@ export function ComposerAddMenu({
               onTriggerShortcut("@");
             }}
           >
-            <AtSign size={14} />
-            <span>引用空间文件或脉络</span>
-            <kbd>@</kbd>
+            <AtSign size={15} />
+            <span>引用</span>
           </button>
           <button
             type="button"
@@ -532,9 +575,8 @@ export function ComposerAddMenu({
               onTriggerShortcut("/");
             }}
           >
-            <Slash size={14} />
-            <span>选择技能或命令</span>
-            <kbd>/</kbd>
+            <SquareSlash size={15} />
+            <span>技能与命令</span>
           </button>
         </div>
       )}

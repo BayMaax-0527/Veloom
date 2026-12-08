@@ -431,7 +431,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
         ? ["openFile", "openDirectory", "multiSelections"]
         : ["openFile", "multiSelections"];
     const result = await dialog.showOpenDialog({
-      title: "添加本地文件或图片",
+      title: "选择文件、图片或文件夹",
       properties,
     });
     if (result.canceled || result.filePaths.length === 0) {

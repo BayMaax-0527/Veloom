@@ -553,13 +553,15 @@
   max-width: 170px;
 }
 
-.composer-box.is-quick-panel .lv2-composer-loom-pill {
-  padding: 0 8px;
+.composer-box.is-quick-panel .lv2-composer-loom-switch {
+  padding: 0 6px;
+  gap: 6px;
 }
 
 @media (max-width: 1180px) {
-  .vl-quick-panel.is-pinned .lv2-composer-loom-pill > span {
-    display: none;
+  .vl-quick-panel.is-pinned .lv2-composer-loom-switch {
+    padding: 0 4px;
+    gap: 5px;
   }
 }
 

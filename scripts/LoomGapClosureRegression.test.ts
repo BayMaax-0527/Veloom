@@ -394,9 +394,16 @@ test("Per-session loomReferenceEnabled persists in VeloomDatabase and Composer/A
   }
 
   const composerSrc = readFileSync(join(process.cwd(), "packages/ui/src/components/Composer.tsx"), "utf8");
-  assert.ok(composerSrc.includes("lv2-composer-loom-pill"));
-  assert.ok(composerSrc.includes("脉络引用"));
+  assert.ok(composerSrc.includes("lv2-composer-loom-switch"));
+  assert.ok(composerSrc.includes('role="switch"'));
+  assert.ok(composerSrc.includes("脉络"));
   assert.ok(composerSrc.includes("loom2:"));
+  assert.ok(composerSrc.includes("extractDroppedPayload"));
+
+  const menusSrc = readFileSync(join(process.cwd(), "packages/ui/src/components/ComposerMenus.tsx"), "utf8");
+  assert.ok(menusSrc.includes("添加上下文"));
+  assert.ok(menusSrc.includes("文件或文件夹"));
+  assert.ok(menusSrc.includes("技能与命令"));
 
   const appSrc = readFileSync(join(process.cwd(), "packages/ui/src/App.tsx"), "utf8");
   assert.ok(appSrc.includes("window.veloom.sessions.flushLoom"));

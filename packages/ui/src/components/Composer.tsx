@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertCircle,
   ArrowUp,
-  Layers,
   Square,
   X,
 } from "lucide-react";
@@ -18,7 +17,13 @@ import type {
   ProviderInfo,
   SkillInfo,
 } from "../../../shared/src/Types.js";
-import { ChatDropOverlay, ComposerAttachmentRail, installDocumentDropEvents } from "./ChatAttachments.js";
+import {
+  ChatDropOverlay,
+  ComposerAttachmentRail,
+  extractDroppedPayload,
+  installDocumentDropEvents,
+  isOsPathDropTransfer,
+} from "./ChatAttachments.js";
 import { EnginePicker } from "./EnginePicker.js";
 import {
   MAX_IMAGES_PER_MESSAGE,
@@ -196,7 +201,7 @@ export function Composer({
           id: `loom2:${doc.docId}`,
           kind: "loom_note" as const,
           name: doc.title,
-          subtitle: `空间脉络 · ${formatLoomRoleLabel(doc.role)}`,
+          subtitle: formatLoomRoleLabel(doc.role),
           path: `${loomSpaceDir}/${rel}`,
           relativePath: rel,
         };
@@ -226,17 +231,58 @@ export function Composer({
   }, [loomDocs, loomSpaceDir, loomEnabled, loomOverview]);
 
   const allFileCandidates = useMemo<MentionOption[]>(() => {
-    return projectFiles
-      .filter((f) => !f.isDirectory)
-      .map((f) => ({
+    const dirMap = new Map<string, MentionOption>();
+    const files: MentionOption[] = [];
+    const rootTrimmed = projectRoot ? projectRoot.replace(/[\\/]+$/, "") : "";
+    for (const f of projectFiles) {
+      if (f.isDirectory) {
+        const rel = f.relativePath.replaceAll("\\", "/");
+        if (!dirMap.has(rel)) {
+          dirMap.set(rel, {
+            id: `dir:${f.path}`,
+            kind: "file" as const,
+            name: f.name,
+            subtitle: rel,
+            path: f.path,
+            relativePath: rel,
+            isDirectory: true,
+          });
+        }
+        continue;
+      }
+      const normalizedRel = f.relativePath.replaceAll("\\", "/");
+      // Also surface parent workspace folders so users can @-mention directories directly
+      if (rootTrimmed && normalizedRel.includes("/")) {
+        const parts = normalizedRel.split("/");
+        let acc = "";
+        for (let i = 0; i < parts.length - 1; i += 1) {
+          acc = acc ? `${acc}/${parts[i]}` : parts[i];
+          if (!dirMap.has(acc)) {
+            const absDir = `${rootTrimmed}/${acc}`;
+            dirMap.set(acc, {
+              id: `dir:${absDir}`,
+              kind: "file" as const,
+              name: parts[i],
+              subtitle: acc,
+              path: absDir,
+              relativePath: acc,
+              isDirectory: true,
+            });
+          }
+        }
+      }
+      files.push({
         id: `file:${f.path}`,
         kind: "file" as const,
         name: f.name,
-        subtitle: f.relativePath,
+        subtitle: normalizedRel,
         path: f.path,
-        relativePath: f.relativePath,
-      }));
-  }, [projectFiles]);
+        relativePath: normalizedRel,
+        isDirectory: false,
+      });
+    }
+    return [...Array.from(dirMap.values()), ...files];
+  }, [projectFiles, projectRoot]);
 
   const mentionOptions = useMemo<MentionOption[]>(
     () => (atTrigger ? buildMentionOptions(atTrigger.query, allLoomCandidates, allFileCandidates) : []),
@@ -297,21 +343,21 @@ export function Composer({
   );
 
   const intakeFiles = useCallback(
-    async (files: FileList | File[]) => {
+    async (files: FileList | File[], extraPaths: string[] = []) => {
       const arr = Array.from(files ?? []);
-      if (arr.length === 0) return;
+      if (arr.length === 0 && extraPaths.length === 0) return;
       if (!canAcceptDrop) {
-        showToast("当前无法添加文件或图片");
+        showToast("当前无法添加文件或文件夹");
         return;
       }
 
       if (typeof window.veloom?.files?.resolveDroppedFiles === "function") {
         try {
-          const res = await window.veloom.files.resolveDroppedFiles(arr, projectRoot);
+          const res = await window.veloom.files.resolveDroppedFiles(arr, projectRoot, extraPaths);
           mergeIncomingAttachments(res.attachments ?? [], res.warnings ?? []);
           return;
         } catch (err) {
-          showToast(err instanceof Error ? err.message : "添加文件失败，请重试");
+          showToast(err instanceof Error ? err.message : "添加文件或文件夹失败，请重试");
           return;
         }
       }
@@ -338,7 +384,7 @@ export function Composer({
 
   const handlePickLocalFiles = useCallback(async () => {
     if (!canAcceptDrop) {
-      showToast("当前无法添加文件或图片");
+      showToast("当前无法添加文件或文件夹");
       return;
     }
     if (typeof window.veloom?.files?.pickLocalAttachments === "function") {
@@ -349,7 +395,7 @@ export function Composer({
         }
         return;
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "选择本地文件失败");
+        showToast(err instanceof Error ? err.message : "选择本地文件或文件夹失败");
         return;
       }
     }
@@ -360,8 +406,8 @@ export function Composer({
     return installDocumentDropEvents({
       enabled: acceptDocumentDrop,
       canAcceptDrop,
-      onDropFiles: (files) => {
-        void intakeFiles(files);
+      onDropFiles: (files, extraPaths) => {
+        void intakeFiles(files, extraPaths);
       },
       setDragActive,
     });
@@ -384,6 +430,7 @@ export function Composer({
           name: opt.name,
           path: opt.path,
           relativePath: opt.relativePath,
+          isDirectory: opt.isDirectory,
         },
       ]);
     }
@@ -501,11 +548,12 @@ export function Composer({
 
   function handleBoxDrop(e: React.DragEvent<HTMLDivElement>) {
     if (acceptDocumentDrop) return;
-    if (!Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
+    if (!isOsPathDropTransfer(e.dataTransfer)) return;
     e.preventDefault();
     setDragActive(false);
-    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-      void intakeFiles(e.dataTransfer.files);
+    const { files, extraPaths } = extractDroppedPayload(e.dataTransfer);
+    if (files.length > 0 || extraPaths.length > 0) {
+      void intakeFiles(files, extraPaths);
     }
   }
 
@@ -533,8 +581,8 @@ export function Composer({
       {dragActive && acceptDocumentDrop && (
         <ChatDropOverlay
           disabled={!canAcceptDrop}
-          title={canAcceptDrop ? "文件或图片拖动到此处即可添加" : "当前无法添加文件或图片"}
-          desc={`支持任意本地文件、文件夹及图片；图片最多 ${MAX_IMAGES_PER_MESSAGE} 张，单张不超过 15 MB`}
+          title={canAcceptDrop ? "文件、图片或文件夹拖动到此处即可添加" : "当前无法添加文件或文件夹"}
+          desc={`支持任意本地文件、文件夹（路径）及图片；图片最多 ${MAX_IMAGES_PER_MESSAGE} 张，单张不超过 15 MB`}
         />
       )}
 
@@ -558,7 +606,7 @@ export function Composer({
         className={`composer-box${isQuickBar ? " is-quick-bar" : ""}${isQuickPanel ? " is-quick-panel" : ""}${!acceptDocumentDrop && dragActive ? " drag-active" : ""}`}
         onDragOver={(e) => {
           if (acceptDocumentDrop) return;
-          if (!Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
+          if (!isOsPathDropTransfer(e.dataTransfer)) return;
           e.preventDefault();
           if (!dragActive) setDragActive(true);
         }}
@@ -593,7 +641,10 @@ export function Composer({
             <ComposerAddMenu
               open={addOpen}
               onOpenChange={setAddOpen}
-              onBeforeOpen={() => setRefMenuOpen(false)}
+              onBeforeOpen={() => {
+                setRefMenuOpen(false);
+                setPopoverDismissed(true);
+              }}
               disabled={!projectRoot || isStreaming}
               buttonClassName="vl-quick-bar-icon-btn"
               iconSize={18}
@@ -672,7 +723,10 @@ export function Composer({
                 <ComposerAddMenu
                   open={addOpen}
                   onOpenChange={setAddOpen}
-                  onBeforeOpen={() => setRefMenuOpen(false)}
+                  onBeforeOpen={() => {
+                    setRefMenuOpen(false);
+                    setPopoverDismissed(true);
+                  }}
                   disabled={!projectRoot || isStreaming}
                   buttonClassName="composer-tool-btn is-primary-add"
                   iconSize={15}
@@ -682,21 +736,25 @@ export function Composer({
                 {onToggleLoomReference && (
                   <button
                     type="button"
-                    className={`lv2-composer-loom-pill${loomReferenceEnabled ? " is-active" : ""}`}
-                    aria-pressed={loomReferenceEnabled}
+                    role="switch"
+                    aria-checked={loomReferenceEnabled}
+                    aria-label="脉络"
+                    className={`lv2-composer-loom-switch${loomReferenceEnabled ? " is-active" : ""}`}
                     disabled={!projectRoot || isStreaming}
                     title={
                       loomReferenceEnabled
-                        ? "已开启「脉络引用」：本会话按需只读查阅空间脉络，对话结束后自动将新增记录与衍生品摘要沉淀进脉络"
-                        : "点击开启「脉络引用」：当前为纯临时对话，不查脉络也不自动沉淀"
+                        ? "已开启「脉络」：本对话按需查阅个人脉络，结束后自动沉淀新增要点与衍生品摘要"
+                        : "已关闭「脉络」：当前为纯临时对话，不查阅脉络也不自动沉淀"
                     }
                     onClick={onToggleLoomReference}
                   >
-                    <Layers size={13} />
-                    <span>脉络引用</span>
+                    <span className="lv2-composer-loom-switch-label">脉络</span>
+                    <span className="lv2-composer-loom-switch-track" aria-hidden="true">
+                      <span className="lv2-composer-loom-switch-thumb" />
+                    </span>
                   </button>
                 )}
-                {!acceptDocumentDrop && dragActive && <span className="composer-path">松开鼠标以添加文件</span>}
+                {!acceptDocumentDrop && dragActive && <span className="composer-path">松开鼠标以添加文件或文件夹</span>}
               </div>
 
               <div className="composer-controls-right">

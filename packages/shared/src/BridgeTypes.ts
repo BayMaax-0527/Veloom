@@ -165,7 +165,12 @@ export interface VeloomApi {
     rejectDraft: (draftId: string, projectRoot: string) => Promise<DraftResolution>;
     pickExternalPaths: () => Promise<string[]>;
     pickLocalAttachments: (projectRoot?: string | null) => Promise<LocalAttachmentIntakeResult>;
-    resolveDroppedFiles: (files: File[], projectRoot?: string | null) => Promise<LocalAttachmentIntakeResult>;
+    inspectLocalPaths: (rawPaths: string[], projectRoot?: string | null) => Promise<LocalAttachmentIntakeResult>;
+    resolveDroppedFiles: (
+      files: File[],
+      projectRoot?: string | null,
+      extraPaths?: string[]
+    ) => Promise<LocalAttachmentIntakeResult>;
     searchContent: (
       projectRoot: string,
       query: string,

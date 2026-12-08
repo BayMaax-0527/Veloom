@@ -14,6 +14,7 @@ export interface MentionOption {
   subtitle: string;
   path: string;
   relativePath: string;
+  isDirectory?: boolean;
 }
 
 export interface SlashOption {
@@ -81,7 +82,8 @@ export function buildMentionOptions(
   allFileCandidates: MentionOption[]
 ): MentionOption[] {
   const q = rawQuery.trim().toLowerCase();
-  const out: MentionOption[] = [];
+  const loomOut: MentionOption[] = [];
+  const fileOut: MentionOption[] = [];
 
   for (const item of allLoomCandidates) {
     if (
@@ -89,7 +91,8 @@ export function buildMentionOptions(
       item.name.toLowerCase().includes(q) ||
       item.relativePath.toLowerCase().includes(q)
     ) {
-      out.push(item);
+      loomOut.push(item);
+      if (loomOut.length >= 6) break;
     }
   }
 
@@ -99,12 +102,12 @@ export function buildMentionOptions(
       f.name.toLowerCase().includes(q) ||
       f.relativePath.toLowerCase().includes(q)
     ) {
-      out.push({ ...f, subtitle: `空间 · ${f.relativePath}` });
+      fileOut.push({ ...f, subtitle: f.relativePath });
+      if (fileOut.length >= 12) break;
     }
-    if (out.length >= 14) break;
   }
 
-  return out.slice(0, 12);
+  return [...loomOut, ...fileOut].slice(0, 16);
 }
 
 export function buildSlashOptions(

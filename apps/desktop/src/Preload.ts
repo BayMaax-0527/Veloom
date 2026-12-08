@@ -117,10 +117,17 @@ const api: VeloomApi = {
     pickExternalPaths: () => ipcRenderer.invoke("veloom:files:pickExternalPaths"),
     pickLocalAttachments: (projectRoot?: string | null) =>
       ipcRenderer.invoke("veloom:files:pickLocalAttachments", projectRoot ?? null),
-    resolveDroppedFiles: async (files: File[], projectRoot?: string | null) => {
-      const hostPaths: string[] = [];
+    inspectLocalPaths: (rawPaths: string[], projectRoot?: string | null) =>
+      ipcRenderer.invoke("veloom:files:inspectLocalPaths", rawPaths, projectRoot ?? null),
+    resolveDroppedFiles: async (files: File[], projectRoot?: string | null, extraPaths?: string[]) => {
+      const hostPathSet = new Set<string>();
       const warnings: string[] = [];
       const fallbackImages: PromptAttachment[] = [];
+      for (const raw of extraPaths ?? []) {
+        if (typeof raw === "string" && raw.trim()) {
+          hostPathSet.add(raw.trim());
+        }
+      }
       for (const file of Array.from(files ?? [])) {
         let hostPath = "";
         try {
@@ -129,7 +136,7 @@ const api: VeloomApi = {
           hostPath = "";
         }
         if (hostPath) {
-          hostPaths.push(hostPath);
+          hostPathSet.add(hostPath);
           continue;
         }
         if (file.type && /^image\/(png|jpeg|webp|gif)$/i.test(file.type)) {
@@ -157,10 +164,11 @@ const api: VeloomApi = {
               dataBase64,
             });
           }
-        } else {
+        } else if (hostPathSet.size === 0) {
           warnings.push(`无法获取「${file.name || "文件"}」的本地路径，请从文件管理器重新拖入或使用“+”添加`);
         }
       }
+      const hostPaths = Array.from(hostPathSet);
       if (hostPaths.length === 0) {
         return { attachments: fallbackImages, warnings };
       }

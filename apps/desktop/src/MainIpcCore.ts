@@ -244,6 +244,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
       let config: ProviderConfigState | null = null;
       const live = rt.liveSessions.get(sessionId);
 
+      const modelOrThoughtChanged =
+        patch.modelId !== undefined || patch.thoughtLevel !== undefined;
+
       if (live && live.client.isConnected && !providerChanged) {
         if (patch.modelId && live.configState.modelConfigId) {
           const res = await live.client.setConfigOption(live.configState.modelConfigId, patch.modelId);
@@ -262,7 +265,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         }
         rt.providerConfigCache.set(live.providerId, live.configState);
         config = live.configState;
-      } else {
+      } else if (providerChanged || modelOrThoughtChanged) {
         const project = rt.db.getProject(updatedSession.projectId);
         config = await probeProviderConfig(rt, updatedSession.providerId, project?.path ?? rt.appRoot);
         if (providerChanged) {
@@ -271,6 +274,8 @@ export function registerCoreIpc(rt: MainRuntime): void {
             thoughtLevel: config.currentThoughtLevel,
           });
         }
+      } else {
+        config = rt.providerConfigCache.get(updatedSession.providerId) ?? null;
       }
 
       return { session: updatedSession, config };

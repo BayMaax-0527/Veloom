@@ -267,37 +267,71 @@
   font-weight: 500;
 }
 
-/* ── Composer Per-Session Loom Reference Toggle Pill ── */
-.lv2-composer-loom-pill {
+/* ── Composer Per-Session Loom Inline Micro Switch ── */
+.lv2-composer-loom-switch {
   height: 28px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 0.5px solid var(--vl-border-l2);
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 0;
   background: transparent;
   color: var(--vl-ink-2);
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 450;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  transition: background 140ms var(--vl-ease), border-color 140ms var(--vl-ease), color 140ms var(--vl-ease);
+  gap: 7px;
+  transition: background-color 120ms var(--vl-ease), color 120ms var(--vl-ease);
 }
 
-.lv2-composer-loom-pill:hover:not(:disabled) {
+.lv2-composer-loom-switch:hover:not(:disabled) {
   background: var(--vl-hover);
   color: var(--vl-ink);
 }
 
-.lv2-composer-loom-pill.is-active {
-  background: var(--vl-accent-blue-soft);
-  border-color: rgba(65, 118, 230, 0.35);
-  color: var(--vl-accent-blue);
+.lv2-composer-loom-switch.is-active {
+  color: var(--vl-ink);
 }
 
-.lv2-composer-loom-pill:disabled {
+.lv2-composer-loom-switch:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.lv2-composer-loom-switch-label {
+  line-height: 1;
+  user-select: none;
+}
+
+.lv2-composer-loom-switch-track {
+  width: 26px;
+  height: 15px;
+  border-radius: 999px;
+  background: var(--vl-border-l4);
+  position: relative;
+  flex: none;
+  transition: background-color 150ms var(--vl-ease);
+}
+
+.lv2-composer-loom-switch.is-active .lv2-composer-loom-switch-track {
+  background: var(--vl-accent-blue);
+}
+
+.lv2-composer-loom-switch-thumb {
+  display: block;
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  transition: transform 150ms var(--vl-ease);
+}
+
+.lv2-composer-loom-switch.is-active .lv2-composer-loom-switch-thumb {
+  transform: translateX(11px);
 }
 
 /* ── Loom Document Formatted Reading Surface ── */

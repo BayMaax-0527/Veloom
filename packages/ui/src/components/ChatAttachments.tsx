@@ -93,7 +93,8 @@ export function attachmentMetaText(att: PromptAttachment): string {
     return `${att.relativePath ? `空间脉络 · ${att.relativePath}` : "空间脉络"}${createSuffix}`;
   }
   if (att.isDirectory) {
-    return att.isExternal ? "本地文件夹" : "空间文件夹";
+    if (att.relativePath) return `文件夹 · ${att.relativePath}`;
+    return att.isExternal ? "本地文件夹" : "工作区文件夹";
   }
   if (att.nodeIds && att.nodeIds.length > 0) {
     return `导图分支 · ${att.nodeIds.length} 节点${createSuffix}`;
@@ -111,15 +112,73 @@ export function attachmentMetaText(att: PromptAttachment): string {
   return `${att.relativePath || "空间文件"}${createSuffix}`;
 }
 
+function parseFileUriToLocalPath(rawUri: string): string | null {
+  const trimmed = rawUri.trim();
+  if (!trimmed || trimmed.startsWith("#") || !/^file:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "file:") return null;
+    let decoded = decodeURIComponent(parsed.pathname);
+    // Normalize Windows drive URI `/C:/...` -> `C:/...`
+    if (/^\/[A-Za-z]:\//.test(decoded)) {
+      decoded = decoded.slice(1);
+    }
+    return decoded || null;
+  } catch {
+    return null;
+  }
+}
+
+export function isOsPathDropTransfer(dt: DataTransfer | null | undefined): boolean {
+  if (!dt) return false;
+  const types = Array.from(dt.types ?? []);
+  return types.includes("Files") || types.includes("text/uri-list");
+}
+
+export function extractDroppedPayload(dt: DataTransfer | null | undefined): {
+  files: File[];
+  extraPaths: string[];
+} {
+  if (!dt) return { files: [], extraPaths: [] };
+  const files: File[] = Array.from(dt.files ?? []);
+  if (files.length === 0 && dt.items && dt.items.length > 0) {
+    for (let i = 0; i < dt.items.length; i += 1) {
+      const item = dt.items[i];
+      if (item.kind === "file") {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+  }
+  const pathSet = new Set<string>();
+  const uriList = dt.getData("text/uri-list");
+  if (uriList) {
+    for (const line of uriList.split(/\r?\n/)) {
+      const p = parseFileUriToLocalPath(line);
+      if (p) pathSet.add(p);
+    }
+  }
+  if (files.length === 0 && pathSet.size === 0) {
+    const plain = dt.getData("text/plain");
+    if (plain) {
+      for (const line of plain.split(/\r?\n/)) {
+        const p = parseFileUriToLocalPath(line);
+        if (p) pathSet.add(p);
+      }
+    }
+  }
+  return { files, extraPaths: Array.from(pathSet) };
+}
+
 /**
- * Install DSH-style document-level file drag-and-drop listeners.
- * Only activates for OS file drags (`Files` in DataTransfer.types), keeping
- * internal drags (like sidebar session reordering) completely untouched.
+ * Install DSH-style document-level file & folder drag-and-drop listeners.
+ * Only activates for OS file/folder drags (`Files` or `text/uri-list` in DataTransfer.types),
+ * keeping internal drags (like sidebar session reordering) completely untouched.
  */
 export function installDocumentDropEvents(params: {
   enabled: boolean;
   canAcceptDrop: boolean;
-  onDropFiles: (files: File[]) => void;
+  onDropFiles: (files: File[], extraPaths: string[]) => void;
   setDragActive: (active: boolean) => void;
 }): () => void {
   const { enabled, canAcceptDrop, onDropFiles, setDragActive } = params;
@@ -132,9 +191,8 @@ export function installDocumentDropEvents(params: {
 
   const isOsFileTransfer = (event: globalThis.DragEvent): DataTransfer | null => {
     const dt = event.dataTransfer;
-    if (!dt) return null;
-    if (!Array.from(dt.types ?? []).includes("Files")) return null;
-    return dt;
+    if (!isOsPathDropTransfer(dt)) return null;
+    return dt ?? null;
   };
 
   const reset = () => {
@@ -177,9 +235,9 @@ export function installDocumentDropEvents(params: {
     event.preventDefault();
     reset();
     if (!canAcceptDrop) return;
-    const files = Array.from(dt.files ?? []);
-    if (files.length > 0) {
-      onDropFiles(files);
+    const { files, extraPaths } = extractDroppedPayload(dt);
+    if (files.length > 0 || extraPaths.length > 0) {
+      onDropFiles(files, extraPaths);
     }
   };
 
@@ -480,8 +538,8 @@ export function ComposerAttachmentRail({
                 <button
                   type="button"
                   className="vl-att-remove"
-                  title={`移除文件 ${att.name}`}
-                  aria-label={`移除文件 ${att.name}`}
+                  title={`移除${att.isDirectory ? "文件夹" : "文件"} ${att.name}`}
+                  aria-label={`移除${att.isDirectory ? "文件夹" : "文件"} ${att.name}`}
                   onClick={() => onRemove(att.id)}
                 >
                   <X size={11} strokeWidth={2.4} />

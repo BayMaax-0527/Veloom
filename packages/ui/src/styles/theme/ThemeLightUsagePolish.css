@@ -548,48 +548,33 @@
 .composer-add { position: relative; }
 .composer-add-menu {
   position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 16;
-  display: grid; gap: 2px; padding: 5px; width: max-content; min-width: 208px;
+  display: grid; gap: 2px; padding: 6px; width: max-content; min-width: 176px;
   border: 0.5px solid var(--vl-border-l2);
   border-radius: 14px; background: var(--vl-layer-2); box-shadow: var(--vl-elevation-prominent);
 }
 .composer-add-section {
-  padding: 5px 9px 3px;
-  font-size: 11px;
+  padding: 4px 10px 6px;
+  font-size: 11.5px;
   line-height: 15px;
   font-weight: 500;
   color: var(--vl-muted);
   user-select: none;
 }
-.composer-add-section:not(:first-child) {
-  margin-top: 3px;
-  padding-top: 7px;
-  border-top: 0.5px solid var(--vl-border-l2);
-}
 .composer-add-menu button {
-  display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 7px;
-  background: transparent; color: var(--vl-ink); font-size: 13px; text-align: start;
+  display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px;
+  background: transparent; color: var(--vl-ink); font-size: 13px; font-weight: 450; text-align: start;
+  transition: background-color 110ms ease;
 }
 .composer-add-menu button > svg { flex: none; color: var(--vl-icon); }
-.composer-add-menu button > kbd {
-  margin-left: auto;
-  font-family: var(--mono);
-  font-size: 11px;
-  line-height: 16px;
-  padding: 0 5px;
-  border-radius: 5px;
-  background: var(--vl-subtle);
-  color: var(--vl-muted);
-}
 .composer-add-menu button:hover, .composer-add-menu button:focus-visible { background: var(--vl-hover); }
 @container (max-width: 390px) {
   .composer-tools-left { gap: 6px; }
   .composer-footer, .composer-controls-right { gap: 6px; }
-  .composer-controls-right { max-width: calc(100% - 88px); }
+  .composer-controls-right { max-width: calc(100% - 96px); }
 }
 @container (max-width: 340px) {
-  .lv2-composer-loom-pill { padding: 0; width: 28px; justify-content: center; }
-  .lv2-composer-loom-pill > span { display: none; }
-  .composer-controls-right { max-width: calc(100% - 68px); }
+  .lv2-composer-loom-switch { padding: 0 4px; gap: 5px; }
+  .composer-controls-right { max-width: calc(100% - 82px); }
 }
 .msg-row .msg-actions-bar { opacity: 0; flex-wrap: wrap; }
 .msg-row:hover .msg-actions-bar, .msg-row:focus-within .msg-actions-bar,
