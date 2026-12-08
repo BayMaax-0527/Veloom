@@ -115,19 +115,11 @@ export function LoomSidebarV2({
         </button>
       </header>
 
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "2px 4px 0" }}>
-        <span style={{ fontSize: 11.5, color: "var(--vl-muted)", fontWeight: 500 }}>脉络文档目录</span>
+      <div className="lv2-sidebar-filter-row">
+        <span className="lv2-sidebar-filter-label">脉络文档目录</span>
         <select
           aria-label="按角色筛选文档"
-          style={{
-            height: 22,
-            borderRadius: 6,
-            border: "0.5px solid var(--vl-border-l2)",
-            background: "var(--vl-surface)",
-            color: "var(--vl-ink-2)",
-            fontSize: 11,
-            padding: "0 4px",
-          }}
+          className="lv2-sidebar-filter-select"
           value={roleFilter}
           onChange={(e) => setRoleFilter(e.target.value as LoomDocRole | "all")}
         >
@@ -612,6 +604,10 @@ export function LoomWorkbenchV2View({
           }}
           onInferenceRejected={() => void onRefreshAll()}
           onRunFastCycle={() => void onRunFastCycle()}
+          onOpenSourcesConfig={() => {
+            setConfigInitialSection("sources");
+            setConfigOpen(true);
+          }}
           runningCycle={runningCycle}
         />
       )}

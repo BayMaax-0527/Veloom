@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   X,
   XCircle,
@@ -43,7 +44,25 @@ export interface LoomStarMapCanvasProps {
   onOpenDoc: (docId: string, anchorId?: string | null) => void;
   onInferenceRejected?: () => void;
   onRunFastCycle?: () => void;
+  onOpenSourcesConfig?: () => void;
   runningCycle?: boolean;
+}
+
+function StarMapConstellationMark() {
+  return (
+    <span className="lv2-empty-constellation" aria-hidden="true">
+      <svg viewBox="0 0 64 64" width="52" height="52" fill="none">
+        <circle cx="32" cy="32" r="24" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1" strokeDasharray="3 4" />
+        <circle cx="32" cy="32" r="14" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1" />
+        <path d="M19 23L32 32L47 21M32 32L42 46M32 32L17 42" stroke="currentColor" strokeOpacity="0.34" strokeWidth="1.3" strokeLinecap="round" />
+        <circle cx="32" cy="32" r="4.5" fill="var(--vl-accent-blue)" />
+        <circle cx="19" cy="23" r="3" fill="currentColor" fillOpacity="0.55" />
+        <circle cx="47" cy="21" r="3.2" fill="var(--vl-accent-blue)" fillOpacity="0.72" />
+        <circle cx="42" cy="46" r="2.6" fill="currentColor" fillOpacity="0.45" />
+        <circle cx="17" cy="42" r="2.4" fill="currentColor" fillOpacity="0.38" />
+      </svg>
+    </span>
+  );
 }
 
 export function LoomStarMapCanvas({
@@ -56,6 +75,7 @@ export function LoomStarMapCanvas({
   onOpenDoc,
   onInferenceRejected,
   onRunFastCycle,
+  onOpenSourcesConfig,
   runningCycle,
 }: LoomStarMapCanvasProps) {
   const [projection, setProjection] = useState<LoomStarMapProjection | null>(null);
@@ -303,64 +323,39 @@ export function LoomStarMapCanvas({
         ];
 
   const dark = isDarkMode();
+  const hasNodes = Boolean(projection && projection.nodes.length > 0);
 
   return (
     <div className="lv2-starmap-stage">
-      <div className="lv2-starmap-canvas-wrap" ref={wrapRef}>
-        {/* Top Floating HUD */}
-        <div className="lv2-starmap-hud-top">
-          <div className="lv2-starmap-pill">
-            {mode === "focus" ? (
-              <>
-                <button
-                  type="button"
-                  className="lv2-btn sm subtle"
-                  onClick={() => onModeChange("panorama", null)}
-                >
-                  <ArrowLeft size={13} />
-                  返回全景
-                </button>
-                <span style={{ color: "var(--vl-muted)" }}>|</span>
-                <Focus size={13} />
-                <strong>事项来龙去脉</strong>
-              </>
-            ) : (
-              <>
-                <Compass size={13} />
-                <strong>脉络全景</strong>
-              </>
-            )}
+      <div className={`lv2-starmap-canvas-wrap${hasNodes ? " has-nodes" : " is-empty"}`} ref={wrapRef}>
+        {/* Top-left canvas viewport mode indicator (only inside populated canvas) */}
+        {hasNodes && (
+          <div className="lv2-starmap-hud-top">
+            <div className="lv2-starmap-pill">
+              {mode === "focus" ? (
+                <>
+                  <button
+                    type="button"
+                    className="lv2-btn sm subtle"
+                    onClick={() => onModeChange("panorama", null)}
+                  >
+                    <ArrowLeft size={13} />
+                    返回全景
+                  </button>
+                  <span className="lv2-starmap-divider" aria-hidden="true" />
+                  <Focus size={13} />
+                  <strong>事项来龙去脉</strong>
+                </>
+              ) : (
+                <>
+                  <Compass size={13} />
+                  <strong>脉络全景</strong>
+                  <span className="lv2-starmap-count">{visibleGraph.nodes.length} 节点</span>
+                </>
+              )}
+            </div>
           </div>
-
-          <div className="lv2-starmap-pill">
-            <button
-              type="button"
-              className="lv2-btn sm subtle"
-              onClick={() => setShowComets((v) => !v)}
-              title="未采纳段落（彗星）同样来自已总结的脉络文档，只是在当前视角下未被采纳为来源点"
-            >
-              {showComets ? <Eye size={13} /> : <EyeOff size={13} />}
-              {showComets ? "隐藏未采纳段落" : "显示未采纳段落"}
-            </button>
-            <button type="button" className="lv2-btn sm subtle" title="缩小" onClick={() => zoomBy(0.85)}>
-              <Minus size={13} />
-            </button>
-            <button type="button" className="lv2-btn sm subtle" title="重置视图" onClick={resetView}>
-              <RotateCcw size={13} />
-            </button>
-            <button type="button" className="lv2-btn sm subtle" title="放大" onClick={() => zoomBy(1.18)}>
-              <Plus size={13} />
-            </button>
-            <button
-              type="button"
-              className="lv2-btn sm subtle"
-              title="刷新星图"
-              onClick={() => void loadProjection()}
-            >
-              <RefreshCw size={13} className={loading ? "spin" : undefined} />
-            </button>
-          </div>
-        </div>
+        )}
 
         {/* Empty / Error / Canvas */}
         {error ? (
@@ -374,22 +369,34 @@ export function LoomStarMapCanvas({
           </div>
         ) : projection && projection.nodes.length === 0 ? (
           <div className="lv2-empty-stage">
-            <Sparkles size={26} />
+            <StarMapConstellationMark />
             <h3>还没有脉络内容</h3>
             <p>
-              在对话中开启「脉络」开关并结束会话，或在「配置 → 信息来源」勾选工作区、邮箱或日历并点击下方按钮，系统会自动提炼文档并在此展示待办与依据之间的脉络关系。
+              在对话中开启「脉络」开关并结束会话，或在「信息来源」勾选工作区、邮箱与日历后点击扫描，系统会自动沉淀文档并在此绘制关联星图。
             </p>
-            {onRunFastCycle && (
-              <button
-                type="button"
-                className="lv2-btn primary"
-                disabled={runningCycle}
-                onClick={onRunFastCycle}
-              >
-                <Sparkles size={14} />
-                {runningCycle ? "正在扫描更新…" : "立即扫描生成"}
-              </button>
-            )}
+            <div className="lv2-empty-actions">
+              {onRunFastCycle && (
+                <button
+                  type="button"
+                  className="vl-capsule-pill vl-capsule-primary"
+                  disabled={runningCycle}
+                  onClick={onRunFastCycle}
+                >
+                  <Sparkles size={14} />
+                  <span>{runningCycle ? "正在扫描更新…" : "立即扫描生成"}</span>
+                </button>
+              )}
+              {onOpenSourcesConfig && (
+                <button
+                  type="button"
+                  className="vl-capsule-pill vl-capsule-neutral"
+                  onClick={onOpenSourcesConfig}
+                >
+                  <SlidersHorizontal size={14} />
+                  <span>配置信息来源</span>
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <canvas
@@ -407,25 +414,60 @@ export function LoomStarMapCanvas({
           />
         )}
 
-        {/* Bottom Legend */}
-        {projection && projection.nodes.length > 0 && (
-          <div className="lv2-starmap-legend" aria-label="星图图例筛选">
-            {legendGroups.map((group) => {
-              const meta = GROUP_META[group];
-              const isHidden = hiddenGroups.has(group);
-              return (
+        {/* Bottom Canvas Controls: Legend on left, View & Zoom dock on right */}
+        {hasNodes && (
+          <>
+            <div className="lv2-starmap-legend" aria-label="星图图例筛选">
+              {legendGroups.map((group) => {
+                const meta = GROUP_META[group];
+                const isHidden = hiddenGroups.has(group);
+                return (
+                  <button
+                    key={group}
+                    type="button"
+                    className={`lv2-legend-chip${isHidden ? " is-hidden" : ""}`}
+                    onClick={() => toggleGroup(group)}
+                  >
+                    <span className="lv2-legend-dot" style={{ background: getGroupColor(group, dark) }} />
+                    {meta.name}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="lv2-starmap-hud-bottom-right" aria-label="星图画布控制">
+              <div className="lv2-starmap-pill">
                 <button
-                  key={group}
                   type="button"
-                  className={`lv2-legend-chip${isHidden ? " is-hidden" : ""}`}
-                  onClick={() => toggleGroup(group)}
+                  className="lv2-btn sm subtle"
+                  onClick={() => setShowComets((v) => !v)}
+                  title="未采纳段落（彗星）同样来自已总结的脉络文档，只是在当前视角下未被采纳为来源点"
                 >
-                  <span className="lv2-legend-dot" style={{ background: getGroupColor(group, dark) }} />
-                  {meta.name}
+                  {showComets ? <Eye size={13} /> : <EyeOff size={13} />}
+                  {showComets ? "隐藏未采纳段落" : "显示未采纳段落"}
                 </button>
-              );
-            })}
-          </div>
+                <span className="lv2-starmap-divider" aria-hidden="true" />
+                <button type="button" className="lv2-btn sm subtle" title="缩小" aria-label="缩小星图" onClick={() => zoomBy(0.85)}>
+                  <Minus size={13} />
+                </button>
+                <button type="button" className="lv2-btn sm subtle" title="重置视图" aria-label="重置视图" onClick={resetView}>
+                  <RotateCcw size={13} />
+                </button>
+                <button type="button" className="lv2-btn sm subtle" title="放大" aria-label="放大星图" onClick={() => zoomBy(1.18)}>
+                  <Plus size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="lv2-btn sm subtle"
+                  title="刷新星图"
+                  aria-label="刷新星图"
+                  onClick={() => void loadProjection()}
+                >
+                  <RefreshCw size={13} className={loading ? "spin" : undefined} />
+                </button>
+              </div>
+            </div>
+          </>
         )}
       </div>
 

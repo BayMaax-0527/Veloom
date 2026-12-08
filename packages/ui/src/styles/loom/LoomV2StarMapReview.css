@@ -1,9 +1,11 @@
-/* ── Star Map Stage & Floating Controls ── */
+/* ── Star Map Stage & Framed Spatial Canvas ── */
 .lv2-starmap-stage {
   position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
+  gap: 12px;
+  padding: 2px 18px 18px;
   overflow: hidden;
   background: var(--vl-bg);
 }
@@ -12,8 +14,28 @@
   position: relative;
   flex: 1;
   min-width: 0;
+  min-height: 0;
   height: 100%;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
+  border-radius: 18px;
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  background-color: #f7f8fb;
+  background-image:
+    radial-gradient(ellipse 68% 58% at 50% 44%, rgba(65, 118, 230, 0.055), transparent 72%),
+    radial-gradient(circle, rgba(15, 23, 42, 0.085) 1px, transparent 1px);
+  background-size: 100% 100%, 22px 22px;
+  background-position: 0 0, 11px 11px;
+}
+
+[data-theme="dark"] .lv2-starmap-canvas-wrap {
+  background-color: #12151b;
+  background-image:
+    radial-gradient(ellipse 68% 58% at 50% 44%, rgba(96, 165, 250, 0.075), transparent 72%),
+    radial-gradient(circle, rgba(255, 255, 255, 0.075) 1px, transparent 1px);
+  background-size: 100% 100%, 22px 22px;
+  background-position: 0 0, 11px 11px;
 }
 
 .lv2-starmap-canvas {
@@ -29,43 +51,72 @@
 
 .lv2-starmap-hud-top {
   position: absolute;
-  top: 10px;
-  left: 20px;
-  right: 20px;
+  top: 14px;
+  left: 14px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   pointer-events: none;
   z-index: 4;
-  flex-wrap: wrap;
+}
+
+.lv2-starmap-hud-bottom-right {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 4;
 }
 
 .lv2-starmap-pill {
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   height: 32px;
   padding: 0 10px;
   border-radius: 999px;
   corner-shape: round;
   background: var(--vl-capsule-bg);
-  border: 0.5px solid var(--vl-capsule-stroke);
-  filter: var(--vl-capsule-filter);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
   font-size: 12px;
   color: var(--vl-ink);
 }
 
+[data-theme="dark"] .lv2-starmap-pill {
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+
+.lv2-starmap-count {
+  margin-left: 2px;
+  padding-left: 7px;
+  border-left: var(--vl-border-width) solid var(--vl-border-l2);
+  color: var(--vl-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lv2-starmap-divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--vl-border-l2);
+  flex-shrink: 0;
+}
+
 .lv2-starmap-legend {
   position: absolute;
-  left: 16px;
+  left: 14px;
   bottom: 14px;
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  max-width: calc(100% - 32px);
+  max-width: calc(100% - 310px);
   z-index: 4;
 }
 
@@ -73,16 +124,19 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
-  padding: 0 9px;
+  height: 26px;
+  padding: 0 10px;
   border-radius: 999px;
-  border: 0.5px solid var(--vl-border-l2);
-  background: var(--vl-menu-fill);
-  backdrop-filter: blur(8px);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  background: var(--vl-capsule-bg);
   color: var(--vl-ink-2);
   font-size: 11.5px;
   cursor: pointer;
-  transition: opacity 140ms var(--vl-ease);
+  transition: opacity 140ms var(--vl-ease), background-color 140ms var(--vl-ease);
+}
+
+.lv2-legend-chip:hover {
+  color: var(--vl-ink);
 }
 
 .lv2-legend-chip.is-hidden {
@@ -101,11 +155,13 @@
   width: 336px;
   max-width: 44%;
   height: 100%;
-  border-left: 0.5px solid var(--vl-border-l2);
+  border-radius: 18px;
+  border: var(--vl-border-width) solid var(--vl-border-l2);
   background: var(--vl-side);
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
   z-index: 5;
   flex-shrink: 0;
 }
@@ -214,6 +270,38 @@
   border-color: transparent;
 }
 
+.lv2-sidebar-filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 4px 2px;
+}
+
+.lv2-sidebar-filter-label {
+  font-size: 11.5px;
+  color: var(--vl-muted);
+  font-weight: 500;
+}
+
+.lv2-sidebar-filter-select {
+  height: 24px;
+  border-radius: 7px;
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  background: var(--vl-surface);
+  color: var(--vl-ink-2);
+  font-size: 11.5px;
+  padding: 0 6px;
+  cursor: pointer;
+  outline: none;
+}
+
+.lv2-sidebar-filter-select:hover,
+.lv2-sidebar-filter-select:focus-visible {
+  border-color: var(--vl-border-l3);
+  color: var(--vl-ink);
+}
+
 .lv2-empty-stage {
   flex: 1;
   display: flex;
@@ -221,23 +309,47 @@
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 40px 24px;
-  gap: 10px;
+  padding: 32px 28px 56px;
+  gap: 12px;
   color: var(--vl-muted);
+}
+
+.lv2-empty-constellation {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  background: var(--vl-surface);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  color: var(--vl-ink-2);
+  margin-bottom: 4px;
 }
 
 .lv2-empty-stage h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
+  letter-spacing: -0.02em;
   color: var(--vl-ink);
 }
 
 .lv2-empty-stage p {
   margin: 0;
-  max-width: 440px;
+  max-width: 420px;
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.65;
+  color: var(--vl-ink-2);
+}
+
+.lv2-empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
 }
 
 .lv2-drawer-panel {
