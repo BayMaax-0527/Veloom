@@ -50,6 +50,7 @@ import {
 
 interface SpaceViewCatalogProps {
   project: ProjectRecord;
+  projects: ProjectRecord[];
   category: SpaceCategory;
   active: boolean;
   currentDir: string | null;
@@ -81,6 +82,8 @@ interface SpaceViewCatalogProps {
   onExitSelectionMode: () => void;
   onToggleShowHidden: () => void;
   onRefreshFiles: () => void;
+  onSelectProject: (projectId: string) => void;
+  onPickProject: () => void;
   onNavigateParent: (targetPath: string) => void;
   onOpenEntry: (entry: FileEntry) => void;
   onToggleSelectPath: (filePath: string) => void;
@@ -110,6 +113,7 @@ interface SpaceViewCatalogProps {
 
 export function SpaceViewCatalog({
   project,
+  projects,
   category,
   active,
   currentDir,
@@ -141,6 +145,8 @@ export function SpaceViewCatalog({
   onExitSelectionMode,
   onToggleShowHidden,
   onRefreshFiles,
+  onSelectProject,
+  onPickProject,
   onNavigateParent,
   onOpenEntry,
   onToggleSelectPath,
@@ -203,6 +209,28 @@ export function SpaceViewCatalog({
   ];
 
   const catalogRoot = project.path;
+  const folderMenuItems: FileMenuItem[] = [
+    ...projects.map((p) => ({
+      label: p.name,
+      subtitle: p.path,
+      icon: <Folder size={14} />,
+      checked: p.id === project.id,
+      run: () => {
+        if (p.id !== project.id) onSelectProject(p.id);
+      },
+    })),
+    ...(projects.length > 0 ? [null] : []),
+    {
+      label: "打开其他本地文件夹…",
+      icon: <FolderPlus size={14} />,
+      run: onPickProject,
+    },
+    {
+      label: "在访达中打开当前目录",
+      icon: <ExternalLink size={14} />,
+      run: () => void window.veloom.files.revealInFinder(currentDir ?? catalogRoot, catalogRoot),
+    },
+  ];
   function entryActions(entry: FileEntry): FileMenuItem[] {
     const isMarkdownLike = !entry.isDirectory && /\.(?:md|markdown|txt)$/i.test(entry.ext || entry.name);
     return [
@@ -318,6 +346,16 @@ export function SpaceViewCatalog({
               </button>
             )}
           </div>
+          <FileMenuButton
+            label="切换或打开本地文件夹"
+            title={`当前文件夹：${project.path}（点击切换或打开其他本地文件夹）`}
+            className="vl-capsule-pill vl-capsule-neutral vl-space-folder-trigger"
+            items={folderMenuItems}
+          >
+            <FolderOpen size={14} />
+            <span className="vl-space-folder-name">{project.name}</span>
+            <ChevronDown size={13} />
+          </FileMenuButton>
           <div className="vl-capsule-view" role="group" aria-label="视图模式">
             <button
               type="button"

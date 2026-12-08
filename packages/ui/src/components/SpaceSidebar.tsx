@@ -1,26 +1,20 @@
-import React, { useEffect, useState } from "react";
+import React from "react";
 import {
-  Check,
-  ChevronDown,
   FileSpreadsheet,
   FileText,
   Folder,
   FolderOpen,
   GitBranch,
   Image as ImageIcon,
-  Plus,
   Presentation,
 } from "lucide-react";
 import type { ProjectRecord } from "../../../shared/src/Types.js";
 import type { SpaceCategory } from "./SpaceView.js";
 
 interface SpaceSidebarProps {
-  projects: ProjectRecord[];
   activeProject: ProjectRecord | null;
   category: SpaceCategory;
   counts: Record<SpaceCategory, number>;
-  onSelectProject: (projectId: string) => void;
-  onPickProject: () => void;
   onSelectCategory: (category: SpaceCategory) => void;
 }
 
@@ -35,92 +29,17 @@ const CATEGORIES: Array<{ id: SpaceCategory; label: string; icon: React.Componen
 ];
 
 export function SpaceSidebar({
-  projects,
   activeProject,
   category,
   counts,
-  onSelectProject,
-  onPickProject,
   onSelectCategory,
 }: SpaceSidebarProps) {
-  const [switcherOpen, setSwitcherOpen] = useState(false);
-
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if ((e.target as HTMLElement | null)?.closest("[data-space-project-switcher]")) return;
-      setSwitcherOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSwitcherOpen(false);
-    };
-    window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, []);
-
   return (
     <aside className="vl-context" aria-label="空间导航">
-      <div className="vl-context-project" data-space-project-switcher>
-        <button
-          type="button"
-          className="vl-project-switcher"
-          title={activeProject?.path ?? "选择项目"}
-          aria-expanded={switcherOpen}
-          onClick={() => setSwitcherOpen((v) => !v)}
-        >
-          <FolderOpen size={17} />
-          <span>
-            <strong>{activeProject ? activeProject.name : "选择项目"}</strong>
-          </span>
-          <ChevronDown size={14} />
-        </button>
-
-        {switcherOpen && (
-          <div className="vl-menu vl-menu-project file-project-options">
-            <div className="vl-menu-label">切换本地项目</div>
-            {projects.map((p) => {
-              const isActive = p.id === activeProject?.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  title={p.path}
-                  className={`vl-menu-item ${isActive ? "selected" : ""}`}
-                  onClick={() => {
-                    setSwitcherOpen(false);
-                    onSelectProject(p.id);
-                  }}
-                >
-                  <Folder size={14} />
-                  <span className="vl-menu-item-text file-project-option">
-                    <strong>{p.name}</strong>
-                    <small>{p.path}</small>
-                  </span>
-                  {isActive && <Check size={13} />}
-                </button>
-              );
-            })}
-            <div className="vl-menu-sep" />
-            <button
-              type="button"
-              className="vl-menu-item"
-              onClick={() => {
-                setSwitcherOpen(false);
-                onPickProject();
-              }}
-            >
-              <Plus size={14} />
-              <span>打开其他本地文件夹…</span>
-            </button>
-          </div>
-        )}
-      </div>
+      <div className="vl-context-heading">空间</div>
 
       <div className="vl-sidebar-group">资产分类</div>
-      <nav className="vl-context-nav">
+      <nav className="vl-context-nav" aria-label="空间资产分类">
         {CATEGORIES.map(({ id, label, icon: IconComp }) => (
           <button
             key={id}
@@ -137,7 +56,6 @@ export function SpaceSidebar({
           </button>
         ))}
       </nav>
-
     </aside>
   );
 }

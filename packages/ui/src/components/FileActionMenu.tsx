@@ -5,6 +5,7 @@ import "./FileWorkspace.css";
 
 export type FileMenuItem = {
   label: string;
+  subtitle?: string;
   icon?: React.ReactNode;
   run: () => void;
   checked?: boolean;
@@ -95,17 +96,27 @@ export function FileActionMenu({ label, items, anchor, onClose }: FileActionMenu
     >
       {items.map((item, index) => item ? (
         <button
-          key={item.label}
+          key={`${index}-${item.label}`}
           type="button"
           role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
           aria-checked={item.checked}
           disabled={item.disabled}
           tabIndex={-1}
+          title={item.subtitle ? `${item.label} — ${item.subtitle}` : item.label}
           className={`vl-menu-item${item.danger ? " danger" : ""}`}
           onClick={() => { closeToTrigger(); item.run(); }}
         >
           {item.icon}
-          <span className="vl-menu-item-text">{item.label}</span>
+          <span className={`vl-menu-item-text${item.subtitle ? " file-project-option" : ""}`}>
+            {item.subtitle ? (
+              <>
+                <strong>{item.label}</strong>
+                <small>{item.subtitle}</small>
+              </>
+            ) : (
+              item.label
+            )}
+          </span>
           {item.checked && <Check size={13} />}
         </button>
       ) : <div className="vl-menu-sep" role="separator" key={index} />)}
@@ -114,8 +125,9 @@ export function FileActionMenu({ label, items, anchor, onClose }: FileActionMenu
   );
 }
 
-export function FileMenuButton({ label, items, className, children }: {
+export function FileMenuButton({ label, title, items, className, children }: {
   label: string;
+  title?: string;
   items: FileMenuItem[];
   className: string;
   children?: React.ReactNode;
@@ -126,7 +138,7 @@ export function FileMenuButton({ label, items, className, children }: {
       <button
         type="button"
         className={className}
-        title={label}
+        title={title ?? label}
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={Boolean(anchor)}

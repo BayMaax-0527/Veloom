@@ -485,15 +485,9 @@ export function App() {
           />
         ) : navTab === "space" ? (
           <SpaceSidebar
-            projects={projects}
             activeProject={activeProject}
             category={nav.spaceCategory}
             counts={nav.spaceCategoryCounts}
-            onSelectProject={(id) => {
-              setActiveProjectId(id);
-              setSearchQuery("");
-            }}
-            onPickProject={() => void actions.handlePickProject()}
             onSelectCategory={(category) => {
               if (category !== nav.spaceCategory || nav.spaceLocation.path) nav.recordVisit();
               nav.browseDirectory("", category);
@@ -612,6 +606,7 @@ export function App() {
                 onNavigationCancelled={nav.cancelSpaceNavigation}
                 directoryRequest={nav.directoryRequest}
                 project={activeProject}
+                projects={projects}
                 category={nav.spaceCategory}
                 requestedFilePath={nav.requestedSpaceFilePath}
                 searchTarget={nav.spaceSearchTarget}
@@ -623,6 +618,10 @@ export function App() {
                 onDistillFileToLoom={loom.handleDistillFileToLoom}
                 onAttachEntryToChat={(entry) => void actions.handleAttachMediaAssetToChat(entry)}
                 onCategoryCountsChange={nav.setSpaceCategoryCounts}
+                onSelectProject={(id) => {
+                  setActiveProjectId(id);
+                  setSearchQuery("");
+                }}
                 onPickProject={() => void actions.handlePickProject()}
                 onAskAiInChat={(prompt, filePath, opts) =>
                   nav.askHere(prompt, buildProjectReference(activeProject, filePath, opts), opts?.sourceLabel)

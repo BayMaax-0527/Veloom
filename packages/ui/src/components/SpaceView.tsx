@@ -31,6 +31,7 @@ export { classifyFileEntry, type SpaceCategory } from "./SpaceViewHelpers.js";
 
 interface Props {
   project: ProjectRecord | null;
+  projects: ProjectRecord[];
   category: SpaceCategory;
   active?: boolean;
   directoryRequest?: { relativePath: string; seq: number } | null;
@@ -46,6 +47,7 @@ interface Props {
   onDistillFileToLoom?: (entry: FileEntry) => void;
   onAttachEntryToChat?: (entry: FileEntry) => void;
   onCategoryCountsChange?: (counts: Record<SpaceCategory, number>) => void;
+  onSelectProject: (projectId: string) => void;
   onPickProject: () => void;
   onAskAiInChat: (
     promptText: string,
@@ -64,6 +66,7 @@ interface Props {
 
 export function SpaceView({
   project,
+  projects,
   category,
   active = true,
   directoryRequest,
@@ -79,6 +82,7 @@ export function SpaceView({
   onDistillFileToLoom,
   onAttachEntryToChat,
   onCategoryCountsChange,
+  onSelectProject,
   onPickProject,
   onAskAiInChat,
   inlineAiStatusByFile,
@@ -773,6 +777,7 @@ export function SpaceView({
     <>
       <SpaceViewCatalog
         project={project}
+        projects={projects}
         category={category}
         active={active}
         currentDir={currentDir}
@@ -813,6 +818,8 @@ export function SpaceView({
         onExitSelectionMode={clearSelection}
         onToggleShowHidden={() => setShowHidden((current) => !current)}
         onRefreshFiles={() => void refreshFiles()}
+        onSelectProject={onSelectProject}
+        onPickProject={onPickProject}
         onNavigateParent={(targetPath) => {
           void returnToDirectory(targetPath);
         }}

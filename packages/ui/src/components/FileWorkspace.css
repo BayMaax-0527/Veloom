@@ -14,6 +14,16 @@
   outline-offset: -2px;
 }
 
+.vl-space-folder-trigger {
+  max-width: 196px;
+}
+
+.vl-space-folder-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .space-page.file-catalog {
   container: file-catalog / inline-size;
 }
