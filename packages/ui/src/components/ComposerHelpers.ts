@@ -1,6 +1,11 @@
 import type {
   AvailableCommandItem,
+  FileEntry,
+  LoomDocSummaryCard,
+  LoomOverview,
   PromptAttachment,
+  ProviderMentionContext,
+  SessionRecord,
   SkillInfo,
 } from "../../../shared/src/Types.js";
 
@@ -9,18 +14,36 @@ export const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
 export interface MentionOption {
   id: string;
-  kind: "file" | "loom_note";
+  kind: "file" | "loom_note" | "rule" | "conversation" | "plugin";
   name: string;
   subtitle: string;
-  path: string;
-  relativePath: string;
+  path?: string;
+  relativePath?: string;
+  sessionId?: string;
+  pluginId?: string;
+  sourceLabel?: string;
+  previewText?: string;
   isDirectory?: boolean;
 }
 
+export interface MentionCandidateGroups {
+  loom: MentionOption[];
+  rules: MentionOption[];
+  plugins: MentionOption[];
+  conversations: MentionOption[];
+  files: MentionOption[];
+}
+
 export interface SlashOption {
+  /** Raw invocation token inserted after `/` (e.g. `plan`, `$impeccable`) */
   name: string;
+  /** Clean display title without redundant `$` or duplicate `foo:foo` namespace */
+  displayName: string;
   description: string;
+  hint?: string;
+  category: "command" | "skill";
   source: "acp" | "skill";
+  sourceLabel?: string;
 }
 
 const LOOM_ROLE_LABELS: Record<string, string> = {
@@ -31,8 +54,73 @@ const LOOM_ROLE_LABELS: Record<string, string> = {
   method: "方法与套路",
 };
 
+const KNOWN_BUILTIN_CLI_COMMANDS = new Set([
+  "plan",
+  "compact",
+  "goal",
+  "schedule",
+  "browser",
+  "grill-me",
+  "teamwork",
+  "learn",
+  "boost",
+  "btw",
+  "review",
+  "review-branch",
+  "review-commit",
+  "mcp",
+  "skills",
+  "status",
+  "rename",
+  "logout",
+  "login",
+  "help",
+  "clear",
+  "init",
+  "diff",
+  "rewind",
+  "context",
+  "agents",
+  "permissions",
+  "theme",
+  "cost",
+  "usage",
+  "doctor",
+  "memory",
+  "config",
+  "model",
+  "fast",
+  "fork",
+]);
+
+const SKILL_DESCRIPTION_HINT_RE =
+  /(\buse when\b|\buse to\b|\buse for\b|\buse this skill\b|\buse skill when\b|\bcomprehensive guide\b|\bguides debugging\b|\buses chrome devtools\b|\bactivate this skill\b|\btrigger this skill\b|\bdo not use for\b)/i;
+
 export function formatLoomRoleLabel(role: string): string {
   return LOOM_ROLE_LABELS[role] ?? role;
+}
+
+export function normalizeSlashCommandKey(rawName: string): string {
+  const clean = rawName.trim().replace(/^[/$]+/, "").trim().toLowerCase();
+  if (!clean) return "";
+  const colonIdx = clean.indexOf(":");
+  if (colonIdx > 0) {
+    const left = clean.slice(0, colonIdx);
+    const right = clean.slice(colonIdx + 1);
+    if (left === right) return left;
+  }
+  return clean;
+}
+
+export function formatSlashDisplayName(rawName: string): string {
+  const clean = rawName.trim().replace(/^[/$]+/, "").trim();
+  const colonIdx = clean.indexOf(":");
+  if (colonIdx > 0) {
+    const left = clean.slice(0, colonIdx);
+    const right = clean.slice(colonIdx + 1);
+    if (left.toLowerCase() === right.toLowerCase()) return left;
+  }
+  return clean;
 }
 
 export function readFileAsImageAttachment(file: File): Promise<PromptAttachment | null> {
@@ -76,72 +164,278 @@ export function detectSlashTrigger(text: string, caretPos: number): { query: str
   return { query: match[1] ?? "" };
 }
 
+function normalizePathKey(raw?: string): string {
+  if (!raw) return "";
+  return raw.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+}
+
+function matchesMentionQuery(item: MentionOption, q: string): boolean {
+  if (!q) return true;
+  return (
+    item.name.toLowerCase().includes(q) ||
+    item.subtitle.toLowerCase().includes(q) ||
+    (item.relativePath ? item.relativePath.toLowerCase().includes(q) : false) ||
+    (item.sourceLabel ? item.sourceLabel.toLowerCase().includes(q) : false)
+  );
+}
+
+export function buildLoomMentionCandidates(
+  loomDocs: LoomDocSummaryCard[],
+  loomSpaceDir: string | null,
+  loomEnabled: boolean,
+  loomOverview: LoomOverview | null
+): MentionOption[] {
+  if (loomDocs.length > 0 && loomSpaceDir) {
+    return loomDocs.map((doc) => {
+      const rel = `docs/${doc.slug}.md`;
+      return {
+        id: `loom2:${doc.docId}`,
+        kind: "loom_note" as const,
+        name: doc.title,
+        subtitle: formatLoomRoleLabel(doc.role),
+        path: `${loomSpaceDir}/${rel}`,
+        relativePath: rel,
+      };
+    });
+  }
+  if (loomEnabled && loomOverview) {
+    return [
+      {
+        id: "loom:SUMMARY.md",
+        kind: "loom_note" as const,
+        name: "SUMMARY.md（核心摘要）",
+        subtitle: `脉络 · ${loomOverview.loomName || "默认脉络"}`,
+        path: loomOverview.summary.path,
+        relativePath: "SUMMARY.md",
+      },
+      ...loomOverview.notes.map((n) => ({
+        id: `loom:${n.relativePath}`,
+        kind: "loom_note" as const,
+        name: n.title,
+        subtitle: `脉络 · ${n.relativePath}`,
+        path: n.path,
+        relativePath: n.relativePath,
+      })),
+    ];
+  }
+  return [];
+}
+
+export function buildFileMentionCandidates(
+  projectFiles: FileEntry[],
+  projectRoot: string | null
+): MentionOption[] {
+  const dirMap = new Map<string, MentionOption>();
+  const files: MentionOption[] = [];
+  const rootTrimmed = projectRoot ? projectRoot.replace(/[\\/]+$/, "") : "";
+  for (const f of projectFiles) {
+    if (f.isDirectory) {
+      const rel = f.relativePath.replaceAll("\\", "/");
+      if (!dirMap.has(rel)) {
+        dirMap.set(rel, {
+          id: `dir:${f.path}`,
+          kind: "file" as const,
+          name: f.name,
+          subtitle: rel,
+          path: f.path,
+          relativePath: rel,
+          isDirectory: true,
+        });
+      }
+      continue;
+    }
+    const normalizedRel = f.relativePath.replaceAll("\\", "/");
+    if (rootTrimmed && normalizedRel.includes("/")) {
+      const parts = normalizedRel.split("/");
+      let acc = "";
+      for (let i = 0; i < parts.length - 1; i += 1) {
+        acc = acc ? `${acc}/${parts[i]}` : parts[i];
+        if (!dirMap.has(acc)) {
+          const absDir = `${rootTrimmed}/${acc}`;
+          dirMap.set(acc, {
+            id: `dir:${absDir}`,
+            kind: "file" as const,
+            name: parts[i],
+            subtitle: acc,
+            path: absDir,
+            relativePath: acc,
+            isDirectory: true,
+          });
+        }
+      }
+    }
+    files.push({
+      id: `file:${f.path}`,
+      kind: "file" as const,
+      name: f.name,
+      subtitle: normalizedRel,
+      path: f.path,
+      relativePath: normalizedRel,
+      isDirectory: false,
+    });
+  }
+  return [...Array.from(dirMap.values()), ...files];
+}
+
+export function buildProviderMentionCandidates(
+  mentionContext: ProviderMentionContext | null,
+  sessions: SessionRecord[],
+  activeSessionId: string | null
+): {
+  rules: MentionOption[];
+  plugins: MentionOption[];
+  conversations: MentionOption[];
+  pluginSkillNames: string[];
+} {
+  const rules: MentionOption[] = (mentionContext?.rules ?? []).map((rule) => ({
+    id: rule.id,
+    kind: "rule" as const,
+    name: rule.name,
+    subtitle: rule.relativePath,
+    path: rule.path,
+    relativePath: rule.relativePath,
+    sourceLabel: rule.sourceLabel,
+  }));
+  const plugins: MentionOption[] = (mentionContext?.plugins ?? []).map((plugin) => ({
+    id: plugin.id,
+    kind: "plugin" as const,
+    name: plugin.displayName,
+    subtitle: plugin.description,
+    pluginId: plugin.targetId || plugin.id,
+    sourceLabel: plugin.sourceLabel,
+    previewText: plugin.description,
+  }));
+  const conversations: MentionOption[] = sessions
+    .filter((s) => !s.archived && s.id !== activeSessionId)
+    .slice(0, 16)
+    .map((s) => ({
+      id: `conversation:${s.id}`,
+      kind: "conversation" as const,
+      name: s.title || "未命名对话",
+      subtitle: `历史对话 · ${s.updatedAt.slice(0, 10)}`,
+      sessionId: s.id,
+      sourceLabel: "历史对话",
+    }));
+  const pluginSkillNames = (mentionContext?.plugins ?? []).flatMap((p) => p.skillNames ?? []);
+  return { rules, plugins, conversations, pluginSkillNames };
+}
+
 export function buildMentionOptions(
   rawQuery: string,
-  allLoomCandidates: MentionOption[],
-  allFileCandidates: MentionOption[]
+  groups: MentionCandidateGroups
 ): MentionOption[] {
   const q = rawQuery.trim().toLowerCase();
-  const loomOut: MentionOption[] = [];
-  const fileOut: MentionOption[] = [];
+  const isSearching = Boolean(q);
+  const seenIds = new Set<string>();
+  const seenRulePaths = new Set<string>();
 
-  for (const item of allLoomCandidates) {
-    if (
-      !q ||
-      item.name.toLowerCase().includes(q) ||
-      item.relativePath.toLowerCase().includes(q)
-    ) {
-      loomOut.push(item);
-      if (loomOut.length >= 6) break;
+  const pickFrom = (list: MentionOption[], limit: number, skipPaths?: Set<string>): MentionOption[] => {
+    const out: MentionOption[] = [];
+    for (const item of list) {
+      if (seenIds.has(item.id)) continue;
+      const pathKey = normalizePathKey(item.path);
+      if (skipPaths && pathKey && skipPaths.has(pathKey)) continue;
+      if (!matchesMentionQuery(item, q)) continue;
+      seenIds.add(item.id);
+      out.push(item);
+      if (out.length >= limit) break;
     }
+    return out;
+  };
+
+  for (const rule of groups.rules) {
+    const key = normalizePathKey(rule.path);
+    if (key) seenRulePaths.add(key);
   }
 
-  for (const f of allFileCandidates) {
-    if (
-      !q ||
-      f.name.toLowerCase().includes(q) ||
-      f.relativePath.toLowerCase().includes(q)
-    ) {
-      fileOut.push({ ...f, subtitle: f.relativePath });
-      if (fileOut.length >= 12) break;
-    }
-  }
+  const loomOut = pickFrom(groups.loom, isSearching ? 10 : 5);
+  const ruleOut = pickFrom(groups.rules, isSearching ? 10 : 5);
+  const pluginOut = pickFrom(groups.plugins, isSearching ? 12 : 6);
+  const convOut = pickFrom(groups.conversations, isSearching ? 8 : 4);
+  const fileOut = pickFrom(groups.files, isSearching ? 18 : 10, seenRulePaths);
 
-  return [...loomOut, ...fileOut].slice(0, 16);
+  return [...loomOut, ...ruleOut, ...pluginOut, ...convOut, ...fileOut].slice(0, isSearching ? 44 : 30);
 }
 
 export function buildSlashOptions(
   rawQuery: string,
   availableCommands: AvailableCommandItem[],
-  skills: SkillInfo[]
+  skills: SkillInfo[],
+  providerPluginSkillNames: string[] = []
 ): SlashOption[] {
   const q = rawQuery.trim().toLowerCase();
-  const map = new Map<string, SlashOption>();
+  const qNorm = q.replace(/^[/$]+/, "");
+
+  const knownSkillKeys = new Set<string>();
+  for (const sk of skills) {
+    const key = normalizeSlashCommandKey(sk.name);
+    if (key) knownSkillKeys.add(key);
+  }
+  for (const name of providerPluginSkillNames) {
+    const key = normalizeSlashCommandKey(name);
+    if (key) knownSkillKeys.add(key);
+  }
+
+  const dedup = new Map<string, SlashOption>();
 
   for (const cmd of availableCommands) {
-    const cleanName = cmd.name.replace(/^\/+/, "");
-    if (!cleanName) continue;
-    map.set(cleanName.toLowerCase(), {
-      name: cleanName,
-      description: cmd.description || "ACP 引擎内置命令",
-      source: "acp",
+    const rawClean = cmd.name.trim().replace(/^\/+/, "");
+    const key = normalizeSlashCommandKey(rawClean);
+    if (!rawClean || !key || dedup.has(key)) continue;
+
+    const displayName = formatSlashDisplayName(rawClean);
+    const hasDollarPrefix = rawClean.startsWith("$");
+    const hasNamespace = rawClean.includes(":");
+    const isKnownBuiltin = KNOWN_BUILTIN_CLI_COMMANDS.has(key);
+    const isSkill =
+      hasDollarPrefix ||
+      hasNamespace ||
+      (!isKnownBuiltin && (knownSkillKeys.has(key) || SKILL_DESCRIPTION_HINT_RE.test(cmd.description || "")));
+
+    dedup.set(key, {
+      name: rawClean,
+      displayName,
+      description: (cmd.description || "").replace(/\s+/g, " ").trim() || (isSkill ? "CLI 已加载技能" : "引擎内置命令"),
+      hint: cmd.hint?.trim() || undefined,
+      category: isSkill ? "skill" : "command",
+      source: isSkill ? "skill" : "acp",
+      sourceLabel: isSkill ? "引擎技能" : "内置",
     });
   }
 
   for (const sk of skills) {
-    const key = sk.name.toLowerCase();
-    if (!map.has(key)) {
-      map.set(key, {
-        name: sk.name,
-        description: sk.description || `Agent Skill (${sk.scope})`,
-        source: "skill",
-      });
-    }
+    const key = normalizeSlashCommandKey(sk.name);
+    if (!key || dedup.has(key)) continue;
+    const displayName = formatSlashDisplayName(sk.name);
+    dedup.set(key, {
+      name: sk.name.replace(/^\/+/, ""),
+      displayName,
+      description: (sk.description || "").replace(/\s+/g, " ").trim() || `Agent Skill (${sk.scope})`,
+      category: "skill",
+      source: "skill",
+      sourceLabel: sk.scope === "project" ? "工作区" : sk.scope === "plugin" ? "插件" : "本地",
+    });
   }
 
-  return Array.from(map.values())
-    .filter((item) => !q || item.name.toLowerCase().includes(q) || item.description.toLowerCase().includes(q))
-    .slice(0, 12);
+  const matched = Array.from(dedup.values()).filter((item) => {
+    if (!qNorm) return true;
+    return (
+      item.displayName.toLowerCase().includes(qNorm) ||
+      item.name.toLowerCase().includes(qNorm) ||
+      item.description.toLowerCase().includes(qNorm)
+    );
+  });
+
+  const commands = matched.filter((item) => item.category === "command");
+  const skillItems = matched.filter((item) => item.category === "skill");
+  return [...commands, ...skillItems].slice(0, 60);
+}
+
+export function attachmentDedupKey(att: PromptAttachment): string {
+  if (att.kind === "conversation" && att.sessionId) return `conversation:${att.sessionId}`;
+  if (att.kind === "plugin" && att.pluginId) return `plugin:${att.pluginId}`;
+  if (att.path) return `${att.kind}:${att.path}`;
+  return `${att.kind}:${att.id}`;
 }
 
 export function mergePromptAttachments(
@@ -151,10 +445,8 @@ export function mergePromptAttachments(
 ): { added: PromptAttachment[]; nextAttachments: PromptAttachment[]; warning: string | null } {
   const existingImages = current.filter((a) => a.kind === "image").length;
   let nextImages = existingImages;
-  const existingPaths = new Set(
-    current
-      .filter((a) => a.kind !== "image" && a.path)
-      .map((a) => `${a.kind}:${a.path}`)
+  const existingKeys = new Set(
+    current.filter((a) => a.kind !== "image").map((a) => attachmentDedupKey(a))
   );
 
   const added: PromptAttachment[] = [];
@@ -169,9 +461,9 @@ export function mergePromptAttachments(
       nextImages += 1;
       added.push(att);
     } else {
-      const key = att.path ? `${att.kind}:${att.path}` : att.id;
-      if (existingPaths.has(key)) continue;
-      existingPaths.add(key);
+      const key = attachmentDedupKey(att);
+      if (existingKeys.has(key)) continue;
+      existingKeys.add(key);
       added.push(att);
     }
   }

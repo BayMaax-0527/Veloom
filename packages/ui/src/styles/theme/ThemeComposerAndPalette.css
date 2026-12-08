@@ -84,6 +84,17 @@
   text-overflow: ellipsis;
 }
 
+.composer-popover-hint {
+  font-size: 11px;
+  font-family: var(--vl-font-mono);
+  color: var(--vl-muted);
+  background: var(--vl-subtle);
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .composer-popover-sub {
   flex: 1;
   min-width: 0;
@@ -98,6 +109,7 @@
   font-size: 11px;
   color: var(--vl-caption);
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .composer-attachments {

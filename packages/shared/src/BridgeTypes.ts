@@ -24,6 +24,7 @@ import type {
   ProviderConfigState,
   ProviderId,
   ProviderInfo,
+  ProviderMentionContext,
   SessionRecord,
   ThemePreference,
 } from "./CoreTypes.js";
@@ -74,6 +75,7 @@ export interface VeloomApi {
   providers: {
     list: () => Promise<ProviderInfo[]>;
     getConfig: (providerId: ProviderId, sessionId?: string | null) => Promise<ProviderConfigState>;
+    listMentionContext: (providerId: ProviderId, projectRoot?: string | null) => Promise<ProviderMentionContext>;
     testCli: (providerId: AcpProviderId, customPath?: string | null) => Promise<CliTestResult>;
     getCliCatalog: (forceRefresh?: boolean) => Promise<CliCatalogResponse>;
     installCli: (req: CliInstallRequest) => Promise<{ ok: boolean; provider?: ProviderInfo; error?: string }>;

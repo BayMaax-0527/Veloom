@@ -15,6 +15,8 @@ import type {
   ProviderConfigState,
   ProviderId,
   ProviderInfo,
+  ProviderMentionContext,
+  SessionRecord,
   SkillInfo,
 } from "../../../shared/src/Types.js";
 import {
@@ -28,11 +30,14 @@ import { EnginePicker } from "./EnginePicker.js";
 import {
   MAX_IMAGES_PER_MESSAGE,
   MAX_IMAGE_BYTES,
+  attachmentDedupKey,
+  buildFileMentionCandidates,
+  buildLoomMentionCandidates,
   buildMentionOptions,
+  buildProviderMentionCandidates,
   buildSlashOptions,
   detectAtTrigger,
   detectSlashTrigger,
-  formatLoomRoleLabel,
   mergePromptAttachments,
   readFileAsImageAttachment,
   type MentionOption,
@@ -69,6 +74,8 @@ interface ComposerProps {
   onToggleLoomReference?: () => void;
   availableCommands: AvailableCommandItem[];
   skills: SkillInfo[];
+  sessions?: SessionRecord[];
+  activeSessionId?: string | null;
   providers: ProviderInfo[];
   providerId: ProviderId;
   config: ProviderConfigState | null;
@@ -114,6 +121,8 @@ export function Composer({
   onToggleLoomReference,
   availableCommands,
   skills,
+  sessions = [],
+  activeSessionId = null,
   providers,
   providerId,
   config,
@@ -155,6 +164,7 @@ export function Composer({
   }, [value, isQuickBar]);
   const [caretPos, setCaretPos] = useState(0);
   const [projectFiles, setProjectFiles] = useState<FileEntry[]>([]);
+  const [mentionContext, setMentionContext] = useState<ProviderMentionContext | null>(null);
   const [highlightIdx, setHighlightIdx] = useState(0);
   const [popoverDismissed, setPopoverDismissed] = useState(false);
   const [dragActive, setDragActive] = useState(false);
@@ -197,105 +207,71 @@ export function Composer({
     return () => { current = false; };
   }, [Boolean(atTrigger), refMenuOpen, projectRoot]);
 
-  const allLoomCandidates = useMemo<MentionOption[]>(() => {
-    if (loomDocs.length > 0 && loomSpaceDir) {
-      return loomDocs.map((doc) => {
-        const rel = `docs/${doc.slug}.md`;
-        return {
-          id: `loom2:${doc.docId}`,
-          kind: "loom_note" as const,
-          name: doc.title,
-          subtitle: formatLoomRoleLabel(doc.role),
-          path: `${loomSpaceDir}/${rel}`,
-          relativePath: rel,
-        };
+  useEffect(() => {
+    if (typeof window.veloom?.providers?.listMentionContext !== "function") return;
+    let cancelled = false;
+    void window.veloom.providers
+      .listMentionContext(providerId, projectRoot)
+      .then((ctx) => {
+        if (!cancelled) setMentionContext(ctx);
+      })
+      .catch(() => {
+        if (!cancelled) setMentionContext({ providerId, rules: [], plugins: [] });
       });
-    }
-    if (loomEnabled && loomOverview) {
-      return [
-        {
-          id: "loom:SUMMARY.md",
-          kind: "loom_note" as const,
-          name: "SUMMARY.md（核心摘要）",
-          subtitle: `脉络 · ${loomOverview.loomName || "默认脉络"}`,
-          path: loomOverview.summary.path,
-          relativePath: "SUMMARY.md",
-        },
-        ...loomOverview.notes.map((n) => ({
-          id: `loom:${n.relativePath}`,
-          kind: "loom_note" as const,
-          name: n.title,
-          subtitle: `脉络 · ${n.relativePath}`,
-          path: n.path,
-          relativePath: n.relativePath,
-        })),
-      ];
-    }
-    return [];
-  }, [loomDocs, loomSpaceDir, loomEnabled, loomOverview]);
+    return () => {
+      cancelled = true;
+    };
+  }, [providerId, projectRoot]);
 
-  const allFileCandidates = useMemo<MentionOption[]>(() => {
-    const dirMap = new Map<string, MentionOption>();
-    const files: MentionOption[] = [];
-    const rootTrimmed = projectRoot ? projectRoot.replace(/[\\/]+$/, "") : "";
-    for (const f of projectFiles) {
-      if (f.isDirectory) {
-        const rel = f.relativePath.replaceAll("\\", "/");
-        if (!dirMap.has(rel)) {
-          dirMap.set(rel, {
-            id: `dir:${f.path}`,
-            kind: "file" as const,
-            name: f.name,
-            subtitle: rel,
-            path: f.path,
-            relativePath: rel,
-            isDirectory: true,
-          });
-        }
-        continue;
-      }
-      const normalizedRel = f.relativePath.replaceAll("\\", "/");
-      // Also surface parent workspace folders so users can @-mention directories directly
-      if (rootTrimmed && normalizedRel.includes("/")) {
-        const parts = normalizedRel.split("/");
-        let acc = "";
-        for (let i = 0; i < parts.length - 1; i += 1) {
-          acc = acc ? `${acc}/${parts[i]}` : parts[i];
-          if (!dirMap.has(acc)) {
-            const absDir = `${rootTrimmed}/${acc}`;
-            dirMap.set(acc, {
-              id: `dir:${absDir}`,
-              kind: "file" as const,
-              name: parts[i],
-              subtitle: acc,
-              path: absDir,
-              relativePath: acc,
-              isDirectory: true,
-            });
-          }
-        }
-      }
-      files.push({
-        id: `file:${f.path}`,
-        kind: "file" as const,
-        name: f.name,
-        subtitle: normalizedRel,
-        path: f.path,
-        relativePath: normalizedRel,
-        isDirectory: false,
-      });
-    }
-    return [...Array.from(dirMap.values()), ...files];
-  }, [projectFiles, projectRoot]);
+  const allLoomCandidates = useMemo(
+    () => buildLoomMentionCandidates(loomDocs, loomSpaceDir, loomEnabled, loomOverview),
+    [loomDocs, loomSpaceDir, loomEnabled, loomOverview]
+  );
+
+  const allFileCandidates = useMemo(
+    () => buildFileMentionCandidates(projectFiles, projectRoot),
+    [projectFiles, projectRoot]
+  );
+
+  const scopedMentionContext = mentionContext?.providerId === providerId ? mentionContext : null;
+
+  const {
+    rules: allRuleCandidates,
+    plugins: allPluginCandidates,
+    conversations: allConversationCandidates,
+    pluginSkillNames: providerPluginSkillNames,
+  } = useMemo(
+    () => buildProviderMentionCandidates(scopedMentionContext, sessions, activeSessionId),
+    [scopedMentionContext, sessions, activeSessionId]
+  );
 
   const mentionOptions = useMemo<MentionOption[]>(
-    () => (atTrigger ? buildMentionOptions(atTrigger.query, allLoomCandidates, allFileCandidates) : []),
-    [atTrigger, allLoomCandidates, allFileCandidates]
+    () =>
+      atTrigger
+        ? buildMentionOptions(atTrigger.query, {
+            loom: allLoomCandidates,
+            rules: allRuleCandidates,
+            plugins: allPluginCandidates,
+            conversations: allConversationCandidates,
+            files: allFileCandidates,
+          })
+        : [],
+    [
+      atTrigger,
+      allLoomCandidates,
+      allRuleCandidates,
+      allPluginCandidates,
+      allConversationCandidates,
+      allFileCandidates,
+    ]
   );
 
   const slashOptions = useMemo<SlashOption[]>(
-    () => (slashTrigger ? buildSlashOptions(slashTrigger.query, availableCommands, skills) : []),
-    [slashTrigger, availableCommands, skills]
+    () =>
+      slashTrigger
+        ? buildSlashOptions(slashTrigger.query, availableCommands, skills, providerPluginSkillNames)
+        : [],
+    [slashTrigger, availableCommands, skills, providerPluginSkillNames]
   );
 
   const activePopoverMode: "at" | "slash" | null = atTrigger
@@ -424,19 +400,22 @@ export function Composer({
     const nextText = `${before}${after}`;
     onChange(nextText);
 
-    const exists = attachments.some((a) => a.kind === opt.kind && a.path === opt.path);
+    const nextAttachment: PromptAttachment = {
+      id: opt.id,
+      kind: opt.kind,
+      name: opt.name,
+      path: opt.path,
+      relativePath: opt.relativePath,
+      sessionId: opt.sessionId,
+      pluginId: opt.pluginId,
+      sourceLabel: opt.sourceLabel,
+      previewText: opt.previewText,
+      isDirectory: opt.isDirectory,
+    };
+    const nextKey = attachmentDedupKey(nextAttachment);
+    const exists = attachments.some((a) => attachmentDedupKey(a) === nextKey);
     if (!exists) {
-      onChangeAttachments([
-        ...attachments,
-        {
-          id: opt.id,
-          kind: opt.kind,
-          name: opt.name,
-          path: opt.path,
-          relativePath: opt.relativePath,
-          isDirectory: opt.isDirectory,
-        },
-      ]);
+      onChangeAttachments([...attachments, nextAttachment]);
     }
     setCaretPos(before.length);
     requestAnimationFrame(() => {

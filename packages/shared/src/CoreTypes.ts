@@ -69,6 +69,8 @@ export interface ProviderConfigState {
   modeSource?: "config_option" | "session_mode" | null;
   currentModeId?: string | null;
   modes?: SelectOption[];
+  /** Built-in slash commands / skills advertised by this CLI over ACP available_commands_update */
+  commands?: AvailableCommandItem[];
 }
 
 export interface ProjectRecord {
@@ -202,10 +204,13 @@ export type TurnStage =
 
 export interface PromptAttachment {
   id: string;
-  kind: "image" | "file" | "loom_note";
+  kind: "image" | "file" | "loom_note" | "rule" | "conversation" | "plugin";
   name: string;
   path?: string;
   relativePath?: string;
+  sessionId?: string;
+  pluginId?: string;
+  sourceLabel?: string;
   mimeType?: string;
   size?: number;
   isDirectory?: boolean;
@@ -216,6 +221,32 @@ export interface PromptAttachment {
   nodeIds?: string[];
   /** Optional intent distinguishing free creation from in-place editing */
   promptIntent?: "create" | "edit";
+}
+
+export interface ProviderMentionRuleItem {
+  id: string;
+  name: string;
+  path: string;
+  relativePath: string;
+  scope: "workspace" | "provider";
+  sourceLabel: string;
+}
+
+export interface ProviderMentionPluginItem {
+  id: string;
+  name: string;
+  displayName: string;
+  description: string;
+  sourceLabel: string;
+  capabilities: string[];
+  skillNames?: string[];
+  targetId?: string;
+}
+
+export interface ProviderMentionContext {
+  providerId: ProviderId;
+  rules: ProviderMentionRuleItem[];
+  plugins: ProviderMentionPluginItem[];
 }
 
 export interface LocalAttachmentIntakeResult {

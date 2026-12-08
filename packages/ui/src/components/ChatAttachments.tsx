@@ -13,7 +13,10 @@ import {
   Folder,
   GitBranch,
   Layers,
+  MessageSquare,
+  Plug,
   Presentation,
+  ScrollText,
   X,
 } from "lucide-react";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
@@ -41,6 +44,9 @@ export function attachmentExtLabel(name: string): string {
 
 export function attachmentCategory(att: PromptAttachment): string {
   if (att.kind === "loom_note") return "loom";
+  if (att.kind === "rule") return "rule";
+  if (att.kind === "conversation") return "conversation";
+  if (att.kind === "plugin") return "plugin";
   if (att.isDirectory) return "folder";
   if (att.kind === "image") return "image";
   const lower = att.name.toLowerCase();
@@ -64,6 +70,12 @@ export function AttachmentTypeGlyph({ attachment, size = 18 }: { attachment: Pro
   switch (cat) {
     case "loom":
       return <Layers size={size} />;
+    case "rule":
+      return <ScrollText size={size} />;
+    case "conversation":
+      return <MessageSquare size={size} />;
+    case "plugin":
+      return <Plug size={size} />;
     case "folder":
       return <Folder size={size} />;
     case "mindmap":
@@ -90,7 +102,16 @@ export function AttachmentTypeGlyph({ attachment, size = 18 }: { attachment: Pro
 export function attachmentMetaText(att: PromptAttachment): string {
   const createSuffix = att.promptIntent === "create" ? " · 创作素材" : "";
   if (att.kind === "loom_note") {
-    return `${att.relativePath ? `空间脉络 · ${att.relativePath}` : "空间脉络"}${createSuffix}`;
+    return `${att.relativePath ? `个人脉络 · ${att.relativePath}` : "个人脉络"}${createSuffix}`;
+  }
+  if (att.kind === "rule") {
+    return `${att.sourceLabel || "规则"}${att.relativePath ? ` · ${att.relativePath}` : ""}`;
+  }
+  if (att.kind === "conversation") {
+    return att.sourceLabel || "历史对话";
+  }
+  if (att.kind === "plugin") {
+    return att.sourceLabel || "插件 / MCP";
   }
   if (att.isDirectory) {
     if (att.relativePath) return `文件夹 · ${att.relativePath}`;

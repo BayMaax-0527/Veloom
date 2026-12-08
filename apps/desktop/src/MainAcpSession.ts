@@ -221,7 +221,13 @@ export async function probeProviderConfig(
     return cfg;
   }
   const cached = rt.providerConfigCache.get(providerId);
-  if (cached && (cached.models.length > 0 || cached.thoughtLevels.length > 0 || (cached.modes?.length ?? 0) > 0)) {
+  if (
+    cached &&
+    (cached.models.length > 0 ||
+      cached.thoughtLevels.length > 0 ||
+      (cached.modes?.length ?? 0) > 0 ||
+      (cached.commands?.length ?? 0) > 0)
+  ) {
     return cached;
   }
   const existingPromise = rt.providerProbeInFlight.get(providerId);
@@ -233,16 +239,41 @@ export async function probeProviderConfig(
     if (!provider || !provider.ready || !provider.launchCommand) {
       return emptyProviderConfig(providerId);
     }
+    let capturedCommands: ProviderConfigState["commands"] = [];
+    let resolveCommands: (() => void) | null = null;
+    const commandsReady = new Promise<void>((resolve) => {
+      resolveCommands = resolve;
+    });
     const probeClient = new AcpGatewaySession({
       command: provider.launchCommand,
       args: provider.launchArgs,
       cwd,
       env: await engineSpawnEnv(rt, provider),
+      onEvent: (ev) => {
+        if (ev.type === "available_commands_update" && ev.commands.length > 0) {
+          capturedCommands = ev.commands;
+          resolveCommands?.();
+          resolveCommands = null;
+        }
+      },
     });
     try {
       await probeClient.connect();
       const created = await probeClient.createSession({ cwd, mcpServers: [] });
-      const state = extractProviderConfigState(providerId, created.configOptions, created.modes);
+      if (!capturedCommands.length) {
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([
+          commandsReady,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 900);
+          }),
+        ]);
+        clearTimeout(timer);
+      }
+      const state: ProviderConfigState = {
+        ...extractProviderConfigState(providerId, created.configOptions, created.modes),
+        commands: capturedCommands,
+      };
       rt.providerConfigCache.set(providerId, state);
       return state;
     } catch {
@@ -349,6 +380,11 @@ export async function ensureLiveSession(
 
       if (ev.type === "available_commands_update") {
         entry.nativeCommands = new Set(ev.commands.map((command) => command.name.replace(/^\/+/, "").toLowerCase()));
+        entry.configState = {
+          ...entry.configState,
+          commands: ev.commands,
+        };
+        rt.providerConfigCache.set(entry.providerId, entry.configState);
         sendEvent(rt, { type: "commands_updated", sessionId, commands: ev.commands });
         return;
       }
@@ -524,7 +560,20 @@ export async function ensureLiveSession(
       additionalDirectories,
     });
     officeGuard.bind(created.sessionId, "veloom-workspace", OFFICE_TOOL_NAMES);
-    entry.configState = extractProviderConfigState(sess.providerId, created.configOptions, created.modes);
+    const priorForCommands = entry.configState.commands?.length
+      ? entry.configState
+      : rt.providerConfigCache.get(sess.providerId);
+    entry.configState = extractProviderConfigState(
+      sess.providerId,
+      created.configOptions,
+      created.modes,
+      priorForCommands
+    );
+    if (entry.nativeCommands.size === 0 && entry.configState.commands?.length) {
+      entry.nativeCommands = new Set(
+        entry.configState.commands.map((command) => command.name.replace(/^\/+/, "").toLowerCase())
+      );
+    }
 
     // Sync persisted model, thinking level, and official ACP authorization mode into the newly launched session
     if (sess.modelId && entry.configState.modelConfigId && sess.modelId !== entry.configState.currentModelId) {

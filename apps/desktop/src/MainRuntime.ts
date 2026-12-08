@@ -463,6 +463,7 @@ export function emptyProviderConfig(providerId: ProviderId): ProviderConfigState
     modeSource: null,
     currentModeId: null,
     modes: [],
+    commands: [],
   };
 }
 

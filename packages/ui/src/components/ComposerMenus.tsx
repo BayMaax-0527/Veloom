@@ -8,8 +8,11 @@ import {
   FolderOpen,
   GitBranch,
   Layers,
+  MessageSquare,
   Paperclip,
+  Plug,
   Plus,
+  ScrollText,
   Search,
   Sparkles,
   SquareSlash,
@@ -92,7 +95,7 @@ export function ComposerContextBar({
     const q = refQuery.trim().toLowerCase();
     if (!q) return allLoomCandidates;
     return allLoomCandidates.filter(
-      (item) => item.name.toLowerCase().includes(q) || item.relativePath.toLowerCase().includes(q)
+      (item) => item.name.toLowerCase().includes(q) || (item.relativePath ?? "").toLowerCase().includes(q)
     );
   }, [allLoomCandidates, refCategory, refQuery]);
 
@@ -101,7 +104,7 @@ export function ComposerContextBar({
     const q = refQuery.trim().toLowerCase();
     if (!q) return allFileCandidates.slice(0, 80);
     return allFileCandidates
-      .filter((item) => item.name.toLowerCase().includes(q) || item.relativePath.toLowerCase().includes(q))
+      .filter((item) => item.name.toLowerCase().includes(q) || (item.relativePath ?? "").toLowerCase().includes(q))
       .slice(0, 80);
   }, [allFileCandidates, refCategory, refQuery]);
 
@@ -376,25 +379,48 @@ export function ComposerAutocompletePopover({
     active?.scrollIntoView({ block: "nearest" });
   }, [highlightIdx, mode]);
 
-  const loomEntries = useMemo(
-    () =>
-      mode === "at"
-        ? mentionOptions
-            .map((opt, idx) => ({ opt, idx }))
-            .filter(({ opt }) => opt.kind === "loom_note")
-        : [],
-    [mode, mentionOptions]
-  );
+  const mentionSections = useMemo(() => {
+    if (mode !== "at") return [];
+    const order: Array<{ kind: MentionOption["kind"]; label: string }> = [
+      { kind: "loom_note", label: "个人脉络" },
+      { kind: "rule", label: "规则" },
+      { kind: "plugin", label: "插件与 MCP" },
+      { kind: "conversation", label: "历史对话" },
+      { kind: "file", label: "工作区" },
+    ];
+    return order
+      .map((sec) => ({
+        ...sec,
+        entries: mentionOptions
+          .map((opt, idx) => ({ opt, idx }))
+          .filter(({ opt }) => opt.kind === sec.kind),
+      }))
+      .filter((sec) => sec.entries.length > 0);
+  }, [mode, mentionOptions]);
 
-  const fileEntries = useMemo(
-    () =>
-      mode === "at"
-        ? mentionOptions
-            .map((opt, idx) => ({ opt, idx }))
-            .filter(({ opt }) => opt.kind !== "loom_note")
-        : [],
-    [mode, mentionOptions]
-  );
+  const slashSections = useMemo(() => {
+    if (mode !== "slash") return [];
+    const commands = slashOptions
+      .map((opt, idx) => ({ opt, idx }))
+      .filter(({ opt }) => opt.category === "command");
+    const skillItems = slashOptions
+      .map((opt, idx) => ({ opt, idx }))
+      .filter(({ opt }) => opt.category === "skill");
+    const sections: Array<{ key: string; label: string; entries: Array<{ opt: SlashOption; idx: number }> }> = [];
+    if (commands.length > 0) sections.push({ key: "command", label: "引擎内置命令", entries: commands });
+    if (skillItems.length > 0) sections.push({ key: "skill", label: "技能", entries: skillItems });
+    return sections;
+  }, [mode, slashOptions]);
+
+  const renderMentionIcon = (opt: MentionOption) => {
+    if (opt.kind === "loom_note") return <Layers size={14} />;
+    if (opt.kind === "rule") return <ScrollText size={14} />;
+    if (opt.kind === "plugin") return <Plug size={14} />;
+    if (opt.kind === "conversation") return <MessageSquare size={14} />;
+    if (opt.isDirectory) return <Folder size={14} />;
+    if (opt.name.endsWith(".vmap")) return <GitBranch size={14} />;
+    return <FileText size={14} />;
+  };
 
   const renderMentionRow = (opt: MentionOption, idx: number) => (
     <button
@@ -409,71 +435,60 @@ export function ComposerAutocompletePopover({
         onSelectMention(opt);
       }}
     >
-      <span className="composer-popover-icon">
-        {opt.kind === "loom_note" ? (
-          <Layers size={14} />
-        ) : opt.isDirectory ? (
-          <Folder size={14} />
-        ) : opt.name.endsWith(".vmap") ? (
-          <GitBranch size={14} />
-        ) : (
-          <FileText size={14} />
-        )}
-      </span>
+      <span className="composer-popover-icon">{renderMentionIcon(opt)}</span>
       <span className="composer-popover-title">
         {opt.isDirectory ? `${opt.name}/` : opt.name}
       </span>
       {opt.subtitle && opt.subtitle !== opt.name && (
         <span className="composer-popover-sub">{opt.subtitle}</span>
       )}
+      {opt.sourceLabel && (opt.kind === "rule" || opt.kind === "plugin") && (
+        <span className="composer-popover-tag">{opt.sourceLabel}</span>
+      )}
     </button>
   );
 
   return (
-    <div className="composer-popover" role="listbox" aria-label={mode === "at" ? "引用工作区或脉络" : "技能与命令"}>
+    <div className="composer-popover" role="listbox" aria-label={mode === "at" ? "引用上下文" : "技能与命令"}>
       <div className="composer-popover-list" ref={listRef}>
         {mode === "at" ? (
-          mentionOptions.length > 0 ? (
-            <>
-              {loomEntries.length > 0 && (
-                <>
-                  <div className="composer-popover-group">脉络文档</div>
-                  {loomEntries.map(({ opt, idx }) => renderMentionRow(opt, idx))}
-                </>
-              )}
-              {fileEntries.length > 0 && (
-                <>
-                  <div className="composer-popover-group">工作区</div>
-                  {fileEntries.map(({ opt, idx }) => renderMentionRow(opt, idx))}
-                </>
-              )}
-            </>
+          mentionSections.length > 0 ? (
+            mentionSections.map((section) => (
+              <React.Fragment key={section.kind}>
+                <div className="composer-popover-group">{section.label}</div>
+                {section.entries.map(({ opt, idx }) => renderMentionRow(opt, idx))}
+              </React.Fragment>
+            ))
           ) : (
-            <div className="composer-popover-empty">暂无匹配的工作区文件、文件夹或脉络文档</div>
+            <div className="composer-popover-empty">暂无匹配的脉络、规则、插件、对话或工作区文件</div>
           )
-        ) : slashOptions.length > 0 ? (
-          slashOptions.map((opt, idx) => (
-            <button
-              key={opt.name}
-              type="button"
-              role="option"
-              aria-selected={idx === highlightIdx}
-              className={`composer-popover-item ${idx === highlightIdx ? "active" : ""}`}
-              onMouseEnter={() => onHighlightChange(idx)}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                onSelectSlash(opt);
-              }}
-            >
-              <span className="composer-popover-icon">
-                {opt.source === "acp" ? <Terminal size={14} /> : <Sparkles size={14} />}
-              </span>
-              <span className="composer-popover-title">{opt.name}</span>
-              {opt.description && <span className="composer-popover-sub">{opt.description}</span>}
-              <span className="composer-popover-tag">
-                {opt.source === "acp" ? "命令" : "Skill"}
-              </span>
-            </button>
+        ) : slashSections.length > 0 ? (
+          slashSections.map((section) => (
+            <React.Fragment key={section.key}>
+              {slashSections.length > 1 && <div className="composer-popover-group">{section.label}</div>}
+              {section.entries.map(({ opt, idx }) => (
+                <button
+                  key={`${opt.category}:${opt.name}`}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === highlightIdx}
+                  className={`composer-popover-item ${idx === highlightIdx ? "active" : ""}`}
+                  onMouseEnter={() => onHighlightChange(idx)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onSelectSlash(opt);
+                  }}
+                >
+                  <span className="composer-popover-icon">
+                    {opt.category === "command" ? <Terminal size={14} /> : <Sparkles size={14} />}
+                  </span>
+                  <span className="composer-popover-title">{opt.displayName}</span>
+                  {opt.hint && <span className="composer-popover-hint">{opt.hint}</span>}
+                  {opt.description && <span className="composer-popover-sub">{opt.description}</span>}
+                  {opt.sourceLabel && <span className="composer-popover-tag">{opt.sourceLabel}</span>}
+                </button>
+              ))}
+            </React.Fragment>
           ))
         ) : (
           <div className="composer-popover-empty">当前引擎暂无匹配的技能或命令</div>

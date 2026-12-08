@@ -223,8 +223,14 @@ export function App() {
         loomDocs={loom.loom2Snapshot?.docs ?? []}
         loomReferenceEnabled={activeSession ? Boolean(activeSession.loomReferenceEnabled) : draftLoomRef}
         onToggleLoomReference={() => void actions.handleToggleLoomReference()}
-        availableCommands={activeSessionId ? stream.commandsBySession[activeSessionId] ?? [] : []}
+        availableCommands={
+          activeSessionId && (stream.commandsBySession[activeSessionId]?.length ?? 0) > 0
+            ? stream.commandsBySession[activeSessionId]!
+            : currentProviderConfig?.commands ?? []
+        }
         skills={ext.skills}
+        sessions={sessions}
+        activeSessionId={activeSessionId}
         providers={providers}
         providerId={currentProviderId}
         config={currentProviderConfig}

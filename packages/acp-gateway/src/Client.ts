@@ -96,6 +96,7 @@ export function extractProviderConfigState(
     modeSource,
     currentModeId,
     modes,
+    commands: previous?.commands,
   };
 }
 

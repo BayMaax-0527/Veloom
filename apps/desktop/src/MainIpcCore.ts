@@ -29,6 +29,7 @@ import type {
 } from "../../../packages/shared/src/Types.js";
 import { searchWorkspaceRichDocs } from "./FullTextIndexer.js";
 import { probeProviderConfig } from "./MainAcpSession.js";
+import { listProviderMentionContext } from "./ProviderMentionContext.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { registerUsabilityIpc } from "./MainIpcUsability.js";
 import {
@@ -92,6 +93,13 @@ export function registerCoreIpc(rt: MainRuntime): void {
     const cwd = projects[0]?.path ?? rt.appRoot;
     return probeProviderConfig(rt, providerId, cwd);
   });
+
+  ipcMain.handle(
+    "veloom:providers:listMentionContext",
+    async (_e, providerId: ProviderId, projectRoot?: string | null) => {
+      return listProviderMentionContext(rt, providerId, projectRoot);
+    }
+  );
 
   ipcMain.handle("veloom:providers:listApiProfiles", () => rt.configStore.listApiProfiles());
   ipcMain.handle("veloom:providers:upsertApiProfile", async (_e, profile: ApiProviderProfile) => {
