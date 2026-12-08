@@ -51,6 +51,7 @@ import {
   importPluginFromDirOp,
   importSkillFromDirOp,
   importSmartPluginFromDirOp,
+  installConnectorTemplateOp,
   listPluginsOp,
   listSkillsOp,
   togglePluginOp,
@@ -301,6 +302,13 @@ export class ConfigStore {
 
   createOrUpdateCliPlugin(input: CliPluginCreateInput): Promise<PluginManifest[]> {
     return createOrUpdateCliPluginOp(this.pluginContext(), input);
+  }
+
+  installConnectorTemplate(
+    templateName: string,
+    expectedPluginId?: string
+  ): Promise<{ installedPluginId: string; created: boolean; plugins: PluginManifest[] }> {
+    return installConnectorTemplateOp(this.pluginContext(), templateName, expectedPluginId);
   }
 
   deleteUserPlugin(id: string): Promise<PluginManifest[]> {

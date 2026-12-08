@@ -1,0 +1,22 @@
+{
+  "id": "veloom.connector.volcengine",
+  "name": "火山引擎 CLI（ve）",
+  "version": "1.0.0",
+  "description": "接入火山引擎官方 CLI（@volcengine/cli · ve），覆盖火山方舟、ECS、VPC、TOS、日志服务等云资源 OpenAPI 管理与自动化运维能力。",
+  "category": "connector",
+  "defaultEnabled": false,
+  "settings": {
+    "cliCommand": "ve"
+  },
+  "cli": {
+    "command": "ve",
+    "versionArgs": ["--version"],
+    "hint": "火山引擎官方 CLI（@volcengine/cli · ve）",
+    "installCommand": "npm install -g @volcengine/cli",
+    "loginCommand": "ve configure"
+  },
+  "skills": [
+    "skills/volcengine-cli"
+  ],
+  "mcpServers": []
+}

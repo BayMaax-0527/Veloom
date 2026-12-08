@@ -58,6 +58,7 @@ export class CliAgentInstaller {
     const customDir = this.rt.cachedPreferences.cliInstallDir?.trim();
     if (customDir) dirs.push(customDir);
     dirs.push(this.getDefaultCustomInstallDir());
+    dirs.push(join(this.rt.dataDir, "plugin-cli-runtime"));
     dirs.push(join(homedir(), ".local", "share", "veloom", "cli-agents"));
     return Array.from(new Set(dirs));
   }

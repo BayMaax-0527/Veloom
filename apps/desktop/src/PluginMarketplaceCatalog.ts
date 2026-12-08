@@ -16,9 +16,29 @@ import {
   OFFICIAL_REPO_TO_CURATED_ID,
   type CuratedPluginSeed,
 } from "./PluginMarketplaceCuratedData.js";
+import {
+  CURATED_DOMESTIC_OFFICIAL_CATALOG,
+  DOMESTIC_OFFICIAL_NAME_TO_CURATED_ID,
+  DOMESTIC_OFFICIAL_REPO_TO_CURATED_ID,
+} from "./PluginMarketplaceDomesticData.js";
 import { LIVE_PUBLISHER_SIGNALS, extractGithubRepoSlug } from "./PluginMarketplaceOfficialSources.js";
 
-export { CURATED_OPEN_MCP_CATALOG, type CuratedPluginSeed };
+export const ALL_CURATED_MARKETPLACE_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
+  ...CURATED_DOMESTIC_OFFICIAL_CATALOG,
+  ...CURATED_OPEN_MCP_CATALOG,
+];
+
+const MERGED_OFFICIAL_NAME_TO_CURATED_ID: Readonly<Record<string, string>> = {
+  ...OFFICIAL_NAME_TO_CURATED_ID,
+  ...DOMESTIC_OFFICIAL_NAME_TO_CURATED_ID,
+};
+
+const MERGED_OFFICIAL_REPO_TO_CURATED_ID: Readonly<Record<string, string>> = {
+  ...OFFICIAL_REPO_TO_CURATED_ID,
+  ...DOMESTIC_OFFICIAL_REPO_TO_CURATED_ID,
+};
+
+export { CURATED_DOMESTIC_OFFICIAL_CATALOG, CURATED_OPEN_MCP_CATALOG, type CuratedPluginSeed };
 
 export const OPEN_MCP_CATEGORY_ORDER = [
   "知识与文档",
@@ -124,6 +144,7 @@ export function computePluginPopularityScore(item: {
   githubStars?: number;
   isOfficialOrg?: boolean;
   benchmarkAligned?: boolean;
+  domesticPriority?: number;
 }): number {
   let score = 0;
   const hasStars = typeof item.githubStars === "number" && item.githubStars > 0;
@@ -148,6 +169,11 @@ export function computePluginPopularityScore(item: {
   const hay = `${item.name} ${item.displayName} ${item.developer ?? ""}`;
   if (POPULAR_BRAND_PATTERN.test(hay)) score += 45;
   if (/^(?:com|dev|ai|io\.modelcontextprotocol)\./i.test(item.name)) score += 14;
+  if (typeof item.domesticPriority === "number" && item.domesticPriority > 0) {
+    // Keep verified domestic first-party plugins in deterministic Top-6 slots of each existing category.
+    const tierFloor = 600 + item.domesticPriority * 10 + (item.installed ? 2 : 0);
+    return Math.max(score, tierFloor);
+  }
   return score;
 }
 
@@ -176,7 +202,7 @@ export function mcpCategoryPriority(category: string): number {
 }
 
 const curatedById = new Map<string, CuratedPluginSeed>(
-  CURATED_OPEN_MCP_CATALOG.map((item) => [item.id, item])
+  ALL_CURATED_MARKETPLACE_CATALOG.map((item) => [item.id, item])
 );
 
 const curatedByEndpoint = new Map<string, CuratedPluginSeed>();
@@ -212,7 +238,7 @@ function officialRemoteHostKey(spec: MarketplacePluginItem["installSpec"]): stri
   }
 }
 
-for (const seed of CURATED_OPEN_MCP_CATALOG) {
+for (const seed of ALL_CURATED_MARKETPLACE_CATALOG) {
   const exact = marketplaceMcpInstallKey(seed.installSpec);
   if (exact) curatedByEndpoint.set(exact, seed);
   const hostKey = officialRemoteHostKey(seed.installSpec);
@@ -236,7 +262,7 @@ function findCuratedSeed(item: MarketplacePluginItem): CuratedPluginSeed | undef
   const byId = curatedById.get(item.id);
   if (byId) return byId;
 
-  const byOfficialName = OFFICIAL_NAME_TO_CURATED_ID[item.name.toLowerCase()];
+  const byOfficialName = MERGED_OFFICIAL_NAME_TO_CURATED_ID[item.name.toLowerCase()];
   if (byOfficialName) return curatedById.get(byOfficialName);
 
   const exactKey = marketplaceMcpInstallKey(item.installSpec);
@@ -252,8 +278,8 @@ function findCuratedSeed(item: MarketplacePluginItem): CuratedPluginSeed | undef
   }
 
   const repoSlug = extractNormalizedRepoSlug(item);
-  if (repoSlug && OFFICIAL_REPO_TO_CURATED_ID[repoSlug]) {
-    return curatedById.get(OFFICIAL_REPO_TO_CURATED_ID[repoSlug]);
+  if (repoSlug && MERGED_OFFICIAL_REPO_TO_CURATED_ID[repoSlug]) {
+    return curatedById.get(MERGED_OFFICIAL_REPO_TO_CURATED_ID[repoSlug]);
   }
 
   if (!hasCustomFixedHeaders(item.installSpec)) {
@@ -295,7 +321,7 @@ function dedupeBucketKey(item: MarketplacePluginItem, curated?: CuratedPluginSee
 }
 
 function installSpecPriority(spec: MarketplacePluginItem["installSpec"]): number {
-  if (spec.kind === "mcp_http") return 3;
+  if (spec.kind === "mcp_http" || spec.kind === "cli_connector") return 3;
   if (spec.kind === "mcp_stdio") return 2;
   if (spec.kind === "local_dir") return 1;
   return 0;
@@ -334,29 +360,31 @@ export function mergeRegistryItems(items: MarketplacePluginItem[]): MarketplaceP
 
     let normalized: MarketplacePluginItem = item;
     if (curated && item.id !== curated.id) {
+      const { benchmarkAligned, domesticPriority, ...curatedFields } = curated;
       const curatedScore = computePluginPopularityScore({
-        name: curated.name,
-        displayName: curated.displayName,
-        shortDescription: curated.shortDescription,
-        category: curated.category,
-        featured: curated.featured,
-        logoUrl: curated.logoUrl,
+        name: curatedFields.name,
+        displayName: curatedFields.displayName,
+        shortDescription: curatedFields.shortDescription,
+        category: curatedFields.category,
+        featured: curatedFields.featured,
+        logoUrl: curatedFields.logoUrl,
         hasExplicitIcon: true,
-        homepageUrl: curated.homepageUrl,
-        isRemoteMcp: curated.installSpec.kind === "mcp_http",
-        developer: curated.developer,
-        benchmarkAligned: curated.benchmarkAligned,
+        homepageUrl: curatedFields.homepageUrl,
+        isRemoteMcp: curatedFields.installSpec.kind === "mcp_http",
+        developer: curatedFields.developer,
+        benchmarkAligned,
+        domesticPriority,
       });
       // Prefer verified curated first-party Remote MCP & crisp Chinese metadata while absorbing live popularity & version
       normalized = {
         ...item,
-        ...curated,
+        ...curatedFields,
         sourceId: item.sourceId,
         sourceName: item.sourceName,
         sourceKind: item.sourceKind,
         installed: item.installed,
-        version: item.version || curated.version,
-        installSpec: curated.installSpec,
+        version: item.version || curatedFields.version,
+        installSpec: curatedFields.installSpec,
         popularityScore: Math.max(curatedScore, item.popularityScore ?? 0),
       };
     }
@@ -406,7 +434,7 @@ export function decorateInstalledStatus(
       return { ...item, installed: true, enabled: match.enabled, installedMcpId: match.id, authState };
     }
     const match =
-      spec.kind === "builtin"
+      spec.kind === "builtin" || spec.kind === "cli_connector"
         ? installedPlugins.find((p) => p.id === spec.pluginId)
         : spec.kind === "local_dir"
           ? installedPlugins.find((p) => !p.bundled && p.settings?.marketplaceDirectory === spec.dirPath)

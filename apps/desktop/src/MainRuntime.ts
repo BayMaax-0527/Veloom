@@ -679,14 +679,24 @@ export async function revokeExtensionConnections(rt: MainRuntime): Promise<void>
 
 export async function probeLocalCliCommand(
   command: string,
-  versionArgs: string[] = ["--version"]
+  versionArgs: string[] = ["--version"],
+  extraSearchDirs: string[] = []
 ): Promise<CliProbeResult> {
   const clean = command.trim();
   if (!clean || /[\r\n\0]/.test(clean)) {
     return { command: clean, installed: false, cliPath: null, version: null, error: "命令格式无效" };
   }
-  const extraPaths = ["/opt/homebrew/bin", "/usr/local/bin", join(homedir(), ".local", "bin")];
-  const mergedPath = [process.env.PATH ?? "", ...extraPaths].filter(Boolean).join(":");
+  const extraPaths = Array.from(
+    new Set([
+      ...expandSearchBinDirs(extraSearchDirs),
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      join(homedir(), ".local", "bin"),
+    ])
+  );
+  const mergedPath = Array.from(new Set([...extraPaths, ...(process.env.PATH ? process.env.PATH.split(":") : [])]))
+    .filter(Boolean)
+    .join(":");
   const env = { ...process.env, PATH: mergedPath };
 
   let cliPath: string | null = null;

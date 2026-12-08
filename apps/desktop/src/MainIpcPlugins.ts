@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { dialog, ipcMain, nativeImage, shell } from "electron";
@@ -19,6 +20,7 @@ import type {
 } from "../../../packages/shared/src/Types.js";
 import { testMailConnection } from "./MailClient.js";
 import {
+  buildCliSpawnEnv,
   closeAllLiveSessions,
   dingtalkPlugin,
   electronFetch,
@@ -168,12 +170,13 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     }
   });
   ipcMain.handle("veloom:ext:probeCli", async (_e, command: string, versionArgs?: string[], autoPluginId?: string) => {
+    const searchDirs = rt.cliAgentInstaller.getSearchDirs();
     if (autoPluginId !== undefined) {
       const plugin = (await rt.configStore.listPlugins()).find((item) => item.id === autoPluginId);
       if (!plugin?.enabled || !plugin.cli?.command) throw new Error("插件已停用");
-      return probeLocalCliCommand(plugin.cli.command, plugin.cli.versionArgs);
+      return probeLocalCliCommand(plugin.cli.command, plugin.cli.versionArgs, searchDirs);
     }
-    return probeLocalCliCommand(command, versionArgs);
+    return probeLocalCliCommand(command, versionArgs, searchDirs);
   });
   ipcMain.handle("veloom:ext:revealExtensionPath", async (_e, targetPath: string) => {
     const resolved = resolve(targetPath);
@@ -335,17 +338,19 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     if (!plugin?.cli) return { pluginKey: input.pluginKey, state: "needs_config", detail: "未找到该本机 CLI 插件" };
     if (!plugin.enabled) return { pluginKey: input.pluginKey, state: "disabled", detail: "已停用" };
     const cmd = plugin.cli.command;
-    const probed = await probeLocalCliCommand(cmd, plugin.cli.versionArgs);
+    const probed = await probeLocalCliCommand(cmd, plugin.cli.versionArgs, rt.cliAgentInstaller.getSearchDirs());
+    const loginTip = plugin.cli.loginCommand ? ` · 如需登录授权请在终端运行：${plugin.cli.loginCommand}` : "";
+    const installTip = plugin.cli.installCommand ? `，请在终端执行：${plugin.cli.installCommand}` : "";
     return probed.installed
       ? {
           pluginKey: input.pluginKey,
           state: "ready",
-          detail: `${probed.cliPath ?? cmd}${probed.version ? ` (${probed.version})` : ""}`,
+          detail: `${probed.cliPath ?? cmd}${probed.version ? ` (${probed.version})` : ""}${loginTip}`,
         }
       : {
           pluginKey: input.pluginKey,
           state: "needs_config",
-          detail: probed.error || `本机未找到 ${cmd} 命令`,
+          detail: `${probed.error || `本机未找到 ${cmd} 命令`}${installTip}`,
         };
   }
 
@@ -494,6 +499,37 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     }
   });
 
+  async function installManagedNpmCliPackage(npmPackage: string): Promise<{ ok: boolean; error?: string }> {
+    const cleanPkg = npmPackage.trim();
+    if (!/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+(?:@[a-z0-9._-]+)?$/i.test(cleanPkg)) {
+      return { ok: false, error: "无效的 npm CLI 包名" };
+    }
+    const prefixDir = join(rt.dataDir, "plugin-cli-runtime");
+    await mkdir(prefixDir, { recursive: true });
+    const searchDirs = rt.cliAgentInstaller.getSearchDirs();
+    const spawnEnv = { ...process.env, ...buildCliSpawnEnv(null, searchDirs) };
+    const npmProbe = await probeLocalCliCommand("npm", ["--version"], searchDirs);
+    if (!npmProbe.installed || !npmProbe.cliPath) {
+      return { ok: false, error: "本机未找到 npm，请手动安装官方 CLI" };
+    }
+    try {
+      await execFileAsync(
+        npmProbe.cliPath,
+        ["install", "--prefix", prefixDir, "--no-audit", "--no-fund", "--no-save", cleanPkg],
+        { timeout: 90_000, maxBuffer: 4 * 1024 * 1024, env: spawnEnv }
+      );
+      return { ok: true };
+    } catch (err) {
+      const detail =
+        err && typeof err === "object" && "stderr" in err && typeof (err as { stderr?: unknown }).stderr === "string"
+          ? (err as { stderr: string }).stderr.trim()
+          : err instanceof Error
+            ? err.message
+            : String(err);
+      return { ok: false, error: detail.slice(0, 220) || "自动安装官方 CLI 失败" };
+    }
+  }
+
   ipcMain.handle("veloom:ext:installMarketplaceItem", async (_e, request: Pick<MarketplacePluginItem, "id" | "sourceId">) => {
     try {
       const { item, source } = marketIndex.installItem(request, await rt.configStore.listMarketplaceSources());
@@ -511,6 +547,32 @@ export function registerPluginsIpc(rt: MainRuntime): void {
             : await probePluginAuthState({ pluginKey: item.id, targetKind: "mcp_oauth", mcpServerId: server.id })
                 .catch((error): PluginAuthProbeResult => ({ pluginKey: item.id, state: "error", detail: String(error) }));
         return { ok: true, installedMcpId: server.id, authProbe };
+      }
+      if (spec.kind === "cli_connector") {
+        await confirm();
+        const installed = await rt.configStore.installConnectorTemplate(spec.templateName, spec.pluginId);
+        marketIndex.itemChanged(item);
+        if (installed.created) await closeAllLiveSessions(rt);
+        const searchDirs = rt.cliAgentInstaller.getSearchDirs();
+        let cliInstallError: string | undefined;
+        if (spec.pluginId !== "veloom.connector.dingtalk") {
+          const initialProbe = await probeLocalCliCommand(spec.command, spec.versionArgs, searchDirs);
+          if (!initialProbe.installed && spec.npmPackage) {
+            const npmRes = await installManagedNpmCliPackage(spec.npmPackage);
+            if (!npmRes.ok) cliInstallError = npmRes.error;
+          }
+        }
+        const pluginKey = `veloom:${installed.installedPluginId}`;
+        const authProbe =
+          spec.pluginId === "veloom.connector.dingtalk"
+            ? await probePluginAuthState({ pluginKey, targetKind: "dingtalk" })
+                .catch((error): PluginAuthProbeResult => ({ pluginKey, state: "needs_config", detail: String(error) }))
+            : await probePluginAuthState({ pluginKey, targetKind: "cli" })
+                .catch((error): PluginAuthProbeResult => ({ pluginKey, state: "needs_config", detail: String(error) }));
+        if (cliInstallError && authProbe.state === "needs_config") {
+          authProbe.detail = `${authProbe.detail ?? `本机未找到 ${spec.command}`}（自动安装失败：${cliInstallError}）`;
+        }
+        return { ok: true, installedPluginId: installed.installedPluginId, authProbe };
       }
       if (spec.kind === "codex_plugin" || spec.kind === "agy_plugin") {
         const codex = spec.kind === "codex_plugin";

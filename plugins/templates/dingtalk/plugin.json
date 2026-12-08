@@ -11,7 +11,9 @@
   "cli": {
     "command": "dws",
     "versionArgs": ["--version"],
-    "hint": "钉钉官方 CLI（dws）"
+    "hint": "钉钉官方 CLI（dws）",
+    "installCommand": "curl -fsSL https://get.dingtalk.com/dws/install.sh | sh",
+    "loginCommand": "dws login"
   },
   "dispatchActions": [
     {

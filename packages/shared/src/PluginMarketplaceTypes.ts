@@ -93,6 +93,16 @@ export type MarketplaceInstallSpec =
       dirPath: string;
     }
   | {
+      kind: "cli_connector";
+      pluginId: string;
+      templateName: string;
+      command: string;
+      versionArgs?: string[];
+      npmPackage?: string;
+      installCommandPreview?: string;
+      loginCommandPreview?: string;
+    }
+  | {
       kind: "builtin";
       pluginId: string;
     };
@@ -164,6 +174,8 @@ export interface PluginCliConfig {
   command: string;
   versionArgs?: string[];
   hint?: string;
+  installCommand?: string;
+  loginCommand?: string;
 }
 
 export interface CliProbeResult {

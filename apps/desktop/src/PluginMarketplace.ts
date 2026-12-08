@@ -9,6 +9,8 @@ import type {
   PluginManifest,
 } from "../../../packages/shared/src/Types.js";
 import {
+  ALL_CURATED_MARKETPLACE_CATALOG,
+  CURATED_DOMESTIC_OFFICIAL_CATALOG,
   CURATED_OPEN_MCP_CATALOG,
   OPEN_MCP_CATEGORY_ORDER,
   classifyMcpServerCategory,
@@ -56,11 +58,15 @@ import {
 } from "./PluginMarketplaceOfficialSources.js";
 
 export {
+  ALL_CURATED_MARKETPLACE_CATALOG,
+  CURATED_DOMESTIC_OFFICIAL_CATALOG,
+  CURATED_OPEN_MCP_CATALOG,
   GITHUB_MCP_REGISTRY_URL,
   OPEN_MCP_CATEGORY_ORDER,
   VELOOM_CATALOG_SOURCE_NAME,
   classifyMcpServerCategory,
   computePluginPopularityScore,
+  decorateInstalledStatus,
   extractGithubRegistryMeta,
   fetchOfficialMcpRegistry,
   isBlockedThirdPartyWrapper,
@@ -81,7 +87,7 @@ export {
 };
 
 const CACHE_TTL_MS = 15 * 60 * 1000;
-const CATALOG_CACHE_VERSION = 5;
+const CATALOG_CACHE_VERSION = 6;
 
 interface MarketplaceCacheFile {
   version?: number;
@@ -211,8 +217,8 @@ export async function aggregateMarketplaceCatalog(params: {
       now - new Date(cached.fetchedAt).getTime() < CACHE_TTL_MS;
 
     if (src.kind === "mcp_registry") {
-      const curatedBaseline: MarketplacePluginItem[] = CURATED_OPEN_MCP_CATALOG.map((item) => {
-        const { benchmarkAligned, ...rest } = item;
+      const curatedBaseline: MarketplacePluginItem[] = ALL_CURATED_MARKETPLACE_CATALOG.map((item) => {
+        const { benchmarkAligned, domesticPriority, ...rest } = item;
         return {
           ...rest,
           sourceId: src.id,
@@ -231,6 +237,7 @@ export async function aggregateMarketplaceCatalog(params: {
             isRemoteMcp: rest.installSpec.kind === "mcp_http",
             developer: rest.developer,
             benchmarkAligned,
+            domesticPriority,
           }),
         };
       });

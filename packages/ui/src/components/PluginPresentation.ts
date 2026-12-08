@@ -68,7 +68,8 @@ export function buildInstalledPluginEntries(params: {
   // 1) Veloom bundled + imported local/CLI plugins
   for (const p of plugins) {
     const key = `veloom:${p.id}`;
-    const probe = authProbes[key];
+    const matchedMarket = catalogByPlugin.get(p.id);
+    const probe = authProbes[key] ?? (matchedMarket ? authProbes[matchedMarket.id] : undefined);
     const isDingtalk = p.id === "veloom.connector.dingtalk";
     const defaultAuthState: PluginAuthState = !p.enabled
       ? "disabled"
@@ -76,29 +77,38 @@ export function buildInstalledPluginEntries(params: {
     entries.push({
       key,
       name: p.id,
-      displayName: p.name,
-      shortDescription: p.description,
-      longDescription: p.description,
-      version: p.version,
-      developer: p.bundled ? "Veloom" : "本地导入",
-      category: p.category === "memory" ? "脉络记忆" : p.category === "connector" ? "连接器" : "扩展插件",
-      sourceName: p.bundled ? "Veloom 内置" : "本地插件",
+      displayName: matchedMarket?.displayName ?? p.name,
+      shortDescription: matchedMarket?.shortDescription ?? p.description,
+      longDescription: matchedMarket?.longDescription ?? p.description,
+      version: matchedMarket?.version ?? p.version,
+      developer: matchedMarket?.developer ?? (p.bundled ? "Veloom" : "本地导入"),
+      category:
+        matchedMarket?.category ??
+        (p.category === "memory" ? "脉络记忆" : p.category === "connector" ? "连接器" : "扩展插件"),
+      sourceName: matchedMarket?.sourceName ?? (p.bundled ? "Veloom 内置" : "本地插件"),
       sourceKind: isDingtalk ? "dingtalk" : "veloom",
       engineScope: p.engineScope ?? "all",
       capabilities: p.capabilities?.length ? p.capabilities : ["skill"],
-      capabilityLabels: [
-        ...(p.skillsCount > 0 ? ["Skill"] : []),
-        ...(p.mcpServersCount > 0 ? ["MCP"] : []),
-        ...(p.cli ? ["本机 CLI"] : []),
-      ],
+      capabilityLabels:
+        matchedMarket?.capabilityLabels ?? [
+          ...(p.skillsCount > 0 ? ["Skill"] : []),
+          ...(p.mcpServersCount > 0 ? ["MCP"] : []),
+          ...(p.cli ? ["本机 CLI"] : []),
+        ],
       enabled: p.enabled,
       authState: defaultAuthState,
       authHint: probe?.detail,
-      brandColor: isDingtalk ? "#007FFF" : p.id === "veloom.context-loom" ? "#4F46E5" : undefined,
+      brandColor:
+        matchedMarket?.brandColor ??
+        (isDingtalk ? "#007FFF" : p.id === "veloom.context-loom" ? "#4F46E5" : undefined),
+      logoUrl: matchedMarket?.logoUrl,
+      logoFallbacks: matchedMarket?.logoFallbacks,
+      homepageUrl: matchedMarket?.homepageUrl,
+      defaultPrompts: matchedMarket?.defaultPrompts,
       installPath: p.path,
       skills: (p.skills ?? []).map((s) => ({ name: s.name, description: s.description, path: s.path })),
       manifest: p,
-      marketplaceItem: catalogByPlugin.get(p.id),
+      marketplaceItem: matchedMarket,
     });
   }
 

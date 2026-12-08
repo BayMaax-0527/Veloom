@@ -94,7 +94,11 @@ async function scanSkillsDir(dir: string, scope: SkillInfo["scope"]): Promise<Sk
   }
 }
 
-async function findPluginJsonFiles(rootDir: string, maxDepth = 3): Promise<string[]> {
+async function findPluginJsonFiles(
+  rootDir: string,
+  maxDepth = 3,
+  skipTopLevelDirs?: ReadonlySet<string>
+): Promise<string[]> {
   const found: string[] = [];
   async function walk(dir: string, depth: number): Promise<void> {
     if (depth > maxDepth) return;
@@ -108,7 +112,11 @@ async function findPluginJsonFiles(rootDir: string, maxDepth = 3): Promise<strin
       const full = join(dir, entry.name);
       if (entry.isFile() && entry.name === "plugin.json") {
         found.push(full);
-      } else if (entry.isDirectory() && entry.name !== "node_modules") {
+      } else if (
+        entry.isDirectory() &&
+        entry.name !== "node_modules" &&
+        !(depth === 0 && skipTopLevelDirs?.has(entry.name))
+      ) {
         await walk(full, depth + 1);
       }
     }
@@ -175,10 +183,38 @@ async function pluginMcpIds(ctx: StorePluginContext, plugin: PluginManifest): Pr
   return (plugin.mcpServers ?? []).map((server) => server.id).filter((id) => !Object.hasOwn(mcpServers, id));
 }
 
+const BUNDLED_SKIP_DIRS = new Set(["templates"]);
+const LEGACY_DINGTALK_PLUGIN_ID = "veloom.connector.dingtalk";
+
+async function migrateLegacyEnabledDingtalkIfNeeded(
+  ctx: StorePluginContext,
+  state: PersistedPluginState,
+  userPluginsDir: string
+): Promise<void> {
+  if (state.enabled[LEGACY_DINGTALK_PLUGIN_ID] !== true) return;
+  const targetDir = join(userPluginsDir, LEGACY_DINGTALK_PLUGIN_ID);
+  if (await dirExists(targetDir)) return;
+  const templateDir = join(ctx.bundledPluginsDir, "templates", "dingtalk");
+  const templateManifest = join(templateDir, "plugin.json");
+  const hasTemplate = await stat(templateManifest)
+    .then((s) => s.isFile())
+    .catch(() => false);
+  if (!hasTemplate) return;
+  try {
+    await mkdir(userPluginsDir, { recursive: true });
+    await cp(templateDir, targetDir, { recursive: true, force: false, errorOnExist: true });
+  } catch (error) {
+    if (!isExistingFile(error)) {
+      console.warn("旧版钉钉连接器自动迁移到用户插件目录失败", error);
+    }
+  }
+}
+
 export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets = false): Promise<PluginManifest[]> {
   const state = await readPluginState(ctx.pluginStatePath);
-  const bundledFiles = await findPluginJsonFiles(ctx.bundledPluginsDir);
   const userPluginsDir = join(ctx.configDir, "plugins");
+  await migrateLegacyEnabledDingtalkIfNeeded(ctx, state, userPluginsDir);
+  const bundledFiles = await findPluginJsonFiles(ctx.bundledPluginsDir, 3, BUNDLED_SKIP_DIRS);
   const userFiles = await findPluginJsonFiles(userPluginsDir);
 
   const loadOne = async (filePath: string, bundled: boolean): Promise<PluginManifest | null> => {
@@ -195,11 +231,13 @@ export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets =
         : discovered.filter((skill) => raw.skills?.includes(relative(pluginDir, dirname(skill.path)).split(sep).join("/")));
       const cliConfig: PluginCliConfig | undefined = raw.cli?.command
         ? {
-            command: raw.cli.command.trim(),
+            command: mergedSettings.cliCommand?.trim() || raw.cli.command.trim(),
             versionArgs: Array.isArray(raw.cli.versionArgs)
               ? raw.cli.versionArgs.filter((a): a is string => typeof a === "string")
               : undefined,
             hint: typeof raw.cli.hint === "string" ? raw.cli.hint : undefined,
+            installCommand: typeof raw.cli.installCommand === "string" ? raw.cli.installCommand : undefined,
+            loginCommand: typeof raw.cli.loginCommand === "string" ? raw.cli.loginCommand : undefined,
           }
         : mergedSettings.cliCommand?.trim()
           ? { command: mergedSettings.cliCommand.trim() }
@@ -577,6 +615,46 @@ export function createOrUpdateCliPluginOp(ctx: StorePluginContext, input: CliPlu
       }
     }
     return ctx.listPlugins();
+  });
+}
+
+export function installConnectorTemplateOp(
+  ctx: StorePluginContext,
+  templateName: string,
+  expectedPluginId?: string
+): Promise<{ installedPluginId: string; created: boolean; plugins: PluginManifest[] }> {
+  return ctx.serialize(async () => {
+    const cleanTemplate = templateName.trim();
+    if (!/^[a-z0-9_]+$/i.test(cleanTemplate)) {
+      throw new Error("无效的连接器模板标识");
+    }
+    const templateDir = join(ctx.bundledPluginsDir, "templates", cleanTemplate);
+    const rawText = await readFile(join(templateDir, "plugin.json"), "utf8").catch(() => {
+      throw new Error(`未找到官方连接器模板「${cleanTemplate}」`);
+    });
+    const parsed = JSON.parse(rawText) as Partial<RawPluginJson>;
+    if (typeof parsed.id !== "string" || !parsed.id || typeof parsed.name !== "string" || !parsed.name) {
+      throw new Error("连接器模板缺少有效的 id 或 name 字段");
+    }
+    if (expectedPluginId && parsed.id !== expectedPluginId) {
+      throw new Error("连接器模板标识与市场条目不匹配");
+    }
+    const existing = (await ctx.listPlugins()).find((plugin) => plugin.id === parsed.id);
+    if (existing) {
+      const before = await readPluginState(ctx.pluginStatePath);
+      if (!existing.enabled) {
+        await writePluginState(ctx.pluginStatePath, {
+          ...before,
+          enabled: { ...before.enabled, [parsed.id]: true },
+        });
+      }
+      return { installedPluginId: parsed.id, created: false, plugins: await ctx.listPlugins() };
+    }
+    const dirName = parsed.id.replace(/[^a-zA-Z0-9._-]+/g, "-");
+    const installed = await installImportedPlugin(ctx, parsed.id, dirName, undefined, (stage) =>
+      cp(templateDir, stage, { recursive: true, force: false, errorOnExist: true })
+    );
+    return { installedPluginId: installed.importedPluginId, created: true, plugins: installed.plugins };
   });
 }
 

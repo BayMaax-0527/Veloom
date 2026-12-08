@@ -1,0 +1,22 @@
+{
+  "id": "veloom.connector.wecom",
+  "name": "企业微信连接器（wecom-cli）",
+  "version": "1.0.0",
+  "description": "接入企业微信官方 CLI（@wecom/cli · wecom-cli）与内置 MCP/Skills，支持通讯录、群消息、日程、会议、微盘、文档、审批与汇报等办公协作能力。",
+  "category": "connector",
+  "defaultEnabled": false,
+  "settings": {
+    "cliCommand": "wecom-cli"
+  },
+  "cli": {
+    "command": "wecom-cli",
+    "versionArgs": ["--version"],
+    "hint": "企业微信官方 CLI（@wecom/cli · wecom-cli）",
+    "installCommand": "npm install -g @wecom/cli",
+    "loginCommand": "wecom-cli auth login"
+  },
+  "skills": [
+    "skills/wecom-cli"
+  ],
+  "mcpServers": []
+}

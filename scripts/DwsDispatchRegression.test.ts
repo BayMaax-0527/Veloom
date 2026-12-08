@@ -53,7 +53,7 @@ test("installed DWS accepts bundled dispatch arguments and resolves both receipt
     HTTPS_PROXY: "http://127.0.0.1:1", NO_PROXY: "127.0.0.1,localhost,::1",
     DINGTALK_CHAT_MCP_URL: endpoint, DINGTALK_TODO_MCP_URL: endpoint, DINGTALK_IM_MCP_URL: endpoint,
   };
-  const plugin: PluginManifest = JSON.parse(await readFile("plugins/connectors/dingtalk/plugin.json", "utf8"));
+  const plugin: PluginManifest = JSON.parse(await readFile("plugins/templates/dingtalk/plugin.json", "utf8"));
   for (const [name, payload, expected] of [
     ["send_group_message", { chatId: "cid_fixture", text: "fixture body" }, "fixture-message"],
     ["create_todo", { title: "fixture-title", executors: "fixture_a,fixture_b" }, "fixture-todo"],

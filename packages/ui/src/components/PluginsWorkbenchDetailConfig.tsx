@@ -338,6 +338,22 @@ export function PluginsWorkbenchDetailConfig({
               </button>
             </div>
           </label>
+          {(entry.manifest.cli?.installCommand || entry.manifest.cli?.loginCommand) && (
+            <div className="vl-detail-config-grid">
+              {entry.manifest.cli.installCommand && (
+                <label className="vl-field">
+                  <span>官方安装命令</span>
+                  <input type="text" readOnly value={entry.manifest.cli.installCommand} />
+                </label>
+              )}
+              {entry.manifest.cli.loginCommand && (
+                <label className="vl-field">
+                  <span>官方登录命令</span>
+                  <input type="text" readOnly value={entry.manifest.cli.loginCommand} />
+                </label>
+              )}
+            </div>
+          )}
           <label className="vl-field">
             <span>授权账号</span>
             <select
@@ -443,98 +459,178 @@ export function PluginsWorkbenchDetailConfig({
       )}
 
       {entry.manifest?.cli && entry.manifest.id !== "veloom.connector.dingtalk" && (
-        <div className="vl-detail-config-form">
-          <h3>本机 CLI 插件配置</h3>
-          <div className="vl-detail-config-grid">
-            <label className="vl-field">
-              <span>CLI 命令</span>
-              <input
-                type="text"
-                value={cliEditCommand}
-                onChange={(e) => setCliEditCommand(e.target.value)}
-              />
-            </label>
-            <label className="vl-field">
-              <span>版本检测参数（JSON 数组）</span>
-              <input
-                type="text"
-                value={cliEditVersionArgs}
-                onChange={(e) => setCliEditVersionArgs(e.target.value)}
-              />
-            </label>
-          </div>
-          <label className="vl-field">
-            <span>简介</span>
-            <input
-              type="text"
-              value={cliEditDesc}
-              onChange={(e) => setCliEditDesc(e.target.value)}
-            />
-          </label>
-          <label className="vl-field">
-            <span>AI 调用规范说明（可选，留空保持原 SKILL.md）</span>
-            <textarea
-              rows={3}
-              value={cliEditInstructions}
-              onChange={(e) => setCliEditInstructions(e.target.value)}
-              placeholder="填写常用命令示例与安全注意事项…"
-            />
-          </label>
-          <div className="vl-detail-config-actions">
-            <button
-              type="button"
-              className="vl-mp-primary-btn"
-              disabled={busyKeys.has(entry.key)}
-              onClick={() =>
-                void runAction(entry.key, async () => {
-                  invalidateAuth(entry.key);
-                  const res = await window.veloom.extensions.createCliPlugin({
-                    id: entry.manifest!.id,
-                    name: entry.manifest!.name,
-                    command: cliEditCommand.trim(),
-                    versionArgs: readArgs(cliEditVersionArgs),
-                    description: cliEditDesc.trim() || entry.manifest!.description,
-                    instructions: cliEditInstructions.trim() || undefined,
-                  });
-                  if (!res.ok) {
-                    showNotice(res.error || "保存失败", "error");
-                    return;
-                  }
-                  await onReloadExtensions();
-                  recheckWithSavedConfig(entry.key);
-                  showNotice("已保存本机 CLI 插件配置。");
-                })
-              }
-            >
-              保存修改
-            </button>
-            <button
-              type="button"
-              className="vl-mp-secondary-btn"
-              disabled={busyKeys.has("probe-cli")}
-              onClick={() =>
-                void runAction("probe-cli", async () => {
-                  const started = latestViewRef.current;
-                  const res = await window.veloom.extensions.probeCli(
-                    cliEditCommand.trim(),
-                    readArgs(cliEditVersionArgs)
-                  );
-                  if (latestViewRef.current === started) setCliProbe(res);
-                })
-              }
-            >
-              <Terminal size={13} />
-              <span>探测命令</span>
-            </button>
-          </div>
-          {cliProbe && (
-            <div className={`vl-detail-test-out ${cliProbe.installed ? "ok" : "err"}`}>
-              {cliProbe.installed
-                ? `已找到：${cliProbe.cliPath}${cliProbe.version ? ` (${cliProbe.version})` : ""}`
-                : cliProbe.error || "本机未找到该命令"}
+        entry.manifest.id.startsWith("local.cli.") ? (
+          <div className="vl-detail-config-form">
+            <h3>本机 CLI 插件配置</h3>
+            <div className="vl-detail-config-grid">
+              <label className="vl-field">
+                <span>CLI 命令</span>
+                <input
+                  type="text"
+                  value={cliEditCommand}
+                  onChange={(e) => setCliEditCommand(e.target.value)}
+                />
+              </label>
+              <label className="vl-field">
+                <span>版本检测参数（JSON 数组）</span>
+                <input
+                  type="text"
+                  value={cliEditVersionArgs}
+                  onChange={(e) => setCliEditVersionArgs(e.target.value)}
+                />
+              </label>
             </div>
-          )}
-        </div>
+            <label className="vl-field">
+              <span>简介</span>
+              <input
+                type="text"
+                value={cliEditDesc}
+                onChange={(e) => setCliEditDesc(e.target.value)}
+              />
+            </label>
+            <label className="vl-field">
+              <span>AI 调用规范说明（可选，留空保持原 SKILL.md）</span>
+              <textarea
+                rows={3}
+                value={cliEditInstructions}
+                onChange={(e) => setCliEditInstructions(e.target.value)}
+                placeholder="填写常用命令示例与安全注意事项…"
+              />
+            </label>
+            <div className="vl-detail-config-actions">
+              <button
+                type="button"
+                className="vl-mp-primary-btn"
+                disabled={busyKeys.has(entry.key)}
+                onClick={() =>
+                  void runAction(entry.key, async () => {
+                    invalidateAuth(entry.key);
+                    const res = await window.veloom.extensions.createCliPlugin({
+                      id: entry.manifest!.id,
+                      name: entry.manifest!.name,
+                      command: cliEditCommand.trim(),
+                      versionArgs: readArgs(cliEditVersionArgs),
+                      description: cliEditDesc.trim() || entry.manifest!.description,
+                      instructions: cliEditInstructions.trim() || undefined,
+                    });
+                    if (!res.ok) {
+                      showNotice(res.error || "保存失败", "error");
+                      return;
+                    }
+                    await onReloadExtensions();
+                    recheckWithSavedConfig(entry.key);
+                    showNotice("已保存本机 CLI 插件配置。");
+                  })
+                }
+              >
+                保存修改
+              </button>
+              <button
+                type="button"
+                className="vl-mp-secondary-btn"
+                disabled={busyKeys.has("probe-cli")}
+                onClick={() =>
+                  void runAction("probe-cli", async () => {
+                    const started = latestViewRef.current;
+                    const res = await window.veloom.extensions.probeCli(
+                      cliEditCommand.trim(),
+                      readArgs(cliEditVersionArgs)
+                    );
+                    if (latestViewRef.current === started) setCliProbe(res);
+                  })
+                }
+              >
+                <Terminal size={13} />
+                <span>探测命令</span>
+              </button>
+            </div>
+            {cliProbe && (
+              <div className={`vl-detail-test-out ${cliProbe.installed ? "ok" : "err"}`}>
+                {cliProbe.installed
+                  ? `已找到：${cliProbe.cliPath}${cliProbe.version ? ` (${cliProbe.version})` : ""}`
+                  : cliProbe.error || "本机未找到该命令"}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="vl-detail-config-form">
+            <h3>{entry.manifest.cli.hint || "官方 CLI 连接器配置"}</h3>
+            <label className="vl-field">
+              <span>可执行路径 / 命令</span>
+              <div className="vl-field-inline">
+                <input
+                  type="text"
+                  value={cliEditCommand}
+                  onChange={(e) => setCliEditCommand(e.target.value)}
+                  placeholder={entry.manifest.cli.command}
+                />
+                <button
+                  type="button"
+                  className="vl-mp-primary-btn"
+                  disabled={busyKeys.has(entry.key)}
+                  onClick={() =>
+                    void runAction(entry.key, async () => {
+                      invalidateAuth(entry.key);
+                      await window.veloom.extensions.updatePluginSetting(
+                        entry.manifest!.id,
+                        "cliCommand",
+                        cliEditCommand.trim() || entry.manifest!.cli!.command
+                      );
+                      await onReloadExtensions();
+                      recheckWithSavedConfig(entry.key);
+                      showNotice(`已保存「${entry.displayName}」CLI 路径并重新探测。`);
+                    })
+                  }
+                >
+                  保存并探测
+                </button>
+              </div>
+            </label>
+            {(entry.manifest.cli.installCommand || entry.manifest.cli.loginCommand) && (
+              <div className="vl-detail-config-grid">
+                {entry.manifest.cli.installCommand && (
+                  <label className="vl-field">
+                    <span>官方安装命令</span>
+                    <input type="text" readOnly value={entry.manifest.cli.installCommand} />
+                  </label>
+                )}
+                {entry.manifest.cli.loginCommand && (
+                  <label className="vl-field">
+                    <span>官方登录 / 授权命令</span>
+                    <input type="text" readOnly value={entry.manifest.cli.loginCommand} />
+                  </label>
+                )}
+              </div>
+            )}
+            <div className="vl-detail-config-actions">
+              <button
+                type="button"
+                className="vl-mp-secondary-btn"
+                disabled={busyKeys.has("probe-cli")}
+                onClick={() =>
+                  void runAction("probe-cli", async () => {
+                    const started = latestViewRef.current;
+                    const res = await window.veloom.extensions.probeCli(
+                      cliEditCommand.trim() || entry.manifest!.cli!.command,
+                      entry.manifest!.cli!.versionArgs ?? ["--version"]
+                    );
+                    if (latestViewRef.current === started) setCliProbe(res);
+                  })
+                }
+              >
+                <Terminal size={13} />
+                <span>探测命令</span>
+              </button>
+            </div>
+            {cliProbe && (
+              <div className={`vl-detail-test-out ${cliProbe.installed ? "ok" : "err"}`}>
+                {cliProbe.installed
+                  ? `已找到：${cliProbe.cliPath}${cliProbe.version ? ` (${cliProbe.version})` : ""}`
+                  : cliProbe.error || "本机未找到该命令"}
+              </div>
+            )}
+          </div>
+        )
       )}
     </div>
   );

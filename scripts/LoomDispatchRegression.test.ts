@@ -43,16 +43,16 @@ test("DispatchRegistry executes LocalWorkspace, GenericMCP, and Declarative CLI 
     excerpt: "评审确认交付离线 .ics 文件",
   });
 
-  // Load REAL plugins/connectors/dingtalk/plugin.json to prove declarative CLI dispatch works with ZERO core hardcoding!
+  // Load REAL plugins/templates/dingtalk/plugin.json to prove declarative CLI dispatch works with ZERO core hardcoding!
   const dingtalkRaw = JSON.parse(
-    readFileSync(resolve("plugins/connectors/dingtalk/plugin.json"), "utf8")
+    readFileSync(resolve("plugins/templates/dingtalk/plugin.json"), "utf8")
   ) as PluginManifest;
   const plugins: PluginManifest[] = [
     {
       ...dingtalkRaw,
-      bundled: true,
+      bundled: false,
       enabled: true,
-      path: resolve("plugins/connectors/dingtalk/plugin.json"),
+      path: resolve("plugins/templates/dingtalk/plugin.json"),
       skillsCount: 1,
       mcpServersCount: 0,
     },

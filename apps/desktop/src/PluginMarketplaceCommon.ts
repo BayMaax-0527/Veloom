@@ -84,12 +84,21 @@ export function matchesQuery(item: MarketplacePluginItem, query: string): boolea
 }
 
 export function marketplaceMcpIdentity(spec: MarketplaceInstallSpec | McpServerConfig): string | null {
-  const kind = "kind" in spec ? spec.kind : spec.transport;
-  if ((kind === "mcp_http" || kind === "http") && "url" in spec) {
+  if ("kind" in spec) {
+    if (spec.kind === "mcp_http") {
+      const url = httpUrl(spec.url);
+      return url ? JSON.stringify(["http", url]) : null;
+    }
+    if (spec.kind === "mcp_stdio" && spec.command.trim()) {
+      return JSON.stringify(["stdio", spec.command.trim(), spec.args ?? []]);
+    }
+    return null;
+  }
+  if (spec.transport === "http") {
     const url = httpUrl(spec.url);
     return url ? JSON.stringify(["http", url]) : null;
   }
-  if ((kind === "mcp_stdio" || kind === "stdio") && "command" in spec && spec.command?.trim()) {
+  if (spec.transport === "stdio" && spec.command?.trim()) {
     return JSON.stringify(["stdio", spec.command.trim(), spec.args ?? []]);
   }
   return null;

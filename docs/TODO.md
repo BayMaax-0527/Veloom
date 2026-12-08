@@ -57,7 +57,7 @@
 
 ### P1-2：左侧栏「插件」工作台 & 统一官方市场（方案 B）
 - [x] 左侧栏新增 **「插件」** 宽屏工作台（1:1 复刻 Codex 极简骨架：左栏顶部 `插件市场` + `技能`、下方 `已安装`；右栏顶部胶囊做动态市场切换）：
-  - [x] 目录支持 Official MCP Registry、Codex、Antigravity 和自定义源。钉钉 DWS 通过内置连接器配置。
+  - [x] 目录复用统一「Veloom 插件库」（支持 Official MCP Registry、Codex、Antigravity 和自定义源），邮箱直连与日历日程随包内置启用；钉钉（`dws`）、飞书（`@larksuite/cli`）、企业微信（`@wecom/cli`）、火山引擎 CLI（`ve`）及语雀/高德/百度/腾讯地图/e签宝/支付宝商户/Gitee/AntV/CloudBase/EdgeOne/华为云 DevKit/MasterGo/MiniMax 等 19 项经核验的国内官方插件直接融入既有分类前 6 排位，支持 `cli_connector` 一键安装与旧版钉钉自动迁移。
   - [x] 右上角 `⚙` 管理市场源，`添加 ▾` 收口导入本地文件夹、添加 `marketplace.json` 源、新增 MCP 服务与登记本机 CLI。
 - [x] **跨引擎统一桥接 + 引擎作用域标注与过滤**：
   - [x] Veloom 注册的标准技能与 MCP 可跨引擎使用。仅由宿主 CLI 管理的插件标注适用引擎。

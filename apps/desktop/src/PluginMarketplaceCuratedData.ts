@@ -6,6 +6,8 @@ export type CuratedPluginSeed = Omit<
 > & {
   /** Silent alignment marker: verified official first-party service present in major official catalogs. */
   benchmarkAligned?: boolean;
+  /** Deterministic Top-6 priority inside the item's existing business category (1..6, higher ranks first). */
+  domesticPriority?: number;
 };
 
 /**

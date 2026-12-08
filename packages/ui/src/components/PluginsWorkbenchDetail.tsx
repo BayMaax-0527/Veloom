@@ -311,6 +311,14 @@ export function PluginsWorkbenchDetail({
     (market?.installSpec.kind === "mcp_http" ? market.installSpec.url : undefined) ??
     entry?.mcpServer?.command ??
     entry?.manifest?.cli?.command ??
+    (market?.installSpec.kind === "cli_connector"
+      ? market.installSpec.npmPackage
+        ? `${market.installSpec.command} (${market.installSpec.npmPackage})`
+        : market.installSpec.command
+      : undefined) ??
+    (market?.installSpec.kind === "mcp_stdio"
+      ? `${market.installSpec.command} ${market.installSpec.args.join(" ")}`
+      : undefined) ??
     installPath;
 
   return (

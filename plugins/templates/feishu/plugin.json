@@ -1,0 +1,22 @@
+{
+  "id": "veloom.connector.feishu",
+  "name": "飞书连接器（lark-cli）",
+  "version": "1.0.0",
+  "description": "接入飞书官方 CLI（@larksuite/cli · lark-cli）与 Agent Skills，在对话与工作流中安全检索与操作飞书云文档、多维表格、群消息、日历、邮件与任务。",
+  "category": "connector",
+  "defaultEnabled": false,
+  "settings": {
+    "cliCommand": "lark-cli"
+  },
+  "cli": {
+    "command": "lark-cli",
+    "versionArgs": ["--version"],
+    "hint": "飞书官方 CLI（@larksuite/cli · lark-cli）",
+    "installCommand": "npm install -g @larksuite/cli",
+    "loginCommand": "lark-cli config init && lark-cli auth login"
+  },
+  "skills": [
+    "skills/feishu-cli"
+  ],
+  "mcpServers": []
+}
