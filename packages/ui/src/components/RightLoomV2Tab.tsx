@@ -81,11 +81,14 @@ export function RightLoomV2DocTab({
     onDirtyChange(dirty);
   }, [dirty, onDirtyChange]);
 
+  const loadSeqRef = useRef(0);
   const loadDoc = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const full = await window.veloom.loom2.readDoc(projectId, docId, "full");
+      if (loadSeqRef.current !== seq) return;
       if (!full) {
         setError("未找到该脉络文档，可能已被归档或删除。");
         setDoc(null);
@@ -95,14 +98,18 @@ export function RightLoomV2DocTab({
         setBodyBuf(full.body);
       }
     } catch (err) {
+      if (loadSeqRef.current !== seq) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (loadSeqRef.current === seq) setLoading(false);
     }
   }, [projectId, docId]);
 
   useEffect(() => {
     void loadDoc();
+    return () => {
+      loadSeqRef.current += 1;
+    };
   }, [loadDoc]);
 
   useEffect(() => {

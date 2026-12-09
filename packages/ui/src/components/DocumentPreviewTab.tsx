@@ -36,7 +36,8 @@ import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { canReviewDraftFile } from "./EditorDrafts.js";
+import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 
 interface DocumentPreviewTabProps {
@@ -44,6 +45,7 @@ interface DocumentPreviewTabProps {
   entry: FileEntry;
   initialMode?: MarkdownEditorMode;
   initialLine?: number;
+  lineSeq?: number;
   location?: SearchLocation;
   active: boolean;
   fileChangedSignal?: { filePath: string; seq: number } | null;
@@ -100,6 +102,7 @@ function DocumentPreviewFile({
   entry,
   initialMode = "preview",
   initialLine,
+  lineSeq,
   location,
   active,
   fileChangedSignal,
@@ -129,6 +132,7 @@ function DocumentPreviewFile({
   const mapSelection = useRef("");
   const revisionRef = useRef("");
   const lastSelfSaveAtRef = useRef(0);
+  const reloadingRef = useRef(false);
   const toast = useFloatingToast();
 
   const isMap = isMindMapFile(entry.name);
@@ -142,8 +146,15 @@ function DocumentPreviewFile({
   const isMarkdownDoc = isTextEditable && isMarkdownExt(entry.ext);
 
   const loadSequence = useRef(0);
-  const loadContent = useCallback(async () => {
+  const loadContent = useCallback(async (discardLocalDraft = false) => {
     const sequence = ++loadSequence.current;
+    if (discardLocalDraft) {
+      // Abort any unmount-triggered auto-save and discard local draft BEFORE setting loading=true
+      reloadingRef.current = true;
+      clearEditorDraft(entry.path, isMap ? "map" : "md");
+      setDirty(false);
+      onDirtyChange?.(false);
+    }
     setLoading(true);
     setErrorText(null);
     setExternalConflict(false);
@@ -188,9 +199,12 @@ function DocumentPreviewFile({
       if (sequence !== loadSequence.current) return;
       setErrorText(err instanceof Error ? err.message : String(err));
     } finally {
-      if (sequence === loadSequence.current) setLoading(false);
+      if (sequence === loadSequence.current) {
+        reloadingRef.current = false;
+        setLoading(false);
+      }
     }
-  }, [entry.path, entry.ext, entry.relativePath, isImage, isMap, isOffice, isSheet, isTextEditable, isVideo, projectRoot]);
+  }, [entry.path, entry.ext, entry.relativePath, isImage, isMap, isOffice, isSheet, isTextEditable, isVideo, onDirtyChange, projectRoot]);
 
   useEffect(() => {
     void loadContent();
@@ -323,7 +337,25 @@ function DocumentPreviewFile({
     {onOpenCatalog && <button type="button" onClick={onOpenCatalog}><Layers size={14} />项目内容索引</button>}
     {onOpenFileTree && <button type="button" onClick={onOpenFileTree}><FolderTree size={14} />在文件树中定位</button>}
     <button type="button" onClick={() => void window.veloom.files.revealInFinder(entry.path, projectRoot)}><FolderOpen size={14} />在访达中显示</button>
-    <button type="button" onClick={() => void loadContent()}><RefreshCw size={14} />从磁盘重新读取</button>
+    <button
+      type="button"
+      onClick={() => {
+        void (async () => {
+          if (dirty) {
+            const ok = await confirmAction({
+              title: "放弃未保存修改？",
+              description: "从磁盘重新读取将覆盖当前未保存内容，确定继续吗？",
+              confirmLabel: "放弃并重新读取",
+              tone: "danger",
+            });
+            if (!ok) return;
+          }
+          await loadContent(true);
+        })();
+      }}
+    >
+      <RefreshCw size={14} />从磁盘重新读取
+    </button>
   </>;
   const mediaMeta = isImage && imageData
     ? `${imageData.mimeType.replace(/^image\//, "").toUpperCase()} · ${formatSize(imageData.size)}`
@@ -418,7 +450,7 @@ function DocumentPreviewFile({
         <div className="disk-conflict-banner">
           <span>该文件已在磁盘上被外部更新，当前有未保存改动：</span>
           <div className="disk-conflict-actions">
-            <button type="button" className="btn-primary mm-tool-btn" onClick={() => void loadContent()}>
+            <button type="button" className="btn-primary mm-tool-btn" onClick={() => void loadContent(true)}>
               加载磁盘最新
             </button>
             <button
@@ -453,15 +485,18 @@ function DocumentPreviewFile({
             inlineAiStatus={inlineAiStatus}
             onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(entry.path) : undefined}
             onResolveAiDraft={async (draftId, accept, mergedJson) => {
+              lastSelfSaveAtRef.current = Date.now();
               const res = await window.veloom.files.resolveDraft({
                 draftId,
                 status: accept ? "applied" : "rejected",
                 projectRoot,
                 nextContent: accept ? mergedJson : undefined,
-                expectedRevision: revision,
+                expectedRevision: revisionRef.current || revision,
               });
               if (!res.ok) throw new Error(res.error);
               if (accept && mergedJson && res.revision) {
+                lastSelfSaveAtRef.current = Date.now();
+                revisionRef.current = res.revision;
                 setContent(mergedJson);
                 setRevision(res.revision);
                 setExternalConflict(false);
@@ -469,8 +504,10 @@ function DocumentPreviewFile({
               await onRefreshDrafts?.();
             }}
             onSave={async (nextJson) => {
+              if (reloadingRef.current) throw new DOMException("已切换到磁盘版本", "AbortError");
               lastSelfSaveAtRef.current = Date.now();
               const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextJson, revisionRef.current || revision);
+              if (reloadingRef.current) return;
               lastSelfSaveAtRef.current = Date.now();
               revisionRef.current = saved.revision;
               setRevision(saved.revision);
@@ -540,6 +577,8 @@ function DocumentPreviewFile({
           </div>
         ) : isMarkdownDoc ? (
           <MarkdownEditor
+            initialLine={location?.kind === "line" ? location.line : initialLine}
+            lineSeq={lineSeq}
             lineLocation={location?.kind === "line" ? location : undefined}
             key={entry.path}
             value={content}
@@ -555,15 +594,20 @@ function DocumentPreviewFile({
             inlineAiStatus={inlineAiStatus}
             onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(entry.path) : undefined}
             onAcceptAiDraft={async (aiDraft, nextContent) => {
+              lastSelfSaveAtRef.current = Date.now();
               const res = await window.veloom.files.resolveDraft({
                 draftId: aiDraft.draftId,
                 status: "applied",
                 projectRoot,
                 nextContent,
-                expectedRevision: revision,
+                expectedRevision: revisionRef.current || revision,
               });
               if (!res.ok) throw new Error(res.error);
-              if (res.revision) setRevision(res.revision);
+              lastSelfSaveAtRef.current = Date.now();
+              if (res.revision) {
+                revisionRef.current = res.revision;
+                setRevision(res.revision);
+              }
               setContent(nextContent);
               setExternalConflict(false);
               await onRefreshDrafts?.();
@@ -586,8 +630,10 @@ function DocumentPreviewFile({
               }
             }}
             onSave={async (nextContent) => {
+              if (reloadingRef.current) throw new DOMException("已切换到磁盘版本", "AbortError");
               lastSelfSaveAtRef.current = Date.now();
               const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextContent, revisionRef.current || revision);
+              if (reloadingRef.current) return;
               lastSelfSaveAtRef.current = Date.now();
               revisionRef.current = saved.revision;
               setRevision(saved.revision);
@@ -626,19 +672,25 @@ function DocumentPreviewFile({
             initialMode={initialMode === "edit" || initialMode === "split" ? "edit" : "preview"}
             autoSaveScope="workbench"
             initialLine={location?.kind === "line" ? location.line : initialLine}
+            lineSeq={lineSeq}
             lineLocation={location?.kind === "line" ? location : undefined}
             fileActions={fileActions}
             aiDrafts={fileDrafts}
             onAcceptAiDraft={async (aiDraft, nextContent) => {
+              lastSelfSaveAtRef.current = Date.now();
               const res = await window.veloom.files.resolveDraft({
                 draftId: aiDraft.draftId,
                 status: "applied",
                 projectRoot,
                 nextContent,
-                expectedRevision: revision,
+                expectedRevision: revisionRef.current || revision,
               });
               if (!res.ok) throw new Error(res.error);
-              if (res.revision) setRevision(res.revision);
+              lastSelfSaveAtRef.current = Date.now();
+              if (res.revision) {
+                revisionRef.current = res.revision;
+                setRevision(res.revision);
+              }
               setContent(nextContent);
               setExternalConflict(false);
               await onRefreshDrafts?.();
@@ -661,8 +713,10 @@ function DocumentPreviewFile({
               }
             }}
             onSave={async (nextContent) => {
+              if (reloadingRef.current) throw new DOMException("已切换到磁盘版本", "AbortError");
               lastSelfSaveAtRef.current = Date.now();
               const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextContent, revisionRef.current || revision);
+              if (reloadingRef.current) return;
               lastSelfSaveAtRef.current = Date.now();
               revisionRef.current = saved.revision;
               setRevision(saved.revision);

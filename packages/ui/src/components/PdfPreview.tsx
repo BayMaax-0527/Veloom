@@ -186,7 +186,10 @@ export function PdfPreview({
   const [anchor, setAnchor] = useState<PdfAnchor | null>(null);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const canvasBoxRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const draftRectRef = useRef<PdfRegionRect | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const renderTaskRef = useRef<pdfjsLib.RenderTask | null>(null);
   const currentViewportRef = useRef<pdfjsLib.PageViewport | null>(null);
@@ -209,8 +212,15 @@ export function PdfPreview({
     pageTextCacheRef.current.clear();
     notifyAnchor(null);
 
-    const bytes = base64ToUint8Array(pdfBase64);
-    const loadingTask = pdfjsLib.getDocument({ data: bytes });
+    let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
+    try {
+      const bytes = base64ToUint8Array(pdfBase64);
+      loadingTask = pdfjsLib.getDocument({ data: bytes });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "PDF 数据解码失败");
+      setLoading(false);
+      return;
+    }
     loadingTask.promise
       .then((doc) => {
         if (cancelled) {
@@ -232,7 +242,7 @@ export function PdfPreview({
 
     return () => {
       cancelled = true;
-      void loadingTask.destroy();
+      void loadingTask?.destroy();
     };
   }, [pdfBase64]);
 
@@ -424,42 +434,22 @@ export function PdfPreview({
     }
   }, []);
 
-  function getNormalizedPointer(e: React.MouseEvent<HTMLDivElement>): { x: number; y: number } | null {
-    const bounds = e.currentTarget.getBoundingClientRect();
-    if (bounds.width <= 0 || bounds.height <= 0) return null;
+  const getNormalizedClientPointer = useCallback((clientX: number, clientY: number): { x: number; y: number } | null => {
+    const bounds = canvasBoxRef.current?.getBoundingClientRect();
+    if (!bounds || bounds.width <= 0 || bounds.height <= 0) return null;
     return {
-      x: clamp01((e.clientX - bounds.left) / bounds.width),
-      y: clamp01((e.clientY - bounds.top) / bounds.height),
+      x: clamp01((clientX - bounds.left) / bounds.width),
+      y: clamp01((clientY - bounds.top) / bounds.height),
     };
-  }
+  }, []);
 
-  function handleMouseDown(e: React.MouseEvent<HTMLDivElement>) {
-    if (e.button !== 0) return;
-    const pt = getNormalizedPointer(e);
-    if (!pt) return;
-    setDragStart(pt);
-    setDraftRect({ x: pt.x, y: pt.y, w: 0, h: 0 });
-  }
-
-  function handleMouseMove(e: React.MouseEvent<HTMLDivElement>) {
-    if (!dragStart) return;
-    const pt = getNormalizedPointer(e);
-    if (!pt) return;
-    setDraftRect({
-      x: Math.min(dragStart.x, pt.x),
-      y: Math.min(dragStart.y, pt.y),
-      w: Math.abs(pt.x - dragStart.x),
-      h: Math.abs(pt.y - dragStart.y),
-    });
-  }
-
-  async function handleMouseUp() {
-    if (!dragStart || !draftRect) {
-      setDragStart(null);
-      return;
-    }
-    const finalRect = draftRect;
+  const finalizeDragSelection = useCallback(async () => {
+    const start = dragStartRef.current;
+    const finalRect = draftRectRef.current;
+    dragStartRef.current = null;
+    draftRectRef.current = null;
     setDragStart(null);
+    if (!start || !finalRect) return;
     if (finalRect.w < 0.02 || finalRect.h < 0.02) {
       setDraftRect(null);
       return;
@@ -472,6 +462,44 @@ export function PdfPreview({
     };
     setAnchor(nextAnchor);
     onAnchorChange(nextAnchor);
+  }, [extractTextInRegion, onAnchorChange, pageNumber]);
+
+  useEffect(() => {
+    if (!dragStart) return;
+    const onWindowMove = (ev: MouseEvent) => {
+      const start = dragStartRef.current;
+      if (!start) return;
+      const pt = getNormalizedClientPointer(ev.clientX, ev.clientY);
+      if (!pt) return;
+      const nextRect: PdfRegionRect = {
+        x: Math.min(start.x, pt.x),
+        y: Math.min(start.y, pt.y),
+        w: Math.abs(pt.x - start.x),
+        h: Math.abs(pt.y - start.y),
+      };
+      draftRectRef.current = nextRect;
+      setDraftRect(nextRect);
+    };
+    const onWindowUp = () => {
+      void finalizeDragSelection();
+    };
+    window.addEventListener("mousemove", onWindowMove);
+    window.addEventListener("mouseup", onWindowUp);
+    return () => {
+      window.removeEventListener("mousemove", onWindowMove);
+      window.removeEventListener("mouseup", onWindowUp);
+    };
+  }, [dragStart, finalizeDragSelection, getNormalizedClientPointer]);
+
+  function handleMouseDown(e: React.MouseEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    const pt = getNormalizedClientPointer(e.clientX, e.clientY);
+    if (!pt) return;
+    const startRect: PdfRegionRect = { x: pt.x, y: pt.y, w: 0, h: 0 };
+    dragStartRef.current = pt;
+    draftRectRef.current = startRect;
+    setDragStart(pt);
+    setDraftRect(startRect);
   }
 
   async function handleAnchorFullPage() {
@@ -755,10 +783,9 @@ export function PdfPreview({
           </div>
         ) : (
           <div
+            ref={canvasBoxRef}
             className="pdf-canvas-box"
             onMouseDown={handleMouseDown}
-            onMouseMove={handleMouseMove}
-            onMouseUp={() => void handleMouseUp()}
           >
             <canvas ref={canvasRef} className="pdf-canvas" />
             {pageHighlightRects.map((item) => (

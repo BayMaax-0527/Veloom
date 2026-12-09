@@ -25,6 +25,8 @@ export function AppModalsHost({ app }: { app: AppState }) {
     activeSession,
     activeSessionId,
     setActiveSessionId,
+    setSearchQuery,
+    isStreaming,
     pendingJumpSessionIdRef,
     draftLoomRef,
     currentProviderId,
@@ -98,8 +100,15 @@ export function AppModalsHost({ app }: { app: AppState }) {
         group: "快捷动作",
         badge: loomRefOn ? "已开启" : "已关闭",
         onRun: () => {
-          void actions.handleToggleLoomReference();
-          pushFloatingToast(loomRefOn ? "已关闭当前会话脉络引用" : "已开启当前会话脉络引用");
+          if (isStreaming) {
+            pushFloatingToast("当前对话正在运行中，请等待回复完成后再切换脉络引用");
+            return;
+          }
+          void actions.handleToggleLoomReference().then((ok) => {
+            if (ok && !activeSessionId) {
+              pushFloatingToast(loomRefOn ? "已关闭当前会话脉络引用" : "已开启当前会话脉络引用");
+            }
+          });
         },
       },
       {
@@ -110,6 +119,10 @@ export function AppModalsHost({ app }: { app: AppState }) {
         icon: "loom-refresh",
         group: "快捷动作",
         onRun: () => {
+          if (loom.loom2RunningCycle) {
+            pushFloatingToast("脉络与待办更新已在后台运行中…");
+            return;
+          }
           void loom.handleRunLoom2FastCycle();
           pushFloatingToast("正在检查更新脉络与待办…");
         },
@@ -151,6 +164,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         icon: "project",
         group: "切换空间",
         onRun: () => {
+          setSearchQuery("");
           setActiveProjectId(p.id);
           pushFloatingToast(`已切换到空间「${p.name}」`);
         },
@@ -167,8 +181,13 @@ export function AppModalsHost({ app }: { app: AppState }) {
         icon: "engine",
         group: "切换引擎",
         onRun: () => {
-          void actions.handleSelectProvider(p.id);
-          pushFloatingToast(`已切换 AI 引擎为 ${p.label}`);
+          if (isStreaming) {
+            pushFloatingToast("当前对话正在运行中，请等待回复完成后再切换 AI 引擎");
+            return;
+          }
+          void actions.handleSelectProvider(p.id).then((ok) => {
+            if (ok) pushFloatingToast(`已切换 AI 引擎为 ${p.label}`);
+          });
         },
       }));
 
@@ -176,7 +195,9 @@ export function AppModalsHost({ app }: { app: AppState }) {
   }, [
     actions,
     activeProjectId,
+    activeSessionId,
     currentProviderId,
+    isStreaming,
     loom,
     loomRefOn,
     nav.openPluginHome,
@@ -185,6 +206,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
     projects,
     providers,
     setActiveProjectId,
+    setSearchQuery,
     setSettingsOpen,
     setSettingsSection,
   ]);
@@ -203,8 +225,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         action: {
           label: "查看",
           onClick: () => {
-            loom.setTodoFilter("all");
-            loom.setSelectedTodoActionId(created.actionId);
+            loom.focusTodoAction(created.actionId);
             nav.setNavTab("todo");
           },
         },
@@ -232,6 +253,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
 
   function handleOpenRecentItem(rec: RecentPaletteRecord) {
     if (rec.kind === "session") {
+      setSearchQuery("");
       if (rec.projectId && rec.projectId !== activeProjectId) {
         pendingJumpSessionIdRef.current = rec.targetId;
         setActiveProjectId(rec.projectId);
@@ -242,12 +264,11 @@ export function AppModalsHost({ app }: { app: AppState }) {
       return;
     }
     if (rec.kind === "file") {
-      nav.openSpaceFile(rec.targetId);
+      nav.openSpaceFileInProject(rec.targetId, rec.projectId);
       return;
     }
     if (rec.kind === "todo") {
-      loom.setTodoFilter("all");
-      loom.setSelectedTodoActionId(rec.targetId);
+      loom.focusTodoAction(rec.targetId);
       nav.setNavTab("todo");
       return;
     }

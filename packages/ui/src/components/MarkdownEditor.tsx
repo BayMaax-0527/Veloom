@@ -61,6 +61,8 @@ interface Props {
   backLabel?: string;
   initialMode?: MarkdownEditorMode;
   autoSaveScope?: AutoSaveScope;
+  initialLine?: number;
+  lineSeq?: number;
   lineLocation?: Extract<SearchLocation, { kind: "line" }>;
   placeholder?: string;
   onSave: (nextContent: string) => Promise<void>;
@@ -102,6 +104,8 @@ function MarkdownEditorDocument({
   backLabel = "返回文件列表",
   initialMode = "preview",
   autoSaveScope,
+  initialLine,
+  lineSeq,
   lineLocation,
   placeholder = "开始编写 Markdown 内容…",
   onSave,
@@ -437,20 +441,26 @@ function MarkdownEditorDocument({
     flashToast,
   });
 
-  const handledLine = useRef<typeof lineLocation>(undefined);
+  const handledLineKey = useRef<string | null>(null);
   useEffect(() => {
-    if (!lineLocation || handledLine.current === lineLocation || recoveryPending) return;
-    handledLine.current = lineLocation;
+    const effective =
+      lineLocation ??
+      (initialLine && initialLine >= 1 ? { kind: "line" as const, line: initialLine, column: 1, length: 0 } : undefined);
+    if (!effective || recoveryPending) return;
+    const key = `${effective.line}:${effective.column}:${effective.length ?? 0}:${lineSeq ?? 0}`;
+    if (handledLineKey.current === key) return;
+    handledLineKey.current = key;
+    const text = currentDraft.current;
     let start = 0;
-    for (let line = 1; line < lineLocation.line; line++) {
-      const newline = draft.indexOf("\n", start);
+    for (let line = 1; line < effective.line; line++) {
+      const newline = text.indexOf("\n", start);
       if (newline < 0) return;
       start = newline + 1;
     }
-    start += lineLocation.column - 1;
+    start += Math.max(0, effective.column - 1);
     if (mode === "rich") setMode("edit");
-    sourceOps.jumpToOffset(start, lineLocation.length);
-  }, [lineLocation, draft, mode, recoveryPending, sourceOps]);
+    sourceOps.jumpToOffset(start, effective.length);
+  }, [lineLocation, initialLine, lineSeq, draft, mode, recoveryPending, sourceOps]);
 
   function handleInsertPickedAttachments(items: PickedAttachmentItem[]) {
     if (items.length === 0) return;
@@ -609,12 +619,19 @@ function MarkdownEditorDocument({
           hideAiBanner={Boolean(effectiveAiStatus)}
           onAcceptAiDraft={async (aiDraft) => {
             try {
-              const nextContent = applyTextReplacement(draft, aiDraft.originalText, aiDraft.replacement);
+              const latestText = currentDraft.current;
+              const nextContent = applyTextReplacement(latestText, aiDraft.originalText, aiDraft.replacement);
               if (onAcceptAiDraft) await onAcceptAiDraft(aiDraft, nextContent);
-              commitChange(nextContent, true);
+              source.current = nextContent;
+              currentDraft.current = nextContent;
+              recovery.forget(nextContent);
+              setPast((p) => [...p.slice(-59), latestText]);
+              setFuture([]);
+              setDraft(nextContent);
               flashToast("已采纳 AI 修订并写回文件");
             } catch (error) {
               flashToast(error instanceof Error ? error.message : String(error));
+              throw error;
             }
           }}
           onRejectAiDraft={async (draftId) => {

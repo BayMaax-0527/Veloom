@@ -274,16 +274,19 @@ export function SpaceView({
     if (!active || !projectRoot || !directoryRequest || handledDirectory.current === directoryRequest.seq) return;
     handledDirectory.current = directoryRequest.seq;
     const { relativePath } = directoryRequest;
-    if (relativePath.startsWith("/") || relativePath.split("/").includes("..")) return;
-    const target = relativePath ? `${projectRoot.replace(/\/$/, "")}/${relativePath}` : projectRoot;
+    if (relativePath.startsWith("/") || relativePath.split("/").includes("..")) {
+      onNavigationCancelled?.();
+      return;
+    }
+    const target = relativePath ? `${projectRoot.replace(/\/+$/, "")}/${relativePath}` : projectRoot;
     let cancelled = false;
     void returnToDirectory(category === "all" ? target : undefined).then((ok) => {
       if (cancelled) return;
       if (ok) {
         previousCategory.current = category;
-      } else if (openFile) {
+      } else {
         onNavigationCancelled?.();
-        onLocationChange?.(openFile.relativePath, false);
+        if (openFile) onLocationChange?.(openFile.relativePath, false);
       }
     });
     return () => {
@@ -502,8 +505,9 @@ export function SpaceView({
     }
     if (!active || !projectRoot || handledFileRequest.current === requestedFilePath) return;
     handledFileRequest.current = requestedFilePath;
-    const prefix = `${projectRoot.replace(/\/$/, "")}/`;
+    const prefix = `${projectRoot.replace(/\/+$/, "")}/`;
     if (!requestedFilePath.startsWith(prefix)) {
+      onNavigationCancelled?.();
       onConsumeRequestedFile?.();
       return;
     }
@@ -519,7 +523,11 @@ export function SpaceView({
       ext: dot >= 0 ? name.slice(dot).toLowerCase() : "",
     }).then((result) => {
       if (handledFileRequest.current !== requestedFilePath) return;
-      if (result === true) previousCategory.current = category;
+      if (result === true) {
+        previousCategory.current = category;
+      } else {
+        onNavigationCancelled?.();
+      }
       onConsumeRequestedFile?.();
     });
   }, [

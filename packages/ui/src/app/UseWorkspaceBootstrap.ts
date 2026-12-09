@@ -136,7 +136,16 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
       setSelectedScheduleTaskId(null);
       return;
     }
-    void window.veloom.schedules.list(activeProjectId).then(setScheduleTasks);
+    let cancelled = false;
+    void window.veloom.schedules
+      .list(activeProjectId)
+      .then((list) => {
+        if (!cancelled) setScheduleTasks(list);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [activeProjectId]);
 
   // Pending canvas drafts for active project
@@ -185,14 +194,19 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
   }, [currentProviderId, activeSessionId, activeProjectId, providers]);
 
   // Sessions & conversation organization for active project
+  const prevSessionsProjectRef = useRef<string | null>(null);
   useEffect(() => {
     if (!activeProjectId) {
+      prevSessionsProjectRef.current = null;
       setSessions([]);
       setOrganization(DEFAULT_ORG);
       setActiveSessionId(null);
       setMessages([]);
       return;
     }
+    const projectChanged = prevSessionsProjectRef.current !== activeProjectId;
+    prevSessionsProjectRef.current = activeProjectId;
+    const filteringByQuery = Boolean(searchQuery.trim());
     let cancelled = false;
     void (async () => {
       const [list, org] = await Promise.all([
@@ -210,6 +224,8 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
         const persistedSessionId = loadPersistedWorkspace().lastSessionByProject?.[activeProjectId];
         setActiveSessionId((cur) => {
           if (cur && list.some((s) => s.id === cur)) return cur;
+          // Do not kick the user out of an open chat session just because sidebar search filtered the list
+          if (!projectChanged && filteringByQuery && cur) return cur;
           if (persistedSessionId && list.some((s) => s.id === persistedSessionId)) return persistedSessionId;
           return list[0]?.id ?? null;
         });

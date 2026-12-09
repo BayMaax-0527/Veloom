@@ -14,7 +14,7 @@ import type { LoomDocCategoryFilter } from "../components/LoomSidebarV2.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
 import type { MarkdownEditorMode } from "../components/MarkdownEditor.js";
 import type { TodoDomainFilter, TodoFilterTab, TodoSidebarCategory } from "../components/TodoReviewHubView.js";
-import { computeTodoCategoryCounts, isOpenStatus } from "../components/TodoReviewHubHelpers.js";
+import { computeTodoCategoryCounts, isActionSnoozed, isOpenStatus } from "../components/TodoReviewHubHelpers.js";
 import { LOOM_OVERVIEW_PATH, type AppNavTab } from "./AppTypes.js";
 
 export interface UseLoomStateParams {
@@ -48,6 +48,8 @@ export function useLoomState(params: UseLoomStateParams) {
   // M7 Single-Space Loom & Foreground Todo Review Hub State
   const [loom2Snapshot, setLoom2Snapshot] = useState<LoomWorkspaceSnapshot | null>(null);
   const [loom2Actions, setLoom2Actions] = useState<LoomActionItem[]>([]);
+  const loom2ActionsRef = useRef(loom2Actions);
+  loom2ActionsRef.current = loom2Actions;
   const [todoNowMs, setTodoNowMs] = useState(Date.now);
   const latestLoomRequest = useRef(0);
   const [loom2Loading, setLoom2Loading] = useState(false);
@@ -214,6 +216,26 @@ export function useLoomState(params: UseLoomStateParams) {
     [loom2Actions, selectedTodoActionId]
   );
 
+  const focusTodoAction = useCallback((actionId: string) => {
+    const target = loom2ActionsRef.current.find((a) => a.actionId === actionId);
+    if (!target) {
+      setTodoCategory("open");
+    } else if (!isOpenStatus(target.status)) {
+      setTodoCategory("closed");
+    } else if (isActionSnoozed(target, Date.now())) {
+      setTodoCategory("snoozed");
+    } else {
+      setTodoCategory((prev) => {
+        if (prev === "closed" || prev === "snoozed") return "open";
+        if (prev === "work" && target.domainScope === "personal") return "open";
+        if (prev === "personal" && target.domainScope !== "personal") return "open";
+        return prev;
+      });
+    }
+    setTodoSearchQuery("");
+    setSelectedTodoActionId(actionId);
+  }, []);
+
   useEffect(() => {
     let timer: number | undefined;
     const updateClock = () => {
@@ -306,7 +328,6 @@ export function useLoomState(params: UseLoomStateParams) {
   }, [loomEnabled, loomRegistry.activeLoomId, loadLoomData]);
 
   const confirmDiscardLoomDirty = useCallback(async (): Promise<boolean> => {
-    if (!loomDirtyRef.current) return true;
     if (!(await flushAllAutoSaves("loom"))) return false;
     loomDirtyRef.current = false;
     return true;
@@ -344,7 +365,7 @@ export function useLoomState(params: UseLoomStateParams) {
   const handleRebuildLoomIndex = useCallback(async () => {
     const selection = loomSelection.current;
     if (!selection) return false;
-    if (selection.file === "INDEX.md" && loomDirtyRef.current) {
+    if (selection.file === "INDEX.md") {
       if (!(await flushAllAutoSaves("loom"))) return false;
       loomDirtyRef.current = false;
     }
@@ -356,10 +377,8 @@ export function useLoomState(params: UseLoomStateParams) {
   }, [loomEditorMode, openLoomFile]);
 
   const handlePickLoomDir = useCallback(async () => {
-    if (loomDirtyRef.current) {
-      if (!(await flushAllAutoSaves("loom"))) return false;
-      loomDirtyRef.current = false;
-    }
+    if (!(await flushAllAutoSaves("loom"))) return false;
+    loomDirtyRef.current = false;
     const request = ++loomProfileRequest.current;
     const loomId = activeLoomProfile?.id;
     const res = await window.veloom.loom.pickDir(loomId);
@@ -447,6 +466,7 @@ export function useLoomState(params: UseLoomStateParams) {
     setTodoCreateSignal,
     selectedTodoActionId,
     setSelectedTodoActionId,
+    focusTodoAction,
     selectedTodoAction,
     pendingTodoCount,
     todoNowMs,

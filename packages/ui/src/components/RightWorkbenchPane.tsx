@@ -11,6 +11,7 @@ import type {
 } from "../../../shared/src/Types.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
+import { clearEditorDraft } from "./EditorDrafts.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { FloatingToastViewport, ToastScopeProvider, pushFloatingToast } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
@@ -116,6 +117,10 @@ export function RightWorkbenchPane({
       ) ?? [createGuideTab()]
   );
   const [activeTabId, setActiveTabId] = useState(() => initialState?.activeTabId ?? tabs[0]?.id ?? "");
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const activeTabIdRef = useRef(activeTabId);
+  activeTabIdRef.current = activeTabId;
   React.useLayoutEffect(() => {
     onTabsChange({ tabs, activeTabId });
   }, [tabs, activeTabId, onTabsChange]);
@@ -383,7 +388,7 @@ export function RightWorkbenchPane({
   }
 
   async function closeTab(tabId: string) {
-    const target = tabs.find((t) => t.id === tabId);
+    const target = tabsRef.current.find((t) => t.id === tabId);
     if (!target) return;
     if (
       (target.kind === "preview" || target.kind === "loom_note" || target.kind === "loom2_doc") &&
@@ -400,9 +405,11 @@ export function RightWorkbenchPane({
       }
     }
 
-    const idx = tabs.findIndex((t) => t.id === tabId);
-    const next = tabs.filter((t) => t.id !== tabId);
-    setTabs(next);
+    const snapshot = tabsRef.current;
+    const idx = snapshot.findIndex((t) => t.id === tabId);
+    if (idx < 0) return;
+    const next = snapshot.filter((t) => t.id !== tabId);
+    setTabs((prev) => prev.filter((t) => t.id !== tabId));
 
     if (next.length === 0) {
       setActiveTabId("");
@@ -410,7 +417,7 @@ export function RightWorkbenchPane({
       return;
     }
 
-    if (activeTabId === tabId) {
+    if (activeTabIdRef.current === tabId) {
       const fallback = next[Math.max(0, idx - 1)] ?? next[0];
       setActiveTabId(fallback.id);
     }
@@ -419,52 +426,73 @@ export function RightWorkbenchPane({
   const handleFileRenamed = useCallback(
     (oldPath: string, newPath: string, isDirectory: boolean) => {
       if (!projectRoot) return;
-      const prefix = `${oldPath}/`;
+      const prefix = `${oldPath.replace(/\/+$/, "")}/`;
+      let nextActiveId: string | null = null;
+      const currentActive = activeTabIdRef.current;
+      for (const t of tabsRef.current) {
+        if (t.kind !== "preview") continue;
+        if (!isDirectory && t.entry.path === oldPath) {
+          clearEditorDraft(t.entry.path, "md");
+          clearEditorDraft(t.entry.path, "map");
+          if (currentActive === t.id) nextActiveId = `preview:${newPath}`;
+        } else if (isDirectory && t.entry.path.startsWith(prefix)) {
+          clearEditorDraft(t.entry.path, "md");
+          clearEditorDraft(t.entry.path, "map");
+          const updatedPath = `${newPath.replace(/\/+$/, "")}/${t.entry.path.slice(prefix.length)}`;
+          if (currentActive === t.id) nextActiveId = `preview:${updatedPath}`;
+        }
+      }
       setTabs((prev) =>
         prev.map((t) => {
           if (t.kind !== "preview") return t;
           if (!isDirectory && t.entry.path === oldPath) {
             const nextEntry = buildFileEntryFromPath(newPath, projectRoot);
-            const nextId = `preview:${newPath}`;
-            if (activeTabId === t.id) setActiveTabId(nextId);
-            return { ...t, id: nextId, title: nextEntry.name, entry: nextEntry };
+            return { ...t, id: `preview:${newPath}`, title: nextEntry.name, entry: nextEntry, dirty: false };
           }
           if (isDirectory && t.entry.path.startsWith(prefix)) {
-            const updatedPath = `${newPath}/${t.entry.path.slice(prefix.length)}`;
+            const updatedPath = `${newPath.replace(/\/+$/, "")}/${t.entry.path.slice(prefix.length)}`;
             const nextEntry = buildFileEntryFromPath(updatedPath, projectRoot);
-            const nextId = `preview:${updatedPath}`;
-            if (activeTabId === t.id) setActiveTabId(nextId);
-            return { ...t, id: nextId, title: nextEntry.name, entry: nextEntry };
+            return { ...t, id: `preview:${updatedPath}`, title: nextEntry.name, entry: nextEntry, dirty: false };
           }
           return t;
         })
       );
+      if (nextActiveId) setActiveTabId(nextActiveId);
     },
-    [projectRoot, activeTabId]
+    [projectRoot]
   );
 
   const handleFileDeleted = useCallback(
     (targetPath: string, isDirectory: boolean) => {
-      const prefix = `${targetPath}/`;
+      const prefix = `${targetPath.replace(/\/+$/, "")}/`;
+      const matchesDeleted = (t: RightTabItem) => {
+        if (t.kind !== "preview") return false;
+        return !isDirectory ? t.entry.path === targetPath : t.entry.path.startsWith(prefix);
+      };
+      const snapshot = tabsRef.current;
+      const remaining = snapshot.filter((t) => !matchesDeleted(t));
+      if (remaining.length === snapshot.length) return;
+      for (const t of snapshot) {
+        if (t.kind === "preview" && matchesDeleted(t)) {
+          clearEditorDraft(t.entry.path, "md");
+          clearEditorDraft(t.entry.path, "map");
+        }
+      }
+      if (remaining.length === 0) {
+        const g = createGuideTab();
+        setTabs([g]);
+        setActiveTabId(g.id);
+        return;
+      }
       setTabs((prev) => {
-        const next = prev.filter((t) => {
-          if (t.kind !== "preview") return true;
-          if (!isDirectory) return t.entry.path !== targetPath;
-          return !t.entry.path.startsWith(prefix);
-        });
-        if (next.length === prev.length) return prev;
-        if (next.length === 0) {
-          const g = createGuideTab();
-          setActiveTabId(g.id);
-          return [g];
-        }
-        if (!next.some((t) => t.id === activeTabId)) {
-          setActiveTabId(next[0].id);
-        }
-        return next;
+        const filtered = prev.filter((t) => !matchesDeleted(t));
+        return filtered.length > 0 ? filtered : [createGuideTab()];
       });
+      if (!remaining.some((t) => t.id === activeTabIdRef.current)) {
+        setActiveTabId(remaining[0].id);
+      }
     },
-    [activeTabId]
+    []
   );
 
   const handleUpdateTabTitle = useCallback((tabId: string, nextTitle: string) => {

@@ -210,6 +210,13 @@ export function RightBrowserTab({
     return () => document.removeEventListener("mousedown", onDown);
   }, [openPopover]);
 
+  const onTitleChangeRef = useRef(onTitleChange);
+  onTitleChangeRef.current = onTitleChange;
+  const onUrlChangeRef = useRef(onUrlChange);
+  onUrlChangeRef.current = onUrlChange;
+  const pageTitleRef = useRef(pageTitle);
+  pageTitleRef.current = pageTitle;
+
   useEffect(() => {
     const wv = webviewRef.current;
     if (!wv || !committedUrl) return;
@@ -244,7 +251,7 @@ export function RightBrowserTab({
       const title = (ev as unknown as { title?: string }).title?.trim() || "";
       if (title) {
         setPageTitle(title);
-        onTitleChange?.(title);
+        onTitleChangeRef.current?.(title);
         try {
           const curUrl = wv.getURL();
           if (curUrl && curUrl !== "about:blank") {
@@ -259,8 +266,14 @@ export function RightBrowserTab({
       const url = (ev as unknown as { url?: string }).url || "";
       if (url && url !== "about:blank") {
         setAddressInput(url);
-        onUrlChange?.(url);
-        recordHistoryVisit(url, pageTitle);
+        onUrlChangeRef.current?.(url);
+        let title = pageTitleRef.current;
+        try {
+          title = wv.getTitle() || "";
+        } catch {
+          title = "";
+        }
+        recordHistoryVisit(url, title || undefined);
       }
       syncHistory();
     };
@@ -286,7 +299,7 @@ export function RightBrowserTab({
       wv.removeEventListener("did-navigate-in-page", handleNavigate);
       wv.removeEventListener("did-fail-load", handleFailLoad);
     };
-  }, [committedUrl, onTitleChange, onUrlChange]);
+  }, [committedUrl]);
 
   const currentCanonicalUrl = addressInput || committedUrl;
   const isBookmarked = useMemo(

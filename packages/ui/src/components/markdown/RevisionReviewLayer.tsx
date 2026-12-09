@@ -561,7 +561,13 @@ export function RevisionReviewLayer({
                 type="button"
                 className="btn-ghost mm-tool-btn"
                 onClick={async () => {
-                  for (const d of aiDrafts) await onRejectAiDraft(d.draftId);
+                  for (const d of [...aiDrafts]) {
+                    try {
+                      await onRejectAiDraft(d.draftId);
+                    } catch {
+                      break;
+                    }
+                  }
                 }}
               >
                 <X size={11} />
@@ -573,7 +579,13 @@ export function RevisionReviewLayer({
                 type="button"
                 className="btn-primary mm-tool-btn"
                 onClick={async () => {
-                  for (const d of aiDrafts) await onAcceptAiDraft(d);
+                  for (const d of [...aiDrafts]) {
+                    try {
+                      await onAcceptAiDraft(d);
+                    } catch {
+                      break;
+                    }
+                  }
                 }}
               >
                 <CheckCheck size={12} />

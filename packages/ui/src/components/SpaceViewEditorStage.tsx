@@ -145,9 +145,10 @@ export function SpaceViewEditorStage({
 
   async function reloadDiskVersion() {
     reloading.current = true;
-    if (await onReloadFromDisk()) {
-      clearEditorDraft(openFile.path, kind === "mindmap" ? "map" : "md");
-    } else {
+    clearEditorDraft(openFile.path, kind === "mindmap" ? "map" : "md");
+    try {
+      await onReloadFromDisk();
+    } finally {
       reloading.current = false;
     }
   }
@@ -365,10 +366,11 @@ export function SpaceViewEditorStage({
                 status: accept ? "applied" : "rejected",
                 projectRoot: project.path,
                 nextContent: accept ? mergedJson : undefined,
-                expectedRevision: revision,
+                expectedRevision: revisionRef.current || revision,
               });
               if (!res.ok) throw new Error(res.error);
               if (accept && mergedJson && res.revision) {
+                revisionRef.current = res.revision;
                 onUpdateSavedContent(mergedJson, res.revision, "已采纳 AI 思维导图修订并保存");
               }
               await onRefreshDrafts?.();
@@ -469,9 +471,10 @@ export function SpaceViewEditorStage({
                 status: "applied",
                 projectRoot: project.path,
                 nextContent,
-                expectedRevision: revision,
+                expectedRevision: revisionRef.current || revision,
               });
               if (!res.ok) throw new Error(res.error);
+              if (res.revision) revisionRef.current = res.revision;
               onUpdateSavedContent(nextContent, res.revision, "已采纳 AI 修订并写回文件");
               await onRefreshDrafts?.();
             }}
@@ -538,9 +541,10 @@ export function SpaceViewEditorStage({
                 status: "applied",
                 projectRoot: project.path,
                 nextContent,
-                expectedRevision: revision,
+                expectedRevision: revisionRef.current || revision,
               });
               if (!res.ok) throw new Error(res.error);
+              if (res.revision) revisionRef.current = res.revision;
               onUpdateSavedContent(nextContent, res.revision, "已采纳 AI 代码修订并写回文件");
               await onRefreshDrafts?.();
             }}

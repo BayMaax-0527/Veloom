@@ -130,10 +130,14 @@ export function LoomWorkbenchV2DocDetail({
   const [renameBusy, setRenameBusy] = useState(false);
 
   const rewriteInputRef = useRef<HTMLInputElement | null>(null);
+  const activeDocIdRef = useRef(activeDoc.index.docId);
+  activeDocIdRef.current = activeDoc.index.docId;
+  const rewriteSeqRef = useRef(0);
   const docFileKey = `loom://${activeDoc.index.docId}`;
 
   // Reset per-doc transient rewrite/rename state when switching documents
   useEffect(() => {
+    rewriteSeqRef.current += 1;
     setLiveBody(activeDoc.body);
     setTitleInput(activeDoc.index.title);
     setRenamingTitle(false);
@@ -176,20 +180,25 @@ export function LoomWorkbenchV2DocDetail({
   const executeAiRewrite = useCallback(
     async (params: RewriteInput) => {
       if (rewriteBusy) return;
+      const targetDocId = activeDoc.index.docId;
+      const targetFileKey = docFileKey;
+      const targetBody = liveBody;
+      const seq = ++rewriteSeqRef.current;
       setRewriteBusy(true);
       setRewriteError(null);
       const statusLabel = params.mode === "full" ? "AI 正在整理重写整篇文档…" : "AI 正在改写所选片段…";
       setInlineAiStatus({ phase: "running", count: 0, label: statusLabel });
       try {
         const res = await window.veloom.loom2.rewriteDoc({
-          docId: activeDoc.index.docId,
+          docId: targetDocId,
           mode: params.mode,
-          currentContent: liveBody,
+          currentContent: targetBody,
           selectedText: params.selectedText,
           selectionStart: params.selectionStart,
           instruction: params.instruction,
           previousReplacement: params.previousReplacement,
         });
+        if (rewriteSeqRef.current !== seq || activeDocIdRef.current !== targetDocId) return;
         if (!res.ok || !res.replacement || (params.mode === "selection" && (!res.originalText || res.matchedScope === "full"))) {
           setRewriteError(res.error || "AI 改写未返回有效内容，请重试。");
           setInlineAiStatus(null);
@@ -197,28 +206,31 @@ export function LoomWorkbenchV2DocDetail({
         }
         const revisionTarget =
           params.mode === "selection"
-            ? makeLoomRevisionTarget(liveBody, res.originalText ?? liveBody, res.replacement, params.selectionStart)
-            : { originalText: liveBody, replacement: res.replacement };
+            ? makeLoomRevisionTarget(targetBody, res.originalText ?? targetBody, res.replacement, params.selectionStart)
+            : { originalText: targetBody, replacement: res.replacement };
         const draftRecord: CanvasDraftRecord = {
           draftId: `loom-rewrite-${Date.now()}`,
-          targetId: activeDoc.index.docId,
-          filePath: docFileKey,
+          targetId: targetDocId,
+          filePath: targetFileKey,
           kind: "text",
           ...revisionTarget,
           rationale: res.rationale || "已完成脉络文档 AI 整理",
           status: "pending",
           createdAt: new Date().toISOString(),
         };
-        lastRewrite.current = { input: params, replacement: res.replacement, body: liveBody };
+        lastRewrite.current = { input: params, replacement: res.replacement, body: targetBody };
         setAiDrafts([draftRecord]);
         setInlineAiStatus(null);
         setRewriteBarOpen(false);
         setRewriteInstruction("");
       } catch (err) {
+        if (rewriteSeqRef.current !== seq || activeDocIdRef.current !== targetDocId) return;
         setRewriteError(err instanceof Error ? err.message : String(err));
         setInlineAiStatus(null);
       } finally {
-        setRewriteBusy(false);
+        if (rewriteSeqRef.current === seq && activeDocIdRef.current === targetDocId) {
+          setRewriteBusy(false);
+        }
       }
     },
     [activeDoc.index.docId, docFileKey, liveBody, rewriteBusy]

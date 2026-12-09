@@ -29,6 +29,7 @@ import {
 import { createDefaultMindMap } from "../../../shared/src/Mindmap.js";
 import type { FileEntry, PromptAttachment } from "../../../shared/src/Types.js";
 import { confirmAction } from "./ConfirmDialog.js";
+import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { FileActionMenu, FileMenuButton, type FileMenuAnchor, type FileMenuItem } from "./FileActionMenu.js";
 import { useFloatingToast } from "./FloatingToast.js";
 
@@ -408,6 +409,11 @@ export function WorkspaceFileTree({
     setRenamingEntry(null);
     if (!trimmed || trimmed === target.name) return;
     try {
+      const flushed = await flushAllAutoSaves("workbench");
+      if (!flushed) {
+        showToast("有未保存的编辑未能落盘，请先保存后再重命名");
+        return;
+      }
       const res = await window.veloom.files.renameItem(target.path, trimmed, projectRoot);
       if (res.ok) {
         setSearchRevision((value) => value + 1);

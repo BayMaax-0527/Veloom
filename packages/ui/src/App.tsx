@@ -136,8 +136,7 @@ export function App() {
       }
       if (payload.tab === "todo") {
         if (payload.actionId) {
-          loom.setTodoCategory("open");
-          loom.setSelectedTodoActionId(payload.actionId);
+          loom.focusTodoAction(payload.actionId);
         }
         nav.setNavTab("todo");
       } else if (payload.tab === "loom") {
@@ -160,8 +159,7 @@ export function App() {
   }, [
     activeProjectId,
     loom.handleRunLoom2FastCycle,
-    loom.setSelectedTodoActionId,
-    loom.setTodoCategory,
+    loom.focusTodoAction,
     nav.setNavTab,
     pendingJumpSessionIdRef,
     setActiveProjectId,
@@ -645,20 +643,7 @@ export function App() {
                 loom.setLoomHighlightedAnchorId(anchorId ?? null);
               }}
               onOpenTodoAction={(actionId) => {
-                const target = loom.loom2Actions.find((a) => a.actionId === actionId);
-                if (
-                  target &&
-                  target.status !== "pending" &&
-                  target.status !== "draft_saved" &&
-                  target.status !== "plan_saved" &&
-                  target.status !== "executing" &&
-                  target.status !== "awaiting_review" &&
-                  target.status !== "unknown" &&
-                  target.status !== "issued"
-                ) {
-                  loom.setTodoFilter("all");
-                }
-                loom.setSelectedTodoActionId(actionId);
+                loom.focusTodoAction(actionId);
                 nav.setNavTab("todo");
               }}
               onRefreshAll={async () => {

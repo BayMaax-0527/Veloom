@@ -365,6 +365,7 @@ export function RightWorkbenchTabBody({
                 entry={tab.entry}
                 initialMode={tab.initialMode}
                 initialLine={tab.targetLine}
+                lineSeq={tab.lineSeq}
                 location={tab.location}
                 active={visible && activeTabId === tab.id}
                 fileChangedSignal={fileChangedSignal}

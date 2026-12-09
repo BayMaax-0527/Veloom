@@ -14,9 +14,12 @@ import type {
 import type { ChatTurnRailItem } from "../components/ChatTurnNavigator.js";
 import type { PaletteAction } from "../components/CommandPalette.js";
 import type { DocumentAiStatus } from "../components/DocumentAiStatusCapsule.js";
+import type { LoomDocCategoryFilter } from "../components/LoomSidebarV2.js";
+import type { LoomSubView } from "../components/LoomWorkbenchV2View.js";
 import type { PluginsNavView } from "../components/PluginsSidebar.js";
 import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
+import type { TodoSidebarCategory } from "../components/TodoReviewHubView.js";
 
 export const LOOM_OVERVIEW_PATH = "SUMMARY.md";
 
@@ -34,6 +37,11 @@ export interface PageVisit {
   category: SpaceCategory;
   loomId: string | null;
   loomFile: string;
+  loomSubView: LoomSubView;
+  loomSelectedDocId: string | null;
+  loomDocRoleFilter: LoomDocCategoryFilter;
+  todoCategory: TodoSidebarCategory;
+  selectedTodoActionId: string | null;
   scheduleView: ScheduleSidebarView;
   taskId: string | null;
   pluginView: PluginsNavView;

@@ -4,18 +4,36 @@ export type AutoSaveScope = "todo" | "loom" | "space" | "workbench" | "schedule"
 
 type FlushHandler = () => Promise<boolean>;
 const flushHandlers = new Map<FlushHandler, AutoSaveScope>();
+const pendingFlushes = new Map<Promise<boolean>, AutoSaveScope>();
 
 export function registerAutoSaveFlush(handler: FlushHandler, scope: AutoSaveScope = "default"): () => void {
   flushHandlers.set(handler, scope);
   return () => { flushHandlers.delete(handler); };
 }
 
+export function trackPendingAutoSaveFlush(work: Promise<boolean>, scope: AutoSaveScope = "default"): Promise<boolean> {
+  pendingFlushes.set(work, scope);
+  const cleanup = () => {
+    pendingFlushes.delete(work);
+  };
+  void work.then(cleanup, cleanup);
+  return work;
+}
+
 export async function flushAllAutoSaves(scope?: AutoSaveScope): Promise<boolean> {
   const targets = scope
     ? [...flushHandlers.entries()].filter(([, s]) => s === scope).map(([fn]) => fn)
     : [...flushHandlers.keys()];
-  const results = await Promise.allSettled(targets.map((flush) => flush()));
-  return results.every((result) => result.status === "fulfilled" && result.value);
+  const inflight = scope
+    ? [...pendingFlushes.entries()].filter(([, s]) => s === scope).map(([p]) => p)
+    : [...pendingFlushes.keys()];
+  const results = await Promise.allSettled([...targets.map((flush) => flush()), ...inflight]);
+  // Also settle any new unmount-triggered flushes spawned while awaiting
+  const trailing = scope
+    ? [...pendingFlushes.entries()].filter(([, s]) => s === scope).map(([p]) => p)
+    : [...pendingFlushes.keys()];
+  const trailingResults = trailing.length > 0 ? await Promise.allSettled(trailing) : [];
+  return [...results, ...trailingResults].every((result) => result.status === "fulfilled" && result.value);
 }
 
 export interface UseDebouncedAutoSaveOptions {
@@ -66,11 +84,12 @@ export function useDebouncedAutoSave(options: UseDebouncedAutoSaveOptions) {
         return false;
       } finally {
         inFlight.current = null;
+        pendingFlushes.delete(work);
         if (mounted.current) setSaving(false);
       }
     });
     inFlight.current = work;
-    return work;
+    return trackPendingAutoSaveFlush(work, latest.current.scope ?? "default");
   }, [clearTimer]);
 
   useEffect(() => {

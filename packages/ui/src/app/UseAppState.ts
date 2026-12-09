@@ -133,10 +133,19 @@ export function useAppState() {
   const activeProjectPathRef = useRef(activeProjectPath);
   activeProjectPathRef.current = activeProjectPath;
 
-  const activeSession = useMemo(
-    () => sessions.find((s) => s.id === activeSessionId) ?? null,
-    [sessions, activeSessionId]
-  );
+  const lastActiveSessionRef = useRef<SessionRecord | null>(null);
+  const activeSession = useMemo(() => {
+    const matched = sessions.find((s) => s.id === activeSessionId) ?? null;
+    if (matched) {
+      lastActiveSessionRef.current = matched;
+      return matched;
+    }
+    if (activeSessionId && lastActiveSessionRef.current?.id === activeSessionId) {
+      return lastActiveSessionRef.current;
+    }
+    if (!activeSessionId) lastActiveSessionRef.current = null;
+    return null;
+  }, [sessions, activeSessionId]);
   const currentProviderId: ProviderId = activeSession?.providerId ?? draftProviderId;
   const currentModelId: string | null = activeSession ? activeSession.modelId : draftModelId;
   const currentThoughtLevel: string | null = activeSession ? activeSession.thoughtLevel : draftThoughtLevel;
@@ -210,6 +219,8 @@ export function useAppState() {
     projects,
     activeProject,
     activeProjectId,
+    setActiveProjectId,
+    setSearchQuery,
     activeSessionId,
     setActiveSessionId,
     setMessages,
@@ -218,6 +229,16 @@ export function useAppState() {
     setMessageTarget,
     activeLoomProfileId: loom.activeLoomProfile?.id ?? null,
     loomSelectedFile: loom.loomSelectedFile,
+    loomSubView: loom.loomSubView,
+    setLoomSubView: loom.setLoomSubView,
+    loomSelectedDocId: loom.loomSelectedDocId,
+    setLoomSelectedDocId: loom.setLoomSelectedDocId,
+    loomDocRoleFilter: loom.loomDocRoleFilter,
+    setLoomDocRoleFilter: loom.setLoomDocRoleFilter,
+    todoCategory: loom.todoCategory,
+    setTodoCategory: loom.setTodoCategory,
+    selectedTodoActionId: loom.selectedTodoActionId,
+    setSelectedTodoActionId: loom.setSelectedTodoActionId,
     confirmDiscardLoomDirty: loom.confirmDiscardLoomDirty,
     handleSelectLoom: loom.handleSelectLoom,
     openLoomFile: loom.openLoomFile,
@@ -363,13 +384,14 @@ export function useAppState() {
     setRequestedFilePath,
     setNavTab: nav.setNavTab,
     recordVisit: nav.recordVisit,
-    openSpaceFile: nav.openSpaceFile,
+    openSpaceFile: nav.openSpaceFileInProject,
     handleSelectLoomFile: loom.handleSelectLoomFile,
     setLoomSelectedDocId: loom.setLoomSelectedDocId,
     setLoomHighlightedAnchorId: loom.setLoomHighlightedAnchorId,
     setInboxRequest,
     setLoomSubView: loom.setLoomSubView,
     setSelectedTodoActionId: loom.setSelectedTodoActionId,
+    focusTodoAction: loom.focusTodoAction,
     setTodoFilter: loom.setTodoFilter,
     rightTabsByProject,
     spacesByProject: nav.spacesByProject,

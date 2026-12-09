@@ -5,10 +5,13 @@ import type {
   SearchLocation,
   PromptAttachment,
 } from "../../../shared/src/Types.js";
+import type { LoomDocCategoryFilter } from "../components/LoomSidebarV2.js";
+import type { LoomSubView } from "../components/LoomWorkbenchV2View.js";
 import type { MarkdownEditorMode } from "../components/MarkdownEditor.js";
 import type { PluginsNavView } from "../components/PluginsSidebar.js";
 import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
+import type { TodoSidebarCategory } from "../components/TodoReviewHubView.js";
 import type { MarketplaceCatalog } from "../MarketplaceCatalog.js";
 import { COLLAPSE_WIDTH, workspaceColumns } from "../WorkspaceLayout.js";
 import { loadPersistedLayout, savePersistedLayout } from "./WorkspaceSessionStorage.js";
@@ -30,6 +33,8 @@ export interface UseAppNavigationParams {
   projects: ProjectRecord[];
   activeProject: ProjectRecord | null;
   activeProjectId: string | null;
+  setActiveProjectId: React.Dispatch<React.SetStateAction<string | null>>;
+  setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
   activeSessionId: string | null;
   setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
   setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
@@ -38,6 +43,16 @@ export interface UseAppNavigationParams {
   setMessageTarget: React.Dispatch<React.SetStateAction<{ sessionId: string; id: string; query: string } | null>>;
   activeLoomProfileId: string | null;
   loomSelectedFile: string;
+  loomSubView: LoomSubView;
+  setLoomSubView: React.Dispatch<React.SetStateAction<LoomSubView>>;
+  loomSelectedDocId: string | null;
+  setLoomSelectedDocId: React.Dispatch<React.SetStateAction<string | null>>;
+  loomDocRoleFilter: LoomDocCategoryFilter;
+  setLoomDocRoleFilter: React.Dispatch<React.SetStateAction<LoomDocCategoryFilter>>;
+  todoCategory: TodoSidebarCategory;
+  setTodoCategory: React.Dispatch<React.SetStateAction<TodoSidebarCategory>>;
+  selectedTodoActionId: string | null;
+  setSelectedTodoActionId: React.Dispatch<React.SetStateAction<string | null>>;
   confirmDiscardLoomDirty: () => Promise<boolean>;
   handleSelectLoom: (loomId: string, file?: string, remember?: boolean) => Promise<void>;
   openLoomFile: (loomId: string | undefined, file: string, mode: MarkdownEditorMode) => Promise<void>;
@@ -78,6 +93,8 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     projects,
     activeProject,
     activeProjectId,
+    setActiveProjectId,
+    setSearchQuery,
     activeSessionId,
     setActiveSessionId,
     setMessages,
@@ -86,6 +103,16 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setMessageTarget,
     activeLoomProfileId,
     loomSelectedFile,
+    loomSubView,
+    setLoomSubView,
+    loomSelectedDocId,
+    setLoomSelectedDocId,
+    loomDocRoleFilter,
+    setLoomDocRoleFilter,
+    todoCategory,
+    setTodoCategory,
+    selectedTodoActionId,
+    setSelectedTodoActionId,
     confirmDiscardLoomDirty,
     handleSelectLoom,
     openLoomFile,
@@ -146,9 +173,11 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   const navigationSequence = useRef(0);
   const spacesByProject = useRef(new Map<string, { space: SpaceLocation; category: SpaceCategory }>());
   const pendingSpaceVisit = useRef<{ page: PageVisit; history: typeof visits } | null>(null);
+  const pendingSpaceFileRef = useRef<{ projectId: string; filePath: string; location?: SearchLocation } | null>(null);
   const replaySpace = useRef<SpaceLocation | null>(null);
   const composerByProject = useRef(new Map<string, ProjectComposerCache>());
   const displayedProjectId = useRef(activeProjectId);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
 
   const quickRootRef = useRef<HTMLDivElement | null>(null);
   const quickLauncherRef = useRef<HTMLButtonElement | null>(null);
@@ -157,7 +186,10 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   useEffect(() => {
     const resize = () => setViewport(window.innerWidth);
     window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
+    return () => {
+      window.removeEventListener("resize", resize);
+      resizeCleanupRef.current?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -188,7 +220,23 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setDirectoryRequest(null);
     setSpaceSearchTarget(null);
     const savedSpace = activeProjectId ? spacesByProject.current.get(activeProjectId) : null;
-    if (savedSpace && activeProject?.path) {
+    const pendingFile = pendingSpaceFileRef.current;
+    if (pendingFile && pendingFile.projectId === activeProjectId && activeProject?.path) {
+      pendingSpaceFileRef.current = null;
+      const ref = buildProjectReference(activeProject, pendingFile.filePath);
+      if (ref?.relativePath) {
+        const loc = { path: ref.relativePath, directory: false };
+        setVisitedSpace(true);
+        setSpaceCategory("all");
+        setSpaceLocation(loc);
+        replaySpace.current = loc;
+        setSpaceSearchTarget(pendingFile.location ? { filePath: pendingFile.filePath, location: { ...pendingFile.location } } : null);
+        setRequestedSpaceFilePath(pendingFile.filePath);
+      } else {
+        setSpaceCategory("all");
+        setRequestedSpaceFilePath(null);
+      }
+    } else if (savedSpace && activeProject?.path) {
       setSpaceCategory(savedSpace.category);
       setSpaceLocation(savedSpace.space);
       replaySpace.current = savedSpace.space;
@@ -196,7 +244,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
         setDirectoryRequest({ relativePath: savedSpace.space.path, seq: ++navigationSequence.current });
       }
       setRequestedSpaceFilePath(
-        savedSpace.space.directory ? null : activeProject.path + "/" + savedSpace.space.path
+        savedSpace.space.directory ? null : `${activeProject.path.replace(/\/+$/, "")}/${savedSpace.space.path}`
       );
     } else {
       setSpaceCategory("all");
@@ -216,7 +264,6 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setErrorText(null);
     setSessionToast(null);
     setSelectedScheduleTaskId(null);
-    setInput(saved?.input ?? "");
     setAttachments(saved?.attachments ?? []);
   }, [activeProjectId]);
 
@@ -227,6 +274,11 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     category: spaceCategory,
     loomId: activeLoomProfileId,
     loomFile: loomSelectedFile,
+    loomSubView,
+    loomSelectedDocId,
+    loomDocRoleFilter,
+    todoCategory,
+    selectedTodoActionId,
     scheduleView,
     taskId: selectedScheduleTaskId,
     pluginView: pluginsNavView,
@@ -292,6 +344,21 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setNavTab("space");
   }
 
+  function openSpaceFileInProject(filePath: string, projectId?: string | null, location?: SearchLocation) {
+    if (projectId && projectId !== activeProjectId) {
+      const targetProject = projects.find((p) => p.id === projectId);
+      if (targetProject) {
+        pendingSpaceFileRef.current = { projectId, filePath, location };
+        setVisitedSpace(true);
+        setSearchQuery("");
+        setActiveProjectId(projectId);
+        selectTab("space");
+        return;
+      }
+    }
+    openSpaceFile(filePath, location);
+  }
+
   function browseDirectory(path: string, category: SpaceCategory = "all") {
     setSpaceSearchTarget(null);
     pendingSpaceVisit.current = { page: currentPage, history: visits };
@@ -322,22 +389,30 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     const destination = stack.at(-1);
     if (!destination) return;
     if (
-      destination.tab === "loom" &&
-      (destination.loomId !== activeLoomProfileId || destination.loomFile !== loomSelectedFile) &&
+      (navTab === "loom" || destination.tab === "loom") &&
+      (destination.loomSubView !== loomSubView ||
+        destination.loomSelectedDocId !== loomSelectedDocId ||
+        destination.loomId !== activeLoomProfileId ||
+        destination.loomFile !== loomSelectedFile) &&
       !(await confirmDiscardLoomDirty())
     ) {
       return;
     }
-    setVisits(
-      back
-        ? { before: visits.before.slice(0, -1), after: [...visits.after, currentPage] }
-        : { before: [...visits.before, currentPage], after: visits.after.slice(0, -1) }
-    );
+    setVisits((prev) => {
+      const curStack = back ? prev.before : prev.after;
+      if (curStack.at(-1) !== destination) return prev;
+      return back
+        ? { before: prev.before.slice(0, -1), after: [...prev.after, currentPage] }
+        : { before: [...prev.before, currentPage], after: prev.after.slice(0, -1) };
+    });
     setQuickOpen(false);
     setMessageTarget(null);
     selectTab(destination.tab);
     if (destination.tab === "chat") {
       setActiveSessionId(destination.sessionId);
+    } else if (destination.tab === "todo") {
+      setTodoCategory(destination.todoCategory);
+      setSelectedTodoActionId(destination.selectedTodoActionId);
     } else if (destination.tab === "space") {
       setVisitedSpace(true);
       if (
@@ -351,13 +426,16 @@ export function useAppNavigation(params: UseAppNavigationParams) {
           replaySpace.current = destination.space;
           setSpaceCategory(destination.category);
           setSpaceLocation(destination.space);
-          setRequestedSpaceFilePath(activeProject.path + "/" + destination.space.path);
+          setRequestedSpaceFilePath(`${activeProject.path.replace(/\/+$/, "")}/${destination.space.path}`);
         }
       }
-    } else if (destination.tab === "loom" && destination.loomId) {
-      if (destination.loomId !== activeLoomProfileId) {
+    } else if (destination.tab === "loom") {
+      setLoomSubView(destination.loomSubView);
+      setLoomDocRoleFilter(destination.loomDocRoleFilter);
+      setLoomSelectedDocId(destination.loomSelectedDocId);
+      if (destination.loomId && destination.loomId !== activeLoomProfileId) {
         void handleSelectLoom(destination.loomId, destination.loomFile, false);
-      } else if (destination.loomFile !== loomSelectedFile) {
+      } else if (destination.loomId && destination.loomFile !== loomSelectedFile) {
         void openLoomFile(destination.loomId, destination.loomFile, "preview");
       }
     } else if (destination.tab === "schedules") {
@@ -474,6 +552,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   const projectReady = displayedProjectId.current === activeProjectId;
 
   function startResize(side: "left" | "right", startX: number) {
+    resizeCleanupRef.current?.();
     setDraggingSide(side);
     const initial = side === "left" ? columns.left : columns.right;
     const onMove = (ev: MouseEvent) => {
@@ -498,13 +577,15 @@ export function useAppNavigation(params: UseAppNavigationParams) {
         }
       }
     };
-    const onUp = () => {
+    const cleanup = () => {
+      resizeCleanupRef.current = null;
       setDraggingSide(null);
       window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("mouseup", cleanup);
     };
+    resizeCleanupRef.current = cleanup;
     window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("mouseup", cleanup);
   }
 
   return {
@@ -545,6 +626,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     openPluginHome,
     cancelSpaceNavigation,
     openSpaceFile,
+    openSpaceFileInProject,
     browseDirectory,
     handleSpaceLocation,
     travel,

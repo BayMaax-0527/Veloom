@@ -96,13 +96,14 @@ export interface UseChatActionsParams {
   setRequestedFilePath: React.Dispatch<React.SetStateAction<string | null>>;
   setNavTab: (tab: AppNavTab) => void;
   recordVisit: () => void;
-  openSpaceFile: (filePath: string, location?: SearchLocation) => void;
+  openSpaceFile: (filePath: string, projectId?: string | null, location?: SearchLocation) => void;
   handleSelectLoomFile: (relPath: string) => Promise<void>;
   setLoomSelectedDocId: React.Dispatch<React.SetStateAction<string | null>>;
   setLoomHighlightedAnchorId: React.Dispatch<React.SetStateAction<string | null>>;
   setInboxRequest: (request: { date: string }) => void;
   setLoomSubView: React.Dispatch<React.SetStateAction<LoomSubView>>;
   setSelectedTodoActionId: React.Dispatch<React.SetStateAction<string | null>>;
+  focusTodoAction: (actionId: string) => void;
   setTodoFilter: React.Dispatch<React.SetStateAction<"open" | "snoozed" | "closed" | "all">>;
   rightTabsByProject: React.MutableRefObject<Map<string, WorkbenchTabs>>;
   spacesByProject: React.MutableRefObject<Map<string, { space: SpaceLocation; category: SpaceCategory }>>;
@@ -182,6 +183,7 @@ export function useChatActions(params: UseChatActionsParams) {
     setInboxRequest,
     setLoomSubView,
     setSelectedTodoActionId,
+    focusTodoAction,
     setTodoFilter,
     rightTabsByProject,
     spacesByProject,
@@ -225,11 +227,11 @@ export function useChatActions(params: UseChatActionsParams) {
     }
   }, [activeProjectId, activeSessionId, currentProviderId, setProviderConfigs, setProviders]);
 
-  const handleToggleLoomReference = useCallback(async () => {
-    if (isStreaming) return;
+  const handleToggleLoomReference = useCallback(async (): Promise<boolean> => {
+    if (isStreaming) return false;
     if (!activeSessionId) {
       setDraftLoomRef((v) => !v);
-      return;
+      return true;
     }
     const current = sessions.find((s) => s.id === activeSessionId);
     const prevEnabled = Boolean(current?.loomReferenceEnabled);
@@ -247,11 +249,13 @@ export function useChatActions(params: UseChatActionsParams) {
           ? "已为本会话开启「脉络」：将按需只读查阅个人脉络，并在对话结束后自动沉淀新增要点与衍生品摘要。"
           : "已关闭本会话「脉络」：恢复为临时对话。"
       );
+      return true;
     } catch (reason) {
       setSessions((prev) =>
         prev.map((s) => (s.id === activeSessionId ? { ...s, loomReferenceEnabled: prevEnabled } : s))
       );
       setErrorText(reason instanceof Error ? reason.message : String(reason));
+      return false;
     }
   }, [activeSessionId, isStreaming, sessions, setDraftLoomRef, setErrorText, setSessions, setSessionToast]);
 
@@ -309,14 +313,14 @@ export function useChatActions(params: UseChatActionsParams) {
     setNavTab("chat");
   }
 
-  async function handleSelectProvider(providerId: ProviderId) {
-    if (isStreaming) return;
+  async function handleSelectProvider(providerId: ProviderId): Promise<boolean> {
+    if (isStreaming) return false;
     if (!activeSessionId) {
       setDraftProviderId(providerId);
       setDraftModelId(null);
       setDraftThoughtLevel(null);
       setDraftModeId(preferences.defaultModesByProvider?.[providerId] ?? null);
-      return;
+      return true;
     }
     setLoadingConfig(true);
     try {
@@ -325,6 +329,10 @@ export function useChatActions(params: UseChatActionsParams) {
       if (res.config) {
         setProviderConfigs((prev) => ({ ...prev, [providerId]: res.config! }));
       }
+      return true;
+    } catch (reason) {
+      setErrorText(reason instanceof Error ? reason.message : String(reason));
+      return false;
     } finally {
       setLoadingConfig(false);
     }
@@ -768,12 +776,12 @@ export function useChatActions(params: UseChatActionsParams) {
       return;
     }
     if (item.kind === "file" && item.path) {
-      openSpaceFile(item.path, item.location);
+      openSpaceFile(item.path, item.projectId, item.location);
       return;
     }
     if (item.kind === "todo") {
       setTodoFilter("all");
-      setSelectedTodoActionId(item.targetId);
+      focusTodoAction(item.targetId);
       setNavTab("todo");
       return;
     }

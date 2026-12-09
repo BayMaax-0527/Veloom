@@ -29,6 +29,7 @@ import {
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { useDebouncedAutoSave, type AutoSaveScope } from "./AutoSaveRegistry.js";
+import { useEditorDraft } from "./EditorDrafts.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import {
   bracketMatching,
@@ -65,6 +66,7 @@ interface CodeFileEditorProps {
   initialMode?: "preview" | "edit";
   autoSaveScope?: AutoSaveScope;
   initialLine?: number;
+  lineSeq?: number;
   lineLocation?: Extract<SearchLocation, { kind: "line" }>;
   fileActions?: React.ReactNode;
   onBack?: () => void;
@@ -94,6 +96,7 @@ export function CodeFileEditor({
   initialMode = "preview",
   autoSaveScope,
   initialLine,
+  lineSeq,
   lineLocation,
   fileActions,
   onBack,
@@ -133,6 +136,9 @@ export function CodeFileEditor({
   const dirty = draft !== value;
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const onSelectionChangeRef = useRef(onSelectionChange);
+  onSelectionChangeRef.current = onSelectionChange;
+  const highlightTimerRef = useRef<number | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const bodyHostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -140,6 +146,9 @@ export function CodeFileEditor({
   const wrapCompartment = useRef(new Compartment());
   const jumpHighlightCompartment = useRef(new Compartment());
   const lastExternalValue = useRef(value);
+  const recovery = useEditorDraft(filePath, "md", value);
+  const recoverableDraft = !dirty ? recovery.candidate : undefined;
+  const recoveryPending = recovery.checking || Boolean(recoverableDraft);
 
   const langInfo = useMemo(() => resolveLanguageExtension(ext, fileName), [ext, fileName]);
 
@@ -174,10 +183,12 @@ export function CodeFileEditor({
     if (contentToSave === lastExternalValue.current) return;
     await onSave(contentToSave);
     lastExternalValue.current = contentToSave;
-  }, [onSave]);
+    recovery.forget(contentToSave);
+  }, [onSave, recovery.forget]);
 
   const { saving: autoSaving, flushNow: handleSave } = useDebouncedAutoSave({
     dirty,
+    enabled: !recoveryPending,
     changeKey: draft,
     delayMs: 650,
     scope: autoSaveScope,
@@ -202,20 +213,27 @@ export function CodeFileEditor({
 
     const updateListener = EditorView.updateListener.of((update) => {
       if (update.docChanged) {
-        setDraft(update.state.doc.toString());
+        const nextText = update.state.doc.toString();
+        draftRef.current = nextText;
+        if (nextText !== lastExternalValue.current) {
+          recovery.record(nextText, "edit");
+        } else {
+          recovery.forget(nextText);
+        }
+        setDraft(nextText);
       }
       if (update.selectionSet) {
         const range = update.state.selection.main;
         if (range.empty) {
           setSelectionAnchor(null);
-          onSelectionChange?.(null);
+          onSelectionChangeRef.current?.(null);
         } else {
           const startLine = update.state.doc.lineAt(range.from).number;
           const endLine = update.state.doc.lineAt(range.to).number;
           const text = update.state.sliceDoc(range.from, range.to);
           const anchor = { startLine, endLine, text };
           setSelectionAnchor(anchor);
-          onSelectionChange?.(anchor);
+          onSelectionChangeRef.current?.(anchor);
         }
       }
     });
@@ -305,14 +323,22 @@ export function CodeFileEditor({
           jumpHighlightCompartment.current.reconfigure(EditorView.decorations.of(deco)),
         ],
       });
-      window.setTimeout(() => {
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = window.setTimeout(() => {
+        highlightTimerRef.current = null;
         viewRef.current?.dispatch({
           effects: jumpHighlightCompartment.current.reconfigure([]),
         });
       }, 2200);
     }, 60);
-    return () => window.clearTimeout(timer);
-  }, [initialLine, lineLocation]);
+    return () => {
+      window.clearTimeout(timer);
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+    };
+  }, [initialLine, lineLocation, lineSeq]);
 
   const parsedJson = useMemo(() => {
     if (!isJson || viewKind !== "tree") return null;
@@ -578,6 +604,39 @@ export function CodeFileEditor({
         </div>
       </header>
 
+      {recoverableDraft && (
+        <div className="disk-conflict-banner">
+          <span>检测到上次未保存的本地草稿（{new Date(recoverableDraft.savedAt).toLocaleTimeString()}）：</span>
+          <div className="disk-conflict-actions">
+            <button
+              type="button"
+              className="btn-primary mm-tool-btn"
+              onClick={() => {
+                draftRef.current = recoverableDraft.content;
+                recovery.record(recoverableDraft.content);
+                setDraft(recoverableDraft.content);
+                setEditing(true);
+                setViewKind("source");
+                const view = viewRef.current;
+                if (view && view.state.doc.toString() !== recoverableDraft.content) {
+                  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: recoverableDraft.content } });
+                }
+                flashToast("已恢复未保存草稿");
+              }}
+            >
+              恢复草稿
+            </button>
+            <button
+              type="button"
+              className="btn-ghost mm-tool-btn"
+              onClick={() => recovery.forget(recoverableDraft.content)}
+            >
+              忽略
+            </button>
+          </div>
+        </div>
+      )}
+
       {aiDrafts.length > 0 && (
         <RevisionReviewLayer
           hostRef={bodyHostRef}
@@ -591,8 +650,12 @@ export function CodeFileEditor({
           aiDrafts={aiDrafts}
           onAcceptAiDraft={async (aiDraft) => {
             try {
-              const nextContent = applyTextReplacement(draft, aiDraft.originalText, aiDraft.replacement);
+              const latestText = draftRef.current;
+              const nextContent = applyTextReplacement(latestText, aiDraft.originalText, aiDraft.replacement);
               if (onAcceptAiDraft) await onAcceptAiDraft(aiDraft, nextContent);
+              draftRef.current = nextContent;
+              lastExternalValue.current = nextContent;
+              recovery.forget(nextContent);
               setDraft(nextContent);
               const view = viewRef.current;
               if (view) {
@@ -601,11 +664,17 @@ export function CodeFileEditor({
               flashToast("已采纳 AI 代码修订");
             } catch (err) {
               flashToast(err instanceof Error ? err.message : String(err));
+              throw err;
             }
           }}
           onRejectAiDraft={async (draftId) => {
-            if (onRejectAiDraft) await onRejectAiDraft(draftId);
-            flashToast("已拒绝该条修订");
+            try {
+              if (onRejectAiDraft) await onRejectAiDraft(draftId);
+              flashToast("已拒绝该条修订");
+            } catch (err) {
+              flashToast(err instanceof Error ? err.message : String(err));
+              throw err;
+            }
           }}
           onRefineAiDraft={onRefineAiDraft}
         />

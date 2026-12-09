@@ -123,6 +123,13 @@ export function RightTerminalTab({
       if (ev.id !== sessionIdRef.current) return;
       applyTerminalEvent(ev);
     });
+    let eventsReleased = false;
+    const releaseEvents = () => {
+      if (eventsReleased) return;
+      eventsReleased = true;
+      unsubEvents();
+      earlyEvents.clear();
+    };
 
     const dataDisposable = term.onData((data) => {
       if (sessionIdRef.current) {
@@ -159,6 +166,7 @@ export function RightTerminalTab({
           term.focus();
         })
         .catch((err) => {
+          releaseEvents();
           if (!disposed) {
             term.writeln(`终端启动失败: ${err instanceof Error ? err.message : String(err)}`);
           }
@@ -177,7 +185,7 @@ export function RightTerminalTab({
       disposed = true;
       ro.disconnect();
       mo.disconnect();
-      unsubEvents();
+      releaseEvents();
       dataDisposable.dispose();
       const sid = sessionIdRef.current;
       sessionIdRef.current = null;

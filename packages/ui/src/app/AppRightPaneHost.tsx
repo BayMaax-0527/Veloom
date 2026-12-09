@@ -58,7 +58,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
         nav.setNavTab("loom");
       }}
       onOpenTodoActionInMain={(actionId) => {
-        loom.setSelectedTodoActionId(actionId);
+        loom.focusTodoAction(actionId);
         nav.setNavTab("todo");
       }}
       requestedFilePath={requestedFilePath}
