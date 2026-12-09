@@ -51,6 +51,7 @@ import {
 } from "./KernelContext.js";
 import { repointDocLinksForMerge } from "./KernelDocLinks.js";
 import { getSelfAnchor, readEvidence } from "./KernelEvidenceRules.js";
+import { recomputeDocSalience, searchDocs } from "./KernelRetrieval.js";
 import {
   computeBodyHash,
   diffSectionAnchors,
@@ -59,105 +60,7 @@ import {
 } from "./MarkdownSections.js";
 import { runImmediateTx } from "./Schema.js";
 
-// ---------------------------------------------------------------------------
-// Primitive #3: loom_search_docs (Index Layer + FTS5 + CJK substring fallback)
-// ---------------------------------------------------------------------------
-
-export function searchDocs(
-  ctx: KernelDbContext,
-  params: {
-    query?: string;
-    role?: LoomDocRole;
-    lifecycle?: LoomLifecycle;
-    includeCold?: boolean;
-    limit?: number;
-  } = {}
-): LoomDocSummaryCard[] {
-  const limit = Math.max(1, Math.min(params.limit ?? 20, LOOM_MAX_DOCS));
-  const where: string[] = ["i.project_id = ?"];
-  const args: Array<string | number> = [ctx.projectId];
-
-  if (!params.includeCold) {
-    where.push("i.temperature != 'cold'");
-  }
-  if (params.role) {
-    where.push("i.role = ?");
-    args.push(params.role);
-  }
-  if (params.lifecycle) {
-    where.push("i.lifecycle = ?");
-    args.push(params.lifecycle);
-  }
-
-  const q = (params.query ?? "").trim();
-  let ftsDocIds: Set<string> | null = null;
-  if (q) {
-    ftsDocIds = new Set<string>();
-    const tokens = q
-      .replace(/[^\p{L}\p{N}_-]+/gu, " ")
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean);
-    if (tokens.length > 0) {
-      const ftsExpr = tokens.map((t) => `"${t.replace(/"/g, "")}"*`).join(" OR ");
-      try {
-        const hits = ctx.db
-          .prepare(`SELECT doc_id FROM loom_doc_fts WHERE project_id = ? AND loom_doc_fts MATCH ? LIMIT ?`)
-          .all(ctx.projectId, ftsExpr, LOOM_MAX_DOCS) as Array<{ doc_id: string }>;
-        for (const h of hits) ftsDocIds.add(h.doc_id);
-      } catch {
-        // FTS syntax edge-case falls back to LIKE below
-      }
-    }
-    // Always complement FTS5 with CJK-safe substring search
-    const likePattern = `%${q}%`;
-    const likeHits = ctx.db
-      .prepare(
-        `SELECT i.doc_id
-         FROM loom_doc_index i
-         JOIN loom_doc_semantics s ON s.project_id = i.project_id AND s.doc_id = i.doc_id
-         WHERE i.project_id = ?
-           AND (i.title LIKE ? OR i.keywords_text LIKE ? OR i.tags_json LIKE ? OR i.entity_keys_json LIKE ? OR s.semantic_summary LIKE ?)`
-      )
-      .all(ctx.projectId, likePattern, likePattern, likePattern, likePattern, likePattern) as Array<{ doc_id: string }>;
-    for (const h of likeHits) ftsDocIds.add(h.doc_id);
-
-    if (ftsDocIds.size === 0) return [];
-  }
-
-  const rows = ctx.db
-    .prepare(
-      `SELECT i.*, s.semantic_summary, s.sensitivity
-       FROM loom_doc_index i
-       JOIN loom_doc_semantics s ON s.project_id = i.project_id AND s.doc_id = i.doc_id
-       WHERE ${where.join(" AND ")}
-       ORDER BY
-         CASE i.temperature WHEN 'hot' THEN 0 WHEN 'warm' THEN 1 ELSE 2 END,
-         i.salience_score DESC,
-         i.event_at DESC`
-    )
-    .all(...args) as Array<Record<string, unknown>>;
-
-  const filtered = ftsDocIds ? rows.filter((r) => ftsDocIds!.has(String(r.doc_id))) : rows;
-  return filtered.slice(0, limit).map((row) => ({
-    docId: String(row.doc_id),
-    slug: String(row.slug),
-    title: String(row.title),
-    role: row.role as LoomDocRole,
-    lifecycle: row.lifecycle as LoomLifecycle,
-    temperature: row.temperature as LoomTemperature,
-    cadence: ((row.cadence as LoomDocCadence | undefined) ?? (row.role === "matter" ? "one_off" : "evergreen")) as LoomDocCadence,
-    rhythm: parseJson<LoomDocRhythm | null>(row.rhythm_json, null),
-    sensitivity: (row.sensitivity as LoomDocSummaryCard["sensitivity"]) ?? "internal",
-    semanticSummary: String(row.semantic_summary ?? ""),
-    eventAt: String(row.event_at),
-    bodyCharCount: Number(row.body_char_count),
-    semanticStale: Number(row.semantic_stale) === 1,
-    salienceScore: Number(row.salience_score),
-    tags: parseJson<string[]>(row.tags_json, []),
-    updatedAt: String(row.updated_at),
-  }));
-}
+export { searchDocs };
 
 export function listAllDocs(ctx: KernelDbContext): LoomDocSummaryCard[] {
   return searchDocs(ctx, { includeCold: true, limit: LOOM_MAX_DOCS });
@@ -488,7 +391,8 @@ export function upsertDoc(ctx: KernelDbContext, input: LoomUpsertDocInput): Loom
         now
       );
 
-    syncFtsRow(ctx, docId, input.title.trim(), tags, entityKeys, keywordsText, input.semanticSummary.trim());
+    const bodyPreview = finalAnchors.map((a) => `${a.sectionHeading} ${a.excerpt}`).join("\n");
+    syncFtsRow(ctx, docId, input.title.trim(), tags, entityKeys, keywordsText, input.semanticSummary.trim(), bodyPreview);
 
     // Section 6.1 Cascade: mark dependent pending actions stale & invalidate old approval hash!
     const changedAnchors = [...sectionDiff.modified, ...sectionDiff.deleted];
@@ -500,6 +404,10 @@ export function upsertDoc(ctx: KernelDbContext, input: LoomUpsertDocInput): Loom
       );
     }
   });
+
+  if (input.salienceScore === undefined) {
+    recomputeDocSalience(ctx, [docId], now);
+  }
 
   const doc = readDoc(ctx, docId, "full")!;
   return {
@@ -582,6 +490,24 @@ export function humanEditDoc(
       .prepare(`UPDATE loom_doc_semantics SET section_anchors_json = ?, updated_at = ? WHERE project_id = ? AND doc_id = ?`)
       .run(JSON.stringify(updatedAnchors), now, ctx.projectId, existing.index.docId);
 
+    const updatedKeywords = [
+      nextTitle,
+      ...existing.index.tags,
+      ...existing.index.entityKeys,
+      ...updatedAnchors.map((a) => a.sectionHeading),
+    ].join(" ");
+    const bodyPreview = updatedAnchors.map((a) => `${a.sectionHeading} ${a.excerpt}`).join("\n");
+    syncFtsRow(
+      ctx,
+      existing.index.docId,
+      nextTitle,
+      existing.index.tags,
+      existing.index.entityKeys,
+      updatedKeywords,
+      existing.semantics.semanticSummary,
+      bodyPreview
+    );
+
     const touchedAnchors = [...diff.modified, ...diff.deleted];
     if (touchedAnchors.length > 0) {
       invalidatedActionIds = invalidatePendingActionsForAnchors(
@@ -607,6 +533,8 @@ export function humanEditDoc(
       });
     }
   });
+
+  recomputeDocSalience(ctx, [existing.index.docId], now);
 
   return {
     doc: readDoc(ctx, existing.index.docId, "full")!,
@@ -711,7 +639,17 @@ export function mergeDocs(
       )
       .run(params.mergedSummary.trim(), JSON.stringify(nextAnchors), now, ctx.projectId, target.index.docId);
 
-    syncFtsRow(ctx, target.index.docId, nextTitle, [...allTags], [...allEntities], keywordsText, params.mergedSummary.trim());
+    const mergedBodyPreview = nextAnchors.map((a) => `${a.sectionHeading} ${a.excerpt}`).join("\n");
+    syncFtsRow(
+      ctx,
+      target.index.docId,
+      nextTitle,
+      [...allTags],
+      [...allEntities],
+      keywordsText,
+      params.mergedSummary.trim(),
+      mergedBodyPreview
+    );
 
     // Atomic Edge Re-pointing: inferences, pending actions, and rules pointing to merged docs
     for (const inf of listInferences(ctx)) {
@@ -771,6 +709,7 @@ export function mergeDocs(
   for (const src of sources) {
     archiveDocFile(ctx, src.index.slug);
   }
+  recomputeDocSalience(ctx, [target.index.docId], now);
 
   return {
     targetDoc: readDoc(ctx, target.index.docId, "full")!,

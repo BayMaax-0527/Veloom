@@ -52,6 +52,7 @@ export function allowsScheduledTool(task: ScheduledTaskRecord, name: string, ext
     case "loom_record_evidence":
     case "loom_upsert_doc":
     case "loom_link_docs":
+    case "loom_unlink_docs":
     case "loom_upsert_inference":
     case "loom_propose_user_rule":
     case "loom_consolidate_loom":

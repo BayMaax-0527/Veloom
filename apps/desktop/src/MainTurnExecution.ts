@@ -53,12 +53,17 @@ export interface RetryTurn {
   fromIndex: number;
 }
 
-function resolveGatedChatLoomRecall(dataDir: string, enabled: boolean, queryText: string): string | null {
+function resolveGatedChatLoomRecall(
+  dataDir: string,
+  enabled: boolean,
+  queryText: string,
+  recentUserTurns: string[] = []
+): string | null {
   if (!enabled || !queryText.trim()) return null;
   let kernel: LoomKernel | null = null;
   try {
     kernel = new LoomKernel({ dataRoot: dataDir, projectId: GLOBAL_LOOM_ID });
-    return buildGatedLoomChatRecall(kernel, queryText)?.promptBlock ?? null;
+    return buildGatedLoomChatRecall(kernel, queryText, { recentUserTurns })?.promptBlock ?? null;
   } catch {
     return null;
   } finally {
@@ -240,7 +245,8 @@ async function executeReservedChatTurn(
       if (customInstructions) {
         systemParts.push(`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`);
       }
-      const gatedLoomRecall = resolveGatedChatLoomRecall(rt.dataDir, sessionLoomRef, trimmed);
+      const recentUserTurns = prior.filter((m) => m.role === "user").slice(-2).map((m) => m.content);
+      const gatedLoomRecall = resolveGatedChatLoomRecall(rt.dataDir, sessionLoomRef, trimmed, recentUserTurns);
       if (gatedLoomRecall) systemParts.push(gatedLoomRecall);
       if (skillContext.prompt) systemParts.push(skillContext.prompt);
 
@@ -438,8 +444,9 @@ async function executeReservedChatTurn(
       !nativeCommand && customInstructions && prior.length === 0
         ? `<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`
         : "";
+    const recentUserTurns = prior.filter((m) => m.role === "user").slice(-2).map((m) => m.content);
     const gatedLoomRecall = !nativeCommand
-      ? resolveGatedChatLoomRecall(rt.dataDir, Boolean(sess.loomReferenceEnabled), trimmed)
+      ? resolveGatedChatLoomRecall(rt.dataDir, Boolean(sess.loomReferenceEnabled), trimmed, recentUserTurns)
       : null;
     const injectedLead = [customPrefix, gatedLoomRecall ?? "", skillContext?.prompt ?? ""].filter(Boolean).join("\n\n");
     const contentBlocks = await buildPromptBlocks(rt, {

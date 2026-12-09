@@ -59,8 +59,25 @@ import {
   getDocLinkNeighbors,
   listDocLinks,
   removeDocLink,
+  unlinkDocs,
   upsertDocLink,
 } from "./KernelDocLinks.js";
+import {
+  analyzeGraphForConsolidation,
+  detectImplicitDocClusters,
+  discoverDeltaLinkCandidates,
+  recomputeDocLinkStrengths,
+  spreadDocActivation,
+  type DeltaLinkCandidate,
+  type GraphConsolidationDiagnostics,
+  type ImplicitDocCluster,
+  type SpreadingActivationResult,
+} from "./KernelGraph.js";
+import {
+  findRelevantDocsForText,
+  recomputeDocSalience,
+  type ScoredDocHit,
+} from "./KernelRetrieval.js";
 import {
   type KernelDbContext,
   countDocs,
@@ -572,6 +589,15 @@ export class LoomKernel implements KernelDbContext {
     return removeDocLink(this, linkId);
   }
 
+  unlinkDocs(params: {
+    linkId?: string;
+    sourceDocId?: string;
+    targetDocId?: string;
+    linkKind?: import("../../shared/src/LoomTypes.js").LoomDocLinkKind;
+  }): { removedCount: number; removedLinkIds: string[] } {
+    return unlinkDocs(this, params);
+  }
+
   listDocLinks(params?: { docIds?: string[]; minStrength?: number }): LoomDocLinkRecord[] {
     return listDocLinks(this, params);
   }
@@ -581,6 +607,48 @@ export class LoomKernel implements KernelDbContext {
     links: LoomDocLinkRecord[];
   } {
     return getDocLinkNeighbors(this, seedDocIds, hops, maxNeighbors);
+  }
+
+  spreadDocActivation(
+    seedDocIds: string[],
+    options?: { hops?: 1 | 2; maxDocs?: number; hop2MinTension?: number; minActivation?: number }
+  ): SpreadingActivationResult {
+    return spreadDocActivation(this, seedDocIds, options);
+  }
+
+  findRelevantDocsForText(
+    queryText: string,
+    options?: {
+      secondaryText?: string;
+      role?: LoomDocRole;
+      lifecycle?: LoomLifecycle;
+      includeCold?: boolean;
+      excludeSuperseded?: boolean;
+      minScore?: number;
+      limit?: number;
+    }
+  ): ScoredDocHit[] {
+    return findRelevantDocsForText(this, queryText, options);
+  }
+
+  discoverDeltaLinkCandidates(deltaText: string, matchedDocIds: string[], maxCandidates = 10): DeltaLinkCandidate[] {
+    return discoverDeltaLinkCandidates(this, deltaText, matchedDocIds, maxCandidates);
+  }
+
+  analyzeGraphForConsolidation(): GraphConsolidationDiagnostics {
+    return analyzeGraphForConsolidation(this);
+  }
+
+  recomputeDocLinkStrengths(nowIso?: string): { updatedCount: number; weakLinkIds: string[] } {
+    return recomputeDocLinkStrengths(this, nowIso);
+  }
+
+  recomputeDocSalience(targetDocIds?: string[], nowIso?: string): number {
+    return recomputeDocSalience(this, targetDocIds, nowIso);
+  }
+
+  detectImplicitDocClusters(maxClusters = 8): ImplicitDocCluster[] {
+    return detectImplicitDocClusters(this, maxClusters);
   }
 
   findDueCyclicDocs(nowIso?: string): DueCyclicDoc[] {

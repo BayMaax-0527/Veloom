@@ -23,6 +23,7 @@ import {
   mapDocIndexRow,
 } from "./KernelContext.js";
 import { DOC_LINK_KIND_LABEL, listDocLinks } from "./KernelDocLinks.js";
+import { detectImplicitDocClusters } from "./KernelGraph.js";
 import { readEvidence } from "./KernelEvidenceRules.js";
 
 // ---------------------------------------------------------------------------
@@ -65,6 +66,14 @@ export function projectStarMap(
   }
   const totalChars = countTotalDocChars(ctx);
   const docLinks = listDocLinks(ctx);
+  const implicitClusters = params.mode === "panorama" ? detectImplicitDocClusters(ctx, 8) : [];
+  const docClusterMap = new Map<string, { id: string; title: string }>();
+  for (const clu of implicitClusters) {
+    if (clu.docIds.length < 2) continue;
+    for (const did of clu.docIds) {
+      docClusterMap.set(did, { id: clu.clusterKey, title: clu.title });
+    }
+  }
   const docLinkCountByDoc = new Map<string, number>();
   for (const link of docLinks) {
     docLinkCountByDoc.set(link.sourceDocId, (docLinkCountByDoc.get(link.sourceDocId) ?? 0) + 1);
@@ -193,6 +202,7 @@ export function projectStarMap(
     const meta = docMetaMap.get(doc.docId);
     const linkCount = docLinkCountByDoc.get(doc.docId) ?? 0;
     const rhythmLabel = doc.cadence === "cyclic" ? formatRhythmSummary(doc.cadence, doc.rhythm) : undefined;
+    const cluster = docClusterMap.get(doc.docId);
     return {
       id: `doc:${doc.docId}`,
       entityId: doc.docId,
@@ -211,6 +221,8 @@ export function projectStarMap(
       docSensitivity: meta?.sensitivity ?? "internal",
       docRhythmLabel: rhythmLabel,
       docLinkCount: linkCount,
+      clusterId: cluster?.id,
+      clusterTitle: cluster?.title,
       adoptedByCoreIds: adoptedCores,
     };
   };

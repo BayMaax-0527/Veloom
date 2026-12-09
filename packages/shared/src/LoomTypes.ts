@@ -585,6 +585,8 @@ export interface LoomStarMapNode {
   docSensitivity?: "public" | "internal" | "confidential";
   docRhythmLabel?: string;
   docLinkCount?: number;
+  clusterId?: string;
+  clusterTitle?: string;
   sectionHeading?: string;
   paragraphQuote?: string;
   locator?: string;

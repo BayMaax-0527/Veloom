@@ -418,6 +418,15 @@ export function LoomWorkbenchV2View({
     [activeDoc, onRefreshAll, toast]
   );
 
+  const handleRemoveDocLink = useCallback(
+    async (linkId: string) => {
+      await window.veloom.loom2.removeDocLink(GLOBAL_LOOM_ID, linkId);
+      await onRefreshAll();
+      toast.show("已解除该条文档线索关联");
+    },
+    [onRefreshAll, toast]
+  );
+
   const handleDeleteDocById = useCallback(
     async (deletingId: string) => {
       await withBusy(async () => {
@@ -678,6 +687,7 @@ export function LoomWorkbenchV2View({
             setAutoOpenAiOrganize(false);
             onSelectDoc(docId, null, docReturnTarget);
           }}
+          onRemoveDocLink={handleRemoveDocLink}
           onAskHere={onAskHere}
           onConsumeAutoOpenAiOrganize={() => setAutoOpenAiOrganize(false)}
           formatDate={formatDate}

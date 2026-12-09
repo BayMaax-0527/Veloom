@@ -5,6 +5,7 @@ import type {
   LoomUpsertDocLinkInput,
 } from "../../shared/src/LoomTypes.js";
 import { type KernelDbContext, parseJson } from "./KernelContext.js";
+import { recomputeDocSalience } from "./KernelRetrieval.js";
 import { runImmediateTx } from "./Schema.js";
 
 const VALID_LINK_KINDS = new Set<LoomDocLinkKind>([
@@ -81,7 +82,10 @@ export function upsertDocLink(ctx: KernelDbContext, input: LoomUpsertDocLinkInpu
     if (existing) {
       savedId = String(existing.link_id);
       const mergedEv = [...new Set([...parseJson<string[]>(existing.evidence_version_ids_json, []), ...incomingEv])];
-      const nextStrength = Math.max(Number(existing.strength ?? 0.7), strength);
+      const evidenceBoost = Math.min(0.18, Math.max(0, mergedEv.length - 1) * 0.06);
+      const nextStrength = Number(
+        Math.min(0.98, Math.max(Number(existing.strength ?? 0.7), strength) + (incomingEv.length > 0 ? evidenceBoost * 0.5 : 0)).toFixed(3)
+      );
       ctx.db
         .prepare(
           `UPDATE loom_doc_links
@@ -91,6 +95,10 @@ export function upsertDocLink(ctx: KernelDbContext, input: LoomUpsertDocLinkInpu
         .run(label, nextStrength, JSON.stringify(mergedEv), now, ctx.projectId, savedId);
     } else {
       savedId = `dlnk_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      const uniqueEv = [...new Set(incomingEv)];
+      const initialStrength = Number(
+        Math.min(0.98, strength + Math.min(0.12, Math.max(0, uniqueEv.length - 1) * 0.05)).toFixed(3)
+      );
       ctx.db
         .prepare(
           `INSERT INTO loom_doc_links (
@@ -105,13 +113,15 @@ export function upsertDocLink(ctx: KernelDbContext, input: LoomUpsertDocLinkInpu
           targetDocId,
           linkKind,
           label,
-          strength,
-          JSON.stringify([...new Set(incomingEv)]),
+          initialStrength,
+          JSON.stringify(uniqueEv),
           now,
           now
         );
     }
   });
+
+  recomputeDocSalience(ctx, [sourceDocId, targetDocId], now);
 
   const row = ctx.db
     .prepare(`SELECT * FROM loom_doc_links WHERE project_id = ? AND link_id = ?`)
@@ -120,10 +130,57 @@ export function upsertDocLink(ctx: KernelDbContext, input: LoomUpsertDocLinkInpu
 }
 
 export function removeDocLink(ctx: KernelDbContext, linkId: string): boolean {
+  const existing = ctx.db
+    .prepare(`SELECT source_doc_id, target_doc_id FROM loom_doc_links WHERE project_id = ? AND link_id = ?`)
+    .get(ctx.projectId, linkId) as { source_doc_id: string; target_doc_id: string } | undefined;
   const res = ctx.db
     .prepare(`DELETE FROM loom_doc_links WHERE project_id = ? AND link_id = ?`)
     .run(ctx.projectId, linkId);
+  if (existing && Number(res.changes ?? 0) > 0) {
+    recomputeDocSalience(ctx, [String(existing.source_doc_id), String(existing.target_doc_id)]);
+  }
   return Number(res.changes ?? 0) > 0;
+}
+
+/** Remove obsolete or mistaken clue links by linkId or endpoint pair (symmetric option supported). */
+export function unlinkDocs(
+  ctx: KernelDbContext,
+  params: {
+    linkId?: string;
+    sourceDocId?: string;
+    targetDocId?: string;
+    linkKind?: LoomDocLinkKind;
+  }
+): { removedCount: number; removedLinkIds: string[] } {
+  if (params.linkId?.trim()) {
+    const id = params.linkId.trim();
+    const ok = removeDocLink(ctx, id);
+    return { removedCount: ok ? 1 : 0, removedLinkIds: ok ? [id] : [] };
+  }
+  const src = params.sourceDocId?.trim();
+  const dst = params.targetDocId?.trim();
+  if (!src || !dst) {
+    throw new Error("解除文档关联必须提供 linkId 或 sourceDocId + targetDocId");
+  }
+  const where = [
+    "project_id = ?",
+    "((source_doc_id = ? AND target_doc_id = ?) OR (source_doc_id = ? AND target_doc_id = ?))",
+  ];
+  const args: string[] = [ctx.projectId, src, dst, dst, src];
+  if (params.linkKind) {
+    where.push("link_kind = ?");
+    args.push(params.linkKind);
+  }
+  const rows = ctx.db
+    .prepare(`SELECT link_id FROM loom_doc_links WHERE ${where.join(" AND ")}`)
+    .all(...args) as Array<{ link_id: string }>;
+  const removedLinkIds = rows.map((r) => String(r.link_id));
+  if (removedLinkIds.length === 0) return { removedCount: 0, removedLinkIds: [] };
+  runImmediateTx(ctx.db, () => {
+    ctx.db.prepare(`DELETE FROM loom_doc_links WHERE ${where.join(" AND ")}`).run(...args);
+  });
+  recomputeDocSalience(ctx, [src, dst]);
+  return { removedCount: removedLinkIds.length, removedLinkIds };
 }
 
 export function listDocLinks(

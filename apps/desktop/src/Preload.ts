@@ -393,6 +393,8 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:loom2:updateDocMeta", projectId, docId, patch),
     listDocLinks: (projectId: string, docIds?: string[]) =>
       ipcRenderer.invoke("veloom:loom2:listDocLinks", projectId, docIds),
+    removeDocLink: (projectId: string, linkId: string) =>
+      ipcRenderer.invoke("veloom:loom2:removeDocLink", projectId, linkId),
     rewriteDoc: (input) => ipcRenderer.invoke("veloom:loom2:rewriteDoc", input),
     deleteDoc: (projectId: string, docId: string) => ipcRenderer.invoke("veloom:loom2:deleteDoc", projectId, docId),
     setHumanRule: (projectId: string, input) => ipcRenderer.invoke("veloom:loom2:setHumanRule", projectId, input),

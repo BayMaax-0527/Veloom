@@ -125,11 +125,40 @@ export function seedStarMapPositions(
       const r = 78 + (i % 2) * 52;
       nextPos.set(n.id, { x: Math.cos(angle) * r, y: Math.sin(angle) * r * 0.85, vx: 0, vy: 0 });
     });
-    const ringBase = cores.length === 0 ? 185 : 265;
-    others.forEach((n, i) => {
-      const angle = (i / Math.max(1, others.length)) * Math.PI * 2 + 0.7;
-      const ringOffset = others.length > 36 ? (i % 3) * 42 : 0;
-      const r = ringBase + ringOffset;
+    const ringBase = cores.length === 0 ? 155 : 255;
+    // Group doc nodes by implicit clue constellation (`clusterId`) so topic circles form naturally
+    const clusterGroups = new Map<string, LoomStarMapNode[]>();
+    const ungrouped: LoomStarMapNode[] = [];
+    for (const n of others) {
+      if (n.clusterId) {
+        const list = clusterGroups.get(n.clusterId) ?? [];
+        list.push(n);
+        clusterGroups.set(n.clusterId, list);
+      } else {
+        ungrouped.push(n);
+      }
+    }
+    const groupEntries = [...clusterGroups.values()];
+    groupEntries.forEach((members, gi) => {
+      const centerAngle = (gi / Math.max(1, groupEntries.length)) * Math.PI * 2 - Math.PI / 3;
+      const centerR = groupEntries.length === 1 && cores.length === 0 ? 0 : ringBase;
+      const cx = Math.cos(centerAngle) * centerR;
+      const cy = Math.sin(centerAngle) * centerR * 0.72;
+      const localR = Math.min(92, 48 + members.length * 8);
+      members.forEach((n, mi) => {
+        const a = (mi / Math.max(1, members.length)) * Math.PI * 2 + 0.4;
+        nextPos.set(n.id, {
+          x: cx + Math.cos(a) * localR,
+          y: cy + Math.sin(a) * localR * 0.82,
+          vx: 0,
+          vy: 0,
+        });
+      });
+    });
+    ungrouped.forEach((n, i) => {
+      const angle = (i / Math.max(1, ungrouped.length)) * Math.PI * 2 + 0.7;
+      const ringOffset = ungrouped.length > 36 ? (i % 3) * 42 : 0;
+      const r = ringBase + (groupEntries.length > 0 ? 55 : 25) + ringOffset;
       nextPos.set(n.id, { x: Math.cos(angle) * r, y: Math.sin(angle) * r * 0.72, vx: 0, vy: 0 });
     });
   } else {
@@ -230,6 +259,31 @@ export function stepStarMapPhysics(
     b.vy -= fy;
   }
 
+  // Gentle intra-constellation cohesion in Panorama mode so linked topic circles stay spatially grouped
+  if (curMode === "panorama") {
+    const centroids = new Map<string, { sx: number; sy: number; count: number }>();
+    for (const n of nodes) {
+      if (!n.clusterId) continue;
+      const p = pos.get(n.id);
+      if (!p) continue;
+      const c = centroids.get(n.clusterId) ?? { sx: 0, sy: 0, count: 0 };
+      c.sx += p.x;
+      c.sy += p.y;
+      c.count++;
+      centroids.set(n.clusterId, c);
+    }
+    for (const n of nodes) {
+      if (!n.clusterId) continue;
+      const c = centroids.get(n.clusterId);
+      const p = pos.get(n.id);
+      if (!c || c.count < 2 || !p) continue;
+      const cx = c.sx / c.count;
+      const cy = c.sy / c.count;
+      p.vx += (cx - p.x) * 0.007 * sim.alpha;
+      p.vy += (cy - p.y) * 0.007 * sim.alpha;
+    }
+  }
+
   for (const n of nodes) {
     const p = pos.get(n.id)!;
     const dist = Math.sqrt(p.x * p.x + p.y * p.y) || 1;
@@ -314,6 +368,51 @@ export function drawStarMapCanvas(
 
   const { nodes, edges } = graph;
 
+  // Panorama mode subtle implicit constellation halos (surfaces hidden sub-topics via clue clusters)
+  if (options.mode === "panorama" && nodes.length > 0) {
+    const groups = new Map<string, { title: string; pts: Array<{ x: number; y: number }> }>();
+    for (const n of nodes) {
+      if (!n.clusterId || !n.clusterTitle) continue;
+      const p = sim.positions.get(n.id);
+      if (!p) continue;
+      const s = worldToScreen(sim, p.x, p.y);
+      const g = groups.get(n.clusterId) ?? { title: n.clusterTitle, pts: [] };
+      g.pts.push(s);
+      groups.set(n.clusterId, g);
+    }
+    if (groups.size > 0) {
+      ctx.save();
+      for (const g of groups.values()) {
+        if (g.pts.length < 2) continue;
+        const cx = g.pts.reduce((sum, pt) => sum + pt.x, 0) / g.pts.length;
+        const cy = g.pts.reduce((sum, pt) => sum + pt.y, 0) / g.pts.length;
+        let maxR = 44;
+        for (const pt of g.pts) {
+          const d = Math.hypot(pt.x - cx, pt.y - cy);
+          if (d + 36 > maxR) maxR = d + 36;
+        }
+        ctx.beginPath();
+        ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
+        ctx.fillStyle = dark ? "rgba(96, 130, 196, 0.055)" : "rgba(59, 111, 224, 0.038)";
+        ctx.fill();
+        ctx.setLineDash([4, 6]);
+        ctx.strokeStyle = dark ? "rgba(127, 164, 216, 0.16)" : "rgba(79, 109, 154, 0.12)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (sim.zoom >= 0.72) {
+          ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+          ctx.fillStyle = dark ? "rgba(168, 176, 188, 0.62)" : "rgba(90, 96, 104, 0.64)";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "bottom";
+          const cap = g.title.length > 18 ? `${g.title.slice(0, 17)}…` : g.title;
+          ctx.fillText(cap, cx, cy - maxR - 5);
+        }
+      }
+      ctx.restore();
+    }
+  }
+
   // Focus mode subtle concentric reference rings
   if (options.mode === "focus" && nodes.length > 0) {
     const c = worldToScreen(sim, 0, 0);
@@ -370,11 +469,26 @@ export function drawStarMapCanvas(
     const cx = mx - dy * 0.08;
     const cy = my + dx * 0.08;
 
+    const isHighTension =
+      e.edgeKind === "contradicts" ||
+      e.edgeKind === "constrains" ||
+      e.edgeKind === "informs" ||
+      e.edgeKind === "depends_on";
+    const strengthFactor = typeof e.strength === "number" ? Math.max(0.4, Math.min(1, e.strength)) : 0.72;
+
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.quadraticCurveTo(cx, cy, b.x, b.y);
-    ctx.strokeStyle = isHi ? edgeHi : isDim ? edgeDim : edgeBase;
-    ctx.lineWidth = isHi ? 1.5 : 1;
+    ctx.strokeStyle = isHi
+      ? isHighTension
+        ? (dark ? "rgba(251, 191, 36, 0.85)" : "rgba(180, 83, 9, 0.78)")
+        : edgeHi
+      : isDim
+        ? edgeDim
+        : isHighTension
+          ? (dark ? "rgba(251, 191, 36, 0.30)" : "rgba(180, 83, 9, 0.24)")
+          : edgeBase;
+    ctx.lineWidth = isHi ? 1.8 : Math.max(0.85, strengthFactor * 1.45);
     ctx.stroke();
 
     if (isHi && e.relation) {

@@ -259,15 +259,26 @@ export function syncFtsRow(
   tags: string[],
   entityKeys: string[],
   keywordsText: string,
-  semanticSummary: string
+  semanticSummary: string,
+  bodyPreview = ""
 ): void {
   ctx.db.prepare(`DELETE FROM loom_doc_fts WHERE project_id = ? AND doc_id = ?`).run(ctx.projectId, docId);
   ctx.db
     .prepare(
-      `INSERT INTO loom_doc_fts (project_id, doc_id, title, tags_text, entity_keys_text, keywords_text, semantic_summary)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO loom_doc_fts (
+        project_id, doc_id, title, tags_text, entity_keys_text, keywords_text, semantic_summary, body_preview
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run(ctx.projectId, docId, title, tags.join(" "), entityKeys.join(" "), keywordsText, semanticSummary);
+    .run(
+      ctx.projectId,
+      docId,
+      title,
+      tags.join(" "),
+      entityKeys.join(" "),
+      keywordsText,
+      semanticSummary,
+      bodyPreview.slice(0, 2400)
+    );
 }
 
 export function mergeClaimsWithConflicts(existing: LoomClaim[], incoming: LoomClaim[]): LoomClaim[] {

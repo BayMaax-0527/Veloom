@@ -82,6 +82,7 @@ export interface LoomWorkbenchV2DocDetailProps {
   docLinks?: LoomDocLinkRecord[];
   allDocs?: LoomDocSummaryCard[];
   onOpenLinkedDoc?: (docId: string) => void;
+  onRemoveDocLink?: (linkId: string) => Promise<void>;
   onAskHere?: (prompt: string, label?: string) => void;
   onConsumeAutoOpenAiOrganize?: () => void;
   formatDate: (iso: string | null | undefined) => string;
@@ -107,6 +108,7 @@ export function LoomWorkbenchV2DocDetail({
   docLinks = [],
   allDocs = [],
   onOpenLinkedDoc,
+  onRemoveDocLink,
   onAskHere,
   onConsumeAutoOpenAiOrganize,
   formatDate,
@@ -382,7 +384,14 @@ export function LoomWorkbenchV2DocDetail({
   const headerBanner = (
     <>
       {onUpdateDocMeta && (
-        <LoomDocMetaBar doc={activeDoc} busy={busy} onUpdateMeta={onUpdateDocMeta} />
+        <LoomDocMetaBar
+          doc={activeDoc}
+          busy={busy}
+          onUpdateMeta={onUpdateDocMeta}
+          relatedLinks={relatedLinks}
+          onOpenLinkedDoc={onOpenLinkedDoc}
+          onRemoveDocLink={onRemoveDocLink}
+        />
       )}
       {renamingTitle && (
         <form className="vl-loom-doc-banner vl-loom-rename-bar" onSubmit={(e) => void handleSaveTitle(e)}>

@@ -473,6 +473,7 @@ export interface VeloomApi {
       projectId: string,
       docIds?: string[]
     ) => Promise<import("./LoomTypes.js").LoomDocLinkRecord[]>;
+    removeDocLink: (projectId: string, linkId: string) => Promise<{ removed: boolean }>;
     rewriteDoc: (input: {
       docId: string;
       mode: "selection" | "full";

@@ -24,7 +24,7 @@ const SUBTITLE_EXTS = new Set([".vtt", ".srt"]);
 const OFFICE_EXTS = new Set([".docx", ".xlsx", ".pptx", ".pdf"]);
 const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", ".next", ".turbo", ".cache"]);
 const MAX_FILE_BYTES = 6 * 1024 * 1024;
-const MAX_EXCERPT_CHARS = 6_000;
+const MAX_EXCERPT_CHARS = 20_000;
 
 // ---------------------------------------------------------------------------
 // 1. Read-Only Tool Filter for External Plugin Inspection
@@ -349,18 +349,28 @@ function workspaceExcerpt(text: string, previousCursor?: string) {
   }
   const sameText = previousBlocks?.length === blocks.length && blocks.every((hash, i) => hash === previousBlocks![i]);
   let excerpt = text.slice(0, MAX_EXCERPT_CHARS);
-  if (previousCursor && text.length > 4_400) {
+  if (previousCursor && text.length > 14_000) {
     if (previousBlocks) {
       const changed = blocks.flatMap((hash, i) => hash === previousBlocks[i] ? [] : [i]);
       // If only trailing blocks disappeared, include the new end of the document.
       if (!changed.length) changed.push(blocks.length - 1);
-      const selected = changed.length <= 4 ? changed
-        : [changed[0]!, changed[1]!, changed[Math.floor(changed.length / 2)]!, changed.at(-1)!];
-      excerpt = selected.map((i) => text.slice(Math.max(0, i * TEXT_BLOCK_SIZE - 36), (i + 1) * TEXT_BLOCK_SIZE + 36)).join("\n…\n");
+      const selected = changed.length <= 8 ? changed
+        : [
+            changed[0]!,
+            changed[1]!,
+            changed[Math.floor(changed.length * 0.35)]!,
+            changed[Math.floor(changed.length * 0.65)]!,
+            changed[changed.length - 2]!,
+            changed.at(-1)!,
+          ];
+      excerpt = selected.map((i) => text.slice(Math.max(0, i * TEXT_BLOCK_SIZE - 48), (i + 1) * TEXT_BLOCK_SIZE + 48)).join("\n…\n");
     } else {
-      // Legacy cursors have no block map. Keep the changed tail visible within the model's input budget.
-      excerpt = text.slice(0, 2_180) + "\n…\n" + text.slice(-2_180);
+      // Legacy cursors have no block map. Keep both head and changed tail visible within the model's input budget.
+      excerpt = text.slice(0, 7_200) + "\n…\n" + text.slice(-7_200);
     }
+  } else if (!previousCursor && text.length > MAX_EXCERPT_CHARS) {
+    // First-time large file intake: preserve both opening context/TOC and closing conclusions/next steps.
+    excerpt = text.slice(0, 13_000) + "\n…\n" + text.slice(-6_800);
   }
   return { excerpt, blocks, sameText, previousRevision };
 }

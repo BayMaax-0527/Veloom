@@ -187,6 +187,7 @@ test("L3 PhaseActionRouter enforces identical phase-scoped tool subsets across D
   const distillNames = apiDistill.tools.map((tool) => tool.name).filter((n) => n.startsWith("loom_"));
   assert.ok(distillNames.includes("loom_upsert_doc"));
   assert.ok(distillNames.includes("loom_link_docs"));
+  assert.ok(distillNames.includes("loom_unlink_docs"));
   assert.ok(distillNames.includes("loom_record_evidence"));
   assert.ok(!distillNames.includes("loom_submit_action"));
 
@@ -206,6 +207,7 @@ test("L3 PhaseActionRouter enforces identical phase-scoped tool subsets across D
   assert.ok(reasonNames.includes("loom_list_doc_links"));
   assert.ok(!reasonNames.includes("loom_upsert_doc"));
   assert.ok(!reasonNames.includes("loom_link_docs"));
+  assert.ok(!reasonNames.includes("loom_unlink_docs"));
 
   // 4. Real stdio workspace-mcp server: chat_read exposes the EXACT SAME 6 read-only tools!
   const client = new Client({ name: "phase-mcp-test", version: "1" });

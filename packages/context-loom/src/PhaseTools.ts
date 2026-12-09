@@ -16,6 +16,7 @@ import type {
 import { journalCycleWrite } from "./FastCycleJournal.js";
 import { LoomGuardrailError } from "./Guardrails.js";
 import type { LoomKernel } from "./Kernel.js";
+import { parseMarkdownSections } from "./MarkdownSections.js";
 
 export type LoomPrimitiveName =
   | "loom_sense_delta"
@@ -29,6 +30,7 @@ export type LoomPrimitiveName =
   | "loom_record_evidence"
   | "loom_upsert_doc"
   | "loom_link_docs"
+  | "loom_unlink_docs"
   | "loom_upsert_inference"
   | "loom_propose_user_rule"
   | "loom_consolidate_loom"
@@ -61,6 +63,7 @@ export const PHASE_ALLOWED_TOOLS: Record<LoomPhase, ReadonlySet<LoomPrimitiveNam
     "loom_record_evidence",
     "loom_upsert_doc",
     "loom_link_docs",
+    "loom_unlink_docs",
     "loom_upsert_inference",
   ]),
   reason: new Set<LoomPrimitiveName>([
@@ -83,6 +86,7 @@ export const PHASE_ALLOWED_TOOLS: Record<LoomPhase, ReadonlySet<LoomPrimitiveNam
     "loom_read_evidence",
     "loom_upsert_doc",
     "loom_link_docs",
+    "loom_unlink_docs",
     "loom_upsert_inference",
     "loom_propose_user_rule",
     "loom_consolidate_loom",
@@ -158,13 +162,13 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
   loom_search_docs: {
     name: "loom_search_docs",
     title: "Search Loom Index Layer (Level 2 Retrieval)",
-    description: "Level-2 index retrieval across the <=100 Loom docs (5 roles: entity/matter/domain/case/playbook). Skips cold docs by default.",
+    description: "Level-2 CJK-safe relevance search across the <=300 Loom docs (5 roles: entity/matter/domain/case/playbook). Ranks by title/alias/tag/summary/body relevance. Skips cold docs by default.",
     zodShape: {
-      query: z.string().optional().describe("Search keywords (supports Chinese and English)"),
+      query: z.string().optional().describe("Search keywords (supports Chinese substrings and English)"),
       role: z.enum(DOC_ROLES).optional().describe("Filter by memory role: entity | matter | domain | case | playbook"),
       lifecycle: z.enum(LIFECYCLES).optional(),
       includeCold: z.boolean().optional().describe("Include cold/dormant docs (default false)"),
-      limit: z.number().int().min(1).max(30).optional(),
+      limit: z.number().int().min(1).max(50).optional(),
     },
     jsonSchema: {
       type: "object",
@@ -173,7 +177,7 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
         role: { type: "string", enum: [...DOC_ROLES] },
         lifecycle: { type: "string", enum: [...LIFECYCLES] },
         includeCold: { type: "boolean" },
-        limit: { type: "integer", minimum: 1, maximum: 30 },
+        limit: { type: "integer", minimum: 1, maximum: 50 },
       },
     },
   },
@@ -291,7 +295,7 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
   loom_upsert_doc: {
     name: "loom_upsert_doc",
     title: "Upsert Loom Document (Body + Anchors + Semantic + Index)",
-    description: "Atomically create or update one of the <=300 pure Markdown Loom docs (<=50,000 chars per doc, <=1,000,000 total chars) with section anchors, cadence/rhythm, sensitivity, 3-hit human-edit soft protection, and deliverable separation.",
+    description: "Atomically create or update one of the <=300 pure Markdown Loom docs (<=50,000 chars per doc, <=1,000,000 total chars) with section anchors, cadence/rhythm, sensitivity, 3-hit human-edit soft protection, and deliverable separation. When updating an existing docId, read full body first via loom_read_doc(docId, 'full') and pass baseBodyHash to avoid blindly dropping earlier sections.",
     zodShape: {
       docId: z.string().optional(),
       slug: z.string().optional(),
@@ -343,12 +347,12 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
   loom_link_docs: {
     name: "loom_link_docs",
     title: "Upsert Strong Semantic Clue Link Between Docs",
-    description: "Connect two existing Loom documents with a restrained strong semantic clue edge (involves, owned_by, depends_on, constrains, contradicts, informs, derived_from, part_of, continues). Avoid generic weak links.",
+    description: "Connect two existing Loom documents with a restrained strong semantic clue edge (involves, owned_by, depends_on, constrains, contradicts, informs, derived_from, part_of, continues). Always write a concrete 8-24 char causal/trigger phrase in `label` (never vague '相关'); avoid weak noise links.",
     zodShape: {
       sourceDocId: z.string(),
       targetDocId: z.string(),
       linkKind: z.enum(["involves", "owned_by", "depends_on", "constrains", "contradicts", "informs", "derived_from", "part_of", "continues"]),
-      label: z.string().optional(),
+      label: z.string().optional().describe("Concrete 8-24 char causal/trigger phrase explaining why linking these docs prevents mistakes or informs reasoning"),
       strength: z.number().min(0.2).max(1).optional(),
       evidenceVersionIds: z.array(z.string()).optional(),
     },
@@ -363,6 +367,26 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
         evidenceVersionIds: { type: "array", items: { type: "string" } },
       },
       required: ["sourceDocId", "targetDocId", "linkKind"],
+    },
+  },
+  loom_unlink_docs: {
+    name: "loom_unlink_docs",
+    title: "Remove Obsolete or Weak Doc Clue Link",
+    description: "Prune an obsolete, reversed, or weak/noisy clue edge between two Loom documents by linkId or by sourceDocId + targetDocId (optionally narrowed by linkKind).",
+    zodShape: {
+      linkId: z.string().optional().describe("Exact linkId to remove"),
+      sourceDocId: z.string().optional().describe("One endpoint docId (used with targetDocId when linkId is omitted)"),
+      targetDocId: z.string().optional().describe("Other endpoint docId (used with sourceDocId when linkId is omitted)"),
+      linkKind: z.enum(["involves", "owned_by", "depends_on", "constrains", "contradicts", "informs", "derived_from", "part_of", "continues"]).optional(),
+    },
+    jsonSchema: {
+      type: "object",
+      properties: {
+        linkId: { type: "string" },
+        sourceDocId: { type: "string" },
+        targetDocId: { type: "string" },
+        linkKind: { type: "string", enum: ["involves", "owned_by", "depends_on", "constrains", "contradicts", "informs", "derived_from", "part_of", "continues"] },
+      },
     },
   },
   loom_upsert_inference: {
@@ -657,9 +681,32 @@ function runAllowedPrimitive(
         isOwnerAction: args.isOwnerAction === true,
         excerpt: String(args.excerpt ?? ""),
       });
-    case "loom_upsert_doc":
+    case "loom_upsert_doc": {
+      const targetDocId = typeof args.docId === "string" ? args.docId.trim() : undefined;
+      const baseBodyHash = typeof args.baseBodyHash === "string" ? args.baseBodyHash.trim() : undefined;
+      const proposedBody = String(args.body ?? "");
+      // Anti-blind-overwrite guard for LLM tool calls: if updating an existing multi-section doc
+      // without baseBodyHash and dropping >50% of existing sections + >40% of its body, require reading full doc first.
+      if (targetDocId && !baseBodyHash) {
+        const existing = kernel.readDoc(targetDocId, "full");
+        if (existing && existing.semantics.sectionAnchors.length >= 2 && existing.body.length >= 100) {
+          const parsedNext = parseMarkdownSections(targetDocId, proposedBody, String(args.title ?? existing.index.title));
+          const nextHeadings = new Set(parsedNext.sections.map((s) => s.sectionHeading.trim().toLowerCase()));
+          const keptSections = existing.semantics.sectionAnchors.filter((a) =>
+            nextHeadings.has(a.sectionHeading.trim().toLowerCase())
+          ).length;
+          const droppedMajority = keptSections / existing.semantics.sectionAnchors.length < 0.5;
+          const shrankHeavily = proposedBody.trim().length < existing.body.length * 0.6;
+          if (droppedMajority && shrankHeavily) {
+            throw new LoomGuardrailError(
+              "READ_BEFORE_OVERWRITE_REQUIRED",
+              `防盲写覆盖拦截：更新已有文档《${existing.index.title}》（${existing.semantics.sectionAnchors.length} 段 / ${existing.body.length} 字）前，请先调用 loom_read_doc("${targetDocId}", "full") 读取完整正文并传入 baseBodyHash="${existing.index.bodyHash}"，融合更新以避免误删历史沉淀`
+            );
+          }
+        }
+      }
       return kernel.upsertDoc({
-        docId: typeof args.docId === "string" ? args.docId : undefined,
+        docId: targetDocId,
         slug: typeof args.slug === "string" ? args.slug : undefined,
         title: String(args.title ?? ""),
         role: String(args.role ?? "matter") as LoomDocRole,
@@ -671,15 +718,16 @@ function runAllowedPrimitive(
           args.sensitivity === "confidential" || args.sensitivity === "internal" || args.sensitivity === "public"
             ? args.sensitivity
             : undefined,
-        body: String(args.body ?? ""),
+        body: proposedBody,
         semanticSummary: String(args.semanticSummary ?? ""),
         tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
         entityKeys: Array.isArray(args.entityKeys) ? args.entityKeys.map(String) : undefined,
         eventAt: String(args.eventAt ?? new Date().toISOString()),
         evidenceVersionIds: Array.isArray(args.evidenceVersionIds) ? args.evidenceVersionIds.map(String) : [],
-        baseBodyHash: typeof args.baseBodyHash === "string" ? args.baseBodyHash : undefined,
+        baseBodyHash,
         isolationKey: ctx.forcedIsolationKey,
       });
+    }
     case "loom_link_docs":
       return kernel.upsertDocLink({
         sourceDocId: String(args.sourceDocId ?? ""),
@@ -688,6 +736,13 @@ function runAllowedPrimitive(
         label: typeof args.label === "string" ? args.label : undefined,
         strength: typeof args.strength === "number" ? args.strength : undefined,
         evidenceVersionIds: Array.isArray(args.evidenceVersionIds) ? args.evidenceVersionIds.map(String) : undefined,
+      });
+    case "loom_unlink_docs":
+      return kernel.unlinkDocs({
+        linkId: typeof args.linkId === "string" ? args.linkId : undefined,
+        sourceDocId: typeof args.sourceDocId === "string" ? args.sourceDocId : undefined,
+        targetDocId: typeof args.targetDocId === "string" ? args.targetDocId : undefined,
+        linkKind: typeof args.linkKind === "string" ? (args.linkKind as LoomDocLinkKind) : undefined,
       });
     case "loom_upsert_inference":
       return kernel.upsertInference({

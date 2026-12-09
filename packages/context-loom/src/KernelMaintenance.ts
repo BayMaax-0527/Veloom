@@ -12,6 +12,7 @@ import {
 } from "../../shared/src/LoomTypes.js";
 import { sha256Hex } from "./Guardrails.js";
 import { countTotalDocChars, findDueCyclicDocs, warmDueCyclicDocs } from "./KernelCadence.js";
+import { detectImplicitDocClusters, recomputeDocLinkStrengths } from "./KernelGraph.js";
 import {
   type KernelDbContext,
   archiveDocFile,
@@ -22,7 +23,8 @@ import {
   listInferences,
   parseJson,
 } from "./KernelContext.js";
-import { mergeDocs, searchDocs } from "./KernelDocs.js";
+import { mergeDocs } from "./KernelDocs.js";
+import { recomputeDocSalience } from "./KernelRetrieval.js";
 import { runImmediateTx } from "./Schema.js";
 
 // ---------------------------------------------------------------------------
@@ -106,6 +108,10 @@ export function consolidateLoom(
   // 2b. Proactive cyclic re-warming: wake cyclic docs entering their warmup window
   const warmedCyclicDocIds = warmDueCyclicDocs(ctx, findDueCyclicDocs(ctx, nowIso), nowIso);
 
+  // 2c. Dynamic link strength breathing & objective doc salience refresh
+  recomputeDocLinkStrengths(ctx, nowIso);
+  recomputeDocSalience(ctx, undefined, nowIso);
+
   // 3. Optional cold eviction when at or near doc/char cap (physically protects open-action, evergreen & cyclic docs!)
   if (options.allowColdEviction) {
     const coldRows = ctx.db
@@ -183,34 +189,23 @@ export function consolidateLoom(
 }
 
 export function rebuildDynamicClusters(ctx: KernelDbContext, nowIso: string): number {
-  const docs = searchDocs(ctx, { includeCold: false, limit: LOOM_MAX_DOCS });
+  const implicit = detectImplicitDocClusters(ctx, 8);
   const infs = listInferences(ctx).filter((i) => !i.rejectedByHuman && i.lifecycle !== "superseded");
   const actions = listActions(ctx, ["pending", "draft_saved", "issued", "unknown"]);
-
-  // Group primarily by active matter docs + shared tags/domains, capping at 8 macro clusters
-  const buckets = new Map<
-    string,
-    { title: string; docIds: Set<string>; infIds: Set<string>; actIds: Set<string>; score: number }
-  >();
-
-  for (const doc of docs) {
-    const key = doc.role === "matter" ? `matter:${doc.docId}` : `role:${doc.role}`;
-    const b = buckets.get(key) ?? {
-      title: doc.role === "matter" ? doc.title : `${doc.role} 主题沉淀`,
-      docIds: new Set(),
-      infIds: new Set(),
-      actIds: new Set(),
-      score: 0,
-    };
-    b.docIds.add(doc.docId);
-    b.score += doc.salienceScore + (doc.temperature === "hot" ? 0.5 : 0.2);
-    buckets.set(key, b);
-  }
-
   const anchorMap = getAllSectionAnchorsMap(ctx);
+
+  const buckets = implicit.map((c) => ({
+    key: c.clusterKey,
+    title: c.title,
+    docIds: new Set(c.docIds),
+    infIds: new Set<string>(),
+    actIds: new Set<string>(),
+    score: c.score,
+  }));
+
   for (const inf of infs) {
     const docIds = inf.anchorRefs.map((r) => r.docId);
-    for (const b of buckets.values()) {
+    for (const b of buckets) {
       if (docIds.some((d) => b.docIds.has(d))) {
         b.infIds.add(inf.id);
         b.score += 0.3;
@@ -219,7 +214,7 @@ export function rebuildDynamicClusters(ctx: KernelDbContext, nowIso: string): nu
   }
   for (const act of actions) {
     const actDocIds = act.compiledAnchorIds.map((aid) => anchorMap.get(aid)?.docId).filter(Boolean) as string[];
-    for (const b of buckets.values()) {
+    for (const b of buckets) {
       if (actDocIds.some((d) => b.docIds.has(d))) {
         b.actIds.add(act.actionId);
         b.score += 0.6;
@@ -227,14 +222,12 @@ export function rebuildDynamicClusters(ctx: KernelDbContext, nowIso: string): nu
     }
   }
 
-  const topClusters = [...buckets.entries()]
-    .sort((a, b) => b[1].score - a[1].score)
-    .slice(0, 8);
+  const topClusters = buckets.sort((a, b) => b.score - a.score).slice(0, 8);
 
   runImmediateTx(ctx.db, () => {
     ctx.db.prepare(`DELETE FROM loom_clusters WHERE project_id = ?`).run(ctx.projectId);
-    for (const [key, b] of topClusters) {
-      const clusterId = `clu_${sha256Hex(`${ctx.projectId}|${key}`).slice(0, 12)}`;
+    for (const b of topClusters) {
+      const clusterId = `clu_${sha256Hex(`${ctx.projectId}|${b.key}`).slice(0, 12)}`;
       const summary = `包含 ${b.docIds.size} 篇活跃文档、${b.infIds.size} 条推演结论、${b.actIds.size} 条待处理行动`;
       ctx.db
         .prepare(

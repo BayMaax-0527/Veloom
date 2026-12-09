@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-export const LOOM_SCHEMA_VERSION = 4;
+export const LOOM_SCHEMA_VERSION = 5;
 
 export interface LoomSpacePaths {
   spaceDir: string;
@@ -244,7 +244,7 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
       FOREIGN KEY (project_id, doc_id) REFERENCES loom_doc_index(project_id, doc_id) ON DELETE CASCADE
     );
 
-    -- FTS5 index synchronized atomically with loom_doc_index + loom_doc_semantics
+    -- FTS5 index synchronized atomically with loom_doc_index + loom_doc_semantics (CJK trigram + body preview)
     CREATE VIRTUAL TABLE IF NOT EXISTS loom_doc_fts USING fts5(
       project_id UNINDEXED,
       doc_id UNINDEXED,
@@ -252,7 +252,9 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
       tags_text,
       entity_keys_text,
       keywords_text,
-      semantic_summary
+      semantic_summary,
+      body_preview,
+      tokenize = 'trigram'
     );
 
     -- Inference Star Graph Nodes (composite PK prevents cross-space linking)
@@ -594,6 +596,83 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
   if (!docColsV4.has("last_triggered_cycle_key")) {
     db.exec(`ALTER TABLE loom_doc_index ADD COLUMN last_triggered_cycle_key TEXT;`);
   }
+
+  // Seamless v4 -> v5 migration: upgrade loom_doc_fts to CJK-safe trigram tokenizer + body_preview column
+  const ftsMeta = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'loom_doc_fts'`)
+    .get() as { sql?: string } | undefined;
+  const ftsSql = String(ftsMeta?.sql ?? "");
+  if (!ftsSql.includes("trigram") || !ftsSql.includes("body_preview")) {
+    runImmediateTx(db, () => {
+      db.exec(`DROP TABLE IF EXISTS loom_doc_fts;`);
+      db.exec(`
+        CREATE VIRTUAL TABLE loom_doc_fts USING fts5(
+          project_id UNINDEXED,
+          doc_id UNINDEXED,
+          title,
+          tags_text,
+          entity_keys_text,
+          keywords_text,
+          semantic_summary,
+          body_preview,
+          tokenize = 'trigram'
+        );
+      `);
+      const rows = db
+        .prepare(
+          `SELECT i.project_id, i.doc_id, i.title, i.tags_json, i.entity_keys_json, i.keywords_text,
+                  s.semantic_summary, s.section_anchors_json
+           FROM loom_doc_index i
+           LEFT JOIN loom_doc_semantics s ON s.project_id = i.project_id AND s.doc_id = i.doc_id`
+        )
+        .all() as Array<Record<string, unknown>>;
+      const ins = db.prepare(
+        `INSERT INTO loom_doc_fts (
+           project_id, doc_id, title, tags_text, entity_keys_text, keywords_text, semantic_summary, body_preview
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const r of rows) {
+        let tagsText = "";
+        let entityKeysText = "";
+        let bodyPreview = "";
+        try {
+          const parsedTags = JSON.parse(String(r.tags_json ?? "[]"));
+          if (Array.isArray(parsedTags)) tagsText = parsedTags.map(String).join(" ");
+        } catch {
+          // ignore
+        }
+        try {
+          const parsedKeys = JSON.parse(String(r.entity_keys_json ?? "[]"));
+          if (Array.isArray(parsedKeys)) entityKeysText = parsedKeys.map(String).join(" ");
+        } catch {
+          // ignore
+        }
+        try {
+          const parsedAnchors = JSON.parse(String(r.section_anchors_json ?? "[]"));
+          if (Array.isArray(parsedAnchors)) {
+            bodyPreview = parsedAnchors
+              .map((a: { sectionHeading?: string; excerpt?: string }) => `${a.sectionHeading ?? ""} ${a.excerpt ?? ""}`.trim())
+              .filter(Boolean)
+              .join("\n")
+              .slice(0, 2400);
+          }
+        } catch {
+          // ignore
+        }
+        ins.run(
+          String(r.project_id),
+          String(r.doc_id),
+          String(r.title ?? ""),
+          tagsText,
+          entityKeysText,
+          String(r.keywords_text ?? ""),
+          String(r.semantic_summary ?? ""),
+          bodyPreview
+        );
+      }
+    });
+  }
+
   db.exec(`UPDATE loom_meta SET schema_version = ${LOOM_SCHEMA_VERSION}, updated_at = '${now}' WHERE project_id = '${projectId.replace(/'/g, "''")}' AND schema_version < ${LOOM_SCHEMA_VERSION};`);
 }
 

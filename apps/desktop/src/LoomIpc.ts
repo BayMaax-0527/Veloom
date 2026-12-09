@@ -251,6 +251,15 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
   );
 
   ipcMain.handle(
+    "veloom:loom2:removeDocLink",
+    async (_e, projectId: string, linkId: string) => {
+      const removed = withKernel(dataDir, projectId, (kernel) => kernel.removeDocLink(linkId));
+      if (removed) onLoomUpdated?.(projectId, "doc_link_removed");
+      return { removed };
+    }
+  );
+
+  ipcMain.handle(
     "veloom:loom2:projectStarMap",
     async (_e, projectId: string, mode: "panorama" | "focus", focusedCoreId?: string | null, includeComets = true): Promise<LoomStarMapProjection> => {
       return withKernel(dataDir, projectId, (kernel) =>

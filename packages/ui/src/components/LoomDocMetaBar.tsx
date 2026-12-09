@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { CalendarClock, Check, Lock, Shield, X } from "lucide-react";
+import { ArrowRight, CalendarClock, Check, Link2, Lock, Shield, X } from "lucide-react";
 import type {
   LoomCyclicFrequency,
   LoomDocCadence,
   LoomDocFullRecord,
+  LoomDocLinkRecord,
   LoomDocMetaPatch,
   LoomDocRhythm,
 } from "../../../shared/src/Types.js";
@@ -50,18 +51,38 @@ function summarizeCadence(cadence: LoomDocCadence, rhythm: LoomDocRhythm | null)
   return `${FREQ_LABEL[r.frequency]}（提前 ${lead} 天预热）`;
 }
 
+export interface LoomDocRelatedLinkItem {
+  link: LoomDocLinkRecord;
+  outgoing: boolean;
+  otherId: string;
+  otherTitle: string;
+}
+
 export interface LoomDocMetaBarProps {
   doc: LoomDocFullRecord;
   busy?: boolean;
   onUpdateMeta: (patch: LoomDocMetaPatch) => Promise<void>;
+  relatedLinks?: LoomDocRelatedLinkItem[];
+  onOpenLinkedDoc?: (docId: string) => void;
+  onRemoveDocLink?: (linkId: string) => Promise<void>;
 }
 
 /**
- * Lightly transparent rhythm & sensitivity bar inside Loom document detail.
- * Stays unobtrusive by default; clicking opens a compact inline editor to tweak cyclic cadence or toggle confidentiality.
+ * Lightly transparent rhythm, sensitivity & clue-link bar inside Loom document detail.
+ * Stays unobtrusive by default; clicking opens a compact inline panel to tweak cyclic cadence,
+ * toggle confidentiality, inspect causal clue links, or dismiss a mistaken link.
  */
-export function LoomDocMetaBar({ doc, busy = false, onUpdateMeta }: LoomDocMetaBarProps) {
+export function LoomDocMetaBar({
+  doc,
+  busy = false,
+  onUpdateMeta,
+  relatedLinks = [],
+  onOpenLinkedDoc,
+  onRemoveDocLink,
+}: LoomDocMetaBarProps) {
   const [editingRhythm, setEditingRhythm] = useState(false);
+  const [linksOpen, setLinksOpen] = useState(false);
+  const [removingLinkId, setRemovingLinkId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [cadence, setCadence] = useState<LoomDocCadence>(doc.index.cadence);
   const [frequency, setFrequency] = useState<LoomCyclicFrequency>(doc.index.rhythm?.frequency ?? "semiannual");
@@ -74,6 +95,7 @@ export function LoomDocMetaBar({ doc, busy = false, onUpdateMeta }: LoomDocMetaB
 
   useEffect(() => {
     setEditingRhythm(false);
+    setLinksOpen(false);
     setCadence(doc.index.cadence);
     const freq = doc.index.rhythm?.frequency ?? "semiannual";
     setFrequency(freq);
@@ -122,6 +144,16 @@ export function LoomDocMetaBar({ doc, busy = false, onUpdateMeta }: LoomDocMetaB
     }
   };
 
+  const handleRemoveLink = async (linkId: string) => {
+    if (!onRemoveDocLink || removingLinkId || busy) return;
+    setRemovingLinkId(linkId);
+    try {
+      await onRemoveDocLink(linkId);
+    } finally {
+      setRemovingLinkId(null);
+    }
+  };
+
   return (
     <div className="lv2-doc-meta-strip">
       <div className="lv2-doc-meta-pills">
@@ -129,7 +161,10 @@ export function LoomDocMetaBar({ doc, busy = false, onUpdateMeta }: LoomDocMetaB
           type="button"
           className={`lv2-doc-meta-pill${doc.index.cadence === "cyclic" ? " is-cyclic" : ""}`}
           disabled={saving || busy}
-          onClick={() => setEditingRhythm((v) => !v)}
+          onClick={() => {
+            setLinksOpen(false);
+            setEditingRhythm((v) => !v);
+          }}
           title="查看或微调此文档的生命节律（常青滚动 / 一次性 / 周期预热唤醒）"
         >
           <CalendarClock size={12} />
@@ -150,7 +185,57 @@ export function LoomDocMetaBar({ doc, busy = false, onUpdateMeta }: LoomDocMetaB
           {isConfidential ? <Lock size={12} /> : <Shield size={12} />}
           <span>{isConfidential ? "高敏 · 禁外发引用" : "常规可见"}</span>
         </button>
+
+        {relatedLinks.length > 0 && (
+          <button
+            type="button"
+            className={`lv2-doc-meta-pill${linksOpen ? " is-active" : ""}`}
+            disabled={busy}
+            onClick={() => {
+              setEditingRhythm(false);
+              setLinksOpen((v) => !v);
+            }}
+            title="查看与本文档相连的强线索脉络（支持点击跳转或一键解除误连）"
+          >
+            <Link2 size={12} />
+            <span>线索关联 {relatedLinks.length}</span>
+          </button>
+        )}
       </div>
+
+      {linksOpen && relatedLinks.length > 0 && (
+        <div className="lv2-doc-link-panel" role="region" aria-label="文档线索关联">
+          {relatedLinks.map(({ link, outgoing, otherId, otherTitle }) => (
+            <div key={link.linkId} className="lv2-doc-link-row">
+              <span className="lv2-doc-link-dir" aria-hidden="true">
+                {outgoing ? "指向" : "来自"}
+              </span>
+              <button
+                type="button"
+                className="lv2-doc-link-target"
+                onClick={() => onOpenLinkedDoc?.(otherId)}
+                title={`打开关联文档「${otherTitle}」`}
+              >
+                <span>{otherTitle}</span>
+                <ArrowRight size={11} />
+              </button>
+              <span className="lv2-doc-link-reason">{link.label || link.linkKind}</span>
+              {onRemoveDocLink && (
+                <button
+                  type="button"
+                  className="lv2-doc-link-remove"
+                  disabled={busy || removingLinkId === link.linkId}
+                  onClick={() => void handleRemoveLink(link.linkId)}
+                  title="解除此条线索关联"
+                  aria-label={`解除与「${otherTitle}」的关联`}
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
 
       {editingRhythm && (
         <form className="lv2-doc-meta-editor" onSubmit={(e) => void handleSaveRhythm(e)}>
