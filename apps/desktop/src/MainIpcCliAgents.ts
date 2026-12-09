@@ -57,12 +57,7 @@ export function registerCliAgentIpc(rt: MainRuntime): void {
   );
 
   ipcMain.handle("veloom:providers:setCliHidden", async (_e, providerId: string, hidden: boolean) => {
-    const current = new Set(rt.cachedPreferences.hiddenCliProviders);
-    if (hidden) current.add(providerId);
-    else current.delete(providerId);
-    const updated = await rt.configStore.setAppPreferences({
-      hiddenCliProviders: Array.from(current),
-    });
+    const updated = await rt.configStore.setHiddenCliProvider(providerId, hidden);
     rt.cachedPreferences = updated;
     return updated;
   });

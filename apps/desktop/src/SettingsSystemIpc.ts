@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { app, dialog, ipcMain } from "electron";
 import { LoomKernel } from "../../../packages/context-loom/src/Index.js";
@@ -125,45 +126,56 @@ export function computeBudgetStatus(rt: MainRuntime): BudgetStatusSnapshot {
   };
 }
 
-export async function runLocalAutoBackup(rt: MainRuntime): Promise<{
+type AutoBackupResult = {
   ok: boolean;
   savedPath?: string;
   fileCount?: number;
   totalCopies?: number;
   error?: string;
-}> {
-  try {
-    const backupDir = join(rt.dataDir, "auto-backups");
-    await mkdir(backupDir, { recursive: true });
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const filename = `veloom-auto-${stamp}.zip`;
-    const targetPath = join(backupDir, filename);
+};
 
-    const { buffer, fileCount } = await rt.configStore.withBackupLock(() =>
-      exportSanitizedBackupBuffer({ dataDir: rt.dataDir })
-    );
-    await writeFile(targetPath, buffer);
+let autoBackupInFlight: Promise<AutoBackupResult> | null = null;
 
-    const maxCopies = Math.max(1, Math.min(30, rt.cachedPreferences.autoBackup?.maxCopies ?? 5));
-    const files = (await readdir(backupDir))
-      .filter((name) => name.startsWith("veloom-auto-") && name.endsWith(".zip"))
-      .sort()
-      .reverse();
-    for (const stale of files.slice(maxCopies)) {
-      await rm(join(backupDir, stale), { force: true }).catch(() => {});
+export async function runLocalAutoBackup(rt: MainRuntime): Promise<AutoBackupResult> {
+  if (autoBackupInFlight) return autoBackupInFlight;
+  autoBackupInFlight = (async (): Promise<AutoBackupResult> => {
+    try {
+      const backupDir = join(rt.dataDir, "auto-backups");
+      await mkdir(backupDir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const suffix = randomUUID().slice(0, 6);
+      const filename = `veloom-auto-${stamp}-${suffix}.zip`;
+      const targetPath = join(backupDir, filename);
+
+      const { buffer, fileCount } = await rt.configStore.withBackupLock(() =>
+        exportSanitizedBackupBuffer({ dataDir: rt.dataDir })
+      );
+      await writeFile(targetPath, buffer);
+
+      const maxCopies = Math.max(1, Math.min(30, rt.cachedPreferences.autoBackup?.maxCopies ?? 5));
+      const files = (await readdir(backupDir))
+        .filter((name) => name.startsWith("veloom-auto-") && name.endsWith(".zip"))
+        .sort()
+        .reverse();
+      for (const stale of files.slice(maxCopies)) {
+        await rm(join(backupDir, stale), { force: true }).catch(() => {});
+      }
+
+      const nowIso = new Date().toISOString();
+      rt.cachedPreferences = await rt.configStore.setAppPreferences({
+        autoBackup: { lastBackupAt: nowIso },
+      });
+      appendRuntimeDiagnostic("info", "backup", `Auto-backup saved ${filename} (${fileCount} files)`);
+      return { ok: true, savedPath: targetPath, fileCount, totalCopies: Math.min(files.length, maxCopies) };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      appendRuntimeDiagnostic("error", "backup", `Auto-backup failed: ${message}`);
+      return { ok: false, error: message };
     }
-
-    const nowIso = new Date().toISOString();
-    rt.cachedPreferences = await rt.configStore.setAppPreferences({
-      autoBackup: { lastBackupAt: nowIso },
-    });
-    appendRuntimeDiagnostic("info", "backup", `Auto-backup saved ${filename} (${fileCount} files)`);
-    return { ok: true, savedPath: targetPath, fileCount, totalCopies: Math.min(files.length, maxCopies) };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    appendRuntimeDiagnostic("error", "backup", `Auto-backup failed: ${message}`);
-    return { ok: false, error: message };
-  }
+  })().finally(() => {
+    autoBackupInFlight = null;
+  });
+  return autoBackupInFlight;
 }
 
 export function registerSettingsSystemIpc(rt: MainRuntime): void {
@@ -173,7 +185,11 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
       properties: ["openDirectory", "createDirectory"],
     });
     if (result.canceled || result.filePaths.length === 0) return null;
-    return result.filePaths[0];
+    const picked = result.filePaths[0];
+    rt.selectedLoomDirs.add(resolve(picked));
+    const realPicked = await realpath(picked).catch(() => resolve(picked));
+    rt.selectedLoomDirs.add(realPicked);
+    return picked;
   });
 
   ipcMain.handle("veloom:settings:getRuntimeEnvCheck", async (): Promise<RuntimeEnvProbeResult> => {
@@ -205,23 +221,34 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
 
   ipcMain.handle("veloom:settings:getStorageBreakdown", async (): Promise<StorageBreakdownResult> => {
     const backupDir = join(rt.dataDir, "auto-backups");
-    const [dbMain, dbWal, dbShm, loom2Bytes, quickInboxBytes, draftsBytes, canvasBytes, backupsBytes, autoBackupFiles] =
-      await Promise.all([
-        fileSizeBytes(rt.dbPath),
-        fileSizeBytes(`${rt.dbPath}-wal`),
-        fileSizeBytes(`${rt.dbPath}-shm`),
-        dirSizeBytes(join(rt.dataDir, "loom2")),
-        dirSizeBytes(join(rt.dataDir, "quick-inbox")),
-        dirSizeBytes(rt.draftsDir),
-        dirSizeBytes(join(rt.dataDir, "canvas-runs")),
-        dirSizeBytes(backupDir),
-        readdir(backupDir)
-          .then((list) => list.filter((n) => n.startsWith("veloom-auto-") && n.endsWith(".zip")).length)
-          .catch(() => 0),
-      ]);
+    const [
+      dbMain,
+      dbWal,
+      dbShm,
+      loomsBytes,
+      inboxBytes,
+      draftsBytes,
+      canvasBytes,
+      previewCacheBytes,
+      backupsBytes,
+      autoBackupFiles,
+    ] = await Promise.all([
+      fileSizeBytes(rt.dbPath),
+      fileSizeBytes(`${rt.dbPath}-wal`),
+      fileSizeBytes(`${rt.dbPath}-shm`),
+      dirSizeBytes(join(rt.dataDir, "looms")),
+      dirSizeBytes(join(rt.dataDir, "inbox")),
+      dirSizeBytes(rt.draftsDir),
+      dirSizeBytes(join(rt.dataDir, "canvas-runs")),
+      dirSizeBytes(join(rt.dataDir, "preview-cache")),
+      dirSizeBytes(backupDir),
+      readdir(backupDir)
+        .then((list) => list.filter((n) => n.startsWith("veloom-auto-") && n.endsWith(".zip")).length)
+        .catch(() => 0),
+    ]);
     const databaseBytes = dbMain + dbWal + dbShm;
-    const loomBytes = loom2Bytes + quickInboxBytes;
-    const cacheAndDraftsBytes = draftsBytes + canvasBytes;
+    const loomBytes = loomsBytes + inboxBytes;
+    const cacheAndDraftsBytes = draftsBytes + canvasBytes + previewCacheBytes;
     const allStats = rt.db.getUsageStats("all", null);
     return {
       dataDir: rt.dataDir,
@@ -241,7 +268,7 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
     try {
       const beforeCanvas = await dirSizeBytes(join(rt.dataDir, "canvas-runs"));
       const canvasRunsRoot = join(rt.dataDir, "canvas-runs");
-      const activeRunName = rt.canvasRuntimeDir.split("/").pop();
+      const activeRunName = basename(rt.canvasRuntimeDir);
       const entries = await readdir(canvasRunsRoot).catch(() => [] as string[]);
       for (const name of entries) {
         if (name === activeRunName) continue;
@@ -331,105 +358,141 @@ export function startSettingsMaintenanceLoop(rt: MainRuntime): () => void {
  * the user's configured lightweight summary model or the active API profile,
  * with deterministic extractive fallback.
  */
+const compactingSessions = new Set<string>();
+
 export async function compactSessionHistory(
   rt: MainRuntime,
-  sessionId: string
+  sessionId: string,
+  options?: { allowActiveTurn?: boolean; signal?: AbortSignal }
 ): Promise<{ ok: boolean; compactedCount: number; summary?: string; error?: string }> {
-  const sess = rt.db.getSession(sessionId);
-  if (!sess) return { ok: false, compactedCount: 0, error: "会话不存在" };
-  const allMessages = rt.db.listMessages(sessionId);
-  const keepRecent = Math.max(
-    2,
-    Math.min(20, rt.cachedPreferences.agent?.autoCompactKeepRecentMessages ?? 6)
-  );
-  if (allMessages.length < keepRecent + 2) {
-    return { ok: false, compactedCount: 0, error: "当前对话轮次较少，暂无需压缩上下文。" };
+  if (compactingSessions.has(sessionId)) {
+    return { ok: false, compactedCount: 0, error: "该会话正在压缩上下文，请稍候" };
   }
-
-  const toCompact = allMessages.slice(0, allMessages.length - keepRecent);
-  const buildExtractiveFallback = (): string => {
-    const lines: string[] = [
-      `### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）`,
-      "",
-    ];
-    for (const m of toCompact) {
-      const who = m.role === "user" ? "用户" : m.role === "assistant" ? "助手" : "背景摘要";
-      const body = (m.content || "").replace(/\s+/g, " ").trim();
-      if (!body) continue;
-      lines.push(`- **${who}**：${body.length > 220 ? `${body.slice(0, 220)}…` : body}`);
-    }
-    return lines.join("\n").slice(0, 4800);
-  };
-
-  let summary = "";
+  if (!options?.allowActiveTurn && rt.activeTurns.has(sessionId)) {
+    return { ok: false, compactedCount: 0, error: "当前会话正在生成回复，暂不压缩上下文" };
+  }
+  compactingSessions.add(sessionId);
   try {
-    const profiles = await rt.configStore.listApiProfiles();
-    const prefs = rt.cachedPreferences;
-    const summaryPid = prefs.summaryProviderId;
-    const preferredSummaryProfile =
-      summaryPid && isApiProviderId(summaryPid)
-        ? profiles.find((p) => p.id === extractApiProfileId(summaryPid) && p.enabled)
-        : undefined;
-    const targetProfile =
-      preferredSummaryProfile ??
-      (isApiProviderId(sess.providerId)
-        ? profiles.find((p) => p.id === extractApiProfileId(sess.providerId) && p.enabled)
-        : profiles.find((p) => p.enabled));
-
-    if (targetProfile) {
-      const targetModelId =
-        preferredSummaryProfile
-          ? prefs.summaryModelId || targetProfile.defaultModel
-          : isApiProviderId(sess.providerId)
-          ? sess.modelId || targetProfile.defaultModel
-          : targetProfile.defaultModel;
-      const transcript = toCompact
-        .map((m) => {
-          const roleLabel = m.role === "user" ? "用户" : m.role === "assistant" ? "助手" : "历史摘要";
-          const body = (m.content || "").trim();
-          return `[${roleLabel}]\n${body.length > 1400 ? `${body.slice(0, 1400)}…` : body}`;
-        })
-        .join("\n\n---\n\n")
-        .slice(0, 24000);
-
-      const abort = new AbortController();
-      const timer = setTimeout(() => abort.abort(), 18_000);
-      try {
-        let collected = "";
-        await runApiTurn({
-          profile: targetProfile,
-          modelId: targetModelId,
-          thoughtLevel: null,
-          maxToolRounds: 0,
-          systemPrompt:
-            "你是对话上下文压缩专家。请将历史对话浓缩为简明清晰的中文 Markdown 摘要（包含：核心目标、已达成结论、涉及文件路径与关键代码/数据事实、待跟进事项），控制在 500 字以内，不要客套。",
-          messages: [{ role: "user", content: `请压缩以下 ${toCompact.length} 条对话记录：\n\n${transcript}` }],
-          tools: [],
-          executeTool: async () => ({ outputText: "" }),
-          signal: abort.signal,
-          fetchImpl: electronFetch,
-          callbacks: {
-            onTextDelta: (d) => {
-              collected += d;
-            },
-          },
-        });
-        if (collected.trim()) {
-          summary = `### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）\n\n${collected.trim()}`;
-        }
-      } finally {
-        clearTimeout(timer);
-      }
+    const sess = rt.db.getSession(sessionId);
+    if (!sess) return { ok: false, compactedCount: 0, error: "会话不存在" };
+    const allMessages = rt.db.listMessages(sessionId);
+    const keepRecent = Math.max(
+      2,
+      Math.min(20, rt.cachedPreferences.agent?.autoCompactKeepRecentMessages ?? 6)
+    );
+    if (allMessages.length < keepRecent + 2) {
+      return { ok: false, compactedCount: 0, error: "当前对话轮次较少，暂无需压缩上下文。" };
     }
-  } catch {
-    summary = "";
-  }
 
-  if (!summary) {
-    summary = buildExtractiveFallback();
-  }
+    const toCompact = allMessages.slice(0, allMessages.length - keepRecent);
+    const toCompactIds = toCompact.map((m) => m.id);
+    const buildExtractiveFallback = (): string => {
+      const lines: string[] = [
+        `### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）`,
+        "",
+      ];
+      for (const m of toCompact) {
+        const who = m.role === "user" ? "用户" : m.role === "assistant" ? "助手" : "背景摘要";
+        const body = (m.content || "").replace(/\s+/g, " ").trim();
+        if (!body) continue;
+        lines.push(`- **${who}**：${body.length > 220 ? `${body.slice(0, 220)}…` : body}`);
+      }
+      return lines.join("\n").slice(0, 4800);
+    };
 
-  await closeLiveSession(rt, sessionId);
-  const { compactedCount } = rt.db.replaceSessionMessagesWithCompaction(sessionId, summary, keepRecent);
-  return { ok: true, compactedCount, summary };
+    let summary = "";
+    try {
+      const profiles = await rt.configStore.listApiProfiles();
+      const prefs = rt.cachedPreferences;
+      const summaryPid = prefs.summaryProviderId;
+      const preferredSummaryProfile =
+        summaryPid && isApiProviderId(summaryPid)
+          ? profiles.find((p) => p.id === extractApiProfileId(summaryPid) && p.enabled)
+          : undefined;
+      const targetProfile =
+        preferredSummaryProfile ??
+        (isApiProviderId(sess.providerId)
+          ? profiles.find((p) => p.id === extractApiProfileId(sess.providerId) && p.enabled)
+          : profiles.find((p) => p.enabled));
+
+      if (targetProfile) {
+        const targetModelId =
+          preferredSummaryProfile
+            ? prefs.summaryModelId || targetProfile.defaultModel
+            : isApiProviderId(sess.providerId)
+            ? sess.modelId || targetProfile.defaultModel
+            : targetProfile.defaultModel;
+        const transcript = toCompact
+          .map((m) => {
+            const roleLabel = m.role === "user" ? "用户" : m.role === "assistant" ? "助手" : "历史摘要";
+            const body = (m.content || "").trim();
+            return `[${roleLabel}]\n${body.length > 1400 ? `${body.slice(0, 1400)}…` : body}`;
+          })
+          .join("\n\n---\n\n")
+          .slice(0, 24000);
+
+        const abort = new AbortController();
+        const timer = setTimeout(() => abort.abort(), 18_000);
+        const onOuterAbort = () => abort.abort();
+        options?.signal?.addEventListener("abort", onOuterAbort, { once: true });
+        try {
+          let collected = "";
+          await runApiTurn({
+            profile: targetProfile,
+            modelId: targetModelId,
+            thoughtLevel: null,
+            maxToolRounds: 0,
+            systemPrompt:
+              "你是对话上下文压缩专家。请将历史对话浓缩为简明清晰的中文 Markdown 摘要（包含：核心目标、已达成结论、涉及文件路径与关键代码/数据事实、待跟进事项），控制在 500 字以内，不要客套。",
+            messages: [{ role: "user", content: `请压缩以下 ${toCompact.length} 条对话记录：\n\n${transcript}` }],
+            tools: [],
+            executeTool: async () => ({ outputText: "" }),
+            signal: abort.signal,
+            fetchImpl: electronFetch,
+            callbacks: {
+              onTextDelta: (d) => {
+                collected += d;
+              },
+            },
+          });
+          if (collected.trim()) {
+            summary = `### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）\n\n${collected.trim()}`;
+          }
+        } finally {
+          clearTimeout(timer);
+          options?.signal?.removeEventListener("abort", onOuterAbort);
+        }
+      }
+    } catch {
+      summary = "";
+    }
+
+    if (options?.signal?.aborted) {
+      return { ok: false, compactedCount: 0, error: "压缩已取消" };
+    }
+    // Re-check session existence and active-turn guard after async summarization to prevent TOCTOU races
+    if (!rt.db.getSession(sessionId)) {
+      return { ok: false, compactedCount: 0, error: "会话已被删除" };
+    }
+    if (!options?.allowActiveTurn && rt.activeTurns.has(sessionId)) {
+      return { ok: false, compactedCount: 0, error: "新对话已开始，本次后台压缩已取消以避免覆盖消息" };
+    }
+
+    if (!summary) {
+      summary = buildExtractiveFallback();
+    }
+
+    if (!options?.allowActiveTurn) {
+      await closeLiveSession(rt, sessionId);
+    }
+    const { compactedCount } = rt.db.replaceSessionMessagesWithCompaction(
+      sessionId,
+      summary,
+      keepRecent,
+      toCompactIds
+    );
+    return { ok: true, compactedCount, summary };
+  } finally {
+    compactingSessions.delete(sessionId);
+  }
 }

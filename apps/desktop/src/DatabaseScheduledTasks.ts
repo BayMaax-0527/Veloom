@@ -219,6 +219,21 @@ export function createTaskRun(
     if (db.prepare("SELECT 1 FROM scheduled_task_runs WHERE task_id = ? AND status = 'running'").get(task.id)) {
       return null;
     }
+    if (
+      scheduledAt &&
+      db.prepare("SELECT 1 FROM scheduled_task_runs WHERE task_id = ? AND scheduled_at = ?").get(task.id, scheduledAt)
+    ) {
+      // Slot was already recorded (e.g. after backup restore rolled back last_scheduled_at); advance watermark safely
+      db.prepare(
+        `UPDATE scheduled_tasks
+         SET last_scheduled_at = CASE
+           WHEN last_scheduled_at IS NULL OR last_scheduled_at < ? THEN ?
+           ELSE last_scheduled_at
+         END
+         WHERE id = ?`
+      ).run(scheduledAt, scheduledAt, task.id);
+      return null;
+    }
     const id = randomUUID();
     const now = new Date().toISOString();
     db.prepare(
@@ -240,8 +255,9 @@ export function recoverInterruptedTaskRuns(db: DatabaseSync): void {
     const error = "应用退出时任务尚未完成";
     const now = new Date().toISOString();
     db.prepare(
-      `UPDATE scheduled_tasks SET last_run_status = 'failed', last_run_at = ? WHERE id IN
-       (SELECT task_id FROM scheduled_task_runs WHERE status = 'running')`
+      `UPDATE scheduled_tasks SET last_run_status = 'failed', last_run_at = ?
+       WHERE last_run_status = 'running' OR id IN
+         (SELECT task_id FROM scheduled_task_runs WHERE status = 'running')`
     ).run(now);
     db.prepare(
       `UPDATE scheduled_task_runs SET status = 'failed', finished_at = ?, summary = ?, error = ?

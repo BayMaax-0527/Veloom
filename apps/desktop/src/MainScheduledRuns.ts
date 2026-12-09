@@ -16,6 +16,7 @@ import {
   LoomKernel,
   runCoalaFastCycle,
   runCoalaSlowGardener,
+  withSpaceSerialLock,
 } from "../../../packages/context-loom/src/Index.js";
 import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
@@ -133,109 +134,114 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     });
     if (!runner) throw new Error(`未找到可用的模型引擎（${task.providerId}）`);
 
-    const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
-    try {
-      if (task.loom.cycleMode === "fast") {
-        const [plugins, mcpServers, mailAccounts] = await Promise.all([
-          rt.configStore.listPlugins(),
-          rt.configStore.listMcpServers(),
-          rt.configStore.listMailAccounts(),
-        ]);
-        const availableDispatchChannels = buildAvailableDispatchChannels({
-          plugins,
-          mcpServers,
-          extraChannels: buildNativeMailDispatchChannels(mailAccounts, plugins),
-        });
-        const allProjects = rt.db.listProjects();
-        const optedInWorkspaces = listOptedInWorkspaceSources(kernel, allProjects);
-        const projectSessions = allProjects
-          .flatMap((p) => rt.db.listSessions(p.id))
-          .filter((s) => Boolean(s.loomReferenceEnabled))
-          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-          .slice(0, 30)
-          .map((s) => ({
-            sessionId: s.id,
-            sessionTitle: s.title,
-            messages: rt.db.listMessages(s.id).map((m) => ({
-              id: m.originMessageId ?? m.id,
-              role: m.role,
-              content: m.content,
-              createdAt: m.createdAt,
-            })),
-          }));
-        const senseCompute = await buildSenseComputeForProvider(rt, {
-          providerId: task.providerId,
-          modelId: task.modelId,
-          projectRoot: project.path,
-          signal,
-        });
-        const [externalPluginItems, pendingInboxItems] = await Promise.all([
-          collectOptedInExternalSources({
-            kernel,
-            configStore: rt.configStore,
-            fetchImpl: electronFetch,
-            senseCompute,
+    await withSpaceSerialLock(GLOBAL_LOOM_ID, async () => {
+      signal.throwIfAborted();
+      const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
+      try {
+        if (task.loom!.cycleMode === "fast") {
+          const [plugins, mcpServers, mailAccounts] = await Promise.all([
+            rt.configStore.listPlugins(),
+            rt.configStore.listMcpServers(),
+            rt.configStore.listMailAccounts(),
+          ]);
+          const availableDispatchChannels = buildAvailableDispatchChannels({
+            plugins,
+            mcpServers,
+            extraChannels: buildNativeMailDispatchChannels(mailAccounts, plugins),
+          });
+          const allProjects = rt.db.listProjects();
+          const optedInWorkspaces = listOptedInWorkspaceSources(kernel, allProjects);
+          const projectSessions = allProjects
+            .flatMap((p) => rt.db.listSessions(p.id))
+            .filter((s) => Boolean(s.loomReferenceEnabled))
+            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+            .slice(0, 30)
+            .map((s) => ({
+              sessionId: s.id,
+              sessionTitle: s.title,
+              messages: rt.db.listMessages(s.id).map((m) => ({
+                id: m.originMessageId ?? m.id,
+                role: m.role,
+                content: m.content,
+                createdAt: m.createdAt,
+              })),
+            }));
+          const senseCompute = await buildSenseComputeForProvider(rt, {
+            providerId: task.providerId,
+            modelId: task.modelId,
+            projectRoot: project.path,
             signal,
-          }),
-          listPendingQuickInboxDeltas(rt.dataDir, GLOBAL_LOOM_ID),
-        ]);
-        const report = await runCoalaFastCycle({
-          kernel,
-          workspaceSources: optedInWorkspaces,
-          runner,
-          chatSessions: projectSessions,
-          externalPluginItems: [...externalPluginItems, ...pendingInboxItems],
-          availableDispatchChannels,
-          loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(rt.dataDir, GLOBAL_LOOM_ID, ev),
-          triggerSource: "scheduled_fast",
-        });
-        if (pendingInboxItems.length > 0) {
-          await ackPendingQuickInboxDeltas(
-            rt.dataDir,
-            GLOBAL_LOOM_ID,
-            pendingInboxItems.map((item) => item.sourceKey)
-          );
+          });
+          const [externalPluginItems, pendingInboxItems] = await Promise.all([
+            collectOptedInExternalSources({
+              kernel,
+              configStore: rt.configStore,
+              fetchImpl: electronFetch,
+              senseCompute,
+              signal,
+            }),
+            listPendingQuickInboxDeltas(rt.dataDir, GLOBAL_LOOM_ID),
+          ]);
+          signal.throwIfAborted();
+          const report = await runCoalaFastCycle({
+            kernel,
+            workspaceSources: optedInWorkspaces,
+            runner,
+            chatSessions: projectSessions,
+            externalPluginItems: [...externalPluginItems, ...pendingInboxItems],
+            availableDispatchChannels,
+            loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(rt.dataDir, GLOBAL_LOOM_ID, ev),
+            triggerSource: "scheduled_fast",
+          });
+          signal.throwIfAborted();
+          if (pendingInboxItems.length > 0) {
+            await ackPendingQuickInboxDeltas(
+              rt.dataDir,
+              GLOBAL_LOOM_ID,
+              pendingInboxItems.map((item) => item.sourceKey)
+            );
+          }
+          if (!report.skippedZeroToken) notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "scheduled_fast");
+          emit({
+            type: "text_delta",
+            sessionId: run.id,
+            text: report.skippedZeroToken
+              ? "本轮脉络快循环未检测到新增量与脏文档，已 0-Token 跳过。"
+              : `本轮脉络快循环完成：增量切片 ${report.stage0DeltaCount} 条，单源蒸馏 ${report.stage1DistillRuns} 次，更新文档 ${report.touchedDocIds.length} 篇，提交高信噪比行动卡 ${report.submittedActionIds.length} 条。`,
+          });
+        } else {
+          const report = await runCoalaSlowGardener({
+            kernel,
+            runner,
+            allowColdEviction: true,
+          });
+          notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "scheduled_slow");
+          emit({
+            type: "text_delta",
+            sessionId: run.id,
+            text: `本轮脉络慢循环园丁整理完成：降冷休眠 ${report.deterministicReport.dormantCooledDocIds.length} 篇，唤醒周期文档 ${report.deterministicReport.warmedCyclicDocIds?.length ?? 0} 篇，归并 ${report.deterministicReport.mergedDocIds.length} 篇，刷新聚落 ${report.deterministicReport.clustersRebuilt} 个，当前容量 ${report.deterministicReport.docCountAfter}/300 篇（约 ${((report.deterministicReport.totalCharsAfter ?? 0) / 10000).toFixed(1)}/100 万字）。`,
+          });
         }
-        if (!report.skippedZeroToken) notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "scheduled_fast");
-        emit({
-          type: "text_delta",
-          sessionId: run.id,
-          text: report.skippedZeroToken
-            ? "本轮脉络快循环未检测到新增量与脏文档，已 0-Token 跳过。"
-            : `本轮脉络快循环完成：增量切片 ${report.stage0DeltaCount} 条，单源蒸馏 ${report.stage1DistillRuns} 次，更新文档 ${report.touchedDocIds.length} 篇，提交高信噪比行动卡 ${report.submittedActionIds.length} 条。`,
-        });
-      } else {
-        const report = await runCoalaSlowGardener({
-          kernel,
-          runner,
-          allowColdEviction: true,
-        });
-        notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "scheduled_slow");
-        emit({
-          type: "text_delta",
-          sessionId: run.id,
-          text: `本轮脉络慢循环园丁整理完成：降冷休眠 ${report.deterministicReport.dormantCooledDocIds.length} 篇，唤醒周期文档 ${report.deterministicReport.warmedCyclicDocIds?.length ?? 0} 篇，归并 ${report.deterministicReport.mergedDocIds.length} 篇，刷新聚落 ${report.deterministicReport.clustersRebuilt} 个，当前容量 ${report.deterministicReport.docCountAfter}/300 篇（约 ${((report.deterministicReport.totalCharsAfter ?? 0) / 10000).toFixed(1)}/100 万字）。`,
-        });
+      } finally {
+        kernel.close();
+        if (tokensReported) {
+          rt.db.recordUsageEvent({
+            sessionId: run.id,
+            projectId: project.id,
+            source: "schedule",
+            providerId: task.providerId,
+            modelId: task.modelId ?? null,
+            tokensReported: true,
+            inputTokens: accInput,
+            outputTokens: accOutput,
+            thoughtTokens: accThought,
+            cachedTokens: accCached,
+            totalTokens: accTotal,
+            durationMs: Date.now() - runStartedAt,
+          });
+        }
       }
-    } finally {
-      kernel.close();
-      if (tokensReported) {
-        rt.db.recordUsageEvent({
-          sessionId: run.id,
-          projectId: project.id,
-          source: "schedule",
-          providerId: task.providerId,
-          modelId: task.modelId ?? null,
-          tokensReported: true,
-          inputTokens: accInput,
-          outputTokens: accOutput,
-          thoughtTokens: accThought,
-          cachedTokens: accCached,
-          totalTokens: accTotal,
-          durationMs: Date.now() - runStartedAt,
-        });
-      }
-    }
+    });
     return;
   }
 

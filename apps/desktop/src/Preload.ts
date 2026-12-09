@@ -29,7 +29,7 @@ const api: VeloomApi = {
     listMentionContext: (providerId: ProviderId, projectRoot?: string | null) =>
       ipcRenderer.invoke("veloom:providers:listMentionContext", providerId, projectRoot ?? null),
     testCli: (providerId: AcpProviderId, customPath?: string | null) =>
-      ipcRenderer.invoke("veloom:providers:testCli", providerId, customPath ?? null),
+      ipcRenderer.invoke("veloom:providers:testCli", providerId, customPath),
     getCliCatalog: (forceRefresh?: boolean) =>
       ipcRenderer.invoke("veloom:providers:getCliCatalog", Boolean(forceRefresh)),
     installCli: (req: CliInstallRequest) => ipcRenderer.invoke("veloom:providers:installCli", req),

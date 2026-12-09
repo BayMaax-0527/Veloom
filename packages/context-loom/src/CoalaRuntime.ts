@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import {
   LOOM_MAX_DOCS,
@@ -37,8 +38,13 @@ export { assembleConsolidateWorkingMemory, assembleDistillWorkingMemory, assembl
 // ---------------------------------------------------------------------------
 
 const spaceLocks = new Map<string, Promise<void>>();
+const heldSpaceLocks = new AsyncLocalStorage<Set<string>>();
 
 export async function withSpaceSerialLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+  const held = heldSpaceLocks.getStore();
+  if (held?.has(projectId)) {
+    return fn();
+  }
   const prev = spaceLocks.get(projectId) ?? Promise.resolve();
   let release!: () => void;
   const current = new Promise<void>((resolve) => {
@@ -49,7 +55,9 @@ export async function withSpaceSerialLock<T>(projectId: string, fn: () => Promis
 
   await prev;
   try {
-    return await fn();
+    const nextHeld = new Set(held ?? []);
+    nextHeld.add(projectId);
+    return await heldSpaceLocks.run(nextHeld, fn);
   } finally {
     release();
     if (spaceLocks.get(projectId) === tail) {

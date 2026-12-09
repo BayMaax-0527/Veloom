@@ -5,15 +5,40 @@ export interface FtsState {
   usesTrigram: boolean;
 }
 
+const txDepthMap = new WeakMap<DatabaseSync, number>();
+
 export function runTransaction<T>(db: DatabaseSync, fn: () => T): T {
-  db.exec("BEGIN IMMEDIATE");
+  const depth = txDepthMap.get(db) ?? 0;
+  const savepoint = depth > 0 ? `veloom_sp_${depth}` : null;
+  if (savepoint) {
+    db.exec(`SAVEPOINT ${savepoint}`);
+  } else {
+    db.exec("BEGIN IMMEDIATE");
+  }
+  txDepthMap.set(db, depth + 1);
   try {
     const result = fn();
-    db.exec("COMMIT");
+    if (savepoint) {
+      db.exec(`RELEASE SAVEPOINT ${savepoint}`);
+    } else {
+      db.exec("COMMIT");
+    }
     return result;
   } catch (error) {
-    db.exec("ROLLBACK");
+    try {
+      if (savepoint) {
+        db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+        db.exec(`RELEASE SAVEPOINT ${savepoint}`);
+      } else {
+        db.exec("ROLLBACK");
+      }
+    } catch {
+      // Preserve root error if SQLite already auto-rolled back the transaction
+    }
     throw error;
+  } finally {
+    if (depth === 0) txDepthMap.delete(db);
+    else txDepthMap.set(db, depth);
   }
 }
 

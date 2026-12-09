@@ -365,7 +365,7 @@ async function executeReservedChatTurn(
         let compactedPrior = prior;
         let compactDetail = "已自动裁剪较早历史上下文并重试";
         if (!retry && prior.length >= 6) {
-          const compacted = await compactSessionHistory(rt, sessionId).catch(() => ({
+          const compacted = await compactSessionHistory(rt, sessionId, { allowActiveTurn: true, signal }).catch(() => ({
             ok: false,
             compactedCount: 0,
           }));

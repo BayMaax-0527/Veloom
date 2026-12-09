@@ -67,9 +67,13 @@ export class TaskScheduler {
   tick(now = this.deps.now?.() ?? new Date()): void {
     for (const task of this.deps.db.listAllEnabledScheduledTasks()) {
       if (this.isRunning(task.id)) continue;
-      const slot = latestCronSlot(task.cron, now);
-      if (slot && slot > task.scheduleSince && (!task.lastScheduledAt || slot > task.lastScheduledAt)) {
-        this.runTask(task.id, slot, now);
+      try {
+        const slot = latestCronSlot(task.cron, now);
+        if (slot && slot > task.scheduleSince && (!task.lastScheduledAt || slot > task.lastScheduledAt)) {
+          this.runTask(task.id, slot, now);
+        }
+      } catch (error) {
+        console.error("定时任务调度跳过异常任务", task.id, error);
       }
     }
   }

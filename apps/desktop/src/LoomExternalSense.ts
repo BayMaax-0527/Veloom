@@ -141,7 +141,7 @@ export async function collectOptedInExternalSources(params: {
   const out: LoomSenseDeltaItem[] = [];
 
   for (const source of enabledSources) {
-    if (signal?.aborted) break;
+    signal?.throwIfAborted();
     if (source.sourceType === "workspace" || source.sourceType === "builtin") continue;
     const sourceDomain: LoomDomainScope = source.domainScope === "personal" ? "personal" : "work";
     const domainTag = `[归属域：${sourceDomain === "personal" ? "个人" : "工作"}]`;
@@ -174,7 +174,7 @@ export async function collectOptedInExternalSources(params: {
           // Deterministic 0-Token pass for zero-arg read tools
           const nowIso = new Date().toISOString();
           for (const tool of zeroArgTools) {
-            if (signal?.aborted) break;
+            signal?.throwIfAborted();
             const shortName = bridge.describeTool(tool.name)!.originalToolName;
             const sourceKey = `ext:${source.sourceId}:${shortName}`;
             const previous = kernel.getIngestCursor(sourceKey);
@@ -273,7 +273,7 @@ export async function collectOptedInExternalSources(params: {
 
   if (mailEnabled) {
     for (const acc of mailAccounts.filter((a) => a.enabled && a.imapHost && a.password)) {
-      if (signal?.aborted) break;
+      signal?.throwIfAborted();
       params.onProgress?.(`正在巡检邮箱「${acc.name || acc.email}」…`);
       const cursorKey = `mail:${acc.id}`;
       const accDomain: LoomDomainScope = acc.domainScope === "personal" ? "personal" : "work";
@@ -358,6 +358,7 @@ export async function collectOptedInExternalSources(params: {
           }
           out.push(...aggregated);
         } else if (maxFilteredUid > prevUid) {
+          signal?.throwIfAborted();
           // Advance IMAP cursor past skipped machine noise so spam isn't re-fetched every cycle
           kernel.setIngestCursor(cursorKey, String(maxFilteredUid));
         }
@@ -388,7 +389,7 @@ export async function collectOptedInExternalSources(params: {
 
   if (calEnabled) {
     for (const feed of calendarFeeds.filter((f) => f.enabled)) {
-      if (signal?.aborted) break;
+      signal?.throwIfAborted();
       params.onProgress?.(`正在巡检日程「${feed.name}」…`);
       const cursorKey = `calendar:${feed.id}`;
       const feedDomain: LoomDomainScope = feed.domainScope === "personal" ? "personal" : "work";

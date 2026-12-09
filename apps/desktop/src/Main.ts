@@ -167,42 +167,56 @@ app.on("before-quit", (event) => {
   destroyQuickCaptureWindow(rt);
   rt.pluginAuthManager?.dispose();
   rt.cliAgentInstaller.disposeAll();
-  void rt.cliAgentAuth.disposeAll();
   rt.terminalManager.disposeAll();
   stopActiveFileWatcher(rt);
   if (rt.tray && !rt.tray.isDestroyed()) {
     rt.tray.destroy();
     rt.tray = null;
   }
+  rt.extensionConnections.abort(new Error("应用正在退出"));
   for (const [id, controller] of rt.activeTurns) {
     controller.abort(new Error("应用正在退出"));
     clearTurnPermissions(rt, id);
   }
+  for (const [reqId, pending] of Array.from(rt.pendingPermissions.entries())) {
+    rt.pendingPermissions.delete(reqId);
+    pending.resolve(null);
+  }
+  const withQuitTimeout = <T>(promise: Promise<T>, label: string, ms = 4000): Promise<void> =>
+    Promise.race([
+      promise.then(() => undefined).catch((error) => console.error(`${label}失败`, error)),
+      new Promise<void>((resolveWait) => setTimeout(resolveWait, ms)),
+    ]);
   const renderer = rt.mainWindow && !rt.mainWindow.isDestroyed() ? rt.mainWindow.webContents : null;
   const flushDrafts =
     renderer && !renderer.isDestroyed() && !renderer.isCrashed() && renderer.getURL()
-      ? renderer
-          .executeJavaScript("window.veloomFlushEditorDrafts?.()")
-          .catch((error) => console.error("关闭前保存编辑器草稿失败", error))
+      ? withQuitTimeout(renderer.executeJavaScript("window.veloomFlushEditorDrafts?.()"), "关闭前保存编辑器草稿")
       : Promise.resolve();
-  const flushLoomBeforeQuit = Promise.race([
+  const flushLoomBeforeQuit = withQuitTimeout(
     Promise.all([
       rt.postChatDistiller.flushAll().catch((error) => console.error("退出前沉淀脉络失败", error)),
       rt.quickInboxDistiller.flushAll().catch((error) => console.error("退出前沉淀收集箱失败", error)),
     ]),
-    new Promise<void>((resolveWait) => setTimeout(resolveWait, 4000)),
-  ]).finally(() => {
+    "退出前沉淀脉络"
+  ).finally(() => {
     rt.postChatDistiller.dispose();
     rt.quickInboxDistiller.dispose();
   });
-  rt.shutdown = Promise.all([flushDrafts, flushLoomBeforeQuit, rt.scheduler?.stop(), closeAllLiveSessions(rt)])
-    .then(async () => {
-      await rt.canvasUpdates;
-      await rm(rt.canvasRuntimeDir, { force: true, recursive: true });
-      rt.db?.close();
-    })
+  const stopScheduler = rt.scheduler ? withQuitTimeout(rt.scheduler.stop(), "停止定时任务调度器") : Promise.resolve();
+  const closeSessions = withQuitTimeout(closeAllLiveSessions(rt), "关闭活跃引擎会话");
+  const disposeAuth = withQuitTimeout(rt.cliAgentAuth.disposeAll(), "清理 CLI 认证子进程");
+
+  rt.shutdown = Promise.all([flushDrafts, flushLoomBeforeQuit, stopScheduler, closeSessions, disposeAuth])
+    .then(() => undefined)
     .catch((error) => console.error("关闭 Veloom 时发生错误", error))
-    .finally(() => {
+    .finally(async () => {
+      await withQuitTimeout(rt.canvasUpdates, "等待画布更新完成", 2000);
+      await rm(rt.canvasRuntimeDir, { force: true, recursive: true }).catch(() => {});
+      try {
+        rt.db?.close();
+      } catch (error) {
+        console.error("关闭数据库失败", error);
+      }
       rt.shutdownComplete = true;
       app.quit();
     });

@@ -50,7 +50,8 @@ export function createDirectApiLoomPhaseRunner(options: {
     let summaryText = "";
     let toolCallsExecuted = 0;
 
-    await runApiTurn({
+    options.signal?.throwIfAborted();
+    const { stopReason } = await runApiTurn({
       profile: options.profile,
       modelId: options.modelId ?? null,
       thoughtLevel: options.thoughtLevel ?? null,
@@ -61,6 +62,7 @@ export function createDirectApiLoomPhaseRunner(options: {
       messages: [{ role: "user", content: req.workingMemoryPrompt, images: req.images }],
       tools,
       executeTool: async (name, args) => {
+        options.signal?.throwIfAborted();
         toolCallsExecuted++;
         try {
           const out = req.executeTool(name, args);
@@ -80,6 +82,10 @@ export function createDirectApiLoomPhaseRunner(options: {
         onUsage: options.onUsage,
       },
     });
+    options.signal?.throwIfAborted();
+    if (stopReason === "cancelled") {
+      throw new Error("脉络阶段已被取消或超时");
+    }
 
     return { summaryText: summaryText.trim(), toolCallsExecuted };
   };

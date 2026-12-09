@@ -5,6 +5,7 @@ import type {
   AppPreferencesPatch,
   CalendarFeedConfig,
   CalendarFeedUpsertInput,
+  CliOverrideConfig,
   CliPluginCreateInput,
   LoomProfile,
   LoomRegistryState,
@@ -71,6 +72,7 @@ import {
   removeMarketplaceSourceOp,
   selectActiveLoomOp,
   setAppPreferencesOp,
+  setHiddenCliProviderOp,
   type PreparePreferencesWrite,
   setPermissionPolicyOp,
   toggleApiProfileOp,
@@ -274,6 +276,20 @@ export class ConfigStore {
 
   setAppPreferences(patch: AppPreferencesPatch, prepare?: PreparePreferencesWrite): Promise<AppPreferences> {
     return setAppPreferencesOp(this.preferencesPath, (op) => this.serialize(op), patch, prepare);
+  }
+
+  setHiddenCliProvider(
+    providerId: string,
+    hidden: boolean,
+    overridePatch?: CliOverrideConfig
+  ): Promise<AppPreferences> {
+    return setHiddenCliProviderOp(
+      this.preferencesPath,
+      (op) => this.serialize(op),
+      providerId,
+      hidden,
+      overridePatch
+    );
   }
 
   importPluginFromDir(sourceDir: string): Promise<PluginManifest[]> {

@@ -145,12 +145,23 @@ export function removeLoomProfileOp(ctx: StoreLoomContext, loomId: string): Prom
   });
 }
 
-export async function getPermissionPolicyOp(permissionPolicyPath: string): Promise<PermissionPolicy> {
+function isEnoentError(err: unknown): boolean {
+  return Boolean(err && typeof err === "object" && (err as NodeJS.ErrnoException).code === "ENOENT");
+}
+
+export async function getPermissionPolicyOp(
+  permissionPolicyPath: string,
+  throwOnCorrupt = false
+): Promise<PermissionPolicy> {
   try {
     const raw = await readFile(permissionPolicyPath, "utf8");
     const parsed = JSON.parse(raw) as Partial<PermissionPolicy>;
     return sanitizePermissionPolicy(parsed);
-  } catch {
+  } catch (error) {
+    if (isEnoentError(error)) return sanitizePermissionPolicy(null);
+    if (throwOnCorrupt) {
+      throw new Error(`读取权限策略文件失败，为避免覆盖现有配置已取消保存：${error instanceof Error ? error.message : String(error)}`);
+    }
     return sanitizePermissionPolicy(null);
   }
 }
@@ -161,7 +172,7 @@ export function setPermissionPolicyOp(
   policy: Partial<PermissionPolicy>
 ): Promise<PermissionPolicy> {
   return serialize(async () => {
-    const current = await getPermissionPolicyOp(permissionPolicyPath);
+    const current = await getPermissionPolicyOp(permissionPolicyPath, true);
     const clean = sanitizePermissionPolicy({
       ...current,
       ...policy,
@@ -171,16 +182,52 @@ export function setPermissionPolicyOp(
   });
 }
 
-export async function getAppPreferencesOp(preferencesPath: string): Promise<AppPreferences> {
+export async function getAppPreferencesOp(
+  preferencesPath: string,
+  throwOnCorrupt = false
+): Promise<AppPreferences> {
   try {
     const parsed = await readJson<Partial<AppPreferences>>(preferencesPath);
     return sanitizePreferences(parsed);
-  } catch {
+  } catch (error) {
+    if (isEnoentError(error)) return sanitizePreferences(null);
+    if (throwOnCorrupt) {
+      throw new Error(`读取偏好配置文件失败，为避免清空现有配置已取消保存：${error instanceof Error ? error.message : String(error)}`);
+    }
     return sanitizePreferences(null);
   }
 }
 
 export type PreparePreferencesWrite = (next: AppPreferences) => { commit(): void; rollback(): void };
+
+export function setHiddenCliProviderOp(
+  preferencesPath: string,
+  serialize: <T>(operation: () => Promise<T>) => Promise<T>,
+  providerId: string,
+  hidden: boolean,
+  overridePatch?: CliOverrideConfig
+): Promise<AppPreferences> {
+  return serialize(async () => {
+    const current = await getAppPreferencesOp(preferencesPath, true);
+    const set = new Set(current.hiddenCliProviders);
+    if (hidden) set.add(providerId);
+    else set.delete(providerId);
+    const nextCliOverrides: Record<string, CliOverrideConfig> = { ...current.cliOverrides };
+    if (overridePatch) {
+      const mergedEntry: CliOverrideConfig = { ...(nextCliOverrides[providerId] ?? {}), ...overridePatch };
+      const cleaned = sanitizeCliOverrideEntry(mergedEntry);
+      if (cleaned) nextCliOverrides[providerId] = cleaned;
+      else delete nextCliOverrides[providerId];
+    }
+    const merged = sanitizePreferences({
+      ...current,
+      hiddenCliProviders: Array.from(set),
+      cliOverrides: nextCliOverrides,
+    });
+    await writeStateJson(preferencesPath, merged);
+    return merged;
+  });
+}
 
 export function setAppPreferencesOp(
   preferencesPath: string,
@@ -189,7 +236,7 @@ export function setAppPreferencesOp(
   prepare?: PreparePreferencesWrite
 ): Promise<AppPreferences> {
   return serialize(async () => {
-    const current = await getAppPreferencesOp(preferencesPath);
+    const current = await getAppPreferencesOp(preferencesPath, true);
     const nextCliOverrides: Record<string, CliOverrideConfig> = { ...current.cliOverrides };
     if (patch.cliOverrides) {
       for (const [k, v] of Object.entries(patch.cliOverrides)) {

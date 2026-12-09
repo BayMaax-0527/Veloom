@@ -1,5 +1,5 @@
 import { realpath, writeFile } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { dialog, ipcMain, shell } from "electron";
 import { LoomKernel } from "../../../packages/context-loom/src/Index.js";
 import { createUniqueProjectFile } from "../../../packages/shared/src/ProjectFiles.js";
@@ -172,7 +172,7 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
         resolveQuickInboxDir(rt.dataDir, GLOBAL_LOOM_ID)
       );
       const rel = relative(inboxDir, realTarget);
-      const insideInbox = rel === "" || (!rel.startsWith("..") && !rel.startsWith(sep));
+      const insideInbox = rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
       let allowed = insideInbox;
       if (!allowed && date) {
         const day = await readQuickInboxDay(rt.dataDir, GLOBAL_LOOM_ID, date);

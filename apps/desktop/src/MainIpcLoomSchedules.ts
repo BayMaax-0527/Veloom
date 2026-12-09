@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { realpath } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { dialog, ipcMain, shell } from "electron";
 import {
   DEFAULT_LOOM_DIR,
@@ -137,9 +138,22 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
     async (_e, input: { name: string; description?: string; dir?: string }) => {
       const slug = sanitizeSlug(input.name);
       const baseRoot = resolveLoomDir(DEFAULT_LOOM_DIR);
-      const targetDir = input.dir?.trim()
-        ? resolveLoomDir(input.dir)
-        : join(baseRoot, "looms", `${slug}-${Date.now().toString(36).slice(-4)}`);
+      let targetDir: string;
+      if (input.dir?.trim()) {
+        const candidate = resolve(resolveLoomDir(input.dir));
+        const realCandidate = await realpath(candidate).catch(() => candidate);
+        const relToDefault = relative(resolve(baseRoot), candidate);
+        const insideDefault =
+          relToDefault === "" || (!isAbsolute(relToDefault) && relToDefault !== ".." && !relToDefault.startsWith(`..${sep}`));
+        const registryBefore = await rt.configStore.getLoomRegistry(DEFAULT_LOOM_DIR);
+        const alreadyRegistered = registryBefore.looms.some((l) => resolve(resolveLoomDir(l.dir)) === candidate);
+        if (!insideDefault && !alreadyRegistered && !rt.selectedLoomDirs.has(candidate) && !rt.selectedLoomDirs.has(realCandidate)) {
+          throw new Error("请通过目录选择框指定新脉络的本地存储路径");
+        }
+        targetDir = realCandidate;
+      } else {
+        targetDir = join(baseRoot, "looms", `${slug}-${Date.now().toString(36).slice(-4)}`);
+      }
       const { profile, registry } = await rt.configStore.createLoomProfile({
         name: input.name,
         description: input.description,
@@ -226,7 +240,11 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
       properties: ["openDirectory", "createDirectory"],
     });
     if (result.canceled || result.filePaths.length === 0) return null;
-    return result.filePaths[0];
+    const chosen = result.filePaths[0];
+    rt.selectedLoomDirs.add(resolve(chosen));
+    const realChosen = await realpath(chosen).catch(() => resolve(chosen));
+    rt.selectedLoomDirs.add(realChosen);
+    return realChosen;
   });
 
   ipcMain.handle("veloom:loom:openInFinder", async (_e, loomId?: string) => {
@@ -296,6 +314,7 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
     ipcMain,
     dataDir: rt.dataDir,
     draftsDir: rt.draftsDir,
+    selectedLoomDirs: rt.selectedLoomDirs,
     getDb: () => rt.db,
     configStore: rt.configStore,
     fetchImpl: electronFetch,

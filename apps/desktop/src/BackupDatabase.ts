@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { rmSync } from "node:fs";
-import { dirname, isAbsolute } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { computeBodyHash } from "../../../packages/context-loom/src/MarkdownSections.js";
 import { initializeLoomSchema, LOOM_SCHEMA_VERSION, sanitizeProjectDirName } from "../../../packages/context-loom/src/Schema.js";
@@ -69,6 +69,7 @@ export function exportDatabase(root: string, directory?: string): Snapshot | und
   if (!existingFile(path)) return undefined;
   const db = new DatabaseSync(path, { readOnly: true });
   try {
+    db.exec("PRAGMA busy_timeout = 3000;");
     db.exec("BEGIN");
     if (directory) {
       const meta = db.prepare("SELECT project_id FROM loom_meta").all();
@@ -106,9 +107,10 @@ function decode(value: Value): SQLInputValue {
   throw new Error("数据库备份字段类型无效");
 }
 
-function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot): void {
+function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, dataRoot?: string): void {
   const { projectId, tables } = snapshot;
   if (Object.keys(tables).some((name) => !names.includes(name))) throw new Error("备份包含本版本不支持的数据表");
+  const defaultPersonalWorkspacePath = dataRoot ? resolve(join(dataRoot, "personal-workspace")) : null;
   for (const table of names) {
     // A space last opened by an older version may predate newer retry and revision journals.
     if (projectId !== undefined && !Object.hasOwn(tables, table)) continue;
@@ -143,8 +145,24 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot): voi
       if (projectId !== undefined && row.project_id !== projectId) throw new Error("脉络记录的项目标识不匹配");
       if (table === "projects") {
         if (typeof row.path !== "string" || !isAbsolute(row.path)) throw new Error("备份项目路径无效");
-        const local = db.prepare("SELECT path FROM projects WHERE id = ?").get(decode(row.id));
+        const decodedId = decode(row.id);
+        const local = db.prepare("SELECT path FROM projects WHERE id = ?").get(decodedId);
         if (local && local.path !== row.path) throw new Error("项目标识已绑定到本机其他目录");
+        const localByPath = db.prepare("SELECT id, path FROM projects WHERE path = ? AND id != ?").get(row.path, decodedId) as
+          | { id?: string; path?: string }
+          | undefined;
+        if (localByPath?.id) {
+          const isEmptyDefaultWorkspace =
+            defaultPersonalWorkspacePath !== null &&
+            resolve(String(localByPath.path ?? "")) === defaultPersonalWorkspacePath &&
+            !db.prepare("SELECT 1 FROM sessions WHERE project_id = ? LIMIT 1").get(localByPath.id) &&
+            !db.prepare("SELECT 1 FROM scheduled_tasks WHERE project_id = ? LIMIT 1").get(localByPath.id);
+          if (isEmptyDefaultWorkspace) {
+            db.prepare("DELETE FROM projects WHERE id = ?").run(localByPath.id);
+          } else {
+            throw new Error("本机已存在绑定到同一路径的其他项目");
+          }
+        }
       }
       if (table === "scheduled_tasks") {
         const local = db.prepare("SELECT project_id FROM scheduled_tasks WHERE id = ?").get(decode(row.id));
@@ -152,6 +170,37 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot): voi
       }
       if (table === "loom_meta" && (typeof row.schema_version !== "number" || row.schema_version > LOOM_SCHEMA_VERSION)) {
         throw new Error("备份的脉络数据库版本过高");
+      }
+      // Reconcile Loom secondary UNIQUE constraints before PK upsert so reinstall/merge restores never crash
+      if (table === "loom_fast_cycles" && row.status === "pending") {
+        db.prepare("UPDATE loom_fast_cycles SET status = 'done' WHERE project_id = ? AND status = 'pending' AND cycle_id != ?")
+          .run(decode(row.project_id), decode(row.cycle_id));
+      } else if (table === "loom_evidence" && typeof row.mirror_fingerprint === "string") {
+        const conflictEv = db
+          .prepare("SELECT version_id FROM loom_evidence WHERE project_id = ? AND mirror_fingerprint = ? AND version_id != ?")
+          .get(decode(row.project_id), decode(row.mirror_fingerprint), decode(row.version_id)) as { version_id?: string } | undefined;
+        if (conflictEv?.version_id) {
+          db.prepare("DELETE FROM loom_fast_units WHERE project_id = ? AND evidence_id = ?").run(decode(row.project_id), conflictEv.version_id);
+          db.prepare("DELETE FROM loom_evidence WHERE project_id = ? AND version_id = ?").run(decode(row.project_id), conflictEv.version_id);
+        }
+      } else if (table === "loom_doc_index" && typeof row.slug === "string") {
+        const conflictDoc = db
+          .prepare("SELECT doc_id FROM loom_doc_index WHERE project_id = ? AND slug = ? AND doc_id != ?")
+          .get(decode(row.project_id), decode(row.slug), decode(row.doc_id)) as { doc_id?: string } | undefined;
+        if (conflictDoc?.doc_id) {
+          db.prepare("DELETE FROM loom_doc_fts WHERE project_id = ? AND doc_id = ?").run(decode(row.project_id), conflictDoc.doc_id);
+          db.prepare("DELETE FROM loom_doc_index WHERE project_id = ? AND doc_id = ?").run(decode(row.project_id), conflictDoc.doc_id);
+        }
+      } else if (table === "loom_doc_links") {
+        db.prepare(
+          "DELETE FROM loom_doc_links WHERE project_id = ? AND source_doc_id = ? AND target_doc_id = ? AND link_kind = ? AND link_id != ?"
+        ).run(
+          decode(row.project_id),
+          decode(row.source_doc_id),
+          decode(row.target_doc_id),
+          decode(row.link_kind),
+          decode(row.link_id)
+        );
       }
       deleteFts?.run(decode(row.project_id), decode(row.doc_id));
       insert.run(...columns.map((key) => table === "loom_meta" && key === "schema_version" ? LOOM_SCHEMA_VERSION : decode(row[key])));
@@ -192,22 +241,20 @@ export class BackupDatabaseTransaction {
       const db = new DatabaseSync(path);
       const pending: PendingDatabase = { db, path, created, committed: false };
       this.pending.push(pending);
-      db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;");
+      db.exec("PRAGMA busy_timeout = 3000; PRAGMA foreign_keys = ON;");
       if (!directory && created) migrateDatabase(db);
-      if (directory && !created) {
-        const hasPlan = db.prepare("SELECT 1 FROM pragma_table_info('loom_actions') WHERE name = 'execution_plan_json'").get();
-        const legacy = db.prepare("SELECT 1 FROM loom_meta WHERE schema_version < 2").get();
-        if (!hasPlan || legacy) initializeLoomSchema(db, snapshot.projectId!);
+      // Always initialize/migrate Loom schema BEFORE BEGIN IMMEDIATE so multi-step migrations never nest transactions
+      if (directory) {
+        initializeLoomSchema(db, snapshot.projectId!);
       }
       db.exec("BEGIN IMMEDIATE");
       if (directory) {
-        initializeLoomSchema(db, snapshot.projectId!);
         const tables = currentLoomTables();
         if (!created) pending.undo = { projectId: snapshot.projectId, tables: readTables(db, tables, snapshot.projectId) };
-        applyTables(db, tables, snapshot);
+        applyTables(db, tables, snapshot, root);
       } else {
         if (snapshot.projectId !== undefined) throw new Error("项目数据库备份格式无效");
-        applyTables(db, workspaceTables, snapshot);
+        applyTables(db, workspaceTables, snapshot, root);
       }
     }
   }
@@ -220,23 +267,31 @@ export class BackupDatabaseTransaction {
   }
 
   close(failed: boolean): void {
+    let firstError: unknown = null;
     for (const { db, path, created, committed, undo } of this.pending.slice().reverse()) {
       try {
-        if (failed && committed && undo) {
-          db.exec("BEGIN IMMEDIATE");
-          for (const table of [...currentLoomTables()].reverse()) {
-            db.prepare(`DELETE FROM ${table} WHERE project_id = ?`).run(undo.projectId!);
+        try {
+          if (failed && committed && undo) {
+            db.exec("BEGIN IMMEDIATE");
+            for (const table of [...currentLoomTables()].reverse()) {
+              db.prepare(`DELETE FROM ${table} WHERE project_id = ?`).run(undo.projectId!);
+            }
+            applyTables(db, currentLoomTables(), undo);
+            db.exec("COMMIT");
           }
-          applyTables(db, currentLoomTables(), undo);
-          db.exec("COMMIT");
+        } finally {
+          // SQLite rolls back open transactions on close; guarantee every handle closes even on undo failure.
+          db.close();
+          if (created && failed) {
+            for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(path + suffix, { force: true });
+          }
         }
-      } finally {
-        // SQLite rolls back open transactions on close.
-        db.close();
-        if (created && failed) {
-          for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(path + suffix, { force: true });
-        }
+      } catch (err) {
+        if (firstError === null) firstError = err;
       }
+    }
+    if (firstError !== null) {
+      console.error("恢复数据库回滚清理失败", firstError);
     }
   }
 }

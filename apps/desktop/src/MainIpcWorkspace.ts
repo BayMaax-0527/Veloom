@@ -431,10 +431,14 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     if (result.canceled || result.filePaths.length === 0) {
       return { attachments: [], warnings: [] };
     }
+    const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
     return inspectHostPathsForChat({
       rawPaths: result.filePaths,
       projectRoot: projectRoot ?? null,
       authorizedLocalPaths: rt.authorizedChatLocalPaths,
+      dataDir: rt.dataDir,
+      allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
+      protectedFilePatterns: policy?.protectedFilePatterns,
     });
   });
 
@@ -443,10 +447,14 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       return { attachments: [], warnings: [] };
     }
     const bounded = rawPaths.filter((p): p is string => typeof p === "string" && p.trim().length > 0).slice(0, 50);
+    const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
     return inspectHostPathsForChat({
       rawPaths: bounded,
       projectRoot: projectRoot ?? null,
       authorizedLocalPaths: rt.authorizedChatLocalPaths,
+      dataDir: rt.dataDir,
+      allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
+      protectedFilePatterns: policy?.protectedFilePatterns,
     });
   });
 
@@ -491,7 +499,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
 
   ipcMain.handle("veloom:git:discard", async (_e, projectRoot: string, relativePath: string, isUntracked: boolean) => {
     const safeRoot = await assertInside(projectRoot, projectRoot);
-    return discardGitFile(safeRoot, relativePath, Boolean(isUntracked));
+    return discardGitFile(safeRoot, relativePath, Boolean(isUntracked), (targetPath) => shell.trashItem(targetPath));
   });
 
   ipcMain.handle("veloom:terminal:create", async (_e, projectRoot: string, cols = 80, rows = 24) => {

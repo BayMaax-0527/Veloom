@@ -39,8 +39,18 @@ export async function readCanvasDrafts(dir: string, legacyFile?: string): Promis
     throw error;
   });
   await Promise.all(entries.filter((name) => name.endsWith(".json")).map(async (name) => {
-    const draft = JSON.parse(await readFile(join(dir, name), "utf8")) as CanvasDraftRecord;
-    drafts.set(draft.draftId, draft);
+    try {
+      const parsed = JSON.parse(await readFile(join(dir, name), "utf8")) as Partial<CanvasDraftRecord> | null;
+      if (parsed && typeof parsed.draftId === "string" && typeof parsed.createdAt === "string") {
+        drafts.set(parsed.draftId, parsed as CanvasDraftRecord);
+      } else {
+        console.warn(`跳过结构无效的草稿文件：${name}`);
+      }
+    } catch (error) {
+      if (!isMissingFile(error)) {
+        console.warn(`跳过损坏的草稿文件 ${name}：`, error instanceof Error ? error.message : String(error));
+      }
+    }
   }));
   return [...drafts.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }

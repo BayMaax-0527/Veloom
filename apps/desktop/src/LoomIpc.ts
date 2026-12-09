@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { IpcMain } from "electron";
 import { ExternalMcpBridge } from "../../../packages/acp-gateway/src/Index.js";
@@ -97,6 +97,7 @@ export interface RegisterLoom2IpcDeps {
   ipcMain: Pick<IpcMain, "handle">;
   dataDir: string;
   draftsDir: string;
+  selectedLoomDirs?: Set<string>;
   getDb: () => VeloomDatabase;
   configStore: ConfigStore;
   fetchImpl: typeof fetch;
@@ -149,7 +150,13 @@ function resolveTargetWorkspace(
   if (first || !fallbackDataDir) return first;
   const personalDir = join(fallbackDataDir, "personal-workspace");
   mkdirSync(personalDir, { recursive: true });
-  return db.upsertProject("个人工作区", personalDir);
+  let normalizedDir = personalDir;
+  try {
+    normalizedDir = realpathSync(personalDir);
+  } catch {
+    // keep joined path if realpath fails
+  }
+  return db.upsertProject("个人工作区", normalizedDir);
 }
 
 export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {

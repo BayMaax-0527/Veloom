@@ -36,6 +36,7 @@ import type {
 } from "../../../packages/shared/src/Types.js";
 import type { VeloomDatabase } from "./Database.js";
 import { appendRuntimeDiagnostic, isWithinQuietHours } from "./BackupDiagnostics.js";
+import { validateCliProbeRequest, validateElectronFetchUrl } from "./SecurityRules.js";
 import { CliAgentAuthManager } from "./CliAgentAuth.js";
 import { CliAgentInstaller } from "./CliAgentInstaller.js";
 import { ProviderConfigCache } from "./ProviderConfigCache.js";
@@ -82,6 +83,7 @@ export interface MainRuntime {
   readonly workspaceMcpScript: string;
   readonly bundledPluginsDir: string;
   readonly selectedExternalPaths: Set<string>;
+  readonly selectedLoomDirs: Set<string>;
   readonly authorizedChatLocalPaths: Set<string>;
   readonly knownDraftIds: Set<string>;
   readonly resolvingDrafts: Set<string>;
@@ -121,8 +123,18 @@ export const execFileAsync = promisify(execFile);
 
 export const naturalFileCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-export const electronFetch: typeof fetch = (input, init) =>
-  net.fetch(input as Parameters<typeof net.fetch>[0], init as Parameters<typeof net.fetch>[1]) as unknown as Promise<Response>;
+export const electronFetch: typeof fetch = (input, init) => {
+  validateElectronFetchUrl(input);
+  const safeInit: Record<string, unknown> = {
+    ...(init ?? {}),
+    credentials: init?.credentials ?? "omit",
+    bypassCustomProtocolHandlers: true,
+  };
+  return net.fetch(
+    input as Parameters<typeof net.fetch>[0],
+    safeInit as Parameters<typeof net.fetch>[1]
+  ) as unknown as Promise<Response>;
+};
 
 const providerProxyTargets: Record<string, string> = {
   codex: "https://chatgpt.com",
@@ -144,6 +156,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     workspaceMcpScript: join(appRoot, "dist", "workspace-mcp", "server.js"),
     bundledPluginsDir: join(appRoot, "plugins"),
     selectedExternalPaths: new Set<string>(),
+    selectedLoomDirs: new Set<string>(),
     authorizedChatLocalPaths: new Set<string>(),
     knownDraftIds: new Set<string>(),
     resolvingDrafts: new Set<string>(),
@@ -379,18 +392,26 @@ async function applyNetworkProxy(proxy?: AppPreferences["networkProxy"]): Promis
   }
 }
 
-export async function applyPreferencesSideEffects(prefs: AppPreferences, syncShortcut = true): Promise<void> {
-  nativeTheme.themeSource = prefs.theme;
-  activeQuietHours = prefs.quietHours;
-  if (syncShortcut) syncGlobalShortcut(prefs.globalShortcut);
-  await applyNetworkProxy(prefs.networkProxy);
-  try {
-    if (process.env.VELOOM_SMOKE_TEST !== "1" && app.isPackaged) {
-      app.setLoginItemSettings({ openAtLogin: prefs.openAtLogin });
-    }
-  } catch {
-    // ignore login item errors on unsupported platforms
-  }
+let preferencesSideEffectsQueue: Promise<void> = Promise.resolve();
+
+export function applyPreferencesSideEffects(prefs: AppPreferences, syncShortcut = true): Promise<void> {
+  const next = preferencesSideEffectsQueue
+    .catch(() => {})
+    .then(async () => {
+      nativeTheme.themeSource = prefs.theme;
+      activeQuietHours = prefs.quietHours;
+      if (syncShortcut) syncGlobalShortcut(prefs.globalShortcut);
+      await applyNetworkProxy(prefs.networkProxy);
+      try {
+        if (process.env.VELOOM_SMOKE_TEST !== "1" && app.isPackaged) {
+          app.setLoginItemSettings({ openAtLogin: prefs.openAtLogin });
+        }
+      } catch {
+        // ignore login item errors on unsupported platforms
+      }
+    });
+  preferencesSideEffectsQueue = next;
+  return next;
 }
 
 const liveNotifications = new Set<Notification>();
@@ -695,10 +716,12 @@ export async function probeLocalCliCommand(
   versionArgs: string[] = ["--version"],
   extraSearchDirs: string[] = []
 ): Promise<CliProbeResult> {
-  const clean = command.trim();
-  if (!clean || /[\r\n\0]/.test(clean)) {
-    return { command: clean, installed: false, cliPath: null, version: null, error: "命令格式无效" };
+  const checked = validateCliProbeRequest(command, versionArgs);
+  if (!checked.ok) {
+    return { command: (command ?? "").trim(), installed: false, cliPath: null, version: null, error: checked.error };
   }
+  const clean = checked.command;
+  const args = checked.versionArgs;
   const extraPaths = Array.from(
     new Set([
       ...expandSearchBinDirs(extraSearchDirs),
@@ -736,7 +759,6 @@ export async function probeLocalCliCommand(
     return { command: clean, installed: false, cliPath: null, version: null, error: `本机未检测到命令 ${clean}` };
   }
 
-  const args = versionArgs.length > 0 ? versionArgs : ["--version"];
   let version: string | null = null;
   try {
     const { stdout, stderr } = await execFileAsync(cliPath, args, { env, timeout: 4000 });

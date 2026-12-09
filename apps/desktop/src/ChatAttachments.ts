@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { LocalAttachmentIntakeResult, PromptAttachment } from "../../../packages/shared/src/Types.js";
+import { isBlockedSensitiveHostPath } from "./SecurityRules.js";
 
 export const MAX_CHAT_IMAGE_BYTES = 15 * 1024 * 1024;
 export const MAX_CHAT_IMAGES_PER_MESSAGE = 10;
@@ -110,6 +111,9 @@ export async function inspectHostPathsForChat(params: {
   rawPaths: string[];
   projectRoot?: string | null;
   authorizedLocalPaths: Set<string>;
+  dataDir?: string | null;
+  allowedDataSubdirs?: string[];
+  protectedFilePatterns?: string[];
 }): Promise<LocalAttachmentIntakeResult> {
   const attachments: PromptAttachment[] = [];
   const warnings: string[] = [];
@@ -142,6 +146,17 @@ export async function inspectHostPathsForChat(params: {
     const isDirectory = info.isDirectory();
     if (!isDirectory && !info.isFile()) {
       warnings.push(`暂不支持附加该类型项目：${basename(realTarget)}`);
+      continue;
+    }
+
+    const blocked = isBlockedSensitiveHostPath({
+      realTargetPath: realTarget,
+      dataDir: params.dataDir,
+      allowedDataSubdirs: params.allowedDataSubdirs,
+      protectedFilePatterns: params.protectedFilePatterns,
+    });
+    if (blocked.blocked) {
+      warnings.push(`已阻止附加受保护路径「${basename(realTarget)}」（${blocked.reason}）`);
       continue;
     }
 

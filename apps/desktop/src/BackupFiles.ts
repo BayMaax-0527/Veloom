@@ -1,5 +1,5 @@
 import {
-  closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync,
+  closeSync, constants, copyFileSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync,
   realpathSync, renameSync, rmdirSync, rmSync, writeFileSync,
 } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -165,10 +165,18 @@ export class BackupFileTransaction {
         continue;
       }
       if (existingFile(dest)) {
-        renameSync(dest, file.original);
+        // Copy existing file to backup first so dest is never missing on POSIX mid-replace crash
+        copyFileSync(dest, file.original);
         file.moved = true;
       }
-      renameSync(file.staged, dest);
+      try {
+        renameSync(file.staged, dest);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? "";
+        if (!file.moved || !["EEXIST", "EPERM", "EACCES"].includes(code)) throw error;
+        renameSync(dest, file.original);
+        renameSync(file.staged, dest);
+      }
       file.published = true;
     }
   }

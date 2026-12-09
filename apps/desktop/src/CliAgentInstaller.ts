@@ -560,11 +560,7 @@ export class CliAgentInstaller {
       message: "正在验证安装结果与登录状态…",
     });
 
-    const nextHidden = this.rt.cachedPreferences.hiddenCliProviders.filter((id) => id !== providerId);
-    const updatedPrefs = await this.rt.configStore.setAppPreferences({
-      cliOverrides: { [providerId]: overridePatch },
-      hiddenCliProviders: nextHidden,
-    });
+    const updatedPrefs = await this.rt.configStore.setHiddenCliProvider(providerId, false, overridePatch);
     this.rt.cachedPreferences = updatedPrefs;
     this.rt.providerConfigCache.delete(providerId);
 

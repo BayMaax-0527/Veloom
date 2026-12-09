@@ -1,3 +1,6 @@
+import { realpath } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { DEFAULT_LOOM_DIR, resolveLoomDir } from "../../../packages/context-loom/src/Loom.js";
 import {
   buildAvailableDispatchChannels,
   listOptedInWorkspaceSources,
@@ -257,7 +260,19 @@ export function registerLoom2CycleAndTodoIpc(deps: RegisterLoom2IpcDeps): void {
   });
 
   ipcMain.handle("veloom:loom2:migrateLegacy", async (_e, _projectId: string, legacyDir: string) => {
-    const res = withKernel(dataDir, (kernel) => migrateLegacyLoomDir(legacyDir, kernel));
+    const candidate = resolve(resolveLoomDir(legacyDir));
+    const realCandidate = await realpath(candidate).catch(() => candidate);
+    const defaultRoot = resolve(resolveLoomDir(DEFAULT_LOOM_DIR));
+    const relToDefault = relative(defaultRoot, candidate);
+    const insideDefault =
+      relToDefault === "" || (!isAbsolute(relToDefault) && relToDefault !== ".." && !relToDefault.startsWith(`..${sep}`));
+    const registry = await configStore.getLoomRegistry(DEFAULT_LOOM_DIR);
+    const isRegistered = registry.looms.some((l) => resolve(resolveLoomDir(l.dir)) === candidate);
+    const isUserSelected = Boolean(deps.selectedLoomDirs?.has(candidate) || deps.selectedLoomDirs?.has(realCandidate));
+    if (!insideDefault && !isRegistered && !isUserSelected) {
+      throw new Error("未授权的旧脉络迁移目录，请通过目录选择框重新选择");
+    }
+    const res = withKernel(dataDir, (kernel) => migrateLegacyLoomDir(realCandidate, kernel));
     onLoomUpdated?.(GLOBAL_LOOM_ID, "migrate_legacy");
     return res;
   });

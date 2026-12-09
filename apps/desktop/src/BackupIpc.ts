@@ -1,12 +1,16 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { app, dialog, ipcMain } from "electron";
+import { withSpaceSerialLock } from "../../../packages/context-loom/src/Index.js";
+import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import { appendRuntimeDiagnostic, buildSanitizedDiagnosticsMarkdown } from "./BackupDiagnostics.js";
 import { exportSanitizedBackupBuffer, restoreSanitizedBackupBuffer } from "./BackupArchive.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   applyPreferencesSideEffects,
+  clearTurnPermissions,
   closeAllLiveSessions,
   notifyLoom2Updated,
+  revokeExtensionConnections,
   type MainRuntime,
 } from "./MainRuntime.js";
 import { lacksNativeAuthorization } from "./TaskPermissions.js";
@@ -15,11 +19,15 @@ export async function syncRuntimeAfterBackupRestore(rt: MainRuntime): Promise<vo
   rt.cachedPreferences = await rt.configStore.getAppPreferences();
   await applyPreferencesSideEffects(rt.cachedPreferences);
   rt.providerConfigCache.clear();
-  await closeAllLiveSessions(rt);
+  await revokeExtensionConnections(rt);
+  rt.db.recoverInterruptedTaskRuns();
   await rt.quickInboxDistiller.resume();
   for (const task of rt.db.listAllEnabledScheduledTasks()) {
     if (lacksNativeAuthorization(task)) rt.db.toggleScheduledTask(task.id, false);
   }
+  rt.scheduler?.start();
+  rt.refreshTray?.();
+  notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "backup_restore");
   for (const project of rt.db.listProjects()) {
     notifyLoom2Updated(rt, project.id, "backup_restore");
   }
@@ -61,11 +69,28 @@ export function registerBackupIpc(rt: MainRuntime): void {
     });
     if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
     const buf = await readFile(picked.filePaths[0]);
-    const res = await rt.configStore.withBackupLock(() =>
-      restoreSanitizedBackupBuffer({ zipBuffer: buf, dataDir: rt.dataDir }));
+    for (const [sid, controller] of rt.activeTurns) {
+      controller.abort(new Error("正在恢复备份，已停止进行中的对话"));
+      clearTurnPermissions(rt, sid);
+    }
+    await rt.scheduler?.stop();
+    let res: Awaited<ReturnType<typeof restoreSanitizedBackupBuffer>>;
+    try {
+      res = await withSpaceSerialLock(GLOBAL_LOOM_ID, () =>
+        rt.configStore.withBackupLock(async () => {
+          await closeAllLiveSessions(rt);
+          return restoreSanitizedBackupBuffer({ zipBuffer: buf, dataDir: rt.dataDir });
+        })
+      );
+    } catch (err) {
+      rt.scheduler?.start();
+      throw err;
+    }
     if (res.ok) {
       await syncRuntimeAfterBackupRestore(rt);
       appendRuntimeDiagnostic("info", "backup", `Restored backup (${res.restoredFiles} files)`);
+    } else {
+      rt.scheduler?.start();
     }
     return res;
   }));

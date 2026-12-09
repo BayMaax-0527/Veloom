@@ -69,6 +69,10 @@ export interface MessageInput {
   providerId?: ProviderId | null;
 }
 
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
+
 function buildExcerptSnippet(text: string, query: string, maxLen = 110): string {
   const flat = text.replace(/\s+/g, " ").trim();
   if (!flat) return "";
@@ -93,6 +97,7 @@ export class VeloomDatabase {
   constructor(dbPath: string) {
     mkdirSync(dirname(dbPath), { recursive: true });
     this.db = new DatabaseSync(dbPath);
+    this.db.exec("PRAGMA busy_timeout = 5000;");
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.fts = migrateDatabase(this.db);
@@ -171,8 +176,10 @@ export class VeloomDatabase {
   }
 
   removeProject(projectId: string): void {
-    deleteProjectFts(this.db, this.fts, projectId);
-    this.db.prepare("DELETE FROM projects WHERE id = ?").run(projectId);
+    runTransaction(this.db, () => {
+      deleteProjectFts(this.db, this.fts, projectId);
+      this.db.prepare("DELETE FROM projects WHERE id = ?").run(projectId);
+    });
   }
 
   listSessions(projectId: string, query?: string): SessionRecord[] {
@@ -188,14 +195,14 @@ export class VeloomDatabase {
       return rows.map((r) => this.mapSession(r));
     }
 
-    const pattern = `%${trimmed}%`;
+    const pattern = `%${escapeLikePattern(trimmed)}%`;
     const rows = this.db
       .prepare(
         `SELECT DISTINCT s.id, s.project_id, s.provider_id, s.model_id, s.thought_level, s.mode_id, s.acp_session_id, s.title,
                 s.group_id, s.pinned, s.archived, s.loom_reference_enabled, s.linked_action_id, s.sort_order, s.created_at, s.updated_at
          FROM sessions s
          LEFT JOIN messages m ON m.session_id = s.id
-         WHERE s.project_id = ? AND (s.title LIKE ? OR m.content LIKE ?)
+         WHERE s.project_id = ? AND (s.title LIKE ? ESCAPE '\\' OR m.content LIKE ? ESCAPE '\\')
          ORDER BY s.sort_order ASC, s.updated_at DESC`
       )
       .all(projectId, pattern, pattern) as Array<Record<string, unknown>>;
@@ -265,15 +272,17 @@ export class VeloomDatabase {
   }
 
   reorderSessions(projectId: string, sourceSessionId: string, targetSessionId: string): SessionRecord[] {
-    const list = this.listSessions(projectId);
-    const fromIdx = list.findIndex((s) => s.id === sourceSessionId);
-    const toIdx = list.findIndex((s) => s.id === targetSessionId);
-    if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return list;
-    const [moved] = list.splice(fromIdx, 1);
-    list.splice(toIdx, 0, moved);
-    const stmt = this.db.prepare("UPDATE sessions SET sort_order = ? WHERE id = ?");
-    list.forEach((s, idx) => stmt.run(idx, s.id));
-    return this.listSessions(projectId);
+    return runTransaction(this.db, () => {
+      const list = this.listSessions(projectId);
+      const fromIdx = list.findIndex((s) => s.id === sourceSessionId);
+      const toIdx = list.findIndex((s) => s.id === targetSessionId);
+      if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return list;
+      const [moved] = list.splice(fromIdx, 1);
+      list.splice(toIdx, 0, moved);
+      const stmt = this.db.prepare("UPDATE sessions SET sort_order = ? WHERE id = ?");
+      list.forEach((s, idx) => stmt.run(idx, s.id));
+      return this.listSessions(projectId);
+    });
   }
 
   getOrganization(projectId: string): ConversationOrganization {
@@ -344,13 +353,15 @@ export class VeloomDatabase {
   }
 
   removeGroup(projectId: string, groupId: string): ConversationOrganization {
-    this.db
-      .prepare("UPDATE sessions SET group_id = NULL WHERE project_id = ? AND group_id = ?")
-      .run(projectId, groupId);
-    this.db
-      .prepare("DELETE FROM conversation_groups WHERE id = ? AND project_id = ?")
-      .run(groupId, projectId);
-    return this.getOrganization(projectId);
+    return runTransaction(this.db, () => {
+      this.db
+        .prepare("UPDATE sessions SET group_id = NULL WHERE project_id = ? AND group_id = ?")
+        .run(projectId, groupId);
+      this.db
+        .prepare("DELETE FROM conversation_groups WHERE id = ? AND project_id = ?")
+        .run(groupId, projectId);
+      return this.getOrganization(projectId);
+    });
   }
 
   updateSessionConfig(
@@ -402,8 +413,10 @@ export class VeloomDatabase {
   }
 
   deleteSession(sessionId: string): void {
-    deleteSessionFts(this.db, this.fts, sessionId);
-    this.db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
+    runTransaction(this.db, () => {
+      deleteSessionFts(this.db, this.fts, sessionId);
+      this.db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
+    });
   }
 
   forkSessionFromMessage(sessionId: string, messageId: string): SessionRecord {
@@ -416,8 +429,7 @@ export class VeloomDatabase {
     const baseTitle = source.title.replace(/（分支\d*）$/, "").trim() || "对话";
     const forkTitle = `${baseTitle.slice(0, 26)}（分支）`;
 
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    return runTransaction(this.db, () => {
       const forked = this.createSession(source.projectId, source.providerId, forkTitle);
       this.updateSessionConfig(forked.id, {
         modelId: source.modelId,
@@ -433,17 +445,10 @@ export class VeloomDatabase {
       for (const msg of prefix) {
         const newMsgId = randomUUID();
         insertStmt.run(newMsgId, forked.id, msg.id);
+        indexMessageFts(this.db, this.fts, newMsgId, forked.id, msg.content);
       }
-      this.db.exec("COMMIT");
       return this.getSession(forked.id)!;
-    } catch (err) {
-      try {
-        this.db.exec("ROLLBACK");
-      } catch {
-        // ignore
-      }
-      throw err;
-    }
+    });
   }
 
   getMessageAttachmentsForPrompt(message: Pick<MessageRecord, "id" | "attachments">): PromptAttachment[] {
@@ -526,44 +531,46 @@ export class VeloomDatabase {
   }
 
   addMessage(params: MessageInput): MessageRecord {
-    const id = randomUUID();
-    const now = new Date().toISOString();
-    const thought = params.thought ?? "";
-    const toolCalls = params.toolCalls ?? [];
-    const blocks = params.blocks ?? [];
-    const { attachments, payloads } = splitChatImagePayloads(params.attachments ?? []);
-    const providerId = params.providerId ?? null;
-    this.db
-      .prepare(
-        "INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-      )
-      .run(
+    return runTransaction(this.db, () => {
+      const id = randomUUID();
+      const now = new Date().toISOString();
+      const thought = params.thought ?? "";
+      const toolCalls = params.toolCalls ?? [];
+      const blocks = params.blocks ?? [];
+      const { attachments, payloads } = splitChatImagePayloads(params.attachments ?? []);
+      const providerId = params.providerId ?? null;
+      this.db
+        .prepare(
+          "INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        )
+        .run(
+          id,
+          params.sessionId,
+          params.role,
+          params.content,
+          thought,
+          JSON.stringify(toolCalls),
+          JSON.stringify(blocks),
+          JSON.stringify(attachments),
+          payloads,
+          providerId,
+          now
+        );
+      this.db.prepare("UPDATE sessions SET updated_at = ? WHERE id = ?").run(now, params.sessionId);
+      indexMessageFts(this.db, this.fts, id, params.sessionId, params.content);
+      return {
         id,
-        params.sessionId,
-        params.role,
-        params.content,
+        sessionId: params.sessionId,
+        role: params.role,
+        content: params.content,
         thought,
-        JSON.stringify(toolCalls),
-        JSON.stringify(blocks),
-        JSON.stringify(attachments),
-        payloads,
+        toolCalls,
+        blocks: blocks.length > 0 ? blocks : undefined,
+        attachments: attachments.length > 0 ? attachments : undefined,
         providerId,
-        now
-      );
-    this.db.prepare("UPDATE sessions SET updated_at = ? WHERE id = ?").run(now, params.sessionId);
-    indexMessageFts(this.db, this.fts, id, params.sessionId, params.content);
-    return {
-      id,
-      sessionId: params.sessionId,
-      role: params.role,
-      content: params.content,
-      thought,
-      toolCalls,
-      blocks: blocks.length > 0 ? blocks : undefined,
-      attachments: attachments.length > 0 ? attachments : undefined,
-      providerId,
-      createdAt: now,
-    };
+        createdAt: now,
+      };
+    });
   }
 
   searchMessages(query: string, preferredProjectId?: string | null, limit = 12): MessageSearchHit[] {
@@ -613,7 +620,7 @@ export class VeloomDatabase {
     }
 
     if (hits.length < limit) {
-      const pattern = `%${trimmed}%`;
+      const pattern = `%${escapeLikePattern(trimmed)}%`;
       const rows = this.db
         .prepare(
           `SELECT m.id AS message_id, m.session_id, s.project_id, m.content, m.role, m.created_at,
@@ -621,7 +628,7 @@ export class VeloomDatabase {
            FROM messages m
            JOIN sessions s ON s.id = m.session_id
            JOIN projects p ON p.id = s.project_id
-           WHERE m.content LIKE ?
+           WHERE m.content LIKE ? ESCAPE '\\'
            ORDER BY CASE WHEN s.project_id = ? THEN 0 ELSE 1 END, m.created_at DESC
            LIMIT ?`
         )
@@ -651,60 +658,71 @@ export class VeloomDatabase {
   replaceSessionMessagesWithCompaction(
     sessionId: string,
     summaryContent: string,
-    keepRecentCount = 4
+    keepRecentCount = 4,
+    compactedMessageIds?: string[]
   ): { compactedCount: number; summaryMessage: MessageRecord } {
-    const all = this.listMessages(sessionId);
-    const keepCount = Math.max(0, Math.min(keepRecentCount, Math.max(0, all.length - 2)));
-    const splitIdx = Math.max(0, all.length - keepCount);
-    const toRemove = all.slice(0, splitIdx);
-    const kept = all.slice(splitIdx);
+    return runTransaction(this.db, () => {
+      const all = this.listMessages(sessionId);
+      let toRemove: MessageRecord[];
+      let kept: MessageRecord[];
+      if (compactedMessageIds && compactedMessageIds.length > 0) {
+        const targetSet = new Set(compactedMessageIds);
+        toRemove = all.filter((m) => targetSet.has(m.id));
+        kept = all.filter((m) => !targetSet.has(m.id));
+      } else {
+        const keepCount = Math.max(0, Math.min(keepRecentCount, Math.max(0, all.length - 2)));
+        const splitIdx = Math.max(0, all.length - keepCount);
+        toRemove = all.slice(0, splitIdx);
+        kept = all.slice(splitIdx);
+      }
 
-    const delStmt = this.db.prepare("DELETE FROM messages WHERE id = ?");
-    for (const m of toRemove) {
-      delStmt.run(m.id);
-    }
-    deleteMessageFtsByIds(this.db, this.fts, toRemove.map((m) => m.id));
+      const delStmt = this.db.prepare("DELETE FROM messages WHERE id = ?");
+      for (const m of toRemove) {
+        delStmt.run(m.id);
+      }
+      deleteMessageFtsByIds(this.db, this.fts, toRemove.map((m) => m.id));
 
-    const firstKeptTs = kept[0] ? Date.parse(kept[0].createdAt) : Date.now();
-    const summaryTs = new Date(
-      Math.max(0, (Number.isFinite(firstKeptTs) ? firstKeptTs : Date.now()) - 1000)
-    ).toISOString();
-    const id = randomUUID();
-    const compactionId = `compact-${Date.now().toString(36)}`;
-    const blocks: TimelineBlock[] = [
-      {
-        id: `blk-${compactionId}`,
-        type: "compaction",
-        compactionId,
-        status: "completed",
-        summary: summaryContent,
-      },
-    ];
+      const firstKeptTs = kept[0] ? Date.parse(kept[0].createdAt) : Date.now();
+      const summaryTs = new Date(
+        Math.max(0, (Number.isFinite(firstKeptTs) ? firstKeptTs : Date.now()) - 1000)
+      ).toISOString();
+      const id = randomUUID();
+      const compactionId = `compact-${Date.now().toString(36)}`;
+      const blocks: TimelineBlock[] = [
+        {
+          id: `blk-${compactionId}`,
+          type: "compaction",
+          compactionId,
+          status: "completed",
+          summary: summaryContent,
+        },
+      ];
 
-    this.db
-      .prepare(
-        "INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at) VALUES (?, ?, 'system', ?, '', '[]', ?, '[]', NULL, ?)"
-      )
-      .run(id, sessionId, summaryContent, JSON.stringify(blocks), summaryTs);
-    indexMessageFts(this.db, this.fts, id, sessionId, summaryContent);
-    this.db
-      .prepare("UPDATE sessions SET acp_session_id = NULL, updated_at = ? WHERE id = ?")
-      .run(new Date().toISOString(), sessionId);
+      this.db
+        .prepare(
+          "INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at) VALUES (?, ?, 'system', ?, '', '[]', ?, '[]', NULL, ?)"
+        )
+        .run(id, sessionId, summaryContent, JSON.stringify(blocks), summaryTs);
+      indexMessageFts(this.db, this.fts, id, sessionId, summaryContent);
+      this.db
+        .prepare("UPDATE sessions SET acp_session_id = NULL, updated_at = ? WHERE id = ?")
+        .run(new Date().toISOString(), sessionId);
 
-    return {
-      compactedCount: toRemove.length,
-      summaryMessage: {
-        id,
-        sessionId,
-        role: "system",
-        content: summaryContent,
-        thought: "",
-        toolCalls: [],
-        blocks,
-        providerId: null,
-        createdAt: summaryTs,
-      },
-    };
+      return {
+        compactedCount: toRemove.length,
+        summaryMessage: {
+          id,
+          sessionId,
+          role: "system",
+          content: summaryContent,
+          thought: "",
+          toolCalls: [],
+          blocks,
+          providerId: null,
+          createdAt: summaryTs,
+        },
+      };
+    });
   }
 
   listScheduledTasks(projectId: string): ScheduledTaskRecord[] {

@@ -76,7 +76,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
     "veloom:providers:testCli",
     async (_e, providerId: AcpProviderId, customPath?: string | null) => {
       const effectivePath =
-        customPath !== undefined ? customPath : rt.cachedPreferences.cliOverrides[providerId]?.cliPath ?? null;
+        customPath !== undefined && customPath !== null
+          ? customPath
+          : rt.cachedPreferences.cliOverrides[providerId]?.cliPath ?? null;
       const dynamicRecipes = await rt.cliAgentInstaller.loadCachedDynamicRecipes();
       return testSingleCliProvider(
         providerId,
@@ -159,7 +161,8 @@ export function registerCoreIpc(rt: MainRuntime): void {
     if (existing) return existing;
     const personalDir = join(rt.dataDir, "personal-workspace");
     await mkdir(personalDir, { recursive: true });
-    return rt.db.upsertProject("个人工作区", personalDir);
+    const normalizedDir = await realpath(personalDir).catch(() => personalDir);
+    return rt.db.upsertProject("个人工作区", normalizedDir);
   });
 
   ipcMain.handle("veloom:projects:remove", async (_e, projectId: string) => {

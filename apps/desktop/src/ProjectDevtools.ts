@@ -1,8 +1,8 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { accessSync, constants as fsConstants } from "node:fs";
-import { readFile, stat, unlink } from "node:fs/promises";
-import { basename, extname, join, relative, resolve, sep } from "node:path";
+import { lstat, readFile, realpath, stat, unlink } from "node:fs/promises";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import type {
@@ -63,15 +63,50 @@ function normalizeRelPath(root: string, filePath: string): string {
   return sep === "\\" ? rel.replace(/\\/g, "/") : rel;
 }
 
-function assertSafeRelativePath(projectRoot: string, relPath: string): { safeRel: string; absPath: string } {
-  const clean = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
-  if (!clean || clean.startsWith("-") || clean.split("/").includes("..")) {
+const MAX_GIT_DIFF_FILE_BYTES = 2 * 1024 * 1024;
+
+function isInsideResolvedRoot(target: string, root: string): boolean {
+  const rel = relative(root, target);
+  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+}
+
+async function assertSafeRelativePath(projectRoot: string, relPath: string): Promise<{ safeRel: string; absPath: string }> {
+  const clean = relPath.replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+$/, "");
+  const segments = clean.split("/");
+  if (
+    !clean ||
+    clean === "." ||
+    clean.includes("\0") ||
+    clean.startsWith("-") ||
+    clean.startsWith(":(") ||
+    segments.includes("..") ||
+    segments.includes(".") ||
+    segments.includes(".git")
+  ) {
     throw new Error("非法相对路径");
   }
-  const resolvedRoot = resolve(projectRoot);
-  const absPath = resolve(resolvedRoot, clean);
-  if (absPath !== resolvedRoot && !absPath.startsWith(resolvedRoot + sep)) {
+  const realRoot = await realpath(resolve(projectRoot)).catch(() => resolve(projectRoot));
+  const absPath = resolve(realRoot, clean);
+  if (!isInsideResolvedRoot(absPath, realRoot) || absPath === realRoot) {
     throw new Error("路径超出当前项目目录范围");
+  }
+  // Verify symlink containment on target (if present) or its nearest existing ancestor (for deleted worktree files)
+  let probe = absPath;
+  while (true) {
+    try {
+      const realProbe = await realpath(probe);
+      if (!isInsideResolvedRoot(realProbe, realRoot)) {
+        throw new Error("符号链接指向当前项目目录范围之外");
+      }
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        throw err;
+      }
+      const parent = dirname(probe);
+      if (parent === probe) break;
+      probe = parent;
+    }
   }
   return { safeRel: clean, absPath };
 }
@@ -298,7 +333,7 @@ async function runGit(cwd: string, args: string[]): Promise<{ stdout: string; st
   return execFileAsync("git", args, {
     cwd,
     maxBuffer: 10 * 1024 * 1024,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_LITERAL_PATHSPECS: "1", LC_ALL: "C" },
   });
 }
 
@@ -424,14 +459,18 @@ export async function getGitDiff(
   relativePath: string,
   staged = false
 ): Promise<GitDiffResult> {
-  const { safeRel, absPath } = assertSafeRelativePath(safeRoot, relativePath);
+  const { safeRel, absPath } = await assertSafeRelativePath(safeRoot, relativePath);
 
   // Check if file is untracked
-  const statusRes = await runGit(safeRoot, ["status", "--porcelain=v1", "--", safeRel]).catch(() => ({ stdout: "" }));
+  const statusRes = await runGit(safeRoot, ["status", "--porcelain=v1", "-z", "-uall", "--", safeRel]).catch(() => ({ stdout: "" }));
   const isUntracked = statusRes.stdout.startsWith("?? ");
 
   if (isUntracked && !staged) {
     try {
+      const info = await stat(absPath);
+      if (info.size > MAX_GIT_DIFF_FILE_BYTES) {
+        return { relativePath: safeRel, staged: false, isBinary: true, isUntracked: true, oldContent: "", newContent: "", patch: "" };
+      }
       const buf = await readFile(absPath);
       if (buf.subarray(0, 4096).includes(0)) {
         return { relativePath: safeRel, staged: false, isBinary: true, isUntracked: true, oldContent: "", newContent: "", patch: "" };
@@ -484,6 +523,10 @@ export async function getGitDiff(
     }
   } else {
     try {
+      const info = await stat(absPath);
+      if (info.size > MAX_GIT_DIFF_FILE_BYTES) {
+        return { relativePath: safeRel, staged, isBinary: true, isUntracked: false, oldContent: "", newContent: "", patch: "" };
+      }
       const buf = await readFile(absPath);
       newContent = buf.subarray(0, 4096).includes(0) ? "" : buf.toString("utf8");
     } catch {
@@ -495,13 +538,13 @@ export async function getGitDiff(
 }
 
 export async function stageGitFile(safeRoot: string, relativePath: string): Promise<{ ok: boolean }> {
-  const { safeRel } = assertSafeRelativePath(safeRoot, relativePath);
+  const { safeRel } = await assertSafeRelativePath(safeRoot, relativePath);
   await runGit(safeRoot, ["add", "--", safeRel]);
   return { ok: true };
 }
 
 export async function unstageGitFile(safeRoot: string, relativePath: string): Promise<{ ok: boolean }> {
-  const { safeRel } = assertSafeRelativePath(safeRoot, relativePath);
+  const { safeRel } = await assertSafeRelativePath(safeRoot, relativePath);
   try {
     await runGit(safeRoot, ["reset", "HEAD", "--", safeRel]);
   } catch {
@@ -514,11 +557,24 @@ export async function unstageGitFile(safeRoot: string, relativePath: string): Pr
 export async function discardGitFile(
   safeRoot: string,
   relativePath: string,
-  isUntracked: boolean
+  _callerIsUntracked: boolean,
+  trashItem?: (absPath: string) => Promise<void>
 ): Promise<{ ok: boolean }> {
-  const { safeRel, absPath } = assertSafeRelativePath(safeRoot, relativePath);
-  if (isUntracked) {
-    await unlink(absPath);
+  const { safeRel, absPath } = await assertSafeRelativePath(safeRoot, relativePath);
+  // Authoritatively verify untracked status from Git instead of trusting caller boolean
+  const statusRes = await runGit(safeRoot, ["status", "--porcelain=v1", "-z", "-uall", "--", safeRel]);
+  const tokens = statusRes.stdout.split("\0").filter(Boolean);
+  const actuallyUntracked = tokens.length > 0 && tokens.every((entry) => entry.startsWith("?? "));
+  if (actuallyUntracked) {
+    const info = await lstat(absPath);
+    if (info.isDirectory()) {
+      throw new Error("不支持直接删除目录，请在文件树中手动操作");
+    }
+    if (trashItem) {
+      await trashItem(absPath);
+    } else {
+      await unlink(absPath);
+    }
     return { ok: true };
   }
   await runGit(safeRoot, ["checkout", "--", safeRel]);
