@@ -16,6 +16,7 @@ import {
   Globe,
   ListChecks,
   Loader2,
+  Lock,
   Minimize2,
   Pencil,
   Search,
@@ -624,6 +625,90 @@ export function CompactionBlockView({
         <div className="tl-thought-body">
           {block.summary}
           {block.error && <div className="tl-compaction-error">{block.error}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function LoomRecallBlockView({
+  block,
+  onOpenLoomDoc,
+}: {
+  block: Extract<TimelineBlock, { type: "loom_recall" }>;
+  onOpenLoomDoc?: (docId: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const hitCount = block.hits.length;
+  const clueCount = block.linkedClues.length;
+  if (hitCount === 0 && clueCount === 0) return null;
+
+  const previewTitles = block.hits
+    .slice(0, 2)
+    .map((h) => `《${h.title}》`)
+    .join("、");
+
+  return (
+    <div className="tl-loom-recall">
+      <button
+        type="button"
+        className="tl-disc-row"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <span className="tl-disc-leading" aria-hidden="true">
+          <span className="tl-disc-icon-idle">
+            <Sparkles size={13} />
+          </span>
+          <span className="tl-disc-chevron">
+            {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          </span>
+        </span>
+        <span className="tl-disc-title">
+          参考了 {hitCount} 篇脉络{clueCount > 0 ? ` · ${clueCount} 条关联线索` : ""}
+        </span>
+        {previewTitles && !expanded && (
+          <>
+            <span className="tl-disc-sep" aria-hidden="true" />
+            <span className="tl-disc-detail">{previewTitles}</span>
+          </>
+        )}
+      </button>
+      {expanded && (
+        <div className="tl-loom-recall-body">
+          <div className="tl-loom-recall-chips">
+            {block.hits.map((hit) => (
+              <button
+                key={hit.docId}
+                type="button"
+                className="tl-loom-recall-chip"
+                onClick={() => onOpenLoomDoc?.(hit.docId)}
+                title={`打开脉络文档《${hit.title}》`}
+              >
+                {hit.confidential && <Lock size={11} aria-label="高敏" />}
+                <span>《{hit.title}》</span>
+              </button>
+            ))}
+          </div>
+          {block.linkedClues.length > 0 && (
+            <div className="tl-loom-recall-clues">
+              {block.linkedClues.map((clue) => (
+                <button
+                  key={`${clue.docId}:${clue.linkLabel}`}
+                  type="button"
+                  className="tl-loom-recall-clue"
+                  onClick={() => onOpenLoomDoc?.(clue.docId)}
+                  title={`打开关联线索文档《${clue.title}》`}
+                >
+                  <span>
+                    ↳ 经《{clue.viaDocTitle}》{clue.linkLabel ? `· ${clue.linkLabel}` : ""} →
+                  </span>
+                  {clue.confidential && <Lock size={11} aria-label="高敏" />}
+                  <strong>《{clue.title}》</strong>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

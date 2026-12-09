@@ -95,6 +95,43 @@ export function setSelfAnchor(
   });
 }
 
+const GENERIC_ALIAS_BLOCKLIST = new Set([
+  "我", "本人", "自己", "管理员", "系统", "群主", "同事", "老板", "用户", "助手", "机器人",
+  "me", "self", "owner", "user", "admin", "system", "bot", "assistant", "default",
+]);
+const MAX_OWNER_ALIASES = 16;
+
+export function learnOwnerAlias(
+  ctx: KernelDbContext,
+  rawAlias: string,
+  _evidenceSummary?: string
+): { added: boolean; alias: string; aliases: string[]; reason?: string } {
+  const clean = rawAlias.replace(/[\r\n\t]+/g, " ").trim();
+  if (clean.length < 2 || clean.length > 40) {
+    return { added: false, alias: clean, aliases: getSelfAnchor(ctx)?.ownerAliases ?? [], reason: "别名长度需在 2-40 字符之间" };
+  }
+  const lower = clean.toLowerCase();
+  if (GENERIC_ALIAS_BLOCKLIST.has(lower)) {
+    return { added: false, alias: clean, aliases: getSelfAnchor(ctx)?.ownerAliases ?? [], reason: "忽略泛化称谓" };
+  }
+  const current = getSelfAnchor(ctx);
+  if (!current) {
+    const created = setSelfAnchor(ctx, { ownerAliases: [clean] });
+    return { added: true, alias: clean, aliases: created.ownerAliases };
+  }
+  const known = new Set(
+    [current.ownerPrincipal, current.ownerName, ...current.ownerAliases].map((v) => v.trim().toLowerCase()).filter(Boolean)
+  );
+  if (known.has(lower)) {
+    return { added: false, alias: clean, aliases: current.ownerAliases, reason: "已存在相同身份标识" };
+  }
+  if (current.ownerAliases.length >= MAX_OWNER_ALIASES) {
+    return { added: false, alias: clean, aliases: current.ownerAliases, reason: "别名数量已达上限" };
+  }
+  const updated = setSelfAnchor(ctx, { ownerAliases: [...current.ownerAliases, clean] });
+  return { added: true, alias: clean, aliases: updated.ownerAliases };
+}
+
 export function getIngestCursor(ctx: KernelDbContext, sourceKey: string): LoomIngestCursor | null {
   const row = ctx.db
     .prepare(`SELECT * FROM loom_ingest_cursors WHERE project_id = ? AND source_key = ?`)

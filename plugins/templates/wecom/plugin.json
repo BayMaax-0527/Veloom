@@ -1,20 +1,72 @@
 {
   "id": "veloom.connector.wecom",
   "name": "企业微信连接器（wecom-cli）",
-  "version": "1.0.0",
-  "description": "接入企业微信官方 CLI（@wecom/cli · wecom-cli）与内置 MCP/Skills，支持通讯录、群消息、日程、会议、微盘、文档、审批与汇报等办公协作能力。",
+  "version": "1.1.0",
+  "description": "接入企业微信官方 CLI（@wecom/cli · wecom-cli）与 Skills，通过通用声明式协议在对话与「脉络」巡检中安全读取日程、审批与授权群消息。",
   "category": "connector",
   "defaultEnabled": false,
   "settings": {
     "cliCommand": "wecom-cli"
   },
+  "settingsSchema": [
+    {
+      "key": "defaultChatId",
+      "label": "巡检群聊 ID（可选）",
+      "kind": "text",
+      "placeholder": "留空则仅巡检日程与审批",
+      "description": "填写授权企业微信群 ID 后，脉络将按窗口增量读取该群的讨论脉络。"
+    }
+  ],
   "cli": {
     "command": "wecom-cli",
     "versionArgs": ["--version"],
     "hint": "企业微信官方 CLI（@wecom/cli · wecom-cli）",
     "installCommand": "npm install -g @wecom/cli",
-    "loginCommand": "wecom-cli auth login"
+    "loginCommand": "wecom-cli auth login",
+    "authProbe": {
+      "statusArgs": ["auth", "status", "--format", "json"],
+      "authenticatedPath": "authenticated",
+      "loginUrl": "https://work.weixin.qq.com/"
+    }
   },
+  "senseSources": [
+    {
+      "senseId": "schedules",
+      "label": "企微近期日程",
+      "argsTemplate": ["calendar", "list", "--start", "{{fromIso}}", "--end", "{{untilIso}}", "--format", "json"],
+      "itemsPath": "schedules|items",
+      "idPath": "schedule_id|id",
+      "titlePath": "summary|title",
+      "textPath": "description",
+      "timePath": "start_time",
+      "maxPages": 3
+    },
+    {
+      "senseId": "approvals",
+      "label": "企微审批动态",
+      "argsTemplate": ["approval", "list", "--start", "{{fromIso}}", "--end", "{{untilIso}}", "--cursor", "{{cursor}}", "--format", "json"],
+      "itemsPath": "items|approvals|sp_no_list",
+      "idPath": "sp_no|id",
+      "titlePath": "sp_name|title",
+      "actorPath": "applyer.name|applyer.userid",
+      "textPath": "summary|content",
+      "timePath": "apply_time",
+      "maxPages": 3
+    },
+    {
+      "senseId": "group_messages",
+      "label": "企微授权群聊",
+      "requiredSettings": ["defaultChatId"],
+      "argsTemplate": ["chat", "messages", "--chat-id", "{{setting.defaultChatId}}", "--start", "{{fromIso}}", "--end", "{{untilIso}}", "--cursor", "{{cursor}}", "--format", "json"],
+      "itemsPath": "messages|items",
+      "idPath": "msgid|id",
+      "actorPath": "from_name|from",
+      "textPath": "text.content|content|text",
+      "timePath": "msgtime",
+      "threadPath": "chat_id",
+      "maxPages": 5
+    }
+  ],
   "skills": [
     "skills/wecom-cli"
   ],

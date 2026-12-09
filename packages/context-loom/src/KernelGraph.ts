@@ -1,9 +1,10 @@
-import type {
-  LoomDocCadence,
-  LoomDocLinkKind,
-  LoomDocLinkRecord,
-  LoomDocRole,
-  LoomTemperature,
+import {
+  LOOM_DOC_SOFT_COMPACT_CHARS,
+  type LoomDocCadence,
+  type LoomDocLinkKind,
+  type LoomDocLinkRecord,
+  type LoomDocRole,
+  type LoomTemperature,
 } from "../../shared/src/LoomTypes.js";
 import { type KernelDbContext, parseJson } from "./KernelContext.js";
 import { DOC_LINK_KIND_LABEL, listDocLinks } from "./KernelDocLinks.js";
@@ -382,7 +383,7 @@ export interface GraphConsolidationDiagnostics {
   orphanDocs: Array<{ docId: string; title: string; role: LoomDocRole }>;
   overLinkedHubs: Array<{ docId: string; title: string; degree: number; weakestLinks: Array<{ linkId: string; otherTitle: string; label: string; strength: number }> }>;
   staleWeakLinks: Array<{ linkId: string; sourceTitle: string; targetTitle: string; label: string; strength: number }>;
-  bloatedDocs: Array<{ docId: string; title: string; bodyCharCount: number }>;
+  bloatedDocs: Array<{ docId: string; title: string; bodyCharCount: number; urgent: boolean }>;
   hasActionableOpportunities: boolean;
 }
 
@@ -571,7 +572,12 @@ export function analyzeGraphForConsolidation(ctx: KernelDbContext): GraphConsoli
     .filter((d) => d.bodyCharCount >= 12_000)
     .sort((a, b) => b.bodyCharCount - a.bodyCharCount)
     .slice(0, 6)
-    .map((d) => ({ docId: d.docId, title: d.title, bodyCharCount: d.bodyCharCount }));
+    .map((d) => ({
+      docId: d.docId,
+      title: d.title,
+      bodyCharCount: d.bodyCharCount,
+      urgent: d.bodyCharCount >= LOOM_DOC_SOFT_COMPACT_CHARS,
+    }));
 
   const hasActionableOpportunities =
     duplicateCandidates.length > 0 ||

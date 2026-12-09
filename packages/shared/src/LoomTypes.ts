@@ -21,6 +21,7 @@ export type LoomExternalSourceType = "mcp" | "cli" | "workspace" | "builtin";
 export const LOOM_MAX_DOCS = 300;
 export const LOOM_MAX_TOTAL_CHARS = 1_000_000;
 export const LOOM_MAX_DOC_CHARS = 50_000;
+export const LOOM_DOC_SOFT_COMPACT_CHARS = 35_000;
 export const LOOM_HUMAN_EDIT_CONFLICT_THRESHOLD = 3;
 export const LOOM_FEW_SHOT_WINDOW = 20;
 export const LOOM_RULE_GENERALIZE_MIN_SAMPLES = 6;

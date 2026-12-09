@@ -6,7 +6,11 @@ import {
   runApiTurn,
 } from "../../../packages/acp-gateway/src/Index.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
-import { buildGatedLoomChatRecall, LoomKernel } from "../../../packages/context-loom/src/Index.js";
+import {
+  buildGatedLoomChatRecall,
+  LoomKernel,
+  type GatedLoomRecallResult,
+} from "../../../packages/context-loom/src/Index.js";
 import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import { applyStreamEventToBlocks, extractLegacySummaryFromBlocks } from "../../../packages/shared/src/Timeline.js";
 import type {
@@ -58,17 +62,40 @@ function resolveGatedChatLoomRecall(
   enabled: boolean,
   queryText: string,
   recentUserTurns: string[] = []
-): string | null {
+): GatedLoomRecallResult | null {
   if (!enabled || !queryText.trim()) return null;
   let kernel: LoomKernel | null = null;
   try {
     kernel = new LoomKernel({ dataRoot: dataDir, projectId: GLOBAL_LOOM_ID });
-    return buildGatedLoomChatRecall(kernel, queryText, { recentUserTurns })?.promptBlock ?? null;
+    return buildGatedLoomChatRecall(kernel, queryText, { recentUserTurns });
   } catch {
     return null;
   } finally {
     kernel?.close();
   }
+}
+
+function buildLoomRecallStreamEvent(
+  sessionId: string,
+  recall: GatedLoomRecallResult
+): StreamEvent {
+  return {
+    type: "loom_recall",
+    sessionId,
+    hits: recall.hits.map((h) => ({
+      docId: h.docId,
+      title: h.title,
+      role: h.role,
+      confidential: h.confidential || undefined,
+    })),
+    linkedClues: recall.linkedClues.map((c) => ({
+      docId: c.docId,
+      title: c.title,
+      viaDocTitle: c.viaDocTitle,
+      linkLabel: c.linkLabel,
+      confidential: c.confidential || undefined,
+    })),
+  };
 }
 
 export async function executeChatTurn(
@@ -247,7 +274,12 @@ async function executeReservedChatTurn(
       }
       const recentUserTurns = prior.filter((m) => m.role === "user").slice(-2).map((m) => m.content);
       const gatedLoomRecall = resolveGatedChatLoomRecall(rt.dataDir, sessionLoomRef, trimmed, recentUserTurns);
-      if (gatedLoomRecall) systemParts.push(gatedLoomRecall);
+      if (gatedLoomRecall) {
+        systemParts.push(gatedLoomRecall.promptBlock);
+        const recallEv = buildLoomRecallStreamEvent(sessionId, gatedLoomRecall);
+        blocks = applyStreamEventToBlocks(blocks, recallEv);
+        sendEvent(rt, recallEv);
+      }
       if (skillContext.prompt) systemParts.push(skillContext.prompt);
 
       const history = await buildApiChatHistory(prior, (msg) => rt.db.getMessageAttachmentsForPrompt(msg), imageAccess, resolveMentions);
@@ -448,7 +480,12 @@ async function executeReservedChatTurn(
     const gatedLoomRecall = !nativeCommand
       ? resolveGatedChatLoomRecall(rt.dataDir, Boolean(sess.loomReferenceEnabled), trimmed, recentUserTurns)
       : null;
-    const injectedLead = [customPrefix, gatedLoomRecall ?? "", skillContext?.prompt ?? ""].filter(Boolean).join("\n\n");
+    if (gatedLoomRecall) {
+      const recallEv = buildLoomRecallStreamEvent(sessionId, gatedLoomRecall);
+      entry.currentBlocks = applyStreamEventToBlocks(entry.currentBlocks, recallEv);
+      sendEvent(rt, recallEv);
+    }
+    const injectedLead = [customPrefix, gatedLoomRecall?.promptBlock ?? "", skillContext?.prompt ?? ""].filter(Boolean).join("\n\n");
     const contentBlocks = await buildPromptBlocks(rt, {
       text: trimmed,
       attachments: safeAttachments,

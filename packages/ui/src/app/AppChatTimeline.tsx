@@ -50,6 +50,7 @@ export interface AppChatTimelineProps {
   onForkFromMessage?: (messageId: string) => void;
   onExportMessageToSpace: (messageId: string) => void;
   onDistillToLoom: (content: string, title: string) => void;
+  onOpenLoomDoc?: (docId: string) => void;
   onCreateTodoFromMessage?: (content: string, title: string, domainScope: "work" | "personal") => void;
   onPermissionDecision: (optionId: string | null) => void;
 }
@@ -85,6 +86,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     onForkFromMessage,
     onExportMessageToSpace,
     onDistillToLoom,
+    onOpenLoomDoc,
     onCreateTodoFromMessage,
     onPermissionDecision,
   } = props;
@@ -389,6 +391,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                       ? () => onDistillToLoom(m.content, activeSession?.title || "对话回复")
                       : undefined
                   }
+                  onOpenLoomDoc={onOpenLoomDoc}
                   onCreateTodo={
                     !isStreaming && m.role === "assistant" && onCreateTodoFromMessage
                       ? (domainScope) =>
@@ -416,6 +419,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                 onOpenWebUrl={onOpenWebUrl}
                 onPreviewArtifact={onPreviewArtifact}
                 onPreviewImage={onPreviewMessageImage}
+                onOpenLoomDoc={onOpenLoomDoc}
               />
             </div>
           )}

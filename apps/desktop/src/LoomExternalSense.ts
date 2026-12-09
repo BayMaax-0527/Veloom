@@ -130,7 +130,12 @@ export async function collectOptedInExternalSources(params: {
     configStore.listMailAccountsWithSecrets(),
     configStore.listCalendarFeeds(),
   ]);
-  const ownerIdentifiers = mailAccounts.map((a) => a.email).filter(Boolean);
+  const ownerIdSet = new Set<string>();
+  for (const acc of mailAccounts) {
+    if (acc.email?.trim()) ownerIdSet.add(acc.email.trim());
+    if (acc.name?.trim() && acc.name.trim().length >= 2) ownerIdSet.add(acc.name.trim());
+  }
+  const getOwnerIdentifiers = () => [...ownerIdSet];
   const allConfiguredSources = listEffectiveLoomSources(kernel, plugins, mcpServers);
   const enabledSources = allConfiguredSources.filter((s) => s.enabled);
   const out: LoomSenseDeltaItem[] = [];
@@ -204,7 +209,7 @@ export async function collectOptedInExternalSources(params: {
                 },
               },
               [checkpoint],
-              { kernel, ownerIdentifiers }
+              { kernel, ownerIdentifiers: getOwnerIdentifiers() }
             );
           }
 
@@ -221,7 +226,7 @@ export async function collectOptedInExternalSources(params: {
               source,
               readOnlyTools: wrappedTools,
               compute: params.senseCompute,
-              ownerIdentifiers,
+              ownerIdentifiers: getOwnerIdentifiers(),
               nowIso,
             });
             out.push(...agenticSlices);
@@ -237,7 +242,10 @@ export async function collectOptedInExternalSources(params: {
           kernel,
           source,
           plugin,
-          ownerIdentifiers,
+          ownerIdentifiers: getOwnerIdentifiers(),
+          onOwnerHints: (hints) => {
+            for (const h of hints) ownerIdSet.add(h);
+          },
           signal,
         });
         out.push(...collected);
@@ -334,7 +342,7 @@ export async function collectOptedInExternalSources(params: {
               },
             },
             [{ sourceKey: cursorKey, cursorValue: String(msg.uid), previousCursorValue }],
-            { kernel, ownerIdentifiers }
+            { kernel, ownerIdentifiers: getOwnerIdentifiers() }
           );
           previousCursorValue = String(msg.uid);
         }
@@ -415,7 +423,7 @@ export async function collectOptedInExternalSources(params: {
               metadata: { calendarFeedId: feed.id, domainScope: feedDomain, eventCount: events.length, observedAt: nowIso },
             },
             [checkpoint],
-            { kernel, ownerIdentifiers }
+            { kernel, ownerIdentifiers: getOwnerIdentifiers() }
           );
         }
         await configStore.updateCalendarFeedStatus(feed.id, { lastSyncAt: nowIso, lastError: null });

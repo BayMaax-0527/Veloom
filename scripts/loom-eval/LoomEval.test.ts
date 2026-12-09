@@ -765,10 +765,30 @@ test("Eval 8: Dynamic Planet <-> Comet Projection (same doc paragraph shifts rol
     aiDraftText: "三段式说明",
   });
 
-  // Panorama: ONLY aSso (adopted by 0 cores) appears as a global Comet!
+  // Add an explicit clue link between docs + an independent doc not tied to any action
+  kernel.upsertDocLink({
+    sourceDocId: docMatter.doc.index.docId,
+    targetDocId: docPlaybook.doc.index.docId,
+    linkKind: "informs",
+    label: "交付说明按三段式套路撰写",
+    strength: 0.85,
+  });
+  const docStandalone = kernel.upsertDoc({
+    title: "远期 SSO 备忘",
+    role: "domain",
+    body: "# 远期 SSO 备忘\n\n## 背景\n- 三期或许接 SSO。",
+    semanticSummary: "三期 SSO 远期背景",
+    eventAt: "2026-12-02T10:00:00Z",
+    evidenceVersionIds: [ev.versionId],
+  });
+
+  // Panorama: independent docs exist first and connect via clue links; derived actions sit as cores
   const pan = kernel.projectStarMap({ mode: "panorama", includeComets: true });
-  const panComets = pan.nodes.filter((n) => n.effectiveTier === "comet");
-  assert.deepEqual(panComets.map((c) => c.entityId), [aSso.anchorId]);
+  assert.ok(pan.nodes.some((n) => n.entityId === docMatter.doc.index.docId));
+  assert.ok(pan.nodes.some((n) => n.entityId === docPlaybook.doc.index.docId));
+  assert.ok(pan.nodes.some((n) => n.entityId === docStandalone.doc.index.docId));
+  assert.ok(pan.edges.some((e) => e.relation.includes("三段式")));
+  assert.ok(pan.nodes.some((n) => n.entityId === coreReply.actionId && n.effectiveTier === "core"));
 
   // Focus on coreReply: aScope is Planet, while aPlaybook is Comet (NOT used by coreReply, yet adoptedByCoreIds includes coreDoc!)
   const focusReply = kernel.projectStarMap({ mode: "focus", focusedCoreId: coreReply.actionId, includeComets: true });

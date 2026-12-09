@@ -33,6 +33,7 @@ export type LoomPrimitiveName =
   | "loom_unlink_docs"
   | "loom_upsert_inference"
   | "loom_propose_user_rule"
+  | "loom_learn_owner_alias"
   | "loom_consolidate_loom"
   | "loom_submit_action";
 
@@ -65,6 +66,7 @@ export const PHASE_ALLOWED_TOOLS: Record<LoomPhase, ReadonlySet<LoomPrimitiveNam
     "loom_link_docs",
     "loom_unlink_docs",
     "loom_upsert_inference",
+    "loom_learn_owner_alias",
   ]),
   reason: new Set<LoomPrimitiveName>([
     "loom_list_clusters",
@@ -89,6 +91,7 @@ export const PHASE_ALLOWED_TOOLS: Record<LoomPhase, ReadonlySet<LoomPrimitiveNam
     "loom_unlink_docs",
     "loom_upsert_inference",
     "loom_propose_user_rule",
+    "loom_learn_owner_alias",
     "loom_consolidate_loom",
   ]),
 };
@@ -466,6 +469,24 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
       required: ["strength", "audience", "channel", "docKind", "statement", "evidenceVersionIds"],
     },
   },
+  loom_learn_owner_alias: {
+    name: "loom_learn_owner_alias",
+    title: "Learn Verified Owner Alias",
+    description:
+      "Append a verified owner nickname, flower name, work email, or handle to selfAnchor.ownerAliases when multi-source evidence clearly proves it refers to the owner themselves.",
+    zodShape: {
+      alias: z.string().min(2).max(40),
+      evidenceSummary: z.string().optional(),
+    },
+    jsonSchema: {
+      type: "object",
+      required: ["alias"],
+      properties: {
+        alias: { type: "string" },
+        evidenceSummary: { type: "string" },
+      },
+    },
+  },
   loom_consolidate_loom: {
     name: "loom_consolidate_loom",
     title: "Run Slow Gardener Consolidation",
@@ -817,6 +838,11 @@ function runAllowedPrimitive(
       }
       return proposed;
     }
+    case "loom_learn_owner_alias":
+      return kernel.learnOwnerAlias(
+        String(args.alias ?? ""),
+        typeof args.evidenceSummary === "string" ? args.evidenceSummary : undefined
+      );
     case "loom_consolidate_loom":
       return kernel.consolidateLoom({
         allowColdEviction: args.allowColdEviction === true,

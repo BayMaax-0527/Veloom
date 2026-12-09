@@ -158,8 +158,13 @@ function parseDeclarativeOutput(
     const hasMore = getByDotPath(payload, "hasMore") === true || getByDotPath(rawParsed, "hasMore") === true;
 
     if (spec.itemsPath) {
-      const extracted = getByDotPath(rawParsed, spec.itemsPath) ?? getByDotPath(payload, spec.itemsPath);
-      return { items: Array.isArray(extracted) ? extracted : extracted != null ? [extracted] : [], nextCursor, hasMore };
+      for (const pathCandidate of spec.itemsPath.split("|").map((s) => s.trim()).filter(Boolean)) {
+        const extracted = getByDotPath(rawParsed, pathCandidate) ?? getByDotPath(payload, pathCandidate);
+        if (extracted !== undefined && extracted !== null) {
+          return { items: Array.isArray(extracted) ? extracted : [extracted], nextCursor, hasMore };
+        }
+      }
+      return { items: [], nextCursor, hasMore };
     }
     if (Array.isArray(payload)) return { items: payload, nextCursor, hasMore };
     if (payload && typeof payload === "object") {
@@ -293,6 +298,29 @@ export async function probeDeclarativeCliAuth(params: {
   }
 }
 
+export function extractOwnerHintsFromCliAuth(auth: DeclarativeCliAuthResult): string[] {
+  const hints = new Set<string>();
+  const matched = auth.profiles.find((p) => p.id === auth.activeProfile);
+  if (matched?.label) {
+    // Typical labels: "CorpName / UserName" or "UserName (email@corp.com)" — extract person/email segments (avoid org name)
+    const parts = matched.label
+      .split(/[\/|·]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const tail = parts.length >= 2 ? parts[parts.length - 1]! : parts[0] ?? "";
+    const emailMatch = matched.label.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+    if (emailMatch?.[0]) hints.add(emailMatch[0]);
+    const cleanTail = tail.replace(/\([^)]*\)/g, "").trim();
+    if (cleanTail.length >= 2 && cleanTail.length <= 32) hints.add(cleanTail);
+  }
+  if (auth.activeProfile) {
+    const colonParts = auth.activeProfile.split(":");
+    const userSegment = colonParts.length === 2 ? colonParts[1]!.trim() : "";
+    if (userSegment.length >= 3) hints.add(userSegment);
+  }
+  return [...hints];
+}
+
 /**
  * Universal, vendor-neutral runner for `plugin.senseSources` declared in ANY `plugin.json`.
  * Zero vendor TypeScript required in Veloom host code; supports cursor & numbered pagination,
@@ -304,6 +332,7 @@ export async function collectDeclarativeCliPluginSense(params: {
   source: LoomExternalSourceConfig;
   plugin: PluginManifest;
   ownerIdentifiers?: readonly string[];
+  onOwnerHints?: (hints: string[]) => void;
   execCli?: GenericCliExec;
   signal?: AbortSignal;
   nowIso?: string;
@@ -319,6 +348,7 @@ export async function collectDeclarativeCliPluginSense(params: {
   const settings = { ...(plugin.settings ?? {}) };
   const baseKey = `ext:${source.sourceId}`;
   let activeProfile = "";
+  const effectiveOwnerIds = new Set<string>(params.ownerIdentifiers ?? []);
 
   // Optional declarative auth preflight (verifies auth, prevents silent cross-account drift, and resolves active profile)
   if (plugin.cli.authProbe) {
@@ -339,6 +369,9 @@ export async function collectDeclarativeCliPluginSense(params: {
       throw new Error(auth.error || `${plugin.name} 尚未登录或授权已失效`);
     }
     activeProfile = auth.activeProfile ?? explicitProfile ?? "";
+    const cliHints = extractOwnerHintsFromCliAuth(auth);
+    for (const h of cliHints) effectiveOwnerIds.add(h);
+    if (cliHints.length > 0) params.onOwnerHints?.(cliHints);
     if (activeProfile && profileKey) {
       settings[profileKey] = activeProfile;
     }
@@ -493,7 +526,7 @@ export async function collectDeclarativeCliPluginSense(params: {
             },
           },
           [itemCheckpoint],
-          { kernel, ownerIdentifiers: params.ownerIdentifiers }
+          { kernel, ownerIdentifiers: [...effectiveOwnerIds] }
         );
       }
 

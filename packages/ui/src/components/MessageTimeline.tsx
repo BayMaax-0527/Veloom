@@ -22,6 +22,7 @@ import { MarkdownView } from "./MarkdownView.js";
 import {
   CompactionBlockView,
   DeliverableIcon,
+  LoomRecallBlockView,
   PlanBlockView,
   ThoughtBlockView,
   ToolBlockView,
@@ -48,6 +49,7 @@ interface MessageTimelineProps {
   onForkFromMessage?: () => void;
   onExportToSpace?: () => void;
   onDistillToLoom?: () => void;
+  onOpenLoomDoc?: (docId: string) => void;
   onCreateTodo?: (domainScope: "work" | "personal") => void;
 }
 
@@ -74,6 +76,7 @@ export function MessageTimeline({
   onForkFromMessage,
   onExportToSpace,
   onDistillToLoom,
+  onOpenLoomDoc,
   onCreateTodo,
 }: MessageTimelineProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -143,6 +146,10 @@ export function MessageTimeline({
   }
 
   function renderSingleBlock(block: TimelineBlock, isLast: boolean) {
+    if (block.type === "loom_recall") {
+      return <LoomRecallBlockView key={block.id} block={block} onOpenLoomDoc={onOpenLoomDoc} />;
+    }
+
     if (block.type === "thought") {
       return (
         <ThoughtBlockView

@@ -65,7 +65,11 @@ test("Loom enumerates supported collectors and applies an older plugin-wide swit
   for (const template of ["feishu", "wecom", "volcengine", "dingtalk"]) await store.installConnectorTemplate(template);
   const plugins = await store.listPlugins();
   assert.deepEqual(plugins.filter(isLoomPluginSource).map((p) => p.id).sort(), [
-    "veloom.connector.calendar", "veloom.connector.dingtalk", "veloom.connector.mail",
+    "veloom.connector.calendar",
+    "veloom.connector.dingtalk",
+    "veloom.connector.feishu",
+    "veloom.connector.mail",
+    "veloom.connector.wecom",
   ]);
   const server: McpServerConfig = { id: "plugin:reports:daily", name: "reports/daily", transport: "http",
     url: "http://audit.invalid/", enabled: true, source: "plugin" };
@@ -103,16 +107,21 @@ test("the source-settings IPC accepts supported CLI collectors and lets older un
   const kernel = new LoomKernel({ dataRoot: dir, projectId: GLOBAL_LOOM_ID });
   t.after(() => kernel.close());
   const sender = {} as IpcMainInvokeEvent;
-  for (const id of ["feishu", "wecom", "volcengine"]) {
+  for (const id of ["volcengine"]) {
     await assert.rejects(save(sender, GLOBAL_LOOM_ID, source(id)), /采集器/);
   }
   assert.equal(listExternalSources(kernel).length, 0);
   await save(sender, GLOBAL_LOOM_ID, source("dingtalk"));
-  const old = source("feishu");
+  await save(sender, GLOBAL_LOOM_ID, source("feishu"));
+  await save(sender, GLOBAL_LOOM_ID, source("wecom"));
+  const old = source("volcengine");
   upsertExternalSource(kernel, old);
-  assert.equal(listExternalSources(kernel).length, 2);
+  assert.equal(listExternalSources(kernel).length, 4);
   const effective = listEffectiveLoomSources(kernel, await store.listPlugins(), []);
-  assert.deepEqual(effective.map((s) => s.pluginId), [source("dingtalk").pluginId]);
+  assert.deepEqual(
+    effective.map((s) => s.pluginId).sort(),
+    ["veloom.connector.dingtalk", "veloom.connector.feishu", "veloom.connector.wecom"]
+  );
   await save(sender, GLOBAL_LOOM_ID, { ...old, enabled: false });
   assert.equal(listExternalSources(kernel).find((s) => s.sourceId === old.sourceId)?.enabled, false);
 });

@@ -258,6 +258,17 @@ export function setAppPreferencesOp(
         : current.runtimeEnv,
       autoBackup: patch.autoBackup ? { ...current.autoBackup!, ...patch.autoBackup } : current.autoBackup,
       budget: patch.budget ? { ...current.budget!, ...patch.budget } : current.budget,
+      loomCadence: patch.loomCadence
+        ? {
+            enabled: patch.loomCadence.enabled ?? current.loomCadence?.enabled ?? true,
+            fastIntervalMinutes:
+              patch.loomCadence.fastIntervalMinutes ?? current.loomCadence?.fastIntervalMinutes ?? 45,
+            slowIntervalHours:
+              patch.loomCadence.slowIntervalHours ?? current.loomCadence?.slowIntervalHours ?? 24,
+            respectQuietHours:
+              patch.loomCadence.respectQuietHours ?? current.loomCadence?.respectQuietHours ?? true,
+          }
+        : current.loomCadence,
       cliOverrides: nextCliOverrides,
     });
     const change = prepare?.(merged);

@@ -206,6 +206,12 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
     monthlyLimitUsd: null,
     pauseBackgroundOnLimit: false,
   },
+  loomCadence: {
+    enabled: true,
+    fastIntervalMinutes: 45,
+    slowIntervalHours: 24,
+    respectQuietHours: true,
+  },
   onboardingCompleted: false,
 };
 
@@ -533,6 +539,18 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
         return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
       })(),
       pauseBackgroundOnLimit: Boolean(raw?.budget?.pauseBackgroundOnLimit),
+    },
+    loomCadence: {
+      enabled: raw?.loomCadence?.enabled !== false,
+      fastIntervalMinutes: (() => {
+        const n = Number(raw?.loomCadence?.fastIntervalMinutes);
+        return Number.isFinite(n) ? Math.max(15, Math.min(240, Math.round(n))) : 45;
+      })(),
+      slowIntervalHours: (() => {
+        const n = Number(raw?.loomCadence?.slowIntervalHours);
+        return Number.isFinite(n) ? Math.max(6, Math.min(168, Math.round(n))) : 24;
+      })(),
+      respectQuietHours: raw?.loomCadence?.respectQuietHours !== false,
     },
     onboardingCompleted: Boolean(raw?.onboardingCompleted),
   };

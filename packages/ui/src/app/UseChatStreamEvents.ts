@@ -173,6 +173,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (
+        ev.type === "loom_recall" ||
         ev.type === "text_delta" ||
         ev.type === "image_block" ||
         ev.type === "thought_delta" ||

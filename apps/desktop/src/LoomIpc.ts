@@ -41,7 +41,7 @@ import {
   executeNativeMailDispatch,
   exportActionDeliverableToProject,
 } from "./LoomDeliverableOps.js";
-import { createDirectApiSenseCompute } from "./AgenticReadOnlySensor.js";
+import { createDirectApiSenseCompute, type AgenticSenseCompute } from "./AgenticReadOnlySensor.js";
 import { collectOptedInExternalSources, isLoomCliSource, isLoomPluginSource, listEffectiveLoomSources } from "./LoomExternalSense.js";
 import {
   ackPendingQuickInboxDeltas,
@@ -121,6 +121,11 @@ export interface RegisterLoom2IpcDeps {
     project: { id: string; name: string; path: string };
     modelId?: string | null;
   }) => Promise<LoomPhaseRunner | null>;
+  buildSenseCompute?: (params: {
+    providerId: ProviderId;
+    project: { id: string; name: string; path: string };
+    modelId?: string | null;
+  }) => Promise<AgenticSenseCompute | null>;
 }
 
 const dispatchRegistry = new DispatchRegistry();
@@ -172,6 +177,7 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     onLoomUpdated,
     onLoomProgress,
     buildRunner,
+    buildSenseCompute,
   } = deps;
 
   ipcMain.handle("veloom:loom2:getWorkspaceState", async (_e, _projectId?: string) => {
@@ -709,13 +715,17 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
       extraChannels: buildNativeMailDispatchChannels(mailAccounts, plugins),
     });
 
-    const apiProfiles = chosenProvider.startsWith("api:") ? await configStore.listApiProfiles() : [];
-    const directSenseProfile = chosenProvider.startsWith("api:")
-      ? apiProfiles.find((p) => p.id === chosenProvider.slice(4)) ?? null
-      : null;
-    const senseCompute = directSenseProfile
-      ? createDirectApiSenseCompute({ profile: directSenseProfile, modelId: chosenModel, fetchImpl })
-      : null;
+    const senseCompute = buildSenseCompute
+      ? await buildSenseCompute({ providerId: chosenProvider, project: runnerProject, modelId: chosenModel })
+      : chosenProvider.startsWith("api:")
+        ? (() => {
+            return configStore.listApiProfiles().then((list) => {
+              const p = list.find((item) => item.id === chosenProvider.slice(4));
+              return p ? createDirectApiSenseCompute({ profile: p, modelId: chosenModel, fetchImpl }) : null;
+            });
+          })()
+        : null;
+    const resolvedSenseCompute = await senseCompute;
 
     return withKernelAsync(dataDir, GLOBAL_LOOM_ID, async (kernel) => {
       onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "sense", current: 0, total: 1, label: "正在扫描已纳入的信息来源…" });
@@ -741,7 +751,7 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
           kernel,
           configStore,
           fetchImpl,
-          senseCompute,
+          senseCompute: resolvedSenseCompute,
           onProgress: (label) => onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "sense", current: 0, total: 1, label }),
         }),
         listPendingQuickInboxDeltas(dataDir, GLOBAL_LOOM_ID),

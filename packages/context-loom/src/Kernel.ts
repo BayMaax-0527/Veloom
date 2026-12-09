@@ -118,6 +118,7 @@ import {
   getIngestCursor,
   getSelfAnchor,
   getUserContext,
+  learnOwnerAlias,
   proposeUserRule,
   readEvidence,
   recordEvidence,
@@ -172,6 +173,19 @@ export class LoomKernel implements KernelDbContext {
 
   setSelfAnchor(input: LoomSelfAnchorPatch): LoomSelfAnchor {
     return setSelfAnchor(this, input);
+  }
+
+  learnOwnerAlias(alias: string, evidenceSummary?: string): { added: boolean; alias: string; aliases: string[]; reason?: string } {
+    const res = learnOwnerAlias(this, alias, evidenceSummary);
+    if (res.added) {
+      this.recordActivity({
+        triggerSource: "distill",
+        kind: "cycle_summary",
+        title: `自动补全本人身份别名「${res.alias}」`,
+        detail: evidenceSummary?.trim().slice(0, 140) || "跨来源信息识别出新的花名/邮箱/账号称谓，已加入自我锚点别名表。",
+      });
+    }
+    return res;
   }
 
   getIngestCursor(sourceKey: string): LoomIngestCursor | null {

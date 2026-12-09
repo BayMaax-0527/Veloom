@@ -355,6 +355,7 @@ export function App() {
         onForkFromMessage={(id) => void actions.handleForkFromMessage(id)}
         onExportMessageToSpace={(id) => void actions.handleExportConversation(id)}
         onDistillToLoom={loom.handleDistillContentToLoom}
+        onOpenLoomDoc={(docId) => { loom.setLoomSubView("docs"); loom.setLoomSelectedDocId(docId); nav.setNavTab("loom"); }}
         onCreateTodoFromMessage={(content, title, domain) =>
           void loom.handleCreateTodoFromMessage(content, title, domain)
         }

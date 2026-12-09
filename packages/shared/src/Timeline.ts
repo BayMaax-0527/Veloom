@@ -7,6 +7,23 @@ function nextBlockId(prefix: string): string {
 }
 
 export function applyStreamEventToBlocks(blocks: TimelineBlock[], event: StreamEvent): TimelineBlock[] {
+  if (event.type === "loom_recall") {
+    if (!event.hits.length && !event.linkedClues.length) return blocks;
+    const existingIdx = blocks.findIndex((b) => b.type === "loom_recall");
+    const nextBlock: TimelineBlock = {
+      id: existingIdx !== -1 ? blocks[existingIdx].id : nextBlockId("loom-recall"),
+      type: "loom_recall",
+      hits: event.hits,
+      linkedClues: event.linkedClues,
+    };
+    if (existingIdx !== -1) {
+      const next = blocks.slice();
+      next[existingIdx] = nextBlock;
+      return next;
+    }
+    return [nextBlock, ...blocks];
+  }
+
   if (event.type === "thought_delta") {
     if (!event.text) return blocks;
     const last = blocks[blocks.length - 1];

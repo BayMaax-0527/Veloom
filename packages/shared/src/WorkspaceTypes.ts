@@ -1,5 +1,7 @@
 import type {
   AvailableCommandItem,
+  LoomRecallBlockItem,
+  LoomRecallClueItem,
   MessageRecord,
   PermissionRequestPayload,
   PlanEntryItem,
@@ -345,6 +347,12 @@ export type TerminalEvent =
 export type StreamEvent =
   | { type: "turn_started"; sessionId: string; providerId: ProviderId; startedAt: number }
   | { type: "turn_stage"; sessionId: string; stage: TurnStage; label: string }
+  | {
+      type: "loom_recall";
+      sessionId: string;
+      hits: LoomRecallBlockItem[];
+      linkedClues: LoomRecallClueItem[];
+    }
   | { type: "text_delta"; sessionId: string; text: string }
   | { type: "thought_delta"; sessionId: string; text: string }
   | {

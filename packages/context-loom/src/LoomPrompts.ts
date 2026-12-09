@@ -1,4 +1,5 @@
 import {
+  LOOM_DOC_SOFT_COMPACT_CHARS,
   LOOM_MAX_DOC_CHARS,
   LOOM_MAX_DOCS,
   LOOM_MAX_TOTAL_CHARS,
@@ -90,16 +91,17 @@ export function assembleDistillWorkingMemory(params: {
     "- `playbook`（方法与套路）：**“下次直接能用的打法”**——适用触发情境、核心口径与步骤、常见避坑点、周期节律。",
     "- `case`（案例与复盘）：**“可迁移的判断锚点”**——触发情境、当时真实权衡、实际后果、下次遇到同类局面怎么改（严禁普通例会凑数）。",
     "- `domain`（领域与知识）：**“稳定背景底座”**——组织架构、制度红线、业务口径与核心定义。",
-    `- 写法与防覆盖铁律：正文纯净 Markdown（## 分段，零 YAML frontmatter，单篇 ≤ ${LOOM_MAX_DOC_CHARS.toLocaleString()} 字，全库 ≤ ${LOOM_MAX_DOCS} 篇 / ${LOOM_MAX_TOTAL_CHARS.toLocaleString()} 字）。**更新已有文档前务必先调用 \`loom_read_doc(docId, "full")\` 读取最新正文并传入 \`baseBodyHash\`**，吸收新事实、直接覆写过时结论、保留仍有效的旧章节（仅重大判断翻转时于文末用极简 \`## 关键演变\` 留 1–2 行），严禁凭摘要盲写覆盖导致旧沉淀丢失。`,
+    `- 写法与冲突演进铁律：正文纯净 Markdown（## 分段，零 YAML frontmatter，单篇 ≤ ${LOOM_MAX_DOC_CHARS.toLocaleString()} 字，全库 ≤ ${LOOM_MAX_DOCS} 篇 / ${LOOM_MAX_TOTAL_CHARS.toLocaleString()} 字）。**更新已有文档前务必先调用 \`loom_read_doc(docId, "full")\` 读取最新正文并传入 \`baseBodyHash\`**，吸收新事实、保留仍有效的旧章节，严禁凭摘要盲写覆盖。当新事实与旧结论/排期/口径冲突时，直接将正文更新为最新权威状态，并在文末 \`## 结论演进\` 追加 1 行简记（如「日期：新结论，替代原结论及来源」），绝不让两套矛盾说法并列混淆；若跨文档存在未决冲突，用 \`contradicts\` 建边标出。`,
     "",
     "【三、高含金量线索关联（脉络之魂）】",
     "- 建边判据：只问一个问题——**“未来再次推进或触发 A 时，如果没把 B 拉进来，推演或草稿会不会翻车或缺失关键视角？”** 是就调用 `loom_link_docs`，泛泛相关（同天聊过/同部门）绝不乱连。",
     "- 4 类关系力学：权责人际（`owned_by`/`involves`）、因果制约（`depends_on`/`constrains`/`contradicts`）、经验沿袭（`informs`/`derived_from`/`continues`）、主题归属（`part_of`，用于星图隐性圈层）。",
     "- **`label` 必须写 8–24 字的具体推演触发短语**（如「去年A档超标，校准前须先对齐红线」），禁用「相关」「参考」等空洞词；每篇克制维持 2–6 条核心强边。若新事实证明某条旧边已失效，主动调用 `loom_unlink_docs` 剪除。",
     "",
-    "【四、生命节律、高敏保护与边界】",
+    "【四、生命节律、高敏保护与身份保底】",
     "- `cadence`：`evergreen`（常青滚动）、`one_off`（一次性事项）或 `cyclic`（明确周/月/季/半年/年度复现规律，填 `rhythm` 与提前预热天数，勿把一次性事件臆测为周期）。",
     "- 涉及薪酬、绩效评级、人事变动酝酿或私人隐私等高敏内容，标注 `sensitivity: 'confidential'`（内部可理解推理，严禁外泄到对外草稿）。",
+    "- 若多处上下文清晰证明某个花名/昵称/邮箱/账号就是主人本人且尚未在 `[Owner Block]` 别名中出现，可调用 `loom_learn_owner_alias` 补全保底；严禁猜测或把他人名字写入。",
     "- 统一独立个体视角沉淀，本阶段严禁生成待办或草稿，严守「收到邀请/请求 ≠ 本人已同意/已参加」。",
   ].join("\n");
 
@@ -304,7 +306,7 @@ export function assembleConsolidateWorkingMemory(params: {
     "1. **跨源去重合并**：核查下方「疑似重复文档对」，读全文确认属于同一主体或议题后，调用 `loom_consolidate_loom({ merges })` 融合为一篇高密度常青文档（边与推演会自动原子重指）。",
     "2. **跨源织网（补强关联）**：核查「实体未连提醒」「二跳三角闭合」「同源共现」与「孤立文档」，对真正存在权责/制约/冲突/复盘警示/周期沿袭关系的文档对调用 `loom_link_docs`（`label` 必须写 8–24 字具体推演触发句，禁用空洞词）。",
     "3. **修剪过时与过密边**：核查「过密枢纽（>8条边）」与「冷衰弱边」，用 `loom_unlink_docs` 剪除过时、冗余或泛泛相关的噪音边，保持每篇文档克制在 2–6 条核心强边。",
-    "4. **规律升维 & 瘦身提纯**：若发现跨多篇文档反复出现同一周期性工作规律，补齐 `cadence: 'cyclic'` 与 `rhythm` 或提炼进 `playbook`；对超过 12,000 字且变啰嗦的文档（先读全文带 `baseBodyHash`）精炼压缩。",
+    `4. **规律升维 & 超长滚动瘦身**：若发现跨多篇文档反复出现同一周期性工作规律，补齐 \`cadence: 'cyclic'\` 与 \`rhythm\` 或提炼进 \`playbook\`；对超过软阈值（≥${LOOM_DOC_SOFT_COMPACT_CHARS.toLocaleString()} 字，逼近 ${LOOM_MAX_DOC_CHARS.toLocaleString()} 字硬上限）的滚动文档**优先**读取全文并带 \`baseBodyHash\` 精炼至 25,000 字以内（保留原则、最新权威结论、关键里程碑与 \`## 结论演进\`，压缩陈旧过程流水）；若跨源比对确认新的本人花名/邮箱，可用 \`loom_learn_owner_alias\` 补充。`,
     `5. **标脏刷新 & 反馈泛化**：刷新 \`semantic_stale\` 文档的语义摘要，将达 ≥${LOOM_RULE_GENERALIZE_MIN_SAMPLES} 条的同桶非事实改稿反馈泛化为分桶规则（严禁碰 \`human_authored\` 亲定规则；严禁淘汰常青/周期文档；禁止新建待办）。`,
   ].join("\n");
 
@@ -390,11 +392,22 @@ export function assembleConsolidateWorkingMemory(params: {
       )
     );
   }
-  if (diagnostics.bloatedDocs.length > 0) {
+  const urgentBloated = diagnostics.bloatedDocs.filter((b) => b.urgent);
+  const watchBloated = diagnostics.bloatedDocs.filter((b) => !b.urgent);
+  if (urgentBloated.length > 0) {
     sections.push(
       "",
-      "[较长文档（≥12,000 字，可评估是否需要提纯压缩以保持高信息密度）]",
-      ...diagnostics.bloatedDocs.map((b) => `- 《${b.title}》(${b.docId}, ${b.bodyCharCount.toLocaleString()} 字)`)
+      `[超长滚动文档 · 优先精炼瘦身（≥${LOOM_DOC_SOFT_COMPACT_CHARS.toLocaleString()} 字，逼近 ${LOOM_MAX_DOC_CHARS.toLocaleString()} 字上限）]`,
+      ...urgentBloated.map(
+        (b) => `- [紧急] 《${b.title}》(${b.docId}, ${b.bodyCharCount.toLocaleString()} 字) — 请读全文带 baseBodyHash 保留核心结论与演进记录、压缩陈旧过程流水`
+      )
+    );
+  }
+  if (watchBloated.length > 0) {
+    sections.push(
+      "",
+      "[较长文档（12,000–35,000 字，按需评估是否需要提纯压缩以保持高信息密度）]",
+      ...watchBloated.map((b) => `- 《${b.title}》(${b.docId}, ${b.bodyCharCount.toLocaleString()} 字)`)
     );
   }
 

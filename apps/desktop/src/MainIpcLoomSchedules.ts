@@ -23,6 +23,7 @@ import type {
   ScheduledTaskRecord,
 } from "../../../packages/shared/src/Types.js";
 import { nextCronSlot, validateCronExpression } from "./Cron.js";
+import { buildSenseComputeForProvider } from "./AcpSenseCompute.js";
 import { registerLoom2Ipc } from "./LoomIpc.js";
 import { buildLoomRunnerForProvider } from "./MainPromptBuilder.js";
 import {
@@ -304,5 +305,7 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
     onLoomProgress: (progress) => notifyLoom2Progress(rt, progress),
     buildRunner: ({ providerId, project, modelId }) =>
       buildLoomRunnerForProvider(rt, { providerId, project, modelId, usageSource: "loom_manual" }),
+    buildSenseCompute: ({ providerId, project, modelId }) =>
+      buildSenseComputeForProvider(rt, { providerId, projectRoot: project.path, modelId }),
   });
 }

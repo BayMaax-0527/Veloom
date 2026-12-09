@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { app, nativeTheme } from "electron";
 import { ConfigStore } from "../../../packages/config-store/src/Store.js";
 import { VeloomDatabase } from "./Database.js";
+import { startLoomAutoCadenceLoop } from "./LoomAutoCadence.js";
 import { recoverLoomAtStartup } from "./LoomStartup.js";
 import { registerCliAgentIpc } from "./MainIpcCliAgents.js";
 import { registerCoreIpc } from "./MainIpcCore.js";
@@ -130,7 +131,11 @@ async function start() {
   syncSystemIconsForCurrentAppearance(rt);
   rt.scheduler.start();
   const stopMaintenance = startSettingsMaintenanceLoop(rt);
-  app.once("before-quit", stopMaintenance);
+  const stopLoomCadence = startLoomAutoCadenceLoop(rt);
+  app.once("before-quit", () => {
+    stopMaintenance();
+    stopLoomCadence();
+  });
 
   if (process.env.VELOOM_SMOKE_TEST === "1") {
     rt.mainWindow?.webContents.once("did-finish-load", () => {

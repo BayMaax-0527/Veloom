@@ -1,20 +1,71 @@
 {
   "id": "veloom.connector.feishu",
   "name": "飞书连接器（lark-cli）",
-  "version": "1.0.0",
-  "description": "接入飞书官方 CLI（@larksuite/cli · lark-cli）与 Agent Skills，在对话与工作流中安全检索与操作飞书云文档、多维表格、群消息、日历、邮件与任务。",
+  "version": "1.1.0",
+  "description": "接入飞书官方 CLI（@larksuite/cli · lark-cli）与 Agent Skills，通过通用声明式协议在对话与「脉络」巡检中安全读取任务、日程与授权群消息。",
   "category": "connector",
   "defaultEnabled": false,
   "settings": {
     "cliCommand": "lark-cli"
   },
+  "settingsSchema": [
+    {
+      "key": "defaultChatId",
+      "label": "巡检群聊 ID（可选）",
+      "kind": "text",
+      "placeholder": "oc_...，留空则仅巡检任务与日程",
+      "description": "填写授权飞书群的 chat_id 后，脉络将按窗口增量读取该群的讨论脉络。"
+    }
+  ],
   "cli": {
     "command": "lark-cli",
     "versionArgs": ["--version"],
     "hint": "飞书官方 CLI（@larksuite/cli · lark-cli）",
     "installCommand": "npm install -g @larksuite/cli",
-    "loginCommand": "lark-cli config init && lark-cli auth login"
+    "loginCommand": "lark-cli config init && lark-cli auth login",
+    "authProbe": {
+      "statusArgs": ["auth", "status", "--format", "json"],
+      "authenticatedPath": "authenticated",
+      "loginUrl": "https://open.feishu.cn/"
+    }
   },
+  "senseSources": [
+    {
+      "senseId": "tasks",
+      "label": "飞书未完成任务",
+      "argsTemplate": ["task", "+list", "--completed", "false", "--page-token", "{{cursor}}", "--format", "json"],
+      "itemsPath": "items|tasks",
+      "idPath": "guid|task_id|id",
+      "titlePath": "summary|title",
+      "textPath": "description",
+      "timePath": "due.timestamp|updated_at",
+      "maxPages": 5
+    },
+    {
+      "senseId": "calendar_events",
+      "label": "飞书近期日程",
+      "argsTemplate": ["calendar", "+agenda", "--start", "{{fromIso}}", "--end", "{{untilIso}}", "--format", "json"],
+      "itemsPath": "items|events",
+      "idPath": "event_id|id",
+      "titlePath": "summary|title",
+      "textPath": "description",
+      "timePath": "start_time.timestamp|start_time",
+      "maxPages": 3
+    },
+    {
+      "senseId": "group_messages",
+      "label": "飞书授权群聊",
+      "requiredSettings": ["defaultChatId"],
+      "argsTemplate": ["im", "+messages-list", "--chat-id", "{{setting.defaultChatId}}", "--start", "{{fromIso}}", "--end", "{{untilIso}}", "--page-token", "{{cursor}}", "--format", "json"],
+      "itemsPath": "items|messages",
+      "idPath": "message_id|id",
+      "timePath": "create_time",
+      "actorPath": "sender.name|sender.id",
+      "textPath": "body.content|content|text",
+      "threadPath": "chat_id",
+      "maxPages": 5
+    }
+  ],
   "skills": [
     "skills/feishu-cli"
   ],

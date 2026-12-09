@@ -143,9 +143,37 @@ export interface PlanEntryItem {
   priority?: "high" | "medium" | "low";
 }
 
+export interface LoomRecallBlockItem {
+  docId: string;
+  title: string;
+  role: string;
+  confidential?: boolean;
+}
+
+export interface LoomRecallClueItem {
+  docId: string;
+  title: string;
+  viaDocTitle: string;
+  linkLabel: string;
+  confidential?: boolean;
+}
+
+export interface LoomAutoCadenceConfig {
+  enabled: boolean;
+  fastIntervalMinutes: number;
+  slowIntervalHours: number;
+  respectQuietHours: boolean;
+}
+
 export type TimelineBlock =
   | { id: string; type: "thought"; text: string }
   | { id: string; type: "text"; text: string }
+  | {
+      id: string;
+      type: "loom_recall";
+      hits: LoomRecallBlockItem[];
+      linkedClues: LoomRecallClueItem[];
+    }
   | {
       id: string;
       type: "image";
@@ -414,6 +442,7 @@ export interface AppPreferences {
   runtimeEnv?: RuntimeEnvConfig;
   autoBackup?: AutoBackupConfig;
   budget?: UsageBudgetConfig;
+  loomCadence?: LoomAutoCadenceConfig;
   onboardingCompleted?: boolean;
 }
 
@@ -429,6 +458,7 @@ export type AppPreferencesPatch = Partial<
     | "runtimeEnv"
     | "autoBackup"
     | "budget"
+    | "loomCadence"
   >
 > & {
   notifications?: Partial<NotificationSettings>;
@@ -440,6 +470,7 @@ export type AppPreferencesPatch = Partial<
   runtimeEnv?: Partial<RuntimeEnvConfig>;
   autoBackup?: Partial<AutoBackupConfig>;
   budget?: Partial<UsageBudgetConfig>;
+  loomCadence?: Partial<LoomAutoCadenceConfig>;
 };
 
 export interface CliTestResult {

@@ -20,6 +20,7 @@ import {
   type LoomExternalSourceConfig,
   type LoomExternalSourceType,
 } from "../../../shared/src/Types.js";
+import { LoomAutoCadenceCard } from "./LoomAutoCadenceCard.js";
 import { OfficeConnectorsPanel } from "./OfficeConnectorsPanel.js";
 
 export interface LoomWorkspaceFolderItem {
@@ -179,6 +180,8 @@ export function LoomConfigSourcesSection({
       <header className="vl-settings-page-head">
         <h2>信息来源</h2>
       </header>
+
+      <LoomAutoCadenceCard />
 
       {/* 1. Built-in always-on minimal rows */}
       <section className="vl-settings-section">
