@@ -3,6 +3,7 @@ import type * as acp from "@agentclientprotocol/sdk";
 import {
   extractApiProfileId,
   isApiProviderId,
+  isContextOverflowError,
   runApiTurn,
 } from "../../../packages/acp-gateway/src/Index.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
@@ -266,7 +267,7 @@ async function executeReservedChatTurn(
 
       const systemParts = [
         `你是 Veloom 本地工作台中的 AI 助手。当前项目名称：${project.name}，项目根目录：${project.path}。`,
-        "请尽量直接给出结构清晰的 Markdown 回复；需要查看/修改项目文件或运行命令时可调用内置工作区与 MCP 工具；修改用户正在查看的文档时请优先调用 veloom_propose_edit 提交可对比采纳的草稿，修改思维导图 (.mindmap.json) 时优先调用 veloom_propose_mindmap_edit 提交可逐项勾选的修订；当用户需要产出正式 Word (.docx)、带公式的 Excel (.xlsx) 或 16:9 汇报 PPT (.pptx) 成品时，直接调用 veloom_generate_docx、veloom_generate_xlsx 或 veloom_generate_pptx 落盘到当前空间。",
+        "请尽量直接给出结构清晰的 Markdown 回复；需要检索、局部修改项目文件、读取公开网页或运行命令时可调用 search_project_files、edit_project_file、web_fetch、veloom_run_command 及外部 MCP 工具；修改用户正在查看的文档时优先调用 veloom_propose_edit 提交可对比采纳的草稿，修改思维导图 (.mindmap.json) 时优先调用 veloom_propose_mindmap_edit 提交可逐项勾选的修订；需要新建正式 Word/Excel/PPT 成品时调用 veloom_generate_docx / veloom_generate_xlsx / veloom_generate_pptx，需要在保留原格式的前提下修改现有 Excel (.xlsx) 或 Word (.docx) 文件时优先调用 veloom_edit_xlsx / veloom_edit_docx。",
       ];
       const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
       if (customInstructions) {
@@ -307,40 +308,104 @@ async function executeReservedChatTurn(
         blocks = applyStreamEventToBlocks(blocks, event);
         sendEvent(rt, event);
       });
-      const result = await runApiTurn({
-        profile,
-        modelId: sess.modelId,
-        thoughtLevel: sess.thoughtLevel,
-        systemPrompt: systemParts.join("\n\n"),
-        messages: history,
-        tools: toolset.tools,
-        executeTool: toolset.executeTool,
-        maxToolRounds: rt.cachedPreferences.agent?.maxToolRounds ?? 12,
-        signal,
-        fetchImpl: electronFetch,
-        callbacks: {
-          ...baseCallbacks,
-          onUsageProgress: baseCallbacks.onUsage,
-          onUsage: (usage) => {
-            baseCallbacks.onUsage?.(usage);
-            tokensReported = true;
-            if (usage.inputTokens) accInputTokens += usage.inputTokens;
-            if (usage.outputTokens) accOutputTokens += usage.outputTokens;
-            if (usage.thoughtTokens) accThoughtTokens += usage.thoughtTokens;
-            if (usage.cachedTokens) accCachedTokens += usage.cachedTokens;
-            if (usage.totalTokens) accTotalTokens += usage.totalTokens;
-            else if (usage.used) accTotalTokens += usage.used;
-            if (usage.used > maxContextUsed) {
-              maxContextUsed = usage.used;
-              maxContextSize = usage.size;
-            }
-            if (usage.cost?.amount) {
-              accCostAmount += usage.cost.amount;
-              accCostCurrency = usage.cost.currency || accCostCurrency;
-            }
-          },
+      const turnCallbacks = {
+        ...baseCallbacks,
+        onUsageProgress: baseCallbacks.onUsage,
+        onUsage: (usage: Parameters<NonNullable<typeof baseCallbacks.onUsage>>[0]) => {
+          baseCallbacks.onUsage?.(usage);
+          tokensReported = true;
+          if (usage.inputTokens) accInputTokens += usage.inputTokens;
+          if (usage.outputTokens) accOutputTokens += usage.outputTokens;
+          if (usage.thoughtTokens) accThoughtTokens += usage.thoughtTokens;
+          if (usage.cachedTokens) accCachedTokens += usage.cachedTokens;
+          if (usage.totalTokens) accTotalTokens += usage.totalTokens;
+          else if (usage.used) accTotalTokens += usage.used;
+          if (usage.used > maxContextUsed) {
+            maxContextUsed = usage.used;
+            maxContextSize = usage.size;
+          }
+          if (usage.cost?.amount) {
+            accCostAmount += usage.cost.amount;
+            accCostCurrency = usage.cost.currency || accCostCurrency;
+          }
         },
-      });
+      };
+
+      const executeDirectTurn = (turnMessages: typeof history) =>
+        runApiTurn({
+          profile,
+          modelId: sess.modelId,
+          thoughtLevel: sess.thoughtLevel,
+          systemPrompt: systemParts.join("\n\n"),
+          messages: turnMessages,
+          tools: toolset.tools,
+          executeTool: toolset.executeTool,
+          maxToolRounds: rt.cachedPreferences.agent?.maxToolRounds ?? 12,
+          signal,
+          fetchImpl: electronFetch,
+          callbacks: turnCallbacks,
+        });
+
+      let result: { stopReason: string };
+      try {
+        result = await executeDirectTurn(history);
+      } catch (turnErr) {
+        const hasModelOutput = blocks.some(
+          (b) => b.type === "text" || b.type === "thought" || b.type === "tool"
+        );
+        if (!isContextOverflowError(turnErr) || hasModelOutput || signal.aborted || prior.length < 2) {
+          throw turnErr;
+        }
+        sendEvent(rt, {
+          type: "turn_stage",
+          sessionId,
+          stage: "waiting_response",
+          label: "上下文超出模型上限，正在自动压缩较早历史并重试…",
+        });
+        let compactedPrior = prior;
+        let compactDetail = "已自动裁剪较早历史上下文并重试";
+        if (!retry && prior.length >= 6) {
+          const compacted = await compactSessionHistory(rt, sessionId).catch(() => ({
+            ok: false,
+            compactedCount: 0,
+          }));
+          if (compacted.ok) {
+            const latestList = rt.db.listMessages(sessionId);
+            compactedPrior = latestList.slice(0, -1);
+            compactDetail = `已自动压缩较早的 ${compacted.compactedCount} 条消息以适配模型上下文窗口`;
+          }
+        }
+        const compactNotice: StreamEvent = {
+          type: "notice",
+          sessionId,
+          severity: "info",
+          title: "已自动压缩对话上下文",
+          description: compactDetail,
+        };
+        blocks = applyStreamEventToBlocks(blocks, compactNotice);
+        sendEvent(rt, compactNotice);
+
+        const reducedHistory = await buildApiChatHistory(
+          compactedPrior,
+          (msg) => rt.db.getMessageAttachmentsForPrompt(msg),
+          imageAccess,
+          resolveMentions,
+          {
+            maxMessages: 10,
+            maxTotalChars: 20_000,
+            maxMessageChars: 4_500,
+            maxHistoricalImages: 1,
+            maxRecentImageMessages: 1,
+            maxOlderRefChars: 1_200,
+          }
+        );
+        reducedHistory.push({
+          role: "user",
+          content: currentText,
+          images: currentImages.length > 0 ? currentImages : undefined,
+        });
+        result = await executeDirectTurn(reducedHistory);
+      }
 
       await syncNewDraftsFromDisk(rt);
       const summary = extractLegacySummaryFromBlocks(blocks);

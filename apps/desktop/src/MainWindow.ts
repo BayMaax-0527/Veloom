@@ -8,6 +8,7 @@ import {
   resolveSystemAppearance,
   syncDesktopSystemIcons,
 } from "./AppIcons.js";
+import { attachWindowResilience } from "./CrashGuard.js";
 import { isAllowedGuestUrl, registerVeloomMediaProtocol } from "./MediaSession.js";
 import { assertInsideProject, type MainRuntime, registeredRoot, sendEvent } from "./MainRuntime.js";
 import { showQuickCaptureWindow } from "./QuickCaptureWindow.js";
@@ -249,7 +250,7 @@ export function createWindow(rt: MainRuntime): void {
       preload: join(rt.appRoot, "dist", "desktop", "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       webviewTag: true,
       navigateOnDragDrop: false,
     },
@@ -322,9 +323,19 @@ export function createWindow(rt: MainRuntime): void {
   });
 
   const devUrl = process.env.VELOOM_DEV_URL;
-  if (devUrl) {
-    void rt.mainWindow.loadURL(devUrl);
-  } else {
-    void rt.mainWindow.loadFile(join(rt.appRoot, "dist", "ui", "index.html"));
-  }
+  const loadMainUi = () => {
+    if (!rt.mainWindow || rt.mainWindow.isDestroyed()) return;
+    if (devUrl) {
+      void rt.mainWindow.loadURL(devUrl);
+    } else {
+      void rt.mainWindow.loadFile(join(rt.appRoot, "dist", "ui", "index.html"));
+    }
+  };
+  attachWindowResilience(rt, rt.mainWindow, {
+    label: "MainWindow",
+    devUrl,
+    allowAutoReload: true,
+    reloadTarget: loadMainUi,
+  });
+  loadMainUi();
 }

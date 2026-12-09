@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen } from "lucide-react";
 import { isMarkdownExt, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
-import { createDefaultMindMap } from "../../../shared/src/Mindmap.js";
 import type {
   ActiveCanvasState,
   CanvasDraftRecord,
@@ -22,6 +21,7 @@ import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import { useSpaceOfficeHandlers } from "./SpaceOfficeActions.js";
 import { SpaceViewCatalog } from "./SpaceViewCatalog.js";
 import { SpaceViewEditorStage } from "./SpaceViewEditorStage.js";
+import { createSpaceFileMutations } from "./UseSpaceFileMutations.js";
 import {
   classifyFileEntry,
   naturalCollator,
@@ -534,167 +534,44 @@ export function SpaceView({
     onLocationChange,
   ]);
 
-  async function handleCreateSubmit() {
-    if (!projectRoot || !createModal) return;
-    try {
-      const raw = createName.trim();
-      if (!raw) return;
-      const safe = raw.replace(/[\\/:*?"<>|]/g, "-");
-      const baseDir = currentDir && currentDir.startsWith(projectRoot) ? currentDir : projectRoot;
-
-      if (createModal === "folder") {
-        const target = `${baseDir.replace(/\/$/, "")}/${safe}`;
-        await window.veloom.files.createDir(target, projectRoot);
-        setCreateModal(null);
-        setCreateName("");
-        await refreshFiles();
-        return;
-      }
-
-      if (createModal === "markdown") {
-        const fileName = safe.endsWith(".md") ? safe : `${safe}.md`;
-        const fullPath = `${baseDir.replace(/\/$/, "")}/${fileName}`;
-        const title = fileName.replace(/\.md$/i, "");
-        const starter = `# ${title}\n\n`;
-        await window.veloom.files.createText(fullPath, projectRoot, starter);
-        setCreateModal(null);
-        setCreateName("");
-        await refreshFiles();
-        const rel = fullPath.slice(projectRoot.length).replace(/^\/+/, "");
-        await openEntry(
-          { name: fileName, path: fullPath, relativePath: rel, isDirectory: false, size: starter.length, ext: ".md" },
-          "rich"
-        );
-        return;
-      }
-
-      if (createModal === "mindmap") {
-        const fileName = safe.endsWith(".mindmap.json") ? safe : `${safe}.mindmap.json`;
-        const fullPath = `${baseDir.replace(/\/$/, "")}/${fileName}`;
-        const title = fileName.replace(/\.mindmap\.json$/i, "");
-        const doc = createDefaultMindMap(title);
-        const rawJson = JSON.stringify(doc, null, 2);
-        await window.veloom.files.createText(fullPath, projectRoot, rawJson);
-        setCreateModal(null);
-        setCreateName("");
-        await refreshFiles();
-        const rel = fullPath.slice(projectRoot.length).replace(/^\/+/, "");
-        await openEntry(
-          {
-            name: fileName,
-            path: fullPath,
-            relativePath: rel,
-            isDirectory: false,
-            size: rawJson.length,
-            ext: ".json",
-          },
-          "edit"
-        );
-      }
-    } catch (error) {
-      setStatusMessage(`创建失败：${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-
-  async function handleRenameSubmit() {
-    if (!projectRoot || !renameTarget || !renameValue.trim()) return;
-    try {
-      await window.veloom.files.renameItem(renameTarget.path, renameValue.trim(), projectRoot);
-      setRenameTarget(null);
-      setRenameValue("");
-      await refreshFiles();
-    } catch (error) {
-      setStatusMessage(`重命名失败：${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-
-  async function handleDelete(entry: FileEntry) {
-    if (!projectRoot) return;
-    await window.veloom.files.deleteItem(entry.path, projectRoot);
-    if (openFile?.path === entry.path) {
-      setOpenFile(null);
-    }
-    setSelectedPaths((prev) => prev.filter((p) => p !== entry.path));
-    setStatusMessage(`已移至废纸篓：${entry.name}`);
-    await refreshFiles();
-  }
-
-  async function handleDuplicate(entry: FileEntry) {
-    if (!projectRoot) return;
-    try {
-      const res = await window.veloom.files.duplicateItem(entry.path, projectRoot);
-      if (res.ok) {
-        setStatusMessage(`已创建副本：${res.newPath.split("/").pop() ?? ""}`);
-        await refreshFiles();
-      }
-    } catch (error) {
-      setStatusMessage(`复制失败：${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-
-  function openMoveDialog(paths: string[]) {
-    if (!projectRoot || paths.length === 0) return;
-    setMoveTargets(paths);
-    setMoveDestination(projectRoot);
-  }
-
-  async function handleMoveConfirm() {
-    if (moving || !projectRoot || !moveTargets?.length || !moveDestination) return;
-    setMoving(true);
-    try {
-      const res = await window.veloom.files.moveItems(moveTargets, moveDestination, projectRoot);
-      if (res.error) {
-        const completed = new Set(res.moved.map((item) => item.from));
-        setSelectedPaths((paths) => paths.filter((path) => !completed.has(path)));
-        const destinations = res.moved.map((item) => item.to.slice(projectRoot.length + 1)).join("、");
-        setStatusMessage(`已移动 ${res.moved.length} 项（${destinations}）。其余项目移动中断：${res.error}`);
-      } else {
-        setSelectedPaths([]);
-        setSelectionMode(false);
-        setStatusMessage(`已移动 ${res.moved.length} 项到目标目录`);
-      }
-    } catch (error) {
-      setStatusMessage(`移动失败：${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      setMoveTargets(null);
-      setMoving(false);
-      await refreshFiles();
-    }
-  }
-
-  async function handleBatchDelete() {
-    if (!projectRoot || selectedPaths.length === 0) return;
-    if (
-      !(await confirmAction({
-        title: `移至废纸篓？`,
-        description: `确定将选中的 ${selectedPaths.length} 项移至系统废纸篓吗？`,
-        confirmLabel: "移至废纸篓",
-        tone: "danger",
-      }))
-    ) {
-      return;
-    }
-    for (const target of selectedPaths) {
-      await window.veloom.files.deleteItem(target, projectRoot);
-    }
-    setStatusMessage(`已将 ${selectedPaths.length} 项移至废纸篓`);
-    setSelectedPaths([]);
-    setSelectionMode(false);
-    await refreshFiles();
-  }
+  const {
+    handleCreateSubmit,
+    handleRenameSubmit,
+    handleDelete,
+    handleDuplicate,
+    openMoveDialog,
+    handleMoveConfirm,
+    handleBatchDelete,
+    handleImport,
+  } = createSpaceFileMutations({
+    projectRoot,
+    currentDir,
+    openFile,
+    createModal,
+    createName,
+    renameTarget,
+    renameValue,
+    moveTargets,
+    moveDestination,
+    moving,
+    selectedPaths,
+    setCreateModal,
+    setCreateName,
+    setRenameTarget,
+    setRenameValue,
+    setMoveTargets,
+    setMoveDestination,
+    setMoving,
+    setOpenFile,
+    setSelectedPaths,
+    setSelectionMode,
+    setStatusMessage,
+    refreshFiles,
+    openEntry,
+  });
 
   function toggleSelectPath(filePath: string) {
     setSelectedPaths((prev) => (prev.includes(filePath) ? prev.filter((p) => p !== filePath) : [...prev, filePath]));
-  }
-
-  async function handleImport() {
-    if (!projectRoot) return;
-    const baseDir = currentDir && currentDir.startsWith(projectRoot) ? currentDir : projectRoot;
-    const res = await window.veloom.files.importFiles(baseDir, projectRoot);
-    if (res.imported.length > 0) {
-      setStatusMessage(`已导入 ${res.imported.length} 个文件`);
-      await refreshFiles();
-    }
   }
 
   const breadcrumbs = useMemo(() => {

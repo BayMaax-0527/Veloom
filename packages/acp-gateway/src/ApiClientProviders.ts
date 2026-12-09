@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { UsageInfo } from "../../shared/src/Types.js";
+import { fetchWithRetry } from "./ApiClientRetry.js";
 import {
   anthropicUsage,
   buildAnthropicUrl,
@@ -87,11 +88,26 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
 
     const fetchImpl = options.fetchImpl ?? fetch;
     const sendRequest = () =>
-      fetchImpl(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
+      fetchWithRetry({
+        fetchImpl,
+        url,
+        init: {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal,
+        },
+        providerName: profile.name,
         signal,
+        maxRetries: options.maxRetries,
+        sleep: options.retrySleep,
+        onRetry: (info) => {
+          const sec = (info.delayMs / 1000).toFixed(1);
+          callbacks?.onStage?.(
+            "waiting_response",
+            `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
+          );
+        },
       });
     let res = await sendRequest();
     if (includeStreamUsage && (res.status === 400 || res.status === 422)) {
@@ -315,11 +331,26 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
     }
 
     const fetchImpl = options.fetchImpl ?? fetch;
-    const res = await fetchImpl(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
+    const res = await fetchWithRetry({
+      fetchImpl,
+      url,
+      init: {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal,
+      },
+      providerName: profile.name,
       signal,
+      maxRetries: options.maxRetries,
+      sleep: options.retrySleep,
+      onRetry: (info) => {
+        const sec = (info.delayMs / 1000).toFixed(1);
+        callbacks?.onStage?.(
+          "waiting_response",
+          `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
+        );
+      },
     });
     if (!res.ok) {
       throw new Error(`${profile.name} 请求失败 (${res.status})：${await readErrorBody(res)}`);
@@ -485,11 +516,26 @@ export async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopR
     }
 
     const fetchImpl = options.fetchImpl ?? fetch;
-    const res = await fetchImpl(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
+    const res = await fetchWithRetry({
+      fetchImpl,
+      url,
+      init: {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal,
+      },
+      providerName: profile.name,
       signal,
+      maxRetries: options.maxRetries,
+      sleep: options.retrySleep,
+      onRetry: (info) => {
+        const sec = (info.delayMs / 1000).toFixed(1);
+        callbacks?.onStage?.(
+          "waiting_response",
+          `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
+        );
+      },
     });
     if (!res.ok) {
       throw new Error(`${profile.name} 请求失败 (${res.status})：${await readErrorBody(res)}`);

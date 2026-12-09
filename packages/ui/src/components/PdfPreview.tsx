@@ -20,6 +20,7 @@ import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { PdfRegionRect } from "../../../shared/src/Types.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { PdfAnchorSelectionBar, PdfSearchBar } from "./PdfPreviewBars.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -727,83 +728,19 @@ export function PdfPreview({
       </header>
 
       {searchOpen && (
-        <div className="pdf-search-bar">
-          <div className="pdf-search-row">
-            <Search size={12} className="pdf-search-ico" />
-            <input
-              ref={searchInputRef}
-              className="pdf-search-input"
-              placeholder="在 PDF 全文中搜索关键词…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  jumpToSearchHit(e.shiftKey ? -1 : 1);
-                } else if (e.key === "Escape") {
-                  setSearchOpen(false);
-                }
-              }}
-            />
-            <span className="pdf-search-count">
-              {searching
-                ? "检索中…"
-                : searchQuery.trim()
-                  ? searchHits.length > 0
-                    ? `${activeHitIdx + 1} / ${searchHits.length}`
-                    : "0 / 0"
-                  : ""}
-            </span>
-            <button
-              type="button"
-              className="icon-btn-sm"
-              disabled={searchHits.length === 0}
-              title="上一处 (Shift+Enter)"
-              onClick={() => jumpToSearchHit(-1)}
-            >
-              <ChevronUp size={13} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn-sm"
-              disabled={searchHits.length === 0}
-              title="下一处 (Enter)"
-              onClick={() => jumpToSearchHit(1)}
-            >
-              <ChevronDown size={13} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn-sm"
-              title="关闭搜索"
-              onClick={() => setSearchOpen(false)}
-            >
-              <X size={13} />
-            </button>
-          </div>
-          {activeHit && (
-            <div className="pdf-search-preview">
-              <span className="pdf-search-page-tag">第 {activeHit.pageNumber} 页</span>
-              <span className="pdf-search-snippet" title={activeHit.snippet}>
-                {activeHit.snippet}
-              </span>
-              <button
-                type="button"
-                className="mm-status-link"
-                title="引用该搜索命中位置向 AI 提问"
-                onClick={() =>
-                  onAskAi(
-                    `针对 PDF 文件 \`${relativePath}\` 第 ${activeHit.pageNumber} 页中匹配「${searchQuery.trim()}」的片段：\n> ${activeHit.snippet}\n\n请结合上下文帮我解析或提炼要点：`
-                  )
-                }
-              >
-                <Sparkles size={11} />
-                <span>带入 AI</span>
-              </button>
-            </div>
-          )}
-        </div>
+        <PdfSearchBar
+          relativePath={relativePath}
+          searchInputRef={searchInputRef}
+          searchQuery={searchQuery}
+          searching={searching}
+          searchHitsCount={searchHits.length}
+          activeHitIdx={activeHitIdx}
+          activeHit={activeHit}
+          onChangeQuery={setSearchQuery}
+          onJumpHit={jumpToSearchHit}
+          onClose={() => setSearchOpen(false)}
+          onAskAi={onAskAi}
+        />
       )}
 
       <div className="pdf-stage" ref={stageRef}>
@@ -852,39 +789,12 @@ export function PdfPreview({
       </div>
 
       {anchor && (
-        <div className="selection-bar">
-          <div className="pdf-anchor-summary">
-            <strong>
-              第 {anchor.pageNumber} 页{anchor.regionRect ? ` · 区域 ${formatRectPct(anchor.regionRect)}` : "（整页）"}
-            </strong>
-            {anchor.extractedText && (
-              <span className="pdf-anchor-excerpt">{anchor.extractedText.slice(0, 120)}</span>
-            )}
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
-            <button
-              type="button"
-              className="btn-primary mm-tool-btn"
-              onClick={() => {
-                const loc = anchor.regionRect
-                  ? `第 ${anchor.pageNumber} 页的框选区域 ${formatRectPct(anchor.regionRect)}`
-                  : `第 ${anchor.pageNumber} 页`;
-                const snippet = anchor.extractedText
-                  ? `\n> ${anchor.extractedText.slice(0, 500)}\n`
-                  : "\n";
-                onAskAi(
-                  `针对文件 \`${relativePath}\` 的 ${loc}：${snippet}\n请帮我分析、提炼或针对该位置给出修改建议：`
-                );
-              }}
-            >
-              <Sparkles size={12} />
-              <span>定点问 AI</span>
-            </button>
-            <button type="button" className="icon-btn-sm" onClick={clearAnchor} title="清除锚点">
-              <X size={13} />
-            </button>
-          </div>
-        </div>
+        <PdfAnchorSelectionBar
+          relativePath={relativePath}
+          anchor={anchor}
+          onAskAi={onAskAi}
+          onClear={clearAnchor}
+        />
       )}
     </div>
   );

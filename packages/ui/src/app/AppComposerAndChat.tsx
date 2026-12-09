@@ -1,0 +1,244 @@
+import React from "react";
+import { AuthAlertPill } from "../components/AuthAlertPill.js";
+import { Composer } from "../components/Composer.js";
+import { ComposerFollowUpQueue } from "../components/ComposerFollowUpQueue.js";
+import { ErrorBoundary } from "../components/ErrorBoundary.js";
+import { AppChatTimeline } from "./AppChatTimeline.js";
+import type { AppState } from "./UseAppState.js";
+
+export interface QuickComposerSlots {
+  sources?: React.ReactNode;
+  options?: React.ReactNode;
+  collapse?: React.ReactNode;
+}
+
+export function renderAppComposer(
+  app: AppState,
+  inline: boolean,
+  hero = false,
+  quickMode?: "bar" | "panel",
+  quickSlots?: QuickComposerSlots
+): React.ReactNode {
+  const {
+    prefs,
+    ext,
+    loom,
+    stream,
+    nav,
+    actions,
+    chatMemory,
+    providers,
+    activeProject,
+    activeProjectId,
+    sessions,
+    activeSession,
+    activeSessionId,
+    currentProviderId,
+    currentModelId,
+    currentThoughtLevel,
+    currentModeId,
+    currentProviderConfig,
+    draftLoomRef,
+    loadingConfig,
+    isStreaming,
+    input,
+    setInput,
+    attachments,
+    setAttachments,
+    quickInput,
+    setQuickInput,
+    quickAttachments,
+    setQuickAttachments,
+    quickSources,
+    settingsOpen,
+    setSettingsOpen,
+    setSettingsSection,
+    navTab,
+  } = app;
+
+  return (
+    <Composer
+      variant={hero ? "hero" : "docked"}
+      quickMode={quickMode}
+      quickSourcesSlot={quickSlots?.sources}
+      quickOptionsSlot={quickSlots?.options}
+      quickCollapseSlot={quickSlots?.collapse}
+      followUpQueueSlot={
+        !inline ? (
+          <ComposerFollowUpQueue
+            items={chatMemory.activeQueuedItems}
+            onEdit={chatMemory.editQueuedFollowUp}
+            onRemove={chatMemory.removeQueuedFollowUp}
+          />
+        ) : undefined
+      }
+      autoFocus={quickMode === "bar"}
+      placeholder={
+        quickMode === "bar"
+          ? quickSources.some((s) => s.reference?.promptIntent === "create")
+            ? "告诉 AI 想基于此素材生成什么，例如：生成 8 页汇报 PPT…"
+            : quickSources.some((s) => s.kind === "todo")
+            ? "输入给 AI 的执行要求或补充内容，例如：帮我整理思路、起草邮件或生成方案…"
+            : "继续提问，或描述你想完成的任务…"
+          : undefined
+      }
+      showContextBar={!inline && !activeProject}
+      acceptDocumentDrop={inline ? nav.quickVisible && !settingsOpen : navTab === "chat" && !settingsOpen}
+      value={inline ? quickInput : input}
+      onChange={inline ? setQuickInput : setInput}
+      attachments={inline ? quickAttachments : attachments}
+      onChangeAttachments={inline ? setQuickAttachments : setAttachments}
+      projectRoot={activeProject?.path ?? null}
+      projectName={activeProject?.name ?? null}
+      onPickProject={() => void actions.handlePickProject()}
+      loomEnabled={loom.loomEnabled}
+      loomOverview={loom.loomOverview}
+      loomSpaceDir={loom.loom2Snapshot?.spaceDir ?? null}
+      loomDocs={loom.loom2Snapshot?.docs ?? []}
+      loomReferenceEnabled={activeSession ? Boolean(activeSession.loomReferenceEnabled) : draftLoomRef}
+      onToggleLoomReference={() => void actions.handleToggleLoomReference()}
+      availableCommands={
+        activeSessionId && stream.commandsBySession[activeSessionId]?.providerId === currentProviderId
+          ? stream.commandsBySession[activeSessionId]!.commands
+          : currentProviderConfig?.commands ?? []
+      }
+      skills={ext.skills}
+      sessions={sessions}
+      activeSessionId={activeSessionId}
+      providers={providers}
+      providerId={currentProviderId}
+      config={currentProviderConfig}
+      selectedModelId={currentModelId}
+      selectedThoughtLevel={currentThoughtLevel}
+      selectedModeId={currentModeId}
+      loadingConfig={loadingConfig}
+      isStreaming={isStreaming}
+      hasContext={inline && quickSources.length > 0}
+      sending={actions.sendingKey === (activeSessionId ?? "new:" + (activeProjectId ?? "personal"))}
+      enterKeyMode={prefs.preferences.enterKeyMode}
+      onSelectProvider={(id) => void actions.handleSelectProvider(id)}
+      onSelectModel={(modelId) => void actions.handleSelectModel(modelId)}
+      onSelectThoughtLevel={(level) => void actions.handleSelectThoughtLevel(level)}
+      onSelectMode={(modeId) => void actions.handleSelectMode(modeId)}
+      onOpenEngineSettings={() => {
+        setSettingsSection("engines");
+        setSettingsOpen(true);
+      }}
+      onSend={() => void actions.handleSend(inline)}
+      onQueueSend={!inline ? chatMemory.enqueueFollowUp : undefined}
+      onCancel={() => activeSessionId && void window.veloom.chat.cancel(activeSessionId)}
+    />
+  );
+}
+
+export function renderAppTimeline(app: AppState, inline = false): React.ReactNode {
+  const {
+    loom,
+    nav,
+    scroll,
+    actions,
+    activeProject,
+    activeSession,
+    messages,
+    sessionToast,
+    errorText,
+    messageTarget,
+    activeLiveTurn,
+    isStreaming,
+    pendingPermission,
+    activeUsage,
+    setPreviewMessageImage,
+    handleOpenLocalFile,
+    handleOpenWebUrl,
+    handlePreviewArtifact,
+    getProviderLabel,
+  } = app;
+
+  return (
+    <ErrorBoundary variant="panel" resetKey={activeSession?.id ?? "chat-timeline"} title="对话流渲染异常">
+      <AppChatTimeline
+        inline={inline}
+        messages={messages}
+        activeLiveTurn={activeLiveTurn}
+        activeUsage={activeUsage}
+        activeProject={activeProject}
+        activeSession={activeSession}
+        pendingPermission={pendingPermission}
+        isStreaming={isStreaming}
+        loomEnabled={loom.loomEnabled}
+        sessionToast={sessionToast}
+        errorText={errorText}
+        showJumpBottom={scroll.showJumpBottom}
+        messageTargetId={messageTarget?.id ?? null}
+        chatScrollRef={scroll.chatScrollRef}
+        chatEndRef={scroll.chatEndRef}
+        stickToBottomRef={scroll.stickToBottomRef}
+        getProviderLabel={getProviderLabel}
+        onScroll={scroll.handleChatScroll}
+        onScrollToBottom={scroll.scrollToBottomNow}
+        onPreviewMessageImage={setPreviewMessageImage}
+        onOpenLocalFile={handleOpenLocalFile}
+        onOpenWebUrl={handleOpenWebUrl}
+        onOpenInSpace={nav.openSpaceFile}
+        onPreviewArtifact={handlePreviewArtifact}
+        onRegenerate={(id) => void actions.handleRegenerate(id)}
+        onEditResend={actions.handleEditResend}
+        onForkFromMessage={(id) => void actions.handleForkFromMessage(id)}
+        onExportMessageToSpace={(id) => void actions.handleExportConversation(id)}
+        onDistillToLoom={loom.handleDistillContentToLoom}
+        onOpenLoomDoc={(docId) => {
+          loom.setLoomSubView("docs");
+          loom.setLoomSelectedDocId(docId);
+          nav.setNavTab("loom");
+        }}
+        onCreateTodoFromMessage={(content, title, domain) =>
+          void loom.handleCreateTodoFromMessage(content, title, domain)
+        }
+        onPermissionDecision={(optionId) => void actions.handlePermissionDecision(optionId)}
+      />
+    </ErrorBoundary>
+  );
+}
+
+export function AppChatMainStage({ app }: { app: AppState }) {
+  const { messages, isStreaming, errorText, loom, ext, nav } = app;
+  const openAuthTarget = (target: { kind: "plugins"; pluginKey: string } | { kind: "loom_connectors" }) => {
+    if (target.kind === "plugins") {
+      nav.openPluginView({ kind: "detail", itemKey: target.pluginKey });
+    } else {
+      loom.setLoomSubView("situation");
+      nav.setNavTab("loom");
+    }
+  };
+
+  if (messages.length === 0 && !isStreaming) {
+    return (
+      <div className="chat-hero-stage">
+        <div className="chat-hero-stack">
+          <div className="empty-state hero">
+            <h2>今天想推进什么？</h2>
+          </div>
+          {errorText && <div className="error-banner">{errorText}</div>}
+          <AuthAlertPill
+            refreshSignal={loom.loom2RefreshSignal}
+            pluginAuthProbes={ext.pluginAuthProbes}
+            onOpenTarget={openAuthTarget}
+          />
+          {renderAppComposer(app, false, true)}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {renderAppTimeline(app, false)}
+      <AuthAlertPill
+        refreshSignal={loom.loom2RefreshSignal}
+        pluginAuthProbes={ext.pluginAuthProbes}
+        onOpenTarget={openAuthTarget}
+      />
+      {renderAppComposer(app, false)}
+    </>
+  );
+}

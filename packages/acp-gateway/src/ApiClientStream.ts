@@ -56,6 +56,8 @@ export interface RunApiTurnOptions {
   callbacks?: ApiTurnCallbacks;
   signal?: AbortSignal;
   maxToolRounds?: number;
+  maxRetries?: number;
+  retrySleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   fetchImpl?: typeof fetch;
 }
 

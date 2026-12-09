@@ -10,6 +10,8 @@ import {
   type MindMapNode,
 } from "../../../packages/shared/src/Mindmap.js";
 import { formatFileAttachmentPromptRef } from "./ChatAttachments.js";
+import { readPdfPages } from "./OfficePreview.js";
+import { assessPdfTextLayer, extractScannedPdfFallback } from "./ScannedPdfFallback.js";
 import {
   MAX_ASSET_IMAGE_BYTES,
   MAX_DOC_PROMPT_TEXT_CHARS,
@@ -646,6 +648,45 @@ export async function compileFileAttachmentForPrompt(params: {
         remainingImageBudget: budget,
         imageIndexOffset,
       });
+    }
+
+    if (extname(readablePath).toLowerCase() === ".pdf" && info.size <= MAX_SOURCE_FILE_BYTES) {
+      const pages: Array<{ number: number; text: string; totalPages: number }> = [];
+      for await (const page of readPdfPages(readablePath, 20)) {
+        pages.push(page);
+      }
+      const assessment = assessPdfTextLayer(pages, MAX_DOC_PROMPT_TEXT_CHARS);
+      if (assessment.isLikelyScanned) {
+        const pageBudget = Math.max(1, Math.min(4, budget > 0 ? budget : 1));
+        const fallback = await extractScannedPdfFallback(readablePath, {
+          maxPages: pageBudget,
+          totalPagesHint: assessment.totalPages,
+        });
+        const attachedImages: CompiledPromptImage[] = [];
+        const imageLines: string[] = [];
+        for (const img of fallback.images.slice(0, Math.max(0, budget))) {
+          const num = imageIndexOffset + attachedImages.length + 1;
+          attachedImages.push({ mimeType: img.mimeType, data: img.data, label: img.label });
+          imageLines.push(`- 视觉图片 #${num}：${img.label}（已随本轮消息作为第 ${num} 张图像附带）`);
+        }
+        const displayName = att.relativePath || att.name;
+        const header = `[${insideProject ? "空间 PDF 文件" : "本地 PDF 文件"} · 扫描件/图片型 PDF] ${displayName}（共 ${fallback.totalPages || assessment.totalPages || "未知"} 页，路径：${att.path}）`;
+        const parts: string[] = [header];
+        if (fallback.ocrText) {
+          parts.push(`以下为自动 OCR 识别文本（前 ${Math.min(fallback.totalPages || pageBudget, pageBudget)} 页）：\n\`\`\`\n${fallback.ocrText}\n\`\`\``);
+        } else if (assessment.extractedText) {
+          parts.push(`提取到的少量文本层内容：\n\`\`\`\n${assessment.extractedText}\n\`\`\``);
+        }
+        if (imageLines.length > 0) {
+          parts.push(`<attached_visual_images>\n${imageLines.join("\n")}\n</attached_visual_images>`);
+        } else if (!fallback.ocrText) {
+          parts.push("（注：该 PDF 为扫描件/图片型文档，未能提取文本层且当前环境未生成页面渲染图；建议在右侧预览中框选关键区域发给 AI，或开启具备视觉识别的环境。）");
+        }
+        return {
+          textRef: parts.join("\n\n"),
+          images: attachedImages,
+        };
+      }
     }
   } catch {
     // fallback cleanly to standard reference formatter

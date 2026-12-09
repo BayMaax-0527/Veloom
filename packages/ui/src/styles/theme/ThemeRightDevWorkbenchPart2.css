@@ -1,0 +1,401 @@
+/* Diff Table */
+.vl-diff-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.vl-diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.vl-diff-ln {
+  width: 38px;
+  padding: 0 6px;
+  text-align: right;
+  color: var(--vl-muted);
+  user-select: none;
+  vertical-align: top;
+  font-variant-numeric: tabular-nums;
+  border-right: 0.5px solid var(--vl-border-l2);
+}
+
+.vl-diff-sign {
+  width: 18px;
+  text-align: center;
+  user-select: none;
+  vertical-align: top;
+}
+
+.vl-diff-code {
+  padding: 0 8px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  vertical-align: top;
+}
+
+.vl-diff-row.is-add,
+.vl-diff-table.is-split .is-add {
+  background: color-mix(in srgb, var(--vl-success) 13%, transparent);
+}
+
+.vl-diff-row.is-add .vl-diff-sign {
+  color: var(--vl-success-ink);
+}
+
+.vl-diff-row.is-del,
+.vl-diff-table.is-split .is-del {
+  background: color-mix(in srgb, var(--vl-danger) 13%, transparent);
+}
+
+.vl-diff-row.is-del .vl-diff-sign {
+  color: var(--vl-danger);
+}
+
+/* Full-Text Search Tab */
+.vl-search-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.vl-search-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 12px 24px;
+}
+
+.vl-search-summary {
+  padding: 4px 4px 8px;
+  font-size: 11.5px;
+  color: var(--vl-muted);
+}
+
+.vl-search-group {
+  margin-bottom: 6px;
+}
+
+.vl-search-file-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vl-ink);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.vl-search-file-head:hover {
+  background: var(--vl-hover);
+}
+
+.vl-search-file-name {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.vl-search-file-dir {
+  color: var(--vl-muted);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.vl-search-file-count {
+  margin-inline-start: auto;
+  font-size: 11px;
+  color: var(--vl-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.vl-search-hits {
+  display: flex;
+  flex-direction: column;
+  padding-inline-start: 14px;
+}
+
+.vl-search-hit-row {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vl-ink-2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vl-search-hit-row:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+.vl-search-ln {
+  min-width: 28px;
+  text-align: right;
+  color: var(--vl-muted);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.vl-search-snippet {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Built-in Terminal Tab */
+.vl-terminal-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 6px 14px 10px;
+  background: var(--vl-bg);
+}
+
+.vl-xterm-host {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  background: var(--vl-bg);
+}
+
+.vl-xterm-host .xterm {
+  height: 100%;
+  background-color: var(--vl-bg);
+}
+
+.vl-xterm-host .xterm .xterm-viewport {
+  background-color: var(--vl-bg);
+  overflow-y: auto;
+}
+
+.vl-term-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.vl-term-dot.is-live {
+  background: var(--vl-success);
+}
+
+.vl-term-dot.is-exit {
+  background: var(--vl-muted);
+}
+
+/* Loom V2 Right-Pane Doc & Action Tabs */
+.vl-loom2-right-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.vl-loom2-right-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 16px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vl-loom2-anchors-card {
+  padding: 12px 14px;
+  border-radius: var(--vl-radius-md);
+  background: var(--vl-subtle);
+  border: 0.5px solid var(--vl-border-l2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vl-loom2-summary {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--vl-ink-2);
+}
+
+.vl-loom2-anchor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vl-loom2-anchor-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--vl-surface);
+  border: 0.5px solid var(--vl-border-l2);
+}
+
+.vl-loom2-anchor-item span {
+  color: var(--vl-muted);
+}
+
+.vl-loom2-edit-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
+
+.vl-loom2-textarea {
+  width: 100%;
+  min-height: 360px;
+  padding: 12px;
+  border-radius: var(--vl-radius-md);
+  border: 0.5px solid var(--vl-border);
+  background: var(--vl-surface);
+  color: var(--vl-ink);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.65;
+  resize: vertical;
+  outline: none;
+}
+
+.vl-loom2-right-article {
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--vl-ink);
+}
+
+.vl-loom2-section-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--vl-muted);
+  margin-bottom: 4px;
+}
+
+.vl-loom2-draft-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--vl-surface);
+  border: 0.5px solid var(--vl-border-l2);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  color: var(--vl-ink);
+}
+
+.vl-loom2-plan-steps {
+  margin: 0;
+  padding-inline-start: 18px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--vl-ink);
+}
+
+.vl-loom2-anchor-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Spreadsheet Column Sort & Footer Filter */
+.sheet-col-head {
+  cursor: pointer;
+  user-select: none;
+}
+
+.sheet-col-head:hover {
+  background: var(--vl-hover);
+}
+
+.sheet-col-head.is-sorted {
+  color: var(--vl-accent-blue);
+}
+
+.sheet-col-head-inner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.sheet-footer-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--vl-surface);
+  border: 0.5px solid var(--vl-border-l2);
+  min-width: 110px;
+  max-width: 190px;
+}
+
+.sheet-filter-ico {
+  color: var(--vl-muted);
+  flex: none;
+}
+
+.sheet-footer-filter input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 11px;
+  color: var(--vl-ink);
+}
+
+.sheet-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--vl-muted);
+  cursor: pointer;
+}
+
+/* Search option active toggle inside .vl-capsule-view (aligned with unified capsule view button) */
+.vl-capsule-view-btn.is-active {
+  background: var(--vl-nav-active);
+  color: var(--vl-icon-active);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

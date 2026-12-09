@@ -3,8 +3,7 @@ import { AttachmentImageLightbox } from "../components/ChatAttachments.js";
 import { CommandPalette, type PaletteAction } from "../components/CommandPalette.js";
 import { ConfirmDialogHost } from "../components/ConfirmDialog.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
-import { OnboardingWizard } from "../components/OnboardingWizard.js";
-import { SettingsModal } from "../components/SettingsModal.js";
+import { OnboardingWizard, SettingsModal } from "./LazyAppViews.js";
 import { buildCommandPaletteActions } from "./AppTypes.js";
 import type { AppState } from "./UseAppState.js";
 import {

@@ -176,6 +176,7 @@ export async function testApiProfile(
       },
       signal: controller.signal,
       maxToolRounds: 0,
+      maxRetries: 0,
       fetchImpl,
     });
     if (!reply.trim()) throw new Error("服务没有返回可用的模型文本回复");

@@ -4,15 +4,10 @@ import type { IpcMain } from "electron";
 import { ExternalMcpBridge } from "../../../packages/acp-gateway/src/Index.js";
 import type { ConfigStore } from "../../../packages/config-store/src/Store.js";
 import {
-  buildAvailableDispatchChannels,
   buildLoomDocRewritePrompts,
   DispatchRegistry,
-  listOptedInWorkspaceSources,
   LoomKernel,
-  migrateLegacyLoomDir,
   parseLoomDocRewriteResponse,
-  runCoalaFastCycle,
-  runCoalaSlowGardener,
   upsertExternalSource,
   type LoomPhaseRunner,
 } from "../../../packages/context-loom/src/Index.js";
@@ -24,7 +19,6 @@ import {
   GLOBAL_LOOM_ID,
   LOOM_MAX_DOCS,
   LOOM_MAX_TOTAL_CHARS,
-  type LoomActionDeliverableExportInput,
   type LoomActionItem,
   type LoomCycleProgress,
   type LoomDocMetaPatch,
@@ -37,17 +31,11 @@ import {
 import type { VeloomDatabase } from "./Database.js";
 import {
   bindReviewedMailAccount,
-  buildNativeMailDispatchChannels,
   executeNativeMailDispatch,
-  exportActionDeliverableToProject,
 } from "./LoomDeliverableOps.js";
-import { createDirectApiSenseCompute, type AgenticSenseCompute } from "./AgenticReadOnlySensor.js";
-import { collectOptedInExternalSources, isLoomCliSource, isLoomPluginSource, listEffectiveLoomSources } from "./LoomExternalSense.js";
-import {
-  ackPendingQuickInboxDeltas,
-  listPendingQuickInboxDeltas,
-  loadQuickInboxEvidenceImages,
-} from "./QuickInbox.js";
+import type { AgenticSenseCompute } from "./AgenticReadOnlySensor.js";
+import { isLoomCliSource, isLoomPluginSource, listEffectiveLoomSources } from "./LoomExternalSense.js";
+import { registerLoom2CycleAndTodoIpc } from "./LoomIpcCycles.js";
 
 const PLAN_CATEGORY_LABEL: Record<LoomExecutionPlanCategory, string> = {
   code: "代码修改",
@@ -687,204 +675,5 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     return withKernel(dataDir, projectId, (kernel) => kernel.deleteAction(actionId));
   });
 
-  ipcMain.handle("veloom:loom2:runFastCycleNow", async (_e, projectId?: string) => {
-    const db = getDb();
-    const activeWorkspace = resolveTargetWorkspace(db, projectId);
-    const runnerProject = activeWorkspace ?? { id: GLOBAL_LOOM_ID, name: "个人脉络", path: dataDir };
-    const prefs = await configStore.getAppPreferences();
-    const chosenProvider = prefs.loomBackgroundProviderId || prefs.defaultProviderId;
-    const chosenModel = prefs.loomBackgroundProviderId
-      ? prefs.loomBackgroundModelId ?? null
-      : prefs.defaultModelId ?? null;
-    if (!chosenProvider) throw new Error("请先在设置中选择默认模型引擎");
-    const runner = await buildRunner({
-      providerId: chosenProvider,
-      modelId: chosenModel,
-      project: runnerProject,
-    });
-    if (!runner) throw new Error(`脉络整理引擎（${chosenProvider}）当前不可用`);
-
-    const [plugins, mcpServers, mailAccounts] = await Promise.all([
-      configStore.listPlugins(),
-      configStore.listMcpServers(),
-      configStore.listMailAccounts(),
-    ]);
-    const availableDispatchChannels = buildAvailableDispatchChannels({
-      plugins,
-      mcpServers,
-      extraChannels: buildNativeMailDispatchChannels(mailAccounts, plugins),
-    });
-
-    const senseCompute = buildSenseCompute
-      ? await buildSenseCompute({ providerId: chosenProvider, project: runnerProject, modelId: chosenModel })
-      : chosenProvider.startsWith("api:")
-        ? (() => {
-            return configStore.listApiProfiles().then((list) => {
-              const p = list.find((item) => item.id === chosenProvider.slice(4));
-              return p ? createDirectApiSenseCompute({ profile: p, modelId: chosenModel, fetchImpl }) : null;
-            });
-          })()
-        : null;
-    const resolvedSenseCompute = await senseCompute;
-
-    return withKernelAsync(dataDir, GLOBAL_LOOM_ID, async (kernel) => {
-      onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "sense", current: 0, total: 1, label: "正在扫描已纳入的信息来源…" });
-      const allProjects = db.listProjects();
-      const optedInWorkspaces = listOptedInWorkspaceSources(kernel, allProjects);
-      const chatSessions = allProjects
-        .flatMap((p) => db.listSessions(p.id))
-        .filter((s) => Boolean(s.loomReferenceEnabled))
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-        .slice(0, 30)
-        .map((s) => ({
-          sessionId: s.id,
-          sessionTitle: s.title,
-          messages: db.listMessages(s.id).map((m) => ({
-            id: m.originMessageId ?? m.id,
-            role: m.role,
-            content: m.content,
-            createdAt: m.createdAt,
-          })),
-        }));
-      const [externalPluginItems, pendingInboxItems] = await Promise.all([
-        collectOptedInExternalSources({
-          kernel,
-          configStore,
-          fetchImpl,
-          senseCompute: resolvedSenseCompute,
-          onProgress: (label) => onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "sense", current: 0, total: 1, label }),
-        }),
-        listPendingQuickInboxDeltas(dataDir, GLOBAL_LOOM_ID),
-      ]);
-      const report = await runCoalaFastCycle({
-        kernel,
-        workspaceSources: optedInWorkspaces,
-        runner,
-        chatSessions,
-        externalPluginItems: [...externalPluginItems, ...pendingInboxItems],
-        availableDispatchChannels,
-        loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(dataDir, GLOBAL_LOOM_ID, ev),
-        onProgress: onLoomProgress,
-        triggerSource: "scheduled_fast",
-      });
-      if (pendingInboxItems.length > 0) {
-        await ackPendingQuickInboxDeltas(
-          dataDir,
-          GLOBAL_LOOM_ID,
-          pendingInboxItems.map((item) => item.sourceKey)
-        );
-      }
-      onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "done", current: 1, total: 1, label: "" });
-      if (!report.skippedZeroToken) onLoomUpdated?.(GLOBAL_LOOM_ID, "fast_cycle");
-      return report;
-    });
-  });
-
-  ipcMain.handle("veloom:loom2:runSlowGardenerNow", async (_e, projectId?: string) => {
-    const db = getDb();
-    const activeWorkspace = resolveTargetWorkspace(db, projectId);
-    const runnerProject = activeWorkspace ?? { id: GLOBAL_LOOM_ID, name: "个人脉络", path: dataDir };
-    const prefs = await configStore.getAppPreferences();
-    const chosenProvider = prefs.loomBackgroundProviderId || prefs.defaultProviderId;
-    const chosenModel = prefs.loomBackgroundProviderId
-      ? prefs.loomBackgroundModelId ?? null
-      : prefs.defaultModelId ?? null;
-    const runner = chosenProvider
-      ? await buildRunner({ providerId: chosenProvider, modelId: chosenModel, project: runnerProject })
-      : null;
-
-    return withKernelAsync(dataDir, GLOBAL_LOOM_ID, async (kernel) => {
-      const report = await runCoalaSlowGardener({
-        kernel,
-        runner: runner ?? undefined,
-        allowColdEviction: true,
-      });
-      onLoomUpdated?.(GLOBAL_LOOM_ID, "slow_gardener");
-      return report;
-    });
-  });
-
-  ipcMain.handle(
-    "veloom:loom2:exportActionDeliverable",
-    async (_e, projectId: string, input: LoomActionDeliverableExportInput) => {
-      const db = getDb();
-      const project = resolveTargetWorkspace(db, projectId);
-      if (!project) return { ok: false, error: "请先打开一个本地工作区文件夹再导出成品" };
-      const action = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) => kernel.getAction(input.actionId));
-      if (!action) return { ok: false, error: "未找到对应的待办事项" };
-      try {
-        const res = await exportActionDeliverableToProject({
-          projectRoot: project.path,
-          action,
-          input,
-          onWorkspaceFileWritten,
-        });
-        onLoomUpdated?.(GLOBAL_LOOM_ID, "deliverable_exported");
-        return res;
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      }
-    }
-  );
-
-  ipcMain.handle(
-    "veloom:loom2:createManualTodo",
-    async (_e, input: { title: string; domainScope: "work" | "personal"; notes?: string; dueAt?: string | null }) => {
-      const created = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) => kernel.createManualTodo(input));
-      onLoomUpdated?.(GLOBAL_LOOM_ID, "manual_todo_created");
-      return created;
-    }
-  );
-
-  ipcMain.handle(
-    "veloom:loom2:updateManualTodo",
-    async (
-      _e,
-      input: {
-        actionId: string;
-        title: string;
-        domainScope: "work" | "personal";
-        notes?: string;
-        dueAt?: string | null;
-      }
-    ) => {
-      const updated = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) => kernel.updateManualTodo(input));
-      onLoomUpdated?.(GLOBAL_LOOM_ID, "manual_todo_updated");
-      return updated;
-    }
-  );
-
-  ipcMain.handle(
-    "veloom:loom2:updateActionDomain",
-    async (_e, actionId: string, domainScope: "work" | "personal") => {
-      const updated = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) =>
-        kernel.updateActionDomain(actionId, domainScope)
-      );
-      onLoomUpdated?.(GLOBAL_LOOM_ID, "action_domain_updated");
-      return updated;
-    }
-  );
-
-  ipcMain.handle(
-    "veloom:loom2:snoozeAction",
-    async (_e, actionId: string, snoozedUntil: string | null) => {
-      const updated = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) =>
-        kernel.snoozeAction(actionId, snoozedUntil)
-      );
-      onLoomUpdated?.(GLOBAL_LOOM_ID, "action_snoozed");
-      return updated;
-    }
-  );
-
-  ipcMain.handle("veloom:loom2:reopenAction", async (_e, actionId: string) => {
-    const updated = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) => kernel.reopenAction(actionId));
-    onLoomUpdated?.(GLOBAL_LOOM_ID, "action_reopened");
-    return updated;
-  });
-
-  ipcMain.handle("veloom:loom2:migrateLegacy", async (_e, _projectId: string, legacyDir: string) => {
-    const res = withKernel(dataDir, GLOBAL_LOOM_ID, (kernel) => migrateLegacyLoomDir(legacyDir, kernel));
-    onLoomUpdated?.(GLOBAL_LOOM_ID, "migrate_legacy");
-    return res;
-  });
+  registerLoom2CycleAndTodoIpc(deps);
 }

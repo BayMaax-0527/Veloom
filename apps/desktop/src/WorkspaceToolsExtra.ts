@@ -1,0 +1,574 @@
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
+import { relative } from "node:path";
+import type { ApiToolDefinition, ApiToolExecResult } from "../../../packages/acp-gateway/src/Index.js";
+import { readEditableText, resolveProjectPath, saveEditableText } from "../../../packages/shared/src/ProjectFiles.js";
+import type { PermissionPolicy } from "../../../packages/shared/src/Types.js";
+import type { ToolPermission } from "./ExternalToolPermissions.js";
+import {
+  editDocxInPlace,
+  editXlsxInPlace,
+  type DocxEditOp,
+  type XlsxEditOp,
+} from "./OfficeInPlaceEditor.js";
+import { searchProjectContent } from "./ProjectDevtools.js";
+import { isProtectedSensitiveFile } from "./SecurityRules.js";
+
+const WEB_FETCH_TIMEOUT_MS = 15_000;
+const WEB_FETCH_MAX_BYTES = 2 * 1024 * 1024;
+const WEB_FETCH_MAX_REDIRECTS = 3;
+const DEFAULT_WEB_FETCH_CHARS = 14_000;
+
+export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
+  {
+    name: "edit_project_file",
+    kind: "edit",
+    description:
+      "Perform a targeted in-place text replacement inside an existing UTF-8 project file without overwriting unrelated content. Fails safely if oldText is missing or ambiguous (unless replaceAll=true).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Relative or absolute path inside the current project" },
+        oldText: { type: "string", description: "Exact existing text snippet to find and replace" },
+        newText: { type: "string", description: "Replacement text" },
+        replaceAll: { type: "boolean", description: "Replace all occurrences (default false; requires unique match when false)" },
+      },
+      required: ["path", "oldText", "newText"],
+    },
+  },
+  {
+    name: "search_project_files",
+    kind: "search",
+    description:
+      "Search for keywords or regular expressions across text, Markdown, code, and office files in the current project workspace.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Keyword or regex pattern to search for" },
+        regex: { type: "boolean", description: "Treat query as regular expression (default false)" },
+        caseSensitive: { type: "boolean", description: "Case-sensitive matching (default false)" },
+        maxResults: { type: "number", description: "Maximum number of matches to return (default 40, max 100)" },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "web_fetch",
+    kind: "read",
+    description:
+      "Read a public HTTP/HTTPS web page or text/JSON resource and return clean extracted readable text (read-only; blocks local/private network addresses).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "Public http:// or https:// URL to fetch" },
+        maxChars: { type: "number", description: "Maximum readable text characters to return (default 14000, max 24000)" },
+      },
+      required: ["url"],
+    },
+  },
+  {
+    name: "veloom_edit_xlsx",
+    kind: "edit",
+    description:
+      "Edit an existing Excel (.xlsx) workbook in place inside the current project while preserving existing formatting, styles, formulas, and untouched sheets.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Relative or absolute path to an existing .xlsx file inside the project" },
+        ops: {
+          type: "array",
+          description: "Ordered edit operations: set_cell, append_rows, add_sheet, rename_sheet, delete_rows",
+          items: {
+            type: "object",
+            properties: {
+              op: { type: "string", enum: ["set_cell", "append_rows", "add_sheet", "rename_sheet", "delete_rows"] },
+              sheet: { type: "string", description: "Worksheet tab name" },
+              cell: { type: "string", description: "Cell coordinate like B5 (for set_cell)" },
+              value: { description: "Scalar cell value (string, number, boolean, null; strings starting with '=' become formulas)" },
+              formula: { type: "string", description: "Optional explicit Excel formula without or with leading '='" },
+              headers: { type: "array", items: { type: "string" } },
+              rows: { type: "array", items: { type: "array" } },
+              newName: { type: "string", description: "New worksheet name (for rename_sheet)" },
+              startRow: { type: "number", description: "1-based start row (for delete_rows)" },
+              count: { type: "number", description: "Row count to delete (default 1)" },
+            },
+            required: ["op", "sheet"],
+          },
+        },
+      },
+      required: ["path", "ops"],
+    },
+  },
+  {
+    name: "veloom_edit_docx",
+    kind: "edit",
+    description:
+      "Edit an existing Word (.docx) document in place inside the current project while preserving original layout, styles, tables, headers, and footers (supports cross-run text replacement and appending paragraphs).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Relative or absolute path to an existing .docx file inside the project" },
+        ops: {
+          type: "array",
+          description: "Ordered edit operations: replace_text or append_paragraph",
+          items: {
+            type: "object",
+            properties: {
+              op: { type: "string", enum: ["replace_text", "append_paragraph"] },
+              find: { type: "string", description: "Exact text or placeholder to replace (for replace_text)" },
+              replace: { type: "string", description: "Replacement text (for replace_text)" },
+              replaceAll: { type: "boolean", description: "Replace all occurrences (default true)" },
+              includeHeadersFooters: { type: "boolean", description: "Also replace in headers/footers (default true)" },
+              text: { type: "string", description: "Paragraph text to append (for append_paragraph)" },
+              headingLevel: { type: "number", enum: [1, 2, 3], description: "Optional heading level" },
+            },
+            required: ["op"],
+          },
+        },
+      },
+      required: ["path", "ops"],
+    },
+  },
+];
+
+function isPrivateOrReservedIpv4(ip: string): boolean {
+  const parts = ip.split(".").map((n) => Number(n));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // link-local / metadata 169.254.0.0/16
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 192 && b === 0 && (parts[2] === 0 || parts[2] === 2)) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true; // multicast & reserved
+  return false;
+}
+
+export function isPrivateOrReservedIp(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const zoneIdx = ip.indexOf("%");
+  const clean = zoneIdx >= 0 ? ip.slice(0, zoneIdx) : ip;
+  const kind = isIP(clean);
+  if (kind === 4) return isPrivateOrReservedIpv4(clean);
+  if (kind === 6) {
+    if (clean === "::" || clean === "::1") return true;
+    const mappedV4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(clean);
+    if (mappedV4) return isPrivateOrReservedIpv4(mappedV4[1]);
+    if (/^(fc|fd)/i.test(clean)) return true; // unique local fc00::/7
+    if (/^fe[89ab]/i.test(clean)) return true; // link-local fe80::/10
+    if (/^ff/i.test(clean)) return true; // multicast
+    return false;
+  }
+  return true;
+}
+
+export type LookupAddressesFn = (hostname: string) => Promise<Array<{ address: string }>>;
+
+const defaultLookup: LookupAddressesFn = async (hostname) => {
+  const results = await dnsLookup(hostname, { all: true, verbatim: true });
+  return results.map((item) => ({ address: item.address }));
+};
+
+/**
+ * Validates that a URL uses http/https and resolves exclusively to public
+ * internet IP addresses (blocks localhost, RFC1918, link-local, metadata IPs).
+ */
+export async function assertSafePublicHttpUrl(
+  rawUrl: string,
+  lookupImpl: LookupAddressesFn = defaultLookup
+): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw new Error("无效的网页 URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`仅支持 http/https 协议，已拒绝：${parsed.protocol}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("拒绝包含内嵌凭据的 URL");
+  }
+  const host = parsed.hostname.trim().toLowerCase().replace(/\.$/, "");
+  if (
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host === "metadata.google.internal"
+  ) {
+    throw new Error(`出于安全限制，拒绝访问本地或内网地址：${host || rawUrl}`);
+  }
+
+  const strippedHost = host.replace(/^\[|\]$/g, "");
+  if (isIP(strippedHost) !== 0) {
+    if (isPrivateOrReservedIp(strippedHost)) {
+      throw new Error(`出于安全限制，拒绝访问内网/保留 IP 地址：${strippedHost}`);
+    }
+    return parsed;
+  }
+
+  let resolved: Array<{ address: string }>;
+  try {
+    resolved = await lookupImpl(host);
+  } catch (error) {
+    throw new Error(`域名解析失败 (${host})：${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!resolved.length) {
+    throw new Error(`域名未解析出有效地址：${host}`);
+  }
+  for (const entry of resolved) {
+    if (isPrivateOrReservedIp(entry.address)) {
+      throw new Error(`出于安全限制，域名「${host}」解析到内网/保留地址 (${entry.address})，已拒绝访问`);
+    }
+  }
+  return parsed;
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    });
+}
+
+export function extractReadableTextFromHtml(html: string): { title: string; text: string } {
+  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  const title = titleMatch ? decodeHtmlEntities(titleMatch[1]).replace(/\s+/g, " ").trim() : "";
+
+  const bodyMatch = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(html);
+  let work = bodyMatch ? bodyMatch[1] : html;
+  work = work
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript|svg|iframe|template|head)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|section|article|main|header|footer|li|tr|h[1-6]|blockquote|pre)>/gi, "\n")
+    .replace(/<(td|th)\b[^>]*>/gi, " | ")
+    .replace(/<[^>]+>/g, " ");
+
+  const text = decodeHtmlEntities(work)
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  return { title, text };
+}
+
+export function applyTargetedTextEdit(
+  content: string,
+  oldText: string,
+  newText: string,
+  replaceAll = false
+): { ok: true; nextContent: string; replacements: number } | { ok: false; error: string } {
+  if (!oldText) {
+    return { ok: false, error: "oldText 不能为空" };
+  }
+  const occurrences = content.split(oldText).length - 1;
+  if (occurrences === 0) {
+    return {
+      ok: false,
+      error: "未在文件中找到完全匹配的 oldText，请先用 read_project_file 核对原文（含缩进与换行）后重试。",
+    };
+  }
+  if (occurrences > 1 && !replaceAll) {
+    return {
+      ok: false,
+      error: `oldText 在文件中匹配到 ${occurrences} 处，为避免误改已中止。请提供更长的上下文使匹配唯一，或显式设置 replaceAll: true。`,
+    };
+  }
+  const nextContent = replaceAll ? content.split(oldText).join(newText) : content.replace(oldText, () => newText);
+  return { ok: true, nextContent, replacements: replaceAll ? occurrences : 1 };
+}
+
+async function readBoundedResponseText(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) return await res.text();
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      if (total + value.byteLength > maxBytes) {
+        chunks.push(value.subarray(0, Math.max(0, maxBytes - total)));
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+export async function fetchPublicWebPage(params: {
+  url: string;
+  maxChars?: number;
+  fetchImpl?: typeof fetch;
+  lookupImpl?: LookupAddressesFn;
+  signal?: AbortSignal;
+}): Promise<{
+  url: string;
+  finalUrl: string;
+  status: number;
+  contentType: string;
+  title: string;
+  text: string;
+  truncated: boolean;
+}> {
+  const fetchImpl = params.fetchImpl ?? fetch;
+  const maxChars = Math.max(500, Math.min(24_000, Number(params.maxChars) || DEFAULT_WEB_FETCH_CHARS));
+
+  const timeoutController = new AbortController();
+  const timer = setTimeout(() => timeoutController.abort(new Error("网页读取超时 (15s)")), WEB_FETCH_TIMEOUT_MS);
+  const combinedSignal = params.signal
+    ? AbortSignal.any([params.signal, timeoutController.signal])
+    : timeoutController.signal;
+
+  try {
+    let currentUrl = await assertSafePublicHttpUrl(params.url, params.lookupImpl);
+    let res: Response | null = null;
+
+    for (let hop = 0; hop <= WEB_FETCH_MAX_REDIRECTS; hop += 1) {
+      res = await fetchImpl(currentUrl.href, {
+        method: "GET",
+        redirect: "manual",
+        headers: {
+          "User-Agent": "Veloom/1.0 (Local Workspace Reader)",
+          Accept: "text/html,text/plain,application/json,application/xml;q=0.9,*/*;q=0.1",
+        },
+        signal: combinedSignal,
+      });
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get("location");
+        await res.body?.cancel?.().catch(() => {});
+        if (!location || hop === WEB_FETCH_MAX_REDIRECTS) {
+          throw new Error(`重定向次数过多或缺少目标地址 (${res.status})`);
+        }
+        const nextUrl = new URL(location, currentUrl).href;
+        currentUrl = await assertSafePublicHttpUrl(nextUrl, params.lookupImpl);
+        continue;
+      }
+      break;
+    }
+
+    if (!res) throw new Error("未收到网页响应");
+    if (!res.ok) {
+      throw new Error(`网页请求失败 (HTTP ${res.status})`);
+    }
+
+    const contentType = (res.headers.get("content-type") || "text/plain").split(";")[0].trim().toLowerCase();
+    if (
+      !/^(text\/|application\/(json|xml|xhtml\+xml|javascript|ld\+json|rss\+xml|atom\+xml))/.test(contentType)
+    ) {
+      await res.body?.cancel?.().catch(() => {});
+      throw new Error(`不支持的网页内容类型：${contentType}（仅支持网页 HTML / 纯文本 / JSON / XML）`);
+    }
+
+    const rawText = await readBoundedResponseText(res, WEB_FETCH_MAX_BYTES);
+    let title = "";
+    let readable = rawText.trim();
+    if (contentType.includes("html")) {
+      const parsed = extractReadableTextFromHtml(rawText);
+      title = parsed.title;
+      readable = parsed.text;
+    }
+
+    const truncated = readable.length > maxChars;
+    const finalText = truncated ? `${readable.slice(0, maxChars)}\n…（网页正文已截断）` : readable;
+
+    return {
+      url: params.url,
+      finalUrl: currentUrl.href,
+      status: res.status,
+      contentType,
+      title,
+      text: finalText,
+      truncated,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface ExtraWorkspaceToolContext {
+  projectRoot: string;
+  permissionPolicy?: PermissionPolicy;
+  fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+  permit: (request: ToolPermission) => Promise<boolean>;
+  denied: () => ApiToolExecResult;
+  onWrite: (path: string) => void;
+}
+
+export async function executeExtraWorkspaceTool(
+  name: string,
+  args: Record<string, unknown>,
+  ctx: ExtraWorkspaceToolContext
+): Promise<ApiToolExecResult | null> {
+  if (name === "edit_project_file") {
+    const rawPath = typeof args.path === "string" ? args.path.trim() : "";
+    const oldText = typeof args.oldText === "string" ? args.oldText : "";
+    const newText = typeof args.newText === "string" ? args.newText : "";
+    const replaceAll = Boolean(args.replaceAll);
+    if (!rawPath || !oldText) {
+      return { outputText: "请提供有效的文件路径 path 与要替换的原文 oldText", isError: true };
+    }
+    const rawProt = isProtectedSensitiveFile(rawPath, ctx.permissionPolicy?.protectedFilePatterns);
+    if (rawProt.protected) {
+      return { outputText: `拒绝修改受保护敏感文件（命中规则「${rawProt.matchedRule}」）`, isError: true };
+    }
+    const targetPath = await resolveProjectPath(ctx.projectRoot, rawPath);
+    const resolvedProt = isProtectedSensitiveFile(targetPath, ctx.permissionPolicy?.protectedFilePatterns);
+    if (resolvedProt.protected) {
+      return { outputText: `拒绝修改受保护敏感文件（命中规则「${resolvedProt.matchedRule}」）`, isError: true };
+    }
+    const current = await readEditableText(targetPath);
+    const applied = applyTargetedTextEdit(current.content, oldText, newText, replaceAll);
+    if (!applied.ok) {
+      return { outputText: applied.error, isError: true };
+    }
+    const label = relative(ctx.projectRoot, targetPath);
+    if (
+      !(await ctx.permit({
+        kind: "edit",
+        title: `局部修改文件：${label}`,
+        summary: `在「${label}」中替换 ${applied.replacements} 处文本`,
+        permKey: `edit::${label}`,
+      }))
+    ) {
+      return ctx.denied();
+    }
+    ctx.signal?.throwIfAborted();
+    await saveEditableText(ctx.projectRoot, targetPath, applied.nextContent, current.revision);
+    ctx.onWrite(targetPath);
+    return {
+      outputText: JSON.stringify({
+        ok: true,
+        path: targetPath,
+        relativePath: label,
+        replacements: applied.replacements,
+      }),
+      locations: [{ path: targetPath }],
+      diffs: [{ path: targetPath, oldText: oldText.slice(0, 3000), newText: newText.slice(0, 3000) }],
+    };
+  }
+
+  if (name === "search_project_files") {
+    const query = typeof args.query === "string" ? args.query.trim() : "";
+    if (!query) return { outputText: "请提供搜索关键词 query", isError: true };
+    const maxResults = Math.max(1, Math.min(100, Number(args.maxResults) || 40));
+    const res = await searchProjectContent(ctx.projectRoot, query, {
+      regex: Boolean(args.regex),
+      caseSensitive: Boolean(args.caseSensitive),
+      maxMatches: maxResults + 20,
+    });
+    const safeMatches: Array<{ path: string; line: number; preview: string; location?: unknown }> = [];
+    for (const file of res.files) {
+      if (isProtectedSensitiveFile(file.relativePath, ctx.permissionPolicy?.protectedFilePatterns).protected) {
+        continue;
+      }
+      for (const m of file.matches) {
+        safeMatches.push({
+          path: file.relativePath,
+          line: m.line,
+          preview: m.text,
+          location: m.location,
+        });
+        if (safeMatches.length >= maxResults) break;
+      }
+      if (safeMatches.length >= maxResults) break;
+    }
+    return {
+      outputText: JSON.stringify(
+        {
+          query,
+          engine: res.engine,
+          totalReturned: safeMatches.length,
+          truncated: res.truncated || safeMatches.length >= maxResults,
+          matches: safeMatches,
+        },
+        null,
+        2
+      ),
+    };
+  }
+
+  if (name === "web_fetch") {
+    const url = typeof args.url === "string" ? args.url.trim() : "";
+    if (!url) return { outputText: "请提供有效的 http/https URL", isError: true };
+    const result = await fetchPublicWebPage({
+      url,
+      maxChars: typeof args.maxChars === "number" ? args.maxChars : undefined,
+      fetchImpl: ctx.fetchImpl,
+      signal: ctx.signal,
+    });
+    return {
+      outputText: JSON.stringify(result, null, 2),
+    };
+  }
+
+  if (name === "veloom_edit_xlsx" || name === "veloom_edit_docx") {
+    const rawPath = typeof args.path === "string" ? args.path.trim() : "";
+    const ops = Array.isArray(args.ops) ? args.ops : [];
+    if (!rawPath || ops.length === 0) {
+      return { outputText: "请提供有效的文件路径 path 与非空的 ops 操作列表", isError: true };
+    }
+    const rawProt = isProtectedSensitiveFile(rawPath, ctx.permissionPolicy?.protectedFilePatterns);
+    if (rawProt.protected) {
+      return { outputText: `拒绝修改受保护敏感文件（命中规则「${rawProt.matchedRule}」）`, isError: true };
+    }
+    const targetPath = await resolveProjectPath(ctx.projectRoot, rawPath);
+    const resolvedProt = isProtectedSensitiveFile(targetPath, ctx.permissionPolicy?.protectedFilePatterns);
+    if (resolvedProt.protected) {
+      return { outputText: `拒绝修改受保护敏感文件（命中规则「${resolvedProt.matchedRule}」）`, isError: true };
+    }
+    const label = relative(ctx.projectRoot, targetPath);
+    const formatLabel = name === "veloom_edit_xlsx" ? "Excel (.xlsx)" : "Word (.docx)";
+    if (
+      !(await ctx.permit({
+        kind: "edit",
+        title: `原地修改 ${formatLabel}：${label}`,
+        summary: `对现有文件「${label}」执行 ${ops.length} 项定向修改（保留原版式）`,
+        permKey: `office_edit::${label}`,
+      }))
+    ) {
+      return ctx.denied();
+    }
+    ctx.signal?.throwIfAborted();
+    const res =
+      name === "veloom_edit_xlsx"
+        ? await editXlsxInPlace(targetPath, ops as XlsxEditOp[])
+        : await editDocxInPlace(targetPath, ops as DocxEditOp[]);
+    ctx.onWrite(targetPath);
+    return {
+      outputText: JSON.stringify({ ...res, relativePath: label }, null, 2),
+      locations: [{ path: targetPath }],
+    };
+  }
+
+  return null;
+}

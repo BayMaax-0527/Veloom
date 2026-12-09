@@ -10,6 +10,7 @@ import type {
 } from "../../../shared/src/Types.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
+import { ErrorBoundary } from "./ErrorBoundary.js";
 import { RightTerminalTab } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { RightBrowserTab } from "./RightBrowserTab.js";
@@ -211,16 +212,17 @@ export function RightWorkbenchTabBody({
 
         if (tab.kind === "browser") {
           return (
-            <RightBrowserTab
-              key={tab.id}
-              initialUrl={tab.initialUrl}
-              active={isTabActive}
-              onTitleChange={(nextTitle) => onUpdateTabTitle(tab.id, nextTitle.slice(0, 28))}
-              onUrlChange={(nextUrl) => onUpdateBrowserUrl(tab.id, nextUrl)}
-              onSendPageToChat={onAskAiForSelection}
-              onAttachImageToChat={onAttachImageToChat}
-              onRegisterSendAction={isTabActive ? onRegisterActiveTabSendAction : undefined}
-            />
+            <ErrorBoundary key={tab.id} variant="inline" resetKey={tab.id} title="内嵌浏览器标签异常">
+              <RightBrowserTab
+                initialUrl={tab.initialUrl}
+                active={isTabActive}
+                onTitleChange={(nextTitle) => onUpdateTabTitle(tab.id, nextTitle.slice(0, 28))}
+                onUrlChange={(nextUrl) => onUpdateBrowserUrl(tab.id, nextUrl)}
+                onSendPageToChat={onAskAiForSelection}
+                onAttachImageToChat={onAttachImageToChat}
+                onRegisterSendAction={isTabActive ? onRegisterActiveTabSendAction : undefined}
+              />
+            </ErrorBoundary>
           );
         }
 
@@ -284,15 +286,16 @@ export function RightWorkbenchTabBody({
 
         if (tab.kind === "terminal") {
           return (
-            <RightTerminalTab
-              key={tab.id}
-              projectRoot={projectRoot}
-              projectName={projectName}
-              active={isTabActive}
-              onTitleChange={(nextTitle) => onUpdateTabTitle(tab.id, nextTitle)}
-              onRegisterSendAction={isTabActive ? onRegisterActiveTabSendAction : undefined}
-              onSendTerminalOutputToChat={onAskAiForSelection}
-            />
+            <ErrorBoundary key={tab.id} variant="inline" resetKey={tab.id} title="内置终端面板异常">
+              <RightTerminalTab
+                projectRoot={projectRoot}
+                projectName={projectName}
+                active={isTabActive}
+                onTitleChange={(nextTitle) => onUpdateTabTitle(tab.id, nextTitle)}
+                onRegisterSendAction={isTabActive ? onRegisterActiveTabSendAction : undefined}
+                onSendTerminalOutputToChat={onAskAiForSelection}
+              />
+            </ErrorBoundary>
           );
         }
 
@@ -351,32 +354,38 @@ export function RightWorkbenchTabBody({
         if (tab.kind === "preview" && projectRoot) {
           const tabDrafts = pendingDrafts.filter((d) => d.filePath === tab.entry.path);
           return (
-            <DocumentPreviewTab
+            <ErrorBoundary
               key={tab.id}
-              projectRoot={projectRoot}
-              entry={tab.entry}
-              initialMode={tab.initialMode}
-              initialLine={tab.targetLine}
-              location={tab.location}
-              active={visible && activeTabId === tab.id}
-              fileChangedSignal={fileChangedSignal}
-              fileDrafts={tabDrafts}
-              onRefreshDrafts={onRefreshDrafts}
-              inlineAiStatus={inlineAiStatusByFile?.[tab.entry.path] ?? null}
-              onInlineAiRewrite={onInlineAiRewrite}
-              onOpenInlineAiReply={onOpenInlineAiReply}
-              onDirtyChange={(dirty) => onSetTabDirty(tab.id, dirty)}
-              onOpenLocalFile={(p) => {
-                if (p.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
-                  onOpenFile(buildFileEntryFromPath(p, projectRoot));
-                }
-              }}
-              onOpenWebUrl={(url) => onOpenBrowser(url)}
-              onOpenFileTree={() => onOpenFiles()}
-              onOpenCatalog={() => onOpenCatalog()}
-              onOpenInSpace={onOpenInSpace}
-              onAskAiForSelection={onAskAiForSelection}
-            />
+              variant="inline"
+              resetKey={`${tab.id}:${tab.entry.path}`}
+              title={`文档视图「${tab.entry.name}」渲染异常`}
+            >
+              <DocumentPreviewTab
+                projectRoot={projectRoot}
+                entry={tab.entry}
+                initialMode={tab.initialMode}
+                initialLine={tab.targetLine}
+                location={tab.location}
+                active={visible && activeTabId === tab.id}
+                fileChangedSignal={fileChangedSignal}
+                fileDrafts={tabDrafts}
+                onRefreshDrafts={onRefreshDrafts}
+                inlineAiStatus={inlineAiStatusByFile?.[tab.entry.path] ?? null}
+                onInlineAiRewrite={onInlineAiRewrite}
+                onOpenInlineAiReply={onOpenInlineAiReply}
+                onDirtyChange={(dirty) => onSetTabDirty(tab.id, dirty)}
+                onOpenLocalFile={(p) => {
+                  if (p.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
+                    onOpenFile(buildFileEntryFromPath(p, projectRoot));
+                  }
+                }}
+                onOpenWebUrl={(url) => onOpenBrowser(url)}
+                onOpenFileTree={() => onOpenFiles()}
+                onOpenCatalog={() => onOpenCatalog()}
+                onOpenInSpace={onOpenInSpace}
+                onAskAiForSelection={onAskAiForSelection}
+              />
+            </ErrorBoundary>
           );
         }
 

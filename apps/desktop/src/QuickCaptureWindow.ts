@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { BrowserWindow, nativeTheme, screen } from "electron";
 import type { QuickInboxWindowContext } from "../../../packages/shared/src/Types.js";
+import { attachWindowResilience } from "./CrashGuard.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { resolveActiveInboxEngine } from "./QuickInboxDistiller.js";
 
@@ -85,7 +86,7 @@ export function ensureQuickCaptureWindow(rt: MainRuntime): BrowserWindow {
       preload: join(rt.appRoot, "dist", "desktop", "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       webviewTag: false,
       navigateOnDragDrop: false,
     },
@@ -114,12 +115,22 @@ export function ensureQuickCaptureWindow(rt: MainRuntime): BrowserWindow {
   });
 
   const devUrl = process.env.VELOOM_DEV_URL;
-  if (devUrl) {
-    const cleanBase = devUrl.replace(/#.*$/, "");
-    void win.loadURL(`${cleanBase}#quick-capture`);
-  } else {
-    void win.loadFile(join(rt.appRoot, "dist", "ui", "index.html"), { hash: "quick-capture" });
-  }
+  const loadQuickCaptureUi = () => {
+    if (win.isDestroyed()) return;
+    if (devUrl) {
+      const cleanBase = devUrl.replace(/#.*$/, "");
+      void win.loadURL(`${cleanBase}#quick-capture`);
+    } else {
+      void win.loadFile(join(rt.appRoot, "dist", "ui", "index.html"), { hash: "quick-capture" });
+    }
+  };
+  attachWindowResilience(rt, win, {
+    label: "QuickCaptureWindow",
+    devUrl,
+    allowAutoReload: true,
+    reloadTarget: loadQuickCaptureUi,
+  });
+  loadQuickCaptureUi();
 
   rt.quickCaptureWindow = win;
   return win;

@@ -24,14 +24,20 @@ export function allowsScheduledTool(task: ScheduledTaskRecord, name: string, ext
   switch (name) {
     case "list_project_files":
     case "read_project_file":
+    case "search_project_files":
     case "veloom_read_skill":
       return true;
+    case "web_fetch":
+      return task.permissions.externalMcp;
     case "read_external_reference":
       return task.externalPaths.length > 0;
     case "write_project_file":
+    case "edit_project_file":
     case "veloom_generate_docx":
     case "veloom_generate_xlsx":
     case "veloom_generate_pptx":
+    case "veloom_edit_xlsx":
+    case "veloom_edit_docx":
       return task.permissions.projectWrites;
     case "veloom_run_command":
       return task.permissions.commands;

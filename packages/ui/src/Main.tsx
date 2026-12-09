@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./styles/Theme.css";
 import "./styles/LoomV2.css";
 import { App } from "./App.js";
+import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { QuickCaptureFloatingApp } from "./components/QuickCaptureFloatingApp.js";
 
 const isQuickCaptureWindow = window.location.hash === "#quick-capture";
@@ -15,7 +16,12 @@ const rootEl = document.getElementById("root");
 if (rootEl) {
   createRoot(rootEl).render(
     <React.StrictMode>
-      {isQuickCaptureWindow ? <QuickCaptureFloatingApp /> : <App />}
+      <ErrorBoundary
+        variant="page"
+        title={isQuickCaptureWindow ? "随手记浮窗遇到异常" : "Veloom 主界面遇到异常"}
+      >
+        {isQuickCaptureWindow ? <QuickCaptureFloatingApp /> : <App />}
+      </ErrorBoundary>
     </React.StrictMode>
   );
 }

@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, nativeTheme } from "electron";
 import { ConfigStore } from "../../../packages/config-store/src/Store.js";
+import { installMainProcessCrashGuards } from "./CrashGuard.js";
 import { VeloomDatabase } from "./Database.js";
 import { startLoomAutoCadenceLoop } from "./LoomAutoCadence.js";
 import { recoverLoomAtStartup } from "./LoomStartup.js";
@@ -52,6 +53,7 @@ registerVeloomMediaSchemePrivileges();
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(currentDir, "../..");
 const rt = createMainRuntime(appRoot);
+installMainProcessCrashGuards(rt);
 rt.postChatDistiller = createPostChatDistiller(rt);
 rt.quickInboxDistiller = new QuickInboxDistiller(rt);
 

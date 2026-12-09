@@ -27,6 +27,7 @@ import {
   isProtectedSensitiveFile,
 } from "./SecurityRules.js";
 import { readSkillInstructions } from "./SkillContext.js";
+import { EXTRA_WORKSPACE_TOOLS, executeExtraWorkspaceTool } from "./WorkspaceToolsExtra.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -117,6 +118,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         required: ["path", "content"],
       },
     },
+    ...EXTRA_WORKSPACE_TOOLS,
     {
       name: "veloom_generate_docx",
       kind: "edit",
@@ -432,17 +434,30 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         if (name.startsWith("loom_") && activeLoomKernel) source = activeLoomKernel.paths.spaceDir;
         else if (name.startsWith("veloom_loom_") && loomDir) source = loomDir;
         else if (canvas) source = await resolveProjectTarget(canvas.filePath);
-        else if (name === "veloom_read_skill") {
+        else if (name === "web_fetch") {
+          source = typeof args.url === "string" && args.url.trim() ? args.url.trim() : "public web";
+        } else if (name === "veloom_read_skill") {
           source = input.skills?.find((skill) => skill.name.toLowerCase() === String(args.name).toLowerCase())?.path ?? projectRoot;
         }
         const approved = await permit({
-          kind: tool.kind, title: `读取工作区 · ${name}`,
+          kind: tool.kind, title: name === "web_fetch" ? `读取网页内容` : `读取工作区 · ${name}`,
           summary: `来源：${source}\n${JSON.stringify(args, null, 2)}`,
-          permKey: JSON.stringify(["read", projectRoot, source, name, args]), isReadOnly: true, onceOnly: canvasRead,
+          permKey: JSON.stringify(["read", projectRoot, source, name, args]), isReadOnly: true, onceOnly: canvasRead || name === "web_fetch",
         });
         if (!approved) return denied();
         signal?.throwIfAborted();
       }
+      const extraRes = await executeExtraWorkspaceTool(name, args, {
+        projectRoot,
+        permissionPolicy: input.permissionPolicy,
+        fetchImpl: input.mcpFetch,
+        signal,
+        permit,
+        denied,
+        onWrite: input.onWrite,
+      });
+      if (extraRes) return extraRes;
+
       if (name === "veloom_read_skill") {
         return { outputText: await readSkillInstructions(input.skills ?? [], String(args.name ?? "")) };
       }

@@ -5,6 +5,16 @@ export {
   type NormalizedAcpEvent,
 } from "./Client.js";
 export {
+  computeBackoffDelayMs,
+  fetchWithRetry,
+  isContextOverflowError,
+  isRetryableFetchError,
+  isRetryableHttpStatus,
+  parseRetryAfterMs,
+  type FetchWithRetryParams,
+  type RetryEventInfo,
+} from "./ApiClientRetry.js";
+export {
   buildApiProviderConfigState,
   buildApiProviderInfo,
   extractApiProfileId,

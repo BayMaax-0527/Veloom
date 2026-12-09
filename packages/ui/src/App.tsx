@@ -11,28 +11,30 @@ import {
   Sun,
 } from "lucide-react";
 import type { LoomActionItem, ProviderId } from "../../shared/src/Types.js";
-import { AuthAlertPill } from "./components/AuthAlertPill.js";
 import { flushAllAutoSaves } from "./components/AutoSaveRegistry.js";
-import { Composer } from "./components/Composer.js";
-import { ComposerFollowUpQueue } from "./components/ComposerFollowUpQueue.js";
+import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { FloatingToastViewport } from "./components/FloatingToast.js";
-import { LoomSidebarV2, LoomWorkbenchV2View } from "./components/LoomWorkbenchV2View.js";
+import { LoomSidebarV2 } from "./components/LoomSidebarV2.js";
 import { PluginsSidebar } from "./components/PluginsSidebar.js";
 import { collectDirectorySkills } from "./components/PluginsSkillsDirectory.js";
 import { SchedulesSidebar } from "./components/SchedulesSidebar.js";
-import { SchedulesView } from "./components/SchedulesView.js";
 import { SpaceSidebar } from "./components/SpaceSidebar.js";
-import { SpaceView } from "./components/SpaceView.js";
 import { buildTodoQuickContext, isOpenStatus } from "./components/TodoReviewHubHelpers.js";
-import { TodoReviewHubView, TodoSidebar } from "./components/TodoReviewHubView.js";
+import { TodoSidebar } from "./components/TodoSidebar.js";
 import { AppChatSidebar } from "./app/AppChatSidebar.js";
-import { AppChatTimeline } from "./app/AppChatTimeline.js";
+import { AppChatMainStage, renderAppComposer, renderAppTimeline } from "./app/AppComposerAndChat.js";
 import { AppModalsHost } from "./app/AppModalsHost.js";
-import { AppPluginsPage } from "./app/AppPluginsPage.js";
 import { AppQuickChat } from "./app/AppQuickChat.js";
 import { AppRightPaneHost } from "./app/AppRightPaneHost.js";
 import { AppTitlebar } from "./app/AppTitlebar.js";
 import { LOOM_OVERVIEW_PATH, buildProjectReference } from "./app/AppTypes.js";
+import {
+  AppPluginsPage,
+  LoomWorkbenchV2View,
+  SchedulesView,
+  SpaceView,
+  TodoReviewHubView,
+} from "./app/LazyAppViews.js";
 import { useAppState } from "./app/UseAppState.js";
 
 type NavTab = "chat" | "todo" | "space" | "loom" | "schedules" | "plugins";
@@ -48,9 +50,7 @@ export function App() {
     loom,
     stream,
     nav,
-    scroll,
     actions,
-    chatMemory,
     providers,
     projects,
     setProjects,
@@ -70,10 +70,7 @@ export function App() {
     activeSessionRef,
     messages,
     setMessages,
-    sessionToast,
-    errorText,
     setErrorText,
-    messageTarget,
     setMessageTarget,
     drafts,
     refreshDrafts,
@@ -82,30 +79,15 @@ export function App() {
     currentProviderId,
     currentModelId,
     currentThoughtLevel,
-    currentModeId,
     currentProviderConfig,
     draftLoomRef,
-    loadingConfig,
-    activeEngineLabel,
-    activeLiveTurn,
     isStreaming,
     streamingSessionId,
-    pendingPermission,
-    activeUsage,
-    input,
-    setInput,
-    attachments,
-    setAttachments,
-    quickInput,
-    setQuickInput,
-    quickAttachments,
-    setQuickAttachments,
     quickSources,
     setQuickSources,
     setQuickOpen,
     setQuickShowTranscript,
     setQuickPinned,
-    setPreviewMessageImage,
     scheduleView,
     setScheduleView,
     scheduleTasks,
@@ -113,18 +95,13 @@ export function App() {
     selectedScheduleTaskId,
     setSelectedScheduleTaskId,
     scheduleCreateSignal,
-    setScheduleCreateSignal,
     showRightPane,
     setShowRightPane,
     setPaletteOpen,
     settingsOpen,
     setSettingsOpen,
-    setSettingsSection,
     handleOpenLocalFile,
-    handleOpenWebUrl,
-    handlePreviewArtifact,
     handleOpenArtifactInSpace,
-    getProviderLabel,
     shellStyle,
   } = app;
 
@@ -240,128 +217,6 @@ export function App() {
       loom.setLoom2Feedback({ tone: "error", text: `方案后台执行出错：${msg}` });
       void loom.refreshLoom2State(targetProjectId);
     });
-  }
-
-  function renderComposer(
-    inline: boolean,
-    hero = false,
-    quickMode?: "bar" | "panel",
-    quickSlots?: { sources?: React.ReactNode; options?: React.ReactNode; collapse?: React.ReactNode }
-  ) {
-    return (
-      <Composer
-        variant={hero ? "hero" : "docked"}
-        quickMode={quickMode}
-        quickSourcesSlot={quickSlots?.sources}
-        quickOptionsSlot={quickSlots?.options}
-        quickCollapseSlot={quickSlots?.collapse}
-        followUpQueueSlot={
-          !inline ? (
-            <ComposerFollowUpQueue
-              items={chatMemory.activeQueuedItems}
-              onEdit={chatMemory.editQueuedFollowUp}
-              onRemove={chatMemory.removeQueuedFollowUp}
-            />
-          ) : undefined
-        }
-        autoFocus={quickMode === "bar"}
-        placeholder={
-          quickMode === "bar"
-            ? quickSources.some((s) => s.reference?.promptIntent === "create")
-              ? "告诉 AI 想基于此素材生成什么，例如：生成 8 页汇报 PPT…"
-              : quickSources.some((s) => s.kind === "todo")
-              ? "输入给 AI 的执行要求或补充内容，例如：帮我整理思路、起草邮件或生成方案…"
-              : "继续提问，或描述你想完成的任务…"
-            : undefined
-        }
-        showContextBar={!inline && !activeProject}
-        acceptDocumentDrop={inline ? nav.quickVisible && !settingsOpen : navTab === "chat" && !settingsOpen}
-        value={inline ? quickInput : input}
-        onChange={inline ? setQuickInput : setInput}
-        attachments={inline ? quickAttachments : attachments}
-        onChangeAttachments={inline ? setQuickAttachments : setAttachments}
-        projectRoot={activeProject?.path ?? null}
-        projectName={activeProject?.name ?? null}
-        onPickProject={() => void actions.handlePickProject()}
-        loomEnabled={loom.loomEnabled}
-        loomOverview={loom.loomOverview}
-        loomSpaceDir={loom.loom2Snapshot?.spaceDir ?? null}
-        loomDocs={loom.loom2Snapshot?.docs ?? []}
-        loomReferenceEnabled={activeSession ? Boolean(activeSession.loomReferenceEnabled) : draftLoomRef}
-        onToggleLoomReference={() => void actions.handleToggleLoomReference()}
-        availableCommands={
-          activeSessionId && stream.commandsBySession[activeSessionId]?.providerId === currentProviderId
-            ? stream.commandsBySession[activeSessionId]!.commands
-            : currentProviderConfig?.commands ?? []
-        }
-        skills={ext.skills}
-        sessions={sessions}
-        activeSessionId={activeSessionId}
-        providers={providers}
-        providerId={currentProviderId}
-        config={currentProviderConfig}
-        selectedModelId={currentModelId}
-        selectedThoughtLevel={currentThoughtLevel}
-        selectedModeId={currentModeId}
-        loadingConfig={loadingConfig}
-        isStreaming={isStreaming}
-        hasContext={inline && quickSources.length > 0}
-        sending={actions.sendingKey === (activeSessionId ?? "new:" + (activeProjectId ?? "personal"))}
-        enterKeyMode={prefs.preferences.enterKeyMode}
-        onSelectProvider={(id) => void actions.handleSelectProvider(id)}
-        onSelectModel={(modelId) => void actions.handleSelectModel(modelId)}
-        onSelectThoughtLevel={(level) => void actions.handleSelectThoughtLevel(level)}
-        onSelectMode={(modeId) => void actions.handleSelectMode(modeId)}
-        onOpenEngineSettings={() => {
-          setSettingsSection("engines");
-          setSettingsOpen(true);
-        }}
-        onSend={() => void actions.handleSend(inline)}
-        onQueueSend={!inline ? chatMemory.enqueueFollowUp : undefined}
-        onCancel={() => activeSessionId && void window.veloom.chat.cancel(activeSessionId)}
-      />
-    );
-  }
-
-  function renderTimeline(inline = false) {
-    return (
-      <AppChatTimeline
-        inline={inline}
-        messages={messages}
-        activeLiveTurn={activeLiveTurn}
-        activeUsage={activeUsage}
-        activeProject={activeProject}
-        activeSession={activeSession}
-        pendingPermission={pendingPermission}
-        isStreaming={isStreaming}
-        loomEnabled={loom.loomEnabled}
-        sessionToast={sessionToast}
-        errorText={errorText}
-        showJumpBottom={scroll.showJumpBottom}
-        messageTargetId={messageTarget?.id ?? null}
-        chatScrollRef={scroll.chatScrollRef}
-        chatEndRef={scroll.chatEndRef}
-        stickToBottomRef={scroll.stickToBottomRef}
-        getProviderLabel={getProviderLabel}
-        onScroll={scroll.handleChatScroll}
-        onScrollToBottom={scroll.scrollToBottomNow}
-        onPreviewMessageImage={setPreviewMessageImage}
-        onOpenLocalFile={handleOpenLocalFile}
-        onOpenWebUrl={handleOpenWebUrl}
-        onOpenInSpace={nav.openSpaceFile}
-        onPreviewArtifact={handlePreviewArtifact}
-        onRegenerate={(id) => void actions.handleRegenerate(id)}
-        onEditResend={actions.handleEditResend}
-        onForkFromMessage={(id) => void actions.handleForkFromMessage(id)}
-        onExportMessageToSpace={(id) => void actions.handleExportConversation(id)}
-        onDistillToLoom={loom.handleDistillContentToLoom}
-        onOpenLoomDoc={(docId) => { loom.setLoomSubView("docs"); loom.setLoomSelectedDocId(docId); nav.setNavTab("loom"); }}
-        onCreateTodoFromMessage={(content, title, domain) =>
-          void loom.handleCreateTodoFromMessage(content, title, domain)
-        }
-        onPermissionDecision={(optionId) => void actions.handlePermissionDecision(optionId)}
-      />
-    );
   }
 
   return (
@@ -508,105 +363,107 @@ export function App() {
 
       {/* Left Context Sidebar — Dedicated Sidebar per Permanent Entry */}
       <div className="vl-context-track" aria-hidden={nav.sidebarCollapsed}>
-        {navTab === "todo" ? (
-          <TodoSidebar
-            project={activeProject}
-            actions={loom.loom2Actions}
-            activeCategory={loom.todoCategory}
-            isCreating={todoCreating}
-            nowMs={loom.todoNowMs}
-            onSelectCategory={async (category) => {
-              if (!(await flushAllAutoSaves("todo"))) return;
-              loom.setTodoCategory(category);
-              loom.setSelectedTodoActionId(null);
-              setTodoCreating(false);
-            }}
-          />
-        ) : navTab === "space" ? (
-          <SpaceSidebar
-            activeProject={activeProject}
-            category={nav.spaceCategory}
-            counts={nav.spaceCategoryCounts}
-            onSelectCategory={(category) => {
-              if (category !== nav.spaceCategory || nav.spaceLocation.path) nav.recordVisit();
-              nav.browseDirectory("", category);
-            }}
-          />
-        ) : navTab === "loom" ? (
-          <LoomSidebarV2
-            project={activeProject}
-            snapshot={loom.loom2Snapshot}
-            subView={loom.loomSubView}
-            activeRoleFilter={loom.loomDocRoleFilter}
-            onOpenStarMap={() => {
-              loom.setLoomSelectedDocId(null);
-              loom.setLoomHighlightedAnchorId(null);
-              loom.setLoomSubView("graph");
-            }}
-            onSelectRoleFilter={(role) => {
-              loom.setLoomDocRoleFilter(role);
-              loom.setLoomSelectedDocId(null);
-              loom.setLoomHighlightedAnchorId(null);
-              loom.setLoomSubView("docs");
-            }}
-          />
-        ) : navTab === "schedules" ? (
-          <SchedulesSidebar
-            project={activeProject}
-            tasks={scheduleTasks}
-            activeView={scheduleView}
-            selectedTaskId={selectedScheduleTaskId}
-            onSelectView={(view) => {
-              if (view !== scheduleView || selectedScheduleTaskId) nav.recordVisit();
-              setScheduleView(view);
-              setSelectedScheduleTaskId(null);
-            }}
-            onSelectTask={(taskId) => {
-              if (taskId !== selectedScheduleTaskId || scheduleView === "history") nav.recordVisit();
-              if (scheduleView === "history") setScheduleView("all");
-              setSelectedScheduleTaskId(taskId);
-            }}
-          />
-        ) : navTab === "plugins" ? (
-          <PluginsSidebar
-            activeView={nav.pluginsNavView}
-            onSelectView={(view) =>
-              view.kind === "marketplace" && !view.category ? nav.openPluginHome() : nav.openPluginView(view)
-            }
-            installedEntries={ext.installedPluginEntries}
-            providers={providers}
-            skillsCount={collectDirectorySkills(ext.skills, ext.installedPluginEntries).all.length}
-          />
-        ) : (
-          <AppChatSidebar
-            projects={projects}
-            activeProject={activeProject}
-            activeProjectId={activeProjectId}
-            sessions={sessions}
-            activeSessionId={activeSessionId}
-            streamingSessionId={streamingSessionId}
-            organization={organization}
-            searchQuery={searchQuery}
-            onSearchQueryChange={setSearchQuery}
-            onSelectProject={(id) => {
-              setActiveProjectId(id);
-              setSearchQuery("");
-            }}
-            onPickProject={() => void actions.handlePickProject()}
-            onRemoveProject={(id) => void actions.handleRemoveProject(id)}
-            onNewSession={() => void actions.handleNewSession()}
-            onSelectSession={(id) => {
-              if (id !== activeSessionId && navTab === "chat") nav.recordVisit();
-              setMessageTarget(null);
-              setActiveSessionId(id);
-              nav.setNavTab("chat");
-            }}
-            setSessions={setSessions}
-            setActiveSessionId={setActiveSessionId}
-            setOrganization={setOrganization}
-            refreshSessions={actions.refreshSessions}
-          />
-        )}
+        <ErrorBoundary variant="inline" resetKey={navTab} title="侧边栏渲染异常">
+          {navTab === "todo" ? (
+            <TodoSidebar
+              project={activeProject}
+              actions={loom.loom2Actions}
+              activeCategory={loom.todoCategory}
+              isCreating={todoCreating}
+              nowMs={loom.todoNowMs}
+              onSelectCategory={async (category) => {
+                if (!(await flushAllAutoSaves("todo"))) return;
+                loom.setTodoCategory(category);
+                loom.setSelectedTodoActionId(null);
+                setTodoCreating(false);
+              }}
+            />
+          ) : navTab === "space" ? (
+            <SpaceSidebar
+              activeProject={activeProject}
+              category={nav.spaceCategory}
+              counts={nav.spaceCategoryCounts}
+              onSelectCategory={(category) => {
+                if (category !== nav.spaceCategory || nav.spaceLocation.path) nav.recordVisit();
+                nav.browseDirectory("", category);
+              }}
+            />
+          ) : navTab === "loom" ? (
+            <LoomSidebarV2
+              project={activeProject}
+              snapshot={loom.loom2Snapshot}
+              subView={loom.loomSubView}
+              activeRoleFilter={loom.loomDocRoleFilter}
+              onOpenStarMap={() => {
+                loom.setLoomSelectedDocId(null);
+                loom.setLoomHighlightedAnchorId(null);
+                loom.setLoomSubView("graph");
+              }}
+              onSelectRoleFilter={(role) => {
+                loom.setLoomDocRoleFilter(role);
+                loom.setLoomSelectedDocId(null);
+                loom.setLoomHighlightedAnchorId(null);
+                loom.setLoomSubView("docs");
+              }}
+            />
+          ) : navTab === "schedules" ? (
+            <SchedulesSidebar
+              project={activeProject}
+              tasks={scheduleTasks}
+              activeView={scheduleView}
+              selectedTaskId={selectedScheduleTaskId}
+              onSelectView={(view) => {
+                if (view !== scheduleView || selectedScheduleTaskId) nav.recordVisit();
+                setScheduleView(view);
+                setSelectedScheduleTaskId(null);
+              }}
+              onSelectTask={(taskId) => {
+                if (taskId !== selectedScheduleTaskId || scheduleView === "history") nav.recordVisit();
+                if (scheduleView === "history") setScheduleView("all");
+                setSelectedScheduleTaskId(taskId);
+              }}
+            />
+          ) : navTab === "plugins" ? (
+            <PluginsSidebar
+              activeView={nav.pluginsNavView}
+              onSelectView={(view) =>
+                view.kind === "marketplace" && !view.category ? nav.openPluginHome() : nav.openPluginView(view)
+              }
+              installedEntries={ext.installedPluginEntries}
+              providers={providers}
+              skillsCount={collectDirectorySkills(ext.skills, ext.installedPluginEntries).all.length}
+            />
+          ) : (
+            <AppChatSidebar
+              projects={projects}
+              activeProject={activeProject}
+              activeProjectId={activeProjectId}
+              sessions={sessions}
+              activeSessionId={activeSessionId}
+              streamingSessionId={streamingSessionId}
+              organization={organization}
+              searchQuery={searchQuery}
+              onSearchQueryChange={setSearchQuery}
+              onSelectProject={(id) => {
+                setActiveProjectId(id);
+                setSearchQuery("");
+              }}
+              onPickProject={() => void actions.handlePickProject()}
+              onRemoveProject={(id) => void actions.handleRemoveProject(id)}
+              onNewSession={() => void actions.handleNewSession()}
+              onSelectSession={(id) => {
+                if (id !== activeSessionId && navTab === "chat") nav.recordVisit();
+                setMessageTarget(null);
+                setActiveSessionId(id);
+                nav.setNavTab("chat");
+              }}
+              setSessions={setSessions}
+              setActiveSessionId={setActiveSessionId}
+              setOrganization={setOrganization}
+              refreshSessions={actions.refreshSessions}
+            />
+          )}
+        </ErrorBoundary>
       </div>
 
       {/* Left Sidebar Resize Handle */}
@@ -619,7 +476,7 @@ export function App() {
         />
       )}
 
-      {/* Rounded White Workbench Card (1:1 evercalc-next style) */}
+      {/* Rounded White Workbench Card */}
       <section className="vl-workbench">
         <main className="vl-main">
           {nav.visitedSpace && nav.projectReady && (
@@ -814,47 +671,7 @@ export function App() {
             />
           )}
           {navTab === "plugins" && <AppPluginsPage app={app} />}
-          {navTab === "chat" &&
-            (messages.length === 0 && !isStreaming ? (
-              <div className="chat-hero-stage">
-                <div className="chat-hero-stack">
-                  <div className="empty-state hero">
-                    <h2>今天想推进什么？</h2>
-                  </div>
-                  {errorText && <div className="error-banner">{errorText}</div>}
-                  <AuthAlertPill
-                    refreshSignal={loom.loom2RefreshSignal}
-                    pluginAuthProbes={ext.pluginAuthProbes}
-                    onOpenTarget={(target) => {
-                      if (target.kind === "plugins") {
-                        nav.openPluginView({ kind: "detail", itemKey: target.pluginKey });
-                      } else {
-                        loom.setLoomSubView("situation");
-                        nav.setNavTab("loom");
-                      }
-                    }}
-                  />
-                  {renderComposer(false, true)}
-                </div>
-              </div>
-            ) : (
-              <>
-                {renderTimeline(false)}
-                <AuthAlertPill
-                  refreshSignal={loom.loom2RefreshSignal}
-                  pluginAuthProbes={ext.pluginAuthProbes}
-                  onOpenTarget={(target) => {
-                    if (target.kind === "plugins") {
-                      nav.openPluginView({ kind: "detail", itemKey: target.pluginKey });
-                    } else {
-                      loom.setLoomSubView("situation");
-                      nav.setNavTab("loom");
-                    }
-                  }}
-                />
-                {renderComposer(false)}
-              </>
-            ))}
+          {navTab === "chat" && <AppChatMainStage app={app} />}
         </main>
 
         {nav.quickAvailable && (
@@ -913,8 +730,10 @@ export function App() {
             onSelectModel={(modelId) => void actions.handleSelectModel(modelId)}
             onSelectThoughtLevel={(level) => void actions.handleSelectThoughtLevel(level)}
             onToggleLoomReference={() => void actions.handleToggleLoomReference()}
-            renderComposer={renderComposer}
-            renderTimeline={renderTimeline}
+            renderComposer={(inline, hero, quickMode, quickSlots) =>
+              renderAppComposer(app, inline, hero, quickMode, quickSlots)
+            }
+            renderTimeline={(inline) => renderAppTimeline(app, inline)}
           />
         )}
 
@@ -927,7 +746,11 @@ export function App() {
           />
         )}
 
-        {nav.projectReady && <AppRightPaneHost app={app} />}
+        {nav.projectReady && (
+          <ErrorBoundary variant="panel" resetKey={activeProjectId ?? "right-pane"} title="右侧工作台异常">
+            <AppRightPaneHost app={app} />
+          </ErrorBoundary>
+        )}
       </section>
 
       <AppModalsHost app={app} />

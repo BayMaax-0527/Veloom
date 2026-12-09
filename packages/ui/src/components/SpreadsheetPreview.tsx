@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Search, Sparkles, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search, Sparkles, X } from "lucide-react";
 import type { SpreadsheetPreviewData, SpreadsheetSearchLocation } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 
@@ -32,6 +32,11 @@ export function SpreadsheetPreview(props: Props) {
   const sheet = data.sheets.find((item) => item.name === target?.sheet);
   const needsWindow = Boolean(target && sheet &&
     (target.row > sheet.rows.length || target.column > (sheet.rows[0]?.length ?? 0)));
+  const [manualWindow, setManualWindow] = useState<{
+    source: SpreadsheetPreviewData;
+    data: SpreadsheetPreviewData;
+  } | null>(null);
+  const [pagingBusy, setPagingBusy] = useState(false);
   const [windowResult, setWindowResult] = useState<{
     source: SpreadsheetPreviewData;
     target: SpreadsheetSearchLocation;
@@ -50,12 +55,44 @@ export function SpreadsheetPreview(props: Props) {
     return () => { cancelled = true; };
   }, [target, data, needsWindow, filePath, projectRoot]);
 
-  if (needsWindow) {
+  const handleLoadWindow = async (sheetName: string, centerRow: number, centerColumn: number) => {
+    setPagingBusy(true);
+    try {
+      const next = await window.veloom.files.readSpreadsheet(filePath, projectRoot, {
+        kind: "spreadsheet",
+        sheet: sheetName,
+        row: Math.max(1, centerRow),
+        column: Math.max(1, centerColumn),
+      });
+      setManualWindow({ source: data, data: next });
+    } catch {
+      // ignore transient window load error
+    } finally {
+      setPagingBusy(false);
+    }
+  };
+
+  const activeData =
+    manualWindow?.source === data
+      ? manualWindow.data
+      : needsWindow
+        ? windowResult?.source === data && windowResult.target === target
+          ? windowResult.data
+          : undefined
+        : data;
+
+  if (needsWindow && manualWindow?.source !== data) {
     if (windowResult?.source !== data || windowResult.target !== target) return <div className="sheet-empty">正在定位单元格…</div>;
     if (!windowResult.data) return <div className="sheet-empty">{windowResult.error}</div>;
-    return <SpreadsheetGrid {...props} data={windowResult.data} />;
   }
-  return <SpreadsheetGrid {...props} />;
+  return (
+    <SpreadsheetGrid
+      {...props}
+      data={activeData ?? data}
+      pagingBusy={pagingBusy}
+      onLoadWindow={handleLoadWindow}
+    />
+  );
 }
 
 function SpreadsheetGrid({
@@ -65,7 +102,12 @@ function SpreadsheetGrid({
   askLabel = "询问 AI",
   onRangeSelected,
   onAskAiForRange,
-}: Props) {
+  pagingBusy = false,
+  onLoadWindow,
+}: Props & {
+  pagingBusy?: boolean;
+  onLoadWindow?: (sheetName: string, centerRow: number, centerColumn: number) => void;
+}) {
   const [sheetIdx, setSheetIdx] = useState(0);
   const [startCell, setStartCell] = useState<{ r: number; c: number } | null>(null);
   const [endCell, setEndCell] = useState<{ r: number; c: number } | null>(null);
@@ -296,8 +338,45 @@ function SpreadsheetGrid({
             ? `匹配 ${Math.max(0, displayedRows.length - (sheet.rows.length >= 2 ? 1 : 0))} / ${sheet.totalRows} 行`
             : `共 ${sheet.totalRows} 行 × ${sheet.totalCols} 列`}
           {sheet.totalRows > sheet.rows.length || sheet.totalCols > colCount
-            ? '（显示第 ' + (rowOffset + 1) + '–' + (rowOffset + sheet.rows.length) + ' 行，' + colIndexToLetter(columnOffset) + '–' + colIndexToLetter(columnOffset + colCount - 1) + ' 列）' : ""}
+            ? '（第 ' + (rowOffset + 1) + '–' + (rowOffset + sheet.rows.length) + ' 行，' + colIndexToLetter(columnOffset) + '–' + colIndexToLetter(columnOffset + colCount - 1) + ' 列）' : ""}
         </span>
+        {onLoadWindow && sheet.totalRows > sheet.rows.length && (
+          <div className="sheet-pager" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <button
+              type="button"
+              className="sheet-tab"
+              disabled={pagingBusy || rowOffset <= 0}
+              title="查看上一页行"
+              onClick={() => {
+                const step = Math.max(1, sheet.rows.length);
+                const targetStart = Math.max(0, rowOffset - step);
+                const targetRow =
+                  targetStart === 0
+                    ? 1
+                    : Math.min(sheet.totalRows, Math.max(step + 1, targetStart + Math.ceil(step / 2)));
+                onLoadWindow(sheet.name, targetRow, columnOffset + 1);
+              }}
+            >
+              <ChevronLeft size={12} />
+              上页
+            </button>
+            <button
+              type="button"
+              className="sheet-tab"
+              disabled={pagingBusy || rowOffset + sheet.rows.length >= sheet.totalRows}
+              title="查看下一页行"
+              onClick={() => {
+                const step = Math.max(1, sheet.rows.length);
+                const targetStart = Math.min(Math.max(0, sheet.totalRows - step), rowOffset + step);
+                const targetRow = Math.min(sheet.totalRows, Math.max(step + 1, targetStart + Math.ceil(step / 2)));
+                onLoadWindow(sheet.name, targetRow, columnOffset + 1);
+              }}
+            >
+              下页
+              <ChevronRight size={12} />
+            </button>
+          </div>
+        )}
       </footer>
     </div>
   );

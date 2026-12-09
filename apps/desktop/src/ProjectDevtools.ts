@@ -648,6 +648,13 @@ export class TerminalSessionManager {
     const decoder = new StringDecoder("utf8");
     const session: LiveTerminal = { id, cwd: safeRoot, shell, usePtyBridge, child, decoder };
     this.sessions.set(id, session);
+    if (!usePtyBridge) {
+      const hint =
+        process.platform === "win32"
+          ? "[提示] 当前处于基础管道终端模式，部分全屏交互式 CLI 可能受限。\r\n"
+          : "[提示] 未检测到 python3，当前以基础管道模式运行终端（无 PTY 窗口缩放与交互控制）。安装 Python 3 后重开终端即可启用完整 PTY。\r\n";
+      this.emit({ type: "data", id, data: hint });
+    }
 
     child.stdout?.on("data", (chunk: Buffer) => {
       const text = decoder.write(chunk);
