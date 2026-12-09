@@ -26,17 +26,32 @@ export function useChatSessionMemory({
   onSendPayload,
 }: UseChatSessionMemoryParams) {
   const [queuedBySession, setQueuedBySession] = useState<Record<string, QueuedFollowUpItem[]>>({});
-  const lastDraftScopeRef = useRef<string>("");
+  const queuedRef = useRef(queuedBySession);
+  queuedRef.current = queuedBySession;
+
+  const lastScopeRef = useRef<{ projectId: string | null; sessionId: string | null; key: string } | null>(null);
+  const latestInputRef = useRef(input);
+  latestInputRef.current = input;
   const hydratingRef = useRef(false);
-  const prevStreamingRef = useRef(isStreaming);
+
+  // Track streaming transition PER queueKey so switching sessions never triggers another session's queue
+  const prevStreamingByKeyRef = useRef<Map<string, boolean>>(new Map());
+  const dispatchTimerRef = useRef<number | null>(null);
   const onSendPayloadRef = useRef(onSendPayload);
   onSendPayloadRef.current = onSendPayload;
 
-  // Restore saved unsent draft when switching sessions or projects
+  // Flush previous scope's unsent draft immediately before restoring new scope's draft
   useEffect(() => {
     const scopeKey = `${activeProjectId ?? ""}|${activeSessionId ?? ""}`;
-    if (scopeKey === lastDraftScopeRef.current) return;
-    lastDraftScopeRef.current = scopeKey;
+    if (lastScopeRef.current && lastScopeRef.current.key === scopeKey) return;
+    if (lastScopeRef.current && !hydratingRef.current) {
+      saveSessionDraft(
+        lastScopeRef.current.projectId,
+        lastScopeRef.current.sessionId,
+        latestInputRef.current
+      );
+    }
+    lastScopeRef.current = { projectId: activeProjectId, sessionId: activeSessionId, key: scopeKey };
     const saved = loadSessionDraft(activeProjectId, activeSessionId);
     hydratingRef.current = true;
     setInput(saved);
@@ -54,6 +69,16 @@ export function useChatSessionMemory({
     }, 250);
     return () => window.clearTimeout(timer);
   }, [activeProjectId, activeSessionId, input]);
+
+  // Cleanup any pending dispatch timer only on unmount
+  useEffect(() => {
+    return () => {
+      if (dispatchTimerRef.current !== null) {
+        window.clearTimeout(dispatchTimerRef.current);
+        dispatchTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const queueKey = activeSessionId ?? `new:${activeProjectId ?? "none"}`;
   const activeQueuedItems = queuedBySession[queueKey] ?? [];
@@ -102,12 +127,20 @@ export function useChatSessionMemory({
     [removeQueuedFollowUp, setAttachments, setInput]
   );
 
-  // Auto-dispatch next queued follow-up when streaming finishes for the active session
+  // Auto-dispatch next queued follow-up when streaming transitions true -> false on the SAME queueKey.
+  // Deliberately omits queuedBySession from deps so popping nextItem never cancels the dispatch timer!
   useEffect(() => {
-    const wasStreaming = prevStreamingRef.current;
-    prevStreamingRef.current = isStreaming;
-    if (!wasStreaming || isStreaming) return;
-    const list = queuedBySession[queueKey];
+    const wasStreaming = prevStreamingByKeyRef.current.get(queueKey) ?? false;
+    prevStreamingByKeyRef.current.set(queueKey, isStreaming);
+    if (isStreaming) {
+      if (dispatchTimerRef.current !== null) {
+        window.clearTimeout(dispatchTimerRef.current);
+        dispatchTimerRef.current = null;
+      }
+      return;
+    }
+    if (!wasStreaming) return;
+    const list = queuedRef.current[queueKey];
     if (!list || list.length === 0) return;
     const [nextItem, ...rest] = list;
     setQueuedBySession((prev) => {
@@ -116,11 +149,14 @@ export function useChatSessionMemory({
       else next[queueKey] = rest;
       return next;
     });
-    const timer = window.setTimeout(() => {
+    if (dispatchTimerRef.current !== null) {
+      window.clearTimeout(dispatchTimerRef.current);
+    }
+    dispatchTimerRef.current = window.setTimeout(() => {
+      dispatchTimerRef.current = null;
       void onSendPayloadRef.current({ text: nextItem.text, attachments: nextItem.attachments });
     }, 180);
-    return () => window.clearTimeout(timer);
-  }, [isStreaming, queueKey, queuedBySession]);
+  }, [isStreaming, queueKey]);
 
   return {
     activeQueuedItems,

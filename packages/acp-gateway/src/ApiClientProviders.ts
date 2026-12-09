@@ -8,9 +8,12 @@ import {
   buildOpenAiUrl,
   iterateSseEvents,
   mapAnthropicBudget,
+  mergeAnthropicUsage,
+  normalizeStrictAlternationMessages,
   openAiUsage,
+  parseToolArgsStrict,
   readErrorBody,
-  safeJsonParse,
+  sanitizeSchemaForGemini,
   truncatePreview,
   type AnthropicUsage,
   type OpenAiUsage,
@@ -36,6 +39,8 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
     apiMessages.push({ role: "system", content: systemPrompt });
   }
   for (const m of options.messages) {
+    const trimmed = m.content.trim();
+    if (!trimmed && !(m.images && m.images.length > 0)) continue;
     if (m.role === "user" && m.images && m.images.length > 0) {
       const parts: Array<Record<string, unknown>> = [];
       if (m.content) parts.push({ type: "text", text: m.content });
@@ -125,16 +130,20 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
     }
 
     let assistantText = "";
+    let assistantReasoning = "";
     let roundUsage: UsageInfo | undefined;
     const toolCallsByIndex = new Map<
       number,
       { id: string; name: string; argumentsText: string }
     >();
+    const indexByCallId = new Map<string, number>();
+    let nextUnindexedSlot = 0;
 
     const contentType = res.headers.get("content-type") || "";
     if (!res.body || !contentType.includes("text/event-stream")) {
       // Non-streaming JSON fallback (some proxies ignore stream:true)
       const json = (await res.json()) as {
+        error?: { message?: string } | string;
         choices?: Array<{
           message?: {
             content?: string;
@@ -145,8 +154,13 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
         }>;
         usage?: OpenAiUsage;
       };
+      if (json.error) {
+        const msg = typeof json.error === "string" ? json.error : json.error.message || JSON.stringify(json.error);
+        throw new Error(`${profile.name} 返回错误：${msg}`);
+      }
       const choice = json.choices?.[0];
       if (choice?.message?.reasoning_content) {
+        assistantReasoning += choice.message.reasoning_content;
         callbacks?.onThoughtDelta?.(choice.message.reasoning_content);
       }
       if (choice?.message?.content) {
@@ -170,6 +184,11 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
           parsed = JSON.parse(ev.data) as Record<string, unknown>;
         } catch {
           continue;
+        }
+        if (parsed.error) {
+          const errObj = parsed.error as { message?: string } | string;
+          const msg = typeof errObj === "string" ? errObj : errObj.message || JSON.stringify(errObj);
+          throw new Error(`${profile.name} 流式响应中断：${msg}`);
         }
         const sample = openAiUsage(parsed.usage as OpenAiUsage | undefined);
         if (sample) {
@@ -197,6 +216,7 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
 
         const thoughtChunk = delta.reasoning_content ?? delta.reasoning;
         if (thoughtChunk) {
+          assistantReasoning += thoughtChunk;
           callbacks?.onStage?.("thinking", "思考中…");
           callbacks?.onThoughtDelta?.(thoughtChunk);
         }
@@ -207,7 +227,20 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
         }
         if (Array.isArray(delta.tool_calls)) {
           for (const tc of delta.tool_calls) {
-            const idx = tc.index ?? 0;
+            let idx: number;
+            if (typeof tc.index === "number" && Number.isInteger(tc.index) && tc.index >= 0) {
+              idx = tc.index;
+              if (tc.id) indexByCallId.set(tc.id, idx);
+            } else if (tc.id && indexByCallId.has(tc.id)) {
+              idx = indexByCallId.get(tc.id)!;
+            } else if (tc.id) {
+              while (toolCallsByIndex.has(nextUnindexedSlot)) nextUnindexedSlot += 1;
+              idx = nextUnindexedSlot;
+              nextUnindexedSlot += 1;
+              indexByCallId.set(tc.id, idx);
+            } else {
+              idx = Math.max(0, nextUnindexedSlot - 1);
+            }
             const existing = toolCallsByIndex.get(idx) ?? {
               id: tc.id || `call_${randomUUID().slice(0, 8)}`,
               name: "",
@@ -223,25 +256,62 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
     }
 
     if (roundUsage) callbacks?.onUsage?.(roundUsage);
-    const pendingTools = Array.from(toolCallsByIndex.values()).filter((t) => t.name);
+    if (signal?.aborted) return { stopReason: "cancelled" };
+    const pendingTools = Array.from(toolCallsByIndex.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([, item]) => item)
+      .filter((t) => t.name);
     if (pendingTools.length === 0 || !options.executeTool || round >= maxRounds) {
       break;
     }
 
-    apiMessages.push({
+    const parsedTools = pendingTools.map((tc) => ({
+      tc,
+      parsed: parseToolArgsStrict(tc.argumentsText),
+    }));
+
+    const assistantMsg: Record<string, unknown> = {
       role: "assistant",
       content: assistantText || null,
-      tool_calls: pendingTools.map((tc) => ({
+      tool_calls: parsedTools.map(({ tc, parsed }) => ({
         id: tc.id,
         type: "function",
-        function: { name: tc.name, arguments: tc.argumentsText || "{}" },
+        function: {
+          name: tc.name,
+          arguments: parsed.ok ? tc.argumentsText || "{}" : "{}",
+        },
       })),
-    });
+    };
+    if (assistantReasoning) {
+      assistantMsg.reasoning_content = assistantReasoning;
+    }
+    apiMessages.push(assistantMsg);
 
-    for (const tc of pendingTools) {
+    for (const { tc, parsed } of parsedTools) {
       if (signal?.aborted) return { stopReason: "cancelled" };
-      const parsedArgs = safeJsonParse(tc.argumentsText);
       const kind = toolKindMap.get(tc.name) || "other";
+      if (!parsed.ok) {
+        callbacks?.onToolCall?.({
+          toolCallId: tc.id,
+          title: tc.name,
+          name: tc.name,
+          kind,
+          status: "failed",
+          inputPreview: truncatePreview(tc.argumentsText || "", 700),
+        });
+        callbacks?.onToolCallUpdate?.({
+          toolCallId: tc.id,
+          status: "failed",
+          outputPreview: parsed.error,
+        });
+        apiMessages.push({
+          role: "tool",
+          tool_call_id: tc.id,
+          content: parsed.error,
+        });
+        continue;
+      }
+      const parsedArgs = parsed.args;
       callbacks?.onStage?.("tooling", `正在执行：${tc.name}`);
       callbacks?.onToolCall?.({
         toolCallId: tc.id,
@@ -285,7 +355,8 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
   };
   if (profile.apiKey.trim()) headers["x-api-key"] = profile.apiKey.trim();
 
-  const apiMessages: Array<Record<string, unknown>> = options.messages.map((m) => {
+  const normalizedMessages = normalizeStrictAlternationMessages(options.messages);
+  const apiMessages: Array<Record<string, unknown>> = normalizedMessages.map((m) => {
     if (m.role === "user" && m.images && m.images.length > 0) {
       const blocks: Array<Record<string, unknown>> = [];
       for (const img of m.images) {
@@ -359,7 +430,7 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
     const contentBlocks: Array<Record<string, unknown>> = [];
     const blockState = new Map<
       number,
-      { type: string; id?: string; name?: string; text: string; inputJson: string }
+      { type: string; id?: string; name?: string; text: string; signature: string; data?: string; inputJson: string }
     >();
     let snapshot: AnthropicUsage = {};
 
@@ -372,9 +443,13 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
         continue;
       }
       const type = String(parsed.type ?? ev.event ?? "");
+      if (type === "error") {
+        const errObj = parsed.error as { message?: string; type?: string } | undefined;
+        throw new Error(`${profile.name} 流式响应错误：${errObj?.message || errObj?.type || ev.data}`);
+      }
       if (type === "message_start") {
         const msg = parsed.message as { usage?: AnthropicUsage } | undefined;
-        snapshot = { ...snapshot, ...msg?.usage };
+        snapshot = mergeAnthropicUsage(snapshot, msg?.usage);
       } else if (type === "content_block_start") {
         const index = Number(parsed.index ?? 0);
         const cb = (parsed.content_block ?? {}) as Record<string, unknown>;
@@ -382,7 +457,9 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
           type: String(cb.type ?? "text"),
           id: typeof cb.id === "string" ? cb.id : undefined,
           name: typeof cb.name === "string" ? cb.name : undefined,
-          text: "",
+          text: typeof cb.thinking === "string" ? cb.thinking : typeof cb.text === "string" ? cb.text : "",
+          signature: typeof cb.signature === "string" ? cb.signature : "",
+          data: typeof cb.data === "string" ? cb.data : undefined,
           inputJson: "",
         });
       } else if (type === "content_block_delta") {
@@ -394,6 +471,8 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
           callbacks?.onStage?.("thinking", "思考中…");
           state.text += delta.thinking;
           callbacks?.onThoughtDelta?.(delta.thinking);
+        } else if (delta.type === "signature_delta" && typeof delta.signature === "string") {
+          state.signature += delta.signature;
         } else if (delta.type === "text_delta" && typeof delta.text === "string") {
           callbacks?.onStage?.("responding", "正在生成回复…");
           state.text += delta.text;
@@ -404,7 +483,7 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
       } else if (type === "message_delta") {
         const delta = parsed.delta as { stop_reason?: string } | undefined;
         if (delta?.stop_reason) stopReason = delta.stop_reason;
-        snapshot = { ...snapshot, ...(parsed.usage as AnthropicUsage | undefined) };
+        snapshot = mergeAnthropicUsage(snapshot, parsed.usage as AnthropicUsage | undefined);
         const sample = anthropicUsage(snapshot);
         if (sample) callbacks?.onUsageProgress?.(sample);
       }
@@ -412,15 +491,30 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
 
     const roundUsage = anthropicUsage(snapshot);
     if (roundUsage) callbacks?.onUsage?.(roundUsage);
-    const toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }> = [];
+    if (signal?.aborted) return { stopReason: "cancelled" };
+    const toolUses: Array<{
+      id: string;
+      name: string;
+      parsed: ReturnType<typeof parseToolArgsStrict>;
+      rawJson: string;
+    }> = [];
     for (const [, st] of Array.from(blockState.entries()).sort((a, b) => a[0] - b[0])) {
-      if (st.type === "text" && st.text) {
+      if (st.type === "thinking") {
+        // Anthropic strictly requires unmodified thinking + signature blocks on tool-use turns
+        contentBlocks.push({
+          type: "thinking",
+          thinking: st.text,
+          ...(st.signature ? { signature: st.signature } : {}),
+        });
+      } else if (st.type === "redacted_thinking" && st.data) {
+        contentBlocks.push({ type: "redacted_thinking", data: st.data });
+      } else if (st.type === "text" && st.text) {
         contentBlocks.push({ type: "text", text: st.text });
       } else if (st.type === "tool_use" && st.name) {
-        const input = safeJsonParse(st.inputJson);
+        const parsed = parseToolArgsStrict(st.inputJson);
         const id = st.id || `tool_${randomUUID().slice(0, 8)}`;
-        contentBlocks.push({ type: "tool_use", id, name: st.name, input });
-        toolUses.push({ id, name: st.name, input });
+        contentBlocks.push({ type: "tool_use", id, name: st.name, input: parsed.ok ? parsed.args : {} });
+        toolUses.push({ id, name: st.name, parsed, rawJson: st.inputJson });
       }
     }
 
@@ -434,6 +528,28 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
     for (const tu of toolUses) {
       if (signal?.aborted) return { stopReason: "cancelled" };
       const kind = toolKindMap.get(tu.name) || "other";
+      if (!tu.parsed.ok) {
+        callbacks?.onToolCall?.({
+          toolCallId: tu.id,
+          title: tu.name,
+          name: tu.name,
+          kind,
+          status: "failed",
+          inputPreview: truncatePreview(tu.rawJson, 700),
+        });
+        callbacks?.onToolCallUpdate?.({
+          toolCallId: tu.id,
+          status: "failed",
+          outputPreview: tu.parsed.error,
+        });
+        toolResultBlocks.push({
+          type: "tool_result",
+          tool_use_id: tu.id,
+          content: tu.parsed.error,
+          is_error: true,
+        });
+        continue;
+      }
       callbacks?.onStage?.("tooling", `正在执行：${tu.name}`);
       callbacks?.onToolCall?.({
         toolCallId: tu.id,
@@ -441,9 +557,9 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
         name: tu.name,
         kind,
         status: "in_progress",
-        inputPreview: truncatePreview(JSON.stringify(tu.input, null, 2), 700),
+        inputPreview: truncatePreview(JSON.stringify(tu.parsed.args, null, 2), 700),
       });
-      const execRes = await options.executeTool(tu.name, tu.input);
+      const execRes = await options.executeTool(tu.name, tu.parsed.args);
       callbacks?.onToolCallUpdate?.({
         toolCallId: tu.id,
         status: execRes.isError ? "failed" : "completed",
@@ -480,7 +596,8 @@ export async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopR
     ...(profile.headers ?? {}),
   };
 
-  const contents: Array<Record<string, unknown>> = options.messages.map((m) => {
+  const normalizedMessages = normalizeStrictAlternationMessages(options.messages);
+  const contents: Array<Record<string, unknown>> = normalizedMessages.map((m) => {
     const parts: Array<Record<string, unknown>> = [];
     if (m.content) parts.push({ text: m.content });
     for (const img of m.images ?? []) {
@@ -497,7 +614,7 @@ export async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopR
   const functionDeclarations = (options.tools ?? []).map((t) => ({
     name: t.name,
     description: t.description,
-    parameters: t.inputSchema,
+    parameters: sanitizeSchemaForGemini(t.inputSchema),
   }));
   const toolKindMap = new Map((options.tools ?? []).map((t) => [t.name, t.kind || "other"]));
   const maxRounds = options.maxToolRounds ?? 8;
@@ -553,6 +670,15 @@ export async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopR
       } catch {
         continue;
       }
+      if (parsed.error) {
+        const errObj = parsed.error as { message?: string } | string;
+        const msg = typeof errObj === "string" ? errObj : errObj.message || JSON.stringify(errObj);
+        throw new Error(`${profile.name} 流式响应错误：${msg}`);
+      }
+      const promptFeedback = parsed.promptFeedback as { blockReason?: string } | undefined;
+      if (promptFeedback?.blockReason) {
+        throw new Error(`${profile.name} 请求被安全策略拦截：${promptFeedback.blockReason}`);
+      }
       const usageMeta = parsed.usageMetadata as
         | {
             promptTokenCount?: number;
@@ -582,28 +708,36 @@ export async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopR
       if (!cand) continue;
       if (cand.finishReason) stopReason = cand.finishReason;
       for (const part of cand.content?.parts ?? []) {
+        const thoughtSignature =
+          typeof part.thoughtSignature === "string" ? part.thoughtSignature : undefined;
         if (part.thought && typeof part.text === "string") {
           callbacks?.onStage?.("thinking", "思考中…");
           callbacks?.onThoughtDelta?.(part.text);
+          if (thoughtSignature) {
+            modelParts.push({ thought: true, text: part.text, thoughtSignature });
+          }
         } else if (typeof part.text === "string") {
           callbacks?.onStage?.("responding", "正在生成回复…");
           callbacks?.onTextDelta?.(part.text);
-          modelParts.push({ text: part.text });
+          modelParts.push(thoughtSignature ? { text: part.text, thoughtSignature } : { text: part.text });
         } else if (part.functionCall && typeof part.functionCall === "object") {
-          const fc = part.functionCall as { name?: string; args?: Record<string, unknown> };
+          const fc = part.functionCall as { id?: string; name?: string; args?: Record<string, unknown> };
           if (fc.name) {
             calls.push({
-              id: `gem_${randomUUID().slice(0, 8)}`,
+              id: fc.id || `gem_${randomUUID().slice(0, 8)}`,
               name: fc.name,
               args: fc.args && typeof fc.args === "object" ? fc.args : {},
             });
-            modelParts.push({ functionCall: fc });
+            modelParts.push(
+              thoughtSignature ? { functionCall: fc, thoughtSignature } : { functionCall: fc }
+            );
           }
         }
       }
     }
 
     if (roundUsage) callbacks?.onUsage?.(roundUsage);
+    if (signal?.aborted) return { stopReason: "cancelled" };
     if (calls.length === 0 || !options.executeTool || round >= maxRounds) {
       break;
     }

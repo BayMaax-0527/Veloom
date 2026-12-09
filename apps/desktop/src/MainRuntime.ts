@@ -55,6 +55,7 @@ export interface LiveSessionEntry {
   inTurn: boolean;
   loomInjected: boolean;
   handoffInjected: boolean;
+  customInstructionsInjected: boolean;
   approvedPermissionKeys: Set<string>;
   nativeCommands: Set<string>;
   closeOfficeApproval?: () => Promise<void>;
@@ -426,6 +427,7 @@ export function clearTurnPermissions(rt: MainRuntime, sessionId: string): void {
     if (pending.sessionId !== sessionId) continue;
     rt.pendingPermissions.delete(id);
     pending.resolve(null);
+    sendEvent(rt, { type: "permission_resolved", sessionId, requestId: id });
   }
 }
 

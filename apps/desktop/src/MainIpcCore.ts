@@ -169,6 +169,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
     for (const sess of rt.db.listSessions(projectId)) {
       rt.activeTurns.get(sess.id)?.abort(new Error("项目已关闭"));
       clearTurnPermissions(rt, sess.id);
+      rt.apiSessionApprovedPermissions.delete(sess.id);
+      rt.autoTitleEligibleSessions.delete(sess.id);
+      rt.liveSessionRevision += 1;
       await closeLiveSession(rt, sess.id);
     }
     rt.db.removeProject(projectId);
@@ -185,11 +188,15 @@ export function registerCoreIpc(rt: MainRuntime): void {
 
   ipcMain.handle("veloom:sessions:delete", async (_e, sessionId: string) => {
     const sess = rt.db.getSession(sessionId);
+    rt.activeTurns.get(sessionId)?.abort(new Error("对话已删除"));
+    clearTurnPermissions(rt, sessionId);
+    rt.liveSessionRevision += 1;
+    rt.apiSessionApprovedPermissions.delete(sessionId);
+    rt.autoTitleEligibleSessions.delete(sessionId);
+    await closeLiveSession(rt, sessionId);
     if (sess) {
       await rt.postChatDistiller.flushSession(sess.projectId, sessionId).catch(() => {});
     }
-    rt.apiSessionApprovedPermissions.delete(sessionId);
-    await closeLiveSession(rt, sessionId);
     rt.db.deleteSession(sessionId);
     return { ok: true };
   });
@@ -205,6 +212,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
 
   ipcMain.handle("veloom:sessions:setArchived", async (_e, sessionId: string, archived: boolean) => {
     if (archived) {
+      rt.activeTurns.get(sessionId)?.abort(new Error("对话已归档"));
+      clearTurnPermissions(rt, sessionId);
+      rt.liveSessionRevision += 1;
       const sess = rt.db.getSession(sessionId);
       if (sess) {
         void rt.postChatDistiller.flushSession(sess.projectId, sessionId).catch(() => {});
@@ -270,6 +280,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         patch.loomReferenceEnabled !== undefined &&
         patch.loomReferenceEnabled !== Boolean(current.loomReferenceEnabled);
       if (providerChanged || loomRefChanged) {
+        clearTurnPermissions(rt, sessionId);
         await closeLiveSession(rt, sessionId);
       }
 
@@ -464,11 +475,17 @@ export function registerCoreIpc(rt: MainRuntime): void {
   );
 
   ipcMain.handle("veloom:chat:cancel", async (_e, sessionId: string) => {
-    rt.activeTurns.get(sessionId)?.abort(new Error("已手动停止生成"));
+    const turn = rt.activeTurns.get(sessionId);
+    turn?.abort(new Error("已手动停止生成"));
     clearTurnPermissions(rt, sessionId);
     const entry = rt.liveSessions.get(sessionId);
     if (entry) {
-      await entry.client.cancel();
+      await entry.client.cancel().catch(() => {});
+      setTimeout(() => {
+        if (rt.activeTurns.get(sessionId) === turn && rt.liveSessions.get(sessionId) === entry) {
+          void closeLiveSession(rt, sessionId).catch(() => {});
+        }
+      }, 2600).unref();
     }
     return { ok: true };
   });
@@ -485,9 +502,20 @@ export function registerCoreIpc(rt: MainRuntime): void {
   ipcMain.handle("veloom:settings:getPermissionPolicy", () => rt.configStore.getPermissionPolicy());
   ipcMain.handle("veloom:settings:setPermissionPolicy", async (_e, policy: Partial<PermissionPolicy>) => {
     const updated = await rt.configStore.setPermissionPolicy(policy);
-    if (policy.autoApproveProjectReads === false) {
+    if (policy.autoApproveProjectReads === false || policy.autoApproveProjectWrites === false) {
       for (const approvals of rt.apiSessionApprovedPermissions.values()) {
-        for (const key of approvals) if (key.startsWith('["read",')) approvals.delete(key);
+        for (const key of approvals) {
+          if (policy.autoApproveProjectReads === false && key.startsWith('["read",')) approvals.delete(key);
+          if (
+            policy.autoApproveProjectWrites === false &&
+            (key.startsWith("edit::") || key.startsWith("office_edit::") || key.includes('"office_generate"'))
+          ) {
+            approvals.delete(key);
+          }
+        }
+      }
+      for (const entry of rt.liveSessions.values()) {
+        entry.approvedPermissionKeys.clear();
       }
     }
     return updated;

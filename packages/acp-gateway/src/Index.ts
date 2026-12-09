@@ -15,6 +15,13 @@ export {
   type RetryEventInfo,
 } from "./ApiClientRetry.js";
 export {
+  iterateSseEvents,
+  mergeAnthropicUsage,
+  normalizeStrictAlternationMessages,
+  parseToolArgsStrict,
+  sanitizeSchemaForGemini,
+} from "./ApiClientStream.js";
+export {
   buildApiProviderConfigState,
   buildApiProviderInfo,
   extractApiProfileId,

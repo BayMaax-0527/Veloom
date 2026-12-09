@@ -491,7 +491,8 @@ export class AcpGatewaySession {
     });
     this.child = child;
     child.on("error", (error) => lifecycle.abort(error));
-    child.once("exit", (code, signal) => lifecycle.abort(new Error(`ACP process exited (${signal ?? code})`)));
+    // Use "close" rather than "exit" so stdout finishes draining final JSON-RPC responses before aborting
+    child.once("close", (code, signal) => lifecycle.abort(new Error(`ACP process exited (${signal ?? code})`)));
     child.stdin.on("error", (error) => lifecycle.abort(error));
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => this.onStderr(chunk));
@@ -638,16 +639,42 @@ export class AcpGatewaySession {
     return config;
   }
 
-  async prompt(content: string | acp.ContentBlock[]): Promise<acp.PromptResponse> {
+  async prompt(content: string | acp.ContentBlock[], turnSignal?: AbortSignal): Promise<acp.PromptResponse> {
     if (!this.connection || !this.sessionId) {
       throw new Error("ACP session not created");
     }
+    if (turnSignal?.aborted) {
+      throw turnSignal.reason instanceof Error ? turnSignal.reason : new Error("已手动停止生成");
+    }
     const blocks: acp.ContentBlock[] =
       typeof content === "string" ? [{ type: "text", text: content }] : content;
-    return await this.waitForRequest(this.connection.agent.request(acp.methods.agent.session.prompt, {
-      sessionId: this.sessionId,
-      prompt: blocks,
-    }), "ACP prompt");
+    const req = this.waitForRequest(
+      this.connection.agent.request(acp.methods.agent.session.prompt, {
+        sessionId: this.sessionId,
+        prompt: blocks,
+      }),
+      "ACP prompt"
+    );
+    if (!turnSignal) return await req;
+    let onAbort: (() => void) | undefined;
+    let graceTimer: NodeJS.Timeout | undefined;
+    const cancelled = new Promise<never>((_, reject) => {
+      onAbort = () => {
+        void this.cancel().catch(() => {});
+        graceTimer = setTimeout(() => {
+          reject(turnSignal.reason instanceof Error ? turnSignal.reason : new Error("已手动停止生成"));
+        }, 2500);
+        graceTimer.unref?.();
+      };
+      if (turnSignal.aborted) onAbort();
+      else turnSignal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      return await Promise.race([req, cancelled]);
+    } finally {
+      if (onAbort) turnSignal.removeEventListener("abort", onAbort);
+      if (graceTimer) clearTimeout(graceTimer);
+    }
   }
 
   async cancel(): Promise<void> {
@@ -686,6 +713,10 @@ export class AcpGatewaySession {
       });
       try {
         child.stdin.end();
+      } catch {
+        // ignore destroyed/locked stdin; still proceed to terminate child process
+      }
+      try {
         child.kill("SIGTERM");
       } catch {
         clearTimeout(timer);

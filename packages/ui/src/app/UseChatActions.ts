@@ -27,6 +27,7 @@ import {
   type QuickSourceItem,
   type SpaceLocation,
 } from "./AppTypes.js";
+import { saveSessionDraft } from "./WorkspaceSessionStorage.js";
 
 export interface UseChatActionsParams {
   navTab: AppNavTab;
@@ -83,7 +84,7 @@ export interface UseChatActionsParams {
   setInlineAiTasksByFile: React.Dispatch<React.SetStateAction<Record<string, InlineAiTaskState>>>;
   pendingPermission: PermissionRequestPayload | null;
   setPendingPermissionsBySession: React.Dispatch<
-    React.SetStateAction<Record<string, PermissionRequestPayload | undefined>>
+    React.SetStateAction<Record<string, PermissionRequestPayload[]>>
   >;
   setDrafts: React.Dispatch<React.SetStateAction<CanvasDraftRecord[]>>;
   setErrorText: React.Dispatch<React.SetStateAction<string | null>>;
@@ -427,6 +428,7 @@ export function useChatActions(params: UseChatActionsParams) {
           setActiveProjectId(ensuredProject.id);
         }
         setSessions((prev) => [finalSession, ...prev]);
+        saveSessionDraft(projectId, null, "");
         setActiveSessionId(finalSession.id);
         activeSessionRef.current = finalSession.id;
         sessionId = finalSession.id;
@@ -472,14 +474,20 @@ export function useChatActions(params: UseChatActionsParams) {
       if ((displayedProjectId.current === projectId || displayedProjectId.current === activeProjectId) && activeSessionRef.current === sessionId) {
         setErrorText(error instanceof Error ? error.message : String(error));
         if (optimisticId) {
-          setMessages((previous) => previous.filter((m) => m.id !== optimisticId));
-          changeInput((previous) => previous || (inline ? quickInput : text));
-          changeAttachments((previous) => (inline ? quickAttachments : sentAttachments).reduce(addReference, previous));
-          if (inline) {
-            setQuickSources((previous) => [
-              ...quickSources,
-              ...previous.filter((item) => !quickSources.some((source) => source.text === item.text)),
-            ]);
+          let wasStillOptimistic = false;
+          setMessages((previous) => {
+            wasStillOptimistic = previous.some((m) => m.id === optimisticId);
+            return wasStillOptimistic ? previous.filter((m) => m.id !== optimisticId) : previous;
+          });
+          if (wasStillOptimistic) {
+            changeInput((previous) => previous || (inline ? quickInput : text));
+            changeAttachments((previous) => (inline ? quickAttachments : sentAttachments).reduce(addReference, previous));
+            if (inline) {
+              setQuickSources((previous) => [
+                ...quickSources,
+                ...previous.filter((item) => !quickSources.some((source) => source.text === item.text)),
+              ]);
+            }
           }
         }
       }
@@ -527,6 +535,7 @@ export function useChatActions(params: UseChatActionsParams) {
         }
         if (displayedProjectId.current !== projectId || activeSessionRef.current !== null) return null;
         setSessions((prev) => [finalSession, ...prev]);
+        saveSessionDraft(projectId, null, "");
         setActiveSessionId(finalSession.id);
         activeSessionRef.current = finalSession.id;
         sessionId = finalSession.id;
@@ -567,17 +576,17 @@ export function useChatActions(params: UseChatActionsParams) {
         sentAttachments.length ? sentAttachments : undefined
       );
       if (!result.ok) {
-        setInlineAiTasksByFile((prev) => {
-          const cur = prev[inputPayload.filePath];
-          if (!cur || cur.requestId !== requestId) return prev;
-          const next = { ...prev };
-          delete next[inputPayload.filePath];
-          return next;
-        });
         throw new Error(result.error || "发送改写指令失败");
       }
       return { requestId, sessionId };
     } catch (error) {
+      setInlineAiTasksByFile((prev) => {
+        const cur = prev[inputPayload.filePath];
+        if (!cur || cur.requestId !== requestId) return prev;
+        const next = { ...prev };
+        delete next[inputPayload.filePath];
+        return next;
+      });
       flashSessionToast(error instanceof Error ? error.message : String(error));
       return null;
     } finally {
@@ -629,26 +638,36 @@ export function useChatActions(params: UseChatActionsParams) {
   }
 
   async function handleRegenerate(messageId: string) {
-    if (!activeSessionId || isStreaming) return;
+    if (!activeSessionId || isStreaming || sending.current.has(activeSessionId)) return;
+    sending.current.add(activeSessionId);
     setErrorText(null);
     stickToBottomRef.current = true;
-    const res = await window.veloom.chat.retryFromMessage(activeSessionId, messageId);
-    if (!res.ok && res.error && activeSessionRef.current === activeSessionId) {
-      setErrorText(res.error);
+    try {
+      const res = await window.veloom.chat.retryFromMessage(activeSessionId, messageId);
+      if (!res.ok && res.error && activeSessionRef.current === activeSessionId) {
+        setErrorText(res.error);
+      }
+    } finally {
+      sending.current.delete(activeSessionId);
     }
   }
 
   async function handleEditResend(messageId: string, rawText: string): Promise<boolean> {
-    if (!activeSessionId || isStreaming) return false;
+    if (!activeSessionId || isStreaming || sending.current.has(activeSessionId)) return false;
     const trimmed = rawText.trim();
     if (!trimmed) return false;
+    sending.current.add(activeSessionId);
     setErrorText(null);
     stickToBottomRef.current = true;
-    const res = await window.veloom.chat.retryFromMessage(activeSessionId, messageId, trimmed);
-    if (activeSessionRef.current !== activeSessionId) return false;
-    if (res.ok) return true;
-    if (res.error) setErrorText(res.error);
-    return false;
+    try {
+      const res = await window.veloom.chat.retryFromMessage(activeSessionId, messageId, trimmed);
+      if (activeSessionRef.current !== activeSessionId) return false;
+      if (res.ok) return true;
+      if (res.error) setErrorText(res.error);
+      return false;
+    } finally {
+      sending.current.delete(activeSessionId);
+    }
   }
 
   async function handleCompactSession() {
@@ -780,15 +799,20 @@ export function useChatActions(params: UseChatActionsParams) {
     if (!pendingPermission) return;
     const { requestId, sessionId } = pendingPermission;
     setPendingPermissionsBySession((prev) => {
+      const queue = prev[sessionId];
+      if (!queue) return prev;
+      const remaining = queue.filter((item) => item.requestId !== requestId);
       const next = { ...prev };
-      delete next[sessionId];
+      if (remaining.length === 0) delete next[sessionId];
+      else next[sessionId] = remaining;
       return next;
     });
     await window.veloom.chat.respondPermission(requestId, optionId);
   }
 
   async function handleAttachMediaAssetToChat(entry: FileEntry) {
-    if (activeProject && isImageMediaExt(entry.ext) && entry.ext !== ".svg") {
+    const modelSupportedImageExts = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
+    if (activeProject && isImageMediaExt(entry.ext) && modelSupportedImageExts.has(entry.ext.toLowerCase())) {
       try {
         const img = await window.veloom.files.readImageDataUrl(entry.path, activeProject.path);
         if (activeProjectPathRef.current !== activeProject.path) return;

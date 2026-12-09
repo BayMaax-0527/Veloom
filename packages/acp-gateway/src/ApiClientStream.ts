@@ -132,6 +132,113 @@ export function buildGeminiUrl(baseUrl: string, path: string, apiKey: string): s
   return `${base}${path}${keyParam}`;
 }
 
+export function mergeAnthropicUsage(
+  prev: AnthropicUsage,
+  incoming?: AnthropicUsage | null
+): AnthropicUsage {
+  if (!incoming || typeof incoming !== "object") return prev;
+  const next: AnthropicUsage = { ...prev };
+  if (typeof incoming.input_tokens === "number") next.input_tokens = incoming.input_tokens;
+  if (typeof incoming.output_tokens === "number") next.output_tokens = incoming.output_tokens;
+  if (typeof incoming.cache_read_input_tokens === "number") {
+    next.cache_read_input_tokens = incoming.cache_read_input_tokens;
+  }
+  if (typeof incoming.cache_creation_input_tokens === "number") {
+    next.cache_creation_input_tokens = incoming.cache_creation_input_tokens;
+  }
+  return next;
+}
+
+export function parseToolArgsStrict(
+  raw: string
+): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return { ok: true, args: {} };
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return { ok: true, args: parsed as Record<string, unknown> };
+    }
+    return { ok: false, error: "工具参数必须是 JSON 对象" };
+  } catch (err) {
+    return {
+      ok: false,
+      error: `工具参数 JSON 解析失败（可能被截断）：${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+/**
+ * Recursively converts arbitrary JSON Schema (built-in tools & external MCP
+ * tools) into Gemini REST v1beta's strict OpenAPI-subset Schema proto.
+ */
+export function sanitizeSchemaForGemini(raw: unknown, depth = 0): Record<string, unknown> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || depth > 8) {
+    return { type: "string" };
+  }
+  const src = raw as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  let desc = typeof src.description === "string" ? src.description : "";
+
+  let resolved: Record<string, unknown> = src;
+  for (const unionKey of ["anyOf", "oneOf"] as const) {
+    const variants = src[unionKey];
+    if (Array.isArray(variants) && variants.length > 0) {
+      const nonNull = variants.find(
+        (v) => v && typeof v === "object" && (v as Record<string, unknown>).type !== "null"
+      );
+      if (nonNull && typeof nonNull === "object") {
+        resolved = { ...src, ...(nonNull as Record<string, unknown>) };
+      }
+    }
+  }
+
+  let rawType = Array.isArray(resolved.type)
+    ? resolved.type.find((t) => typeof t === "string" && t !== "null")
+    : resolved.type;
+  if (typeof rawType !== "string" || !rawType.trim()) {
+    if (resolved.properties && typeof resolved.properties === "object") rawType = "object";
+    else if (resolved.items !== undefined) rawType = "array";
+    else rawType = "string";
+  }
+  const typeLower = String(rawType).toLowerCase();
+  const validTypes = new Set(["object", "array", "string", "number", "integer", "boolean"]);
+  const normalizedType = validTypes.has(typeLower) ? typeLower : "string";
+  out.type = normalizedType;
+
+  if (Array.isArray(resolved.enum) && resolved.enum.length > 0) {
+    if (normalizedType === "string") {
+      const strVals = resolved.enum.map((v) => String(v));
+      out.enum = Array.from(new Set(strVals));
+    } else {
+      const allowedText = `allowed values: ${resolved.enum.map((v) => String(v)).join(", ")}`;
+      desc = desc ? `${desc} (${allowedText})` : allowedText;
+    }
+  }
+
+  if (desc) out.description = desc;
+
+  if (normalizedType === "object") {
+    const propsOut: Record<string, unknown> = {};
+    const propsIn =
+      resolved.properties && typeof resolved.properties === "object" && !Array.isArray(resolved.properties)
+        ? (resolved.properties as Record<string, unknown>)
+        : {};
+    for (const [k, v] of Object.entries(propsIn)) {
+      propsOut[k] = sanitizeSchemaForGemini(v, depth + 1);
+    }
+    out.properties = propsOut;
+    if (Array.isArray(resolved.required)) {
+      const req = resolved.required.filter((r): r is string => typeof r === "string" && r in propsOut);
+      if (req.length > 0) out.required = req;
+    }
+  } else if (normalizedType === "array") {
+    out.items = resolved.items ? sanitizeSchemaForGemini(resolved.items, depth + 1) : { type: "string" };
+  }
+
+  return out;
+}
+
 export function safeJsonParse(raw: string): Record<string, unknown> {
   try {
     const parsed = JSON.parse(raw);
@@ -158,7 +265,7 @@ export function mapAnthropicBudget(thoughtLevel: string | null): number | null {
 }
 
 export function parseSseChunk(chunk: string): { event?: string; data: string } | null {
-  const lines = chunk.split(/\r?\n/);
+  const lines = chunk.split(/\r\n|\n|\r/);
   let event: string | undefined;
   const dataLines: string[] = [];
   for (const line of lines) {
@@ -166,7 +273,8 @@ export function parseSseChunk(chunk: string): { event?: string; data: string } |
     if (line.startsWith("event:")) {
       event = line.slice(6).trim();
     } else if (line.startsWith("data:")) {
-      dataLines.push(line.slice(5).trimStart());
+      const payload = line.slice(5);
+      dataLines.push(payload.startsWith(" ") ? payload.slice(1) : payload);
     }
   }
   if (dataLines.length === 0) return null;
@@ -180,44 +288,75 @@ export async function* iterateSseEvents(
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
+  let completedNormally = false;
+
+  const separatorRe = /\r?\n\r?\n/;
 
   try {
     while (true) {
       if (signal?.aborted) break;
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done) {
+        completedNormally = true;
+        buffer += decoder.decode();
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
 
-      let boundary = buffer.indexOf("\n\n");
-      while (boundary !== -1) {
-        const chunk = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
+      let match = separatorRe.exec(buffer);
+      while (match !== null) {
+        const chunk = buffer.slice(0, match.index);
+        buffer = buffer.slice(match.index + match[0].length);
         const parsed = parseSseChunk(chunk);
         if (parsed) yield parsed;
-        boundary = buffer.indexOf("\n\n");
-      }
-
-      // Also support CRLF separated SSE streams
-      let crlfBoundary = buffer.indexOf("\r\n\r\n");
-      while (crlfBoundary !== -1) {
-        const chunk = buffer.slice(0, crlfBoundary);
-        buffer = buffer.slice(crlfBoundary + 4);
-        const parsed = parseSseChunk(chunk);
-        if (parsed) yield parsed;
-        crlfBoundary = buffer.indexOf("\r\n\r\n");
+        match = separatorRe.exec(buffer);
       }
     }
-    if (buffer.trim()) {
+    if (!signal?.aborted && buffer.trim()) {
       const parsed = parseSseChunk(buffer);
       if (parsed) yield parsed;
     }
   } finally {
+    if (!completedNormally) {
+      try {
+        await reader.cancel();
+      } catch {
+        // ignore cancel error on closed stream
+      }
+    }
     try {
       reader.releaseLock();
     } catch {
       // ignore
     }
   }
+}
+
+export function normalizeStrictAlternationMessages(messages: ApiChatTurnMessage[]): ApiChatTurnMessage[] {
+  const cleaned: ApiChatTurnMessage[] = [];
+  for (const item of messages) {
+    const text = item.content.trim();
+    const hasImages = Boolean(item.images && item.images.length > 0);
+    if (!text && !hasImages) continue;
+    const normalized: ApiChatTurnMessage = {
+      role: item.role,
+      content: text || "[图片附件]",
+      images: hasImages ? item.images : undefined,
+    };
+    if (cleaned.length === 0 && normalized.role === "assistant") {
+      continue;
+    }
+    const prev = cleaned[cleaned.length - 1];
+    if (prev && prev.role === normalized.role) {
+      prev.content = `${prev.content}\n\n${normalized.content}`;
+      if (normalized.images?.length) {
+        prev.images = [...(prev.images ?? []), ...normalized.images];
+      }
+    } else {
+      cleaned.push(normalized);
+    }
+  }
+  return cleaned;
 }
 
 export async function readErrorBody(res: Response): Promise<string> {

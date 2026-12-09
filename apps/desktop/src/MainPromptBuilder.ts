@@ -25,6 +25,7 @@ import type {
   UsageInfo,
 } from "../../../packages/shared/src/Types.js";
 import { MAX_CHAT_IMAGES_PER_MESSAGE } from "./ChatAttachments.js";
+import { normalizeSupportedVisionMime } from "./ChatImageHistory.js";
 import { compileFileAttachmentForPrompt, compileLoomNoteForPrompt } from "./DocumentPromptCompiler.js";
 import { buildNativeMailDispatchChannels } from "./LoomDeliverableOps.js";
 import { createAcpLoomPhaseRunner, createDirectApiLoomPhaseRunner } from "./LoomRunner.js";
@@ -384,12 +385,15 @@ export async function buildPromptBlocks(
 
   for (const att of attachments) {
     if (att.kind === "image" && att.dataBase64) {
-      if (imageBlocks.length < MAX_CHAT_IMAGES_PER_MESSAGE) {
+      const validMime = normalizeSupportedVisionMime(att.mimeType || "image/png");
+      if (validMime && imageBlocks.length < MAX_CHAT_IMAGES_PER_MESSAGE) {
         imageBlocks.push({
           type: "image",
-          mimeType: att.mimeType || "image/png",
+          mimeType: validMime,
           data: att.dataBase64,
         });
+      } else if (!validMime) {
+        refLines.push(`[图片文件（模型不直接支持该图像编码 ${att.mimeType || "unknown"}）：${att.relativePath || att.name}]`);
       }
     } else if (att.kind === "file" && att.path) {
       const remainingBudget = Math.max(0, MAX_CHAT_IMAGES_PER_MESSAGE - imageBlocks.length);

@@ -51,6 +51,28 @@ export async function listMcpTools(client: McpClient, options: { timeout: number
   return tools;
 }
 
+async function connectMcpWithSignal(
+  client: McpClient,
+  transport: ReturnType<typeof createMcpClientTransport>,
+  options: { timeout: number; signal: AbortSignal }
+): Promise<void> {
+  options.signal.throwIfAborted();
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => {
+      void transport.close().catch(() => {});
+      reject(options.signal.reason instanceof Error ? options.signal.reason : new Error("MCP 连接超时或已取消"));
+    };
+    if (options.signal.aborted) onAbort();
+    else options.signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    await Promise.race([client.connect(transport, options), aborted]);
+  } finally {
+    if (onAbort) options.signal.removeEventListener("abort", onAbort);
+  }
+}
+
 export async function testMcpConnection(srv: McpServerConfig, fetchImpl?: typeof fetch): Promise<McpTestResult> {
   const started = Date.now();
   const client = new McpClient({ name: "veloom-mcp-tester", version: "0.1.0" });
@@ -58,7 +80,7 @@ export async function testMcpConnection(srv: McpServerConfig, fetchImpl?: typeof
   try {
     transport = createMcpClientTransport(srv, fetchImpl);
     const options = { timeout: 12_000, signal: AbortSignal.timeout(12_000) };
-    await client.connect(transport, options);
+    await connectMcpWithSignal(client, transport, options);
     const tools = await listMcpTools(client, options);
     return {
       ok: true,
@@ -178,11 +200,15 @@ export class ExternalMcpBridge {
   constructor(private readonly fetchImpl?: typeof fetch) {}
   private readonly connections: ConnectedMcpServer[] = [];
   private readonly routes = new Map<string, RoutedMcpTool>();
+  private disposed = false;
 
   async connectServers(
     servers: McpServerConfig[],
     connectTimeoutMs = 10_000, signal?: AbortSignal
   ): Promise<{ tools: ApiToolDefinition[]; warnings: string[] }> {
+    if (this.disposed || signal?.aborted) {
+      return { tools: [], warnings: [] };
+    }
     const enabled = servers.filter((s) => s.enabled !== false);
     const tools: ApiToolDefinition[] = [];
     const warnings: string[] = [];
@@ -196,9 +222,13 @@ export class ExternalMcpBridge {
           transport = createMcpClientTransport(srv, this.fetchImpl);
           const deadline = AbortSignal.timeout(connectTimeoutMs);
           const options = { timeout: connectTimeoutMs, signal: signal ? AbortSignal.any([signal, deadline]) : deadline };
-          options.signal.throwIfAborted();
-          await client.connect(transport, options);
+          await connectMcpWithSignal(client, transport, options);
           const listed = await listMcpTools(client, options);
+          if (this.disposed || options.signal.aborted) {
+            await client.close().catch(() => {});
+            await transport.close().catch(() => {});
+            return { srv, error: "连接已取消" };
+          }
 
           return {
             srv,
@@ -224,6 +254,16 @@ export class ExternalMcpBridge {
         }
       })
     );
+
+    if (this.disposed || signal?.aborted) {
+      await Promise.all(
+        results.map(async (item) => {
+          if ("client" in item && item.client) await item.client.close().catch(() => {});
+          if ("transport" in item && item.transport) await item.transport.close().catch(() => {});
+        })
+      );
+      return { tools: [], warnings: [] };
+    }
 
     for (const item of results) {
       if ("error" in item && item.error) {
@@ -316,6 +356,7 @@ export class ExternalMcpBridge {
   }
 
   async dispose(): Promise<void> {
+    this.disposed = true;
     this.routes.clear();
     const list = this.connections.splice(0, this.connections.length);
     await Promise.all(

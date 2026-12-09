@@ -78,6 +78,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       mcpWarnings = result.warnings;
     } catch (error) {
       await mcpBridge.dispose();
+      if (connectorSignal?.aborted) throw error;
       mcpWarnings = [`加载外部 MCP 失败：${error instanceof Error ? error.message : String(error)}`];
     }
   }
@@ -177,7 +178,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
               properties: {
                 name: { type: "string", description: "Sheet tab name" },
                 headers: { type: "array", items: { type: "string" } },
-                rows: { type: "array", items: { type: "array" } },
+                rows: {
+                  type: "array",
+                  items: { type: "array", items: { type: "string" } },
+                },
                 freezeHeader: { type: "boolean" },
                 autoFilter: { type: "boolean" },
               },
@@ -326,9 +330,16 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     });
   }
 
-  const activeLoomKernel = input.loomKernel
-    ? new LoomKernel({ dataRoot: input.loomKernel.dataRoot, projectId: input.loomKernel.projectId })
-    : null;
+  let activeLoomKernel: LoomKernel | null = null;
+  if (input.loomKernel) {
+    try {
+      activeLoomKernel = new LoomKernel({ dataRoot: input.loomKernel.dataRoot, projectId: input.loomKernel.projectId });
+    } catch (err) {
+      connectorSignal?.removeEventListener("abort", closeConnectors);
+      await mcpBridge.dispose().catch(() => {});
+      throw err;
+    }
+  }
 
   if (activeLoomKernel && input.loomKernel) {
     const allowedLoomTools = getAllowedToolsForPhase(input.loomKernel.phase, {
@@ -413,7 +424,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   const exposedTools = task ? tools.filter((tool) => allowsScheduledTool(task, tool.name, mcpBridge.hasTool(tool.name))) : tools;
   const allowedTools = new Map(exposedTools.map((tool) => [tool.name, tool]));
   const resolveProjectTarget = (path: string, allowMissing = false) => resolveProjectPath(projectRoot, path, allowMissing);
-  const permit = (request: ToolPermission) => input.authorize ? input.authorize(request) : Promise.resolve(Boolean(task));
+  const permit = (request: ToolPermission) => input.authorize ? input.authorize(request, signal) : Promise.resolve(Boolean(task));
   const denied = () => ({ outputText: "操作未获用户授权", isError: true });
   const clipped = (text: string) => text.length > 24_000 ? `${text.slice(0, 24_000)}\n…（已截断）` : text;
 
@@ -755,6 +766,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
 
       return { outputText: `未知工具：${name}`, isError: true };
     } catch (error) {
+      if (signal?.aborted) throw error;
       return { outputText: `工具执行失败：${error instanceof Error ? error.message : String(error)}`, isError: true };
     }
   };

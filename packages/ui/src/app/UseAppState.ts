@@ -201,7 +201,7 @@ export function useAppState() {
   const activeLiveTurn = activeSessionId ? stream.liveTurns[activeSessionId] ?? null : null;
   const isStreaming = activeLiveTurn !== null;
   const streamingSessionId = useMemo(() => Object.keys(stream.liveTurns)[0] ?? null, [stream.liveTurns]);
-  const pendingPermission = activeSessionId ? stream.pendingPermissionsBySession[activeSessionId] ?? null : null;
+  const pendingPermission = activeSessionId ? stream.pendingPermissionsBySession[activeSessionId]?.[0] ?? null : null;
   const activeUsage = activeSessionId ? stream.sessionUsages[activeSessionId] ?? null : null;
 
   const nav = useAppNavigation({

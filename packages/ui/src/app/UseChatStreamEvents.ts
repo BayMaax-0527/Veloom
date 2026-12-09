@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { applyStreamEventToBlocks } from "../../../shared/src/Timeline.js";
 import type {
   AvailableCommandItem,
@@ -60,8 +60,11 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
   const [liveTurns, setLiveTurns] = useState<Record<string, LiveTurnState>>({});
   const [sessionUsages, setSessionUsages] = useState<Record<string, UsageInfo>>({});
   const [pendingPermissionsBySession, setPendingPermissionsBySession] = useState<
-    Record<string, PermissionRequestPayload | undefined>
+    Record<string, PermissionRequestPayload[]>
   >({});
+  const messagesFetchSeqRef = useRef(0);
+  const activeProjectIdRef = useRef(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
   const [commandsBySession, setCommandsBySession] = useState<
     Record<string, { providerId: ProviderId; commands: AvailableCommandItem[] }>
   >({});
@@ -151,8 +154,9 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         }));
         if (ev.sessionId === activeSessionRef.current) {
           setErrorText(null);
+          const seq = ++messagesFetchSeqRef.current;
           void window.veloom.sessions.getMessages(ev.sessionId).then((msgs) => {
-            if (activeSessionRef.current === ev.sessionId) {
+            if (seq === messagesFetchSeqRef.current && activeSessionRef.current === ev.sessionId) {
               setMessages(msgs);
             }
           });
@@ -199,7 +203,37 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "permission_request") {
-        setPendingPermissionsBySession((prev) => ({ ...prev, [ev.sessionId]: ev.request }));
+        setPendingPermissionsBySession((prev) => {
+          const queue = prev[ev.sessionId] ?? [];
+          if (queue.some((item) => item.requestId === ev.request.requestId)) return prev;
+          return { ...prev, [ev.sessionId]: [...queue, ev.request] };
+        });
+        return;
+      }
+
+      if (ev.type === "permission_resolved") {
+        setPendingPermissionsBySession((prev) => {
+          const queue = prev[ev.sessionId];
+          if (!queue || queue.length === 0) return prev;
+          const nextQueue = queue.filter((item) => item.requestId !== ev.requestId);
+          if (nextQueue.length === queue.length) return prev;
+          const next = { ...prev };
+          if (nextQueue.length === 0) delete next[ev.sessionId];
+          else next[ev.sessionId] = nextQueue;
+          return next;
+        });
+        return;
+      }
+
+      if (ev.type === "session_compacted") {
+        if (ev.sessionId === activeSessionRef.current) {
+          const seq = ++messagesFetchSeqRef.current;
+          void window.veloom.sessions.getMessages(ev.sessionId).then((msgs) => {
+            if (seq === messagesFetchSeqRef.current && activeSessionRef.current === ev.sessionId) {
+              setMessages(msgs);
+            }
+          });
+        }
         return;
       }
 
@@ -231,12 +265,20 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           return changed ? next : prev;
         });
         if (ev.sessionId === activeSessionRef.current) {
+          const seq = ++messagesFetchSeqRef.current;
           void window.veloom.sessions.getMessages(ev.sessionId).then((messages) => {
-            if (activeSessionRef.current === ev.sessionId) setMessages(messages);
+            if (seq === messagesFetchSeqRef.current && activeSessionRef.current === ev.sessionId) {
+              setMessages(messages);
+            }
           });
         }
         if (activeProjectId) {
-          void window.veloom.sessions.list(activeProjectId, searchQueryRef.current).then(setSessions);
+          const capturedProjectId = activeProjectId;
+          void window.veloom.sessions.list(capturedProjectId, searchQueryRef.current).then((list) => {
+            if (activeProjectIdRef.current === capturedProjectId) {
+              setSessions(list);
+            }
+          });
         }
         return;
       }

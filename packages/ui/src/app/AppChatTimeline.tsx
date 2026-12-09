@@ -154,10 +154,15 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
   );
 
   const submitEditResend = async (messageId: string) => {
-    const ok = await onEditResend(messageId, editingUserMsgText);
-    if (ok) {
-      setEditingUserMsgId(null);
-      setEditingUserMsgText("");
+    const textToSend = editingUserMsgText;
+    if (!textToSend.trim()) return;
+    // Close the edit textarea immediately so the user sees the live regeneration stream cleanly
+    setEditingUserMsgId(null);
+    setEditingUserMsgText("");
+    const ok = await onEditResend(messageId, textToSend);
+    if (!ok && !isStreaming) {
+      setEditingUserMsgId(messageId);
+      setEditingUserMsgText(textToSend);
     }
   };
 

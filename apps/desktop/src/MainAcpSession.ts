@@ -153,8 +153,13 @@ export async function requestDirectPermission(
   const chosen = await new Promise<string | null>((resolveChoice) => {
     const abort = () => {
       rt.pendingPermissions.delete(requestId);
+      sendEvent(rt, { type: "permission_resolved", sessionId, requestId });
       resolveChoice(null);
     };
+    if (connectorSignal?.aborted) {
+      abort();
+      return;
+    }
     connectorSignal?.addEventListener("abort", abort, { once: true });
     rt.pendingPermissions.set(requestId, {
       sessionId,
@@ -339,7 +344,8 @@ export async function ensureLiveSession(
   rt: MainRuntime,
   sessionId: string,
   emitStartupStages = false,
-  staged = false
+  staged = false,
+  turnSignal?: AbortSignal
 ): Promise<LiveSessionEntry> {
   const revision = rt.liveSessionRevision;
   const sess = rt.db.getSession(sessionId);
@@ -384,6 +390,7 @@ export async function ensureLiveSession(
     inTurn: false,
     loomInjected: false,
     handoffInjected: false,
+    customInstructionsInjected: false,
     approvedPermissionKeys: new Set(),
     nativeCommands: new Set(),
     currentBlocks: [],
@@ -563,6 +570,11 @@ export async function ensureLiveSession(
         return { outcome: { outcome: "selected", optionId: allowOpt.optionId } };
       }
 
+      // Re-check turn liveness AFTER async path/policy resolution so cancel cannot race with registration
+      if (!entry.inTurn || rt.activeTurns.get(sessionId)?.signal.aborted) {
+        return { outcome: { outcome: "cancelled" } };
+      }
+
       const requestId = randomUUID();
       const summary = summarizePermission(params);
       const payload: PermissionRequestPayload = {
@@ -693,7 +705,9 @@ export async function ensureLiveSession(
       await applyAcpMode(entry, desiredModeId);
     }
 
+    if (turnSignal?.aborted) throw new Error("已手动停止生成");
     if (revision !== rt.liveSessionRevision) throw new Error("插件或会话配置已变更，请重新连接");
+    if (!rt.db.getSession(sessionId)) throw new Error("会话已被删除");
     if (!staged) rt.db.updateSessionAcpId(sessionId, created.sessionId);
     rt.liveSessions.set(sessionId, entry);
     sendEvent(rt, { type: "config_updated", sessionId, config: entry.configState });

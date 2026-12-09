@@ -495,12 +495,10 @@ export function Composer({
           : !e.shiftKey && !e.altKey;
       if (shouldSend) {
         e.preventDefault();
-        if (canSend) {
-          if (isStreaming) {
-            onQueueSend?.();
-          } else {
-            onSend();
-          }
+        if (isStreaming) {
+          if (canQueue) onQueueSend?.();
+        } else if (canSend) {
+          onSend();
         }
       }
     }
@@ -558,8 +556,10 @@ export function Composer({
     }
   }
 
-  const canSend = !sending && Boolean(projectRoot || quickMode) &&
+  const hasPayload = Boolean(projectRoot || quickMode) &&
     (Boolean(value.trim()) || attachments.length > 0 || hasContext);
+  const canSend = !sending && hasPayload;
+  const canQueue = Boolean(onQueueSend) && isStreaming && hasPayload;
 
   return (
     <div className={`composer-wrap ${variant === "hero" ? "is-hero" : ""}`}>
@@ -770,7 +770,7 @@ export function Composer({
 
                 {isStreaming ? (
                   <>
-                    {onQueueSend && canSend && (
+                    {canQueue && (
                       <button
                         type="button"
                         className="composer-send-circle is-queue"

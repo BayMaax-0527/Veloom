@@ -401,6 +401,8 @@ export type StreamEvent =
   | { type: "session_updated"; sessionId: string; session: SessionRecord }
   | { type: "commands_updated"; sessionId: string; providerId: ProviderId; commands: AvailableCommandItem[] }
   | { type: "permission_request"; sessionId: string; request: PermissionRequestPayload }
+  | { type: "permission_resolved"; sessionId: string; requestId: string }
+  | { type: "session_compacted"; sessionId: string }
   | { type: "config_updated"; sessionId: string; config: ProviderConfigState }
   | { type: "turn_completed"; sessionId: string; stopReason: string; message: MessageRecord }
   | { type: "turn_error"; sessionId: string; error: string }
