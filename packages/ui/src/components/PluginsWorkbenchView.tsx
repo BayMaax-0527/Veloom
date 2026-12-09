@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFloatingToast } from "./FloatingToast.js";
 import type {
-  DingTalkConnectorStatus,
   LoomProfile,
   MarketplaceCatalogResponse,
   MarketplacePluginItem,
@@ -141,10 +140,6 @@ export function PluginsWorkbenchView({
   const [configOpen, setConfigOpen] = useState(false);
   const desiredConfigKey = useRef<string | null>(null);
 
-  const [dingtalkStatus, setDingtalkStatus] = useState<DingTalkConnectorStatus | null>(null);
-  const dwsProbeSequence = useRef(0);
-  const [checkingDws, setCheckingDws] = useState(false);
-
   const dialogOrigin = useRef<HTMLElement | null>(null);
   function openDialog(show: () => void) {
     dialogOrigin.current =
@@ -280,51 +275,15 @@ export function PluginsWorkbenchView({
     if (authProbes[entry.key] || authRequests.current.has(entry.key)) return;
     if (
       entry.mcpServer ||
-      (entry.manifest?.cli && entry.manifest.id !== "veloom.connector.dingtalk") ||
+      entry.manifest?.cli ||
       (entry.sourceKind === "codex" && entry.authState === "needs_login")
     ) {
       void runAuthProbe(entry);
     }
   }, [activeDetail?.entry?.key, activeDetail?.entry?.enabled]);
 
-  async function probeDws(profile?: string, auto = false, saveSelection = false) {
-    if (!mounted.current) return;
-    const sequence = ++dwsProbeSequence.current;
-    const key = "veloom:veloom.connector.dingtalk";
-    const request = startAuthRequest(key, true);
-    const from = latestView.current;
-    setCheckingDws(true);
-    setDingtalkStatus((prev) => (prev ? { ...prev, ready: false } : null));
-    try {
-      const result = await window.veloom.extensions.probeDingtalk(profile, auto);
-      if (!request.current() || latestView.current !== from) return;
-      if (saveSelection && profile && result.ready && result.profile === profile) {
-        await window.veloom.extensions.updatePluginSetting("veloom.connector.dingtalk", "defaultProfile", profile);
-        if (!request.current() || latestView.current !== from) return;
-      }
-      setDingtalkStatus(result);
-      request.publish({
-        pluginKey: key,
-        state: result.ready ? "ready" : result.installed ? "needs_login" : "needs_config",
-        detail: result.error || undefined,
-      });
-    } catch (err) {
-      if (request.current()) {
-        const detail = errorMessage(err);
-        request.publish({ pluginKey: key, state: "error", detail });
-        showNotice(detail, "error");
-      }
-    } finally {
-      request.finish();
-      if (sequence === dwsProbeSequence.current && mounted.current) setCheckingDws(false);
-    }
-  }
-
   async function runAuthProbe(entry: InstalledPluginEntry) {
     if (!mounted.current || !entry.enabled) return;
-    if (entry.manifest?.id === "veloom.connector.dingtalk") {
-      return probeDws(dingtalkStatus?.profile ?? undefined);
-    }
     const request = startAuthRequest(entry.key, true);
     try {
       request.publish(await probeInstalledPluginAuth(entry));
@@ -397,13 +356,18 @@ export function PluginsWorkbenchView({
     try {
       const targetKind = entry.mcpServer
         ? "mcp_oauth"
-        : entry.manifest?.id === "veloom.connector.dingtalk"
-          ? "dingtalk"
+        : entry.manifest?.cli
+          ? "cli"
           : entry.sourceKind === "codex"
             ? "codex_plugin"
             : entry.sourceKind === "antigravity"
               ? "agy_plugin"
               : "web_url";
+
+      const profileKey = entry.manifest?.cli?.authProbe?.profileSettingKey;
+      const cliProfile =
+        authProbes[entry.key]?.activeProfile ??
+        (profileKey ? entry.manifest?.settings?.[profileKey] : undefined);
 
       const res = await window.veloom.extensions.openPluginAuthWindow({
         pluginKey: entry.key,
@@ -411,9 +375,9 @@ export function PluginsWorkbenchView({
         targetKind,
         mcpServerId: entry.mcpServer?.id,
         mcpUrl: entry.mcpServer?.url,
-        authUrl: authProbes[entry.key]?.authUrl || entry.homepageUrl,
+        authUrl: authProbes[entry.key]?.authUrl || entry.manifest?.cli?.authProbe?.loginUrl || entry.homepageUrl,
         cliCommand: entry.manifest?.cli?.command,
-        cliProfile: entry.sourceKind === "dingtalk" ? dingtalkStatus?.profile ?? undefined : undefined,
+        cliProfile: cliProfile || undefined,
         openExternal,
       });
       if (!request.current()) return;
@@ -756,10 +720,6 @@ export function PluginsWorkbenchView({
           project={project}
           providers={providers}
           latestViewRef={latestView}
-          dingtalkStatus={dingtalkStatus}
-          setDingtalkStatus={setDingtalkStatus}
-          checkingDws={checkingDws}
-          probeDws={probeDws}
           activeLoom={activeLoom}
           onOpenLoom={onOpenLoom}
           onPickLoomDir={onPickLoomDir}

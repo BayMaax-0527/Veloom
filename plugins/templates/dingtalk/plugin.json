@@ -1,20 +1,96 @@
 {
   "id": "veloom.connector.dingtalk",
   "name": "钉钉连接器（dws）",
-  "version": "0.2.0",
-  "description": "复用本机已登录的钉钉 CLI（dws）与标准 Agent Skills，在对话或定时任务中按权限读取群消息、文档、AI 听记与待办，并可一键配合「脉络」定时增量沉淀。",
+  "version": "0.3.0",
+  "description": "复用本机已登录的钉钉 CLI（dws）与标准 Agent Skills，通过通用声明式协议在对话与「脉络」巡检中按权限读取待办、AI 听记与群聊消息。",
   "category": "connector",
   "defaultEnabled": false,
   "settings": {
     "cliCommand": "dws"
   },
+  "settingsSchema": [
+    {
+      "key": "defaultProfile",
+      "label": "授权账号",
+      "kind": "profile_select",
+      "placeholder": "自动使用当前默认账号",
+      "description": "若本机 dws 登录了多个组织，可在此指定脉络巡检与工具默认使用的账号。"
+    },
+    {
+      "key": "defaultGroupId",
+      "label": "巡检群聊 ID（可选）",
+      "kind": "text",
+      "placeholder": "openConversationId，留空则仅巡检待办与听记",
+      "description": "填写授权群的 openConversationId 后，脉络将按窗口增量读取该群的讨论脉络。"
+    }
+  ],
   "cli": {
     "command": "dws",
     "versionArgs": ["--version"],
     "hint": "钉钉官方 CLI（dws）",
     "installCommand": "curl -fsSL https://get.dingtalk.com/dws/install.sh | sh",
-    "loginCommand": "dws login"
+    "loginCommand": "dws login",
+    "authProbe": {
+      "statusArgs": ["auth", "status", "--profile", "{{profile}}", "--readonly", "--format", "json"],
+      "authenticatedPath": "authenticated",
+      "profileListArgs": ["profile", "list", "--format", "json"],
+      "profileItemsPath": "profiles",
+      "profileIdPath": "profile",
+      "profileLabelPaths": ["corpName", "userName"],
+      "profileCurrentPath": "isOrgCurrent",
+      "profileSettingKey": "defaultProfile",
+      "loginUrl": "https://open.dingtalk.com/"
+    }
   },
+  "senseSources": [
+    {
+      "senseId": "todos",
+      "label": "钉钉未完成待办",
+      "argsTemplate": ["todo", "+get-my-tasks", "--status", "false", "--profile", "{{profile}}", "--format", "json"],
+      "numberedPageArg": "--page",
+      "itemsPath": "todos",
+      "idPath": "todoTask.taskId|taskId|id",
+      "titlePath": "todoTask.subject|subject|title",
+      "textPath": "todoTask.description|description|content",
+      "timePath": "todoTask.planFinishDate|planFinishDate|dueTime",
+      "maxPages": 5
+    },
+    {
+      "senseId": "minutes_mine",
+      "label": "我的钉钉听记",
+      "argsTemplate": ["minutes", "+search", "--scope", "mine", "--start", "{{fromIso}}", "--end", "{{untilIso}}", "--cursor", "{{cursor}}", "--profile", "{{profile}}", "--format", "json"],
+      "itemsPath": "minutes",
+      "idPath": "taskUuid",
+      "titlePath": "title",
+      "detailArgsTemplate": ["minutes", "get", "summary", "--id", "{{itemId}}", "--profile", "{{profile}}", "--format", "json"],
+      "detailTextPath": "fullSummary|summary|content",
+      "maxPages": 5
+    },
+    {
+      "senseId": "minutes_shared",
+      "label": "共享钉钉听记",
+      "argsTemplate": ["minutes", "+search", "--scope", "shared", "--start", "{{fromIso}}", "--end", "{{untilIso}}", "--cursor", "{{cursor}}", "--profile", "{{profile}}", "--format", "json"],
+      "itemsPath": "minutes",
+      "idPath": "taskUuid",
+      "titlePath": "title",
+      "detailArgsTemplate": ["minutes", "get", "summary", "--id", "{{itemId}}", "--profile", "{{profile}}", "--format", "json"],
+      "detailTextPath": "fullSummary|summary|content",
+      "maxPages": 5
+    },
+    {
+      "senseId": "group_messages",
+      "label": "钉钉授权群聊",
+      "requiredSettings": ["defaultGroupId"],
+      "argsTemplate": ["chat", "+chat-messages", "--group", "{{setting.defaultGroupId}}", "--start", "{{fromIso}}", "--end", "{{untilIso}}", "--no-reactions", "--page-token", "{{cursor}}", "--profile", "{{profile}}", "--format", "json"],
+      "itemsPath": "messages",
+      "idPath": "messageId|msgId",
+      "timePath": "createTime|sentTime",
+      "actorPath": "senderNick|senderName|senderDisplayName|senderStaffId|senderId",
+      "textPath": "text|content.text.content|content.content|content",
+      "threadPath": "conversationId|chatId",
+      "maxPages": 5
+    }
+  ],
   "dispatchActions": [
     {
       "actionName": "send_group_message",

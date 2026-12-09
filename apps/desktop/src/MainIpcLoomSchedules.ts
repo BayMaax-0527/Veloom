@@ -1,6 +1,5 @@
 import { join } from "node:path";
 import { dialog, ipcMain, shell } from "electron";
-import { isApiProviderId } from "../../../packages/acp-gateway/src/Index.js";
 import {
   DEFAULT_LOOM_DIR,
   deleteLoomNote,
@@ -24,19 +23,16 @@ import type {
   ScheduledTaskRecord,
 } from "../../../packages/shared/src/Types.js";
 import { nextCronSlot, validateCronExpression } from "./Cron.js";
-import { LEGACY_DINGTALK_PROMPT } from "./Dingtalk.js";
 import { registerLoom2Ipc } from "./LoomIpc.js";
 import { buildLoomRunnerForProvider } from "./MainPromptBuilder.js";
 import {
   closeAllLiveSessions,
-  dingtalkPlugin,
   electronFetch,
   getLoomPluginState,
   type MainRuntime,
   markAppWritten,
   notifyLoom2Progress,
   notifyLoom2Updated,
-  probeDingtalkConnector,
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
 import { discardCollectionCheckpoint } from "./MainScheduledRuns.js";
@@ -74,24 +70,7 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
       loom = { id: loomId, dir: state.dir };
     }
     if (dingtalk) {
-      if (!loom || !isApiProviderId(input.providerId)) throw new Error("钉钉整理需要选定脉络和直连 API 模型");
-      if (permissions.projectWrites || permissions.commands || permissions.externalMcp || permissions.nativeAgent || permissions.loomWrites) {
-        throw new Error("钉钉采集权限仅包含绑定来源的读取和写入指定脉络的整理笔记");
-      }
-      if (
-        input.dingtalk &&
-        (!existing?.dingtalk || existing.dingtalk.profile !== dingtalk.profile || existing.dingtalk.groupId !== dingtalk.groupId)
-      ) {
-        const [plugin, status] = await Promise.all([dingtalkPlugin(rt), probeDingtalkConnector(rt, dingtalk.profile)]);
-        if (!plugin?.enabled || !status.ready || status.profile !== dingtalk.profile) {
-          throw new Error("请启用钉钉连接器并重新检测要授权的账号");
-        }
-        if (dingtalk.groupId && !/^cid[\w+/=-]{1,250}$/.test(dingtalk.groupId)) {
-          throw new Error("群聊请填写钉钉 openConversationId（cid…）");
-        }
-      }
-    } else if (input.prompt.startsWith(LEGACY_DINGTALK_PROMPT)) {
-      throw new Error("请在设置的钉钉连接器中重新绑定账号和脉络");
+      throw new Error("旧版独立连接器定时采集已升级至统一「脉络」信息源协议：请删除旧任务，并在「脉络 → 配置 → 信息来源」中启用插件，由脉络快循环自动增量巡检。");
     }
     if (permissions.loomWrites && !loom) throw new Error("请先选择要写入的脉络");
     for (const path of [input.mindmapPath, ...(input.docPaths ?? [])]) {
@@ -111,8 +90,8 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
 
   ipcMain.handle("veloom:schedules:toggle", async (_e, taskId: string, enabled: boolean) => {
     const task = rt.db.getScheduledTask(taskId);
-    if (enabled && task?.prompt.startsWith(LEGACY_DINGTALK_PROMPT) && !task.dingtalk) {
-      throw new Error("请在设置的钉钉连接器中重新绑定账号和脉络");
+    if (enabled && task?.dingtalk) {
+      throw new Error("旧版独立连接器定时采集已升级至统一「脉络」信息源协议：请删除旧任务，并在「脉络 → 配置 → 信息来源」中启用插件。");
     }
     if (enabled && task && lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
     const updated = rt.db.toggleScheduledTask(taskId, enabled);

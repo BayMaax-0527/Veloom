@@ -7,15 +7,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { findDws } from "../apps/desktop/src/Dingtalk.js";
 import { buildValidatedCliArgs } from "../packages/context-loom/src/Index.js";
 import type { PluginManifest } from "../packages/shared/src/Types.js";
 
 const execFileAsync = promisify(execFile);
 
+async function whichCommand(command: string): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync("/usr/bin/which", [command], {
+      env: { ...process.env, PATH: `${process.env.PATH ?? ""}:/opt/homebrew/bin:/usr/local/bin` },
+      timeout: 4000,
+    });
+    return stdout.trim().split("\n")[0] || null;
+  } catch {
+    return null;
+  }
+}
+
 test("installed DWS accepts bundled dispatch arguments and resolves both receipts using only a local fixture", async (t) => {
   const sandbox = "/usr/bin/sandbox-exec";
-  const cli = process.platform === "darwin" && await findDws("dws");
+  const cli = process.platform === "darwin" && await whichCommand("dws");
   if (!cli || !await access(sandbox).then(() => true, () => false)) {
     t.skip("Requires installed DWS and the macOS loopback-only process sandbox");
     return;

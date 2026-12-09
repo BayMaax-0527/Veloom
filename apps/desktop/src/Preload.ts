@@ -302,7 +302,6 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:ext:revealExtensionPath", targetPath),
     listSkills: (projectPath?: string) => ipcRenderer.invoke("veloom:ext:listSkills", projectPath),
     importSkillFolder: () => ipcRenderer.invoke("veloom:ext:importSkill"),
-    probeDingtalk: (profile?: string, auto?: boolean) => ipcRenderer.invoke("veloom:ext:probeDingtalk", profile, auto),
     listMarketplace: (opts) => ipcRenderer.invoke("veloom:ext:listMarketplace", opts),
     loadMoreMarketplace: (input) => ipcRenderer.invoke("veloom:ext:loadMoreMarketplace", input),
     listMarketplaceSources: () => ipcRenderer.invoke("veloom:ext:listMarketplaceSources"),

@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { parseIcsEvents } from "../apps/desktop/src/CalendarSense.js";
-import { collectDingtalkSense, collectOptedInExternalSources } from "../apps/desktop/src/LoomExternalSense.js";
-import type { DwsRead } from "../apps/desktop/src/Dingtalk.js";
+import { collectDeclarativeCliPluginSense, type GenericCliExec } from "../apps/desktop/src/DeclarativeCliSense.js";
+import { collectOptedInExternalSources } from "../apps/desktop/src/LoomExternalSense.js";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
 import { LoomKernel, runCoalaFastCycle, upsertExternalSource } from "../packages/context-loom/src/Index.js";
-import type { LoomSenseDeltaItem } from "../packages/shared/src/Types.js";
+import type { LoomSenseDeltaItem, PluginManifest } from "../packages/shared/src/Types.js";
 
 async function openSourceFixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "veloom-source-review-"));
@@ -23,47 +23,75 @@ async function openSourceFixture(t: TestContext) {
   return { root, kernel, configStore, collect, ingest };
 }
 
-test("DWS acknowledges every record in a window, preserves long tails, and deduplicates repeated IDs", async (t) => {
-  const { kernel, ingest } = await openSourceFixture(t);
+test("declarative CLI plugin acknowledges every record in a window, preserves long tails, and deduplicates repeated IDs", async (t) => {
+  const { root, kernel, ingest } = await openSourceFixture(t);
+  const templateManifest = JSON.parse(await readFile("plugins/templates/dingtalk/plugin.json", "utf8")) as PluginManifest;
+  const plugin: PluginManifest = {
+    ...templateManifest,
+    bundled: false,
+    enabled: true,
+    path: join(root, "plugin.json"),
+    skillsCount: 0,
+    mcpServersCount: 0,
+    settings: { cliCommand: "dws", defaultProfile: "fixture:reader", defaultGroupId: "group" },
+  };
   const source = upsertExternalSource(kernel, {
-    sourceId: "cli:fixture", pluginId: "veloom.connector.dingtalk", displayName: "DWS Fixture",
+    sourceId: "cli:fixture", pluginId: plugin.id, displayName: "Declarative CLI Fixture",
     sourceType: "cli", enabled: true, allowedReadTools: [], scopeInstruction: "", enhancedCollectorId: null,
   });
-  const read: DwsRead = async (args) => {
-    switch (args.slice(0, 2).join(" ")) {
-      case "auth status": return { corp_id: "fixture", user_id: "reader", authenticated: true, token_valid: true };
-      case "todo +get-my-tasks": return { hasMore: false, todos: Array.from({ length: 21 }, (_, i) => ({ id: `t${i}`, title: `todo ${i}` })) };
-      case "minutes +search": return { complete: true, minutes: Array.from({ length: 12 }, (_, i) => ({ taskUuid: `m${i}`, title: `meeting ${i}` })) };
-      case "minutes get": return { summary: args.includes("m11") ? "会议内容".repeat(1700) + "摘要末尾" : "会议纪要" };
-      case "chat +chat-messages": return { complete: true, messages: Array.from({ length: 31 }, (_, i) =>
-        ({ messageId: `g${i}`, createTime: "2026-12-07T05:59:00Z", text: `群消息 ${i}` })) };
-      default: throw new Error(`Unexpected fixture read: ${args[0]}`);
+  const execCli: GenericCliExec = async (_cmd, args) => {
+    const cmd = args.slice(0, 2).join(" ");
+    let data: unknown;
+    if (cmd === "profile list") {
+      data = { profiles: [{ profile: "fixture:reader", corpName: "Fixture", isOrgCurrent: true }] };
+    } else if (cmd === "auth status") {
+      data = { corp_id: "fixture", user_id: "reader", authenticated: true, token_valid: true };
+    } else if (cmd === "todo +get-my-tasks") {
+      data = { hasMore: false, todos: Array.from({ length: 21 }, (_, i) => ({ id: `t${i}`, title: `todo ${i}`, description: `desc-t${i}` })) };
+    } else if (cmd === "minutes +search") {
+      const scope = args[args.indexOf("--scope") + 1];
+      data = {
+        complete: true,
+        minutes: scope === "mine" ? Array.from({ length: 12 }, (_, i) => ({ taskUuid: `m${i}`, title: `meeting ${i}` })) : [],
+      };
+    } else if (cmd === "minutes get") {
+      data = { summary: args.includes("m11") ? "会议内容".repeat(1700) + "摘要末尾" : "会议纪要" };
+    } else if (cmd === "chat +chat-messages") {
+      data = {
+        complete: true,
+        messages: Array.from({ length: 31 }, (_, i) => ({
+          messageId: `g${i}`,
+          createTime: "2026-12-07T05:59:00Z",
+          text: `群消息 g${i}`,
+        })),
+      };
+    } else {
+      throw new Error(`Unexpected fixture read: ${args.join(" ")}`);
     }
+    return { stdout: JSON.stringify({ success: true, data }), stderr: "" };
   };
-  const poll = () => collectDingtalkSense({ kernel, source, binding: { profile: "fixture:reader", groupId: "group" }, read });
+  const poll = () => collectDeclarativeCliPluginSense({ kernel, source, plugin, execCli });
   const items = await poll();
-  assert.equal(kernel.getIngestCursor("ext:cli:fixture"), null);
   assert.ok(items.every((item) => item.excerpt.length <= 16_500));
   const text = items.map((item) => item.excerpt).join("\n");
-  for (let i = 0; i < 31; i++) assert.ok(text.includes(`"id":"g${i}"`));
-  for (let i = 0; i < 21; i++) assert.ok(text.includes(`"id":"t${i}"`));
-  assert.equal(new Set(items.map((item) => item.metadata?.minuteId).filter(Boolean)).size, 12);
+  for (let i = 0; i < 31; i++) assert.ok(text.includes(`群消息 g${i}`));
+  for (let i = 0; i < 21; i++) assert.ok(text.includes(`desc-t${i}`));
+  assert.equal(new Set(items.filter((item) => item.metadata?.senseId === "minutes_mine").map((item) => item.metadata?.itemId)).size, 12);
   assert.ok(text.includes("摘要末尾"));
   const concurrent = await poll();
   const result = await ingest(items);
   assert.equal(result.stage0DeltaCount, items.length);
-  assert.ok(kernel.getIngestCursor("ext:cli:fixture")?.cursorValue);
   assert.equal((await ingest(concurrent)).stage1DistillRuns, 0);
   assert.deepEqual(await poll(), []);
 });
 
 
-test("enabled DingTalk source resolves one verified profile, rejects ambiguous accounts, and preserves its binding", async (t) => {
+test("enabled declarative CLI source resolves one verified profile, rejects ambiguous accounts, and preserves its binding", async (t) => {
   if (process.platform === "win32") { t.skip("Local executable fixture requires a POSIX interpreter"); return; }
   const { root, configStore, collect, ingest, kernel } = await openSourceFixture(t);
   const profilesFile = join(root, "profiles.json");
   const historyFile = join(root, "calls.jsonl");
-  const cli = join(root, "DwsFixture.cjs");
+  const cli = join(root, "CliFixture.cjs");
   const pluginDir = join(root, "bundled", "connector");
   await mkdir(pluginDir, { recursive: true });
   await writeFile(cli, [
@@ -73,18 +101,25 @@ test("enabled DingTalk source resolves one verified profile, rejects ambiguous a
     'const args = process.argv.slice(2);',
     `fs.appendFileSync(${JSON.stringify(historyFile)}, JSON.stringify(args) + "\\n");`,
     'const cmd = args.slice(0, 2).join(" ");',
-    'const selected = args[args.indexOf("--profile") + 1];',
+    'const pIdx = args.indexOf("--profile");',
+    'const selected = pIdx >= 0 ? args[pIdx + 1] : "";',
     'const [corp_id, user_id] = selected.split(":");',
     'const data = cmd === "profile list" ? { profiles: profiles.map(profile => ({profile})) }',
     '  : cmd === "auth status" ? {corp_id, user_id, authenticated: profiles.includes(selected), token_valid: true}',
-    '  : cmd === "todo +get-my-tasks" ? {hasMore:false, todos:[{id:"one", title:selected}]}',
+    '  : cmd === "todo +get-my-tasks" ? {hasMore:false, todos:[{id:"one", title:selected, description:"profile-item-" + selected}]}',
     '  : cmd === "minutes +search" ? {complete:true, minutes:[]} : null;',
     'if (!data) throw Error(cmd);',
     'process.stdout.write(JSON.stringify({success:true, data}));',
   ].join("\n"), { mode: 0o700 });
-  const pluginId = "veloom.connector.dingtalk";
+  const templateManifest = JSON.parse(await readFile("plugins/templates/dingtalk/plugin.json", "utf8")) as PluginManifest;
+  const pluginId = "fixture.connector.declarative";
   await writeFile(join(pluginDir, "plugin.json"), JSON.stringify({
-    id: pluginId, name: "Fixture", defaultEnabled: true, version: "1", cli: { command: cli }, settings: { cliCommand: cli },
+    ...templateManifest,
+    id: pluginId,
+    name: "Fixture",
+    defaultEnabled: true,
+    cli: { ...templateManifest.cli, command: cli },
+    settings: { cliCommand: cli },
   }));
   upsertExternalSource(kernel, {
     sourceId: "cli:profile-test", pluginId, displayName: "Fixture", sourceType: "cli",

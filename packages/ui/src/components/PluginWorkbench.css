@@ -13,6 +13,7 @@
 .vl-plugin-confirm { max-width: 400px; }
 .vl-plugins-workbench .vl-mp-scroll-sentinel { min-height: 40px; }
 .vl-plugins-workbench .vl-detail-config-actions { flex-wrap: wrap; }
+.vl-plugins-workbench .vl-field-hint { font-size: 12px; color: var(--vl-muted); line-height: 1.45; }
 .vl-plugins-workbench :focus-visible, .vl-plugins-sidebar :focus-visible { outline: 2px solid var(--vl-accent-blue); outline-offset: 2px; }
 .vl-plugins-workbench .vl-capsule-search input:focus-visible { outline: none; }
 @container (max-width: 740px) {

@@ -22,7 +22,6 @@ import {
 import {
   BUILTIN_CALENDAR_PLUGIN_ID,
   BUILTIN_MAIL_PLUGIN_ID,
-  type DingTalkConnectorStatus,
   type LoomProfile,
   type MarketplacePluginItem,
   type PluginAuthProbeResult,
@@ -60,10 +59,6 @@ export interface PluginsWorkbenchDetailProps {
   project: ProjectRecord | null;
   providers: ProviderInfo[];
   latestViewRef: React.RefObject<PluginsNavView>;
-  dingtalkStatus: DingTalkConnectorStatus | null;
-  setDingtalkStatus: React.Dispatch<React.SetStateAction<DingTalkConnectorStatus | null>>;
-  checkingDws: boolean;
-  probeDws: (profile?: string, auto?: boolean, saveSelection?: boolean) => Promise<void>;
   activeLoom?: LoomProfile | null;
   onOpenLoom: () => void;
   onPickLoomDir?: () => Promise<boolean>;
@@ -95,19 +90,15 @@ export function PluginsWorkbenchDetail({
   checkingAuth,
   loggingInKey,
   busyKeys,
-  plugins,
-  project,
-  providers,
+  plugins: _plugins,
+  project: _project,
+  providers: _providers,
   latestViewRef,
-  dingtalkStatus,
-  setDingtalkStatus,
-  checkingDws,
-  probeDws,
   activeLoom,
   onOpenLoom,
   onPickLoomDir,
   onRebuildLoomIndex,
-  onJumpToSchedules,
+  onJumpToSchedules: _onJumpToSchedules,
   onRunPromptInChat,
   onSearchOpenMarket,
   onOpenManualMcp,
@@ -396,7 +387,6 @@ export function PluginsWorkbenchDetail({
                       <span>重新检测状态</span>
                     </button>
                     {(entry.mcpServer ||
-                      entry.manifest?.id === "veloom.connector.dingtalk" ||
                       entry.manifest?.id === BUILTIN_MAIL_PLUGIN_ID ||
                       entry.manifest?.id === BUILTIN_CALENDAR_PLUGIN_ID ||
                       entry.manifest?.cli) && (
@@ -520,7 +510,7 @@ export function PluginsWorkbenchDetail({
           </section>
         )}
 
-        {/* Inline Configuration Panel (MCP / DingTalk / Local CLI) */}
+        {/* Inline Configuration Panel (MCP / Mail / Calendar / Generic CLI) */}
         {isInstalled && entry && (
           <PluginsWorkbenchDetailConfig
             open={
@@ -529,21 +519,17 @@ export function PluginsWorkbenchDetail({
               entry.manifest?.id === BUILTIN_CALENDAR_PLUGIN_ID
             }
             entry={entry}
-            plugins={plugins}
-            project={project}
-            providers={providers}
+            authProbe={activeProbe}
+            checkingAuth={checkingAuth.has(entry.key)}
             busyKeys={busyKeys}
             latestViewRef={latestViewRef}
-            dingtalkStatus={dingtalkStatus}
-            setDingtalkStatus={setDingtalkStatus}
-            checkingDws={checkingDws}
-            probeDws={probeDws}
+            onRunAuthProbe={() => void onRunAuthProbe(entry)}
+            onOpenLoom={onOpenLoom}
             invalidateAuth={invalidateAuth}
             recheckWithSavedConfig={recheckWithSavedConfig}
             runAction={runAction}
             showNotice={showNotice}
             onReloadExtensions={onReloadExtensions}
-            onJumpToSchedules={onJumpToSchedules}
           />
         )}
 

@@ -12,6 +12,7 @@ import type {
   PluginDispatchActionSpec,
   PluginManifest,
   PluginSenseSourceSpec,
+  PluginSettingFieldSpec,
   SkillInfo,
 } from "../../shared/src/Types.js";
 import {
@@ -218,11 +219,24 @@ export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets =
   await migrateLegacyEnabledDingtalkIfNeeded(ctx, state, userPluginsDir);
   const bundledFiles = await findPluginJsonFiles(ctx.bundledPluginsDir, 3, BUNDLED_SKIP_DIRS);
   const userFiles = await findPluginJsonFiles(userPluginsDir);
+  const templateFiles = await findPluginJsonFiles(join(ctx.bundledPluginsDir, "templates"), 2);
+  const templateById = new Map<string, RawPluginJson>();
+  await Promise.all(
+    templateFiles.map(async (tplPath) => {
+      try {
+        const parsed = JSON.parse(await readFile(tplPath, "utf8")) as RawPluginJson;
+        if (parsed?.id) templateById.set(parsed.id, parsed);
+      } catch {
+        // ignore invalid template manifest
+      }
+    })
+  );
 
   const loadOne = async (filePath: string, bundled: boolean): Promise<PluginManifest | null> => {
     try {
       const raw = JSON.parse(await readFile(filePath, "utf8")) as RawPluginJson;
       if (!raw.id || !raw.name) return null;
+      const tpl = !bundled ? templateById.get(raw.id) : undefined;
       const enabled = state.enabled[raw.id] ?? Boolean(raw.defaultEnabled);
       const mergedSettings = { ...(raw.settings ?? {}), ...(state.settings[raw.id] ?? {}) };
       if (!Object.hasOwn(state.settings[raw.id] ?? {}, "marketplaceDirectory")) delete mergedSettings.marketplaceDirectory;
@@ -231,6 +245,11 @@ export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets =
       const scannedSkills = !isLocalCliManifest(raw)
         ? discovered
         : discovered.filter((skill) => raw.skills?.includes(relative(pluginDir, dirname(skill.path)).split(sep).join("/")));
+      const effectiveAuthProbe = raw.cli?.authProbe ?? tpl?.cli?.authProbe;
+      const validAuthProbe =
+        effectiveAuthProbe && Array.isArray(effectiveAuthProbe.statusArgs) && effectiveAuthProbe.statusArgs.length > 0
+          ? effectiveAuthProbe
+          : undefined;
       const cliConfig: PluginCliConfig | undefined = raw.cli?.command
         ? {
             command: mergedSettings.cliCommand?.trim() || raw.cli.command.trim(),
@@ -240,9 +259,10 @@ export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets =
             hint: typeof raw.cli.hint === "string" ? raw.cli.hint : undefined,
             installCommand: typeof raw.cli.installCommand === "string" ? raw.cli.installCommand : undefined,
             loginCommand: typeof raw.cli.loginCommand === "string" ? raw.cli.loginCommand : undefined,
+            authProbe: validAuthProbe,
           }
         : mergedSettings.cliCommand?.trim()
-          ? { command: mergedSettings.cliCommand.trim() }
+          ? { command: mergedSettings.cliCommand.trim(), authProbe: validAuthProbe }
           : undefined;
       const baseManifest: PluginManifest = {
         id: raw.id,
@@ -262,20 +282,29 @@ export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets =
       if (baseManifest.skillsCount > 0 || scannedSkills.length > 0) capabilities.push("skill");
       if (parsedMcp.length > 0 || raw.id === "veloom.context-loom") capabilities.push("mcp");
       if (cliConfig) capabilities.push("cli");
-      const dispatchActions: PluginDispatchActionSpec[] | undefined = Array.isArray(raw.dispatchActions)
-        ? raw.dispatchActions.filter(
+      const rawDispatch = raw.dispatchActions ?? tpl?.dispatchActions;
+      const dispatchActions: PluginDispatchActionSpec[] | undefined = Array.isArray(rawDispatch)
+        ? rawDispatch.filter(
             (a): a is PluginDispatchActionSpec =>
               Boolean(a && typeof a.actionName === "string" && Array.isArray(a.argsTemplate) && typeof a.receiptPath === "string")
           )
         : undefined;
-      const senseSources: PluginSenseSourceSpec[] | undefined = Array.isArray(raw.senseSources)
-        ? raw.senseSources.filter(
+      const rawSense = raw.senseSources ?? tpl?.senseSources;
+      const senseSources: PluginSenseSourceSpec[] | undefined = Array.isArray(rawSense)
+        ? rawSense.filter(
             (s): s is PluginSenseSourceSpec =>
               Boolean(s && typeof s.senseId === "string" && typeof s.label === "string" && Array.isArray(s.argsTemplate) && s.argsTemplate.length > 0)
           )
         : undefined;
+      const rawSchema = raw.settingsSchema ?? tpl?.settingsSchema;
+      const settingsSchema: PluginSettingFieldSpec[] | undefined = Array.isArray(rawSchema)
+        ? rawSchema.filter(
+            (f): f is PluginSettingFieldSpec => Boolean(f && typeof f.key === "string" && typeof f.label === "string")
+          )
+        : undefined;
       return {
         ...baseManifest,
+        settingsSchema,
         mcpServersCount: parsedMcp.length,
         capabilities,
         cli: cliConfig,

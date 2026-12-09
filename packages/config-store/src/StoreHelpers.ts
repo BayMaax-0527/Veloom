@@ -9,6 +9,7 @@ import type {
   PluginCliConfig,
   PluginDispatchActionSpec,
   PluginSenseSourceSpec,
+  PluginSettingFieldSpec,
 } from "../../shared/src/Types.js";
 
 export interface PersistedMcpFile {
@@ -51,6 +52,7 @@ export interface RawPluginJson {
   category?: "memory" | "connector" | "workspace" | "external";
   defaultEnabled?: boolean;
   settings?: Record<string, string>;
+  settingsSchema?: PluginSettingFieldSpec[];
   cli?: PluginCliConfig;
   dispatchActions?: PluginDispatchActionSpec[];
   senseSources?: PluginSenseSourceSpec[];

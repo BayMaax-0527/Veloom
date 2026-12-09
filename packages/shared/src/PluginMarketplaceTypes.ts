@@ -170,12 +170,14 @@ export interface PluginAuthProbeResult {
   authUrl?: string;
   canOpenLoginWindow?: boolean;
   missingConfigKeys?: string[];
+  profiles?: Array<{ id: string; label: string }>;
+  activeProfile?: string | null;
 }
 
 export interface PluginAuthWindowOpenInput {
   pluginKey: string;
   title: string;
-  targetKind: "mcp_oauth" | "dingtalk" | "codex_plugin" | "agy_plugin" | "web_url";
+  targetKind: "mcp_oauth" | "cli" | "codex_plugin" | "agy_plugin" | "web_url";
   mcpServerId?: string;
   mcpUrl?: string;
   authUrl?: string;
@@ -184,12 +186,42 @@ export interface PluginAuthWindowOpenInput {
   openExternal?: boolean;
 }
 
+/**
+ * Declarative CLI authentication & account-profile probe declared in `plugin.json`.
+ * Replaces any vendor-specific probe code so every CLI plugin uses one unified auth lifecycle.
+ */
+export interface PluginCliAuthProbeSpec {
+  /** Argv to query auth status (supports {{setting.<key>}} and {{profile}}). */
+  statusArgs: string[];
+  /** Dot-path in JSON stdout that must be truthy when authenticated (e.g. "data.authenticated"). */
+  authenticatedPath?: string;
+  /** Optional argv to list selectable profiles/workspaces. */
+  profileListArgs?: string[];
+  profileItemsPath?: string;
+  profileIdPath?: string;
+  profileLabelPaths?: string[];
+  profileCurrentPath?: string;
+  /** Setting key that stores the selected profile (e.g. "defaultProfile"). */
+  profileSettingKey?: string;
+  /** Optional web login URL when CLI login requires browser auth. */
+  loginUrl?: string;
+}
+
+export interface PluginSettingFieldSpec {
+  key: string;
+  label: string;
+  placeholder?: string;
+  description?: string;
+  kind?: "text" | "profile_select";
+}
+
 export interface PluginCliConfig {
   command: string;
   versionArgs?: string[];
   hint?: string;
   installCommand?: string;
   loginCommand?: string;
+  authProbe?: PluginCliAuthProbeSpec;
 }
 
 export interface CliProbeResult {
@@ -251,9 +283,13 @@ export interface PluginSenseSourceSpec {
   titlePath?: string;
   textPath?: string;
   threadPath?: string;
-  /** Optional pagination token path & page cap (default 5). */
+  /** Optional pagination token path, numbered page flag (e.g. "--page"), and page cap (default 5). */
   nextCursorPath?: string;
+  numberedPageArg?: string;
   maxPages?: number;
+  /** Optional detail fetch template run per unseen item ({{itemId}}, {{setting.*}}) to enrich summary/body. */
+  detailArgsTemplate?: string[];
+  detailTextPath?: string;
 }
 
 export interface PluginManifest {
@@ -266,6 +302,7 @@ export interface PluginManifest {
   category: "memory" | "connector" | "workspace" | "external";
   path: string;
   settings?: Record<string, string>;
+  settingsSchema?: PluginSettingFieldSpec[];
   skillsCount: number;
   mcpServersCount: number;
   capabilities?: PluginCapability[];
@@ -276,15 +313,4 @@ export interface PluginManifest {
   skills?: SkillInfo[];
   mcpServers?: McpServerConfig[];
   removable?: boolean;
-}
-
-export interface DingTalkConnectorStatus {
-  installed: boolean;
-  cliPath: string | null;
-  version: string | null;
-  skillsCount: number;
-  ready: boolean;
-  profile: string | null;
-  profiles: Array<{ id: string; label: string }>;
-  error?: string;
 }

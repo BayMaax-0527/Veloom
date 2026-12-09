@@ -220,11 +220,13 @@ export async function probeInstalledPluginAuth(
     });
   }
   if (entry.manifest?.cli) {
+    const profileKey = entry.manifest.cli.authProbe?.profileSettingKey;
     return window.veloom.extensions.probePluginAuth({
       pluginKey: entry.key,
       targetKind: "cli",
       cliCommand: entry.manifest.cli.command,
       cliVersionArgs: entry.manifest.cli.versionArgs,
+      cliProfile: profileKey ? entry.manifest.settings?.[profileKey] : undefined,
     });
   }
   return { pluginKey: entry.key, state: "ready", detail: "已就绪" };

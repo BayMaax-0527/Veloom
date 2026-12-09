@@ -14,7 +14,7 @@ interface Dependencies {
   fetchImpl: typeof fetch;
   saveMcpToken: (id: string, grant: McpOAuthGrant, binding: McpAuthBinding) => Promise<void>;
   probeAuth: (input: {
-    pluginKey: string; targetKind: "mcp_oauth" | "dingtalk" | "codex_plugin" | "agy_plugin" | "cli";
+    pluginKey: string; targetKind: "mcp_oauth" | "codex_plugin" | "agy_plugin" | "cli";
     mcpServerId?: string; mcpUrl?: string; cliCommand?: string; cliProfile?: string;
   }) => Promise<PluginAuthProbeResult>;
   onAuthChanged: (result: PluginAuthProbeResult) => void;
@@ -178,7 +178,7 @@ export class PluginAuthWindowManager {
         }
         try { return await this.remote(input, binding, flow); } finally { this.end(flow); }
       }
-      const url = input.authUrl || ({ codex_plugin: "https://chatgpt.com/", dingtalk: "https://open.dingtalk.com/",
+      const url = input.authUrl || ({ codex_plugin: "https://chatgpt.com/", cli: "",
         agy_plugin: "https://accounts.google.com/", web_url: "" } as const)[input.targetKind];
       if (!url) throw new Error("该插件未提供登录地址");
       let pending: Promise<PluginAuthProbeResult> | undefined;

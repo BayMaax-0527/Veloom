@@ -31,7 +31,6 @@ import type {
 import type {
   CliPluginCreateInput,
   CliProbeResult,
-  DingTalkConnectorStatus,
   MarketplaceCatalogResponse,
   MarketplacePluginItem,
   MarketplaceSourceConfig,
@@ -285,7 +284,6 @@ export interface VeloomApi {
     revealExtensionPath: (targetPath: string) => Promise<{ ok: boolean }>;
     listSkills: (projectPath?: string) => Promise<SkillInfo[]>;
     importSkillFolder: () => Promise<{ ok: boolean; skills?: SkillInfo[]; error?: string }>;
-    probeDingtalk: (profile?: string, auto?: boolean) => Promise<DingTalkConnectorStatus>;
     listMarketplace: (opts?: { forceRefresh?: boolean; query?: string }) => Promise<MarketplaceCatalogResponse>;
     loadMoreMarketplace: (input: {
       sourceId: string;
@@ -327,7 +325,7 @@ export interface VeloomApi {
     }) => Promise<{ ok: boolean; error?: string }>;
     probePluginAuth: (input: {
       pluginKey: string;
-      targetKind: "mcp_oauth" | "dingtalk" | "codex_plugin" | "agy_plugin" | "cli";
+      targetKind: "mcp_oauth" | "codex_plugin" | "agy_plugin" | "cli";
       mcpServerId?: string;
       mcpUrl?: string;
       cliCommand?: string;

@@ -19,18 +19,17 @@ import type {
 } from "../../../packages/shared/src/Types.js";
 import { testMailConnection } from "./MailClient.js";
 import { tencentLocationEndpoint } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+import { probeDeclarativeCliAuth } from "./DeclarativeCliSense.js";
 import { installManagedConnectorCli, withTerminalLoginCommand } from "./ManagedConnectorCli.js";
 import { isDiscoveredHostSkillPath } from "./PluginMarketplaceCodex.js";
 import {
   buildCliSpawnEnv,
   closeAllLiveSessions,
-  dingtalkPlugin,
   electronFetch,
   engineSpawnEnv,
   execFileAsync,
   getLoomPluginState,
   type MainRuntime,
-  probeDingtalkConnector,
   probeLocalCliCommand,
   revokeExtensionConnections,
   sendEvent,
@@ -219,10 +218,6 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
-  ipcMain.handle("veloom:ext:probeDingtalk", (_e, profile?: string, auto?: boolean) =>
-    probeDingtalkConnector(rt, profile, auto)
-  );
-
   async function officialPluginCli(id: "codex" | "antigravity") {
     const cliPath = rt.cachedPreferences.cliOverrides[id]?.cliPath?.trim() || null;
     const env = await engineSpawnEnv(rt, { id, cliPath });
@@ -232,7 +227,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
 
   async function probePluginAuthState(input: {
     pluginKey: string;
-    targetKind: "mcp_oauth" | "dingtalk" | "codex_plugin" | "agy_plugin" | "cli";
+    targetKind: "mcp_oauth" | "codex_plugin" | "agy_plugin" | "cli";
     mcpServerId?: string;
     mcpUrl?: string;
     cliCommand?: string;
@@ -284,33 +279,6 @@ export function registerPluginsIpc(rt: MainRuntime): void {
           };
     }
 
-    if (input.targetKind === "dingtalk") {
-      const plugin = await dingtalkPlugin(rt);
-      if (!plugin?.enabled) return { pluginKey: input.pluginKey, state: "disabled", detail: "钉钉连接器已停用" };
-      const status = await probeDingtalkConnector(rt, input.cliProfile, false);
-      if (!status.installed) {
-        return {
-          pluginKey: input.pluginKey,
-          state: "needs_config",
-          detail: "本机未找到 dws 命令，请先安装钉钉官方 CLI 并在下方配置路径",
-        };
-      }
-      if (!status.ready) {
-        return {
-          pluginKey: input.pluginKey,
-          state: "needs_login",
-          detail: status.error || "dws 尚未登录，请在终端执行 dws login 或通过登录页完成授权",
-          canOpenLoginWindow: true,
-        };
-      }
-      return {
-        pluginKey: input.pluginKey,
-        state: "ready",
-        accountLabel: status.profile || "默认组织",
-        detail: `已登录钉钉 CLI${status.version ? ` (${status.version})` : ""}`,
-      };
-    }
-
     if (input.targetKind === "codex_plugin" || input.targetKind === "agy_plugin") {
       const codex = input.targetKind === "codex_plugin";
       const cli = await officialPluginCli(codex ? "codex" : "antigravity");
@@ -350,17 +318,47 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     const loginCommand = withTerminalLoginCommand(plugin, rt.dataDir).cli?.loginCommand;
     const loginTip = loginCommand ? ` · 如需登录授权请在终端运行：${loginCommand}` : "";
     const installTip = plugin.cli.installCommand ? `，请在终端执行：${plugin.cli.installCommand}` : "";
-    return probed.installed
-      ? {
+    if (!probed.installed) {
+      return {
+        pluginKey: input.pluginKey,
+        state: "needs_config",
+        detail: `${probed.error || `本机未找到 ${cmd} 命令`}${installTip}`,
+      };
+    }
+    if (plugin.cli.authProbe) {
+      const auth = await probeDeclarativeCliAuth({
+        command: probed.cliPath ?? cmd,
+        spec: plugin.cli.authProbe,
+        settings: plugin.settings,
+        requestedProfile: input.cliProfile,
+      });
+      if (!auth.authenticated) {
+        return {
           pluginKey: input.pluginKey,
-          state: "ready",
-          detail: `${probed.cliPath ?? cmd}${probed.version ? ` (${probed.version})` : ""}${loginTip}`,
-        }
-      : {
-          pluginKey: input.pluginKey,
-          state: "needs_config",
-          detail: `${probed.error || `本机未找到 ${cmd} 命令`}${installTip}`,
+          state: "needs_login",
+          detail: auth.error || (loginCommand ? `尚未登录，请在终端执行 ${loginCommand}` : "CLI 尚未登录授权"),
+          authUrl: plugin.cli.authProbe.loginUrl,
+          canOpenLoginWindow: Boolean(plugin.cli.authProbe.loginUrl),
+          profiles: auth.profiles,
+          activeProfile: auth.activeProfile,
         };
+      }
+      const matchedLabel =
+        auth.profiles.find((p) => p.id === auth.activeProfile)?.label || auth.activeProfile || "默认账号";
+      return {
+        pluginKey: input.pluginKey,
+        state: "ready",
+        accountLabel: matchedLabel,
+        detail: `已登录 ${probed.cliPath ?? cmd}${probed.version ? ` (${probed.version})` : ""}`,
+        profiles: auth.profiles,
+        activeProfile: auth.activeProfile,
+      };
+    }
+    return {
+      pluginKey: input.pluginKey,
+      state: "ready",
+      detail: `${probed.cliPath ?? cmd}${probed.version ? ` (${probed.version})` : ""}${loginTip}`,
+    };
   }
 
   rt.pluginAuthManager = new PluginAuthWindowManager({
@@ -558,20 +556,17 @@ export function registerPluginsIpc(rt: MainRuntime): void {
         if (installed.created) await closeAllLiveSessions(rt);
         const searchDirs = rt.cliAgentInstaller.getSearchDirs();
         let cliInstallError: string | undefined;
-        if (spec.pluginId !== "veloom.connector.dingtalk") {
+        if (spec.npmPackage) {
           const initialProbe = await probeLocalCliCommand(spec.command, spec.versionArgs, searchDirs);
-          if (!initialProbe.installed && spec.npmPackage) {
+          if (!initialProbe.installed) {
             const npmRes = await installManagedNpmCliPackage(spec.npmPackage);
             if (!npmRes.ok) cliInstallError = npmRes.error;
           }
         }
         const pluginKey = `veloom:${installed.installedPluginId}`;
-        const authProbe =
-          spec.pluginId === "veloom.connector.dingtalk"
-            ? await probePluginAuthState({ pluginKey, targetKind: "dingtalk" })
-                .catch((error): PluginAuthProbeResult => ({ pluginKey, state: "needs_config", detail: String(error) }))
-            : await probePluginAuthState({ pluginKey, targetKind: "cli" })
-                .catch((error): PluginAuthProbeResult => ({ pluginKey, state: "needs_config", detail: String(error) }));
+        const authProbe = await probePluginAuthState({ pluginKey, targetKind: "cli" }).catch(
+          (error): PluginAuthProbeResult => ({ pluginKey, state: "needs_config", detail: String(error) })
+        );
         if (cliInstallError && authProbe.state === "needs_config") {
           authProbe.detail = `${authProbe.detail ?? `本机未找到 ${spec.command}`}（自动安装失败：${cliInstallError}）`;
         }
@@ -652,7 +647,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       _e,
       input: {
         pluginKey: string;
-        targetKind: "mcp_oauth" | "dingtalk" | "codex_plugin" | "agy_plugin" | "cli";
+        targetKind: "mcp_oauth" | "codex_plugin" | "agy_plugin" | "cli";
         mcpServerId?: string;
         mcpUrl?: string;
         cliCommand?: string;

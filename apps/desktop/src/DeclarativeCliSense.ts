@@ -12,6 +12,7 @@ import type {
   LoomExternalSourceConfig,
   LoomSenseDeltaItem,
   LoomSourceCheckpoint,
+  PluginCliAuthProbeSpec,
   PluginManifest,
   PluginSenseSourceSpec,
 } from "../../../packages/shared/src/Types.js";
@@ -45,111 +46,258 @@ function getByDotPath(obj: unknown, dotPath?: string): unknown {
   return cur;
 }
 
+function unwrapStandardEnvelope(parsed: unknown): { payload: unknown; metaNextToken: string } {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { payload: parsed, metaNextToken: "" };
+  }
+  const rec = parsed as Record<string, unknown>;
+  if (rec.success === false || rec.ok === false || (rec.outcome && rec.outcome !== "success")) {
+    throw new Error(typeof rec.error === "string" && rec.error ? rec.error : "CLI 返回失败或结果不完整");
+  }
+  const metaNext = getByDotPath(rec, "meta.pagination.next_token");
+  const metaNextToken = typeof metaNext === "string" && metaNext.trim() ? metaNext.trim() : "";
+  return { payload: rec.data ?? rec.result ?? rec, metaNextToken };
+}
+
+function sanitizeSignedUrls(text: string): string {
+  return text.replace(
+    /https?:\/\/[^\s<>"\]]+(?:[?&](?:x-(?:oss|amz)-[^=]+|signature|access_token)=[^\s<>"\]]*)/gi,
+    "[签名链接已省略]"
+  );
+}
+
 function pickFirstString(obj: Record<string, unknown>, paths: Array<string | undefined>): string {
-  for (const p of paths) {
-    if (!p) continue;
-    const val = p.includes(".") ? getByDotPath(obj, p) : obj[p];
-    if (typeof val === "string" && val.trim()) return val.trim();
-    if (typeof val === "number" && Number.isFinite(val)) return String(val);
+  for (const rawPath of paths) {
+    if (!rawPath) continue;
+    for (const p of rawPath.split("|").map((s) => s.trim()).filter(Boolean)) {
+      const val = p.includes(".") ? getByDotPath(obj, p) : obj[p];
+      if (typeof val === "string" && val.trim()) return val.trim();
+      if (typeof val === "number" && Number.isFinite(val)) return String(val);
+    }
   }
   return "";
 }
 
-function sanitizeSettingValue(raw: string): string {
-  // Block NUL/control bytes; execFile passes argv directly without shell interpolation.
+function sanitizeArgValue(raw: string): string {
   return raw.replace(/[\0\r\n]+/g, "").trim();
 }
 
 /**
  * Safely materialize declarative `argsTemplate` without shell interpolation.
- * Automatically drops optional `--cursor {{cursor}}` flag pairs when `cursor` is empty on page 1.
+ * Automatically drops optional flag+value pairs (like `--cursor {{cursor}}` or `--profile {{setting.defaultProfile}}`)
+ * whenever their template variable resolves to empty.
  */
 export function buildDeclarativeSenseArgv(
   template: string[],
   vars: {
-    fromIso: string;
-    untilIso: string;
-    cursor: string;
-    settings: Record<string, string>;
+    fromIso?: string;
+    untilIso?: string;
+    cursor?: string;
+    page?: number;
+    itemId?: string;
+    profile?: string;
+    settings?: Record<string, string>;
   }
 ): string[] {
+  const settings = vars.settings ?? {};
   const out: string[] = [];
   for (let i = 0; i < template.length; i++) {
     const raw = template[i]!;
-    if (raw === "{{cursor}}") {
-      if (!vars.cursor) {
+    const resolveVar = (key: string): string => {
+      if (key === "fromIso") return vars.fromIso ?? "";
+      if (key === "untilIso") return vars.untilIso ?? "";
+      if (key === "cursor") return vars.cursor ?? "";
+      if (key === "page") return vars.page != null ? String(vars.page) : "";
+      if (key === "itemId") return vars.itemId ?? "";
+      if (key === "profile") return sanitizeArgValue(vars.profile ?? "");
+      if (key.startsWith("setting.")) {
+        const sk = key.slice("setting.".length);
+        return sanitizeArgValue(settings[sk] ?? "");
+      }
+      return "";
+    };
+    const pureMatch = raw.match(/^\{\{([^}]+)\}\}$/);
+    if (pureMatch) {
+      const val = resolveVar(pureMatch[1]!.trim());
+      if (!val) {
         if (out.length > 0 && out[out.length - 1]!.startsWith("-")) out.pop();
         continue;
       }
-      out.push(vars.cursor);
+      out.push(val);
       continue;
     }
-    if (raw.includes("{{cursor}}") && !vars.cursor) {
-      continue;
-    }
-    const expanded = raw.replace(/\{\{([^}]+)\}\}/g, (_m, keyRaw: string) => {
-      const key = keyRaw.trim();
-      if (key === "fromIso") return vars.fromIso;
-      if (key === "untilIso") return vars.untilIso;
-      if (key === "cursor") return vars.cursor;
-      if (key.startsWith("setting.")) {
-        const sk = key.slice("setting.".length);
-        return sanitizeSettingValue(vars.settings[sk] ?? "");
-      }
-      return "";
-    });
-    if (!expanded && raw.startsWith("{{") && raw.endsWith("}}")) {
-      if (out.length > 0 && out[out.length - 1]!.startsWith("-")) out.pop();
-      continue;
-    }
+    if (raw.includes("{{cursor}}") && !vars.cursor) continue;
+    const expanded = raw.replace(/\{\{([^}]+)\}\}/g, (_m, keyRaw: string) => resolveVar(keyRaw.trim()));
     out.push(expanded);
   }
   return out;
 }
 
-function parseDeclarativeOutput(stdout: string, spec: PluginSenseSourceSpec): { items: unknown[]; nextCursor: string } {
+function parseDeclarativeOutput(
+  stdout: string,
+  spec: PluginSenseSourceSpec
+): { items: unknown[]; nextCursor: string; hasMore: boolean } {
   const trimmed = stdout.trim();
-  if (!trimmed) return { items: [], nextCursor: "" };
+  if (!trimmed) return { items: [], nextCursor: "", hasMore: false };
+
+  let rawParsed: unknown;
+  let parsedAsJson = false;
+  try {
+    rawParsed = JSON.parse(trimmed) as unknown;
+    parsedAsJson = true;
+  } catch {
+    parsedAsJson = false;
+  }
+
+  if (parsedAsJson) {
+    const { payload, metaNextToken } = unwrapStandardEnvelope(rawParsed);
+    const nextFromRoot = spec.nextCursorPath ? getByDotPath(rawParsed, spec.nextCursorPath) : undefined;
+    const nextFromPayload = spec.nextCursorPath ? getByDotPath(payload, spec.nextCursorPath) : undefined;
+    const rawNext = nextFromRoot ?? nextFromPayload ?? getByDotPath(payload, "nextPageToken") ?? getByDotPath(payload, "nextToken") ?? metaNextToken;
+    const nextCursor = typeof rawNext === "string" && rawNext.trim() ? rawNext.trim() : "";
+    const hasMore = getByDotPath(payload, "hasMore") === true || getByDotPath(rawParsed, "hasMore") === true;
+
+    if (spec.itemsPath) {
+      const extracted = getByDotPath(rawParsed, spec.itemsPath) ?? getByDotPath(payload, spec.itemsPath);
+      return { items: Array.isArray(extracted) ? extracted : extracted != null ? [extracted] : [], nextCursor, hasMore };
+    }
+    if (Array.isArray(payload)) return { items: payload, nextCursor, hasMore };
+    if (payload && typeof payload === "object") {
+      const rec = payload as Record<string, unknown>;
+      for (const fallbackKey of ["items", "todos", "minutes", "messages", "records", "results", "data"]) {
+        if (Array.isArray(rec[fallbackKey])) return { items: rec[fallbackKey] as unknown[], nextCursor, hasMore };
+      }
+      return { items: [payload], nextCursor, hasMore };
+    }
+    return { items: [payload], nextCursor, hasMore };
+  }
+
+  const lines = trimmed.split("\n").map((l) => l.trim()).filter(Boolean);
+  const jsonLines: unknown[] = [];
+  let allJson = lines.length > 0;
+  for (const line of lines) {
+    try {
+      jsonLines.push(JSON.parse(line));
+    } catch {
+      allJson = false;
+      break;
+    }
+  }
+  if (allJson) return { items: jsonLines, nextCursor: "", hasMore: false };
+  return { items: [{ text: trimmed }], nextCursor: "", hasMore: false };
+}
+
+export interface DeclarativeCliAuthResult {
+  authenticated: boolean;
+  activeProfile: string | null;
+  profiles: Array<{ id: string; label: string }>;
+  error?: string;
+}
+
+/**
+ * Universal declarative CLI auth & account-profile probe driven purely by `plugin.json` `cli.authProbe`.
+ * Works identically for any CLI tool (zero vendor code).
+ */
+export async function probeDeclarativeCliAuth(params: {
+  command: string;
+  spec: PluginCliAuthProbeSpec;
+  settings?: Record<string, string>;
+  requestedProfile?: string;
+  execCli?: GenericCliExec;
+  signal?: AbortSignal;
+}): Promise<DeclarativeCliAuthResult> {
+  const execCli = params.execCli ?? defaultCliExec;
+  const settings = params.settings ?? {};
+  const spec = params.spec;
+  const profiles: Array<{ id: string; label: string }> = [];
+  let activeProfile: string | null =
+    params.requestedProfile?.trim() ||
+    (spec.profileSettingKey ? settings[spec.profileSettingKey]?.trim() || null : null);
+
+  if (spec.profileListArgs && spec.profileListArgs.length > 0) {
+    try {
+      const argv = buildDeclarativeSenseArgv(spec.profileListArgs, { settings });
+      const { stdout } = await execCli(params.command, argv, params.signal);
+      const raw = JSON.parse(stdout.trim()) as unknown;
+      const { payload } = unwrapStandardEnvelope(raw);
+      const list =
+        (spec.profileItemsPath ? getByDotPath(raw, spec.profileItemsPath) ?? getByDotPath(payload, spec.profileItemsPath) : null) ??
+        getByDotPath(payload, "profiles") ??
+        (Array.isArray(payload) ? payload : []);
+      if (Array.isArray(list)) {
+        let currentCandidate: string | null = null;
+        for (const row of list) {
+          if (!row || typeof row !== "object") continue;
+          const rec = row as Record<string, unknown>;
+          const id = pickFirstString(rec, [spec.profileIdPath, "profile", "id", "name"]);
+          if (!id) continue;
+          const labelParts = (spec.profileLabelPaths ?? ["corpName", "userName", "label", "name"])
+            .map((p) => pickFirstString(rec, [p]))
+            .filter(Boolean);
+          profiles.push({ id, label: labelParts.join(" / ") || id });
+          if (spec.profileCurrentPath && getByDotPath(rec, spec.profileCurrentPath) === true) {
+            currentCandidate = id;
+          }
+        }
+        if (activeProfile === "default" && profiles.length > 0 && !profiles.some((p) => p.id === "default")) {
+          activeProfile = null;
+        }
+        if (!activeProfile) {
+          activeProfile = profiles.length === 1 ? profiles[0]!.id : currentCandidate;
+        }
+      }
+    } catch {
+      // Profile listing is best-effort; statusArgs remains authoritative
+    }
+  }
+
+  if (profiles.length > 1 && !activeProfile) {
+    return {
+      authenticated: false,
+      activeProfile: null,
+      profiles,
+      error: "检测到多个组织账号，请先选择要使用的账号",
+    };
+  }
 
   try {
-    const parsed = JSON.parse(trimmed) as unknown;
-    const nextCursorVal = spec.nextCursorPath ? getByDotPath(parsed, spec.nextCursorPath) : undefined;
-    const nextCursor = typeof nextCursorVal === "string" && nextCursorVal.trim() ? nextCursorVal.trim() : "";
-    if (spec.itemsPath) {
-      const extracted = getByDotPath(parsed, spec.itemsPath);
-      return { items: Array.isArray(extracted) ? extracted : extracted != null ? [extracted] : [], nextCursor };
-    }
-    if (Array.isArray(parsed)) return { items: parsed, nextCursor };
-    if (parsed && typeof parsed === "object") {
-      const rec = parsed as Record<string, unknown>;
-      for (const fallbackKey of ["items", "data", "messages", "records", "results"]) {
-        if (Array.isArray(rec[fallbackKey])) return { items: rec[fallbackKey] as unknown[], nextCursor };
-      }
-      return { items: [parsed], nextCursor };
-    }
-    return { items: [parsed], nextCursor };
-  } catch {
-    // Support Universal Subprocess NDJSON Sense Contract (one JSON object per line) or plain text
-    const lines = trimmed.split("\n").map((l) => l.trim()).filter(Boolean);
-    const jsonLines: unknown[] = [];
-    let allJson = lines.length > 0;
-    for (const line of lines) {
-      try {
-        jsonLines.push(JSON.parse(line));
-      } catch {
-        allJson = false;
-        break;
-      }
-    }
-    if (allJson) return { items: jsonLines, nextCursor: "" };
-    return { items: [{ text: trimmed }], nextCursor: "" };
+    const argv = buildDeclarativeSenseArgv(spec.statusArgs, {
+      settings,
+      profile: activeProfile ?? "",
+    });
+    const { stdout } = await execCli(params.command, argv, params.signal);
+    const raw = JSON.parse(stdout.trim()) as unknown;
+    const { payload } = unwrapStandardEnvelope(raw);
+    const authVal = spec.authenticatedPath
+      ? getByDotPath(raw, spec.authenticatedPath) ?? getByDotPath(payload, spec.authenticatedPath)
+      : getByDotPath(payload, "authenticated");
+    const tokenInvalid =
+      payload &&
+      typeof payload === "object" &&
+      (payload as Record<string, unknown>).token_valid === false &&
+      (payload as Record<string, unknown>).refresh_token_valid !== true;
+    const authenticated = Boolean(authVal) && !tokenInvalid;
+    return {
+      authenticated,
+      activeProfile,
+      profiles,
+      error: authenticated ? undefined : "尚未登录或授权已过期",
+    };
+  } catch (err) {
+    return {
+      authenticated: false,
+      activeProfile,
+      profiles,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 }
 
 /**
  * Universal, vendor-neutral runner for `plugin.senseSources` declared in ANY `plugin.json`.
- * Zero vendor TypeScript required in Veloom host code; supports pagination, incremental cursors,
- * unified noise filtering, sender attribution, owner detection, and thread aggregation.
+ * Zero vendor TypeScript required in Veloom host code; supports cursor & numbered pagination,
+ * per-item detail fetches (`detailArgsTemplate`), incremental cursors, unified noise filtering,
+ * sender attribution, owner detection, and thread aggregation.
  */
 export async function collectDeclarativeCliPluginSense(params: {
   kernel: LoomKernel;
@@ -168,9 +316,43 @@ export async function collectDeclarativeCliPluginSense(params: {
   if (!command) return [];
 
   const execCli = params.execCli ?? defaultCliExec;
-  const settings = plugin.settings ?? {};
-  const untilIso = params.nowIso ?? new Date().toISOString();
+  const settings = { ...(plugin.settings ?? {}) };
   const baseKey = `ext:${source.sourceId}`;
+  let activeProfile = "";
+
+  // Optional declarative auth preflight (verifies auth, prevents silent cross-account drift, and resolves active profile)
+  if (plugin.cli.authProbe) {
+    const profileKey = plugin.cli.authProbe.profileSettingKey;
+    const rawExplicit = profileKey ? (settings[profileKey] ?? "").trim() : "";
+    const explicitProfile = rawExplicit === "default" ? "" : rawExplicit;
+    const boundProfileKey = `${baseKey}:bound-profile`;
+    const boundProfile = kernel.getIngestCursor(boundProfileKey)?.cursorValue ?? "";
+    const auth = await probeDeclarativeCliAuth({
+      command,
+      spec: plugin.cli.authProbe,
+      settings,
+      requestedProfile: explicitProfile || boundProfile || undefined,
+      execCli,
+      signal,
+    });
+    if (!auth.authenticated) {
+      throw new Error(auth.error || `${plugin.name} 尚未登录或授权已失效`);
+    }
+    activeProfile = auth.activeProfile ?? explicitProfile ?? "";
+    if (activeProfile && profileKey) {
+      settings[profileKey] = activeProfile;
+    }
+    if (!boundProfile && activeProfile) {
+      const concurrent = kernel.getIngestCursor(boundProfileKey)?.cursorValue;
+      if (concurrent && concurrent !== activeProfile) return [];
+      if (!concurrent) kernel.setIngestCursor(boundProfileKey, activeProfile);
+    }
+  }
+
+  const untilIso = params.nowIso ?? new Date().toISOString();
+  const scopePrefix = activeProfile
+    ? `${baseKey}:account:${encodeURIComponent(activeProfile)}`
+    : baseKey;
   const domainScope: LoomDomainScope = source.domainScope === "personal" ? "personal" : "work";
   const headerTag = `[归属域：${domainScope === "personal" ? "个人" : "工作"}][来源：${source.displayName}]${source.scopeInstruction ? ` [巡检范围：${source.scopeInstruction}]` : ""}`;
 
@@ -178,30 +360,35 @@ export async function collectDeclarativeCliPluginSense(params: {
 
   for (const spec of specs) {
     if (signal?.aborted) break;
-    // Skip cleanly if required plugin settings (e.g. target channel/group) are not configured
     if ((spec.requiredSettings ?? []).some((k) => !(settings[k] ?? "").trim())) {
       continue;
     }
 
-    const specCursorKey = `${baseKey}:sense:${spec.senseId}`;
+    const specCursorKey = `${scopePrefix}:sense:${spec.senseId}`;
     const prevCursor = kernel.getIngestCursor(specCursorKey);
     const fromIso = prevCursor?.cursorValue || new Date(Date.parse(untilIso) - 24 * 60 * 60 * 1000).toISOString();
     const maxPages = Math.max(1, Math.min(spec.maxPages ?? 5, 10));
 
     let pageCursor = "";
     const seenCursors = new Set<string>();
+    const seenItemIds = new Set<string>();
     const specSlices: LoomSenseDeltaItem[] = [];
 
-    for (let page = 0; page < maxPages; page++) {
+    for (let page = 1; page <= maxPages; page++) {
       if (signal?.aborted) break;
       const argv = buildDeclarativeSenseArgv(spec.argsTemplate, {
         fromIso,
         untilIso,
         cursor: pageCursor,
+        page,
+        profile: plugin.cli.authProbe?.profileSettingKey ? settings[plugin.cli.authProbe.profileSettingKey] : undefined,
         settings,
       });
+      if (spec.numberedPageArg && !argv.includes(spec.numberedPageArg)) {
+        argv.push(spec.numberedPageArg, String(page));
+      }
       const { stdout } = await execCli(command, argv, signal);
-      const { items, nextCursor } = parseDeclarativeOutput(stdout, spec);
+      const { items, nextCursor, hasMore } = parseDeclarativeOutput(stdout, spec);
 
       for (const raw of items) {
         const rec: Record<string, unknown> =
@@ -210,15 +397,59 @@ export async function collectDeclarativeCliPluginSense(params: {
             : { text: String(raw ?? "") };
 
         const title = pickFirstString(rec, [spec.titlePath, "title", "subject", "name"]);
-        const text = pickFirstString(rec, [spec.textPath, "text", "content", "summary", "body", "description"]) || JSON.stringify(rec);
-        const actor = pickFirstString(rec, [spec.actorPath, "actor", "senderName", "senderNick", "sender", "author", "from"]);
+        const actor = pickFirstString(rec, [
+          spec.actorPath,
+          "actor",
+          "senderName",
+          "senderNick",
+          "senderDisplayName",
+          "sender",
+          "author",
+          "from",
+        ]);
         const threadKey = pickFirstString(rec, [spec.threadPath, "threadKey", "threadId", "chatId", "groupId", "conversationId"]);
         const rawTime = pickFirstString(rec, [spec.timePath, "eventAt", "createTime", "sentTime", "updatedAt", "createdAt", "time"]);
         const eventAt = rawTime && !Number.isNaN(Date.parse(rawTime)) ? new Date(rawTime).toISOString() : untilIso;
         const itemId =
           pickFirstString(rec, [spec.idPath, "id", "messageId", "taskId", "taskUuid"]) ||
-          sha256Hex(`${spec.senseId}|${actor}|${title}|${text.slice(0, 240)}`).slice(0, 16);
+          sha256Hex(`${spec.senseId}|${actor}|${title}|${JSON.stringify(rec).slice(0, 240)}`).slice(0, 16);
 
+        if (seenItemIds.has(itemId)) continue;
+        seenItemIds.add(itemId);
+
+        let text = pickFirstString(rec, [spec.textPath, "text", "content.text.content", "content.content", "content", "summary", "body", "description"]);
+
+        // Optional per-item detail fetch (e.g. meeting summaries, issue descriptions)
+        if (spec.detailArgsTemplate && spec.detailArgsTemplate.length > 0) {
+          const preKey = `${specCursorKey}:item:${itemId}`;
+          if (!kernel.getIngestCursor(preKey)) {
+            const detailArgv = buildDeclarativeSenseArgv(spec.detailArgsTemplate, {
+              itemId,
+              profile: plugin.cli.authProbe?.profileSettingKey ? settings[plugin.cli.authProbe.profileSettingKey] : undefined,
+              settings,
+            });
+            const detailOut = await execCli(command, detailArgv, signal);
+            try {
+              const parsedDetail = JSON.parse(detailOut.stdout.trim()) as unknown;
+              const { payload } = unwrapStandardEnvelope(parsedDetail);
+              const detailText =
+                typeof payload === "string"
+                  ? payload
+                  : pickFirstString(
+                      (payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {}),
+                      [spec.detailTextPath, "fullSummary", "summary", "content", "body", "text"]
+                    );
+              if (detailText) text = detailText;
+            } catch {
+              if (detailOut.stdout.trim()) text = detailOut.stdout.trim();
+            }
+          } else {
+            continue;
+          }
+        }
+
+        if (!text) text = JSON.stringify(rec);
+        text = sanitizeSignedUrls(text);
         if (isLowSignalNoiseSlice({ title, actorPrincipal: actor, body: text }).noisy) continue;
 
         const itemKey = `${specCursorKey}:item:${itemId}`;
@@ -255,6 +486,7 @@ export async function collectDeclarativeCliPluginSense(params: {
             metadata: {
               pluginId: plugin.id,
               senseId: spec.senseId,
+              itemId,
               domainScope,
               scopeInstruction: source.scopeInstruction,
               contentRevision: itemHash,
@@ -265,9 +497,13 @@ export async function collectDeclarativeCliPluginSense(params: {
         );
       }
 
-      if (!nextCursor || seenCursors.has(nextCursor)) break;
-      seenCursors.add(nextCursor);
-      pageCursor = nextCursor;
+      if (spec.numberedPageArg) {
+        if (!hasMore) break;
+      } else {
+        if (!nextCursor || seenCursors.has(nextCursor)) break;
+        seenCursors.add(nextCursor);
+        pageCursor = nextCursor;
+      }
     }
 
     const aggregated = aggregateThreadedSenseSlices(specSlices);

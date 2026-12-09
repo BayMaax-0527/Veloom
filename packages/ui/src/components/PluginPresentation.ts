@@ -8,7 +8,6 @@ import {
   type PluginAuthState,
   type PluginManifest,
   type ProviderInfo,
-  type ScheduledTaskRecord,
 } from "../../../shared/src/Types.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 
@@ -147,15 +146,6 @@ export function normalizeUnifiedCategory(rawCat: string): string {
   return "其他工具";
 }
 
-export function findDwsSchedule(existing: ScheduledTaskRecord[], projectId: string, profile: string, groupId: string | null, loomId: string) {
-  const projectTasks = existing.filter((task) => task.projectId === projectId);
-  const bound = projectTasks.find((task) =>
-    task.dingtalk?.profile === profile && task.dingtalk.groupId === groupId && task.loom?.id === loomId &&
-    (task.prompt.startsWith("汇总待办、AI 听记摘要和所选群聊") || task.prompt.startsWith("整理本区间内的钉钉待办"))
-  );
-  return bound ?? projectTasks.find((task) => !task.dingtalk && task.prompt.startsWith("使用本机 dws CLI（结合 dingtalk-* 技能）汇总我今天的重点待办"));
-}
-
 export function buildInstalledPluginEntries(params: {
   plugins: PluginManifest[];
   mcpServers: McpServerConfig[];
@@ -177,10 +167,9 @@ export function buildInstalledPluginEntries(params: {
     const key = `veloom:${p.id}`;
     const matchedMarket = catalogByPlugin.get(p.id);
     const probe = authProbes[key] ?? (matchedMarket ? authProbes[matchedMarket.id] : undefined);
-    const isDingtalk = p.id === "veloom.connector.dingtalk";
     const defaultAuthState: PluginAuthState = !p.enabled
       ? "disabled"
-      : probe?.state ?? (isDingtalk || p.cli ? "checking" : "ready");
+      : probe?.state ?? (p.cli ? "checking" : "ready");
     const builtinBrand = BUILTIN_PLUGIN_BRANDING[p.id];
     entries.push({
       key,
@@ -194,7 +183,7 @@ export function buildInstalledPluginEntries(params: {
         matchedMarket?.category ??
         (p.category === "memory" ? "脉络记忆" : p.category === "connector" ? "连接器" : "扩展插件"),
       sourceName: matchedMarket?.sourceName ?? (p.bundled ? "Veloom 内置" : "本地插件"),
-      sourceKind: isDingtalk ? "dingtalk" : "veloom",
+      sourceKind: "veloom",
       engineScope: p.engineScope ?? "all",
       capabilities: p.capabilities?.length ? p.capabilities : ["skill"],
       capabilityLabels:
@@ -209,7 +198,7 @@ export function buildInstalledPluginEntries(params: {
       brandColor:
         matchedMarket?.brandColor ??
         builtinBrand?.brandColor ??
-        (isDingtalk ? "#007FFF" : p.id === "veloom.context-loom" ? "#4F46E5" : undefined),
+        (p.id === "veloom.context-loom" ? "#4F46E5" : undefined),
       logoUrl: matchedMarket?.logoUrl ?? builtinBrand?.logoUrl,
       logoFallbacks: matchedMarket?.logoFallbacks,
       homepageUrl: matchedMarket?.homepageUrl,

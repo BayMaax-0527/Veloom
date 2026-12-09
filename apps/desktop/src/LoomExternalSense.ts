@@ -10,7 +10,6 @@ import {
   type LoomKernel,
 } from "../../../packages/context-loom/src/Index.js";
 import type {
-  DingTalkScheduleSource,
   LoomDomainScope,
   LoomExternalSourceConfig,
   LoomIngestCursor,
@@ -30,33 +29,18 @@ import {
 } from "./AgenticReadOnlySensor.js";
 import { collectCalendarFeedEvents } from "./CalendarSense.js";
 import { collectDeclarativeCliPluginSense } from "./DeclarativeCliSense.js";
-import { collectDingtalk, createDwsReader, findDws, readDwsProfileChoices, verifyDwsProfile, type DwsRead } from "./Dingtalk.js";
 import { fetchRecentInboxMessages } from "./MailClient.js";
-
-export type EnhancedCliCollector = (params: {
-  kernel: LoomKernel;
-  source: LoomExternalSourceConfig;
-  plugin: PluginManifest;
-  signal?: AbortSignal;
-}) => Promise<LoomSenseDeltaItem[]>;
-
-const enhancedCliCollectors = new Map<string, EnhancedCliCollector>();
-
-export function registerEnhancedCliCollector(pluginId: string, collector: EnhancedCliCollector): void {
-  enhancedCliCollectors.set(pluginId, collector);
-}
 
 /**
  * Any enabled CLI plugin that declares standard `senseSources` in `plugin.json`
- * (or has a legacy registered collector) automatically becomes a first-class Loom source —
- * zero vendor TypeScript needed for new CLI plugins!
+ * automatically becomes a first-class Loom source — zero vendor TypeScript in host code!
  */
 export function isLoomCliSource(plugin: PluginManifest): boolean {
   return (
     plugin.enabled &&
     Boolean(plugin.cli) &&
-    ((Array.isArray(plugin.senseSources) && plugin.senseSources.length > 0) ||
-      enhancedCliCollectors.has(plugin.id))
+    Array.isArray(plugin.senseSources) &&
+    plugin.senseSources.length > 0
   );
 }
 
@@ -104,126 +88,6 @@ function changedCheckpoint(
   if (previous?.cursorValue === cursorValue) return null;
   const contentHash = sha256Hex(JSON.stringify([sourceKey, previous?.contentHash ?? previous?.cursorValue, cursorValue]));
   return { sourceKey, cursorValue, contentHash, previousCursorValue: previous?.cursorValue ?? null };
-}
-
-registerEnhancedCliCollector("veloom.connector.dingtalk", async ({ kernel, source, plugin, signal }) => {
-  const cliPath = await findDws(plugin.settings?.cliCommand?.trim() || plugin.cli?.command || "dws");
-  if (!cliPath) return [];
-  const profile = plugin.settings?.defaultProfile?.trim() || "";
-  const groupId = plugin.settings?.defaultGroupId?.trim() || null;
-  return collectDingtalkSense({ kernel, source, binding: { profile, groupId }, read: createDwsReader(cliPath), signal });
-});
-
-export async function collectDingtalkSense({
-  kernel,
-  source,
-  binding,
-  read,
-  signal,
-}: {
-  kernel: LoomKernel;
-  source: LoomExternalSourceConfig;
-  binding: DingTalkScheduleSource;
-  read: DwsRead;
-  signal?: AbortSignal;
-}): Promise<LoomSenseDeltaItem[]> {
-  const { groupId } = binding;
-  const baseKey = `ext:${source.sourceId}`;
-  const profileKey = `${baseKey}:bound-profile`;
-  const boundProfile = kernel.getIngestCursor(profileKey)?.cursorValue;
-  const explicitProfile = binding.profile === "default" ? "" : binding.profile;
-  let profile = explicitProfile || boundProfile;
-  if (!profile) {
-    const choices = await readDwsProfileChoices(read, undefined, signal);
-    if (!choices.profile) throw new Error(choices.profiles.length ? "请选择要绑定的钉钉组织账号" : "请先在 DWS 登录");
-    profile = choices.profile;
-    await verifyDwsProfile(read, profile, signal, true);
-  }
-  const cursorKey = boundProfile && profile !== boundProfile ? `${baseKey}:account:${encodeURIComponent(profile)}` : baseKey;
-  const prevCursor = kernel.getIngestCursor(cursorKey);
-  const until = new Date().toISOString();
-  const from = prevCursor?.cursorValue || new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-  const collected = await collectDingtalk(read, { profile, groupId }, { from, until }, signal);
-  if (!boundProfile) {
-    const concurrentProfile = kernel.getIngestCursor(profileKey)?.cursorValue;
-    if (concurrentProfile && concurrentProfile !== profile) return [];
-    if (!concurrentProfile) kernel.setIngestCursor(profileKey, profile);
-  }
-  if (kernel.getIngestCursor(cursorKey)?.cursorValue !== prevCursor?.cursorValue) return [];
-  const domainScope: LoomDomainScope = source.domainScope === "personal" ? "personal" : "work";
-  const domainTag = `[归属域：${domainScope === "personal" ? "个人" : "工作"}]`;
-  const scope = source.scopeInstruction ? `${domainTag}[巡检范围：${source.scopeInstruction}]\n` : `${domainTag}\n`;
-  const items: LoomSenseDeltaItem[] = [];
-  const base = {
-    sourceKind: "external_plugin" as const,
-    channelId: source.sourceId,
-    eventAt: until,
-    metadata: { pluginId: source.pluginId, scopeInstruction: source.scopeInstruction, domainScope, observedAt: until },
-  };
-
-  function appendRows(kind: string, title: string, rows: Array<{ id?: unknown }>) {
-    const key = `${cursorKey}:${kind}`;
-    const lines: string[] = [];
-    const checkpoints: LoomSourceCheckpoint[] = [];
-    for (const row of rows) {
-      const text = JSON.stringify(row);
-      const checkpoint = changedCheckpoint(kernel, `${key}:${row.id ?? sha256Hex(text)}`, scope + text);
-      if (checkpoint) {
-        lines.push(`- ${text}`);
-        checkpoints.push(checkpoint);
-      }
-    }
-    if (lines.length) {
-      appendUnifiedSenseChunks(
-        items,
-        {
-          ...base,
-          sourceKey: key,
-          sourceLocator: `${source.sourceId}/${kind}`,
-          isolationKey: key,
-          excerpt: `${scope}${title}（${lines.length} 条）：\n${lines.join("\n")}`,
-        },
-        checkpoints,
-        { kernel }
-      );
-    }
-  }
-
-  appendRows("todos", "未完成待办", collected.pendingTodos);
-  for (const minute of collected.minuteSummaries) {
-    const key = `${cursorKey}:minute:${minute.id}`;
-    const excerpt = `${scope}会议听记《${minute.title}》（${minute.id}）：\n${minute.summary}`;
-    const checkpoint = changedCheckpoint(kernel, key, excerpt);
-    if (checkpoint) {
-      appendUnifiedSenseChunks(
-        items,
-        {
-          ...base,
-          sourceKey: key,
-          sourceLocator: `${source.sourceId}/minutes/${minute.id}`,
-          isolationKey: key,
-          excerpt,
-          metadata: { ...base.metadata, minuteId: minute.id },
-        },
-        [checkpoint],
-        { kernel }
-      );
-    }
-  }
-  if (groupId && collected.groupMessages) appendRows(`group:${groupId}`, "群聊增量消息", collected.groupMessages);
-
-  signal?.throwIfAborted();
-  const last = items.at(-1);
-  if (last) {
-    last.sourceCheckpoints!.push({
-      sourceKey: cursorKey,
-      cursorValue: until,
-      previousCursorValue: prevCursor?.cursorValue ?? null,
-    });
-  } else {
-    kernel.setIngestCursor(cursorKey, until);
-  }
-  return items;
 }
 
 function hasRequiredInputFields(schema: Record<string, unknown> | undefined): boolean {
@@ -368,24 +232,15 @@ export async function collectOptedInExternalSources(params: {
         }
       } else if (source.sourceType === "cli") {
         const plugin = plugins.find((p) => p.enabled && p.id === source.pluginId);
-        if (!plugin) continue;
-        // Prefer universal declarative `senseSources` declared in plugin.json; fallback to legacy collector
-        if (Array.isArray(plugin.senseSources) && plugin.senseSources.length > 0) {
-          const collected = await collectDeclarativeCliPluginSense({
-            kernel,
-            source,
-            plugin,
-            ownerIdentifiers,
-            signal,
-          });
-          out.push(...collected);
-        } else {
-          const collector = enhancedCliCollectors.get(plugin.id);
-          if (collector) {
-            const collected = await collector({ kernel, source, plugin, signal });
-            out.push(...collected);
-          }
-        }
+        if (!plugin || !Array.isArray(plugin.senseSources) || plugin.senseSources.length === 0) continue;
+        const collected = await collectDeclarativeCliPluginSense({
+          kernel,
+          source,
+          plugin,
+          ownerIdentifiers,
+          signal,
+        });
+        out.push(...collected);
         kernel.recordExternalSourceHealth(source.sourceId, { ok: true });
       }
     } catch (error) {

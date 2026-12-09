@@ -23,7 +23,6 @@ import type {
   AppPreferences,
   CanvasDraftRecord,
   CliProbeResult,
-  DingTalkConnectorStatus,
   DraftResolution,
   DraftResolutionInput,
   ProviderConfigState,
@@ -40,7 +39,6 @@ import { appendRuntimeDiagnostic, isWithinQuietHours } from "./BackupDiagnostics
 import { CliAgentAuthManager } from "./CliAgentAuth.js";
 import { CliAgentInstaller } from "./CliAgentInstaller.js";
 import { ProviderConfigCache } from "./ProviderConfigCache.js";
-import { probeDws } from "./Dingtalk.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
 import type { PluginAuthWindowManager } from "./PluginAuthWindow.js";
 import { TerminalSessionManager } from "./ProjectDevtools.js";
@@ -667,21 +665,6 @@ export async function getLoomPluginState(
     loomName: target?.name ?? "默认脉络",
     dir: resolveLoomDir(rawDir),
   };
-}
-
-export async function dingtalkPlugin(rt: MainRuntime) {
-  return (await rt.configStore.listPlugins()).find((plugin) => plugin.id === "veloom.connector.dingtalk");
-}
-
-export async function probeDingtalkConnector(
-  rt: MainRuntime,
-  profile?: string,
-  auto = false
-): Promise<DingTalkConnectorStatus> {
-  const plugin = await dingtalkPlugin(rt);
-  if (auto && !plugin?.enabled) throw new Error("钉钉连接器已停用");
-  const configured = plugin?.settings?.defaultProfile?.trim();
-  return probeDws(plugin?.settings?.cliCommand?.trim() || "dws", profile || (configured === "default" ? undefined : configured));
 }
 
 export async function closeLiveSession(rt: MainRuntime, sessionId: string): Promise<void> {

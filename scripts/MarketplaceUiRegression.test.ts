@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { MarketplacePluginItem, McpServerConfig, ProviderInfo, ScheduledTaskRecord } from "../packages/shared/src/Types.js";
+import type { MarketplacePluginItem, McpServerConfig, PluginManifest, ProviderInfo } from "../packages/shared/src/Types.js";
 import {
   buildInstalledPluginEntries,
   buildInstalledPluginGroups,
-  findDwsSchedule,
   normalizeUnifiedCategory,
   readArgs,
 } from "../packages/ui/src/components/PluginPresentation.js";
@@ -37,15 +36,44 @@ test("market categorization keeps DevOps and video out of developer tools", () =
   assert.equal(normalizeUnifiedCategory("知识库"), "知识与文档");
 });
 
-test("DWS schedule reuse is bound to project, confirmed profile, selected group and Loom", () => {
-  const row = { id: "current", projectId: "one", prompt: "整理本区间内的钉钉待办", dingtalk: {profile: "work", groupId: null}, loom: {id:"notes"} } as ScheduledTaskRecord;
-  const legacy = { ...row, id: "legacy", dingtalk: null, prompt: "使用本机 dws CLI（结合 dingtalk-* 技能）汇总我今天的重点待办" };
-  assert.equal(findDwsSchedule([legacy, row], "one", "work", null, "notes")?.id, "current");
-  assert.equal(findDwsSchedule([row], "one", "different", null, "notes"), undefined);
-  assert.equal(findDwsSchedule([row], "one", "work", "cidGroup", "notes"), undefined);
-  assert.equal(findDwsSchedule([row], "one", "work", null, "other"), undefined);
-  assert.equal(findDwsSchedule([legacy, row], "other", "work", null, "notes"), undefined);
-  assert.equal(findDwsSchedule([legacy], "one", "work", null, "notes")?.id, "legacy");
+test("CLI plugins use one unified presentation and auth probe lifecycle without vendor branches", () => {
+  const cliPlugin: PluginManifest = {
+    id: "veloom.connector.dingtalk",
+    name: "钉钉连接器",
+    version: "0.3.0",
+    description: "CLI connector",
+    bundled: false,
+    enabled: true,
+    category: "connector",
+    path: "/tmp/dingtalk/plugin.json",
+    skillsCount: 1,
+    mcpServersCount: 0,
+    cli: { command: "dws" },
+  };
+  const checkingEntries = buildInstalledPluginEntries({
+    plugins: [cliPlugin],
+    mcpServers: [],
+    catalog: null,
+    authProbes: {},
+  });
+  assert.equal(checkingEntries[0].sourceKind, "veloom");
+  assert.equal(checkingEntries[0].authState, "checking");
+
+  const readyEntries = buildInstalledPluginEntries({
+    plugins: [cliPlugin],
+    mcpServers: [],
+    catalog: null,
+    authProbes: {
+      "veloom:veloom.connector.dingtalk": {
+        pluginKey: "veloom:veloom.connector.dingtalk",
+        state: "ready",
+        accountLabel: "HQ / Alice",
+        detail: "已登录 /usr/local/bin/dws",
+      },
+    },
+  });
+  assert.equal(readyEntries[0].authState, "ready");
+  assert.equal(readyEntries[0].authHint, "已登录 /usr/local/bin/dws");
 });
 
 test("buildInstalledPluginGroups groups universal plugins and only configured ready CLIs", () => {
