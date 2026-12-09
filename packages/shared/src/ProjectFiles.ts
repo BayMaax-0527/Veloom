@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { type Stats, constants, linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
+import { type Stats, constants, copyFileSync, cpSync, linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, rmdirSync, unlinkSync } from "node:fs";
 import { lstat, mkdir, open, realpath, rm } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -192,11 +192,40 @@ export function moveProjectEntryExclusive(source: string, destination: string): 
     try {
       renameSync(source, destination);
     } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
       try { rmdirSync(destination); } catch { /* preserve anything added to the reservation */ }
+      if (["EPERM", "EACCES", "EEXIST", "ENOTEMPTY"].includes(code)) {
+        // Windows / some network filesystems reject rename onto an existing empty dir
+        if (lstatSync(destination, { throwIfNoEntry: false })) {
+          throw new Error("目标名称已存在");
+        }
+        renameSync(source, destination);
+        return;
+      }
+      if (code === "EXDEV") {
+        cpSync(source, destination, { recursive: true, errorOnExist: true, force: false });
+        rmSync(source, { recursive: true, force: true });
+        return;
+      }
       throw error;
     }
   } else if (oldInfo.isFile()) {
-    linkSync(source, destination);
+    try {
+      linkSync(source, destination);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (!["ENOTSUP", "EOPNOTSUPP", "EPERM", "EXDEV"].includes(code)) throw error;
+      if (lstatSync(destination, { throwIfNoEntry: false })) {
+        throw new Error("目标名称已存在");
+      }
+      if (code === "EXDEV") {
+        copyFileSync(source, destination, constants.COPYFILE_EXCL);
+        unlinkSync(source);
+      } else {
+        renameSync(source, destination);
+      }
+      return;
+    }
     try {
       unlinkSync(source);
     } catch (error) {

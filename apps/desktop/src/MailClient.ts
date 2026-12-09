@@ -26,7 +26,7 @@ export interface SendMailRequest {
 }
 
 class LineSocket {
-  private buf = "";
+  private buf: Buffer = Buffer.alloc(0);
   private closed = false;
   private err: Error | null = null;
   private waiters: Array<() => void> = [];
@@ -36,9 +36,9 @@ class LineSocket {
   }
 
   private attach(sock: net.Socket): void {
-    sock.setEncoding("utf8");
-    sock.on("data", (chunk: string) => {
-      this.buf += chunk;
+    sock.on("data", (chunk: Buffer | string) => {
+      const next = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+      this.buf = this.buf.length === 0 ? next : Buffer.concat([this.buf, next]);
       this.flush();
     });
     sock.on("error", (error: Error) => {
@@ -76,17 +76,17 @@ class LineSocket {
 
   async readLine(timeoutMs = 12_000): Promise<string> {
     while (true) {
-      const idx = this.buf.indexOf("\n");
+      const idx = this.buf.indexOf(0x0a);
       if (idx >= 0) {
-        const line = this.buf.slice(0, idx).replace(/\r$/, "");
-        this.buf = this.buf.slice(idx + 1);
+        const line = this.buf.subarray(0, idx).toString("utf8").replace(/\r$/, "");
+        this.buf = this.buf.subarray(idx + 1);
         return line;
       }
       if (this.err) throw this.err;
       if (this.closed) {
         if (this.buf.length > 0) {
-          const rest = this.buf.replace(/\r$/, "");
-          this.buf = "";
+          const rest = this.buf.toString("utf8").replace(/\r$/, "");
+          this.buf = Buffer.alloc(0);
           return rest;
         }
         throw new Error("邮件服务器意外断开连接");
@@ -95,16 +95,43 @@ class LineSocket {
     }
   }
 
-  async readBytes(byteLen: number, timeoutMs = 15_000): Promise<string> {
-    while (Buffer.byteLength(this.buf, "utf8") < byteLen) {
-      if (this.err) throw this.err;
-      if (this.closed) break;
-      await this.waitMore(timeoutMs);
+  /**
+   * Reads EXACTLY `byteLen` bytes from the IMAP stream while capping retained
+   * memory at `maxKeepBytes`. Oversized literals (>1MB attachments) are drained
+   * cleanly in chunks so the stream stays synchronized and never wedges INBOX.
+   */
+  async readBytesCapped(byteLen: number, maxKeepBytes = 256 * 1024, timeoutMs = 20_000): Promise<{ text: string; truncated: boolean }> {
+    let remaining = Math.max(0, byteLen);
+    let keptBytes = 0;
+    const keptChunks: Buffer[] = [];
+    let truncated = false;
+
+    while (remaining > 0) {
+      if (this.buf.length === 0) {
+        if (this.err) throw this.err;
+        if (this.closed) throw new Error("邮件服务器在读取正文时断开连接");
+        await this.waitMore(timeoutMs);
+        continue;
+      }
+      const take = Math.min(remaining, this.buf.length);
+      const chunk = this.buf.subarray(0, take);
+      this.buf = this.buf.subarray(take);
+      remaining -= take;
+      if (keptBytes < maxKeepBytes) {
+        const allow = Math.min(take, maxKeepBytes - keptBytes);
+        keptChunks.push(Buffer.from(chunk.subarray(0, allow)));
+        keptBytes += allow;
+        if (allow < take) truncated = true;
+      } else {
+        truncated = true;
+      }
     }
-    const raw = Buffer.from(this.buf, "utf8");
-    const slice = raw.subarray(0, byteLen).toString("utf8");
-    this.buf = raw.subarray(byteLen).toString("utf8");
-    return slice;
+    return { text: Buffer.concat(keptChunks).toString("utf8"), truncated };
+  }
+
+  async readBytes(byteLen: number, timeoutMs = 15_000): Promise<string> {
+    const res = await this.readBytesCapped(byteLen, byteLen, timeoutMs);
+    return res.text;
   }
 
   write(data: string): void {
@@ -291,8 +318,12 @@ async function imapCommand(
     const litMatch = /\{(\d+)\}$/.exec(line);
     if (litMatch) {
       const len = Number(litMatch[1]);
-      if (len > 0 && len <= 1024 * 1024) {
-        literals.push(await conn.readBytes(len));
+      if (len > 0) {
+        if (len > 32 * 1024 * 1024) {
+          throw new Error(`IMAP 邮件正文过大 (${Math.round(len / (1024 * 1024))} MB)，超出读取保护上限`);
+        }
+        const { text, truncated } = await conn.readBytesCapped(len, 512 * 1024);
+        literals.push(truncated ? `${text}\n\n[邮件过大，剩余附件内容已跳过]` : text);
       }
     }
   }
@@ -300,16 +331,20 @@ async function imapCommand(
 
 export async function fetchRecentInboxMessages(
   account: MailAccountConfig,
-  options: { sinceUid?: number; limit?: number } = {}
+  options: { sinceUid?: number; limit?: number; signal?: AbortSignal } = {}
 ): Promise<{ messages: FetchedMailMessage[]; maxUid: number; mailboxCount: number }> {
   if (!account.imapHost || !account.username || !account.password) {
     throw new Error("邮箱 IMAP 配置或密码不完整");
   }
+  options.signal?.throwIfAborted();
   const limit = Math.max(1, Math.min(options.limit ?? 12, 25));
   const conn = await connectSocket(account.imapHost, account.imapPort || 993, account.imapTls);
+  const onAbort = () => conn.close();
+  options.signal?.addEventListener("abort", onAbort, { once: true });
   let seq = 1;
   const nextTag = () => `A${String(seq++).padStart(3, "0")}`;
   try {
+    options.signal?.throwIfAborted();
     const greeting = await conn.readLine();
     if (!greeting.startsWith("*")) throw new Error(`IMAP 握手异常：${greeting}`);
 
@@ -353,6 +388,7 @@ export async function fetchRecentInboxMessages(
     let maxUid = options.sinceUid ?? 0;
 
     for (const uid of targetUids) {
+      options.signal?.throwIfAborted();
       const fetched = await imapCommand(conn, nextTag(), `UID FETCH ${uid} (UID BODY.PEEK[])`);
       if (fetched.status !== "OK" || fetched.literals.length === 0) {
         throw new Error(`读取 INBOX 邮件 UID ${uid} 失败，已保留上次巡检进度`);
@@ -365,6 +401,7 @@ export async function fetchRecentInboxMessages(
     await imapCommand(conn, nextTag(), "LOGOUT").catch(() => {});
     return { messages, maxUid, mailboxCount };
   } finally {
+    options.signal?.removeEventListener("abort", onAbort);
     conn.close();
   }
 }
@@ -395,9 +432,14 @@ async function smtpExpect(conn: LineSocket, command: string | null, okPrefix: nu
   return reply.text;
 }
 
+function stripHeaderCrlf(value: string): string {
+  return value.replace(/[\r\n\0]+/g, " ").trim();
+}
+
 function encodeMimeHeaderUtf8(value: string): string {
-  if (/^[\x20-\x7e]*$/.test(value)) return value;
-  return `=?UTF-8?B?${Buffer.from(value, "utf8").toString("base64")}?=`;
+  const clean = stripHeaderCrlf(value);
+  if (/^[\x20-\x7e]*$/.test(clean)) return clean;
+  return `=?UTF-8?B?${Buffer.from(clean, "utf8").toString("base64")}?=`;
 }
 
 export function buildRfc822Mail(params: {
@@ -409,17 +451,22 @@ export function buildRfc822Mail(params: {
   inReplyTo?: string;
   references?: string;
 }): { messageId: string; rawMessage: string } {
-  const domain = params.from.includes("@") ? params.from.split("@")[1] : "veloom.local";
+  const cleanFrom = stripHeaderCrlf(params.from);
+  const cleanTo = stripHeaderCrlf(params.to);
+  const cleanCc = params.cc ? stripHeaderCrlf(params.cc) : "";
+  const cleanInReplyTo = params.inReplyTo ? stripHeaderCrlf(params.inReplyTo) : "";
+  const cleanReferences = params.references ? stripHeaderCrlf(params.references) : "";
+  const domain = cleanFrom.includes("@") ? cleanFrom.split("@")[1] : "veloom.local";
   const messageId = `<${randomUUID()}@${domain}>`;
   const headers = [
-    `From: ${params.from}`,
-    `To: ${params.to}`,
-    ...(params.cc?.trim() ? [`Cc: ${params.cc.trim()}`] : []),
+    `From: ${cleanFrom}`,
+    `To: ${cleanTo}`,
+    ...(cleanCc ? [`Cc: ${cleanCc}`] : []),
     `Subject: ${encodeMimeHeaderUtf8(params.subject)}`,
     `Date: ${new Date().toUTCString()}`,
     `Message-ID: ${messageId}`,
-    ...(params.inReplyTo?.trim() ? [`In-Reply-To: ${params.inReplyTo.trim()}`] : []),
-    ...(params.references?.trim() ? [`References: ${params.references.trim()}`] : []),
+    ...(cleanInReplyTo ? [`In-Reply-To: ${cleanInReplyTo}`] : []),
+    ...(cleanReferences ? [`References: ${cleanReferences}`] : []),
     "MIME-Version: 1.0",
     "Content-Type: text/plain; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
@@ -432,8 +479,10 @@ export function buildRfc822Mail(params: {
 }
 
 function extractEmailAddress(raw: string): string {
-  const m = /<([^>]+)>/.exec(raw);
-  return (m ? m[1] : raw).trim();
+  const clean = stripHeaderCrlf(raw);
+  const m = /<([^<>]+)>/.exec(clean);
+  const addr = (m ? m[1] : clean).replace(/[\r\n\0<>]/g, "").trim();
+  return addr;
 }
 
 export async function sendSmtpMail(

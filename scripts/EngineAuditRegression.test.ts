@@ -48,7 +48,13 @@ test("生产 MCP 构建在 Node 和 Electron/Node 握手、按会话权限列举
   for (const command of [process.execPath, electron]) {
     await withServer(command, { VELOOM_OFFICE_WRITE_MODE: "task" }, async (client) => {
       const { tools } = await client.listTools();
-      assert.deepEqual(tools.filter((tool) => tool.name.startsWith("veloom_generate_")).map((t) => t.name).sort(), [...OFFICE_TOOL_NAMES].sort());
+      assert.deepEqual(
+        tools
+          .filter((tool) => tool.name.startsWith("veloom_generate_") || tool.name.startsWith("veloom_edit_"))
+          .map((t) => t.name)
+          .sort(),
+        [...OFFICE_TOOL_NAMES].sort()
+      );
       const result = await client.callTool({ name: "veloom_generate_xlsx", arguments: {
         path: "reports/output.xlsx", sheets: [{ name: "样本", rows: [["实际结果", 18]] }],
       } });

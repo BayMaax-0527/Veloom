@@ -130,8 +130,25 @@ export function createAcpSenseCompute(options: {
             if (options.signal?.aborted) return { outcome: { outcome: "cancelled" } };
             const guarded = relayGuard.permission(request);
             if (guarded) return guarded;
-            const rawInput = request.toolCall.rawInput as { server?: string; tool?: string } | undefined;
-            if (rawInput?.server === serverName && typeof rawInput.tool === "string" && allowedSet.has(rawInput.tool)) {
+            const rawInput = request.toolCall.rawInput as { server?: string; tool?: string; name?: string } | undefined;
+            const titleStr = (request.toolCall.title ?? "").trim();
+            const rawToolName =
+              typeof rawInput?.tool === "string"
+                ? rawInput.tool
+                : typeof rawInput?.name === "string"
+                  ? rawInput.name
+                  : "";
+            const extractedFromTitle = titleStr.startsWith(`mcp__${serverName}__`)
+              ? titleStr.slice(`mcp__${serverName}__`.length)
+              : titleStr.startsWith(`${serverName}/`)
+                ? titleStr.slice(`${serverName}/`.length)
+                : titleStr;
+            const isCodexScopedMatch = rawInput?.server === serverName && Boolean(rawToolName) && allowedSet.has(rawToolName);
+            const isGenericScopedMatch =
+              !rawInput?.server &&
+              ((Boolean(rawToolName) && allowedSet.has(rawToolName)) ||
+                (Boolean(extractedFromTitle) && allowedSet.has(extractedFromTitle)));
+            if (isCodexScopedMatch || isGenericScopedMatch) {
               const allow = request.options.find((o) => o.kind === "allow_once");
               if (allow) return { outcome: { outcome: "selected", optionId: allow.optionId } };
             }

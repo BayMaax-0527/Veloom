@@ -33,6 +33,8 @@ interface CachedRichDoc {
 }
 
 const MAX_INDEXABLE_BYTES = 20 * 1024 * 1024;
+const MAX_INDEXED_PDF_PAGES = 120;
+const MAX_BLOCKS_PER_FILE = 12_000;
 const CACHE_BUDGET = 32 * 1024 * 1024;
 const textCache = new Map<string, CachedRichDoc>();
 let cacheWeight = 0;
@@ -46,23 +48,29 @@ export function isRichIndexableFile(name: string, ext: string): boolean {
 }
 
 async function readBlocks(file: SearchFile): Promise<SearchBlock[]> {
-  if (isSpreadsheetExt(file.ext)) return readSpreadsheetCells(file.path);
+  if (isSpreadsheetExt(file.ext)) return (await readSpreadsheetCells(file.path)).slice(0, MAX_BLOCKS_PER_FILE);
   const blocks: SearchBlock[] = [];
   if (file.ext === ".pdf") {
+    let pageCount = 0;
     for await (const page of readPdfPages(file.path)) {
+      pageCount += 1;
+      if (pageCount > MAX_INDEXED_PDF_PAGES) break;
       if (page.text) blocks.push({ text: page.text, location: { kind: "pdf", page: page.number } });
     }
   } else if (file.ext === ".docx" || file.ext === ".doc") {
     const doc = await readWordBlocks(file.path);
     for (const block of doc.blocks) {
+      if (blocks.length >= MAX_BLOCKS_PER_FILE) break;
       blocks.push({ text: block.text, location: { kind: "word", block: block.index } });
     }
   } else if (file.ext === ".pptx") {
     const doc = await readPptxSlides(file.path);
     for (const slide of doc.slides) {
       for (const block of slide.blocks) {
+        if (blocks.length >= MAX_BLOCKS_PER_FILE) break;
         blocks.push({ text: block.text, location: { kind: "ppt", slide: slide.slideNumber, blockId: block.id } });
       }
+      if (blocks.length >= MAX_BLOCKS_PER_FILE) break;
       if (slide.notes) blocks.push({ text: slide.notes, location: { kind: "ppt", slide: slide.slideNumber } });
     }
   } else if (isMindMapFileName(file.name)) {
@@ -72,12 +80,14 @@ async function readBlocks(file: SearchFile): Promise<SearchBlock[]> {
         const values = [node.label, node.note, node.branchLabel, node.url, node.filePath, node.imageName];
         for (const ref of node.refs ?? []) values.push(ref.label, ref.target);
         for (const text of new Set(values)) {
+          if (blocks.length >= MAX_BLOCKS_PER_FILE) break;
           if (text) blocks.push({ text, location: { kind: "mindmap", nodeId: node.id } });
         }
+        if (blocks.length >= MAX_BLOCKS_PER_FILE) break;
       }
     }
   } else if (!isOfficeDocExt(file.ext)) {
-    const lines = (await readFile(file.path, "utf8")).split(/\r?\n/);
+    const lines = (await readFile(file.path, "utf8")).split(/\r?\n/).slice(0, MAX_BLOCKS_PER_FILE);
     lines.forEach((text, i) => blocks.push({ text, location: { kind: "line", line: i + 1, column: 1 } }));
   }
   return blocks;

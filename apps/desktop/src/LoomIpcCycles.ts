@@ -1,5 +1,6 @@
+import { mkdirSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DEFAULT_LOOM_DIR, resolveLoomDir } from "../../../packages/context-loom/src/Loom.js";
 import {
   buildAvailableDispatchChannels,
@@ -8,6 +9,7 @@ import {
   migrateLegacyLoomDir,
   runCoalaFastCycle,
   runCoalaSlowGardener,
+  withSpaceSerialLock,
 } from "../../../packages/context-loom/src/Index.js";
 import {
   GLOBAL_LOOM_ID,
@@ -74,7 +76,9 @@ export function registerLoom2CycleAndTodoIpc(deps: RegisterLoom2IpcDeps): void {
   ipcMain.handle("veloom:loom2:runFastCycleNow", async (_e, projectId?: string) => {
     const db = getDb();
     const activeWorkspace = resolveWorkspace(db, projectId);
-    const runnerProject = activeWorkspace ?? { id: GLOBAL_LOOM_ID, name: "个人脉络", path: dataDir };
+    const personalFallbackDir = join(dataDir, "personal-workspace");
+    mkdirSync(personalFallbackDir, { recursive: true });
+    const runnerProject = activeWorkspace ?? { id: GLOBAL_LOOM_ID, name: "个人工作区", path: personalFallbackDir };
     const prefs = await configStore.getAppPreferences();
     const chosenProvider = prefs.loomBackgroundProviderId || prefs.defaultProviderId;
     const chosenModel = prefs.loomBackgroundProviderId
@@ -108,63 +112,67 @@ export function registerLoom2CycleAndTodoIpc(deps: RegisterLoom2IpcDeps): void {
           })
         : null;
 
-    return withKernelAsync(dataDir, async (kernel) => {
-      onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "sense", current: 0, total: 1, label: "正在扫描已纳入的信息来源…" });
-      const allProjects = db.listProjects();
-      const optedInWorkspaces = listOptedInWorkspaceSources(kernel, allProjects);
-      const chatSessions = allProjects
-        .flatMap((p) => db.listSessions(p.id))
-        .filter((s) => Boolean(s.loomReferenceEnabled))
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-        .slice(0, 30)
-        .map((s) => ({
-          sessionId: s.id,
-          sessionTitle: s.title,
-          messages: db.listMessages(s.id).map((m) => ({
-            id: m.originMessageId ?? m.id,
-            role: m.role,
-            content: m.content,
-            createdAt: m.createdAt,
-          })),
-        }));
-      const [externalPluginItems, pendingInboxItems] = await Promise.all([
-        collectOptedInExternalSources({
+    return withSpaceSerialLock(GLOBAL_LOOM_ID, () =>
+      withKernelAsync(dataDir, async (kernel) => {
+        onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "sense", current: 0, total: 1, label: "正在扫描已纳入的信息来源…" });
+        const allProjects = db.listProjects();
+        const optedInWorkspaces = listOptedInWorkspaceSources(kernel, allProjects);
+        const chatSessions = allProjects
+          .flatMap((p) => db.listSessions(p.id))
+          .filter((s) => Boolean(s.loomReferenceEnabled))
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          .slice(0, 30)
+          .map((s) => ({
+            sessionId: s.id,
+            sessionTitle: s.title,
+            messages: db.listMessages(s.id).map((m) => ({
+              id: m.originMessageId ?? m.id,
+              role: m.role,
+              content: m.content,
+              createdAt: m.createdAt,
+            })),
+          }));
+        const [externalPluginItems, pendingInboxItems] = await Promise.all([
+          collectOptedInExternalSources({
+            kernel,
+            configStore,
+            fetchImpl,
+            senseCompute,
+            onProgress: (label) => onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "sense", current: 0, total: 1, label }),
+          }),
+          listPendingQuickInboxDeltas(dataDir, GLOBAL_LOOM_ID),
+        ]);
+        const report = await runCoalaFastCycle({
           kernel,
-          configStore,
-          fetchImpl,
-          senseCompute,
-          onProgress: (label) => onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "sense", current: 0, total: 1, label }),
-        }),
-        listPendingQuickInboxDeltas(dataDir, GLOBAL_LOOM_ID),
-      ]);
-      const report = await runCoalaFastCycle({
-        kernel,
-        workspaceSources: optedInWorkspaces,
-        runner,
-        chatSessions,
-        externalPluginItems: [...externalPluginItems, ...pendingInboxItems],
-        availableDispatchChannels,
-        loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(dataDir, GLOBAL_LOOM_ID, ev),
-        onProgress: onLoomProgress,
-        triggerSource: "scheduled_fast",
-      });
-      if (pendingInboxItems.length > 0) {
-        await ackPendingQuickInboxDeltas(
-          dataDir,
-          GLOBAL_LOOM_ID,
-          pendingInboxItems.map((item) => item.sourceKey)
-        );
-      }
-      onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "done", current: 1, total: 1, label: "" });
-      if (!report.skippedZeroToken) onLoomUpdated?.(GLOBAL_LOOM_ID, "fast_cycle");
-      return report;
-    });
+          workspaceSources: optedInWorkspaces,
+          runner,
+          chatSessions,
+          externalPluginItems: [...externalPluginItems, ...pendingInboxItems],
+          availableDispatchChannels,
+          loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(dataDir, GLOBAL_LOOM_ID, ev),
+          onProgress: onLoomProgress,
+          triggerSource: "scheduled_fast",
+        });
+        if (pendingInboxItems.length > 0) {
+          await ackPendingQuickInboxDeltas(
+            dataDir,
+            GLOBAL_LOOM_ID,
+            pendingInboxItems.map((item) => item.sourceKey)
+          );
+        }
+        onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "done", current: 1, total: 1, label: "" });
+        if (!report.skippedZeroToken) onLoomUpdated?.(GLOBAL_LOOM_ID, "fast_cycle");
+        return report;
+      })
+    );
   });
 
   ipcMain.handle("veloom:loom2:runSlowGardenerNow", async (_e, projectId?: string) => {
     const db = getDb();
     const activeWorkspace = resolveWorkspace(db, projectId);
-    const runnerProject = activeWorkspace ?? { id: GLOBAL_LOOM_ID, name: "个人脉络", path: dataDir };
+    const personalFallbackDir = join(dataDir, "personal-workspace");
+    mkdirSync(personalFallbackDir, { recursive: true });
+    const runnerProject = activeWorkspace ?? { id: GLOBAL_LOOM_ID, name: "个人工作区", path: personalFallbackDir };
     const prefs = await configStore.getAppPreferences();
     const chosenProvider = prefs.loomBackgroundProviderId || prefs.defaultProviderId;
     const chosenModel = prefs.loomBackgroundProviderId
@@ -174,15 +182,17 @@ export function registerLoom2CycleAndTodoIpc(deps: RegisterLoom2IpcDeps): void {
       ? await buildRunner({ providerId: chosenProvider, modelId: chosenModel, project: runnerProject })
       : null;
 
-    return withKernelAsync(dataDir, async (kernel) => {
-      const report = await runCoalaSlowGardener({
-        kernel,
-        runner: runner ?? undefined,
-        allowColdEviction: true,
-      });
-      onLoomUpdated?.(GLOBAL_LOOM_ID, "slow_gardener");
-      return report;
-    });
+    return withSpaceSerialLock(GLOBAL_LOOM_ID, () =>
+      withKernelAsync(dataDir, async (kernel) => {
+        const report = await runCoalaSlowGardener({
+          kernel,
+          runner: runner ?? undefined,
+          allowColdEviction: true,
+        });
+        onLoomUpdated?.(GLOBAL_LOOM_ID, "slow_gardener");
+        return report;
+      })
+    );
   });
 
   ipcMain.handle(

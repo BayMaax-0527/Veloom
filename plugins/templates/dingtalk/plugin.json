@@ -98,9 +98,10 @@
       "description": "向指定钉钉群发送经用户审阅确认的回复文本",
       "params": [
         { "name": "chatId", "type": "string", "required": true, "pattern": "^[A-Za-z0-9._:+/=-]{2,128}$", "label": "目标群 ID" },
-        { "name": "text", "type": "string", "required": true, "maxLength": 4000, "label": "消息正文" }
+        { "name": "text", "type": "string", "required": true, "maxLength": 4000, "label": "消息正文" },
+        { "name": "profile", "type": "string", "required": false, "pattern": "^[A-Za-z0-9._:@/-]{1,128}$", "label": "组织账号 Profile" }
       ],
-      "argsTemplate": ["chat", "+messages-send", "--as", "user", "--chat-id", "{{chatId}}", "--text", "{{text}}", "--wait-delivery", "--yes", "-f", "json"],
+      "argsTemplate": ["chat", "+messages-send", "--as", "user", "--chat-id", "{{chatId}}", "--text", "{{text}}", "--profile", "{{profile}}", "--wait-delivery", "--yes", "-f", "json"],
       "receiptPath": "openMessageId"
     },
     {
@@ -109,10 +110,11 @@
       "description": "在钉钉创建已确认标题和执行人 userId 的待办；终稿为待办标题，多个执行人用逗号分隔",
       "params": [
         { "name": "title", "type": "string", "required": true, "maxLength": 200, "label": "待办标题" },
-        { "name": "executors", "type": "string", "required": true, "pattern": "^[A-Za-z0-9._:+/=-]+(,[A-Za-z0-9._:+/=-]+)*$", "maxLength": 2000, "label": "执行人 userId" }
+        { "name": "executors", "type": "string", "required": true, "pattern": "^[A-Za-z0-9._:+/=-]+(,[A-Za-z0-9._:+/=-]+)*$", "maxLength": 2000, "label": "执行人 userId" },
+        { "name": "profile", "type": "string", "required": false, "pattern": "^[A-Za-z0-9._:@/-]{1,128}$", "label": "组织账号 Profile" }
       ],
       "draftParam": "title",
-      "argsTemplate": ["todo", "+create", "--title", "{{title}}", "--executors", "{{executors}}", "--yes", "-f", "json"],
+      "argsTemplate": ["todo", "+create", "--title", "{{title}}", "--executors", "{{executors}}", "--profile", "{{profile}}", "--yes", "-f", "json"],
       "receiptPath": "data.taskId"
     }
   ],

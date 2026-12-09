@@ -4,7 +4,13 @@ import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export const OFFICE_TOOL_NAMES = ["veloom_generate_docx", "veloom_generate_xlsx", "veloom_generate_pptx"];
+export const OFFICE_TOOL_NAMES = [
+  "veloom_generate_docx",
+  "veloom_generate_xlsx",
+  "veloom_generate_pptx",
+  "veloom_edit_xlsx",
+  "veloom_edit_docx",
+];
 
 /** Interactive workspace subprocesses ask the owning desktop session about the resolved output. */
 export async function openOfficeWriteApproval(approve: (path: string, signal: AbortSignal) => Promise<boolean>) {

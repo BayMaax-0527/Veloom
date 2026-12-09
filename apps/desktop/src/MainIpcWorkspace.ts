@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
-import { copyFile, cp, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { chooseChatAttachmentPaths } from "./ChatAttachmentPicker.js";
@@ -337,6 +338,8 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       if (res.canceled || !res.filePath) {
         return { ok: false, canceled: true };
       }
+      const tempDir = await mkdtemp(join(tmpdir(), "veloom-pdf-export-"));
+      const tempHtmlPath = join(tempDir, "document.html");
       const win = new BrowserWindow({
         show: false,
         width: 960,
@@ -345,11 +348,13 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
           sandbox: true,
           contextIsolation: true,
           nodeIntegration: false,
+          javascript: false,
+          partition: "veloom-pdf-export-ephemeral",
         },
       });
       try {
-        const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(params.html)}`;
-        await win.loadURL(dataUrl);
+        await writeFile(tempHtmlPath, params.html, "utf8");
+        await win.loadFile(tempHtmlPath);
         const pdfBytes = await win.webContents.printToPDF({
           printBackground: true,
           pageSize: "A4",
@@ -361,6 +366,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       } finally {
         if (!win.isDestroyed()) win.destroy();
+        await rm(tempDir, { recursive: true, force: true }).catch(() => {});
       }
     }
   );

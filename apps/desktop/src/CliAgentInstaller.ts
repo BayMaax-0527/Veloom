@@ -1,6 +1,6 @@
 import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, readdir, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
@@ -170,9 +170,17 @@ export class CliAgentInstaller {
     if (!active) return { ok: false };
     active.canceled = true;
     active.abortController.abort();
-    if (active.child && active.child.exitCode === null) {
+    if (active.child && active.child.exitCode === null && active.child.signalCode === null) {
+      const child = active.child;
       try {
-        active.child.kill("SIGTERM");
+        child.kill("SIGTERM");
+        setTimeout(() => {
+          try {
+            if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+          } catch {
+            // ignore
+          }
+        }, 600).unref();
       } catch {
         // ignore
       }
@@ -225,7 +233,9 @@ export class CliAgentInstaller {
       }
       return { ok: false, error: msg };
     } finally {
-      this.running.delete(providerId);
+      if (this.running.get(providerId) === entry) {
+        this.running.delete(providerId);
+      }
     }
   }
 
@@ -236,59 +246,61 @@ export class CliAgentInstaller {
       return { ok: false, error: "该引擎正在安装中，请稍候" };
     }
 
-    const catalog = await this.getCatalog(false);
-    const item = catalog.items.find((i) => i.id === providerId);
-    if (!item) {
-      return { ok: false, error: `目录中未找到 CLI 引擎：${providerId}` };
-    }
-
-    const option: CliInstallOption | undefined =
-      (req.installOptionId ? item.installOptions.find((o) => o.id === req.installOptionId) : undefined) ||
-      item.installOptions.find((o) => o.defaultSelected) ||
-      item.installOptions[0];
-
-    if (!option) {
-      return { ok: false, error: `${item.label} 暂未提供自动化安装方式` };
-    }
-
-    if (option.kind === "manual") {
-      if (option.manualUrl && option.manualUrl.startsWith("https://")) {
-        await shell.openExternal(option.manualUrl).catch(() => {});
-      }
-      return {
-        ok: false,
-        error: `已为您打开 ${item.label} 官方安装指引页面，请在完成后点击“刷新探测”`,
-      };
-    }
-
-    const useCustomDir = req.scope === "custom" && option.supportsCustomDir;
-    const customDir = useCustomDir
-      ? req.customDir?.trim() || this.rt.cachedPreferences.cliInstallDir?.trim() || this.getDefaultCustomInstallDir()
-      : null;
-
-    if (useCustomDir && customDir && customDir !== this.rt.cachedPreferences.cliInstallDir) {
-      const updatedPrefs = await this.rt.configStore.setAppPreferences({ cliInstallDir: customDir });
-      this.rt.cachedPreferences = updatedPrefs;
-    }
-
+    // Reserve synchronously BEFORE any await so concurrent install clicks cannot race
     const controller = new AbortController();
     const entry: RunningInstall = { abortController: controller, canceled: false };
     this.running.set(providerId, entry);
 
-    const env = buildCliSpawnEnv(null, this.getSearchDirs());
-    const overridePatch: CliOverrideConfig = {
-      addedByUser: true,
-      label: item.label,
-      vendor: item.vendor,
-      protocol: item.protocol,
-      catalogSource: item.source,
-      website: item.website ?? undefined,
-      description: item.description,
-      launchArgs: item.launchArgs,
-      ...(customDir ? { installDir: customDir } : {}),
-    };
-
     try {
+      const catalog = await this.getCatalog(false);
+      if (entry.canceled) return { ok: false, error: "已取消安装" };
+      const item = catalog.items.find((i) => i.id === providerId);
+      if (!item) {
+        return { ok: false, error: `目录中未找到 CLI 引擎：${providerId}` };
+      }
+
+      const option: CliInstallOption | undefined =
+        (req.installOptionId ? item.installOptions.find((o) => o.id === req.installOptionId) : undefined) ||
+        item.installOptions.find((o) => o.defaultSelected) ||
+        item.installOptions[0];
+
+      if (!option) {
+        return { ok: false, error: `${item.label} 暂未提供自动化安装方式` };
+      }
+
+      if (option.kind === "manual") {
+        if (option.manualUrl && option.manualUrl.startsWith("https://")) {
+          await shell.openExternal(option.manualUrl).catch(() => {});
+        }
+        return {
+          ok: false,
+          error: `已为您打开 ${item.label} 官方安装指引页面，请在完成后点击“刷新探测”`,
+        };
+      }
+
+      const useCustomDir = req.scope === "custom" && option.supportsCustomDir;
+      const customDir = useCustomDir
+        ? req.customDir?.trim() || this.rt.cachedPreferences.cliInstallDir?.trim() || this.getDefaultCustomInstallDir()
+        : null;
+
+      if (useCustomDir && customDir && customDir !== this.rt.cachedPreferences.cliInstallDir) {
+        const updatedPrefs = await this.rt.configStore.setAppPreferences({ cliInstallDir: customDir });
+        this.rt.cachedPreferences = updatedPrefs;
+      }
+
+      const env = buildCliSpawnEnv(null, this.getSearchDirs());
+      const overridePatch: CliOverrideConfig = {
+        addedByUser: true,
+        label: item.label,
+        vendor: item.vendor,
+        protocol: item.protocol,
+        catalogSource: item.source,
+        website: item.website ?? undefined,
+        description: item.description,
+        launchArgs: item.launchArgs,
+        ...(customDir ? { installDir: customDir } : {}),
+      };
+
       this.onEvent({
         providerId,
         phase: "starting",
@@ -381,10 +393,15 @@ export class CliAgentInstaller {
           !customDir,
           controller.signal
         );
-        overridePatch.cliPath = installedBinPath;
+        const curated = getCuratedCliRecipe(providerId);
+        const binName = basename(installedBinPath);
+        const isAdapterOnly = Boolean(curated?.adapterPackage && binName !== curated.id && /acp/i.test(binName));
+        if (!isAdapterOnly) {
+          overridePatch.cliPath = installedBinPath;
+        }
         overridePatch.launchCommand = installedBinPath;
         overridePatch.installDir = baseTargetDir;
-        overridePatch.binaryCmd = basename(installedBinPath);
+        overridePatch.binaryCmd = binName;
         if (option.binaryArgs?.length) {
           overridePatch.launchArgs = option.binaryArgs;
         }
@@ -411,7 +428,9 @@ export class CliAgentInstaller {
       }
       return { ok: false, error: msg };
     } finally {
-      this.running.delete(providerId);
+      if (this.running.get(providerId) === entry) {
+        this.running.delete(providerId);
+      }
     }
   }
 
@@ -491,10 +510,24 @@ export class CliAgentInstaller {
       message: "正在解压并配置可执行文件…",
     });
 
+    const assertSafeArchiveEntries = (listing: string) => {
+      for (const rawLine of listing.split(/\r?\n/)) {
+        const entryPath = rawLine.trim().replace(/\\/g, "/");
+        if (!entryPath) continue;
+        if (entryPath.startsWith("/") || /^[A-Za-z]:/.test(entryPath) || entryPath.split("/").includes("..")) {
+          throw new Error(`安全拦截：安装包内包含非法越界路径（${entryPath}）`);
+        }
+      }
+    };
+
     if (archiveExt === ".zip") {
+      const { stdout: listing } = await execFileAsync("unzip", ["-Z1", archivePath], { timeout: 20_000 });
+      assertSafeArchiveEntries(listing);
       await execFileAsync("unzip", ["-o", archivePath, "-d", targetDir], { timeout: 60_000 });
       await unlink(archivePath).catch(() => {});
     } else if (archiveExt === ".tar.gz") {
+      const { stdout: listing } = await execFileAsync("tar", ["-tzf", archivePath], { timeout: 20_000 });
+      assertSafeArchiveEntries(listing);
       await execFileAsync("tar", ["-xzf", archivePath, "-C", targetDir], { timeout: 60_000 });
       await unlink(archivePath).catch(() => {});
     }
@@ -517,8 +550,11 @@ export class CliAgentInstaller {
       const localBinDir = join(homedir(), ".local", "bin");
       await mkdir(localBinDir, { recursive: true }).catch(() => {});
       const linkPath = join(localBinDir, basename(resolvedBin));
-      await unlink(linkPath).catch(() => {});
-      await symlink(resolvedBin, linkPath).catch(() => {});
+      const existing = await lstat(linkPath).catch(() => null);
+      if (!existing || existing.isSymbolicLink()) {
+        if (existing) await unlink(linkPath).catch(() => {});
+        await symlink(resolvedBin, linkPath).catch(() => {});
+      }
     }
 
     return resolvedBin;
@@ -627,6 +663,7 @@ export class CliAgentInstaller {
 
       child.stdout?.on("data", emitChunk);
       child.stderr?.on("data", emitChunk);
+      child.stdin?.on("error", () => {});
 
       if (stdinText !== undefined) {
         child.stdin?.write(stdinText);

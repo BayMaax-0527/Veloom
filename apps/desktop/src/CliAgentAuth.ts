@@ -46,18 +46,7 @@ export class CliAgentAuthManager {
       await this.cancelAuth(existingSessionId);
     }
 
-    const providers = await this.detectProvidersFn();
-    const provider = providers.find((p) => p.id === providerId);
-    if (!provider || !provider.cliInstalled || !provider.cliPath) {
-      return {
-        ok: false,
-        providerId,
-        error: `未检测到 ${providerId}，请先完成安装后再登录授权`,
-      };
-    }
-
-    const recipe = getCuratedCliRecipe(providerId);
-    const env = await engineSpawnEnv(this.rt, provider);
+    // Reserve session synchronously before async detection so concurrent clicks cannot leak duplicate auth processes
     const sessionId = randomUUID();
     const session: ActiveAuthSession = {
       sessionId,
@@ -69,6 +58,28 @@ export class CliAgentAuthManager {
     };
     this.activeBySession.set(sessionId, session);
     this.activeSessionByProvider.set(providerId, sessionId);
+
+    const providers = await this.detectProvidersFn();
+    if (session.canceled) {
+      await this.cleanupSession(sessionId);
+      return { ok: false, providerId, error: "已取消登录授权" };
+    }
+    const provider = providers.find((p) => p.id === providerId);
+    if (!provider || !provider.cliInstalled || !provider.cliPath) {
+      await this.cleanupSession(sessionId);
+      return {
+        ok: false,
+        providerId,
+        error: `未检测到 ${providerId}，请先完成安装后再登录授权`,
+      };
+    }
+
+    const recipe = getCuratedCliRecipe(providerId);
+    const env = await engineSpawnEnv(this.rt, provider);
+    if (session.canceled) {
+      await this.cleanupSession(sessionId);
+      return { ok: false, providerId, error: "已取消登录授权" };
+    }
 
     const nonInteractiveLogin = recipe?.loginCommands?.find((c) => !c.interactive);
     const shouldTryAcpFirst =
@@ -173,9 +184,17 @@ export class CliAgentAuthManager {
         };
       }
 
+      if (session.canceled) {
+        await this.cleanupSession(sessionId);
+        return { ok: false, providerId, error: "已取消登录授权" };
+      }
       if (terminalMethod && terminalMethod.args && provider.cliPath) {
         await acpClient.close();
         session.acpClient = undefined;
+        if (session.canceled) {
+          await this.cleanupSession(sessionId);
+          return { ok: false, providerId, error: "已取消登录授权" };
+        }
         return this.spawnCliLoginProcess(session, provider, terminalMethod.args, env);
       }
 
@@ -183,6 +202,10 @@ export class CliAgentAuthManager {
       const status = await probeCliAuthStatus(provider, env);
       await acpClient.close();
       session.acpClient = undefined;
+      if (session.canceled) {
+        await this.cleanupSession(sessionId);
+        return { ok: false, providerId, error: "已取消登录授权" };
+      }
       if (status.authStatus === "authenticated") {
         await this.cleanupSession(sessionId);
         this.onEvent({
@@ -220,6 +243,10 @@ export class CliAgentAuthManager {
     } catch (err) {
       await acpClient.close().catch(() => {});
       session.acpClient = undefined;
+      if (session.canceled) {
+        await this.cleanupSession(sessionId);
+        return { ok: false, providerId, error: "已取消登录授权" };
+      }
       if (fallbackCliArgs && provider.cliPath) {
         return this.spawnCliLoginProcess(session, provider, fallbackCliArgs, env);
       }
@@ -260,6 +287,7 @@ export class CliAgentAuthManager {
       env: childEnv,
       stdio: ["pipe", "pipe", "pipe"],
     });
+    child.stdin?.on("error", () => {});
     session.child = child;
 
     child.stdout?.on("data", (buf: Buffer) => this.handleOutputChunk(session, buf.toString("utf8")));
@@ -325,6 +353,9 @@ export class CliAgentAuthManager {
     }
 
     const { authUrl, deviceCode } = parseAuthSignals(raw);
+    if (deviceCode) {
+      session.lastDeviceCode = deviceCode;
+    }
     if (authUrl && isSafeExternalAuthUrl(authUrl)) {
       session.lastAuthUrl = authUrl;
       if (!session.openedUrls.has(authUrl)) {
@@ -334,13 +365,12 @@ export class CliAgentAuthManager {
       this.onEvent({
         sessionId: session.sessionId,
         providerId: session.providerId,
-        phase: deviceCode || session.lastDeviceCode ? "device_code" : "waiting_browser",
+        phase: session.lastDeviceCode ? "device_code" : "waiting_browser",
         authUrl,
-        deviceCode: deviceCode ?? session.lastDeviceCode,
+        deviceCode: session.lastDeviceCode,
         message: "已在系统浏览器打开官方授权页面，请完成登录",
       });
-    } else if (deviceCode && deviceCode !== session.lastDeviceCode) {
-      session.lastDeviceCode = deviceCode;
+    } else if (deviceCode) {
       this.onEvent({
         sessionId: session.sessionId,
         providerId: session.providerId,
@@ -414,13 +444,21 @@ export class CliAgentAuthManager {
       await session.acpClient.close().catch(() => {});
       session.acpClient = undefined;
     }
-    if (session.child && session.child.exitCode === null) {
+    const child = session.child;
+    session.child = undefined;
+    if (child && child.exitCode === null && child.signalCode === null) {
       try {
-        session.child.kill("SIGTERM");
+        child.kill("SIGTERM");
+        setTimeout(() => {
+          try {
+            if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+          } catch {
+            // ignore
+          }
+        }, 600).unref();
       } catch {
         // ignore
       }
-      session.child = undefined;
     }
   }
 }

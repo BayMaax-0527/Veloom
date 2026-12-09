@@ -17,11 +17,12 @@ import {
   writeLoomFile,
 } from "../../../packages/context-loom/src/Loom.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
-import type {
-  LoomNoteMetadataUpdate,
-  LoomNoteWriteInput,
-  ScheduledTaskInput,
-  ScheduledTaskRecord,
+import {
+  GLOBAL_LOOM_ID,
+  type LoomNoteMetadataUpdate,
+  type LoomNoteWriteInput,
+  type ScheduledTaskInput,
+  type ScheduledTaskRecord,
 } from "../../../packages/shared/src/Types.js";
 import { nextCronSlot, validateCronExpression } from "./Cron.js";
 import { buildSenseComputeForProvider } from "./AcpSenseCompute.js";
@@ -62,7 +63,7 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
     const loomId = input.loomId !== undefined ? input.loomId : existing?.loom?.id;
     let loom: ScheduledTaskRecord["loom"] = null;
     if (loomCycleMode === "fast" || loomCycleMode === "slow") {
-      loom = { id: project.id, dir: join(rt.dataDir, "looms", project.id), cycleMode: loomCycleMode };
+      loom = { id: GLOBAL_LOOM_ID, dir: join(rt.dataDir, "looms", GLOBAL_LOOM_ID), cycleMode: loomCycleMode };
     } else if (loomId) {
       const state = await getLoomPluginState(rt, loomId);
       if (!state.enabled) throw new Error("请先启用脉络插件");

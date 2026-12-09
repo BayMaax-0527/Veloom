@@ -588,9 +588,14 @@ export async function discardGitFile(
 const PYTHON_PTY_BRIDGE = `
 import os, sys, pty, select, signal, struct, fcntl, termios, json
 
+def _on_term(signum, frame):
+    raise SystemExit(0)
+
+signal.signal(signal.SIGTERM, _on_term)
+
 shell = sys.argv[1] if len(sys.argv) > 1 else "/bin/zsh"
-cols = int(sys.argv[2]) if len(sys.argv) > 2 else 80
-rows = int(sys.argv[3]) if len(sys.argv) > 3 else 24
+cols = max(20, min(400, int(sys.argv[2]) if len(sys.argv) > 2 else 80))
+rows = max(5, min(200, int(sys.argv[3]) if len(sys.argv) > 3 else 24))
 
 pid, master_fd = pty.fork()
 if pid == 0:
@@ -600,7 +605,19 @@ if pid == 0:
     os.environ["LC_CTYPE"] = "UTF-8"
     os.execv(shell, [shell, "-l"])
 
+def write_all(fd, data):
+    view = memoryview(data)
+    written = 0
+    total = len(view)
+    while written < total:
+        n = os.write(fd, view[written:])
+        if n <= 0:
+            break
+        written += n
+
 def set_size(c, r):
+    c = max(20, min(400, int(c)))
+    r = max(5, min(200, int(r)))
     try:
         fcntl.ioctl(master_fd, termios.TIOCSWINSZ, struct.pack("HHHH", r, c, 0, 0))
         os.killpg(pid, signal.SIGWINCH)
@@ -623,7 +640,7 @@ try:
                 break
             if not data:
                 break
-            os.write(stdout_fd, data)
+            write_all(stdout_fd, data)
         if stdin_fd in rlist:
             chunk = os.read(stdin_fd, 16384)
             if not chunk:
@@ -637,7 +654,7 @@ try:
                     msg = json.loads(line.decode("utf-8"))
                     t = msg.get("t")
                     if t == "i":
-                        os.write(master_fd, msg.get("d", "").encode("utf-8"))
+                        write_all(master_fd, msg.get("d", "").encode("utf-8"))
                     elif t == "r":
                         set_size(int(msg.get("c", 80)), int(msg.get("r", 24)))
                 except Exception:
@@ -652,6 +669,10 @@ finally:
         pass
     try:
         os.killpg(pid, signal.SIGHUP)
+    except Exception:
+        pass
+    try:
+        os.killpg(pid, signal.SIGTERM)
     except Exception:
         pass
 `;
@@ -689,8 +710,10 @@ export class TerminalSessionManager {
       LANG: process.env.LANG || "en_US.UTF-8",
     };
 
+    const safeCols = Math.max(20, Math.min(400, Math.floor(cols || 80)));
+    const safeRows = Math.max(5, Math.min(200, Math.floor(rows || 24)));
     const child = usePtyBridge
-      ? spawn(pythonBin!, ["-u", "-c", PYTHON_PTY_BRIDGE, shell, String(cols), String(rows)], {
+      ? spawn(pythonBin!, ["-u", "-c", PYTHON_PTY_BRIDGE, shell, String(safeCols), String(safeRows)], {
           cwd: safeRoot,
           env: cleanEnv,
           stdio: ["pipe", "pipe", "pipe"],
@@ -700,6 +723,7 @@ export class TerminalSessionManager {
           env: cleanEnv,
           stdio: ["pipe", "pipe", "pipe"],
         });
+    child.stdin?.on("error", () => {});
 
     const decoder = new StringDecoder("utf8");
     const session: LiveTerminal = { id, cwd: safeRoot, shell, usePtyBridge, child, decoder };
@@ -770,10 +794,22 @@ export class TerminalSessionManager {
     this.sessions.delete(id);
     try {
       s.child.stdin?.end();
-      s.child.kill("SIGTERM");
-      setTimeout(() => {
-        if (!s.child.killed) s.child.kill("SIGKILL");
-      }, 600).unref();
+    } catch {
+      // ignore stdin errors so SIGTERM still executes
+    }
+    try {
+      if (s.child.exitCode === null && s.child.signalCode === null) {
+        s.child.kill("SIGTERM");
+        setTimeout(() => {
+          try {
+            if (s.child.exitCode === null && s.child.signalCode === null) {
+              s.child.kill("SIGKILL");
+            }
+          } catch {
+            // ignore
+          }
+        }, 600).unref();
+      }
     } catch {
       // ignore
     }

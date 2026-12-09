@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import { ExternalMcpBridge } from "../../../packages/acp-gateway/src/Index.js";
 import type { ConfigStore } from "../../../packages/config-store/src/Store.js";
 import {
@@ -30,6 +31,7 @@ import {
 import { collectCalendarFeedEvents } from "./CalendarSense.js";
 import { collectDeclarativeCliPluginSense } from "./DeclarativeCliSense.js";
 import { fetchRecentInboxMessages } from "./MailClient.js";
+import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 
 /**
  * Any enabled CLI plugin that declares standard `senseSources` in `plugin.json`
@@ -155,6 +157,9 @@ export async function collectOptedInExternalSources(params: {
         const bridge = new ExternalMcpBridge(fetchImpl);
         try {
           const connected = await bridge.connectServers([server], 10_000, signal);
+          if (connected.tools.length === 0 && connected.warnings.length > 0) {
+            throw new Error(connected.warnings.join("；"));
+          }
           const allNames = connected.tools.map((t) => t.name);
           const readOnlyNames = new Set(filterReadOnlyToolNames(allNames));
           const allowedOverride = source.allowedReadTools.length > 0 ? new Set(source.allowedReadTools) : null;
@@ -238,10 +243,12 @@ export async function collectOptedInExternalSources(params: {
       } else if (source.sourceType === "cli") {
         const plugin = plugins.find((p) => p.enabled && p.id === source.pluginId);
         if (!plugin || !Array.isArray(plugin.senseSources) || plugin.senseSources.length === 0) continue;
+        const dataDir = dirname(dirname(kernel.paths.spaceDir));
         const collected = await collectDeclarativeCliPluginSense({
           kernel,
           source,
           plugin,
+          extraSearchDirs: managedConnectorSearchDirs(dataDir),
           ownerIdentifiers: getOwnerIdentifiers(),
           onOwnerHints: (hints) => {
             for (const h of hints) ownerIdSet.add(h);
@@ -252,6 +259,7 @@ export async function collectOptedInExternalSources(params: {
         kernel.recordExternalSourceHealth(source.sourceId, { ok: true });
       }
     } catch (error) {
+      if (signal?.aborted) throw error;
       const msg = error instanceof Error ? error.message : String(error);
       kernel.recordExternalSourceHealth(source.sourceId, { ok: false, error: msg });
       kernel.recordActivity({
@@ -280,15 +288,16 @@ export async function collectOptedInExternalSources(params: {
       const savedMailCursor = kernel.getIngestCursor(cursorKey)?.cursorValue ?? null;
       const prevUid = Number(savedMailCursor) || 0;
       try {
-        const fetched = await fetchRecentInboxMessages(acc, { sinceUid: prevUid, limit: 10 });
+        const fetched = await fetchRecentInboxMessages(acc, { sinceUid: prevUid, limit: 10, signal });
+        signal?.throwIfAborted();
         const nowIso = new Date().toISOString();
-        let previousCursorValue = savedMailCursor;
         const accountSlices: LoomSenseDeltaItem[] = [];
-        let maxFilteredUid = 0;
+        let batchMaxUid = prevUid;
 
         // Only thread-aggregate subjects that have an explicit reply/forward participant in this batch
         const activeReplyThreads = new Set<string>();
         for (const msg of fetched.messages) {
+          if (msg.uid > batchMaxUid) batchMaxUid = msg.uid;
           if (REPLY_OR_FWD_SUBJECT_RE.test(msg.subject)) {
             const k = normalizeMailThreadKey(msg.subject);
             if (k) activeReplyThreads.add(k);
@@ -302,7 +311,6 @@ export async function collectOptedInExternalSources(params: {
             body: msg.textBody,
           });
           if (noise.noisy) {
-            maxFilteredUid = Math.max(maxFilteredUid, msg.uid);
             continue;
           }
           const normSubject = normalizeMailThreadKey(msg.subject);
@@ -320,6 +328,8 @@ export async function collectOptedInExternalSources(params: {
             .filter((line, idx) => idx !== 1 || Boolean(line))
             .join("\n");
 
+          // Do not attach per-message sequential mail cursor checkpoints prior to thread aggregation,
+          // because aggregation reorders non-threaded before threaded slices and would break optimistic chaining.
           appendUnifiedSenseChunks(
             accountSlices,
             {
@@ -341,31 +351,31 @@ export async function collectOptedInExternalSources(params: {
                 contentRevision: sha256Hex(JSON.stringify([cursorKey, msg.uid])),
               },
             },
-            [{ sourceKey: cursorKey, cursorValue: String(msg.uid), previousCursorValue }],
+            [],
             { kernel, ownerIdentifiers: getOwnerIdentifiers() }
           );
-          previousCursorValue = String(msg.uid);
         }
 
         if (accountSlices.length > 0) {
           const aggregated = aggregateThreadedSenseSlices(accountSlices);
-          if (maxFilteredUid > Number(previousCursorValue || 0)) {
+          if (batchMaxUid > prevUid) {
             const last = aggregated.at(-1)!;
             last.sourceCheckpoints = [
               ...(last.sourceCheckpoints ?? []),
-              { sourceKey: cursorKey, cursorValue: String(maxFilteredUid), previousCursorValue },
+              { sourceKey: cursorKey, cursorValue: String(batchMaxUid), previousCursorValue: savedMailCursor },
             ];
           }
           out.push(...aggregated);
-        } else if (maxFilteredUid > prevUid) {
+        } else if (batchMaxUid > prevUid) {
           signal?.throwIfAborted();
           // Advance IMAP cursor past skipped machine noise so spam isn't re-fetched every cycle
-          kernel.setIngestCursor(cursorKey, String(maxFilteredUid));
+          kernel.setIngestCursor(cursorKey, String(batchMaxUid));
         }
 
         await configStore.updateMailAccountStatus(acc.id, { lastSyncAt: nowIso, lastError: null });
         if (mailLoomSource) kernel.recordExternalSourceHealth(mailLoomSource.sourceId, { ok: true, nowIso });
       } catch (err) {
+        if (signal?.aborted) throw err;
         const msg = err instanceof Error ? err.message : String(err);
         await configStore.updateMailAccountStatus(acc.id, { lastError: msg }).catch(() => {});
         if (mailLoomSource) kernel.recordExternalSourceHealth(mailLoomSource.sourceId, { ok: false, error: msg });

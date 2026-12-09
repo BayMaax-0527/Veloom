@@ -1,4 +1,7 @@
 import { execFile } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import { homedir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type {
   LoomActionItem,
@@ -31,6 +34,8 @@ export interface DispatchExecutionContext {
   ) => Promise<{ ok: boolean; rawOutput: unknown; error?: string }>;
   /** Injectable CLI runner (defaults to execFile without shell interpolation). */
   runCli?: (command: string, args: string[], cwd: string) => Promise<{ stdout: string; stderr: string }>;
+  /** Additional PATH search directories (e.g. managed connector bin dirs) for default CLI dispatch. */
+  extraCliSearchDirs?: string[];
   /** Injectable native channel handler (e.g. generic email/calendar transport registered by host). */
   executeNativeChannel?: (params: {
     domainScope: "work" | "personal";
@@ -216,14 +221,34 @@ export function buildValidatedCliArgs(
     resolvedValues.set(p.name, strVal);
   }
 
-  return spec.argsTemplate.map((token) =>
-    token.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (_m, name: string) => {
+  const out: string[] = [];
+  for (const token of spec.argsTemplate) {
+    const pureMatch = token.match(/^\{\{([a-zA-Z0-9_]+)\}\}$/);
+    if (pureMatch) {
+      const name = pureMatch[1]!;
+      if (!resolvedValues.has(name)) {
+        throw new LoomGuardrailError("UNKNOWN_TEMPLATE_PARAM", `模板引用了未声明参数：${name}`);
+      }
+      const val = resolvedValues.get(name)!;
+      if (!val) {
+        // Drop paired optional flag (e.g. ["--profile", "{{profile}}"]) instead of forwarding ""
+        if (out.length > 0 && out[out.length - 1]!.startsWith("-")) {
+          out.pop();
+        }
+        continue;
+      }
+      out.push(val);
+      continue;
+    }
+    const expanded = token.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (_m, name: string) => {
       if (!resolvedValues.has(name)) {
         throw new LoomGuardrailError("UNKNOWN_TEMPLATE_PARAM", `模板引用了未声明参数：${name}`);
       }
       return resolvedValues.get(name)!;
-    })
-  );
+    });
+    out.push(expanded);
+  }
+  return out;
 }
 
 /**
@@ -354,6 +379,7 @@ export class DispatchRegistry {
       writtenRevision = await saveEditableText(context.projectRoot, absPath, content, expectedRev);
     } catch (err) {
       if (isMissingFile(err)) {
+        await mkdir(dirname(absPath), { recursive: true });
         writtenRevision = await createTextFile(absPath, content);
       } else {
         throw err;
@@ -458,13 +484,53 @@ export class DispatchRegistry {
         mergedPayload.description = action.draftText;
       }
     }
+    // Bind configured default profile when declared in action params and not overridden on the action payload
+    if (spec.params.some((p) => p.name === "profile") && !mergedPayload.profile) {
+      const profileSettingKey = plugin.cli?.authProbe?.profileSettingKey || "defaultProfile";
+      const configuredProfile = (plugin.settings?.[profileSettingKey] ?? "").trim();
+      if (configuredProfile && configuredProfile !== "default") {
+        mergedPayload.profile = configuredProfile;
+      }
+    }
 
     const argv = buildValidatedCliArgs(spec, mergedPayload);
+    const expandedSearchDirs = (context.extraCliSearchDirs ?? []).flatMap((d) => [
+      d,
+      join(d, "bin"),
+      join(d, "node_modules", ".bin"),
+    ]);
+    const dispatchPath = Array.from(
+      new Set([
+        ...expandedSearchDirs,
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        join(homedir(), ".local", "bin"),
+        ...(process.env.PATH ? process.env.PATH.split(delimiter) : []),
+      ])
+    )
+      .filter(Boolean)
+      .join(delimiter);
     const runner =
       context.runCli ??
       (async (cmd: string, args: string[], cwd: string) => {
-        const res = await execFileAsync(cmd, args, { cwd, timeout: 30_000, maxBuffer: 2 * 1024 * 1024 });
-        return { stdout: res.stdout, stderr: res.stderr };
+        try {
+          const res = await execFileAsync(cmd, args, {
+            cwd,
+            env: { ...process.env, PATH: dispatchPath },
+            timeout: 30_000,
+            maxBuffer: 2 * 1024 * 1024,
+          });
+          return { stdout: res.stdout, stderr: res.stderr };
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (code === "ENOENT" || code === "EACCES") {
+            throw new LoomGuardrailError(
+              "CLI_NOT_FOUND",
+              `未找到或无法执行 CLI 命令「${cmd}」（${code}），未产生任何外部发送`
+            );
+          }
+          throw err;
+        }
       });
 
     const { stdout } = await runner(cliCommand, argv, context.projectRoot);

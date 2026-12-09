@@ -159,6 +159,11 @@ export class PluginAuthWindowManager {
       void authSession.clearStorageData().catch(() => {});
     }, { once: true });
     win.once("closed", () => { if (!signal.aborted) closed(); });
+    win.webContents.on("did-fail-load", (_e, errorCode, errorDescription, _url, isMainFrame) => {
+      if (isMainFrame && !signal.aborted && errorCode !== -3) {
+        flow.abort(new Error(`登录页面加载失败：${errorDescription || errorCode}`));
+      }
+    });
     void win.loadURL(trusted.href).catch(error => {
       if (!signal.aborted && error?.code !== "ERR_ABORTED") flow.abort(new Error("登录页面加载失败"));
     });

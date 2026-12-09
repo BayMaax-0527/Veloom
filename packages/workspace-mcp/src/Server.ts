@@ -6,6 +6,12 @@ import {
   generateXlsxBuffer,
   markdownToPptxSlides,
 } from "../../shared/src/OfficeDeliverables.js";
+import {
+  editDocxInPlace,
+  editXlsxInPlace,
+  type DocxEditOp,
+  type XlsxEditOp,
+} from "../../../apps/desktop/src/OfficeInPlaceEditor.js";
 import { requestOfficeWriteApproval } from "./OfficeWriteApproval.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import { createUniqueProjectFile, resolveProjectPath } from "../../shared/src/ProjectFiles.js";
@@ -48,7 +54,14 @@ const server = new McpServer({ name: "veloom-workspace", version: "0.3.0" });
 
 async function activeCanvas() {
   const canvas = await readActiveCanvas(canvasFile);
-  if (canvas && projectRoot) await resolveProjectPath(projectRoot, canvas.filePath);
+  if (canvas && projectRoot) {
+    try {
+      await resolveProjectPath(projectRoot, canvas.filePath);
+    } catch {
+      // Active canvas may point to a deleted or renamed file — return null so explicit filePath calls succeed
+      return null;
+    }
+  }
   return canvas;
 }
 
@@ -207,6 +220,7 @@ if (projectRoot && canOfferOfficeTools()) {
       description: "Generate a multi-sheet Excel (.xlsx) workbook with styled headers, freeze panes, auto-filters, and live formulas.",
       inputSchema: {
         path: z.string().describe("Relative output path inside project (e.g. reports/对比表.xlsx)"),
+        title: z.string().optional(),
         creator: z.string().optional(),
         sheets: z
           .array(
@@ -222,7 +236,9 @@ if (projectRoot && canOfferOfficeTools()) {
       },
     },
     async (input) => {
-      const res = await writeOfficeFile(input.path, ".xlsx", () => generateXlsxBuffer({ title: input.creator, sheets: input.sheets }));
+      const res = await writeOfficeFile(input.path, ".xlsx", () =>
+        generateXlsxBuffer({ title: input.title || input.creator, sheets: input.sheets })
+      );
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }
   );
@@ -251,34 +267,95 @@ if (projectRoot && canOfferOfficeTools()) {
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }
   );
+
+  server.registerTool(
+    "veloom_edit_xlsx",
+    {
+      title: "Edit Existing Excel (.xlsx) In Place",
+      description: "Edit an existing .xlsx workbook in place while preserving styles, formulas, and untouched sheets.",
+      inputSchema: {
+        path: z.string().describe("Relative path to an existing .xlsx file inside the project"),
+        ops: z.array(z.record(z.string(), z.any())).min(1).describe("Ordered Excel edit operations"),
+      },
+    },
+    async (input) => {
+      const absPath = await resolveProjectPath(projectRoot, input.path, false);
+      if (
+        !canOfferOfficeTools() ||
+        (officeMode === "interactive" && !(await requestOfficeWriteApproval(approvalEndpoint!, absPath)))
+      ) {
+        throw new Error("未获准原地修改此 Excel 文件");
+      }
+      const res = await editXlsxInPlace(absPath, input.ops as unknown as XlsxEditOp[]);
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+  );
+
+  server.registerTool(
+    "veloom_edit_docx",
+    {
+      title: "Edit Existing Word (.docx) In Place",
+      description: "Edit an existing .docx document in place while preserving templates, styles, headers, and images.",
+      inputSchema: {
+        path: z.string().describe("Relative path to an existing .docx file inside the project"),
+        ops: z.array(z.record(z.string(), z.any())).min(1).describe("Ordered Word edit operations"),
+      },
+    },
+    async (input) => {
+      const absPath = await resolveProjectPath(projectRoot, input.path, false);
+      if (
+        !canOfferOfficeTools() ||
+        (officeMode === "interactive" && !(await requestOfficeWriteApproval(approvalEndpoint!, absPath)))
+      ) {
+        throw new Error("未获准原地修改此 Word 文件");
+      }
+      const res = await editDocxInPlace(absPath, input.ops as unknown as DocxEditOp[]);
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+  );
 }
 
+let activeLoomKernel: LoomKernel | null = null;
 // M7 Single-Space CoALA Phase-Scoped Loom Primitives (100% same contract as Direct API)
 if (loomDataRoot && loomProjectId) {
-  const kernel = new LoomKernel({ dataRoot: loomDataRoot, projectId: loomProjectId });
-  const allowedTools = getAllowedToolsForPhase(loomPhase, { allowExplicitChatWrites: loomExplicitWrites });
-
-  for (const toolName of allowedTools) {
-    const spec = LOOM_TOOL_SPECS[toolName];
-    server.registerTool(
-      spec.name,
-      {
-        title: spec.title,
-        description: spec.description,
-        inputSchema: spec.zodShape,
-      },
-      async (input) => {
-        const result = executeLoomPrimitive(kernel, spec.name, (input ?? {}) as Record<string, unknown>, {
-          phase: loomPhase,
-          allowExplicitChatWrites: loomExplicitWrites,
-          forcedIsolationKey: loomIsolationKey,
-          cycleRunId: loomCycleRunId,
-        });
-        return {
-          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
-        };
+  let explicitAllowedSet: Set<string> | null = null;
+  if (process.env.VELOOM_LOOM_ALLOWED_TOOLS !== undefined) {
+    try {
+      const parsed = JSON.parse(process.env.VELOOM_LOOM_ALLOWED_TOOLS);
+      if (Array.isArray(parsed)) {
+        explicitAllowedSet = new Set(parsed.filter((item): item is string => typeof item === "string"));
       }
-    );
+    } catch {
+      explicitAllowedSet = new Set();
+    }
+  }
+  const baseTools = getAllowedToolsForPhase(loomPhase, { allowExplicitChatWrites: loomExplicitWrites });
+  const allowedTools = explicitAllowedSet ? baseTools.filter((t) => explicitAllowedSet!.has(t)) : baseTools;
+  if (allowedTools.length > 0) {
+    const kernel = new LoomKernel({ dataRoot: loomDataRoot, projectId: loomProjectId });
+    activeLoomKernel = kernel;
+    for (const toolName of allowedTools) {
+      const spec = LOOM_TOOL_SPECS[toolName];
+      server.registerTool(
+        spec.name,
+        {
+          title: spec.title,
+          description: spec.description,
+          inputSchema: spec.zodShape,
+        },
+        async (input) => {
+          const result = executeLoomPrimitive(kernel, spec.name, (input ?? {}) as Record<string, unknown>, {
+            phase: loomPhase,
+            allowExplicitChatWrites: loomExplicitWrites,
+            forcedIsolationKey: loomIsolationKey,
+            cycleRunId: loomCycleRunId,
+          });
+          return {
+            content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+          };
+        }
+      );
+    }
   }
 } else if (loomDir) {
   // Legacy L3/L2/L1 bridge retained temporarily for backward-compatible regression suites until M7-5 UI cutover
@@ -397,6 +474,26 @@ if (loomDataRoot && loomProjectId) {
     );
   }
 }
+
+const cleanupKernel = () => {
+  if (!activeLoomKernel) return;
+  const k = activeLoomKernel;
+  activeLoomKernel = null;
+  try {
+    k.close();
+  } catch {
+    // ignore close error on shutdown
+  }
+};
+process.stdin.once("end", cleanupKernel);
+process.once("SIGTERM", () => {
+  cleanupKernel();
+  process.exit(0);
+});
+process.once("SIGINT", () => {
+  cleanupKernel();
+  process.exit(0);
+});
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

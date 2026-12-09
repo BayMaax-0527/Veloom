@@ -86,10 +86,19 @@ export function registerVeloomMediaProtocol(params: {
       }
 
       const totalSize = fileInfo.size;
+      const isHead = request.method?.toUpperCase() === "HEAD";
+      const bindStreamLifecycle = (nodeStream: ReturnType<typeof createReadStream>) => {
+        const onAbort = () => nodeStream.destroy();
+        request.signal?.addEventListener("abort", onAbort, { once: true });
+        nodeStream.once("close", () => request.signal?.removeEventListener("abort", onAbort));
+        nodeStream.on("error", () => nodeStream.destroy());
+        return Readable.toWeb(nodeStream) as ReadableStream;
+      };
+
       const rangeHeader = request.headers.get("range");
       if (rangeHeader) {
         const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
-        if (!match) {
+        if (!match || (!match[1] && !match[2])) {
           return new Response("Range Not Satisfiable", {
             status: 416,
             headers: { "Content-Range": `bytes */${totalSize}` },
@@ -101,6 +110,12 @@ export function registerVeloomMediaProtocol(params: {
         let end = endRaw ? Number.parseInt(endRaw, 10) : totalSize - 1;
         if (!startRaw && endRaw) {
           const suffixLength = Number.parseInt(endRaw, 10);
+          if (!Number.isFinite(suffixLength) || suffixLength <= 0) {
+            return new Response("Range Not Satisfiable", {
+              status: 416,
+              headers: { "Content-Range": `bytes */${totalSize}` },
+            });
+          }
           start = Math.max(0, totalSize - suffixLength);
           end = totalSize - 1;
         }
@@ -118,30 +133,35 @@ export function registerVeloomMediaProtocol(params: {
         }
         end = Math.min(end, totalSize - 1);
         const chunkSize = end - start + 1;
-        const nodeStream = createReadStream(safeFile, { start, end });
-        return new Response(Readable.toWeb(nodeStream) as ReadableStream, {
-          status: 206,
-          headers: {
-            "Content-Type": contentType,
-            "Content-Length": String(chunkSize),
-            "Content-Range": `bytes ${start}-${end}/${totalSize}`,
-            "Accept-Ranges": "bytes",
-            "Cache-Control": "no-store",
-          },
-        });
-      }
-
-      const nodeStream = createReadStream(safeFile);
-      return new Response(Readable.toWeb(nodeStream) as ReadableStream, {
-        status: 200,
-        headers: {
+        const headers = {
           "Content-Type": contentType,
-          "Content-Length": String(totalSize),
+          "Content-Length": String(chunkSize),
+          "Content-Range": `bytes ${start}-${end}/${totalSize}`,
           "Accept-Ranges": "bytes",
           "Cache-Control": "no-store",
-        },
-      });
-    } catch {
+        };
+        if (isHead) {
+          return new Response(null, { status: 206, headers });
+        }
+        const nodeStream = createReadStream(safeFile, { start, end });
+        return new Response(bindStreamLifecycle(nodeStream), { status: 206, headers });
+      }
+
+      const headers = {
+        "Content-Type": contentType,
+        "Content-Length": String(totalSize),
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-store",
+      };
+      if (isHead) {
+        return new Response(null, { status: 200, headers });
+      }
+      const nodeStream = createReadStream(safeFile);
+      return new Response(bindStreamLifecycle(nodeStream), { status: 200, headers });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+        return new Response("Not Found", { status: 404 });
+      }
       return new Response("Forbidden", { status: 403 });
     }
   });

@@ -132,6 +132,7 @@ export function createAcpLoomPhaseRunner(options: {
         { name: "VELOOM_LOOM_DATA_ROOT", value: options.dataRoot },
         { name: "VELOOM_PROJECT_ID", value: options.projectId },
         { name: "VELOOM_LOOM_PHASE", value: req.phase },
+        { name: "VELOOM_LOOM_ALLOWED_TOOLS", value: JSON.stringify(req.allowedTools) },
         { name: "VELOOM_LOOM_ISOLATION_KEY", value: req.forcedIsolationKey ?? "" },
         { name: "VELOOM_LOOM_CYCLE_ID", value: req.cycleRunId },
       ],
@@ -156,12 +157,26 @@ export function createAcpLoomPhaseRunner(options: {
         if (options.signal?.aborted) return { outcome: { outcome: "cancelled" } };
         const guarded = relayGuard.permission(request);
         if (guarded) return guarded;
-        const rawInput = request.toolCall.rawInput as { server?: string; tool?: string } | undefined;
-        const isPhaseLoomCall =
-          rawInput?.server === serverName &&
-          typeof rawInput.tool === "string" &&
-          req.allowedTools.includes(rawInput.tool as (typeof req.allowedTools)[number]);
-        if (isPhaseLoomCall) {
+        const rawInput = request.toolCall.rawInput as { server?: string; tool?: string; name?: string } | undefined;
+        const allowedSet = new Set<string>(req.allowedTools);
+        const titleStr = (request.toolCall.title ?? "").trim();
+        const rawToolName =
+          typeof rawInput?.tool === "string"
+            ? rawInput.tool
+            : typeof rawInput?.name === "string"
+              ? rawInput.name
+              : "";
+        const extractedFromTitle = titleStr.startsWith(`mcp__${serverName}__`)
+          ? titleStr.slice(`mcp__${serverName}__`.length)
+          : titleStr.startsWith(`${serverName}/`)
+            ? titleStr.slice(`${serverName}/`.length)
+            : titleStr;
+        const isCodexScopedMatch = rawInput?.server === serverName && Boolean(rawToolName) && allowedSet.has(rawToolName);
+        const isGenericScopedMatch =
+          !rawInput?.server &&
+          ((Boolean(rawToolName) && allowedSet.has(rawToolName)) ||
+            (Boolean(extractedFromTitle) && allowedSet.has(extractedFromTitle)));
+        if (isCodexScopedMatch || isGenericScopedMatch) {
           const allow = request.options.find((o) => o.kind === "allow_once");
           if (allow) return { outcome: { outcome: "selected", optionId: allow.optionId } };
         }

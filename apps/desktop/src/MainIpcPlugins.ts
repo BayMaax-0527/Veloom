@@ -364,7 +364,16 @@ export function registerPluginsIpc(rt: MainRuntime): void {
   rt.pluginAuthManager = new PluginAuthWindowManager({
     getParentWindow: () => rt.mainWindow,
     fetchImpl: electronFetch,
-    configureAuthSession: (authSession) => authSession.setProxy({ mode: "system" }),
+    configureAuthSession: (authSession) => {
+      const proxy = rt.cachedPreferences.networkProxy;
+      if (proxy?.enabled && proxy.url?.trim()) {
+        return authSession.setProxy({
+          proxyRules: proxy.url.trim(),
+          proxyBypassRules: proxy.bypass?.trim() || "localhost,127.0.0.1,::1",
+        });
+      }
+      return authSession.setProxy({ mode: "system" });
+    },
     saveMcpToken: async (mcpServerId, grant, binding) => {
       await rt.configStore.setMcpOAuthGrant(mcpServerId, grant, binding);
       await revokeExtensionConnections(rt);

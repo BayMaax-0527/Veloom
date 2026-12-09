@@ -9,6 +9,16 @@ export interface SearchFile {
   ext: string;
 }
 
+const SKIP_SEARCH_DIRS = new Set([
+  "node_modules",
+  "dist",
+  "build",
+  "target",
+  "venv",
+  "__pycache__",
+  "coverage",
+]);
+
 export async function listSearchFiles(root: string): Promise<SearchFile[]> {
   const files: SearchFile[] = [];
   const directories = [root];
@@ -16,7 +26,7 @@ export async function listSearchFiles(root: string): Promise<SearchFile[]> {
     const dir = directories.pop()!;
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
-      if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.name === "dist") continue;
+      if (entry.name.startsWith(".") || SKIP_SEARCH_DIRS.has(entry.name)) continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) directories.push(path);
       else if (entry.isFile()) {

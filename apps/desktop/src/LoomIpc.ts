@@ -6,11 +6,13 @@ import type { ConfigStore } from "../../../packages/config-store/src/Store.js";
 import {
   buildLoomDocRewritePrompts,
   DispatchRegistry,
+  LoomGuardrailError,
   LoomKernel,
   parseLoomDocRewriteResponse,
   upsertExternalSource,
   type LoomPhaseRunner,
 } from "../../../packages/context-loom/src/Index.js";
+import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import { makeCanvasDraft, writeCanvasDraft } from "../../../packages/shared/src/CanvasState.js";
 import { isMissingFile, readEditableText, resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import {
@@ -328,8 +330,8 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
       }
 
       const db = getDb();
-      const activeWorkspace = resolveTargetWorkspace(db, null);
-      const runnerProject = activeWorkspace ?? { id: GLOBAL_LOOM_ID, name: "个人脉络", path: dataDir };
+      const activeWorkspace = resolveTargetWorkspace(db, null, dataDir);
+      const runnerProject = activeWorkspace ?? { id: GLOBAL_LOOM_ID, name: "个人工作区", path: join(dataDir, "personal-workspace") };
       const runner = await buildRunner({
         providerId: chosenProvider,
         modelId: chosenModel,
@@ -595,7 +597,7 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     "veloom:loom2:authorizeAndDispatch",
     async (_e, projectId: string, actionId: string, providedApprovalHash: string) => {
       const db = getDb();
-      const project = resolveTargetWorkspace(db, projectId);
+      const project = resolveTargetWorkspace(db, projectId, dataDir);
       const [plugins, mcpServers, mailAccounts] = await Promise.all([
         configStore.listPlugins(),
         configStore.listMcpServersWithAuth(),
@@ -608,8 +610,9 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
           actionId,
           providedApprovalHash,
           context: {
-            projectRoot: project?.path ?? dataDir,
+            projectRoot: project!.path,
             plugins,
+            extraCliSearchDirs: managedConnectorSearchDirs(dataDir),
             onWorkspaceFileWritten,
             executeNativeChannel: (channelParams) =>
               executeNativeMailDispatch({
@@ -619,14 +622,30 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
               }),
             callMcpTool: async (serverName, toolName, args) => {
               const targetServer = mcpServers.find((s) => s.enabled && s.name === serverName);
-              if (!targetServer) return { ok: false, rawOutput: null, error: `未找到已启用的 MCP 服务：${serverName}` };
+              if (!targetServer) {
+                throw new LoomGuardrailError("MCP_SERVER_NOT_ENABLED", `未找到已启用的 MCP 服务：${serverName}`);
+              }
               const bridge = new ExternalMcpBridge(fetchImpl);
               try {
                 const connected = await bridge.connectServers([targetServer], 12_000);
+                if (connected.tools.length === 0 && connected.warnings.length > 0) {
+                  throw new LoomGuardrailError(
+                    "MCP_CONNECT_FAILED",
+                    `无法连接 MCP 服务 ${serverName}：${connected.warnings.join("；")}`
+                  );
+                }
                 const matched = connected.tools.find(
-                  (t) => t.name === toolName || t.name.endsWith(`__${toolName}`)
+                  (t) =>
+                    bridge.describeTool(t.name)?.originalToolName === toolName ||
+                    t.name === toolName ||
+                    t.name.endsWith(`__${toolName}`)
                 );
-                if (!matched) return { ok: false, rawOutput: null, error: `MCP 服务 ${serverName} 未暴露工具 ${toolName}` };
+                if (!matched) {
+                  throw new LoomGuardrailError(
+                    "MCP_TOOL_NOT_FOUND",
+                    `MCP 服务 ${serverName} 未暴露工具 ${toolName}`
+                  );
+                }
                 const res = await bridge.callTool(matched.name, args);
                 return { ok: !res.isError, rawOutput: res.outputText, error: res.isError ? res.outputText : undefined };
               } finally {

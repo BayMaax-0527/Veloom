@@ -33,15 +33,29 @@ export function openLoomDatabase(dataRoot: string, projectId: string): { db: Dat
   mkdirSync(paths.archiveDir, { recursive: true });
 
   const db = new DatabaseSync(paths.dbPath);
+  db.exec("PRAGMA busy_timeout = 5000;");
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA foreign_keys = ON;");
-  db.exec("PRAGMA busy_timeout = 5000;");
 
   initializeLoomSchema(db, projectId);
   return { db, paths };
 }
 
 export function initializeLoomSchema(db: DatabaseSync, projectId: string): void {
+  // Fast path: skip redundant DDL & write-lock churn when schema is already at the current version
+  try {
+    const existingMeta = db
+      .prepare("SELECT schema_version FROM loom_meta WHERE project_id = ?")
+      .get(projectId) as { schema_version?: number } | undefined;
+    if (existingMeta && Number(existingMeta.schema_version) >= LOOM_SCHEMA_VERSION) {
+      const hasV6Col = db.prepare("SELECT 1 FROM pragma_table_info('loom_external_sources') WHERE name = 'last_sync_at'").get();
+      const hasFastCycles = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'loom_fast_cycles'").get();
+      if (hasV6Col && hasFastCycles) return;
+    }
+  } catch {
+    // Table does not exist yet — run full schema creation below
+  }
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS loom_meta (
       project_id TEXT PRIMARY KEY,
@@ -548,35 +562,39 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
     (db.prepare(`PRAGMA table_info(loom_external_sources)`).all() as Array<{ name: string }>).map((c) => c.name)
   );
   if (!sourceColsV3.has("domain_scope")) {
-    db.exec(`
-      BEGIN IMMEDIATE;
-      CREATE TABLE loom_external_sources_v3 (
-        project_id TEXT NOT NULL,
-        source_id TEXT NOT NULL,
-        plugin_id TEXT NOT NULL,
-        display_name TEXT NOT NULL,
-        source_type TEXT NOT NULL CHECK (source_type IN ('mcp', 'cli', 'workspace', 'builtin')),
-        enabled INTEGER NOT NULL DEFAULT 0,
-        domain_scope TEXT NOT NULL DEFAULT 'work',
-        scope_instruction TEXT NOT NULL DEFAULT '',
-        allowed_read_tools_json TEXT NOT NULL DEFAULT '[]',
-        enhanced_collector_id TEXT,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (project_id, source_id)
+    runImmediateTx(db, () => {
+      db.exec(`
+        CREATE TABLE loom_external_sources_v3 (
+          project_id TEXT NOT NULL,
+          source_id TEXT NOT NULL,
+          plugin_id TEXT NOT NULL,
+          display_name TEXT NOT NULL,
+          source_type TEXT NOT NULL CHECK (source_type IN ('mcp', 'cli', 'workspace', 'builtin')),
+          enabled INTEGER NOT NULL DEFAULT 0,
+          domain_scope TEXT NOT NULL DEFAULT 'work',
+          scope_instruction TEXT NOT NULL DEFAULT '',
+          allowed_read_tools_json TEXT NOT NULL DEFAULT '[]',
+          enhanced_collector_id TEXT,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (project_id, source_id)
+        );
+        INSERT INTO loom_external_sources_v3 (
+          project_id, source_id, plugin_id, display_name, source_type, enabled, domain_scope,
+          scope_instruction, allowed_read_tools_json, enhanced_collector_id, updated_at
+        )
+        SELECT
+          project_id, source_id, plugin_id, display_name, source_type, enabled, 'work',
+          scope_instruction, allowed_read_tools_json, enhanced_collector_id, updated_at
+        FROM loom_external_sources;
+        DROP TABLE loom_external_sources;
+        ALTER TABLE loom_external_sources_v3 RENAME TO loom_external_sources;
+      `);
+      db.prepare("UPDATE loom_meta SET schema_version = ?, updated_at = ? WHERE project_id = ?").run(
+        LOOM_SCHEMA_VERSION,
+        now,
+        projectId
       );
-      INSERT INTO loom_external_sources_v3 (
-        project_id, source_id, plugin_id, display_name, source_type, enabled, domain_scope,
-        scope_instruction, allowed_read_tools_json, enhanced_collector_id, updated_at
-      )
-      SELECT
-        project_id, source_id, plugin_id, display_name, source_type, enabled, 'work',
-        scope_instruction, allowed_read_tools_json, enhanced_collector_id, updated_at
-      FROM loom_external_sources;
-      DROP TABLE loom_external_sources;
-      ALTER TABLE loom_external_sources_v3 RENAME TO loom_external_sources;
-      UPDATE loom_meta SET schema_version = ${LOOM_SCHEMA_VERSION}, updated_at = '${now}' WHERE project_id = '${projectId.replace(/'/g, "''")}';
-      COMMIT;
-    `);
+    });
   }
   if (!db.prepare("SELECT 1 FROM pragma_table_info('loom_sticky_dismissals') WHERE name = 'domain_scope'").get()) {
     runImmediateTx(db, () => {
@@ -717,16 +735,19 @@ export function runImmediateTx<T>(db: DatabaseSync, fn: () => T): T {
       throw error;
     }
   }
-  const maxAttempts = 25;
+  const maxAttempts = 6;
+  const retryableCodes = new Set([5, 6, 261, 517]);
+  const waitBuf = new Int32Array(new SharedArrayBuffer(4));
+  const deadlineMs = Date.now() + 2500;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       db.exec("BEGIN IMMEDIATE");
       break;
     } catch (error) {
       const code = (error as { errcode?: number }).errcode;
-      if (code !== 5 || attempt === maxAttempts - 1) throw error;
-      // Busy backoff via synchronous Atomics.wait on a throwaway buffer
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      const isRetryable = typeof code === "number" && retryableCodes.has(code);
+      if (!isRetryable || attempt === maxAttempts - 1 || Date.now() >= deadlineMs) throw error;
+      Atomics.wait(waitBuf, 0, 0, Math.min(80, 15 * (attempt + 1)));
     }
   }
   try {

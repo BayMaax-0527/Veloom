@@ -34,7 +34,23 @@ function signalFor(signal: AbortSignal | undefined, ms: number) {
 }
 
 async function jsonResponse(res: Response): Promise<Record<string, unknown>> {
-  if (!res.ok) { await res.body?.cancel(); throw new Error(`服务返回 HTTP ${res.status}`); }
+  if (!res.ok) {
+    let oauthError = "";
+    try {
+      const text = (await res.text()).slice(0, 4096);
+      const parsed = JSON.parse(text) as { error?: unknown };
+      if (typeof parsed.error === "string") oauthError = parsed.error.trim();
+    } catch {
+      // ignore non-JSON error body
+    }
+    const err = new Error(oauthError ? `服务返回 HTTP ${res.status} (${oauthError})` : `服务返回 HTTP ${res.status}`) as Error & {
+      oauthPermanentError?: string;
+    };
+    if (["invalid_grant", "invalid_client", "unauthorized_client"].includes(oauthError.toLowerCase())) {
+      err.oauthPermanentError = oauthError.toLowerCase();
+    }
+    throw err;
+  }
   const reader = res.body?.getReader();
   if (!reader) throw new Error("响应内容为空");
   const chunks: Uint8Array[] = [];

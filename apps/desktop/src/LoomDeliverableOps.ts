@@ -86,7 +86,7 @@ export async function executeNativeMailDispatch(params: {
   draftText: string | null;
 }): Promise<{ ok: boolean; receiptId?: string | null; rawOutput?: unknown; error?: string }> {
   if (params.actionName !== "send_mail" && params.actionName !== "reply_mail") {
-    return { ok: false, error: `不支持的直连通道动作：${params.actionName}` };
+    throw new LoomGuardrailError("UNSUPPORTED_NATIVE_ACTION", `不支持的直连通道动作：${params.actionName}`);
   }
   const account = requireMailSender(params.accounts, params.payload.accountId, params);
   if (!account.password || params.payload.from !== account.email) {
@@ -96,7 +96,7 @@ export async function executeNativeMailDispatch(params: {
   const subject = String(params.payload.subject ?? "工作跟进").trim();
   const body = (params.draftText ?? String(params.payload.body ?? "")).trim();
   if (!to || !body) {
-    return { ok: false, error: "发信缺少收件人 (to) 或正文内容" };
+    throw new LoomGuardrailError("MAIL_PARAMS_INCOMPLETE", "发信缺少收件人 (to) 或正文内容");
   }
   const sent = await sendSmtpMail(account, {
     to,

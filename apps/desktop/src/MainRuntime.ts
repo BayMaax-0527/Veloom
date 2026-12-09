@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { watch as fsWatch, type FSWatcher } from "node:fs";
-import { stat } from "node:fs/promises";
+import { rm, stat } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { app, type BrowserWindow, globalShortcut, nativeTheme, net, Notification, safeStorage, session, type Tray } from "electron";
 import {
@@ -221,18 +221,22 @@ export function createMainRuntime(appRoot: string): MainRuntime {
 
 export function buildCliSpawnEnv(
   cliPath?: string | null,
-  extraSearchDirs?: string[]
+  extraSearchDirs?: string[],
+  customPathEnv?: string
 ): Record<string, string | undefined> {
   const extra: Record<string, string | undefined> = {};
+  const cliDir = cliPath && (cliPath.includes("/") || cliPath.includes("\\")) ? [dirname(cliPath)] : [];
+  const customDirs = customPathEnv ? customPathEnv.split(delimiter) : [];
   const pathDirs = [
-    ...(cliPath && cliPath.includes("/") ? [dirname(cliPath)] : []),
+    ...cliDir,
+    ...customDirs,
     ...expandSearchBinDirs(extraSearchDirs ?? []),
-    ...(process.env.PATH ? process.env.PATH.split(":") : []),
+    ...(process.env.PATH ? process.env.PATH.split(delimiter) : []),
     "/opt/homebrew/bin",
     "/usr/local/bin",
     join(homedir(), ".local", "bin"),
   ].filter(Boolean);
-  extra.PATH = Array.from(new Set(pathDirs)).join(":");
+  extra.PATH = Array.from(new Set(pathDirs)).join(delimiter);
   return extra;
 }
 
@@ -242,9 +246,11 @@ export async function engineSpawnEnv(rt: MainRuntime, provider: Pick<ProviderInf
     ...(runtimeEnv?.extraPathDirs ?? []),
     ...(rt.cliAgentInstaller?.getSearchDirs?.() ?? []),
   ];
+  const customVars = runtimeEnv?.customVars ?? {};
+  const customPath = customVars.PATH || customVars.Path;
   const env: Record<string, string | undefined> = {
-    ...(runtimeEnv?.customVars ?? {}),
-    ...buildCliSpawnEnv(provider.cliPath, searchDirs),
+    ...customVars,
+    ...buildCliSpawnEnv(provider.cliPath, searchDirs, customPath),
   };
   const destination = providerProxyTargets[provider.id] ?? getProxyTargetUrlForProvider(provider.id) ?? undefined;
   const proxyKeys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"];
@@ -314,6 +320,10 @@ const INITIAL_PROXY_ENV = {
   HTTPS_PROXY: process.env.HTTPS_PROXY,
   ALL_PROXY: process.env.ALL_PROXY,
   NO_PROXY: process.env.NO_PROXY,
+  http_proxy: process.env.http_proxy,
+  https_proxy: process.env.https_proxy,
+  all_proxy: process.env.all_proxy,
+  no_proxy: process.env.no_proxy,
 };
 
 function restoreEnvKey(key: keyof typeof INITIAL_PROXY_ENV): void {
@@ -373,11 +383,19 @@ async function applyNetworkProxy(proxy?: AppPreferences["networkProxy"]): Promis
     process.env.HTTPS_PROXY = activeUrl;
     process.env.ALL_PROXY = activeUrl;
     process.env.NO_PROXY = bypass;
+    process.env.http_proxy = activeUrl;
+    process.env.https_proxy = activeUrl;
+    process.env.all_proxy = activeUrl;
+    process.env.no_proxy = bypass;
   } else {
     restoreEnvKey("HTTP_PROXY");
     restoreEnvKey("HTTPS_PROXY");
     restoreEnvKey("ALL_PROXY");
     restoreEnvKey("NO_PROXY");
+    restoreEnvKey("http_proxy");
+    restoreEnvKey("https_proxy");
+    restoreEnvKey("all_proxy");
+    restoreEnvKey("no_proxy");
   }
   try {
     if (app.isReady()) {
@@ -423,7 +441,15 @@ export function showDesktopNotification(title: string, body: string, onClick?: (
   try {
     const notification = new Notification({ title, body });
     liveNotifications.add(notification);
-    const cleanup = () => liveNotifications.delete(notification);
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      liveNotifications.delete(notification);
+      clearTimeout(gcTimer);
+    };
+    const gcTimer = setTimeout(cleanup, 20_000);
+    gcTimer.unref?.();
     notification.on("close", cleanup);
     if (onClick) {
       notification.on("click", () => {
@@ -550,17 +576,33 @@ export function assertInsideProject(
   return resolveProjectPath(registeredRoot(rt, projectRoot), targetPath, allowMissing);
 }
 
+let activeFileWatchSeq = 0;
+const appWrittenTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
 export function markAppWritten(rt: MainRuntime, filePath: string): void {
+  const normalized = resolve(filePath);
   const active = rt.activeFileWatcher;
-  if (!active || active.filePath !== resolve(filePath)) return;
-  if (active.timer) clearTimeout(active.timer);
-  active.timer = setTimeout(() => {
-    active.timer = null;
-    sendEvent(rt, { type: "file_changed", filePath: active.filePath });
+  if (active && active.filePath === normalized) {
+    if (active.timer) clearTimeout(active.timer);
+    active.timer = setTimeout(() => {
+      active.timer = null;
+      sendEvent(rt, { type: "file_changed", filePath: active.filePath });
+    }, 240);
+    return;
+  }
+  // Broadcast workspace file writes even when not matching the single actively watched file
+  const prevTimer = appWrittenTimers.get(normalized);
+  if (prevTimer) clearTimeout(prevTimer);
+  const timer = setTimeout(() => {
+    appWrittenTimers.delete(normalized);
+    sendEvent(rt, { type: "file_changed", filePath: normalized });
   }, 240);
+  timer.unref?.();
+  appWrittenTimers.set(normalized, timer);
 }
 
 export function stopActiveFileWatcher(rt: MainRuntime): void {
+  activeFileWatchSeq += 1;
   if (!rt.activeFileWatcher) return;
   if (rt.activeFileWatcher.timer) {
     clearTimeout(rt.activeFileWatcher.timer);
@@ -577,15 +619,17 @@ export function watchProjectFile(rt: MainRuntime, safeFile: string): void {
   const normalized = resolve(safeFile);
   if (rt.activeFileWatcher?.filePath === normalized) return;
   stopActiveFileWatcher(rt);
+  const seq = activeFileWatchSeq;
   const dir = dirname(normalized);
-  const targetName = basename(normalized);
+  const targetNameNfc = basename(normalized).normalize("NFC");
   try {
     const watcher = fsWatch(dir, (_eventType, filename) => {
-      if (filename && filename.toString() !== targetName) return;
+      if (seq !== activeFileWatchSeq) return;
+      if (filename && filename.toString().normalize("NFC") !== targetNameNfc) return;
       markAppWritten(rt, normalized);
     });
     watcher.on("error", () => {
-      stopActiveFileWatcher(rt);
+      if (seq === activeFileWatchSeq) stopActiveFileWatcher(rt);
     });
     rt.activeFileWatcher = { watcher, filePath: normalized, timer: null };
   } catch {
@@ -653,12 +697,25 @@ export async function resolveCanvasDraft(rt: MainRuntime, params: DraftResolutio
 
 export async function syncNewDraftsFromDisk(rt: MainRuntime): Promise<void> {
   const drafts = await readDraftsFromDisk(rt);
+  const resolvedOld: CanvasDraftRecord[] = [];
+  const cutoffMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
   for (const draft of drafts) {
     if (!rt.knownDraftIds.has(draft.draftId)) {
       rt.knownDraftIds.add(draft.draftId);
       if (draft.status === "pending") {
         sendEvent(rt, { type: "draft_proposed", draft });
       }
+    }
+    if (draft.status !== "pending") {
+      resolvedOld.push(draft);
+    }
+  }
+  // Prune resolved draft JSON files older than 7 days (keeping recent 200) so draftsDir stays bounded
+  for (const stale of resolvedOld.slice(200)) {
+    const ts = Date.parse(stale.createdAt);
+    if (!Number.isFinite(ts) || ts < cutoffMs) {
+      const key = createHash("sha256").update(stale.draftId).digest("hex");
+      await rm(join(rt.draftsDir, `${key}.json`), { force: true }).catch(() => {});
     }
   }
 }

@@ -148,7 +148,30 @@ async function refreshStoredGrant(ctx: StoreMcpContext, id: string, entry: Vault
       tokens[id] = { ...current, secret: sealGrant(ctx.secretCodec, next) };
       await writeStateJson(ctx.mcpTokensPath, { tokens });
     });
-  } catch {
+  } catch (error) {
+    const permanentCode = (error as { oauthPermanentError?: string } | null)?.oauthPermanentError;
+    const msg = error instanceof Error ? error.message : String(error ?? "");
+    const isRevoked =
+      Boolean(permanentCode) || /\b(invalid_grant|invalid_client|unauthorized_client)\b/i.test(msg);
+    if (isRevoked) {
+      // Clear permanently revoked refreshToken so subsequent turns stop blocking on dead refresh attempts
+      await ctx.serialize(async () => {
+        const tokens = await readMcpTokens(ctx.mcpTokensPath);
+        const current = tokens[id];
+        if (!current || typeof current === "string" || current.secret !== entry.secret || current.url !== entry.url) {
+          return;
+        }
+        const stripped: McpOAuthGrant = {
+          accessToken: grant.accessToken,
+          expiresAt: Math.min(grant.expiresAt ?? 0, Date.now() - 1000),
+          resource: grant.resource,
+          tokenEndpoint: grant.tokenEndpoint,
+          clientId: grant.clientId,
+        };
+        tokens[id] = { ...current, secret: sealGrant(ctx.secretCodec, stripped) };
+        await writeStateJson(ctx.mcpTokensPath, { tokens });
+      }).catch(() => {});
+    }
     /* Transient refresh failures preserve the existing grant for the next connection. */
   }
 }

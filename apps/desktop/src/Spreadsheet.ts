@@ -1,12 +1,15 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import ExcelJS from "exceljs";
 import type { SpreadsheetPreviewData, SpreadsheetSearchLocation, SpreadsheetSheetPreview } from "../../../packages/shared/src/Types.js";
 
 const MAX_ROWS = 200;
 const MAX_COLS = 40;
+const MAX_SPREADSHEET_BYTES = 30 * 1024 * 1024;
+const MAX_INDEX_CELLS = 50_000;
 
-function parseDelimitedRows(text: string, delimiter: "," | "\t" = ","): string[][] {
+export function parseDelimitedRows(rawText: string, delimiter: "," | "\t" = ","): string[][] {
+  const text = rawText.charCodeAt(0) === 0xfeff ? rawText.slice(1) : rawText;
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -28,7 +31,7 @@ function parseDelimitedRows(text: string, delimiter: "," | "\t" = ","): string[]
       continue;
     }
 
-    if (ch === '"') {
+    if (ch === '"' && field.length === 0) {
       inQuotes = true;
     } else if (ch === delimiter) {
       row.push(field);
@@ -39,7 +42,7 @@ function parseDelimitedRows(text: string, delimiter: "," | "\t" = ","): string[]
       row = [];
       field = "";
       i += 1;
-    } else if (ch === "\n") {
+    } else if (ch === "\n" || ch === "\r") {
       row.push(field);
       rows.push(row);
       row = [];
@@ -94,21 +97,41 @@ async function readWorkbook(filePath: string) {
   return workbook;
 }
 
+async function assertSpreadsheetWithinSizeLimit(filePath: string): Promise<void> {
+  const info = await stat(filePath);
+  if (info.size > MAX_SPREADSHEET_BYTES) {
+    throw new Error(`表格文件过大（${Math.round(info.size / (1024 * 1024))} MB），超出 30 MB 预览与索引上限`);
+  }
+}
+
 export async function readSpreadsheetCells(filePath: string) {
+  await assertSpreadsheetWithinSizeLimit(filePath);
   const ext = extname(filePath).toLowerCase();
   const cells: { text: string; location: SpreadsheetSearchLocation }[] = [];
   const add = (sheet: string, row: number, column: number, text: string) => {
-    if (text) cells.push({ text, location: { kind: "spreadsheet", sheet, row, column } });
+    if (text && cells.length < MAX_INDEX_CELLS) {
+      cells.push({ text, location: { kind: "spreadsheet", sheet, row, column } });
+    }
   };
   if (ext === ".csv" || ext === ".tsv") {
     const sheet = await readDelimitedSheet(filePath, ext);
-    sheet.rows.forEach((row, r) => row.forEach((cell, c) => add(sheet.name, r + 1, c + 1, cell)));
+    for (let r = 0; r < sheet.rows.length && cells.length < MAX_INDEX_CELLS; r++) {
+      const row = sheet.rows[r];
+      for (let c = 0; c < row.length && cells.length < MAX_INDEX_CELLS; c++) {
+        add(sheet.name, r + 1, c + 1, row[c]);
+      }
+    }
   } else {
     const workbook = await readWorkbook(filePath);
     for (const sheet of workbook.worksheets) {
-      sheet.eachRow((row, r) => row.eachCell((cell, c) => {
-        if (!cell.isMerged || cell.master === cell) add(sheet.name, r, c, formatExcelCell(cell));
-      }));
+      if (cells.length >= MAX_INDEX_CELLS) break;
+      sheet.eachRow((row, r) => {
+        if (cells.length >= MAX_INDEX_CELLS) return;
+        row.eachCell((cell, c) => {
+          if (cells.length >= MAX_INDEX_CELLS) return;
+          if (!cell.isMerged || cell.master === cell) add(sheet.name, r, c, formatExcelCell(cell));
+        });
+      });
     }
   }
   return cells;
@@ -118,6 +141,7 @@ export async function readSpreadsheetPreview(
   filePath: string,
   target?: SpreadsheetSearchLocation
 ): Promise<SpreadsheetPreviewData> {
+  await assertSpreadsheetWithinSizeLimit(filePath);
   const ext = extname(filePath).toLowerCase();
   const sheets: SpreadsheetSheetPreview[] = [];
   let truncated = false;

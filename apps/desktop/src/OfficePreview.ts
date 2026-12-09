@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { access, mkdir, readFile, rename, stat } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { access, mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import JSZip from "jszip";
 import mammoth from "mammoth";
@@ -15,6 +16,33 @@ import type {
 
 const execFileAsync = promisify(execFile);
 const MAX_PDF_BYTES = 40 * 1024 * 1024;
+const MAX_PREVIEW_CACHE_BYTES = 200 * 1024 * 1024;
+const MAX_PREVIEW_CACHE_FILES = 60;
+
+async function prunePreviewCache(cacheDir: string): Promise<void> {
+  try {
+    const names = await readdir(cacheDir);
+    const pdfs: Array<{ path: string; mtimeMs: number; size: number }> = [];
+    let total = 0;
+    for (const name of names) {
+      if (!name.endsWith(".pdf")) continue;
+      const p = join(cacheDir, name);
+      const info = await stat(p).catch(() => null);
+      if (!info || !info.isFile()) continue;
+      total += info.size;
+      pdfs.push({ path: p, mtimeMs: info.mtimeMs, size: info.size });
+    }
+    if (total <= MAX_PREVIEW_CACHE_BYTES && pdfs.length <= MAX_PREVIEW_CACHE_FILES) return;
+    pdfs.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    for (const item of pdfs) {
+      if (total <= MAX_PREVIEW_CACHE_BYTES * 0.8 && pdfs.length <= MAX_PREVIEW_CACHE_FILES) break;
+      await rm(item.path, { force: true }).catch(() => {});
+      total -= item.size;
+    }
+  } catch {
+    // best-effort cache hygiene
+  }
+}
 
 let cachedSofficePath: string | null | undefined = undefined;
 
@@ -55,38 +83,81 @@ async function tryConvertOfficeToPdfBase64(filePath: string, cacheDir: string): 
     await mkdir(cacheDir, { recursive: true });
     const cachedPdf = join(cacheDir, `${key}.pdf`);
     try {
+      const cachedStat = await stat(cachedPdf);
+      if (cachedStat.size > MAX_PDF_BYTES) return null;
       const buf = await readFile(cachedPdf);
       return buf.toString("base64");
     } catch {
       // cache miss
     }
 
-    const workDir = join(cacheDir, `tmp-${key}`);
-    await mkdir(workDir, { recursive: true });
-    await execFileAsync(
-      soffice,
-      ["--headless", "--convert-to", "pdf", "--outdir", workDir, filePath],
-      { timeout: 30_000 }
-    );
-    const stem = basename(filePath, extname(filePath));
-    const generated = join(workDir, `${stem}.pdf`);
-    await rename(generated, cachedPdf);
-    const buf = await readFile(cachedPdf);
-    return buf.toString("base64");
+    const workDir = join(cacheDir, `tmp-${key}-${randomUUID().slice(0, 8)}`);
+    const profileDir = join(workDir, "lo-profile");
+    await mkdir(profileDir, { recursive: true });
+    try {
+      await execFileAsync(
+        soffice,
+        [
+          "--headless",
+          `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+          "--convert-to",
+          "pdf",
+          "--outdir",
+          workDir,
+          filePath,
+        ],
+        { timeout: 30_000 }
+      );
+      const stem = basename(filePath, extname(filePath));
+      const generated = join(workDir, `${stem}.pdf`);
+      const genStat = await stat(generated);
+      if (genStat.size > MAX_PDF_BYTES) return null;
+      await rename(generated, cachedPdf);
+      const buf = await readFile(cachedPdf);
+      void prunePreviewCache(cacheDir);
+      return buf.toString("base64");
+    } finally {
+      await rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
   } catch {
     return null;
   }
 }
 
-function decodeXmlEntities(text: string): string {
+function safeFromCodePoint(code: number, fallback: string): string {
+  if (!Number.isInteger(code) || code < 0 || code > 0x10ffff) return fallback;
+  return String.fromCodePoint(code);
+}
+
+export function decodeXmlEntities(text: string): string {
   return text
-    .replace(/&amp;/g, "&")
+    .replace(/&#x([0-9a-fA-F]+);/g, (m, hex) => safeFromCodePoint(parseInt(hex, 16), m))
+    .replace(/&#(\d+);/g, (m, dec) => safeFromCodePoint(parseInt(dec, 10), m))
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_m, dec) => String.fromCodePoint(parseInt(dec, 10)));
+    .replace(/&amp;/g, "&");
+}
+
+function readXmlAttr(tagText: string, attrName: string): string | null {
+  const escaped = attrName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const m = new RegExp(`(?:^|\\s)${escaped}="([^"]*)"`, "i").exec(tagText);
+  return m ? decodeXmlEntities(m[1]) : null;
+}
+
+export function normalizePptxTargetPath(rawTarget: string, baseDir = "ppt"): string {
+  const trimmed = rawTarget.trim().replace(/\\/g, "/");
+  if (!trimmed) return "";
+  if (trimmed.startsWith("/")) {
+    return trimmed.replace(/^\/+/, "");
+  }
+  const stripped = trimmed.replace(/^\.\//, "");
+  if (stripped.startsWith("ppt/")) return stripped;
+  if (stripped.startsWith("../")) {
+    return `ppt/${stripped.replace(/^(?:\.\.\/)+/, "")}`;
+  }
+  return `${baseDir.replace(/\/+$/, "")}/${stripped}`;
 }
 
 function stripHtmlTags(html: string): string {
@@ -248,15 +319,21 @@ function extractParagraphsFromXml(xmlFragment: string): string {
 function extractBoxFromXml(xmlFragment: string, slideW: number, slideH: number): PdfRegionRect | undefined {
   const xfrmMatch = /<a:xfrm\b[^>]*>([\s\S]*?)<\/a:xfrm>/.exec(xmlFragment);
   if (!xfrmMatch) return undefined;
-  const offMatch = /<a:off\b[^>]*\bx="(-?\d+)"[^>]*\by="(-?\d+)"/.exec(xfrmMatch[1]);
-  const extMatch = /<a:ext\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"/.exec(xfrmMatch[1]);
-  if (!offMatch || !extMatch || slideW <= 0 || slideH <= 0) return undefined;
+  const offTag = /<a:off\b([^>]*)\/?>/.exec(xfrmMatch[1])?.[1];
+  const extTag = /<a:ext\b([^>]*)\/?>/.exec(xfrmMatch[1])?.[1];
+  if (!offTag || !extTag || slideW <= 0 || slideH <= 0) return undefined;
+  const xRaw = readXmlAttr(offTag, "x");
+  const yRaw = readXmlAttr(offTag, "y");
+  const cxRaw = readXmlAttr(extTag, "cx");
+  const cyRaw = readXmlAttr(extTag, "cy");
+  if (xRaw === null || yRaw === null || cxRaw === null || cyRaw === null) return undefined;
 
   const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-  const x = clamp01(Number(offMatch[1]) / slideW);
-  const y = clamp01(Number(offMatch[2]) / slideH);
-  const w = clamp01(Number(extMatch[1]) / slideW);
-  const h = clamp01(Number(extMatch[2]) / slideH);
+  const x = clamp01(Number(xRaw) / slideW);
+  const y = clamp01(Number(yRaw) / slideH);
+  const w = clamp01(Number(cxRaw) / slideW);
+  const h = clamp01(Number(cyRaw) / slideH);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) return undefined;
   if (w < 0.02 || h < 0.02) return undefined;
   return { x, y, w, h };
 }
@@ -279,26 +356,31 @@ export async function readPptxSlides(filePath: string): Promise<{
   const presRelsXml = await zip.file("ppt/_rels/presentation.xml.rels")?.async("text");
 
   if (presXml) {
-    const szMatch = /<p:sldSz\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"/.exec(presXml);
-    if (szMatch) {
-      slideW = Number(szMatch[1]) || slideW;
-      slideH = Number(szMatch[2]) || slideH;
+    const sldSzTag = /<p:sldSz\b([^>]*)\/?>/.exec(presXml)?.[1];
+    if (sldSzTag) {
+      const cx = Number(readXmlAttr(sldSzTag, "cx"));
+      const cy = Number(readXmlAttr(sldSzTag, "cy"));
+      if (cx > 0) slideW = cx;
+      if (cy > 0) slideH = cy;
     }
 
     if (presRelsXml) {
       const relMap = new Map<string, string>();
-      const relRe = /<Relationship\b[^>]*\bId="([^"]+)"[^>]*\bTarget="([^"]+)"/g;
-      let rm: RegExpExecArray | null;
-      while ((rm = relRe.exec(presRelsXml)) !== null) {
-        relMap.set(rm[1], rm[2]);
+      const relTagRe = /<Relationship\b([^>]*)\/?>/g;
+      let rmMatch: RegExpExecArray | null;
+      while ((rmMatch = relTagRe.exec(presRelsXml)) !== null) {
+        const id = readXmlAttr(rmMatch[1], "Id");
+        const target = readXmlAttr(rmMatch[1], "Target");
+        if (id && target) relMap.set(id, target);
       }
-      const sldIdRe = /<p:sldId\b[^>]*\br:id="([^"]+)"/g;
+      const sldIdTagRe = /<p:sldId\b([^>]*)\/?>/g;
       let sm: RegExpExecArray | null;
-      while ((sm = sldIdRe.exec(presXml)) !== null) {
-        const target = relMap.get(sm[1]);
+      while ((sm = sldIdTagRe.exec(presXml)) !== null) {
+        const rId = readXmlAttr(sm[1], "r:id");
+        const target = rId ? relMap.get(rId) : undefined;
         if (target) {
-          const normalized = target.startsWith("ppt/") ? target : `ppt/${target.replace(/^\/+/, "")}`;
-          slidePaths.push(normalized);
+          const normalized = normalizePptxTargetPath(target, "ppt");
+          if (normalized) slidePaths.push(normalized);
         }
       }
     }
@@ -382,7 +464,7 @@ export async function readPptxSlides(filePath: string): Promise<{
     if (slideRelsXml) {
       const noteRel = /Target="([^"]*notesSlides\/notesSlide\d+\.xml)"/.exec(slideRelsXml);
       if (noteRel) {
-        const notePath = noteRel[1].replace(/^\.\.\//, "ppt/");
+        const notePath = normalizePptxTargetPath(noteRel[1], "ppt/slides");
         const noteXml = await zip.file(notePath)?.async("text");
         if (noteXml) {
           notes = extractParagraphsFromXml(noteXml);
