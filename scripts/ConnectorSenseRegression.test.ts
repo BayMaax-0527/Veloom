@@ -43,7 +43,7 @@ test("DWS acknowledges every record in a window, preserves long tails, and dedup
   const poll = () => collectDingtalkSense({ kernel, source, binding: { profile: "fixture:reader", groupId: "group" }, read });
   const items = await poll();
   assert.equal(kernel.getIngestCursor("ext:cli:fixture"), null);
-  assert.ok(items.every((item) => item.excerpt.length <= 4500));
+  assert.ok(items.every((item) => item.excerpt.length <= 16_500));
   const text = items.map((item) => item.excerpt).join("\n");
   for (let i = 0; i < 31; i++) assert.ok(text.includes(`"id":"g${i}"`));
   for (let i = 0; i < 21; i++) assert.ok(text.includes(`"id":"t${i}"`));

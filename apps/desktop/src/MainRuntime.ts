@@ -503,6 +503,15 @@ export function notifyLoom2Updated(rt: MainRuntime, projectId: string, reason: s
   }
 }
 
+export function notifyLoom2Progress(
+  rt: MainRuntime,
+  progress: import("../../../packages/shared/src/Types.js").LoomCycleProgress
+): void {
+  if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
+    rt.mainWindow.webContents.send("veloom:loom2:progress", progress);
+  }
+}
+
 export function registeredRoot(rt: MainRuntime, projectRoot: string): string {
   const root = resolve(projectRoot);
   if (!rt.db.listProjects().some((project) => resolve(project.path) === root)) {

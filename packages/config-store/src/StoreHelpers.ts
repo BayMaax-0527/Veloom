@@ -8,6 +8,7 @@ import type {
   MarketplaceSourceConfig,
   PluginCliConfig,
   PluginDispatchActionSpec,
+  PluginSenseSourceSpec,
 } from "../../shared/src/Types.js";
 
 export interface PersistedMcpFile {
@@ -52,6 +53,7 @@ export interface RawPluginJson {
   settings?: Record<string, string>;
   cli?: PluginCliConfig;
   dispatchActions?: PluginDispatchActionSpec[];
+  senseSources?: PluginSenseSourceSpec[];
   skills?: string[];
   /** Directory of the guide published by the local CLI editor, relative to the manifest. */
   cliGuide?: string | null;

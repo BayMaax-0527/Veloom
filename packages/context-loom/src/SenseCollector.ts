@@ -65,6 +65,8 @@ export function listExternalSources(kernel: LoomKernel): LoomExternalSourceConfi
     scopeInstruction: String(r.scope_instruction ?? ""),
     allowedReadTools: parseJsonArray(r.allowed_read_tools_json),
     enhancedCollectorId: r.enhanced_collector_id ? String(r.enhanced_collector_id) : null,
+    lastSyncAt: r.last_sync_at ? String(r.last_sync_at) : null,
+    lastError: r.last_error ? String(r.last_error) : null,
     updatedAt: String(r.updated_at),
   }));
 }

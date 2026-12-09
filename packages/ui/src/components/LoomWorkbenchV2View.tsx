@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Compass,
   FolderInput,
+  History,
   Inbox,
   MoreHorizontal,
   SlidersHorizontal,
@@ -13,6 +14,7 @@ import {
   GLOBAL_LOOM_ID,
   LOOM_MAX_DOCS,
   LOOM_MAX_TOTAL_CHARS,
+  type LoomCycleProgress,
   type LoomDocFullRecord,
   type LoomDocMetaPatch,
   type LoomDocSummaryCard,
@@ -24,6 +26,7 @@ import {
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { useFloatingToast } from "./FloatingToast.js";
+import { LoomActivityDrawer } from "./LoomActivityDrawer.js";
 import { LoomConfigModal, type LoomConfigSectionId } from "./LoomConfigModal.js";
 import type { LoomSourcePluginCandidate } from "./LoomConfigSourcesSection.js";
 import { LoomDocCatalogList } from "./LoomDocCatalogList.js";
@@ -134,7 +137,24 @@ export function LoomWorkbenchV2View({
   // Centered dual-pane Config Modal state + overflow menu
   const [configOpen, setConfigOpen] = useState(false);
   const [configInitialSection, setConfigInitialSection] = useState<LoomConfigSectionId>("identity");
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [liveProgress, setLiveProgress] = useState<LoomCycleProgress | null>(null);
   const [inboxDate, setInboxDate] = useState<string>();
+
+  useEffect(() => {
+    if (!window.veloom?.loom2?.onProgress) return;
+    return window.veloom.loom2.onProgress((progress) => {
+      if (progress.stage === "done" || !progress.label) {
+        setLiveProgress(null);
+      } else {
+        setLiveProgress(progress);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!runningCycle) setLiveProgress(null);
+  }, [runningCycle]);
   const openConfig = useCallback((section: LoomConfigSectionId, date?: string) => {
     setInboxDate(date);
     setConfigInitialSection(section);
@@ -482,6 +502,16 @@ export function LoomWorkbenchV2View({
 
   const humanRules = (snapshot?.rules ?? []).filter((r) => r.origin === "human_authored");
   const aiRules = (snapshot?.rules ?? []).filter((r) => r.origin === "ai_learned");
+  const pendingAiRuleCount = aiRules.filter((r) => !r.enabled).length;
+  const erroredSourceCount = (snapshot?.externalSources ?? []).filter((s) => s.enabled && Boolean(s.lastError)).length;
+  const configAlertTarget: LoomConfigSectionId =
+    erroredSourceCount > 0 ? "sources" : "identity";
+  const configAlertHint =
+    erroredSourceCount > 0
+      ? `${erroredSourceCount} 个信息源巡检异常，点击查看`
+      : pendingAiRuleCount > 0
+        ? `${pendingAiRuleCount} 条新归纳偏好规则待确认，点击查看`
+        : "配置身份、规则、纳入的工作区文件夹、插件与收集原件";
 
   const viewKind: "graph" | "doc-list" | "doc-detail" =
     subView === "docs" ? (selectedDocId ? "doc-detail" : "doc-list") : "graph";
@@ -503,21 +533,27 @@ export function LoomWorkbenchV2View({
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-neutral"
-                onClick={() => openConfig("identity")}
-                title="配置身份、规则、纳入的工作区文件夹、插件与收集原件"
+                onClick={() => openConfig(configAlertTarget)}
+                title={configAlertHint}
               >
                 <SlidersHorizontal size={14} />
                 <span>配置</span>
+                {(erroredSourceCount > 0 || pendingAiRuleCount > 0) && (
+                  <span
+                    className={`lv2-config-dot${erroredSourceCount > 0 ? " is-error" : ""}`}
+                    aria-label={configAlertHint}
+                  />
+                )}
               </button>
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-primary"
                 disabled={busy || runningCycle}
                 onClick={() => void onRunFastCycle()}
-                title="扫描已纳入的工作区文件夹、已开启「脉络」的对话、快速收集与已启用插件源"
+                title={liveProgress?.label || "扫描已纳入的工作区文件夹、已开启「脉络」的对话、快速收集与已启用插件源"}
               >
                 <Sparkles size={14} />
-                <span>{runningCycle ? "正在更新…" : "立即更新"}</span>
+                <span>{runningCycle ? (liveProgress?.label ? "更新中…" : "正在更新…") : "立即更新"}</span>
               </button>
               <div className="vl-loom-more-wrap" ref={moreMenuRef}>
                 <button
@@ -531,6 +567,18 @@ export function LoomWorkbenchV2View({
                 </button>
                 {moreMenuOpen && (
                   <div className="vl-dropdown-menu vl-loom-more-menu" role="menu">
+                    <button
+                      type="button"
+                      className="vl-dropdown-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setActivityOpen(true);
+                      }}
+                    >
+                      <History size={14} />
+                      <span>脉络最近动态</span>
+                    </button>
                     <button
                       type="button"
                       className="vl-dropdown-item"
@@ -572,8 +620,14 @@ export function LoomWorkbenchV2View({
             </div>
           </div>
 
-          {(cycleFeedback || notice || error) && (
+          {(liveProgress?.label || cycleFeedback || notice || error) && (
             <div className="vl-todo-catalog-banners">
+              {runningCycle && liveProgress?.label && (
+                <div className="lv2-toast lv2-progress-banner" role="status">
+                  <Sparkles size={13} />
+                  <span>{liveProgress.label}</span>
+                </div>
+              )}
               {cycleFeedback && (
                 <div className={cycleFeedback.tone === "error" ? "lv2-callout danger" : "lv2-toast"} role="status">
                   <div className="lv2-callout-body">{cycleFeedback.text}</div>
@@ -647,6 +701,7 @@ export function LoomWorkbenchV2View({
           onRefresh={() => void onRefreshAll()}
           onRunFastCycle={onRunFastCycle}
           onRunSlowGardener={onRunSlowGardener}
+          onOpenActivity={() => setActivityOpen(true)}
           onOpenQuickInbox={() => void window.veloom.quickInbox.openWindow(GLOBAL_LOOM_ID)}
           onMigrateLegacy={handleMigrateLegacy}
           onSelectDoc={(docId) => {
@@ -693,6 +748,18 @@ export function LoomWorkbenchV2View({
           formatDate={formatDate}
         />
       )}
+
+      <LoomActivityDrawer
+        open={activityOpen}
+        activities={snapshot?.activities ?? []}
+        formatDate={formatDate}
+        onClose={() => setActivityOpen(false)}
+        onOpenDoc={(docId) => {
+          setAutoOpenAiOrganize(false);
+          onSelectDoc(docId, null, viewKind === "graph" ? "graph" : "list");
+          onSubViewChange("docs");
+        }}
+      />
 
       {/* Centered Dual-Pane Loom Configuration Modal (Scheme B) */}
       <LoomConfigModal

@@ -4,6 +4,7 @@ import {
   BookMarked,
   Briefcase,
   FolderInput,
+  History,
   Inbox,
   Layers,
   Lightbulb,
@@ -67,6 +68,7 @@ export interface LoomDocCatalogListProps {
   onRefresh: () => void;
   onRunFastCycle: () => Promise<void>;
   onRunSlowGardener: () => Promise<void>;
+  onOpenActivity?: () => void;
   onOpenQuickInbox: () => void;
   onMigrateLegacy: () => Promise<void>;
   onSelectDoc: (docId: string) => void;
@@ -99,6 +101,7 @@ export function LoomDocCatalogList({
   onRefresh,
   onRunFastCycle,
   onRunSlowGardener,
+  onOpenActivity,
   onOpenQuickInbox,
   onMigrateLegacy,
   onSelectDoc,
@@ -232,6 +235,20 @@ export function LoomDocCatalogList({
             </button>
             {moreMenuOpen && (
               <div className="vl-dropdown-menu vl-loom-more-menu" role="menu">
+                {onOpenActivity && (
+                  <button
+                    type="button"
+                    className="vl-dropdown-item"
+                    role="menuitem"
+                    onClick={() => {
+                      onCloseMoreMenu();
+                      onOpenActivity();
+                    }}
+                  >
+                    <History size={14} />
+                    <span>脉络最近动态</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="vl-dropdown-item"

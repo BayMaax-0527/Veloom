@@ -534,9 +534,41 @@ export interface LoomExternalSourceConfig {
   scopeInstruction: string;
   /** Read-only tool/action names permitted during inspection (write tools strictly excluded). */
   allowedReadTools: string[];
-  /** Optional transparent enhanced collector identifier (e.g. 'dingtalk_readonly'). */
+  /** Optional transparent enhanced collector identifier (e.g. 'declarative_cli', 'agentic_readonly'). */
   enhancedCollectorId: string | null;
+  /** Unified sync health persisted across all external sources (MCP, CLI, Mail, Calendar, Workspace). */
+  lastSyncAt?: string | null;
+  lastError?: string | null;
   updatedAt: string;
+}
+
+export type LoomActivityKind =
+  | "cycle_summary"
+  | "doc_upserted"
+  | "link_created"
+  | "link_removed"
+  | "cyclic_woken"
+  | "source_error"
+  | "rule_proposed";
+
+export interface LoomActivityEntry {
+  id: string;
+  projectId: string;
+  cycleRunId: string | null;
+  triggerSource: string;
+  kind: LoomActivityKind;
+  title: string;
+  detail: string;
+  docId: string | null;
+  createdAt: string;
+}
+
+export interface LoomCycleProgress {
+  projectId: string;
+  stage: "sense" | "distill" | "reason" | "consolidate" | "done";
+  current: number;
+  total: number;
+  label: string;
 }
 
 export interface LoomChatWindowMessage {
@@ -647,6 +679,8 @@ export interface LoomSenseDeltaItem {
   eventAt: string;
   actorPrincipal?: string | null;
   isOwnerAction?: boolean;
+  /** Optional conversation/email/topic thread key for unified pre-distillation aggregation. */
+  threadKey?: string | null;
   excerpt: string;
   metadata?: Record<string, unknown>;
 }

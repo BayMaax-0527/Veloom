@@ -11,6 +11,7 @@ import type {
   PluginCliConfig,
   PluginDispatchActionSpec,
   PluginManifest,
+  PluginSenseSourceSpec,
   SkillInfo,
 } from "../../shared/src/Types.js";
 import {
@@ -267,12 +268,19 @@ export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets =
               Boolean(a && typeof a.actionName === "string" && Array.isArray(a.argsTemplate) && typeof a.receiptPath === "string")
           )
         : undefined;
+      const senseSources: PluginSenseSourceSpec[] | undefined = Array.isArray(raw.senseSources)
+        ? raw.senseSources.filter(
+            (s): s is PluginSenseSourceSpec =>
+              Boolean(s && typeof s.senseId === "string" && typeof s.label === "string" && Array.isArray(s.argsTemplate) && s.argsTemplate.length > 0)
+          )
+        : undefined;
       return {
         ...baseManifest,
         mcpServersCount: parsedMcp.length,
         capabilities,
         cli: cliConfig,
         dispatchActions,
+        senseSources,
         skills: scannedSkills,
         mcpServers: includeMcpSecrets
           ? parsedMcp

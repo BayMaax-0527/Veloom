@@ -26,6 +26,7 @@ import {
   LOOM_MAX_TOTAL_CHARS,
   type LoomActionDeliverableExportInput,
   type LoomActionItem,
+  type LoomCycleProgress,
   type LoomDocMetaPatch,
   type LoomExecutionPlanCategory,
   type LoomExecutionPlanSpec,
@@ -40,6 +41,7 @@ import {
   executeNativeMailDispatch,
   exportActionDeliverableToProject,
 } from "./LoomDeliverableOps.js";
+import { createDirectApiSenseCompute } from "./AgenticReadOnlySensor.js";
 import { collectOptedInExternalSources, isLoomCliSource, isLoomPluginSource, listEffectiveLoomSources } from "./LoomExternalSense.js";
 import {
   ackPendingQuickInboxDeltas,
@@ -113,6 +115,7 @@ export interface RegisterLoom2IpcDeps {
   onWorkspaceFileWritten: (absPath: string) => void;
   onDraftsChanged?: () => Promise<void> | void;
   onLoomUpdated?: (projectId: string, reason: string) => void;
+  onLoomProgress?: (progress: LoomCycleProgress) => void;
   buildRunner: (params: {
     providerId: ProviderId;
     project: { id: string; name: string; path: string };
@@ -167,6 +170,7 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
     onWorkspaceFileWritten,
     onDraftsChanged,
     onLoomUpdated,
+    onLoomProgress,
     buildRunner,
   } = deps;
 
@@ -224,6 +228,7 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
           .map((s) => ({ id: s.id, name: s.name })),
         clusters: kernel.listClusters(),
         docLinks: kernel.listDocLinks(),
+        activities: kernel.listActivityLog(30),
         docCount: docs.length,
         maxDocs: LOOM_MAX_DOCS,
         totalChars: kernel.countTotalDocChars(),
@@ -704,7 +709,16 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
       extraChannels: buildNativeMailDispatchChannels(mailAccounts, plugins),
     });
 
+    const apiProfiles = chosenProvider.startsWith("api:") ? await configStore.listApiProfiles() : [];
+    const directSenseProfile = chosenProvider.startsWith("api:")
+      ? apiProfiles.find((p) => p.id === chosenProvider.slice(4)) ?? null
+      : null;
+    const senseCompute = directSenseProfile
+      ? createDirectApiSenseCompute({ profile: directSenseProfile, modelId: chosenModel, fetchImpl })
+      : null;
+
     return withKernelAsync(dataDir, GLOBAL_LOOM_ID, async (kernel) => {
+      onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "sense", current: 0, total: 1, label: "正在扫描已纳入的信息来源…" });
       const allProjects = db.listProjects();
       const optedInWorkspaces = listOptedInWorkspaceSources(kernel, allProjects);
       const chatSessions = allProjects
@@ -727,6 +741,8 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
           kernel,
           configStore,
           fetchImpl,
+          senseCompute,
+          onProgress: (label) => onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "sense", current: 0, total: 1, label }),
         }),
         listPendingQuickInboxDeltas(dataDir, GLOBAL_LOOM_ID),
       ]);
@@ -738,6 +754,7 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
         externalPluginItems: [...externalPluginItems, ...pendingInboxItems],
         availableDispatchChannels,
         loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(dataDir, GLOBAL_LOOM_ID, ev),
+        onProgress: onLoomProgress,
         triggerSource: "scheduled_fast",
       });
       if (pendingInboxItems.length > 0) {
@@ -747,6 +764,7 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
           pendingInboxItems.map((item) => item.sourceKey)
         );
       }
+      onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "done", current: 1, total: 1, label: "" });
       if (!report.skippedZeroToken) onLoomUpdated?.(GLOBAL_LOOM_ID, "fast_cycle");
       return report;
     });

@@ -705,7 +705,7 @@ function runAllowedPrimitive(
           }
         }
       }
-      return kernel.upsertDoc({
+      const upserted = kernel.upsertDoc({
         docId: targetDocId,
         slug: typeof args.slug === "string" ? args.slug : undefined,
         title: String(args.title ?? ""),
@@ -727,9 +727,18 @@ function runAllowedPrimitive(
         baseBodyHash,
         isolationKey: ctx.forcedIsolationKey,
       });
+      kernel.recordActivity({
+        cycleRunId: ctx.cycleRunId ?? null,
+        triggerSource: ctx.phase,
+        kind: "doc_upserted",
+        title: `${upserted.created ? "新建" : "更新"}脉络《${upserted.doc.index.title}》`,
+        detail: upserted.doc.semantics.semanticSummary.slice(0, 120),
+        docId: upserted.doc.index.docId,
+      });
+      return upserted;
     }
-    case "loom_link_docs":
-      return kernel.upsertDocLink({
+    case "loom_link_docs": {
+      const link = kernel.upsertDocLink({
         sourceDocId: String(args.sourceDocId ?? ""),
         targetDocId: String(args.targetDocId ?? ""),
         linkKind: String(args.linkKind ?? "informs") as LoomDocLinkKind,
@@ -737,13 +746,36 @@ function runAllowedPrimitive(
         strength: typeof args.strength === "number" ? args.strength : undefined,
         evidenceVersionIds: Array.isArray(args.evidenceVersionIds) ? args.evidenceVersionIds.map(String) : undefined,
       });
-    case "loom_unlink_docs":
-      return kernel.unlinkDocs({
+      const srcTitle = kernel.readDoc(link.sourceDocId, "semantic")?.index.title ?? link.sourceDocId;
+      const dstTitle = kernel.readDoc(link.targetDocId, "semantic")?.index.title ?? link.targetDocId;
+      kernel.recordActivity({
+        cycleRunId: ctx.cycleRunId ?? null,
+        triggerSource: ctx.phase,
+        kind: "link_created",
+        title: `建立线索关联：《${srcTitle}》→《${dstTitle}》`,
+        detail: link.label || link.linkKind,
+        docId: link.sourceDocId,
+      });
+      return link;
+    }
+    case "loom_unlink_docs": {
+      const unlinked = kernel.unlinkDocs({
         linkId: typeof args.linkId === "string" ? args.linkId : undefined,
         sourceDocId: typeof args.sourceDocId === "string" ? args.sourceDocId : undefined,
         targetDocId: typeof args.targetDocId === "string" ? args.targetDocId : undefined,
         linkKind: typeof args.linkKind === "string" ? (args.linkKind as LoomDocLinkKind) : undefined,
       });
+      if (unlinked.removedCount > 0) {
+        kernel.recordActivity({
+          cycleRunId: ctx.cycleRunId ?? null,
+          triggerSource: ctx.phase,
+          kind: "link_removed",
+          title: `剪除过时线索边（${unlinked.removedCount} 条）`,
+          detail: unlinked.removedLinkIds.join(", "),
+        });
+      }
+      return unlinked;
+    }
     case "loom_upsert_inference":
       return kernel.upsertInference({
         id: typeof args.id === "string" ? args.id : undefined,
@@ -761,8 +793,8 @@ function runAllowedPrimitive(
         humanEditConflictNote: typeof args.humanEditConflictNote === "string" ? args.humanEditConflictNote : null,
         edges: Array.isArray(args.edges) ? (args.edges as Parameters<LoomKernel["upsertInference"]>[0]["edges"]) : undefined,
       });
-    case "loom_propose_user_rule":
-      return kernel.proposeUserRule({
+    case "loom_propose_user_rule": {
+      const proposed = kernel.proposeUserRule({
         strength: (args.strength === "hard" ? "hard" : "soft") as LoomRuleStrength,
         audience: String(args.audience ?? "通用"),
         channel: String(args.channel ?? "all"),
@@ -773,6 +805,18 @@ function runAllowedPrimitive(
         evidenceVersionIds: Array.isArray(args.evidenceVersionIds) ? args.evidenceVersionIds.map(String) : [],
         factOnly: args.factOnly === true,
       });
+      if (proposed.rule) {
+        kernel.recordActivity({
+          cycleRunId: ctx.cycleRunId ?? null,
+          triggerSource: ctx.phase,
+          kind: "rule_proposed",
+          title: `归纳新偏好规则（${proposed.rule.enabled ? "已生效" : "待确认"}）`,
+          detail: proposed.rule.statement.slice(0, 140),
+          docId: proposed.rule.sourceDocId ?? null,
+        });
+      }
+      return proposed;
+    }
     case "loom_consolidate_loom":
       return kernel.consolidateLoom({
         allowColdEviction: args.allowColdEviction === true,

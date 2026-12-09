@@ -4,6 +4,7 @@ import {
   LOOM_MAX_TOTAL_CHARS,
   type LoomChatWindowMessage,
   type LoomConsolidateReport,
+  type LoomCycleProgress,
   type LoomDomainScope,
   type LoomPhase,
   type LoomSenseDeltaItem,
@@ -127,6 +128,8 @@ export interface FastCycleInput {
   loadEvidenceImages?: (evidence: import("../../shared/src/LoomTypes.js").LoomEvidenceRecord) => Promise<Array<{ mimeType: string; dataBase64: string }>>;
   /** Optional explicit clock ISO timestamp (used by temporal cyclic wakeup & tests). */
   nowIso?: string;
+  /** Optional real-time stage progress callback for UI transparency. */
+  onProgress?: (progress: LoomCycleProgress) => void;
   /** Trigger origin for audit logs. */
   triggerSource: "scheduled_fast" | "post_chat";
 }
@@ -215,12 +218,20 @@ export async function runCoalaFastCycle(input: FastCycleInput): Promise<FastCycl
     }
 
     const cycleUnits = readCycleUnits(kernel, cycleRunId);
+    const pendingUnits = cycleUnits.filter((u) => !u.distilled);
     let stage1DistillRuns = 0;
     for (const unit of cycleUnits) {
       if (unit.distilled) continue;
       const [evidence] = kernel.readEvidence([unit.evidence_id]);
       if (!evidence) throw new Error(`找不到待蒸馏的证据：${unit.evidence_id}`);
       const delta: LoomSenseDeltaItem = { ...evidence, sourceKey: unit.source_key };
+      input.onProgress?.({
+        projectId: kernel.projectId,
+        stage: "distill",
+        current: stage1DistillRuns + 1,
+        total: Math.max(1, pendingUnits.length),
+        label: `正在蒸馏 ${stage1DistillRuns + 1}/${Math.max(1, pendingUnits.length)} · ${evidence.sourceLocator.slice(0, 48)}`,
+      });
       const prompts = assembleDistillWorkingMemory({ kernel, evidenceVersionId: unit.evidence_id, delta });
       const images = await input.loadEvidenceImages?.(evidence);
       const ctx = { phase: "distill" as const, cycleRunId, forcedIsolationKey: delta.isolationKey };
@@ -232,6 +243,16 @@ export async function runCoalaFastCycle(input: FastCycleInput): Promise<FastCycl
         .run(kernel.projectId, unit.evidence_id);
       stage1DistillRuns++;
     }
+
+    input.onProgress?.({
+      projectId: kernel.projectId,
+      stage: "reason",
+      current: 1,
+      total: 1,
+      label: dueCyclicDocs.length > 0
+        ? `正向推演与周期预热（已唤醒 ${dueCyclicDocs.length} 项周期脉络）…`
+        : "正在沿线索星图正向推演待办与方案…",
+    });
 
     const prompts = assembleReasonWorkingMemory({
       kernel,
@@ -248,7 +269,32 @@ export async function runCoalaFastCycle(input: FastCycleInput): Promise<FastCycl
     const effects = finishCycle(kernel, cycleRunId);
     for (const item of dueCyclicDocs) {
       kernel.markCyclicDocTriggered(item.docId, item.cycleKey, nowIso);
+      kernel.recordActivity({
+        cycleRunId,
+        triggerSource: input.triggerSource,
+        kind: "cyclic_woken",
+        title: `周期预热唤醒《${item.title}》`,
+        detail: `周期 ${item.cycleKey}（距节点约 ${item.daysUntilAnchor} 天），已纳入推演`,
+        docId: item.docId,
+        createdAt: nowIso,
+      });
     }
+    kernel.recordActivity({
+      cycleRunId,
+      triggerSource: input.triggerSource,
+      kind: "cycle_summary",
+      title: input.triggerSource === "post_chat" ? "对话沉淀完成" : "脉络快循环更新完成",
+      detail: `处理切片 ${intake.received} 条，更新文档 ${effects.touchedDocIds.length} 篇，提交行动卡 ${effects.submittedActionIds.length} 条`,
+      docId: effects.touchedDocIds[0] ?? null,
+      createdAt: nowIso,
+    });
+    input.onProgress?.({
+      projectId: kernel.projectId,
+      stage: "done",
+      current: 1,
+      total: 1,
+      label: "脉络更新完成",
+    });
     return {
       cycleRunId, triggerSource: input.triggerSource, skippedZeroToken: false, stage0DeltaCount: intake.received,
       stage1DistillRuns, stage2ReasonRan: true, wokenCyclicDocIds: dueCyclicDocs.map((d) => d.docId),
@@ -348,6 +394,13 @@ export async function runCoalaSlowGardener(params: {
       allowColdEviction: params.allowColdEviction,
     });
     kernel.setIngestCursor("slow_gardener:last_corpus_sig", computeCorpusSig());
+    kernel.recordActivity({
+      cycleRunId,
+      triggerSource: "scheduled_slow",
+      kind: "cycle_summary",
+      title: "园丁全局归纳整理完成",
+      detail: `降冷 ${postReport.dormantCooledDocIds.length + preReport.dormantCooledDocIds.length} 篇，归并 ${postReport.mergedDocIds.length} 篇，重建聚落 ${postReport.clustersRebuilt} 个`,
+    });
 
     const deterministicReport: LoomConsolidateReport = {
       ...postReport,

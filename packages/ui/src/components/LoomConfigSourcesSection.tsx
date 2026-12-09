@@ -382,8 +382,17 @@ export function LoomConfigSourcesSection({
                       <Plug size={14} />
                       <span>{cand.displayName}</span>
                       <span className="lv2-badge">{cand.sourceType === "cli" ? "CLI 只读" : "MCP 只读"}</span>
+                      {enabled && saved?.lastError && (
+                        <span className="lv2-badge tone-danger" title={saved.lastError}>
+                          同步异常
+                        </span>
+                      )}
                     </div>
-                    <p>{saved?.scopeInstruction || "仅以只读方式接入脉络增量感知，不执行外发操作。"}</p>
+                    <p>
+                      {enabled && saved?.lastError
+                        ? `上次巡检失败：${saved.lastError}`
+                        : saved?.scopeInstruction || "仅以只读方式接入脉络增量感知，不执行外发操作。"}
+                    </p>
                   </div>
                   <div className="vl-loom-src-controls">
                     <DomainMiniToggle

@@ -453,6 +453,14 @@ const api: VeloomApi = {
       ipcRenderer.on("veloom:loom2:updated", wrapped);
       return () => ipcRenderer.off("veloom:loom2:updated", wrapped);
     },
+    onProgress: (listener: (progress: import("../../../packages/shared/src/Types.js").LoomCycleProgress) => void) => {
+      const wrapped = (
+        _event: Electron.IpcRendererEvent,
+        progress: import("../../../packages/shared/src/Types.js").LoomCycleProgress
+      ) => listener(progress);
+      ipcRenderer.on("veloom:loom2:progress", wrapped);
+      return () => ipcRenderer.off("veloom:loom2:progress", wrapped);
+    },
     onTrayNavigate: (
       listener: (payload: {
         tab: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";

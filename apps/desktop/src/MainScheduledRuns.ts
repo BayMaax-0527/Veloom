@@ -28,6 +28,7 @@ import { clearDingtalkDigest, digestDingtalkWindow } from "./DingtalkDigest.js";
 import { approveScheduledExternal, type ToolPermission } from "./ExternalToolPermissions.js";
 import { OFFICE_TOOL_NAMES } from "../../../packages/workspace-mcp/src/OfficeWriteApproval.js";
 import { buildNativeMailDispatchChannels } from "./LoomDeliverableOps.js";
+import { createDirectApiSenseCompute } from "./AgenticReadOnlySensor.js";
 import { collectOptedInExternalSources } from "./LoomExternalSense.js";
 import {
   ackPendingQuickInboxDeltas,
@@ -167,11 +168,19 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
               createdAt: m.createdAt,
             })),
           }));
+        const apiProfiles = task.providerId.startsWith("api:") ? await rt.configStore.listApiProfiles() : [];
+        const directSenseProfile = task.providerId.startsWith("api:")
+          ? apiProfiles.find((p) => p.id === task.providerId.slice(4)) ?? null
+          : null;
+        const senseCompute = directSenseProfile
+          ? createDirectApiSenseCompute({ profile: directSenseProfile, modelId: task.modelId, fetchImpl: electronFetch, signal })
+          : null;
         const [externalPluginItems, pendingInboxItems] = await Promise.all([
           collectOptedInExternalSources({
             kernel,
             configStore: rt.configStore,
             fetchImpl: electronFetch,
+            senseCompute,
             signal,
           }),
           listPendingQuickInboxDeltas(rt.dataDir, GLOBAL_LOOM_ID),

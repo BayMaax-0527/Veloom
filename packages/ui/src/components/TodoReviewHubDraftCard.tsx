@@ -1,15 +1,16 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   ClipboardCopy,
   FileDiff,
   FileText,
   ListChecks,
+  Lock,
   MessageSquare,
   Presentation,
   Save,
   Send,
 } from "lucide-react";
-import type { LoomActionItem } from "../../../shared/src/Types.js";
+import { GLOBAL_LOOM_ID, type LoomActionItem } from "../../../shared/src/Types.js";
 import { formatMailSender, type MailAccountConfig } from "../../../shared/src/OfficeConnectorTypes.js";
 
 export interface TodoDraftCardLabels {
@@ -58,12 +59,53 @@ export function TodoReviewHubDraftCard({
   onAuthorizeDispatch,
   onExportDeliverable,
 }: TodoReviewHubDraftCardProps) {
+  const [confidentialDocTitles, setConfidentialDocTitles] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (isLocalWorkspaceDraft || isClosed || !action.compiledAnchorIds.length || !window.veloom?.loom2?.getWorkspaceState) {
+      setConfidentialDocTitles([]);
+      return;
+    }
+    const referencedDocIds = new Set(
+      action.compiledAnchorIds.map((aid) => aid.split("::")[0]?.trim()).filter(Boolean) as string[]
+    );
+    if (referencedDocIds.size === 0) {
+      setConfidentialDocTitles([]);
+      return;
+    }
+    let cancelled = false;
+    void window.veloom.loom2
+      .getWorkspaceState(GLOBAL_LOOM_ID)
+      .then((state) => {
+        if (cancelled) return;
+        const titles = state.docs
+          .filter((d) => d.sensitivity === "confidential" && referencedDocIds.has(d.docId))
+          .map((d) => d.title);
+        setConfidentialDocTitles(titles);
+      })
+      .catch(() => {
+        if (!cancelled) setConfidentialDocTitles([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [action.actionId, action.compiledAnchorIds, isClosed, isLocalWorkspaceDraft]);
+
   return (
     <section className="lv2-card" aria-label="预制草稿与授权执行">
       <div className="lv2-card-title">
         <span>{isLocalPatchDraft ? "局部修订对比（可直接微调修订后内容）" : "预制终稿（可直接编辑微调）"}</span>
         {draftDirty && <span className="lv2-badge tone-warn">有未暂存改动</span>}
       </div>
+
+      {confidentialDocTitles.length > 0 && (
+        <div className="lv2-callout warn" role="status">
+          <Lock size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+          <div className="lv2-callout-body">
+            高敏参考核对：此对外草稿推理关联了高敏脉络（{confidentialDocTitles.map((t) => `《${t}》`).join("、")}），发送前请确认正文未带出敏感信息。
+          </div>
+        </div>
+      )}
 
       {isLocalPatchDraft && patchOriginalText ? (
         <div className="lv2-diff-box" aria-label="局部修订对比编辑器">

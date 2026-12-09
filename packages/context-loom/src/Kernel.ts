@@ -48,6 +48,11 @@ import {
   updateManualTodo,
 } from "./KernelActions.js";
 import {
+  listActivityLog,
+  recordActivity,
+  recordExternalSourceHealth,
+} from "./KernelActivity.js";
+import {
   countTotalDocChars,
   findDueCyclicDocs,
   markCyclicDocTriggered,
@@ -709,5 +714,17 @@ export class LoomKernel implements KernelDbContext {
 
   listColdEvictionCandidates() {
     return listColdEvictionCandidates(this);
+  }
+
+  recordActivity(input: Parameters<typeof recordActivity>[1]) {
+    return recordActivity(this, input);
+  }
+
+  listActivityLog(limit = 30) {
+    return listActivityLog(this, limit);
+  }
+
+  recordExternalSourceHealth(sourceId: string, status: { ok: boolean; error?: string | null; nowIso?: string }) {
+    return recordExternalSourceHealth(this, sourceId, status);
   }
 }

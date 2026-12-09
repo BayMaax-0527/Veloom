@@ -34,6 +34,7 @@ import {
   getLoomPluginState,
   type MainRuntime,
   markAppWritten,
+  notifyLoom2Progress,
   notifyLoom2Updated,
   probeDingtalkConnector,
   syncNewDraftsFromDisk,
@@ -321,6 +322,7 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
     onWorkspaceFileWritten: (filePath) => markAppWritten(rt, filePath),
     onDraftsChanged: () => syncNewDraftsFromDisk(rt),
     onLoomUpdated: (projectId, reason) => notifyLoom2Updated(rt, projectId, reason),
+    onLoomProgress: (progress) => notifyLoom2Progress(rt, progress),
     buildRunner: ({ providerId, project, modelId }) =>
       buildLoomRunnerForProvider(rt, { providerId, project, modelId, usageSource: "loom_manual" }),
   });

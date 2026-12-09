@@ -125,8 +125,13 @@ function projectChat(raw: unknown) {
   const value = asRecord(raw);
   const content = asRecord(value.content);
   const text = asRecord(content.text);
+  const sender = safeText(
+    value.senderNick ?? value.senderName ?? value.senderDisplayName ?? value.senderStaffId ?? value.senderId
+  );
   return {
-    id: value.messageId ?? value.msgId, time: value.createTime ?? value.sentTime,
+    id: value.messageId ?? value.msgId,
+    time: value.createTime ?? value.sentTime,
+    ...(sender ? { sender } : {}),
     text: safeText(value.text ?? text.content ?? content.content ?? value.content),
   };
 }

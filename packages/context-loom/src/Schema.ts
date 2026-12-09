@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-export const LOOM_SCHEMA_VERSION = 5;
+export const LOOM_SCHEMA_VERSION = 6;
 
 export interface LoomSpacePaths {
   spaceDir: string;
@@ -132,9 +132,26 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
       scope_instruction TEXT NOT NULL DEFAULT '',
       allowed_read_tools_json TEXT NOT NULL DEFAULT '[]',
       enhanced_collector_id TEXT,
+      last_sync_at TEXT,
+      last_error TEXT,
       updated_at TEXT NOT NULL,
       PRIMARY KEY (project_id, source_id)
     );
+
+    -- Lightly transparent recent Loom activity log (capped at last 120 events per space)
+    CREATE TABLE IF NOT EXISTS loom_activity_log (
+      project_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      cycle_run_id TEXT,
+      trigger_source TEXT NOT NULL DEFAULT 'system',
+      kind TEXT NOT NULL,
+      title TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT '',
+      doc_id TEXT,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_loom_activity_created ON loom_activity_log(project_id, created_at DESC);
 
     -- Episodic Memory: immutable raw evidence slices with cross-channel mirror dedup
     CREATE TABLE IF NOT EXISTS loom_evidence (
@@ -671,6 +688,17 @@ export function initializeLoomSchema(db: DatabaseSync, projectId: string): void 
         );
       }
     });
+  }
+
+  // Seamless v5 -> v6 migration: unified external source health columns + loom_activity_log
+  const sourceColsV6 = new Set(
+    (db.prepare(`PRAGMA table_info(loom_external_sources)`).all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!sourceColsV6.has("last_sync_at")) {
+    db.exec(`ALTER TABLE loom_external_sources ADD COLUMN last_sync_at TEXT;`);
+  }
+  if (!sourceColsV6.has("last_error")) {
+    db.exec(`ALTER TABLE loom_external_sources ADD COLUMN last_error TEXT;`);
   }
 
   db.exec(`UPDATE loom_meta SET schema_version = ${LOOM_SCHEMA_VERSION}, updated_at = '${now}' WHERE project_id = '${projectId.replace(/'/g, "''")}' AND schema_version < ${LOOM_SCHEMA_VERSION};`);

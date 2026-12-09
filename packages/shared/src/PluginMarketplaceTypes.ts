@@ -230,6 +230,32 @@ export interface PluginDispatchActionSpec {
   reconcileArgsTemplate?: string[];
 }
 
+/**
+ * Declarative read-only inbound sense source declared in `plugin.json` (symmetric with `dispatchActions`).
+ * Allows any CLI plugin to feed Context Loom deterministically with zero vendor TypeScript in host code.
+ */
+export interface PluginSenseSourceSpec {
+  senseId: string;
+  label: string;
+  description?: string;
+  /** Argv executed via execFile (NO shell interpolation). Supports {{fromIso}}, {{untilIso}}, {{cursor}}, {{setting.<key>}}. */
+  argsTemplate: string[];
+  /** Optional plugin setting keys required to run this sense command (skipped cleanly when unset). */
+  requiredSettings?: string[];
+  /** Dot-path to the items array inside JSON stdout (omit for root array or plain text / NDJSON). */
+  itemsPath?: string;
+  /** Standard field dot-paths to normalize each item into a LoomSenseEnvelope. */
+  idPath?: string;
+  timePath?: string;
+  actorPath?: string;
+  titlePath?: string;
+  textPath?: string;
+  threadPath?: string;
+  /** Optional pagination token path & page cap (default 5). */
+  nextCursorPath?: string;
+  maxPages?: number;
+}
+
 export interface PluginManifest {
   id: string;
   name: string;
@@ -246,6 +272,7 @@ export interface PluginManifest {
   engineScope?: PluginEngineScope;
   cli?: PluginCliConfig;
   dispatchActions?: PluginDispatchActionSpec[];
+  senseSources?: PluginSenseSourceSpec[];
   skills?: SkillInfo[];
   mcpServers?: McpServerConfig[];
   removable?: boolean;

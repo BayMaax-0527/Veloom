@@ -432,6 +432,7 @@ export interface VeloomApi {
       availableMcpServers: Array<{ id: string; name: string }>;
       clusters: import("./LoomTypes.js").LoomClusterRecord[];
       docLinks?: import("./LoomTypes.js").LoomDocLinkRecord[];
+      activities?: import("./LoomTypes.js").LoomActivityEntry[];
       docCount: number;
       maxDocs: number;
       totalChars?: number;
@@ -652,6 +653,7 @@ export interface VeloomApi {
       migratedCount: number; skippedCount: number; migratedSelfAnchor: boolean; warnings: string[];
     }>;
     onUpdated: (listener: (payload: { projectId: string; reason: string }) => void) => () => void;
+    onProgress: (listener: (progress: import("./LoomTypes.js").LoomCycleProgress) => void) => () => void;
     onTrayNavigate: (
       listener: (payload: {
         tab: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
