@@ -9,6 +9,7 @@ import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { ScheduleTiming } from "./ScheduleTiming.js";
+import "./ScheduleTaskEditor.css";
 
 const PERMISSIONS = [
   {
@@ -676,13 +677,19 @@ export function ScheduleTaskEditor({
           <div className="schedule-permission-summary">
             <button
               type="button"
-              className="schedule-text-action"
+              className="vl-sched-perm-trigger"
               onClick={() => nativeAuthRef.current?.scrollIntoView({ block: "center", behavior: "smooth" })}
             >
               <ShieldCheck size={13} />
               <span>授权范围</span>
             </button>
-            <span>{dwsSummary || grantLabels.join("、") || "仅可读取当前项目"}</span>
+            <span className="vl-middot" aria-hidden="true">·</span>
+            <span
+              className="vl-sched-perm-text"
+              title={dwsSummary || grantLabels.join("、") || "仅可读取当前项目"}
+            >
+              {dwsSummary || grantLabels.join("、") || "仅可读取当前项目"}
+            </span>
           </div>
         )}
 
@@ -692,36 +699,40 @@ export function ScheduleTaskEditor({
         <div className="schedule-footer-actions">
           {task ? (
             <>
-              <span className="schedule-feedback" style={{ marginInlineEnd: "auto", color: "var(--vl-muted)" }}>
+              <span className="vl-sched-block-hint">
                 {autoSaving ? "保存中…" : existingDirty ? "待自动保存…" : "修改已自动保存"}
               </span>
-              <button
-                type="button"
-                className="vl-modal-pill-btn is-primary"
-                disabled={existingDirty && !canSave}
-                onClick={async () => {
-                  if (await flushExistingSave()) onCancel();
-                }}
-              >
-                完成
-              </button>
+              <div className="schedule-footer-btns">
+                <button
+                  type="button"
+                  className="vl-modal-pill-btn is-primary"
+                  disabled={existingDirty && !canSave}
+                  onClick={async () => {
+                    if (await flushExistingSave()) onCancel();
+                  }}
+                >
+                  完成
+                </button>
+              </div>
             </>
           ) : (
             <>
-              {!needsNative && blockReason && (
-                <span className="vl-sched-block-hint">{blockReason}</span>
-              )}
-              <button type="button" className="vl-modal-pill-btn" disabled={saving} onClick={onCancel}>
-                取消
-              </button>
-              <button
-                type="submit"
-                className="vl-modal-pill-btn is-primary"
-                disabled={saving || !canSave}
-                title={needsNative ? "请先点击上方「立即授权」允许本机引擎后台运行" : blockReason || undefined}
-              >
-                {saving ? "保存中…" : "创建任务"}
-              </button>
+              <span className="vl-sched-block-hint">
+                {!needsNative ? blockReason : ""}
+              </span>
+              <div className="schedule-footer-btns">
+                <button type="button" className="vl-modal-pill-btn" disabled={saving} onClick={onCancel}>
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="vl-modal-pill-btn is-primary"
+                  disabled={saving || !canSave}
+                  title={needsNative ? "请先点击上方「立即授权」允许本机引擎后台运行" : blockReason || undefined}
+                >
+                  {saving ? "保存中…" : "创建任务"}
+                </button>
+              </div>
             </>
           )}
         </div>

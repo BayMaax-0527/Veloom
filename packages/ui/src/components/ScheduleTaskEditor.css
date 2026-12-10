@@ -1,0 +1,529 @@
+/* =========================================================
+   ScheduleTaskEditor & ScheduleTiming — V3 Flat Grouped Form
+   ========================================================= */
+
+.schedule-form {
+  flex: 1;
+}
+
+.schedule-form[hidden] {
+  display: none;
+}
+
+.schedule-form-scroll {
+  padding: 18px var(--schedule-gutter) 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* Section Headers */
+.vl-sched-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vl-sched-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 3px;
+}
+
+.vl-sched-section-head h3 {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--vl-muted);
+  letter-spacing: 0.015em;
+}
+
+.vl-sched-section-meta {
+  font-size: 11.5px;
+  color: var(--vl-caption);
+  white-space: nowrap;
+}
+
+/* Quick Template Pill Strip */
+.vl-sched-templates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vl-sched-tpl-pill {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-modal-control);
+  color: var(--vl-ink-2);
+  font-size: 12px;
+  font-weight: 450;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: var(--vl-capsule-shadow);
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.vl-sched-tpl-pill:hover {
+  color: var(--vl-ink);
+  box-shadow: var(--vl-capsule-shadow-hover);
+}
+
+.vl-sched-tpl-pill.is-active {
+  background: var(--vl-capsule-thumb-bg);
+  color: var(--vl-ink);
+  font-weight: 550;
+  box-shadow: var(--vl-capsule-thumb-shadow);
+}
+
+/* Single-Layer Flat Grouped Surface */
+.vl-sched-group {
+  background: var(--vl-modal-group);
+  border-radius: 15px;
+  border: 0.5px solid var(--vl-modal-hair);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.vl-sched-row,
+.vl-sched-stack-row,
+.vl-sched-switch-row,
+.vl-sched-tags-row,
+.vl-sched-note-row {
+  border-bottom: 0.5px solid var(--vl-modal-hair);
+}
+
+.vl-sched-group > :last-child,
+.vl-sched-disclosure-body > :last-child {
+  border-bottom: 0;
+}
+
+.vl-sched-stack-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px 16px;
+  transition: background-color 120ms ease;
+}
+
+.vl-sched-stack-row:focus-within {
+  background: var(--vl-modal-control);
+}
+
+.vl-sched-stack-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--vl-muted);
+}
+
+.vl-sched-flush-input,
+.vl-sched-flush-textarea,
+.vl-sched-mono-input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: var(--vl-ink);
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.5;
+  outline: none;
+}
+
+.vl-sched-flush-input {
+  font-weight: 500;
+}
+
+.vl-sched-flush-textarea {
+  resize: vertical;
+  min-height: 76px;
+  font-size: 13px;
+  line-height: 1.62;
+}
+
+.vl-sched-mono-input {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vl-sched-flush-input::placeholder,
+.vl-sched-flush-textarea::placeholder {
+  color: var(--vl-caption);
+  font-weight: 400;
+}
+
+.vl-sched-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 44px;
+  padding: 9px 16px;
+  font-size: 13px;
+}
+
+.vl-sched-row-k {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--vl-ink-2);
+  font-size: 13px;
+  font-weight: 450;
+  flex-shrink: 0;
+}
+
+.vl-sched-row-ico {
+  color: var(--vl-muted);
+  flex-shrink: 0;
+}
+
+.vl-sched-path {
+  min-width: 0;
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+
+.vl-sched-path strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--vl-ink);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-sched-path small {
+  font-size: 11px;
+  color: var(--vl-muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-sched-inline-select {
+  max-width: 64%;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vl-ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: right;
+  text-align-last: right;
+  padding: 4px 20px 4px 8px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237b818c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 4px center;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 120ms ease;
+}
+
+.vl-sched-inline-select:hover:not(:disabled),
+.vl-sched-inline-select:focus-visible:not(:disabled) {
+  background-color: var(--vl-hover);
+}
+
+.vl-sched-inline-select:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.vl-sched-time-input {
+  border: 0;
+  border-radius: 8px;
+  padding: 4px 6px;
+  background: transparent;
+  color: var(--vl-ink);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  cursor: pointer;
+}
+
+.vl-sched-time-input:hover,
+.vl-sched-time-input:focus-visible {
+  background: var(--vl-hover);
+}
+
+.vl-sched-next-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--vl-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Switch Rows & Native Authorization Callout */
+.vl-sched-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  transition: background-color 150ms ease;
+}
+
+.vl-sched-switch-row.is-muted {
+  opacity: 0.55;
+}
+
+.vl-sched-switch-row.is-required-warn {
+  background: var(--vl-warn-soft);
+}
+
+.vl-sched-switch-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.vl-sched-switch-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--vl-ink);
+}
+
+.vl-sched-switch-copy p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--vl-muted);
+}
+
+.vl-sched-req-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--vl-warn-label);
+}
+
+/* Unified Calm Switches inside Schedule Drawer */
+.schedule-detail .vl-switch {
+  width: 36px;
+  height: 21px;
+  border-radius: 999px;
+  border: 0;
+  padding: 0;
+  background: var(--vl-modal-switch-off);
+  flex-shrink: 0;
+  transition: background-color 150ms ease;
+}
+
+.schedule-detail .vl-switch[data-state="checked"] {
+  background: var(--vl-modal-switch-on);
+}
+
+.schedule-detail .vl-switch-thumb {
+  width: 17px;
+  height: 17px;
+  background: #ffffff !important;
+  box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.22);
+  transform: translateX(2px);
+}
+
+.schedule-detail .vl-switch[data-state="checked"] .vl-switch-thumb {
+  transform: translateX(17px);
+}
+
+/* Inner Hairline Disclosures */
+.vl-sched-inner-disclosure {
+  border-bottom: 0.5px solid var(--vl-modal-hair);
+}
+
+.vl-sched-disclosure-sum {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 9px 16px;
+  list-style: none;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--vl-ink);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.vl-sched-disclosure-sum.is-top-level {
+  font-weight: 450;
+  color: var(--vl-ink);
+}
+
+.vl-sched-disclosure-sum::-webkit-details-marker {
+  display: none;
+}
+
+.vl-sched-disclosure-sum:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+.vl-sched-disclosure-sum > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.vl-sched-disclosure-sum > small {
+  max-width: 48%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--vl-muted);
+  font-weight: 400;
+}
+
+.vl-sched-chev {
+  color: var(--vl-muted);
+  flex-shrink: 0;
+  transition: transform 140ms ease;
+}
+
+.vl-sched-inner-disclosure[open] > .vl-sched-disclosure-sum .vl-sched-chev {
+  transform: rotate(180deg);
+}
+
+.vl-sched-disclosure-body {
+  border-top: 0.5px solid var(--vl-modal-hair);
+  display: flex;
+  flex-direction: column;
+}
+
+.vl-sched-tags-row,
+.vl-sched-note-row {
+  padding: 10px 16px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--vl-muted);
+}
+
+/* ── Sticky Editor Footer (Laser-Aligned with Cards Above) ── */
+.schedule-editor-footer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px var(--schedule-gutter) 14px;
+  border-top: 0.5px solid var(--vl-modal-hair);
+  background: var(--vl-modal-canvas);
+}
+
+.vl-sched-auth-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px 8px 12px;
+  border-radius: 12px;
+  background: var(--vl-warn-soft);
+  border: 0.5px solid rgba(245, 158, 11, 0.24);
+}
+
+.vl-sched-auth-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--vl-warn-label);
+}
+
+.schedule-permission-summary {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--vl-muted);
+}
+
+.vl-sched-perm-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vl-ink-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 120ms ease;
+}
+
+.vl-sched-perm-trigger:hover {
+  color: var(--vl-ink);
+}
+
+.vl-sched-perm-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-footer-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.schedule-footer-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.schedule-footer-actions .vl-modal-pill-btn {
+  height: 32px;
+  padding: 0 15px;
+  font-size: 12.5px;
+}
+
+.vl-sched-block-hint {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--vl-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-editor-footer p {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
