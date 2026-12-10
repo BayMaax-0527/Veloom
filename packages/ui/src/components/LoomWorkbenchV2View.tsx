@@ -215,11 +215,14 @@ export function LoomWorkbenchV2View({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setMoreMenuOpen(false);
     };
+    const onBlur = () => setMoreMenuOpen(false);
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onBlur);
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onBlur);
     };
   }, [moreMenuOpen]);
 
@@ -643,6 +646,7 @@ export function LoomWorkbenchV2View({
                   className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
                   data-tooltip="更多脉络维护操作"
                   aria-label="更多脉络维护操作"
+                  aria-haspopup="menu"
                   aria-expanded={moreMenuOpen}
                   onClick={() => setMoreMenuOpen((v) => !v)}
                 >

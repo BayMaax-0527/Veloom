@@ -93,11 +93,17 @@ export function TodoDetailToolbar({
         setMoreMenuOpen(false);
       }
     };
+    const onBlur = () => {
+      setSnoozeOpen(false);
+      setMoreMenuOpen(false);
+    };
     window.addEventListener("mousedown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onBlur);
     };
   }, [snoozeOpen, moreMenuOpen]);
 

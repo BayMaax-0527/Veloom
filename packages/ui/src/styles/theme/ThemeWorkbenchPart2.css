@@ -404,7 +404,7 @@
 }
 
 .text-input:focus {
-  border-color: var(--vl-accent-blue);
+  border-color: var(--vl-border-strong);
 }
 
 .icon-btn-sm {

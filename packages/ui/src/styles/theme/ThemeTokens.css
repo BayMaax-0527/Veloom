@@ -455,48 +455,14 @@ textarea {
   outline-offset: 2px;
 }
 
-:is(input, textarea, select):focus-visible {
+input:is([type="checkbox"], [type="radio"], [type="range"]):focus-visible {
   outline: 2px solid var(--vl-accent-blue);
-  outline-offset: 0;
+  outline-offset: 2px;
 }
 
-/* Composite rounded containers own their focus treatment — inner text surfaces never draw sharp rectangular focus boxes */
-.composer-textarea:focus,
-.composer-textarea:focus-visible,
-.vl-capsule-search input:focus,
-.vl-capsule-search input:focus-visible,
-.rft-search-input:focus,
-.rft-search-input:focus-visible,
-.vl-search-input:focus,
-.vl-search-input:focus-visible,
-.cmdk-input:focus,
-.cmdk-input:focus-visible,
-.mde-textarea:focus,
-.mde-textarea:focus-visible,
-.msg-user-edit-textarea:focus,
-.msg-user-edit-textarea:focus-visible,
-.vl-float-input:focus,
-.vl-float-input:focus-visible,
-.vl-ref-menu-search input:focus,
-.vl-ref-menu-search input:focus-visible,
-.rp-guide-omnibox-input:focus,
-.rp-guide-omnibox-input:focus-visible,
-.vl-loom-rule-input:focus,
-.vl-loom-rule-input:focus-visible,
-.vl-loom-scope-input:focus,
-.vl-loom-scope-input:focus-visible,
-.vl-sched-flush-input:focus,
-.vl-sched-flush-input:focus-visible,
-.vl-sched-flush-textarea:focus,
-.vl-sched-flush-textarea:focus-visible,
-.vl-sched-mono-input:focus,
-.vl-sched-mono-input:focus-visible,
-.vl-sched-inline-select:focus,
-.vl-sched-inline-select:focus-visible,
-.vl-sched-time-input:focus,
-.vl-sched-time-input:focus-visible,
-.vl-window-title-input:focus,
-.vl-window-title-input:focus-visible {
+/* Text/search/select controls rely on calm container borders/shadows + caret, never sharp blue rectangles */
+:is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select):focus,
+:is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select):focus-visible {
   outline: none;
 }
 

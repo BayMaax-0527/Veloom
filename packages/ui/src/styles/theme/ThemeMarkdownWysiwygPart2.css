@@ -245,6 +245,7 @@
   width: 3px;
   height: 3px;
   border-radius: 50%;
+  corner-shape: round;
   background: currentColor;
   animation: vl-doc-ai-wave 1.4s ease-in-out infinite;
 }
@@ -260,6 +261,7 @@
 .vl-doc-ai-capsule[data-phase="ready"] .vl-doc-ai-signal {
   background: color-mix(in srgb, var(--vl-ai-signal) 16%, transparent);
   border-radius: 50%;
+  corner-shape: round;
 }
 
 .vl-doc-ai-capsule[data-phase="ready"] .vl-doc-ai-signal :is(polyline, path) {

@@ -59,11 +59,12 @@
   height: 28px;
   padding: 0 11px;
   border-radius: 999px;
+  corner-shape: round;
   border: 0.5px solid var(--vl-capsule-stroke);
   background: var(--vl-modal-control);
   color: var(--vl-ink-2);
   font-size: 12px;
-  font-weight: 450;
+  font-weight: 400;
   cursor: pointer;
   white-space: nowrap;
   box-shadow: var(--vl-capsule-shadow);
@@ -78,7 +79,7 @@
 .vl-sched-tpl-pill.is-active {
   background: var(--vl-capsule-thumb-bg);
   color: var(--vl-ink);
-  font-weight: 550;
+  font-weight: 500;
   box-shadow: var(--vl-capsule-thumb-shadow);
 }
 
@@ -178,7 +179,7 @@
   gap: 7px;
   color: var(--vl-ink-2);
   font-size: 13px;
-  font-weight: 450;
+  font-weight: 400;
   flex-shrink: 0;
 }
 
@@ -319,6 +320,7 @@
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 999px;
+  corner-shape: round;
   background: rgba(245, 158, 11, 0.16);
   color: var(--vl-warn-label);
 }
@@ -328,6 +330,7 @@
   width: 36px;
   height: 21px;
   border-radius: 999px;
+  corner-shape: round;
   border: 0;
   padding: 0;
   background: var(--vl-modal-switch-off);
@@ -365,13 +368,13 @@
   list-style: none;
   cursor: pointer;
   font-size: 13px;
-  font-weight: 450;
+  font-weight: 400;
   color: var(--vl-ink);
   transition: background-color 120ms ease, color 120ms ease;
 }
 
 .vl-sched-disclosure-sum.is-top-level {
-  font-weight: 450;
+  font-weight: 400;
   color: var(--vl-ink);
 }
 
@@ -486,7 +489,7 @@
   font: inherit;
   font-size: 12px;
   line-height: 16px;
-  font-weight: 450;
+  font-weight: 400;
   cursor: pointer;
   transition: color 120ms ease;
 }

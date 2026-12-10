@@ -338,15 +338,16 @@
   height: 30px;
   padding: 0 26px 0 28px;
   border-radius: 8px;
-  border: 1px solid var(--vl-border);
+  border: 0.5px solid var(--vl-border-l3);
   background: var(--vl-bg);
   font-size: 12.5px;
   outline: none;
+  transition: border-color 120ms ease;
 }
 
 .vl-search-input:focus,
 .vl-search-input:focus-visible {
-  border-color: var(--vl-accent-blue);
+  border-color: var(--vl-border-strong);
 }
 
 .vl-search-clear {
@@ -495,6 +496,7 @@
 
 .vl-running-dot {
   border-radius: 50%;
+  corner-shape: round;
   width: 6px;
   height: 6px;
   flex-shrink: 0;

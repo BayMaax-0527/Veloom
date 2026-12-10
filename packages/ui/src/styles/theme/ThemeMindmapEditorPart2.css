@@ -138,6 +138,7 @@
   flex-shrink: 0;
   padding: 1px 5px;
   border-radius: 999px;
+  corner-shape: round;
   border: 1px solid var(--vl-border);
   background: var(--vl-surface);
   color: var(--vl-muted);
@@ -192,6 +193,7 @@
   height: 26px;
   padding: 0 9px;
   border-radius: 999px;
+  corner-shape: round;
   border: 1px solid var(--vl-border);
   background: var(--vl-surface);
   color: var(--vl-ink-2);

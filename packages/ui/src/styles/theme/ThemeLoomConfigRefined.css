@@ -48,6 +48,7 @@
   gap: 2px;
   padding: 3px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-capsule-bg);
   border: 0.5px solid var(--vl-capsule-stroke);
   box-shadow: var(--vl-capsule-shadow);
@@ -58,10 +59,11 @@
   padding: 0 15px;
   border: 0;
   border-radius: 999px;
+  corner-shape: round;
   background: transparent;
   color: var(--vl-ink-2);
   font-size: 13px;
-  font-weight: 450;
+  font-weight: 400;
   cursor: pointer;
   white-space: nowrap;
   transition: background-color 140ms ease, color 140ms ease;
@@ -74,7 +76,7 @@
 .vl-loom-cfg-tab.active {
   background: var(--vl-capsule-thumb-bg);
   color: var(--vl-ink);
-  font-weight: 550;
+  font-weight: 500;
   box-shadow: var(--vl-capsule-thumb-shadow);
 }
 
@@ -134,6 +136,7 @@
   font-weight: 500;
   padding: 1px 7px;
   border-radius: 999px;
+  corner-shape: round;
   border: 0.5px solid var(--vl-modal-hair);
   background: var(--vl-modal-canvas);
   color: var(--vl-muted);
@@ -234,6 +237,7 @@
   height: 42px;
   padding: 0 5px 0 16px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-modal-control);
   border: 0.5px solid var(--vl-capsule-stroke);
   box-shadow: var(--vl-capsule-shadow);
@@ -407,7 +411,7 @@
   background: transparent;
   color: var(--vl-muted);
   font-size: 12px;
-  font-weight: 450;
+  font-weight: 400;
   padding: 4px 18px 4px 6px;
   border-radius: 8px;
   appearance: none;
@@ -496,6 +500,7 @@
   height: 29px;
   padding: 0 12px;
   border-radius: 999px;
+  corner-shape: round;
   border: 0.5px solid transparent;
   background: transparent;
   color: var(--vl-muted);
@@ -512,7 +517,7 @@
   background: var(--vl-capsule-bg);
   border-color: var(--vl-capsule-stroke);
   color: var(--vl-ink);
-  font-weight: 550;
+  font-weight: 500;
   box-shadow: var(--vl-capsule-shadow);
 }
 
@@ -590,6 +595,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  corner-shape: round;
   display: inline-block;
   flex-shrink: 0;
 }

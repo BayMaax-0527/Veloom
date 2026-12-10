@@ -407,6 +407,7 @@ export function MessageTimeline({
                 className="msg-icon-action"
                 title="将此回复转为待办（可选工作/个人）"
                 aria-label="转为待办"
+                aria-haspopup="menu"
                 aria-expanded={todoPickerOpen}
                 onClick={() => setTodoPickerOpen((v) => !v)}
               >

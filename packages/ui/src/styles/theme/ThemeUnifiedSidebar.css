@@ -81,6 +81,7 @@
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-accent-blue);
   color: #ffffff;
   font-size: 11px;
@@ -94,6 +95,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--vl-accent-blue);
   flex-shrink: 0;
   animation: vl-sidebar-pulse 1.6s ease-in-out infinite;
@@ -323,6 +325,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--vl-accent-blue);
   box-shadow: 0 0 0 1.5px var(--vl-side);
   pointer-events: none;
@@ -467,7 +470,7 @@
   color: var(--vl-ink-2);
   font-size: 13px;
   line-height: 18px;
-  font-weight: 450;
+  font-weight: 400;
   white-space: nowrap;
   flex-shrink: 0;
   transition:
@@ -504,7 +507,7 @@
 .vl-capsule-seg-btn[aria-pressed="true"] {
   background: var(--vl-capsule-thumb-bg);
   color: var(--vl-ink);
-  font-weight: 550;
+  font-weight: 500;
   box-shadow: var(--vl-capsule-thumb-shadow);
 }
 
@@ -550,6 +553,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--vl-warn, #d97706);
   flex-shrink: 0;
 }

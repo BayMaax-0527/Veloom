@@ -484,7 +484,7 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
 
 .vl-quick-title strong {
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   letter-spacing: -0.01em;
 }
 
@@ -739,7 +739,7 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
 }
 
 .cmdk-scope, .cmdk-group { font-size: 11px; color: var(--vl-muted); padding: 6px 14px; }
-.cmdk-scope { display: flex; flex-wrap: wrap; gap: 14px; border-bottom: 1px solid var(--vl-border); }
+.cmdk-scope { display: flex; flex-wrap: wrap; gap: 14px; border-bottom: 0.5px solid var(--vl-border-l2); }
 .cmdk-group { font-weight: 600; padding-block: 10px 4px; }
 
 .vl-quick-sources {
@@ -811,6 +811,7 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   flex-shrink: 0;
   padding: 1px 6px;
   border-radius: 999px;
+  corner-shape: round;
   border: 0.5px solid var(--vl-border);
   background: var(--vl-subtle);
   color: var(--vl-ink-2);
@@ -870,6 +871,7 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   margin: 4px 4px 0 0;
   border: 0;
   border-radius: 50%;
+  corner-shape: round;
   background: transparent;
   color: var(--vl-muted);
   cursor: pointer;

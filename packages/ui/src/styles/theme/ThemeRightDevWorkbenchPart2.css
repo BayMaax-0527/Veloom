@@ -88,6 +88,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  corner-shape: round;
   flex: none;
 }
 
@@ -244,6 +245,7 @@
   height: 22px;
   padding: 0 7px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-surface);
   border: 0.5px solid var(--vl-border-l2);
   min-width: 110px;

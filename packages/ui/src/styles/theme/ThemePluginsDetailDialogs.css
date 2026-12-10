@@ -23,7 +23,7 @@
 
 .vl-breadcrumb-current {
   color: var(--vl-ink);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .vl-detail-hero {
@@ -57,7 +57,7 @@
 .vl-detail-hero-meta h1 {
   margin: 0;
   font-size: 20px;
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--vl-ink);
 }
@@ -72,6 +72,7 @@
   font-size: 11px;
   padding: 2px 8px;
   border-radius: 999px;
+  corner-shape: round;
   font-weight: 500;
 }
 
@@ -178,6 +179,7 @@
   width: 26px;
   height: 26px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-subtle);
   color: var(--vl-ink);
   display: inline-flex;
@@ -212,7 +214,7 @@
 
 .vl-detail-section-count {
   color: var(--vl-muted);
-  font-weight: 450;
+  font-weight: 400;
   font-size: 13px;
 }
 
@@ -254,7 +256,7 @@
 
 .vl-detail-skill-name {
   font-size: 13.5px;
-  font-weight: 560;
+  font-weight: 500;
   color: var(--vl-ink);
 }
 
@@ -516,6 +518,13 @@
   gap: 10px;
 }
 
+.vl-mp-dialog-head .vl-icon-button {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  corner-shape: round;
+}
+
 .vl-mp-dialog-head h2,
 .vl-mp-dialog-head [role="heading"] {
   margin: 0;
@@ -557,7 +566,7 @@
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  font-weight: 560;
+  font-weight: 500;
   color: var(--vl-ink);
 }
 

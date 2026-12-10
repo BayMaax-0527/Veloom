@@ -329,6 +329,7 @@
   margin: 0 auto 8px;
   padding: 6px 10px 6px 12px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-layer-2);
   color: var(--vl-ink);
   font-size: 12.5px;
@@ -349,6 +350,7 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
+  corner-shape: round;
   color: var(--vl-muted);
   background: transparent;
   flex: none;
@@ -519,6 +521,7 @@
   padding: 0;
   border: none;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--vl-button-contrast-fill);
   color: var(--vl-label-inverted);
   cursor: pointer;
@@ -561,6 +564,7 @@
   padding: 0;
   border: 0.5px solid var(--vl-capsule-stroke);
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-input-major);
   color: var(--vl-ink-2);
   box-shadow: var(--vl-capsule-shadow);
@@ -604,6 +608,7 @@
   width: 36px;
   height: 36px;
   border-radius: 50%;
+  corner-shape: round;
   border: 0.5px solid var(--vl-border-l3);
   background: var(--vl-layer-2);
   color: var(--vl-ink);
@@ -624,13 +629,14 @@
 
 .msg-user-edit-box {
   width: min(640px, 100%);
-  border: 1px solid var(--vl-border-strong);
+  border: 0.5px solid var(--vl-border-l3);
   border-radius: 12px;
   background: var(--vl-surface);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .msg-user-edit-textarea {

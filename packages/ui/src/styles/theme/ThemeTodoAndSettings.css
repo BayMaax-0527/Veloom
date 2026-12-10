@@ -65,6 +65,7 @@
   height: 18px;
   border: 0;
   border-radius: 50%;
+  corner-shape: round;
   background: transparent;
   color: var(--vl-muted);
   cursor: pointer;
@@ -356,7 +357,7 @@
   flex: 1;
   min-height: 0;
   display: flex;
-  padding: 2px 18px 18px;
+  padding: 2px 20px 14px;
   overflow: hidden;
   background: var(--vl-bg);
 }
@@ -370,13 +371,9 @@
   align-items: center;
   justify-content: center;
   overflow-y: auto;
-  border-radius: 18px;
+  border-radius: 16px;
   border: var(--vl-border-width) solid var(--vl-border-l2);
-  background: #f8f9fb;
-}
-
-[data-theme="dark"] .lv2-todo-stage-frame {
-  background: #13161c;
+  background: var(--vl-canvas-stage-bg);
 }
 
 .vl-todo-create-stage-card {
@@ -386,13 +383,9 @@
   gap: 16px;
   padding: 22px 24px 20px;
   border-radius: 16px;
-  border: var(--vl-border-width) solid var(--vl-border-l2);
+  border: 0.5px solid var(--vl-float-stroke);
   background: var(--vl-surface);
-  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.05);
-}
-
-[data-theme="dark"] .vl-todo-create-stage-card {
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+  box-shadow: var(--vl-float-shadow);
 }
 
 .vl-todo-create-stage-head {
@@ -572,8 +565,7 @@
 }
 
 .vl-todo-due-picker:focus-within {
-  border-color: var(--vl-accent-blue);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--vl-accent-blue) 18%, transparent);
+  border-color: var(--vl-border-strong);
 }
 
 .vl-todo-due-picker input {
@@ -602,6 +594,7 @@
   height: 28px;
   padding: 0 9px;
   border-radius: 999px;
+  corner-shape: round;
   border: var(--vl-border-width) solid var(--vl-border-l2);
   background: transparent;
   color: var(--vl-ink-2);
@@ -619,7 +612,7 @@
   background: var(--vl-subtle);
   border-color: var(--vl-border-l3);
   color: var(--vl-ink);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .vl-todo-create-stage-footer {

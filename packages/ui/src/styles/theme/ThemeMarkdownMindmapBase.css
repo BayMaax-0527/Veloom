@@ -772,7 +772,7 @@
   padding: 3px 8px;
   border-radius: 6px;
   background: var(--vl-bg);
-  border: 1px solid var(--vl-border);
+  border: 0.5px solid var(--vl-border-l3);
   font-family: var(--mono);
   font-size: 11px;
   color: var(--vl-ink-2);

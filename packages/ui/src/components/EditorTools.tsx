@@ -38,11 +38,14 @@ export function EditorMenu({
       setOpen(false);
       trigger.current?.focus();
     };
+    const onBlur = () => setOpen(false);
     document.addEventListener("pointerdown", close);
     document.addEventListener("keydown", escape);
+    window.addEventListener("blur", onBlur);
     return () => {
       document.removeEventListener("pointerdown", close);
       document.removeEventListener("keydown", escape);
+      window.removeEventListener("blur", onBlur);
     };
   }, [open]);
 

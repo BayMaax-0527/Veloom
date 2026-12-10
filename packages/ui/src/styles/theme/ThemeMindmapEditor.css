@@ -385,6 +385,7 @@
   height: 18px;
   padding: 0 4px;
   border-radius: 999px;
+  corner-shape: round;
   border: 1px solid var(--vl-border-strong);
   background: var(--vl-surface);
   color: var(--vl-ink-2);

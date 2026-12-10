@@ -102,9 +102,10 @@
 }
 
 .vl-settings-close {
-  width: 30px;
-  height: 30px;
-  border-radius: 999px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  corner-shape: round;
   color: var(--vl-muted);
 }
 
@@ -129,7 +130,7 @@
   border-radius: 9px;
   gap: 10px;
   font-size: 13.5px;
-  font-weight: 450;
+  font-weight: 400;
   color: var(--vl-ink-2);
 }
 
@@ -140,7 +141,7 @@
 .vl-settings-nav-cell.active {
   background: var(--vl-modal-nav-active);
   color: var(--vl-ink);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .vl-settings-nav-icon {
@@ -303,7 +304,7 @@
   height: 27px;
   padding: 0 11px;
   font-size: 12.5px;
-  font-weight: 450;
+  font-weight: 400;
   color: var(--vl-ink-2);
   font-variant-numeric: tabular-nums;
 }
@@ -326,7 +327,7 @@
 .vl-loom-cfg-panel .vl-segmented-tab[aria-pressed="true"] {
   background: var(--vl-capsule-thumb-bg);
   color: var(--vl-ink);
-  font-weight: 550;
+  font-weight: 500;
   box-shadow: var(--vl-capsule-thumb-shadow);
 }
 
@@ -338,12 +339,13 @@
   max-width: 220px;
   padding: 0 30px 0 13px;
   border-radius: 999px;
+  corner-shape: round;
   border: 0.5px solid var(--vl-capsule-stroke);
   background-color: var(--vl-modal-control);
   box-shadow: var(--vl-capsule-shadow);
   color: var(--vl-ink);
   font-size: 12.5px;
-  font-weight: 450;
+  font-weight: 400;
   appearance: none;
   -webkit-appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%237b818c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5'/%3E%3Cpath d='m7 9 5-5 5 5'/%3E%3C/svg%3E");
@@ -366,6 +368,7 @@
   width: 36px;
   height: 21px;
   border-radius: 999px;
+  corner-shape: round;
   border: 0;
   padding: 0;
   background: var(--vl-modal-switch-off);
@@ -450,6 +453,7 @@
   height: 27px;
   padding: 0 11px;
   border-radius: 999px;
+  corner-shape: round;
   border: 0.5px solid var(--vl-capsule-stroke);
   background: var(--vl-modal-control);
   color: var(--vl-ink);
@@ -494,7 +498,7 @@
   background: transparent;
   color: var(--vl-muted);
   font-size: 12px;
-  font-weight: 450;
+  font-weight: 400;
   display: inline-flex;
   align-items: center;
   gap: 4px;

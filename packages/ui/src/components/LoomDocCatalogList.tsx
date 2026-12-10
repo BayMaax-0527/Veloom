@@ -255,6 +255,7 @@ export function LoomDocCatalogList({
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               data-tooltip="更多脉络维护操作"
               aria-label="更多脉络维护操作"
+              aria-haspopup="menu"
               aria-expanded={moreMenuOpen}
               onClick={onToggleMoreMenu}
             >

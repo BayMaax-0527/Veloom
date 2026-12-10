@@ -72,7 +72,7 @@
 
 .pdf-search-input:focus,
 .pdf-search-input:focus-visible {
-  border-color: var(--vl-accent-blue);
+  border-color: var(--vl-border-strong);
   outline: none;
 }
 
@@ -303,6 +303,7 @@
   color: var(--vl-muted);
   padding: 2px 7px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-subtle);
 }
 

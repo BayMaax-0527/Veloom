@@ -4,11 +4,11 @@
 .vl-usage-metrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  border-block: 1px solid var(--vl-border-l2);
+  border-block: 0.5px solid var(--vl-border-l2);
 }
 
 .vl-usage-metric { display: grid; align-content: start; gap: 7px; padding: 17px 20px; }
-.vl-usage-metric + .vl-usage-metric { border-inline-start: 1px solid var(--vl-border-l2); }
+.vl-usage-metric + .vl-usage-metric { border-inline-start: 0.5px solid var(--vl-border-l2); }
 .vl-usage-page .vl-usage-kpi-head { justify-content: flex-start; gap: 6px; color: var(--vl-ink-2); }
 .vl-usage-source { color: var(--vl-ink-2); font-size: 12px; line-height: 1.6; }
 .vl-usage-source summary { width: fit-content; cursor: pointer; }
@@ -18,7 +18,7 @@
   outline: 2px solid var(--vl-accent-blue);
   outline-offset: 2px;
 }
-.vl-usage-financials { border-bottom: 1px solid var(--vl-border-l2); padding: 0 8px 14px; }
+.vl-usage-financials { border-bottom: 0.5px solid var(--vl-border-l2); padding: 0 8px 14px; }
 .vl-usage-financials dl { display: flex; align-items: flex-start; gap: 12px 36px; flex-wrap: wrap; margin-bottom: 0; }
 .vl-usage-financials dd { color: var(--vl-ink); margin: 4px 0 0; font-variant-numeric: tabular-nums; }
 .vl-usage-page .vl-usage-table { overflow-x: auto; }

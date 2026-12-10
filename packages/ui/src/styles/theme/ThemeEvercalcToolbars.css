@@ -271,7 +271,7 @@ button.vl-capsule-identity:hover:not(:disabled) {
   corner-shape: round;
   white-space: nowrap;
   font-size: 13px;
-  font-weight: 450;
+  font-weight: 400;
   color: var(--vl-ink-2);
   transition: background 120ms ease, color 120ms ease;
 }

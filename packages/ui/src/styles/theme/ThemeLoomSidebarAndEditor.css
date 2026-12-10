@@ -204,6 +204,7 @@
   margin-left: auto;
   padding: 1px 7px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-subtle);
   color: var(--vl-ink-2);
   font-size: 11px;
@@ -621,6 +622,7 @@
   height: 18px;
   padding: 0 4px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-surface);
   border: 1px solid var(--vl-border-strong);
   color: var(--vl-ink);

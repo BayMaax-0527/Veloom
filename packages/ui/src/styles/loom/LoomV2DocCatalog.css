@@ -114,6 +114,7 @@
   align-items: center;
   padding: 1px 8px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-modal-row-active);
   border: 0;
   font-size: 11px;
@@ -201,7 +202,7 @@
   background: transparent;
   color: var(--vl-ink-2);
   font-size: 12px;
-  font-weight: 450;
+  font-weight: 400;
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
 }
@@ -224,6 +225,7 @@
   height: 25px;
   padding: 0 11px;
   border-radius: 999px;
+  corner-shape: round;
   border: 0.5px solid var(--vl-border-l3);
   background: var(--vl-bg);
   color: var(--vl-ink-2);

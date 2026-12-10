@@ -244,6 +244,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--vl-ink);
   pointer-events: none;
   transition: opacity 100ms ease;
@@ -382,6 +383,7 @@
 .rp-send-ai-toast {
   padding: 4px 10px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-capsule-bg);
   border: 0.5px solid var(--vl-float-stroke);
   color: var(--vl-ink);
@@ -502,6 +504,7 @@
   height: 20px;
   padding: 0;
   border-radius: 50%;
+  corner-shape: round;
   color: var(--vl-muted);
   flex: none;
 }
@@ -614,6 +617,7 @@
   height: 24px;
   padding: 0 8px;
   border-radius: 999px;
+  corner-shape: round;
   font-size: 12px;
   color: var(--vl-muted);
   background: transparent;
@@ -690,6 +694,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--vl-accent-blue);
   flex: none;
 }
@@ -774,6 +779,7 @@
     padding: 0;
     justify-content: center;
     border-radius: 50%;
+    corner-shape: round;
   }
   .rcat-identity .vl-capsule-title,
   .rft-identity .vl-capsule-title {
@@ -848,6 +854,7 @@
   color: var(--vl-muted);
   padding: 1px 6px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-subtle);
   flex-shrink: 0;
 }

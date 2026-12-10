@@ -435,7 +435,7 @@
   corner-shape: round;
   font-size: 13px;
   line-height: 20px;
-  font-weight: 450;
+  font-weight: 400;
   color: var(--vl-ink-2);
   background: transparent;
   transition: background 120ms ease, color 120ms ease;
@@ -587,7 +587,8 @@
 }
 
 .msg-user-edit-box:focus-within {
-  border-color: var(--vl-accent-blue);
+  border-color: var(--vl-border-strong);
+  box-shadow: var(--vl-capsule-shadow);
 }
 
 .composer-wrap.is-hero .composer-textarea {

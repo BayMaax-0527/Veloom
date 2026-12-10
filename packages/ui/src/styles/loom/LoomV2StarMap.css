@@ -154,6 +154,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  corner-shape: round;
   box-shadow: 0 0 0 1.5px var(--vl-capsule-bg);
 }
 
@@ -164,10 +165,11 @@
 .lv2-legend-filter-badge {
   padding: 1px 6px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-accent-blue-soft);
   color: var(--vl-accent-blue);
   font-size: 11px;
-  font-weight: 550;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
@@ -300,6 +302,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  corner-shape: round;
   flex-shrink: 0;
 }
 

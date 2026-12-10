@@ -15,6 +15,7 @@
   height: 16px;
   padding: 0 4px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-accent-blue);
   color: #ffffff;
   font-size: 10px;
@@ -77,6 +78,7 @@
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-accent-blue-soft);
   color: var(--vl-accent-blue);
   font-size: 11px;
@@ -213,6 +215,7 @@
   gap: 4px;
   padding: 2px 7px;
   border-radius: 999px;
+  corner-shape: round;
   font-size: 11px;
   font-weight: 500;
   line-height: 1.4;
@@ -319,6 +322,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  corner-shape: round;
   flex: none;
   background: var(--vl-accent-blue);
 }
@@ -460,6 +464,7 @@
   height: 32px;
   padding: 0 14px;
   border-radius: 999px;
+  corner-shape: round;
   font-size: 12.5px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
 }
@@ -481,8 +486,7 @@
 .lv2-select:focus-visible,
 .lv2-diff-textarea:focus-visible,
 .lv2-search-box:focus-within {
-  border-color: var(--vl-accent-blue);
-  box-shadow: 0 0 0 2px var(--vl-accent-blue-soft);
+  border-color: var(--vl-border-strong);
 }
 
 /* ── Cards & Callouts ── */
@@ -609,7 +613,7 @@
   text-align: left;
   padding: 12px 14px;
   border-radius: var(--vl-radius-sm);
-  border: 1px solid var(--vl-border-l3);
+  border: 0.5px solid var(--vl-border-l3);
   background: var(--vl-bg);
   cursor: pointer;
   display: flex;
@@ -650,7 +654,7 @@
 }
 
 .lv2-textarea:focus {
-  border-color: var(--vl-accent-blue);
+  border-color: var(--vl-border-strong);
 }
 
 .lv2-textarea.mono {
@@ -672,7 +676,7 @@
 }
 
 .lv2-input:focus {
-  border-color: var(--vl-accent-blue);
+  border-color: var(--vl-border-strong);
 }
 
 .lv2-preview-table {

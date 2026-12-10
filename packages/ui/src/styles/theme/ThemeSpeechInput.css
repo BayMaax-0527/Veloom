@@ -60,7 +60,7 @@
   box-shadow: var(--vl-capsule-shadow);
   color: var(--vl-ink-2);
   font-size: 12px;
-  font-weight: 450;
+  font-weight: 400;
 }
 
 .vl-speech-mic-btn:hover:not(:disabled) {
@@ -334,6 +334,7 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
+  corner-shape: round;
   border: 0;
   background: transparent;
   color: var(--vl-muted);
@@ -381,6 +382,7 @@
   height: 5px;
   width: 100%;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-modal-row-active);
   overflow: hidden;
 }
@@ -388,6 +390,7 @@
 .vl-speech-progress-fill {
   height: 100%;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-ink);
   transition: width 180ms ease;
 }
@@ -469,6 +472,7 @@
   height: 20px;
   padding: 0 7px;
   border-radius: 999px;
+  corner-shape: round;
   border: 0.5px solid var(--vl-modal-stroke);
   background: var(--vl-modal-control);
   color: var(--vl-ink-2);
@@ -500,6 +504,7 @@
   flex: 1;
   height: 6px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-modal-row-active);
   overflow: hidden;
 }
@@ -508,6 +513,7 @@
   height: 100%;
   width: 0%;
   border-radius: 999px;
+  corner-shape: round;
   background: #16a34a;
   transition: width 60ms linear;
 }
@@ -522,6 +528,7 @@
   width: 220px;
   padding: 0 13px;
   border-radius: 999px;
+  corner-shape: round;
   border: 0.5px solid var(--vl-capsule-stroke);
   background: var(--vl-modal-control);
   box-shadow: var(--vl-capsule-shadow);

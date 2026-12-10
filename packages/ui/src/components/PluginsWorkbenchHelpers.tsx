@@ -254,8 +254,13 @@ export function ActionMenu({
     const outside = (e: PointerEvent) => {
       if (e.target instanceof Node && !root.current?.contains(e.target)) setOpen(false);
     };
+    const onBlur = () => setOpen(false);
     document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("blur", onBlur);
+    };
   }, [open]);
 
   return (

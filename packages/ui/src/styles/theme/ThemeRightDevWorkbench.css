@@ -53,6 +53,7 @@
 .vl-mp-skeleton-line {
   height: 11px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-subtle);
   animation: vl-skeleton-pulse 1.5s ease-in-out infinite;
 }

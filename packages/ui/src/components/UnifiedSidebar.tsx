@@ -168,12 +168,13 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
       setOpenRowMenu(null);
       setOpenGroupMenu(null);
     };
+    const closeAll = () => {
+      setOrgMenuOpen(false);
+      setOpenRowMenu(null);
+      setOpenGroupMenu(null);
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setOrgMenuOpen(false);
-        setOpenRowMenu(null);
-        setOpenGroupMenu(null);
-      }
+      if (e.key === "Escape") closeAll();
     };
     const closeFloating = () => {
       setOpenRowMenu(null);
@@ -182,10 +183,12 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
     window.addEventListener("mousedown", closeMenus);
     window.addEventListener("keydown", onKey);
     window.addEventListener("resize", closeFloating);
+    window.addEventListener("blur", closeAll);
     return () => {
       window.removeEventListener("mousedown", closeMenus);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", closeFloating);
+      window.removeEventListener("blur", closeAll);
     };
   }, []);
 
@@ -304,6 +307,8 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
               className={`vl-icon-button vl-icon-button-xs ${orgMenuOpen ? "active" : ""}`}
               title="对话编排与分组"
               aria-label="对话编排与分组"
+              aria-haspopup="menu"
+              aria-expanded={orgMenuOpen}
               disabled={!activeProject}
               onClick={() => setOrgMenuOpen((v) => !v)}
             >

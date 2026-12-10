@@ -168,15 +168,25 @@ export function RightBrowserTab({
     });
   }
 
-  // Close history popover on outside click
+  // Close history popover on outside click, Escape, or focus moving into webview / outside window
   useEffect(() => {
     if (!openPopover) return;
     const onDown = (e: MouseEvent) => {
       if ((e.target as HTMLElement | null)?.closest(".rb-popover-host")) return;
       setOpenPopover(null);
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenPopover(null);
+    };
+    const onBlur = () => setOpenPopover(null);
     document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onBlur);
+    };
   }, [openPopover]);
 
   const onTitleChangeRef = useRef(onTitleChange);

@@ -1,6 +1,6 @@
 .vl-settings-disclosure {
   min-width: 0;
-  border-bottom: 1px solid var(--vl-border-l2);
+  border-bottom: 0.5px solid var(--vl-border-l2);
 }
 
 .vl-settings-disclosure > summary {
@@ -16,7 +16,7 @@
 .vl-settings-disclosure > summary::-webkit-details-marker { display: none; }
 .vl-settings-disclosure > summary:hover { background: var(--vl-hover); }
 .vl-settings-disclosure > summary:focus-visible,
-.vl-settings-page :is(button, select, input, textarea):focus-visible {
+.vl-settings-page button:focus-visible {
   outline: 2px solid var(--vl-accent-blue);
   outline-offset: 1px;
 }
@@ -114,7 +114,7 @@
   gap: 4px;
   padding: 2px 6px 2px 8px;
   border-radius: 6px;
-  border: 1px solid var(--vl-border-l2);
+  border: 0.5px solid var(--vl-border-l2);
   background: var(--vl-subtle);
   color: var(--vl-ink);
   font-size: 12px;
@@ -171,7 +171,7 @@
   gap: 8px;
   padding: 6px 10px;
   border-radius: 8px;
-  border: 1px solid var(--vl-border-l2);
+  border: 0.5px solid var(--vl-border-l2);
   background: var(--vl-subtle);
   font-family: var(--mono);
   font-size: 12px;
@@ -195,7 +195,7 @@
 .vl-env-card {
   padding: 9px 11px;
   border-radius: 9px;
-  border: 1px solid var(--vl-border-l2);
+  border: 0.5px solid var(--vl-border-l2);
   background: var(--vl-subtle);
   display: flex;
   flex-direction: column;
@@ -268,6 +268,7 @@
   width: 100%;
   height: 8px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-subtle);
   overflow: hidden;
   display: flex;
@@ -278,6 +279,7 @@
   display: block;
   height: 100%;
   border-radius: 999px;
+  corner-shape: round;
 }
 
 .vl-storage-legend {
@@ -305,6 +307,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  corner-shape: round;
   flex: none;
 }
 
@@ -364,7 +367,7 @@
   gap: 8px;
   padding: 9px 12px;
   border-radius: 8px;
-  border: 1px solid rgba(217, 119, 6, 0.32);
+  border: 0.5px solid rgba(217, 119, 6, 0.32);
   background: rgba(217, 119, 6, 0.09);
   color: var(--vl-ink);
   font-size: 12.5px;

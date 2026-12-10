@@ -290,6 +290,7 @@
   font-weight: 500;
   padding: 3px 6px;
   border-radius: 999px;
+  corner-shape: round;
   white-space: nowrap;
 }
 
@@ -355,11 +356,12 @@
   height: 30px;
   padding: 0 11px;
   border-radius: 999px;
+  corner-shape: round;
   border: 0.5px solid var(--vl-border-l2);
   background: color-mix(in srgb, var(--vl-surface-2, #f6f7f9) 68%, var(--vl-bg));
   color: var(--vl-ink-2);
   font-size: 12px;
-  font-weight: 450;
+  font-weight: 400;
   cursor: pointer;
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }

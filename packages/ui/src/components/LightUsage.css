@@ -34,16 +34,16 @@
 }
 .vl-light-kpi dd { margin: 0; font-size: 19px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .vl-light-distribution-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
-.vl-light-distribution-head h3 { margin: 0; font-size: 14px; font-weight: 550; }
+.vl-light-distribution-head h3 { margin: 0; font-size: 14px; font-weight: 500; }
 .vl-light-source { margin: 6px 0 10px; line-height: 1.6; }
 .vl-light-usage .vl-light-share-bar { gap: 0; margin: 8px 0; }
 .vl-light-usage .vl-light-share-seg { flex-shrink: 0; border-radius: 0; }
 .vl-light-engines { list-style: none; padding: 0; margin: 0; }
-.vl-light-engine { display: grid; grid-template-columns: 9px minmax(0,1fr) minmax(0,1fr) 50px; align-items: center; gap: 9px; padding: 9px 2px; border-bottom: 1px solid var(--vl-border-l2); }
+.vl-light-engine { display: grid; grid-template-columns: 9px minmax(0,1fr) minmax(0,1fr) 50px; align-items: center; gap: 9px; padding: 9px 2px; border-bottom: 0.5px solid var(--vl-border-l2); }
 .vl-light-engine-name, .vl-light-engine-counts { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-.vl-light-engine-name strong { font-weight: 550; }
+.vl-light-engine-name strong { font-weight: 500; }
 .vl-light-engine-counts { text-align: right; font-variant-numeric: tabular-nums; }
-.vl-light-disclosure { min-width: 0; border-bottom: 1px solid var(--vl-border-l2); }
+.vl-light-disclosure { min-width: 0; border-bottom: 0.5px solid var(--vl-border-l2); }
 .vl-light-disclosure > summary { display: flex; align-items: center; gap: 7px; list-style: none; cursor: pointer; padding: 9px 3px; font-weight: 500; }
 .vl-light-disclosure > summary::-webkit-details-marker { display: none; }
 .vl-light-disclosure > summary:hover { background: var(--vl-hover); }
@@ -69,7 +69,7 @@
 @container light-usage (max-width: 345px) {
   .vl-light-usage .vl-light-usage-kpis { display: block; }
   .vl-light-usage .vl-light-kpi { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 3px 8px; }
-  .vl-light-usage .vl-light-kpi + .vl-light-kpi { border-inline-start: 0; border-top: 1px solid var(--vl-border-l2); }
+  .vl-light-usage .vl-light-kpi + .vl-light-kpi { border-inline-start: 0; border-top: 0.5px solid var(--vl-border-l2); }
   .vl-light-kpi dd { text-align: right; }
   .vl-light-kpi small { grid-column: 1/-1; }
   .vl-light-engine { grid-template-columns: 9px minmax(0,1fr) 44px; }

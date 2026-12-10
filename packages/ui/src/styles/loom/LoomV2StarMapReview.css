@@ -12,6 +12,7 @@
 .lv2-quota-track {
   height: 5px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-subtle);
   overflow: hidden;
 }
@@ -19,6 +20,7 @@
 .lv2-quota-fill {
   height: 100%;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-accent-blue);
   transform-origin: left center;
   transition: transform 200ms var(--vl-ease), opacity 200ms var(--vl-ease);
@@ -70,6 +72,7 @@
   height: 26px;
   padding: 0 10px;
   border-radius: 999px;
+  corner-shape: round;
   border: 0.5px solid var(--vl-border-l2);
   background: var(--vl-surface);
   color: var(--vl-ink-2);
@@ -201,7 +204,7 @@
   background: transparent;
   color: var(--vl-ink-2);
   font-size: 13px;
-  font-weight: 450;
+  font-weight: 400;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -602,7 +605,7 @@
 }
 
 .lv2-select:focus {
-  border-color: var(--vl-accent-blue);
+  border-color: var(--vl-border-strong);
 }
 
 .lv2-artifact-list {

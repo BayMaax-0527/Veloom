@@ -97,7 +97,7 @@
 
 .schedule-row-copy strong {
   font-size: 14px;
-  font-weight: 550;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -145,6 +145,7 @@
   padding: 0 7px;
   height: 19px;
   border-radius: 999px;
+  corner-shape: round;
   font-size: 11px;
   font-weight: 500;
   background: var(--vl-subtle);
@@ -168,6 +169,7 @@
   padding: 0 7px;
   height: 19px;
   border-radius: 999px;
+  corner-shape: round;
   font-size: 11px;
   font-weight: 500;
   background: var(--vl-warn-soft);
@@ -197,7 +199,7 @@
   margin: 0;
   color: var(--vl-ink);
   font-size: 15px;
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .schedule-empty p {

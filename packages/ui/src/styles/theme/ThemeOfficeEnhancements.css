@@ -157,6 +157,7 @@ html.vl-float-root #root {
   font-size: 11px;
   padding: 2px 8px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--vl-subtle);
   color: var(--vl-ink-2);
   white-space: nowrap;
@@ -255,6 +256,7 @@ html.vl-float-root #root {
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 999px;
+  corner-shape: round;
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-surface);
   color: var(--vl-ink-2);
@@ -268,6 +270,7 @@ html.vl-float-root #root {
   font-size: 11px;
   padding: 1px 7px;
   border-radius: 999px;
+  corner-shape: round;
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-surface);
   color: var(--vl-ink-2);
@@ -415,6 +418,7 @@ html.vl-float-root #root {
   gap: 5px;
   padding: 4px 10px;
   border-radius: 999px;
+  corner-shape: round;
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-subtle);
   color: var(--vl-ink-2);
@@ -495,6 +499,7 @@ html.vl-float-root #root {
   gap: 4px;
   padding: 2px 8px;
   border-radius: 999px;
+  corner-shape: round;
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-surface);
   color: var(--vl-ink-2);
@@ -525,6 +530,7 @@ html.vl-float-root #root {
   font-size: 12px;
   padding: 4px 10px;
   border-radius: 999px;
+  corner-shape: round;
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-subtle);
   color: var(--vl-muted);
@@ -586,6 +592,7 @@ html.vl-float-root #root {
   gap: 6px;
   padding: 5px 11px;
   border-radius: 999px;
+  corner-shape: round;
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-warn-soft);
   color: var(--vl-warn-label);
@@ -755,7 +762,7 @@ html.vl-float-root #root {
   background: transparent;
   color: var(--vl-ink-2);
   font-size: 11.5px;
-  font-weight: 450;
+  font-weight: 400;
   line-height: 1.4;
   white-space: nowrap;
   flex-shrink: 0;
@@ -780,6 +787,7 @@ html.vl-float-root #root {
   align-items: center;
   padding: 1px 6px;
   border-radius: 999px;
+  corner-shape: round;
   font-size: 10.5px;
   font-weight: 500;
   line-height: 1.4;
