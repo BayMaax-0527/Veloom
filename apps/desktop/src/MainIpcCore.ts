@@ -24,10 +24,12 @@ import type {
   PromptAttachment,
   ProviderConfigState,
   ProviderId,
+  SearchLocation,
   ThemePreference,
   UsageRange,
 } from "../../../packages/shared/src/Types.js";
 import { searchWorkspaceRichDocs } from "./FullTextIndexer.js";
+import { searchProjectContent } from "./ProjectDevtools.js";
 import { applyAcpMode, probeProviderConfig } from "./MainAcpSession.js";
 import { listProviderMentionContext } from "./ProviderMentionContext.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
@@ -656,11 +658,16 @@ export function registerCoreIpc(rt: MainRuntime): void {
             });
           }
           if (q) {
-            const richHits = await searchWorkspaceRichDocs(project.path, query.trim(), {
-              files,
-              maxHits: 12,
-              maxHitsPerFile: 1,
-            }).catch(() => []);
+            const [richHits, contentRes] = await Promise.all([
+              searchWorkspaceRichDocs(project.path, query.trim(), {
+                files,
+                maxHits: 12,
+                maxHitsPerFile: 1,
+              }).catch(() => []),
+              searchProjectContent(project.path, query.trim(), {
+                maxMatches: 24,
+              }).catch(() => null),
+            ]);
             for (const hit of richHits) {
               if (seenFilePaths.has(hit.filePath)) {
                 const item = results.find((result) => result.kind === "file" && result.path === hit.filePath);
@@ -682,6 +689,55 @@ export function registerCoreIpc(rt: MainRuntime): void {
                 snippet: hit.snippet,
                 location: hit.location,
               });
+            }
+            if (contentRes) {
+              let addedTextFiles = 0;
+              for (const group of contentRes.files) {
+                if (addedTextFiles >= 12) break;
+                const first = group.matches[0];
+                if (!first) continue;
+                const loc: SearchLocation = first.location ?? {
+                  kind: "line",
+                  line: first.line,
+                  column: Math.max(1, first.column || 1),
+                  length: Math.max(0, first.matchEnd - first.matchStart) || undefined,
+                };
+                const locator =
+                  loc.kind === "pdf"
+                    ? `第 ${loc.page} 页`
+                    : loc.kind === "ppt"
+                      ? `第 ${loc.slide} 页`
+                      : loc.kind === "word"
+                        ? `第 ${loc.block} 段`
+                        : loc.kind === "mindmap"
+                          ? "导图节点"
+                          : loc.kind === "spreadsheet"
+                            ? `${loc.sheet}`
+                            : `L${first.line}`;
+                const snippet = first.text.trim().slice(0, 140);
+                if (seenFilePaths.has(group.filePath)) {
+                  const existing = results.find((r) => r.kind === "file" && r.path === group.filePath);
+                  if (existing && !existing.snippet) {
+                    existing.location = loc;
+                    existing.snippet = snippet;
+                    existing.subtitle = `文件正文 · ${locator} · ${group.relativePath}`;
+                  }
+                  continue;
+                }
+                seenFilePaths.add(group.filePath);
+                addedTextFiles += 1;
+                const fileName = group.relativePath.split("/").pop() || group.relativePath;
+                results.push({
+                  id: `file-text:${group.filePath}:${first.line}`,
+                  kind: "file",
+                  title: fileName,
+                  subtitle: `文件正文 · ${locator} · ${group.relativePath}`,
+                  targetId: group.filePath,
+                  path: group.filePath,
+                  snippet,
+                  location: loc,
+                });
+              }
             }
           }
         }

@@ -100,6 +100,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
         if (nav.rightFullscreen) nav.setRightFullscreen(false);
       }}
       onOpenInSpace={nav.openSpaceFile}
+      onOpenGlobalSearch={(query) => app.openPaletteWith({ mode: "content", query: query ?? "" })}
     />
   );
 }

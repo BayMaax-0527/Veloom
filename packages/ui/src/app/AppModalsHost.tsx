@@ -285,8 +285,11 @@ export function AppModalsHost({ app }: { app: AppState }) {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         projectId={activeProjectId}
+        projectRoot={activeProject?.path ?? null}
         projectName={activeProject?.name}
         loomName={loom.loomEnabled ? loom.activeLoomProfile?.name : undefined}
+        initialMode={app.paletteInitialMode}
+        initialQuery={app.paletteInitialQuery}
         theme={prefs.theme}
         actions={paletteActions}
         recentItems={recentItems}

@@ -13,25 +13,21 @@ import {
   Minimize,
   PanelRight,
   Plus,
-  Search,
   Sparkles,
   Terminal,
   X,
 } from "lucide-react";
 import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
-import { GuideCompassGlyph } from "./RightWorkbenchGuide.js";
 import { IMAGE_EXTS, type RightTabItem } from "./RightWorkbenchTypes.js";
 
 function TabIcon({ tab }: { tab: RightTabItem }) {
   switch (tab.kind) {
     case "guide":
-      return <GuideCompassGlyph size={15} />;
+      return <Plus size={13} />;
     case "catalog":
       return <Layers size={13} />;
     case "files":
       return <FolderTree size={13} />;
-    case "search":
-      return <Search size={13} />;
     case "changes":
       return <FileDiff size={13} />;
     case "terminal":
@@ -130,7 +126,7 @@ export function RightWorkbenchTabStrip({
           const nextIsActive = tabs[idx + 1]?.id === activeTabId;
           const isSoleGuide = tabs.length === 1 && tab.kind === "guide";
           const canClose = !isSoleGuide;
-          const displayTitle = tab.kind === "guide" ? "开始" : tab.title;
+          const displayTitle = tab.kind === "guide" ? "新标签页" : tab.title;
           return (
             <div
               key={tab.id}

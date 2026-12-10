@@ -17,7 +17,6 @@ import { RightBrowserTab } from "./RightBrowserTab.js";
 import { RightChangesTab } from "./RightChangesTab.js";
 import { RightContentCatalog } from "./RightContentCatalog.js";
 import { RightLoomV2ActionTab, RightLoomV2DocTab } from "./RightLoomV2Tab.js";
-import { RightSearchTab } from "./RightSearchTab.js";
 import { ArtifactPreviewTab, LoomNoteRightTab } from "./RightWorkbenchArtifacts.js";
 import { RightWorkbenchGuide } from "./RightWorkbenchGuide.js";
 import { buildFileEntryFromPath, type RightTabItem } from "./RightWorkbenchTypes.js";
@@ -61,12 +60,12 @@ interface RightWorkbenchTabBodyProps {
   onOpenFiles: (replaceGuideId?: string) => void;
   onOpenCatalog: (replaceGuideId?: string) => void;
   onOpenBrowser: (url?: string, replaceGuideId?: string) => void;
-  onOpenSearch: (replaceGuideId?: string) => void;
   onOpenChanges: (subTab?: "git" | "drafts", replaceGuideId?: string) => void;
   onOpenTerminal: (replaceGuideId?: string) => void;
   onOpenLoom2Doc: (docId: string, title: string, replaceGuideId?: string) => void;
   onOpenLoom2Action: (actionId: string, title: string, replaceGuideId?: string) => void;
   onOpenLoomFile: (relativePath: string, title?: string, replaceGuideId?: string) => void;
+  onOpenGlobalSearch?: (query?: string) => void;
   onOpenFile: (entry: FileEntry, mode?: MarkdownEditorMode, replaceActiveGuide?: boolean, targetLine?: number, location?: SearchLocation) => void;
   onFileRenamed: (oldPath: string, newPath: string, isDirectory: boolean) => void;
   onFileDeleted: (targetPath: string, isDirectory: boolean) => void;
@@ -112,12 +111,12 @@ export function RightWorkbenchTabBody({
   onOpenFiles,
   onOpenCatalog,
   onOpenBrowser,
-  onOpenSearch,
   onOpenChanges,
   onOpenTerminal,
   onOpenLoom2Doc,
   onOpenLoom2Action,
   onOpenLoomFile,
+  onOpenGlobalSearch,
   onOpenFile,
   onFileRenamed,
   onFileDeleted,
@@ -139,18 +138,20 @@ export function RightWorkbenchTabBody({
               key={tab.id}
               tabId={tab.id}
               active={activeTabId === tab.id}
+              projectRoot={projectRoot}
               pendingDraftsCount={pendingDrafts.length}
               loom2Docs={loom2Docs}
               loomEnabled={loomEnabled}
               loomOverview={loomOverview}
+              onOpenFile={(entry) => onOpenFile(entry, undefined, true)}
               onOpenFiles={onOpenFiles}
               onOpenCatalog={onOpenCatalog}
               onOpenBrowser={onOpenBrowser}
-              onOpenSearch={onOpenSearch}
               onOpenChanges={onOpenChanges}
               onOpenTerminal={onOpenTerminal}
               onOpenLoom2Doc={onOpenLoom2Doc}
               onOpenLoomFile={onOpenLoomFile}
+              onOpenGlobalSearch={onOpenGlobalSearch}
             />
           );
         }
@@ -241,23 +242,6 @@ export function RightWorkbenchTabBody({
               onAskAiForSelection={onAskAiForSelection}
               onAttachFileToChat={onAttachFileToChat}
               onRegisterSendAction={isTabActive ? onRegisterActiveTabSendAction : undefined}
-            />
-          );
-        }
-
-        if (tab.kind === "search") {
-          return (
-            <RightSearchTab
-              key={tab.id}
-              projectRoot={projectRoot}
-              active={isTabActive}
-              onOpenFileAtLine={(filePath, line, location) => {
-                if (projectRoot && filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
-                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line, location);
-                }
-              }}
-              onRegisterSendAction={isTabActive ? onRegisterActiveTabSendAction : undefined}
-              onSendSearchToChat={onAskAiForSelection}
             />
           );
         }

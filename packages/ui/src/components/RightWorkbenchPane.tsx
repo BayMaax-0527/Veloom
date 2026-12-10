@@ -70,6 +70,7 @@ interface RightWorkbenchPaneProps {
   onAttachFileToChat?: (attachment: PromptAttachment) => void;
   onAttachImageToChat?: (attachment: PromptAttachment) => void;
   onOpenInSpace?: (filePath: string) => void;
+  onOpenGlobalSearch?: (query?: string) => void;
 }
 
 export function RightWorkbenchPane({
@@ -109,6 +110,7 @@ export function RightWorkbenchPane({
   onAttachFileToChat,
   onAttachImageToChat,
   onOpenInSpace,
+  onOpenGlobalSearch,
 }: RightWorkbenchPaneProps) {
   const [tabs, setTabs] = useState<RightTabItem[]>(
     () =>
@@ -185,20 +187,6 @@ export function RightWorkbenchPane({
         return prev.map((t) => (t.id === replaceGuideId ? filesTab : t));
       }
       return [...prev, filesTab];
-    });
-  }, []);
-
-  const openOrFocusSearch = useCallback((replaceGuideId?: string) => {
-    setTabs((prev) => {
-      const existing = prev.find((t) => t.kind === "search");
-      if (existing) {
-        setActiveTabId(existing.id);
-        return replaceGuideId ? prev.filter((t) => t.id !== replaceGuideId) : prev;
-      }
-      const searchTab: RightTabItem = { id: "search", kind: "search", title: "全文搜索" };
-      setActiveTabId(searchTab.id);
-      if (replaceGuideId) return prev.map((t) => (t.id === replaceGuideId ? searchTab : t));
-      return [...prev, searchTab];
     });
   }, []);
 
@@ -616,12 +604,12 @@ export function RightWorkbenchPane({
           onOpenFiles={openOrFocusFiles}
           onOpenCatalog={openOrFocusCatalog}
           onOpenBrowser={openBrowserTab}
-          onOpenSearch={openOrFocusSearch}
           onOpenChanges={openOrFocusChanges}
           onOpenTerminal={openTerminalTab}
           onOpenLoom2Doc={openLoom2DocInTab}
           onOpenLoom2Action={openLoom2ActionInTab}
           onOpenLoomFile={openLoomFileInTab}
+          onOpenGlobalSearch={onOpenGlobalSearch}
           onOpenFile={openFileInTab}
           onFileRenamed={handleFileRenamed}
           onFileDeleted={handleFileDeleted}

@@ -40,11 +40,23 @@ export function useAppState() {
   const [navTab, selectTab] = useState<AppNavTab>(() => loadPersistedWorkspace().navTab ?? "chat");
   const [inboxRequest, setInboxRequest] = useState<{ date: string } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteInitialMode, setPaletteInitialMode] = useState<"all" | "content">("all");
+  const [paletteInitialQuery, setPaletteInitialQuery] = useState("");
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
 
-  const togglePalette = useCallback(() => setPaletteOpen((open) => !open), []);
+  const openPaletteWith = useCallback((opts?: { mode?: "all" | "content"; query?: string }) => {
+    setPaletteInitialMode(opts?.mode ?? "all");
+    setPaletteInitialQuery(opts?.query ?? "");
+    setPaletteOpen(true);
+  }, []);
+
+  const togglePalette = useCallback(() => {
+    setPaletteInitialMode("all");
+    setPaletteInitialQuery("");
+    setPaletteOpen((open) => !open);
+  }, []);
   const toggleSettings = useCallback(() => setSettingsOpen((open) => !open), []);
   const prefs = useAppPreferences({ onTogglePalette: togglePalette, onToggleSettings: toggleSettings });
 
@@ -537,6 +549,9 @@ export function useAppState() {
       } else if (!e.shiftKey && !e.altKey && key === "\\") {
         e.preventDefault();
         if (navTab === "chat") setShowRightPane((v) => !v);
+      } else if (e.shiftKey && !e.altKey && key === "f") {
+        e.preventDefault();
+        openPaletteWith({ mode: activeProject ? "content" : "all" });
       } else if (e.shiftKey && !e.altKey && key === "l") {
         e.preventDefault();
         void window.veloom.quickInbox?.openWindow(activeProjectId);
@@ -550,12 +565,15 @@ export function useAppState() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [nav, actions, navTab]);
+  }, [nav, actions, navTab, activeProject, openPaletteWith]);
 
   return {
     navTab,
     paletteOpen,
     setPaletteOpen,
+    paletteInitialMode,
+    paletteInitialQuery,
+    openPaletteWith,
     inboxRequest,
     setInboxRequest,
     onboardingOpen,

@@ -79,7 +79,6 @@ export function App() {
     scheduleCreateSignal,
     showRightPane,
     setShowRightPane,
-    setPaletteOpen,
     settingsOpen,
     setSettingsOpen,
     handleOpenLocalFile,
@@ -252,7 +251,7 @@ export function App() {
         onExportConversation={() => void actions.handleExportConversation()}
         onExportConversationDocx={() => void actions.handleExportConversationDocx()}
         onOpenQuickCapture={() => void window.veloom.quickInbox.openWindow(activeProjectId)}
-        onOpenPalette={() => setPaletteOpen(true)}
+        onOpenPalette={() => app.openPaletteWith({ mode: "all" })}
         onExpandRightPane={() => {
           nav.setRightFullscreen(false);
           setShowRightPane(true);

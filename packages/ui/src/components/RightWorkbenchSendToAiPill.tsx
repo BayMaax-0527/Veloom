@@ -40,7 +40,6 @@ export function RightWorkbenchSendToAiPill({
     (activeTab.kind === "loom2_doc" && Boolean(onAskAiForSelection)) ||
     (activeTab.kind === "loom2_action" && Boolean(onAskAiForSelection)) ||
     (activeTab.kind === "changes" && Boolean(onAskAiForSelection)) ||
-    (activeTab.kind === "search" && Boolean(onAskAiForSelection)) ||
     (activeTab.kind === "terminal" && Boolean(onAskAiForSelection)) ||
     (activeTab.kind === "artifact" && Boolean(onAskAiForSelection)) ||
     (activeTab.kind === "browser" &&
@@ -55,9 +54,7 @@ export function RightWorkbenchSendToAiPill({
         ? "发送终端选中或近期输出给 AI"
         : activeTab.kind === "changes"
           ? "发送当前变更 Diff 给 AI"
-          : activeTab.kind === "search"
-            ? "发送搜索结果给 AI"
-            : "将当前内容发给 AI";
+          : "将当前内容发给 AI";
 
   const handleSendCurrentTab = async () => {
     if (sendingToAi) return;

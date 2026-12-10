@@ -12,7 +12,6 @@ export type RightTabItem =
   | { id: string; kind: "guide"; title: string }
   | { id: "catalog"; kind: "catalog"; title: string }
   | { id: "files"; kind: "files"; title: string }
-  | { id: "search"; kind: "search"; title: string }
   | { id: "changes"; kind: "changes"; title: string; initialSubTab?: "git" | "drafts" }
   | { id: string; kind: "terminal"; title: string }
   | { id: string; kind: "browser"; title: string; initialUrl: string; currentUrl: string }
@@ -67,7 +66,7 @@ export function createGuideTab(): Extract<RightTabItem, { kind: "guide" }> {
   return {
     id: `guide:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
     kind: "guide",
-    title: "开始",
+    title: "新标签页",
   };
 }
 
