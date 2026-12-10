@@ -329,104 +329,27 @@
 }
 
 /* =========================================================
-   Single-Row Merged Sculpted Capsule Top Bar (Non-Chat Views)
+   Single-Row Sculpted Capsule Toolbar (Inside Main Area)
    ========================================================= */
-.vl-shell[data-merged-topbar="true"] {
-  --vl-titlebar-height: 54px;
-  --vl-capsule-height: 34px;
-  --vl-capsule-radius: 17px;
-}
-
-.vl-shell[data-merged-topbar="true"] .vl-window-chrome {
-  z-index: 34;
-  justify-content: space-between;
-  pointer-events: none;
-  -webkit-app-region: no-drag;
-}
-
-.vl-shell[data-merged-topbar="true"] .vl-window-leading {
-  pointer-events: auto;
-  -webkit-app-region: drag;
-}
-
-.vl-shell[data-merged-topbar="true"] .vl-window-actions {
-  margin-inline-start: auto;
-  pointer-events: auto;
-  -webkit-app-region: no-drag;
-  gap: 6px;
-}
-
-.vl-merged-actions-sep {
-  width: 1px;
-  height: 16px;
-  background: var(--vl-border-strong);
-  opacity: 0.7;
-  margin-inline: 2px;
-  flex-shrink: 0;
-}
-
-.vl-shell[data-merged-topbar="true"] .vl-workbench {
-  grid-template-rows: minmax(0, 1fr);
-}
-
-.vl-shell[data-merged-topbar="true"] .vl-workbench::before {
-  display: none;
-}
-
-.vl-shell[data-merged-topbar="true"] .vl-main {
-  grid-row: 1 / -1;
-}
-
-.vl-shell[data-merged-topbar="true"] .vl-main .vl-catalog-toolbar,
-.vl-shell[data-merged-topbar="true"] .vl-main .editor-header {
-  height: var(--vl-titlebar-height);
-  min-height: var(--vl-titlebar-height);
-  padding: 0 58px 0 18px;
-  gap: 8px;
+.vl-catalog-toolbar:has(.vl-capsule-seg) {
   flex-wrap: nowrap;
-  border-bottom: var(--vl-border-width) solid var(--vl-border);
-  background: var(--vl-bg);
-  -webkit-app-region: drag;
+  gap: 8px;
 }
 
-.vl-shell[data-merged-topbar="true"] .vl-main .schedule-shell[data-panel] .schedule-list-pane .vl-catalog-toolbar {
-  padding-inline-end: 16px;
-}
-
-.vl-shell[data-merged-topbar="true"] .vl-main .vl-catalog-toolbar :is(button, input, a, select, .vl-capsule-search, .vl-capsule-view, .vl-capsule-seg, .vl-loom-more-wrap, .vl-popover-anchor, .vl-dropdown-menu),
-.vl-shell[data-merged-topbar="true"] .vl-main .editor-header :is(button, input, a, select, .vl-capsule-search, .vl-capsule-view, .vl-capsule-seg, .vl-loom-more-wrap, .vl-popover-anchor, .vl-dropdown-menu) {
-  -webkit-app-region: no-drag;
-}
-
-.vl-shell[data-merged-topbar="true"] .vl-main .vl-catalog-start {
+.vl-catalog-toolbar:has(.vl-capsule-seg) .vl-catalog-start {
   flex: 1 1 auto;
   flex-wrap: nowrap;
   overflow: hidden;
-  gap: 7px;
+  gap: 8px;
 }
 
-.vl-shell[data-merged-topbar="true"] .vl-main .vl-catalog-actions {
+.vl-catalog-toolbar:has(.vl-capsule-seg) .vl-catalog-actions {
   flex-wrap: nowrap;
-  gap: 7px;
+  gap: 8px;
 }
 
-.vl-shell[data-merged-topbar="true"] .vl-main .vl-capsule-search {
-  width: clamp(128px, 15vw, 178px);
-}
-
-.vl-shell[data-merged-topbar="true"][data-sidebar-collapsed="true"] .vl-main .vl-catalog-toolbar,
-.vl-shell[data-merged-topbar="true"][data-sidebar-collapsed="true"] .vl-main .editor-header {
-  padding-inline-start: 226px;
-}
-
-.vl-shell[data-merged-topbar="true"][data-sidebar-collapsed="true"]:has(.vl-titlebar-todo-btn) .vl-main .vl-catalog-toolbar,
-.vl-shell[data-merged-topbar="true"][data-sidebar-collapsed="true"]:has(.vl-titlebar-todo-btn) .vl-main .editor-header {
-  padding-inline-start: 258px;
-}
-
-.vl-shell[data-merged-topbar="true"][data-sidebar-collapsed="true"] .vl-main .schedule-detail-header,
-.vl-shell[data-merged-topbar="true"][data-sidebar-collapsed="true"]:has(.vl-titlebar-todo-btn) .vl-main .schedule-detail-header {
-  padding-inline-start: 16px;
+.vl-catalog-toolbar:has(.vl-capsule-seg) .vl-capsule-search {
+  width: clamp(132px, 16vw, 184px);
 }
 
 .vl-loom-config-icon-btn {
@@ -435,15 +358,15 @@
 
 .vl-loom-config-icon-btn .lv2-config-dot {
   position: absolute;
-  top: 5px;
-  right: 5px;
+  top: 6px;
+  right: 6px;
 }
 
 /* ── Signature Sculpted Segmented Capsule (macOS Frosted Track + Raised Pill) ── */
 .vl-capsule-seg {
   display: inline-flex;
   align-items: center;
-  height: var(--vl-capsule-height, 34px);
+  height: var(--vl-capsule-height, 36px);
   padding: 3px;
   border-radius: 999px;
   corner-shape: round;
@@ -468,14 +391,14 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: calc(var(--vl-capsule-height, 34px) - 7px);
-  padding: 0 10px;
+  height: calc(var(--vl-capsule-height, 36px) - 7px);
+  padding: 0 11px;
   border-radius: 999px;
   corner-shape: round;
   border: 0;
   background: transparent;
   color: var(--vl-ink-2);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
   font-weight: 450;
   white-space: nowrap;
@@ -559,13 +482,13 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  height: calc(var(--vl-capsule-height, 34px) - 7px);
-  padding: 0 9px;
+  height: calc(var(--vl-capsule-height, 36px) - 7px);
+  padding: 0 10px;
   border-radius: 999px;
   border: 0;
   background: transparent;
   color: var(--vl-ink-2);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 450;
   white-space: nowrap;
   flex-shrink: 0;
