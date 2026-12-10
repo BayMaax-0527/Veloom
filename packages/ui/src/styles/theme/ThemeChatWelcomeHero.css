@@ -15,26 +15,26 @@
   padding: 0 calc(24px - var(--vl-scrollbar-width, 8px));
 }
 
-/* Optical vertical balance — keeps the composer centered rather than floating high */
+/* Gentle optical lift (~42% no-cards / ~39% with-cards) so cards below composer stay visually balanced */
 .chat-hero-stage::before {
   content: "";
-  flex: 0.96 1 36px;
+  flex: 0.84 1 32px;
   min-height: 28px;
 }
 
 .chat-hero-stage::after {
   content: "";
-  flex: 1.04 1 40px;
+  flex: 1.16 1 40px;
   min-height: 36px;
 }
 
 .chat-hero-stage[data-has-cards="true"]::before {
-  flex: 0.92 1 32px;
+  flex: 0.78 1 28px;
   min-height: 24px;
 }
 
 .chat-hero-stage[data-has-cards="true"]::after {
-  flex: 1.08 1 36px;
+  flex: 1.22 1 36px;
   min-height: 32px;
 }
 
