@@ -1,4 +1,4 @@
-/* Isolated React ErrorBoundary recovery cards */
+/* Isolated React ErrorBoundary recovery cards — aligned with Veloom 0.5px Liquid Glass elevation */
 .vl-error-boundary {
   display: flex;
   align-items: center;
@@ -8,8 +8,8 @@
   min-height: 180px;
   padding: 24px;
   box-sizing: border-box;
-  background: var(--vl-bg, #f7f7f7);
-  color: var(--vl-ink, #1f2328);
+  background: var(--vl-bg);
+  color: var(--vl-ink);
 }
 
 .vl-error-boundary--page {
@@ -24,51 +24,74 @@
 
 .vl-error-boundary-card {
   width: 100%;
-  max-width: 460px;
-  padding: 20px 22px;
-  border-radius: 14px;
-  border: 1px solid var(--vl-border, rgba(0, 0, 0, 0.1));
-  background: var(--vl-surface, #ffffff);
-  box-shadow: var(--vl-shadow-md, 0 6px 24px rgba(0, 0, 0, 0.06));
+  max-width: 456px;
+  padding: 22px 24px;
+  border-radius: 18px;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-layer-1);
+  box-shadow:
+    0 2px 6px rgba(15, 17, 21, 0.045),
+    0 12px 32px -6px rgba(15, 17, 21, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+[data-theme="dark"] .vl-error-boundary-card {
+  background: #1c1d21;
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.36),
+    0 16px 38px -6px rgba(0, 0, 0, 0.54),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
 .vl-error-boundary-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--vl-danger, #c93b2b);
+  color: var(--vl-danger);
+}
+
+.vl-error-boundary-head.is-update {
+  color: var(--vl-accent-blue);
 }
 
 .vl-error-boundary-head h3 {
   margin: 0;
   font-size: 14px;
-  font-weight: 600;
-  color: var(--vl-ink, #1f2328);
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  color: var(--vl-ink);
 }
 
 .vl-error-boundary-desc {
   margin: 0;
   font-size: 12.5px;
   line-height: 1.55;
-  color: var(--vl-ink-muted, #59636e);
+  color: var(--vl-muted);
 }
 
+/* Borderless recessed detail well (no nested card border) */
 .vl-error-boundary-detail {
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--vl-subtle, rgba(0, 0, 0, 0.04));
-  border: 1px solid var(--vl-border, rgba(0, 0, 0, 0.08));
+  margin: 2px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--vl-subtle);
+  border: 0;
+  font-family: var(--mono);
   font-size: 11.5px;
-  line-height: 1.45;
+  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
-  color: var(--vl-ink-muted, #59636e);
+  color: var(--vl-ink-2);
   max-height: 120px;
   overflow: auto;
+}
+
+[data-theme="dark"] .vl-error-boundary-detail {
+  background: #25272d;
 }
 
 .vl-error-boundary-actions {
@@ -76,33 +99,39 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
 .vl-error-boundary-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--vl-border-strong, rgba(0, 0, 0, 0.14));
-  background: transparent;
-  color: var(--vl-ink, #1f2328);
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-capsule-bg);
+  box-shadow: var(--vl-capsule-shadow);
+  color: var(--vl-ink);
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
+  transition: background-color 120ms ease, box-shadow 140ms ease, opacity 120ms ease;
 }
 
 .vl-error-boundary-btn:hover {
-  background: var(--vl-hover, rgba(0, 0, 0, 0.05));
+  box-shadow: var(--vl-capsule-shadow-hover);
 }
 
 .vl-error-boundary-btn.primary {
-  background: var(--vl-ink, #1f2328);
+  background: var(--primary-bg);
   border-color: transparent;
-  color: var(--vl-surface, #ffffff);
+  box-shadow: var(--vl-capsule-primary-shadow);
+  color: var(--primary-fg);
 }
 
 .vl-error-boundary-btn.primary:hover {
-  opacity: 0.92;
+  background: var(--primary-bg-hover);
+  box-shadow: var(--vl-capsule-primary-shadow);
 }

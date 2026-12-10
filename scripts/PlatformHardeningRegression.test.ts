@@ -114,6 +114,12 @@ test("CrashGuard enforces host URL confinement, transient classification, and re
   assert.ok(winSrc.includes("sandbox: true") && winSrc.includes("attachWindowResilience"));
   assert.ok(quickSrc.includes("sandbox: true") && quickSrc.includes("attachWindowResilience"));
   assert.ok(uiMainSrc.includes("<ErrorBoundary"));
+  const ebSrc = readFileSync(join(REPO_ROOT, "packages/ui/src/components/ErrorBoundary.tsx"), "utf8");
+  const ebCss = readFileSync(join(REPO_ROOT, "packages/ui/src/styles/theme/ThemeErrorBoundary.css"), "utf8");
+  assert.match(ebSrc, /Failed to fetch dynamically imported module/);
+  assert.match(ebSrc, /isStaleChunkError/);
+  assert.match(ebSrc, /刷新窗口/);
+  assert.match(ebCss, /border:\s*0\.5px solid/);
 });
 
 test("Direct API retry handles 429 Retry-After, 529 overload, and network drops across all 3 protocols", async () => {

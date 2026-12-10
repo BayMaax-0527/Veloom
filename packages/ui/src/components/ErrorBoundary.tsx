@@ -1,5 +1,14 @@
 import React from "react";
-import { AlertTriangle, RotateCcw } from "lucide-react";
+import { AlertTriangle, RefreshCw, RotateCcw } from "lucide-react";
+
+const STALE_CHUNK_RE =
+  /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|ChunkLoadError|Loading chunk .* failed/i;
+
+export function isStaleChunkError(error: Error | null): boolean {
+  if (!error) return false;
+  const msg = `${error.name || ""} ${error.message || ""}`;
+  return STALE_CHUNK_RE.test(msg);
+}
 
 export interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -50,21 +59,27 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     if (!error) return this.props.children;
 
     const variant = this.props.variant ?? "panel";
-    const title =
-      this.props.title ??
-      (variant === "page" ? "界面遇到未预期异常" : "当前视图加载异常");
-    const description =
-      this.props.description ??
-      (variant === "page"
-        ? "本地对话、文件与脉络数据均已安全保存，你可以尝试恢复或重新加载界面。"
-        : "该面板出现渲染异常，但其他区域与本地数据未受影响。");
+    const staleChunk = isStaleChunkError(error);
+    const title = staleChunk
+      ? "界面资源已更新"
+      : this.props.title ?? (variant === "page" ? "界面遇到未预期异常" : "当前视图加载异常");
+    const description = staleChunk
+      ? "当前窗口加载的是较早版本的构建产物，刷新窗口即可恢复正常显示，本地数据不受影响。"
+      : this.props.description ??
+        (variant === "page"
+          ? "本地对话、文件与脉络数据均已安全保存，你可以尝试恢复或重新加载界面。"
+          : "该面板出现渲染异常，但其他区域与本地数据未受影响。");
     const detail = error.message || String(error);
 
     return (
       <div className={`vl-error-boundary vl-error-boundary--${variant}`} role="alert">
         <div className="vl-error-boundary-card">
-          <div className="vl-error-boundary-head">
-            <AlertTriangle size={variant === "inline" ? 16 : 20} aria-hidden="true" />
+          <div className={`vl-error-boundary-head${staleChunk ? " is-update" : ""}`}>
+            {staleChunk ? (
+              <RefreshCw size={variant === "inline" ? 15 : 18} aria-hidden="true" />
+            ) : (
+              <AlertTriangle size={variant === "inline" ? 16 : 18} aria-hidden="true" />
+            )}
             <h3>{title}</h3>
           </div>
           <p className="vl-error-boundary-desc">{description}</p>
@@ -74,10 +89,17 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             </pre>
           )}
           <div className="vl-error-boundary-actions">
-            <button type="button" className="vl-error-boundary-btn primary" onClick={this.handleReset}>
-              <RotateCcw size={13} aria-hidden="true" />
-              <span>重试恢复</span>
-            </button>
+            {staleChunk ? (
+              <button type="button" className="vl-error-boundary-btn primary" onClick={this.handleHardReload}>
+                <RefreshCw size={13} aria-hidden="true" />
+                <span>刷新窗口</span>
+              </button>
+            ) : (
+              <button type="button" className="vl-error-boundary-btn primary" onClick={this.handleReset}>
+                <RotateCcw size={13} aria-hidden="true" />
+                <span>重试恢复</span>
+              </button>
+            )}
             {this.props.secondaryAction && (
               <button
                 type="button"
@@ -90,7 +112,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
                 {this.props.secondaryAction.label}
               </button>
             )}
-            {variant === "page" && (
+            {!staleChunk && variant === "page" && (
               <button type="button" className="vl-error-boundary-btn" onClick={this.handleHardReload}>
                 重新加载窗口
               </button>
