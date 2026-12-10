@@ -178,10 +178,10 @@
   width: 284px;
   padding: 12px 13px 13px;
   border-radius: 14px;
-  border: var(--vl-border-width) solid var(--vl-border-l2);
+  border: 0.5px solid var(--vl-float-stroke);
   background: color-mix(in srgb, var(--vl-surface) 95%, transparent);
   backdrop-filter: blur(14px);
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.11);
+  box-shadow: var(--vl-float-shadow);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -189,7 +189,6 @@
 
 [data-theme="dark"] .lv2-starmap-legend-popover {
   background: color-mix(in srgb, var(--vl-surface) 94%, transparent);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
 }
 
 .lv2-legend-popover-head {

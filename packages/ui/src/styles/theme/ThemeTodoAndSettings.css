@@ -652,9 +652,9 @@
   gap: 2px;
   padding: 4px;
   border-radius: 10px;
-  border: var(--vl-border-width) solid var(--vl-border-l2);
+  border: 0.5px solid var(--vl-float-stroke);
   background: var(--vl-layer-2);
-  box-shadow: var(--vl-elevation-prominent);
+  box-shadow: var(--vl-float-shadow);
 }
 
 .vl-snooze-popover button {
@@ -688,9 +688,9 @@
   gap: 4px;
   padding: 4px;
   border-radius: 9px;
-  border: var(--vl-border-width) solid var(--vl-border-l2);
+  border: 0.5px solid var(--vl-float-stroke);
   background: var(--vl-layer-2);
-  box-shadow: var(--vl-elevation-prominent);
+  box-shadow: var(--vl-float-shadow);
   white-space: nowrap;
 }
 

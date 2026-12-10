@@ -242,9 +242,9 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   width: 300px;
   padding: 6px;
   border-radius: 14px;
-  border: 0.5px solid var(--vl-border-l2);
+  border: 0.5px solid var(--vl-float-stroke);
   background: var(--vl-layer-1);
-  box-shadow: var(--vl-elevation-prominent);
+  box-shadow: var(--vl-float-shadow);
   display: flex;
   flex-direction: column;
   gap: 2px;

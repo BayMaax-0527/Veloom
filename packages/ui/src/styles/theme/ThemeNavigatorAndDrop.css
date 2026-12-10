@@ -115,8 +115,8 @@
   border-radius: var(--vl-radius-lg, 16px);
   color: var(--vl-ink);
   background: var(--vl-layer-1);
-  --vl-elevation-stroke-color: var(--vl-border-l3);
-  box-shadow: var(--vl-elevation-panel);
+  border: 0.5px solid var(--vl-float-stroke);
+  box-shadow: var(--vl-float-shadow);
   pointer-events: none;
   animation: vlTurnPreviewIn 120ms ease-out;
   transition: top 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -333,8 +333,8 @@
   color: var(--vl-ink);
   font-size: 12.5px;
   line-height: 18px;
-  --vl-elevation-stroke-color: var(--vl-border-l3);
-  box-shadow: var(--vl-elevation-panel);
+  border: 0.5px solid var(--vl-float-stroke);
+  box-shadow: var(--vl-float-shadow);
   animation: vlDropMaskIn 140ms ease-out;
 }
 
@@ -559,12 +559,11 @@
   width: 24px;
   height: 24px;
   padding: 0;
-  border: 0;
+  border: 0.5px solid var(--vl-capsule-stroke);
   border-radius: 999px;
   background: var(--vl-input-major);
   color: var(--vl-ink-2);
-  --vl-elevation-stroke-color: var(--vl-border-l2);
-  box-shadow: var(--vl-elevation-panel);
+  box-shadow: var(--vl-capsule-shadow);
   cursor: pointer;
   transform: translateY(-50%);
 }

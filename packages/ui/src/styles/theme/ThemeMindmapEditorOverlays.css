@@ -86,9 +86,9 @@
   gap: 2px;
   padding: 4px;
   border-radius: 10px;
-  border: 0.5px solid var(--vl-border-l2);
+  border: 0.5px solid var(--vl-float-stroke);
   background: var(--vl-layer-1);
-  box-shadow: var(--vl-elevation-prominent);
+  box-shadow: var(--vl-float-shadow);
   pointer-events: auto;
   white-space: nowrap;
 }
@@ -189,7 +189,7 @@
   border-radius: 999px;
   border: 0.5px solid var(--vl-capsule-stroke);
   background: var(--vl-capsule-bg);
-  box-shadow: 0 2px 8px var(--vl-capsule-shadow-color);
+  box-shadow: var(--vl-capsule-shadow);
 }
 
 .mm-zoom-pct {
@@ -216,9 +216,9 @@
   height: 70px;
   overflow: hidden;
   border-radius: 9px !important;
-  border: 1px solid var(--vl-border-strong) !important;
+  border: 0.5px solid var(--vl-float-stroke) !important;
   background: var(--vl-surface) !important;
-  box-shadow: var(--shadow-sm) !important;
+  box-shadow: var(--vl-capsule-shadow) !important;
   opacity: 0.88;
 }
 
@@ -295,11 +295,11 @@
 
 .mm-modal-box {
   width: min(440px, 100%);
-  border-radius: 13px;
-  border: 1px solid var(--vl-border-strong);
+  border-radius: 14px;
+  border: 0.5px solid var(--vl-float-stroke);
   background: var(--vl-surface);
   color: var(--vl-ink);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--vl-float-shadow);
   overflow: hidden;
   display: flex;
   flex-direction: column;

@@ -444,8 +444,8 @@
   border-radius: 13px;
   background: var(--vl-menu-fill);
   backdrop-filter: blur(18px);
-  border: var(--vl-border-width) solid var(--vl-border-l3);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.14);
+  border: 0.5px solid var(--vl-float-stroke);
+  box-shadow: var(--vl-float-shadow);
 }
 
 .vl-dropdown-anchored {

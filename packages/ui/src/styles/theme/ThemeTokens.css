@@ -159,6 +159,13 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.72),
     0 0 0 0.5px rgba(15, 17, 21, 0.05);
 
+  /* Unified Floating Surfaces (Toasts, Popovers, Menus) — 0.5px crisp hairline + layered shadow */
+  --vl-float-stroke: var(--vl-capsule-stroke);
+  --vl-float-shadow:
+    0 2px 6px rgba(15, 17, 21, 0.045),
+    0 10px 28px -6px rgba(15, 17, 21, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
+
   /* 3-Tier Elevation System (gradient-shadow-text.css) */
   --vl-shadow-panel-a: rgba(0, 0, 0, 0.03);
   --vl-shadow-panel-b: rgba(0, 0, 0, 0.02);
@@ -309,6 +316,12 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.12),
     0 1px 2px rgba(0, 0, 0, 0.26);
 
+  --vl-float-stroke: rgba(255, 255, 255, 0.115);
+  --vl-float-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.36),
+    0 14px 34px -6px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+
   --vl-shadow-panel-a: rgba(0, 0, 0, 0.34);
   --vl-shadow-panel-b: rgba(0, 0, 0, 0.22);
   --vl-shadow-prominent-a: rgba(0, 0, 0, 0.44);
@@ -329,10 +342,7 @@
 }
 
 /* Re-evaluate elevation only on surfaces that locally override --vl-elevation-stroke-color */
-.vl-menu,
-.composer-box,
-.engine-popover,
-.mm-menu-pop {
+.composer-box {
   --vl-elevation-stroke: 0 0 0 0.5px var(--vl-elevation-stroke-color);
   --vl-elevation-panel:
     var(--vl-elevation-stroke), 0 3px 8px 0 var(--vl-shadow-panel-a), 0 0 16px 0 var(--vl-shadow-panel-b);

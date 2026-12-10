@@ -17,10 +17,10 @@
   right: 0;
   bottom: calc(100% + 8px);
   z-index: 40;
-  border: 0.5px solid var(--vl-border-l2);
+  border: 0.5px solid var(--vl-float-stroke);
   border-radius: 14px;
   background: var(--vl-layer-2);
-  box-shadow: var(--vl-elevation-prominent);
+  box-shadow: var(--vl-float-shadow);
   overflow: hidden;
 }
 
@@ -598,8 +598,8 @@
   border-radius: 999px;
   corner-shape: round;
   background: var(--vl-capsule-bg);
-  border: 0.5px solid var(--vl-capsule-stroke);
-  box-shadow: var(--vl-elevation-panel);
+  border: 0.5px solid var(--vl-float-stroke);
+  box-shadow: var(--vl-float-shadow);
 }
 
 .vl-chat-find-icon {

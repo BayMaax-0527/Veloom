@@ -381,12 +381,12 @@
   padding: 4px 10px;
   border-radius: 999px;
   background: var(--vl-capsule-bg);
-  border: 0.5px solid var(--vl-capsule-stroke);
+  border: 0.5px solid var(--vl-float-stroke);
   color: var(--vl-ink);
   font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
-  box-shadow: var(--vl-elevation-prominent);
+  box-shadow: var(--vl-float-shadow);
   pointer-events: none;
 }
 
@@ -517,8 +517,8 @@
   padding: 6px;
   border-radius: 16px;
   background: var(--vl-surface);
-  border: 0.5px solid var(--vl-border-strong);
-  box-shadow: var(--vl-elevation-prominent);
+  border: 0.5px solid var(--vl-float-stroke);
+  box-shadow: var(--vl-float-shadow);
   display: flex;
   flex-direction: column;
   gap: 2px;

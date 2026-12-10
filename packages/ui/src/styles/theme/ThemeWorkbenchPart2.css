@@ -11,9 +11,9 @@
   bottom: calc(100% + 8px);
   width: 356px;
   background: var(--vl-surface);
-  border: 1px solid var(--vl-border-strong);
+  border: 0.5px solid var(--vl-float-stroke);
   border-radius: 12px;
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--vl-float-shadow);
   padding: 12px;
   display: flex;
   flex-direction: column;

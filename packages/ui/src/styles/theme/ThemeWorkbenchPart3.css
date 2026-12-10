@@ -162,17 +162,16 @@
   height: 34px;
   margin-top: -34px;
   padding: 0;
-  border: 0;
+  border: 0.5px solid var(--vl-capsule-stroke);
   border-radius: 999px;
   corner-shape: round;
-  --vl-elevation-stroke-color: var(--vl-border-l3);
   background: var(--vl-layer-1);
   color: var(--vl-ink);
   font-size: 12px;
   font-weight: 500;
-  box-shadow: var(--vl-elevation-panel);
+  box-shadow: var(--vl-capsule-shadow);
   pointer-events: auto;
-  transition: background 120ms ease, transform 120ms ease;
+  transition: background 120ms ease, box-shadow 120ms ease, transform 120ms ease;
 }
 
 .jump-bottom-btn.is-streaming-pill {
@@ -181,14 +180,15 @@
 
 .jump-bottom-btn:hover {
   background: var(--vl-hover-solid);
+  box-shadow: var(--vl-capsule-shadow-hover);
 }
 
 .perm-card {
-  border: 1px solid var(--vl-border-strong);
+  border: 0.5px solid var(--vl-float-stroke);
   background: var(--vl-surface);
-  border-radius: 12px;
+  border-radius: 14px;
   padding: 14px 16px;
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--vl-float-shadow);
   display: flex;
   flex-direction: column;
   gap: 10px;

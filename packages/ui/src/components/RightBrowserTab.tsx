@@ -2,14 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowLeft,
   ArrowRight,
-  Bookmark,
   Camera,
   ExternalLink,
   Globe,
   History,
   Loader2,
   RotateCw,
-  Star,
   Trash2,
   X,
 } from "lucide-react";
@@ -28,19 +26,12 @@ interface RightBrowserTabProps {
   onRegisterSendAction?: (fn: (() => Promise<boolean> | boolean) | null) => void;
 }
 
-interface BrowserBookmark {
-  url: string;
-  title: string;
-  addedAt: string;
-}
-
 interface BrowserHistoryItem {
   url: string;
   title: string;
   visitedAt: string;
 }
 
-const BOOKMARKS_KEY = "veloom:browser-bookmarks";
 const HISTORY_KEY = "veloom:browser-history";
 const MAX_HISTORY = 50;
 
@@ -50,27 +41,6 @@ const QUICK_BOOKMARKS = [
   { label: "GitHub", url: "https://github.com", desc: "代码托管与文档" },
   { label: "MDN Web Docs", url: "https://developer.mozilla.org", desc: "Web 标准文档" },
 ];
-
-function loadBookmarks(): BrowserBookmark[] {
-  try {
-    const raw = window.localStorage.getItem(BOOKMARKS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as BrowserBookmark[];
-    return Array.isArray(parsed)
-      ? parsed.filter((b) => b && typeof b.url === "string" && typeof b.title === "string")
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveBookmarks(list: BrowserBookmark[]): void {
-  try {
-    window.localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(list.slice(0, 60)));
-  } catch {
-    // ignore quota error
-  }
-}
 
 function loadHistory(): BrowserHistoryItem[] {
   try {
@@ -174,10 +144,9 @@ export function RightBrowserTab({
   const [capturing, setCapturing] = useState(false);
   const toast = useFloatingToast();
 
-  // Persistent bookmarks & history
-  const [bookmarks, setBookmarks] = useState<BrowserBookmark[]>(() => loadBookmarks());
+  // Persistent history
   const [history, setHistory] = useState<BrowserHistoryItem[]>(() => loadHistory());
-  const [openPopover, setOpenPopover] = useState<"bookmarks" | "history" | null>(null);
+  const [openPopover, setOpenPopover] = useState<"history" | null>(null);
   const [historyFilter, setHistoryFilter] = useState("");
 
   function flashToast(msg: string) {
@@ -199,7 +168,7 @@ export function RightBrowserTab({
     });
   }
 
-  // Close bookmarks/history popover on outside click
+  // Close history popover on outside click
   useEffect(() => {
     if (!openPopover) return;
     const onDown = (e: MouseEvent) => {
@@ -301,40 +270,6 @@ export function RightBrowserTab({
     };
   }, [committedUrl]);
 
-  const currentCanonicalUrl = addressInput || committedUrl;
-  const isBookmarked = useMemo(
-    () => Boolean(currentCanonicalUrl && bookmarks.some((b) => b.url === currentCanonicalUrl)),
-    [bookmarks, currentCanonicalUrl]
-  );
-
-  function toggleBookmark() {
-    if (!currentCanonicalUrl || !/^https?:\/\//i.test(currentCanonicalUrl)) return;
-    if (isBookmarked) {
-      const next = bookmarks.filter((b) => b.url !== currentCanonicalUrl);
-      setBookmarks(next);
-      saveBookmarks(next);
-      flashToast("已从收藏夹移除");
-    } else {
-      const next: BrowserBookmark[] = [
-        {
-          url: currentCanonicalUrl,
-          title: pageTitle || getHostLabel(currentCanonicalUrl),
-          addedAt: new Date().toISOString(),
-        },
-        ...bookmarks.filter((b) => b.url !== currentCanonicalUrl),
-      ];
-      setBookmarks(next);
-      saveBookmarks(next);
-      flashToast("已加入网页收藏夹");
-    }
-  }
-
-  function removeBookmark(url: string) {
-    const next = bookmarks.filter((b) => b.url !== url);
-    setBookmarks(next);
-    saveBookmarks(next);
-  }
-
   function clearHistory() {
     setHistory([]);
     saveHistory([]);
@@ -422,7 +357,7 @@ export function RightBrowserTab({
         flashToast("截图失败，请稍后重试");
         return;
       }
-      const rawTitle = (wv.getTitle?.() || pageTitle || getHostLabel(currentCanonicalUrl))
+      const rawTitle = (wv.getTitle?.() || pageTitle || getHostLabel(wv.getURL?.() || addressInput || committedUrl))
         .replace(/[\\/:*?"<>|]/g, "-")
         .slice(0, 32);
       onAttachImageToChat({
@@ -450,21 +385,11 @@ export function RightBrowserTab({
 
   const browserToolbarItems: ToolbarActionItem[] = [
     {
-      id: "bookmarks",
-      label: `收藏夹 (${bookmarks.length})`,
-      title: "收藏夹",
-      icon: <Bookmark size={13} />,
-      priority: 10,
-      active: openPopover === "bookmarks",
-      activeHint: "收藏夹已打开",
-      onSelect: () => setOpenPopover((cur) => (cur === "bookmarks" ? null : "bookmarks")),
-    },
-    {
       id: "history",
       label: `浏览历史 (${history.length})`,
       title: "浏览历史",
       icon: <History size={13} />,
-      priority: 20,
+      priority: 10,
       active: openPopover === "history",
       activeHint: "浏览历史已打开",
       onSelect: () => setOpenPopover((cur) => (cur === "history" ? null : "history")),
@@ -548,17 +473,6 @@ export function RightBrowserTab({
             onChange={(e) => setAddressInput(e.target.value)}
             onFocus={(e) => e.currentTarget.select()}
           />
-          {committedUrl && (
-            <button
-              type="button"
-              className={`rb-star-btn ${isBookmarked ? "starred" : ""}`}
-              title={isBookmarked ? "取消收藏此网页" : "收藏此网页"}
-              aria-label={isBookmarked ? "取消收藏此网页" : "收藏此网页"}
-              onClick={toggleBookmark}
-            >
-              <Star size={12} fill={isBookmarked ? "currentColor" : "none"} />
-            </button>
-          )}
         </form>
 
         <div className="rp-subtoolbar-actions rb-popover-host">
@@ -567,41 +481,6 @@ export function RightBrowserTab({
             menuLabel="更多浏览器操作"
             minStartReserve={156}
           />
-
-          {openPopover === "bookmarks" && (
-            <div className="rb-popover">
-              <div className="rb-popover-head">
-                <strong>网页收藏夹 ({bookmarks.length})</strong>
-              </div>
-              <div className="rb-popover-list">
-                {bookmarks.length === 0 ? (
-                  <div className="rb-popover-empty">暂无收藏，点击地址栏星标即可收藏当前网页。</div>
-                ) : (
-                  bookmarks.map((bm) => (
-                    <div key={bm.url} className="rb-popover-item">
-                      <button
-                        type="button"
-                        className="rb-popover-link"
-                        onClick={() => navigateTo(bm.url)}
-                        title={bm.url}
-                      >
-                        <span className="rb-popover-title">{bm.title}</span>
-                        <span className="rb-popover-url">{getHostLabel(bm.url)}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn-sm"
-                        title="移除收藏"
-                        onClick={() => removeBookmark(bm.url)}
-                      >
-                        <Trash2 size={11} />
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          )}
 
           {openPopover === "history" && (
             <div className="rb-popover">
@@ -669,27 +548,8 @@ export function RightBrowserTab({
             </div>
             <h3>内置工作台浏览器</h3>
             <p>
-              在上方地址栏输入网址或搜索词，即可预览公网页面或本地 <code>localhost</code> 服务；支持提取网页正文、截图附入对话、本地收藏夹与历史记录。
+              在上方地址栏输入网址或搜索词，即可预览公网页面或本地 <code>localhost</code> 服务；支持提取网页正文、截图附入对话与历史记录。
             </p>
-
-            {bookmarks.length > 0 && (
-              <div className="rb-start-section">
-                <div className="rb-start-section-label">我的收藏</div>
-                <div className="rb-bookmarks">
-                  {bookmarks.slice(0, 8).map((bm) => (
-                    <button
-                      key={bm.url}
-                      type="button"
-                      className="rb-bookmark-btn"
-                      onClick={() => navigateTo(bm.url)}
-                    >
-                      <span className="rb-bm-label">{bm.title}</span>
-                      <span className="rb-bm-desc">{getHostLabel(bm.url)}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
 
             <div className="rb-start-section">
               <div className="rb-start-section-label">快捷入口</div>

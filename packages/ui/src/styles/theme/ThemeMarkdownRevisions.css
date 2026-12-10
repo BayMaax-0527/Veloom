@@ -128,9 +128,9 @@
   gap: 2px;
   padding: 3px;
   border-radius: 8px;
-  border: 1px solid var(--vl-border-strong);
+  border: 0.5px solid var(--vl-float-stroke);
   background: var(--vl-surface);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--vl-capsule-shadow);
   opacity: 0;
   pointer-events: none;
   transition: opacity 120ms ease;
@@ -216,10 +216,10 @@
 
 .vl-link-popover {
   border-radius: 10px;
-  border: 1px solid var(--vl-border-strong);
+  border: 0.5px solid var(--vl-float-stroke);
   background: var(--vl-surface);
   color: var(--vl-ink);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--vl-float-shadow);
 }
 
 .vl-link-popover.is-edit {
@@ -380,10 +380,10 @@
   overflow-y: auto;
   padding: 8px;
   border-radius: 11px;
-  border: 1px solid var(--vl-border-strong);
+  border: 0.5px solid var(--vl-float-stroke);
   background: var(--vl-surface);
   color: var(--vl-ink);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--vl-float-shadow);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -688,26 +688,7 @@
   opacity: 0.9;
 }
 
-/* Right Browser Star, Bookmarks & History Popover */
-.rb-star-btn {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  color: var(--vl-muted);
-  flex-shrink: 0;
-}
-
-.rb-star-btn:hover {
-  color: var(--vl-ink);
-  background: var(--vl-hover);
-}
-
-.rb-star-btn.starred {
-  color: var(--vl-ink);
-}
-
+/* Right Browser History Popover */
 .rb-popover-host {
   position: relative;
 }
@@ -719,11 +700,11 @@
   width: min(268px, calc(100vw - 24px));
   max-height: min(360px, 58vh);
   border-radius: var(--vl-radius-lg, 14px);
-  border: 0.5px solid var(--vl-border);
+  border: 0.5px solid var(--vl-float-stroke);
   background: var(--vl-menu-fill, var(--vl-surface));
   backdrop-filter: blur(40px) saturate(150%);
   color: var(--vl-ink);
-  box-shadow: var(--vl-elevation-prominent);
+  box-shadow: var(--vl-float-shadow);
   z-index: 90;
   display: flex;
   flex-direction: column;

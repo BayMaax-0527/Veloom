@@ -41,8 +41,8 @@
   padding: 8px 10px 8px 13px;
   border-radius: 14px;
   background: var(--vl-layer-2);
-  border: var(--vl-border-width) solid var(--vl-border-l3);
-  box-shadow: var(--vl-elevation-prominent);
+  border: 0.5px solid var(--vl-float-stroke);
+  box-shadow: var(--vl-float-shadow);
   color: var(--vl-ink);
   font-size: 12.5px;
   line-height: 18px;
@@ -51,12 +51,10 @@
 
 [data-theme="dark"] .vl-floating-toast {
   background: var(--vl-layer-3);
-  border-color: var(--vl-border-l4);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 0 0.5px var(--vl-border-l3);
 }
 
 .vl-floating-toast.is-error {
-  border-color: color-mix(in srgb, var(--vl-danger) 36%, var(--vl-border-l3));
+  border-color: color-mix(in srgb, var(--vl-danger) 28%, var(--vl-float-stroke));
   color: var(--vl-danger);
 }
 
@@ -85,7 +83,7 @@
 .vl-floating-toast-action {
   flex-shrink: 0;
   padding: 2px 9px;
-  border: 0.5px solid var(--vl-border-l3);
+  border: 0.5px solid var(--vl-float-stroke);
   border-radius: 999px;
   background: var(--vl-subtle);
   color: var(--vl-ink);

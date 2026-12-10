@@ -116,9 +116,9 @@
   min-width: 158px;
   padding: 5px;
   border-radius: 10px;
-  border: 1px solid var(--vl-border-strong);
+  border: 0.5px solid var(--vl-float-stroke);
   background: var(--vl-surface);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--vl-float-shadow);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -467,10 +467,10 @@
   width: 252px;
   padding: 10px;
   border-radius: 10px;
-  border: 1px solid var(--vl-border-strong);
+  border: 0.5px solid var(--vl-float-stroke);
   background: var(--vl-surface);
   color: var(--vl-ink);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--vl-float-shadow);
   display: flex;
   flex-direction: column;
   gap: 8px;

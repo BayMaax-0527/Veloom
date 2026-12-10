@@ -283,11 +283,11 @@
   width: min(236px, calc(100% - 24px));
   max-height: min(460px, 58vh);
   overflow-y: auto;
-  border: 0.5px solid var(--vl-border);
+  border: 0.5px solid var(--vl-float-stroke);
   border-radius: var(--vl-radius-lg, 14px);
   background: var(--vl-menu-fill, var(--vl-surface));
   backdrop-filter: blur(40px) saturate(150%);
-  box-shadow: var(--vl-elevation-prominent);
+  box-shadow: var(--vl-float-shadow);
 }
 
 .right-pane .editor-popover,
@@ -415,6 +415,7 @@
 .editor-format-popover :is(.vl-rich-popover, .mm-menu-pop) {
   position: static;
   margin: 2px 6px 5px;
+  border: 0;
   border-radius: 8px;
   box-shadow: none;
   filter: none;

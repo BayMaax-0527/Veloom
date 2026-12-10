@@ -5,11 +5,8 @@
   border-radius: 999px;
   corner-shape: round;
   background: var(--vl-input-major);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.08), 0 0 0 1px var(--vl-border-l2);
-}
-
-[data-theme="dark"] .vl-inline-rewrite-popover {
-  box-shadow: 0 6px 28px rgba(0, 0, 0, 0.44), 0 0 0 1px var(--vl-border-l3);
+  border: 0.5px solid var(--vl-float-stroke);
+  box-shadow: var(--vl-float-shadow);
 }
 
 .vl-inline-rewrite-form {
@@ -104,9 +101,9 @@
   width: 236px;
   padding: 8px;
   border-radius: 12px;
-  border: 0.5px solid var(--vl-border-l2);
+  border: 0.5px solid var(--vl-float-stroke);
   background: var(--vl-layer-1);
-  box-shadow: var(--vl-elevation-prominent);
+  box-shadow: var(--vl-float-shadow);
   display: flex;
   flex-direction: column;
   gap: 4px;

@@ -684,9 +684,8 @@
 }
 
 .engine-popover {
-  border: 0;
-  --vl-elevation-stroke-color: var(--vl-border-l2);
+  border: 0.5px solid var(--vl-float-stroke);
   border-radius: var(--vl-radius-lg);
   background: var(--vl-layer-2);
-  box-shadow: var(--vl-elevation-prominent);
+  box-shadow: var(--vl-float-shadow);
 }
