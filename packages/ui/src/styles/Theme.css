@@ -34,6 +34,7 @@
 @import "./theme/ThemeErrorBoundary.css";
 @import "./theme/ThemeUnifiedSidebar.css";
 @import "./theme/ThemeModalsRefined.css";
+@import "./theme/ThemeOnboardingRefined.css";
 @import "./theme/ThemeCommandPaletteRefined.css";
 @import "./theme/ThemeLoomConfigRefined.css";
 @import "./theme/ThemeQuickCaptureRefined.css";

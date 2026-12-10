@@ -187,20 +187,32 @@
 
 .vl-env-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: 8px;
-  padding: 10px 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 28px;
+  row-gap: 0;
+  padding: 4px 18px 6px;
+  border-bottom: 0.5px solid var(--vl-modal-hair, var(--vl-border-l2));
+}
+
+.vl-env-grid:last-child {
+  border-bottom: 0;
 }
 
 .vl-env-card {
-  padding: 9px 11px;
-  border-radius: 9px;
-  border: 0.5px solid var(--vl-border-l2);
-  background: var(--vl-subtle);
+  padding: 11px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  border-bottom: 0.5px solid var(--vl-modal-hair, var(--vl-border-l2));
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
+}
+
+.vl-env-card:last-child,
+.vl-env-card:nth-last-child(2):nth-child(odd) {
+  border-bottom: 0;
 }
 
 .vl-settings-section > header h3 {
@@ -219,11 +231,14 @@
 .vl-env-card-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
+  gap: 7px;
+  font-size: 13px;
+  line-height: 18px;
 }
 
 .vl-env-card-head strong {
+  font-weight: 500;
+  color: var(--vl-ink);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -241,7 +256,8 @@
 .vl-env-ver {
   margin-left: auto;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
   color: var(--vl-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -249,27 +265,50 @@
 }
 
 .vl-env-path {
+  padding-left: 21px;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 11.5px;
+  line-height: 16px;
   color: var(--vl-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.vl-env-runtime-row {
+  align-items: center;
+  gap: 16px;
+}
+
+.vl-env-runtime-row .vl-setting-label {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.vl-env-runtime-val {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--vl-muted);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .vl-storage-box {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 0;
+  gap: 14px;
+  padding: 16px 18px;
 }
 
 .vl-storage-bar {
   width: 100%;
-  height: 8px;
+  height: 7px;
   border-radius: 999px;
   corner-shape: round;
-  background: var(--vl-subtle);
+  background: var(--vl-hover);
   overflow: hidden;
   display: flex;
   gap: 2px;
@@ -284,23 +323,36 @@
 
 .vl-storage-legend {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 6px 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 32px;
+  row-gap: 10px;
 }
 
 .vl-storage-legend-item {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 18px;
   color: var(--vl-ink-2);
+}
+
+.vl-storage-legend-item > span:not(.vl-storage-dot) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .vl-storage-legend-item strong {
   margin-left: auto;
   font-weight: 500;
+  font-size: 12px;
   color: var(--vl-ink);
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .vl-storage-dot {
@@ -309,6 +361,17 @@
   border-radius: 50%;
   corner-shape: round;
   flex: none;
+}
+
+@media (max-width: 560px) {
+  .vl-env-grid,
+  .vl-storage-legend {
+    grid-template-columns: 1fr;
+  }
+
+  .vl-env-card:nth-last-child(2):nth-child(odd) {
+    border-bottom: 0.5px solid var(--vl-modal-hair, var(--vl-border-l2));
+  }
 }
 
 .vl-budget-field {

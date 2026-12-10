@@ -713,34 +713,10 @@
   background: var(--vl-hover);
 }
 
-.vl-onboarding-loom-optin {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--vl-subtle);
-  font-size: 12.5px;
-}
-
-.vl-onboarding-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  color: var(--vl-ink);
-}
-
 .vl-float-success {
   padding: 6px 14px;
   font-size: 12px;
   color: #15803d;
   background: rgba(22, 163, 74, 0.08);
   border-top: var(--vl-border-width) solid rgba(22, 163, 74, 0.2);
-}
-
-.is-active-recording {
-  border-color: var(--vl-accent-blue) !important;
-  color: var(--vl-accent-blue) !important;
 }

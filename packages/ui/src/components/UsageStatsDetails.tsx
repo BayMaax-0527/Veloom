@@ -392,11 +392,16 @@ export function OfficialCliDiagnostics() {
           <h3>{cliProbes?.length ? `${readyCliCount} / ${cliProbes.length} 个 CLI 与适配器可用` : "本机 CLI 状态"}</h3>
           <p>{cliProbes?.[0] ? `最近成功探测于 ${formatDateTime(cliProbes[0].probedAt)}` : "手动运行本机官方 CLI 的状态命令。"}</p>
         </div>
+        <button
+          type="button"
+          className="vl-modal-pill-btn vl-official-probe"
+          disabled={probingClis}
+          onClick={() => void refreshOfficialClis()}
+        >
+          <RefreshCw size={13} className={probingClis ? "spin" : ""} />
+          <span>{probingClis ? "探测中…" : cliProbes ? "重新探测" : "探测本机 CLI"}</span>
+        </button>
       </div>
-      <button type="button" className="btn-ghost btn-sm vl-official-probe" disabled={probingClis} onClick={() => void refreshOfficialClis()}>
-        <RefreshCw size={13} className={probingClis ? "spin" : ""} />
-        <span>{probingClis ? "探测中…" : cliProbes ? "重新探测" : "探测本机 CLI"}</span>
-      </button>
       {probeError && <div className="error-banner" role="alert">探测失败。{probeError}</div>}
       {probingClis && <div className="vl-usage-loading-box" role="status"><Loader2 size={16} className="spin" />正在探测本机 CLI…</div>}
       {cliProbes?.length ? (

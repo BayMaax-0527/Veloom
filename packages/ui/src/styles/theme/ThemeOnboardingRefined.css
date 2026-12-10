@@ -1,0 +1,365 @@
+/* =========================================================
+   Onboarding Wizard Modal — Refined V3 Grouped Surface
+   Shared tokens from ThemeModalsRefined.css
+   ========================================================= */
+
+.vl-dialog-overlay.vl-onboarding-overlay {
+  background: rgba(15, 17, 21, 0.22);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+[data-theme="dark"] .vl-dialog-overlay.vl-onboarding-overlay {
+  background: rgba(0, 0, 0, 0.56);
+}
+
+.vl-dialog-content.vl-onboarding-modal {
+  width: min(560px, calc(100vw - 48px));
+  max-width: none;
+  padding: 22px 26px 22px;
+  border-radius: 22px;
+  background: var(--vl-modal-canvas);
+  box-shadow: var(--vl-modal-shadow);
+  border: 0;
+  gap: 18px;
+}
+
+.vl-onboarding-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vl-onboarding-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--vl-capsule-bg);
+  border: 0.5px solid var(--vl-capsule-stroke);
+  box-shadow: var(--vl-capsule-shadow);
+}
+
+.vl-onboarding-step-pill {
+  height: 27px;
+  padding: 0 11px 0 8px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0;
+  background: transparent;
+  color: var(--vl-ink-2);
+  font-size: 12.5px;
+  font-weight: 400;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.vl-onboarding-step-pill:hover {
+  color: var(--vl-ink);
+}
+
+.vl-onboarding-step-pill.is-active {
+  background: var(--vl-capsule-thumb-bg);
+  color: var(--vl-ink);
+  font-weight: 500;
+  box-shadow: var(--vl-capsule-thumb-shadow);
+}
+
+.vl-onboarding-step-num {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  corner-shape: round;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  background: var(--vl-hover);
+  color: var(--vl-muted);
+  flex-shrink: 0;
+}
+
+.vl-onboarding-step-pill.is-active .vl-onboarding-step-num {
+  background: var(--vl-ink);
+  color: var(--vl-modal-canvas);
+}
+
+.vl-onboarding-step-pill.is-done .vl-onboarding-step-num {
+  background: var(--vl-success-soft);
+  color: var(--vl-success-ink);
+}
+
+.vl-onboarding-head {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vl-onboarding-title {
+  margin: 0;
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--vl-ink);
+}
+
+.vl-onboarding-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--vl-muted);
+}
+
+.vl-onboarding-group {
+  background: var(--vl-modal-group);
+  border-radius: 15px;
+  border: 0.5px solid var(--vl-modal-hair);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.vl-onboarding-group.is-form {
+  padding: 16px 18px;
+}
+
+.vl-onboarding-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-bottom: 0.5px solid var(--vl-modal-hair);
+}
+
+.vl-onboarding-row:last-child {
+  border-bottom: 0;
+}
+
+.vl-onboarding-icon-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--vl-modal-control);
+  border: 0.5px solid var(--vl-modal-hair);
+  box-shadow: 0 1px 2px rgba(15, 17, 21, 0.04);
+  color: var(--vl-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.vl-onboarding-row-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vl-onboarding-row-title {
+  font-size: 13.5px;
+  line-height: 1.4;
+  font-weight: 500;
+  color: var(--vl-ink);
+}
+
+.vl-onboarding-row-sub {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--vl-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-onboarding-row-sub.is-mono {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.vl-onboarding-ok {
+  color: var(--vl-success-ink);
+  flex-shrink: 0;
+}
+
+.vl-onboarding-row-btn {
+  height: 32px;
+  padding: 0 13px;
+  font-size: 12.5px;
+  font-weight: 400;
+  gap: 5px;
+}
+
+.vl-onboarding-row-btn.is-primary {
+  font-weight: 500;
+}
+
+.vl-onboarding-modal .vl-switch {
+  width: 36px;
+  height: 21px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0;
+  padding: 0;
+  background: var(--vl-modal-switch-off);
+  transition: background-color 150ms ease;
+  flex-shrink: 0;
+}
+
+.vl-onboarding-modal .vl-switch[data-state="checked"] {
+  background: var(--vl-modal-switch-on);
+}
+
+.vl-onboarding-modal .vl-switch-thumb {
+  display: block;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: #ffffff;
+  box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.22);
+  transform: translateX(2px);
+  transition: transform 150ms ease;
+}
+
+.vl-onboarding-modal .vl-switch[data-state="checked"] .vl-switch-thumb {
+  transform: translateX(17px);
+}
+
+.vl-onboarding-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--vl-capsule-bg);
+  border: 0.5px solid var(--vl-capsule-stroke);
+  box-shadow: var(--vl-capsule-shadow);
+  flex-shrink: 0;
+}
+
+.vl-onboarding-seg-tab {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0;
+  background: transparent;
+  color: var(--vl-ink-2);
+  font-size: 12px;
+  font-weight: 400;
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+
+.vl-onboarding-seg-tab[aria-selected="true"] {
+  background: var(--vl-capsule-thumb-bg);
+  color: var(--vl-ink);
+  font-weight: 500;
+  box-shadow: var(--vl-capsule-thumb-shadow);
+}
+
+.vl-onboarding-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.vl-onboarding-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.vl-onboarding-field.is-wide {
+  grid-column: 1 / -1;
+}
+
+.vl-onboarding-field > span {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--vl-ink-2);
+}
+
+.vl-onboarding-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 0.5px solid var(--vl-modal-stroke);
+  background: var(--vl-modal-control);
+  color: var(--vl-ink);
+  font-size: 13px;
+  line-height: 20px;
+  box-shadow: 0 1px 2px rgba(15, 17, 21, 0.03);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.vl-onboarding-input::placeholder {
+  color: var(--vl-muted);
+}
+
+.vl-onboarding-input:focus {
+  outline: none;
+  border-color: var(--vl-border-l4);
+  box-shadow: var(--vl-capsule-shadow);
+}
+
+.vl-onboarding-input:disabled {
+  opacity: 0.6;
+}
+
+.vl-onboarding-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 2px;
+}
+
+.vl-onboarding-skip {
+  height: 32px;
+  padding: 0 8px;
+  font-size: 12.5px;
+}
+
+.vl-onboarding-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vl-onboarding-nav-btn {
+  height: 34px;
+  padding: 0 16px;
+  font-size: 13px;
+  gap: 6px;
+}
+
+@media (max-width: 520px) {
+  .vl-dialog-content.vl-onboarding-modal {
+    padding: 18px 18px 18px;
+  }
+  .vl-onboarding-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .vl-onboarding-row {
+    flex-wrap: wrap;
+  }
+}

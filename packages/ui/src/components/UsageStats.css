@@ -51,5 +51,11 @@
   color: var(--vl-ink);
   background: var(--vl-nav-active);
 }
-.vl-official-probe { align-self: flex-start; }
+.vl-official-probe {
+  height: 32px;
+  padding: 0 13px;
+  font-size: 12.5px;
+  font-weight: 400;
+  flex-shrink: 0;
+}
 .vl-usage-cli-title small { color: var(--vl-ink-2); }

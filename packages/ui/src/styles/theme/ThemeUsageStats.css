@@ -371,10 +371,14 @@
 
 .vl-usage-block-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 0 2px;
+}
+
+.vl-usage-block-head > div {
+  min-width: 0;
 }
 
 .vl-usage-block-head h3 {

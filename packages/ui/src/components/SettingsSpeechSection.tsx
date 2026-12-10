@@ -468,7 +468,7 @@ export function SettingsSpeechSection({
                   className="vl-modal-pill-btn"
                   onClick={() => void window.veloom.speech.cancelInstall()}
                 >
-                  <X size={12} />
+                  <X size={13} />
                   <span>取消下载</span>
                 </button>
               ) : isInstalled ? (
@@ -488,7 +488,7 @@ export function SettingsSpeechSection({
                   disabled={busyAction !== null || status?.platformSupported === false}
                   onClick={() => void handleInstall()}
                 >
-                  <Download size={12} />
+                  <Download size={13} />
                   <span>从官方源下载</span>
                 </button>
               )}
@@ -611,12 +611,12 @@ export function SettingsSpeechSection({
               </select>
               <button
                 type="button"
-                className="vl-modal-pill-btn"
-                title="刷新麦克风列表"
+                className="vl-modal-pill-btn is-icon"
+                data-tooltip="刷新麦克风列表"
                 aria-label="刷新麦克风列表"
                 onClick={() => void loadMicInfo(false)}
               >
-                <RefreshCw size={12} />
+                <RefreshCw size={13} />
               </button>
             </div>
           </div>
@@ -639,7 +639,7 @@ export function SettingsSpeechSection({
               className={`vl-modal-pill-btn${testingMic ? " is-primary" : ""}`}
               onClick={() => void handleStartMicTest()}
             >
-              <Mic size={12} />
+              <Mic size={13} />
               <span>{testingMic ? "停止测试" : "测试麦克风"}</span>
             </button>
           </div>

@@ -450,7 +450,7 @@
 
 /* Shared Pill & Ghost Text Buttons across Modals */
 .vl-modal-pill-btn {
-  height: 27px;
+  height: 28px;
   padding: 0 11px;
   border-radius: 999px;
   corner-shape: round;
@@ -458,17 +458,24 @@
   background: var(--vl-modal-control);
   color: var(--vl-ink);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   box-shadow: var(--vl-capsule-shadow);
-  transition: background-color 120ms ease, box-shadow 120ms ease, opacity 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, opacity 120ms ease;
+}
+
+.vl-modal-pill-btn svg {
+  flex-shrink: 0;
 }
 
 .vl-modal-pill-btn:hover:not(:disabled) {
+  border-color: var(--vl-border-l3);
   box-shadow: var(--vl-capsule-shadow-hover);
 }
 
@@ -477,17 +484,55 @@
   cursor: not-allowed;
 }
 
+.vl-modal-pill-btn.is-icon {
+  width: 28px;
+  padding: 0;
+  gap: 0;
+}
+
 .vl-modal-pill-btn.is-primary {
   background: var(--primary-bg);
   color: var(--primary-fg);
   border-color: transparent;
-  box-shadow: 0 1px 3px rgba(15, 17, 21, 0.14);
+  font-weight: 500;
+  box-shadow: var(--vl-capsule-primary-shadow);
+}
+
+.vl-modal-pill-btn.is-primary:hover:not(:disabled) {
+  border-color: transparent;
+  opacity: 0.92;
 }
 
 .vl-modal-pill-btn.is-concentric {
   height: 32px;
   padding: 0 13px;
   font-size: 12.5px;
+}
+
+/* Match 33px height, regular weight, and circular icon geometry of adjacent Settings selects & segmented capsules */
+.vl-settings-panel .vl-settings-row .vl-modal-pill-btn {
+  height: 33px;
+  padding: 0 13px;
+  font-size: 12.5px;
+  font-weight: 400;
+  gap: 6px;
+}
+
+.vl-settings-panel .vl-settings-row .vl-modal-pill-btn.is-icon {
+  width: 33px;
+  height: 33px;
+  padding: 0;
+}
+
+.vl-settings-panel .vl-settings-row .vl-modal-pill-btn.is-primary {
+  font-weight: 500;
+}
+
+.vl-settings-panel .vl-settings-row .vl-modal-pill-btn.is-active-recording {
+  background: var(--vl-accent-blue-soft);
+  border-color: rgba(59, 111, 224, 0.28);
+  color: var(--vl-accent-blue);
+  font-weight: 500;
 }
 
 .vl-modal-text-btn {

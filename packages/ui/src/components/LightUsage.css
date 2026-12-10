@@ -60,9 +60,10 @@
 
 .vl-light-refresh-btn {
   height: 33px;
-  padding: 0 12px;
+  padding: 0 13px;
   gap: 5px;
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 400;
   color: var(--vl-ink-2);
   margin-inline-start: auto;
   flex-shrink: 0;
@@ -505,7 +506,13 @@
 }
 
 .vl-light-disclosure .vl-usage-block-head {
+  align-items: center;
+  gap: 12px;
   padding: 0;
+}
+
+.vl-light-disclosure .vl-usage-block-head > div {
+  min-width: 0;
 }
 
 .vl-light-disclosure .vl-usage-block-head h3 {
@@ -518,7 +525,11 @@
 }
 
 .vl-light-disclosure .vl-official-probe {
-  align-self: flex-start;
+  height: 32px;
+  padding: 0 13px;
+  font-size: 12.5px;
+  font-weight: 400;
+  flex-shrink: 0;
 }
 
 .vl-light-disclosure .vl-usage-cli-card {

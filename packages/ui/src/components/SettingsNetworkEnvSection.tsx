@@ -197,11 +197,11 @@ export function SettingsNetworkEnvSection({
               />
               <button
                 type="button"
-                className="btn-ghost btn-sm"
+                className="vl-modal-pill-btn"
                 disabled={testingProxy || !proxyUrl.trim()}
                 onClick={() => void handleTestProxy()}
               >
-                {testingProxy ? <Loader2 size={12} className="spin" /> : <Activity size={12} />}
+                {testingProxy ? <Loader2 size={13} className="spin" /> : <Activity size={13} />}
                 <span>测试连通</span>
               </button>
             </div>
@@ -237,7 +237,7 @@ export function SettingsNetworkEnvSection({
           </div>
           <button
             type="button"
-            className="btn-ghost btn-sm"
+            className="vl-modal-pill-btn"
             disabled={probingEnv}
             onClick={() => void runEnvProbe()}
           >
@@ -265,9 +265,9 @@ export function SettingsNetworkEnvSection({
             ))}
           </div>
           {envProbe && (
-            <div className="vl-settings-row">
+            <div className="vl-settings-row vl-env-runtime-row">
               <div className="vl-setting-label">运行时版本</div>
-              <span style={{ fontSize: 12, color: "var(--vl-muted)", fontFamily: "var(--mono)" }}>
+              <span className="vl-env-runtime-val">
                 Veloom {envProbe.appVersion} · Electron {envProbe.electronVersion} · Node {envProbe.nodeVersion} · {envProbe.platform}-{envProbe.arch}
               </span>
             </div>
@@ -287,8 +287,8 @@ export function SettingsNetworkEnvSection({
                 <div className="vl-setting-label">附加可执行目录（PATH）</div>
                 <p>优先拼入子进程 PATH 头部，添加后可点上方「重新检测」立即验证。</p>
               </div>
-              <button type="button" className="btn-ghost btn-sm" onClick={() => void handleAddPathDir()}>
-                <FolderPlus size={12} />
+              <button type="button" className="vl-modal-pill-btn" onClick={() => void handleAddPathDir()}>
+                <FolderPlus size={13} />
                 <span>添加目录</span>
               </button>
             </div>
@@ -369,11 +369,11 @@ export function SettingsNetworkEnvSection({
               />
               <button
                 type="button"
-                className="btn-ghost btn-sm"
+                className="vl-modal-pill-btn"
                 disabled={!newVarKey.trim()}
                 onClick={() => void handleAddEnvVar()}
               >
-                <Plus size={12} />
+                <Plus size={13} />
                 <span>添加</span>
               </button>
             </div>

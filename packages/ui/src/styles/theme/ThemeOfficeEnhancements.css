@@ -512,72 +512,7 @@ html.vl-float-root #root {
   color: var(--vl-ink);
 }
 
-/* Onboarding Wizard */
-.vl-onboarding-modal {
-  width: min(600px, 92vw);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.vl-onboarding-steps {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.vl-onboarding-step-pill {
-  font-size: 12px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  corner-shape: round;
-  border: var(--vl-border-width) solid var(--vl-border);
-  background: var(--vl-subtle);
-  color: var(--vl-muted);
-  cursor: pointer;
-}
-
-.vl-onboarding-step-pill.active {
-  background: var(--vl-accent-blue-soft);
-  border-color: var(--vl-accent-blue);
-  color: var(--vl-accent-blue);
-  font-weight: 600;
-}
-
-.vl-onboarding-step-pill.done {
-  color: var(--vl-success-ink);
-  background: var(--vl-success-soft);
-  border-color: transparent;
-}
-
-.vl-onboarding-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 14px;
-  border-radius: 12px;
-  border: var(--vl-border-width) solid var(--vl-border);
-  background: var(--vl-subtle);
-}
-
-.vl-onboarding-status {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  color: var(--vl-ink);
-}
-
-.vl-onboarding-status p {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-  color: var(--vl-muted);
-}
-
-.vl-onboarding-ok {
-  margin-left: auto;
-  color: var(--vl-success);
-  flex-shrink: 0;
-}
+/* Onboarding Wizard styles live in ThemeModalsRefined.css */
 
 /* Gentle Auth Expiry Pill above Composer */
 .vl-auth-alert-wrap {

@@ -137,8 +137,8 @@ export function SettingsDataStorageSection({
               </p>
             </div>
             {onPickProject && (
-              <button type="button" className="btn-ghost btn-sm" onClick={() => void onPickProject()}>
-                <FolderOpen size={12} />
+              <button type="button" className="vl-modal-pill-btn" onClick={() => void onPickProject()}>
+                <FolderOpen size={13} />
                 <span>{project ? "切换项目" : "选择项目"}</span>
               </button>
             )}
@@ -151,10 +151,10 @@ export function SettingsDataStorageSection({
             </div>
             <button
               type="button"
-              className="btn-ghost btn-sm"
+              className="vl-modal-pill-btn"
               onClick={() => void window.veloom.settings.openDataDir()}
             >
-              <ExternalLink size={12} />
+              <ExternalLink size={13} />
               <span>在访达中打开</span>
             </button>
           </div>
@@ -171,10 +171,10 @@ export function SettingsDataStorageSection({
                 : "正在统计本地存储占用…"}
             </p>
           </div>
-          <div style={{ display: "flex", gap: 6 }}>
+          <div className="vl-settings-section-actions">
             <button
               type="button"
-              className="btn-ghost btn-sm"
+              className="vl-modal-pill-btn"
               disabled={loadingStorage}
               onClick={() => void refreshStorage()}
             >
@@ -183,7 +183,7 @@ export function SettingsDataStorageSection({
             </button>
             <button
               type="button"
-              className="btn-ghost btn-sm"
+              className="vl-modal-pill-btn"
               disabled={cleaning}
               onClick={() => void handleCleanup()}
             >
@@ -240,11 +240,11 @@ export function SettingsDataStorageSection({
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <button
                 type="button"
-                className="btn-ghost btn-sm"
+                className="vl-modal-pill-btn"
                 disabled={backingUp}
                 onClick={() => void handleRunAutoBackupNow()}
               >
-                {backingUp ? <Loader2 size={12} className="spin" /> : <HardDrive size={12} />}
+                {backingUp ? <Loader2 size={13} className="spin" /> : <HardDrive size={13} />}
                 <span>立即快照</span>
               </button>
               <Switch.Root
@@ -308,12 +308,12 @@ export function SettingsDataStorageSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">手动导出 / 恢复脱敏备份包</div>
-              <p>包含配置、项目映射、脉络知识库、定时规则与自定义技能，不含任何密钥。</p>
+              <p>包含配置、项目映射、脉络知识库、定时规则与自定义技能，不含密钥。</p>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
               <button
                 type="button"
-                className="btn-ghost btn-sm"
+                className="vl-modal-pill-btn"
                 onClick={() => {
                   void window.veloom.settings
                     .exportBackup()
@@ -328,12 +328,12 @@ export function SettingsDataStorageSection({
                     .catch(() => onNotice?.("导出备份失败，请重试"));
                 }}
               >
-                <Archive size={12} />
+                <Archive size={13} />
                 <span>导出备份</span>
               </button>
               <button
                 type="button"
-                className="btn-ghost btn-sm"
+                className="vl-modal-pill-btn"
                 onClick={() => {
                   void window.veloom.settings
                     .restoreBackup()
@@ -348,7 +348,7 @@ export function SettingsDataStorageSection({
                     .catch(() => onNotice?.("恢复失败，请重新选择有效的备份文件"));
                 }}
               >
-                <RotateCcw size={12} />
+                <RotateCcw size={13} />
                 <span>从备份恢复</span>
               </button>
             </div>
@@ -361,7 +361,7 @@ export function SettingsDataStorageSection({
             </div>
             <button
               type="button"
-              className="btn-ghost btn-sm"
+              className="vl-modal-pill-btn"
               onClick={() => {
                 void window.veloom.settings
                   .exportDiagnostics()
@@ -372,7 +372,7 @@ export function SettingsDataStorageSection({
                   .catch(() => onNotice?.("导出诊断报告失败，请重试"));
               }}
             >
-              <FileWarning size={12} />
+              <FileWarning size={13} />
               <span>导出诊断报告</span>
             </button>
           </div>

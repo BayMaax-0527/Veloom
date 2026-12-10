@@ -317,10 +317,10 @@ export function SettingsGeneralSection({
             <div>
               <div className="vl-setting-label">快速收集浮窗</div>
               <p>
-                当前 {formatAcceleratorLabel(preferences.globalShortcut)} · 任意应用前台一键唤起，原件按天留存本机
+                当前 {formatAcceleratorLabel(preferences.globalShortcut)} · 全局一键唤起，原件按天留存本机
               </p>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
               <div className="vl-segmented" role="tablist" aria-label="快速收集独立浮窗快捷键">
                 {[
                   { label: "⌥Space", value: "Alt+Space", mono: true },
@@ -349,7 +349,7 @@ export function SettingsGeneralSection({
                 className={`vl-modal-pill-btn${recordingShortcut || isCustomShortcut ? " is-active-recording" : ""}`}
                 onClick={() => setRecordingShortcut((v) => !v)}
               >
-                <Keyboard size={12} />
+                <Keyboard size={13} />
                 <span>
                   {recordingShortcut
                     ? "请按组合键…"
@@ -390,7 +390,7 @@ export function SettingsGeneralSection({
                 <p>重新打开 AI 引擎、本地工作区与个人脉络基础配置向导</p>
               </div>
               <button type="button" className="vl-modal-pill-btn" onClick={onReopenOnboarding}>
-                <Sparkles size={12} />
+                <Sparkles size={13} />
                 <span>打开引导</span>
               </button>
             </div>
