@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import {
-  Blocks,
+  ArrowUpRight,
   Calendar,
   ChevronDown,
   ChevronUp,
@@ -49,7 +49,7 @@ export interface LoomConfigSourcesSectionProps {
   onOpenPlugins?: () => void;
 }
 
-function DomainMiniToggle({
+function DomainInlineSelect({
   value,
   disabled,
   onChange,
@@ -59,24 +59,16 @@ function DomainMiniToggle({
   onChange: (next: LoomDomainScope) => void;
 }) {
   return (
-    <div className="vl-domain-toggle" role="group" aria-label="归属域隔离">
-      <button
-        type="button"
-        className={value === "work" ? "is-active" : undefined}
-        disabled={disabled}
-        onClick={() => onChange("work")}
-      >
-        工作
-      </button>
-      <button
-        type="button"
-        className={value === "personal" ? "is-active" : undefined}
-        disabled={disabled}
-        onClick={() => onChange("personal")}
-      >
-        个人
-      </button>
-    </div>
+    <select
+      className="vl-loom-domain-select"
+      aria-label="归属分类"
+      disabled={disabled}
+      value={value}
+      onChange={(e) => onChange(e.target.value as LoomDomainScope)}
+    >
+      <option value="work">工作</option>
+      <option value="personal">个人</option>
+    </select>
   );
 }
 
@@ -177,40 +169,43 @@ export function LoomConfigSourcesSection({
 
   return (
     <div className="vl-settings-stack">
-      <header className="vl-settings-page-head">
-        <h2>信息来源</h2>
-      </header>
-
       <LoomAutoCadenceCard />
 
-      {/* 1. Built-in always-on minimal rows */}
+      {/* 1. Always-on automatic collection */}
       <section className="vl-settings-section">
         <header>
-          <h3>内置采集</h3>
+          <h3>自动收集</h3>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">
-            <div className="vl-loom-src-info">
-              <div className="vl-setting-label">
-                <MessageSquare size={14} />
-                <span>已开启「脉络」的对话</span>
+            <div className="vl-loom-src-left">
+              <span className="vl-loom-src-ico" aria-hidden="true">
+                <MessageSquare size={16} />
+              </span>
+              <div className="vl-loom-src-info">
+                <div className="vl-setting-label">已开启「脉络」的对话</div>
+                <p>任意工作区中开启「脉络」开关的对话，结束后会自动提炼要点。</p>
               </div>
-              <p>任意工作区中开启「脉络」开关的会话，静默或切换后自动提炼摘要。</p>
             </div>
-            <span className="lv2-badge tone-success">自动启用</span>
+            <span className="vl-loom-status-inline">
+              <span className="vl-dot is-green" aria-hidden="true" />
+              <span>已自动开启</span>
+            </span>
           </div>
 
           <div className="vl-settings-row">
-            <div className="vl-loom-src-info">
-              <div className="vl-setting-label">
-                <Inbox size={14} />
-                <span>快速收集浮窗（⌥Space）</span>
+            <div className="vl-loom-src-left">
+              <span className="vl-loom-src-ico" aria-hidden="true">
+                <Inbox size={16} />
+              </span>
+              <div className="vl-loom-src-info">
+                <div className="vl-setting-label">快速收集浮窗（⌥Space）</div>
+                <p>随时唤起记录文字、截图或本地文件；原件按天留在本机，后台自动归类整理。</p>
               </div>
-              <p>随时唤起丢入文字、截图或本地文件；原件按天留在本机，后台静默按工作/个人分域整理。</p>
             </div>
             <button
               type="button"
-              className="lv2-btn sm"
+              className="vl-modal-pill-btn"
               onClick={() => void window.veloom.quickInbox.openWindow(GLOBAL_LOOM_ID)}
             >
               打开浮窗
@@ -219,22 +214,19 @@ export function LoomConfigSourcesSection({
         </div>
       </section>
 
-      {/* 2. Workspace folders — opt-in per folder + Work/Personal isolation */}
+      {/* 2. Workspace folders — opt-in per folder */}
       <section className="vl-settings-section">
-        <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <h3>工作区文件夹（按需勾选进入脉络）</h3>
-          <button type="button" className="lv2-btn sm" onClick={onPickProject}>
-            <Plus size={13} />
-            添加文件夹
+        <header>
+          <h3>工作区文件夹</h3>
+          <button type="button" className="vl-modal-pill-btn" onClick={onPickProject}>
+            <Plus size={12} />
+            <span>添加文件夹</span>
           </button>
         </header>
         <div className="vl-settings-list">
           {workspaces.length === 0 ? (
-            <div className="vl-settings-row">
-              <div className="vl-loom-src-info">
-                <div className="vl-setting-label">尚未添加工作区文件夹</div>
-                <p>文件夹只代表你的本地工作区；添加后可在此自由决定哪些文件夹参与脉络沉淀。</p>
-              </div>
+            <div className="vl-settings-row-empty">
+              尚未添加工作区文件夹。添加常用本地文件夹后，可按需开启同步，将其中的资料纳入脉络整理。
             </div>
           ) : (
             workspaces.map((ws) => {
@@ -243,15 +235,17 @@ export function LoomConfigSourcesSection({
               const domain: LoomDomainScope = saved?.domainScope === "personal" ? "personal" : "work";
               return (
                 <div className="vl-settings-row" key={ws.id}>
-                  <div className="vl-loom-src-info">
-                    <div className="vl-setting-label">
-                      <FolderOpen size={14} />
-                      <span>{ws.name}</span>
+                  <div className="vl-loom-src-left">
+                    <span className="vl-loom-src-ico" aria-hidden="true">
+                      <FolderOpen size={16} />
+                    </span>
+                    <div className="vl-loom-src-info">
+                      <div className="vl-setting-label">{ws.name}</div>
+                      <p title={ws.path}>{ws.path}</p>
                     </div>
-                    <p title={ws.path}>{ws.path}</p>
                   </div>
                   <div className="vl-loom-src-controls">
-                    <DomainMiniToggle
+                    <DomainInlineSelect
                       value={domain}
                       disabled={busy}
                       onChange={(next) => toggleWorkspace(ws, enabled, next)}
@@ -273,14 +267,14 @@ export function LoomConfigSourcesSection({
         </div>
       </section>
 
-      {/* 3. Built-in & External Plugins (Mail, Calendar, installed CLI / MCP plugins — all equal!) */}
+      {/* 3. Built-in & External Read-Only Sources */}
       <section className="vl-settings-section">
-        <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <h3>内置与外部插件源（只读接入）</h3>
+        <header>
+          <h3>内置与外部信息源（只读）</h3>
           {onOpenPlugins && (
-            <button type="button" className="lv2-btn sm" onClick={onOpenPlugins}>
-              <Blocks size={13} />
-              管理插件
+            <button type="button" className="vl-modal-text-btn" onClick={onOpenPlugins}>
+              <span>管理插件</span>
+              <ArrowUpRight size={12} />
             </button>
           )}
         </header>
@@ -288,32 +282,36 @@ export function LoomConfigSourcesSection({
           {mailCandidate && (
             <div className="vl-loom-src-group">
               <div className="vl-settings-row">
-                <div className="vl-loom-src-info">
-                  <div className="vl-setting-label">
-                    <Mail size={14} />
-                    <span>{mailCandidate.displayName}</span>
-                    <span className="lv2-badge">随包插件</span>
+                <div className="vl-loom-src-left">
+                  <span className="vl-loom-src-ico" aria-hidden="true">
+                    <Mail size={16} />
+                  </span>
+                  <div className="vl-loom-src-info">
+                    <div className="vl-setting-label">
+                      <span>{mailCandidate.displayName}</span>
+                      <span className="lv2-badge">内置</span>
+                    </div>
+                    <p>
+                      {mailCount > 0
+                        ? `已启用 ${mailCount} 个邮箱账号（按账号自动区分工作与个人发信）`
+                        : "未配置邮箱账号；支持添加工作与个人邮箱，也可在插件中心改用其他邮箱插件。"}
+                    </p>
                   </div>
-                  <p>
-                    {mailCount > 0
-                      ? `已启用 ${mailCount} 个邮箱账号（按账号自动隔离工作与个人发信）`
-                      : "未配置邮箱账号；支持配置工作与个人邮箱，也可在插件中心停用换用其他邮箱插件。"}
-                  </p>
                 </div>
                 <div className="vl-loom-src-controls">
                   <button
                     type="button"
-                    className="lv2-btn sm"
+                    className="vl-modal-text-btn"
                     onClick={() => setExpandedConnector((cur) => (cur === "mail" ? null : "mail"))}
                   >
                     <span>配置账号</span>
-                    {expandedConnector === "mail" ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                    {expandedConnector === "mail" ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                   </button>
                   <Switch.Root
                     className="vl-switch"
                     checked={savedById.get(mailCandidate.sourceId)?.enabled ?? true}
                     disabled={busy}
-                    aria-label="启用内置邮箱巡检"
+                    aria-label="启用内置邮箱同步"
                     onCheckedChange={(checked) => toggleBuiltinPlugin(mailCandidate, checked)}
                   >
                     <Switch.Thumb className="vl-switch-thumb" />
@@ -331,32 +329,36 @@ export function LoomConfigSourcesSection({
           {calCandidate && (
             <div className="vl-loom-src-group">
               <div className="vl-settings-row">
-                <div className="vl-loom-src-info">
-                  <div className="vl-setting-label">
-                    <Calendar size={14} />
-                    <span>{calCandidate.displayName}</span>
-                    <span className="lv2-badge">随包插件</span>
+                <div className="vl-loom-src-left">
+                  <span className="vl-loom-src-ico" aria-hidden="true">
+                    <Calendar size={16} />
+                  </span>
+                  <div className="vl-loom-src-info">
+                    <div className="vl-setting-label">
+                      <span>{calCandidate.displayName}</span>
+                      <span className="lv2-badge">内置</span>
+                    </div>
+                    <p>
+                      {calCount > 0
+                        ? `已启用 ${calCount} 个日程源（按日历区分工作与个人行程）`
+                        : "未配置日程源；支持 .ics 订阅、本地文件与系统日历。"}
+                    </p>
                   </div>
-                  <p>
-                    {calCount > 0
-                      ? `已启用 ${calCount} 个日程源（按日历隔离工作与个人行程）`
-                      : "未配置日程源；支持 .ics 订阅、本地文件与系统日历。"}
-                  </p>
                 </div>
                 <div className="vl-loom-src-controls">
                   <button
                     type="button"
-                    className="lv2-btn sm"
+                    className="vl-modal-text-btn"
                     onClick={() => setExpandedConnector((cur) => (cur === "calendar" ? null : "calendar"))}
                   >
                     <span>配置日程</span>
-                    {expandedConnector === "calendar" ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                    {expandedConnector === "calendar" ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                   </button>
                   <Switch.Root
                     className="vl-switch"
                     checked={savedById.get(calCandidate.sourceId)?.enabled ?? true}
                     disabled={busy}
-                    aria-label="启用内置日历巡检"
+                    aria-label="启用内置日历同步"
                     onCheckedChange={(checked) => toggleBuiltinPlugin(calCandidate, checked)}
                   >
                     <Switch.Thumb className="vl-switch-thumb" />
@@ -380,25 +382,29 @@ export function LoomConfigSourcesSection({
             return (
               <div className="vl-loom-src-group" key={cand.sourceId}>
                 <div className="vl-settings-row">
-                  <div className="vl-loom-src-info">
-                    <div className="vl-setting-label">
-                      <Plug size={14} />
-                      <span>{cand.displayName}</span>
-                      <span className="lv2-badge">{cand.sourceType === "cli" ? "CLI 只读" : "MCP 只读"}</span>
-                      {enabled && saved?.lastError && (
-                        <span className="lv2-badge tone-danger" title={saved.lastError}>
-                          同步异常
-                        </span>
-                      )}
+                  <div className="vl-loom-src-left">
+                    <span className="vl-loom-src-ico" aria-hidden="true">
+                      <Plug size={16} />
+                    </span>
+                    <div className="vl-loom-src-info">
+                      <div className="vl-setting-label">
+                        <span>{cand.displayName}</span>
+                        <span className="lv2-badge">{cand.sourceType === "cli" ? "CLI 只读" : "MCP 只读"}</span>
+                        {enabled && saved?.lastError && (
+                          <span className="lv2-badge tone-danger" title={saved.lastError}>
+                            同步异常
+                          </span>
+                        )}
+                      </div>
+                      <p>
+                        {enabled && saved?.lastError
+                          ? `上次同步失败：${saved.lastError}`
+                          : saved?.scopeInstruction || "仅以只读方式同步新增内容，不会代发任何消息。"}
+                      </p>
                     </div>
-                    <p>
-                      {enabled && saved?.lastError
-                        ? `上次巡检失败：${saved.lastError}`
-                        : saved?.scopeInstruction || "仅以只读方式接入脉络增量感知，不执行外发操作。"}
-                    </p>
                   </div>
                   <div className="vl-loom-src-controls">
-                    <DomainMiniToggle
+                    <DomainInlineSelect
                       value={domain}
                       disabled={busy}
                       onChange={(next) => saveExternalPlugin(cand, { domainScope: next })}
@@ -407,7 +413,7 @@ export function LoomConfigSourcesSection({
                       className="vl-switch"
                       checked={enabled}
                       disabled={busy}
-                      aria-label={`启用插件来源 ${cand.displayName}`}
+                      aria-label={`启用信息源 ${cand.displayName}`}
                       onCheckedChange={(checked) => saveExternalPlugin(cand, { enabled: checked })}
                     >
                       <Switch.Thumb className="vl-switch-thumb" />
@@ -416,26 +422,29 @@ export function LoomConfigSourcesSection({
                 </div>
                 {enabled && (
                   <div className="vl-loom-src-scope-row">
-                    <input
-                      className="lv2-input"
-                      placeholder="可选：用自然语言限定读取范围，例如「只关注核心项目群的决议和待办」"
-                      value={draftScope}
-                      onChange={(e) => setScopeDrafts((prev) => ({ ...prev, [cand.sourceId]: e.target.value }))}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && scopeDirty) {
-                          e.preventDefault();
-                          saveExternalPlugin(cand, { scopeInstruction: draftScope });
-                        }
-                      }}
-                    />
+                    <div className="vl-loom-scope-box">
+                      <span className="vl-loom-scope-k">读取范围</span>
+                      <input
+                        className="vl-loom-scope-input"
+                        placeholder="可选：用自然语言限定内容，例如「只关注核心项目群的决议和待办」"
+                        value={draftScope}
+                        onChange={(e) => setScopeDrafts((prev) => ({ ...prev, [cand.sourceId]: e.target.value }))}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && scopeDirty) {
+                            e.preventDefault();
+                            saveExternalPlugin(cand, { scopeInstruction: draftScope });
+                          }
+                        }}
+                      />
+                    </div>
                     {scopeDirty && (
                       <button
                         type="button"
-                        className="lv2-btn sm primary"
+                        className="vl-modal-pill-btn is-primary"
                         disabled={busy}
                         onClick={() => saveExternalPlugin(cand, { scopeInstruction: draftScope })}
                       >
-                        保存范围
+                        保存
                       </button>
                     )}
                   </div>
@@ -445,11 +454,8 @@ export function LoomConfigSourcesSection({
           })}
 
           {!mailCandidate && !calCandidate && otherPlugins.length === 0 && (
-            <div className="vl-settings-row">
-              <div className="vl-loom-src-info">
-                <div className="vl-setting-label">暂无已启用的外部插件源</div>
-                <p>可在插件中心启用内置邮箱/日历插件，或安装第三方只读连接器与 MCP 服务。</p>
-              </div>
+            <div className="vl-settings-row-empty">
+              暂无已启用的外部信息源。可在插件中心开启内置邮箱与日历，或安装第三方只读插件。
             </div>
           )}
         </div>

@@ -18,7 +18,7 @@ function formatAcceleratorLabel(accel: string | null | undefined): string {
     .replaceAll("Option", "⌥")
     .replaceAll("Shift", "⇧")
     .replaceAll("Space", "Space")
-    .replaceAll("+", " ");
+    .replaceAll("+", "");
 }
 
 function eventToElectronAccelerator(event: KeyboardEvent): string | null {
@@ -91,13 +91,14 @@ interface SettingsGeneralSectionProps {
 }
 
 const SHORTCUT_CHEATSHEET = [
-  { label: "快速收集独立浮窗", keys: "⌥ Space" },
-  { label: "全局搜索与命令", keys: "⌘ K" },
-  { label: "对话内搜索", keys: "⌘ F" },
-  { label: "新建对话", keys: "⌘ N" },
-  { label: "切换右侧工作台", keys: "⌘ \\" },
-  { label: "打开应用设置", keys: "⌘ ," },
-  { label: "主导航快速切换", keys: "⌘ 1 ~ 6" },
+  { label: "全局搜索与命令", keys: "⌘K" },
+  { label: "项目文件全文搜索", keys: "⌘⇧F" },
+  { label: "新建对话", keys: "⌘N" },
+  { label: "切换右侧工作台", keys: "⌘\\" },
+  { label: "快速收集独立浮窗", keys: "⌥Space" },
+  { label: "对话内搜索", keys: "⌘F" },
+  { label: "打开应用设置", keys: "⌘," },
+  { label: "主导航快速切换", keys: "⌘1~6" },
 ];
 
 export function SettingsGeneralSection({
@@ -138,7 +139,6 @@ export function SettingsGeneralSection({
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
         <h2>常规与外观</h2>
-        <p>设置界面主题、阅读字号、桌面窗口驻留以及全局快捷键。</p>
       </header>
 
       <section className="vl-settings-section">
@@ -148,7 +148,7 @@ export function SettingsGeneralSection({
         <div className="vl-settings-list">
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">外观主题</div>
+              <div className="vl-setting-label">界面外观</div>
             </div>
             <div className="vl-segmented" role="tablist" aria-label="界面外观">
               <button
@@ -187,7 +187,7 @@ export function SettingsGeneralSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">正文字号</div>
-              <p>用于对话、输入框和 Markdown 正文。</p>
+              <p>对话正文、输入框与 Markdown 阅读</p>
             </div>
             <div className="vl-segmented" role="tablist" aria-label="正文字号">
               {[13, 14, 15, 16].map((sz) => (
@@ -196,7 +196,7 @@ export function SettingsGeneralSection({
                   type="button"
                   role="tab"
                   aria-selected={preferences.contentFontSize === sz}
-                  className="vl-segmented-tab"
+                  className="vl-segmented-tab is-num"
                   onClick={() => void onUpdatePreferences({ contentFontSize: sz })}
                 >
                   <span>{sz}px</span>
@@ -208,7 +208,7 @@ export function SettingsGeneralSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">代码字号</div>
-              <p>用于代码块、日志和 Markdown 源码。</p>
+              <p>代码块、终端与源码编辑器</p>
             </div>
             <div className="vl-segmented" role="tablist" aria-label="代码字号">
               {[11, 12, 13, 14].map((sz) => (
@@ -217,7 +217,7 @@ export function SettingsGeneralSection({
                   type="button"
                   role="tab"
                   aria-selected={preferences.codeFontSize === sz}
-                  className="vl-segmented-tab"
+                  className="vl-segmented-tab is-num"
                   onClick={() => void onUpdatePreferences({ codeFontSize: sz })}
                 >
                   <span>{sz}px</span>
@@ -230,7 +230,7 @@ export function SettingsGeneralSection({
 
       <section className="vl-settings-section">
         <header>
-          <h3>桌面生命周期与开机自启</h3>
+          <h3>桌面驻留</h3>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">
@@ -238,8 +238,8 @@ export function SettingsGeneralSection({
               <div className="vl-setting-label">关闭主窗口时</div>
               <p>
                 {preferences.closeBehavior === "tray"
-                  ? "当前：最小化到菜单栏托盘常驻，保持后台定时任务与脉络同步持续运行。"
-                  : "当前：点击窗口关闭按钮时直接退出 Veloom（后台定时任务将随之停止）。"}
+                  ? "最小化到菜单栏常驻，保持定时任务与脉络同步持续运行"
+                  : "关闭窗口时直接退出 Veloom，后台任务将随之停止"}
               </p>
             </div>
             <div className="vl-segmented" role="tablist" aria-label="窗口关闭行为">
@@ -250,7 +250,7 @@ export function SettingsGeneralSection({
                 className="vl-segmented-tab"
                 onClick={() => void onUpdatePreferences({ closeBehavior: "tray" })}
               >
-                <span>最小化到托盘</span>
+                <span>托盘常驻</span>
               </button>
               <button
                 type="button"
@@ -266,12 +266,12 @@ export function SettingsGeneralSection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">登录系统时自动启动</div>
-              <p>开机登录后自动在后台启动 Veloom（打包安装版生效，方便定时任务与提醒按期触发）。</p>
+              <div className="vl-setting-label">开机自动启动</div>
+              <p>登录系统后在后台静默启动，确保定时任务与提醒按时触发</p>
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label="登录系统时自动启动"
+              aria-label="开机自动启动"
               checked={preferences.openAtLogin}
               onCheckedChange={(checked) => void onUpdatePreferences({ openAtLogin: checked })}
             >
@@ -288,8 +288,8 @@ export function SettingsGeneralSection({
         <div className="vl-settings-list">
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">发送消息快捷键</div>
-              <p>{preferences.enterKeyMode === "cmd_enter" ? "按 Enter 换行。" : "按 Shift+Enter 换行。"}</p>
+              <div className="vl-setting-label">发送消息</div>
+              <p>{preferences.enterKeyMode === "cmd_enter" ? "Enter 换行" : "Shift + Enter 换行"}</p>
             </div>
             <div className="vl-segmented" role="tablist" aria-label="发送快捷键">
               <button
@@ -299,7 +299,7 @@ export function SettingsGeneralSection({
                 className="vl-segmented-tab"
                 onClick={() => void onUpdatePreferences({ enterKeyMode: "enter" })}
               >
-                <span>Enter 发送</span>
+                <span>Enter</span>
               </button>
               <button
                 type="button"
@@ -308,31 +308,31 @@ export function SettingsGeneralSection({
                 className="vl-segmented-tab"
                 onClick={() => void onUpdatePreferences({ enterKeyMode: "cmd_enter" })}
               >
-                <span>⌘+Enter 发送</span>
+                <span>⌘Enter</span>
               </button>
             </div>
           </div>
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">快速收集独立浮窗快捷键</div>
+              <div className="vl-setting-label">快速收集浮窗</div>
               <p>
-                当前：{formatAcceleratorLabel(preferences.globalShortcut)} · 任意应用前台按下即可唤起浮窗，原件按天留在本机。
+                当前 {formatAcceleratorLabel(preferences.globalShortcut)} · 任意应用前台一键唤起，原件按天留存本机
               </p>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
               <div className="vl-segmented" role="tablist" aria-label="快速收集独立浮窗快捷键">
                 {[
-                  { label: "⌥Space", value: "Alt+Space" },
-                  { label: "⌘⇧Space", value: "CommandOrControl+Shift+Space" },
-                  { label: "关闭", value: null },
+                  { label: "⌥Space", value: "Alt+Space", mono: true },
+                  { label: "⌘⇧Space", value: "CommandOrControl+Shift+Space", mono: true },
+                  { label: "关闭", value: null, mono: false },
                 ].map((opt) => (
                   <button
                     key={opt.label}
                     type="button"
                     role="tab"
                     aria-selected={!recordingShortcut && (preferences.globalShortcut ?? null) === opt.value}
-                    className="vl-segmented-tab"
+                    className={`vl-segmented-tab${opt.mono ? " is-mono" : ""}`}
                     onClick={() => {
                       setRecordingShortcut(false);
                       void onUpdatePreferences({ globalShortcut: opt.value })
@@ -346,23 +346,22 @@ export function SettingsGeneralSection({
               </div>
               <button
                 type="button"
-                className={`btn-ghost btn-sm${recordingShortcut || isCustomShortcut ? " is-active-recording" : ""}`}
+                className={`vl-modal-pill-btn${recordingShortcut || isCustomShortcut ? " is-active-recording" : ""}`}
                 onClick={() => setRecordingShortcut((v) => !v)}
               >
                 <Keyboard size={12} />
                 <span>
                   {recordingShortcut
-                    ? "请按下组合键… (Esc 取消)"
+                    ? "请按组合键…"
                     : isCustomShortcut
-                      ? `自定义 · ${formatAcceleratorLabel(preferences.globalShortcut)}`
-                      : "自定义录制"}
+                      ? formatAcceleratorLabel(preferences.globalShortcut)
+                      : "录制"}
                 </span>
               </button>
             </div>
           </div>
 
-          <div className="vl-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-            <div className="vl-setting-label">桌面快捷键速查</div>
+          <div className="vl-settings-row vl-shortcut-row">
             <div className="vl-shortcut-grid">
               {SHORTCUT_CHEATSHEET.map((item) => (
                 <div className="vl-shortcut-item" key={item.label}>
@@ -382,15 +381,15 @@ export function SettingsGeneralSection({
       {onReopenOnboarding && (
         <section className="vl-settings-section">
           <header>
-            <h3>快速上手引导</h3>
+            <h3>快速上手</h3>
           </header>
           <div className="vl-settings-list">
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">首次使用 3 步快速引导</div>
-                <p>重新打开 AI 引擎、本地工作空间与个人脉络身份卡配置向导。</p>
+                <div className="vl-setting-label">首次使用 3 步引导</div>
+                <p>重新打开 AI 引擎、本地工作区与个人脉络基础配置向导</p>
               </div>
-              <button type="button" className="btn-ghost btn-sm" onClick={onReopenOnboarding}>
+              <button type="button" className="vl-modal-pill-btn" onClick={onReopenOnboarding}>
                 <Sparkles size={12} />
                 <span>打开引导</span>
               </button>

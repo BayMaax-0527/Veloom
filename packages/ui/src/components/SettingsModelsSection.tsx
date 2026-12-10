@@ -12,7 +12,6 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
-  Terminal,
   Trash2,
   Wrench,
   XCircle,
@@ -240,33 +239,14 @@ export function SettingsModelsSection({
 
   return (
     <div className="vl-settings-stack">
-      <header className="vl-settings-page-head vl-settings-head-row">
-        <div>
-          <h2>模型与引擎</h2>
-        </div>
-        <button
-          type="button"
-          className="btn-ghost btn-sm"
-          disabled={refreshingEngines}
-          onClick={async () => {
-            setRefreshingEngines(true);
-            try {
-              await onRefreshProviders();
-              setApiProfiles(await window.veloom.providers.listApiProfiles());
-            } finally {
-              setRefreshingEngines(false);
-            }
-          }}
-        >
-          <RefreshCw size={12} className={refreshingEngines ? "spin" : ""} />
-          <span>重新探测</span>
-        </button>
+      <header className="vl-settings-page-head">
+        <h2>模型与引擎</h2>
       </header>
 
       {/* 默认对话与定时任务引擎 */}
       <section className="vl-settings-section">
         <header>
-          <h3>新对话与定时任务的默认设置</h3>
+          <h3>默认策略</h3>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">
@@ -398,7 +378,7 @@ export function SettingsModelsSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">后台脉络整理专用引擎</div>
-              <p>用于快速收集静默整理与定时脉络巡检，可单独指定更快速或低成本的引擎与模型。</p>
+              <p>用于快速收集与后台自动整理脉络，可单独指定更快速或低成本的引擎与模型。</p>
             </div>
             <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flexShrink: 0 }}>
               <select
@@ -497,7 +477,49 @@ export function SettingsModelsSection({
 
       <section className="vl-settings-section">
         <header>
-          <h3>模型通道</h3>
+          <h3>本机 CLI 与直连 API 通道</h3>
+          <div className="vl-settings-section-actions">
+            <button
+              type="button"
+              className="vl-modal-text-btn"
+              disabled={refreshingEngines}
+              onClick={async () => {
+                setRefreshingEngines(true);
+                try {
+                  await onRefreshProviders();
+                  setApiProfiles(await window.veloom.providers.listApiProfiles());
+                } finally {
+                  setRefreshingEngines(false);
+                }
+              }}
+            >
+              <RefreshCw size={12} className={refreshingEngines ? "spin" : ""} />
+              <span>重新探测</span>
+            </button>
+            {!apiFormOpen && (
+              <>
+                <button
+                  type="button"
+                  className="vl-modal-pill-btn"
+                  onClick={() => {
+                    setCliAddInitialTab("curated");
+                    setCliAddOpen(true);
+                  }}
+                >
+                  <Plus size={12} />
+                  <span>添加 CLI</span>
+                </button>
+                <button
+                  type="button"
+                  className="vl-modal-pill-btn"
+                  onClick={openNewApiForm}
+                >
+                  <Plus size={12} />
+                  <span>添加 API</span>
+                </button>
+              </>
+            )}
+          </div>
         </header>
         <div className="vl-provider-cards">
           {visibleAcpProviders.length === 0 && apiProfiles.length === 0 && (
@@ -805,29 +827,7 @@ export function SettingsModelsSection({
           </div>
         )}
 
-        {!apiFormOpen ? (
-          <div className="vl-settings-add-row">
-            <button
-              type="button"
-              className="vl-settings-add-dashed"
-              onClick={() => {
-                setCliAddInitialTab("curated");
-                setCliAddOpen(true);
-              }}
-            >
-              <Terminal size={15} />
-              <span>添加 CLI Agent (ACP)</span>
-            </button>
-            <button
-              type="button"
-              className="vl-settings-add-dashed"
-              onClick={openNewApiForm}
-            >
-              <Plus size={15} />
-              <span>添加直连模型 API 提供方</span>
-            </button>
-          </div>
-        ) : (
+        {apiFormOpen && (
           <SettingsApiProfileForm
             key={formSessionKey}
             initialProfile={editingProfile}

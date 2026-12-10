@@ -2,11 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   Blocks,
-  CaseSensitive,
   CheckSquare,
   Clock,
   Cpu,
-  FileCode2,
   FileText,
   FolderOpen,
   History,
@@ -18,7 +16,6 @@ import {
   Moon,
   Plus,
   RefreshCw,
-  Regex,
   Search,
   Settings,
   Sparkles,
@@ -77,7 +74,64 @@ interface CommandPaletteProps {
 type PaletteEntry =
   | { kind: "recent"; id: string; recent: RecentPaletteRecord }
   | { kind: "action"; id: string; action: PaletteAction }
-  | { kind: "search"; id: string; item: GlobalSearchItem; groupOverride?: string; lineTag?: string };
+  | {
+      kind: "search";
+      id: string;
+      item: GlobalSearchItem;
+      groupOverride?: string;
+      fileRelPath?: string;
+      fileMatchCount?: number;
+      lineTag?: string;
+      isProseHit?: boolean;
+      highlightRange?: [number, number];
+    };
+
+function renderHighlightedText(
+  text: string,
+  query: string,
+  range?: [number, number],
+  caseSensitive = false
+): React.ReactNode {
+  if (!text) return text;
+  if (range && range[1] > range[0] && range[0] >= 0 && range[1] <= text.length) {
+    return (
+      <>
+        {text.slice(0, range[0])}
+        <mark className="cmdk-hl">{text.slice(range[0], range[1])}</mark>
+        {text.slice(range[1])}
+      </>
+    );
+  }
+  const needle = query.trim();
+  if (!needle) return text;
+  const hay = caseSensitive ? text : text.toLowerCase();
+  const sub = caseSensitive ? needle : needle.toLowerCase();
+  const idx = hay.indexOf(sub);
+  if (idx < 0) return text;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark className="cmdk-hl">{text.slice(idx, idx + needle.length)}</mark>
+      {text.slice(idx + needle.length)}
+    </>
+  );
+}
+
+function splitRelativePath(relPath: string): { dir: string; name: string } {
+  const slash = relPath.lastIndexOf("/");
+  if (slash < 0) return { dir: "", name: relPath };
+  return { dir: relPath.slice(0, slash + 1), name: relPath.slice(slash + 1) };
+}
+
+function searchKindMeta(item: GlobalSearchItem): string | null {
+  if (item.kind === "loom_note") return "脉络";
+  if (item.kind === "quick_inbox") return "收集箱";
+  if (item.kind === "file" && item.path) {
+    const m = /\.([a-zA-Z0-9]+)$/.exec(item.path);
+    return m ? `.${m[1].toLowerCase()}` : "文件";
+  }
+  return null;
+}
 
 function parseInstantCommand(raw: string): { kind: "todo" | "inbox"; payload: string } | null {
   const trimmed = raw.trim();
@@ -107,48 +161,48 @@ function resultGroup(entry: PaletteEntry) {
 function ActionIcon({ icon, theme }: { icon: PaletteActionIcon; theme: "light" | "dark" }) {
   switch (icon) {
     case "new-chat":
-      return <Plus size={14} />;
+      return <Plus size={16} />;
     case "todo":
-      return <ListTodo size={14} />;
+      return <ListTodo size={16} />;
     case "space":
     case "project":
-      return <FolderOpen size={14} />;
+      return <FolderOpen size={16} />;
     case "loom":
-      return <Layers size={14} />;
+      return <Layers size={16} />;
     case "loom-toggle":
-      return <Sparkles size={14} />;
+      return <Sparkles size={16} />;
     case "loom-refresh":
-      return <RefreshCw size={14} />;
+      return <RefreshCw size={16} />;
     case "inbox":
-      return <Inbox size={14} />;
+      return <Inbox size={16} />;
     case "engine":
-      return <Cpu size={14} />;
+      return <Cpu size={16} />;
     case "schedules":
-      return <Clock size={14} />;
+      return <Clock size={16} />;
     case "plugins":
-      return <Blocks size={14} />;
+      return <Blocks size={16} />;
     case "usage":
-      return <BarChart3 size={14} />;
+      return <BarChart3 size={16} />;
     case "settings":
-      return <Settings size={14} />;
+      return <Settings size={16} />;
     case "theme":
-      return theme === "light" ? <Moon size={14} /> : <Sun size={14} />;
+      return theme === "light" ? <Moon size={16} /> : <Sun size={16} />;
   }
 }
 
 function RecentIcon({ kind }: { kind: RecentPaletteRecord["kind"] }) {
   switch (kind) {
     case "todo":
-      return <ListTodo size={14} />;
+      return <ListTodo size={16} />;
     case "file":
-      return <FileText size={14} />;
+      return <FileText size={16} />;
     case "loom":
-      return <Layers size={14} />;
+      return <Layers size={16} />;
     case "schedule":
-      return <Clock size={14} />;
+      return <Clock size={16} />;
     case "session":
     default:
-      return <History size={14} />;
+      return <History size={16} />;
   }
 }
 
@@ -331,16 +385,29 @@ export function CommandPalette({
                     ? "节点"
                     : location.kind === "spreadsheet"
                       ? location.sheet
-                      : `L${match.line}`;
+                      : String(match.line);
+          const trimmedLine = match.text.trim();
+          const leadOffset = match.text.length - match.text.trimStart().length;
+          const hlStart = match.matchStart - leadOffset;
+          const hlEnd = match.matchEnd - leadOffset;
+          const highlightRange: [number, number] | undefined =
+            trimmedLine && hlEnd > hlStart && hlStart >= 0 && hlEnd <= trimmedLine.length
+              ? [hlStart, hlEnd]
+              : undefined;
+          const isProseHit = location.kind !== "line" || /\.(md|markdown|txt|docx|pdf|pptx|vmap)$/i.test(fileName);
           out.push({
             kind: "search",
             id: `content:${group.filePath}:${match.line}:${match.column}:${locator}`,
-            groupOverride: `${group.relativePath}（${group.matches.length} 处）`,
+            groupOverride: group.relativePath,
+            fileRelPath: group.relativePath,
+            fileMatchCount: group.matches.length,
             lineTag: locator,
+            isProseHit,
+            highlightRange,
             item: {
               id: `file-content:${group.filePath}:${match.line}`,
               kind: "file",
-              title: match.text.trim() || fileName,
+              title: trimmedLine || fileName,
               subtitle: group.relativePath,
               targetId: group.filePath,
               projectId: projectId ?? undefined,
@@ -502,9 +569,9 @@ export function CommandPalette({
       >
         <div className="cmdk-input-row">
           {loading ? (
-            <Loader2 size={15} className="cmdk-search-icon spin" />
+            <Loader2 size={18} className="cmdk-search-icon spin" />
           ) : (
-            <Search size={15} className="cmdk-search-icon" />
+            <Search size={18} className="cmdk-search-icon" />
           )}
           <input
             role="combobox"
@@ -516,8 +583,8 @@ export function CommandPalette({
             className="cmdk-input"
             placeholder={
               mode === "content"
-                ? `在「${projectName || "当前项目"}」所有代码、配置与文档正文中搜索…`
-                : "搜索待办/对话/文件与正文/命令，或输入「待办 …」「速记 …」…"
+                ? `在「${projectName || "当前工作区"}」代码、配置与文档正文中搜索…`
+                : "搜索待办、脉络、对话与文件，或输入「待办 …」「速记 …」"
             }
             value={query}
             onChange={(e) => {
@@ -557,32 +624,31 @@ export function CommandPalette({
             }}
           />
           {mode === "content" && (
-            <div className="cmdk-content-toggles" role="group" aria-label="全文搜索选项">
-              <button
-                type="button"
-                className={`cmdk-toggle-btn${caseSensitive ? " is-active" : ""}`}
-                aria-pressed={caseSensitive}
-                title="区分大小写"
-                onClick={() => setCaseSensitive((v) => !v)}
-              >
-                <CaseSensitive size={14} />
-              </button>
-              <button
-                type="button"
-                className={`cmdk-toggle-btn${regex ? " is-active" : ""}`}
-                aria-pressed={regex}
-                title="使用正则表达式"
-                onClick={() => setRegex((v) => !v)}
-              >
-                <Regex size={14} />
-              </button>
-            </div>
+            <>
+              <div className="cmdk-content-toggles" role="group" aria-label="全文搜索选项">
+                <button
+                  type="button"
+                  className={`cmdk-toggle-btn${caseSensitive ? " is-active" : ""}`}
+                  aria-pressed={caseSensitive}
+                  title="区分大小写"
+                  onClick={() => setCaseSensitive((v) => !v)}
+                >
+                  Aa
+                </button>
+                <button
+                  type="button"
+                  className={`cmdk-toggle-btn${regex ? " is-active" : ""}`}
+                  aria-pressed={regex}
+                  title="使用正则表达式"
+                  onClick={() => setRegex((v) => !v)}
+                >
+                  .*
+                </button>
+              </div>
+              <span className="cmdk-head-sep" aria-hidden="true" />
+            </>
           )}
-          <kbd className="cmdk-kbd">Esc</kbd>
-        </div>
-
-        <div className="cmdk-scope">
-          {projectRoot ? (
+          {projectRoot && (
             <div className="cmdk-mode-seg" role="tablist" aria-label="搜索范围">
               <button
                 type="button"
@@ -603,25 +669,15 @@ export function CommandPalette({
                 文件正文
               </button>
             </div>
-          ) : (
-            <span>全局对话</span>
           )}
-          <span className="cmdk-scope-meta">
-            {mode === "content"
-              ? contentResult && query.trim()
-                ? `${contentResult.files.length} 个文件 · ${contentResult.totalMatches} 处命中${contentResult.truncated ? "（已截断）" : ""}`
-                : `${projectName || "当前工作区"} · 跨代码、配置与文档正文检索`
-              : projectName
-                ? `工作区 · ${projectName} · Tab 切换文件正文`
-                : "支持「待办 标题」「速记 内容」即时写入"}
-          </span>
         </div>
 
         {failed && (
-          <div className="cmdk-scope cmdk-scope-error" role="status">
+          <div className="cmdk-error-strip" role="status">
             <span>{searchError && searchError !== "搜索失败" ? `搜索失败：${searchError}` : "搜索失败"}</span>
             <button
               type="button"
+              className="vl-modal-pill-btn"
               onClick={() => {
                 if (mode === "content") setContentState(null);
                 else setGlobalResult(null);
@@ -635,6 +691,15 @@ export function CommandPalette({
         )}
 
         <div className="cmdk-list" role="listbox" aria-label="搜索结果" id="palette-results">
+          {mode === "content" && contentResult && trimmedQuery && !failed && (
+            <div className="cmdk-summary-line">
+              <span>工作区 · {projectName || "当前工作区"}</span>
+              <span>
+                {contentResult.files.length} 个文件 · {contentResult.totalMatches} 处命中
+                {contentResult.truncated ? "（已截断）" : ""}
+              </span>
+            </div>
+          )}
           {entries.length === 0 ? (
             !failed && (
               <div className="cmdk-empty">
@@ -655,11 +720,31 @@ export function CommandPalette({
               const recent = entry.kind === "recent" ? entry.recent : null;
               const group = resultGroup(entry);
               const isContentHit = entry.kind === "search" && Boolean(entry.lineTag);
+              const showGroupHead = idx === 0 || resultGroup(entries[idx - 1]) !== group;
+              const fileParts = entry.kind === "search" && entry.fileRelPath ? splitRelativePath(entry.fileRelPath) : null;
+              const metaLabel = action?.badge ?? (item ? searchKindMeta(item) : null);
+
               return (
                 <React.Fragment key={entry.id}>
-                  {(idx === 0 || resultGroup(entries[idx - 1]) !== group) && (
-                    <div className="cmdk-group" role="presentation">
-                      {group}
+                  {showGroupHead && (
+                    <div
+                      className={`cmdk-group${idx === 0 && mode === "content" ? " is-after-summary" : ""}`}
+                      role="presentation"
+                    >
+                      {fileParts ? (
+                        <>
+                          <span className="cmdk-file-group-head">
+                            <FileText size={13} />
+                            <span>
+                              {fileParts.dir}
+                              <strong>{fileParts.name}</strong>
+                            </span>
+                          </span>
+                          <span>{entry.kind === "search" ? entry.fileMatchCount : ""}</span>
+                        </>
+                      ) : (
+                        <span>{group}</span>
+                      )}
                     </div>
                   )}
                   <button
@@ -668,45 +753,62 @@ export function CommandPalette({
                     role="option"
                     aria-selected={isSelected}
                     tabIndex={-1}
-                    className={`cmdk-item ${isSelected ? "active" : ""}`}
+                    className={`cmdk-item${isContentHit ? " is-content-hit" : ""}${isSelected ? " active" : ""}`}
                     onMouseMove={() => setActiveIndex(idx)}
                     onClick={() => runEntry(entry)}
                   >
-                    <span className="cmdk-item-icon">
-                      {isContentHit ? (
-                        <FileCode2 size={14} />
-                      ) : action ? (
-                        <ActionIcon icon={action.icon} theme={theme} />
-                      ) : recent ? (
-                        <RecentIcon kind={recent.kind} />
-                      ) : item?.kind === "todo" ? (
-                        <CheckSquare size={14} />
-                      ) : item?.kind === "quick_inbox" ? (
-                        <Inbox size={14} />
-                      ) : item?.kind === "file" ? (
-                        <FileText size={14} />
-                      ) : item?.kind === "loom_note" ? (
-                        <Layers size={14} />
-                      ) : (
-                        <MessageSquare size={14} />
-                      )}
-                    </span>
+                    {isContentHit && entry.kind === "search" ? (
+                      <span className="cmdk-lineno">{entry.lineTag}</span>
+                    ) : (
+                      <span className="cmdk-item-icon">
+                        {action ? (
+                          <ActionIcon icon={action.icon} theme={theme} />
+                        ) : recent ? (
+                          <RecentIcon kind={recent.kind} />
+                        ) : item?.kind === "todo" ? (
+                          <CheckSquare size={16} />
+                        ) : item?.kind === "quick_inbox" ? (
+                          <Inbox size={16} />
+                        ) : item?.kind === "file" ? (
+                          <FileText size={16} />
+                        ) : item?.kind === "loom_note" ? (
+                          <Layers size={16} />
+                        ) : (
+                          <MessageSquare size={16} />
+                        )}
+                      </span>
+                    )}
                     <span className="cmdk-item-texts">
-                      <span className={`cmdk-item-title${isContentHit ? " is-mono" : ""}`}>
-                        {action?.label ?? recent?.title ?? item?.title}
+                      <span
+                        className={`cmdk-item-title${isContentHit && entry.kind === "search" && !entry.isProseHit ? " is-code" : ""}`}
+                      >
+                        {isContentHit && entry.kind === "search"
+                          ? renderHighlightedText(
+                              item?.title ?? "",
+                              trimmedQuery,
+                              entry.highlightRange,
+                              caseSensitive
+                            )
+                          : renderHighlightedText(
+                              action?.label ?? recent?.title ?? item?.title ?? "",
+                              mode === "all" ? trimmedQuery : "",
+                              undefined,
+                              false
+                            )}
                       </span>
                       {!isContentHit && (
                         <span className="cmdk-item-sub">
                           {action?.subtitle ?? recent?.subtitle ?? item?.subtitle}
                         </span>
                       )}
-                      {item?.snippet && <span className="cmdk-item-snippet">{item.snippet}</span>}
+                      {item?.snippet && (
+                        <span className="cmdk-item-snippet">
+                          {renderHighlightedText(item.snippet, trimmedQuery)}
+                        </span>
+                      )}
                     </span>
-                    {entry.kind === "search" && entry.lineTag ? (
-                      <span className="cmdk-item-tag is-mono">{entry.lineTag}</span>
-                    ) : (
-                      action?.badge && <span className="cmdk-item-tag">{action.badge}</span>
-                    )}
+                    {!isContentHit && metaLabel && <span className="cmdk-item-meta">{metaLabel}</span>}
+                    {isSelected && <kbd className="cmdk-kbd-cap">↵</kbd>}
                   </button>
                 </React.Fragment>
               );
@@ -715,11 +817,24 @@ export function CommandPalette({
         </div>
 
         <div className="cmdk-footer">
-          <span>
-            {mode === "content"
-              ? "↑↓ 选择 · Enter 跳转对应行 · Tab 返回全局搜索 · ⌘⇧F"
-              : "↑↓ 选择 · Enter 执行 · Tab 切换全文搜索 · ⌘K"}
-          </span>
+          <div className="cmdk-footer-hints">
+            <span className="cmdk-footer-hint">
+              <kbd className="cmdk-kbd-cap">↑↓</kbd> 移动
+            </span>
+            <span className="cmdk-footer-hint">
+              <kbd className="cmdk-kbd-cap">↵</kbd> {mode === "content" ? "跳转位置" : "打开"}
+            </span>
+            {projectRoot && (
+              <span className="cmdk-footer-hint">
+                <kbd className="cmdk-kbd-cap">Tab</kbd> {mode === "content" ? "返回全部" : "切换全文"}
+              </span>
+            )}
+          </div>
+          {mode === "content" ? (
+            <kbd className="cmdk-kbd-cap">⌘⇧F</kbd>
+          ) : (
+            <span>支持「待办 …」「速记 …」即时写入</span>
+          )}
         </div>
       </div>
     </div>

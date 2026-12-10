@@ -2,15 +2,11 @@ import React, { useLayoutEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
 import {
-  Blocks,
+  ArrowUpRight,
   ChevronDown,
   ChevronUp,
-  Inbox,
-  Layers,
   Lock,
-  Pencil,
   Plus,
-  Save,
   UserCheck,
   X,
 } from "lucide-react";
@@ -37,11 +33,27 @@ const FEEDBACK_KIND_LABEL: Record<string, string> = {
   draft_diff: "改稿调整",
   plan_diff: "方案微调",
   zero_edit_accept: "直接采纳",
-  decision: "拍板决定",
+  decision: "确认决策",
   dismiss: "忽略事项",
-  rejection: "推演纠偏",
+  rejection: "纠正判断",
   human_edit: "文档修订",
 };
+
+function feedbackDotClass(kind: string): string {
+  switch (kind) {
+    case "zero_edit_accept":
+      return "is-green";
+    case "decision":
+    case "human_edit":
+      return "is-blue";
+    case "draft_diff":
+    case "plan_diff":
+    case "rejection":
+      return "is-amber";
+    default:
+      return "is-muted";
+  }
+}
 
 function formatScope(value: string): string {
   const clean = value.trim();
@@ -49,10 +61,10 @@ function formatScope(value: string): string {
   return clean;
 }
 
-const NAV_ITEMS: ReadonlyArray<{ id: LoomConfigSectionId; label: string; Icon: typeof UserCheck }> = [
-  { id: "identity", label: "身份与规则", Icon: UserCheck },
-  { id: "sources", label: "信息来源", Icon: Layers },
-  { id: "records", label: "收集与记录", Icon: Inbox },
+const TAB_ITEMS: ReadonlyArray<{ id: LoomConfigSectionId; label: string }> = [
+  { id: "identity", label: "身份与规则" },
+  { id: "sources", label: "信息来源" },
+  { id: "records", label: "收集与记录" },
 ];
 
 export interface LoomConfigModalProps {
@@ -162,11 +174,19 @@ export function LoomConfigModal({
     optionsRef.current?.scrollTo({ top: 0 });
   }, [section]);
 
-  const hasIdentity = Boolean(ownerName.trim() || ownerPrincipal.trim() || selfRole.trim() || selfGoal.trim());
+  const trimmedName = ownerName.trim();
+  const trimmedRole = selfRole.trim();
+  const trimmedPrincipal = ownerPrincipal.trim();
+  const trimmedGoal = selfGoal.trim();
+  const trimmedBias = selfBias.trim();
+  const hasIdentity = Boolean(trimmedName || trimmedPrincipal || trimmedRole || trimmedGoal);
+  const avatarChar = trimmedName ? Array.from(trimmedName)[0] : null;
+  const identityMetaParts = [trimmedRole, trimmedPrincipal].filter(Boolean);
   const aliasesList = ownerAliases
     .split(/[,，、\n]/)
     .map((s) => s.trim())
     .filter(Boolean);
+  const enabledHumanRuleCount = humanRules.filter((r) => r.enabled).length;
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -175,7 +195,7 @@ export function LoomConfigModal({
         <Dialog.Content
           ref={panelRef}
           tabIndex={-1}
-          className="vl-settings-panel"
+          className="vl-loom-cfg-panel"
           aria-describedby={undefined}
           onOpenAutoFocus={(e) => {
             if (panelRef.current) {
@@ -184,104 +204,126 @@ export function LoomConfigModal({
             }
           }}
         >
-          <Dialog.Title className="vl-settings-nav-title">脉络配置</Dialog.Title>
+          <div className="vl-loom-cfg-top">
+            <Dialog.Title className="vl-loom-cfg-title">脉络配置</Dialog.Title>
 
-          <div className="vl-settings-header">
-            <Dialog.Close asChild>
-              <button type="button" className="vl-settings-close" aria-label="关闭脉络配置" title="关闭 (Esc)">
-                <X size={16} />
-              </button>
-            </Dialog.Close>
-          </div>
-
-          <nav className="vl-settings-nav" aria-label="脉络配置导航">
-            <div className="vl-settings-nav-list">
-              {NAV_ITEMS.map(({ id, label, Icon }) => {
+            <div className="vl-loom-cfg-tabs" role="tablist" aria-label="脉络配置分组">
+              {TAB_ITEMS.map(({ id, label }) => {
                 const active = section === id;
                 return (
                   <button
                     key={id}
                     type="button"
-                    className={`vl-settings-nav-cell ${active ? "active" : ""}`}
-                    aria-current={active ? "page" : undefined}
+                    role="tab"
+                    aria-selected={active}
+                    className={`vl-loom-cfg-tab${active ? " active" : ""}`}
                     onClick={() => setSection(id)}
                   >
-                    <span className="vl-settings-nav-icon">
-                      <Icon size={16} />
-                    </span>
-                    <span className="vl-settings-nav-label">{label}</span>
+                    {label}
                   </button>
                 );
               })}
             </div>
-            {onOpenPlugins && (
-              <button
-                type="button"
-                className="vl-settings-nav-cell vl-settings-nav-shortcut"
-                onClick={async () => {
-                  if ((await onOpenChange(false)) !== false) onOpenPlugins();
-                }}
-              >
-                <span className="vl-settings-nav-icon">
-                  <Blocks size={16} />
-                </span>
-                <span className="vl-settings-nav-label">插件与连接器</span>
-              </button>
-            )}
-          </nav>
 
-          <div ref={optionsRef} className="vl-settings-options">
+            <div className="vl-loom-cfg-right">
+              {onOpenPlugins && (
+                <>
+                  <button
+                    type="button"
+                    className="vl-modal-text-btn"
+                    onClick={async () => {
+                      if ((await onOpenChange(false)) !== false) onOpenPlugins();
+                    }}
+                  >
+                    <span>插件中心</span>
+                    <ArrowUpRight size={12} />
+                  </button>
+                  <span className="cmdk-head-sep" aria-hidden="true" />
+                </>
+              )}
+              <Dialog.Close asChild>
+                <button type="button" className="vl-settings-close" aria-label="关闭脉络配置" title="关闭 (Esc)">
+                  <X size={16} />
+                </button>
+              </Dialog.Close>
+            </div>
+          </div>
+
+          <div ref={optionsRef} className="vl-loom-cfg-scroll">
             {section === "identity" && (
-              <div className="vl-settings-stack">
-                <header className="vl-settings-page-head">
-                  <h2>身份与规则</h2>
-                </header>
-
-                {/* Compact Self Identity Card */}
+              <>
+                {/* Flat Identity Profile Surface */}
                 <section className="vl-settings-section">
                   <header>
-                    <h3>个人身份定位</h3>
+                    <h3>个人信息</h3>
                   </header>
                   <div className="vl-settings-list">
-                    <div className="vl-settings-row">
-                      <div className="vl-loom-src-info">
-                        {hasIdentity ? (
-                          <>
-                            <div className="vl-setting-label">
-                              <span>{ownerName.trim() || "未填写称呼"}</span>
-                              {selfRole.trim() && <span className="lv2-badge">{selfRole.trim()}</span>}
-                              {ownerPrincipal.trim() && (
-                                <span style={{ fontSize: 12, color: "var(--vl-muted)", fontWeight: 400 }}>
-                                  {ownerPrincipal.trim()}
-                                </span>
-                              )}
-                            </div>
-                            <p>
-                              {[
-                                selfGoal.trim() ? `核心目标：${selfGoal.trim()}` : "",
-                                selfBias.trim() ? `沟通口径：${selfBias.trim()}` : "",
-                                aliasesList.length > 0 ? `别名：${aliasesList.join(" / ")}` : "",
-                              ]
-                                .filter(Boolean)
-                                .join(" · ") || "点击右侧补充阶段目标、沟通口径与常见群昵称。"}
-                            </p>
-                          </>
-                        ) : (
-                          <>
-                            <div className="vl-setting-label">尚未设定个人身份</div>
-                            <p>用于准确区分你的本人发言与拍板立场，并按你的目标与口径起草内容。</p>
-                          </>
-                        )}
+                    <div className="vl-id-header">
+                      <div className="vl-id-person">
+                        <div className="vl-id-avatar" aria-hidden="true">
+                          {avatarChar ?? <UserCheck size={16} />}
+                        </div>
+                        <div className="vl-loom-src-info">
+                          <div className="vl-id-name">
+                            {hasIdentity ? trimmedName || "未填写称呼" : "尚未填写个人信息"}
+                          </div>
+                          <div className="vl-id-meta">
+                            {hasIdentity ? (
+                              identityMetaParts.length > 0 ? (
+                                identityMetaParts.map((part, idx) => (
+                                  <React.Fragment key={`${part}-${idx}`}>
+                                    {idx > 0 && <span className="vl-middot">·</span>}
+                                    <span>{part}</span>
+                                  </React.Fragment>
+                                ))
+                              ) : (
+                                "点击右侧补充角色、阶段目标与沟通风格"
+                              )
+                            ) : (
+                              "帮助 AI 识别你的身份与常用表达风格，让整理与草稿更贴合你的习惯。"
+                            )}
+                          </div>
+                        </div>
                       </div>
+
                       <button
                         type="button"
-                        className="lv2-btn sm"
+                        className="vl-modal-pill-btn"
                         onClick={() => setEditingIdentity((v) => !v)}
                       >
-                        <Pencil size={12} />
-                        <span>{editingIdentity ? "收起" : hasIdentity ? "编辑" : "设定身份"}</span>
+                        {editingIdentity ? "收起" : hasIdentity ? "编辑" : "填写信息"}
                       </button>
                     </div>
+
+                    {hasIdentity && !editingIdentity && (
+                      <>
+                        {trimmedGoal && (
+                          <div className="vl-id-kv-row">
+                            <span className="vl-id-k">核心目标</span>
+                            <span className="vl-id-v">{trimmedGoal}</span>
+                          </div>
+                        )}
+                        {trimmedBias && (
+                          <div className="vl-id-kv-row">
+                            <span className="vl-id-k">沟通风格</span>
+                            <span className="vl-id-v">{trimmedBias}</span>
+                          </div>
+                        )}
+                        {aliasesList.length > 0 && (
+                          <div className="vl-id-kv-row">
+                            <span className="vl-id-k">常用别名</span>
+                            <span className="vl-id-v">
+                              {aliasesList.map((alias, idx) => (
+                                <React.Fragment key={`${alias}-${idx}`}>
+                                  {idx > 0 && <span className="vl-middot">·</span>}
+                                  <span>{alias}</span>
+                                </React.Fragment>
+                              ))}
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    )}
 
                     {editingIdentity && (
                       <form
@@ -301,7 +343,7 @@ export function LoomConfigModal({
                             />
                           </label>
                           <label className="lv2-field">
-                            <span>身份标识（账号/邮箱）</span>
+                            <span>账号或邮箱</span>
                             <input
                               className="lv2-input"
                               placeholder="例如：zhangming@company.com"
@@ -319,7 +361,7 @@ export function LoomConfigModal({
                             />
                           </label>
                           <label className="lv2-field">
-                            <span>常见别名或昵称（逗号分隔）</span>
+                            <span>常用别名或昵称（逗号分隔）</span>
                             <input
                               className="lv2-input"
                               placeholder="例如：明哥, Ming"
@@ -337,7 +379,7 @@ export function LoomConfigModal({
                             />
                           </label>
                           <label className="lv2-field full">
-                            <span>决策偏好与沟通口径</span>
+                            <span>决策偏好与沟通风格</span>
                             <input
                               className="lv2-input"
                               placeholder="例如：对外严谨克制，对高层先结论后数据"
@@ -348,11 +390,11 @@ export function LoomConfigModal({
                         </div>
                         <div className="lv2-action-group" style={{ justifyContent: "space-between", width: "100%", alignItems: "center" }}>
                           <span style={{ fontSize: 12, color: "var(--vl-muted)" }}>
-                            {!ownerName.trim() || !ownerPrincipal.trim()
-                              ? "填写称呼与身份标识后自动保存"
+                            {!trimmedName || !trimmedPrincipal
+                              ? "填写称呼与账号后自动保存"
                               : "修改后自动保存"}
                           </span>
-                          <button type="submit" className="lv2-btn sm" disabled={busy}>
+                          <button type="submit" className="vl-modal-pill-btn is-primary" disabled={busy}>
                             完成
                           </button>
                         </div>
@@ -361,60 +403,62 @@ export function LoomConfigModal({
                   </div>
                 </section>
 
-                {/* One-line Quick Rule Entry + Immutable Human Rules */}
+                {/* Concentric Rule Entry + Immutable User Rules */}
                 <section className="vl-settings-section">
                   <header>
-                    <h3>亲定规则（AI 永远不可改写 · {humanRules.length}）</h3>
+                    <h3>个人规则 · AI 不可改写</h3>
+                    <span className="vl-loom-section-meta">{enabledHumanRuleCount} 条生效</span>
                   </header>
-                  <div className="vl-settings-list">
-                    <form
-                      className="vl-loom-quick-rule"
-                      onSubmit={(e) => {
-                        void onCreateHumanRule(e);
-                      }}
-                    >
-                      <div className="vl-loom-quick-rule-bar">
-                        <input
-                          className="lv2-input"
-                          placeholder="输入一条不可逾越的沟通或决策铁则，回车直接添加…"
-                          value={ruleStatement}
-                          onChange={(e) => onRuleStatementChange(e.target.value)}
-                        />
-                        <button
-                          type="button"
-                          className="lv2-btn sm"
-                          onClick={() => setShowRuleScope((v) => !v)}
-                        >
-                          <span>范围</span>
-                          {showRuleScope ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                        </button>
-                        <button
-                          type="submit"
-                          className="lv2-btn sm primary"
-                          disabled={busy || !ruleStatement.trim()}
-                        >
-                          <Plus size={13} />
-                          添加
-                        </button>
-                      </div>
-                      {showRuleScope && (
-                        <div className="lv2-form-grid" style={{ marginTop: 8 }}>
-                          <label className="lv2-field">
-                            <span>约束强度</span>
-                            <select
-                              className="lv2-input"
-                              value={ruleStrength}
-                              onChange={(e) => onRuleStrengthChange(e.target.value as LoomRuleStrength)}
-                            >
-                              <option value="hard">硬红线（必须严格遵守）</option>
-                              <option value="soft">软偏好（优先参考）</option>
-                            </select>
-                          </label>
+
+                  <form
+                    className="vl-loom-rule-form"
+                    onSubmit={(e) => {
+                      void onCreateHumanRule(e);
+                    }}
+                  >
+                    <div className="vl-loom-rule-bar">
+                      <input
+                        className="vl-loom-rule-input"
+                        placeholder="输入一条希望 AI 始终遵守的沟通或做事规则，回车添加…"
+                        value={ruleStatement}
+                        onChange={(e) => onRuleStatementChange(e.target.value)}
+                      />
+                      <select
+                        className="vl-loom-rule-select"
+                        aria-label="规则约束强度"
+                        value={ruleStrength}
+                        onChange={(e) => onRuleStrengthChange(e.target.value as LoomRuleStrength)}
+                      >
+                        <option value="hard">必须遵守</option>
+                        <option value="soft">优先参考</option>
+                      </select>
+                      <span className="cmdk-head-sep" aria-hidden="true" />
+                      <button
+                        type="button"
+                        className="vl-modal-text-btn"
+                        onClick={() => setShowRuleScope((v) => !v)}
+                      >
+                        <span>适用范围</span>
+                        {showRuleScope ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                      </button>
+                      <button
+                        type="submit"
+                        className="vl-modal-pill-btn is-primary is-concentric"
+                        disabled={busy || !ruleStatement.trim()}
+                      >
+                        <Plus size={13} />
+                        <span>添加</span>
+                      </button>
+                    </div>
+
+                    {showRuleScope && (
+                      <div className="vl-loom-rule-scope-drawer">
+                        <div className="lv2-form-grid">
                           <label className="lv2-field">
                             <span>适用对象</span>
                             <input
                               className="lv2-input"
-                              placeholder="all / 客户 / 团队"
+                              placeholder="全部 / 客户 / 团队"
                               value={ruleAudience}
                               onChange={(e) => onRuleAudienceChange(e.target.value)}
                             />
@@ -423,48 +467,61 @@ export function LoomConfigModal({
                             <span>适用渠道</span>
                             <input
                               className="lv2-input"
-                              placeholder="all / 邮件 / 群聊 / 文档"
+                              placeholder="全部 / 邮件 / 群聊 / 文档"
                               value={ruleChannel}
                               onChange={(e) => onRuleChannelChange(e.target.value)}
                             />
                           </label>
-                          <label className="lv2-field">
+                          <label className="lv2-field full">
                             <span>事项类型</span>
                             <input
                               className="lv2-input"
-                              placeholder="all / 汇报 / 决策"
+                              placeholder="全部 / 汇报 / 决策"
                               value={ruleDocKind}
                               onChange={(e) => onRuleDocKindChange(e.target.value)}
                             />
                           </label>
                         </div>
-                      )}
-                    </form>
+                      </div>
+                    )}
+                  </form>
 
+                  <div className="vl-settings-list">
                     {humanRules.length === 0 ? (
-                      <div className="vl-settings-row">
-                        <div className="vl-loom-src-info">
-                          <p style={{ margin: 0 }}>暂无亲定规则。上方输入一句话即可锁定长期口径或红线。</p>
-                        </div>
+                      <div className="vl-settings-row-empty">
+                        暂无个人规则。在上方输入一句话，AI 整理脉络与起草内容时都会严格遵循。
                       </div>
                     ) : (
                       humanRules.map((rule) => (
                         <div key={rule.ruleId} className={`vl-settings-row${rule.enabled ? "" : " is-muted"}`}>
-                          <div className="vl-loom-src-info">
-                            <div className="vl-setting-label" style={{ fontWeight: 500 }}>
-                              {rule.statement}
+                          <div className="vl-loom-rule-row-left">
+                            <Lock size={14} className="vl-loom-rule-lock" />
+                            <div className="vl-loom-src-info">
+                              <div className="vl-setting-label">{rule.statement}</div>
+                              <p className="vl-loom-rule-meta">
+                                <span
+                                  className={`vl-dot ${rule.strength === "hard" ? "is-amber" : "is-muted"}`}
+                                  aria-hidden="true"
+                                />
+                                <span>{rule.strength === "hard" ? "必须遵守" : "优先参考"}</span>
+                                <span className="vl-middot">·</span>
+                                <span>对象：{formatScope(rule.audience)}</span>
+                                <span className="vl-middot">·</span>
+                                <span>渠道：{formatScope(rule.channel)}</span>
+                                {formatScope(rule.docKind) !== "全部" && (
+                                  <>
+                                    <span className="vl-middot">·</span>
+                                    <span>类型：{formatScope(rule.docKind)}</span>
+                                  </>
+                                )}
+                              </p>
                             </div>
-                            <p>
-                              <Lock size={10} style={{ verticalAlign: "middle", marginRight: 4 }} />
-                              {rule.strength === "hard" ? "硬红线" : "软偏好"} · 对象：{formatScope(rule.audience)} · 渠道：
-                              {formatScope(rule.channel)}
-                            </p>
                           </div>
                           <Switch.Root
                             className="vl-switch"
                             checked={rule.enabled}
                             disabled={busy}
-                            aria-label="切换亲定规则状态"
+                            aria-label="切换个人规则状态"
                             onCheckedChange={(checked) => onToggleRule(rule.ruleId, checked)}
                           >
                             <Switch.Thumb className="vl-switch-thumb" />
@@ -478,39 +535,36 @@ export function LoomConfigModal({
                 {/* AI Learned Preferences */}
                 <section className="vl-settings-section">
                   <header>
-                    <h3>AI 从审阅中归纳的偏好（{aiRules.length}）</h3>
+                    <h3>AI 总结的习惯偏好</h3>
+                    <span className="vl-loom-section-meta">{aiRules.length} 条候选</span>
                   </header>
                   <div className="vl-settings-list">
                     {aiRules.length === 0 ? (
-                      <div className="vl-settings-row">
-                        <div className="vl-loom-src-info">
-                          <p style={{ margin: 0 }}>暂无归纳偏好。当你在「待办」中累积同场景审阅样本后会自动提炼供你把关。</p>
-                        </div>
+                      <div className="vl-settings-row-empty">
+                        暂无总结出的偏好。你在「待办」中采纳、修改或忽略建议后，AI 会逐步总结你的习惯供你确认。
                       </div>
                     ) : (
                       aiRules.map((rule) => (
                         <div key={rule.ruleId} className={`vl-settings-row${rule.enabled ? "" : " is-muted"}`}>
                           <div className="vl-loom-src-info">
-                            <div className="vl-setting-label" style={{ fontWeight: 500 }}>
-                              {rule.statement}
-                            </div>
+                            <div className="vl-setting-label">{rule.statement}</div>
                             <p>
-                              {rule.observationCount} 次样本 · 对象：{formatScope(rule.audience)} · 渠道：
+                              基于 {rule.observationCount} 次互动总结 · 对象：{formatScope(rule.audience)} · 渠道：
                               {formatScope(rule.channel)}
                             </p>
                           </div>
                           <div className="vl-loom-src-controls">
                             <button
                               type="button"
-                              className="lv2-btn sm"
+                              className="vl-modal-pill-btn"
                               disabled={busy}
                               onClick={() => onPromoteAiRule(rule)}
                             >
-                              升格亲定
+                              设为固定规则
                             </button>
                             <button
                               type="button"
-                              className="lv2-btn sm danger"
+                              className="vl-modal-text-btn is-danger"
                               disabled={busy}
                               onClick={() => onSuppressRule(rule.ruleId)}
                             >
@@ -520,7 +574,7 @@ export function LoomConfigModal({
                               className="vl-switch"
                               checked={rule.enabled}
                               disabled={busy}
-                              aria-label="切换 AI 归纳偏好状态"
+                              aria-label="切换习惯偏好状态"
                               onCheckedChange={(checked) => onToggleRule(rule.ruleId, checked)}
                             >
                               <Switch.Thumb className="vl-switch-thumb" />
@@ -531,7 +585,7 @@ export function LoomConfigModal({
                     )}
                   </div>
                 </section>
-              </div>
+              </>
             )}
 
             {section === "sources" && (
@@ -553,11 +607,7 @@ export function LoomConfigModal({
             )}
 
             {section === "records" && (
-              <div className="vl-settings-stack">
-                <header className="vl-settings-page-head">
-                  <h2>收集与记录</h2>
-                </header>
-
+              <>
                 <QuickInboxHistoryCard
                   requestedDate={inboxDate}
                   projectId={activeWorkspaceId ?? GLOBAL_LOOM_ID}
@@ -566,44 +616,29 @@ export function LoomConfigModal({
 
                 <section className="vl-settings-section">
                   <header>
-                    <h3>近期审阅学习台账（{feedbackLedger.length}）</h3>
+                    <h3>近期反馈记录</h3>
+                    <span className="vl-loom-section-meta">共 {feedbackLedger.length} 条</span>
                   </header>
                   <div className="vl-settings-list">
                     {feedbackLedger.length === 0 ? (
-                      <div className="vl-settings-row">
-                        <div className="vl-loom-src-info">
-                          <p style={{ margin: 0 }}>暂无审阅记录。你在「待办」中的拍板、改稿授权、忽略与纠偏会自动记录在此。</p>
-                        </div>
+                      <div className="vl-settings-row-empty">
+                        暂无反馈记录。你在「待办」中的确认、改稿、忽略与纠正都会记录在这里。
                       </div>
                     ) : (
-                      <div style={{ padding: "8px 12px" }}>
-                        <table className="lv2-mini-table">
-                          <thead>
-                            <tr>
-                              <th>时间</th>
-                              <th>类型</th>
-                              <th>反馈摘要</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {feedbackLedger.map((entry) => (
-                              <tr key={entry.feedbackId}>
-                                <td style={{ whiteSpace: "nowrap", color: "var(--vl-muted)" }}>
-                                  {formatDate(entry.createdAt)}
-                                </td>
-                                <td style={{ whiteSpace: "nowrap" }}>
-                                  <span className="lv2-badge">{FEEDBACK_KIND_LABEL[entry.kind] ?? entry.kind}</span>
-                                </td>
-                                <td>{entry.summary}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                      feedbackLedger.map((entry) => (
+                        <div key={entry.feedbackId} className="vl-ledger-row">
+                          <span className="vl-ledger-time">{formatDate(entry.createdAt)}</span>
+                          <span className="vl-ledger-kind">
+                            <span className={`vl-dot ${feedbackDotClass(entry.kind)}`} aria-hidden="true" />
+                            <span>{FEEDBACK_KIND_LABEL[entry.kind] ?? entry.kind}</span>
+                          </span>
+                          <span className="vl-ledger-sum">{entry.summary}</span>
+                        </div>
+                      ))
                     )}
                   </div>
                 </section>
-              </div>
+              </>
             )}
           </div>
         </Dialog.Content>

@@ -33,3 +33,6 @@
 @import "./theme/ThemeFloatingToast.css";
 @import "./theme/ThemeErrorBoundary.css";
 @import "./theme/ThemeUnifiedSidebar.css";
+@import "./theme/ThemeModalsRefined.css";
+@import "./theme/ThemeCommandPaletteRefined.css";
+@import "./theme/ThemeLoomConfigRefined.css";

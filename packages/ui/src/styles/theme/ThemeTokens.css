@@ -455,7 +455,11 @@ textarea {
 .vl-ref-menu-search input:focus,
 .vl-ref-menu-search input:focus-visible,
 .rp-guide-omnibox-input:focus,
-.rp-guide-omnibox-input:focus-visible {
+.rp-guide-omnibox-input:focus-visible,
+.vl-loom-rule-input:focus,
+.vl-loom-rule-input:focus-visible,
+.vl-loom-scope-input:focus,
+.vl-loom-scope-input:focus-visible {
   outline: none;
 }
 

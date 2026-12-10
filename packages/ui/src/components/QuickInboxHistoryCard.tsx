@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { CalendarDays, ExternalLink, FolderInput, Inbox } from "lucide-react";
+import { ArrowUpRight, ExternalLink, FolderInput, Inbox } from "lucide-react";
 import type { QuickInboxDayDetail, QuickInboxDaySummary } from "../../../shared/src/Types.js";
 import { useFloatingToast } from "./FloatingToast.js";
 
@@ -72,25 +72,25 @@ export function QuickInboxHistoryCard({ projectId, refreshSignal = 0, requestedD
 
   return (
     <section className="vl-settings-section">
-      <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <h3>本机快速收集原件（按天留存，不污染工作区）</h3>
+      <header>
+        <h3>本机快速收集原件 · 按天留存</h3>
         <button
           type="button"
-          className="lv2-btn sm"
+          className="vl-modal-pill-btn"
           onClick={() => void window.veloom.quickInbox.openWindow(projectId)}
         >
-          <Inbox size={13} />
-          打开收集浮窗
+          <Inbox size={12} />
+          <span>打开收集浮窗</span>
         </button>
       </header>
-      <div className="vl-settings-list" style={{ padding: 12 }}>
+      <div className="vl-settings-list">
         {days.length === 0 ? (
-          <p style={{ margin: 0, fontSize: 12.5, color: "var(--vl-muted)" }}>
-            暂无本地收集记录。随时按下 ⌥Space 唤起独立悬浮窗，丢入想法、截图或本地文件后，原件按天留存在本机，后台静默按脉络规则整理。
-          </p>
+          <div className="vl-settings-row-empty">
+            暂无本地收集记录。随时按下 ⌥Space 唤起独立悬浮窗，丢入想法、截图或本地文件后，原件会按天留存在本机并自动整理。
+          </div>
         ) : (
           <div className="vl-inbox-history">
-            <div className="vl-inbox-day-pills" role="tablist" aria-label="按日期查看本地收集原件">
+            <div className="vl-inbox-day-strip" role="tablist" aria-label="按日期查看本地收集原件">
               {days.map((day) => {
                 const active = selectedDate === day.date;
                 return (
@@ -102,7 +102,6 @@ export function QuickInboxHistoryCard({ projectId, refreshSignal = 0, requestedD
                     className={`vl-inbox-day-pill${active ? " active" : ""}`}
                     onClick={() => setSelectedDate(active ? null : day.date)}
                   >
-                    <CalendarDays size={12} />
                     <span>{day.date}</span>
                     <span className="vl-inbox-day-count">{day.entryCount} 条</span>
                   </button>
@@ -114,23 +113,23 @@ export function QuickInboxHistoryCard({ projectId, refreshSignal = 0, requestedD
               <div className="vl-inbox-day-viewer">
                 <div className="vl-inbox-day-viewer-head">
                   <strong>{detail.date} 原件记录</strong>
-                  <div className="lv2-action-group">
+                  <div className="vl-inbox-day-actions">
                     <button
                       type="button"
-                      className="lv2-btn sm"
+                      className="vl-modal-text-btn"
                       onClick={() => void window.veloom.quickInbox.revealLocalPath(projectId, detail.filePath, detail.date)}
                     >
-                      <ExternalLink size={12} />
-                      在访达中打开原件
+                      <span>访达打开</span>
+                      <ArrowUpRight size={12} />
                     </button>
                     <button
                       type="button"
-                      className="lv2-btn sm"
+                      className="vl-modal-text-btn"
                       disabled={busy}
                       onClick={() => void handlePromote(detail.date)}
                     >
                       <FolderInput size={12} />
-                      转存到当前工作区
+                      <span>转存工作区</span>
                     </button>
                   </div>
                 </div>

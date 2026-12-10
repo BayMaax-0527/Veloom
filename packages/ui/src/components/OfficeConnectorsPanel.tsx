@@ -214,7 +214,7 @@ export function OfficeConnectorsPanel({
         <div className="lv2-card-title">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <Mail size={15} />
-            通用邮箱直连（IMAP 只读巡检 + SMTP 审批发信）
+            通用邮箱直连（IMAP 只读同步 + SMTP 确认发信）
           </span>
           <button
             type="button"
@@ -387,7 +387,7 @@ export function OfficeConnectorsPanel({
                     </span>
                     <span style={{ fontSize: 12, color: "var(--vl-muted)" }}>{acc.email}</span>
                     <span className={`lv2-badge ${acc.lastError ? "tone-warn" : ""}`}>
-                      {acc.lastError ? "需检查凭据" : acc.enabled ? "已启用巡检" : "已停用"}
+                      {acc.lastError ? "需检查凭据" : acc.enabled ? "已开启同步" : "已停用"}
                     </span>
                   </div>
                   <div className="lv2-action-group">

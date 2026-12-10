@@ -76,6 +76,8 @@ export function SettingsModal({
     optionsRef.current?.scrollTo({ top: 0 });
   }, [section]);
 
+  const activeNavItem = NAV_ITEMS.find((item) => item.id === section) ?? NAV_ITEMS[0];
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -95,6 +97,7 @@ export function SettingsModal({
           <Dialog.Title className="vl-settings-nav-title">设置</Dialog.Title>
 
           <div className="vl-settings-header">
+            <h2 className="vl-settings-active-title">{activeNavItem.label}</h2>
             <Dialog.Close asChild>
               <button
                 type="button"
@@ -120,7 +123,7 @@ export function SettingsModal({
                     onClick={() => onChangeSection(id)}
                   >
                     <span className="vl-settings-nav-icon">
-                      <Icon size={16} />
+                      <Icon size={15} />
                     </span>
                     <span className="vl-settings-nav-label">{label}</span>
                   </button>
@@ -128,19 +131,21 @@ export function SettingsModal({
               })}
             </div>
             {onOpenPlugins && (
-              <button
-                type="button"
-                className="vl-settings-nav-cell vl-settings-nav-shortcut"
-                onClick={() => {
-                  onOpenChange(false);
-                  onOpenPlugins();
-                }}
-              >
-                <span className="vl-settings-nav-icon">
-                  <Blocks size={15} />
-                </span>
-                <span className="vl-settings-nav-label">插件与技能市场</span>
-              </button>
+              <div className="vl-settings-nav-shortcut-wrap">
+                <button
+                  type="button"
+                  className="vl-settings-nav-cell"
+                  onClick={() => {
+                    onOpenChange(false);
+                    onOpenPlugins();
+                  }}
+                >
+                  <span className="vl-settings-nav-icon">
+                    <Blocks size={15} />
+                  </span>
+                  <span className="vl-settings-nav-label">插件与技能市场</span>
+                </button>
+              </div>
             )}
           </nav>
 

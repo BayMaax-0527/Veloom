@@ -1,0 +1,605 @@
+/* =========================================================
+   Refined Modal System — Shared Tokens & Settings Modal (V3)
+   Restrained macOS / Veloom Liquid Glass Capsule Aesthetic:
+   - Pure canvas + single-layer soft grouped surfaces (zero nested cards)
+   - Exact 60px shared horizontal header baselines
+   - Signature outer-white / inner-grey sculpted capsules
+   - Unified monochrome linear icons & native keycaps
+   ========================================================= */
+
+:root {
+  --vl-modal-canvas: #ffffff;
+  --vl-modal-rail: #f7f8fa;
+  --vl-modal-group: #f8f9fb;
+  --vl-modal-control: #ffffff;
+  --vl-modal-row-active: #eef0f4;
+  --vl-modal-nav-active: #eaedf2;
+  --vl-modal-hair: rgba(15, 17, 21, 0.068);
+  --vl-modal-stroke: rgba(15, 17, 21, 0.095);
+  --vl-modal-shadow:
+    0 0 0 0.5px rgba(15, 17, 21, 0.09),
+    0 28px 72px -14px rgba(15, 17, 21, 0.22),
+    0 8px 20px -6px rgba(15, 17, 21, 0.07);
+  --vl-modal-hl-bg: rgba(59, 111, 224, 0.115);
+  --vl-modal-hl-ink: #1e429f;
+  --vl-modal-switch-off: #d5d9e0;
+  --vl-modal-switch-on: #111318;
+  --vl-modal-green-ring: rgba(22, 163, 74, 0.14);
+}
+
+[data-theme="dark"] {
+  --vl-modal-canvas: #1d1e22;
+  --vl-modal-rail: #17181c;
+  --vl-modal-group: #24262b;
+  --vl-modal-control: #2a2c32;
+  --vl-modal-row-active: #2d3038;
+  --vl-modal-nav-active: #2a2d34;
+  --vl-modal-hair: rgba(255, 255, 255, 0.075);
+  --vl-modal-stroke: rgba(255, 255, 255, 0.11);
+  --vl-modal-shadow:
+    0 0 0 0.5px rgba(255, 255, 255, 0.12),
+    0 32px 78px -14px rgba(0, 0, 0, 0.70),
+    0 10px 24px -6px rgba(0, 0, 0, 0.44);
+  --vl-modal-hl-bg: rgba(122, 170, 255, 0.21);
+  --vl-modal-hl-ink: #dbeafe;
+  --vl-modal-switch-off: #3c404a;
+  --vl-modal-switch-on: #4c74d4;
+  --vl-modal-green-ring: rgba(74, 222, 128, 0.16);
+}
+
+/* =========================================================
+   1. SETTINGS MODAL (900 x 720 — Laser-Aligned Rail & Header)
+   ========================================================= */
+
+.vl-settings-mask {
+  background: rgba(15, 17, 21, 0.22);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+[data-theme="dark"] .vl-settings-mask {
+  background: rgba(0, 0, 0, 0.56);
+}
+
+.vl-settings-panel {
+  grid-template-columns: 206px minmax(0, 1fr);
+  grid-template-rows: 60px minmax(0, 1fr);
+  width: min(900px, calc(100vw - 48px));
+  height: min(720px, calc(100vh - 48px));
+  border-radius: 22px;
+  background: var(--vl-modal-canvas);
+  box-shadow: var(--vl-modal-shadow);
+}
+
+.vl-settings-nav-title {
+  height: 60px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px 0 22px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  background: var(--vl-modal-rail);
+  border-right: 0.5px solid var(--vl-modal-hair);
+}
+
+.vl-settings-header {
+  height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 22px 0 30px;
+  background: var(--vl-modal-canvas);
+}
+
+.vl-settings-active-title {
+  margin: 0;
+  font-size: 16.5px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--vl-ink);
+}
+
+.vl-settings-close {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  color: var(--vl-muted);
+}
+
+.vl-settings-close:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+.vl-settings-nav {
+  background: var(--vl-modal-rail);
+  border-right: 0.5px solid var(--vl-modal-hair);
+  padding: 2px 10px 12px;
+}
+
+.vl-settings-nav-list {
+  gap: 2px;
+}
+
+.vl-settings-nav-cell {
+  height: 35px;
+  padding: 0 12px;
+  border-radius: 9px;
+  gap: 10px;
+  font-size: 13.5px;
+  font-weight: 450;
+  color: var(--vl-ink-2);
+}
+
+.vl-settings-nav-cell:hover {
+  color: var(--vl-ink);
+}
+
+.vl-settings-nav-cell.active {
+  background: var(--vl-modal-nav-active);
+  color: var(--vl-ink);
+  font-weight: 550;
+}
+
+.vl-settings-nav-icon {
+  opacity: 0.72;
+}
+
+.vl-settings-nav-cell.active .vl-settings-nav-icon {
+  opacity: 1;
+}
+
+.vl-settings-nav-shortcut {
+  margin-top: 10px;
+  margin-bottom: 0;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--vl-modal-hair);
+  border-radius: 0;
+}
+
+.vl-settings-nav-shortcut-wrap {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--vl-modal-hair);
+}
+
+.vl-settings-nav-shortcut-wrap .vl-settings-nav-cell {
+  margin: 0;
+  padding: 0 12px;
+  border-top: 0;
+  border-radius: 9px;
+  width: 100%;
+}
+
+.vl-settings-options {
+  padding: 2px 30px 26px;
+  background: var(--vl-modal-canvas);
+}
+
+.vl-settings-inner {
+  max-width: none;
+  gap: 20px;
+}
+
+.vl-settings-stack {
+  gap: 20px;
+}
+
+/* Hide duplicated page H2 inside the 60px-header Settings modal while keeping auxiliary action bars */
+.vl-settings-panel .vl-settings-page-head {
+  margin: 0;
+}
+
+.vl-settings-panel .vl-settings-page-head h2 {
+  display: none;
+}
+
+.vl-settings-panel .vl-settings-page-head:not(:has(button)):not(:has(p)) {
+  display: none;
+}
+
+.vl-settings-panel .vl-settings-page-head p {
+  margin: 0 0 2px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--vl-muted);
+}
+
+/* Single-Layer Flat Grouped Surfaces (ZERO Nested Cards) */
+.vl-settings-panel .vl-settings-section,
+.vl-loom-cfg-panel .vl-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vl-settings-panel .vl-settings-section + .vl-settings-section,
+.vl-loom-cfg-panel .vl-settings-section + .vl-settings-section {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.vl-settings-panel .vl-settings-section > header,
+.vl-loom-cfg-panel .vl-settings-section > header {
+  margin: 0;
+  padding: 0 3px;
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vl-settings-panel .vl-settings-section > header h3,
+.vl-loom-cfg-panel .vl-settings-section > header h3 {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--vl-muted);
+  letter-spacing: 0.015em;
+}
+
+.vl-settings-panel .vl-settings-section > header p,
+.vl-loom-cfg-panel .vl-settings-section > header p {
+  display: none;
+}
+
+.vl-settings-panel .vl-settings-list,
+.vl-loom-cfg-panel .vl-settings-list,
+.vl-settings-panel .vl-provider-cards {
+  background: var(--vl-modal-group);
+  border-radius: 15px;
+  border: 0.5px solid var(--vl-modal-hair);
+  overflow: hidden;
+  gap: 0;
+  margin-block: 0;
+}
+
+.vl-settings-panel .vl-settings-row,
+.vl-loom-cfg-panel .vl-settings-row {
+  padding: 14px 18px;
+  gap: 20px;
+  border-bottom: 0.5px solid var(--vl-modal-hair);
+}
+
+.vl-settings-panel .vl-settings-list > :last-child,
+.vl-loom-cfg-panel .vl-settings-list > :last-child,
+.vl-settings-panel .vl-provider-cards > :last-child {
+  border-bottom: 0;
+}
+
+.vl-settings-panel .vl-setting-label,
+.vl-loom-cfg-panel .vl-setting-label {
+  font-size: 13.5px;
+  line-height: 1.42;
+  font-weight: 500;
+  color: var(--vl-ink);
+}
+
+.vl-settings-panel .vl-settings-row p,
+.vl-loom-cfg-panel .vl-settings-row p {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--vl-muted);
+}
+
+/* Signature Outer-White / Inner-Grey Sculpted Capsules inside Modals */
+.vl-settings-panel .vl-segmented,
+.vl-loom-cfg-panel .vl-segmented {
+  padding: 3px;
+  gap: 2px;
+  background: var(--vl-capsule-bg);
+  border: 0.5px solid var(--vl-capsule-stroke);
+  box-shadow: var(--vl-capsule-shadow);
+  filter: none;
+}
+
+.vl-settings-panel .vl-segmented-tab,
+.vl-loom-cfg-panel .vl-segmented-tab {
+  height: 27px;
+  padding: 0 11px;
+  font-size: 12.5px;
+  font-weight: 450;
+  color: var(--vl-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.vl-settings-panel .vl-segmented-tab.is-num {
+  min-width: 44px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.vl-settings-panel .vl-segmented-tab.is-mono {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 0 10px;
+}
+
+.vl-settings-panel .vl-segmented-tab[aria-selected="true"],
+.vl-settings-panel .vl-segmented-tab[aria-pressed="true"],
+.vl-loom-cfg-panel .vl-segmented-tab[aria-selected="true"],
+.vl-loom-cfg-panel .vl-segmented-tab[aria-pressed="true"] {
+  background: var(--vl-capsule-thumb-bg);
+  color: var(--vl-ink);
+  font-weight: 550;
+  box-shadow: var(--vl-capsule-thumb-shadow);
+}
+
+/* Sculpted Pill Select Controls */
+.vl-settings-panel .vl-settings-select {
+  height: 33px;
+  min-width: 220px;
+  width: 220px;
+  max-width: 220px;
+  padding: 0 30px 0 13px;
+  border-radius: 999px;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background-color: var(--vl-modal-control);
+  box-shadow: var(--vl-capsule-shadow);
+  color: var(--vl-ink);
+  font-size: 12.5px;
+  font-weight: 450;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%237b818c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5'/%3E%3Cpath d='m7 9 5-5 5 5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  cursor: pointer;
+}
+
+.vl-settings-panel .vl-settings-select:focus,
+.vl-settings-panel .vl-settings-select:focus-visible {
+  outline: none;
+  border-color: var(--vl-border-l4);
+  box-shadow: var(--vl-capsule-shadow-hover);
+}
+
+/* Unified Calm Switch Tokens across Settings & Loom Config */
+.vl-settings-panel .switch-root,
+.vl-loom-cfg-panel .vl-switch,
+.vl-settings-panel .vl-switch {
+  width: 36px;
+  height: 21px;
+  border-radius: 999px;
+  border: 0;
+  padding: 0;
+  background: var(--vl-modal-switch-off);
+  transition: background-color 150ms ease;
+}
+
+.vl-settings-panel .switch-root[data-state="checked"],
+.vl-loom-cfg-panel .vl-switch[data-state="checked"],
+.vl-settings-panel .vl-switch[data-state="checked"] {
+  background: var(--vl-modal-switch-on);
+}
+
+.vl-settings-panel .switch-thumb,
+.vl-loom-cfg-panel .vl-switch-thumb,
+.vl-settings-panel .vl-switch-thumb {
+  width: 17px;
+  height: 17px;
+  background: #ffffff !important;
+  box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.22);
+  transform: translateX(2px);
+}
+
+.vl-settings-panel .switch-root[data-state="checked"] .switch-thumb,
+.vl-loom-cfg-panel .vl-switch[data-state="checked"] .vl-switch-thumb,
+.vl-settings-panel .vl-switch[data-state="checked"] .vl-switch-thumb {
+  transform: translateX(17px);
+}
+
+/* Clean 2-Column Shortcut List inside Grouped Surface */
+.vl-settings-panel .vl-shortcut-row {
+  padding: 0;
+}
+
+.vl-settings-panel .vl-shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 30px;
+  row-gap: 0;
+  padding: 6px 18px 8px;
+  width: 100%;
+}
+
+.vl-settings-panel .vl-shortcut-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 0.5px solid var(--vl-modal-hair);
+  font-size: 12.5px;
+  color: var(--vl-ink-2);
+}
+
+.vl-settings-panel .vl-shortcut-item:nth-last-child(-n+2) {
+  border-bottom: 0;
+}
+
+.vl-settings-panel .vl-shortcut-item kbd,
+.cmdk-kbd-cap {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  height: 21px;
+  min-width: 21px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 0.5px solid var(--vl-modal-stroke);
+  background: var(--vl-modal-control);
+  color: var(--vl-ink-2);
+  box-shadow: 0 1px 0 rgba(15, 17, 21, 0.06);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+/* Shared Pill & Ghost Text Buttons across Modals */
+.vl-modal-pill-btn {
+  height: 27px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-modal-control);
+  color: var(--vl-ink);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--vl-capsule-shadow);
+  transition: background-color 120ms ease, box-shadow 120ms ease, opacity 120ms ease;
+}
+
+.vl-modal-pill-btn:hover:not(:disabled) {
+  box-shadow: var(--vl-capsule-shadow-hover);
+}
+
+.vl-modal-pill-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.vl-modal-pill-btn.is-primary {
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+  border-color: transparent;
+  box-shadow: 0 1px 3px rgba(15, 17, 21, 0.14);
+}
+
+.vl-modal-pill-btn.is-concentric {
+  height: 32px;
+  padding: 0 13px;
+  font-size: 12.5px;
+}
+
+.vl-modal-text-btn {
+  height: 27px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vl-muted);
+  font-size: 12px;
+  font-weight: 450;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.vl-modal-text-btn:hover:not(:disabled) {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+.vl-modal-text-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.vl-modal-text-btn.is-danger:hover:not(:disabled) {
+  color: var(--vl-danger);
+  background: var(--vl-danger-soft);
+}
+
+/* Settings Engine Channel Rows */
+.vl-settings-panel .vl-cli-card {
+  border-bottom: 0.5px solid var(--vl-modal-hair);
+  padding: 0;
+}
+
+.vl-settings-panel .vl-cli-card-head {
+  padding: 12px 18px;
+  border-radius: 0;
+  min-height: 54px;
+}
+
+.vl-settings-panel .vl-cli-card-head:hover {
+  background: var(--vl-hover);
+}
+
+.vl-settings-panel .vl-cred-dot {
+  width: 7px;
+  height: 7px;
+}
+
+.vl-settings-panel .vl-cred-dot.ready {
+  box-shadow: 0 0 0 3px var(--vl-modal-green-ring);
+}
+
+.vl-settings-panel .vl-cli-state-pill {
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.vl-settings-panel .vl-cli-state-pill.is-ready {
+  background: transparent;
+  color: var(--vl-success-ink);
+}
+
+.vl-settings-panel .vl-cli-state-pill.is-warn {
+  background: transparent;
+  color: var(--vl-warn-label);
+}
+
+.vl-settings-panel .vl-settings-disclosure {
+  border-bottom: 0.5px solid var(--vl-modal-hair);
+}
+
+.vl-settings-panel .vl-settings-disclosure > summary {
+  padding: 13px 18px;
+}
+
+.vl-settings-panel .vl-engine-details {
+  padding: 8px 18px 16px;
+  border-top: 0.5px solid var(--vl-modal-hair);
+}
+
+.vl-settings-panel .vl-settings-add-row {
+  margin-top: 10px;
+  gap: 10px;
+}
+
+.vl-settings-panel .vl-settings-add-dashed {
+  height: 38px;
+  border-radius: 12px;
+  border: 0.5px dashed var(--vl-border-l3);
+  font-size: 13px;
+  color: var(--vl-ink-2);
+}
+
+.vl-settings-panel .vl-settings-section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 720px) {
+  .vl-settings-panel {
+    grid-template-columns: 156px minmax(0, 1fr);
+  }
+  .vl-settings-options {
+    padding: 2px 16px 20px;
+  }
+  .vl-settings-panel .vl-shortcut-grid {
+    grid-template-columns: 1fr;
+  }
+}

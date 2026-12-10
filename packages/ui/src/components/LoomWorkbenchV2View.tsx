@@ -404,7 +404,7 @@ export function LoomWorkbenchV2View({
         enabled: true,
       });
       setRuleStatement("");
-      setNotice("亲定规则已写入（受不可改写硬保护）。");
+      setNotice("个人规则已保存（AI 不可自动修改）。");
     });
   };
 
@@ -515,10 +515,10 @@ export function LoomWorkbenchV2View({
     erroredSourceCount > 0 ? "sources" : "identity";
   const configAlertHint =
     erroredSourceCount > 0
-      ? `${erroredSourceCount} 个信息源巡检异常，点击查看`
+      ? `${erroredSourceCount} 个信息源同步异常，点击查看`
       : pendingAiRuleCount > 0
-        ? `${pendingAiRuleCount} 条新归纳偏好规则待确认，点击查看`
-        : "配置身份、规则、纳入的工作区文件夹、插件与收集原件";
+        ? `${pendingAiRuleCount} 条新总结的习惯偏好待确认，点击查看`
+        : "配置个人信息、规则、纳入的工作区文件夹、插件与收集原件";
 
   const viewKind: "graph" | "doc-list" | "doc-detail" =
     subView === "docs" ? (selectedDocId ? "doc-detail" : "doc-list") : "graph";
@@ -895,7 +895,7 @@ export function LoomWorkbenchV2View({
               statement: rule.statement,
               enabled: true,
             });
-            setNotice("已将该条归纳经验升格为亲定规则。");
+            setNotice("已设为固定规则（AI 不可自动修改）。");
           })
         }
         onSuppressRule={(ruleId) =>
