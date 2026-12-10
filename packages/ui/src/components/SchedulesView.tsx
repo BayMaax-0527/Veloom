@@ -352,28 +352,23 @@ function ScheduleWorkspace({
             </div>
             <div className="vl-catalog-actions">
               {activeTask && panel?.kind === "task" && (
-                <div className="vl-capsule-view" role="tablist" aria-label="任务详情">
-                  <button
-                    type="button"
-                    role="tab"
-                    className="vl-capsule-tab"
-                    aria-selected={panel.tab === "edit"}
-                    aria-current={panel.tab === "edit" ? "page" : undefined}
-                    onClick={() => setPanel({ ...panel, tab: "edit" })}
-                  >
-                    配置
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    className="vl-capsule-tab"
-                    aria-selected={panel.tab === "runs"}
-                    aria-current={panel.tab === "runs" ? "page" : undefined}
-                    onClick={() => setPanel({ ...panel, tab: "runs" })}
-                  >
-                    记录
-                  </button>
-                </div>
+                <ViewFilterStrip
+                  ariaLabel="任务详情"
+                  items={[
+                    {
+                      id: "edit",
+                      label: "配置",
+                      active: panel.tab === "edit",
+                      onSelect: () => setPanel({ ...panel, tab: "edit" }),
+                    },
+                    {
+                      id: "runs",
+                      label: "记录",
+                      active: panel.tab === "runs",
+                      onSelect: () => setPanel({ ...panel, tab: "runs" }),
+                    },
+                  ]}
+                />
               )}
               {activeTask && (
                 <button

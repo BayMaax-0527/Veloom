@@ -411,28 +411,25 @@ export function SpaceViewCatalog({
               </button>
             )}
           </div>
-          <div className="vl-capsule-view" role="group" aria-label="视图模式">
-            <button
-              type="button"
-              className="vl-capsule-view-btn"
-              aria-pressed={viewMode === "list"}
-              title="列表视图"
-              aria-label="列表视图"
-              onClick={() => onChangeViewMode("list")}
-            >
-              <List size={15} />
-            </button>
-            <button
-              type="button"
-              className="vl-capsule-view-btn"
-              aria-pressed={viewMode === "grid"}
-              title="网格视图"
-              aria-label="网格视图"
-              onClick={() => onChangeViewMode("grid")}
-            >
-              <LayoutGrid size={15} />
-            </button>
-          </div>
+          <ViewFilterStrip
+            ariaLabel="视图模式"
+            items={[
+              {
+                id: "list",
+                title: "列表视图",
+                icon: List,
+                active: viewMode === "list",
+                onSelect: () => onChangeViewMode("list"),
+              },
+              {
+                id: "grid",
+                title: "网格视图",
+                icon: LayoutGrid,
+                active: viewMode === "grid",
+                onSelect: () => onChangeViewMode("grid"),
+              },
+            ]}
+          />
           <FileMenuButton
             label="目录更多操作"
             className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"

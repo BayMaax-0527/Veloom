@@ -58,7 +58,16 @@
   font-weight: 400;
   white-space: nowrap;
   color: var(--vl-ink);
-  transition: background 120ms ease, color 120ms ease;
+  transition:
+    background 140ms ease,
+    color 140ms ease,
+    box-shadow 160ms ease,
+    border-color 140ms ease,
+    transform 120ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.vl-capsule-pill:active:not(:disabled) {
+  transform: scale(0.975);
 }
 
 .vl-capsule-pill > svg {
@@ -71,7 +80,13 @@
 .vl-capsule-search {
   background: var(--vl-capsule-bg);
   border: 0.5px solid var(--vl-capsule-stroke);
-  filter: var(--vl-capsule-filter);
+  box-shadow: var(--vl-capsule-shadow);
+  transition:
+    background 140ms ease,
+    color 140ms ease,
+    box-shadow 160ms ease,
+    border-color 140ms ease,
+    transform 120ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .vl-capsule-identity {
@@ -122,7 +137,13 @@
 
 .vl-capsule-neutral:hover:not(:disabled),
 button.vl-capsule-identity:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--vl-capsule-bg), var(--vl-ink) 5%);
+  background: color-mix(in srgb, var(--vl-capsule-bg), var(--vl-ink) 3.5%);
+  box-shadow: var(--vl-capsule-shadow-hover);
+}
+
+.vl-capsule-search:hover,
+.vl-capsule-view:hover {
+  box-shadow: var(--vl-capsule-shadow-hover);
 }
 
 .vl-capsule-neutral.is-active {
@@ -136,11 +157,12 @@ button.vl-capsule-identity:hover:not(:disabled) {
   border: 0;
   padding-inline: 15px;
   font-weight: 500;
-  filter: var(--vl-capsule-filter);
+  box-shadow: var(--vl-capsule-primary-shadow);
 }
 
 .vl-capsule-primary:hover:not(:disabled) {
   background: var(--primary-bg-hover);
+  box-shadow: var(--vl-capsule-primary-shadow);
 }
 
 .vl-capsule-icon {

@@ -339,7 +339,8 @@
 .vl-catalog-toolbar:has(.vl-capsule-seg) .vl-catalog-start {
   flex: 1 1 auto;
   flex-wrap: nowrap;
-  overflow: hidden;
+  overflow: visible;
+  min-width: 0;
   gap: 8px;
 }
 
@@ -362,16 +363,18 @@
   right: 6px;
 }
 
-/* ── Signature Sculpted Segmented Capsule (macOS Frosted Track + Raised Pill) ── */
+/* ── Signature Sculpted Segmented Capsule (White Outer Shell + Gliding Grey Active Pill) ── */
 .vl-capsule-seg {
+  position: relative;
   display: inline-flex;
   align-items: center;
   height: var(--vl-capsule-height, 36px);
   padding: 3px;
   border-radius: 999px;
   corner-shape: round;
-  background: var(--vl-subtle);
-  border: 0.5px solid var(--vl-capsule-stroke, var(--vl-border));
+  background: var(--vl-capsule-bg);
+  border: 0.5px solid var(--vl-capsule-stroke);
+  box-shadow: var(--vl-capsule-shadow);
   gap: 1px;
   max-width: 100%;
   overflow-x: auto;
@@ -380,13 +383,47 @@
   flex: 0 1 auto;
   min-width: 0;
   box-sizing: border-box;
+  transition: box-shadow 160ms ease, border-color 140ms ease;
+}
+
+.vl-capsule-seg:hover {
+  box-shadow: var(--vl-capsule-shadow-hover);
 }
 
 .vl-capsule-seg::-webkit-scrollbar {
   display: none;
 }
 
+.vl-capsule-seg-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  z-index: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--vl-capsule-thumb-bg);
+  box-shadow: var(--vl-capsule-thumb-shadow);
+  pointer-events: none;
+  will-change: transform, width;
+}
+
+.vl-capsule-seg-thumb[data-animate="true"] {
+  transition:
+    transform 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    width 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 160ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vl-capsule-seg-thumb[data-animate="true"] {
+    transition: none;
+  }
+}
+
 .vl-capsule-seg-btn {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -403,34 +440,50 @@
   font-weight: 450;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+  transition:
+    background-color 140ms ease,
+    color 160ms ease,
+    transform 120ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.vl-capsule-seg.is-icon-only {
+  gap: 2px;
+}
+
+.vl-capsule-seg.is-icon-only .vl-capsule-seg-btn {
+  width: calc(var(--vl-capsule-height, 36px) - 7px);
+  padding: 0;
 }
 
 .vl-capsule-seg-btn > svg {
   flex-shrink: 0;
   opacity: 0.76;
+  transition: opacity 150ms ease, color 150ms ease;
 }
 
 .vl-capsule-seg-btn:hover {
   color: var(--vl-ink);
+  background: var(--vl-hover);
+}
+
+.vl-capsule-seg-btn:active {
+  transform: scale(0.965);
 }
 
 .vl-capsule-seg-btn[aria-current="page"],
 .vl-capsule-seg-btn[aria-pressed="true"] {
-  background: var(--vl-bg);
+  background: var(--vl-capsule-thumb-bg);
   color: var(--vl-ink);
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(15, 17, 21, 0.09), 0 0 0 0.5px rgba(15, 17, 21, 0.06);
+  font-weight: 550;
+  box-shadow: var(--vl-capsule-thumb-shadow);
 }
 
-[data-theme="dark"] .vl-capsule-seg {
-  background: var(--vl-layer-2);
-}
-
-[data-theme="dark"] .vl-capsule-seg-btn[aria-current="page"],
-[data-theme="dark"] .vl-capsule-seg-btn[aria-pressed="true"] {
-  background: var(--vl-nav-active);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.34), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+.vl-capsule-seg[data-thumb-ready="true"] .vl-capsule-seg-btn[aria-current="page"],
+.vl-capsule-seg[data-thumb-ready="true"] .vl-capsule-seg-btn[aria-pressed="true"],
+.vl-capsule-seg[data-thumb-ready="true"] .vl-capsule-seg-btn[aria-current="page"]:hover,
+.vl-capsule-seg[data-thumb-ready="true"] .vl-capsule-seg-btn[aria-pressed="true"]:hover {
+  background: transparent;
+  box-shadow: none;
 }
 
 .vl-capsule-seg-btn[aria-current="page"] > svg,
@@ -444,6 +497,7 @@
   font-weight: 500;
   color: var(--vl-muted);
   font-variant-numeric: tabular-nums;
+  transition: color 150ms ease;
 }
 
 .vl-capsule-seg-btn[aria-current="page"] .vl-capsule-seg-count,
@@ -452,9 +506,12 @@
 }
 
 .vl-capsule-seg-sep {
+  position: relative;
+  z-index: 1;
   width: 1px;
   height: 13px;
   background: var(--vl-border-strong);
+  opacity: 0.65;
   margin: 0 3px;
   flex-shrink: 0;
 }
@@ -479,6 +536,8 @@
 
 /* Compact inline dropdown trigger sitting seamlessly inside a segmented capsule */
 .vl-capsule-seg-more {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -492,21 +551,31 @@
   font-weight: 450;
   white-space: nowrap;
   flex-shrink: 0;
+  transition:
+    background-color 140ms ease,
+    color 160ms ease,
+    transform 120ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .vl-capsule-seg-more:hover {
   color: var(--vl-ink);
+  background: var(--vl-hover);
+}
+
+.vl-capsule-seg-more:active {
+  transform: scale(0.965);
 }
 
 .vl-capsule-seg-more.is-active {
-  background: var(--vl-bg);
+  background: var(--vl-capsule-thumb-bg);
   color: var(--vl-ink);
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(15, 17, 21, 0.09), 0 0 0 0.5px rgba(15, 17, 21, 0.06);
+  font-weight: 550;
+  box-shadow: var(--vl-capsule-thumb-shadow);
 }
 
-[data-theme="dark"] .vl-capsule-seg-more.is-active {
-  background: var(--vl-nav-active);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.34), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+.vl-capsule-seg[data-thumb-ready="true"] .vl-capsule-seg-more.is-active,
+.vl-capsule-seg[data-thumb-ready="true"] .vl-capsule-seg-more.is-active:hover {
+  background: transparent;
+  box-shadow: none;
 }
 
