@@ -15,6 +15,8 @@ import type {
   QuickInboxWindowContext,
 } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { SpeechInlineOverlays, SpeechMicButton } from "./SpeechVoiceBar.js";
+import { useSpeechRecorder } from "./UseSpeechRecorder.js";
 
 interface StagedFile {
   id: string;
@@ -67,6 +69,18 @@ export function QuickCaptureFloatingApp() {
 
   const cardRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const speech = useSpeechRecorder({
+    value: text,
+    onChange: setText,
+    textareaRef,
+    disabled: submitting,
+    onBeforeApplyText: () => {
+      markEdited();
+      textRevision.current++;
+    },
+    onNotice: (msg) => setSuccessNote(msg),
+  });
 
   useEffect(() => {
     document.documentElement.classList.add("vl-float-root");
@@ -123,15 +137,29 @@ export function QuickCaptureFloatingApp() {
   }, []);
 
   useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.hidden && speech.phase === "recording") {
+        void speech.stop();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [speech]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !submitting) {
         event.preventDefault();
+        if (speech.phase === "recording") {
+          void speech.cancel();
+          return;
+        }
         void window.veloom.quickInbox.hideWindow();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [submitting]);
+  }, [submitting, speech]);
 
   function appendHostFilePaths(hostPaths: string[]) {
     if (!hostPaths.length) return;
@@ -266,7 +294,7 @@ export function QuickCaptureFloatingApp() {
     }
   }
 
-  const canSubmit = Boolean((text.trim() || images.length > 0 || files.length > 0) && !submitting);
+  const canSubmit = Boolean((text.trim() || images.length > 0 || files.length > 0) && !submitting && !speech.active);
 
   return (
     <div
@@ -415,6 +443,8 @@ export function QuickCaptureFloatingApp() {
           </div>
         )}
 
+        <SpeechInlineOverlays speech={speech} compact />
+
         {error && (
           <div className="vl-float-error" role="alert">
             {error}
@@ -437,6 +467,7 @@ export function QuickCaptureFloatingApp() {
               <Paperclip size={13} />
               <span>添加文件</span>
             </button>
+            <SpeechMicButton speech={speech} withLabel disabled={submitting} />
             <span className="vl-float-hint">按天存至本机 · 归入「{domainScope === "personal" ? "个人" : "工作"}」</span>
           </div>
 

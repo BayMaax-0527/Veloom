@@ -687,4 +687,24 @@ export interface VeloomApi {
     ) => Promise<{ ok: boolean; path?: string; relativePath?: string; error?: string }>;
     onContext: (listener: (ctx: import("./QuickInboxTypes.js").QuickInboxWindowContext) => void) => () => void;
   };
+  speech: {
+    getStatus: () => Promise<import("./SpeechTypes.js").SpeechRuntimeStatus>;
+    install: (
+      source?: import("./SpeechTypes.js").SpeechDownloadSource
+    ) => Promise<{ ok: boolean; status?: import("./SpeechTypes.js").SpeechRuntimeStatus; error?: string; canceled?: boolean }>;
+    cancelInstall: () => Promise<{ ok: boolean }>;
+    uninstall: () => Promise<{ ok: boolean; freedBytes?: number; status?: import("./SpeechTypes.js").SpeechRuntimeStatus; error?: string }>;
+    checkMicPermission: (request?: boolean) => Promise<{
+      status: import("./SpeechTypes.js").SpeechMicrophonePermission;
+      granted: boolean;
+    }>;
+    startSession: (
+      input?: import("./SpeechTypes.js").SpeechStartSessionInput
+    ) => Promise<import("./SpeechTypes.js").SpeechStartSessionResult>;
+    pushAudioChunk: (sessionId: string, pcm16Base64: string) => Promise<{ ok: boolean }>;
+    stopSession: (sessionId: string) => Promise<import("./SpeechTypes.js").SpeechStopSessionResult>;
+    cancelSession: (sessionId: string) => Promise<{ ok: boolean }>;
+    onInstallProgress: (listener: (progress: import("./SpeechTypes.js").SpeechInstallProgress) => void) => () => void;
+    onSessionEvent: (listener: (event: import("./SpeechTypes.js").SpeechSessionEvent) => void) => () => void;
+  };
 }

@@ -316,6 +316,24 @@ export function setAppPreferencesOp(
               patch.loomCadence.respectQuietHours ?? current.loomCadence?.respectQuietHours ?? true,
           }
         : current.loomCadence,
+      speech: patch.speech
+        ? {
+            engine: patch.speech.engine ?? current.speech?.engine ?? "local_sensevoice",
+            downloadSource: patch.speech.downloadSource ?? current.speech?.downloadSource ?? "auto",
+            language: patch.speech.language ?? current.speech?.language ?? "auto",
+            inputDeviceId:
+              patch.speech.inputDeviceId !== undefined
+                ? patch.speech.inputDeviceId
+                : current.speech?.inputDeviceId ?? null,
+            cloudProfileId:
+              patch.speech.cloudProfileId !== undefined
+                ? patch.speech.cloudProfileId
+                : current.speech?.cloudProfileId ?? null,
+            cloudModel: patch.speech.cloudModel ?? current.speech?.cloudModel ?? "",
+            injectLoomGlossary:
+              patch.speech.injectLoomGlossary ?? current.speech?.injectLoomGlossary ?? true,
+          }
+        : current.speech,
       cliOverrides: nextCliOverrides,
     });
     const change = prepare?.(merged);

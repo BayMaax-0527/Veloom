@@ -1,0 +1,119 @@
+import { ipcMain, session, systemPreferences } from "electron";
+import type {
+  SpeechDownloadSource,
+  SpeechInstallProgress,
+  SpeechMicrophonePermission,
+  SpeechSessionEvent,
+  SpeechStartSessionInput,
+} from "../../../packages/shared/src/Types.js";
+import { electronFetch, type MainRuntime } from "./MainRuntime.js";
+import { SpeechService } from "./SpeechService.js";
+
+function broadcastSpeechChannel(rt: MainRuntime, channel: string, payload: unknown): void {
+  if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
+    rt.mainWindow.webContents.send(channel, payload);
+  }
+  if (rt.quickCaptureWindow && !rt.quickCaptureWindow.isDestroyed()) {
+    rt.quickCaptureWindow.webContents.send(channel, payload);
+  }
+}
+
+async function resolveMicPermission(
+  rt: MainRuntime,
+  request: boolean
+): Promise<{
+  status: SpeechMicrophonePermission;
+  granted: boolean;
+}> {
+  if (process.platform === "darwin") {
+    const current = systemPreferences.getMediaAccessStatus("microphone") as SpeechMicrophonePermission;
+    if (current === "granted") return { status: "granted", granted: true };
+    if (request && current === "not-determined") {
+      rt.quickCaptureKeepOpen = true;
+      try {
+        const granted = await systemPreferences.askForMediaAccess("microphone").catch(() => false);
+        const next = systemPreferences.getMediaAccessStatus("microphone") as SpeechMicrophonePermission;
+        return { status: next, granted: granted || next === "granted" };
+      } finally {
+        rt.quickCaptureKeepOpen = false;
+        if (rt.quickCaptureWindow && !rt.quickCaptureWindow.isDestroyed() && rt.quickCaptureWindow.isVisible()) {
+          rt.quickCaptureWindow.focus();
+        }
+      }
+    }
+    return { status: current, granted: false };
+  }
+  return { status: "granted", granted: true };
+}
+
+export function createSpeechService(rt: MainRuntime): SpeechService {
+  return new SpeechService({
+    appRoot: rt.appRoot,
+    dataDir: rt.dataDir,
+    fetchImpl: electronFetch,
+    getPreferences: () =>
+      rt.cachedPreferences.speech ?? {
+        engine: "local_sensevoice",
+        downloadSource: "auto",
+        language: "auto",
+        inputDeviceId: null,
+        cloudProfileId: null,
+        cloudModel: "",
+        injectLoomGlossary: true,
+      },
+    listApiProfiles: () => rt.configStore.listApiProfiles(),
+    emitInstallProgress: (progress: SpeechInstallProgress) =>
+      broadcastSpeechChannel(rt, "veloom:speech:installProgress", progress),
+    emitSessionEvent: (event: SpeechSessionEvent) =>
+      broadcastSpeechChannel(rt, "veloom:speech:event", event),
+  });
+}
+
+export function registerSpeechIpc(rt: MainRuntime): void {
+  // Grant microphone ("media") permission strictly to Veloom's trusted host windows (never webview guests)
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    const isTrustedHost =
+      (rt.mainWindow && !rt.mainWindow.isDestroyed() && webContents.id === rt.mainWindow.webContents.id) ||
+      (rt.quickCaptureWindow &&
+        !rt.quickCaptureWindow.isDestroyed() &&
+        webContents.id === rt.quickCaptureWindow.webContents.id);
+    if (isTrustedHost && (permission === "media" || permission === "clipboard-read" || permission === "clipboard-sanitized-write")) {
+      callback(true);
+      return;
+    }
+    callback(false);
+  });
+
+  ipcMain.handle("veloom:speech:getStatus", () => rt.speechService.getStatus());
+
+  ipcMain.handle("veloom:speech:install", (_e, source?: SpeechDownloadSource) =>
+    rt.speechService.install(source)
+  );
+
+  ipcMain.handle("veloom:speech:cancelInstall", () => {
+    rt.speechService.cancelInstall();
+    return { ok: true };
+  });
+
+  ipcMain.handle("veloom:speech:uninstall", () => rt.speechService.uninstall());
+
+  ipcMain.handle("veloom:speech:checkMicPermission", (_e, request = false) =>
+    resolveMicPermission(rt, Boolean(request))
+  );
+
+  ipcMain.handle("veloom:speech:startSession", (_e, input?: SpeechStartSessionInput) =>
+    rt.speechService.startSession(input)
+  );
+
+  ipcMain.handle("veloom:speech:pushAudioChunk", (_e, sessionId: string, pcm16Base64: string) =>
+    rt.speechService.pushAudioChunk(sessionId, pcm16Base64)
+  );
+
+  ipcMain.handle("veloom:speech:stopSession", (_e, sessionId: string) =>
+    rt.speechService.stopSession(sessionId)
+  );
+
+  ipcMain.handle("veloom:speech:cancelSession", (_e, sessionId: string) =>
+    rt.speechService.cancelSession(sessionId)
+  );
+}

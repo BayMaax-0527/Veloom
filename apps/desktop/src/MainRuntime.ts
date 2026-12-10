@@ -44,6 +44,7 @@ import { systemCliProxy } from "./MarketplaceActions.js";
 import type { PluginAuthWindowManager } from "./PluginAuthWindow.js";
 import { TerminalSessionManager } from "./ProjectDevtools.js";
 import type { TaskScheduler } from "./Scheduler.js";
+import type { SpeechService } from "./SpeechService.js";
 
 export interface LiveSessionEntry {
   mcpHeaderKey: string;
@@ -112,6 +113,7 @@ export interface MainRuntime {
   scheduler: TaskScheduler;
   postChatDistiller: PostChatDistillationManager;
   quickInboxDistiller: QuickInboxDistiller;
+  speechService: SpeechService;
   canvasUpdates: Promise<void>;
   activeFileWatcher: ActiveFileWatcher | null;
   liveSessionRevision: number;
@@ -184,6 +186,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     scheduler: undefined as unknown as TaskScheduler,
     postChatDistiller: undefined as unknown as PostChatDistillationManager,
     quickInboxDistiller: undefined as unknown as QuickInboxDistiller,
+    speechService: undefined as unknown as SpeechService,
     canvasUpdates: Promise.resolve(),
     activeFileWatcher: null,
     liveSessionRevision: 0,

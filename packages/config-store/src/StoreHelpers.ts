@@ -212,6 +212,15 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
     slowIntervalHours: 24,
     respectQuietHours: true,
   },
+  speech: {
+    engine: "local_sensevoice",
+    downloadSource: "auto",
+    language: "auto",
+    inputDeviceId: null,
+    cloudProfileId: null,
+    cloudModel: "",
+    injectLoomGlossary: true,
+  },
   onboardingCompleted: false,
 };
 
@@ -551,6 +560,32 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
         return Number.isFinite(n) ? Math.max(6, Math.min(168, Math.round(n))) : 24;
       })(),
       respectQuietHours: raw?.loomCadence?.respectQuietHours !== false,
+    },
+    speech: {
+      engine: raw?.speech?.engine === "cloud_api" ? "cloud_api" : "local_sensevoice",
+      downloadSource:
+        raw?.speech?.downloadSource === "official" || raw?.speech?.downloadSource === "mirror"
+          ? raw.speech.downloadSource
+          : "auto",
+      language:
+        raw?.speech?.language === "zh" ||
+        raw?.speech?.language === "en" ||
+        raw?.speech?.language === "yue" ||
+        raw?.speech?.language === "ja" ||
+        raw?.speech?.language === "ko"
+          ? raw.speech.language
+          : "auto",
+      inputDeviceId:
+        typeof raw?.speech?.inputDeviceId === "string" && raw.speech.inputDeviceId.trim()
+          ? raw.speech.inputDeviceId.trim().slice(0, 200)
+          : null,
+      cloudProfileId:
+        typeof raw?.speech?.cloudProfileId === "string" && raw.speech.cloudProfileId.trim()
+          ? raw.speech.cloudProfileId.trim().slice(0, 120)
+          : null,
+      cloudModel:
+        typeof raw?.speech?.cloudModel === "string" ? raw.speech.cloudModel.trim().slice(0, 120) : "",
+      injectLoomGlossary: raw?.speech?.injectLoomGlossary !== false,
     },
     onboardingCompleted: Boolean(raw?.onboardingCompleted),
   };

@@ -451,6 +451,7 @@ export interface AppPreferences {
   autoBackup?: AutoBackupConfig;
   budget?: UsageBudgetConfig;
   loomCadence?: LoomAutoCadenceConfig;
+  speech?: import("./SpeechTypes.js").SpeechPreferences;
   onboardingCompleted?: boolean;
 }
 
@@ -467,6 +468,7 @@ export type AppPreferencesPatch = Partial<
     | "autoBackup"
     | "budget"
     | "loomCadence"
+    | "speech"
   >
 > & {
   notifications?: Partial<NotificationSettings>;
@@ -479,6 +481,7 @@ export type AppPreferencesPatch = Partial<
   autoBackup?: Partial<AutoBackupConfig>;
   budget?: Partial<UsageBudgetConfig>;
   loomCadence?: Partial<LoomAutoCadenceConfig>;
+  speech?: Partial<import("./SpeechTypes.js").SpeechPreferences>;
 };
 
 export interface CliTestResult {

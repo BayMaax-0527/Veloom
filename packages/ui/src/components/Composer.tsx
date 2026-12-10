@@ -48,6 +48,8 @@ import {
   ComposerAutocompletePopover,
   ComposerContextBar,
 } from "./ComposerMenus.js";
+import { SpeechInlineOverlays, SpeechMicButton } from "./SpeechVoiceBar.js";
+import { useSpeechRecorder } from "./UseSpeechRecorder.js";
 
 interface ComposerProps {
   variant?: "hero" | "docked";
@@ -93,6 +95,7 @@ interface ComposerProps {
   onSelectThoughtLevel: (level: string) => void;
   onSelectMode?: (modeId: string) => void;
   onOpenEngineSettings?: () => void;
+  onOpenSpeechSettings?: () => void;
   onSend: () => void;
   onQueueSend?: () => void;
   onCancel: () => void;
@@ -142,6 +145,7 @@ export function Composer({
   onSelectThoughtLevel,
   onSelectMode,
   onOpenEngineSettings,
+  onOpenSpeechSettings,
   onSend,
   onQueueSend,
   onCancel,
@@ -177,6 +181,14 @@ export function Composer({
   attachmentsRef.current = attachments;
   const [addOpen, setAddOpen] = useState(false);
   const [refMenuOpen, setRefMenuOpen] = useState(false);
+
+  const speech = useSpeechRecorder({
+    value,
+    onChange,
+    textareaRef,
+    disabled: sending,
+    onNotice: (msg) => floatingToast.info(msg),
+  });
 
   const atTrigger = useMemo(
     () => (popoverDismissed ? null : detectAtTrigger(value, caretPos)),
@@ -456,6 +468,12 @@ export function Composer({
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing) return;
 
+    if (e.key === "Escape" && speech.phase === "recording") {
+      e.preventDefault();
+      void speech.cancel();
+      return;
+    }
+
     if (activePopoverMode) {
       const listLen = activePopoverMode === "at" ? mentionOptions.length : slashOptions.length;
       if (listLen > 0) {
@@ -630,6 +648,8 @@ export function Composer({
           }}
         />
 
+        <SpeechInlineOverlays speech={speech} onOpenSettings={onOpenSpeechSettings} />
+
         {isQuickBar ? (
           <div className="vl-quick-bar-row">
             <ComposerAddMenu
@@ -667,6 +687,7 @@ export function Composer({
 
             <div className="vl-quick-bar-actions">
               {quickOptionsSlot}
+              <SpeechMicButton speech={speech} compact disabled={sending} />
               {isStreaming ? (
                 <button
                   type="button"
@@ -767,6 +788,8 @@ export function Composer({
                   onSelectMode={onSelectMode}
                   onOpenEngineSettings={onOpenEngineSettings}
                 />
+
+                <SpeechMicButton speech={speech} disabled={sending} />
 
                 {isStreaming ? (
                   <>

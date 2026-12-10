@@ -16,11 +16,13 @@ import { SettingsModelsSection } from "./SettingsModelsSection.js";
 import { SettingsNetworkEnvSection } from "./SettingsNetworkEnvSection.js";
 import { SettingsNotificationsSection } from "./SettingsNotificationsSection.js";
 import { SettingsSecuritySection } from "./SettingsSecuritySection.js";
+import { SettingsSpeechSection } from "./SettingsSpeechSection.js";
 
 export type SettingsSection =
   | "general"
   | "engines"
   | "agent"
+  | "speech"
   | "security"
   | "notifications"
   | "network"
@@ -88,6 +90,14 @@ export function SettingsView({
 
         {section === "agent" && (
           <SettingsAgentSection
+            preferences={preferences}
+            onUpdatePreferences={onUpdatePreferences}
+            onNotice={handleNotice}
+          />
+        )}
+
+        {section === "speech" && (
+          <SettingsSpeechSection
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
             onNotice={handleNotice}

@@ -1,0 +1,526 @@
+/* =========================================================
+   Speech-to-Text Input Bar, Official-Source Download Card & Settings Section
+   Restrained V3 Liquid Glass Capsule Aesthetic (Light + Dark)
+   ========================================================= */
+
+@keyframes vl-speech-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes vl-speech-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.84);
+  }
+}
+
+.vl-speech-spin {
+  animation: vl-speech-spin 0.9s linear infinite;
+}
+
+/* ── Mic Trigger Button (Composer & Quick Bar) ── */
+.vl-speech-mic-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0.5px solid transparent;
+  background: transparent;
+  color: var(--vl-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.vl-speech-mic-btn.is-compact {
+  width: 28px;
+  height: 28px;
+}
+
+.vl-speech-mic-btn.has-label {
+  width: auto;
+  height: 30px;
+  padding: 0 11px;
+  border: 0.5px solid var(--vl-modal-stroke);
+  background: var(--vl-modal-control);
+  box-shadow: var(--vl-capsule-shadow);
+  color: var(--vl-ink-2);
+  font-size: 12px;
+  font-weight: 450;
+}
+
+.vl-speech-mic-btn:hover:not(:disabled) {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+.vl-speech-mic-btn.has-label:hover:not(:disabled) {
+  background: var(--vl-modal-control);
+  border-color: var(--vl-border-strong);
+  box-shadow: var(--vl-capsule-shadow-hover);
+  color: var(--vl-ink);
+}
+
+.vl-speech-mic-btn.is-recording {
+  background: var(--vl-danger-soft);
+  border-color: color-mix(in srgb, var(--vl-danger) 35%, transparent);
+  color: var(--vl-danger);
+}
+
+.vl-speech-mic-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ── Inline Overlays Stack inside Composer / QuickCapture ── */
+.vl-speech-overlay-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.vl-speech-overlay-stack.is-compact {
+  margin: 0 18px 10px;
+}
+
+/* ── Live 60fps Waveform Strip ── */
+.vl-speech-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 5px 8px 5px 12px;
+  border-radius: 12px;
+  border: 0.5px solid var(--vl-modal-stroke);
+  background: var(--vl-modal-group);
+  color: var(--vl-ink);
+}
+
+.vl-speech-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--vl-danger);
+  flex-shrink: 0;
+  animation: vl-speech-pulse 1.35s ease-in-out infinite;
+}
+
+.vl-speech-live-dot.is-finalizing {
+  background: var(--vl-accent-blue);
+  animation: none;
+}
+
+.vl-speech-wave {
+  flex-shrink: 0;
+  display: block;
+}
+
+.vl-speech-wave-bar {
+  fill: var(--vl-ink);
+  opacity: 0.82;
+}
+
+.vl-speech-strip-icon {
+  color: var(--vl-muted);
+  flex-shrink: 0;
+}
+
+.vl-speech-timer {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--vl-ink);
+  flex-shrink: 0;
+}
+
+.vl-speech-strip-label {
+  font-size: 12px;
+  color: var(--vl-muted);
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-speech-strip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.vl-speech-strip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0.5px solid var(--vl-modal-stroke);
+  background: var(--vl-modal-control);
+  color: var(--vl-ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.vl-speech-strip-btn:hover:not(:disabled) {
+  color: var(--vl-ink);
+  background: var(--vl-modal-row-active);
+}
+
+.vl-speech-strip-btn.is-done {
+  border-color: transparent;
+  background: var(--vl-ink);
+  color: var(--vl-bg);
+}
+
+.vl-speech-strip-btn.is-done:hover:not(:disabled) {
+  background: var(--vl-ink);
+  color: var(--vl-bg);
+  opacity: 0.88;
+}
+
+.vl-speech-strip-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ── On-Demand Official Source Download Card ── */
+.vl-speech-install-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: 13px;
+  border: 0.5px solid var(--vl-modal-stroke);
+  background: var(--vl-modal-group);
+  color: var(--vl-ink);
+}
+
+.vl-speech-install-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vl-speech-install-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vl-speech-install-shield {
+  color: var(--vl-ink-2);
+  flex-shrink: 0;
+}
+
+.vl-speech-install-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--vl-ink);
+}
+
+.vl-speech-install-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--vl-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.vl-speech-install-close:hover {
+  background: var(--vl-modal-row-active);
+  color: var(--vl-ink);
+}
+
+.vl-speech-install-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--vl-muted);
+}
+
+.vl-speech-install-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vl-speech-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-modal-control);
+  box-shadow: var(--vl-capsule-shadow);
+  color: var(--vl-ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: box-shadow 120ms ease, opacity 120ms ease;
+}
+
+.vl-speech-pill-btn:hover:not(:disabled) {
+  box-shadow: var(--vl-capsule-shadow-hover);
+}
+
+.vl-speech-pill-btn.is-primary {
+  border-color: transparent;
+  background: var(--vl-ink);
+  color: var(--vl-bg);
+}
+
+.vl-speech-pill-btn.is-primary:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.vl-speech-pill-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.vl-speech-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vl-muted);
+  font-size: 12px;
+  cursor: pointer;
+  margin-left: auto;
+}
+
+.vl-speech-link-btn:hover {
+  background: var(--vl-modal-row-active);
+  color: var(--vl-ink);
+}
+
+.vl-speech-progress-block {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.vl-speech-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.vl-speech-progress-item {
+  color: var(--vl-ink);
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-speech-progress-nums {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--vl-muted);
+  flex-shrink: 0;
+}
+
+.vl-speech-progress-track {
+  height: 5px;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--vl-modal-row-active);
+  overflow: hidden;
+}
+
+.vl-speech-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--vl-ink);
+  transition: width 180ms ease;
+}
+
+.vl-speech-source-note {
+  font-size: 11.5px;
+  color: var(--vl-muted);
+  margin-right: auto;
+}
+
+.vl-speech-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px 7px 12px;
+  border-radius: 10px;
+  background: var(--vl-danger-soft);
+  color: var(--vl-danger);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* ── Settings Speech Section Extras ── */
+.vl-speech-manifest-list {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 18px 12px;
+  gap: 0;
+}
+
+.vl-speech-manifest-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 0.5px solid var(--vl-modal-hair);
+}
+
+.vl-speech-manifest-item:last-child {
+  border-bottom: 0;
+}
+
+.vl-speech-manifest-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.vl-speech-manifest-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--vl-ink);
+}
+
+.vl-speech-manifest-url {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--vl-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-speech-manifest-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.vl-speech-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 0.5px solid var(--vl-modal-stroke);
+  background: var(--vl-modal-control);
+  color: var(--vl-ink-2);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.vl-speech-badge.is-ready {
+  border-color: transparent;
+  background: var(--vl-modal-green-ring);
+  color: #15803d;
+  font-family: inherit;
+  font-weight: 500;
+}
+
+[data-theme="dark"] .vl-speech-badge.is-ready {
+  color: #4ade80;
+}
+
+.vl-speech-mic-meter-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.vl-speech-mic-meter-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--vl-modal-row-active);
+  overflow: hidden;
+}
+
+.vl-speech-mic-meter-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: #16a34a;
+  transition: width 60ms linear;
+}
+
+[data-theme="dark"] .vl-speech-mic-meter-fill {
+  background: #4ade80;
+}
+
+.vl-speech-input-pill {
+  height: 33px;
+  min-width: 220px;
+  width: 220px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-modal-control);
+  box-shadow: var(--vl-capsule-shadow);
+  color: var(--vl-ink);
+  font-size: 12.5px;
+  font-family: var(--mono);
+}
+
+.vl-speech-input-pill:focus {
+  outline: none;
+  border-color: var(--vl-border-l4);
+  box-shadow: var(--vl-capsule-shadow-hover);
+}

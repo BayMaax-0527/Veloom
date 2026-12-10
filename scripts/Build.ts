@@ -41,6 +41,15 @@ await Promise.all([
     external: ["@modelcontextprotocol/sdk", "zod"],
     sourcemap: true,
   }),
+  build({
+    entryPoints: [join(root, "apps/desktop/src/SpeechWorkerProcess.ts")],
+    outfile: join(root, "dist/desktop/speech-worker.cjs"),
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node24",
+    sourcemap: true,
+  }),
 ]);
 
-console.log("Built Veloom backend bundles (main.js, preload.cjs, workspace-mcp/server.js)");
+console.log("Built Veloom backend bundles (main.js, preload.cjs, speech-worker.cjs, workspace-mcp/server.js)");

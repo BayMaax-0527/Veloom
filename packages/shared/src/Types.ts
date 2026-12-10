@@ -26,3 +26,4 @@ export type {
   QuickInboxWindowContext,
 } from "./QuickInboxTypes.js";
 export * from "./OfficeConnectorTypes.js";
+export * from "./SpeechTypes.js";

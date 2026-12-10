@@ -1,0 +1,635 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type {
+  SpeechDownloadSource,
+  SpeechInstallProgress,
+  SpeechRuntimeStatus,
+  SpeechSessionEvent,
+} from "../../../shared/src/Types.js";
+
+export type SpeechRecorderPhase = "idle" | "starting" | "recording" | "finalizing";
+
+export const SPEECH_WAVE_BAR_COUNT = 16;
+const TARGET_SAMPLE_RATE = 16000;
+const CHUNK_SAMPLES = 4000; // 250ms @ 16kHz
+
+function downsampleToInt16(input: Float32Array, inputRate: number): Int16Array {
+  if (input.length === 0) return new Int16Array(0);
+  if (inputRate === TARGET_SAMPLE_RATE) {
+    const out = new Int16Array(input.length);
+    for (let i = 0; i < input.length; i += 1) {
+      const clamped = Math.max(-1, Math.min(1, input[i]!));
+      out[i] = clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff);
+    }
+    return out;
+  }
+  const ratio = inputRate / TARGET_SAMPLE_RATE;
+  const outLength = Math.max(1, Math.floor(input.length / ratio));
+  const out = new Int16Array(outLength);
+  for (let i = 0; i < outLength; i += 1) {
+    const srcPos = i * ratio;
+    const idx = Math.floor(srcPos);
+    const frac = srcPos - idx;
+    const s0 = input[idx] ?? 0;
+    const s1 = input[Math.min(idx + 1, input.length - 1)] ?? s0;
+    const sample = s0 + (s1 - s0) * frac;
+    const clamped = Math.max(-1, Math.min(1, sample));
+    out[i] = clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff);
+  }
+  return out;
+}
+
+function int16ToBase64(samples: Int16Array): string {
+  const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
+  let binary = "";
+  const stride = 0x4000;
+  for (let i = 0; i < bytes.length; i += stride) {
+    const slice = bytes.subarray(i, Math.min(i + stride, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+function joinSpeechSegments(parts: readonly string[]): string {
+  let out = "";
+  for (const raw of parts) {
+    const piece = raw.trim();
+    if (!piece) continue;
+    if (!out) {
+      out = piece;
+      continue;
+    }
+    const needsSpace = /[A-Za-z0-9]$/.test(out) && /^[A-Za-z0-9]/.test(piece);
+    out += needsSpace ? ` ${piece}` : piece;
+  }
+  return out;
+}
+
+function spliceTranscript(prefix: string, transcript: string, suffix: string): { text: string; caret: number } {
+  const clean = transcript.trim();
+  if (!clean) {
+    return { text: `${prefix}${suffix}`, caret: prefix.length };
+  }
+  const leftGap = prefix.length > 0 && /[A-Za-z0-9]$/.test(prefix) && /^[A-Za-z0-9]/.test(clean) ? " " : "";
+  const rightGap = suffix.length > 0 && /[A-Za-z0-9]$/.test(clean) && /^[A-Za-z0-9]/.test(suffix) ? " " : "";
+  const head = `${prefix}${leftGap}${clean}`;
+  return { text: `${head}${rightGap}${suffix}`, caret: head.length };
+}
+
+interface DraftAnchor {
+  prefix: string;
+  suffix: string;
+  lastApplied: string;
+  userDetached: boolean;
+}
+
+export interface UseSpeechRecorderOptions {
+  value: string;
+  onChange: (next: string) => void;
+  textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
+  disabled?: boolean;
+  onBeforeApplyText?: () => void;
+  onNotice?: (message: string) => void;
+  onError?: (message: string) => void;
+}
+
+export interface SpeechRecorderController {
+  available: boolean;
+  phase: SpeechRecorderPhase;
+  active: boolean;
+  elapsedSec: number;
+  statusMessage: string | null;
+  error: string | null;
+  status: SpeechRuntimeStatus | null;
+  installProgress: SpeechInstallProgress | null;
+  needsInstallPrompt: boolean;
+  installing: boolean;
+  barRefs: React.MutableRefObject<Array<SVGRectElement | null>>;
+  clearError: () => void;
+  dismissInstallPrompt: () => void;
+  refreshStatus: () => Promise<SpeechRuntimeStatus | null>;
+  toggle: () => Promise<void>;
+  start: () => Promise<void>;
+  stop: () => Promise<void>;
+  cancel: () => Promise<void>;
+  installNow: (source?: SpeechDownloadSource) => Promise<void>;
+  cancelInstall: () => void;
+  switchToCloudAndStart: () => Promise<void>;
+}
+
+export function useSpeechRecorder({
+  value,
+  onChange,
+  textareaRef,
+  disabled = false,
+  onBeforeApplyText,
+  onNotice,
+  onError,
+}: UseSpeechRecorderOptions): SpeechRecorderController {
+  const available = typeof window !== "undefined" && typeof window.veloom?.speech?.startSession === "function";
+
+  const [phase, setPhase] = useState<SpeechRecorderPhase>("idle");
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<SpeechRuntimeStatus | null>(null);
+  const [installProgress, setInstallProgress] = useState<SpeechInstallProgress | null>(null);
+  const [needsInstallPrompt, setNeedsInstallPrompt] = useState(false);
+
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const onBeforeApplyRef = useRef(onBeforeApplyText);
+  onBeforeApplyRef.current = onBeforeApplyText;
+  const onNoticeRef = useRef(onNotice);
+  onNoticeRef.current = onNotice;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+
+  const phaseRef = useRef<SpeechRecorderPhase>("idle");
+  const sessionIdRef = useRef<string | null>(null);
+  const anchorRef = useRef<DraftAnchor | null>(null);
+  const segmentsRef = useRef<string[]>([]);
+  const partialRef = useRef("");
+  const barRefs = useRef<Array<SVGRectElement | null>>(Array(SPEECH_WAVE_BAR_COUNT).fill(null));
+
+  const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const pcmQueueRef = useRef<number[]>([]);
+
+  const setPhaseSafe = useCallback((next: SpeechRecorderPhase) => {
+    phaseRef.current = next;
+    setPhase(next);
+  }, []);
+
+  const reportError = useCallback((message: string) => {
+    setError(message);
+    onErrorRef.current?.(message);
+  }, []);
+
+  const refreshStatus = useCallback(async (): Promise<SpeechRuntimeStatus | null> => {
+    if (!available) return null;
+    try {
+      const next = await window.veloom.speech.getStatus();
+      setStatus(next);
+      if (next.progress && (next.state === "downloading" || next.state === "extracting" || next.state === "verifying")) {
+        setInstallProgress(next.progress);
+      } else if (next.state === "ready" || next.state === "not_installed") {
+        setInstallProgress(null);
+      }
+      return next;
+    } catch {
+      return null;
+    }
+  }, [available]);
+
+  const flushPcmBuffer = useCallback((sessionId: string, forceAll = false) => {
+    const queue = pcmQueueRef.current;
+    while (queue.length >= CHUNK_SAMPLES || (forceAll && queue.length > 0)) {
+      const take = forceAll && queue.length < CHUNK_SAMPLES ? queue.length : CHUNK_SAMPLES;
+      const chunk = new Int16Array(queue.splice(0, take));
+      const b64 = int16ToBase64(chunk);
+      void window.veloom.speech.pushAudioChunk(sessionId, b64);
+    }
+  }, []);
+
+  const teardownAudio = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (processorRef.current) {
+      processorRef.current.onaudioprocess = null;
+      try {
+        processorRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      processorRef.current = null;
+    }
+    if (analyserRef.current) {
+      try {
+        analyserRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      analyserRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      const ctx = audioCtxRef.current;
+      audioCtxRef.current = null;
+      void ctx.close().catch(() => {});
+    }
+    if (streamRef.current) {
+      for (const track of streamRef.current.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          // ignore
+        }
+      }
+      streamRef.current = null;
+    }
+    pcmQueueRef.current = [];
+  }, []);
+
+  const applyTranscript = useCallback(
+    (transcript: string, isFinal: boolean) => {
+      const anchor = anchorRef.current;
+      if (!anchor) return;
+      if (!anchor.userDetached && valueRef.current !== anchor.lastApplied) {
+        anchor.userDetached = true;
+      }
+      if (anchor.userDetached) {
+        if (!isFinal || !transcript.trim()) return;
+        const { text, caret } = spliceTranscript(valueRef.current, transcript, "");
+        onBeforeApplyRef.current?.();
+        onChangeRef.current(text);
+        requestAnimationFrame(() => {
+          textareaRef?.current?.setSelectionRange(caret, caret);
+        });
+        return;
+      }
+      const { text, caret } = spliceTranscript(anchor.prefix, transcript, anchor.suffix);
+      if (text === anchor.lastApplied) return;
+      anchor.lastApplied = text;
+      onBeforeApplyRef.current?.();
+      onChangeRef.current(text);
+      requestAnimationFrame(() => {
+        const el = textareaRef?.current;
+        if (el && document.activeElement === el) {
+          el.setSelectionRange(caret, caret);
+        }
+      });
+    },
+    [textareaRef]
+  );
+
+  // Subscribe to session recognition events and install progress
+  useEffect(() => {
+    if (!available) return;
+    const offEvent = window.veloom.speech.onSessionEvent((evt: SpeechSessionEvent) => {
+      if (!sessionIdRef.current || evt.sessionId !== sessionIdRef.current) return;
+      if (evt.type === "segment") {
+        segmentsRef.current.push(evt.text);
+        partialRef.current = "";
+        applyTranscript(joinSpeechSegments(segmentsRef.current), false);
+      } else if (evt.type === "partial") {
+        partialRef.current = evt.text;
+        applyTranscript(joinSpeechSegments([...segmentsRef.current, evt.text]), false);
+      } else if (evt.type === "status") {
+        setStatusMessage(evt.message);
+      } else if (evt.type === "error") {
+        reportError(evt.error);
+      }
+    });
+
+    const offProgress = window.veloom.speech.onInstallProgress((progress: SpeechInstallProgress) => {
+      setInstallProgress(progress);
+      if (progress.state === "ready") {
+        setNeedsInstallPrompt(false);
+        void refreshStatus();
+      } else if (progress.state === "error" || progress.state === "not_installed") {
+        void refreshStatus();
+      }
+    });
+
+    return () => {
+      offEvent();
+      offProgress();
+    };
+  }, [available, applyTranscript, refreshStatus, reportError]);
+
+  // Clean teardown on unmount
+  useEffect(() => {
+    return () => {
+      teardownAudio();
+      const sid = sessionIdRef.current;
+      if (sid && typeof window.veloom?.speech?.cancelSession === "function") {
+        sessionIdRef.current = null;
+        void window.veloom.speech.cancelSession(sid).catch(() => {});
+      }
+    };
+  }, [teardownAudio]);
+
+  const startWaveformLoop = useCallback((analyser: AnalyserNode) => {
+    const timeData = new Uint8Array(analyser.fftSize);
+    const barCount = SPEECH_WAVE_BAR_COUNT;
+    const heights = new Float32Array(barCount).fill(4);
+    let tick = 0;
+
+    const frame = () => {
+      if (!analyserRef.current) return;
+      analyser.getByteTimeDomainData(timeData);
+      let sumSq = 0;
+      for (let i = 0; i < timeData.length; i += 1) {
+        const centered = (timeData[i]! - 128) / 128;
+        sumSq += centered * centered;
+      }
+      const rms = Math.sqrt(sumSq / timeData.length);
+      const energy = Math.min(1, rms * 5.2);
+      tick += 0.16;
+
+      for (let i = 0; i < barCount; i += 1) {
+        const centerDist = Math.abs(i - (barCount - 1) / 2) / ((barCount - 1) / 2);
+        const envelope = 1 - centerDist * 0.55;
+        const ripple = 0.55 + 0.45 * Math.sin(tick + i * 0.72);
+        const target = Math.max(3, Math.min(20, 3 + energy * 17 * envelope * ripple));
+        heights[i] = heights[i]! * 0.64 + target * 0.36;
+        const rect = barRefs.current[i];
+        if (rect) {
+          const h = heights[i]!;
+          rect.setAttribute("height", h.toFixed(1));
+          rect.setAttribute("y", ((22 - h) / 2).toFixed(1));
+        }
+      }
+      rafRef.current = window.requestAnimationFrame(frame);
+    };
+    rafRef.current = window.requestAnimationFrame(frame);
+  }, []);
+
+  const openMicrophone = useCallback(async (deviceId: string | null): Promise<MediaStream> => {
+    const baseAudio: MediaTrackConstraints = {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    };
+    if (deviceId) {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          audio: { ...baseAudio, deviceId: { ideal: deviceId } },
+          video: false,
+        });
+      } catch {
+        // Fallback cleanly to default system microphone
+      }
+    }
+    return navigator.mediaDevices.getUserMedia({ audio: baseAudio, video: false });
+  }, []);
+
+  const start = useCallback(async () => {
+    if (!available || disabled || phaseRef.current !== "idle") return;
+    setError(null);
+    setStatusMessage(null);
+    setPhaseSafe("starting");
+
+    try {
+      const currentStatus = await refreshStatus();
+      if (
+        currentStatus &&
+        currentStatus.preferences.engine === "local_sensevoice" &&
+        currentStatus.state !== "ready"
+      ) {
+        setNeedsInstallPrompt(true);
+        setPhaseSafe("idle");
+        return;
+      }
+
+      const perm = await window.veloom.speech.checkMicPermission(true);
+      if (!perm.granted) {
+        setPhaseSafe("idle");
+        reportError("未获得麦克风权限，请在系统设置「隐私与安全性 → 麦克风」中允许 Veloom。");
+        return;
+      }
+
+      const res = await window.veloom.speech.startSession();
+      if (!res.ok || !res.sessionId) {
+        setPhaseSafe("idle");
+        if (res.needsInstall) {
+          setNeedsInstallPrompt(true);
+          void refreshStatus();
+          return;
+        }
+        reportError(res.error || "启动语音识别失败");
+        return;
+      }
+
+      const sessionId = res.sessionId;
+      let stream: MediaStream;
+      try {
+        stream = await openMicrophone(currentStatus?.preferences.inputDeviceId ?? null);
+      } catch (err) {
+        await window.veloom.speech.cancelSession(sessionId).catch(() => {});
+        setPhaseSafe("idle");
+        const name = err instanceof DOMException ? err.name : "";
+        if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+          reportError("未获得麦克风访问权限，请检查系统隐私设置。");
+        } else if (name === "NotFoundError") {
+          reportError("未检测到可用的麦克风设备。");
+        } else {
+          reportError(err instanceof Error ? err.message : "无法打开麦克风");
+        }
+        return;
+      }
+
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const audioCtx = new AudioCtx();
+      if (audioCtx.state === "suspended") {
+        await audioCtx.resume().catch(() => {});
+      }
+
+      const source = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.72;
+
+      const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+      const silentGain = audioCtx.createGain();
+      silentGain.gain.value = 0;
+
+      source.connect(analyser);
+      analyser.connect(processor);
+      processor.connect(silentGain);
+      silentGain.connect(audioCtx.destination);
+
+      streamRef.current = stream;
+      audioCtxRef.current = audioCtx;
+      analyserRef.current = analyser;
+      processorRef.current = processor;
+      pcmQueueRef.current = [];
+      sessionIdRef.current = sessionId;
+      segmentsRef.current = [];
+      partialRef.current = "";
+
+      const el = textareaRef?.current;
+      const currentVal = valueRef.current;
+      const startPos = el && document.activeElement === el ? (el.selectionStart ?? currentVal.length) : currentVal.length;
+      const endPos = el && document.activeElement === el ? (el.selectionEnd ?? startPos) : startPos;
+      anchorRef.current = {
+        prefix: currentVal.slice(0, startPos),
+        suffix: currentVal.slice(endPos),
+        lastApplied: currentVal,
+        userDetached: false,
+      };
+
+      processor.onaudioprocess = (event: AudioProcessingEvent) => {
+        if (phaseRef.current !== "recording" || sessionIdRef.current !== sessionId) return;
+        const input = event.inputBuffer.getChannelData(0);
+        const pcm16 = downsampleToInt16(input, audioCtx.sampleRate);
+        const q = pcmQueueRef.current;
+        for (let i = 0; i < pcm16.length; i += 1) {
+          q.push(pcm16[i]!);
+        }
+        if (q.length >= CHUNK_SAMPLES) {
+          flushPcmBuffer(sessionId, false);
+        }
+      };
+
+      setNeedsInstallPrompt(false);
+      setElapsedSec(0);
+      setStatusMessage(res.engine === "cloud_api" ? "云端录音中…" : "离线实时转写中…");
+      setPhaseSafe("recording");
+      startWaveformLoop(analyser);
+
+      const startedAt = Date.now();
+      timerRef.current = window.setInterval(() => {
+        setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+      }, 250);
+    } catch (err) {
+      teardownAudio();
+      sessionIdRef.current = null;
+      setPhaseSafe("idle");
+      reportError(err instanceof Error ? err.message : "启动语音输入失败");
+    }
+  }, [
+    available,
+    disabled,
+    flushPcmBuffer,
+    openMicrophone,
+    refreshStatus,
+    reportError,
+    setPhaseSafe,
+    startWaveformLoop,
+    teardownAudio,
+    textareaRef,
+  ]);
+
+  const stop = useCallback(async () => {
+    const sessionId = sessionIdRef.current;
+    if (!sessionId || phaseRef.current !== "recording") return;
+    setPhaseSafe("finalizing");
+    setStatusMessage("正在整理转写结果…");
+    flushPcmBuffer(sessionId, true);
+    teardownAudio();
+
+    try {
+      const res = await window.veloom.speech.stopSession(sessionId);
+      if (res.text) {
+        applyTranscript(res.text, true);
+      } else if (!res.ok && res.error) {
+        reportError(res.error);
+      }
+    } catch (err) {
+      reportError(err instanceof Error ? err.message : "语音转写失败");
+    } finally {
+      sessionIdRef.current = null;
+      anchorRef.current = null;
+      segmentsRef.current = [];
+      partialRef.current = "";
+      setStatusMessage(null);
+      setPhaseSafe("idle");
+      requestAnimationFrame(() => textareaRef?.current?.focus());
+    }
+  }, [applyTranscript, flushPcmBuffer, reportError, setPhaseSafe, teardownAudio, textareaRef]);
+
+  const cancel = useCallback(async () => {
+    const sessionId = sessionIdRef.current;
+    const anchor = anchorRef.current;
+    sessionIdRef.current = null;
+    anchorRef.current = null;
+    segmentsRef.current = [];
+    partialRef.current = "";
+    teardownAudio();
+    setStatusMessage(null);
+    setPhaseSafe("idle");
+
+    if (anchor && !anchor.userDetached && valueRef.current === anchor.lastApplied) {
+      const restored = `${anchor.prefix}${anchor.suffix}`;
+      if (restored !== valueRef.current) {
+        onBeforeApplyRef.current?.();
+        onChangeRef.current(restored);
+      }
+    }
+    if (sessionId && available) {
+      await window.veloom.speech.cancelSession(sessionId).catch(() => {});
+    }
+    requestAnimationFrame(() => textareaRef?.current?.focus());
+  }, [available, setPhaseSafe, teardownAudio, textareaRef]);
+
+  const toggle = useCallback(async () => {
+    if (phaseRef.current === "recording") {
+      await stop();
+    } else if (phaseRef.current === "idle") {
+      await start();
+    }
+  }, [start, stop]);
+
+  const installNow = useCallback(
+    async (source?: SpeechDownloadSource) => {
+      if (!available) return;
+      setError(null);
+      const res = await window.veloom.speech.install(source);
+      if (res.status) setStatus(res.status);
+      if (res.ok) {
+        setNeedsInstallPrompt(false);
+        setInstallProgress(null);
+        onNoticeRef.current?.("离线语音包已从官方源下载并校验完成，点击麦克风即可开始说话");
+      } else if (!res.canceled && res.error) {
+        reportError(res.error);
+      }
+    },
+    [available, reportError]
+  );
+
+  const cancelInstall = useCallback(() => {
+    if (!available) return;
+    void window.veloom.speech.cancelInstall();
+  }, [available]);
+
+  const switchToCloudAndStart = useCallback(async () => {
+    if (!available) return;
+    setNeedsInstallPrompt(false);
+    setError(null);
+    await window.veloom.settings.setPreferences({ speech: { engine: "cloud_api" } });
+    await refreshStatus();
+    await start();
+  }, [available, refreshStatus, start]);
+
+  const installing =
+    installProgress?.state === "downloading" ||
+    installProgress?.state === "extracting" ||
+    installProgress?.state === "verifying";
+
+  return {
+    available,
+    phase,
+    active: phase !== "idle",
+    elapsedSec,
+    statusMessage,
+    error,
+    status,
+    installProgress,
+    needsInstallPrompt,
+    installing,
+    barRefs,
+    clearError: () => setError(null),
+    dismissInstallPrompt: () => setNeedsInstallPrompt(false),
+    refreshStatus,
+    toggle,
+    start,
+    stop,
+    cancel,
+    installNow,
+    cancelInstall,
+    switchToCloudAndStart,
+  };
+}

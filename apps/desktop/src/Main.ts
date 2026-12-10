@@ -47,6 +47,7 @@ import {
 } from "./QuickCaptureWindow.js";
 import { QuickInboxDistiller } from "./QuickInboxDistiller.js";
 import { TaskScheduler } from "./Scheduler.js";
+import { createSpeechService, registerSpeechIpc } from "./SpeechIpc.js";
 
 registerVeloomMediaSchemePrivileges();
 
@@ -57,6 +58,7 @@ let stopBackgroundLoops: (() => void) | undefined;
 installMainProcessCrashGuards(rt);
 rt.postChatDistiller = createPostChatDistiller(rt);
 rt.quickInboxDistiller = new QuickInboxDistiller(rt);
+rt.speechService = createSpeechService(rt);
 
 function registerIpcHandlers(): void {
   registerCoreIpc(rt);
@@ -65,6 +67,7 @@ function registerIpcHandlers(): void {
   registerPluginsIpc(rt);
   registerLoomSchedulesIpc(rt);
   registerSettingsSystemIpc(rt);
+  registerSpeechIpc(rt);
 }
 
 const primaryInstance = app.requestSingleInstanceLock();
@@ -227,6 +230,7 @@ async function shutDown(): Promise<void> {
     stopBackgroundLoops?.();
     unregisterGlobalShortcuts();
     destroyQuickCaptureWindow(rt);
+    rt.speechService?.dispose();
     rt.pluginAuthManager?.dispose();
     rt.cliAgentInstaller.disposeAll();
     rt.terminalManager.disposeAll();

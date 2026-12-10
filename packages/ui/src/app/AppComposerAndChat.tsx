@@ -125,6 +125,10 @@ export function renderAppComposer(
         setSettingsSection("engines");
         setSettingsOpen(true);
       }}
+      onOpenSpeechSettings={() => {
+        setSettingsSection("speech");
+        setSettingsOpen(true);
+      }}
       onSend={() => void actions.handleSend(inline)}
       onQueueSend={!inline ? chatMemory.enqueueFollowUp : undefined}
       onCancel={() => activeSessionId && void window.veloom.chat.cancel(activeSessionId)}

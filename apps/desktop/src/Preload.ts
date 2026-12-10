@@ -520,6 +520,34 @@ const api: VeloomApi = {
       return () => ipcRenderer.off("veloom:quickInbox:context", wrapped);
     },
   },
+  speech: {
+    getStatus: () => ipcRenderer.invoke("veloom:speech:getStatus"),
+    install: (source) => ipcRenderer.invoke("veloom:speech:install", source),
+    cancelInstall: () => ipcRenderer.invoke("veloom:speech:cancelInstall"),
+    uninstall: () => ipcRenderer.invoke("veloom:speech:uninstall"),
+    checkMicPermission: (request = false) => ipcRenderer.invoke("veloom:speech:checkMicPermission", request),
+    startSession: (input) => ipcRenderer.invoke("veloom:speech:startSession", input),
+    pushAudioChunk: (sessionId, pcm16Base64) =>
+      ipcRenderer.invoke("veloom:speech:pushAudioChunk", sessionId, pcm16Base64),
+    stopSession: (sessionId) => ipcRenderer.invoke("veloom:speech:stopSession", sessionId),
+    cancelSession: (sessionId) => ipcRenderer.invoke("veloom:speech:cancelSession", sessionId),
+    onInstallProgress: (listener) => {
+      const wrapped = (
+        _event: Electron.IpcRendererEvent,
+        progress: import("../../../packages/shared/src/Types.js").SpeechInstallProgress
+      ) => listener(progress);
+      ipcRenderer.on("veloom:speech:installProgress", wrapped);
+      return () => ipcRenderer.off("veloom:speech:installProgress", wrapped);
+    },
+    onSessionEvent: (listener) => {
+      const wrapped = (
+        _event: Electron.IpcRendererEvent,
+        event: import("../../../packages/shared/src/Types.js").SpeechSessionEvent
+      ) => listener(event);
+      ipcRenderer.on("veloom:speech:event", wrapped);
+      return () => ipcRenderer.off("veloom:speech:event", wrapped);
+    },
+  },
 };
 
 contextBridge.exposeInMainWorld("veloom", api);
