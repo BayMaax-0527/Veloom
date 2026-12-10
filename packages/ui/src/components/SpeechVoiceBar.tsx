@@ -1,5 +1,5 @@
 import React from "react";
-import { Check, Cloud, Download, Loader2, Mic, Settings2, ShieldCheck, X } from "lucide-react";
+import { ArrowRight, Check, Loader2, Mic, X } from "lucide-react";
 import {
   SPEECH_WAVE_BAR_COUNT,
   type SpeechRecorderController,
@@ -74,11 +74,20 @@ export function SpeechInlineOverlays({
   onOpenSettings,
 }: SpeechInlineOverlaysProps) {
   const showRecordingBar = speech.phase === "recording" || speech.phase === "finalizing";
-  const showInstallCard = speech.needsInstallPrompt || speech.installing;
+  const showSetupNotice = speech.needsInstallPrompt || speech.installing;
 
-  if (!showRecordingBar && !showInstallCard && !speech.error) {
+  if (!showRecordingBar && !showSetupNotice && !speech.error) {
     return null;
   }
+
+  const handleOpenSettings = () => {
+    speech.dismissInstallPrompt();
+    if (onOpenSettings) {
+      onOpenSettings();
+    } else if (typeof window.veloom?.speech?.openSettings === "function") {
+      void window.veloom.speech.openSettings();
+    }
+  };
 
   return (
     <div className={`vl-speech-overlay-stack${compact ? " is-compact" : ""}`}>
@@ -143,99 +152,35 @@ export function SpeechInlineOverlays({
         </div>
       )}
 
-      {showInstallCard && (
-        <div className="vl-speech-install-card" role="region" aria-label="下载官方离线语音包">
-          <div className="vl-speech-install-head">
-            <div className="vl-speech-install-title-wrap">
-              <ShieldCheck size={14} className="vl-speech-install-shield" />
-              <span className="vl-speech-install-title">
-                {speech.installing ? "正在从官方源下载离线语音包" : "按需下载官方离线语音包"}
-              </span>
-            </div>
-            {!speech.installing && (
-              <button
-                type="button"
-                className="vl-speech-install-close"
-                aria-label="关闭提示"
-                onClick={speech.dismissInstallPrompt}
-              >
-                <X size={13} />
-              </button>
-            )}
-          </div>
-
-          {speech.installing && speech.installProgress ? (
-            <div className="vl-speech-progress-block">
-              <div className="vl-speech-progress-meta">
-                <span className="vl-speech-progress-item">{speech.installProgress.currentItem}</span>
-                <span className="vl-speech-progress-nums">
-                  {speech.installProgress.percent}%
-                  {speech.installProgress.totalBytes > 0 &&
-                    ` · ${formatSpeechBytes(speech.installProgress.downloadedBytes)} / ${formatSpeechBytes(speech.installProgress.totalBytes)}`}
-                  {speech.installProgress.speedBytesPerSec > 0 &&
-                    ` · ${formatSpeechBytes(speech.installProgress.speedBytesPerSec)}/s`}
-                </span>
-              </div>
-              <div className="vl-speech-progress-track">
-                <div
-                  className="vl-speech-progress-fill"
-                  style={{ width: `${Math.max(3, Math.min(100, speech.installProgress.percent))}%` }}
-                />
-              </div>
-              <div className="vl-speech-install-actions">
-                {speech.installProgress.sourceLabel && (
-                  <span className="vl-speech-source-note">{speech.installProgress.sourceLabel}</span>
-                )}
-                <button
-                  type="button"
-                  className="vl-speech-pill-btn"
-                  onClick={speech.cancelInstall}
-                >
-                  取消下载
-                </button>
-              </div>
-            </div>
+      {showSetupNotice && (
+        <div className="vl-speech-notice-bar" role="status">
+          {speech.installing ? (
+            <Loader2 size={13} className="vl-speech-spin vl-speech-notice-icon" />
           ) : (
-            <>
-              <p className="vl-speech-install-desc">
-                Veloom 不随安装包内置模型。点击后将从官方 npm 与 HuggingFace 源按需拉取 SenseVoiceSmall + Silero VAD
-                （约 {formatSpeechBytes(speech.status?.expectedTotalBytes ?? 255 * 1024 * 1024)}），自动执行 SHA 完整性校验，之后可完全离线使用。
-              </p>
-              <div className="vl-speech-install-actions">
-                <button
-                  type="button"
-                  className="vl-speech-pill-btn is-primary"
-                  disabled={speech.status?.platformSupported === false}
-                  onClick={() => void speech.installNow()}
-                >
-                  <Download size={13} />
-                  <span>从官方源下载并启用</span>
-                </button>
-                {(speech.status?.cloudProfiles.length ?? 0) > 0 && (
-                  <button
-                    type="button"
-                    className="vl-speech-pill-btn"
-                    onClick={() => void speech.switchToCloudAndStart()}
-                  >
-                    <Cloud size={13} />
-                    <span>改用云端转写</span>
-                  </button>
-                )}
-                {onOpenSettings && (
-                  <button
-                    type="button"
-                    className="vl-speech-link-btn"
-                    onClick={() => {
-                      speech.dismissInstallPrompt();
-                      onOpenSettings();
-                    }}
-                  >
-                    <Settings2 size={12} />
-                    <span>语音设置</span>
-                  </button>
-                )}
-              </div>
-            </>
+            <Mic size={13} className="vl-speech-notice-icon" />
+          )}
+          <span className="vl-speech-notice-text">
+            {speech.installing && speech.installProgress
+              ? `离线语音包下载中（${speech.installProgress.percent}%）`
+              : "语音输入尚未就绪，前往设置开启本地离线包或云端转写"}
+          </span>
+          <button
+            type="button"
+            className="vl-speech-notice-link"
+            onClick={handleOpenSettings}
+          >
+            <span>{speech.installing ? "查看进度" : "前往语音设置"}</span>
+            <ArrowRight size={12} />
+          </button>
+          {!speech.installing && (
+            <button
+              type="button"
+              className="vl-speech-install-close"
+              aria-label="关闭提醒"
+              onClick={speech.dismissInstallPrompt}
+            >
+              <X size={12} />
+            </button>
           )}
         </div>
       )}

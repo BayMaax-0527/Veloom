@@ -7,6 +7,8 @@ import type {
   SpeechStartSessionInput,
 } from "../../../packages/shared/src/Types.js";
 import { electronFetch, type MainRuntime } from "./MainRuntime.js";
+import { sendAppNavigate } from "./MainWindow.js";
+import { hideQuickCaptureWindow } from "./QuickCaptureWindow.js";
 import { SpeechService } from "./SpeechService.js";
 
 function broadcastSpeechChannel(rt: MainRuntime, channel: string, payload: unknown): void {
@@ -116,4 +118,10 @@ export function registerSpeechIpc(rt: MainRuntime): void {
   ipcMain.handle("veloom:speech:cancelSession", (_e, sessionId: string) =>
     rt.speechService.cancelSession(sessionId)
   );
+
+  ipcMain.handle("veloom:speech:openSettings", () => {
+    hideQuickCaptureWindow(rt);
+    sendAppNavigate(rt, { settingsSection: "speech" });
+    return { ok: true };
+  });
 }

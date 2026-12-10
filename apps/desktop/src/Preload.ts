@@ -464,7 +464,8 @@ const api: VeloomApi = {
     },
     onTrayNavigate: (
       listener: (payload: {
-        tab: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
+        tab?: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
+        settingsSection?: string;
         actionId?: string;
         projectId?: string;
         sessionId?: string;
@@ -475,7 +476,8 @@ const api: VeloomApi = {
       const wrapped = (
         _event: Electron.IpcRendererEvent,
         payload: {
-          tab: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
+          tab?: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
+          settingsSection?: string;
           actionId?: string;
           projectId?: string;
           sessionId?: string;
@@ -531,6 +533,7 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:speech:pushAudioChunk", sessionId, pcm16Base64),
     stopSession: (sessionId) => ipcRenderer.invoke("veloom:speech:stopSession", sessionId),
     cancelSession: (sessionId) => ipcRenderer.invoke("veloom:speech:cancelSession", sessionId),
+    openSettings: () => ipcRenderer.invoke("veloom:speech:openSettings"),
     onInstallProgress: (listener) => {
       const wrapped = (
         _event: Electron.IpcRendererEvent,

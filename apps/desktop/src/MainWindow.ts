@@ -79,7 +79,8 @@ export function showMainWindow(rt: MainRuntime): void {
 }
 
 export interface AppNavigatePayload {
-  tab: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
+  tab?: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
+  settingsSection?: string;
   actionId?: string;
   projectId?: string;
   sessionId?: string;

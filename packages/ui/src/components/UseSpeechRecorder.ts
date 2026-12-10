@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
-  SpeechDownloadSource,
   SpeechInstallProgress,
   SpeechRuntimeStatus,
   SpeechSessionEvent,
@@ -111,9 +110,6 @@ export interface SpeechRecorderController {
   start: () => Promise<void>;
   stop: () => Promise<void>;
   cancel: () => Promise<void>;
-  installNow: (source?: SpeechDownloadSource) => Promise<void>;
-  cancelInstall: () => void;
-  switchToCloudAndStart: () => Promise<void>;
 }
 
 export function useSpeechRecorder({
@@ -573,37 +569,6 @@ export function useSpeechRecorder({
     }
   }, [start, stop]);
 
-  const installNow = useCallback(
-    async (source?: SpeechDownloadSource) => {
-      if (!available) return;
-      setError(null);
-      const res = await window.veloom.speech.install(source);
-      if (res.status) setStatus(res.status);
-      if (res.ok) {
-        setNeedsInstallPrompt(false);
-        setInstallProgress(null);
-        onNoticeRef.current?.("离线语音包已从官方源下载并校验完成，点击麦克风即可开始说话");
-      } else if (!res.canceled && res.error) {
-        reportError(res.error);
-      }
-    },
-    [available, reportError]
-  );
-
-  const cancelInstall = useCallback(() => {
-    if (!available) return;
-    void window.veloom.speech.cancelInstall();
-  }, [available]);
-
-  const switchToCloudAndStart = useCallback(async () => {
-    if (!available) return;
-    setNeedsInstallPrompt(false);
-    setError(null);
-    await window.veloom.settings.setPreferences({ speech: { engine: "cloud_api" } });
-    await refreshStatus();
-    await start();
-  }, [available, refreshStatus, start]);
-
   const installing =
     installProgress?.state === "downloading" ||
     installProgress?.state === "extracting" ||
@@ -628,8 +593,5 @@ export function useSpeechRecorder({
     start,
     stop,
     cancel,
-    installNow,
-    cancelInstall,
-    switchToCloudAndStart,
   };
 }

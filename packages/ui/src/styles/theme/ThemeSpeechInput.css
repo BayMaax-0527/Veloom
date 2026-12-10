@@ -208,41 +208,55 @@
   cursor: not-allowed;
 }
 
-/* ── On-Demand Official Source Download Card ── */
-.vl-speech-install-card {
+/* ── Lightweight One-Line Setup Notice Bar ── */
+.vl-speech-notice-bar {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 8px;
-  padding: 11px 13px;
-  border-radius: 13px;
-  border: 0.5px solid var(--vl-modal-stroke);
+  min-height: 34px;
+  padding: 5px 8px 5px 12px;
+  border-radius: 11px;
+  border: 0.5px solid var(--vl-modal-hair);
   background: var(--vl-modal-group);
-  color: var(--vl-ink);
-}
-
-.vl-speech-install-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.vl-speech-install-title-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.vl-speech-install-shield {
   color: var(--vl-ink-2);
+  font-size: 12px;
+}
+
+.vl-speech-notice-icon {
+  color: var(--vl-muted);
   flex-shrink: 0;
 }
 
-.vl-speech-install-title {
-  font-size: 12.5px;
-  font-weight: 600;
+.vl-speech-notice-text {
+  min-width: 0;
+  flex: 1;
+  color: var(--vl-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-speech-notice-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-modal-control);
+  box-shadow: var(--vl-capsule-shadow);
   color: var(--vl-ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: box-shadow 120ms ease, background-color 120ms ease;
+}
+
+.vl-speech-notice-link:hover {
+  box-shadow: var(--vl-capsule-shadow-hover);
 }
 
 .vl-speech-install-close {
@@ -260,77 +274,6 @@
 }
 
 .vl-speech-install-close:hover {
-  background: var(--vl-modal-row-active);
-  color: var(--vl-ink);
-}
-
-.vl-speech-install-desc {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--vl-muted);
-}
-
-.vl-speech-install-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.vl-speech-pill-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 999px;
-  corner-shape: round;
-  border: 0.5px solid var(--vl-capsule-stroke);
-  background: var(--vl-modal-control);
-  box-shadow: var(--vl-capsule-shadow);
-  color: var(--vl-ink);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: box-shadow 120ms ease, opacity 120ms ease;
-}
-
-.vl-speech-pill-btn:hover:not(:disabled) {
-  box-shadow: var(--vl-capsule-shadow-hover);
-}
-
-.vl-speech-pill-btn.is-primary {
-  border-color: transparent;
-  background: var(--vl-ink);
-  color: var(--vl-bg);
-}
-
-.vl-speech-pill-btn.is-primary:hover:not(:disabled) {
-  opacity: 0.88;
-}
-
-.vl-speech-pill-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.vl-speech-link-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--vl-muted);
-  font-size: 12px;
-  cursor: pointer;
-  margin-left: auto;
-}
-
-.vl-speech-link-btn:hover {
   background: var(--vl-modal-row-active);
   color: var(--vl-ink);
 }

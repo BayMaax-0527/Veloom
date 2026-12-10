@@ -658,7 +658,8 @@ export interface VeloomApi {
     onProgress: (listener: (progress: import("./LoomTypes.js").LoomCycleProgress) => void) => () => void;
     onTrayNavigate: (
       listener: (payload: {
-        tab: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
+        tab?: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
+        settingsSection?: string;
         actionId?: string;
         projectId?: string;
         sessionId?: string;
@@ -704,6 +705,7 @@ export interface VeloomApi {
     pushAudioChunk: (sessionId: string, pcm16Base64: string) => Promise<{ ok: boolean }>;
     stopSession: (sessionId: string) => Promise<import("./SpeechTypes.js").SpeechStopSessionResult>;
     cancelSession: (sessionId: string) => Promise<{ ok: boolean }>;
+    openSettings: () => Promise<{ ok: boolean }>;
     onInstallProgress: (listener: (progress: import("./SpeechTypes.js").SpeechInstallProgress) => void) => () => void;
     onSessionEvent: (listener: (event: import("./SpeechTypes.js").SpeechSessionEvent) => void) => () => void;
   };

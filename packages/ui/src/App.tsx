@@ -110,6 +110,12 @@ export function App() {
   useEffect(() => {
     if (!window.veloom?.loom2?.onTrayNavigate) return;
     return window.veloom.loom2.onTrayNavigate(async (payload) => {
+      if (payload.settingsSection) {
+        app.setSettingsSection(payload.settingsSection as Parameters<typeof app.setSettingsSection>[0]);
+        app.setSettingsOpen(true);
+        if (!payload.tab) return;
+      }
+      if (!payload.tab) return;
       if (!(await nav.setNavTab(payload.tab))) return;
       if (payload.projectId && payload.projectId !== activeProjectId) {
         if (payload.sessionId) pendingJumpSessionIdRef.current = payload.sessionId;
@@ -128,6 +134,8 @@ export function App() {
     });
   }, [
     activeProjectId,
+    app.setSettingsOpen,
+    app.setSettingsSection,
     loom.handleRunLoom2FastCycle,
     loom.focusTodoAction,
     nav.setNavTab,
