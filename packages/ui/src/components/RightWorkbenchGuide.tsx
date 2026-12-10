@@ -352,7 +352,7 @@ export function RightWorkbenchGuide({
               onClick={() => onOpenFiles(tabId)}
             >
               <span className="rp-guide-tile-top">
-                <FolderOpen size={17} strokeWidth={1.8} />
+                <FolderOpen size={16} strokeWidth={1.75} />
               </span>
               <span className="rp-guide-tile-label">本地文件</span>
             </button>
@@ -364,7 +364,7 @@ export function RightWorkbenchGuide({
               onClick={() => onOpenCatalog(tabId)}
             >
               <span className="rp-guide-tile-top">
-                <Layers size={17} strokeWidth={1.8} />
+                <Layers size={16} strokeWidth={1.75} />
               </span>
               <span className="rp-guide-tile-label">内容索引</span>
             </button>
@@ -380,7 +380,7 @@ export function RightWorkbenchGuide({
               onClick={() => onOpenChanges(pendingDraftsCount > 0 ? "drafts" : "git", tabId)}
             >
               <span className="rp-guide-tile-top">
-                <FileDiff size={17} strokeWidth={1.8} />
+                <FileDiff size={16} strokeWidth={1.75} />
                 {pendingDraftsCount > 0 && (
                   <span className="rp-guide-tile-dot" aria-label={`${pendingDraftsCount} 条待审草稿`} />
                 )}
@@ -395,7 +395,7 @@ export function RightWorkbenchGuide({
               onClick={() => onOpenTerminal(tabId)}
             >
               <span className="rp-guide-tile-top">
-                <Terminal size={17} strokeWidth={1.8} />
+                <Terminal size={16} strokeWidth={1.75} />
               </span>
               <span className="rp-guide-tile-label">终端</span>
             </button>
@@ -414,7 +414,7 @@ export function RightWorkbenchGuide({
                 }}
               >
                 <span className="rp-guide-tile-top">
-                  <Sparkles size={17} strokeWidth={1.8} />
+                  <Sparkles size={16} strokeWidth={1.75} />
                 </span>
                 <span className="rp-guide-tile-label">空间脉络</span>
               </button>
