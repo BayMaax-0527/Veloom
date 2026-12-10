@@ -423,7 +423,7 @@
 
 .vl-detail-test-out.ok {
   background: var(--vl-success-soft);
-  color: #15803d;
+  color: var(--vl-success-ink, #15803d);
 }
 
 .vl-detail-test-out.err {

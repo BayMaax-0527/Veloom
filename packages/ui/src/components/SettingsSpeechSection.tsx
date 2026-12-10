@@ -119,7 +119,11 @@ export function SettingsSpeechSection({
     });
   }, [loadStatus, loadMicInfo]);
 
+  const micTestMountedRef = useRef(true);
+  const micTestEpochRef = useRef(0);
+
   const stopMicTest = useCallback(() => {
+    micTestEpochRef.current += 1;
     if (testRafRef.current !== null) {
       window.cancelAnimationFrame(testRafRef.current);
       testRafRef.current = null;
@@ -144,17 +148,28 @@ export function SettingsSpeechSection({
     setTestingMic(false);
   }, []);
 
-  useEffect(() => () => stopMicTest(), [stopMicTest]);
+  useEffect(() => {
+    micTestMountedRef.current = true;
+    return () => {
+      micTestMountedRef.current = false;
+      stopMicTest();
+    };
+  }, [stopMicTest]);
 
   async function handleStartMicTest() {
     if (testingMic) {
       stopMicTest();
       return;
     }
+    const myEpoch = ++micTestEpochRef.current;
+    const isStale = () => !micTestMountedRef.current || micTestEpochRef.current !== myEpoch;
     setMicTestError(null);
+    let openedStream: MediaStream | null = null;
+    let createdCtx: AudioContext | null = null;
     try {
       if (typeof window.veloom?.speech?.checkMicPermission === "function") {
         const perm = await window.veloom.speech.checkMicPermission(true);
+        if (isStale()) return;
         setMicPermission(perm.status);
         if (!perm.granted) {
           setMicTestError("未获得麦克风权限，请在系统设置「隐私与安全性 → 麦克风」中允许 Veloom。");
@@ -165,11 +180,26 @@ export function SettingsSpeechSection({
         audio: speechPref.inputDeviceId ? { deviceId: { ideal: speechPref.inputDeviceId } } : true,
         video: false,
       });
+      openedStream = stream;
+      if (isStale()) {
+        for (const t of stream.getTracks()) { try { t.stop(); } catch { /* ignore */ } }
+        return;
+      }
       await loadMicInfo(false);
+      if (isStale()) {
+        for (const t of stream.getTracks()) { try { t.stop(); } catch { /* ignore */ } }
+        return;
+      }
       const AudioCtx =
         window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
+      createdCtx = ctx;
       if (ctx.state === "suspended") await ctx.resume().catch(() => {});
+      if (isStale()) {
+        for (const t of stream.getTracks()) { try { t.stop(); } catch { /* ignore */ } }
+        void ctx.close().catch(() => {});
+        return;
+      }
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
@@ -177,6 +207,8 @@ export function SettingsSpeechSection({
 
       testStreamRef.current = stream;
       testCtxRef.current = ctx;
+      openedStream = null;
+      createdCtx = null;
       setTestingMic(true);
 
       const data = new Uint8Array(analyser.fftSize);
@@ -197,8 +229,14 @@ export function SettingsSpeechSection({
       };
       testRafRef.current = window.requestAnimationFrame(tick);
     } catch (err) {
+      if (openedStream) {
+        for (const t of openedStream.getTracks()) { try { t.stop(); } catch { /* ignore */ } }
+      }
+      if (createdCtx) void createdCtx.close().catch(() => {});
       stopMicTest();
-      setMicTestError(err instanceof Error ? err.message : "无法打开麦克风设备");
+      if (micTestMountedRef.current) {
+        setMicTestError(err instanceof Error ? err.message : "无法打开麦克风设备");
+      }
     }
   }
 

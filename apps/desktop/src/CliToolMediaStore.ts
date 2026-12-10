@@ -392,24 +392,44 @@ export async function cleanupSessionCliScreenshots(
   );
 }
 
+async function getDirLatestActivityMs(dirPath: string): Promise<number> {
+  const dirInfo = await stat(dirPath).catch(() => null);
+  let latest = dirInfo ? dirInfo.mtimeMs : 0;
+  const children = await readdir(dirPath, { withFileTypes: true }).catch(() => []);
+  for (const child of children) {
+    const info = await stat(join(dirPath, child.name)).catch(() => null);
+    if (info && info.mtimeMs > latest) latest = info.mtimeMs;
+  }
+  return latest;
+}
+
 export async function pruneExpiredCliScreenshots(
   envOptions: CliScreenshotEnvOptions,
   maxAgeMs = DEFAULT_PRUNE_MAX_AGE_MS
 ): Promise<void> {
   const cutoff = Date.now() - maxAgeMs;
-  const roots = [
-    join(resolve(envOptions.dataDir), "cli-media"),
+  const sessionRoots = [
     join(resolveCodexHomeForMedia(envOptions), "tmp", "veloom-screenshots"),
     join(resolve(envOptions.homeDir ?? homedir()), ".claude", "tmp", "veloom-screenshots"),
     join(resolve(envOptions.homeDir ?? homedir()), ".gemini", "antigravity-cli", "tmp", "veloom-screenshots"),
   ];
-  for (const root of roots) {
+
+  // Fallback `<dataDir>/cli-media` is nested two levels deep: `<providerId>/<sessionId>`
+  const fallbackBase = join(resolve(envOptions.dataDir), "cli-media");
+  const providerDirs = await readdir(fallbackBase, { withFileTypes: true }).catch(() => []);
+  for (const pEntry of providerDirs) {
+    if (pEntry.isDirectory()) {
+      sessionRoots.push(join(fallbackBase, pEntry.name));
+    }
+  }
+
+  for (const root of sessionRoots) {
     const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       const full = join(root, entry.name);
-      const info = await stat(full).catch(() => null);
-      if (info && info.mtimeMs < cutoff) {
+      const latestMs = await getDirLatestActivityMs(full);
+      if (latestMs > 0 && latestMs < cutoff) {
         await rm(full, { recursive: true, force: true }).catch(() => {});
       }
     }

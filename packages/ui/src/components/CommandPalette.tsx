@@ -566,6 +566,37 @@ export function CommandPalette({
         aria-modal="true"
         aria-label="全局搜索与命令面板"
         onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "Escape") {
+            e.preventDefault();
+            onClose();
+            return;
+          }
+          if (e.key === "Tab" && projectRoot) {
+            e.preventDefault();
+            setMode((cur) => (cur === "all" ? "content" : "all"));
+            return;
+          }
+          if (e.key === "ArrowDown" && entries.length > 0) {
+            e.preventDefault();
+            setActiveIndex((i) => (i + 1) % entries.length);
+            return;
+          }
+          if (e.key === "ArrowUp" && entries.length > 0) {
+            e.preventDefault();
+            setActiveIndex((i) => (i - 1 + entries.length) % entries.length);
+            return;
+          }
+          if (e.key === "Enter" && entries.length > 0) {
+            const targetEl = e.target as HTMLElement | null;
+            if (targetEl && targetEl !== inputRef.current && targetEl.tagName === "BUTTON") return;
+            e.preventDefault();
+            const picked = entries[activeIndex];
+            if (loading && (mode === "content" || (query.trim() && !parseInstantCommand(query.trim())))) return;
+            if (picked) runEntry(picked);
+          }
+        }}
       >
         <div className="cmdk-input-row">
           {loading ? (
@@ -592,35 +623,6 @@ export function CommandPalette({
               setActiveIndex(0);
               setGlobalResult(null);
               setContentState(null);
-            }}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
-              if (e.key === "Escape") {
-                e.preventDefault();
-                onClose();
-                return;
-              }
-              if (e.key === "Tab" && projectRoot) {
-                e.preventDefault();
-                setMode((cur) => (cur === "all" ? "content" : "all"));
-                return;
-              }
-              if (e.key === "ArrowDown" && entries.length > 0) {
-                e.preventDefault();
-                setActiveIndex((i) => (i + 1) % entries.length);
-                return;
-              }
-              if (e.key === "ArrowUp" && entries.length > 0) {
-                e.preventDefault();
-                setActiveIndex((i) => (i - 1 + entries.length) % entries.length);
-                return;
-              }
-              if (e.key === "Enter" && entries.length > 0) {
-                e.preventDefault();
-                const picked = entries[activeIndex];
-                if (loading && (mode === "content" || (query.trim() && !parseInstantCommand(query.trim())))) return;
-                if (picked) runEntry(picked);
-              }
             }}
           />
           {mode === "content" && (

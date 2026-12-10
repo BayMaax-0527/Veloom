@@ -172,6 +172,8 @@ export function useSpeechRecorder({
   onErrorRef.current = onError;
 
   const phaseRef = useRef<SpeechRecorderPhase>("idle");
+  const mountedRef = useRef(true);
+  const startEpochRef = useRef(0);
   const sessionIdRef = useRef<string | null>(null);
   const anchorRef = useRef<DraftAnchor | null>(null);
   const segmentsRef = useRef<string[]>([]);
@@ -340,7 +342,10 @@ export function useSpeechRecorder({
 
   // Clean teardown on unmount
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      startEpochRef.current += 1;
       teardownAudio();
       const sid = sessionIdRef.current;
       if (sid && typeof window.veloom?.speech?.cancelSession === "function") {
@@ -424,12 +429,37 @@ export function useSpeechRecorder({
 
   const start = useCallback(async () => {
     if (!available || disabled || phaseRef.current !== "idle") return;
+    const myEpoch = ++startEpochRef.current;
+    const isStale = () => !mountedRef.current || startEpochRef.current !== myEpoch;
     setError(null);
     setStatusMessage(null);
     setPhaseSafe("starting");
 
+    let startedSessionId: string | null = null;
+    let openedStream: MediaStream | null = null;
+    let createdAudioCtx: AudioContext | null = null;
+    const cleanupDetached = async () => {
+      if (openedStream) {
+        for (const track of openedStream.getTracks()) {
+          try { track.stop(); } catch { /* ignore */ }
+        }
+        openedStream = null;
+      }
+      if (createdAudioCtx) {
+        const ctx = createdAudioCtx;
+        createdAudioCtx = null;
+        await ctx.close().catch(() => {});
+      }
+      if (startedSessionId) {
+        const sid = startedSessionId;
+        startedSessionId = null;
+        await window.veloom.speech.cancelSession(sid).catch(() => {});
+      }
+    };
+
     try {
       const currentStatus = await refreshStatus();
+      if (isStale()) return;
       if (
         currentStatus &&
         currentStatus.preferences.engine === "local_sensevoice" &&
@@ -441,6 +471,7 @@ export function useSpeechRecorder({
       }
 
       const perm = await window.veloom.speech.checkMicPermission(true);
+      if (isStale()) return;
       if (!perm.granted) {
         setPhaseSafe("idle");
         reportError("未获得麦克风权限，请在系统设置「隐私与安全性 → 麦克风」中允许 Veloom。");
@@ -449,6 +480,7 @@ export function useSpeechRecorder({
 
       const res = await window.veloom.speech.startSession();
       if (!res.ok || !res.sessionId) {
+        if (isStale()) return;
         setPhaseSafe("idle");
         if (res.needsInstall) {
           setNeedsInstallPrompt(true);
@@ -459,12 +491,18 @@ export function useSpeechRecorder({
         return;
       }
 
+      startedSessionId = res.sessionId;
+      if (isStale()) {
+        await cleanupDetached();
+        return;
+      }
       const sessionId = res.sessionId;
       let stream: MediaStream;
       try {
         stream = await openMicrophone(currentStatus?.preferences.inputDeviceId ?? null);
       } catch (err) {
-        await window.veloom.speech.cancelSession(sessionId).catch(() => {});
+        await cleanupDetached();
+        if (isStale()) return;
         setPhaseSafe("idle");
         const name = err instanceof DOMException ? err.name : "";
         if (name === "NotAllowedError" || name === "PermissionDeniedError") {
@@ -476,11 +514,21 @@ export function useSpeechRecorder({
         }
         return;
       }
+      openedStream = stream;
+      if (isStale()) {
+        await cleanupDetached();
+        return;
+      }
 
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const audioCtx = new AudioCtx();
+      createdAudioCtx = audioCtx;
       if (audioCtx.state === "suspended") {
         await audioCtx.resume().catch(() => {});
+      }
+      if (isStale()) {
+        await cleanupDetached();
+        return;
       }
 
       const source = audioCtx.createMediaStreamSource(stream);
@@ -501,6 +549,9 @@ export function useSpeechRecorder({
       audioCtxRef.current = audioCtx;
       analyserRef.current = analyser;
       processorRef.current = processor;
+      openedStream = null;
+      createdAudioCtx = null;
+      startedSessionId = null;
       pcmQueueRef.current = [];
       sessionIdRef.current = sessionId;
       segmentsRef.current = [];
@@ -540,6 +591,7 @@ export function useSpeechRecorder({
       setStatusMessage(res.engine === "cloud_api" ? "云端录音中…" : "离线实时转写中…");
       setPhaseSafe("recording");
       startWaveformLoop(analyser);
+      requestAnimationFrame(() => textareaRef?.current?.focus());
 
       timerRef.current = window.setInterval(() => {
         const now = Date.now();
@@ -553,10 +605,13 @@ export function useSpeechRecorder({
         }
       }, 200);
     } catch (err) {
+      await cleanupDetached();
       teardownAudio();
       sessionIdRef.current = null;
-      setPhaseSafe("idle");
-      reportError(err instanceof Error ? err.message : "启动语音输入失败");
+      if (mountedRef.current) {
+        setPhaseSafe("idle");
+        reportError(err instanceof Error ? err.message : "启动语音输入失败");
+      }
     }
   }, [
     available,
@@ -603,6 +658,7 @@ export function useSpeechRecorder({
   stopRef.current = stop;
 
   const cancel = useCallback(async () => {
+    startEpochRef.current += 1;
     const sessionId = sessionIdRef.current;
     const anchor = anchorRef.current;
     lastVoiceActivityAtRef.current = 0;
@@ -626,6 +682,18 @@ export function useSpeechRecorder({
     }
     requestAnimationFrame(() => textareaRef?.current?.focus());
   }, [available, setPhaseSafe, teardownAudio, textareaRef]);
+
+  // Allow Esc to cancel active recording reliably even if focus moved off the textarea
+  useEffect(() => {
+    if (phase !== "recording") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.key !== "Escape") return;
+      e.preventDefault();
+      void cancel();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [phase, cancel]);
 
   const toggle = useCallback(async () => {
     if (phaseRef.current === "recording") {

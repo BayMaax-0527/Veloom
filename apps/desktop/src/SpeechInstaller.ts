@@ -315,29 +315,64 @@ export class SpeechInstaller {
             ? createHash(integrity.algo)
             : null;
 
+        let streamErr: Error | null = null;
         const out = createWriteStream(partPath);
+        const onStreamError = (err: Error) => {
+          streamErr = err;
+        };
+        out.on("error", onStreamError);
         const reader = res.body.getReader();
         try {
           while (true) {
+            if (streamErr) throw streamErr;
             const { done, value } = await reader.read();
             if (done) break;
             if (!value || value.byteLength === 0) continue;
+            if (streamErr) throw streamErr;
             const buf = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
             hash?.update(buf);
             attemptBytes += buf.byteLength;
             if (!out.write(buf)) {
               await new Promise<void>((resolveWrite, rejectWrite) => {
-                out.once("drain", resolveWrite);
-                out.once("error", rejectWrite);
+                const cleanup = () => {
+                  out.off("drain", onDrain);
+                  out.off("error", onWriteErr);
+                };
+                const onDrain = () => {
+                  cleanup();
+                  resolveWrite();
+                };
+                const onWriteErr = (err: Error) => {
+                  cleanup();
+                  rejectWrite(err);
+                };
+                out.once("drain", onDrain);
+                out.once("error", onWriteErr);
               });
             }
             params.onChunk(buf.byteLength, candidate.sourceLabel);
           }
+          if (streamErr) throw streamErr;
           await new Promise<void>((resolveEnd, rejectEnd) => {
-            out.end(() => resolveEnd());
-            out.once("error", rejectEnd);
+            const cleanup = () => {
+              out.off("finish", onFinish);
+              out.off("error", onEndErr);
+            };
+            const onFinish = () => {
+              cleanup();
+              resolveEnd();
+            };
+            const onEndErr = (err: Error) => {
+              cleanup();
+              rejectEnd(err);
+            };
+            out.once("finish", onFinish);
+            out.once("error", onEndErr);
+            out.end();
           });
+          out.off("error", onStreamError);
         } catch (err) {
+          out.off("error", onStreamError);
           out.destroy();
           await rm(partPath, { force: true });
           if (attemptBytes > 0) params.onChunk(-attemptBytes, candidate.sourceLabel);

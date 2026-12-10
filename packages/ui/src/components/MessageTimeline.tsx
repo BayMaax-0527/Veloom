@@ -86,6 +86,23 @@ export function MessageTimeline({
   const [showAllDeliverables, setShowAllDeliverables] = useState(false);
 
   useEffect(() => {
+    if (!todoPickerOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if ((e.target as HTMLElement | null)?.closest(".vl-msg-todo-anchor")) return;
+      setTodoPickerOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setTodoPickerOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [todoPickerOpen]);
+
+  useEffect(() => {
     if (!isStreaming || !startedAt) {
       setElapsedMs(0);
       return;

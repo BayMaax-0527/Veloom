@@ -223,6 +223,9 @@ export function ConversationImageCard({
   const [savedRel, setSavedRel] = useState<string | null>(
     block.storageScope === "project" ? (block.relativePath ?? null) : null
   );
+  const [savedFilePath, setSavedFilePath] = useState<string | null>(
+    block.storageScope === "project" ? (block.localPath ?? null) : null
+  );
   const alt = block.alt || "AI 返回图片";
   const broken = failed || imgBroken || (!loading && !src);
 
@@ -254,11 +257,11 @@ export function ConversationImageCard({
       <div className="tl-image-actions">
         <span>{savedRel ? `已存入 ${savedRel}` : alt}</span>
         <div className="tl-image-actions-btns">
-          {savedRel && block.localPath && onOpenLocalFile && (
+          {savedRel && savedFilePath && onOpenLocalFile && (
             <button
               type="button"
               className="btn-ghost btn-sm"
-              onClick={() => onOpenLocalFile(block.localPath!)}
+              onClick={() => onOpenLocalFile(savedFilePath)}
             >
               在工作台查看
             </button>
@@ -271,7 +274,10 @@ export function ConversationImageCard({
                 if (block.localPath && typeof window.veloom?.files?.promoteToolScreenshotToProject === "function") {
                   void window.veloom.files
                     .promoteToolScreenshotToProject({ sourcePath: block.localPath, projectRoot })
-                    .then((res) => setSavedRel(res.relativePath))
+                    .then((res) => {
+                      setSavedRel(res.relativePath);
+                      setSavedFilePath(res.path);
+                    })
                     .catch(() => {});
                 } else if (block.dataBase64) {
                   const ext = block.mimeType?.includes("jpeg") ? "jpg" : block.mimeType?.includes("webp") ? "webp" : "png";
@@ -282,7 +288,10 @@ export function ConversationImageCard({
                       mimeType: block.mimeType || "image/png",
                       dataBase64: block.dataBase64,
                     })
-                    .then((res) => setSavedRel(res.relativePath))
+                    .then((res) => {
+                      setSavedRel(res.relativePath);
+                      setSavedFilePath(res.path);
+                    })
                     .catch(() => {});
                 }
               }}

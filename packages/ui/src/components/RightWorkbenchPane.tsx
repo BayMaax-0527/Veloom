@@ -127,14 +127,18 @@ export function RightWorkbenchPane({
     onTabsChange({ tabs, activeTabId });
   }, [tabs, activeTabId, onTabsChange]);
   const tabSendActionRef = useRef<(() => Promise<boolean> | boolean) | null>(null);
+  const lastClearedSendTabIdRef = useRef<string | null>(activeTabId);
+
+  // Clear stale Send-to-AI callback synchronously during render when switching tabs
+  // so the newly active child's useEffect can register its callback right after commit.
+  if (lastClearedSendTabIdRef.current !== activeTabId) {
+    lastClearedSendTabIdRef.current = activeTabId;
+    tabSendActionRef.current = null;
+  }
 
   const registerActiveTabSendAction = useCallback((fn: (() => Promise<boolean> | boolean) | null) => {
     tabSendActionRef.current = fn;
   }, []);
-
-  useEffect(() => {
-    tabSendActionRef.current = null;
-  }, [activeTabId]);
 
   // Expanding an empty rightbar installs the default Start Page (Guide) automatically
   useEffect(() => {
@@ -146,63 +150,62 @@ export function RightWorkbenchPane({
   }, [visible, tabs.length]);
 
   const openOrFocusGuide = useCallback(() => {
-    setTabs((prev) => {
-      const existing = prev.find((t) => t.kind === "guide");
-      if (existing) {
-        setActiveTabId(existing.id);
-        return prev;
-      }
-      const g = createGuideTab();
-      setActiveTabId(g.id);
-      return [...prev, g];
-    });
+    const existing = tabsRef.current.find((t) => t.kind === "guide");
+    if (existing) {
+      setActiveTabId(existing.id);
+      return;
+    }
+    const g = createGuideTab();
+    setTabs((prev) => (prev.some((t) => t.kind === "guide") ? prev : [...prev, g]));
+    setActiveTabId(g.id);
   }, []);
 
   const openOrFocusCatalog = useCallback((replaceGuideId?: string) => {
+    const existing = tabsRef.current.find((t) => t.kind === "catalog");
+    if (existing) {
+      setActiveTabId(existing.id);
+      if (replaceGuideId) setTabs((prev) => prev.filter((t) => t.id !== replaceGuideId));
+      return;
+    }
+    const catTab: RightTabItem = { id: "catalog", kind: "catalog", title: "内容索引" };
     setTabs((prev) => {
-      const existing = prev.find((t) => t.kind === "catalog");
-      if (existing) {
-        setActiveTabId(existing.id);
+      if (prev.some((t) => t.kind === "catalog")) {
         return replaceGuideId ? prev.filter((t) => t.id !== replaceGuideId) : prev;
       }
-      const catTab: RightTabItem = { id: "catalog", kind: "catalog", title: "内容索引" };
-      setActiveTabId(catTab.id);
-      if (replaceGuideId) {
-        return prev.map((t) => (t.id === replaceGuideId ? catTab : t));
-      }
-      return [...prev, catTab];
+      return replaceGuideId ? prev.map((t) => (t.id === replaceGuideId ? catTab : t)) : [...prev, catTab];
     });
+    setActiveTabId(catTab.id);
   }, []);
 
   const openOrFocusFiles = useCallback((replaceGuideId?: string) => {
+    const existing = tabsRef.current.find((t) => t.kind === "files");
+    if (existing) {
+      setActiveTabId(existing.id);
+      if (replaceGuideId) setTabs((prev) => prev.filter((t) => t.id !== replaceGuideId));
+      return;
+    }
+    const filesTab: RightTabItem = { id: "files", kind: "files", title: "本地文件" };
     setTabs((prev) => {
-      const existing = prev.find((t) => t.kind === "files");
-      if (existing) {
-        setActiveTabId(existing.id);
+      if (prev.some((t) => t.kind === "files")) {
         return replaceGuideId ? prev.filter((t) => t.id !== replaceGuideId) : prev;
       }
-      const filesTab: RightTabItem = { id: "files", kind: "files", title: "本地文件" };
-      setActiveTabId(filesTab.id);
-      if (replaceGuideId) {
-        return prev.map((t) => (t.id === replaceGuideId ? filesTab : t));
-      }
-      return [...prev, filesTab];
+      return replaceGuideId ? prev.map((t) => (t.id === replaceGuideId ? filesTab : t)) : [...prev, filesTab];
     });
+    setActiveTabId(filesTab.id);
   }, []);
 
   const openOrFocusChanges = useCallback((subTab: "git" | "drafts" = "git", replaceGuideId?: string) => {
+    const existing = tabsRef.current.find((t) => t.kind === "changes");
+    const targetId = existing?.id ?? "changes";
+    const changesTab: RightTabItem = { id: "changes", kind: "changes", title: "变更审阅", initialSubTab: subTab };
     setTabs((prev) => {
-      const existing = prev.find((t) => t.kind === "changes");
-      if (existing) {
-        setActiveTabId(existing.id);
+      if (prev.some((t) => t.kind === "changes")) {
         const updated = prev.map((t) => (t.kind === "changes" ? { ...t, initialSubTab: subTab } : t));
         return replaceGuideId ? updated.filter((t) => t.id !== replaceGuideId) : updated;
       }
-      const changesTab: RightTabItem = { id: "changes", kind: "changes", title: "变更审阅", initialSubTab: subTab };
-      setActiveTabId(changesTab.id);
-      if (replaceGuideId) return prev.map((t) => (t.id === replaceGuideId ? changesTab : t));
-      return [...prev, changesTab];
+      return replaceGuideId ? prev.map((t) => (t.id === replaceGuideId ? changesTab : t)) : [...prev, changesTab];
     });
+    setActiveTabId(targetId);
   }, []);
 
   const openTerminalTab = useCallback((replaceGuideId?: string) => {
@@ -217,32 +220,26 @@ export function RightWorkbenchPane({
 
   const openLoom2DocInTab = useCallback((docId: string, title: string, replaceGuideId?: string) => {
     const tabId = `loom2_doc:${docId}`;
+    const nextTab: RightTabItem = { id: tabId, kind: "loom2_doc", docId, title: title.slice(0, 32), dirty: false };
     setTabs((prev) => {
-      const existing = prev.find((t) => t.id === tabId);
-      if (existing) {
-        setActiveTabId(existing.id);
+      if (prev.some((t) => t.id === tabId)) {
         return replaceGuideId ? prev.filter((t) => t.id !== replaceGuideId) : prev;
       }
-      const nextTab: RightTabItem = { id: tabId, kind: "loom2_doc", docId, title: title.slice(0, 32), dirty: false };
-      setActiveTabId(tabId);
-      if (replaceGuideId) return prev.map((t) => (t.id === replaceGuideId ? nextTab : t));
-      return [...prev, nextTab];
+      return replaceGuideId ? prev.map((t) => (t.id === replaceGuideId ? nextTab : t)) : [...prev, nextTab];
     });
+    setActiveTabId(tabId);
   }, []);
 
   const openLoom2ActionInTab = useCallback((actionId: string, title: string, replaceGuideId?: string) => {
     const tabId = `loom2_action:${actionId}`;
+    const nextTab: RightTabItem = { id: tabId, kind: "loom2_action", actionId, title: title.slice(0, 32) };
     setTabs((prev) => {
-      const existing = prev.find((t) => t.id === tabId);
-      if (existing) {
-        setActiveTabId(existing.id);
+      if (prev.some((t) => t.id === tabId)) {
         return replaceGuideId ? prev.filter((t) => t.id !== replaceGuideId) : prev;
       }
-      const nextTab: RightTabItem = { id: tabId, kind: "loom2_action", actionId, title: title.slice(0, 32) };
-      setActiveTabId(tabId);
-      if (replaceGuideId) return prev.map((t) => (t.id === replaceGuideId ? nextTab : t));
-      return [...prev, nextTab];
+      return replaceGuideId ? prev.map((t) => (t.id === replaceGuideId ? nextTab : t)) : [...prev, nextTab];
     });
+    setActiveTabId(tabId);
   }, []);
 
   const openBrowserTab = useCallback((url = "", replaceGuideId?: string) => {
@@ -261,26 +258,21 @@ export function RightWorkbenchPane({
       if (!loomProfileId) return;
       const tabId = JSON.stringify(["loom", loomProfileId, relativePath]);
       const cleanTitle = title || relativePath.replace(/^notes\//, "");
+      const nextTab: RightTabItem = {
+        id: tabId,
+        kind: "loom_note",
+        loomId: loomProfileId,
+        title: cleanTitle,
+        relativePath,
+        dirty: false,
+      };
       setTabs((prev) => {
-        const existing = prev.find((t) => t.id === tabId);
-        if (existing) {
-          setActiveTabId(existing.id);
+        if (prev.some((t) => t.id === tabId)) {
           return replaceGuideId ? prev.filter((t) => t.id !== replaceGuideId) : prev;
         }
-        const nextTab: RightTabItem = {
-          id: tabId,
-          kind: "loom_note",
-          loomId: loomProfileId,
-          title: cleanTitle,
-          relativePath,
-          dirty: false,
-        };
-        setActiveTabId(tabId);
-        if (replaceGuideId) {
-          return prev.map((t) => (t.id === replaceGuideId ? nextTab : t));
-        }
-        return [...prev, nextTab];
+        return replaceGuideId ? prev.map((t) => (t.id === replaceGuideId ? nextTab : t)) : [...prev, nextTab];
       });
+      setActiveTabId(tabId);
     },
     [loomProfileId]
   );

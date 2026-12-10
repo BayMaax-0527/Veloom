@@ -34,10 +34,12 @@ async function prunePreviewCache(cacheDir: string): Promise<void> {
     }
     if (total <= MAX_PREVIEW_CACHE_BYTES && pdfs.length <= MAX_PREVIEW_CACHE_FILES) return;
     pdfs.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    let remainingCount = pdfs.length;
     for (const item of pdfs) {
-      if (total <= MAX_PREVIEW_CACHE_BYTES * 0.8 && pdfs.length <= MAX_PREVIEW_CACHE_FILES) break;
+      if (total <= MAX_PREVIEW_CACHE_BYTES * 0.8 && remainingCount <= MAX_PREVIEW_CACHE_FILES) break;
       await rm(item.path, { force: true }).catch(() => {});
       total -= item.size;
+      remainingCount -= 1;
     }
   } catch {
     // best-effort cache hygiene
@@ -48,11 +50,18 @@ let cachedSofficePath: string | null | undefined = undefined;
 
 async function findSofficeBinary(): Promise<string | null> {
   if (cachedSofficePath !== undefined) return cachedSofficePath;
-  const candidates = [
-    "/Applications/LibreOffice.app/Contents/MacOS/soffice",
-    "/opt/homebrew/bin/soffice",
-    "/usr/local/bin/soffice",
-  ];
+  const candidates =
+    process.platform === "win32"
+      ? [
+          "C:\\Program Files\\LibreOffice\\program\\soffice.exe",
+          "C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe",
+        ]
+      : [
+          "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+          "/opt/homebrew/bin/soffice",
+          "/usr/local/bin/soffice",
+          "/usr/bin/soffice",
+        ];
   for (const p of candidates) {
     try {
       await access(p);
@@ -63,8 +72,9 @@ async function findSofficeBinary(): Promise<string | null> {
     }
   }
   try {
-    const { stdout } = await execFileAsync("/usr/bin/which", ["soffice"], { timeout: 2500 });
-    const found = stdout.trim().split("\n")[0];
+    const whichCmd = process.platform === "win32" ? "where" : "/usr/bin/which";
+    const { stdout } = await execFileAsync(whichCmd, ["soffice"], { timeout: 2500 });
+    const found = stdout.trim().split(/\r?\n/)[0]?.trim();
     cachedSofficePath = found || null;
   } catch {
     cachedSofficePath = null;
@@ -171,17 +181,81 @@ function stripHtmlTags(html: string): string {
     .trim();
 }
 
+function extractBalancedElements(
+  html: string,
+  tagNames: ReadonlySet<string>
+): Array<{ tag: string; inner: string }> {
+  const results: Array<{ tag: string; inner: string }> = [];
+  const tagRe = /<(\/?)([a-z][a-z0-9]*)\b[^>]*>/gi;
+  let pos = 0;
+  while (pos < html.length) {
+    tagRe.lastIndex = pos;
+    const openMatch = tagRe.exec(html);
+    if (!openMatch) break;
+    const isClose = openMatch[1] === "/";
+    const tag = openMatch[2]!.toLowerCase();
+    if (isClose || !tagNames.has(tag)) {
+      pos = tagRe.lastIndex;
+      continue;
+    }
+    const innerStart = tagRe.lastIndex;
+    let depth = 1;
+    let endIdx = -1;
+    let innerEnd = innerStart;
+    while (depth > 0) {
+      const next = tagRe.exec(html);
+      if (!next) break;
+      const nextTag = next[2]!.toLowerCase();
+      if (nextTag !== tag) continue;
+      if (next[1] === "/") {
+        depth -= 1;
+        if (depth === 0) {
+          innerEnd = next.index;
+          endIdx = tagRe.lastIndex;
+        }
+      } else if (!next[0].endsWith("/>")) {
+        depth += 1;
+      }
+    }
+    if (endIdx < 0) {
+      pos = innerStart;
+      continue;
+    }
+    results.push({ tag, inner: html.slice(innerStart, innerEnd) });
+    pos = endIdx;
+  }
+  return results;
+}
+
+function collectListItemsRecursive(listHtml: string, ordered: boolean, depth = 0): string[] {
+  const items: string[] = [];
+  const indent = depth > 0 ? "  ".repeat(depth) : "";
+  const liElements = extractBalancedElements(listHtml, new Set(["li"]));
+  for (const li of liElements) {
+    const nestedLists = extractBalancedElements(li.inner, new Set(["ul", "ol"]));
+    // Remove nested lists before reading this item's direct label text
+    let ownHtml = li.inner;
+    for (const nested of nestedLists) {
+      const fullNestedRe = new RegExp(`<${nested.tag}\\b[^>]*>[\\s\\S]*?<\\/${nested.tag}>`, "i");
+      ownHtml = ownHtml.replace(fullNestedRe, "");
+    }
+    const ownText = stripHtmlTags(ownHtml);
+    if (ownText) {
+      items.push(ordered ? `${indent}${items.length + 1}. ${ownText}` : `${indent}• ${ownText}`);
+    }
+    for (const nested of nestedLists) {
+      items.push(...collectListItemsRecursive(nested.inner, nested.tag === "ol", depth + 1));
+    }
+  }
+  return items;
+}
+
 function parseMammothHtmlToBlocks(html: string): WordBlockPreview[] {
   const blocks: WordBlockPreview[] = [];
   let seq = 0;
 
-  // Match top-level semantic elements produced by mammoth: h1-h6, p, ul, ol, table
-  const tokenRegex = /<(h[1-6]|p|ul|ol|table)\b[^>]*>([\s\S]*?)<\/\1>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = tokenRegex.exec(html)) !== null) {
-    const tag = match[1].toLowerCase();
-    const inner = match[2];
-
+  const topTags = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "table"]);
+  for (const { tag, inner } of extractBalancedElements(html, topTags)) {
     if (tag.startsWith("h")) {
       const text = stripHtmlTags(inner);
       if (!text) continue;
@@ -204,13 +278,7 @@ function parseMammothHtmlToBlocks(html: string): WordBlockPreview[] {
         text,
       });
     } else if (tag === "ul" || tag === "ol") {
-      const items: string[] = [];
-      const liRe = /<li\b[^>]*>([\s\S]*?)<\/li>/gi;
-      let li: RegExpExecArray | null;
-      while ((li = liRe.exec(inner)) !== null) {
-        const t = stripHtmlTags(li[1]);
-        if (t) items.push(tag === "ol" ? `${items.length + 1}. ${t}` : `• ${t}`);
-      }
+      const items = collectListItemsRecursive(inner, tag === "ol", 0);
       if (items.length === 0) continue;
       seq += 1;
       blocks.push({
@@ -221,14 +289,10 @@ function parseMammothHtmlToBlocks(html: string): WordBlockPreview[] {
       });
     } else if (tag === "table") {
       const rows: string[][] = [];
-      const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
-      let tr: RegExpExecArray | null;
-      while ((tr = trRe.exec(inner)) !== null) {
+      for (const tr of extractBalancedElements(inner, new Set(["tr"]))) {
         const rowCells: string[] = [];
-        const cellRe = /<(td|th)\b[^>]*>([\s\S]*?)<\/\1>/gi;
-        let cell: RegExpExecArray | null;
-        while ((cell = cellRe.exec(tr[1])) !== null) {
-          rowCells.push(stripHtmlTags(cell[2]));
+        for (const cell of extractBalancedElements(tr.inner, new Set(["td", "th"]))) {
+          rowCells.push(stripHtmlTags(cell.inner));
         }
         if (rowCells.length > 0) rows.push(rowCells);
       }

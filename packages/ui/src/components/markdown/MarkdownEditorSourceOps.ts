@@ -264,7 +264,7 @@ export function useMarkdownSourceOps({
   function handleReplaceAll() {
     if (!findQuery || matchOffsets.length === 0) return;
     const escaped = findQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const next = draft.replace(new RegExp(escaped, "gi"), replaceQuery);
+    const next = draft.replace(new RegExp(escaped, "gi"), () => replaceQuery);
     commitChange(next, true);
   }
 

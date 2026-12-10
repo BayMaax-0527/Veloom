@@ -386,19 +386,8 @@ const antigravityAdapter: AcpProviderLaunchAdapter = {
       }
     } else {
       // Safe degraded fallback when `agy plugin list --json` times out or is unavailable:
-      // never activate disabled plugins into officialToolKeys; only inspect explicit MCP configs below.
-      const pluginsRoot = join(geminiRoot, "config", "plugins");
-      if (await isExistingDir(pluginsRoot)) {
-        for (const pluginDir of await listChildDirs(pluginsRoot)) {
-          if (!(await isRealPathContainedInside(pluginsRoot, pluginDir))) continue;
-          const inspected = await inspectPluginMcpDir(pluginDir, {
-            hostSupportsPlaceholders: true,
-            env: ctx.baseEnv,
-            extraSearchDirs: ctx.extraSearchDirs,
-          });
-          repairedServers.push(...inspected.repairedServers);
-        }
-      }
+      // never activate or inject plugins from `~/.gemini/config/plugins/` because disabled state
+      // is unknown; only inspect explicit top-level user MCP config files below.
     }
 
     const configFiles = [

@@ -290,10 +290,9 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
             aria-label="搜索当前项目对话"
             disabled={!activeProject}
             onClick={() => {
-              setSearchOpen((v) => {
-                if (v) onSearchQueryChange("");
-                return !v;
-              });
+              const nextOpen = !searchOpen;
+              setSearchOpen(nextOpen);
+              if (!nextOpen) onSearchQueryChange("");
             }}
           >
             <Search size={13} />

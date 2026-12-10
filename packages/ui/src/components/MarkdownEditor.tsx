@@ -608,6 +608,7 @@ function MarkdownEditorDocument({
         <RevisionReviewLayer
           hostRef={bodyHostRef}
           body={draft}
+          viewMode={mode}
           revisionActive={revisionActive}
           revisions={manualRevisions}
           onResolve={resolveSingleRevision}

@@ -4,6 +4,7 @@ import { generateDocxBuffer, markdownToDocxSections, type DocxSectionSpec } from
 import { getRenderableBlocks } from "../../../packages/shared/src/Timeline.js";
 import type { MessageRecord, PromptAttachment } from "../../../packages/shared/src/Types.js";
 import { restoreChatImageAttachments } from "./ChatImageHistory.js";
+import { readCliScreenshotDataUrl } from "./CliToolMediaStore.js";
 import { assertInsideProject, type MainRuntime } from "./MainRuntime.js";
 
 function imageSection(attachment: PromptAttachment): DocxSectionSpec {
@@ -60,10 +61,22 @@ export async function generateChatWord(
         id: block.id, kind: "image", name: alt, mimeType: block.mimeType,
         dataBase64: block.dataBase64 || /^data:image\/[^,]+;base64,(.+)$/i.exec(url)?.[1],
       };
-      if (!image.dataBase64 && url && !/^https?:\/\//i.test(url)) {
+      const localCandidate = block.localPath || block.relativePath || "";
+      if (!image.dataBase64 && localCandidate) {
+        if (block.storageScope === "cli_temp" && block.localPath) {
+          const cliLoaded = await readCliScreenshotDataUrl(block.localPath, { dataDir: rt.dataDir }).catch(() => null);
+          if (cliLoaded?.dataUrl) {
+            image.dataBase64 = cliLoaded.dataUrl.replace(/^data:[^,]*;base64,/i, "");
+            image.mimeType = cliLoaded.mimeType;
+          }
+        }
+        if (!image.dataBase64) {
+          image.path = localCandidate;
+        }
+      } else if (!image.dataBase64 && url && !/^https?:\/\//i.test(url)) {
         try { image.path = url.startsWith("file:") ? fileURLToPath(url) : url; } catch { /* unusable local URI */ }
       }
-      if (!image.dataBase64 && /^https?:\/\//i.test(url)) sections.push({ paragraphs: [`${alt}：${url}`] });
+      if (!image.dataBase64 && !image.path && /^https?:\/\//i.test(url)) sections.push({ paragraphs: [`${alt}：${url}`] });
       else sections.push(imageSection((await loadImages([image]))[0]));
     }
     if (!blocks.some((block) => block.type === "text") && message.content.trim()) {

@@ -16,6 +16,7 @@ import {
   isBlockAnchor,
   isRelativeDocumentImage,
   isSafeDocumentImage,
+  isSafeDocumentUrl,
   parseAlignmentStyle,
   parseDocumentImageSize,
   parseInlineCssObject,
@@ -287,6 +288,13 @@ function renderInlineNodes(
             >
               {children}
             </a>
+          );
+        }
+        if (!isSafeDocumentUrl(href)) {
+          return (
+            <span key={key} className="md-link-disabled" title="已拦截不安全链接协议">
+              {children}
+            </span>
           );
         }
         return (

@@ -715,16 +715,24 @@ export function parseMindMapDraftItems(base: MindMapDocument, replacement: strin
               : undefined;
           const hasNote = typeof rawOp.note === "string";
           const nextNote = hasNote ? String(rawOp.note).slice(0, MINDMAP_MAX_NOTE_LENGTH) : undefined;
-          if (nextLabel && nextLabel !== existing.label) {
+          const nextUrl = typeof rawOp.url === "string" ? rawOp.url.trim() : undefined;
+          const nextFilePath = typeof rawOp.filePath === "string" ? rawOp.filePath.trim() : undefined;
+          const labelChanged = Boolean(nextLabel && nextLabel !== existing.label);
+          const urlChanged = nextUrl !== undefined && nextUrl !== (existing.url ?? "");
+          const filePathChanged = nextFilePath !== undefined && nextFilePath !== (existing.filePath ?? "");
+          if (labelChanged || urlChanged || filePathChanged) {
+            const targetLabel = nextLabel ?? existing.label;
             items.push({
               id: `op-upd-${++seq}`,
               kind: "update_node",
-              summary: `修改节点「${existing.label}」→「${nextLabel}」`,
+              summary: labelChanged
+                ? `修改节点「${existing.label}」→「${targetLabel}」`
+                : `更新节点「${existing.label}」关联链接/文件`,
               nodeId,
-              label: nextLabel,
+              label: targetLabel,
               oldLabel: existing.label,
-              url: typeof rawOp.url === "string" ? rawOp.url : undefined,
-              filePath: typeof rawOp.filePath === "string" ? rawOp.filePath : undefined,
+              url: nextUrl,
+              filePath: nextFilePath,
             });
           }
           if (hasNote && (nextNote ?? "") !== (existing.note ?? "")) {

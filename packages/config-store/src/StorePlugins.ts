@@ -449,9 +449,22 @@ export async function importSkillFromDirOp(
   await stat(skillMdPath).catch(() => {
     throw new Error("所选文件夹根目录未找到标准 SKILL.md 文件");
   });
-  const folderName = basename(sourceDir).replace(/[^a-zA-Z0-9._-]+/g, "-") || `skill-${Date.now()}`;
-  const targetDir = join(ctx.configDir, "skills", folderName);
-  await mkdir(dirname(targetDir), { recursive: true });
+  const sanitizedBase = basename(sourceDir)
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "");
+  const skillsRoot = join(ctx.configDir, "skills");
+  await mkdir(skillsRoot, { recursive: true });
+  let folderName = sanitizedBase && sanitizedBase !== "." && sanitizedBase !== ".."
+    ? sanitizedBase
+    : `skill-${Date.now()}`;
+  // Avoid silently overwriting an unrelated skill when non-ASCII folder names fall back to a generated name
+  if (!sanitizedBase) {
+    let suffix = 2;
+    while (await stat(join(skillsRoot, folderName)).then(() => true).catch(() => false)) {
+      folderName = `skill-${Date.now()}-${suffix++}`;
+    }
+  }
+  const targetDir = join(skillsRoot, folderName);
   await cp(sourceDir, targetDir, { recursive: true, force: true });
   return listSkillsOp(ctx, projectPath);
 }

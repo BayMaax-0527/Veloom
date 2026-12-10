@@ -577,8 +577,8 @@ export function Composer({
 
   const hasPayload = Boolean(projectRoot || quickMode) &&
     (Boolean(value.trim()) || attachments.length > 0 || hasContext);
-  const canSend = !sending && hasPayload;
-  const canQueue = Boolean(onQueueSend) && isStreaming && hasPayload;
+  const canSend = !sending && !speech.active && hasPayload;
+  const canQueue = Boolean(onQueueSend) && isStreaming && !speech.active && hasPayload;
 
   return (
     <div className={`composer-wrap ${variant === "hero" ? "is-hero" : ""}`}>

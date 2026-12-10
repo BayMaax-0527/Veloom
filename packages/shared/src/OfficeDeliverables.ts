@@ -310,10 +310,16 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
 
   for (let sIdx = 0; sIdx < sheets.length; sIdx += 1) {
     const spec = sheets[sIdx];
-    const baseName = (spec.name || `Sheet${sIdx + 1}`)
+    const rawSheetName = (spec.name || `Sheet${sIdx + 1}`)
       .replace(/[\\/*?:[\]]+/g, "_")
       .trim()
-      .slice(0, 28) || `Sheet${sIdx + 1}`;
+      .replace(/^'+|'+$/g, "")
+      .trim()
+      .slice(0, 28);
+    const baseName =
+      !rawSheetName || rawSheetName.toLowerCase() === "history"
+        ? `Sheet${sIdx + 1}`
+        : rawSheetName;
     let uniqueName = baseName;
     let suffix = 2;
     while (usedNames.has(uniqueName.toLowerCase())) {
@@ -410,6 +416,8 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
 
 function xmlEsc(text: string): string {
   return String(text ?? "")
+    // Strip illegal XML 1.0 control characters (e.g., vertical tab 0x0B from pasted Office text)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -430,16 +438,19 @@ function buildTextShapeXml(opts: {
   const fillXml = opts.fillHex
     ? `<a:solidFill><a:srgbClr val="${opts.fillHex}"/></a:solidFill>`
     : "<a:noFill/>";
-  const pXml = opts.paragraphs
-    .map((p) => {
-      const sz = p.size ?? 1800;
-      const b = p.bold ? ' b="1"' : "";
-      const clr = p.color ?? "1E293B";
-      const algn = p.align ?? "l";
-      const bulletPrefix = p.bullet ? "•  " : "";
-      return `<a:p><a:pPr algn="${algn}" marL="${p.bullet ? 228600 : 0}" indent="${p.bullet ? -171450 : 0}"><a:spcAft><a:spcPts val="1000"/></a:spcAft></a:pPr><a:r><a:rPr lang="zh-CN" sz="${sz}"${b} dirty="0"><a:solidFill><a:srgbClr val="${clr}"/></a:solidFill><a:latin typeface="Helvetica Neue"/><a:ea typeface="PingFang SC"/></a:rPr><a:t>${xmlEsc(bulletPrefix + p.text)}</a:t></a:r></a:p>`;
-    })
-    .join("");
+  const pXml =
+    opts.paragraphs.length > 0
+      ? opts.paragraphs
+          .map((p) => {
+            const sz = p.size ?? 1800;
+            const b = p.bold ? ' b="1"' : "";
+            const clr = p.color ?? "1E293B";
+            const algn = p.align ?? "l";
+            const bulletPrefix = p.bullet ? "•  " : "";
+            return `<a:p><a:pPr algn="${algn}" marL="${p.bullet ? 228600 : 0}" indent="${p.bullet ? -171450 : 0}"><a:spcAft><a:spcPts val="1000"/></a:spcAft></a:pPr><a:r><a:rPr lang="zh-CN" sz="${sz}"${b} dirty="0"><a:solidFill><a:srgbClr val="${clr}"/></a:solidFill><a:latin typeface="Helvetica Neue"/><a:ea typeface="PingFang SC"/></a:rPr><a:t>${xmlEsc(bulletPrefix + p.text)}</a:t></a:r></a:p>`;
+          })
+          .join("")
+      : '<a:p><a:endParaRPr lang="zh-CN"/></a:p>';
   return `<p:sp><p:nvSpPr><p:cNvPr id="${opts.id}" name="${xmlEsc(opts.name)}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${opts.x}" y="${opts.y}"/><a:ext cx="${opts.cx}" cy="${opts.cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fillXml}</p:spPr><p:txBody><a:bodyPr wrap="square" lIns="120000" tIns="90000" rIns="120000" bIns="90000"/><a:lstStyle/>${pXml}</p:txBody></p:sp>`;
 }
 
@@ -635,6 +646,10 @@ export async function generatePptxBuffer(input: PptxGenerationInput): Promise<Bu
       zip.file(
         `ppt/notesSlides/notesSlide${n}.xml`,
         `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN"/><a:t>${xmlEsc(slide.notes)}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>`
+      );
+      zip.file(
+        `ppt/notesSlides/_rels/notesSlide${n}.xml.rels`,
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="../slides/slide${n}.xml"/></Relationships>`
       );
     }
     zip.file(

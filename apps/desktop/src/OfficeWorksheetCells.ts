@@ -84,7 +84,15 @@ export class WorksheetCells {
     const ref = letters(column) + number;
     let cells = this.byColumn.get(row);
     if (!cells) {
-      cells = new Map(children(row, "c").map((c) => [address(c.getAttribute("r")!).column, c]));
+      cells = new Map();
+      let runningCol = 0;
+      for (const c of children(row, "c")) {
+        const attr = c.getAttribute("r");
+        const col = attr ? address(attr).column : runningCol + 1;
+        runningCol = col;
+        if (!attr) c.setAttribute("r", letters(col) + number);
+        cells.set(col, c);
+      }
       this.byColumn.set(row, cells);
     }
     let cell = cells.get(column);
@@ -92,10 +100,15 @@ export class WorksheetCells {
       cell = element(row, "c");
       cell.setAttribute("r", ref);
       const last = row.lastChild as Element | null;
-      if (!last || (last.localName === "c" && address(last.getAttribute("r")!).column < column)) {
+      const lastAttr = last?.localName === "c" ? last.getAttribute("r") : null;
+      if (!last || (lastAttr && address(lastAttr).column < column)) {
         row.appendChild(cell);
       } else {
-        const next = children(row).find((c) => c.localName !== "c" || address(c.getAttribute("r")!).column > column);
+        const next = children(row).find((c) => {
+          if (c.localName !== "c") return true;
+          const attr = c.getAttribute("r");
+          return attr ? address(attr).column > column : false;
+        });
         row.insertBefore(cell, next ?? null);
       }
       cells.set(column, cell);
@@ -130,8 +143,16 @@ export class WorksheetCells {
 
   async addRows(rows: XlsxCellScalar[][], styles: WorkbookStyles, inherit: boolean): Promise<void> {
     const template = inherit ? this.byRow.get(this.lastRow) : undefined;
-    const templateStyles = new Map(template ? children(template, "c").map((c) =>
-      [address(c.getAttribute("r")!).column, c.getAttribute("s") || template.getAttribute("s") || "0"]) : []);
+    const templateStyles = new Map<number, string>();
+    if (template) {
+      let colCursor = 0;
+      for (const c of children(template, "c")) {
+        const attr = c.getAttribute("r");
+        const col = attr ? address(attr).column : colCursor + 1;
+        colCursor = col;
+        templateStyles.set(col, c.getAttribute("s") || template.getAttribute("s") || "0");
+      }
+    }
     for (const values of rows) {
       const row = this.row(this.lastRow + 1);
       for (const [index, value] of values.entries()) {

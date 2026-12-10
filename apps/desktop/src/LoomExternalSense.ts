@@ -166,10 +166,15 @@ export async function collectOptedInExternalSources(params: {
 
           const safeReadTools = connected.tools.filter((t) => {
             if (!readOnlyNames.has(t.name)) return false;
-            const originalName = bridge.describeTool(t.name)?.originalToolName;
-            if (!originalName || !filterReadOnlyToolNames([originalName]).length) return false;
+            const desc = bridge.describeTool(t.name);
+            if (!desc?.originalToolName) return false;
+            // Honor explicit MCP annotations: NEVER admit tools marked non-read-only or destructive
+            if (desc.readOnlyHint === false || desc.destructiveHint === true) return false;
+            if (!filterReadOnlyToolNames([desc.originalToolName]).length) return false;
             const legacyName = t.name.split("__").slice(1).join("__");
-            if (allowedOverride && ![t.name, originalName, legacyName].some((n) => allowedOverride.has(n))) return false;
+            if (allowedOverride && ![t.name, desc.originalToolName, legacyName].some((n) => allowedOverride.has(n))) {
+              return false;
+            }
             return true;
           });
 
@@ -233,6 +238,7 @@ export async function collectOptedInExternalSources(params: {
               compute: params.senseCompute,
               ownerIdentifiers: getOwnerIdentifiers(),
               nowIso,
+              signal,
             });
             out.push(...agenticSlices);
           }
@@ -440,6 +446,7 @@ export async function collectOptedInExternalSources(params: {
         await configStore.updateCalendarFeedStatus(feed.id, { lastSyncAt: nowIso, lastError: null });
         if (calLoomSource) kernel.recordExternalSourceHealth(calLoomSource.sourceId, { ok: true, nowIso });
       } catch (err) {
+        if (signal?.aborted) throw err;
         const msg = err instanceof Error ? err.message : String(err);
         await configStore.updateCalendarFeedStatus(feed.id, { lastError: msg }).catch(() => {});
         if (calLoomSource) kernel.recordExternalSourceHealth(calLoomSource.sourceId, { ok: false, error: msg });

@@ -272,10 +272,23 @@ if (projectRoot && canOfferOfficeTools()) {
     "veloom_edit_xlsx",
     {
       title: "Edit Existing Excel (.xlsx) In Place",
-      description: "Edit an existing .xlsx workbook in place while preserving styles, formulas, and untouched sheets.",
+      description:
+        "Edit an existing .xlsx workbook in place while preserving styles, formulas, and untouched sheets. " +
+        "Supported op types: set_cell { op:'set_cell', sheet?, cell, value }, append_rows { op:'append_rows', sheet?, rows }, " +
+        "insert_rows { op:'insert_rows', sheet?, beforeRow, rows }, delete_rows { op:'delete_rows', sheet?, startRow, count }, " +
+        "rename_sheet { op:'rename_sheet', from, to }, add_sheet { op:'add_sheet', name, rows? }.",
       inputSchema: {
         path: z.string().describe("Relative path to an existing .xlsx file inside the project"),
-        ops: z.array(z.record(z.string(), z.any())).min(1).describe("Ordered Excel edit operations"),
+        ops: z
+          .array(
+            z
+              .object({
+                op: z.enum(["set_cell", "append_rows", "insert_rows", "delete_rows", "rename_sheet", "add_sheet"]),
+              })
+              .passthrough()
+          )
+          .min(1)
+          .describe("Ordered Excel edit operations"),
       },
     },
     async (input) => {
@@ -295,10 +308,22 @@ if (projectRoot && canOfferOfficeTools()) {
     "veloom_edit_docx",
     {
       title: "Edit Existing Word (.docx) In Place",
-      description: "Edit an existing .docx document in place while preserving templates, styles, headers, and images.",
+      description:
+        "Edit an existing .docx document in place while preserving templates, styles, headers, and images. " +
+        "Supported op types: replace_text { op:'replace_text', find, replace, replaceAll? }, " +
+        "append_paragraph { op:'append_paragraph', text, heading? }.",
       inputSchema: {
         path: z.string().describe("Relative path to an existing .docx file inside the project"),
-        ops: z.array(z.record(z.string(), z.any())).min(1).describe("Ordered Word edit operations"),
+        ops: z
+          .array(
+            z
+              .object({
+                op: z.enum(["replace_text", "append_paragraph"]),
+              })
+              .passthrough()
+          )
+          .min(1)
+          .describe("Ordered Word edit operations"),
       },
     },
     async (input) => {

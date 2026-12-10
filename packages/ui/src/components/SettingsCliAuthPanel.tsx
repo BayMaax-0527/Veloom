@@ -101,6 +101,16 @@ export function SettingsCliAuthPanel({
     }
   }, [autoStart, providerId]);
 
+  useEffect(() => {
+    return () => {
+      const sid = sessionRef.current;
+      if (sid && typeof window.veloom?.providers?.cancelCliAuth === "function") {
+        sessionRef.current = null;
+        void window.veloom.providers.cancelCliAuth(sid).catch(() => {});
+      }
+    };
+  }, []);
+
   async function handleStartAuth() {
     setPhase("running");
     setStatusMessage(`正在启动 ${providerLabel} 官方登录并打开浏览器…`);

@@ -116,17 +116,21 @@ export function LoomStarMapCanvas({
   }, [legendOpen]);
 
   const simRef = useRef(createInitialStarMapSimState());
+  const loadSeqRef = useRef(0);
 
   const loadProjection = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const data = await window.veloom.loom2.projectStarMap(projectId, mode, focusedCoreId, showComets);
+      if (loadSeqRef.current !== seq) return;
       setProjection(data);
     } catch (reason) {
+      if (loadSeqRef.current !== seq) return;
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setLoading(false);
+      if (loadSeqRef.current === seq) setLoading(false);
     }
   }, [projectId, mode, focusedCoreId, showComets]);
 
@@ -273,13 +277,19 @@ export function LoomStarMapCanvas({
     }
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const sim = simRef.current;
-    const factor = e.deltaY < 0 ? 1.09 : 0.92;
-    sim.zoom = Math.max(0.38, Math.min(2.4, sim.zoom * factor));
-    setZoomPct(Math.round(sim.zoom * 100));
-  };
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const sim = simRef.current;
+      const factor = e.deltaY < 0 ? 1.09 : 0.92;
+      sim.zoom = Math.max(0.38, Math.min(2.4, sim.zoom * factor));
+      setZoomPct(Math.round(sim.zoom * 100));
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", onWheel);
+  }, [projection]);
 
   useEffect(() => {
     setRejectOpen(false);
@@ -461,7 +471,6 @@ export function LoomStarMapCanvas({
               simRef.current.draggingId = null;
               simRef.current.panning = false;
             }}
-            onWheel={handleWheel}
           />
         )}
 

@@ -156,7 +156,9 @@ async function editXlsxLocked(filePath: string, ops: XlsxEditOp[]): Promise<Xlsx
       await deleteRows(workbook, sheet, { startRow, count });
       sheets.delete(sheet);
       summaryParts.push(`${sheet.name} 删除第 ${startRow} 行起共 ${count} 行`);
-    } else continue;
+    } else {
+      throw new Error(`不支持的 Excel 修改操作类型：${String((op as { op?: unknown }).op ?? "unknown")}`);
+    }
     changedSheets.add(sheet.name);
   }
 
@@ -215,6 +217,7 @@ function decodeXmlEntities(text: string): string {
 
 function encodeXmlText(text: string): string {
   return text
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -330,8 +333,69 @@ export function replaceTextInWordXml(
 
   // These runs occupy a position in the visible document even without a w:t child.
   const boundary = /(<w:(?:tab|ptab|br|cr|sym|drawing|pict|object|fldChar|instrText|footnoteReference|endnoteReference|noBreakHyphen|softHyphen)\b[^>]*>)/g;
-  const nextXml = xml.replace(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g, (paragraph) =>
-    paragraph.split(boundary).map((part, i) => i % 2 ? part : replaceRunGroup(part)).join(""));
+  const processBalancedParagraphs = (source: string): string => {
+    const tagRe = /<(\/?)w:p(?:\s[^>]*)?>/g;
+    let out = "";
+    let cursor = 0;
+    while (cursor < source.length) {
+      tagRe.lastIndex = cursor;
+      const open = tagRe.exec(source);
+      if (!open) {
+        out += source.slice(cursor);
+        break;
+      }
+      if (open[1] === "/" || open[0].endsWith("/>")) {
+        out += source.slice(cursor, tagRe.lastIndex);
+        cursor = tagRe.lastIndex;
+        continue;
+      }
+      out += source.slice(cursor, open.index);
+      const innerStart = tagRe.lastIndex;
+      let depth = 1;
+      let endTagStart = -1;
+      let endTagEnd = -1;
+      while (depth > 0) {
+        const next = tagRe.exec(source);
+        if (!next) break;
+        if (next[0].endsWith("/>")) continue;
+        if (next[1] === "/") {
+          depth -= 1;
+          if (depth === 0) {
+            endTagStart = next.index;
+            endTagEnd = tagRe.lastIndex;
+          }
+        } else {
+          depth += 1;
+        }
+      }
+      if (endTagEnd < 0) {
+        out += source.slice(open.index);
+        break;
+      }
+      const openTag = open[0];
+      const innerXml = source.slice(innerStart, endTagStart);
+      const closeTag = source.slice(endTagStart, endTagEnd);
+      // Protect nested <w:txbxContent>...</w:txbxContent> blocks (recursing inside them independently)
+      // so outer paragraph runs after a drawing/textbox are never truncated or merged across textboxes.
+      const placeholders: string[] = [];
+      const masked = innerXml.replace(/<w:txbxContent\b[^>]*>[\s\S]*?<\/w:txbxContent>/g, (box) => {
+        const idx = placeholders.length;
+        placeholders.push(processBalancedParagraphs(box));
+        return `<w:drawing data-veloom-txbx="${idx}"/>`;
+      });
+      let replaced = masked
+        .split(boundary)
+        .map((part, i) => (i % 2 ? part : replaceRunGroup(part)))
+        .join("");
+      if (placeholders.length > 0) {
+        replaced = replaced.replace(/<w:drawing data-veloom-txbx="(\d+)"\/>/g, (_m, i) => placeholders[Number(i)] ?? "");
+      }
+      out += `${openTag}${replaced}${closeTag}`;
+      cursor = endTagEnd;
+    }
+    return out;
+  };
+  const nextXml = processBalancedParagraphs(xml);
   return { xml: nextXml, count: totalCount };
 }
 
@@ -427,23 +491,28 @@ async function editDocxLocked(filePath: string, ops: DocxEditOp[]): Promise<Docx
       if (!text.trim()) continue;
       const docXml = xmlCache.get("word/document.xml")!;
       const paraXml = buildWordParagraphXml(text, op.headingLevel);
-      const lastSectIdx = docXml.lastIndexOf("<w:sectPr");
       const bodyCloseIdx = docXml.lastIndexOf("</w:body>");
-      if (lastSectIdx >= 0 && lastSectIdx < bodyCloseIdx) {
-        xmlCache.set(
-          "word/document.xml",
-          `${docXml.slice(0, lastSectIdx)}${paraXml}${docXml.slice(lastSectIdx)}`
-        );
-      } else if (bodyCloseIdx >= 0) {
-        xmlCache.set(
-          "word/document.xml",
-          `${docXml.slice(0, bodyCloseIdx)}${paraXml}${docXml.slice(bodyCloseIdx)}`
-        );
-      } else {
+      if (bodyCloseIdx < 0) {
         throw new Error("word/document.xml 缺少 </w:body> 结束标签");
       }
+      // Only insert before a direct body-level trailing <w:sectPr> (never an inline <w:pPr><w:sectPr>)
+      const beforeBodyClose = docXml.slice(0, bodyCloseIdx);
+      const lastBlockClose = Math.max(
+        beforeBodyClose.lastIndexOf("</w:p>"),
+        beforeBodyClose.lastIndexOf("</w:tbl>"),
+        beforeBodyClose.lastIndexOf("</w:sdt>")
+      );
+      const trailingSectIdx = beforeBodyClose.indexOf("<w:sectPr", Math.max(0, lastBlockClose));
+      const insertAt = trailingSectIdx >= 0 ? trailingSectIdx : bodyCloseIdx;
+      xmlCache.set(
+        "word/document.xml",
+        `${docXml.slice(0, insertAt)}${paraXml}${docXml.slice(insertAt)}`
+      );
       appendedParagraphs += 1;
+      continue;
     }
+
+    throw new Error(`不支持的 Word 修改操作类型：${String((op as { op?: unknown }).op ?? "unknown")}`);
   }
 
   for (const [xmlPath, xmlText] of xmlCache.entries()) {

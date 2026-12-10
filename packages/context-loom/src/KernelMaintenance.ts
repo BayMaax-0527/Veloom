@@ -14,6 +14,7 @@ import { sha256Hex } from "./Guardrails.js";
 import { countTotalDocChars, findDueCyclicDocs, warmDueCyclicDocs } from "./KernelCadence.js";
 import { detectImplicitDocClusters, recomputeDocLinkStrengths } from "./KernelGraph.js";
 import {
+  ACTIVE_ACTION_STATUSES,
   type KernelDbContext,
   archiveDocFile,
   countDocs,
@@ -133,6 +134,14 @@ export function consolidateLoom(
         continue;
       }
       runImmediateTx(ctx.db, () => {
+        // Clean up dangling anchor references in loom_inferences before deleting evicted doc
+        for (const inf of listInferences(ctx)) {
+          if (!inf.anchorRefs.some((r) => r.docId === row.doc_id)) continue;
+          const remaining = inf.anchorRefs.filter((r) => r.docId !== row.doc_id);
+          ctx.db
+            .prepare(`UPDATE loom_inferences SET anchor_refs_json = ?, updated_at = ? WHERE project_id = ? AND id = ?`)
+            .run(JSON.stringify(remaining), nowIso, ctx.projectId, inf.id);
+        }
         ctx.db.prepare(`DELETE FROM loom_doc_fts WHERE project_id = ? AND doc_id = ?`).run(ctx.projectId, row.doc_id);
         ctx.db.prepare(`DELETE FROM loom_doc_index WHERE project_id = ? AND doc_id = ?`).run(ctx.projectId, row.doc_id);
       });
@@ -191,7 +200,7 @@ export function consolidateLoom(
 export function rebuildDynamicClusters(ctx: KernelDbContext, nowIso: string): number {
   const implicit = detectImplicitDocClusters(ctx, 8);
   const infs = listInferences(ctx).filter((i) => !i.rejectedByHuman && i.lifecycle !== "superseded");
-  const actions = listActions(ctx, ["pending", "draft_saved", "issued", "unknown"]);
+  const actions = listActions(ctx, [...ACTIVE_ACTION_STATUSES]);
   const anchorMap = getAllSectionAnchorsMap(ctx);
 
   const buckets = implicit.map((c) => ({

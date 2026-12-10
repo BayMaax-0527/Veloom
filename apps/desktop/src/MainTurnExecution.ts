@@ -115,13 +115,17 @@ export async function executeChatTurn(
   const controller = new AbortController();
   rt.activeTurns.set(sessionId, controller);
   let succeeded = false;
+  let forceCloseLiveSession = false;
+  let shouldAutoCompact = false;
   try {
     await rt.sessionConfigUpdates.get(sessionId)?.catch(() => undefined);
     if (retry) await closeLiveSession(rt, sessionId);
     controller.signal.throwIfAborted();
     const result = await executeReservedChatTurn(rt, sessionId, text, attachments, controller.signal, retry);
     succeeded = result.ok;
-    return result;
+    forceCloseLiveSession = Boolean(result.forceCloseLiveSession);
+    shouldAutoCompact = Boolean(result.shouldAutoCompact);
+    return { ok: result.ok, ...(result.error ? { error: result.error } : {}) };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     sendEvent(rt, { type: "turn_error", sessionId, error: message });
@@ -129,10 +133,17 @@ export async function executeChatTurn(
   } finally {
     try {
       clearTurnPermissions(rt, sessionId);
-      if (!succeeded) await closeLiveSession(rt, sessionId);
+      if (!succeeded || forceCloseLiveSession) await closeLiveSession(rt, sessionId);
     } finally {
       rt.activeTurns.delete(sessionId);
       sendEvent(rt, { type: "turn_released", sessionId });
+    }
+    if (shouldAutoCompact && succeeded && !controller.signal.aborted) {
+      void compactSessionHistory(rt, sessionId)
+        .then((compRes) => {
+          if (compRes.ok) sendEvent(rt, { type: "session_compacted", sessionId });
+        })
+        .catch(() => {});
     }
   }
 }
@@ -144,7 +155,7 @@ async function executeReservedChatTurn(
   attachments: PromptAttachment[] | undefined,
   signal: AbortSignal,
   retry?: RetryTurn
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; forceCloseLiveSession?: boolean; shouldAutoCompact?: boolean }> {
   const trimmed = text.trim();
   const supplied = retry
     ? rt.db.getMessageAttachmentsForPrompt(retry.messages[retry.fromIndex])
@@ -501,17 +512,11 @@ async function executeReservedChatTurn(
           writtenWorkspaceFiles: turnWrittenFiles,
         });
       }
-      if (
+      const shouldAutoCompact = Boolean(
         rt.cachedPreferences.agent?.autoCompactEnabled &&
-        maxContextSize > 0 &&
-        (maxContextUsed / maxContextSize) * 100 >= (rt.cachedPreferences.agent?.autoCompactThresholdPercent ?? 80)
-      ) {
-        void compactSessionHistory(rt, sessionId)
-          .then((compRes) => {
-            if (compRes.ok) sendEvent(rt, { type: "session_compacted", sessionId });
-          })
-          .catch(() => {});
-      }
+          maxContextSize > 0 &&
+          (maxContextUsed / maxContextSize) * 100 >= (rt.cachedPreferences.agent?.autoCompactThresholdPercent ?? 80)
+      );
       if (
         rt.cachedPreferences.notifications.chatCompletedInBackground &&
         (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
@@ -520,7 +525,7 @@ async function executeReservedChatTurn(
           sendAppNavigate(rt, { tab: "chat", projectId: sess.projectId, sessionId })
         );
       }
-      return { ok: true };
+      return { ok: true, shouldAutoCompact };
     } catch (error) {
       if (tokensReported || accInputTokens > 0 || accOutputTokens > 0 || accTotalTokens > 0) {
         try {
@@ -732,7 +737,7 @@ async function executeReservedChatTurn(
       });
       if (activeLinkedPlanId) abortLinkedPlanTurn(rt, project.id, activeLinkedPlanId, "已手动停止生成");
       sendEvent(rt, { type: "turn_completed", sessionId, stopReason: "cancelled", message: saved });
-      return { ok: true };
+      return { ok: true, forceCloseLiveSession: Boolean(entry.client.cancelTimedOut) };
     }
     const message = error instanceof Error ? error.message : String(error);
     if (activeLinkedPlanId) abortLinkedPlanTurn(rt, project.id, activeLinkedPlanId, message);

@@ -166,7 +166,11 @@ export function createAcpSenseCompute(options: {
         options.signal?.throwIfAborted();
         await client.applySessionPreferences({ providerId: options.providerId, modelId: options.modelId }, created.configOptions);
         options.signal?.throwIfAborted();
-        await client.prompt([{ type: "text", text: `${req.systemPrompt}\n\n${req.userPrompt}` }]);
+        const promptRes = await client.prompt([{ type: "text", text: `${req.systemPrompt}\n\n${req.userPrompt}` }], options.signal);
+        options.signal?.throwIfAborted();
+        if (promptRes?.stopReason === "cancelled") {
+          throw new Error("只读巡检已中止");
+        }
       } finally {
         options.signal?.removeEventListener("abort", stop);
         clearTimeout(cancelTimeout);

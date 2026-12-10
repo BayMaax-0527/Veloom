@@ -138,8 +138,13 @@ export function useAppState() {
 
   const rightTabsByProject = useRef(new Map<string, WorkbenchTabs>());
   const pendingJumpSessionIdRef = useRef<string | null>(null);
+  const pendingJumpScheduleTaskIdRef = useRef<string | null>(null);
   const activeSessionRef = useRef<string | null>(null);
   activeSessionRef.current = activeSessionId;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const quickAttachmentsRef = useRef(quickAttachments);
+  quickAttachmentsRef.current = quickAttachments;
   const searchQueryRef = useRef(searchQuery);
   searchQueryRef.current = searchQuery;
 
@@ -290,6 +295,7 @@ export function useAppState() {
     setScheduleView,
     selectedScheduleTaskId,
     setSelectedScheduleTaskId,
+    pendingJumpScheduleTaskIdRef,
     catalog: ext.catalog,
     marketplaceQuery: ext.marketplace.query,
     showRightPane,
@@ -383,6 +389,7 @@ export function useAppState() {
     searchQuery,
     setSearchQuery,
     pendingJumpSessionIdRef,
+    messagesRef,
     setMessages,
     currentProviderId,
     currentModelId,
@@ -531,18 +538,13 @@ export function useAppState() {
       if (typeof window.veloom?.files?.resolveDroppedFiles !== "function") return;
       try {
         const res = await window.veloom.files.resolveDroppedFiles(arr, activeProjectPath, extraPaths);
-        let addedCount = 0;
-        let warningMsg: string | null = null;
-        setQuickAttachments((prev) => {
-          const merged = mergePromptAttachments(prev, res.attachments ?? [], res.warnings ?? []);
-          addedCount = merged.added.length;
-          warningMsg = merged.warning;
-          return merged.nextAttachments;
-        });
-        if (addedCount > 0) {
-          pushFloatingToast(`已附带 ${addedCount} 份文件到快捷对话`, { tone: "success" });
-        } else if (warningMsg) {
-          pushFloatingToast(warningMsg, { tone: "error" });
+        const merged = mergePromptAttachments(quickAttachmentsRef.current, res.attachments ?? [], res.warnings ?? []);
+        quickAttachmentsRef.current = merged.nextAttachments;
+        setQuickAttachments(merged.nextAttachments);
+        if (merged.added.length > 0) {
+          pushFloatingToast(`已附带 ${merged.added.length} 份文件到快捷对话`, { tone: "success" });
+        } else if (merged.warning) {
+          pushFloatingToast(merged.warning, { tone: "error" });
         }
       } catch (err) {
         pushFloatingToast(err instanceof Error ? err.message : "添加文件到快捷对话失败", {
@@ -628,6 +630,7 @@ export function useAppState() {
     activeProjectId,
     setActiveProjectId,
     pendingJumpSessionIdRef,
+    pendingJumpScheduleTaskIdRef,
     sessions,
     setSessions,
     organization,

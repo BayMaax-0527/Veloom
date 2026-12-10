@@ -154,6 +154,16 @@ export function completeDispatchAttempt(
   const attempt = getDispatchAttempt(ctx, params.attemptId);
   if (!attempt) throw new Error(`找不到发布尝试记录：${params.attemptId}`);
   const action = getAction(ctx, attempt.actionId)!;
+  // Never overwrite an already-terminal dispatch attempt (`dispatched` / `failed`),
+  // while still allowing `unknown` attempts to reconcile via `reconcileDispatchAttempt`.
+  if (attempt.status === "dispatched" || attempt.status === "failed") {
+    return {
+      attempt,
+      action,
+      receiptEvidence: null,
+      diffFeedback: null,
+    };
+  }
   const now = new Date().toISOString();
 
   // Missing receipt on supposed success MUST fall into unknown lock!
@@ -293,12 +303,17 @@ export function completeDispatchAttempt(
       ? `${targetMatterDoc.body.trimEnd()}\n${progressLine}\n`
       : `${targetMatterDoc.body.trimEnd()}\n\n${heading}\n${progressLine}\n`;
     if (nextBody.length <= LOOM_MAX_DOC_CHARS) {
-      if (diffFeedback?.changed && diffFeedback.factOnly) {
-        // Enter soft protection (conflictHitCount = 0) when user edited factual commitment before sending,
-        // without double-recording a non-factOnly human_edit feedback entry!
-        humanEditDoc(ctx, { docId: targetMatterDoc.index.docId, body: nextBody, recordFeedback: false });
-      } else {
-        appendVerifiedMatterDocProgress(ctx, targetMatterDoc, nextBody, receiptEvidence.versionId, now);
+      // Backfill is best-effort AFTER verified dispatch is committed; never fail or roll back a dispatched receipt.
+      try {
+        if (diffFeedback?.changed && diffFeedback.factOnly) {
+          // Enter soft protection (conflictHitCount = 0) when user edited factual commitment before sending,
+          // without double-recording a non-factOnly human_edit feedback entry!
+          humanEditDoc(ctx, { docId: targetMatterDoc.index.docId, body: nextBody, recordFeedback: false });
+        } else {
+          appendVerifiedMatterDocProgress(ctx, targetMatterDoc, nextBody, receiptEvidence.versionId, now);
+        }
+      } catch {
+        // Ignore quota / disk backfill errors so verified external dispatch remains strictly committed
       }
     }
   }

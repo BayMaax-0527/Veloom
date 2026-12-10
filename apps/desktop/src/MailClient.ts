@@ -191,24 +191,53 @@ function imapQuote(str: string): string {
   return `"${str.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
+function decodeBytesWithCharset(bytes: Uint8Array, rawCharset?: string): string {
+  const cs = (rawCharset ?? "utf-8").trim().replace(/^["']|["']$/g, "").toLowerCase();
+  const normalized =
+    cs === "gb2312" || cs === "gbk" || cs === "cp936" || cs === "x-gbk"
+      ? "gb18030"
+      : cs === "utf8"
+        ? "utf-8"
+        : cs || "utf-8";
+  try {
+    return new TextDecoder(normalized, { fatal: false }).decode(bytes);
+  } catch {
+    return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  }
+}
+
+function extractCharsetFromContentType(contentType: string): string {
+  const match = /charset\s*=\s*"?([^";\s]+)"?/i.exec(contentType);
+  return match?.[1] ?? "utf-8";
+}
+
 export function decodeRfc2047Header(raw: string): string {
   const unfolded = raw.replace(/\r?\n[ \t]+/g, " ");
-  return unfolded.replace(/=\?([^?]+)\?([bBqQ])\?([^?]+)\?=/g, (_m, _cs: string, enc: string, text: string) => {
+  // RFC 2047: ignore linear whitespace solely between adjacent encoded-words
+  const collapsed = unfolded.replace(/(\?=)[ \t]+(=\?)/g, "$1$2");
+  return collapsed.replace(/=\?([^?]+)\?([bBqQ])\?([^?]+)\?=/g, (_m, cs: string, enc: string, text: string) => {
     try {
       if (enc.toUpperCase() === "B") {
-        return Buffer.from(text, "base64").toString("utf8");
+        return decodeBytesWithCharset(Buffer.from(text, "base64"), cs);
       }
-      const qp = text.replace(/_/g, " ").replace(/=([0-9A-Fa-f]{2})/g, (_h, hex: string) =>
-        String.fromCharCode(parseInt(hex, 16))
-      );
-      return Buffer.from(qp, "latin1").toString("utf8");
+      const bytes: number[] = [];
+      const q = text.replace(/_/g, " ");
+      for (let i = 0; i < q.length; i += 1) {
+        if (q[i] === "=" && /^[0-9A-Fa-f]{2}$/.test(q.slice(i + 1, i + 3))) {
+          bytes.push(parseInt(q.slice(i + 1, i + 3), 16));
+          i += 2;
+        } else {
+          bytes.push(q.charCodeAt(i) & 0xff);
+        }
+      }
+      return decodeBytesWithCharset(Uint8Array.from(bytes), cs);
     } catch {
       return text;
     }
   });
 }
 
-function decodeQuotedPrintable(input: string): string {
+function decodeQuotedPrintableBytes(input: string): Uint8Array {
   const softJoined = input.replace(/=\r?\n/g, "");
   const bytes: number[] = [];
   for (let i = 0; i < softJoined.length; i++) {
@@ -219,7 +248,74 @@ function decodeQuotedPrintable(input: string): string {
       bytes.push(softJoined.charCodeAt(i) & 0xff);
     }
   }
-  return Buffer.from(bytes).toString("utf8");
+  return Uint8Array.from(bytes);
+}
+
+function decodeMimeLeafBody(rawBody: string, transferEnc: string, contentType: string): string {
+  const enc = transferEnc.trim().toLowerCase();
+  const charset = extractCharsetFromContentType(contentType);
+  if (enc === "base64") {
+    return decodeBytesWithCharset(Buffer.from(rawBody.replace(/\s+/g, ""), "base64"), charset);
+  }
+  if (enc === "quoted-printable") {
+    return decodeBytesWithCharset(decodeQuotedPrintableBytes(rawBody), charset);
+  }
+  if (charset.toLowerCase() !== "utf-8" && charset.toLowerCase() !== "utf8" && charset.toLowerCase() !== "us-ascii") {
+    return decodeBytesWithCharset(Buffer.from(rawBody, "latin1"), charset);
+  }
+  return rawBody;
+}
+
+function parseMimeHeadersMap(headerPart: string): Map<string, string> {
+  const headers = new Map<string, string>();
+  const unfoldedLines = headerPart.replace(/\r?\n([ \t]+)/g, " ").split(/\r?\n/);
+  for (const line of unfoldedLines) {
+    const colon = line.indexOf(":");
+    if (colon <= 0) continue;
+    const key = line.slice(0, colon).trim().toLowerCase();
+    const val = line.slice(colon + 1).trim();
+    if (!headers.has(key)) headers.set(key, val);
+  }
+  return headers;
+}
+
+function extractBodyFromMimeEntity(
+  contentType: string,
+  transferEnc: string,
+  bodyPart: string,
+  depth = 0
+): { plain: string; html: string } {
+  const ctLower = contentType.toLowerCase();
+  const boundaryMatch = /boundary\s*=\s*"?([^";\r\n]+)"?/i.exec(contentType);
+  if (depth < 6 && ctLower.includes("multipart/") && boundaryMatch?.[1]) {
+    const boundary = boundaryMatch[1].trim();
+    const parts = bodyPart.split(`--${boundary}`).slice(1);
+    let plain = "";
+    let html = "";
+    for (const part of parts) {
+      if (part.trimStart().startsWith("--")) break;
+      const pSplit = part.search(/\r?\n\r?\n/);
+      if (pSplit < 0) continue;
+      const pHeaders = parseMimeHeadersMap(part.slice(0, pSplit));
+      const pDisposition = (pHeaders.get("content-disposition") ?? "").toLowerCase();
+      if (pDisposition.startsWith("attachment")) continue;
+      const pCt = pHeaders.get("content-type") ?? "text/plain; charset=utf-8";
+      const pEnc = pHeaders.get("content-transfer-encoding") ?? "";
+      const pBody = part.slice(pSplit).replace(/^\r?\n\r?\n/, "");
+      const sub = extractBodyFromMimeEntity(pCt, pEnc, pBody, depth + 1);
+      if (sub.plain && !plain) plain = sub.plain;
+      if (sub.html && !html) html = sub.html;
+      if (plain && html) break;
+    }
+    return { plain, html };
+  }
+  if (ctLower.includes("text/plain")) {
+    return { plain: decodeMimeLeafBody(bodyPart, transferEnc, contentType).trim(), html: "" };
+  }
+  if (ctLower.includes("text/html")) {
+    return { plain: "", html: stripHtmlTags(decodeMimeLeafBody(bodyPart, transferEnc, contentType)) };
+  }
+  return { plain: "", html: "" };
 }
 
 function stripHtmlTags(html: string): string {
@@ -243,51 +339,12 @@ export function parseRawMimeMessage(raw: string): Omit<FetchedMailMessage, "uid"
   const headerPart = splitIdx >= 0 ? raw.slice(0, splitIdx) : raw;
   const bodyPart = splitIdx >= 0 ? raw.slice(splitIdx).replace(/^\r?\n\r?\n/, "") : "";
 
-  const headers = new Map<string, string>();
-  const unfoldedLines = headerPart.replace(/\r?\n([ \t]+)/g, " ").split(/\r?\n/);
-  for (const line of unfoldedLines) {
-    const colon = line.indexOf(":");
-    if (colon <= 0) continue;
-    const key = line.slice(0, colon).trim().toLowerCase();
-    const val = line.slice(colon + 1).trim();
-    if (!headers.has(key)) headers.set(key, val);
-  }
-
+  const headers = parseMimeHeadersMap(headerPart);
   const contentType = headers.get("content-type") ?? "text/plain; charset=utf-8";
   const transferEnc = (headers.get("content-transfer-encoding") ?? "").toLowerCase();
 
-  let textBody = "";
-  const boundaryMatch = /boundary="?([^";\s]+)"?/i.exec(contentType);
-  if (boundaryMatch) {
-    const boundary = boundaryMatch[1];
-    const parts = bodyPart.split(`--${boundary}`).slice(1);
-    let htmlFallback = "";
-    for (const part of parts) {
-      if (part.trim().startsWith("--")) break;
-      const pSplit = part.search(/\r?\n\r?\n/);
-      if (pSplit < 0) continue;
-      const pHead = part.slice(0, pSplit).toLowerCase();
-      const pBody = part.slice(pSplit).replace(/^\r?\n\r?\n/, "").trim();
-      const pEnc = /content-transfer-encoding:\s*([^\r\n;]+)/i.exec(pHead)?.[1]?.trim() ?? "";
-      const decoded =
-        pEnc === "base64"
-          ? Buffer.from(pBody.replace(/\s+/g, ""), "base64").toString("utf8")
-          : pEnc === "quoted-printable"
-            ? decodeQuotedPrintable(pBody)
-            : pBody;
-      if (pHead.includes("text/plain") && !textBody) textBody = decoded.trim();
-      else if (pHead.includes("text/html") && !htmlFallback) htmlFallback = stripHtmlTags(decoded);
-    }
-    if (!textBody) textBody = htmlFallback;
-  } else {
-    const decoded =
-      transferEnc === "base64"
-        ? Buffer.from(bodyPart.replace(/\s+/g, ""), "base64").toString("utf8")
-        : transferEnc === "quoted-printable"
-          ? decodeQuotedPrintable(bodyPart)
-          : bodyPart;
-    textBody = contentType.toLowerCase().includes("text/html") ? stripHtmlTags(decoded) : decoded.trim();
-  }
+  const extracted = extractBodyFromMimeEntity(contentType, transferEnc, bodyPart, 0);
+  const textBody = extracted.plain || extracted.html;
 
   return {
     messageId: headers.get("message-id") || `msg-${randomUUID().slice(0, 8)}`,
@@ -387,11 +444,54 @@ export async function fetchRecentInboxMessages(
     const messages: FetchedMailMessage[] = [];
     let maxUid = options.sinceUid ?? 0;
 
+    // Pre-check RFC822.SIZE so an oversized (>32MB) poison-pill message never deadlocks INBOX polling.
+    const uidSizes = new Map<number, number>();
+    if (targetUids.length > 0) {
+      const sizeRes = await imapCommand(
+        conn,
+        nextTag(),
+        `UID FETCH ${targetUids.join(",")} (UID RFC822.SIZE)`
+      ).catch(() => null);
+      if (sizeRes?.status === "OK") {
+        for (const line of sizeRes.lines) {
+          const uidMatch = /\bUID\s+(\d+)/i.exec(line);
+          const sizeMatch = /\bRFC822\.SIZE\s+(\d+)/i.exec(line);
+          if (uidMatch && sizeMatch) {
+            uidSizes.set(Number(uidMatch[1]), Number(sizeMatch[1]));
+          }
+        }
+      }
+    }
+
     for (const uid of targetUids) {
       options.signal?.throwIfAborted();
+      const declaredSize = uidSizes.get(uid);
+      if (typeof declaredSize === "number" && declaredSize > 32 * 1024 * 1024) {
+        // Fetch headers only so oversized attachment mail is still summarized and UID cursor advances cleanly.
+        const hdrRes = await imapCommand(
+          conn,
+          nextTag(),
+          `UID FETCH ${uid} (UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID SUBJECT FROM TO DATE)])`
+        ).catch(() => null);
+        if (hdrRes?.status === "OK" && hdrRes.literals.length > 0) {
+          const parsedHdr = parseRawMimeMessage(`${hdrRes.literals[0]}\r\n\r\n`);
+          messages.push({
+            uid,
+            ...parsedHdr,
+            textBody: `[邮件体积过大（${Math.round(declaredSize / (1024 * 1024))} MB），已跳过正文与附件下载]`,
+          });
+        }
+        if (uid > maxUid) maxUid = uid;
+        continue;
+      }
       const fetched = await imapCommand(conn, nextTag(), `UID FETCH ${uid} (UID BODY.PEEK[])`);
-      if (fetched.status !== "OK" || fetched.literals.length === 0) {
+      if (fetched.status !== "OK") {
         throw new Error(`读取 INBOX 邮件 UID ${uid} 失败，已保留上次巡检进度`);
+      }
+      if (fetched.literals.length === 0) {
+        // 0-byte / empty body (e.g. `{0}` or `""`): advance cursor past empty message instead of deadlocking.
+        if (uid > maxUid) maxUid = uid;
+        continue;
       }
       const parsed = parseRawMimeMessage(fetched.literals[0]);
       messages.push({ uid, ...parsed });

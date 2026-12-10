@@ -611,6 +611,31 @@ export const LOOM_TOOL_SPECS: Record<LoomPrimitiveName, LoomToolSpec> = {
   },
 };
 
+function stripSchemaMeta(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(stripSchemaMeta);
+  if (!node || typeof node !== "object") return node;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    if (k === "$schema" || k === "additionalProperties") continue;
+    out[k] = stripSchemaMeta(v);
+  }
+  return out;
+}
+
+// Keep Direct API JSON schemas 100% in sync with Zod shapes (including all nested objects).
+for (const spec of Object.values(LOOM_TOOL_SPECS)) {
+  try {
+    const generated = stripSchemaMeta(
+      z.toJSONSchema(z.object(spec.zodShape), { unrepresentable: "any" })
+    );
+    if (generated && typeof generated === "object") {
+      spec.jsonSchema = generated as Record<string, unknown>;
+    }
+  } catch {
+    // Keep handwritten fallback jsonSchema if conversion ever fails
+  }
+}
+
 export interface LoomPhaseExecutionContext {
   phase: LoomPhase;
   allowExplicitChatWrites?: boolean;
@@ -635,7 +660,21 @@ export function executeLoomPrimitive(
     );
   }
 
-  return journalCycleWrite(kernel, toolName, args, ctx, (effectiveArgs) =>
+  const spec = LOOM_TOOL_SPECS[toolName];
+  let validatedArgs = args;
+  if (spec) {
+    const parsed = z.object(spec.zodShape).passthrough().safeParse(args);
+    if (!parsed.success) {
+      const detail = parsed.error.issues
+        .slice(0, 4)
+        .map((i) => `${i.path.join(".") || "root"}: ${i.message}`)
+        .join("; ");
+      throw new LoomGuardrailError("INVALID_TOOL_ARGS", `工具 ${toolName} 参数校验失败：${detail}`);
+    }
+    validatedArgs = parsed.data as Record<string, unknown>;
+  }
+
+  return journalCycleWrite(kernel, toolName, validatedArgs, ctx, (effectiveArgs) =>
     runAllowedPrimitive(kernel, toolName, effectiveArgs, ctx)
   );
 }

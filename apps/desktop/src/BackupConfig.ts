@@ -32,7 +32,11 @@ function scrub(value: unknown): unknown {
     const normalized = key.replace(/[_-]/g, "").toLowerCase();
     if (/(?:apikey|password|token|secret|privatekey)$/.test(normalized) || /^(?:authorization|cookie)$/.test(normalized)) return [key, ""];
     if (normalized === "headers" || normalized === "env") {
-      return [key, Object.fromEntries(Object.keys(fields(child ?? {})).map((name) => [name, ""]))];
+      if (child === null || child === undefined) return [key, {}];
+      if (typeof child === "object" && !Array.isArray(child)) {
+        return [key, Object.fromEntries(Object.keys(child as Fields).map((name) => [name, ""]))];
+      }
+      return [key, scrub(child)];
     }
     return [key, scrub(child)];
   }));

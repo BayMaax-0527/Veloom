@@ -48,6 +48,7 @@ export interface UseChatActionsParams {
   searchQuery: string;
   setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
   pendingJumpSessionIdRef: React.MutableRefObject<string | null>;
+  messagesRef: React.MutableRefObject<MessageRecord[]>;
   setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
   currentProviderId: ProviderId;
   currentModelId: string | null;
@@ -131,6 +132,7 @@ export function useChatActions(params: UseChatActionsParams) {
     searchQuery,
     setSearchQuery,
     pendingJumpSessionIdRef,
+    messagesRef,
     setMessages,
     currentProviderId,
     currentModelId,
@@ -499,11 +501,8 @@ export function useChatActions(params: UseChatActionsParams) {
       if ((displayedProjectId.current === projectId || displayedProjectId.current === activeProjectId) && activeSessionRef.current === sessionId) {
         setErrorText(error instanceof Error ? error.message : String(error));
         if (optimisticId) {
-          let wasStillOptimistic = false;
-          setMessages((previous) => {
-            wasStillOptimistic = previous.some((m) => m.id === optimisticId);
-            return wasStillOptimistic ? previous.filter((m) => m.id !== optimisticId) : previous;
-          });
+          const wasStillOptimistic = messagesRef.current.some((m) => m.id === optimisticId);
+          setMessages((previous) => previous.filter((m) => m.id !== optimisticId));
           if (wasStillOptimistic) {
             changeInput((previous) => previous || (inline ? quickInput : text));
             changeAttachments((previous) => (inline ? quickAttachments : sentAttachments).reduce(addReference, previous));

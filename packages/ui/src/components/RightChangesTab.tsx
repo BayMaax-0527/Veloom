@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { diffLines } from "diff";
 import {
   ArrowLeft,
@@ -147,12 +147,17 @@ export function RightChangesTab({
   onSendDiffToChat,
 }: RightChangesTabProps) {
   const [subTab, setSubTab] = useState<"git" | "drafts">(initialSubTab);
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
   const [status, setStatus] = useState<GitStatusResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [selectedFile, setSelectedFile] = useState<{ file: GitFileChange; staged: boolean } | null>(null);
   const [diffData, setDiffData] = useState<GitDiffResult | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffLayout, setDiffLayout] = useState<"unified" | "split">("unified");
+  const statusSeqRef = useRef(0);
+  const diffSeqRef = useRef(0);
   const toast = useFloatingToast();
 
   const flash = useCallback(
@@ -163,6 +168,7 @@ export function RightChangesTab({
   );
 
   const loadGitStatus = useCallback(async () => {
+    const seq = ++statusSeqRef.current;
     if (!projectRoot) {
       setStatus(null);
       return;
@@ -170,11 +176,13 @@ export function RightChangesTab({
     setLoading(true);
     try {
       const res = await window.veloom.git.status(projectRoot);
+      if (statusSeqRef.current !== seq) return;
       setStatus(res);
     } catch {
+      if (statusSeqRef.current !== seq) return;
       setStatus({ isRepo: false, branch: null, ahead: 0, behind: 0, files: [] });
     } finally {
-      setLoading(false);
+      if (statusSeqRef.current === seq) setLoading(false);
     }
   }, [projectRoot]);
 
@@ -191,16 +199,19 @@ export function RightChangesTab({
   const openDiff = useCallback(
     async (file: GitFileChange, staged: boolean) => {
       if (!projectRoot) return;
+      const seq = ++diffSeqRef.current;
       setSelectedFile({ file, staged });
       setDiffLoading(true);
       try {
         const res = await window.veloom.git.diff(projectRoot, file.relativePath, staged);
+        if (diffSeqRef.current !== seq) return;
         setDiffData(res);
       } catch (err) {
+        if (diffSeqRef.current !== seq) return;
         flash(err instanceof Error ? err.message : "读取 Diff 失败");
         setDiffData(null);
       } finally {
-        setDiffLoading(false);
+        if (diffSeqRef.current === seq) setDiffLoading(false);
       }
     },
     [projectRoot, flash]

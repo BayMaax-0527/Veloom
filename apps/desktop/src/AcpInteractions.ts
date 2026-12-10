@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import type * as acp from "@agentclientprotocol/sdk";
 import type {
   ElicitationContentValue,
@@ -8,6 +9,7 @@ import type {
   PermissionPolicy,
 } from "../../../packages/shared/src/Types.js";
 import { evaluateShellCommandPolicy } from "./SecurityRules.js";
+import { isPrivateOrReservedIp } from "./WorkspaceToolsExtra.js";
 
 const MAX_TRACKED_MCP_CALLS = 500;
 const MAX_ARGS_PREVIEW_CHARS = 520;
@@ -389,19 +391,20 @@ export function evaluateInteractiveAcpPermission(input: {
 }
 
 function isPrivateOrLocalHostname(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true;
-  if (host === "::1" || host === "::" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
     return true;
   }
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
-    const parts = host.split(".").map((n) => Number(n));
-    const [a, b] = parts;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 172 && b !== undefined && b >= 16 && b <= 31) return true;
-    if (a === 100 && b !== undefined && b >= 64 && b <= 127) return true;
+  const zoneIdx = host.indexOf("%");
+  const cleanHost = zoneIdx >= 0 ? host.slice(0, zoneIdx) : host;
+  if (isIP(cleanHost) !== 0) {
+    return isPrivateOrReservedIp(cleanHost);
   }
   return false;
 }

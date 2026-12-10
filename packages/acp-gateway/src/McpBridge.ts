@@ -123,6 +123,8 @@ interface RoutedMcpTool {
   serverName: string;
   originalToolName: string;
   readTrustKey?: string;
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
   client: McpClient;
 }
 
@@ -296,6 +298,8 @@ export class ExternalMcpBridge {
           readTrustKey: tool.annotations?.readOnlyHint === true && tool.annotations?.destructiveHint !== true
             ? createHash("sha256").update(JSON.stringify([item.srv, item.client.getServerVersion(), tool])).digest("hex")
             : undefined,
+          readOnlyHint: typeof tool.annotations?.readOnlyHint === "boolean" ? tool.annotations.readOnlyHint : undefined,
+          destructiveHint: typeof tool.annotations?.destructiveHint === "boolean" ? tool.annotations.destructiveHint : undefined,
           client: item.client,
         });
 
@@ -321,6 +325,8 @@ export class ExternalMcpBridge {
     serverName: string;
     originalToolName: string;
     readTrustKey?: string;
+    readOnlyHint?: boolean;
+    destructiveHint?: boolean;
   } | null {
     const route = this.routes.get(exposedName);
     if (!route) return null;
@@ -329,6 +335,8 @@ export class ExternalMcpBridge {
       serverName: route.serverName,
       originalToolName: route.originalToolName,
       readTrustKey: route.readTrustKey,
+      readOnlyHint: route.readOnlyHint,
+      destructiveHint: route.destructiveHint,
     };
   }
 

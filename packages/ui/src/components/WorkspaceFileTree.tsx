@@ -467,14 +467,18 @@ export function WorkspaceFileTree({
 
   async function handleImportFiles(targetDir: string) {
     if (!projectRoot) return;
-    const res = await window.veloom.files.importFiles(targetDir, projectRoot);
-    if (res.imported.length > 0) {
-      setSearchRevision((value) => value + 1);
-      if (targetDir !== projectRoot) {
-        setExpandedDirs((prev) => ({ ...prev, [targetDir]: true }));
+    try {
+      const res = await window.veloom.files.importFiles(targetDir, projectRoot);
+      if (res.imported.length > 0) {
+        setSearchRevision((value) => value + 1);
+        if (targetDir !== projectRoot) {
+          setExpandedDirs((prev) => ({ ...prev, [targetDir]: true }));
+        }
+        await loadDir(targetDir, showHidden);
+        showToast(`已导入 ${res.imported.length} 个文件`);
       }
-      await loadDir(targetDir, showHidden);
-      showToast(`已导入 ${res.imported.length} 个文件`);
+    } catch (err) {
+      showToast(`导入失败：${err instanceof Error ? err.message : String(err)}`);
     }
   }
 

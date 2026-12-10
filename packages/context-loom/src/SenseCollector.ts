@@ -31,15 +31,43 @@ const MAX_EXCERPT_CHARS = 20_000;
 // 1. Read-Only Tool Filter for External Plugin Inspection
 // ---------------------------------------------------------------------------
 
-const WRITE_TOOL_RE =
-  /(^|[_.-])(send|post|create|write|edit|update|patch|delete|remove|drop|archive|publish|reply|forward|invite|approve|reject|cancel|exec|run|shell|mutate|set|put|upsert|append|move|rename|upload|sync_write)($|[_.-])/i;
+const WRITE_TOOL_TOKENS = new Set([
+  "send", "post", "create", "write", "edit", "update", "patch", "delete", "del", "remove", "rm",
+  "drop", "archive", "unarchive", "publish", "unpublish", "reply", "forward", "invite", "approve",
+  "reject", "cancel", "exec", "execute", "run", "shell", "mutate", "modify", "set", "put", "upsert",
+  "append", "insert", "add", "move", "rename", "copy", "clone", "upload", "submit", "close", "reopen",
+  "merge", "assign", "unassign", "deploy", "revoke", "grant", "enable", "disable", "toggle", "clear",
+  "flush", "purge", "reset", "import", "dispatch", "notify", "comment", "react", "like", "follow",
+  "unfollow", "subscribe", "unsubscribe", "transfer", "pay", "charge", "refund", "book", "schedule",
+  "reschedule", "kick", "ban", "unban", "trigger", "start", "stop", "restart", "kill", "terminate",
+  "install", "uninstall", "link", "unlink", "lock", "unlock", "pin", "unpin", "mark", "flag", "tag",
+  "untag", "label", "unlabel", "save", "store", "commit", "push", "sync_write",
+]);
+
+function tokenizeToolIdentifier(raw: string): string[] {
+  const expanded = raw
+    .trim()
+    // Split camelCase / PascalCase boundaries: `sendMessage` -> `send_Message`, `executeSQL` -> `execute_SQL`
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .toLowerCase();
+  return expanded.split(/[^a-z0-9]+/).filter(Boolean);
+}
 
 /**
  * Enforce strictly read-only capabilities when inspecting external plugins.
- * Any tool/action resembling mutation or outbound side-effects is stripped.
+ * Splits camelCase/PascalCase/snake_case/kebab-case identifiers so mutating or
+ * outbound tools (`sendMessage`, `add_comment`, `deleteFile`, etc.) are always stripped.
  */
 export function filterReadOnlyToolNames(toolNames: string[]): string[] {
-  return toolNames.filter((name) => !WRITE_TOOL_RE.test(name.trim()));
+  return toolNames.filter((name) => {
+    const trimmed = name.trim();
+    if (!trimmed) return false;
+    if (/sync_write/i.test(trimmed)) return false;
+    const tokens = tokenizeToolIdentifier(trimmed);
+    if (tokens.length === 0) return false;
+    return !tokens.some((tok) => WRITE_TOOL_TOKENS.has(tok));
+  });
 }
 
 // ---------------------------------------------------------------------------

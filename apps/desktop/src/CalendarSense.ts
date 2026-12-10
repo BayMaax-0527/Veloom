@@ -278,6 +278,7 @@ export function parseIcsEvents(icsText: string, nowMs = Date.now(), windowHoursB
   const lines = unfolded.split(/\r?\n/);
   const events: ParsedCalendarEvent[] = [];
   let inEvent = false;
+  let nestedDepth = 0;
   let current: Partial<ParsedCalendarEvent> & { attendees: string[] } = { attendees: [] };
 
   const minMs = nowMs - windowHoursBack * 3600 * 1000;
@@ -287,11 +288,13 @@ export function parseIcsEvents(icsText: string, nowMs = Date.now(), windowHoursB
     const trimmed = line.trim();
     if (trimmed === "BEGIN:VEVENT") {
       inEvent = true;
+      nestedDepth = 0;
       current = { attendees: [] };
       continue;
     }
     if (trimmed === "END:VEVENT") {
       inEvent = false;
+      nestedDepth = 0;
       if (current.summary && current.startIso) {
         const startMs = Date.parse(current.startIso);
         if (Number.isFinite(startMs) && startMs >= minMs && startMs <= maxMs) {
@@ -309,6 +312,16 @@ export function parseIcsEvents(icsText: string, nowMs = Date.now(), windowHoursB
       continue;
     }
     if (!inEvent) continue;
+    // Skip nested sub-components (e.g. BEGIN:VALARM ... END:VALARM) so reminder text never clobbers VEVENT fields.
+    if (trimmed.startsWith("BEGIN:")) {
+      nestedDepth += 1;
+      continue;
+    }
+    if (trimmed.startsWith("END:")) {
+      if (nestedDepth > 0) nestedDepth -= 1;
+      continue;
+    }
+    if (nestedDepth > 0) continue;
     const colon = trimmed.indexOf(":");
     if (colon <= 0) continue;
     const keyRaw = trimmed.slice(0, colon);

@@ -290,8 +290,12 @@ export function decideAction(
       const nextBody = doc.body.includes("## 当前明确结论")
         ? doc.body.replace("## 当前明确结论", `## 当前明确结论\n${decisionLine}`)
         : `${doc.body.trim()}\n\n## 当前明确结论\n${decisionLine}\n`;
-      humanEditDoc(ctx, { docId: doc.index.docId, body: nextBody });
-      updatedDocId = doc.index.docId;
+      try {
+        humanEditDoc(ctx, { docId: doc.index.docId, body: nextBody });
+        updatedDocId = doc.index.docId;
+      } catch {
+        // Decision is already durably committed; ignore optional matter-doc backfill quota/IO errors.
+      }
     }
   }
 

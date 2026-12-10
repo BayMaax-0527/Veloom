@@ -229,7 +229,7 @@
 }
 
 .vl-env-ok {
-  color: var(--vl-accent-green, #16a34a);
+  color: var(--vl-success-ink, #16a34a);
   flex: none;
 }
 

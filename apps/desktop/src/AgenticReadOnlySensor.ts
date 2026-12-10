@@ -39,7 +39,8 @@ export function createDirectApiSenseCompute(options: {
 }): AgenticSenseCompute {
   return {
     run: async (req) => {
-      await runApiTurn({
+      options.signal?.throwIfAborted();
+      const result = await runApiTurn({
         profile: options.profile,
         modelId: options.modelId ?? null,
         thoughtLevel: null,
@@ -52,6 +53,10 @@ export function createDirectApiSenseCompute(options: {
         executeTool: req.executeTool,
         callbacks: {},
       });
+      options.signal?.throwIfAborted();
+      if (result.stopReason === "cancelled") {
+        throw new Error("只读巡检已中止");
+      }
     },
   };
 }
@@ -94,6 +99,7 @@ export async function runAgenticReadOnlySensor(params: {
   compute: AgenticSenseCompute;
   ownerIdentifiers?: readonly string[];
   nowIso?: string;
+  signal?: AbortSignal;
 }): Promise<LoomSenseDeltaItem[]> {
   const { kernel, source, readOnlyTools, compute } = params;
   if (readOnlyTools.length === 0) return [];
@@ -216,6 +222,8 @@ export async function runAgenticReadOnlySensor(params: {
       return tool.execute(args);
     },
   });
+
+  params.signal?.throwIfAborted();
 
   const aggregated = aggregateThreadedSenseSlices(emitted);
   const windowCheckpoint: LoomSourceCheckpoint = {

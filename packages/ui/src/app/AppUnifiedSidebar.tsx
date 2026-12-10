@@ -110,12 +110,8 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       }}
       onDeleteSession={async (id) => {
         await window.veloom.sessions.delete(id);
-        let fallbackId: string | null = null;
-        setSessions((prev) => {
-          const next = prev.filter((s) => s.id !== id);
-          fallbackId = next[0]?.id ?? null;
-          return next;
-        });
+        const fallbackId = sessions.find((s) => s.id !== id)?.id ?? null;
+        setSessions((prev) => prev.filter((s) => s.id !== id));
         if (activeSessionId === id) setActiveSessionId(fallbackId);
       }}
       onReorderSession={async (sourceId, targetId) => {

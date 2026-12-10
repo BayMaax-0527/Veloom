@@ -148,6 +148,46 @@ function isPrivateOrReservedIpv4(ip: string): boolean {
   return false;
 }
 
+function parseIpv6Groups(raw: string): number[] | null {
+  let addr = raw.toLowerCase();
+  const lastColon = addr.lastIndexOf(":");
+  if (lastColon >= 0 && addr.slice(lastColon + 1).includes(".")) {
+    const v4Part = addr.slice(lastColon + 1);
+    const octets = v4Part.split(".").map((n) => Number(n));
+    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return null;
+    }
+    const hi = ((octets[0]! << 8) | octets[1]!).toString(16);
+    const lo = ((octets[2]! << 8) | octets[3]!).toString(16);
+    addr = `${addr.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+  const halves = addr.split("::");
+  if (halves.length > 2) return null;
+  const parsePart = (part: string): number[] | null => {
+    if (!part) return [];
+    const tokens = part.split(":");
+    const out: number[] = [];
+    for (const token of tokens) {
+      if (!/^[0-9a-f]{1,4}$/.test(token)) return null;
+      out.push(parseInt(token, 16));
+    }
+    return out;
+  };
+  const left = parsePart(halves[0]!);
+  const right = halves.length === 2 ? parsePart(halves[1]!) : [];
+  if (!left || !right) return null;
+  if (halves.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...Array<number>(missing).fill(0), ...right];
+}
+
+function groupsToIpv4String(hi: number, lo: number): string {
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+}
+
 export function isPrivateOrReservedIp(rawIp: string): boolean {
   const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, "");
   const zoneIdx = ip.indexOf("%");
@@ -155,12 +195,42 @@ export function isPrivateOrReservedIp(rawIp: string): boolean {
   const kind = isIP(clean);
   if (kind === 4) return isPrivateOrReservedIpv4(clean);
   if (kind === 6) {
-    if (clean === "::" || clean === "::1") return true;
-    const mappedV4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(clean);
-    if (mappedV4) return isPrivateOrReservedIpv4(mappedV4[1]);
-    if (/^(fc|fd)/i.test(clean)) return true; // unique local fc00::/7
-    if (/^fe[89ab]/i.test(clean)) return true; // link-local fe80::/10
-    if (/^ff/i.test(clean)) return true; // multicast
+    const g = parseIpv6Groups(clean);
+    if (!g) return true;
+    const allZeroPrefix6 = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0;
+    // Unspecified :: and loopback ::1
+    if (allZeroPrefix6 && g[6] === 0 && (g[7] === 0 || g[7] === 1)) return true;
+    // IPv4-compatible ::a.b.c.d
+    if (allZeroPrefix6 && (g[6] !== 0 || g[7] !== 0)) {
+      return isPrivateOrReservedIpv4(groupsToIpv4String(g[6]!, g[7]!));
+    }
+    // IPv4-mapped ::ffff:a.b.c.d / ::ffff:7f00:1
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff) {
+      return isPrivateOrReservedIpv4(groupsToIpv4String(g[6]!, g[7]!));
+    }
+    // IPv4-translated ::ffff:0:a.b.c.d
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) {
+      return isPrivateOrReservedIpv4(groupsToIpv4String(g[6]!, g[7]!));
+    }
+    // NAT64 well-known 64:ff9b::/96 and local-use 64:ff9b:1::/48
+    if (g[0] === 0x0064 && g[1] === 0xff9b) {
+      if (g[2] === 1) return true;
+      if (g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+        return isPrivateOrReservedIpv4(groupsToIpv4String(g[6]!, g[7]!));
+      }
+    }
+    // 6to4 2002::/16 (embeds IPv4 in g[1], g[2])
+    if (g[0] === 0x2002) {
+      return isPrivateOrReservedIpv4(groupsToIpv4String(g[1]!, g[2]!));
+    }
+    // Teredo 2001:0000::/32 and documentation 2001:db8::/32
+    if (g[0] === 0x2001 && (g[1] === 0x0000 || g[1] === 0x0db8)) return true;
+    // Unique local fc00::/7
+    if ((g[0]! & 0xfe00) === 0xfc00) return true;
+    // Link-local fe80::/10 and deprecated site-local fec0::/10
+    if ((g[0]! & 0xffc0) === 0xfe80 || (g[0]! & 0xffc0) === 0xfec0) return true;
+    // Multicast ff00::/8
+    if ((g[0]! & 0xff00) === 0xff00) return true;
     return false;
   }
   return true;

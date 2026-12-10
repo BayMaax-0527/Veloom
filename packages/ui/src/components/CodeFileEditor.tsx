@@ -133,7 +133,8 @@ export function CodeFileEditor({
   const [copiedJsonPath, setCopiedJsonPath] = useState<string | null>(null);
   const toast = useFloatingToast();
 
-  const dirty = draft !== value;
+  const lastExternalValue = useRef(value);
+  const dirty = draft !== lastExternalValue.current;
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const onSelectionChangeRef = useRef(onSelectionChange);
@@ -145,7 +146,6 @@ export function CodeFileEditor({
   const editableCompartment = useRef(new Compartment());
   const wrapCompartment = useRef(new Compartment());
   const jumpHighlightCompartment = useRef(new Compartment());
-  const lastExternalValue = useRef(value);
   const recovery = useEditorDraft(filePath, "md", value);
   const recoverableDraft = !dirty ? recovery.candidate : undefined;
   const recoveryPending = recovery.checking || Boolean(recoverableDraft);
@@ -163,11 +163,13 @@ export function CodeFileEditor({
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
 
-  // Sync external updates when not dirty
+  // Sync external/AI updates when the user has no unsaved local edits
   useEffect(() => {
     if (value === lastExternalValue.current) return;
+    const hadUnsavedLocalEdits = draftRef.current !== lastExternalValue.current;
     lastExternalValue.current = value;
-    if (!dirty) {
+    if (!hadUnsavedLocalEdits) {
+      draftRef.current = value;
       setDraft(value);
       const view = viewRef.current;
       if (view && view.state.doc.toString() !== value) {
@@ -176,7 +178,7 @@ export function CodeFileEditor({
         });
       }
     }
-  }, [value, dirty]);
+  }, [value]);
 
   const persistCode = useCallback(async () => {
     const contentToSave = draftRef.current;
@@ -188,7 +190,7 @@ export function CodeFileEditor({
 
   const { saving: autoSaving, flushNow: handleSave } = useDebouncedAutoSave({
     dirty,
-    enabled: !recoveryPending,
+    enabled: editing && !recoveryPending,
     changeKey: draft,
     delayMs: 650,
     scope: autoSaveScope,
@@ -659,6 +661,7 @@ export function CodeFileEditor({
         <RevisionReviewLayer
           hostRef={bodyHostRef}
           body={draft}
+          viewMode={viewKind}
           revisionActive={false}
           revisions={[]}
           onResolve={() => {}}

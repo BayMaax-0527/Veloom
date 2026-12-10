@@ -144,7 +144,7 @@ export function evaluateCycleWindow(rhythm: LoomDocRhythm, now: Date): CycleWind
     if (diff === 6 && leadDays === 0) diff = -1;
     const anchorDate = new Date(y, now.getMonth(), now.getDate() + diff);
     return {
-      inWarmupWindow: diff >= 0 && diff <= leadDays,
+      inWarmupWindow: diff >= -1 && diff <= leadDays,
       cycleKey: isoWeekKey(anchorDate),
       daysUntilAnchor: diff,
     };

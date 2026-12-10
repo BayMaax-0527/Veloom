@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   LOOM_FEW_SHOT_WINDOW,
   type LoomActionItem,
+  type LoomActionStatus,
   type LoomClaim,
   type LoomDecisionOption,
   type LoomDispatchAuditRecord,
@@ -38,7 +39,7 @@ export interface KernelDbContext {
   readonly db: DatabaseSync;
 }
 
-export const ACTIVE_ACTION_STATUSES = new Set([
+export const ACTIVE_ACTION_STATUSES: ReadonlySet<LoomActionStatus> = new Set<LoomActionStatus>([
   "pending",
   "draft_saved",
   "plan_saved",
@@ -48,7 +49,11 @@ export const ACTIVE_ACTION_STATUSES = new Set([
   "unknown",
 ]);
 
-export const PENDING_STALE_STATUSES = new Set(["pending", "draft_saved", "plan_saved"]);
+export const PENDING_STALE_STATUSES: ReadonlySet<LoomActionStatus> = new Set<LoomActionStatus>([
+  "pending",
+  "draft_saved",
+  "plan_saved",
+]);
 
 export function writeFileAtomicallySync(filePath: string, content: string): void {
   const temp = `${filePath}.${randomUUID()}.tmp`;
@@ -310,7 +315,7 @@ export function invalidatePendingActionsForAnchors(
   const targetSet = new Set(anchorIds);
   const affected: string[] = [];
   const now = new Date().toISOString();
-  for (const act of listActions(ctx, ["pending", "draft_saved"])) {
+  for (const act of listActions(ctx, [...PENDING_STALE_STATUSES])) {
     if (act.compiledAnchorIds.some((id) => targetSet.has(id))) {
       ctx.db
         .prepare(
@@ -333,7 +338,7 @@ export function invalidatePendingActionsForInferences(
   const targetSet = new Set(inferenceIds);
   const affected: string[] = [];
   const now = new Date().toISOString();
-  for (const act of listActions(ctx, ["pending", "draft_saved"])) {
+  for (const act of listActions(ctx, [...PENDING_STALE_STATUSES])) {
     if (act.compiledInferenceIds.some((id) => targetSet.has(id))) {
       ctx.db
         .prepare(
@@ -364,7 +369,7 @@ export function findPrimaryMatterDocId(ctx: KernelDbContext, anchorIds: string[]
 export function getDocIdsReferencedByOpenActions(ctx: KernelDbContext): Set<string> {
   const anchorMap = getAllSectionAnchorsMap(ctx);
   const docIds = new Set<string>();
-  for (const act of listActions(ctx, ["pending", "draft_saved", "issued", "unknown"])) {
+  for (const act of listActions(ctx, [...ACTIVE_ACTION_STATUSES])) {
     for (const aid of act.compiledAnchorIds) {
       const a = anchorMap.get(aid);
       if (a) docIds.add(a.docId);

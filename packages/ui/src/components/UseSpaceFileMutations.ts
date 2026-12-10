@@ -137,13 +137,17 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
 
   async function handleDelete(entry: FileEntry) {
     if (!projectRoot) return;
-    await window.veloom.files.deleteItem(entry.path, projectRoot);
-    if (openFile?.path === entry.path) {
-      setOpenFile(null);
+    try {
+      await window.veloom.files.deleteItem(entry.path, projectRoot);
+      if (openFile?.path === entry.path) {
+        setOpenFile(null);
+      }
+      setSelectedPaths((prev) => prev.filter((p) => p !== entry.path));
+      setStatusMessage(`已移至废纸篓：${entry.name}`);
+      await refreshFiles();
+    } catch (error) {
+      setStatusMessage(`删除失败：${error instanceof Error ? error.message : String(error)}`);
     }
-    setSelectedPaths((prev) => prev.filter((p) => p !== entry.path));
-    setStatusMessage(`已移至废纸篓：${entry.name}`);
-    await refreshFiles();
   }
 
   async function handleDuplicate(entry: FileEntry) {
@@ -201,22 +205,40 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     ) {
       return;
     }
-    for (const target of selectedPaths) {
-      await window.veloom.files.deleteItem(target, projectRoot);
+    const deleted = new Set<string>();
+    try {
+      for (const target of selectedPaths) {
+        await window.veloom.files.deleteItem(target, projectRoot);
+        deleted.add(target);
+      }
+      setStatusMessage(`已将 ${deleted.size} 项移至废纸篓`);
+      setSelectedPaths([]);
+      setSelectionMode(false);
+    } catch (error) {
+      if (deleted.size > 0) {
+        setSelectedPaths((prev) => prev.filter((p) => !deleted.has(p)));
+      }
+      setStatusMessage(
+        deleted.size > 0
+          ? `已移至废纸篓 ${deleted.size} 项，其余删除失败：${error instanceof Error ? error.message : String(error)}`
+          : `删除失败：${error instanceof Error ? error.message : String(error)}`
+      );
+    } finally {
+      await refreshFiles();
     }
-    setStatusMessage(`已将 ${selectedPaths.length} 项移至废纸篓`);
-    setSelectedPaths([]);
-    setSelectionMode(false);
-    await refreshFiles();
   }
 
   async function handleImport() {
     if (!projectRoot) return;
     const baseDir = currentDir && currentDir.startsWith(projectRoot) ? currentDir : projectRoot;
-    const res = await window.veloom.files.importFiles(baseDir, projectRoot);
-    if (res.imported.length > 0) {
-      setStatusMessage(`已导入 ${res.imported.length} 个文件`);
-      await refreshFiles();
+    try {
+      const res = await window.veloom.files.importFiles(baseDir, projectRoot);
+      if (res.imported.length > 0) {
+        setStatusMessage(`已导入 ${res.imported.length} 个文件`);
+        await refreshFiles();
+      }
+    } catch (error) {
+      setStatusMessage(`导入失败：${error instanceof Error ? error.message : String(error)}`);
     }
   }
 

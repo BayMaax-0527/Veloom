@@ -14,6 +14,7 @@ import {
 interface RevisionReviewLayerProps {
   hostRef: React.RefObject<HTMLDivElement | null>;
   body: string;
+  viewMode?: string;
   revisionActive?: boolean;
   revisions: readonly ManualRevision[];
   onResolve: (change: ManualRevision, accept: boolean) => void;
@@ -316,6 +317,7 @@ function AiDraftDetailCard({
 export function RevisionReviewLayer({
   hostRef,
   body,
+  viewMode,
   revisionActive = true,
   revisions,
   onResolve,
@@ -371,10 +373,12 @@ export function RevisionReviewLayer({
     if (!host) return;
     const scroller =
       host.querySelector<HTMLElement>(".mdxeditor-root-contenteditable") ??
-      host.querySelector<HTMLElement>(".mde-preview");
+      host.querySelector<HTMLElement>(".mde-preview") ??
+      host.querySelector<HTMLElement>(".cm-scroller");
     const page =
       host.querySelector<HTMLElement>(".vl-mdx-page") ??
-      host.querySelector<HTMLElement>(".mde-preview .vl-markdown");
+      host.querySelector<HTMLElement>(".mde-preview .vl-markdown") ??
+      host.querySelector<HTMLElement>(".cm-content");
     if (!scroller || !page) {
       setMarks([]);
       globalThis.CSS?.highlights?.delete("veloom-revision");
@@ -498,7 +502,7 @@ export function RevisionReviewLayer({
       globalThis.CSS?.highlights?.delete("veloom-revision");
       globalThis.CSS?.highlights?.delete("veloom-ai-proposal");
     };
-  }, [hostRef, body, revisionActive, revisions, aiDrafts]);
+  }, [hostRef, body, viewMode, revisionActive, revisions, aiDrafts]);
 
   // Auto-open AI drawer only when top toolbar capsule isn't handling entry
   useEffect(() => {
@@ -533,7 +537,8 @@ export function RevisionReviewLayer({
 
   const scroller =
     hostRef.current?.querySelector<HTMLElement>(".mdxeditor-root-contenteditable") ??
-    hostRef.current?.querySelector<HTMLElement>(".mde-preview");
+    hostRef.current?.querySelector<HTMLElement>(".mde-preview") ??
+    hostRef.current?.querySelector<HTMLElement>(".cm-scroller");
   const activeMark = marks.find((m) => m.key === openKey);
 
   return (

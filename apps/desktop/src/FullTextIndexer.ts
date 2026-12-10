@@ -74,7 +74,15 @@ async function readBlocks(file: SearchFile): Promise<SearchBlock[]> {
       if (slide.notes) blocks.push({ text: slide.notes, location: { kind: "ppt", slide: slide.slideNumber } });
     }
   } else if (isMindMapFileName(file.name)) {
-    const doc = parseMindMapJson(await readFile(file.path, "utf8"));
+    const raw = await readFile(file.path, "utf8");
+    let hasValidStructure = false;
+    try {
+      const parsed = JSON.parse(raw) as { nodes?: unknown };
+      hasValidStructure = Boolean(parsed && typeof parsed === "object" && parsed.nodes && typeof parsed.nodes === "object");
+    } catch {
+      hasValidStructure = false;
+    }
+    const doc = hasValidStructure ? parseMindMapJson(raw) : null;
     if (doc) {
       for (const node of Object.values(doc.nodes)) {
         const values = [node.label, node.note, node.branchLabel, node.url, node.filePath, node.imageName];

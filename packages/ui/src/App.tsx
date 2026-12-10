@@ -40,6 +40,7 @@ export function App() {
     activeProjectId,
     setActiveProjectId,
     pendingJumpSessionIdRef,
+    pendingJumpScheduleTaskIdRef,
     sessions,
     setSessions,
     organization,
@@ -119,6 +120,9 @@ export function App() {
       if (!(await nav.setNavTab(payload.tab))) return;
       if (payload.projectId && payload.projectId !== activeProjectId) {
         if (payload.sessionId) pendingJumpSessionIdRef.current = payload.sessionId;
+        if (payload.tab === "schedules" && payload.scheduleTaskId) {
+          pendingJumpScheduleTaskIdRef.current = payload.scheduleTaskId;
+        }
         setActiveProjectId(payload.projectId);
       } else if (payload.sessionId) {
         setActiveSessionId(payload.sessionId);
@@ -129,7 +133,9 @@ export function App() {
         void loom.handleRunLoom2FastCycle();
       } else if (payload.tab === "schedules" && payload.scheduleTaskId) {
         setScheduleView("all");
-        setSelectedScheduleTaskId(payload.scheduleTaskId);
+        if (!payload.projectId || payload.projectId === activeProjectId) {
+          setSelectedScheduleTaskId(payload.scheduleTaskId);
+        }
       }
     });
   }, [
@@ -140,6 +146,7 @@ export function App() {
     loom.focusTodoAction,
     nav.setNavTab,
     pendingJumpSessionIdRef,
+    pendingJumpScheduleTaskIdRef,
     setActiveProjectId,
     setActiveSessionId,
     setScheduleView,

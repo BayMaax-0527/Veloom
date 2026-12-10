@@ -433,6 +433,7 @@ export class AcpGatewaySession {
     signal?: AbortSignal
   ) => Promise<acp.CreateElicitationResponse>;
   private readonly onElicitationComplete?: (params: acp.CompleteElicitationNotification) => void;
+  public cancelTimedOut = false;
   private readonly onStderr: (chunk: string) => void;
 
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -649,6 +650,7 @@ export class AcpGatewaySession {
     if (!this.connection || !this.sessionId) {
       throw new Error("ACP session not created");
     }
+    this.cancelTimedOut = false;
     if (turnSignal?.aborted) {
       throw turnSignal.reason instanceof Error ? turnSignal.reason : new Error("已手动停止生成");
     }
@@ -668,6 +670,7 @@ export class AcpGatewaySession {
       onAbort = () => {
         void this.cancel().catch(() => {});
         graceTimer = setTimeout(() => {
+          this.cancelTimedOut = true;
           reject(turnSignal.reason instanceof Error ? turnSignal.reason : new Error("已手动停止生成"));
         }, 2500);
         graceTimer.unref?.();

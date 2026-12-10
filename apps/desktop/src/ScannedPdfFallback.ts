@@ -234,29 +234,59 @@ async function readImageIfBounded(
   }
 }
 
+const inflightSwiftCompile = new Map<string, Promise<string | null>>();
+
+async function isOwnedByCurrentUser(targetPath: string): Promise<boolean> {
+  if (typeof process.getuid !== "function") return true;
+  const info = await stat(targetPath).catch(() => null);
+  return Boolean(info && info.uid === process.getuid());
+}
+
 async function ensureCompiledSwiftVisionBinary(baseCacheDir: string): Promise<string | null> {
   const swiftcBin = await findBinary(["/usr/bin/swiftc"], "swiftc");
   if (!swiftcBin) return null;
   const scriptHash = createHash("sha1").update(SWIFT_PDF_VISION_SCRIPT).digest("hex").slice(0, 12);
   const binDir = join(baseCacheDir, "bin");
   const binPath = join(binDir, `veloom-pdf-vision-${scriptHash}`);
-  if (await fileExists(binPath)) return binPath;
-
-  await mkdir(binDir, { recursive: true });
-  const srcPath = join(binDir, `veloom-pdf-vision-${scriptHash}.swift`);
-  const tmpBin = `${binPath}.${process.pid}.tmp`;
-  await writeFile(srcPath, SWIFT_PDF_VISION_SCRIPT, "utf8");
-  try {
-    await execFileAsync(swiftcBin, ["-Onone", srcPath, "-o", tmpBin], { timeout: 25_000 });
-    const { rename, chmod } = await import("node:fs/promises");
-    await chmod(tmpBin, 0o755).catch(() => {});
-    await rename(tmpBin, binPath).catch(async () => {
-      // Another concurrent call may have finished compiling the identical binary
-      if (!(await fileExists(binPath))) throw new Error("无法保存 Vision 辅助程序");
-    });
+  if ((await fileExists(binPath)) && (await isOwnedByCurrentUser(binPath))) {
     return binPath;
-  } catch {
-    return null;
+  }
+
+  const existing = inflightSwiftCompile.get(binPath);
+  if (existing) return existing;
+
+  const compilePromise = (async (): Promise<string | null> => {
+    const { randomUUID } = await import("node:crypto");
+    const { rename, chmod, rm } = await import("node:fs/promises");
+    await mkdir(binDir, { recursive: true, mode: 0o700 });
+    const unique = `${process.pid}-${randomUUID().slice(0, 8)}`;
+    const srcPath = join(binDir, `veloom-pdf-vision-${scriptHash}.${unique}.swift`);
+    const tmpBin = `${binPath}.${unique}.tmp`;
+    await writeFile(srcPath, SWIFT_PDF_VISION_SCRIPT, { encoding: "utf8", mode: 0o600 });
+    try {
+      await execFileAsync(swiftcBin, ["-Onone", srcPath, "-o", tmpBin], { timeout: 25_000 });
+      await chmod(tmpBin, 0o700).catch(() => {});
+      await rename(tmpBin, binPath).catch(async () => {
+        if (!((await fileExists(binPath)) && (await isOwnedByCurrentUser(binPath)))) {
+          throw new Error("无法保存 Vision 辅助程序");
+        }
+      });
+      return binPath;
+    } catch {
+      await rm(tmpBin, { force: true }).catch(() => {});
+      return null;
+    } finally {
+      await rm(srcPath, { force: true }).catch(() => {});
+    }
+  })();
+
+  inflightSwiftCompile.set(binPath, compilePromise);
+  try {
+    return await compilePromise;
+  } finally {
+    if (inflightSwiftCompile.get(binPath) === compilePromise) {
+      inflightSwiftCompile.delete(binPath);
+    }
   }
 }
 
@@ -331,7 +361,7 @@ export async function extractScannedPdfFallback(
   }
 
   const outDir = cacheEntryDir!;
-  const sharedBinRoot = join(tmpdir(), "veloom-scanned-pdf-cache");
+  const sharedBinRoot = options?.cacheDir ?? join(tmpdir(), `veloom-scanned-pdf-cache-${process.getuid?.() ?? "user"}`);
 
   // Tier 1: macOS native PDFKit + Vision OCR (compile-once cached native binary for ~200ms runs)
   if (process.platform === "darwin") {

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, readdir, stat } from "node:fs/promises";
-import { basename, dirname, extname, join, relative } from "node:path";
+import { basename, delimiter, dirname, extname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import { ExternalMcpBridge, type ApiToolDefinition, type ApiToolExecResult } from "../../../packages/acp-gateway/src/Index.js";
 import { readLoomFile, readLoomOverview, searchLoomNotes, updateLoomSummary, upsertLoomNote } from "../../../packages/context-loom/src/Loom.js";
@@ -23,8 +24,8 @@ import { callExternalTool, type ToolPermission } from "./ExternalToolPermissions
 import { writeOfficeDeliverableToProject } from "./OfficeWorkspaceOps.js";
 import {
   evaluateShellCommandPolicy,
-  isPathInsideTrustedExternalDirs,
   isProtectedSensitiveFile,
+  resolveTrustedExternalPath,
 } from "./SecurityRules.js";
 import { readSkillInstructions } from "./SkillContext.js";
 import { EXTRA_WORKSPACE_TOOLS, executeExtraWorkspaceTool } from "./WorkspaceToolsExtra.js";
@@ -453,7 +454,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         const approved = await permit({
           kind: tool.kind, title: name === "web_fetch" ? `读取网页内容` : `读取工作区 · ${name}`,
           summary: `来源：${source}\n${JSON.stringify(args, null, 2)}`,
-          permKey: JSON.stringify(["read", projectRoot, source, name, args]), isReadOnly: true, onceOnly: canvasRead || name === "web_fetch",
+          permKey: JSON.stringify(["read", projectRoot, source, name, args]),
+          // Outbound network requests (`web_fetch`) are NOT local project reads and must not bypass confirmation via `autoApproveProjectReads`.
+          isReadOnly: name !== "web_fetch",
+          onceOnly: canvasRead || name === "web_fetch",
         });
         if (!approved) return denied();
         signal?.throwIfAborted();
@@ -491,12 +495,13 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         try {
           targetPath = await resolveProjectTarget(rawPath);
         } catch (err) {
-          const trusted = await isPathInsideTrustedExternalDirs(
+          const trustedRealPath = await resolveTrustedExternalPath(
             rawPath,
-            input.permissionPolicy?.trustedExternalReadDirs
+            input.permissionPolicy?.trustedExternalReadDirs,
+            projectRoot
           );
-          if (!trusted) throw err;
-          targetPath = rawPath;
+          if (!trustedRealPath) throw err;
+          targetPath = trustedRealPath;
         }
         const resolvedCheck = isProtectedSensitiveFile(targetPath, input.permissionPolicy?.protectedFilePatterns);
         if (resolvedCheck.protected) {
@@ -635,11 +640,27 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         signal?.throwIfAborted();
         await resolveProjectPath(projectRoot, runCwd);
         try {
-          const extraPath = (input.runtimeEnv?.extraPathDirs ?? []).filter(Boolean).join(":");
-          const mergedPath = [extraPath, process.env.PATH ?? "", "/opt/homebrew/bin", "/usr/local/bin"]
+          const extraPath = (input.runtimeEnv?.extraPathDirs ?? []).filter(Boolean).join(delimiter);
+          const posixDefaults = process.platform === "win32" ? [] : ["/opt/homebrew/bin", "/usr/local/bin"];
+          const mergedPath = [extraPath, process.env.PATH ?? process.env.Path ?? "", ...posixDefaults]
             .filter(Boolean)
-            .join(":");
-          const { stdout, stderr } = await execFileAsync("/bin/zsh", ["-lc", command], {
+            .join(delimiter);
+          let shellBin: string;
+          let shellArgs: string[];
+          if (process.platform === "win32") {
+            shellBin = process.env.COMSPEC || "cmd.exe";
+            shellArgs = ["/d", "/s", "/c", command];
+          } else if (existsSync("/bin/zsh")) {
+            shellBin = "/bin/zsh";
+            shellArgs = ["-lc", command];
+          } else if (existsSync("/bin/bash")) {
+            shellBin = "/bin/bash";
+            shellArgs = ["-lc", command];
+          } else {
+            shellBin = "/bin/sh";
+            shellArgs = ["-c", command];
+          }
+          const { stdout, stderr } = await execFileAsync(shellBin, shellArgs, {
             cwd: runCwd,
             timeout: 30_000,
             signal,

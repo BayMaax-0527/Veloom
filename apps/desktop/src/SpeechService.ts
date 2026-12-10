@@ -176,6 +176,7 @@ export class SpeechService {
 
   private worker: ChildProcess | null = null;
   private workerLanguage: SpeechLanguage | null = null;
+  private workerTargetLanguage: SpeechLanguage | null = null;
   private workerReady = false;
   private workerInitPromise: Promise<void> | null = null;
   private workerIdleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -272,7 +273,7 @@ export class SpeechService {
 
   private sendWorkerRpc(payload: Record<string, unknown>, timeoutMs = 45_000): Promise<Record<string, unknown>> {
     const child = this.worker;
-    if (!child || !child.stdin || child.killed) {
+    if (!child || !child.stdin || child.killed || child.exitCode !== null || child.stdin.destroyed || !child.stdin.writable) {
       return Promise.reject(new Error("本地语音推理进程未运行"));
     }
     const id = this.rpcSeq++;
@@ -291,7 +292,23 @@ export class SpeechService {
           reject(err);
         },
       });
-      child.stdin!.write(`${JSON.stringify({ ...payload, id })}\n`);
+      try {
+        child.stdin!.write(`${JSON.stringify({ ...payload, id })}\n`, (writeErr) => {
+          if (writeErr) {
+            const pending = this.pendingRpcs.get(id);
+            if (pending) {
+              this.pendingRpcs.delete(id);
+              pending.reject(new Error(`向语音推理进程发送数据失败（${writeErr.message}）`));
+            }
+          }
+        });
+      } catch (err) {
+        const pending = this.pendingRpcs.get(id);
+        if (pending) {
+          this.pendingRpcs.delete(id);
+          pending.reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      }
     });
   }
 
@@ -304,6 +321,7 @@ export class SpeechService {
     this.worker = null;
     this.workerReady = false;
     this.workerLanguage = null;
+    this.workerTargetLanguage = null;
     this.workerInitPromise = null;
     for (const pending of this.pendingRpcs.values()) {
       pending.reject(new Error("语音推理进程已关闭"));
@@ -319,16 +337,18 @@ export class SpeechService {
   }
 
   private async ensureWorkerReady(language: SpeechLanguage): Promise<void> {
-    if (this.worker && this.workerReady && !this.worker.killed && this.workerLanguage === language) {
+    if (this.worker && this.workerReady && !this.worker.killed && this.worker.exitCode === null && this.workerLanguage === language) {
       this.touchWorkerIdleTimer();
       return;
     }
-    if (this.worker && this.workerLanguage !== language) {
-      this.disposeWorker();
-    }
     if (this.workerInitPromise) {
-      await this.workerInitPromise;
-      return;
+      if (this.workerTargetLanguage === language) {
+        await this.workerInitPromise;
+        return;
+      }
+      this.disposeWorker();
+    } else if (this.worker && this.workerLanguage !== language) {
+      this.disposeWorker();
     }
 
     const paths = this.installer.getPaths();
@@ -336,7 +356,9 @@ export class SpeechService {
       throw new Error("当前操作系统暂不支持离线语音运行时");
     }
 
-    this.workerInitPromise = (async () => {
+    this.workerTargetLanguage = language;
+    let spawnedChild: ChildProcess | null = null;
+    const initPromise = (async () => {
       const workerScript = join(this.host.appRoot, "dist", "desktop", "speech-worker.cjs");
       const env: Record<string, string | undefined> = {
         ...process.env,
@@ -354,6 +376,7 @@ export class SpeechService {
         stdio: ["pipe", "pipe", "pipe"],
         env,
       });
+      spawnedChild = child;
       this.worker = child;
 
       const stderrTail: string[] = [];
@@ -363,6 +386,25 @@ export class SpeechService {
           stderrTail.push(line);
           if (stderrTail.length > 8) stderrTail.shift();
         }
+      });
+
+      const failWorker = (reason: string) => {
+        if (this.worker !== child) return;
+        this.worker = null;
+        this.workerReady = false;
+        this.workerLanguage = null;
+        this.workerTargetLanguage = null;
+        for (const pending of this.pendingRpcs.values()) {
+          pending.reject(new Error(`本地语音引擎异常退出（${reason}）`));
+        }
+        this.pendingRpcs.clear();
+      };
+
+      child.on("error", (err) => {
+        failWorker(err.message);
+      });
+      child.stdin?.on("error", (err) => {
+        failWorker(err.message);
       });
 
       const rl = createInterface({ input: child.stdout! });
@@ -406,16 +448,8 @@ export class SpeechService {
       });
 
       child.on("exit", (code) => {
-        if (this.worker === child) {
-          this.worker = null;
-          this.workerReady = false;
-          this.workerLanguage = null;
-          const reason = stderrTail.length > 0 ? stderrTail.join(" | ") : `退出码 ${code ?? "unknown"}`;
-          for (const pending of this.pendingRpcs.values()) {
-            pending.reject(new Error(`本地语音引擎异常退出（${reason}）`));
-          }
-          this.pendingRpcs.clear();
-        }
+        const reason = stderrTail.length > 0 ? stderrTail.join(" | ") : `退出码 ${code ?? "unknown"}`;
+        failWorker(reason);
       });
 
       await this.sendWorkerRpc(
@@ -429,18 +463,26 @@ export class SpeechService {
         },
         40_000
       );
+      if (this.worker !== child) {
+        throw new Error("语音推理进程已关闭");
+      }
       this.workerReady = true;
       this.workerLanguage = language;
       this.touchWorkerIdleTimer();
     })();
+    this.workerInitPromise = initPromise;
 
     try {
-      await this.workerInitPromise;
+      await initPromise;
     } catch (err) {
-      this.disposeWorker();
+      if (spawnedChild && this.worker === spawnedChild) {
+        this.disposeWorker();
+      }
       throw err;
     } finally {
-      this.workerInitPromise = null;
+      if (this.workerInitPromise === initPromise) {
+        this.workerInitPromise = null;
+      }
     }
   }
 
@@ -521,8 +563,14 @@ export class SpeechService {
 
     if (session.engine === "local_sensevoice") {
       const child = this.worker;
-      if (!child || !child.stdin || child.killed) return { ok: false };
-      child.stdin.write(`${JSON.stringify({ type: "audio_chunk", sessionId, pcm16Base64 })}\n`);
+      if (!child || !child.stdin || child.killed || child.exitCode !== null || child.stdin.destroyed || !child.stdin.writable) {
+        return { ok: false };
+      }
+      try {
+        child.stdin.write(`${JSON.stringify({ type: "audio_chunk", sessionId, pcm16Base64 })}\n`);
+      } catch {
+        return { ok: false };
+      }
       this.touchWorkerIdleTimer();
       return { ok: true };
     }

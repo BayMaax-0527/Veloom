@@ -248,7 +248,12 @@ export function mergeAiUpdateWithHumanProtection(params: {
 
     // Modified section: check soft protection from prior human edit.
     if (prevAnchor.humanEditedAt) {
-      const isNewer = params.newEventAt > prevAnchor.humanEditedAt;
+      const newMs = Date.parse(params.newEventAt);
+      const editedMs = Date.parse(prevAnchor.humanEditedAt);
+      const isNewer =
+        Number.isFinite(newMs) && Number.isFinite(editedMs)
+          ? newMs > editedMs
+          : params.newEventAt > prevAnchor.humanEditedAt;
       const existingConflictIds = new Set(prevAnchor.conflictEvidenceIds);
       const distinctNewConflictIds = isNewer
         ? params.newEvidenceVersionIds.filter((id) => !existingConflictIds.has(id))

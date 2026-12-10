@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   LOOM_MAX_DOCS,
@@ -200,7 +201,13 @@ export function upsertDoc(ctx: KernelDbContext, input: LoomUpsertDocInput): Loom
       )
       .get(ctx.projectId, `doc:${slug}`) as { created_at: string } | undefined;
     if (tombstone) {
-      const hasNewerEvidence = evidenceRows.some((e) => e.eventAt > tombstone.created_at);
+      const tombstoneMs = Date.parse(tombstone.created_at);
+      const hasNewerEvidence = evidenceRows.some((e) => {
+        const evMs = Date.parse(e.eventAt);
+        return Number.isFinite(evMs) && Number.isFinite(tombstoneMs)
+          ? evMs > tombstoneMs
+          : e.eventAt > tombstone.created_at;
+      });
       if (!hasNewerEvidence) {
         throw new LoomGuardrailError(
           "DELETED_DOC_TOMBSTONE",
@@ -300,29 +307,31 @@ export function upsertDoc(ctx: KernelDbContext, input: LoomUpsertDocInput): Loom
 
   let invalidatedActionIds: string[] = [];
 
-  // Atomic file write + SQLite transaction
+  // Serialize disk + SQLite mutation inside BEGIN IMMEDIATE so cross-process writes stay consistent.
   const docPath = join(ctx.paths.docsDir, `${slug}.md`);
-  writeFileAtomicallySync(docPath, finalBody);
 
   runImmediateTx(ctx.db, () => {
-    ctx.db
-      .prepare(
-        `INSERT INTO loom_doc_index (
-          project_id, doc_id, slug, title, role, lifecycle, temperature, cadence, rhythm_json, last_triggered_cycle_key,
-          entity_keys_json, tags_json, keywords_text, event_at, valid_from, valid_until,
-          owner_principal, decider_principal, body_hash, body_char_count, semantic_stale,
-          salience_score, last_human_edit_at, evidence_ids_json, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
-        ON CONFLICT(project_id, doc_id) DO UPDATE SET
-          title = excluded.title,
-          role = excluded.role,
-          lifecycle = excluded.lifecycle,
-          temperature = excluded.temperature,
-          cadence = excluded.cadence,
-          rhythm_json = excluded.rhythm_json,
-          last_triggered_cycle_key = excluded.last_triggered_cycle_key,
-          entity_keys_json = excluded.entity_keys_json,
-          tags_json = excluded.tags_json,
+    const prevDiskBody = existsSync(docPath) ? readFileSync(docPath, "utf8") : null;
+    writeFileAtomicallySync(docPath, finalBody);
+    try {
+      ctx.db
+        .prepare(
+          `INSERT INTO loom_doc_index (
+            project_id, doc_id, slug, title, role, lifecycle, temperature, cadence, rhythm_json, last_triggered_cycle_key,
+            entity_keys_json, tags_json, keywords_text, event_at, valid_from, valid_until,
+            owner_principal, decider_principal, body_hash, body_char_count, semantic_stale,
+            salience_score, last_human_edit_at, evidence_ids_json, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
+          ON CONFLICT(project_id, doc_id) DO UPDATE SET
+            title = excluded.title,
+            role = excluded.role,
+            lifecycle = excluded.lifecycle,
+            temperature = excluded.temperature,
+            cadence = excluded.cadence,
+            rhythm_json = excluded.rhythm_json,
+            last_triggered_cycle_key = excluded.last_triggered_cycle_key,
+            entity_keys_json = excluded.entity_keys_json,
+            tags_json = excluded.tags_json,
           keywords_text = excluded.keywords_text,
           event_at = excluded.event_at,
           valid_from = excluded.valid_from,
@@ -394,14 +403,23 @@ export function upsertDoc(ctx: KernelDbContext, input: LoomUpsertDocInput): Loom
     const bodyPreview = finalAnchors.map((a) => `${a.sectionHeading} ${a.excerpt}`).join("\n");
     syncFtsRow(ctx, docId, input.title.trim(), tags, entityKeys, keywordsText, input.semanticSummary.trim(), bodyPreview);
 
-    // Section 6.1 Cascade: mark dependent pending actions stale & invalidate old approval hash!
-    const changedAnchors = [...sectionDiff.modified, ...sectionDiff.deleted];
-    if (changedAnchors.length > 0) {
-      invalidatedActionIds = invalidatePendingActionsForAnchors(
-        ctx,
-        changedAnchors,
-        `脉络文档《${input.title.trim()}》支撑段落已更新`
-      );
+      // Section 6.1 Cascade: mark dependent pending actions stale & invalidate old approval hash!
+      const changedAnchors = [...sectionDiff.modified, ...sectionDiff.deleted];
+      if (changedAnchors.length > 0) {
+        invalidatedActionIds = invalidatePendingActionsForAnchors(
+          ctx,
+          changedAnchors,
+          `脉络文档《${input.title.trim()}》支撑段落已更新`
+        );
+      }
+    } catch (err) {
+      try {
+        if (prevDiskBody !== null) writeFileAtomicallySync(docPath, prevDiskBody);
+        else rmSync(docPath, { force: true });
+      } catch {
+        // best-effort disk rollback
+      }
+      throw err;
     }
   });
 
@@ -472,65 +490,76 @@ export function humanEditDoc(
 
   const nextBodyHash = computeBodyHash(parsed.cleanBody);
   const docPath = join(ctx.paths.docsDir, `${existing.index.slug}.md`);
-  writeFileAtomicallySync(docPath, parsed.cleanBody);
 
   let invalidatedActionIds: string[] = [];
 
   runImmediateTx(ctx.db, () => {
-    // Mark semantic_stale = 1 immediately so AI reads latest Body until refreshed!
-    ctx.db
-      .prepare(
-        `UPDATE loom_doc_index
-         SET title = ?, body_hash = ?, body_char_count = ?, semantic_stale = 1, last_human_edit_at = ?, updated_at = ?
-         WHERE project_id = ? AND doc_id = ?`
-      )
-      .run(nextTitle, nextBodyHash, parsed.cleanBody.length, now, now, ctx.projectId, existing.index.docId);
+    const prevDiskBody = existsSync(docPath) ? readFileSync(docPath, "utf8") : null;
+    writeFileAtomicallySync(docPath, parsed.cleanBody);
+    try {
+      // Mark semantic_stale = 1 immediately so AI reads latest Body until refreshed!
+      ctx.db
+        .prepare(
+          `UPDATE loom_doc_index
+           SET title = ?, body_hash = ?, body_char_count = ?, semantic_stale = 1, last_human_edit_at = ?, updated_at = ?
+           WHERE project_id = ? AND doc_id = ?`
+        )
+        .run(nextTitle, nextBodyHash, parsed.cleanBody.length, now, now, ctx.projectId, existing.index.docId);
 
-    ctx.db
-      .prepare(`UPDATE loom_doc_semantics SET section_anchors_json = ?, updated_at = ? WHERE project_id = ? AND doc_id = ?`)
-      .run(JSON.stringify(updatedAnchors), now, ctx.projectId, existing.index.docId);
+      ctx.db
+        .prepare(`UPDATE loom_doc_semantics SET section_anchors_json = ?, updated_at = ? WHERE project_id = ? AND doc_id = ?`)
+        .run(JSON.stringify(updatedAnchors), now, ctx.projectId, existing.index.docId);
 
-    const updatedKeywords = [
-      nextTitle,
-      ...existing.index.tags,
-      ...existing.index.entityKeys,
-      ...updatedAnchors.map((a) => a.sectionHeading),
-    ].join(" ");
-    const bodyPreview = updatedAnchors.map((a) => `${a.sectionHeading} ${a.excerpt}`).join("\n");
-    syncFtsRow(
-      ctx,
-      existing.index.docId,
-      nextTitle,
-      existing.index.tags,
-      existing.index.entityKeys,
-      updatedKeywords,
-      existing.semantics.semanticSummary,
-      bodyPreview
-    );
-
-    const touchedAnchors = [...diff.modified, ...diff.deleted];
-    if (touchedAnchors.length > 0) {
-      invalidatedActionIds = invalidatePendingActionsForAnchors(
+      const updatedKeywords = [
+        nextTitle,
+        ...existing.index.tags,
+        ...existing.index.entityKeys,
+        ...updatedAnchors.map((a) => a.sectionHeading),
+      ].join(" ");
+      const bodyPreview = updatedAnchors.map((a) => `${a.sectionHeading} ${a.excerpt}`).join("\n");
+      syncFtsRow(
         ctx,
-        touchedAnchors,
-        `你已手动修订《${nextTitle}》的相关依据段落，旧草稿审批已作废`
+        existing.index.docId,
+        nextTitle,
+        existing.index.tags,
+        existing.index.entityKeys,
+        updatedKeywords,
+        existing.semantics.semanticSummary,
+        bodyPreview
       );
-    }
 
-    if (
-      params.recordFeedback !== false &&
-      (diff.modified.length > 0 || diff.added.length > 0 || diff.deleted.length > 0)
-    ) {
-      appendFeedbackTx(ctx, {
-        kind: "human_edit",
-        audience: existing.semantics.audienceScope,
-        channel: "loom_doc",
-        docKind: existing.index.role,
-        summary: `用户手工修订文档《${nextTitle}》（变更 ${diff.modified.length} 段、新增 ${diff.added.length} 段、删减 ${diff.deleted.length} 段）`,
-        factOnly: false,
-        actionId: null,
-        evidenceVersionId: null,
-      });
+      const touchedAnchors = [...diff.modified, ...diff.deleted];
+      if (touchedAnchors.length > 0) {
+        invalidatedActionIds = invalidatePendingActionsForAnchors(
+          ctx,
+          touchedAnchors,
+          `你已手动修订《${nextTitle}》的相关依据段落，旧草稿审批已作废`
+        );
+      }
+
+      if (
+        params.recordFeedback !== false &&
+        (diff.modified.length > 0 || diff.added.length > 0 || diff.deleted.length > 0)
+      ) {
+        appendFeedbackTx(ctx, {
+          kind: "human_edit",
+          audience: existing.semantics.audienceScope,
+          channel: "loom_doc",
+          docKind: existing.index.role,
+          summary: `用户手工修订文档《${nextTitle}》（变更 ${diff.modified.length} 段、新增 ${diff.added.length} 段、删减 ${diff.deleted.length} 段）`,
+          factOnly: false,
+          actionId: null,
+          evidenceVersionId: null,
+        });
+      }
+    } catch (err) {
+      try {
+        if (prevDiskBody !== null) writeFileAtomicallySync(docPath, prevDiskBody);
+        else rmSync(docPath, { force: true });
+      } catch {
+        // best-effort disk rollback
+      }
+      throw err;
     }
   });
 
@@ -567,141 +596,212 @@ export function mergeDocs(
   }
 
   const nextTitle = (params.mergedTitle ?? target.index.title).trim();
-  const parsed = parseMarkdownSections(target.index.docId, params.mergedBody, nextTitle);
-  assertDocCharLimit(parsed.cleanBody);
+  const now = new Date().toISOString();
 
   const allEvidenceIds = new Set<string>(target.index.evidenceIds);
   const allTags = new Set<string>(target.index.tags);
   const allEntities = new Set<string>(target.index.entityKeys);
   const removedDocIds = new Set<string>();
   const oldAnchorToNewAnchor = new Map<string, string>();
-  const defaultTargetAnchorId = parsed.sections[0]?.anchorId ?? `${target.index.docId}::overview`;
+  const protectedSourceBlocks: string[] = [];
 
   for (const src of sources) {
     removedDocIds.add(src.index.docId);
     for (const ev of src.index.evidenceIds) allEvidenceIds.add(ev);
     for (const t of src.index.tags) allTags.add(t);
     for (const e of src.index.entityKeys) allEntities.add(e);
+    // Preserve human-edited sections from source docs if omitted from proposed mergedBody
+    const srcParsed = parseMarkdownSections(src.index.docId, src.body, src.index.title);
+    const srcSecByAnchor = new Map(srcParsed.sections.map((s) => [s.anchorId, s]));
+    for (const a of src.semantics.sectionAnchors) {
+      if (!a.humanEditedAt) continue;
+      const sec = srcSecByAnchor.get(a.anchorId);
+      if (sec?.content && !params.mergedBody.includes(sec.content.trim())) {
+        protectedSourceBlocks.push(`## ${sec.sectionHeading}\n\n${sec.content.trim()}`);
+      }
+    }
+  }
+
+  const proposedWithSourceHumanEdits =
+    protectedSourceBlocks.length > 0
+      ? `${params.mergedBody.trimEnd()}\n\n${protectedSourceBlocks.join("\n\n")}\n`
+      : params.mergedBody;
+
+  const protectedMerge = mergeAiUpdateWithHumanProtection({
+    docId: target.index.docId,
+    title: nextTitle,
+    existingBody: target.body,
+    existingAnchors: target.semantics.sectionAnchors,
+    proposedBody: proposedWithSourceHumanEdits,
+    newEvidenceVersionIds: [...allEvidenceIds],
+    newEventAt: now,
+  });
+  const finalMergedBody = protectedMerge.mergedBody;
+  const nextAnchors = protectedMerge.mergedAnchors;
+  assertDocCharLimit(finalMergedBody);
+  const replacedCharTotal =
+    target.index.bodyCharCount + sources.reduce((sum, src) => sum + src.index.bodyCharCount, 0);
+  assertTotalCharLimit(countTotalDocChars(ctx), replacedCharTotal, finalMergedBody.length, listColdEvictionCandidates(ctx));
+
+  const defaultTargetAnchorId = nextAnchors[0]?.anchorId ?? `${target.index.docId}::overview`;
+  for (const src of sources) {
     for (const oldAnchor of src.semantics.sectionAnchors) {
-      const matched = parsed.sections.find((s) => s.sectionHeading === oldAnchor.sectionHeading);
+      const matched = nextAnchors.find((s) => s.sectionHeading === oldAnchor.sectionHeading);
       oldAnchorToNewAnchor.set(oldAnchor.anchorId, matched?.anchorId ?? defaultTargetAnchorId);
     }
   }
 
-  const nextAnchors: LoomSectionAnchor[] = parsed.sections.map((sec) => {
-    const prev = target.semantics.sectionAnchors.find((a) => a.anchorId === sec.anchorId);
-    return {
-      anchorId: sec.anchorId,
-      docId: target.index.docId,
-      sectionHeading: sec.sectionHeading,
-      paragraphHash: sec.paragraphHash,
-      excerpt: sec.excerpt,
-      evidenceVersionIds: [...allEvidenceIds],
-      humanEditedAt: prev?.humanEditedAt ?? null,
-      conflictHitCount: prev?.conflictHitCount ?? 0,
-      conflictEvidenceIds: prev?.conflictEvidenceIds ?? [],
-    };
-  });
+  // Preserve and merge structured claims from all source docs into target
+  let mergedClaims = [...target.semantics.claims];
+  for (const src of sources) {
+    const remappedSourceClaims = src.semantics.claims.map((c) => ({
+      ...c,
+      anchorId: oldAnchorToNewAnchor.get(c.anchorId) ?? defaultTargetAnchorId,
+    }));
+    mergedClaims = mergeClaimsWithConflicts(mergedClaims, remappedSourceClaims);
+  }
 
-  const nextBodyHash = computeBodyHash(parsed.cleanBody);
-  const now = new Date().toISOString();
+  const nextBodyHash = computeBodyHash(finalMergedBody);
   let repointedEdgeCount = 0;
-
-  writeFileAtomicallySync(join(ctx.paths.docsDir, `${target.index.slug}.md`), parsed.cleanBody);
+  const targetDocPath = join(ctx.paths.docsDir, `${target.index.slug}.md`);
 
   runImmediateTx(ctx.db, () => {
-    const keywordsText = [nextTitle, ...allTags, ...allEntities, ...parsed.sections.map((s) => s.sectionHeading)].join(" ");
-    ctx.db
-      .prepare(
-        `UPDATE loom_doc_index
-         SET title = ?, entity_keys_json = ?, tags_json = ?, keywords_text = ?, body_hash = ?,
-             body_char_count = ?, semantic_stale = 0, evidence_ids_json = ?, updated_at = ?
-         WHERE project_id = ? AND doc_id = ?`
-      )
-      .run(
-        nextTitle,
-        JSON.stringify([...allEntities]),
-        JSON.stringify([...allTags]),
-        keywordsText,
-        nextBodyHash,
-        parsed.cleanBody.length,
-        JSON.stringify([...allEvidenceIds]),
-        now,
-        ctx.projectId,
-        target.index.docId
-      );
-
-    ctx.db
-      .prepare(
-        `UPDATE loom_doc_semantics
-         SET semantic_summary = ?, section_anchors_json = ?, updated_at = ?
-         WHERE project_id = ? AND doc_id = ?`
-      )
-      .run(params.mergedSummary.trim(), JSON.stringify(nextAnchors), now, ctx.projectId, target.index.docId);
-
-    const mergedBodyPreview = nextAnchors.map((a) => `${a.sectionHeading} ${a.excerpt}`).join("\n");
-    syncFtsRow(
-      ctx,
-      target.index.docId,
-      nextTitle,
-      [...allTags],
-      [...allEntities],
-      keywordsText,
-      params.mergedSummary.trim(),
-      mergedBodyPreview
-    );
-
-    // Atomic Edge Re-pointing: inferences, pending actions, and rules pointing to merged docs
-    for (const inf of listInferences(ctx)) {
-      let changed = false;
-      const nextRefs = inf.anchorRefs.map((ref) => {
-        if (removedDocIds.has(ref.docId)) {
-          changed = true;
-          repointedEdgeCount++;
-          return {
-            ...ref,
-            docId: target.index.docId,
-            anchorId: oldAnchorToNewAnchor.get(ref.anchorId) ?? defaultTargetAnchorId,
-          };
-        }
-        return ref;
-      });
-      if (changed) {
-        ctx.db
-          .prepare(`UPDATE loom_inferences SET anchor_refs_json = ?, updated_at = ? WHERE project_id = ? AND id = ?`)
-          .run(JSON.stringify(nextRefs), now, ctx.projectId, inf.id);
-      }
-    }
-
-    for (const act of listActions(ctx)) {
-      let changed = false;
-      const nextAnchorIds = act.compiledAnchorIds.map((aid) => {
-        const repointed = oldAnchorToNewAnchor.get(aid);
-        if (repointed) {
-          changed = true;
-          repointedEdgeCount++;
-          return repointed;
-        }
-        return aid;
-      });
-      if (changed) {
-        ctx.db
-          .prepare(`UPDATE loom_actions SET compiled_anchor_ids_json = ?, updated_at = ? WHERE project_id = ? AND action_id = ?`)
-          .run(JSON.stringify([...new Set(nextAnchorIds)]), now, ctx.projectId, act.actionId);
-      }
-    }
-
-    repointedEdgeCount += repointDocLinksForMerge(ctx, removedDocIds, target.index.docId, now);
-
-    for (const srcId of removedDocIds) {
+    const prevDiskBody = existsSync(targetDocPath) ? readFileSync(targetDocPath, "utf8") : null;
+    writeFileAtomicallySync(targetDocPath, finalMergedBody);
+    try {
+      const keywordsText = [nextTitle, ...allTags, ...allEntities, ...nextAnchors.map((s) => s.sectionHeading)].join(" ");
       ctx.db
         .prepare(
-          `UPDATE loom_user_rules SET source_doc_id = ?, source_anchor_id = ?, updated_at = ?
-           WHERE project_id = ? AND source_doc_id = ?`
+          `UPDATE loom_doc_index
+           SET title = ?, entity_keys_json = ?, tags_json = ?, keywords_text = ?, body_hash = ?,
+               body_char_count = ?, semantic_stale = 0, evidence_ids_json = ?, updated_at = ?
+           WHERE project_id = ? AND doc_id = ?`
         )
-        .run(target.index.docId, defaultTargetAnchorId, now, ctx.projectId, srcId);
-      ctx.db.prepare(`DELETE FROM loom_doc_fts WHERE project_id = ? AND doc_id = ?`).run(ctx.projectId, srcId);
-      ctx.db.prepare(`DELETE FROM loom_doc_index WHERE project_id = ? AND doc_id = ?`).run(ctx.projectId, srcId);
+        .run(
+          nextTitle,
+          JSON.stringify([...allEntities]),
+          JSON.stringify([...allTags]),
+          keywordsText,
+          nextBodyHash,
+          finalMergedBody.length,
+          JSON.stringify([...allEvidenceIds]),
+          now,
+          ctx.projectId,
+          target.index.docId
+        );
+
+      ctx.db
+        .prepare(
+          `UPDATE loom_doc_semantics
+           SET semantic_summary = ?, section_anchors_json = ?, claims_json = ?, updated_at = ?
+           WHERE project_id = ? AND doc_id = ?`
+        )
+        .run(
+          params.mergedSummary.trim(),
+          JSON.stringify(nextAnchors),
+          JSON.stringify(mergedClaims),
+          now,
+          ctx.projectId,
+          target.index.docId
+        );
+
+      const mergedBodyPreview = nextAnchors.map((a) => `${a.sectionHeading} ${a.excerpt}`).join("\n");
+      syncFtsRow(
+        ctx,
+        target.index.docId,
+        nextTitle,
+        [...allTags],
+        [...allEntities],
+        keywordsText,
+        params.mergedSummary.trim(),
+        mergedBodyPreview
+      );
+
+      // Atomic Edge Re-pointing: inferences, pending actions, and rules pointing to merged docs
+      for (const inf of listInferences(ctx)) {
+        let changed = false;
+        const nextRefs = inf.anchorRefs.map((ref) => {
+          if (removedDocIds.has(ref.docId)) {
+            changed = true;
+            repointedEdgeCount++;
+            return {
+              ...ref,
+              docId: target.index.docId,
+              anchorId: oldAnchorToNewAnchor.get(ref.anchorId) ?? defaultTargetAnchorId,
+            };
+          }
+          return ref;
+        });
+        if (changed) {
+          ctx.db
+            .prepare(`UPDATE loom_inferences SET anchor_refs_json = ?, updated_at = ? WHERE project_id = ? AND id = ?`)
+            .run(JSON.stringify(nextRefs), now, ctx.projectId, inf.id);
+        }
+      }
+
+      for (const act of listActions(ctx)) {
+        let changed = false;
+        const nextAnchorIds = act.compiledAnchorIds.map((aid) => {
+          const repointed = oldAnchorToNewAnchor.get(aid);
+          if (repointed) {
+            changed = true;
+            repointedEdgeCount++;
+            return repointed;
+          }
+          return aid;
+        });
+        if (changed) {
+          if (PENDING_STALE_STATUSES.has(act.status)) {
+            ctx.db
+              .prepare(
+                `UPDATE loom_actions
+                 SET compiled_anchor_ids_json = ?, stale_needs_refresh = 1, approval_hash = NULL, stale_reason = ?, updated_at = ?
+                 WHERE project_id = ? AND action_id = ?`
+              )
+              .run(
+                JSON.stringify([...new Set(nextAnchorIds)]),
+                `关联脉络文档已合并至《${nextTitle}》，请复核草稿`,
+                now,
+                ctx.projectId,
+                act.actionId
+              );
+          } else {
+            ctx.db
+              .prepare(`UPDATE loom_actions SET compiled_anchor_ids_json = ?, updated_at = ? WHERE project_id = ? AND action_id = ?`)
+              .run(JSON.stringify([...new Set(nextAnchorIds)]), now, ctx.projectId, act.actionId);
+          }
+        }
+      }
+
+      const changedTargetAnchors = [...protectedMerge.sectionDiff.modified, ...protectedMerge.sectionDiff.deleted];
+      if (changedTargetAnchors.length > 0) {
+        invalidatePendingActionsForAnchors(
+          ctx,
+          changedTargetAnchors,
+          `关联脉络文档《${nextTitle}》已完成合并更新，请复核草稿`
+        );
+      }
+
+      repointedEdgeCount += repointDocLinksForMerge(ctx, removedDocIds, target.index.docId, now);
+
+      for (const srcId of removedDocIds) {
+        ctx.db
+          .prepare(
+            `UPDATE loom_user_rules SET source_doc_id = ?, source_anchor_id = ?, updated_at = ?
+             WHERE project_id = ? AND source_doc_id = ?`
+          )
+          .run(target.index.docId, defaultTargetAnchorId, now, ctx.projectId, srcId);
+        ctx.db.prepare(`DELETE FROM loom_doc_fts WHERE project_id = ? AND doc_id = ?`).run(ctx.projectId, srcId);
+        ctx.db.prepare(`DELETE FROM loom_doc_index WHERE project_id = ? AND doc_id = ?`).run(ctx.projectId, srcId);
+      }
+    } catch (err) {
+      try {
+        if (prevDiskBody !== null) writeFileAtomicallySync(targetDocPath, prevDiskBody);
+        else rmSync(targetDocPath, { force: true });
+      } catch {
+        // best-effort disk rollback
+      }
+      throw err;
     }
   });
 

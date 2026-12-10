@@ -433,6 +433,18 @@ export async function ensureLiveSession(
         emitStage(rt, sessionId, entry, "tooling", `正在执行：${ev.title}`);
       }
 
+      const isTurnScopedEvent =
+        streamEvent.type === "text_delta" ||
+        streamEvent.type === "thought_delta" ||
+        streamEvent.type === "image_block" ||
+        streamEvent.type === "tool_call" ||
+        streamEvent.type === "tool_call_update" ||
+        streamEvent.type === "plan_update" ||
+        streamEvent.type === "compaction_update";
+      if (isTurnScopedEvent && !entry.inTurn) {
+        return;
+      }
+
       if (entry.inTurn) {
         entry.currentBlocks = applyStreamEventToBlocks(entry.currentBlocks, streamEvent);
         if ((ev.type === "tool_call" || ev.type === "tool_call_update") && ev.kind === "edit" && Array.isArray(ev.locations)) {
@@ -468,8 +480,8 @@ export async function ensureLiveSession(
             };
             if (entry.inTurn) {
               entry.currentBlocks = applyStreamEventToBlocks(entry.currentBlocks, mediaEvent);
+              sendEvent(rt, mediaEvent);
             }
-            sendEvent(rt, mediaEvent);
           })
           .catch(() => {});
       }

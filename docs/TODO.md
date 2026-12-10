@@ -12,7 +12,7 @@
 
 1. **核心优先**：所有新增能力先问“是否服务于蒸馏 → 脉络神经内核 → 预制草稿 → 授权插件发布主闭环”，避免向重型编辑器/BI/泛商店膨胀；不做 Obsidian 文件格式兼容，专注 AI 原生强类型关系图谱。
 2. **合规底线**：用量统计与 CLI 集成**严禁**反代、抓包、偷读凭证或非官方配额接口；外部发布动作**必须** 100% 经过用户核对与明示点击授权（并保留 `dispatchAttemptId` 持久化与 `unknown` 回执核对恢复机制）。
-3. **代码与测试红线**：100% TypeScript (ESM)、零 DSH 运行时；严禁修改 `/Users/baymax/HES/evercalc-next`；每次改动后必须保证：
+3. **代码与测试红线**：100% TypeScript (ESM)、零 DSH 运行时；严禁修改参考对标项目 `evercalc-next`；每次改动后必须保证：
    ```bash
    npm run typecheck && npm run build && npm run test:audit
    ```

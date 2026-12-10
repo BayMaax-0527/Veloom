@@ -223,8 +223,10 @@ export function LoomWorkbenchV2View({
     };
   }, [moreMenuOpen]);
 
+  const loadDocSeqRef = useRef(0);
   // Load selected pure document
   const loadDoc = useCallback(async () => {
+    const seq = ++loadDocSeqRef.current;
     if (!selectedDocId) {
       setActiveDoc(null);
       setShowLensDrawer(false);
@@ -233,10 +235,12 @@ export function LoomWorkbenchV2View({
     }
     try {
       const full = await window.veloom.loom2.readDoc(GLOBAL_LOOM_ID, selectedDocId, "full");
+      if (loadDocSeqRef.current !== seq) return;
       setActiveDoc(full);
       setDocDeleteConfirmOpen(false);
       setShowLensDrawer(Boolean(highlightedAnchorId));
     } catch (reason) {
+      if (loadDocSeqRef.current !== seq) return;
       setError(reason instanceof Error ? reason.message : String(reason));
     }
   }, [selectedDocId, highlightedAnchorId]);

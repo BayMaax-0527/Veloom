@@ -4,6 +4,20 @@ import { children, elements, remove, type OfficeWorkbookPackage, type SheetPart 
 type RowDeletion = { startRow: number; count: number };
 
 function remainingRange(ref: string, deletion: RowDeletion): string | undefined {
+  // Whole-column ranges like A:A or $B:$D are unaffected by row deletions.
+  if (/^\$?[A-Z]+(?::\$?[A-Z]+)?$/i.test(ref)) return ref;
+  // Whole-row ranges like 2:5 or $3:$8
+  const rowOnly = /^(\$?)(\d+)(?::(\$?)(\d+))?$/.exec(ref);
+  if (rowOnly) {
+    const top = Number(rowOnly[2]);
+    const bottom = Number(rowOnly[4] ?? rowOnly[2]);
+    const firstDeleted = deletion.startRow;
+    const afterDeleted = firstDeleted + deletion.count;
+    if (top >= firstDeleted && bottom < afterDeleted) return undefined;
+    const newTop = top < firstDeleted ? top : Math.max(top - deletion.count, firstDeleted);
+    const newBottom = bottom < firstDeleted ? bottom : bottom < afterDeleted ? firstDeleted - 1 : bottom - deletion.count;
+    return `${rowOnly[1]}${newTop}${rowOnly[4] !== undefined ? `:${rowOnly[3]}${newBottom}` : ""}`;
+  }
   const parts = /^(\$?[A-Z]+\$?)(\d+)(?::(\$?[A-Z]+\$?)(\d+))?$/i.exec(ref);
   if (!parts) throw new Error(`无法安全调整区域 ${ref}`);
   const top = Number(parts[2]);
@@ -38,15 +52,23 @@ async function adjustTables(book: OfficeWorkbookPackage, sheet: SheetPart, root:
       remove(tablePart);
       continue;
     }
+    const [newFirst, newLast = newFirst] = newRef.split(":").map((p) => Number(p.match(/\d+$/)?.[0] ?? 0));
+    const hasHeader = table.getAttribute("headerRowCount") !== "0";
     const [first, last = first] = oldRef.split(":").map((p) => Number(p.match(/\d+$/)![0]));
     const deleted = (row: number) => row >= deletion.startRow && row < deletion.startRow + deletion.count;
-    if (deleted(first) && table.getAttribute("headerRowCount") !== "0") {
+    if (deleted(first) && hasHeader) {
       table.setAttribute("headerRowCount", "0");
       for (const filter of children(table, "autoFilter")) remove(filter);
     }
     if (deleted(last) && Number(table.getAttribute("totalsRowCount"))) {
       table.setAttribute("totalsRowCount", "0");
       table.setAttribute("totalsRowShown", "0");
+    }
+    const minRequiredRows = (table.getAttribute("headerRowCount") !== "0" ? 1 : 0) + 1;
+    if (newLast - newFirst + 1 < minRequiredRows) {
+      await book.removeRelatedPart(sheet.path, tablePart);
+      remove(tablePart);
+      continue;
     }
     table.setAttribute("ref", newRef);
     for (const name of ["autoFilter", "sortState", "sortCondition"]) adjustRanges(table, name, "ref", deletion);
@@ -67,11 +89,21 @@ export async function deleteRows(book: OfficeWorkbookPackage, sheet: SheetPart, 
     const [first, last] = node.getAttribute("ref")!.split(":");
     if (!last || first === last) remove(node);
   }
-  for (const [group, item] of [["tableParts", "tablePart"], ["mergeCells", "mergeCell"], ["dataValidations", "dataValidation"]]) {
+  for (const [group, item, hasCount] of [
+    ["tableParts", "tablePart", true],
+    ["mergeCells", "mergeCell", true],
+    ["dataValidations", "dataValidation", true],
+    ["hyperlinks", "hyperlink", false],
+    ["ignoredErrors", "ignoredError", false],
+    ["protectedRanges", "protectedRange", false],
+  ] as const) {
     for (const container of children(root, group)) {
       const count = children(container, item).length;
-      if (count) container.setAttribute("count", String(count));
-      else remove(container);
+      if (count) {
+        if (hasCount) container.setAttribute("count", String(count));
+      } else {
+        remove(container);
+      }
     }
   }
   const dimension = children(root, "dimension")[0];
@@ -87,7 +119,10 @@ export async function deleteRows(book: OfficeWorkbookPackage, sheet: SheetPart, 
     }
     const newRow = String(number - deletion.count);
     row.setAttribute("r", newRow);
-    for (const cell of children(row, "c")) cell.setAttribute("r", cell.getAttribute("r")!.replace(/\d+$/, newRow));
+    for (const cell of children(row, "c")) {
+      const rAttr = cell.getAttribute("r");
+      if (rAttr) cell.setAttribute("r", rAttr.replace(/\d+$/, newRow));
+    }
   }
   book.changed(sheet.path);
 }
@@ -153,8 +188,10 @@ export async function updateStructuralFormulas(book: OfficeWorkbookPackage, targ
     for (const formula of elements(doc, "f")) {
       const cell = formula.parentNode as Element;
       if (cell.localName !== "c") continue;
-      const addr = cell.getAttribute("r")!;
-      const row = Number(addr.match(/\d+$/)?.[0]);
+      const addr = cell.getAttribute("r");
+      const row = addr
+        ? Number(addr.match(/\d+$/)?.[0])
+        : Number((cell.parentNode as Element | null)?.getAttribute?.("r") ?? 0);
       if ("startRow" in change && sheet === target && row >= change.startRow && row < change.startRow + change.count) continue;
       try {
         if ((formula.hasAttribute("t") && formula.getAttribute("t") !== "normal") || formula.hasAttribute("ref")) {

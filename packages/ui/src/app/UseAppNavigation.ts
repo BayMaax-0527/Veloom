@@ -61,6 +61,7 @@ export interface UseAppNavigationParams {
   setScheduleView: React.Dispatch<React.SetStateAction<ScheduleSidebarView>>;
   selectedScheduleTaskId: string | null;
   setSelectedScheduleTaskId: React.Dispatch<React.SetStateAction<string | null>>;
+  pendingJumpScheduleTaskIdRef: React.MutableRefObject<string | null>;
   catalog: MarketplaceCatalog;
   marketplaceQuery: string;
   showRightPane: boolean;
@@ -121,6 +122,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setScheduleView,
     selectedScheduleTaskId,
     setSelectedScheduleTaskId,
+    pendingJumpScheduleTaskIdRef,
     catalog,
     marketplaceQuery,
     showRightPane,
@@ -264,7 +266,9 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setMessages([]);
     setErrorText(null);
     setSessionToast(null);
-    setSelectedScheduleTaskId(null);
+    const pendingTaskId = pendingJumpScheduleTaskIdRef.current;
+    pendingJumpScheduleTaskIdRef.current = null;
+    setSelectedScheduleTaskId(pendingTaskId);
     setAttachments(saved?.attachments ?? []);
   }, [activeProjectId]);
 

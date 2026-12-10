@@ -40,6 +40,124 @@ export type ShellCommandDecision = {
   matchedRule?: string;
 };
 
+function splitShellSegments(command: string): {
+  segments: string[];
+  hasSubshellOrRedirect: boolean;
+} {
+  const segments: string[] = [];
+  let hasSubshellOrRedirect = false;
+  let current = "";
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+
+  const pushCurrent = () => {
+    const trimmed = current.trim().replace(/\s+/g, " ");
+    if (trimmed) segments.push(trimmed);
+    current = "";
+  };
+
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    const next = command[i + 1] ?? "";
+    const prev = i > 0 ? command[i - 1]! : "";
+
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && !inSingle) {
+      escaped = true;
+      current += ch;
+      continue;
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      current += ch;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      current += ch;
+      continue;
+    }
+
+    if (!inSingle) {
+      // Command substitution $(...) or backticks `...` (active even inside double quotes)
+      if ((ch === "$" && next === "(") || ch === "`") {
+        hasSubshellOrRedirect = true;
+      }
+    }
+
+    if (!inSingle && !inDouble) {
+      // Process substitution <(...) or >(...)
+      if ((ch === "<" || ch === ">") && next === "(") {
+        hasSubshellOrRedirect = true;
+      }
+      // Output redirection / heredoc (>, >>, >|, &>, <<)
+      if (ch === ">" || (ch === "<" && next === "<")) {
+        hasSubshellOrRedirect = true;
+      }
+      // Line breaks always separate shell commands
+      if (ch === "\n" || ch === "\r") {
+        pushCurrent();
+        continue;
+      }
+      // Chained operators: &&, ||, ;, |, and standalone background &
+      if (ch === ";") {
+        pushCurrent();
+        continue;
+      }
+      if (ch === "|" && next === "|") {
+        pushCurrent();
+        i += 1;
+        continue;
+      }
+      if (ch === "|") {
+        pushCurrent();
+        continue;
+      }
+      if (ch === "&" && next === "&") {
+        pushCurrent();
+        i += 1;
+        continue;
+      }
+      if (ch === "&" && next === ">") {
+        hasSubshellOrRedirect = true;
+        current += ch;
+        continue;
+      }
+      if (ch === "&" && prev !== ">" && prev !== "<") {
+        pushCurrent();
+        continue;
+      }
+    }
+    current += ch;
+  }
+  pushCurrent();
+
+  // Extract embedded command substitutions $(...) and `...` so deny rules still catch them
+  if (hasSubshellOrRedirect) {
+    for (const match of command.matchAll(/\$\(([^()]+)\)/g)) {
+      const inner = match[1]?.trim();
+      if (inner) {
+        const nested = splitShellSegments(inner);
+        segments.push(...nested.segments);
+      }
+    }
+    for (const match of command.matchAll(/`([^`]+)`/g)) {
+      const inner = match[1]?.trim();
+      if (inner) {
+        const nested = splitShellSegments(inner);
+        segments.push(...nested.segments);
+      }
+    }
+  }
+
+  return { segments, hasSubshellOrRedirect };
+}
+
 /**
  * Evaluates a Shell command against Deny list (highest precedence), Allow list,
  * and finally `requireConfirmForShell`.
@@ -48,14 +166,12 @@ export function evaluateShellCommandPolicy(
   command: string,
   policy: Pick<PermissionPolicy, "requireConfirmForShell" | "shellAllowPatterns" | "shellDenyPatterns">
 ): ShellCommandDecision {
-  const clean = command.trim().replace(/\s+/g, " ");
-  if (!clean) return { decision: "deny", matchedRule: "empty" };
+  const raw = command.trim();
+  if (!raw) return { decision: "deny", matchedRule: "empty" };
+  const clean = raw.replace(/\s+/g, " ");
 
-  // Split chained sub-commands so `ls && rm -rf /` still triggers deny rules!
-  const segments = clean
-    .split(/\s*(?:&&|\|\||;|\|)\s*/)
-    .map((part) => part.trim())
-    .filter(Boolean);
+  // Split chained sub-commands including newlines, background `&`, and nested substitutions
+  const { segments, hasSubshellOrRedirect } = splitShellSegments(raw);
 
   const denyRules = policy.shellDenyPatterns ?? [];
   for (const rule of denyRules) {
@@ -71,18 +187,21 @@ export function evaluateShellCommandPolicy(
     }
   }
 
-  // Allowlist only auto-approves when EVERY chained segment matches an allow rule
-  const allowRules = policy.shellAllowPatterns ?? [];
-  if (allowRules.length > 0 && segments.length > 0) {
-    const allAllowed = segments.every((seg) =>
-      allowRules.some((rule) => {
-        const trimmedRule = rule.trim();
-        return trimmedRule.length > 0 && matchGlobPattern(seg, trimmedRule, true);
-      })
-    );
-    if (allAllowed) {
-      const firstMatch = allowRules.find((r) => r.trim() && matchGlobPattern(segments[0], r.trim(), true));
-      return { decision: "allow", matchedRule: firstMatch?.trim() };
+  // Never auto-allow commands containing subshells, backticks, process substitution, or redirection
+  if (!hasSubshellOrRedirect) {
+    // Allowlist only auto-approves when EVERY chained segment matches an allow rule
+    const allowRules = policy.shellAllowPatterns ?? [];
+    if (allowRules.length > 0 && segments.length > 0) {
+      const allAllowed = segments.every((seg) =>
+        allowRules.some((rule) => {
+          const trimmedRule = rule.trim();
+          return trimmedRule.length > 0 && matchGlobPattern(seg, trimmedRule, true);
+        })
+      );
+      if (allAllowed) {
+        const firstMatch = allowRules.find((r) => r.trim() && matchGlobPattern(segments[0], r.trim(), true));
+        return { decision: "allow", matchedRule: firstMatch?.trim() };
+      }
     }
   }
 
@@ -113,22 +232,32 @@ export function isProtectedSensitiveFile(
   return { protected: false };
 }
 
-export async function isPathInsideTrustedExternalDirs(
+export async function resolveTrustedExternalPath(
   targetPath: string,
-  trustedDirs: string[] | undefined
-): Promise<boolean> {
+  trustedDirs: string[] | undefined,
+  baseDir?: string
+): Promise<string | null> {
   const dirs = (trustedDirs ?? []).map((d) => d.trim()).filter(Boolean);
-  if (dirs.length === 0 || !targetPath.trim()) return false;
+  if (dirs.length === 0 || !targetPath.trim()) return null;
 
-  const resolvedTarget = await realpath(resolve(targetPath)).catch(() => resolve(targetPath));
+  const candidate = baseDir && !isAbsolute(targetPath) ? resolve(baseDir, targetPath) : resolve(targetPath);
+  const resolvedTarget = await realpath(candidate).catch(() => candidate);
   for (const dir of dirs) {
     const resolvedDir = await realpath(resolve(dir)).catch(() => resolve(dir));
     const rel = relative(resolvedDir, resolvedTarget);
     if (rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`))) {
-      return true;
+      return resolvedTarget;
     }
   }
-  return false;
+  return null;
+}
+
+export async function isPathInsideTrustedExternalDirs(
+  targetPath: string,
+  trustedDirs: string[] | undefined,
+  baseDir?: string
+): Promise<boolean> {
+  return (await resolveTrustedExternalPath(targetPath, trustedDirs, baseDir)) !== null;
 }
 
 export function isBackgroundPausedByBudget(snapshot: BudgetStatusSnapshot): boolean {

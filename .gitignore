@@ -1,7 +1,10 @@
 node_modules/
 dist/
 out/
+release/
 .runtime/
+.env
+.env.*
 .DS_Store
 *.log
 *.sqlite
