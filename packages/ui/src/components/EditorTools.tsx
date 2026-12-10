@@ -112,13 +112,13 @@ export interface ToolbarActionItem {
   title?: string;
 }
 
-function MenuActionEntry({ item }: { item: ToolbarActionItem }) {
+function MenuActionEntry({ item, isFirst = false }: { item: ToolbarActionItem; isFirst?: boolean }) {
   const [expanded, setExpanded] = useState(false);
 
   if (item.submenu && item.submenu.length > 0) {
     return (
       <div className="vl-menu-submenu">
-        {item.dividerBefore && <div className="vl-menu-divider" role="separator" />}
+        {!isFirst && item.dividerBefore && <div className="vl-menu-divider" role="separator" />}
         <button
           type="button"
           className="vl-menu-submenu-trigger"
@@ -133,8 +133,8 @@ function MenuActionEntry({ item }: { item: ToolbarActionItem }) {
         </button>
         {expanded && (
           <div className="vl-menu-submenu-list" role="group" aria-label={item.label}>
-            {item.submenu.map((sub) => (
-              <MenuActionEntry key={sub.id} item={sub} />
+            {item.submenu.map((sub, subIdx) => (
+              <MenuActionEntry key={sub.id} item={sub} isFirst={subIdx === 0} />
             ))}
           </div>
         )}
@@ -144,7 +144,7 @@ function MenuActionEntry({ item }: { item: ToolbarActionItem }) {
 
   return (
     <>
-      {item.dividerBefore && <div className="vl-menu-divider" role="separator" />}
+      {!isFirst && item.dividerBefore && <div className="vl-menu-divider" role="separator" />}
       <button
         type="button"
         className={item.active ? "is-active" : undefined}
@@ -429,8 +429,8 @@ export function ResponsiveToolbarActions({
           activeIndicator={Boolean(activeFoldedItem)}
           activeDescription={activeFoldedItem?.activeHint ?? activeFoldedItem?.label}
         >
-          {menuItems.map((item) => (
-            <MenuActionEntry key={item.id} item={item} />
+          {menuItems.map((item, idx) => (
+            <MenuActionEntry key={item.id} item={item} isFirst={idx === 0} />
           ))}
           {extraMenuChildren && (
             <>

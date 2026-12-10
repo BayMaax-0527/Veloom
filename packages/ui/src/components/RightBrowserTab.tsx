@@ -486,9 +486,9 @@ export function RightBrowserTab({
           {
             id: "capture",
             label: capturing ? "正在截取网页…" : "截取当前网页发给 AI",
-            icon: capturing ? <Loader2 size={14} className="spin" /> : <Camera size={14} />,
-            menuOnly: true,
-            dividerBefore: true,
+            title: capturing ? "正在截取网页…" : "截取当前网页发给 AI",
+            icon: capturing ? <Loader2 size={13} className="spin" /> : <Camera size={13} />,
+            priority: 40,
             disabled: capturing,
             onSelect: () => void handleCapturePageToChat(),
           },
