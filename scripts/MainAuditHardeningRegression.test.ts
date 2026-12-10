@@ -453,3 +453,26 @@ test("Office OOXML, MindMap update_node, BackupConfig skill JSON, and fallback C
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("Quick Chat expand/collapse round-trip and titlebar compact menu alignment", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const [navSrc, titlebarSrc, appSrc] = await Promise.all([
+    readFile("packages/ui/src/app/UseAppNavigation.ts", "utf8"),
+    readFile("packages/ui/src/app/AppTitlebar.tsx", "utf8"),
+    readFile("packages/ui/src/App.tsx", "utf8"),
+  ]);
+
+  // Expanding quick chat records origin tab; collapsing restores origin tab + quick chat panel
+  assert.match(navSrc, /quickChatReturnOrigin/);
+  assert.match(navSrc, /async function collapseBackToQuickChat\(\)/);
+  assert.match(navSrc, /setQuickShowTranscript\(true\);\s*setQuickOpen\(true\);/);
+
+  // Titlebar Minimize2 button is dedicated strictly to collapsing back to Quick Chat, NOT compacting
+  assert.match(titlebarSrc, /aria-label="折叠回快捷对话"[\s\S]*onClick=\{onCollapseToQuickChat\}[\s\S]*<Minimize2/);
+  // Compact action lives inside the overflow menu with aligned message-count threshold (keepRecent + 2)
+  assert.match(titlebarSrc, /messageCount >= compactMinMessages/);
+  assert.match(titlebarSrc, /压缩较早历史上下文/);
+  assert.doesNotMatch(titlebarSrc, /messageCount >= 5/);
+  assert.match(appSrc, /compactMinMessages=\{Math\.max\(2, Math\.min\(20, prefs\.preferences\.agent\?\.autoCompactKeepRecentMessages \?\? 6\)\) \+ 2\}/);
+  assert.match(appSrc, /onCollapseToQuickChat=\{\(\) => void nav\.collapseBackToQuickChat\(\)\}/);
+});

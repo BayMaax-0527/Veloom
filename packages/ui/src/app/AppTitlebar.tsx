@@ -4,6 +4,7 @@ import {
   ChevronRight,
   FileDown,
   FileText,
+  FoldVertical,
   Inbox,
   ListTodo,
   Loader2,
@@ -40,6 +41,8 @@ export interface AppTitlebarProps {
   activeSession: SessionRecord | null;
   activeSessionId: string | null;
   messageCount: number;
+  compactMinMessages?: number;
+  quickChatReturnTab?: Exclude<AppNavTab, "chat"> | null;
   isStreaming: boolean;
   compactingSession: boolean;
   spaceCategory: SpaceCategory;
@@ -64,6 +67,7 @@ export interface AppTitlebarProps {
   onTravel: (back: boolean) => void;
   onBrowseSpaceBreadcrumb: (path: string, category?: SpaceCategory) => void;
   onOpenPluginHome: () => void;
+  onCollapseToQuickChat?: () => void;
   onCompactSession: () => void;
   onExportConversation: () => void;
   onExportConversationDocx?: () => void;
@@ -84,6 +88,8 @@ export function AppTitlebar(props: AppTitlebarProps) {
     activeSession,
     activeSessionId,
     messageCount,
+    compactMinMessages = 8,
+    quickChatReturnTab = null,
     isStreaming,
     compactingSession,
     spaceCategory,
@@ -108,6 +114,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
     onTravel,
     onBrowseSpaceBreadcrumb,
     onOpenPluginHome,
+    onCollapseToQuickChat,
     onCompactSession,
     onExportConversation,
     onExportConversationDocx,
@@ -299,39 +306,50 @@ export function AppTitlebar(props: AppTitlebarProps) {
       </div>
 
       <div className="vl-window-actions">
-        {navTab === "chat" && activeSessionId && messageCount > 0 && (
+        {navTab === "chat" && (quickChatReturnTab || (activeSessionId && messageCount > 0)) && (
           <div className="vl-chat-ctx-group">
-            {messageCount >= 5 && (
+            {quickChatReturnTab && onCollapseToQuickChat && (
               <button
                 type="button"
                 className="vl-icon-button"
-                disabled={isStreaming || compactingSession}
-                title="压缩较早历史消息为精简摘要，释放上下文窗口"
-                onClick={onCompactSession}
+                title={`折叠回「${NAV_LABEL[quickChatReturnTab]}」快捷对话`}
+                aria-label="折叠回快捷对话"
+                onClick={onCollapseToQuickChat}
               >
-                {compactingSession ? <Loader2 size={15} className="spin" /> : <Minimize2 size={15} />}
+                <Minimize2 size={15} />
               </button>
             )}
-            <FileMenuButton
-              label="更多对话操作"
-              className="vl-icon-button"
-              items={[
-                {
-                  label: activeProject ? "导出归档到空间 Markdown" : "导出为 Markdown",
-                  icon: <FileDown size={14} />,
-                  run: onExportConversation,
-                },
-                ...(onExportConversationDocx
-                  ? [
-                      {
-                        label: "导出为 Word 文档 (.docx)",
-                        icon: <FileText size={14} />,
-                        run: onExportConversationDocx,
-                      },
-                    ]
-                  : []),
-              ]}
-            />
+            {activeSessionId && messageCount > 0 && (
+              <FileMenuButton
+                label="更多对话操作"
+                className="vl-icon-button"
+                items={[
+                  messageCount >= compactMinMessages
+                    ? {
+                        label: compactingSession ? "正在压缩上下文…" : "压缩较早历史上下文",
+                        subtitle: "整理早期对话为摘要，释放上下文窗口",
+                        icon: compactingSession ? <Loader2 size={14} className="spin" /> : <FoldVertical size={14} />,
+                        disabled: isStreaming || compactingSession,
+                        run: onCompactSession,
+                      }
+                    : null,
+                  {
+                    label: activeProject ? "导出归档到空间 Markdown" : "导出为 Markdown",
+                    icon: <FileDown size={14} />,
+                    run: onExportConversation,
+                  },
+                  ...(onExportConversationDocx
+                    ? [
+                        {
+                          label: "导出为 Word 文档 (.docx)",
+                          icon: <FileText size={14} />,
+                          run: onExportConversationDocx,
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            )}
           </div>
         )}
         {onOpenQuickCapture && (

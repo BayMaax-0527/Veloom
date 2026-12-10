@@ -221,6 +221,8 @@ export function App() {
         activeSession={activeSession}
         activeSessionId={activeSessionId}
         messageCount={messages.length}
+        compactMinMessages={Math.max(2, Math.min(20, prefs.preferences.agent?.autoCompactKeepRecentMessages ?? 6)) + 2}
+        quickChatReturnTab={nav.quickChatReturnOrigin?.tab ?? null}
         isStreaming={isStreaming}
         compactingSession={actions.compactingSession}
         spaceCategory={nav.spaceCategory}
@@ -252,6 +254,7 @@ export function App() {
           nav.browseDirectory(path, category);
         }}
         onOpenPluginHome={nav.openPluginHome}
+        onCollapseToQuickChat={() => void nav.collapseBackToQuickChat()}
         onCompactSession={() => void actions.handleCompactSession()}
         onExportConversation={() => void actions.handleExportConversation()}
         onExportConversationDocx={() => void actions.handleExportConversationDocx()}

@@ -172,6 +172,11 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   }, [sidebarCollapsed, sidebarWidth, rightPreference]);
   const [draggingSide, setDraggingSide] = useState<"left" | "right" | null>(null);
   const [viewport, setViewport] = useState(() => window.innerWidth);
+  const [quickChatReturnOrigin, setQuickChatReturnOrigin] = useState<{
+    tab: Exclude<AppNavTab, "chat">;
+    showTranscript: boolean;
+    pinned: boolean;
+  } | null>(null);
 
   const navigationSequence = useRef(0);
   const spacesByProject = useRef(new Map<string, { space: SpaceLocation; category: SpaceCategory }>());
@@ -258,6 +263,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setQuickOpen(false);
     setQuickShowTranscript(false);
     setQuickPinned(false);
+    setQuickChatReturnOrigin(null);
     setInlineAiTasksByFile({});
     setQuickInput(saved?.quickInput ?? "");
     setQuickAttachments(saved?.quickAttachments ?? []);
@@ -320,6 +326,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     recordVisit();
     if (tab === "space") setVisitedSpace(true);
     if (tab !== "chat") setMessageTarget(null);
+    setQuickChatReturnOrigin(null);
     setQuickOpen(false);
     selectTab(tab);
     return true;
@@ -435,6 +442,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
         ? { before: prev.before.slice(0, -1), after: [...prev.after, currentPage] }
         : { before: [...prev.before, currentPage], after: prev.after.slice(0, -1) };
     });
+    setQuickChatReturnOrigin(null);
     setQuickOpen(false);
     setMessageTarget(null);
     selectTab(destination.tab);
@@ -554,7 +562,13 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   }
 
   async function expandQuickChat() {
+    const originTab = displayedTab.current !== "chat" ? displayedTab.current : null;
+    const wasTranscript = quickShowTranscript;
+    const wasPinned = quickPinned;
     if (!(await moveToChat(quickPrompt()))) return;
+    setQuickChatReturnOrigin(
+      originTab ? { tab: originTab, showTranscript: wasTranscript, pinned: wasPinned } : null
+    );
     setAttachments((previous) =>
       quickSources.reduce(
         (list, source) => addReference(list, source.reference),
@@ -564,6 +578,25 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setQuickInput("");
     setQuickAttachments([]);
     setQuickSources([]);
+  }
+
+  async function collapseBackToQuickChat() {
+    const origin = quickChatReturnOrigin;
+    if (!origin) return;
+    const draftInput = input;
+    const draftAttachments = attachments;
+    if (!(await setNavTab(origin.tab))) return;
+    if (draftInput.trim()) {
+      setQuickInput((previous) => [previous.trimEnd(), draftInput.trim()].filter(Boolean).join("\n\n"));
+      setInput("");
+    }
+    if (draftAttachments.length > 0) {
+      setQuickAttachments((previous) => draftAttachments.reduce(addReference, previous));
+      setAttachments([]);
+    }
+    setQuickPinned(origin.pinned);
+    setQuickShowTranscript(true);
+    setQuickOpen(true);
   }
 
   const rightbarVisible = navTab === "chat" && showRightPane;
@@ -646,6 +679,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     quickAvailable,
     quickVisible,
     quickTranscriptActive,
+    quickChatReturnOrigin,
     columns,
     rightbarFullscreen,
     rightbarDocked,
@@ -669,6 +703,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     askHere,
     moveToChat,
     expandQuickChat,
+    collapseBackToQuickChat,
     startResize,
   };
 }
