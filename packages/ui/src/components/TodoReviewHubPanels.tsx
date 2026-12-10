@@ -102,115 +102,117 @@ export function TodoManualCreateStage({
             </div>
             <button
               type="button"
-              className="vl-icon-button"
+              className="vl-settings-close"
               aria-label="关闭新建待办"
-              title="关闭"
+              data-tooltip="关闭 (Esc)"
               onClick={onCancel}
             >
               <X size={15} />
             </button>
           </div>
 
-          <label className="lv2-field">
-            <span>待办标题</span>
-            <input
-              type="text"
-              className="lv2-input"
-              placeholder="例如：周五前向客户发送 Q4 方案终稿"
-              autoFocus
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </label>
+          <div className="vl-todo-create-group">
+            <label className="lv2-field">
+              <span>待办标题</span>
+              <input
+                type="text"
+                className="lv2-input"
+                placeholder="例如：周五前向客户发送 Q4 方案终稿"
+                autoFocus
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </label>
 
-          <div className="vl-todo-create-stage-meta">
-            <div className="lv2-field">
-              <span>归属域</span>
-              <div className="vl-domain-toggle" role="group" aria-label="待办归属域">
-                <button
-                  type="button"
-                  className={domain === "work" ? "is-active" : undefined}
-                  onClick={() => setDomain("work")}
-                >
-                  工作事项
-                </button>
-                <button
-                  type="button"
-                  className={domain === "personal" ? "is-active" : undefined}
-                  onClick={() => setDomain("personal")}
-                >
-                  个人事务
-                </button>
-              </div>
-            </div>
-
-            <div className="lv2-field" style={{ flex: 1, minWidth: 200 }}>
-              <span>截止日期（可选）</span>
-              <div className="vl-todo-due-row">
-                <div className="vl-todo-due-picker">
-                  <input
-                    type="date"
-                    aria-label="截止日期"
-                    value={dueDate}
-                    onChange={(e) => setDueDate(e.target.value)}
-                  />
+            <div className="vl-todo-create-stage-meta">
+              <div className="lv2-field">
+                <span>归属域</span>
+                <div className="vl-domain-toggle" role="group" aria-label="待办归属域">
+                  <button
+                    type="button"
+                    className={domain === "work" ? "is-active" : undefined}
+                    onClick={() => setDomain("work")}
+                  >
+                    工作事项
+                  </button>
+                  <button
+                    type="button"
+                    className={domain === "personal" ? "is-active" : undefined}
+                    onClick={() => setDomain("personal")}
+                  >
+                    个人事务
+                  </button>
                 </div>
-                <div className="vl-todo-due-presets">
-                  <button
-                    type="button"
-                    className={`vl-todo-preset-chip${dueDate === todayIso ? " is-active" : ""}`}
-                    onClick={() => setDueDate(todayIso)}
-                  >
-                    今天
-                  </button>
-                  <button
-                    type="button"
-                    className={`vl-todo-preset-chip${dueDate === tomorrowIso ? " is-active" : ""}`}
-                    onClick={() => setDueDate(tomorrowIso)}
-                  >
-                    明天
-                  </button>
-                  <button
-                    type="button"
-                    className={`vl-todo-preset-chip${dueDate === fridayIso ? " is-active" : ""}`}
-                    onClick={() => setDueDate(fridayIso)}
-                  >
-                    本周五
-                  </button>
-                  {dueDate && (
+              </div>
+
+              <div className="lv2-field" style={{ flex: 1, minWidth: 200 }}>
+                <span>截止日期（可选）</span>
+                <div className="vl-todo-due-row">
+                  <div className="vl-todo-due-picker">
+                    <input
+                      type="date"
+                      aria-label="截止日期"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                    />
+                  </div>
+                  <div className="vl-todo-due-presets">
                     <button
                       type="button"
-                      className="vl-todo-preset-chip"
-                      onClick={() => setDueDate("")}
+                      className={`vl-todo-preset-chip${dueDate === todayIso ? " is-active" : ""}`}
+                      onClick={() => setDueDate(todayIso)}
                     >
-                      清除
+                      今天
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      className={`vl-todo-preset-chip${dueDate === tomorrowIso ? " is-active" : ""}`}
+                      onClick={() => setDueDate(tomorrowIso)}
+                    >
+                      明天
+                    </button>
+                    <button
+                      type="button"
+                      className={`vl-todo-preset-chip${dueDate === fridayIso ? " is-active" : ""}`}
+                      onClick={() => setDueDate(fridayIso)}
+                    >
+                      本周五
+                    </button>
+                    {dueDate && (
+                      <button
+                        type="button"
+                        className="vl-modal-text-btn"
+                        onClick={() => setDueDate("")}
+                      >
+                        清除
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
 
-          <label className="lv2-field">
-            <span>补充说明 / 背景（可选）</span>
-            <textarea
-              className="lv2-textarea"
-              rows={3}
-              placeholder="记录关键背景、涉及干系人或预期产出…"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-            />
-          </label>
+            <label className="lv2-field">
+              <span>补充说明 / 背景（可选）</span>
+              <textarea
+                className="lv2-textarea"
+                rows={4}
+                placeholder="记录关键背景、涉及干系人或预期产出…"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+              />
+            </label>
+          </div>
 
           {err && <div className="vl-todo-create-err">{err}</div>}
 
           <div className="vl-todo-create-stage-footer">
-            <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onCancel}>
+            <button type="button" className="vl-modal-text-btn" onClick={onCancel}>
               取消
             </button>
             <button
               type="submit"
-              className="vl-capsule-pill vl-capsule-primary"
+              className="vl-modal-pill-btn is-primary"
               disabled={saving || !title.trim()}
             >
               <Plus size={14} />

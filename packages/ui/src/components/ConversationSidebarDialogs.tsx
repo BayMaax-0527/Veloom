@@ -83,7 +83,7 @@ export function ConversationSidebarDialogs({
               {groupModal?.mode === "edit" && groupModal.group && (
                 <button
                   type="button"
-                  className="btn-danger-ghost"
+                  className="vl-modal-text-btn is-danger"
                   style={{ marginRight: "auto" }}
                   onClick={() => {
                     const id = groupModal.group!.id;
@@ -94,12 +94,12 @@ export function ConversationSidebarDialogs({
                   删除分组
                 </button>
               )}
-              <button type="button" className="btn-ghost" onClick={onCloseGroupModal}>
+              <button type="button" className="vl-modal-text-btn" onClick={onCloseGroupModal}>
                 取消
               </button>
               <button
                 type="button"
-                className="btn-primary"
+                className="vl-modal-pill-btn is-primary"
                 disabled={!groupName.trim()}
                 onClick={submitGroup}
               >
@@ -126,12 +126,12 @@ export function ConversationSidebarDialogs({
               }}
             />
             <div className="vl-dialog-footer">
-              <button type="button" className="btn-ghost" onClick={onCloseRenameModal}>
+              <button type="button" className="vl-modal-text-btn" onClick={onCloseRenameModal}>
                 取消
               </button>
               <button
                 type="button"
-                className="btn-primary"
+                className="vl-modal-pill-btn is-primary"
                 disabled={!renameValue.trim()}
                 onClick={submitRename}
               >

@@ -71,13 +71,19 @@
   width: 68%;
 }
 
-/* ── Unified Radix Confirmation Dialog ── */
+/* ── Unified Radix Confirmation Dialog (Refined V3 Hairline + Shadow) ── */
 .vl-confirm-mask {
   position: fixed;
   inset: 0;
   z-index: 1200;
-  background: var(--vl-mask);
+  background: rgba(15, 17, 21, 0.22);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   animation: vl-modal-fade 160ms var(--vl-ease);
+}
+
+[data-theme="dark"] .vl-confirm-mask {
+  background: rgba(0, 0, 0, 0.56);
 }
 
 .vl-confirm-panel {
@@ -86,12 +92,13 @@
   left: 50%;
   z-index: 1201;
   transform: translate(-50%, -50%);
-  width: min(408px, calc(100vw - 32px));
-  padding: 20px 22px 18px;
-  border-radius: var(--vl-radius-xl);
-  background: var(--vl-layer-2);
+  width: min(416px, calc(100vw - 36px));
+  padding: 22px 24px 20px;
+  border-radius: 22px;
+  border: 0.5px solid var(--vl-float-stroke);
+  background: var(--vl-modal-canvas, var(--vl-layer-2));
   color: var(--vl-ink);
-  box-shadow: var(--vl-elevation-prominent);
+  box-shadow: var(--vl-modal-shadow, var(--vl-elevation-prominent));
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -99,8 +106,9 @@
 
 .vl-confirm-title {
   margin: 0;
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 600;
+  letter-spacing: -0.015em;
   line-height: 1.4;
   color: var(--vl-ink);
 }
@@ -109,7 +117,7 @@
   margin: 0;
   font-size: 13px;
   line-height: 1.6;
-  color: var(--vl-ink-2);
+  color: var(--vl-muted);
   white-space: pre-wrap;
 }
 
@@ -119,6 +127,20 @@
   justify-content: flex-end;
   gap: 8px;
   margin-top: 8px;
+}
+
+.vl-confirm-actions .vl-modal-text-btn,
+.vl-confirm-actions .vl-modal-pill-btn {
+  height: 34px;
+  font-size: 13px;
+}
+
+.vl-confirm-actions .vl-modal-text-btn {
+  padding: 0 12px;
+}
+
+.vl-confirm-actions .vl-modal-pill-btn {
+  padding: 0 16px;
 }
 
 /* =========================================================

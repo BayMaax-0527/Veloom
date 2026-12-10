@@ -733,7 +733,7 @@ export function ConversationSidebar(props: Props) {
               {groupModal?.mode === "edit" && groupModal.group && (
                 <button
                   type="button"
-                  className="btn-danger-ghost"
+                  className="vl-modal-text-btn is-danger"
                   style={{ marginRight: "auto" }}
                   onClick={() => {
                     const id = groupModal.group!.id;
@@ -744,12 +744,12 @@ export function ConversationSidebar(props: Props) {
                   删除分组
                 </button>
               )}
-              <button type="button" className="btn-ghost" onClick={() => setGroupModal(null)}>
+              <button type="button" className="vl-modal-text-btn" onClick={() => setGroupModal(null)}>
                 取消
               </button>
               <button
                 type="button"
-                className="btn-primary"
+                className="vl-modal-pill-btn is-primary"
                 disabled={!groupName.trim()}
                 onClick={() => {
                   if (!groupModal || !groupName.trim()) return;
@@ -790,12 +790,12 @@ export function ConversationSidebar(props: Props) {
               }}
             />
             <div className="vl-dialog-footer">
-              <button type="button" className="btn-ghost" onClick={() => setRenameModal(null)}>
+              <button type="button" className="vl-modal-text-btn" onClick={() => setRenameModal(null)}>
                 取消
               </button>
               <button
                 type="button"
-                className="btn-primary"
+                className="vl-modal-pill-btn is-primary"
                 disabled={!renameValue.trim()}
                 onClick={() => {
                   if (!renameModal || !renameValue.trim()) return;

@@ -719,10 +719,10 @@ export function SpaceViewCatalog({
               })}
             </div>
             <div className="vl-dialog-footer">
-              <button type="button" className="btn-ghost" disabled={moving} onClick={onCloseMoveDialog}>
+              <button type="button" className="vl-modal-text-btn" disabled={moving} onClick={onCloseMoveDialog}>
                 取消
               </button>
-              <button type="button" className="btn-primary" disabled={moving} onClick={onConfirmMove}>
+              <button type="button" className="vl-modal-pill-btn is-primary" disabled={moving} onClick={onConfirmMove}>
                 {moving ? "正在移动…" : "确认移动"}
               </button>
             </div>
@@ -769,10 +769,10 @@ export function SpaceViewCatalog({
               </div>
             )}
             <div className="vl-dialog-footer">
-              <button type="button" className="btn-ghost" onClick={onCloseCreateModal}>
+              <button type="button" className="vl-modal-text-btn" onClick={onCloseCreateModal}>
                 取消
               </button>
-              <button type="button" className="btn-primary" disabled={!createName.trim()} onClick={onSubmitCreate}>
+              <button type="button" className="vl-modal-pill-btn is-primary" disabled={!createName.trim()} onClick={onSubmitCreate}>
                 创建
               </button>
             </div>
@@ -801,10 +801,10 @@ export function SpaceViewCatalog({
               </div>
             )}
             <div className="vl-dialog-footer">
-              <button type="button" className="btn-ghost" onClick={onCloseRename}>
+              <button type="button" className="vl-modal-text-btn" onClick={onCloseRename}>
                 取消
               </button>
-              <button type="button" className="btn-primary" disabled={!renameValue.trim()} onClick={onSubmitRename}>
+              <button type="button" className="vl-modal-pill-btn is-primary" disabled={!renameValue.trim()} onClick={onSubmitRename}>
                 保存
               </button>
             </div>

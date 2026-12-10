@@ -214,7 +214,7 @@ export function PluginsWorkbenchDialogs({
             <div className="vl-mp-dialog-head">
               <Dialog.Title>管理插件市场源</Dialog.Title>
               <Dialog.Close asChild>
-                <button type="button" className="vl-icon-button vl-icon-btn-xs" title="关闭" aria-label="关闭">
+                <button type="button" className="vl-settings-close" data-tooltip="关闭 (Esc)" aria-label="关闭">
                   <X size={14} />
                 </button>
               </Dialog.Close>
@@ -339,7 +339,7 @@ export function PluginsWorkbenchDialogs({
             <div className="vl-mp-dialog-head">
               <Dialog.Title>新增 MCP 服务</Dialog.Title>
               <Dialog.Close asChild>
-                <button type="button" className="vl-icon-button vl-icon-btn-xs" title="关闭" aria-label="关闭">
+                <button type="button" className="vl-settings-close" data-tooltip="关闭 (Esc)" aria-label="关闭">
                   <X size={14} />
                 </button>
               </Dialog.Close>
@@ -465,7 +465,7 @@ export function PluginsWorkbenchDialogs({
             <div className="vl-mp-dialog-head">
               <Dialog.Title>登记本机 CLI 工具插件</Dialog.Title>
               <Dialog.Close asChild>
-                <button type="button" className="vl-icon-button vl-icon-btn-xs" title="关闭" aria-label="关闭">
+                <button type="button" className="vl-settings-close" data-tooltip="关闭 (Esc)" aria-label="关闭">
                   <X size={14} />
                 </button>
               </Dialog.Close>

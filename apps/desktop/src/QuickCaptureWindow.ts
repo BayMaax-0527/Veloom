@@ -5,10 +5,12 @@ import { attachWindowResilience } from "./CrashGuard.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { resolveActiveInboxEngine } from "./QuickInboxDistiller.js";
 
-const FLOAT_WIDTH = 620;
-const FLOAT_DEFAULT_HEIGHT = 204;
-const FLOAT_MIN_HEIGHT = 152;
-const FLOAT_MAX_HEIGHT = 480;
+const SHADOW_PAD_X = 28;
+const SHADOW_PAD_Y = 56; // 18px top + 38px bottom transparent shadow bleed
+const FLOAT_WIDTH = 620 + SHADOW_PAD_X * 2;
+const FLOAT_DEFAULT_HEIGHT = 204 + SHADOW_PAD_Y;
+const FLOAT_MIN_HEIGHT = 152 + SHADOW_PAD_Y;
+const FLOAT_MAX_HEIGHT = 480 + SHADOW_PAD_Y;
 
 function resolveEffectiveTheme(rt: MainRuntime): "light" | "dark" {
   const pref = rt.cachedPreferences.theme;
@@ -73,7 +75,7 @@ export function ensureQuickCaptureWindow(rt: MainRuntime): BrowserWindow {
     maxHeight: FLOAT_MAX_HEIGHT,
     frame: false,
     transparent: true,
-    hasShadow: true,
+    hasShadow: false,
     resizable: false,
     maximizable: false,
     minimizable: false,

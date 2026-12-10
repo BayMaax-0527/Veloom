@@ -377,15 +377,15 @@
 }
 
 .vl-todo-create-stage-card {
-  width: min(560px, calc(100% - 40px));
+  width: min(610px, calc(100% - 40px));
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 22px 24px 20px;
-  border-radius: 16px;
+  gap: 18px;
+  padding: 22px 26px 22px;
+  border-radius: 22px;
   border: 0.5px solid var(--vl-float-stroke);
-  background: var(--vl-surface);
-  box-shadow: var(--vl-float-shadow);
+  background: var(--vl-modal-canvas, var(--vl-surface));
+  box-shadow: var(--vl-modal-shadow, var(--vl-float-shadow));
 }
 
 .vl-todo-create-stage-head {
@@ -397,7 +397,8 @@
 
 .vl-todo-create-stage-head h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: 17px;
+  line-height: 24px;
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--vl-ink);
@@ -405,22 +406,75 @@
 
 .vl-todo-create-stage-head p {
   margin: 4px 0 0;
-  font-size: 12.5px;
+  font-size: 13px;
+  line-height: 1.55;
   color: var(--vl-muted);
+}
+
+.vl-todo-create-group {
+  background: var(--vl-modal-group, var(--vl-subtle));
+  border-radius: 15px;
+  border: 0.5px solid var(--vl-modal-hair, var(--vl-border-l2));
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.vl-todo-create-group .lv2-field {
+  gap: 6px;
+}
+
+.vl-todo-create-group .lv2-field > span {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--vl-ink-2);
+}
+
+.vl-todo-create-group .lv2-input {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 0.5px solid var(--vl-modal-stroke, var(--vl-border-l3));
+  background: var(--vl-modal-control, var(--vl-surface));
+  color: var(--vl-ink);
+  font-size: 13px;
+  box-shadow: 0 1px 2px rgba(15, 17, 21, 0.03);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.vl-todo-create-group .lv2-textarea {
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 0.5px solid var(--vl-modal-stroke, var(--vl-border-l3));
+  background: var(--vl-modal-control, var(--vl-surface));
+  color: var(--vl-ink);
+  font-size: 13px;
+  line-height: 1.6;
+  box-shadow: 0 1px 2px rgba(15, 17, 21, 0.03);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.vl-todo-create-group .lv2-input:focus,
+.vl-todo-create-group .lv2-textarea:focus {
+  outline: none;
+  border-color: var(--vl-border-l4);
+  box-shadow: var(--vl-capsule-shadow);
 }
 
 .vl-todo-create-stage-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: 16px;
+  gap: 14px;
 }
 
 .vl-todo-due-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .vl-todo-detail-identity {
@@ -502,10 +556,37 @@
   color: var(--vl-muted);
 }
 
-.vl-todo-doc-meta-strip .vl-domain-toggle {
-  height: 32px;
+.vl-todo-doc-meta-strip .vl-domain-toggle,
+.vl-todo-create-stage-meta .vl-domain-toggle {
+  height: 33px;
+  padding: 3px;
+  gap: 2px;
   align-items: center;
-  border-radius: 9px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--vl-capsule-bg);
+  border: 0.5px solid var(--vl-capsule-stroke);
+  box-shadow: var(--vl-capsule-shadow);
+}
+
+.vl-todo-doc-meta-strip .vl-domain-toggle button,
+.vl-todo-create-stage-meta .vl-domain-toggle button {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--vl-ink-2);
+}
+
+.vl-todo-doc-meta-strip .vl-domain-toggle button.is-active,
+.vl-todo-create-stage-meta .vl-domain-toggle button.is-active {
+  background: var(--vl-capsule-thumb-bg);
+  color: var(--vl-ink);
+  font-weight: 500;
+  box-shadow: var(--vl-capsule-thumb-shadow);
 }
 
 .vl-todo-doc-notes {
@@ -555,17 +636,20 @@
 .vl-todo-due-picker {
   display: inline-flex;
   align-items: center;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 9px;
-  border: var(--vl-border-width) solid var(--vl-border-l3);
-  background: var(--vl-input-major);
+  height: 33px;
+  padding: 0 12px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-modal-control, var(--vl-input-major));
+  box-shadow: var(--vl-capsule-shadow);
   color: var(--vl-ink);
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .vl-todo-due-picker:focus-within {
-  border-color: var(--vl-border-strong);
+  border-color: var(--vl-border-l4);
+  box-shadow: var(--vl-capsule-shadow-hover);
 }
 
 .vl-todo-due-picker input {
@@ -577,42 +661,40 @@
   outline: none;
 }
 
-.vl-todo-create-stage-meta .vl-domain-toggle {
-  height: 32px;
-  align-items: center;
-  border-radius: 9px;
-}
-
 .vl-todo-due-presets {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   flex-wrap: wrap;
 }
 
 .vl-todo-preset-chip {
-  height: 28px;
-  padding: 0 9px;
+  height: 33px;
+  padding: 0 10px;
   border-radius: 999px;
   corner-shape: round;
-  border: var(--vl-border-width) solid var(--vl-border-l2);
-  background: transparent;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-modal-control, var(--vl-surface));
+  box-shadow: var(--vl-capsule-shadow);
   color: var(--vl-ink-2);
   font-size: 12px;
+  font-weight: 400;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .vl-todo-preset-chip:hover {
-  background: var(--vl-hover);
+  border-color: var(--vl-border-l3);
+  box-shadow: var(--vl-capsule-shadow-hover);
   color: var(--vl-ink);
 }
 
 .vl-todo-preset-chip.is-active {
-  background: var(--vl-subtle);
-  border-color: var(--vl-border-l3);
+  background: var(--vl-capsule-thumb-bg);
+  border-color: var(--vl-capsule-stroke);
   color: var(--vl-ink);
   font-weight: 500;
+  box-shadow: var(--vl-capsule-thumb-shadow);
 }
 
 .vl-todo-create-stage-footer {
@@ -620,7 +702,22 @@
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 4px;
+  padding-top: 2px;
+}
+
+.vl-todo-create-stage-footer .vl-modal-text-btn,
+.vl-todo-create-stage-footer .vl-modal-pill-btn {
+  height: 34px;
+  font-size: 13px;
+}
+
+.vl-todo-create-stage-footer .vl-modal-text-btn {
+  padding: 0 12px;
+}
+
+.vl-todo-create-stage-footer .vl-modal-pill-btn {
+  padding: 0 16px;
+  gap: 6px;
 }
 
 .vl-todo-create-err {

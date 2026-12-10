@@ -70,12 +70,12 @@ export function ConfirmDialogHost() {
             </Dialog.Description>
           )}
           <div className="vl-confirm-actions">
-            <button type="button" className="lv2-btn" onClick={() => settle(false)}>
+            <button type="button" className="vl-modal-text-btn" onClick={() => settle(false)}>
               {pending?.cancelLabel ?? "取消"}
             </button>
             <button
               type="button"
-              className={pending?.tone === "danger" ? "lv2-btn danger-solid" : "lv2-btn primary"}
+              className={pending?.tone === "danger" ? "vl-modal-pill-btn is-danger" : "vl-modal-pill-btn is-primary"}
               onClick={() => settle(true)}
             >
               {pending?.confirmLabel ?? "确定"}

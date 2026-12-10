@@ -67,7 +67,7 @@ export function QuickCaptureFloatingApp() {
   const markEdited = () => { draftRevision.current++; };
   useEffect(() => () => window.clearTimeout(successTimer.current), []);
 
-  const cardRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const speech = useSpeechRecorder({
@@ -120,9 +120,9 @@ export function QuickCaptureFloatingApp() {
     );
   }, [activeWorkspacePath]);
 
-  // Keep independent Electron window height synced cleanly to the card content
+  // Keep independent Electron window height synced cleanly to the card + transparent shadow bleed
   useLayoutEffect(() => {
-    const el = cardRef.current;
+    const el = stageRef.current;
     if (!el) return;
     const syncSize = () => {
       const rect = el.getBoundingClientRect();
@@ -299,6 +299,7 @@ export function QuickCaptureFloatingApp() {
 
   return (
     <div
+      ref={stageRef}
       className="vl-float-stage"
       onDragOver={(e) => {
         e.preventDefault();
@@ -310,7 +311,7 @@ export function QuickCaptureFloatingApp() {
       onDrop={handleDrop}
       onPaste={handlePaste}
     >
-      <div ref={cardRef} className={`vl-float-card${dragging ? " is-dragging" : ""}`}>
+      <div className={`vl-float-card${dragging ? " is-dragging" : ""}`}>
         <header className="vl-float-head">
           <div className="vl-float-head-left">
             <Sparkles size={14} className="vl-float-head-icon" aria-hidden="true" />
@@ -339,11 +340,10 @@ export function QuickCaptureFloatingApp() {
                 个人
               </button>
             </div>
-            <span className="vl-float-head-sep" aria-hidden="true" />
             <button
               type="button"
               className="vl-float-close"
-              title="收起浮窗 (Esc)"
+              data-tooltip="收起浮窗 (Esc)"
               aria-label="收起浮窗"
               onClick={() => void window.veloom.quickInbox.hideWindow()}
             >

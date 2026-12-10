@@ -503,6 +503,19 @@
   opacity: 0.92;
 }
 
+.vl-modal-pill-btn.is-danger {
+  background: var(--vl-danger);
+  color: #ffffff;
+  border-color: transparent;
+  font-weight: 500;
+  box-shadow: 0 2px 8px rgba(236, 19, 19, 0.22);
+}
+
+.vl-modal-pill-btn.is-danger:hover:not(:disabled) {
+  border-color: transparent;
+  opacity: 0.90;
+}
+
 .vl-modal-pill-btn.is-concentric {
   height: 32px;
   padding: 0 13px;
@@ -783,6 +796,76 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+/* Unified Refined V3 Standard Dialogs (.vl-dialog-overlay & .vl-dialog-content across Chat, Space & Plugins) */
+.vl-dialog-overlay {
+  background: rgba(15, 17, 21, 0.22);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+[data-theme="dark"] .vl-dialog-overlay {
+  background: rgba(0, 0, 0, 0.56);
+}
+
+.vl-dialog-content {
+  border-radius: 22px;
+  border: 0.5px solid var(--vl-float-stroke);
+  background: var(--vl-modal-canvas);
+  box-shadow: var(--vl-modal-shadow);
+  padding: 22px 24px 22px;
+}
+
+.vl-dialog-title {
+  font-size: 16.5px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.vl-dialog-desc {
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.vl-dialog-content .text-input {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 0.5px solid var(--vl-modal-stroke);
+  background: var(--vl-modal-control);
+  color: var(--vl-ink);
+  font-size: 13px;
+  box-shadow: 0 1px 2px rgba(15, 17, 21, 0.03);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.vl-dialog-content .text-input:focus {
+  outline: none;
+  border-color: var(--vl-border-l4);
+  box-shadow: var(--vl-capsule-shadow);
+}
+
+.vl-dialog-content .space-move-dir-list {
+  background: var(--vl-modal-group);
+  border: 0.5px solid var(--vl-modal-hair);
+  border-radius: 13px;
+  padding: 6px;
+}
+
+.vl-dialog-footer .vl-modal-text-btn,
+.vl-dialog-footer .vl-modal-pill-btn {
+  height: 34px;
+  font-size: 13px;
+}
+
+.vl-dialog-footer .vl-modal-text-btn {
+  padding: 0 12px;
+}
+
+.vl-dialog-footer .vl-modal-pill-btn {
+  padding: 0 16px;
 }
 
 @media (max-width: 720px) {
