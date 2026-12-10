@@ -11,8 +11,18 @@
 .vl-usage-metric + .vl-usage-metric { border-inline-start: 0.5px solid var(--vl-border-l2); }
 .vl-usage-page .vl-usage-kpi-head { justify-content: flex-start; gap: 6px; color: var(--vl-ink-2); }
 .vl-usage-source { color: var(--vl-ink-2); font-size: 12px; line-height: 1.6; }
-.vl-usage-source summary { width: fit-content; cursor: pointer; }
+.vl-usage-source summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  list-style: none;
+  cursor: pointer;
+}
+.vl-usage-source summary::-webkit-details-marker { display: none; }
 .vl-usage-source summary:hover { color: var(--vl-ink); }
+.vl-usage-fin-chevron { color: var(--vl-muted); flex-shrink: 0; transition: transform 150ms ease; }
+.vl-usage-source[open] > summary .vl-usage-fin-chevron { transform: rotate(90deg); color: var(--vl-ink); }
 .vl-usage-source p { margin: 5px 0 0; }
 .vl-usage-source summary:focus-visible, .vl-usage-page button:focus-visible {
   outline: 2px solid var(--vl-accent-blue);

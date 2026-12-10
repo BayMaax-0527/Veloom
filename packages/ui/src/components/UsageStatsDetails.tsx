@@ -34,12 +34,15 @@ export function UsageTrend({ stats }: { stats: UsageStatsSummary }) {
   const [chartMetric, setChartMetric] = useState<"tokens" | "turns">("tokens");
   const dailySeries = stats.daily;
   const maxDailyValue = dailySeries.reduce((max, day) => Math.max(max, chartMetric === "tokens" ? day.totalTokens : day.turns), 0);
+  const peakLabel = maxDailyValue > 0
+    ? (chartMetric === "tokens" ? `峰值 ${formatTokens(maxDailyValue)}` : `峰值 ${maxDailyValue} 轮`)
+    : null;
   return (
     <section className="vl-usage-panel">
       <div className="vl-usage-panel-head">
         <div>
           <h3>每日使用趋势</h3>
-          <p>{RANGE_OPTIONS.find((opt) => opt.id === stats.range)?.label} · 按本地日期</p>
+          <p>{RANGE_OPTIONS.find((opt) => opt.id === stats.range)?.label} · 按本地日期{peakLabel ? ` · ${peakLabel}` : ""}</p>
         </div>
         <div className="vl-segmented" role="group" aria-label="趋势指标">
           <button
@@ -112,11 +115,11 @@ export function UsageTrend({ stats }: { stats: UsageStatsSummary }) {
   );
 }
 
-export function UsagePerformance({ stats }: { stats: UsageStatsSummary }) {
+export function UsagePerformance({ stats, defaultOpen = false }: { stats: UsageStatsSummary; defaultOpen?: boolean }) {
   const costSummary = formatCosts(stats.totals.costsByCurrency);
   return (
-    <details className="vl-usage-financials vl-usage-source">
-      <summary>费用、上下文与耗时</summary>
+    <details className="vl-usage-financials vl-usage-source" open={defaultOpen || undefined}>
+      <summary><ChevronRight size={13} className="vl-usage-fin-chevron" /><span>费用、上下文与耗时</span></summary>
       <dl>
         <div><dt>上报费用</dt><dd>{costSummary || (stats.totals.turns ? "未上报" : "—")}</dd></div>
         <div><dt>上下文峰值</dt><dd>{stats.totals.maxContextUsed > 0 ? formatTokens(stats.totals.maxContextUsed) : "—"}</dd></div>
@@ -131,69 +134,72 @@ interface LedgerDetailsProps {
   stats: UsageStatsSummary;
   providers: ProviderInfo[];
   includeModelsAndEvents: boolean;
+  hideProviderTable?: boolean;
 }
-export function UsageLedgerDetails({ stats, providers, includeModelsAndEvents }: LedgerDetailsProps) {
+export function UsageLedgerDetails({ stats, providers, includeModelsAndEvents, hideProviderTable = false }: LedgerDetailsProps) {
   const providerLabelMap = providerNames(providers);
   const maxProviderTokens = stats.byProvider.reduce((max, p) => Math.max(max, p.totalTokens), 1);
   return (
     <>
-      <section className="vl-usage-panel">
-        <div className="vl-usage-panel-head">
-          <div>
-            <h3>按引擎分布</h3>
-          </div>
-        </div>
-        {stats.byProvider.length === 0 ? (
-          <div className="vl-usage-empty-inline">当前时间范围内尚无引擎调用记录。</div>
-        ) : (
-          <div className="vl-usage-table" role="table" aria-label="按引擎分布" tabIndex={0}>
-            <div role="row" className="vl-usage-thead">
-              <span role="columnheader">引擎</span>
-              <span role="columnheader">通道</span>
-              <span role="columnheader" className="num">轮次</span>
-              <span role="columnheader" className="num">输入 / 输出</span>
-              <span role="columnheader" className="num">总 Tokens</span>
-              <span role="columnheader" className="num">均耗时</span>
+      {!hideProviderTable && (
+        <section className="vl-usage-panel">
+          <div className="vl-usage-panel-head">
+            <div>
+              <h3>按引擎分布</h3>
             </div>
-            {stats.byProvider.map((row) => {
-              const ratio = Math.min(
-                100,
-                Math.round(
-                  (row.totalTokens / maxProviderTokens) * 100
-                )
-              );
-              return (
-                <div role="row" className="vl-usage-trow" key={row.providerId}>
-                  <div role="cell" className="vl-usage-engine-cell">
-                    <span className="vl-usage-engine-name">
-                      {providerLabelMap[row.providerId] || row.providerId}
-                    </span>
-                    <div className="vl-usage-share-bar">
-                      <div className="vl-usage-share-fill" style={{ width: `${ratio}%` }} />
-                    </div>
-                  </div>
-                  <div role="cell">
-                    <span className="pill-tag">
-                      {row.kind === "acp" ? "官方 CLI" : "直连 API"}
-                    </span>
-                  </div>
-                  <span role="cell" className="num">
-                    {row.turns}
-                    {row.scheduleRuns > 0 ? ` (${row.scheduleRuns} 定时)` : ""}
-                  </span>
-                  <span role="cell" className="num muted">
-                    {row.reportedTokenTurns > 0
-                      ? `${formatTokens(row.inputTokens)} / ${formatTokens(row.outputTokens)}`
-                      : "未上报"}
-                  </span>
-                  <span role="cell" className="num strong" title={`用量已上报 ${row.reportedTokenTurns}/${row.turns} 轮`}>{formatReportedTokens(row.totalTokens, row)}</span>
-                  <span role="cell" className="num muted">{formatDuration(row.avgDurationMs)}</span>
-                </div>
-              );
-            })}
           </div>
-        )}
-      </section>
+          {stats.byProvider.length === 0 ? (
+            <div className="vl-usage-empty-inline">当前时间范围内尚无引擎调用记录。</div>
+          ) : (
+            <div className="vl-usage-table" role="table" aria-label="按引擎分布" tabIndex={0}>
+              <div role="row" className="vl-usage-thead">
+                <span role="columnheader">引擎</span>
+                <span role="columnheader">通道</span>
+                <span role="columnheader" className="num">轮次</span>
+                <span role="columnheader" className="num">输入 / 输出</span>
+                <span role="columnheader" className="num">总 Tokens</span>
+                <span role="columnheader" className="num">均耗时</span>
+              </div>
+              {stats.byProvider.map((row) => {
+                const ratio = Math.min(
+                  100,
+                  Math.round(
+                    (row.totalTokens / maxProviderTokens) * 100
+                  )
+                );
+                return (
+                  <div role="row" className="vl-usage-trow" key={row.providerId}>
+                    <div role="cell" className="vl-usage-engine-cell">
+                      <span className="vl-usage-engine-name">
+                        {providerLabelMap[row.providerId] || row.providerId}
+                      </span>
+                      <div className="vl-usage-share-bar">
+                        <div className="vl-usage-share-fill" style={{ width: `${ratio}%` }} />
+                      </div>
+                    </div>
+                    <div role="cell">
+                      <span className="pill-tag">
+                        {row.kind === "acp" ? "官方 CLI" : "直连 API"}
+                      </span>
+                    </div>
+                    <span role="cell" className="num">
+                      {row.turns}
+                      {row.scheduleRuns > 0 ? ` (${row.scheduleRuns} 定时)` : ""}
+                    </span>
+                    <span role="cell" className="num muted">
+                      {row.reportedTokenTurns > 0
+                        ? `${formatTokens(row.inputTokens)} / ${formatTokens(row.outputTokens)}`
+                        : "未上报"}
+                    </span>
+                    <span role="cell" className="num strong" title={`用量已上报 ${row.reportedTokenTurns}/${row.turns} 轮`}>{formatReportedTokens(row.totalTokens, row)}</span>
+                    <span role="cell" className="num muted">{formatDuration(row.avgDurationMs)}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {includeModelsAndEvents && (
         <>

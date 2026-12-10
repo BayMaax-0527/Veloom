@@ -572,6 +572,10 @@
   grid-template-columns: 112px 84px minmax(180px, 2fr) 94px 90px 76px;
 }
 
+.vl-usage-table.is-events .vl-usage-trow > :first-child {
+  text-align: left;
+}
+
 .vl-usage-thead {
   height: 34px;
   font-size: 11.5px;

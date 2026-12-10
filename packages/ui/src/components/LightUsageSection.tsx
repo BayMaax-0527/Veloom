@@ -53,20 +53,20 @@ function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers
 
   return (
     <section className="vl-settings-section" aria-label="各引擎用量占比">
-      <div className="vl-light-distribution-head">
+      <header className="vl-light-section-head">
         <h3>各引擎用量占比</h3>
         <div className="vl-segmented" role="group" aria-label="占比口径">
           <button type="button" className="vl-segmented-tab" aria-pressed={metric === "tokens"} onClick={() => setMetric("tokens")}>已上报 Tokens</button>
           <button type="button" className="vl-segmented-tab" aria-pressed={metric === "turns"} onClick={() => setMetric("turns")}>执行轮次</button>
         </div>
-      </div>
-      <p className="vl-light-source">
-        {metric === "tokens"
-          ? `当前范围有 ${stats.totals.reportedTokenTurns}/${stats.totals.turns} 轮上报 Token。占比按已上报的总量计算。`
-          : `当前范围共 ${stats.totals.turns} 轮对话与定时执行。`}
-      </p>
-      {!rows.length ? <p className="vl-light-source">本范围暂无执行记录，当前也没有可用引擎。</p> : (
-        <>
+      </header>
+      <div className="vl-light-card">
+        <div className="vl-light-card-summary">
+          <p className="vl-light-source">
+            {metric === "tokens"
+              ? `当前范围有 ${stats.totals.reportedTokenTurns}/${stats.totals.turns} 轮上报 Token，占比按已上报总量计算。`
+              : `当前范围共 ${stats.totals.turns} 轮对话与定时执行。`}
+          </p>
           {rows.some((row) => row.share !== null && row.share > 0) && (
             <div className="vl-light-share-bar" aria-hidden="true">
               {rows.filter((row) => row.share !== null && row.share > 0).map((row) => (
@@ -74,6 +74,10 @@ function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers
               ))}
             </div>
           )}
+        </div>
+        {!rows.length ? (
+          <p className="vl-light-empty-row">本范围暂无执行记录，当前也没有可用引擎。</p>
+        ) : (
           <ul className="vl-light-engines">
             {rows.map((row) => (
               <li key={row.id} className="vl-light-engine">
@@ -90,8 +94,8 @@ function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers
               </li>
             ))}
           </ul>
-        </>
-      )}
+        )}
+      </div>
     </section>
   );
 }
@@ -152,37 +156,36 @@ export function LightUsageSection({
 
   return (
     <div className="vl-settings-stack vl-light-usage">
-      <header className="vl-settings-page-head vl-light-usage-head">
-        <h2>用量与预算</h2>
+      <div className="vl-light-usage-controls">
+        <div className="vl-light-usage-filters">
+          <div className="vl-segmented" role="group" aria-label="统计时间范围">
+            {RANGE_OPTIONS.map((opt) => (
+              <button key={opt.id} type="button" aria-pressed={range === opt.id} className="vl-segmented-tab" onClick={() => setRange(opt.id)}>{opt.label}</button>
+            ))}
+          </div>
+          <div className="vl-segmented" role="group" aria-label="项目范围">
+            <button type="button" aria-pressed={!projectOnly} className="vl-segmented-tab" onClick={() => setProjectOnly(false)}>全部项目</button>
+            <button type="button" aria-pressed={projectOnly} className="vl-segmented-tab vl-light-project" disabled={!project}
+              title={project?.path || "未打开项目"} onClick={() => setProjectOnly(true)}>
+              <span>{project?.name || "当前项目"}</span>
+            </button>
+          </div>
+        </div>
         <button
           type="button"
-          className="btn-ghost btn-sm"
+          className="vl-modal-pill-btn vl-light-refresh-btn"
           onClick={() => {
             ledger.refresh();
             void refreshBudget();
           }}
           disabled={ledger.loading || projectMissing}
         >
-          <RefreshCw size={13} className={ledger.loading ? "spin" : ""} />刷新账本
+          <RefreshCw size={12.5} className={ledger.loading ? "spin" : ""} />
+          <span>刷新账本</span>
         </button>
-      </header>
-
-      <div className="vl-light-usage-controls">
-        <div className="vl-segmented" role="group" aria-label="统计时间范围">
-          {RANGE_OPTIONS.map((opt) => (
-            <button key={opt.id} type="button" aria-pressed={range === opt.id} className="vl-segmented-tab" onClick={() => setRange(opt.id)}>{opt.label}</button>
-          ))}
-        </div>
-        <div className="vl-segmented" role="group" aria-label="项目范围">
-          <button type="button" aria-pressed={!projectOnly} className="vl-segmented-tab" onClick={() => setProjectOnly(false)}>全部项目</button>
-          <button type="button" aria-pressed={projectOnly} className="vl-segmented-tab vl-light-project" disabled={!project}
-            title={project?.path || "未打开项目"} onClick={() => setProjectOnly(true)}>
-            <span>{project?.name || "当前项目"}</span>
-          </button>
-        </div>
       </div>
 
-      {projectMissing && <p className="vl-light-source" role="status">请先选择项目，或切换到全部项目。</p>}
+      {projectMissing && <p className="vl-light-notice" role="status">请先选择项目，或切换到全部项目。</p>}
       {ledger.loading && <p className="vl-light-usage-empty" role="status"><Loader2 size={15} className="spin" />正在读取本地账本…</p>}
       {ledger.error && <p className="error-banner" role="alert">无法读取本地账本。{ledger.error}</p>}
       {stats && (
@@ -207,21 +210,6 @@ export function LightUsageSection({
           <EngineUsage stats={stats} providers={providers} />
         </>
       )}
-
-      <details className="vl-light-disclosure" onToggle={(event) => setShowDetails(event.currentTarget.open)}>
-        <summary><ChevronRight size={14} /><span>趋势与账本明细</span></summary>
-        {showDetails && stats && (
-          <div className="vl-light-detail-panels">
-            <UsageTrend stats={stats} />
-            <UsagePerformance stats={stats} />
-            <UsageLedgerDetails stats={stats} providers={providers} includeModelsAndEvents />
-          </div>
-        )}
-      </details>
-      <details className="vl-light-disclosure">
-        <summary><ChevronRight size={14} /><span>本机官方 CLI 状态</span><small>此设备</small></summary>
-        <OfficialCliDiagnostics />
-      </details>
 
       {onUpdatePreferences && (
         <section className="vl-settings-section">
@@ -304,6 +292,30 @@ export function LightUsageSection({
           </div>
         </section>
       )}
+
+      <section className="vl-settings-section" aria-label="明细与诊断">
+        <header>
+          <h3>明细与本机诊断</h3>
+        </header>
+        <div className="vl-light-disclosure-group">
+          <details className="vl-light-disclosure" onToggle={(event) => setShowDetails(event.currentTarget.open)}>
+            <summary><ChevronRight size={14} className="vl-light-disclosure-chevron" /><span>趋势与账本明细</span></summary>
+            {showDetails && stats && (
+              <div className="vl-light-detail-panels">
+                <UsageTrend stats={stats} />
+                <UsagePerformance stats={stats} defaultOpen />
+                <UsageLedgerDetails stats={stats} providers={providers} includeModelsAndEvents hideProviderTable />
+              </div>
+            )}
+          </details>
+          <details className="vl-light-disclosure">
+            <summary><ChevronRight size={14} className="vl-light-disclosure-chevron" /><span>本机官方 CLI 状态</span><small>此设备</small></summary>
+            <div className="vl-light-detail-panels">
+              <OfficialCliDiagnostics />
+            </div>
+          </details>
+        </div>
+      </section>
     </div>
   );
 }
