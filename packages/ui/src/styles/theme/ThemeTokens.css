@@ -459,7 +459,17 @@ textarea {
 .vl-loom-rule-input:focus,
 .vl-loom-rule-input:focus-visible,
 .vl-loom-scope-input:focus,
-.vl-loom-scope-input:focus-visible {
+.vl-loom-scope-input:focus-visible,
+.vl-sched-flush-input:focus,
+.vl-sched-flush-input:focus-visible,
+.vl-sched-flush-textarea:focus,
+.vl-sched-flush-textarea:focus-visible,
+.vl-sched-mono-input:focus,
+.vl-sched-mono-input:focus-visible,
+.vl-sched-inline-select:focus,
+.vl-sched-inline-select:focus-visible,
+.vl-sched-time-input:focus,
+.vl-sched-time-input:focus-visible {
   outline: none;
 }
 

@@ -294,8 +294,8 @@ function ScheduleWorkspace({
             : !(history ? visibleRuns : visibleTasks).length ? !loadError && <div className="schedule-empty">
               {history ? <History size={42} strokeWidth={1.3} /> : <CalendarClock size={42} strokeWidth={1.3} />}
               <h3>{query ? "没有匹配的结果" : history ? "暂无运行记录" : filter === "all" ? "暂无定时任务" : `没有${FILTERS[filter]}的任务`}</h3>
-              {query ? <button type="button" className="btn-ghost" onClick={() => setSearch("")}>清空搜索</button> :
-                !history && <button type="button" className="btn-ghost" onClick={openNew}>新建定时任务</button>}
+              {query ? <button type="button" className="vl-modal-pill-btn" onClick={() => setSearch("")}>清空搜索</button> :
+                !history && <button type="button" className="vl-modal-pill-btn" onClick={openNew}>新建定时任务</button>}
             </div> : history ? (
               <ul className="schedule-rows" aria-label="项目运行记录">
                 {visibleRuns.map((run) => <li key={run.id}>
@@ -343,14 +343,11 @@ function ScheduleWorkspace({
           </div>
         </div>
         {hasPanel && <aside className="schedule-detail" aria-label={activeRun ? "运行详情" : activeTask ? "任务详情" : "新建定时任务"}>
-          <header className="vl-catalog-toolbar schedule-detail-header">
-            <div className="vl-catalog-start">
-              <h2 className="vl-capsule-pill vl-capsule-identity" title={activeRun?.taskName ?? activeTask?.name}>
-                {activeRun ? <History size={15} /> : <CalendarClock size={15} />}
-                <span className="vl-capsule-title">{activeRun?.taskName ?? activeTask?.name ?? "新建定时任务"}</span>
-              </h2>
-            </div>
-            <div className="vl-catalog-actions">
+          <header className="schedule-detail-header">
+            <h2 className="schedule-detail-title" title={activeRun?.taskName ?? activeTask?.name}>
+              {activeRun?.taskName ?? activeTask?.name ?? "新建定时任务"}
+            </h2>
+            <div className="schedule-detail-actions">
               {activeTask && panel?.kind === "task" && (
                 <ViewFilterStrip
                   ariaLabel="任务详情"
@@ -373,7 +370,7 @@ function ScheduleWorkspace({
               {activeTask && (
                 <button
                   type="button"
-                  className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+                  className="vl-settings-close"
                   disabled={busyIds.has(activeTask.id)}
                   aria-label="删除定时任务"
                   title="删除定时任务"
@@ -385,12 +382,12 @@ function ScheduleWorkspace({
               <button
                 ref={closeButton}
                 type="button"
-                className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+                className="vl-settings-close"
                 aria-label="关闭详情，返回列表"
-                title="关闭详情"
+                title="关闭详情 (Esc)"
                 onClick={closePanel}
               >
-                <X size={15} />
+                <X size={16} />
               </button>
             </div>
           </header>

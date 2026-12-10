@@ -49,7 +49,8 @@ export function ScheduleTiming({ cron, onChange, onValidityChange }: {
 
   useEffect(() => {
     let active = true;
-    const timer = window.setTimeout(() => {
+    const delayMs = custom ? 140 : 0;
+    const run = () => {
       void window.veloom.schedules.previewCron(cron)
         .catch(() => ({ valid: false, error: "暂时无法预览运行时间", nextRunAt: null }))
         .then((result) => {
@@ -57,59 +58,103 @@ export function ScheduleTiming({ cron, onChange, onValidityChange }: {
           setPreview({ expression: cron, result });
           onValidityChange(result.valid ? cron : null);
         });
-    }, 140);
+    };
+    if (delayMs === 0) {
+      run();
+      return () => { active = false; };
+    }
+    const timer = window.setTimeout(run, delayMs);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [cron, onValidityChange]);
+  }, [cron, custom, onValidityChange]);
+
+  const nextRunText = !current
+    ? "正在计算…"
+    : !current.valid
+      ? current.error || "Cron 格式无效"
+      : current.nextRunAt
+        ? new Date(current.nextRunAt).toLocaleString("zh-CN", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })
+        : "未找到下次触发时间";
 
   return (
-    <section className="schedule-field" aria-label="运行时间">
-      <h3>运行时间</h3>
-      <div className="schedule-rule">
-        <label className="schedule-rule-row">
-          <span>重复</span>
-          <select value={frequency} onChange={(event) => {
-            const value = event.target.value as Frequency;
-            setCustom(value === "custom");
-            if (value !== "custom") onChange(cronFromTiming({ ...timing, frequency: value }));
-          }}>
+    <section className="vl-sched-section" aria-label="运行时间">
+      <header className="vl-sched-section-head">
+        <h3>运行时间</h3>
+      </header>
+      <div className="vl-sched-group">
+        <label className="vl-sched-row">
+          <span className="vl-sched-row-k">重复频率</span>
+          <select
+            className="vl-sched-inline-select"
+            value={frequency}
+            onChange={(event) => {
+              const value = event.target.value as Frequency;
+              setCustom(value === "custom");
+              if (value !== "custom") onChange(cronFromTiming({ ...timing, frequency: value }));
+            }}
+          >
             {Object.entries(FREQUENCIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
+
         {frequency === "weekly" && (
-          <label className="schedule-rule-row">
-            <span>星期</span>
-            <select value={timing.weekday} onChange={(event) => onChange(cronFromTiming({ ...timing, weekday: Number(event.target.value) }))}>
+          <label className="vl-sched-row">
+            <span className="vl-sched-row-k">星期</span>
+            <select
+              className="vl-sched-inline-select"
+              value={timing.weekday}
+              onChange={(event) => onChange(cronFromTiming({ ...timing, weekday: Number(event.target.value) }))}
+            >
               {WEEKDAYS.map((label, index) => <option key={label} value={index}>{label}</option>)}
             </select>
           </label>
         )}
+
         {frequency === "custom" ? (
-          <label className="schedule-cron-field">
-            <span>Cron 表达式（分 时 日 月 周）</span>
-            <input value={cron} autoCapitalize="off" spellCheck={false} onChange={(event) => onChange(event.target.value)} />
+          <label className="vl-sched-stack-row">
+            <span className="vl-sched-stack-label">Cron 表达式（分 时 日 月 周）</span>
+            <input
+              className="vl-sched-mono-input"
+              value={cron}
+              autoCapitalize="off"
+              spellCheck={false}
+              onChange={(event) => onChange(event.target.value)}
+            />
           </label>
         ) : frequency === "hourly" ? (
-          <label className="schedule-rule-row">
-            <span>触发分钟</span>
-            <select value={Number(timing.minute)} onChange={(event) => onChange(cronFromTiming({ ...timing, minute: event.target.value }))}>
+          <label className="vl-sched-row">
+            <span className="vl-sched-row-k">触发分钟</span>
+            <select
+              className="vl-sched-inline-select"
+              value={Number(timing.minute)}
+              onChange={(event) => onChange(cronFromTiming({ ...timing, minute: event.target.value }))}
+            >
               {Array.from({ length: 60 }, (_, i) => <option key={i} value={i}>{String(i).padStart(2, "0")} 分</option>)}
             </select>
           </label>
         ) : (
-          <label className="schedule-rule-row">
-            <span>时间</span>
-            <input type="time" required value={`${timing.hour}:${timing.minute}`} onChange={(event) => {
-              const [hour, minute] = event.target.value.split(":");
-              if (hour && minute) onChange(cronFromTiming({ ...timing, hour, minute }));
-            }} />
+          <label className="vl-sched-row">
+            <span className="vl-sched-row-k">触发时间</span>
+            <input
+              className="vl-sched-time-input"
+              type="time"
+              required
+              value={`${timing.hour}:${timing.minute}`}
+              onChange={(event) => {
+                const [hour, minute] = event.target.value.split(":");
+                if (hour && minute) onChange(cronFromTiming({ ...timing, hour, minute }));
+              }}
+            />
           </label>
         )}
-        <div className="schedule-rule-row schedule-next-run">
-          <span>下次触发</span>
-          <span role="status" data-invalid={current?.valid === false || undefined}>
-            {!current ? "正在计算…" : !current.valid ? current.error || "Cron 格式无效" : current.nextRunAt
-              ? new Date(current.nextRunAt).toLocaleString("zh-CN", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })
-              : "未找到下次触发时间"}
+
+        <div className="vl-sched-row vl-sched-next-row">
+          <span className="vl-sched-row-k">下次触发</span>
+          <span className="vl-sched-next-val" role="status" data-invalid={current?.valid === false || undefined}>
+            <span
+              className={`vl-dot ${!current ? "is-muted" : current.valid ? "is-green" : "is-amber"}`}
+              aria-hidden="true"
+            />
+            <span>{nextRunText}</span>
           </span>
         </div>
       </div>
