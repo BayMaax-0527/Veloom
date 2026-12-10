@@ -5,6 +5,7 @@ import {
   FolderInput,
   History,
   Inbox,
+  Layers,
   MoreHorizontal,
   SlidersHorizontal,
   Sparkles,
@@ -31,6 +32,7 @@ import { LoomConfigModal, type LoomConfigSectionId } from "./LoomConfigModal.js"
 import type { LoomSourcePluginCandidate } from "./LoomConfigSourcesSection.js";
 import { LoomDocCatalogList } from "./LoomDocCatalogList.js";
 import {
+  LOOM_DOC_CATEGORIES,
   LOOM_ROLE_LABEL,
   LoomSidebarV2,
   type LoomDocCategoryFilter,
@@ -38,6 +40,7 @@ import {
 } from "./LoomSidebarV2.js";
 import { LoomStarMapCanvas } from "./LoomStarMapCanvas.js";
 import { LoomWorkbenchV2DocDetail } from "./LoomWorkbenchV2DocDetail.js";
+import { ViewFilterStrip, type ViewFilterItem } from "./ViewFilterStrip.js";
 
 export { LoomSidebarV2 };
 export type { LoomDocCategoryFilter, LoomSidebarV2Props };
@@ -82,6 +85,8 @@ export interface LoomWorkbenchV2ViewProps {
   onPickProject: () => void;
   onOpenPlugins?: () => void;
   onSubViewChange: (view: LoomSubView) => void;
+  onOpenStarMap?: () => void;
+  onSelectRoleFilter?: (role: LoomDocCategoryFilter) => void;
   onStarMapModeChange: (mode: "panorama" | "focus", coreId?: string | null) => void;
   onSelectDoc: (docId: string | null, anchorId?: string | null, returnTarget?: "graph" | "list") => void;
   onOpenTodoAction: (actionId: string) => void;
@@ -113,6 +118,8 @@ export function LoomWorkbenchV2View({
   onPickProject,
   onOpenPlugins,
   onSubViewChange,
+  onOpenStarMap,
+  onSelectRoleFilter,
   onStarMapModeChange,
   onSelectDoc,
   onOpenTodoAction,
@@ -516,6 +523,47 @@ export function LoomWorkbenchV2View({
   const viewKind: "graph" | "doc-list" | "doc-detail" =
     subView === "docs" ? (selectedDocId ? "doc-detail" : "doc-list") : "graph";
 
+  const loomSubNavItems = useMemo<ViewFilterItem[]>(() => {
+    const docs = snapshot?.docs ?? [];
+    const counts: Record<LoomDocCategoryFilter, number> = {
+      all: docs.length,
+      entity: 0,
+      matter: 0,
+      domain: 0,
+      case: 0,
+      playbook: 0,
+    };
+    for (const doc of docs) {
+      if (doc.role in counts) counts[doc.role] += 1;
+    }
+    return [
+      {
+        id: "graph",
+        label: "脉络星图",
+        icon: Compass,
+        active: subView === "graph",
+        onSelect: () => (onOpenStarMap ? onOpenStarMap() : onSubViewChange("graph")),
+      },
+      {
+        id: "all",
+        label: "全部文档",
+        icon: Layers,
+        count: counts.all,
+        active: subView === "docs" && activeRoleFilter === "all",
+        separatorBefore: true,
+        onSelect: () => onSelectRoleFilter?.("all"),
+      },
+      ...LOOM_DOC_CATEGORIES.map(({ id, label, icon }) => ({
+        id,
+        label,
+        icon,
+        count: counts[id],
+        active: subView === "docs" && activeRoleFilter === id,
+        onSelect: () => onSelectRoleFilter?.(id),
+      })),
+    ];
+  }, [activeRoleFilter, onOpenStarMap, onSelectRoleFilter, onSubViewChange, snapshot?.docs, subView]);
+
   return (
     <div className="lv2-page">
       {/* View 1: Primary Two-level Organic Star Map (Default) */}
@@ -523,10 +571,7 @@ export function LoomWorkbenchV2View({
         <>
           <div className="vl-catalog-toolbar" role="toolbar" aria-label="个人脉络">
             <div className="vl-catalog-start">
-              <div className="vl-capsule-pill vl-capsule-identity">
-                <Compass size={15} />
-                <span className="vl-capsule-title">脉络星图</span>
-              </div>
+              <ViewFilterStrip ariaLabel="脉络视图与文档分类" items={loomSubNavItems} />
             </div>
 
             <div className="vl-catalog-actions">
@@ -680,6 +725,7 @@ export function LoomWorkbenchV2View({
         <LoomDocCatalogList
           docs={snapshot?.docs ?? []}
           activeRoleFilter={activeRoleFilter}
+          subNavItems={loomSubNavItems}
           maxDocs={snapshot?.maxDocs ?? LOOM_MAX_DOCS}
           totalChars={snapshot?.totalChars}
           maxTotalChars={snapshot?.maxTotalChars ?? LOOM_MAX_TOTAL_CHARS}

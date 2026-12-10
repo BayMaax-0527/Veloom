@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Blocks, Compass, Sparkles, Terminal } from "lucide-react";
 import { useFloatingToast } from "./FloatingToast.js";
 import type {
   LoomProfile,
@@ -14,7 +15,7 @@ import type {
 } from "../../../shared/src/Types.js";
 import type { InstalledPluginEntry, PluginsNavView } from "./PluginsSidebar.js";
 export { buildInstalledPluginEntries } from "./PluginPresentation.js";
-import { getInstalledGroupLabel } from "./PluginPresentation.js";
+import { buildInstalledPluginGroups, getInstalledGroupLabel } from "./PluginPresentation.js";
 import {
   computeActiveFlatItems,
   computeBaseMarketItems,
@@ -26,10 +27,11 @@ import {
   type ActivePluginDetail,
 } from "./PluginsWorkbenchHelpers.js";
 import { PluginsInstalledGroupView } from "./PluginsInstalledGroupView.js";
-import { PluginsSkillsDirectory } from "./PluginsSkillsDirectory.js";
+import { PluginsSkillsDirectory, collectDirectorySkills } from "./PluginsSkillsDirectory.js";
 import { PluginsWorkbenchCatalog } from "./PluginsWorkbenchCatalog.js";
 import { PluginsWorkbenchDetail } from "./PluginsWorkbenchDetail.js";
 import { PluginsWorkbenchDialogs } from "./PluginsWorkbenchDialogs.js";
+import { ViewFilterStrip, type ViewFilterItem } from "./ViewFilterStrip.js";
 import "./PluginWorkbench.css";
 
 interface PluginsWorkbenchViewProps {
@@ -601,8 +603,46 @@ export function PluginsWorkbenchView({
         ? returnView.current.category
         : "返回插件市场";
 
+  const pluginSubNavItems = useMemo<ViewFilterItem[]>(() => {
+    const installedGroups = buildInstalledPluginGroups(installedEntries, providers);
+    const skillsCount = collectDirectorySkills(skills, installedEntries).all.length;
+    return [
+      {
+        id: "marketplace",
+        label: "插件市场",
+        icon: Compass,
+        active: activeView.kind === "marketplace",
+        onSelect: () => onSelectView({ kind: "marketplace", category: null }),
+      },
+      {
+        id: "skills",
+        label: "技能",
+        icon: Sparkles,
+        count: skillsCount > 0 ? skillsCount : undefined,
+        active: activeView.kind === "skills",
+        onSelect: () => onSelectView({ kind: "skills" }),
+      },
+      ...installedGroups.map<ViewFilterItem>((group, index) => ({
+        id: `installed:${group.id}`,
+        label: group.label,
+        icon: group.kind === "common" ? Blocks : Terminal,
+        count: group.entries.length,
+        active: activeView.kind === "installed" && activeView.groupId === group.id,
+        warnDot: group.needsActionCount > 0,
+        warnTitle: `有 ${group.needsActionCount} 个插件需要登录或完成配置`,
+        separatorBefore: index === 0,
+        onSelect: () => onSelectView({ kind: "installed", groupId: group.id }),
+      })),
+    ];
+  }, [activeView, installedEntries, onSelectView, providers, skills]);
+
   return (
     <div className="vl-plugins-workbench" ref={workbenchRef}>
+      {activeView.kind !== "detail" && (
+        <div className="vl-view-subnav-bar is-plugins">
+          <ViewFilterStrip ariaLabel="插件与技能导航" items={pluginSubNavItems} />
+        </div>
+      )}
       {catalogError && activeView.kind === "marketplace" && (
         <div className="vl-plugins-toast is-error" role="alert">
           <span>{catalogError}</span>

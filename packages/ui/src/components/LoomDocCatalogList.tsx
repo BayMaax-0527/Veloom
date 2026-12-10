@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import type { LoomDocRole, LoomDocSummaryCard } from "../../../shared/src/Types.js";
 import { LOOM_ROLE_LABEL, type LoomDocCategoryFilter } from "./LoomSidebarV2.js";
+import { ViewFilterStrip, type ViewFilterItem } from "./ViewFilterStrip.js";
 
 function LoomDocsEmptyMark() {
   return (
@@ -47,6 +48,7 @@ const ROLE_ICON: Record<LoomDocCategoryFilter, React.ComponentType<{ size?: numb
 export interface LoomDocCatalogListProps {
   docs: LoomDocSummaryCard[];
   activeRoleFilter: LoomDocCategoryFilter;
+  subNavItems?: ViewFilterItem[];
   maxDocs?: number;
   totalChars?: number;
   maxTotalChars?: number;
@@ -80,6 +82,7 @@ export interface LoomDocCatalogListProps {
 export function LoomDocCatalogList({
   docs,
   activeRoleFilter,
+  subNavItems,
   maxDocs = 300,
   totalChars,
   maxTotalChars = 1_000_000,
@@ -161,18 +164,30 @@ export function LoomDocCatalogList({
     <div className="lv2-page vl-management-page vl-loom-doc-catalog-page">
       <div className="vl-catalog-toolbar" role="toolbar" aria-label="脉络文档列表">
         <div className="vl-catalog-start">
-          <div className="vl-capsule-pill vl-capsule-identity">
-            <HeaderIcon size={15} />
-            <span className="vl-capsule-title">{categoryTitle}</span>
-            <span className="vl-capsule-count">
-              {activeRoleFilter === "all" && !searchQuery.trim() && typeof totalChars === "number"
-                ? `${docs.length}/${maxDocs} 篇 · ${(totalChars / 10000).toFixed(1)}/${Math.round(maxTotalChars / 10000)} 万字`
-                : `${visibleDocs.length} 篇`}
-            </span>
-          </div>
+          {subNavItems ? (
+            <ViewFilterStrip ariaLabel="脉络视图与文档分类" items={subNavItems} />
+          ) : (
+            <div className="vl-capsule-pill vl-capsule-identity">
+              <HeaderIcon size={15} />
+              <span className="vl-capsule-title">{categoryTitle}</span>
+              <span className="vl-capsule-count">
+                {activeRoleFilter === "all" && !searchQuery.trim() && typeof totalChars === "number"
+                  ? `${docs.length}/${maxDocs} 篇 · ${(totalChars / 10000).toFixed(1)}/${Math.round(maxTotalChars / 10000)} 万字`
+                  : `${visibleDocs.length} 篇`}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="vl-catalog-actions">
+          {subNavItems && typeof totalChars === "number" && (
+            <span
+              className="vl-capsule-count"
+              title={`脉络容量：${docs.length}/${maxDocs} 篇，${totalChars.toLocaleString()} / ${maxTotalChars.toLocaleString()} 字`}
+            >
+              {docs.length}/{maxDocs} 篇 · {(totalChars / 10000).toFixed(1)}/{Math.round(maxTotalChars / 10000)} 万字
+            </span>
+          )}
           <div className="vl-capsule-search">
             <Search size={15} className="vl-capsule-search-icon" />
             <input

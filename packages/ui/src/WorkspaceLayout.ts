@@ -1,4 +1,4 @@
-const RAIL = 52;
+const RAIL = 0;
 const SIDE_MIN = 240;
 const CONTENT_MIN = 420;
 export const COLLAPSE_WIDTH = 200;

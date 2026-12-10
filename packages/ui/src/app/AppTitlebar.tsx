@@ -5,6 +5,7 @@ import {
   FileDown,
   FileText,
   Inbox,
+  ListTodo,
   Loader2,
   Minimize2,
   PanelLeft,
@@ -55,6 +56,8 @@ export interface AppTitlebarProps {
   todoCategory: TodoSidebarCategory;
   todoSelectedTitle: string | null;
   todoCreating: boolean;
+  pendingTodoCount?: number;
+  onOpenTodo?: () => void;
   onReturnTodoList: () => void;
   onToggleSidebar: () => void;
   onNewSession: () => void;
@@ -97,6 +100,8 @@ export function AppTitlebar(props: AppTitlebarProps) {
     todoCategory,
     todoSelectedTitle,
     todoCreating,
+    pendingTodoCount = 0,
+    onOpenTodo,
     onReturnTodoList,
     onToggleSidebar,
     onNewSession,
@@ -133,6 +138,18 @@ export function AppTitlebar(props: AppTitlebarProps) {
         >
           <Search size={16} />
         </button>
+        {sidebarCollapsed && !rightbarFullscreen && pendingTodoCount > 0 && navTab !== "todo" && onOpenTodo && (
+          <button
+            type="button"
+            className="vl-icon-button vl-titlebar-todo-btn"
+            title={`待办（${pendingTodoCount} 条待处理）`}
+            aria-label={`打开待办（${pendingTodoCount} 条待处理）`}
+            onClick={onOpenTodo}
+          >
+            <ListTodo size={16} />
+            <span className="vl-titlebar-todo-dot" aria-hidden="true" />
+          </button>
+        )}
         {sidebarCollapsed && !rightbarFullscreen && navTab === "chat" && activeProject && (
           <button
             type="button"

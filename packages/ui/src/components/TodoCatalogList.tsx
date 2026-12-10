@@ -32,6 +32,7 @@ import {
 } from "./TodoCatalogControls.js";
 import {
   computeSnoozeUntilIso,
+  computeTodoCategoryCounts,
   extractUserTodoNotes,
   filterTodosByCategory,
   formatShortTime,
@@ -43,6 +44,7 @@ import {
   TODO_CATEGORY_LABEL,
   type TodoSidebarCategory,
 } from "./TodoReviewHubHelpers.js";
+import { ViewFilterStrip, type ViewFilterItem } from "./ViewFilterStrip.js";
 
 function TodoChecklistMark() {
   return (
@@ -78,6 +80,7 @@ export interface TodoCatalogListProps {
   onClearCycleFeedback?: () => void;
   onClearNotice?: () => void;
   onSearchQueryChange: (query: string) => void;
+  onSelectCategory?: (category: TodoSidebarCategory) => void;
   onSelectAction: (actionId: string) => void;
   onStartCreate: () => void;
   onRefresh: () => Promise<void> | void;
@@ -101,6 +104,7 @@ export function TodoCatalogList({
   onClearCycleFeedback,
   onClearNotice,
   onSearchQueryChange,
+  onSelectCategory,
   onSelectAction,
   onStartCreate,
   onRefresh,
@@ -145,6 +149,18 @@ export function TodoCatalogList({
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [sortMenuOpen]);
+
+  const categoryCounts = useMemo(() => computeTodoCategoryCounts(actions, nowMs), [actions, nowMs]);
+  const categoryFilterItems = useMemo<ViewFilterItem[]>(
+    () => [
+      { id: "open", label: "待处理", icon: Inbox, count: categoryCounts.open, active: activeCategory === "open", onSelect: () => onSelectCategory?.("open") },
+      { id: "work", label: "工作", icon: Briefcase, count: categoryCounts.work, active: activeCategory === "work", onSelect: () => onSelectCategory?.("work") },
+      { id: "personal", label: "个人", icon: User, count: categoryCounts.personal, active: activeCategory === "personal", onSelect: () => onSelectCategory?.("personal") },
+      { id: "snoozed", label: "已延后", icon: Clock, count: categoryCounts.snoozed, active: activeCategory === "snoozed", separatorBefore: true, onSelect: () => onSelectCategory?.("snoozed") },
+      { id: "closed", label: "已闭环", icon: CheckCircle2, count: categoryCounts.closed, active: activeCategory === "closed", onSelect: () => onSelectCategory?.("closed") },
+    ],
+    [activeCategory, categoryCounts, onSelectCategory]
+  );
 
   const visibleActions = useMemo(() => {
     const filtered = filterTodosByCategory(actions, activeCategory, searchQuery, nowMs);
@@ -392,11 +408,15 @@ export function TodoCatalogList({
     >
       <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办列表操作">
         <div className="vl-catalog-start">
-          <div className="vl-capsule-pill vl-capsule-identity">
-            <CategoryIcon size={15} />
-            <span className="vl-capsule-title">{categoryTitle}</span>
-            <span className="vl-capsule-count">{visibleActions.length} 项</span>
-          </div>
+          {onSelectCategory ? (
+            <ViewFilterStrip ariaLabel="待办分类" items={categoryFilterItems} />
+          ) : (
+            <div className="vl-capsule-pill vl-capsule-identity">
+              <CategoryIcon size={15} />
+              <span className="vl-capsule-title">{categoryTitle}</span>
+              <span className="vl-capsule-count">{visibleActions.length} 项</span>
+            </div>
+          )}
         </div>
 
         <div className="vl-catalog-actions">

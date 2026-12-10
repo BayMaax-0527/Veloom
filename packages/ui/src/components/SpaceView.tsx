@@ -35,6 +35,8 @@ interface Props {
   project: ProjectRecord | null;
   projects: ProjectRecord[];
   category: SpaceCategory;
+  categoryCounts?: Record<SpaceCategory, number>;
+  onSelectCategory?: (category: SpaceCategory) => void;
   active?: boolean;
   directoryRequest?: { relativePath: string; seq: number } | null;
   onLocationChange?: (relativePath: string | null, isDirectory?: boolean) => void;
@@ -70,6 +72,8 @@ export function SpaceView({
   project,
   projects,
   category,
+  categoryCounts,
+  onSelectCategory,
   active = true,
   directoryRequest,
   onLocationChange,
@@ -692,6 +696,8 @@ export function SpaceView({
         project={project}
         projects={projects}
         category={category}
+        categoryCounts={categoryCounts}
+        onSelectCategory={onSelectCategory}
         active={active}
         currentDir={currentDir}
         breadcrumbs={breadcrumbs}

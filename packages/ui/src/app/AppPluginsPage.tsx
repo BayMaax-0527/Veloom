@@ -26,7 +26,9 @@ export function AppPluginsPage({ app }: { app: AppState }) {
           return true;
         }}
         activeView={nav.pluginsNavView}
-        onSelectView={nav.openPluginView}
+        onSelectView={(view) =>
+          view.kind === "marketplace" && !view.category ? nav.openPluginHome() : nav.openPluginView(view)
+        }
         catalog={ext.marketplace.catalog}
         resolvedCatalogQuery={ext.marketplace.query}
         loadingCatalog={ext.marketplace.loading}

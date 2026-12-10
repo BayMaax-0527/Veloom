@@ -1,27 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import {
-  Blocks,
-  Clock,
-  Folder,
-  Layers,
-  ListTodo,
-  MessageSquare,
-  Moon,
-  Settings,
-  Sun,
-} from "lucide-react";
 import type { LoomActionItem, ProviderId } from "../../shared/src/Types.js";
 import { flushAllAutoSaves } from "./components/AutoSaveRegistry.js";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { FloatingToastViewport } from "./components/FloatingToast.js";
-import { LoomSidebarV2 } from "./components/LoomSidebarV2.js";
-import { PluginsSidebar } from "./components/PluginsSidebar.js";
-import { collectDirectorySkills } from "./components/PluginsSkillsDirectory.js";
-import { SchedulesSidebar } from "./components/SchedulesSidebar.js";
-import { SpaceSidebar } from "./components/SpaceSidebar.js";
 import { buildTodoQuickContext, isOpenStatus } from "./components/TodoReviewHubHelpers.js";
-import { TodoSidebar } from "./components/TodoSidebar.js";
-import { AppChatSidebar } from "./app/AppChatSidebar.js";
+import { AppUnifiedSidebar } from "./app/AppUnifiedSidebar.js";
 import { AppChatMainStage, renderAppComposer, renderAppTimeline } from "./app/AppComposerAndChat.js";
 import { AppModalsHost } from "./app/AppModalsHost.js";
 import { AppQuickChat } from "./app/AppQuickChat.js";
@@ -90,7 +73,6 @@ export function App() {
     setQuickPinned,
     scheduleView,
     setScheduleView,
-    scheduleTasks,
     setScheduleTasks,
     selectedScheduleTaskId,
     setSelectedScheduleTaskId,
@@ -252,6 +234,8 @@ export function App() {
         todoCategory={loom.todoCategory}
         todoSelectedTitle={loom.selectedTodoAction?.title ?? null}
         todoCreating={todoCreating}
+        pendingTodoCount={loom.pendingTodoCount}
+        onOpenTodo={() => nav.setNavTab("todo")}
         onReturnTodoList={() => {
           loom.setSelectedTodoActionId(null);
           setTodoCreating(false);
@@ -275,192 +259,49 @@ export function App() {
         }}
       />
 
-      {/* Far-left 52px Icon Rail — Permanent Entries */}
-      <nav className="vl-rail" aria-label="主导航">
-        <button
-          type="button"
-          className="vl-rail-button"
-          aria-current={navTab === "chat" ? "page" : undefined}
-          title="主页与对话"
-          onClick={() => nav.setNavTab("chat")}
-        >
-          <MessageSquare size={18} />
-        </button>
-        <button
-          type="button"
-          className="vl-rail-button"
-          aria-current={navTab === "todo" ? "page" : undefined}
-          title="待办（决策拍板 · 预制草稿授权 · 人工待办）"
-          onClick={() => nav.setNavTab("todo")}
-        >
-          <ListTodo size={18} />
-          {loom.pendingTodoCount > 0 && (
-            <span className="vl-rail-badge" aria-label={`${loom.pendingTodoCount} 条待处理待办`}>
-              {loom.pendingTodoCount > 99 ? "99+" : loom.pendingTodoCount}
-            </span>
-          )}
-        </button>
-        <button
-          type="button"
-          className="vl-rail-button"
-          aria-current={navTab === "space" ? "page" : undefined}
-          title="空间（Markdown · 思维导图 · 文件管理）"
-          onClick={() => nav.setNavTab("space")}
-        >
-          <Folder size={18} />
-        </button>
-        <button
-          type="button"
-          className="vl-rail-button"
-          aria-current={navTab === "loom" ? "page" : undefined}
-          title="脉络（脉络星图 · 规则与文档）"
-          onClick={() => nav.setNavTab("loom")}
-        >
-          <Layers size={18} />
-        </button>
-        <button
-          type="button"
-          className="vl-rail-button"
-          aria-current={navTab === "schedules" ? "page" : undefined}
-          title="定时任务"
-          onClick={() => nav.setNavTab("schedules")}
-        >
-          <Clock size={18} />
-        </button>
-        <button
-          type="button"
-          className="vl-rail-button"
-          aria-current={navTab === "plugins" ? "page" : undefined}
-          title="插件与技能市场（开放 MCP · 官方引擎 · 本地 CLI）"
-          onClick={() => nav.setNavTab("plugins")}
-        >
-          <Blocks size={18} />
-        </button>
-
-        <div className="vl-rail-spacer" />
-
-        <button
-          type="button"
-          className="vl-rail-button"
-          title={prefs.theme === "light" ? "切换深色主题" : "切换浅色主题"}
-          aria-label={prefs.theme === "light" ? "切换深色主题" : "切换浅色主题"}
-          onClick={() => prefs.handleChangeThemePreference(prefs.theme === "light" ? "dark" : "light")}
-        >
-          {prefs.theme === "light" ? <Moon size={18} /> : <Sun size={18} />}
-        </button>
-        <button
-          type="button"
-          className="vl-rail-button"
-          aria-expanded={settingsOpen}
-          title="设置（外观 · 模型引擎 · 后台权限 · 用量统计 · ⌘,）"
-          onClick={() => setSettingsOpen(true)}
-        >
-          <Settings size={18} />
-        </button>
-      </nav>
-
-      {/* Left Context Sidebar — Dedicated Sidebar per Permanent Entry */}
+      {/* Unified Single Left Sidebar — Permanent Global Navigation + Inline Project Tree + Footer */}
       <div className="vl-context-track" aria-hidden={nav.sidebarCollapsed}>
-        <ErrorBoundary variant="inline" resetKey={navTab} title="侧边栏渲染异常">
-          {navTab === "todo" ? (
-            <TodoSidebar
-              project={activeProject}
-              actions={loom.loom2Actions}
-              activeCategory={loom.todoCategory}
-              isCreating={todoCreating}
-              nowMs={loom.todoNowMs}
-              onSelectCategory={async (category) => {
-                if (!(await flushAllAutoSaves("todo"))) return;
-                loom.setTodoCategory(category);
-                loom.setSelectedTodoActionId(null);
-                setTodoCreating(false);
-              }}
-            />
-          ) : navTab === "space" ? (
-            <SpaceSidebar
-              activeProject={activeProject}
-              category={nav.spaceCategory}
-              counts={nav.spaceCategoryCounts}
-              onSelectCategory={(category) => {
-                if (category !== nav.spaceCategory || nav.spaceLocation.path) nav.recordVisit();
-                nav.browseDirectory("", category);
-              }}
-            />
-          ) : navTab === "loom" ? (
-            <LoomSidebarV2
-              project={activeProject}
-              snapshot={loom.loom2Snapshot}
-              subView={loom.loomSubView}
-              activeRoleFilter={loom.loomDocRoleFilter}
-              onOpenStarMap={() => {
-                loom.setLoomSelectedDocId(null);
-                loom.setLoomHighlightedAnchorId(null);
-                loom.setLoomSubView("graph");
-              }}
-              onSelectRoleFilter={(role) => {
-                loom.setLoomDocRoleFilter(role);
-                loom.setLoomSelectedDocId(null);
-                loom.setLoomHighlightedAnchorId(null);
-                loom.setLoomSubView("docs");
-              }}
-            />
-          ) : navTab === "schedules" ? (
-            <SchedulesSidebar
-              project={activeProject}
-              tasks={scheduleTasks}
-              activeView={scheduleView}
-              selectedTaskId={selectedScheduleTaskId}
-              onSelectView={(view) => {
-                if (view !== scheduleView || selectedScheduleTaskId) nav.recordVisit();
-                setScheduleView(view);
-                setSelectedScheduleTaskId(null);
-              }}
-              onSelectTask={(taskId) => {
-                if (taskId !== selectedScheduleTaskId || scheduleView === "history") nav.recordVisit();
-                if (scheduleView === "history") setScheduleView("all");
-                setSelectedScheduleTaskId(taskId);
-              }}
-            />
-          ) : navTab === "plugins" ? (
-            <PluginsSidebar
-              activeView={nav.pluginsNavView}
-              onSelectView={(view) =>
-                view.kind === "marketplace" && !view.category ? nav.openPluginHome() : nav.openPluginView(view)
-              }
-              installedEntries={ext.installedPluginEntries}
-              providers={providers}
-              skillsCount={collectDirectorySkills(ext.skills, ext.installedPluginEntries).all.length}
-            />
-          ) : (
-            <AppChatSidebar
-              projects={projects}
-              activeProject={activeProject}
-              activeProjectId={activeProjectId}
-              sessions={sessions}
-              activeSessionId={activeSessionId}
-              streamingSessionId={streamingSessionId}
-              organization={organization}
-              searchQuery={searchQuery}
-              onSearchQueryChange={setSearchQuery}
-              onSelectProject={(id) => {
-                setActiveProjectId(id);
-                setSearchQuery("");
-              }}
-              onPickProject={() => void actions.handlePickProject()}
-              onRemoveProject={(id) => void actions.handleRemoveProject(id)}
-              onNewSession={() => void actions.handleNewSession()}
-              onSelectSession={(id) => {
-                if (id !== activeSessionId && navTab === "chat") nav.recordVisit();
-                setMessageTarget(null);
-                setActiveSessionId(id);
-                nav.setNavTab("chat");
-              }}
-              setSessions={setSessions}
-              setActiveSessionId={setActiveSessionId}
-              setOrganization={setOrganization}
-              refreshSessions={actions.refreshSessions}
-            />
-          )}
+        <ErrorBoundary variant="inline" resetKey="unified-sidebar" title="侧边栏渲染异常">
+          <AppUnifiedSidebar
+            navTab={navTab}
+            pendingTodoCount={loom.pendingTodoCount}
+            loomRunningCycle={loom.loom2RunningCycle}
+            theme={prefs.theme}
+            settingsOpen={settingsOpen}
+            projects={projects}
+            activeProject={activeProject}
+            activeProjectId={activeProjectId}
+            sessions={sessions}
+            activeSessionId={activeSessionId}
+            streamingSessionId={streamingSessionId}
+            organization={organization}
+            searchQuery={searchQuery}
+            onSelectNavTab={nav.setNavTab}
+            onSearchQueryChange={setSearchQuery}
+            onSelectProject={(id) => {
+              setActiveProjectId(id);
+              setSearchQuery("");
+            }}
+            onPickProject={() => void actions.handlePickProject()}
+            onRemoveProject={(id) => void actions.handleRemoveProject(id)}
+            onNewSession={() => void actions.handleNewSession()}
+            onSelectSession={(id) => {
+              if (id !== activeSessionId && navTab === "chat") nav.recordVisit();
+              setMessageTarget(null);
+              setActiveSessionId(id);
+              nav.setNavTab("chat");
+            }}
+            onToggleTheme={() => prefs.handleChangeThemePreference(prefs.theme === "light" ? "dark" : "light")}
+            onOpenUsage={() => {
+              app.setSettingsSection("usage");
+              setSettingsOpen(true);
+            }}
+            onOpenSettings={() => setSettingsOpen(true)}
+            setSessions={setSessions}
+            setActiveSessionId={setActiveSessionId}
+            setOrganization={setOrganization}
+            refreshSessions={actions.refreshSessions}
+          />
         </ErrorBoundary>
       </div>
 
@@ -488,6 +329,11 @@ export function App() {
                 project={activeProject}
                 projects={projects}
                 category={nav.spaceCategory}
+                categoryCounts={nav.spaceCategoryCounts}
+                onSelectCategory={(category) => {
+                  if (category !== nav.spaceCategory || nav.spaceLocation.path) nav.recordVisit();
+                  nav.browseDirectory("", category);
+                }}
                 requestedFilePath={nav.requestedSpaceFilePath}
                 searchTarget={nav.spaceSearchTarget}
                 onConsumeRequestedFile={() => nav.setRequestedSpaceFilePath(null)}
@@ -523,6 +369,11 @@ export function App() {
               defaultModelId={prefs.preferences.defaultModelId}
               defaultThoughtLevel={prefs.preferences.defaultThoughtLevel}
               activeView={scheduleView}
+              onSelectView={(view) => {
+                if (view !== scheduleView || selectedScheduleTaskId) nav.recordVisit();
+                setScheduleView(view);
+                setSelectedScheduleTaskId(null);
+              }}
               selectedTaskId={selectedScheduleTaskId}
               createSignal={scheduleCreateSignal}
               latestRunUpdate={stream.latestScheduleRun}
@@ -569,6 +420,12 @@ export function App() {
                 loom.setLoom2RefreshSignal((n) => n + 1);
               }}
               onRunFastCycle={loom.handleRunLoom2FastCycle}
+              onSelectCategory={async (category) => {
+                if (!(await flushAllAutoSaves("todo"))) return;
+                loom.setTodoCategory(category);
+                loom.setSelectedTodoActionId(null);
+                setTodoCreating(false);
+              }}
               onSelectAction={(actionId) => {
                 loom.setSelectedTodoActionId(actionId);
               }}
@@ -633,6 +490,17 @@ export function App() {
               onPickProject={() => void actions.handlePickProject()}
               onOpenPlugins={() => nav.openPluginHome()}
               onSubViewChange={(view) => loom.setLoomSubView(view)}
+              onOpenStarMap={() => {
+                loom.setLoomSelectedDocId(null);
+                loom.setLoomHighlightedAnchorId(null);
+                loom.setLoomSubView("graph");
+              }}
+              onSelectRoleFilter={(role) => {
+                loom.setLoomDocRoleFilter(role);
+                loom.setLoomSelectedDocId(null);
+                loom.setLoomHighlightedAnchorId(null);
+                loom.setLoomSubView("docs");
+              }}
               onStarMapModeChange={(mode, coreId) => {
                 loom.setLoomStarMapMode(mode);
                 loom.setLoomFocusedCoreId(coreId ?? null);

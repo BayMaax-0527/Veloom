@@ -47,11 +47,28 @@ import {
   SPACE_SORT_LABELS,
   type SpaceCategory,
 } from "./SpaceViewHelpers.js";
+import { ViewFilterStrip, type ViewFilterItem } from "./ViewFilterStrip.js";
+
+const SPACE_FILTER_ITEMS: Array<{
+  id: SpaceCategory;
+  label: string;
+  icon: React.ComponentType<{ size?: number }>;
+}> = [
+  { id: "all", label: "全部文件", icon: Folder },
+  { id: "markdown", label: "Markdown", icon: FileText },
+  { id: "mindmap", label: "思维导图", icon: GitBranch },
+  { id: "office", label: "PDF / Office", icon: Presentation },
+  { id: "spreadsheet", label: "表格", icon: FileSpreadsheet },
+  { id: "media", label: "图片与视频", icon: ImageIcon },
+  { id: "other", label: "其他", icon: FolderOpen },
+];
 
 interface SpaceViewCatalogProps {
   project: ProjectRecord;
   projects: ProjectRecord[];
   category: SpaceCategory;
+  categoryCounts?: Record<SpaceCategory, number>;
+  onSelectCategory?: (category: SpaceCategory) => void;
   active: boolean;
   currentDir: string | null;
   breadcrumbs: Array<{ label: string; path: string }>;
@@ -115,6 +132,8 @@ export function SpaceViewCatalog({
   project,
   projects,
   category,
+  categoryCounts,
+  onSelectCategory,
   active,
   currentDir,
   breadcrumbs,
@@ -390,6 +409,22 @@ export function SpaceViewCatalog({
           </FileMenuButton>
         </div>
       </div>
+
+      {onSelectCategory && (
+        <div className="vl-view-subnav-bar is-space">
+          <ViewFilterStrip
+            ariaLabel="空间资产分类"
+            items={SPACE_FILTER_ITEMS.map<ViewFilterItem>(({ id, label, icon }) => ({
+              id,
+              label,
+              icon,
+              count: categoryCounts?.[id],
+              active: category === id,
+              onSelect: () => onSelectCategory(id),
+            }))}
+          />
+        </div>
+      )}
 
       {selectionMode && (() => {
         const selectedFileCount = visibleEntries.filter(

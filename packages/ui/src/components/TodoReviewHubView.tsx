@@ -69,6 +69,7 @@ export function TodoReviewHubView({
   onPickProject: _onPickProject,
   onRefresh,
   onRunFastCycle,
+  onSelectCategory,
   onSelectAction,
   onTodoCreated,
   onInspectStarMap,
@@ -325,6 +326,7 @@ export function TodoReviewHubView({
         onClearCycleFeedback={onClearCycleFeedback}
         onClearNotice={() => setNotice(null)}
         onSearchQueryChange={onSearchQueryChange}
+        onSelectCategory={onSelectCategory}
         onSelectAction={onSelectAction}
         onStartCreate={() => setCreatingTodo(true)}
         onRefresh={() => void onRefresh()}

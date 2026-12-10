@@ -53,14 +53,17 @@ test("L4 UI exposes zero CoALA academic jargon to human users", () => {
   }
 });
 
-test("App shell wires permanent Todo tab, badge, single-space Loom V2, and Schedule cycleMode", () => {
+test("App shell wires unified single sidebar with Todo badge, single-space Loom V2, inline filters, and Schedule cycleMode", () => {
   const appSrc = readSrc("packages/ui/src/App.tsx");
+  const unifiedSrc = readSrc("packages/ui/src/components/UnifiedSidebar.tsx");
   assert.match(appSrc, /type NavTab = "chat" \| "todo" \| "space" \| "loom" \| "schedules" \| "plugins";/);
-  assert.match(appSrc, /vl-rail-badge/);
-  assert.match(appSrc, /<TodoSidebar/);
+  assert.doesNotMatch(appSrc, /className="vl-rail"/);
+  assert.match(appSrc, /<AppUnifiedSidebar/);
+  assert.match(unifiedSrc, /vl-sidebar-nav-badge/);
   assert.match(appSrc, /<TodoReviewHubView/);
-  assert.match(appSrc, /<LoomSidebarV2/);
   assert.match(appSrc, /<LoomWorkbenchV2View/);
+  assert.match(appSrc, /onSelectCategory=\{/);
+  assert.match(appSrc, /onSelectRoleFilter=\{/);
 
   const todoSrc = readSrc("packages/ui/src/components/TodoReviewHubView.tsx");
   for (const apiCall of [

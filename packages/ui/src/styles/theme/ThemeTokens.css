@@ -163,7 +163,7 @@
   --shadow-md: var(--vl-elevation-prominent);
 
   --vl-titlebar-height: 48px;
-  --vl-rail-width: 52px;
+  --vl-rail-width: 0px;
   --vl-nav-inset: 8px;
   --vl-workbench-radius: 16px;
   --vl-icon-button-size: 28px;

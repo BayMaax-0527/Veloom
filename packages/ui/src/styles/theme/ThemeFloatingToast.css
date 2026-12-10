@@ -13,13 +13,13 @@
   position: fixed;
   top: 56px;
   left: calc(
-    50vw + (var(--vl-rail-width, 52px) + var(--vl-sidebar-width, 240px) - var(--vl-right-width, 0px)) / 2
+    50vw + (var(--vl-sidebar-width, 240px) - var(--vl-right-width, 0px)) / 2
   );
   transform: translateX(-50%);
   z-index: 1400;
   max-width: min(
     560px,
-    calc(100vw - var(--vl-rail-width, 52px) - var(--vl-sidebar-width, 240px) - var(--vl-right-width, 0px) - 32px)
+    calc(100vw - var(--vl-sidebar-width, 240px) - var(--vl-right-width, 0px) - 32px)
   );
 }
 

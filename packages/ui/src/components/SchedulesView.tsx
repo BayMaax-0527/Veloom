@@ -8,6 +8,7 @@ import { scheduleFrequencyLabel } from "./ScheduleTiming.js";
 import type { ScheduleSidebarView } from "./SchedulesSidebar.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { useFloatingToast } from "./FloatingToast.js";
+import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import "./SchedulesView.css";
 
 interface Props {
@@ -19,6 +20,7 @@ interface Props {
   defaultModelId?: string | null;
   defaultThoughtLevel?: string | null;
   activeView: ScheduleSidebarView;
+  onSelectView?: (view: ScheduleSidebarView) => void;
   selectedTaskId: string | null;
   createSignal: number;
   latestRunUpdate: { taskId: string; run: ScheduledTaskRunRecord } | null;
@@ -46,7 +48,7 @@ export function SchedulesView(props: Props) {
 }
 
 function ScheduleWorkspace({
-  project, providers, defaultProviderId, defaultModelId, defaultThoughtLevel, backgroundProviderId, backgroundModelId, activeView, selectedTaskId, createSignal,
+  project, providers, defaultProviderId, defaultModelId, defaultThoughtLevel, backgroundProviderId, backgroundModelId, activeView, onSelectView, selectedTaskId, createSignal,
   latestRunUpdate, loomEnabled = false, onTasksChange, onClearSelection, onOpenLocalFile, onOpenLoom, onDistillRunToLoom,
 }: Props & { project: ProjectRecord }) {
   const [tasks, setTasks] = useState<ScheduledTaskRecord[]>([]);
@@ -72,7 +74,7 @@ function ScheduleWorkspace({
   const priorView = useRef(activeView);
   const previousSelection = useRef<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const heading = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const history = activeView === "history";
   const currentEvent = latestRunUpdate?.run.projectId === project.id ? latestRunUpdate.run : undefined;
@@ -208,12 +210,35 @@ function ScheduleWorkspace({
       }}>
         <div className="schedule-list-pane">
           <div className="vl-catalog-toolbar schedule-toolbar" role="toolbar" aria-label={title}>
-            <div className="vl-catalog-start">
-              <h2 ref={heading} tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
-                {history ? <History size={15} /> : <CalendarClock size={15} />}
-                <span className="vl-capsule-title">{title}</span>
-                <span className="vl-capsule-count">{(history ? visibleRuns : visibleTasks).length} 项</span>
-              </h2>
+            <div className="vl-catalog-start" ref={heading} tabIndex={-1}>
+              {onSelectView ? (
+                <ViewFilterStrip
+                  ariaLabel="定时任务视图"
+                  items={[
+                    {
+                      id: "all",
+                      label: "任务列表",
+                      icon: Clock,
+                      count: tasks.length,
+                      active: !history,
+                      onSelect: () => onSelectView("all"),
+                    },
+                    {
+                      id: "history",
+                      label: "运行记录",
+                      icon: History,
+                      active: history,
+                      onSelect: () => onSelectView("history"),
+                    },
+                  ]}
+                />
+              ) : (
+                <h2 className="vl-capsule-pill vl-capsule-identity">
+                  {history ? <History size={15} /> : <CalendarClock size={15} />}
+                  <span className="vl-capsule-title">{title}</span>
+                  <span className="vl-capsule-count">{(history ? visibleRuns : visibleTasks).length} 项</span>
+                </h2>
+              )}
             </div>
             <div className="vl-catalog-actions">
               <div className="vl-capsule-search schedule-search">

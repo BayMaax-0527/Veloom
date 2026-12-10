@@ -1,0 +1,431 @@
+/* =========================================================
+   Unified Single Left Sidebar + Inline View Filter Strips
+   (Clean macOS / Codex-grade calm single-column shell)
+   ========================================================= */
+
+.vl-unified-sidebar {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 2px 10px 0;
+  color: var(--vl-ink);
+  user-select: none;
+}
+
+/* ── Top Primary Navigation List ── */
+.vl-sidebar-primary-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0 10px;
+  flex-shrink: 0;
+}
+
+.vl-sidebar-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 33px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vl-ink);
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 400;
+  text-align: left;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.vl-sidebar-nav-item > svg {
+  flex-shrink: 0;
+  color: var(--vl-icon);
+  transition: color 110ms ease;
+}
+
+.vl-sidebar-nav-item:hover {
+  background: var(--vl-hover);
+}
+
+.vl-sidebar-nav-item:hover > svg,
+.vl-sidebar-nav-item[aria-current="page"] > svg {
+  color: var(--vl-icon-active);
+}
+
+.vl-sidebar-nav-item[aria-current="page"] {
+  background: var(--vl-nav-active);
+  font-weight: 500;
+}
+
+.vl-sidebar-nav-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.vl-sidebar-nav-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-sidebar-nav-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--vl-accent-blue);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.vl-sidebar-nav-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vl-accent-blue);
+  flex-shrink: 0;
+  animation: vl-sidebar-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes vl-sidebar-pulse {
+  0%, 100% { opacity: 0.38; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.1); }
+}
+
+/* ── Middle Projects & Sessions Tree ── */
+.vl-sidebar-projects-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 2px 5px 10px;
+  color: var(--vl-muted);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.vl-sidebar-projects-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: 10px;
+}
+
+.vl-project-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.vl-project-folder-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  border-radius: 8px;
+  color: var(--vl-ink);
+  transition: background-color 110ms ease;
+}
+
+.vl-project-folder-row:hover {
+  background: var(--vl-hover);
+}
+
+.vl-project-folder-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font-size: 13.5px;
+  line-height: 20px;
+  text-align: left;
+}
+
+.vl-project-folder-row[data-active="true"] .vl-project-folder-btn {
+  font-weight: 500;
+}
+
+.vl-project-folder-btn > svg {
+  flex-shrink: 0;
+  color: var(--vl-icon);
+}
+
+.vl-project-folder-row[data-active="true"] .vl-project-folder-btn > svg {
+  color: var(--vl-icon-active);
+}
+
+.vl-project-folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-project-folder-actions {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease;
+}
+
+.vl-project-folder-row:hover .vl-project-folder-actions,
+.vl-project-folder-row:focus-within .vl-project-folder-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.vl-project-folder-row:hover .vl-project-folder-btn,
+.vl-project-folder-row:focus-within .vl-project-folder-btn {
+  padding-right: 54px;
+}
+
+.vl-project-sessions-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 14px;
+  margin-bottom: 4px;
+}
+
+.vl-project-sessions-tree .vl-session-row {
+  min-height: 32px;
+}
+
+.vl-project-sessions-tree .vl-session-open {
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.vl-project-sessions-tree .vl-sidebar-group {
+  padding: 5px 8px 3px 10px;
+  font-size: 11px;
+}
+
+.vl-session-spinner {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--vl-muted);
+}
+
+.vl-project-empty-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--vl-border-strong);
+  color: var(--vl-muted);
+  font-size: 12.5px;
+  text-align: left;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.vl-project-empty-btn:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+  border-color: var(--vl-muted);
+}
+
+/* ── Bottom Pinned Footer Bar ── */
+.vl-sidebar-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 46px;
+  margin: 0 -10px;
+  padding: 0 10px;
+  border-top: var(--vl-border-width) solid var(--vl-border);
+  flex-shrink: 0;
+}
+
+.vl-sidebar-footer-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--vl-ink);
+  font-size: 13px;
+  font-weight: 400;
+  text-align: left;
+  transition: background-color 110ms ease;
+}
+
+.vl-sidebar-footer-main:hover,
+.vl-sidebar-footer-main[aria-expanded="true"] {
+  background: var(--vl-hover);
+}
+
+.vl-sidebar-footer-main > svg {
+  flex-shrink: 0;
+  color: var(--vl-icon);
+}
+
+.vl-sidebar-footer-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-sidebar-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+/* ── Titlebar Collapsed Todo Quick Pill ── */
+.vl-titlebar-todo-btn {
+  position: relative;
+}
+
+.vl-titlebar-todo-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vl-accent-blue);
+  box-shadow: 0 0 0 1.5px var(--vl-side);
+  pointer-events: none;
+}
+
+/* ── Inline Top Segmented Filter Strip (replaces per-view sidebars) ── */
+.vl-view-subnav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  min-width: 0;
+}
+
+.vl-view-subnav::-webkit-scrollbar {
+  display: none;
+}
+
+.vl-view-subnav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 20px 10px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.vl-view-subnav-bar.is-plugins {
+  padding: 12px 24px 0;
+}
+
+.vl-view-subnav-bar.is-space {
+  padding: 0 20px 10px;
+}
+
+.vl-view-subnav-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--vl-muted);
+  font-size: 12.5px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.vl-view-subnav-pill > svg {
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+
+.vl-view-subnav-pill:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+.vl-view-subnav-pill[aria-current="page"],
+.vl-view-subnav-pill[aria-pressed="true"] {
+  background: var(--vl-selected);
+  color: var(--vl-ink);
+}
+
+.vl-view-subnav-pill[aria-current="page"] > svg,
+.vl-view-subnav-pill[aria-pressed="true"] > svg {
+  opacity: 1;
+  color: var(--vl-icon-active);
+}
+
+.vl-view-subnav-count {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--vl-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.vl-view-subnav-pill[aria-current="page"] .vl-view-subnav-count,
+.vl-view-subnav-pill[aria-pressed="true"] .vl-view-subnav-count {
+  color: var(--vl-ink-2);
+}
+
+.vl-view-subnav-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--vl-border-strong);
+  margin: 0 4px;
+  flex-shrink: 0;
+}
+
+.vl-view-subnav-warn {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vl-warning, #d97706);
+  flex-shrink: 0;
+}

@@ -35,6 +35,7 @@ export interface TodoReviewHubViewProps {
   onPickProject: () => void;
   onRefresh: () => Promise<void>;
   onRunFastCycle: () => Promise<void>;
+  onSelectCategory?: (category: TodoSidebarCategory) => void;
   onSelectAction: (actionId: string) => void;
   onTodoCreated?: (action: LoomActionItem) => void;
   onInspectStarMap: (actionId: string) => void;
