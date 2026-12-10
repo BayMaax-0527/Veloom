@@ -18,6 +18,7 @@ import {
   Terminal,
   X,
 } from "lucide-react";
+import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import { GuideCompassGlyph } from "./RightWorkbenchGuide.js";
 import { IMAGE_EXTS, type RightTabItem } from "./RightWorkbenchTypes.js";
 
@@ -45,8 +46,7 @@ function TabIcon({ tab }: { tab: RightTabItem }) {
     case "artifact":
       return <Eye size={13} />;
     case "preview": {
-      const lower = tab.entry.name.toLowerCase();
-      if (lower.endsWith(".mindmap.json") || lower.endsWith(".vmap.json") || lower.endsWith(".mm.json")) {
+      if (isMindMapFileName(tab.entry.name)) {
         return <GitBranch size={13} />;
       }
       if (IMAGE_EXTS.has(tab.entry.ext)) return <FileImage size={13} />;

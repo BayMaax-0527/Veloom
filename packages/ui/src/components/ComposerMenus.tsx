@@ -19,6 +19,7 @@ import {
   Terminal,
   X,
 } from "lucide-react";
+import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 import type { MentionOption, SlashOption } from "./ComposerHelpers.js";
 
@@ -306,7 +307,7 @@ export function ComposerContextBar({
                               onClick={() => handleToggleReference(opt)}
                             >
                               <span className="vl-ref-menu-ico">
-                                {opt.name.endsWith(".vmap") ? (
+                                {isMindMapFileName(opt.name) ? (
                                   <GitBranch size={13} />
                                 ) : (
                                   <FileText size={13} />
@@ -418,7 +419,7 @@ export function ComposerAutocompletePopover({
     if (opt.kind === "plugin") return <Plug size={14} />;
     if (opt.kind === "conversation") return <MessageSquare size={14} />;
     if (opt.isDirectory) return <Folder size={14} />;
-    if (opt.name.endsWith(".vmap")) return <GitBranch size={14} />;
+    if (isMindMapFileName(opt.name)) return <GitBranch size={14} />;
     return <FileText size={14} />;
   };
 

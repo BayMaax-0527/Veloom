@@ -1,3 +1,4 @@
+import { MINDMAP_DEFAULT_EXT, stripMindMapExt } from "../../../shared/src/AttachmentTypes.js";
 import { createDefaultMindMap } from "../../../shared/src/Mindmap.js";
 import type { FileEntry } from "../../../shared/src/Types.js";
 import { confirmAction } from "./ConfirmDialog.js";
@@ -93,9 +94,11 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
       }
 
       if (createModal === "mindmap") {
-        const fileName = safe.endsWith(".mindmap.json") ? safe : `${safe}.mindmap.json`;
+        const fileName = safe.toLowerCase().endsWith(MINDMAP_DEFAULT_EXT)
+          ? safe
+          : `${safe}${MINDMAP_DEFAULT_EXT}`;
         const fullPath = `${baseDir.replace(/\/$/, "")}/${fileName}`;
-        const title = fileName.replace(/\.mindmap\.json$/i, "");
+        const title = stripMindMapExt(fileName);
         const doc = createDefaultMindMap(title);
         const rawJson = JSON.stringify(doc, null, 2);
         await window.veloom.files.createText(fullPath, projectRoot, rawJson);
@@ -110,7 +113,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
             relativePath: rel,
             isDirectory: false,
             size: rawJson.length,
-            ext: ".json",
+            ext: MINDMAP_DEFAULT_EXT,
           },
           "edit"
         );

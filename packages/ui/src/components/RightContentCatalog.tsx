@@ -20,6 +20,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import { isPreviewableMediaExt } from "../../../shared/src/MediaPortals.js";
 import type {
   FileEntry,
@@ -93,8 +94,7 @@ const SHEET_EXTS = new Set([".xlsx", ".csv"]);
 const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 function isMindMapName(name: string): boolean {
-  const lower = name.toLowerCase();
-  return lower.endsWith(".mindmap.json") || lower.endsWith(".vmap.json") || lower.endsWith(".mm.json");
+  return isMindMapFileName(name);
 }
 
 function classifyFile(entry: FileEntry): Exclude<CategoryKey, "loom" | "todo"> {

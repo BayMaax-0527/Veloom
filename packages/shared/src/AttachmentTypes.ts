@@ -98,15 +98,21 @@ export function extractLowerExt(nameOrPath: string): string {
   return base.slice(dot).toLowerCase();
 }
 
+export const MINDMAP_DEFAULT_EXT = ".vmap";
+
 export function isMindMapFileName(nameOrPath: string): boolean {
   const clean = (nameOrPath || "").trim().split(/[?#]/)[0] || "";
   const lower = clean.toLowerCase();
   return (
-    lower.endsWith(".mindmap.json") ||
     lower.endsWith(".vmap") ||
+    lower.endsWith(".mindmap.json") ||
     lower.endsWith(".vmap.json") ||
     lower.endsWith(".mm.json")
   );
+}
+
+export function stripMindMapExt(name: string): string {
+  return name.replace(/(?:\.(?:mindmap|vmap|mm)\.json|\.vmap)$/i, "");
 }
 
 export function isMarkdownExt(ext: string): boolean {

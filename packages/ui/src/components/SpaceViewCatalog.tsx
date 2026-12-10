@@ -626,7 +626,7 @@ export function SpaceViewCatalog({
                       </span>
                       <span className="space-row-titles">
                         <strong className="space-row-name">{entry.name}</strong>
-                        {(category !== "all" || searchQuery) && (
+                        {(category !== "all" || searchQuery) && entry.relativePath !== entry.name && (
                           <small className="space-row-rel">{entry.relativePath}</small>
                         )}
                       </span>

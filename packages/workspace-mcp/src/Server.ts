@@ -149,7 +149,7 @@ if (projectRoot && (draftsDir || stateFile)) {
       title: "Propose Structured MindMap Edit Draft",
       description: "Submit structured changes to a project mind map for selective review.",
       inputSchema: {
-        filePath: z.string().optional().describe("Project .mindmap.json file path (defaults to active canvas)"),
+        filePath: z.string().optional().describe("Project .vmap or .mindmap.json file path (defaults to active canvas)"),
         rationale: z.string().optional().describe("Short explanation of the proposed MindMap updates"),
         ops: z.array(mindMapOpSchema).min(1).describe("Ordered list of MindMap operations"),
       },

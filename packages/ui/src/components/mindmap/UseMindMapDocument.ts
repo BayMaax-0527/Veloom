@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { stripMindMapExt } from "../../../../shared/src/AttachmentTypes.js";
 import {
   collectBranchIds,
   parseMindMapJson,
@@ -43,7 +44,7 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
   } = params;
 
   const [doc, setDoc] = useState<MindMapDocument>(() =>
-    parseMindMapJson(rawContent, fileName.replace(/\.(mindmap|vmap|mm)\.json$/i, ""))
+    parseMindMapJson(rawContent, stripMindMapExt(fileName))
   );
   const [editMode, setEditMode] = useState(initialMode);
   const recovery = useEditorDraft(filePath, "map", rawContent);
@@ -77,7 +78,7 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     disk.current = rawContent;
     if (pendingSave.current === rawContent) return;
     if (dirty) return;
-    const parsed = parseMindMapJson(rawContent, fileName);
+    const parsed = parseMindMapJson(rawContent, stripMindMapExt(fileName));
     liveDoc.current = parsed;
     setDoc(parsed);
     setPast([]);

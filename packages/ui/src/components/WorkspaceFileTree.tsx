@@ -26,6 +26,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { isMindMapFileName, MINDMAP_DEFAULT_EXT, stripMindMapExt } from "../../../shared/src/AttachmentTypes.js";
 import { createDefaultMindMap } from "../../../shared/src/Mindmap.js";
 import type { FileEntry, PromptAttachment } from "../../../shared/src/Types.js";
 import { confirmAction } from "./ConfirmDialog.js";
@@ -71,8 +72,7 @@ const OFFICE_EXTS = new Set([".pdf", ".docx", ".doc", ".pptx", ".ppt"]);
 const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 function isMindMapName(name: string): boolean {
-  const lower = name.toLowerCase();
-  return lower.endsWith(".mindmap.json") || lower.endsWith(".vmap.json") || lower.endsWith(".mm.json");
+  return isMindMapFileName(name);
 }
 
 function sortEntries(entries: FileEntry[]): FileEntry[] {
@@ -378,10 +378,12 @@ export function WorkspaceFileTree({
       return;
     }
 
-    const fileName = safe.endsWith(".mindmap.json") ? safe : `${safe}.mindmap.json`;
+    const fileName = safe.toLowerCase().endsWith(MINDMAP_DEFAULT_EXT)
+      ? safe
+      : `${safe}${MINDMAP_DEFAULT_EXT}`;
     const fullPath = `${normParent}/${fileName}`;
     const relPath = fullPath.slice(normRoot.length + 1);
-    const title = fileName.replace(/\.mindmap\.json$/i, "");
+    const title = stripMindMapExt(fileName);
     const rawJson = JSON.stringify(createDefaultMindMap(title), null, 2);
     await window.veloom.files.createText(fullPath, projectRoot, rawJson);
     setSearchRevision((value) => value + 1);
@@ -397,7 +399,7 @@ export function WorkspaceFileTree({
       relativePath: relPath,
       isDirectory: false,
       size: rawJson.length,
-      ext: ".json",
+      ext: MINDMAP_DEFAULT_EXT,
     }, "edit");
   }
 

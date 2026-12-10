@@ -11,6 +11,7 @@ import type {
   LoomExternalSourceType,
   LoomSenseDeltaItem,
 } from "../../shared/src/LoomTypes.js";
+import { isMindMapFileName } from "../../shared/src/AttachmentTypes.js";
 import { parseMindMapJson, serializeMindMapToPlaybook } from "../../shared/src/Mindmap.js";
 import { findChatRevisions } from "./ChatRevisions.js";
 import { sha256Hex } from "./Guardrails.js";
@@ -313,7 +314,7 @@ export function normalizeSubtitleTranscript(raw: string): string {
 async function extractFileText(fullPath: string, buf: Buffer): Promise<string | null> {
   const lower = fullPath.toLowerCase();
   const ext = extname(lower);
-  if (lower.endsWith(".mindmap.json")) return extractMindmapOutline(buf.toString("utf8"));
+  if (isMindMapFileName(fullPath)) return extractMindmapOutline(buf.toString("utf8"));
   if (PLAIN_TEXT_EXTS.has(ext)) {
     const text = buf.toString("utf8");
     if (text.includes("\0")) return null;
@@ -326,9 +327,13 @@ async function extractFileText(fullPath: string, buf: Buffer): Promise<string | 
   return null;
 }
 
+function isSupportedWorkspaceFile(fileNameOrPath: string): boolean {
+  const ext = extname(fileNameOrPath).toLowerCase();
+  return isMindMapFileName(fileNameOrPath) || PLAIN_TEXT_EXTS.has(ext) || OFFICE_EXTS.has(ext);
+}
+
 export async function extractSupportedWorkspaceFileText(fullPath: string): Promise<string | null> {
-  const ext = extname(fullPath).toLowerCase();
-  if (!PLAIN_TEXT_EXTS.has(ext) && !OFFICE_EXTS.has(ext)) return null;
+  if (!isSupportedWorkspaceFile(fullPath)) return null;
   const info = await lstat(fullPath);
   if (!info.isFile() || !info.size || info.size > MAX_FILE_BYTES) return null;
   const text = await extractFileText(fullPath, await readFile(fullPath));
@@ -393,8 +398,7 @@ async function walkSupportedFiles(rootDir: string, currentDir = rootDir, depth =
     if (entry.isDirectory()) {
       await walkSupportedFiles(rootDir, fullPath, depth + 1, out);
     } else if (entry.isFile()) {
-      const ext = extname(entry.name).toLowerCase();
-      if (PLAIN_TEXT_EXTS.has(ext) || OFFICE_EXTS.has(ext)) {
+      if (isSupportedWorkspaceFile(entry.name)) {
         out.push(fullPath);
       }
     }
@@ -445,8 +449,7 @@ export async function collectWorkspaceFileDeltas(
       const info = await lstat(fullPath);
       if (!info.isFile() || !info.size || info.size > MAX_FILE_BYTES) continue;
       const rel = relative(root, fullPath).replace(/\\/g, "/");
-      const ext = extname(fullPath).toLowerCase();
-      if (!rel || rel.startsWith("..") || (!PLAIN_TEXT_EXTS.has(ext) && !OFFICE_EXTS.has(ext))) continue;
+      if (!rel || rel.startsWith("..") || !isSupportedWorkspaceFile(fullPath)) continue;
       const sourceKey = `workspace_file:${wsPrefix}${rel}`;
       const previous = kernel.getIngestCursor(sourceKey);
       const bytes = await readFile(fullPath);

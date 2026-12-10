@@ -19,6 +19,7 @@ import {
   ScrollText,
   X,
 } from "lucide-react";
+import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 
 const WHEEL_LINE_PX = 16;
@@ -51,7 +52,7 @@ export function attachmentCategory(att: PromptAttachment): string {
   if (att.isDirectory) return "folder";
   if (att.kind === "image") return "image";
   const lower = att.name.toLowerCase();
-  if (lower.endsWith(".vmap") || lower.endsWith(".mindmap.json")) return "mindmap";
+  if (isMindMapFileName(att.name)) return "mindmap";
   if (lower.endsWith(".pdf")) return "pdf";
   if (/\.(xlsx?|csv|tsv|numbers)$/.test(lower)) return "sheet";
   if (/\.(docx?|rtf|pages)$/.test(lower)) return "doc";
