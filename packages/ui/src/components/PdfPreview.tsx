@@ -54,6 +54,8 @@ interface Props {
   fileName?: string;
   filePath?: string;
   pdfBase64: string;
+  docKindLabel?: string;
+  modeSwitchItem?: ToolbarActionItem;
   location?: Extract<SearchLocation, { kind: "pdf" }>;
   compact?: boolean;
   onBack?: () => void;
@@ -155,6 +157,8 @@ export function PdfPreview({
   fileName,
   filePath,
   pdfBase64,
+  docKindLabel = "PDF",
+  modeSwitchItem,
   location,
   compact = false,
   onBack,
@@ -169,7 +173,7 @@ export function PdfPreview({
   const [numPages, setNumPages] = useState(0);
   const [pageNumber, setPageNumber] = useState(1);
   const [pageInput, setPageInput] = useState("1");
-  const [zoom, setZoom] = useState(compact ? 0.95 : 1.0);
+  const [zoom, setZoom] = useState(1.0);
   const [stageWidth, setStageWidth] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -282,7 +286,7 @@ export function PdfPreview({
         currentPageRef.current = page;
 
         const baseViewport = page.getViewport({ scale: 1 });
-        const pad = compact ? 12 : 32;
+        const pad = compact ? 14 : 34;
         const containerWidth = stageRef.current?.clientWidth
           ? Math.max(240, Math.min(820, stageRef.current.clientWidth - pad))
           : compact
@@ -599,7 +603,7 @@ export function PdfPreview({
             </button>
           )}
           <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={filePath || relativePath}>
-            <FileText size={13} />
+            <FileText size={14} />
             <strong>{fileName || relativePath.split("/").pop() || relativePath}</strong>
           </span>
         </div>
@@ -738,6 +742,7 @@ export function PdfPreview({
                   else openSearchBar();
                 },
               },
+              ...(modeSwitchItem ? [modeSwitchItem] : []),
               ...(onAskHere
                 ? [
                     {
@@ -850,7 +855,7 @@ export function PdfPreview({
         <span className="vl-viewer-statusbar-left">
           <FileText size={12} />
           <span>
-            PDF · 第 {pageNumber} / {numPages || "—"} 页 · {Math.round(zoom * 100)}%
+            {docKindLabel} · 第 {pageNumber} / {numPages || "—"} 页 · {Math.round(zoom * 100)}%
           </span>
         </span>
         <span className="vl-viewer-statusbar-right">只读预览</span>

@@ -610,12 +610,12 @@ export function LoomWorkbenchV2View({
             <div className="vl-catalog-actions">
               <button
                 type="button"
-                className="vl-capsule-pill vl-capsule-neutral"
+                className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon vl-loom-config-icon-btn"
                 onClick={() => openConfig(configAlertTarget)}
                 title={configAlertHint}
+                aria-label="配置脉络"
               >
                 <SlidersHorizontal size={14} />
-                <span>配置</span>
                 {(erroredSourceCount > 0 || pendingAiRuleCount > 0) && (
                   <span
                     className={`lv2-config-dot${erroredSourceCount > 0 ? " is-error" : ""}`}
@@ -631,7 +631,7 @@ export function LoomWorkbenchV2View({
                 title={liveProgress?.label || "扫描已纳入的工作区文件夹、已开启「脉络」的对话、快速收集与已启用插件源"}
               >
                 <Sparkles size={14} />
-                <span>{runningCycle ? (liveProgress?.label ? "更新中…" : "正在更新…") : "立即更新"}</span>
+                <span>{runningCycle ? (liveProgress?.label ? "更新中…" : "正在更新…") : "更新"}</span>
               </button>
               <div className="vl-loom-more-wrap" ref={moreMenuRef}>
                 <button
@@ -641,7 +641,7 @@ export function LoomWorkbenchV2View({
                   aria-expanded={moreMenuOpen}
                   onClick={() => setMoreMenuOpen((v) => !v)}
                 >
-                  <MoreHorizontal size={16} />
+                  <MoreHorizontal size={15} />
                 </button>
                 {moreMenuOpen && (
                   <div className="vl-dropdown-menu vl-loom-more-menu" role="menu">

@@ -534,7 +534,7 @@ export function RichMarkdownTopToolbar({
         )}
 
       {painting && (
-        <div className="vl-paint-pill" style={{ margin: "6px 12px 0", width: "fit-content" }}>
+        <div className="vl-paint-pill">
           格式刷已激活 · 拖选文字应用
           <button
             type="button"

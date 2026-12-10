@@ -176,11 +176,12 @@ export function CodeFileEditorJsonTree({
           {jsonFilter && (
             <button
               type="button"
-              className="icon-btn-sm"
+              className="vl-capsule-search-clear"
               onClick={() => onJsonFilterChange("")}
               title="清除"
+              aria-label="清除"
             >
-              <X size={11} />
+              <X size={12} />
             </button>
           )}
         </div>

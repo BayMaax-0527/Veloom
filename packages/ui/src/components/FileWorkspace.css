@@ -110,6 +110,9 @@
 }
 
 @container file-catalog (max-width: 420px) {
+  .file-catalog .vl-catalog-toolbar {
+    flex-wrap: wrap;
+  }
   .file-catalog .space-table-columns,
   .file-catalog .space-row {
     grid-template-columns: minmax(0, 1fr) 92px 56px;

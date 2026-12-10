@@ -640,19 +640,6 @@ export function PluginsWorkbenchView({
 
   return (
     <div className="vl-plugins-workbench" ref={workbenchRef}>
-      {catalogError && activeView.kind === "marketplace" && (
-        <div className="vl-plugins-toast is-error" role="alert">
-          <span>{catalogError}</span>
-          <button
-            type="button"
-            className="vl-inline-link"
-            onClick={() => void onRefreshCatalog(true, query)}
-          >
-            重试
-          </button>
-        </div>
-      )}
-
       {activeView.kind === "marketplace" && (
         <PluginsWorkbenchCatalog
           navCapsule={pluginNavCapsule}

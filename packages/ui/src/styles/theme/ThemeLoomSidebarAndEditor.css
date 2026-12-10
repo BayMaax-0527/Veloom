@@ -439,11 +439,11 @@
 }
 
 .mde-body.with-outline {
-  grid-template-columns: 184px minmax(0, 1fr);
+  grid-template-columns: 192px minmax(0, 1fr);
 }
 
 .mde-body.mode-split.with-outline {
-  grid-template-columns: 184px minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: 192px minmax(0, 1fr) minmax(0, 1fr);
 }
 
 .mde-outline {
@@ -505,8 +505,7 @@
 }
 
 .mde-root.compact .mde-textarea {
-  padding: 12px 14px;
-  font-size: 12.5px;
+  padding: 14px 20px;
 }
 
 .mde-body.mode-split .mde-textarea {

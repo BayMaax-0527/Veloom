@@ -206,7 +206,7 @@ export function RightWorkbenchTabStrip({
           aria-label={fullscreen ? "恢复分栏" : "放大右栏"}
           onClick={onToggleFullscreen}
         >
-          {fullscreen ? <Minimize size={15} /> : <Maximize size={15} />}
+          {fullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
         </button>
         <button
           type="button"

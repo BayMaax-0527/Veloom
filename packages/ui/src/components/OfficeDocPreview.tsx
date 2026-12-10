@@ -101,24 +101,51 @@ export function OfficeDocPreview({
 
   // Pure PDF file or LibreOffice PDF layout mode — single unified capsule header owned by PdfPreview
   if ((data.kind === "pdf" || viewMode === "pdf") && data.pdfBase64) {
-    const modeSwitchAction =
-      hasPdfLayer && data.kind !== "pdf" ? (
-        <button type="button" onClick={() => setViewMode("structured")}>
-          <Layers size={14} />切换到{data.kind === "word" ? "段落结构" : "幻灯片结构"}
-        </button>
-      ) : null;
+    const structuredLabel = data.kind === "word" ? "段落" : "结构";
+    const docKindLabel = data.kind === "word" ? "Word 版式" : data.kind === "ppt" ? "PPT 版式" : "PDF";
+    const modeSwitchItem: ToolbarActionItem | undefined =
+      hasPdfLayer && data.kind !== "pdf"
+        ? {
+            id: `${data.kind}-mode-switch`,
+            label: `切换到${data.kind === "word" ? "段落结构" : "幻灯片结构"}`,
+            icon: <Layers size={14} />,
+            priority: 15,
+            onSelect: () => setViewMode("structured"),
+            control: (
+              <div className="vl-capsule-view" role="group" aria-label="视图模式">
+                <button
+                  type="button"
+                  className="vl-capsule-tab"
+                  aria-pressed={true}
+                  onClick={() => setViewMode("pdf")}
+                >
+                  版式
+                </button>
+                <button
+                  type="button"
+                  className="vl-capsule-tab"
+                  aria-pressed={false}
+                  onClick={() => setViewMode("structured")}
+                >
+                  {structuredLabel}
+                </button>
+              </div>
+            ),
+          }
+        : undefined;
     return (
       <PdfPreview
         relativePath={relativePath}
         fileName={displayName}
         filePath={filePath}
         pdfBase64={data.pdfBase64}
+        docKindLabel={docKindLabel}
+        modeSwitchItem={modeSwitchItem}
         location={location?.kind === "pdf" ? location : undefined}
         compact={compact}
         onBack={onBack}
         backLabel={backLabel}
         fileActions={fileActions}
-        extraMenuActions={modeSwitchAction}
         onAnchorChange={(a) =>
           onAnchorChange(
             a
@@ -186,7 +213,7 @@ export function OfficeDocPreview({
               </button>
             )}
             <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={filePath || relativePath}>
-              <FileText size={13} />
+              <FileText size={14} />
               <strong>{displayName}</strong>
             </span>
           </div>
@@ -398,7 +425,7 @@ export function OfficeDocPreview({
             </button>
           )}
           <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={filePath || relativePath}>
-            <Presentation size={13} />
+            <Presentation size={14} />
             <strong>{displayName}</strong>
           </span>
         </div>
@@ -478,7 +505,8 @@ export function OfficeDocPreview({
                         <div className="vl-capsule-view" role="group" aria-label="演示文稿预览模式">
                           <button
                             type="button"
-                            className="vl-capsule-view-btn"
+                            className="vl-capsule-tab"
+                            aria-pressed={false}
                             title="按原版式渲染 (PDF)"
                             onClick={() => setViewMode("pdf")}
                           >
@@ -486,7 +514,8 @@ export function OfficeDocPreview({
                           </button>
                           <button
                             type="button"
-                            className="vl-capsule-view-btn active"
+                            className="vl-capsule-tab"
+                            aria-pressed={true}
                             title="按页面结构阅读与锚定"
                             onClick={() => setViewMode("structured")}
                           >

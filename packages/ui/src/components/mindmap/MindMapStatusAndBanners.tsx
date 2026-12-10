@@ -128,37 +128,20 @@ export function MindMapStatusBar({
   const attachedRefCount = allNodesList.reduce((acc, n) => acc + getNodeFileRefs(n).length, 0);
   const statusLabel = saving ? "保存中…" : dirty ? "待自动保存…" : editing ? "已自动保存" : "只读预览";
 
+  const summaryParts = [
+    currentLayoutName,
+    `${nodeCount} 个节点`,
+    ...(doc.links.length > 0 ? [`${doc.links.length} 条跨连线`] : []),
+    ...(doc.frames.length > 0 ? [`${doc.frames.length} 个外框`] : []),
+    ...(imageNodeCount > 0 ? [`${imageNodeCount} 张图片`] : []),
+    ...(attachedRefCount > 0 ? [`${attachedRefCount} 份参考`] : []),
+  ];
+
   return (
     <footer className="mm-statusbar editor-map-status">
       <div className="mm-status-left">
         <GitFork size={12} />
-        <span>{currentLayoutName}</span>
-        <span>·</span>
-        <span>{nodeCount} 个节点</span>
-        {doc.links.length > 0 && (
-          <>
-            <span>·</span>
-            <span>{doc.links.length} 条跨连线</span>
-          </>
-        )}
-        {doc.frames.length > 0 && (
-          <>
-            <span>·</span>
-            <span>{doc.frames.length} 个外框</span>
-          </>
-        )}
-        {imageNodeCount > 0 && (
-          <>
-            <span>·</span>
-            <span>{imageNodeCount} 张图片</span>
-          </>
-        )}
-        {attachedRefCount > 0 && (
-          <>
-            <span>·</span>
-            <span>{attachedRefCount} 份参考</span>
-          </>
-        )}
+        <span className="mm-status-summary">{summaryParts.join(" · ")}</span>
         {notice && <span className="mm-status-notice">{notice}</span>}
       </div>
       <span className="mm-status-right">{statusLabel}</span>

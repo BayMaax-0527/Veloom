@@ -19,9 +19,11 @@
 @container (max-width: 740px) {
   .vl-plugins-workbench .vl-mp-grid { grid-template-columns: minmax(0, 1fr); }
   .vl-plugins-workbench .vl-mp-card { padding: 7px 10px; }
-  .vl-plugins-workbench .vl-catalog-toolbar { padding-inline: 14px; }
   .vl-plugins-workbench .vl-capsule-search { width: clamp(120px, 26cqw, 190px); }
   .vl-plugins-workbench .vl-detail-hero { flex-wrap: wrap; gap: 8px; }
+}
+@container (max-width: 560px) {
+  .vl-plugins-workbench > .vl-catalog-toolbar { padding-inline: 12px calc(12px - var(--vl-scrollbar-width, 8px)); }
 }
 @container (max-width: 460px) {
   .vl-plugins-workbench .vl-catalog-actions { width: 100%; }

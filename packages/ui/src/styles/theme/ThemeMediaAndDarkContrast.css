@@ -60,10 +60,10 @@
 .pdf-search-input {
   flex: 1;
   min-width: 0;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--vl-border-strong);
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--vl-radius-sm, 8px);
+  border: 0.5px solid var(--vl-modal-stroke);
   background: var(--vl-bg);
   color: var(--vl-ink);
   font-size: 12px;
@@ -144,10 +144,6 @@
   background: rgba(0, 0, 0, 0.62);
 }
 
-[data-theme="dark"] .pdf-canvas-box {
-  border: 1px solid var(--vl-border-strong);
-}
-
 /* CodeMirror 6 inside Rich Markdown Editor — crisp dark contrast */
 [data-theme="dark"] .vl-code-block-body .cm-editor {
   background: #1a1b1e !important;
@@ -210,16 +206,6 @@
 [data-theme="dark"] .vl-mdx-editor [role="toolbar"] button[aria-pressed="true"] {
   background: var(--vl-selected);
   color: var(--vl-ink);
-}
-
-[data-theme="dark"] .vl-mdx-page table th {
-  background: var(--vl-subtle);
-  color: var(--vl-ink);
-}
-
-[data-theme="dark"] .vl-mdx-page table td,
-[data-theme="dark"] .vl-mdx-page table th {
-  border-color: var(--vl-border-strong);
 }
 
 /* ReactFlow & MindMap Dark Mode Canvas Polish */

@@ -394,8 +394,10 @@ export function RichEditorChrome() {
               !scrollerRect ||
               (rect.bottom >= scrollerRect.top + 4 && rect.top <= scrollerRect.bottom - 4);
             if (inView && rect.height > 0) {
+              const compactOffset = editable.closest(".mde-root.compact") ? 26 : 28;
+              const minLeft = scrollerRect ? scrollerRect.left + 2 : 8;
               setEmptyCaret({
-                x: Math.max(8, rect.left - 28),
+                x: Math.max(minLeft, rect.left - compactOffset),
                 y: rect.top + Math.max(0, (rect.height - 22) / 2),
                 menuX: Math.min(rect.left, window.innerWidth - 200),
                 menuY: Math.min(rect.bottom + 4, window.innerHeight - 310),

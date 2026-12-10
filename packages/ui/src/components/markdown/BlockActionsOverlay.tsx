@@ -250,9 +250,10 @@ export function BlockActionsOverlay({
       const wrapRect = wrapper.getBoundingClientRect();
       const lh = Number.parseFloat(getComputedStyle(currentEl).lineHeight) || row.height;
       const vOffset = Math.max(0, (Math.min(lh, row.height) - 24) / 2);
+      const compactOffset = wrapper.closest(".mde-root.compact") ? 26 : 28;
       setHandlePos({
         top: Math.round(row.top - wrapRect.top + vOffset),
-        left: Math.round(row.left - wrapRect.left - 28),
+        left: Math.round(row.left - wrapRect.left - compactOffset),
       });
     };
     update();

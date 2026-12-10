@@ -387,7 +387,7 @@ function DocumentPreviewFile({
         <header className="rp-subtoolbar" role="toolbar" aria-label="文件预览操作">
           <div className="editor-header-start">
             <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={entry.path}>
-              {isSheet ? <FileSpreadsheet size={13} /> : isVideo ? <Film size={13} /> : isImage ? <ImageIcon size={13} /> : <FileText size={13} />}
+              {isSheet ? <FileSpreadsheet size={14} /> : isVideo ? <Film size={14} /> : isImage ? <ImageIcon size={14} /> : <FileText size={14} />}
               <strong>{entry.name}</strong>
               {mediaMeta && <span className="vl-capsule-count">{mediaMeta}</span>}
             </span>
@@ -575,7 +575,7 @@ function DocumentPreviewFile({
               <img
                 src={imageData.dataUrl}
                 alt={entry.name}
-                style={{ transform: `scale(${imageZoom})`, transformOrigin: "center top" }}
+                style={{ zoom: imageZoom }}
               />
             </div>
             <footer className="vl-viewer-statusbar">
@@ -753,7 +753,16 @@ function DocumentPreviewFile({
             onAskAiForSelection={onAskAiForSelection}
           />
         ) : (
-          <div className="file-preview-body">{content}</div>
+          <div className="dp-image-view">
+            <div className="file-preview-body">{content}</div>
+            <footer className="vl-viewer-statusbar">
+              <span className="vl-viewer-statusbar-left">
+                <FileText size={12} />
+                <span>{entry.ext ? entry.ext.replace(/^\./, "").toUpperCase() : "文件"}</span>
+              </span>
+              <span className="vl-viewer-statusbar-right">只读预览</span>
+            </footer>
+          </div>
         )}
       </div>
     </div>

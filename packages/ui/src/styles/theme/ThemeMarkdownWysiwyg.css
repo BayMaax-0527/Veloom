@@ -10,7 +10,7 @@
 
 .mde-body.mode-rich.with-outline {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
+  grid-template-columns: 192px minmax(0, 1fr);
 }
 
 .vl-mdx-host {
@@ -128,14 +128,14 @@
 
 .vl-mdx-page ul {
   list-style: disc;
-  padding-left: 1.55em;
-  margin: 0.45em 0 0.8em;
+  padding-left: 20px;
+  margin: 12px 0;
 }
 
 .vl-mdx-page ol {
   list-style: decimal;
-  padding-left: 1.55em;
-  margin: 0.45em 0 0.8em;
+  padding-left: 20px;
+  margin: 12px 0;
 }
 
 .vl-mdx-page ul:has(> li[role="checkbox"]) {
@@ -159,34 +159,35 @@
 
 .vl-mdx-page h1 {
   font-size: 19px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.38;
-  margin: 0.9em 0 0.45em;
+  margin: 24px 0 12px;
   color: var(--vl-ink);
 }
 
 .vl-mdx-page h2 {
   font-size: 16.5px;
   font-weight: 600;
-  line-height: 1.4;
-  margin: 1.15em 0 0.45em;
+  line-height: 1.38;
+  margin: 24px 0 12px;
   color: var(--vl-ink);
 }
 
 .vl-mdx-page h3 {
   font-size: 15px;
   font-weight: 600;
-  line-height: 1.42;
-  margin: 1em 0 0.4em;
+  line-height: 1.38;
+  margin: 20px 0 10px;
   color: var(--vl-ink);
 }
 
 .vl-mdx-page h4,
 .vl-mdx-page h5,
 .vl-mdx-page h6 {
-  font-size: 1em;
+  font-size: 14px;
   font-weight: 600;
-  margin: 0.9em 0 0.35em;
+  line-height: 1.38;
+  margin: 16px 0 8px;
   color: var(--vl-ink);
 }
 
@@ -195,13 +196,13 @@
 }
 
 .vl-mdx-page p {
-  margin: 0.45em 0 0.78em;
+  margin: 12px 0;
 }
 
 .vl-mdx-page blockquote {
-  margin: 0.75em 0;
-  padding: 3px 0 3px 13px;
-  border-left: 2.5px solid var(--vl-border-strong);
+  margin: 14px 0;
+  padding: 0 0 0 14px;
+  border-left: 2px solid var(--vl-caption);
   color: var(--vl-ink-2);
 }
 
@@ -217,8 +218,9 @@
 
 .vl-mdx-page hr {
   border: none;
-  border-top: 1px solid var(--vl-border);
-  margin: 18px 0;
+  height: 0.5px;
+  background: var(--vl-border-l2);
+  margin: 24px 0;
 }
 
 .vl-mdx-page :not(pre) > code {
@@ -256,14 +258,20 @@
 }
 
 .vl-mdx-page table :is(th, td):not([data-tool-cell]) {
-  padding: 7px 10px;
+  padding: 10px 14px;
   border: 0;
   border-bottom: 0.5px solid var(--vl-border-l2);
+  text-align: start;
+}
+
+.vl-mdx-page table :is(th, td):not([data-tool-cell]):first-child {
+  padding-left: 0;
 }
 
 .vl-mdx-page table th:not([data-tool-cell]) {
   background: transparent;
   border-bottom: 0.5px solid var(--vl-border-l3);
+  font-size: 13px;
   font-weight: 600;
   color: var(--vl-ink);
 }

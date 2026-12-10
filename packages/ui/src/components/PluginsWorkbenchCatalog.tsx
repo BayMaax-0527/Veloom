@@ -393,6 +393,18 @@ export function PluginsWorkbenchCatalog({
       </div>
 
       <div className="vl-plugins-container">
+        {catalogError && (
+          <div className="vl-plugins-toast is-error" role="alert">
+            <span>{catalogError}</span>
+            <button
+              type="button"
+              className="vl-inline-link"
+              onClick={() => void onRefreshCatalog(true, marketSearch.trim())}
+            >
+              重试
+            </button>
+          </div>
+        )}
         {expandedCategory ? (
           renderResults()
         ) : (

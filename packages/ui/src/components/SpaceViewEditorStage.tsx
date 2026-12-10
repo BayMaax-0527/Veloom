@@ -240,15 +240,15 @@ export function SpaceViewEditorStage({
             >
               <ArrowLeft size={15} />
             </button>
-            <div className="vl-capsule-pill vl-capsule-identity" title={openFile.relativePath}>
+            <div className="vl-capsule-pill vl-capsule-identity editor-identity" title={openFile.relativePath}>
               {kind === "spreadsheet" ? (
-                <FileSpreadsheet size={15} />
+                <FileSpreadsheet size={14} />
               ) : kind === "media" ? (
-                isVideoMediaExt(openFile.ext) ? <Film size={15} /> : <ImageIcon size={15} />
+                isVideoMediaExt(openFile.ext) ? <Film size={14} /> : <ImageIcon size={14} />
               ) : (
-                <FileText size={15} />
+                <FileText size={14} />
               )}
-              <span className="vl-capsule-title">{openFile.name}</span>
+              <strong className="vl-capsule-title">{openFile.name}</strong>
               {kind === "media" && (
                 <span className="vl-capsule-count">
                   {openFile.ext.replace(/^\./, "").toUpperCase()}
@@ -281,7 +281,7 @@ export function SpaceViewEditorStage({
                               aria-label="缩小"
                               onClick={() => onChangeMediaZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
                             >
-                              <ZoomOut size={14} />
+                              <ZoomOut size={13} />
                             </button>
                             <span className="dp-zoom-label">{Math.round(mediaZoom * 100)}%</span>
                             <button
@@ -291,7 +291,7 @@ export function SpaceViewEditorStage({
                               aria-label="放大"
                               onClick={() => onChangeMediaZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
                             >
-                              <ZoomIn size={14} />
+                              <ZoomIn size={13} />
                             </button>
                           </div>
                         ),
@@ -457,7 +457,7 @@ export function SpaceViewEditorStage({
                 <img
                   src={buildLocalMediaUrl(project.path, openFile.path)}
                   alt={openFile.name}
-                  style={{ transform: `scale(${mediaZoom})`, transformOrigin: "center top" }}
+                  style={{ zoom: mediaZoom }}
                 />
               </div>
             )}
@@ -599,30 +599,42 @@ export function SpaceViewEditorStage({
             onAskAiForSelection={(prompt) => onAskAiInChat(prompt, openFile.path)}
           />
         ) : (
-          <div className="space-binary-placeholder">
-            <FileText size={28} color="var(--vl-muted)" />
-            <div>
-              <strong>{openFile.name}</strong>
-              <p>当前文件类型（{openFile.ext || "二进制"}）暂不支持内置直接编辑，可在访达打开或直接让 AI 读取处理。</p>
+          <div className="dp-image-view">
+            <div className="space-binary-placeholder">
+              <FileText size={28} color="var(--vl-muted)" />
+              <div>
+                <strong>{openFile.name}</strong>
+                <p>当前文件类型（{openFile.ext || "二进制"}）暂不支持内置直接编辑，可在访达打开或直接让 AI 读取处理。</p>
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => void window.veloom.files.revealInFinder(openFile.path, project.path)}
+                >
+                  <ExternalLink size={13} />
+                  在访达中显示
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => onAskAiInChat(`请帮我读取并分析项目文件 \`${openFile.relativePath}\`：`, openFile.path)}
+                >
+                  <Sparkles size={13} />
+                  在此询问
+                </button>
+              </div>
             </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => void window.veloom.files.revealInFinder(openFile.path, project.path)}
-              >
-                <ExternalLink size={13} />
-                在访达中显示
-              </button>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => onAskAiInChat(`请帮我读取并分析项目文件 \`${openFile.relativePath}\`：`, openFile.path)}
-              >
-                <Sparkles size={13} />
-                在此询问
-              </button>
-            </div>
+            <footer className="vl-viewer-statusbar">
+              <span className="vl-viewer-statusbar-left">
+                <FileText size={12} />
+                <span>
+                  {openFile.ext ? openFile.ext.replace(/^\./, "").toUpperCase() : "二进制文件"}
+                  {openFile.size > 0 ? ` · ${formatBytes(openFile.size)}` : ""}
+                </span>
+              </span>
+              <span className="vl-viewer-statusbar-right">外部打开</span>
+            </footer>
           </div>
         )}
       </div>

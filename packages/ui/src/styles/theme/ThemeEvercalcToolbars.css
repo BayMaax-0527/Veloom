@@ -206,6 +206,12 @@ button.vl-capsule-identity:hover:not(:disabled) {
   color: var(--vl-ink);
 }
 
+.vl-capsule-search input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
 .vl-capsule-search input::placeholder {
   color: var(--vl-muted);
 }
@@ -299,7 +305,8 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .space-list-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 4px 20px 28px;
+  scrollbar-gutter: stable;
+  padding: 4px calc(20px - var(--vl-scrollbar-width, 8px)) 28px 20px;
 }
 
 .space-table {
@@ -427,7 +434,7 @@ button.vl-capsule-identity:hover:not(:disabled) {
 }
 
 .space-grid {
-  padding: 12px 0 24px;
+  padding: 4px 0 24px;
   gap: 16px;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
 }
@@ -439,9 +446,6 @@ button.vl-capsule-identity:hover:not(:disabled) {
 }
 
 /* ── 5. Editor Page Capsule Toolbars (MindMap, MarkdownEditor, Right Preview) ── */
-.space-editor-page .space-canvas-host {
-  padding: 0 16px 14px;
-}
 
 /* MindMap Canvas Toolbar -> 1:1 08-mindmap-canvas.png floating 36px capsules */
 .mm-toolbar {
@@ -608,7 +612,8 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .mde-root.compact,
 .mm-wrap.compact,
 .office-wrap.compact,
-.pdf-wrap.compact {
+.pdf-wrap.compact,
+.sheet-wrap.compact {
   --vl-capsule-height: 28px;
   --vl-capsule-radius: 14px;
   --vl-capsule-gap: 6px;
@@ -617,12 +622,38 @@ button.vl-capsule-identity:hover:not(:disabled) {
   --vl-capsule-line-height: 18px;
 }
 
+.right-pane .vl-capsule-search,
+.vl-quick-panel .vl-capsule-search,
+.mde-root.compact .vl-capsule-search,
+.mm-wrap.compact .vl-capsule-search,
+.office-wrap.compact .vl-capsule-search,
+.pdf-wrap.compact .vl-capsule-search,
+.sheet-wrap.compact .vl-capsule-search {
+  padding: 0 10px;
+}
+
+.right-pane .vl-capsule-search input,
+.vl-quick-panel .vl-capsule-search input,
+.mde-root.compact .vl-capsule-search input,
+.mm-wrap.compact .vl-capsule-search input,
+.office-wrap.compact .vl-capsule-search input,
+.pdf-wrap.compact .vl-capsule-search input,
+.sheet-wrap.compact .vl-capsule-search input {
+  font-size: var(--vl-capsule-font-size);
+  line-height: var(--vl-capsule-line-height);
+}
+
+.right-pane .rb-toolbar .rb-address-capsule {
+  padding: 0 6px 0 10px;
+}
+
 .right-pane .vl-capsule-view,
 .vl-quick-panel .vl-capsule-view,
 .mde-root.compact .vl-capsule-view,
 .mm-wrap.compact .vl-capsule-view,
 .office-wrap.compact .vl-capsule-view,
-.pdf-wrap.compact .vl-capsule-view {
+.pdf-wrap.compact .vl-capsule-view,
+.sheet-wrap.compact .vl-capsule-view {
   padding: 2px;
 }
 
@@ -631,7 +662,8 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .mde-root.compact .vl-capsule-view-btn,
 .mm-wrap.compact .vl-capsule-view-btn,
 .office-wrap.compact .vl-capsule-view-btn,
-.pdf-wrap.compact .vl-capsule-view-btn {
+.pdf-wrap.compact .vl-capsule-view-btn,
+.sheet-wrap.compact .vl-capsule-view-btn {
   width: 22px;
   height: 22px;
 }
@@ -641,7 +673,8 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .mde-root.compact .vl-capsule-tab,
 .mm-wrap.compact .vl-capsule-tab,
 .office-wrap.compact .vl-capsule-tab,
-.pdf-wrap.compact .vl-capsule-tab {
+.pdf-wrap.compact .vl-capsule-tab,
+.sheet-wrap.compact .vl-capsule-tab {
   height: 22px;
   padding: 0 9px;
   border-radius: 11px;
@@ -653,7 +686,8 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .mde-root.compact .vl-capsule-primary,
 .mm-wrap.compact .vl-capsule-primary,
 .office-wrap.compact .vl-capsule-primary,
-.pdf-wrap.compact .vl-capsule-primary {
+.pdf-wrap.compact .vl-capsule-primary,
+.sheet-wrap.compact .vl-capsule-primary {
   padding-inline: 11px;
   font-size: 12px;
 }
@@ -663,7 +697,8 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .mde-root.compact .vl-capsule-identity,
 .mm-wrap.compact .vl-capsule-identity,
 .office-wrap.compact .vl-capsule-identity,
-.pdf-wrap.compact .vl-capsule-identity {
+.pdf-wrap.compact .vl-capsule-identity,
+.sheet-wrap.compact .vl-capsule-identity {
   padding-inline: 10px;
 }
 

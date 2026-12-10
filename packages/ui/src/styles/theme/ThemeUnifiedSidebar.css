@@ -349,7 +349,7 @@
   gap: 8px;
 }
 
-.vl-catalog-toolbar:has(.vl-capsule-seg) .vl-capsule-search {
+:where(.vl-catalog-toolbar:has(.vl-capsule-seg)) .vl-capsule-search {
   width: clamp(132px, 16vw, 184px);
 }
 
@@ -383,6 +383,10 @@
 
 .vl-capsule-seg:hover {
   box-shadow: var(--vl-capsule-shadow-hover);
+}
+
+.right-pane .vl-capsule-seg {
+  padding: 2px;
 }
 
 .vl-capsule-seg-track {

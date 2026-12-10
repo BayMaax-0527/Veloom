@@ -80,7 +80,7 @@ export function ArtifactPreviewTab({
       </header>
       <div className="dp-body">
         {mode === "source" ? (
-          <pre className="file-preview-body" style={{ fontFamily: "var(--mono)", fontSize: 12.5 }}>
+          <pre className="file-preview-body" style={{ fontFamily: "var(--mono)", fontSize: "var(--vl-code-font-size, 12.5px)" }}>
             {code}
           </pre>
         ) : lang === "html" ? (
@@ -93,6 +93,13 @@ export function ArtifactPreviewTab({
           </div>
         )}
       </div>
+      <footer className="vl-viewer-statusbar">
+        <span className="vl-viewer-statusbar-left">
+          <Eye size={12} />
+          <span>{lang.toUpperCase()} · {mode === "source" ? "源码视图" : "可视化预览"}</span>
+        </span>
+        <span className="vl-viewer-statusbar-right">只读预览</span>
+      </footer>
     </div>
   );
 }

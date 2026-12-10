@@ -31,13 +31,15 @@
   --vl-statusbar-bg: #17181c;
 }
 
-/* ── 0.5px Top Bar Seam ONLY When Header Transitions Into a Stage, Grid, or Code Gutter ── */
+/* ── 0.5px Top Bar Seam ONLY When Header Transitions Into a Stage, Grid, Split, Outline, or Code Gutter ── */
 .office-wrap:has(.ppt-stage-scroll, .ppt-filmstrip) > .editor-header,
+.mde-root:has(.mde-body.mode-split, .mde-outline, .mde-find-bar) > .editor-header,
 .pdf-wrap > .editor-header,
 .vl-code-editor-root > .editor-header,
 .sheet-wrap > .editor-header,
 .space-editor-page .file-view-toolbar,
-.right-pane .dp-root > .rp-subtoolbar {
+.right-pane .dp-root > .rp-subtoolbar,
+.right-pane .rb-root > .rp-subtoolbar {
   border-bottom: 0.5px solid var(--vl-modal-hair);
 }
 
@@ -58,10 +60,25 @@
   padding: 20px calc(44px - var(--vl-scrollbar-width, 8px)) 56px;
 }
 
+.vl-mdx-editor.mdxeditor-full-height .mdxeditor-root-contenteditable {
+  overflow-x: hidden !important;
+}
+
 .mde-root.compact .mde-preview,
 .mde-root.compact .vl-mdx-editor .mdxeditor-root-contenteditable,
 .office-wrap.compact .word-scroll {
-  padding: 14px calc(22px - var(--vl-scrollbar-width, 8px)) 36px;
+  padding: 14px calc(28px - var(--vl-scrollbar-width, 8px)) 36px;
+}
+
+.mde-textarea {
+  padding: 20px 24px 48px;
+  font-size: var(--vl-code-font-size, 12.5px);
+}
+
+.mde-root.compact .mde-textarea {
+  scrollbar-gutter: stable both-edges;
+  padding: 14px calc(28px - var(--vl-scrollbar-width, 8px)) 36px;
+  font-size: var(--vl-code-font-size, 12.5px);
 }
 
 .mde-preview > .vl-markdown,
@@ -87,12 +104,53 @@
   border-radius: 0;
 }
 
-/* Outline Sidebar Aligned with Pure Canvas */
+/* Outline Sidebar Aligned 1:1 Across Preview, Source, Split & WYSIWYG (192px) */
+.mde-body.with-outline,
+.mde-body.mode-rich.with-outline {
+  grid-template-columns: 192px minmax(0, 1fr);
+}
+
+.mde-body.mode-split.with-outline {
+  grid-template-columns: 192px minmax(0, 1fr) minmax(0, 1fr);
+}
+
 .mde-outline,
 .vl-mdx-outline {
-  width: 192px;
+  width: 100%;
   background: var(--vl-bg);
   border-inline-end: 0.5px solid var(--vl-modal-hair);
+}
+
+/* Unified Sub-Bar & Banner Rails (20px Full-Page / 12px Compact) */
+.mde-find-bar,
+.vl-rev-banner,
+.vl-rev-drawer,
+.vl-draft-recovery-banner,
+.mm-mode-banner,
+.disk-conflict-banner,
+.mm-ai-review-panel {
+  padding-inline: 20px;
+  border-bottom: 0.5px solid var(--vl-modal-hair);
+}
+
+.right-pane :is(.mde-find-bar, .vl-rev-banner, .vl-rev-drawer, .vl-draft-recovery-banner, .mm-mode-banner, .disk-conflict-banner, .mm-ai-review-panel),
+.mde-root.compact :is(.mde-find-bar, .vl-rev-banner, .vl-rev-drawer, .vl-draft-recovery-banner, .disk-conflict-banner),
+.mm-wrap.compact :is(.mm-mode-banner, .mm-ai-review-panel) {
+  padding-inline: 12px;
+}
+
+.mde-find-bar {
+  background: var(--vl-bg);
+}
+
+.vl-paint-pill {
+  margin: 6px 20px 0;
+  width: fit-content;
+}
+
+.right-pane .vl-paint-pill,
+.mde-root.compact .vl-paint-pill {
+  margin: 6px 12px 0;
 }
 
 /* Loom Document Meta Bar & Identity Badge Polish */
@@ -108,11 +166,11 @@
   color: var(--vl-ink-2);
 }
 
-/* Word Structured Reading — Seamless Pure Canvas Matching Markdown 1:1 */
+/* Word Structured Reading — Seamless Pure Canvas Matching Markdown 1:1 (Exact 780px Column & Top Baseline) */
 .word-sheet,
 .word-sheet.compact {
   width: 100%;
-  max-width: 798px;
+  max-width: 780px;
   margin: 0 auto;
   background: transparent;
   border: 0;
@@ -123,8 +181,47 @@
 }
 
 .word-block {
+  position: relative;
+  display: block;
+  padding: 5px 10px;
+  margin-inline: -10px;
   border: 0.5px solid transparent;
   border-radius: 8px;
+}
+
+.word-sheet > .word-block:first-child {
+  margin-top: -5.5px;
+}
+
+.word-block-idx {
+  position: absolute;
+  right: calc(100% + 4px);
+  top: 8px;
+  width: 24px;
+  min-width: 0;
+  padding-top: 0;
+  text-align: right;
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.office-wrap.compact .word-block {
+  padding: 5px 8px;
+  margin-inline: -8px;
+}
+
+.office-wrap.compact .word-block-idx {
+  right: 8px;
+  left: auto;
+  top: 6px;
+  width: auto;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.office-wrap.compact .word-block:hover .word-block-idx,
+.office-wrap.compact .word-block.selected .word-block-idx {
+  opacity: 0.72;
 }
 
 .word-block.selected {
@@ -136,9 +233,10 @@
   line-height: 1.72;
 }
 
-.word-heading.level-1 { font-size: 19px; }
-.word-heading.level-2 { font-size: 16.5px; }
-.word-heading.level-3 { font-size: 15px; }
+.word-heading.level-1 { font-size: 19px; line-height: 1.38; }
+.word-heading.level-2 { font-size: 16.5px; line-height: 1.38; }
+.word-heading.level-3 { font-size: 15px; line-height: 1.38; }
+.word-heading.level-4 { font-size: 14px; line-height: 1.38; }
 
 /* =========================================================
    1B. FIXED-PAGE / VISUAL ARTIFACT STAGE (PDF / PPT / Images / Video)
@@ -147,18 +245,31 @@
 
 .ppt-stage-scroll,
 .pdf-stage,
-.dp-image-stage,
-.dp-video-stage {
+.dp-image-stage {
   scrollbar-gutter: stable both-edges;
   background: var(--vl-doc-stage-bg);
   padding: 20px calc(24px - var(--vl-scrollbar-width, 8px)) 36px;
 }
 
+.dp-video-stage {
+  background: var(--vl-doc-stage-bg);
+  padding: 20px 24px 36px;
+}
+
+.dp-video-player {
+  border: 0.5px solid var(--vl-doc-paper-border);
+  box-shadow: var(--vl-doc-paper-shadow);
+}
+
 .office-wrap.compact .ppt-stage-scroll,
 .pdf-wrap.compact .pdf-stage,
 .right-pane .dp-image-stage,
-.right-pane .dp-video-stage {
+.mde-root.compact .dp-image-stage {
   padding: 12px calc(14px - var(--vl-scrollbar-width, 8px)) 24px;
+}
+
+.right-pane .dp-video-stage {
+  padding: 12px 14px 24px;
 }
 
 .ppt-filmstrip {
@@ -188,10 +299,14 @@
   box-shadow: var(--vl-doc-paper-shadow);
 }
 
+.office-wrap.compact .ppt-slide-card,
+.office-wrap.compact .ppt-notes-card {
+  border-radius: 12px;
+}
+
 .office-wrap.compact .ppt-slide-card {
   min-height: 180px;
   padding: 16px 18px;
-  border-radius: 12px;
 }
 
 .ppt-block {
@@ -246,7 +361,8 @@
   background: #ffffff;
 }
 
-[data-theme="dark"] .vl-code-editor-body:has(> .vl-html-preview-frame) {
+[data-theme="dark"] .vl-code-editor-body:has(> .vl-html-preview-frame),
+[data-theme="dark"] .dp-body:has(> .vl-html-preview-frame) {
   padding: 12px;
   background: var(--vl-doc-stage-bg);
 }
@@ -262,7 +378,7 @@
    ========================================================= */
 
 .lv2-starmap-stage {
-  padding: 2px 20px 16px;
+  padding: 2px 20px 14px;
   gap: 12px;
 }
 
@@ -336,8 +452,16 @@
 }
 
 .mm-wrap.compact .mm-canvas {
-  margin: 2px 10px 10px;
+  margin: 2px 12px 10px;
   border-radius: 12px;
+}
+
+.mm-canvas .react-flow__panel.mm-zoom-panel {
+  margin: 14px;
+}
+
+.mm-wrap.compact .mm-canvas .react-flow__panel.mm-zoom-panel {
+  margin: 10px;
 }
 
 .mm-zoom-panel {
@@ -350,6 +474,11 @@
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
 }
 
+.mm-wrap.compact .mm-zoom-panel {
+  height: 28px;
+  padding: 0 3px;
+}
+
 [data-theme="dark"] .mm-zoom-panel {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
 }
@@ -360,6 +489,17 @@
   border-radius: 999px;
 }
 
+.mm-wrap.compact .mm-zoom-panel .vl-capsule-view-btn {
+  width: 22px;
+  height: 22px;
+}
+
+.mm-wrap.compact .mm-zoom-panel .mm-zoom-pct {
+  height: 22px;
+  min-width: 38px;
+  font-size: 11px;
+}
+
 .mm-zoom-panel .vl-capsule-view-btn.active {
   background: var(--vl-capsule-thumb-bg);
   color: var(--vl-ink);
@@ -367,9 +507,12 @@
 
 /* Prevent Relation Banner from Overlapping Bottom-Left MiniMap */
 .mm-canvas > .mm-relation-tools {
+  position: absolute;
+  z-index: 5;
   left: 50%;
   right: auto;
   bottom: 14px;
+  max-width: calc(100% - 24px);
   transform: translateX(-50%);
   border-radius: 999px;
   padding: 5px 12px;
@@ -379,11 +522,16 @@
 }
 
 .mm-canvas .react-flow__minimap.mm-minimap {
+  margin: 14px !important;
   border-radius: 10px !important;
   border: 0.5px solid var(--vl-modal-stroke) !important;
   background: var(--vl-doc-paper-bg) !important;
   box-shadow: var(--vl-capsule-shadow) !important;
   opacity: 0.92;
+}
+
+.mm-wrap.compact .mm-canvas .react-flow__minimap.mm-minimap {
+  margin: 10px !important;
 }
 
 /* =========================================================
@@ -396,7 +544,7 @@
 .vl-viewer-statusbar {
   height: var(--vl-statusbar-height);
   min-height: var(--vl-statusbar-height);
-  padding: 0 16px;
+  padding: 0 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -420,17 +568,30 @@
 .vl-viewer-statusbar-right {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.mm-status-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mde-statusbar > span:last-child,
 .vl-viewer-statusbar-right,
 .mm-status-right {
   flex-shrink: 0;
   color: var(--vl-muted);
+}
+
+.selection-bar {
+  padding: 6px 20px;
+  border-top: 0.5px solid var(--vl-modal-hair);
 }
 
 /* Clear Floating Bottom-Right V-Orb ONLY Where Quick Chat Actually Mounts (Never inside .right-pane) */
@@ -438,6 +599,7 @@ body:has(.vl-quick-chat:not([data-pinned])) .space-page .mde-statusbar,
 body:has(.vl-quick-chat:not([data-pinned])) .space-page .mm-statusbar,
 body:has(.vl-quick-chat:not([data-pinned])) .space-page .sheet-footer,
 body:has(.vl-quick-chat:not([data-pinned])) .space-page .vl-viewer-statusbar,
+body:has(.vl-quick-chat:not([data-pinned])) .lv2-page .vl-viewer-statusbar,
 body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .mde-statusbar {
   padding-right: 68px;
 }
@@ -451,7 +613,16 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
 .right-pane .mm-statusbar,
 .right-pane .sheet-footer,
 .right-pane .vl-viewer-statusbar,
-.right-pane .selection-bar {
+.right-pane .selection-bar,
+.mde-root.compact .mde-statusbar,
+.mde-root.compact .selection-bar,
+.mm-wrap.compact .mm-statusbar,
+.office-wrap.compact .vl-viewer-statusbar,
+.office-wrap.compact .selection-bar,
+.pdf-wrap.compact .vl-viewer-statusbar,
+.pdf-wrap.compact .selection-bar,
+.sheet-wrap.compact .sheet-footer,
+.sheet-wrap.compact .selection-bar {
   padding-inline: 12px;
 }
 
@@ -459,6 +630,14 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
 .sheet-table th,
 .sheet-table td {
   border: 0.5px solid var(--vl-border-l2);
+}
+
+.sheet-table thead tr:first-child th {
+  border-top: 0;
+}
+
+.sheet-table tr > :first-child {
+  border-left: 0;
 }
 
 .sheet-table .sheet-corner {
@@ -478,6 +657,10 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
 
 .sheet-table th.sheet-col-head {
   background: var(--vl-statusbar-bg);
+}
+
+.sheet-table th.sheet-col-head:hover {
+  background: var(--vl-hover);
 }
 
 .sheet-header-search {
@@ -539,10 +722,12 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
 }
 
 /* =========================================================
-   4. RIGHT WORKBENCH DE-CLUTTER (Hide Redundant Layer-2 Filename Pill)
+   4. RIGHT WORKBENCH DE-CLUTTER & EDGE CLEARANCE
+   Hide Redundant Layer-2 Filename Pill (Preserve Terminal Status & Changes Diff Pills!)
    ========================================================= */
 
-.right-pane .dp-root > .rp-subtoolbar .editor-identity,
+.right-pane .dp-root:not(.vl-terminal-root):not(.vl-changes-root) > .rp-subtoolbar .editor-identity,
+.right-pane .dp-root:not(.vl-terminal-root):not(.vl-changes-root) > .editor-header .editor-identity,
 .right-pane .mde-root > .editor-header .editor-identity,
 .right-pane .mm-wrap > .editor-header .editor-identity,
 .right-pane .office-wrap > .editor-header .editor-identity,
@@ -551,9 +736,26 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
   display: none;
 }
 
-.right-pane .vl-loom2-anchors-card {
-  margin: 8px 14px 0;
+.right-pane .mde-root > .vl-loom2-anchors-card {
+  margin: 8px 12px 0;
   border-radius: 12px;
   border: 0.5px solid var(--vl-modal-hair);
   background: var(--vl-modal-group);
+}
+
+.right-pane .vl-terminal-body > .dp-placeholder {
+  padding: 14px 0;
+}
+
+/* Lift Send-to-AI Pill Above Active Selection Bar & Hide In Fullscreen */
+.rp-content-shell:has(.selection-bar) .rp-send-ai {
+  bottom: 82px;
+}
+
+.right-pane.fullscreen .rp-send-ai {
+  display: none;
+}
+
+.rp-content-shell:has(.rp-draft-strip) > .vl-toast-viewport.is-right {
+  top: 88px;
 }

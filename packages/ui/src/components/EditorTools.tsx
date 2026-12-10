@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, Ellipsis } from "lucide-react";
 import "./EditorTools.css";
 
 const MENU_HOST_SELECTOR =
-  ".mde-root, .mm-wrap, .dp-root, .rb-root, .rcat-root, .rft-root, .office-wrap, .pdf-wrap, .space-page, .lv2-page";
+  ".mde-root, .mm-wrap, .dp-root, .rb-root, .rcat-root, .rft-root, .office-wrap, .pdf-wrap, .sheet-wrap, .space-page, .lv2-page";
 
 export interface EditorMenuProps {
   label: string;
@@ -281,7 +281,7 @@ export function ResponsiveToolbarActions({
           }, 0);
           const maxIdReserve = minStartReserve ?? (isCompact ? 128 : 190);
           let idW = 0;
-          if (identityEl) {
+          if (identityEl && getComputedStyle(identityEl).display !== "none") {
             const naturalId = Math.max(identityEl.scrollWidth + 2, identityEl.getBoundingClientRect().width);
             idW = Math.min(naturalId, maxIdReserve, Math.floor(innerWidth * 0.44));
           }
@@ -341,6 +341,11 @@ export function ResponsiveToolbarActions({
     for (const child of Array.from(toolbar.children)) {
       if (child !== root && child !== actionsContainer && !child.contains(root)) {
         observer.observe(child);
+      }
+    }
+    if (actionsContainer && actionsContainer !== toolbar) {
+      for (const child of Array.from(actionsContainer.children)) {
+        if (child !== root && !child.contains(root)) observer.observe(child);
       }
     }
     const itemEls = Array.from(root.querySelectorAll(":scope > .vl-rta-item"));

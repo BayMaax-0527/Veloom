@@ -199,10 +199,6 @@
   background: #ffffff;
 }
 
-.vl-svg-preview-stage {
-  background: var(--vl-subtle);
-}
-
 /* JSON Tree View */
 .vl-json-tree-wrap {
   flex: 1;
@@ -215,11 +211,20 @@
 .vl-json-tree-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-bottom: 0.5px solid var(--vl-border-l2);
+  gap: 6px;
+  padding: 7px 20px;
+  border-bottom: 0.5px solid var(--vl-modal-hair);
+  background: var(--vl-bg);
   flex: none;
   --vl-capsule-height: 28px;
+  --vl-capsule-radius: 14px;
+  --vl-capsule-font-size: 12px;
+  --vl-capsule-line-height: 18px;
+  --vl-capsule-inset: 10px;
+}
+
+.mde-root.compact .vl-json-tree-bar {
+  padding: 6px 12px;
 }
 
 .vl-json-search {
@@ -254,10 +259,14 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 8px 6px 24px;
+  padding: 8px 12px 24px;
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.6;
+}
+
+.mde-root.compact .vl-json-tree-scroll {
+  padding: 8px 4px 24px;
 }
 
 .vl-json-row {

@@ -221,7 +221,7 @@ export function LoomDocCatalogList({
             title={configAlertHint}
             aria-label="配置脉络"
           >
-            <SlidersHorizontal size={15} />
+            <SlidersHorizontal size={14} />
             {configHasAlert && (
               <span
                 className={`lv2-config-dot${configHasError ? " is-error" : ""}`}
@@ -247,7 +247,7 @@ export function LoomDocCatalogList({
             disabled={loading}
             onClick={onRefresh}
           >
-            <RefreshCw size={15} className={loading ? "spin" : undefined} />
+            <RefreshCw size={14} className={loading ? "spin" : undefined} />
           </button>
           <div className="vl-loom-more-wrap" ref={moreMenuRef}>
             <button
@@ -257,7 +257,7 @@ export function LoomDocCatalogList({
               aria-expanded={moreMenuOpen}
               onClick={onToggleMoreMenu}
             >
-              <MoreHorizontal size={16} />
+              <MoreHorizontal size={15} />
             </button>
             {moreMenuOpen && (
               <div className="vl-dropdown-menu vl-loom-more-menu" role="menu">

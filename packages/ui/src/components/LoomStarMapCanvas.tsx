@@ -376,7 +376,8 @@ export function LoomStarMapCanvas({
   const hasNodes = Boolean(projection && projection.nodes.length > 0);
 
   return (
-    <div className="lv2-starmap-stage">
+    <>
+      <div className="lv2-starmap-stage">
       <div className={`lv2-starmap-canvas-wrap${hasNodes ? " has-nodes" : " is-empty"}`} ref={wrapRef}>
         {/* Top-left canvas viewport mode indicator (only inside populated canvas) */}
         {hasNodes && (
@@ -896,6 +897,16 @@ export function LoomStarMapCanvas({
           </div>
         </aside>
       )}
-    </div>
+      </div>
+      <footer className="vl-viewer-statusbar">
+        <span className="vl-viewer-statusbar-left">
+          <Compass size={12} />
+          <span>
+            脉络星图 · {visibleGraph.nodes.length} 节点 · {visibleGraph.edges.length} 关联 · {zoomPct}%
+          </span>
+        </span>
+        <span className="vl-viewer-statusbar-right">{mode === "focus" ? "聚焦视图" : "全景视图"}</span>
+      </footer>
+    </>
   );
 }

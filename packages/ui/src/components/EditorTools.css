@@ -20,7 +20,8 @@
 .mde-root.compact .editor-header,
 .mm-wrap.compact .editor-header,
 .office-wrap.compact .editor-header,
-.pdf-wrap.compact .editor-header {
+.pdf-wrap.compact .editor-header,
+.sheet-wrap.compact .editor-header {
   min-height: calc(var(--vl-capsule-height, 28px) + 18px);
   padding: 10px 12px 8px;
   gap: 6px;
@@ -43,7 +44,9 @@
 .office-wrap.compact .editor-header-start,
 .office-wrap.compact .editor-header-actions,
 .pdf-wrap.compact .editor-header-start,
-.pdf-wrap.compact .editor-header-actions {
+.pdf-wrap.compact .editor-header-actions,
+.sheet-wrap.compact .editor-header-start,
+.sheet-wrap.compact .editor-header-actions {
   gap: 6px;
 }
 
@@ -147,6 +150,10 @@
   padding: 0 8px;
   gap: 4px;
   border-radius: 999px;
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 450;
+  filter: none;
 }
 
 .editor-tool-rail[data-strip-labeled="true"] .editor-tool-seat > .editor-command > div > button:is(.vl-fmt-pill, .mm-pill-btn) > span,
@@ -239,7 +246,8 @@
 .mde-root.compact .vl-rta-root,
 .mm-wrap.compact .vl-rta-root,
 .office-wrap.compact .vl-rta-root,
-.pdf-wrap.compact .vl-rta-root {
+.pdf-wrap.compact .vl-rta-root,
+.sheet-wrap.compact .vl-rta-root {
   gap: 6px;
 }
 
@@ -287,6 +295,7 @@
 .mm-wrap.compact .editor-popover,
 .office-wrap.compact .editor-popover,
 .pdf-wrap.compact .editor-popover,
+.sheet-wrap.compact .editor-popover,
 .rp-subtoolbar .editor-popover {
   right: 12px;
 }
@@ -335,6 +344,7 @@
   color: var(--vl-ink);
   font-size: 12.5px;
   text-align: start;
+  filter: none;
   cursor: pointer;
 }
 
@@ -434,22 +444,11 @@
   min-width: 0;
 }
 
-.mm-canvas > .mm-relation-tools {
-  position: absolute;
-  z-index: 5;
-  left: 12px;
-  bottom: 12px;
-  max-width: calc(100% - 24px);
-  border-radius: var(--vl-radius-md, 12px);
-  background: var(--vl-capsule-bg);
-  border: 0.5px solid var(--vl-capsule-stroke);
-  filter: var(--vl-capsule-filter);
-}
-
 .mm-wrap:has(.editor-header),
 .mde-root:has(.editor-header),
 .office-wrap:has(.editor-header),
 .pdf-wrap:has(.editor-header),
+.sheet-wrap:has(.editor-header),
 .dp-root:has(.editor-header),
 .dp-root:has(.rp-subtoolbar) {
   min-width: 0;
@@ -481,20 +480,22 @@
     justify-content: center;
     border-radius: 50%;
   }
-  .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity strong {
+  .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity strong,
+  .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity .mde-identity-badge,
+  .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity .vl-capsule-count {
     display: none;
   }
 }
 
 /* Narrow primary pill icon-only degradation inside ultra-narrow right pane (< 320px) */
 @container (max-width: 310px) {
-  .right-pane .editor-header .vl-rta-primary .vl-capsule-primary {
+  .right-pane .editor-header .vl-rta-primary > .vl-capsule-pill {
     padding: 0;
     width: var(--vl-capsule-height, 28px);
     justify-content: center;
     border-radius: 50%;
   }
-  .right-pane .editor-header .vl-rta-primary .vl-capsule-primary > span {
+  .right-pane .editor-header .vl-rta-primary > .vl-capsule-pill > span {
     display: none;
   }
   .right-pane .editor-identity .vl-capsule-count {
@@ -525,5 +526,9 @@
   .mde-body.mode-split > :is(.mde-textarea, .mde-preview) {
     width: 100%;
     min-height: 0;
+  }
+  .mde-body.mode-split .mde-textarea {
+    border-inline-end: 0;
+    border-bottom: 0.5px solid var(--vl-modal-hair);
   }
 }

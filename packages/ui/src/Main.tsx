@@ -1,7 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/Theme.css";
-import "./styles/LoomV2.css";
 import { App } from "./App.js";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { QuickCaptureFloatingApp } from "./components/QuickCaptureFloatingApp.js";

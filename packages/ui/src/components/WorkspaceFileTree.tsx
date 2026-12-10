@@ -743,7 +743,7 @@ export function WorkspaceFileTree({
           <div className="create-map-bar" style={{ padding: 0, borderBottom: "none" }}>
             <input
               className="text-input"
-              style={{ height: 27, fontSize: 12 }}
+              style={{ height: 28, fontSize: 12 }}
               placeholder={
                 creatingState.kind === "markdown"
                   ? "输入 Markdown 文档名称…"

@@ -30,16 +30,16 @@
   left: 0;
   top: 50%;
   transform: translateY(-50%);
-  width: 1px;
+  width: var(--vl-border-width);
   height: 18px;
   background: var(--vl-border-strong);
   opacity: 0.7;
   pointer-events: none;
 }
 
-/* Clear macOS traffic lights + sidebar toggle + history arrows when fullscreen AND left sidebar collapsed */
+/* Clear macOS traffic lights + sidebar toggle + search + history arrows when fullscreen AND left sidebar collapsed */
 .vl-shell[data-rightbar-fullscreen="true"][data-sidebar-collapsed="true"] .rp-tabstrip {
-  padding-inline-start: 150px;
+  padding-inline-start: 224px;
 }
 
 .rp-tabs-scroll {

@@ -713,7 +713,7 @@ export function CodeFileEditor({
               <img
                 src={svgDataUrl}
                 alt={fileName}
-                style={{ transform: `scale(${svgZoom})`, transformOrigin: "center top" }}
+                style={{ zoom: svgZoom }}
               />
             </div>
           </div>
@@ -769,6 +769,7 @@ export function CodeFileEditor({
       <div className="mde-statusbar">
         <span>
           {langInfo.label} · {lineCount} 行 · {draft.length} 字符
+          {viewKind === "preview" && isSvg ? ` · ${Math.round(svgZoom * 100)}%` : ""}
         </span>
         <span>
           {autoSaving ? "保存中…" : dirty ? "待自动保存…" : editing ? "已自动保存" : "只读预览"}
