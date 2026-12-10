@@ -67,30 +67,33 @@ export function SettingsAgentSection({
 
       <section className="vl-settings-section">
         <header>
-          <h3>全局自定义指令（Custom Instructions）</h3>
+          <h3>全局自定义指令</h3>
           <p>自动注入每一次新对话的系统上下文中，适用于所有直连 API 与官方 CLI 引擎。</p>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
             <div className="vl-settings-preset-chips">
-              {INSTRUCTION_PRESETS.map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  className="btn-ghost btn-sm"
-                  onClick={() => {
-                    setInstructions(preset.text);
-                    void onUpdatePreferences({ agent: { customInstructions: preset.text } });
-                    onNotice?.(`已套用「${preset.label}」全局指令模板`);
-                  }}
-                >
-                  {preset.label}
-                </button>
-              ))}
+              {INSTRUCTION_PRESETS.map((preset) => {
+                const isActive = instructions.trim() === preset.text;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    className={`vl-modal-pill-btn${isActive ? " is-active" : ""}`}
+                    onClick={() => {
+                      setInstructions(preset.text);
+                      void onUpdatePreferences({ agent: { customInstructions: preset.text } });
+                      onNotice?.(`已套用「${preset.label}」全局指令模板`);
+                    }}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
               {instructions.trim() && (
                 <button
                   type="button"
-                  className="btn-ghost btn-sm"
+                  className="vl-modal-text-btn"
                   onClick={() => {
                     setInstructions("");
                     void onUpdatePreferences({ agent: { customInstructions: "" } });
@@ -127,7 +130,7 @@ export function SettingsAgentSection({
         <div className="vl-settings-list">
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">自动上下文压缩（Auto-Compact）</div>
+              <div className="vl-setting-label">自动上下文压缩</div>
               <p>当单次会话的上下文占用达到阈值后，自动将早期轮次浓缩为摘要并保留最近消息。</p>
             </div>
             <Switch.Root
@@ -147,7 +150,7 @@ export function SettingsAgentSection({
               <div className="vl-settings-row">
                 <div>
                   <div className="vl-setting-label">自动压缩触发阈值</div>
-                  <p>上下文窗口占用达到该比例时，在当前轮回复完成后自动触发浓缩。</p>
+                  <p>上下文占用达到该比例时，在当前轮完成后自动浓缩。</p>
                 </div>
                 <div className="vl-segmented" role="tablist" aria-label="自动压缩触发阈值">
                   {[65, 75, 80, 90].map((pct) => (
@@ -217,7 +220,7 @@ export function SettingsAgentSection({
 
       <section className="vl-settings-section">
         <header>
-          <h3>脉络（Loom）与待办默认策略</h3>
+          <h3>脉络与待办默认策略</h3>
           <p>管理个人脉络在对话中的默认联动方式及待办归属偏好。</p>
         </header>
         <div className="vl-settings-list">

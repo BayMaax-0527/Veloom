@@ -259,7 +259,13 @@ export function SettingsApiProfileForm({
             </span>
           )}
         </div>
-        <button type="button" className="icon-btn-sm" title="收起" onClick={onCancel}>
+        <button
+          type="button"
+          className="vl-settings-close"
+          data-tooltip="收起"
+          aria-label="收起 API 配置表单"
+          onClick={onCancel}
+        >
           <X size={14} />
         </button>
       </div>
@@ -314,19 +320,20 @@ export function SettingsApiProfileForm({
           />
           <button
             type="button"
-            className="btn-ghost"
-            title={showApiKey ? "隐藏密钥" : "显示密钥"}
+            className="vl-modal-pill-btn is-icon"
+            data-tooltip={showApiKey ? "隐藏密钥" : "显示密钥"}
+            aria-label={showApiKey ? "隐藏密钥" : "显示密钥"}
             onClick={() => setShowApiKey((v) => !v)}
           >
-            {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
+            {showApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
           </button>
           <button
             type="button"
-            className="btn-ghost"
+            className="vl-modal-pill-btn"
             disabled={fetchingApiModels || !apiBaseUrl.trim()}
             onClick={() => void handleFetchDraftModels()}
           >
-            {fetchingApiModels ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
+            {fetchingApiModels ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
             <span>拉取模型</span>
           </button>
         </div>
@@ -374,21 +381,21 @@ export function SettingsApiProfileForm({
         </div>
       )}
 
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
-        <button type="button" className="btn-ghost" onClick={onCancel}>
+      <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginTop: 4 }}>
+        <button type="button" className="vl-modal-text-btn" onClick={onCancel}>
           取消
         </button>
         <button
           type="button"
-          className="btn-ghost"
+          className="vl-modal-pill-btn is-concentric"
           disabled={testingDraft || !apiBaseUrl.trim() || !apiModelsText.trim()}
           onClick={() => void handleTestDraftApi()}
         >
-          {testingDraft ? <Loader2 size={14} className="spin" /> : <Activity size={14} />}
+          {testingDraft ? <Loader2 size={13} className="spin" /> : <Activity size={13} />}
           <span>测试连通性</span>
         </button>
         <button
-          className="btn-primary"
+          className="vl-modal-pill-btn is-primary is-concentric"
           type="submit"
           disabled={!apiBaseUrl.trim() || !apiModelsText.trim()}
         >

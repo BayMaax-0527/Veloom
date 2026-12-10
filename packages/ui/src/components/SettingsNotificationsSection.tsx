@@ -112,7 +112,7 @@ export function SettingsNotificationsSection({
 
       <section className="vl-settings-section">
         <header>
-          <h3>勿扰时段（Quiet Hours）</h3>
+          <h3>勿扰时段</h3>
           <p>在休息时段内静音全部系统桌面弹窗提醒，后台任务仍按计划静默执行并记录结果。</p>
         </header>
         <div className="vl-settings-list">
@@ -121,27 +121,25 @@ export function SettingsNotificationsSection({
               <div className="vl-setting-label">启用勿扰时段</div>
               <p>支持跨午夜时段（如 22:00 至次日 08:30）。</p>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               {preferences.quietHours?.enabled && (
-                <>
+                <div className="vl-time-range">
                   <input
                     type="time"
-                    className="text-input"
+                    className="text-input vl-settings-time-input"
                     aria-label="勿扰开始时间"
-                    style={{ width: 96, padding: "4px 6px", fontSize: 12 }}
                     value={preferences.quietHours?.start ?? "22:00"}
                     onChange={(e) => void onUpdatePreferences({ quietHours: { start: e.target.value } })}
                   />
-                  <span style={{ fontSize: 12, color: "var(--vl-muted)" }}>至</span>
+                  <span>至</span>
                   <input
                     type="time"
-                    className="text-input"
+                    className="text-input vl-settings-time-input"
                     aria-label="勿扰结束时间"
-                    style={{ width: 96, padding: "4px 6px", fontSize: 12 }}
                     value={preferences.quietHours?.end ?? "08:30"}
                     onChange={(e) => void onUpdatePreferences({ quietHours: { end: e.target.value } })}
                   />
-                </>
+                </div>
               )}
               <Switch.Root
                 className="switch-root"

@@ -276,9 +276,9 @@ export function SettingsCliAddDialog({
             <div className="vl-cli-dialog-head-right">
               <button
                 type="button"
-                className="btn-ghost btn-sm"
+                className="vl-modal-pill-btn"
                 disabled={loading || installing}
-                title="从官方 ACP Registry 刷新最新 CLI 清单"
+                data-tooltip="从官方 ACP Registry 刷新最新 CLI 清单"
                 onClick={() => void loadCatalog(true)}
               >
                 <RefreshCw size={12} className={loading ? "spin" : ""} />
@@ -287,9 +287,9 @@ export function SettingsCliAddDialog({
               <Dialog.Close asChild>
                 <button
                   type="button"
-                  className="icon-btn-sm"
+                  className="vl-settings-close"
                   aria-label="关闭添加 CLI 对话框"
-                  title="关闭 (Esc)"
+                  data-tooltip="关闭 (Esc)"
                 >
                   <X size={15} />
                 </button>
@@ -304,7 +304,7 @@ export function SettingsCliAddDialog({
                   <Search size={13} />
                   <input
                     className="text-input"
-                    placeholder="搜索运营商或 CLI 名称，如 Codex、Claude、Qwen、Kimi、Copilot…"
+                    placeholder="搜索运营商或 CLI，如 Codex、Claude、Qwen、Kimi…"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                   />
@@ -378,7 +378,7 @@ export function SettingsCliAddDialog({
                           {item.hidden ? (
                             <button
                               type="button"
-                              className="btn-primary btn-sm"
+                              className="vl-modal-pill-btn is-primary"
                               onClick={() => void handleRestoreHidden(item)}
                             >
                               <Eye size={12} />
@@ -387,7 +387,7 @@ export function SettingsCliAddDialog({
                           ) : item.installed && !item.ready && item.adapterPackage ? (
                             <button
                               type="button"
-                              className="btn-primary btn-sm"
+                              className="vl-modal-pill-btn is-primary"
                               onClick={() => void handleInstallAdapter(item)}
                             >
                               <Wrench size={12} />
@@ -396,7 +396,7 @@ export function SettingsCliAddDialog({
                           ) : item.installed ? (
                             <button
                               type="button"
-                              className="btn-ghost btn-sm"
+                              className="vl-modal-pill-btn"
                               onClick={() => openItemSetup(item)}
                             >
                               <span>登录授权</span>
@@ -404,7 +404,7 @@ export function SettingsCliAddDialog({
                           ) : (
                             <button
                               type="button"
-                              className="btn-primary btn-sm"
+                              className="vl-modal-pill-btn is-primary"
                               onClick={() => openItemSetup(item)}
                             >
                               <Download size={12} />
@@ -424,7 +424,7 @@ export function SettingsCliAddDialog({
                 <div className="vl-cli-install-top">
                   <button
                     type="button"
-                    className="btn-ghost btn-sm"
+                    className="vl-modal-pill-btn"
                     disabled={installing}
                     onClick={() => {
                       setSelectedItem(null);
@@ -438,7 +438,7 @@ export function SettingsCliAddDialog({
                   {selectedItem.website && (
                     <button
                       type="button"
-                      className="btn-ghost btn-sm"
+                      className="vl-modal-text-btn"
                       onClick={() => void window.veloom.files.openExternalUrl(selectedItem.website!)}
                     >
                       <ExternalLink size={12} />
@@ -518,14 +518,14 @@ export function SettingsCliAddDialog({
                             />
                             <button
                               type="button"
-                              className="btn-ghost btn-sm"
+                              className="vl-modal-pill-btn is-concentric"
                               disabled={installing}
                               onClick={async () => {
                                 const picked = await window.veloom.providers.pickCliInstallDir();
                                 if (picked) setCustomDir(picked);
                               }}
                             >
-                              <FolderOpen size={12} />
+                              <FolderOpen size={13} />
                               <span>浏览…</span>
                             </button>
                           </div>
@@ -564,19 +564,19 @@ export function SettingsCliAddDialog({
                       {installing ? (
                         <button
                           type="button"
-                          className="btn-ghost btn-sm"
+                          className="vl-modal-pill-btn is-concentric"
                           onClick={() => void window.veloom.providers.cancelCliInstall(selectedItem.id)}
                         >
-                          <X size={12} />
+                          <X size={13} />
                           <span>取消安装</span>
                         </button>
                       ) : (
                         <button
                           type="button"
-                          className="btn-primary btn-sm"
+                          className="vl-modal-pill-btn is-primary is-concentric"
                           onClick={() => void handleStartInstall()}
                         >
-                          <Download size={12} />
+                          <Download size={13} />
                           <span>
                             {activeOption?.kind === "manual"
                               ? "打开官方安装指引"
@@ -610,7 +610,7 @@ export function SettingsCliAddDialog({
                     <div style={{ display: "flex", justifyContent: "flex-end" }}>
                       <button
                         type="button"
-                        className="btn-ghost btn-sm"
+                        className="vl-modal-pill-btn is-concentric"
                         onClick={() => onOpenChange(false)}
                       >
                         <span>完成并返回设置</span>

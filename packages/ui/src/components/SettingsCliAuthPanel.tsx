@@ -213,15 +213,15 @@ export function SettingsCliAuthPanel({
         {onClose && (
           <button
             type="button"
-            className="icon-btn-sm"
-            title="收起登录授权面板"
+            className="vl-settings-close"
+            data-tooltip="收起登录授权面板"
             aria-label="收起登录授权面板"
             onClick={() => {
               if (sessionId) void handleCancelAuth();
               onClose();
             }}
           >
-            <X size={13} />
+            <X size={14} />
           </button>
         )}
       </div>
@@ -251,7 +251,7 @@ export function SettingsCliAuthPanel({
           </div>
           <button
             type="button"
-            className="btn-ghost btn-sm"
+            className="vl-modal-pill-btn"
             onClick={() => void handleCopyDeviceCode()}
           >
             <Copy size={12} />
@@ -264,19 +264,19 @@ export function SettingsCliAuthPanel({
         {phase !== "running" ? (
           <button
             type="button"
-            className="btn-primary btn-sm"
+            className="vl-modal-pill-btn is-primary is-concentric"
             onClick={() => void handleStartAuth()}
           >
-            <ExternalLink size={12} />
+            <ExternalLink size={13} />
             <span>{phase === "authenticated" ? "重新浏览器授权" : "打开浏览器登录授权"}</span>
           </button>
         ) : (
           <button
             type="button"
-            className="btn-ghost btn-sm"
+            className="vl-modal-pill-btn is-concentric"
             onClick={() => void handleCancelAuth()}
           >
-            <X size={12} />
+            <X size={13} />
             <span>取消授权</span>
           </button>
         )}
@@ -284,21 +284,21 @@ export function SettingsCliAuthPanel({
         {authUrl && (
           <button
             type="button"
-            className="btn-ghost btn-sm"
+            className="vl-modal-pill-btn is-concentric"
             onClick={() => void window.veloom.files.openExternalUrl(authUrl)}
           >
-            <ExternalLink size={12} />
+            <ExternalLink size={13} />
             <span>重新打开授权链接</span>
           </button>
         )}
 
         <button
           type="button"
-          className="btn-ghost btn-sm"
+          className="vl-modal-pill-btn is-concentric"
           disabled={checking}
           onClick={() => void handleCheckAuth()}
         >
-          {checking ? <Loader2 size={12} className="spin" /> : <RefreshCw size={12} />}
+          {checking ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
           <span>{phase === "running" ? "我已完成授权，立即检测" : "检测登录状态"}</span>
         </button>
       </div>
@@ -312,8 +312,8 @@ export function SettingsCliAuthPanel({
             value={replyInput}
             onChange={(e) => setReplyInput(e.target.value)}
           />
-          <button type="submit" className="btn-ghost btn-sm" title="发送到登录进程">
-            <Send size={12} />
+          <button type="submit" className="vl-modal-pill-btn is-concentric" data-tooltip="发送到登录进程">
+            <Send size={13} />
             <span>发送</span>
           </button>
         </form>

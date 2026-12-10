@@ -574,9 +574,9 @@ export function SettingsModelsSection({
                     {needsAdapter && (
                       <button
                         type="button"
-                        className="btn-primary btn-sm"
+                        className="vl-modal-pill-btn is-primary"
                         disabled={isInstallingAdapter}
-                        title={`一键安装官方适配器 ${p.adapterPackage ?? ""}`}
+                        data-tooltip={`一键安装官方适配器 ${p.adapterPackage ?? ""}`}
                         onClick={() => void handleInstallCliAdapter(p)}
                       >
                         {isInstallingAdapter ? (
@@ -591,8 +591,8 @@ export function SettingsModelsSection({
                     {p.cliInstalled && (
                       <button
                         type="button"
-                        className={needsLogin ? "btn-primary btn-sm" : "btn-ghost btn-sm"}
-                        title={`打开 ${p.label} 官方浏览器登录授权`}
+                        className={needsLogin ? "vl-modal-pill-btn is-primary" : "vl-modal-pill-btn"}
+                        data-tooltip={`打开 ${p.label} 官方浏览器登录授权`}
                         onClick={() => setActiveAuthCliId(isAuthOpen ? null : p.id)}
                       >
                         <KeyRound size={12} />
@@ -603,7 +603,7 @@ export function SettingsModelsSection({
                     <button
                       type="button"
                       className="icon-btn-sm"
-                      title={`隐藏 ${p.label}（不卸载本机 CLI，可随时恢复）`}
+                      data-tooltip={`隐藏 ${p.label}（不卸载本机 CLI，可随时恢复）`}
                       aria-label={`隐藏 ${p.label}`}
                       onClick={() => void handleHideCliProvider(p)}
                     >
@@ -665,7 +665,7 @@ export function SettingsModelsSection({
                       />
                       <button
                         type="button"
-                        className="btn-ghost btn-sm"
+                        className="vl-modal-pill-btn"
                         onClick={async () => {
                           const picked = await window.veloom.settings.pickCliExecutable();
                           if (picked) {
@@ -674,7 +674,7 @@ export function SettingsModelsSection({
                           }
                         }}
                       >
-                        <FolderOpen size={12} />
+                        <FolderOpen size={13} />
                         <span>浏览…</span>
                       </button>
                     </div>
@@ -682,7 +682,7 @@ export function SettingsModelsSection({
                       {savedOverride && (
                         <button
                           type="button"
-                          className="btn-ghost btn-sm"
+                          className="vl-modal-text-btn"
                           onClick={() => void handleSaveCliPathOverride(acpId, null)}
                         >
                           <RotateCcw size={12} />
@@ -691,7 +691,7 @@ export function SettingsModelsSection({
                       )}
                       <button
                         type="button"
-                        className="btn-ghost btn-sm"
+                        className="vl-modal-pill-btn"
                         disabled={isTestingCli}
                         onClick={() => void handleTestAcpCli(acpId, draftPath)}
                       >
@@ -735,46 +735,52 @@ export function SettingsModelsSection({
                   <ChevronRight size={14} />
                 </summary>
                 <div className="vl-engine-details">
-                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
-                      disabled={isTesting}
-                      onClick={() => void handleTestSavedApi(prof)}
-                    >
-                      {isTesting ? <Loader2 size={12} className="spin" /> : <Activity size={12} />}
-                      <span>{isTesting ? "测试中…" : "测试"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
-                      onClick={() => startEditApiProfile(prof)}
-                    >
-                      <span>配置</span>
-                    </button>
-                    <Switch.Root
-                      className="switch-root"
-                      title={prof.enabled ? `停用 ${prof.name}` : `启用 ${prof.name}`}
-                      aria-label={`启用 ${prof.name}`}
-                      checked={prof.enabled}
-                      onCheckedChange={async (checked) => {
-                        setApiProfiles(await window.veloom.providers.toggleApiProfile(prof.id, checked));
-                        await onRefreshProviders();
-                      }}
-                    >
-                      <Switch.Thumb className="switch-thumb" />
-                    </Switch.Root>
-                    <button
-                      type="button"
-                      className="icon-btn-sm"
-                      title="删除"
-                      onClick={async () => {
-                        setApiProfiles(await window.veloom.providers.deleteApiProfile(prof.id));
-                        await onRefreshProviders();
-                      }}
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                  <div className="vl-engine-details-bar">
+                    <div className="vl-engine-details-group">
+                      <button
+                        type="button"
+                        className="vl-modal-pill-btn"
+                        disabled={isTesting}
+                        onClick={() => void handleTestSavedApi(prof)}
+                      >
+                        {isTesting ? <Loader2 size={12} className="spin" /> : <Activity size={12} />}
+                        <span>{isTesting ? "测试中…" : "测试连通"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="vl-modal-pill-btn"
+                        onClick={() => startEditApiProfile(prof)}
+                      >
+                        <span>编辑配置</span>
+                      </button>
+                    </div>
+                    <div className="vl-engine-details-group">
+                      <Switch.Root
+                        className="switch-root"
+                        data-tooltip={prof.enabled ? `停用 ${prof.name}` : `启用 ${prof.name}`}
+                        aria-label={`启用 ${prof.name}`}
+                        checked={prof.enabled}
+                        onCheckedChange={async (checked) => {
+                          setApiProfiles(await window.veloom.providers.toggleApiProfile(prof.id, checked));
+                          await onRefreshProviders();
+                        }}
+                      >
+                        <Switch.Thumb className="switch-thumb" />
+                      </Switch.Root>
+                      <button
+                        type="button"
+                        className="vl-modal-text-btn is-danger"
+                        data-tooltip={`删除 ${prof.name}`}
+                        aria-label={`删除 ${prof.name}`}
+                        onClick={async () => {
+                          setApiProfiles(await window.veloom.providers.deleteApiProfile(prof.id));
+                          await onRefreshProviders();
+                        }}
+                      >
+                        <Trash2 size={13} />
+                        <span>删除</span>
+                      </button>
+                    </div>
                   </div>
                   <p className="vl-engine-path">
                     {prof.protocol} · {prof.baseUrl}
@@ -815,7 +821,7 @@ export function SettingsModelsSection({
             <span>已隐藏 {hiddenAcpProviders.length} 个本机已安装的 CLI Agent</span>
             <button
               type="button"
-              className="btn-ghost btn-sm"
+              className="vl-modal-pill-btn"
               onClick={() => {
                 setCliAddInitialTab("hidden");
                 setCliAddOpen(true);

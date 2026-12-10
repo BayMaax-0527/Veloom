@@ -105,7 +105,7 @@ export function SettingsModal({
                 type="button"
                 className="vl-settings-close"
                 aria-label="关闭设置"
-                title="关闭 (Esc)"
+                data-tooltip="关闭 (Esc)"
               >
                 <X size={16} />
               </button>

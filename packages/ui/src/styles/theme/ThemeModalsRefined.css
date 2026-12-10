@@ -188,7 +188,7 @@
   gap: 20px;
 }
 
-/* Hide duplicated page H2 inside the 60px-header Settings modal while keeping auxiliary action bars */
+/* Hide duplicated page H2 & redundant intro copy inside the 60px-header Settings modal so all 9 tabs start on one crisp baseline */
 .vl-settings-panel .vl-settings-page-head {
   margin: 0;
 }
@@ -197,7 +197,7 @@
   display: none;
 }
 
-.vl-settings-panel .vl-settings-page-head:not(:has(button)):not(:has(p)) {
+.vl-settings-panel .vl-settings-page-head:not(:has(button)) {
   display: none;
 }
 
@@ -301,7 +301,7 @@
 
 .vl-settings-panel .vl-segmented-tab,
 .vl-loom-cfg-panel .vl-segmented-tab {
-  height: 27px;
+  height: 26px;
   padding: 0 11px;
   font-size: 12.5px;
   font-weight: 400;
@@ -535,6 +535,122 @@
   font-weight: 500;
 }
 
+/* Harmonized Inputs, Textareas & Inline Modules inside Settings Modal */
+.vl-settings-panel .text-input:not(.vl-settings-select):not(textarea) {
+  height: 33px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 0.5px solid var(--vl-modal-stroke);
+  background: var(--vl-modal-control);
+  color: var(--vl-ink);
+  font-size: 12.5px;
+  box-shadow: 0 1px 2px rgba(15, 17, 21, 0.03);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.vl-settings-panel select.text-input:not(.vl-settings-select) {
+  padding-right: 30px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%237b818c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5'/%3E%3Cpath d='m7 9 5-5 5 5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  cursor: pointer;
+}
+
+.vl-settings-panel textarea.vl-settings-textarea,
+.vl-settings-panel textarea.sched-textarea {
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 0.5px solid var(--vl-modal-stroke);
+  background: var(--vl-modal-control);
+  color: var(--vl-ink);
+  font-size: 12.5px;
+  line-height: 1.55;
+  box-shadow: 0 1px 2px rgba(15, 17, 21, 0.03);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.vl-settings-panel .text-input:not(.vl-settings-select):focus,
+.vl-settings-panel textarea.vl-settings-textarea:focus,
+.vl-settings-panel textarea.sched-textarea:focus {
+  outline: none;
+  border-color: var(--vl-border-l4);
+  box-shadow: var(--vl-capsule-shadow);
+}
+
+.vl-settings-panel .vl-settings-module {
+  background: var(--vl-modal-group);
+  border-radius: 15px;
+  border: 0.5px solid var(--vl-modal-hair);
+  padding: 16px 18px;
+  gap: 12px;
+}
+
+.vl-settings-panel .vl-settings-module .vl-header-details {
+  border-bottom: 0;
+}
+
+.vl-settings-panel .vl-settings-module .vl-header-details > summary {
+  min-height: 36px;
+  padding: 8px 2px;
+  font-size: 12.5px;
+  color: var(--vl-ink-2);
+  border-radius: 8px;
+}
+
+.vl-settings-panel .pill-tag {
+  border-radius: 999px;
+  corner-shape: round;
+  padding: 1px 8px;
+  border: 0.5px solid var(--vl-modal-hair);
+  background: var(--vl-modal-control);
+  color: var(--vl-ink-2);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.vl-settings-panel .api-preset-chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-modal-control);
+  box-shadow: var(--vl-capsule-shadow);
+  color: var(--vl-ink-2);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.vl-settings-panel .api-preset-chip:hover {
+  border-color: var(--vl-border-l3);
+  background: var(--vl-modal-control);
+  box-shadow: var(--vl-capsule-shadow-hover);
+  color: var(--vl-ink);
+}
+
+.vl-settings-panel .vl-settings-module .api-key-field .vl-modal-pill-btn,
+.vl-settings-panel .vl-engine-details .api-key-field .vl-modal-pill-btn {
+  height: 33px;
+  padding: 0 13px;
+  font-size: 12.5px;
+}
+
+.vl-settings-panel .vl-settings-module .api-key-field .vl-modal-pill-btn.is-icon {
+  width: 33px;
+  height: 33px;
+  padding: 0;
+}
+
+.vl-settings-panel .vl-cli-hidden-bar {
+  margin-top: 2px;
+  margin-bottom: 0;
+  padding: 10px 16px;
+  border-radius: 13px;
+  background: var(--vl-modal-group);
+  border: 0.5px solid var(--vl-modal-hair);
+  font-size: 12.5px;
+}
+
 .vl-modal-text-btn {
   height: 27px;
   padding: 0 7px;
@@ -574,13 +690,26 @@
 }
 
 .vl-settings-panel .vl-cli-card-head {
-  padding: 12px 18px;
+  padding: 11px 18px;
   border-radius: 0;
-  min-height: 54px;
+  min-height: 52px;
 }
 
 .vl-settings-panel .vl-cli-card-head:hover {
   background: var(--vl-hover);
+}
+
+.vl-settings-panel .vl-cli-card-toggle strong,
+.vl-settings-panel .vl-engine-entry > summary strong {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--vl-ink);
+}
+
+.vl-settings-panel .vl-cli-card-actions .vl-modal-pill-btn {
+  height: 28px;
+  padding: 0 11px;
+  font-size: 12px;
 }
 
 .vl-settings-panel .vl-cred-dot {
@@ -614,12 +743,27 @@
 }
 
 .vl-settings-panel .vl-settings-disclosure > summary {
-  padding: 13px 18px;
+  min-height: 52px;
+  padding: 11px 18px;
 }
 
 .vl-settings-panel .vl-engine-details {
-  padding: 8px 18px 16px;
+  padding: 10px 18px 16px;
   border-top: 0.5px solid var(--vl-modal-hair);
+}
+
+.vl-settings-panel .vl-engine-details-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vl-settings-panel .vl-engine-details-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .vl-settings-panel .vl-settings-add-row {

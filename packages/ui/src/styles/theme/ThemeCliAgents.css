@@ -122,13 +122,13 @@
 
 /* Inline & Post-Install Browser Auth Panel */
 .vl-cli-auth-panel {
-  margin: 6px 4px 12px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 0.5px solid var(--vl-border-l3);
-  background: var(--vl-card-fill);
+  margin: 4px 16px 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 0.5px solid var(--vl-modal-hair, var(--vl-border-l3));
+  background: var(--vl-modal-control, var(--vl-card-fill));
   display: grid;
-  gap: 10px;
+  gap: 11px;
 }
 
 .vl-cli-auth-head {
@@ -232,13 +232,18 @@
   align-items: center;
 }
 
-/* Add CLI Agent Modal Dialog */
+/* Add CLI Agent Modal Dialog (Aligned with Veloom Refined V3 Modal) */
 .vl-cli-dialog-mask {
   position: fixed;
   inset: 0;
   z-index: 1120;
-  background: var(--vl-mask);
-  backdrop-filter: blur(2px);
+  background: rgba(15, 17, 21, 0.22);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+[data-theme="dark"] .vl-cli-dialog-mask {
+  background: rgba(0, 0, 0, 0.56);
 }
 
 .vl-cli-dialog-panel {
@@ -247,45 +252,47 @@
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 1130;
-  width: min(640px, calc(100vw - 36px));
+  width: min(650px, calc(100vw - 48px));
   max-height: min(640px, calc(100vh - 48px));
   display: flex;
   flex-direction: column;
-  border-radius: 14px;
-  border: 0.5px solid var(--vl-float-stroke);
-  background: var(--vl-layer-2);
+  border-radius: 22px;
+  border: 0;
+  background: var(--vl-modal-canvas);
   color: var(--vl-ink);
-  box-shadow: var(--vl-float-shadow);
+  box-shadow: var(--vl-modal-shadow);
   overflow: hidden;
   outline: none;
 }
 
 .vl-cli-dialog-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 18px 12px;
-  border-bottom: 0.5px solid var(--vl-border-l2);
+  padding: 18px 22px 14px;
+  border-bottom: 0.5px solid var(--vl-modal-hair);
 }
 
 .vl-cli-dialog-title {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
+  line-height: 22px;
   font-weight: 600;
+  letter-spacing: -0.015em;
   color: var(--vl-ink);
 }
 
 .vl-cli-dialog-sub {
   margin: 3px 0 0;
   font-size: 12px;
-  color: var(--vl-ink-2);
+  color: var(--vl-muted);
 }
 
 .vl-cli-dialog-head-right {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
@@ -293,9 +300,33 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 10px 18px;
-  border-bottom: 0.5px solid var(--vl-border-l1);
+  gap: 10px;
+  padding: 12px 22px;
+  border-bottom: 0.5px solid var(--vl-modal-hair);
+}
+
+.vl-cli-dialog-panel .vl-segmented {
+  padding: 3px;
+  gap: 2px;
+  background: var(--vl-capsule-bg);
+  border: 0.5px solid var(--vl-capsule-stroke);
+  box-shadow: var(--vl-capsule-shadow);
+  filter: none;
+}
+
+.vl-cli-dialog-panel .vl-segmented-tab {
+  height: 26px;
+  padding: 0 11px;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--vl-ink-2);
+}
+
+.vl-cli-dialog-panel .vl-segmented-tab[aria-selected="true"] {
+  background: var(--vl-capsule-thumb-bg);
+  color: var(--vl-ink);
+  font-weight: 500;
+  box-shadow: var(--vl-capsule-thumb-shadow);
 }
 
 .vl-cli-search-wrap {
@@ -308,43 +339,63 @@
 
 .vl-cli-search-wrap > svg {
   position: absolute;
-  left: 10px;
+  left: 12px;
   color: var(--vl-muted);
   pointer-events: none;
 }
 
 .vl-cli-search-wrap > input {
   width: 100%;
-  padding-left: 30px;
+  height: 33px;
+  padding: 0 12px 0 32px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-modal-control);
+  box-shadow: var(--vl-capsule-shadow);
+  font-size: 12.5px;
+  color: var(--vl-ink);
+}
+
+.vl-cli-search-wrap > input:focus {
+  outline: none;
+  border-color: var(--vl-border-l4);
+  box-shadow: var(--vl-capsule-shadow-hover);
 }
 
 .vl-cli-dialog-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px 18px 18px;
+  padding: 14px 22px 22px;
 }
 
 .vl-cli-catalog-list {
-  display: grid;
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  background: var(--vl-modal-group);
+  border-radius: 15px;
+  border: 0.5px solid var(--vl-modal-hair);
+  overflow: hidden;
 }
 
 .vl-cli-catalog-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 11px 12px;
-  border-radius: 10px;
-  border: 0.5px solid var(--vl-border-l2);
-  background: var(--vl-card-fill);
-  transition: border-color 0.14s ease, background 0.14s ease;
+  gap: 14px;
+  padding: 13px 16px;
+  border-bottom: 0.5px solid var(--vl-modal-hair);
+  background: transparent;
+  transition: background-color 0.14s ease;
+}
+
+.vl-cli-catalog-item:last-child {
+  border-bottom: 0;
 }
 
 .vl-cli-catalog-item:hover {
-  border-color: var(--vl-border-l4);
-  background: var(--vl-card-fill-hover);
+  background: var(--vl-hover);
 }
 
 .vl-cli-catalog-meta {
@@ -361,20 +412,20 @@
 
 .vl-cli-catalog-name-row strong {
   font-size: 13.5px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--vl-ink);
 }
 
 .vl-cli-catalog-vendor {
   font-size: 11.5px;
-  color: var(--vl-ink-2);
+  color: var(--vl-muted);
 }
 
 .vl-cli-catalog-desc {
   margin: 4px 0 0;
   font-size: 12px;
-  color: var(--vl-ink-2);
-  line-height: 1.45;
+  color: var(--vl-muted);
+  line-height: 1.5;
 }
 
 .vl-cli-install-view {
@@ -393,13 +444,13 @@
 }
 
 .vl-cli-install-card {
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 0.5px solid var(--vl-border-l2);
-  background: var(--vl-card-fill);
+  padding: 15px 16px;
+  border-radius: 15px;
+  border: 0.5px solid var(--vl-modal-hair);
+  background: var(--vl-modal-group);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -408,26 +459,40 @@
 }
 
 .vl-cli-method-pills {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--vl-capsule-bg);
+  border: 0.5px solid var(--vl-capsule-stroke);
+  box-shadow: var(--vl-capsule-shadow);
 }
 
 .vl-cli-method-pill {
-  padding: 5px 10px;
-  border-radius: 8px;
-  border: 0.5px solid var(--vl-border-l3);
-  background: var(--vl-surface);
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0;
+  background: transparent;
   color: var(--vl-ink-2);
   font-size: 12px;
+  font-weight: 400;
   cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+
+.vl-cli-method-pill:hover {
+  color: var(--vl-ink);
 }
 
 .vl-cli-method-pill.active {
-  border-color: var(--vl-accent-blue);
-  background: var(--vl-accent-blue-soft);
-  color: var(--vl-accent-blue);
+  background: var(--vl-capsule-thumb-bg);
+  color: var(--vl-ink);
   font-weight: 500;
+  box-shadow: var(--vl-capsule-thumb-shadow);
 }
 
 .vl-cli-cmd-preview {

@@ -78,14 +78,20 @@ function RuleTagEditor({
             }
           }}
         />
-        <button type="button" className="btn-ghost btn-sm" disabled={disabled || !draft.trim()} onClick={addRule}>
-          <Plus size={12} />
+        <button type="button" className="vl-modal-pill-btn" disabled={disabled || !draft.trim()} onClick={addRule}>
+          <Plus size={13} />
           <span>添加</span>
         </button>
         {onReset && (
-          <button type="button" className="btn-ghost btn-sm" disabled={disabled} onClick={onReset} title="恢复默认规则">
+          <button
+            type="button"
+            className="vl-modal-text-btn"
+            disabled={disabled}
+            onClick={onReset}
+            data-tooltip="恢复默认规则"
+          >
             <RotateCcw size={12} />
-            <span>默认</span>
+            <span>恢复默认</span>
           </button>
         )}
       </div>
@@ -215,10 +221,10 @@ export function SettingsSecuritySection({ onNotice }: SettingsSecuritySectionPro
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <button
                 type="button"
-                className="btn-ghost btn-sm"
+                className="vl-modal-pill-btn"
                 onClick={() => void handleClearSessionApprovals()}
               >
-                <RotateCcw size={12} />
+                <RotateCcw size={13} />
                 <span>清空授权缓存</span>
               </button>
               <Switch.Root
@@ -237,14 +243,14 @@ export function SettingsSecuritySection({ onNotice }: SettingsSecuritySectionPro
 
       <section className="vl-settings-section">
         <header>
-          <h3>Shell 命令规则（Allow / Deny）</h3>
+          <h3>Shell 命令规则</h3>
           <p>支持通配符 <code>*</code>；黑名单优先级最高，即便是串联命令（<code>&amp;&amp;</code> / <code>;</code> / <code>|</code>）也会逐段校验。</p>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
             <div className="vl-setting-label" style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <ShieldAlert size={14} />
-              <span>永久拦截黑名单（Deny）</span>
+              <span>永久拦截黑名单</span>
             </div>
             <RuleTagEditor
               items={policy?.shellDenyPatterns ?? []}
@@ -258,7 +264,7 @@ export function SettingsSecuritySection({ onNotice }: SettingsSecuritySectionPro
           </div>
 
           <div className="vl-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-            <div className="vl-setting-label">自动放行白名单（Allow）</div>
+            <div className="vl-setting-label">自动放行白名单</div>
             <RuleTagEditor
               items={policy?.shellAllowPatterns ?? []}
               placeholder="新增自动放行命令，例如：npm test* 或 pytest*"
@@ -334,11 +340,11 @@ export function SettingsSecuritySection({ onNotice }: SettingsSecuritySectionPro
               </div>
               <button
                 type="button"
-                className="btn-ghost btn-sm"
+                className="vl-modal-pill-btn"
                 disabled={!policy || saving}
                 onClick={() => void handleAddTrustedDir()}
               >
-                <FolderPlus size={12} />
+                <FolderPlus size={13} />
                 <span>添加目录</span>
               </button>
             </div>

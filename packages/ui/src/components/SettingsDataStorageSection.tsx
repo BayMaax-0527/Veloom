@@ -308,7 +308,7 @@ export function SettingsDataStorageSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">手动导出 / 恢复脱敏备份包</div>
-              <p>包含配置、项目映射、脉络知识库、定时规则与自定义技能，不含密钥。</p>
+              <p>包含配置、项目映射、脉络知识库、定时规则与技能，不含密钥。</p>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
               <button

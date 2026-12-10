@@ -347,8 +347,8 @@ export function SettingsNetworkEnvSection({
                 type="text"
                 className="text-input"
                 aria-label="环境变量名"
-                placeholder="变量名（如 UV_DEFAULT_INDEX）"
-                style={{ flex: "0 1 210px", fontFamily: "var(--mono)" }}
+                placeholder="变量名（如 PIP_INDEX_URL）"
+                style={{ flex: "0 1 224px", fontFamily: "var(--mono)" }}
                 value={newVarKey}
                 onChange={(e) => setNewVarKey(e.target.value)}
               />
