@@ -25,6 +25,7 @@ import {
   Trash2,
   Wrench,
 } from "lucide-react";
+import { ToolImagesGrid } from "./SafeMediaPreview.js";
 import type {
   TimelineBlock,
   ToolCallDiffPreview,
@@ -275,19 +276,22 @@ function EditDiffCardView({
   tool,
   projectRoot,
   onOpenLocalFile,
+  onPreviewImage,
 }: {
   tool: ToolCallItem;
   projectRoot?: string | null;
   onOpenLocalFile?: (filePath: string, line?: number) => void;
+  onPreviewImage?: (img: { src: string; alt: string }) => void;
 }) {
   const diffs = tool.diffs ?? [];
+  const toolImages = tool.images ?? [];
   const lineStats = useMemo(() => countDiffLines(diffs), [diffs]);
   const primaryPath = diffs[0]?.path || tool.locations?.[0]?.path || "";
   const isCompactDiff = lineStats.added + lineStats.removed > 0 && lineStats.added + lineStats.removed <= 12;
   const [expanded, setExpanded] = useState(isCompactDiff);
   const isRunning = tool.status === "in_progress" || tool.status === "pending";
   const isFailed = tool.status === "failed";
-  const hasDetails = Boolean(diffs.length > 0 || tool.outputPreview || tool.inputPreview);
+  const hasDetails = Boolean(diffs.length > 0 || tool.outputPreview || tool.inputPreview || toolImages.length > 0);
 
   return (
     <div className="tl-tool-row-wrap" data-status={tool.status} data-expanded={expanded ? "true" : undefined}>
@@ -330,6 +334,16 @@ function EditDiffCardView({
               {lineStats.added > 0 && <span className="tl-stat-add">+{lineStats.added}</span>}
               {lineStats.removed > 0 && <span className="tl-stat-del">-{lineStats.removed}</span>}
             </span>
+          )}
+          {toolImages.length > 0 && (
+            <button
+              type="button"
+              className="tl-tool-loc clickable"
+              title="点击展开或收起工具截图"
+              onClick={() => setExpanded((v) => !v)}
+            >
+              {toolImages.length} 张截图
+            </button>
           )}
           {isFailed && <span className="tl-tool-fail-tag">失败</span>}
           {primaryPath && onOpenLocalFile && (
@@ -380,6 +394,12 @@ function EditDiffCardView({
                 {tool.outputPreview && <pre className="tl-term-pre">{tool.outputPreview}</pre>}
               </div>
             )}
+            <ToolImagesGrid
+              images={toolImages}
+              toolTitle={tool.title}
+              projectRoot={projectRoot}
+              onPreviewImage={onPreviewImage}
+            />
           </div>
         </div>
       )}
@@ -413,6 +433,7 @@ export function ToolBlockView({
         tool={tool}
         projectRoot={projectRoot}
         onOpenLocalFile={onOpenLocalFile}
+        onPreviewImage={onPreviewImage}
       />
     );
   }
@@ -483,11 +504,26 @@ export function ToolBlockView({
             </span>
           )}
           {toolImages.length > 0 && (
-            <span className="tl-tool-loc" title="展开查看工具输出图片">
-              {toolImages.length} 张图片
-            </span>
+            <button
+              type="button"
+              className="tl-tool-loc clickable"
+              title="点击展开或收起工具中间截图"
+              onClick={() => setExpanded((v) => !v)}
+            >
+              {toolImages.length} 张截图
+            </button>
           )}
           {isRunning && <span className="tl-tool-running-dot" aria-label="执行中" />}
+          {toolImages.length > 0 && (
+            <button
+              type="button"
+              className="tl-tool-loc clickable"
+              title="点击展开或收起工具截图"
+              onClick={() => setExpanded((v) => !v)}
+            >
+              {toolImages.length} 张截图
+            </button>
+          )}
           {isFailed && <span className="tl-tool-fail-tag">失败</span>}
         </div>
       </div>
@@ -522,28 +558,12 @@ export function ToolBlockView({
                 <pre className="tl-term-pre">{tool.outputPreview}</pre>
               </div>
             )}
-            {toolImages.length > 0 && (
-              <div className="tl-term-images">
-                {toolImages.map((img, idx) => {
-                  const src = img.dataBase64
-                    ? `data:${img.mimeType || "image/png"};base64,${img.dataBase64}`
-                    : img.url || "";
-                  if (!src) return null;
-                  const alt = img.alt || `${tool.title || "工具"} 截图 ${idx + 1}`;
-                  return (
-                    <button
-                      type="button"
-                      key={`${idx}-${alt}`}
-                      className="tl-term-img-thumb"
-                      title="点击查看大图"
-                      onClick={() => onPreviewImage?.({ src, alt })}
-                    >
-                      <img src={src} alt={alt} loading="lazy" />
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <ToolImagesGrid
+              images={toolImages}
+              toolTitle={tool.title}
+              projectRoot={projectRoot}
+              onPreviewImage={onPreviewImage}
+            />
           </div>
         </div>
       )}

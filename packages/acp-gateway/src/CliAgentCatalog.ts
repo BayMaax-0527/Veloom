@@ -637,6 +637,7 @@ export function stripAnsiAndControls(raw: string): string {
 export function isSafeExternalAuthUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
+    if (parsed.username || parsed.password) return false;
     if (parsed.protocol === "https:") return true;
     if (
       parsed.protocol === "http:" &&

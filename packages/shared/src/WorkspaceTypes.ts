@@ -363,6 +363,10 @@ export type StreamEvent =
       mimeType: string;
       dataBase64?: string;
       url?: string;
+      localPath?: string;
+      relativePath?: string;
+      byteSize?: number;
+      storageScope?: import("./CoreTypes.js").ImageStorageScope;
       alt?: string;
     }
   | { type: "tool_call"; sessionId: string; tool: ToolCallItem }

@@ -13,7 +13,12 @@ import {
   type GatedLoomRecallResult,
 } from "../../../packages/context-loom/src/Index.js";
 import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
-import { applyStreamEventToBlocks, extractLegacySummaryFromBlocks } from "../../../packages/shared/src/Timeline.js";
+import {
+  applyStreamEventToBlocks,
+  extractLegacySummaryFromBlocks,
+  sanitizeBlocksForPersistence,
+} from "../../../packages/shared/src/Timeline.js";
+import { createTurnScreenshotBudget } from "./CliToolMediaStore.js";
 import type {
   MessageRecord,
   PromptAttachment,
@@ -439,7 +444,8 @@ async function executeReservedChatTurn(
       };
 
       await syncNewDraftsFromDisk(rt);
-      const summary = extractLegacySummaryFromBlocks(blocks);
+      const persistedBlocks = sanitizeBlocksForPersistence(blocks);
+      const summary = extractLegacySummaryFromBlocks(persistedBlocks);
       const wasCancelled = signal.aborted || result.stopReason === "cancelled";
       if (wasCancelled) {
         recordDirectUsage();
@@ -450,7 +456,7 @@ async function executeReservedChatTurn(
           content: summary.content || "（已手动停止生成）",
           thought: summary.thought,
           toolCalls: summary.toolCalls,
-          blocks,
+          blocks: persistedBlocks,
           providerId: sess.providerId,
         });
         if (activeLinkedPlanId) abortLinkedPlanTurn(rt, project.id, activeLinkedPlanId, "已手动停止生成");
@@ -460,10 +466,10 @@ async function executeReservedChatTurn(
       const saved = saveAssistant({
         sessionId,
         role: "assistant",
-        content: summary.content || (retry || blocks.length > 0 ? "" : "（已完成，无文本输出）"),
+        content: summary.content || (retry || persistedBlocks.length > 0 ? "" : "（已完成，无文本输出）"),
         thought: summary.thought,
         toolCalls: summary.toolCalls,
-        blocks,
+        blocks: persistedBlocks,
         providerId: sess.providerId,
       }, result.stopReason);
       recordDirectUsage();
@@ -541,14 +547,15 @@ async function executeReservedChatTurn(
         }
       }
       if (!retry && signal.aborted) {
-        const summary = extractLegacySummaryFromBlocks(blocks);
+        const persistedBlocks = sanitizeBlocksForPersistence(blocks);
+        const summary = extractLegacySummaryFromBlocks(persistedBlocks);
         const saved = rt.db.addMessage({
           sessionId,
           role: "assistant",
           content: summary.content || "（已手动停止生成）",
           thought: summary.thought,
           toolCalls: summary.toolCalls,
-          blocks,
+          blocks: persistedBlocks,
           providerId: sess.providerId,
         });
         if (activeLinkedPlanId) abortLinkedPlanTurn(rt, project.id, activeLinkedPlanId, "已手动停止生成");
@@ -573,6 +580,8 @@ async function executeReservedChatTurn(
     entry.inTurn = true;
     entry.currentBlocks = [];
     entry.turnWrittenFiles.clear();
+    entry.mediaWorkQueue = Promise.resolve();
+    entry.turnScreenshotBudget = createTurnScreenshotBudget();
     entry.lastStageKey = null;
     entry.lastTurnUsage = null;
     emitStage(rt, sessionId, entry, "waiting_response", "等待模型响应…");
@@ -620,9 +629,10 @@ async function executeReservedChatTurn(
 
     signal.throwIfAborted();
     const result = await entry.client.prompt(contentBlocks, signal);
+    await entry.mediaWorkQueue.catch(() => {});
     await syncNewDraftsFromDisk(rt);
     entry.inTurn = false;
-    const blocks = entry.currentBlocks;
+    const blocks = sanitizeBlocksForPersistence(entry.currentBlocks);
     const summary = extractLegacySummaryFromBlocks(blocks);
     const wasCancelled = signal.aborted || result.stopReason === "cancelled";
     if (wasCancelled) {
@@ -704,9 +714,12 @@ async function executeReservedChatTurn(
     }
     return { ok: true };
   } catch (error) {
-    if (entry) entry.inTurn = false;
+    if (entry) {
+      await entry.mediaWorkQueue.catch(() => {});
+      entry.inTurn = false;
+    }
     if (!retry && signal.aborted && entry) {
-      const blocks = entry.currentBlocks;
+      const blocks = sanitizeBlocksForPersistence(entry.currentBlocks);
       const summary = extractLegacySummaryFromBlocks(blocks);
       const saved = rt.db.addMessage({
         sessionId,

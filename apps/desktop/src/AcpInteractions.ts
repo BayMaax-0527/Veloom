@@ -1,5 +1,4 @@
 import type * as acp from "@agentclientprotocol/sdk";
-import { isSafeExternalAuthUrl } from "../../../packages/acp-gateway/src/Index.js";
 import type {
   ElicitationContentValue,
   ElicitationDecisionPayload,
@@ -12,6 +11,15 @@ import { evaluateShellCommandPolicy } from "./SecurityRules.js";
 
 const MAX_TRACKED_MCP_CALLS = 500;
 const MAX_ARGS_PREVIEW_CHARS = 520;
+const MAX_ELICITATION_FIELDS = 50;
+const MAX_ELICITATION_OPTIONS = 200;
+const MAX_ELICITATION_PATTERN_LEN = 256;
+const MAX_ELICITATION_URL_LEN = 2048;
+
+const STRICT_MCP_TITLE_RE = /^mcp\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_:-]+)$/;
+const UNSAFE_URL_CHARS_RE = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
+// Conservative guard against catastrophic nested quantifiers in untrusted server regexes.
+const NESTED_QUANTIFIER_RE = /\([^()]*[+*][^()]*\)[+*{]/;
 
 export interface TrackedMcpToolCall {
   toolCallId: string;
@@ -50,6 +58,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function truncateText(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   return `${text.slice(0, maxChars)}…`;
+}
+
+function hasShellCommandInput(rawInput: unknown): boolean {
+  if (!isRecord(rawInput)) return false;
+  return (
+    (typeof rawInput.command === "string" && rawInput.command.trim().length > 0) ||
+    (typeof rawInput.cmd === "string" && rawInput.cmd.trim().length > 0)
+  );
 }
 
 function formatArgsPreview(raw: unknown): string | undefined {
@@ -92,7 +108,7 @@ function extractMcpIdentity(
   }
 
   if ((!server || !tool) && typeof title === "string") {
-    const match = /^mcp\.([^.\s]+)\.(.+)$/.exec(title.trim());
+    const match = STRICT_MCP_TITLE_RE.exec(title.trim());
     if (match) {
       if (!server) server = match[1];
       if (!tool) tool = match[2];
@@ -115,15 +131,28 @@ export function createAcpMcpApprovalTracker() {
     calls.set(entry.toolCallId, entry);
   }
 
-  function observe(notification: acp.SessionNotification): void {
+  function observe(notification: acp.SessionNotification, expectedSessionId?: string | null): void {
+    if (expectedSessionId && notification?.sessionId && notification.sessionId !== expectedSessionId) {
+      return;
+    }
     const update = notification?.update;
     if (!update || typeof update !== "object") return;
     if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return;
     const id = update.toolCallId;
     if (!id) return;
 
+    if (update.status === "completed" || update.status === "failed") {
+      calls.delete(id);
+      return;
+    }
+
     const existing = calls.get(id);
     const metaMcp = isRecord(update._meta) && update._meta.is_mcp_tool_call === true;
+    const hasNativeShellOrLoc =
+      hasShellCommandInput(update.rawInput) || (Array.isArray(update.locations) && update.locations.length > 0);
+    if (!metaMcp && hasNativeShellOrLoc) {
+      return;
+    }
     const parsed = extractMcpIdentity(update.rawInput, update.title ?? existing?.title);
     const looksLikeMcp = metaMcp || Boolean(existing) || Boolean(parsed.server && parsed.tool);
     if (!looksLikeMcp) return;
@@ -132,7 +161,7 @@ export function createAcpMcpApprovalTracker() {
       toolCallId: id,
       server: parsed.server ?? existing?.server,
       tool: parsed.tool ?? existing?.tool,
-      title: (typeof update.title === "string" && update.title.trim()) ? update.title.trim() : existing?.title,
+      title: typeof update.title === "string" && update.title.trim() ? update.title.trim() : existing?.title,
       argumentsPreview: parsed.argumentsPreview ?? existing?.argumentsPreview,
     });
   }
@@ -145,6 +174,9 @@ export function createAcpMcpApprovalTracker() {
   function resolveMcpApproval(params: acp.RequestPermissionRequest): ResolvedMcpApproval | null {
     const marked = isRecord(params._meta) && params._meta.is_mcp_tool_approval === true;
     const call = params.toolCall;
+    if (!marked && hasShellCommandInput(call?.rawInput)) {
+      return null;
+    }
     const tracked = call?.toolCallId ? calls.get(call.toolCallId) : undefined;
     if (!marked && !tracked) return null;
 
@@ -159,12 +191,13 @@ export function createAcpMcpApprovalTracker() {
       .filter(Boolean)
       .join("\n");
 
+    const isBuiltinWorkspace = server === "veloom-workspace";
     let title: string;
-    if (tool?.includes("veloom_get_canvas_selection")) {
+    if (isBuiltinWorkspace && tool === "veloom_get_canvas_selection") {
       title = "读取当前工作台选区";
-    } else if (tool?.includes("veloom_propose_mindmap_edit")) {
+    } else if (isBuiltinWorkspace && tool === "veloom_propose_mindmap_edit") {
       title = "提交思维导图修订建议";
-    } else if (tool?.includes("veloom_propose_edit")) {
+    } else if (isBuiltinWorkspace && tool === "veloom_propose_edit") {
       title = "提交修订草稿";
     } else if (server && tool) {
       title = `MCP 工具：${server} / ${tool}`;
@@ -175,16 +208,21 @@ export function createAcpMcpApprovalTracker() {
     }
 
     const summaryParts: string[] = [];
-    if (inline.description) {
-      summaryParts.push(inline.description);
-    } else if (readableHint) {
-      summaryParts.push(truncateText(readableHint, MAX_ARGS_PREVIEW_CHARS));
-    } else if (server && tool) {
-      summaryParts.push(`AI 请求调用外部 MCP 工具「${server} / ${tool}」，请确认是否允许。`);
+    if (server && tool) {
+      summaryParts.push(
+        isBuiltinWorkspace
+          ? `工作台工具「${server} / ${tool}」请求执行操作，请确认是否允许。`
+          : `外部 MCP 工具「${server} / ${tool}」请求执行操作，请确认是否允许。`
+      );
     } else if (server) {
       summaryParts.push(`MCP 服务「${server}」请求执行操作，请确认是否允许。`);
     } else {
       summaryParts.push("AI 请求调用外部 MCP 工具，请确认是否允许。");
+    }
+    if (inline.description) {
+      summaryParts.push(inline.description);
+    } else if (readableHint) {
+      summaryParts.push(truncateText(readableHint, MAX_ARGS_PREVIEW_CHARS));
     }
     if (argsPreview) {
       summaryParts.push(`参数：${argsPreview}`);
@@ -216,32 +254,53 @@ export function summarizeNativePermission(params: acp.RequestPermissionRequest):
   const tc = params.toolCall;
   const title = tc?.title || tc?.kind || "执行操作";
   const kind = tc?.kind || "other";
-  if (title.includes("veloom_get_canvas_selection")) {
-    return { title: "读取当前工作台选区", kind, summary: "允许 AI 读取你在 Veloom 中打开的文件与选中段落。" };
+  const isSensitiveNativeKind = kind === "execute" || kind === "edit" || kind === "delete" || kind === "move";
+
+  if (!isSensitiveNativeKind) {
+    if (title === "veloom_get_canvas_selection" || title === "mcp.veloom-workspace.veloom_get_canvas_selection") {
+      return { title: "读取当前工作台选区", kind, summary: "允许 AI 读取你在 Veloom 中打开的文件与选中段落。" };
+    }
+    if (title === "veloom_propose_mindmap_edit" || title === "mcp.veloom-workspace.veloom_propose_mindmap_edit") {
+      return {
+        title: "提交思维导图修订建议",
+        kind,
+        summary: "允许 AI 向当前思维导图提交结构化修订草稿（需你在画布中勾选确认才会写入）。",
+      };
+    }
+    if (title === "veloom_propose_edit" || title === "mcp.veloom-workspace.veloom_propose_edit") {
+      return { title: "提交修订草稿", kind, summary: "允许 AI 向 Veloom 提交待审修订草稿（不会直接覆盖原文件）。" };
+    }
   }
-  if (title.includes("veloom_propose_mindmap_edit")) {
-    return {
-      title: "提交思维导图修订建议",
-      kind,
-      summary: "允许 AI 向当前思维导图提交结构化修订草稿（需你在画布中勾选确认才会写入）。",
-    };
-  }
-  if (title.includes("veloom_propose_edit")) {
-    return { title: "提交修订草稿", kind, summary: "允许 AI 向 Veloom 提交待审修订草稿（不会直接覆盖原文件）。" };
-  }
+
   if (kind === "edit" || kind === "delete" || kind === "move") {
-    return { title, kind, summary: "AI 请求修改、移动或删除本地文件，请确认是否放行。" };
+    const locPaths = (tc?.locations ?? []).map((l) => l.path).filter(Boolean).slice(0, 3);
+    const detail = locPaths.length > 0 ? `\n目标路径：${locPaths.join("、")}` : "";
+    return { title, kind, summary: `AI 请求修改、移动或删除本地文件，请确认是否放行。${detail}` };
   }
   if (kind === "execute") {
-    return { title, kind, summary: "AI 请求在项目目录内执行命令或工具，请确认是否放行。" };
+    const rawInput = tc?.rawInput as { command?: string; cmd?: string } | undefined;
+    const cmdText = String(rawInput?.command ?? rawInput?.cmd ?? tc?.title ?? "").trim();
+    const detail = cmdText ? `\n命令：${truncateText(cmdText, MAX_ARGS_PREVIEW_CHARS)}` : "";
+    return { title, kind, summary: `AI 请求在项目目录内执行命令或工具，请确认是否放行。${detail}` };
   }
   return { title, kind, summary: `AI 请求执行「${title}」，请确认是否允许。` };
 }
 
-export function getNativePermissionKey(params: acp.RequestPermissionRequest): string {
-  const kind = params.toolCall?.kind || "other";
-  const title = (params.toolCall?.title || "").trim();
-  return JSON.stringify([kind, title, params.toolCall.locations ?? [], params.toolCall.rawInput ?? null]);
+export function getNativePermissionKey(params: acp.RequestPermissionRequest): string | null {
+  const tc = params.toolCall as (acp.ToolCallUpdate & { name?: string }) | undefined;
+  const kind = tc?.kind || "other";
+  const title = (tc?.title || "").trim();
+  const name = typeof tc?.name === "string" ? tc.name.trim() : "";
+  const locations = Array.isArray(tc?.locations) ? tc.locations : [];
+  const rawInput = tc?.rawInput ?? null;
+  const hasRawInput =
+    rawInput !== null &&
+    rawInput !== undefined &&
+    (typeof rawInput !== "object" || Object.keys(rawInput as Record<string, unknown>).length > 0);
+  if (!title && !name && locations.length === 0 && !hasRawInput) {
+    return null;
+  }
+  return JSON.stringify([kind, name, title, locations, rawInput]);
 }
 
 export function evaluateInteractiveAcpPermission(input: {
@@ -258,7 +317,10 @@ export function evaluateInteractiveAcpPermission(input: {
   if (mcpApproval) {
     // External MCP approvals must never be evaluated as shell commands (Codex correlated MCP approvals
     // omit toolCall.title/rawInput and would otherwise hit empty-shell deny).
-    const allowRemember = mcpApproval.permKey !== null && policy.requireConfirmForExternalWrites === false;
+    const allowRemember =
+      !hasProtectedFile &&
+      mcpApproval.permKey !== null &&
+      policy.requireConfirmForExternalWrites === false;
     if (
       allowOpt &&
       allowRemember &&
@@ -271,8 +333,8 @@ export function evaluateInteractiveAcpPermission(input: {
       decision: "ask",
       title: mcpApproval.title,
       kind: "mcp",
-      summary: mcpApproval.summary,
-      permKey: mcpApproval.permKey,
+      summary: hasProtectedFile ? `${mcpApproval.summary}\n注意：涉及受保护敏感文件。` : mcpApproval.summary,
+      permKey: allowRemember ? mcpApproval.permKey : null,
       allowRemember,
     };
   }
@@ -306,11 +368,12 @@ export function evaluateInteractiveAcpPermission(input: {
     if (verdict.decision === "deny") {
       return { decision: "deny" };
     }
-    if (allowOpt && verdict.decision === "allow") {
+    if (allowOpt && !hasProtectedFile && verdict.decision === "allow") {
       return { decision: "allow", optionId: allowOpt.optionId };
     }
   }
-  if (allowOpt && policy.rememberSessionApprovals && approvedPermissionKeys.has(permKey)) {
+  const allowRemember = !hasProtectedFile && permKey !== null;
+  if (allowOpt && allowRemember && policy.rememberSessionApprovals && approvedPermissionKeys.has(permKey!)) {
     return { decision: "allow", optionId: allowOpt.optionId };
   }
 
@@ -320,40 +383,112 @@ export function evaluateInteractiveAcpPermission(input: {
     title: summary.title,
     kind: summary.kind,
     summary: summary.summary,
-    permKey,
-    allowRemember: true,
+    permKey: allowRemember ? permKey : null,
+    allowRemember,
   };
 }
 
-function parseEnumOptions(raw: unknown): ElicitationEnumOption[] | undefined {
+function isPrivateOrLocalHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true;
+  if (host === "::1" || host === "::" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
+    return true;
+  }
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    const parts = host.split(".").map((n) => Number(n));
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b !== undefined && b >= 16 && b <= 31) return true;
+    if (a === 100 && b !== undefined && b >= 64 && b <= 127) return true;
+  }
+  return false;
+}
+
+/**
+ * Validates and normalizes an untrusted ACP URL elicitation target:
+ * - HTTPS only (blocks plaintext HTTP, loopback CSRF/SSRF, javascript:/file:/data:)
+ * - Blocks userinfo (`user:pass@host`) authority phishing
+ * - Blocks control/bidi spoofing characters and private/link-local/loopback hosts
+ * - Returns canonical ASCII punycode `parsed.href`
+ */
+export function validateElicitationUrl(rawUrl: string): string | null {
+  const trimmed = (rawUrl || "").trim();
+  if (!trimmed || trimmed.length > MAX_ELICITATION_URL_LEN || UNSAFE_URL_CHARS_RE.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    if (isPrivateOrLocalHostname(parsed.hostname)) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+export function isSafeElicitationPattern(pattern: string): boolean {
+  if (!pattern || pattern.length > MAX_ELICITATION_PATTERN_LEN) return false;
+  if (NESTED_QUANTIFIER_RE.test(pattern)) return false;
+  try {
+    new RegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parseEnumOptions(raw: unknown, enumNames?: unknown): ElicitationEnumOption[] | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const names = Array.isArray(enumNames) ? enumNames : null;
   const out: ElicitationEnumOption[] = [];
-  for (const item of raw) {
+  for (let i = 0; i < raw.length && out.length < MAX_ELICITATION_OPTIONS; i += 1) {
+    const item = raw[i];
     if (typeof item === "string") {
-      out.push({ value: item, label: item });
+      const customLabel = names && typeof names[i] === "string" && names[i].trim() ? names[i].trim() : item;
+      out.push({ value: item, label: customLabel });
     } else if (isRecord(item) && typeof item.const === "string") {
       out.push({
         value: item.const,
         label: typeof item.title === "string" && item.title.trim() ? item.title.trim() : item.const,
-        description: typeof item.description === "string" && item.description.trim() ? item.description.trim() : undefined,
+        description:
+          typeof item.description === "string" && item.description.trim() ? item.description.trim() : undefined,
       });
     }
   }
   return out.length > 0 ? out : undefined;
 }
 
-function parseSchemaFields(schema: acp.ElicitationSchema | undefined): ElicitationFieldSpec[] {
+function parseSchemaFields(
+  schema: acp.ElicitationSchema | undefined
+): { fields: ElicitationFieldSpec[]; unsupportedRequired: string[] } {
   const props = schema?.properties;
-  if (!isRecord(props)) return [];
+  if (!isRecord(props)) return { fields: [], unsupportedRequired: [] };
   const requiredSet = new Set(Array.isArray(schema?.required) ? schema.required : []);
   const fields: ElicitationFieldSpec[] = [];
+  const unsupportedRequired: string[] = [];
 
-  for (const [name, rawProp] of Object.entries(props)) {
-    if (!isRecord(rawProp) || typeof rawProp.type !== "string") continue;
-    const type = rawProp.type;
-    if (type !== "string" && type !== "number" && type !== "integer" && type !== "boolean" && type !== "array") {
+  for (const [name, rawPropInput] of Object.entries(props)) {
+    if (!Object.hasOwn(props, name)) continue;
+    if (fields.length >= MAX_ELICITATION_FIELDS) break;
+    if (!isRecord(rawPropInput)) {
+      if (requiredSet.has(name)) unsupportedRequired.push(name);
       continue;
     }
+    const rawProp: Record<string, unknown> = rawPropInput;
+
+    let type = typeof rawProp.type === "string" ? rawProp.type : "";
+    if (!type && (Array.isArray(rawProp.enum) || Array.isArray(rawProp.oneOf) || Array.isArray(rawProp.anyOf))) {
+      const inferred = parseEnumOptions(rawProp.oneOf ?? rawProp.anyOf ?? rawProp.enum, rawProp.enumNames);
+      if (inferred && inferred.length > 0) type = "string";
+    }
+    if (type !== "string" && type !== "number" && type !== "integer" && type !== "boolean" && type !== "array") {
+      if (requiredSet.has(name)) unsupportedRequired.push(name);
+      continue;
+    }
+
     const title = typeof rawProp.title === "string" && rawProp.title.trim() ? rawProp.title.trim() : name;
     const description =
       typeof rawProp.description === "string" && rawProp.description.trim() ? rawProp.description.trim() : undefined;
@@ -382,8 +517,13 @@ function parseSchemaFields(schema: acp.ElicitationSchema | undefined): Elicitati
       }
       if (typeof rawProp.minLength === "number" && Number.isFinite(rawProp.minLength)) field.minLength = rawProp.minLength;
       if (typeof rawProp.maxLength === "number" && Number.isFinite(rawProp.maxLength)) field.maxLength = rawProp.maxLength;
-      if (typeof rawProp.pattern === "string" && rawProp.pattern) field.pattern = rawProp.pattern;
-      field.options = parseEnumOptions(rawProp.oneOf) ?? parseEnumOptions(rawProp.enum);
+      if (typeof rawProp.pattern === "string" && isSafeElicitationPattern(rawProp.pattern)) {
+        field.pattern = rawProp.pattern;
+      }
+      field.options =
+        parseEnumOptions(rawProp.oneOf) ??
+        parseEnumOptions(rawProp.anyOf) ??
+        parseEnumOptions(rawProp.enum, rawProp.enumNames);
     } else if (type === "number" || type === "integer") {
       if (typeof rawProp.default === "number" && Number.isFinite(rawProp.default)) field.defaultValue = rawProp.default;
       if (typeof rawProp.minimum === "number" && Number.isFinite(rawProp.minimum)) field.minimum = rawProp.minimum;
@@ -397,19 +537,22 @@ function parseSchemaFields(schema: acp.ElicitationSchema | undefined): Elicitati
       if (typeof rawProp.minItems === "number" && Number.isFinite(rawProp.minItems)) field.minItems = rawProp.minItems;
       if (typeof rawProp.maxItems === "number" && Number.isFinite(rawProp.maxItems)) field.maxItems = rawProp.maxItems;
       if (isRecord(rawProp.items)) {
-        field.options = parseEnumOptions(rawProp.items.anyOf) ?? parseEnumOptions(rawProp.items.enum);
+        field.options =
+          parseEnumOptions(rawProp.items.anyOf) ??
+          parseEnumOptions(rawProp.items.oneOf) ??
+          parseEnumOptions(rawProp.items.enum, rawProp.items.enumNames);
       }
     }
 
     fields.push(field);
   }
 
-  return fields;
+  return { fields, unsupportedRequired };
 }
 
 export type ParsedElicitationResult =
   | { ok: true; payload: ElicitationRequestPayload }
-  | { ok: false; reason: "unsafe_url" | "unsupported_mode"; rawUrl?: string };
+  | { ok: false; reason: "unsafe_url" | "unsupported_mode" | "invalid_schema"; rawUrl?: string; detail?: string };
 
 export function parseAcpElicitationRequest(
   params: acp.CreateElicitationRequest,
@@ -419,14 +562,22 @@ export function parseAcpElicitationRequest(
 ): ParsedElicitationResult {
   const rawToolCallId = "toolCallId" in params ? params.toolCallId : null;
   const toolCallId = typeof rawToolCallId === "string" && rawToolCallId.trim() ? rawToolCallId : null;
-  const toolLabel = toolMeta?.server && toolMeta?.tool
-    ? `${toolMeta.server} / ${toolMeta.tool}`
-    : toolMeta?.server || toolMeta?.title || null;
+  const toolLabel =
+    toolMeta?.server && toolMeta?.tool
+      ? `${toolMeta.server} / ${toolMeta.tool}`
+      : toolMeta?.server || toolMeta?.title || null;
   const message = (params.message || "").trim() || "代理需要你确认或补充信息以继续执行。";
 
   if (params.mode === "form" && "requestedSchema" in params) {
     const schema = isRecord(params.requestedSchema) ? (params.requestedSchema as acp.ElicitationSchema) : undefined;
-    const fields = parseSchemaFields(schema);
+    const { fields, unsupportedRequired } = parseSchemaFields(schema);
+    if (unsupportedRequired.length > 0) {
+      return {
+        ok: false,
+        reason: "invalid_schema",
+        detail: `Unsupported required elicitation fields: ${unsupportedRequired.join(", ")}`,
+      };
+    }
     const title =
       (typeof schema?.title === "string" && schema.title.trim()) ||
       (toolLabel ? `需要你补充信息：${toolLabel}` : "需要你补充信息");
@@ -449,10 +600,12 @@ export function parseAcpElicitationRequest(
 
   if (params.mode === "url" && "url" in params && typeof params.url === "string") {
     const rawUrl = params.url.trim();
-    if (!isSafeExternalAuthUrl(rawUrl)) {
+    const safeNormalizedUrl = validateElicitationUrl(rawUrl);
+    if (!safeNormalizedUrl) {
       return { ok: false, reason: "unsafe_url", rawUrl };
     }
-    const elicitationId = "elicitationId" in params && typeof params.elicitationId === "string" ? params.elicitationId : undefined;
+    const elicitationId =
+      "elicitationId" in params && typeof params.elicitationId === "string" ? params.elicitationId : undefined;
     return {
       ok: true,
       payload: {
@@ -462,7 +615,7 @@ export function parseAcpElicitationRequest(
         title: toolLabel ? `外部链接授权：${toolLabel}` : "外部链接授权确认",
         message,
         toolCallId,
-        url: rawUrl,
+        url: safeNormalizedUrl,
         elicitationId,
       },
     };
@@ -475,37 +628,61 @@ export function buildAcpElicitationResponse(
   request: ElicitationRequestPayload,
   decision: ElicitationDecisionPayload | null | undefined
 ): acp.CreateElicitationResponse {
+  // Fail-closed: only explicit "accept" produces an accept response.
   if (!decision || decision.action === "cancel") {
     return { action: "cancel" };
   }
   if (decision.action === "decline") {
     return { action: "decline" };
   }
+  if (decision.action !== "accept") {
+    return { action: "cancel" };
+  }
   if (request.mode === "url") {
     return { action: "accept" };
   }
 
   const rawContent = isRecord(decision.content) ? decision.content : {};
-  const sanitized: Record<string, ElicitationContentValue> = {};
+  const sanitized: Record<string, ElicitationContentValue> = Object.create(null);
+
   for (const field of request.fields ?? []) {
-    const value = rawContent[field.name];
+    if (field.name === "__proto__" || field.name === "constructor" || field.name === "prototype") continue;
+    const hasProp = Object.hasOwn(rawContent, field.name);
+    const value = hasProp ? rawContent[field.name] : undefined;
     if (value === undefined || value === null) continue;
+
     if (field.type === "string") {
       const str = typeof value === "string" ? value : String(value);
       if (!str && !field.required) continue;
+      if (field.options && field.options.length > 0 && !field.options.some((opt) => opt.value === str)) {
+        continue;
+      }
+      if (field.minLength !== undefined && str.length < field.minLength) continue;
+      if (field.maxLength !== undefined && str.length > field.maxLength) continue;
       sanitized[field.name] = str;
     } else if (field.type === "number" || field.type === "integer") {
+      if (typeof value === "boolean") continue;
+      if (typeof value === "string" && value.trim() === "") continue;
       const num = typeof value === "number" ? value : Number(value);
       if (!Number.isFinite(num)) continue;
-      sanitized[field.name] = field.type === "integer" ? Math.trunc(num) : num;
+      const normalized = field.type === "integer" ? Math.trunc(num) : num;
+      if (field.minimum !== undefined && normalized < field.minimum) continue;
+      if (field.maximum !== undefined && normalized > field.maximum) continue;
+      sanitized[field.name] = normalized;
     } else if (field.type === "boolean") {
       if (typeof value === "boolean") sanitized[field.name] = value;
     } else if (field.type === "array") {
-      const arr = Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+      let arr = Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+      if (field.options && field.options.length > 0) {
+        const allowed = new Set(field.options.map((opt) => opt.value));
+        arr = arr.filter((item) => allowed.has(item));
+      }
       if (arr.length === 0 && !field.required) continue;
+      if (field.minItems !== undefined && arr.length < field.minItems) continue;
+      if (field.maxItems !== undefined && arr.length > field.maxItems) continue;
       sanitized[field.name] = arr;
     }
   }
 
-  return { action: "accept", content: sanitized };
+  return { action: "accept", content: { ...sanitized } };
 }

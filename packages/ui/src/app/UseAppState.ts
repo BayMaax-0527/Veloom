@@ -229,13 +229,21 @@ export function useAppState() {
   const isStreaming = activeLiveTurn !== null;
   const streamingSessionId = useMemo(() => Object.keys(stream.liveTurns)[0] ?? null, [stream.liveTurns]);
   const pendingPermission = activeSessionId ? stream.pendingPermissionsBySession[activeSessionId]?.[0] ?? null : null;
-  const pendingElicitation = activeSessionId ? stream.pendingElicitationsBySession[activeSessionId]?.[0] ?? null : null;
+  const pendingElicitationQueue = activeSessionId ? stream.pendingElicitationsBySession[activeSessionId] ?? [] : [];
+  const pendingElicitation = pendingElicitationQueue[0] ?? null;
+  const pendingElicitationCount = pendingElicitationQueue.length;
   const activeUsage = activeSessionId ? stream.sessionUsages[activeSessionId] ?? null : null;
 
   const handleElicitationDecision = useCallback(
-    async (decision: ElicitationDecisionPayload) => {
-      if (!pendingElicitation) return;
-      const { requestId, sessionId } = pendingElicitation;
+    async (requestId: string, decision: ElicitationDecisionPayload) => {
+      const target =
+        pendingElicitationQueue.find((item) => item.requestId === requestId) ?? pendingElicitation;
+      if (!target || target.requestId !== requestId) return;
+      const { sessionId } = target;
+      const res = await window.veloom.chat.respondElicitation(requestId, decision, sessionId);
+      if (!res?.ok) {
+        throw new Error("提交响应失败，请重试");
+      }
       stream.setPendingElicitationsBySession((prev) => {
         const queue = prev[sessionId];
         if (!queue) return prev;
@@ -245,9 +253,8 @@ export function useAppState() {
         else next[sessionId] = remaining;
         return next;
       });
-      await window.veloom.chat.respondElicitation(requestId, decision);
     },
-    [pendingElicitation, stream.setPendingElicitationsBySession]
+    [pendingElicitation, pendingElicitationQueue, stream.setPendingElicitationsBySession]
   );
 
   const nav = useAppNavigation({
@@ -656,6 +663,7 @@ export function useAppState() {
     streamingSessionId,
     pendingPermission,
     pendingElicitation,
+    pendingElicitationCount,
     handleElicitationDecision,
     activeUsage,
     input,

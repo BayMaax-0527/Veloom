@@ -78,9 +78,11 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:files:listProjectFiles", projectRoot, Boolean(includeHidden)),
     readText: (filePath: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:readText", filePath, projectRoot),
-    readImageDataUrl: (filePath: string, projectRoot: string) =>
-      ipcRenderer.invoke("veloom:files:readImageDataUrl", filePath, projectRoot),
+    readImageDataUrl: (filePath: string, projectRoot?: string | null) =>
+      ipcRenderer.invoke("veloom:files:readImageDataUrl", filePath, projectRoot ?? null),
     saveImageAsset: (params) => ipcRenderer.invoke("veloom:files:saveImageAsset", params),
+    promoteToolScreenshotToProject: (params) =>
+      ipcRenderer.invoke("veloom:files:promoteToolScreenshotToProject", params),
     writeText: (filePath: string, projectRoot: string, content: string, expectedRevision: string) =>
       ipcRenderer.invoke("veloom:files:writeText", filePath, projectRoot, content, expectedRevision),
     createText: (filePath: string, projectRoot: string, content: string) =>
@@ -275,8 +277,8 @@ const api: VeloomApi = {
     cancel: (sessionId: string) => ipcRenderer.invoke("veloom:chat:cancel", sessionId),
     respondPermission: (requestId: string, optionId: string | null) =>
       ipcRenderer.invoke("veloom:chat:respondPermission", requestId, optionId),
-    respondElicitation: (requestId, decision) =>
-      ipcRenderer.invoke("veloom:chat:respondElicitation", requestId, decision),
+    respondElicitation: (requestId, decision, sessionId) =>
+      ipcRenderer.invoke("veloom:chat:respondElicitation", requestId, decision, sessionId),
     onEvent: (listener: (event: StreamEvent) => void) => {
       const wrapped = (_event: Electron.IpcRendererEvent, payload: StreamEvent) => listener(payload);
       ipcRenderer.on("veloom:event", wrapped);

@@ -41,6 +41,7 @@ import { validateCliProbeRequest, validateElectronFetchUrl } from "./SecurityRul
 import { CliAgentAuthManager } from "./CliAgentAuth.js";
 import { CliAgentInstaller } from "./CliAgentInstaller.js";
 import { invalidateProviderLaunchCache } from "./AcpProviderLaunchRegistry.js";
+import type { TurnScreenshotBudget } from "./CliToolMediaStore.js";
 import { ProviderConfigCache } from "./ProviderConfigCache.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
 import type { PluginAuthWindowManager } from "./PluginAuthWindow.js";
@@ -51,6 +52,7 @@ import type { SpeechService } from "./SpeechService.js";
 export interface LiveSessionEntry {
   mcpHeaderKey: string;
   launchFingerprint: string;
+  effectiveLaunchSignature: string;
   loomReferenceEnabled: boolean;
   providerId: ProviderId;
   providerLabel: string;
@@ -66,6 +68,8 @@ export interface LiveSessionEntry {
   closeOfficeApproval?: () => Promise<void>;
   currentBlocks: TimelineBlock[];
   turnWrittenFiles: Set<string>;
+  mediaWorkQueue: Promise<void>;
+  turnScreenshotBudget: TurnScreenshotBudget;
   lastStageKey: string | null;
   lastTurnUsage: UsageInfo | null;
 }
@@ -782,6 +786,7 @@ export async function getLoomPluginState(
 
 export async function closeLiveSession(rt: MainRuntime, sessionId: string): Promise<void> {
   const existing = rt.liveSessions.get(sessionId);
+  clearTurnPermissions(rt, sessionId);
   if (!existing) return;
   rt.liveSessions.delete(sessionId);
   await Promise.all([existing.client.close(), existing.closeOfficeApproval?.()]);

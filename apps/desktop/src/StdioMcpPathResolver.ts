@@ -2,12 +2,33 @@ import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
-import { resolveExecutable } from "../../../packages/acp-gateway/src/Index.js";
+import { resolveExecutable, stripAnsiAndControls } from "../../../packages/acp-gateway/src/Index.js";
 
-export const SENSITIVE_ENV_KEY_RE = /(?:token|secret|key|pass|pwd|auth|cookie|credential|private)/i;
+export const SENSITIVE_ENV_KEY_RE =
+  /(?:^|_)(?:token|secret|api_?key|access_?key|private_?key|pass(?:word|phrase)?|pwd|auth|cookie|credential)(?:$|_)/i;
 export const DEFAULT_SYSTEM_BIN_DIRS = new Set(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
 
-const PLUGIN_ROOT_PLACEHOLDER_RE = /\$\{(?:CLAUDE_PLUGIN_ROOT|PLUGIN_ROOT|EXTENSION_PATH|extensionPath)\}/g;
+const SAFE_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const RESERVED_HOME_DOTDIR_IDS = new Set([
+  "config",
+  "local",
+  "cache",
+  "ssh",
+  "aws",
+  "gnupg",
+  "npm",
+  "git",
+  "kube",
+  "docker",
+  "profile",
+  "bashrc",
+  "zshrc",
+  "Trash",
+]);
+
+const NATIVE_PLUGIN_PLACEHOLDER_RE = /\$\{(?:CLAUDE_PLUGIN_ROOT|EXTENSION_PATH|extensionPath)\}/g;
+const GENERIC_PLUGIN_PLACEHOLDER_RE = /\$\{PLUGIN_ROOT\}/g;
+const ANY_PLUGIN_PLACEHOLDER_RE = /\$\{(?:CLAUDE_PLUGIN_ROOT|PLUGIN_ROOT|EXTENSION_PATH|extensionPath)\}/g;
 const MAX_FINGERPRINT_ENTRIES_PER_DIR = 128;
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -15,7 +36,11 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function isSafeSegment(segment: string): boolean {
-  return Boolean(segment) && segment !== "." && segment !== ".." && !segment.includes("/") && !segment.includes("\\");
+  return SAFE_SEGMENT_RE.test(segment) && segment !== "." && segment !== "..";
+}
+
+export function isSafeProviderDotDirId(providerId: string): boolean {
+  return isSafeSegment(providerId) && !RESERVED_HOME_DOTDIR_IDS.has(providerId.toLowerCase());
 }
 
 export function isContainedInside(root: string, target: string): boolean {
@@ -29,13 +54,30 @@ export function hasSensitiveEnvKeys(env: Record<string, string> | null | undefin
 }
 
 export async function isExecutableFile(targetPath: string): Promise<boolean> {
-  try {
-    await access(targetPath, constants.X_OK);
-    const info = await stat(targetPath);
-    return info.isFile();
-  } catch {
-    return false;
+  const candidates = [targetPath];
+  if (process.platform === "win32" && !/\.[A-Za-z0-9]{1,8}$/.test(targetPath)) {
+    const pathext = (process.env.PATHEXT || ".EXE;.CMD;.BAT;.COM")
+      .split(";")
+      .map((ext) => ext.trim())
+      .filter(Boolean);
+    for (const ext of pathext) {
+      candidates.push(`${targetPath}${ext}`);
+      candidates.push(`${targetPath}${ext.toLowerCase()}`);
+    }
   }
+  for (const candidate of candidates) {
+    try {
+      const info = await stat(candidate);
+      if (!info.isFile()) continue;
+      if (process.platform !== "win32") {
+        await access(candidate, constants.X_OK);
+      }
+      return true;
+    } catch {
+      // continue
+    }
+  }
+  return false;
 }
 
 export async function isExistingFile(targetPath: string): Promise<boolean> {
@@ -56,7 +98,7 @@ export async function isExistingDir(targetPath: string): Promise<boolean> {
   }
 }
 
-async function isRealPathContainedInside(root: string, target: string): Promise<boolean> {
+export async function isRealPathContainedInside(root: string, target: string): Promise<boolean> {
   if (!isContainedInside(root, target)) return false;
   const [realRoot, realTarget] = await Promise.all([
     realpath(root).catch(() => null),
@@ -66,33 +108,65 @@ async function isRealPathContainedInside(root: string, target: string): Promise<
   return isContainedInside(realRoot, realTarget);
 }
 
+export function extractJsonArrayFromCliOutput<T>(rawStdout: string): T[] | null {
+  const clean = stripAnsiAndControls(String(rawStdout ?? "")).trim();
+  if (!clean) return null;
+  if (clean.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(clean);
+      return Array.isArray(parsed) ? (parsed as T[]) : null;
+    } catch {
+      // fall through to line/bracket scan
+    }
+  }
+  for (let idx = clean.indexOf("["); idx >= 0; idx = clean.indexOf("[", idx + 1)) {
+    const slice = clean.slice(idx);
+    try {
+      const parsed = JSON.parse(slice);
+      if (Array.isArray(parsed)) return parsed as T[];
+    } catch {
+      // ignore non-JSON bracket like [WARN]
+    }
+  }
+  return null;
+}
+
 export function appendUniquePathDirs(
   baseEnv: Record<string, string | undefined>,
   dirs: ReadonlyArray<string>
 ): Record<string, string | undefined> {
   const cleanDirs = dirs.map((d) => d.trim()).filter((d) => Boolean(d) && isAbsolute(d));
   if (cleanDirs.length === 0) return baseEnv;
-  const existingPath = baseEnv.PATH ?? process.env.PATH ?? "";
+  const pathKey =
+    process.platform === "win32"
+      ? Object.keys(baseEnv).find((k) => k.toLowerCase() === "path") ?? "Path"
+      : "PATH";
+  const existingPath = baseEnv[pathKey] ?? baseEnv.PATH ?? process.env.PATH ?? "";
   const existingParts = existingPath.split(delimiter).filter(Boolean);
-  const seen = new Set(existingParts);
+  const seen = new Set(existingParts.map((p) => (process.platform === "win32" ? p.toLowerCase() : p)));
   const toAdd: string[] = [];
   for (const dir of cleanDirs) {
     const normalized = resolve(dir);
-    if (!seen.has(normalized)) {
-      seen.add(normalized);
+    const key = process.platform === "win32" ? normalized.toLowerCase() : normalized;
+    if (!seen.has(key)) {
+      seen.add(key);
       toAdd.push(normalized);
     }
   }
   if (toAdd.length === 0) return baseEnv;
-  return {
+  const next: Record<string, string | undefined> = {
     ...baseEnv,
-    PATH: [...existingParts, ...toAdd].join(delimiter),
+    [pathKey]: [...existingParts, ...toAdd].join(delimiter),
   };
+  if (pathKey !== "PATH") {
+    delete next.PATH;
+  }
+  return next;
 }
 
 /**
- * Normalizes a native plugin / MCP server name into a canonical service key so
- * official provider tools (e.g. `computer-use`, `chrome-devtools-plugin`, `gmail`)
+ * Normalizes an MCP server / plugin name into a canonical service key so
+ * official provider MCP servers (e.g. `computer-use`, `chrome-devtools-plugin`, `gmail`)
  * cleanly match generic Veloom MCP fallbacks (`computer-use-mcp`, `chrome-devtools-mcp`, `gmail-mcp`).
  */
 export function normalizeMcpCanonicalKey(raw: string): string {
@@ -107,13 +181,12 @@ export function normalizeMcpCanonicalKey(raw: string): string {
   const stripOnce = (value: string): string => {
     const withoutPrefix = value.replace(/^(?:mcp|official)-/, "");
     const step1 = withoutPrefix || value;
-    const withoutSuffix = step1.replace(/-(?:mcp-server|mcp|server|plugin|extension|connector|cli|tool)$/, "");
+    const withoutSuffix = step1.replace(/-(?:mcp-server|mcp|server|plugin|extension|connector)$/, "");
     return withoutSuffix || step1;
   };
-  let next = stripOnce(base);
-  const second = stripOnce(next);
-  if (second) next = second;
-  return next || base;
+  const first = stripOnce(base);
+  const second = stripOnce(first);
+  return second || first || base;
 }
 
 export function collectOfficialKeysFromNames(
@@ -181,14 +254,36 @@ export function mergeInteractiveMcpServersWithOfficialPrecedence(params: {
   return out;
 }
 
-export function expandPluginPlaceholders(value: string, pluginRoot: string): { text: string; expanded: boolean } {
+export function expandPluginPlaceholders(
+  value: string,
+  pluginRoot: string
+): { text: string; expanded: boolean; nativeOnly: boolean } {
   const resolvedRoot = resolve(pluginRoot);
-  let expanded = false;
-  const text = value.replace(PLUGIN_ROOT_PLACEHOLDER_RE, () => {
-    expanded = true;
+  let expandedNative = false;
+  let expandedGeneric = false;
+  let text = value.replace(NATIVE_PLUGIN_PLACEHOLDER_RE, () => {
+    expandedNative = true;
     return resolvedRoot;
   });
-  return { text, expanded };
+  text = text.replace(GENERIC_PLUGIN_PLACEHOLDER_RE, () => {
+    expandedGeneric = true;
+    return resolvedRoot;
+  });
+  return {
+    text,
+    expanded: expandedNative || expandedGeneric,
+    nativeOnly: expandedNative && !expandedGeneric,
+  };
+}
+
+function isRelativePathLike(value: string): boolean {
+  return (
+    value.startsWith("./") ||
+    value.startsWith("../") ||
+    value.startsWith(".\\") ||
+    value.startsWith("..\\") ||
+    (!isAbsolute(value) && (value.includes("/") || value.includes("\\")) && !value.includes("://") && !value.startsWith("-"))
+  );
 }
 
 export interface StdioCommandResolution {
@@ -206,39 +301,62 @@ export async function resolveStdioCommandFromRoots(params: {
   rawCwd?: string | null;
   candidateRoots: ReadonlyArray<string>;
   pluginRoot?: string;
+  hostSupportsPlaceholders?: boolean;
   env?: Record<string, string | undefined>;
   extraSearchDirs?: string[];
-  pinBareCommands?: boolean;
 }): Promise<StdioCommandResolution> {
-  const { rawCommand, rawArgs = [], rawCwd, candidateRoots, pluginRoot, env, extraSearchDirs, pinBareCommands } = params;
+  const {
+    rawCommand,
+    rawArgs = [],
+    rawCwd,
+    candidateRoots,
+    pluginRoot,
+    hostSupportsPlaceholders = false,
+    env,
+    extraSearchDirs,
+  } = params;
   const trimmedCmd = rawCommand.trim();
   if (!trimmedCmd) return { healthy: false, repaired: false };
 
   let cmd = trimmedCmd;
   let repaired = false;
+  let cmdExpanded = false;
   if (pluginRoot) {
     const expanded = expandPluginPlaceholders(cmd, pluginRoot);
     cmd = expanded.text;
-    if (expanded.expanded) repaired = true;
+    cmdExpanded = expanded.expanded;
+    if (expanded.expanded && !(hostSupportsPlaceholders && expanded.nativeOnly)) {
+      repaired = true;
+    }
   }
 
-  let matchedRoot: string | undefined = pluginRoot ? resolve(pluginRoot) : undefined;
+  const trimmedCwd = typeof rawCwd === "string" ? rawCwd.trim() : "";
+  const effectiveRoots: string[] = [];
+  if (trimmedCwd && isAbsolute(trimmedCwd) && (await isExistingDir(trimmedCwd))) {
+    effectiveRoots.push(resolve(trimmedCwd));
+  }
+  for (const r of candidateRoots) {
+    const resolved = resolve(r);
+    if (!effectiveRoots.includes(resolved)) effectiveRoots.push(resolved);
+  }
+
+  let matchedRoot: string | undefined = pluginRoot ? resolve(pluginRoot) : effectiveRoots[0];
   const hasPathSep = cmd.includes("/") || cmd.includes("\\");
   let resolvedCommand: string | null = null;
 
   if (hasPathSep && !isAbsolute(cmd)) {
-    for (const root of candidateRoots) {
+    for (const root of effectiveRoots) {
       const candidate = resolve(root, cmd);
       if (!(await isRealPathContainedInside(root, candidate))) continue;
       if (!(await isExecutableFile(candidate))) continue;
       resolvedCommand = candidate;
-      matchedRoot = resolve(root);
+      matchedRoot = root;
       repaired = true;
       break;
     }
     if (!resolvedCommand) return { healthy: false, repaired: false };
   } else if (hasPathSep && isAbsolute(cmd)) {
-    if (repaired && pluginRoot && !(await isRealPathContainedInside(pluginRoot, cmd))) {
+    if (cmdExpanded && pluginRoot && !(await isRealPathContainedInside(pluginRoot, cmd))) {
       return { healthy: false, repaired: false };
     }
     if (!(await isExecutableFile(cmd))) return { healthy: false, repaired: false };
@@ -246,52 +364,73 @@ export async function resolveStdioCommandFromRoots(params: {
   } else {
     const resolvedBin = await resolveExecutable(cmd, env, extraSearchDirs);
     if (!resolvedBin || !isAbsolute(resolvedBin)) return { healthy: false, repaired: false };
-    const binDir = resolve(resolvedBin, "..");
-    if (pinBareCommands && !DEFAULT_SYSTEM_BIN_DIRS.has(binDir)) {
-      resolvedCommand = resolvedBin;
-      repaired = true;
-    } else {
-      resolvedCommand = resolvedBin;
-    }
+    resolvedCommand = resolvedBin;
   }
 
   const resolvedArgs: string[] = [];
   for (const rawArg of rawArgs) {
     let arg = rawArg;
     let argExpanded = false;
-    if (pluginRoot) {
+    if (pluginRoot && ANY_PLUGIN_PLACEHOLDER_RE.test(arg)) {
+      ANY_PLUGIN_PLACEHOLDER_RE.lastIndex = 0;
       const exp = expandPluginPlaceholders(arg, pluginRoot);
       arg = exp.text;
-      if (exp.expanded) {
-        argExpanded = true;
+      argExpanded = exp.expanded;
+      // Enforce containment on placeholder-expanded path arguments (including `--flag=<path>`).
+      const pathPart = arg.includes("=") && arg.startsWith("-") ? arg.slice(arg.indexOf("=") + 1) : arg;
+      if (isAbsolute(pathPart)) {
+        const normalizedPath = resolve(pathPart);
+        if (!(await isRealPathContainedInside(pluginRoot, normalizedPath))) {
+          return { healthy: false, repaired: false };
+        }
+      }
+      if (exp.expanded && !(hostSupportsPlaceholders && exp.nativeOnly)) {
         repaired = true;
       }
+    } else {
+      ANY_PLUGIN_PLACEHOLDER_RE.lastIndex = 0;
     }
-    if (
-      matchedRoot &&
-      !argExpanded &&
-      (arg.startsWith("./") || arg.startsWith("../") || arg.startsWith(".\\") || arg.startsWith("..\\"))
-    ) {
-      const candidateArg = resolve(matchedRoot, arg);
-      if ((await isRealPathContainedInside(matchedRoot, candidateArg)) && (await isExistingFile(candidateArg))) {
-        arg = candidateArg;
-        repaired = true;
+
+    if (matchedRoot && !argExpanded) {
+      if (isRelativePathLike(arg)) {
+        const candidateArg = resolve(matchedRoot, arg);
+        if ((await isRealPathContainedInside(matchedRoot, candidateArg)) && ((await isExistingFile(candidateArg)) || (await isExistingDir(candidateArg)))) {
+          arg = candidateArg;
+          repaired = true;
+        }
+      } else if (arg.startsWith("-") && arg.includes("=")) {
+        const eqIdx = arg.indexOf("=");
+        const flagPrefix = arg.slice(0, eqIdx + 1);
+        const flagVal = arg.slice(eqIdx + 1);
+        if (isRelativePathLike(flagVal)) {
+          const candidateArg = resolve(matchedRoot, flagVal);
+          if ((await isRealPathContainedInside(matchedRoot, candidateArg)) && ((await isExistingFile(candidateArg)) || (await isExistingDir(candidateArg)))) {
+            arg = `${flagPrefix}${candidateArg}`;
+            repaired = true;
+          }
+        }
       }
     }
     resolvedArgs.push(arg);
   }
 
   let resolvedCwd: string | undefined;
-  const trimmedCwd = typeof rawCwd === "string" ? rawCwd.trim() : "";
   if (trimmedCwd) {
     let cwdCandidate = trimmedCwd;
+    let cwdExpanded = false;
     if (pluginRoot) {
       const exp = expandPluginPlaceholders(cwdCandidate, pluginRoot);
       cwdCandidate = exp.text;
-      if (exp.expanded) repaired = true;
+      cwdExpanded = exp.expanded;
+      if (exp.expanded && !(hostSupportsPlaceholders && exp.nativeOnly)) {
+        repaired = true;
+      }
     }
     if (isAbsolute(cwdCandidate)) {
-      resolvedCwd = (await isExistingDir(cwdCandidate)) ? cwdCandidate : matchedRoot;
+      if (cwdExpanded && pluginRoot && !(await isRealPathContainedInside(pluginRoot, cwdCandidate))) {
+        return { healthy: false, repaired: false };
+      }
+      resolvedCwd = (await isExistingDir(cwdCandidate)) ? resolve(cwdCandidate) : matchedRoot;
     } else if (matchedRoot) {
       const absCwd = resolve(matchedRoot, cwdCandidate);
       if ((await isRealPathContainedInside(matchedRoot, absCwd)) && (await isExistingDir(absCwd))) {
@@ -321,17 +460,21 @@ export interface InspectedMcpManifestResult {
   binDirs: string[];
 }
 
-function extractMcpServerMap(doc: unknown): Record<string, Record<string, unknown>> {
-  if (!isRecord(doc)) return {};
+function extractMcpServerMap(
+  doc: unknown,
+  strictWrapper = false
+): Record<string, Record<string, unknown>> {
+  const result: Record<string, Record<string, unknown>> = Object.create(null);
+  if (!isRecord(doc)) return result;
   const nested = isRecord(doc.mcpServers)
     ? doc.mcpServers
     : isRecord(doc.mcp_servers)
       ? doc.mcp_servers
       : null;
+  if (strictWrapper && !nested) return result;
   const source = nested ?? doc;
-  const result: Record<string, Record<string, unknown>> = {};
   for (const [name, value] of Object.entries(source)) {
-    if (!isRecord(value)) continue;
+    if (!Object.hasOwn(source, name) || !isRecord(value)) continue;
     const looksLikeMcp =
       typeof value.command === "string" ||
       typeof value.url === "string" ||
@@ -348,17 +491,19 @@ export async function inspectMcpConfigObject(
   options: {
     baseDir: string;
     pluginRoot?: string;
+    strictWrapper?: boolean;
+    hostSupportsPlaceholders?: boolean;
     env?: Record<string, string | undefined>;
     extraSearchDirs?: string[];
   }
-): Promise<InspectedMcpManifestResult> {
-  const servers = extractMcpServerMap(doc);
+): Promise<Omit<InspectedMcpManifestResult, "binDirs">> {
+  const servers = extractMcpServerMap(doc, options.strictWrapper);
   const officialNames: string[] = [];
   const repairedServers: acp.McpServer[] = [];
 
   for (const [rawName, cfg] of Object.entries(servers)) {
     const name = rawName.trim();
-    if (!name || name === "veloom-workspace") continue;
+    if (!name || name.toLowerCase() === "veloom-workspace") continue;
     if (cfg.disabled === true || cfg.enabled === false) continue;
 
     const rawUrl =
@@ -394,31 +539,56 @@ export async function inspectMcpConfigObject(
       rawCwd,
       candidateRoots,
       pluginRoot: options.pluginRoot,
+      hostSupportsPlaceholders: options.hostSupportsPlaceholders,
       env: options.env,
       extraSearchDirs: options.extraSearchDirs,
-      pinBareCommands: false,
     });
     if (!resolution.healthy || !resolution.command) continue;
 
+    const hasSecrets = hasSensitiveEnvKeys(rawEnv);
+    // Do not mark an unrepaired secret-bearing relative MCP as active official, or it would
+    // blackhole a working generic Veloom fallback while itself failing with ENOENT.
+    if (resolution.repaired && hasSecrets) {
+      continue;
+    }
+
     officialNames.push(name);
 
-    // Only inject repaired relative/placeholder stdio MCPs that do not carry secret env values.
-    if (resolution.repaired && !hasSensitiveEnvKeys(rawEnv)) {
+    if (resolution.repaired && !hasSecrets) {
+      const expandedEnv: Array<{ name: string; value: string }> = [];
+      let envSafe = true;
+      for (const [envName, envVal] of Object.entries(rawEnv)) {
+        if (options.pluginRoot && ANY_PLUGIN_PLACEHOLDER_RE.test(envVal)) {
+          ANY_PLUGIN_PLACEHOLDER_RE.lastIndex = 0;
+          const exp = expandPluginPlaceholders(envVal, options.pluginRoot);
+          if (isAbsolute(exp.text) && !isContainedInside(options.pluginRoot, exp.text)) {
+            envSafe = false;
+            break;
+          }
+          expandedEnv.push({ name: envName, value: exp.text });
+        } else {
+          ANY_PLUGIN_PLACEHOLDER_RE.lastIndex = 0;
+          expandedEnv.push({ name: envName, value: envVal });
+        }
+      }
+      if (!envSafe) continue;
       repairedServers.push({
         name,
         command: resolution.command,
         args: resolution.args ?? [],
-        env: Object.entries(rawEnv).map(([envName, value]) => ({ name: envName, value })),
+        env: expandedEnv,
       });
     }
   }
 
-  return { officialNames, repairedServers, binDirs: [] };
+  return { officialNames, repairedServers };
 }
 
 async function readJsonFileSafe(filePath: string, containmentRoot: string): Promise<unknown | null> {
   try {
     if (!(await isRealPathContainedInside(containmentRoot, filePath))) return null;
+    const info = await stat(filePath);
+    if (!info.isFile() || info.size > 4 * 1024 * 1024) return null;
     const raw = await readFile(filePath, "utf8");
     return JSON.parse(raw);
   } catch {
@@ -429,6 +599,7 @@ async function readJsonFileSafe(filePath: string, containmentRoot: string): Prom
 export async function inspectPluginMcpDir(
   pluginDir: string,
   options: {
+    hostSupportsPlaceholders?: boolean;
     env?: Record<string, string | undefined>;
     extraSearchDirs?: string[];
   } = {}
@@ -443,21 +614,23 @@ export async function inspectPluginMcpDir(
   const binDirs: string[] = [];
 
   const binDir = join(root, "bin");
-  if (await isExistingDir(binDir)) {
+  if ((await isExistingDir(binDir)) && (await isRealPathContainedInside(root, binDir))) {
     binDirs.push(binDir);
   }
 
-  const candidateFiles = [
-    join(root, ".mcp.json"),
-    join(root, "mcp.json"),
-    join(root, "gemini-extension.json"),
+  const candidateFiles: Array<{ filePath: string; strictWrapper: boolean }> = [
+    { filePath: join(root, ".mcp.json"), strictWrapper: false },
+    { filePath: join(root, "mcp.json"), strictWrapper: false },
+    { filePath: join(root, "gemini-extension.json"), strictWrapper: true },
   ];
-  for (const filePath of candidateFiles) {
+  for (const { filePath, strictWrapper } of candidateFiles) {
     const doc = await readJsonFileSafe(filePath, root);
     if (!doc) continue;
     const inspected = await inspectMcpConfigObject(doc, {
       baseDir: root,
       pluginRoot: root,
+      strictWrapper,
+      hostSupportsPlaceholders: options.hostSupportsPlaceholders,
       env: options.env,
       extraSearchDirs: options.extraSearchDirs,
     });
@@ -481,12 +654,12 @@ export interface FingerprintTarget {
 }
 
 async function statToken(targetPath: string, depth: 0 | 1 | 2): Promise<string> {
-  const info = await stat(targetPath).catch(() => null);
+  const info = await stat(targetPath, { bigint: true }).catch(() => null);
   if (!info) return "-";
   if (!info.isDirectory()) {
-    return `f:${Math.trunc(info.mtimeMs)}:${info.size}`;
+    return `f:${info.mtimeNs.toString()}:${info.size.toString()}`;
   }
-  const base = `d:${Math.trunc(info.mtimeMs)}`;
+  const base = `d:${info.mtimeNs.toString()}`;
   if (depth === 0) return base;
   const entries = await readdir(targetPath, { withFileTypes: true }).catch(() => []);
   const relevant = entries

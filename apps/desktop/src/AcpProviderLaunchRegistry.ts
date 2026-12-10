@@ -1,12 +1,13 @@
 import { execFile } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type * as acp from "@agentclientprotocol/sdk";
 import type { ProviderInfo } from "../../../packages/shared/src/Types.js";
 import {
-  invalidateCodexMcpOverrideCache,
+  cleanSpawnEnv,
   mergeCodexConfigEnv,
   resolveCodexMcpLaunchInfo,
   type CodexMcpServerOverride,
@@ -15,11 +16,14 @@ import {
   appendUniquePathDirs,
   collectOfficialKeysFromNames,
   computePathsFingerprint,
+  extractJsonArrayFromCliOutput,
   inspectMcpConfigObject,
   inspectPluginMcpDir,
   isExistingDir,
   isExistingFile,
+  isRealPathContainedInside,
   isRecord,
+  isSafeProviderDotDirId,
   isSafeSegment,
   type FingerprintTarget,
 } from "./StdioMcpPathResolver.js";
@@ -27,8 +31,9 @@ import {
 const execFileAsync = promisify(execFile);
 
 const LAUNCH_CACHE_TTL_MS = 30_000;
-const AGY_PLUGIN_LIST_TIMEOUT_MS = 3_500;
+const CLI_PLUGIN_LIST_TIMEOUT_MS = 3_500;
 const MAX_SCAN_SUBDIRS = 96;
+const MAX_CONFIG_JSON_BYTES = 16 * 1024 * 1024;
 
 export interface ProviderFingerprintOptions {
   homeDir?: string;
@@ -39,6 +44,7 @@ export interface ProviderFingerprintOptions {
 export interface ProviderLaunchContext {
   provider: Pick<ProviderInfo, "id" | "cliPath" | "installDir" | "launchCommand" | "launchArgs">;
   baseEnv: Record<string, string | undefined>;
+  projectPath?: string | null;
   extraSearchDirs?: string[];
   homeDir?: string;
 }
@@ -49,6 +55,8 @@ export interface PreparedProviderLaunch {
   extraMcpServers: acp.McpServer[];
   officialToolKeys: ReadonlySet<string>;
   fingerprint: string;
+  /** Content-derived digest of effective launch mutations (env overrides, extra MCPs, official keys). */
+  effectiveSignature: string;
 }
 
 interface AdapterResolution {
@@ -56,24 +64,44 @@ interface AdapterResolution {
   binDirs: string[];
   extraMcpServers: acp.McpServer[];
   officialToolKeys: ReadonlySet<string>;
+  cacheable: boolean;
 }
 
 interface AcpProviderLaunchAdapter {
   readonly id: string;
   getFingerprintTargets(providerId: string, opts: ProviderFingerprintOptions): FingerprintTarget[];
   resolveInteractive(ctx: ProviderLaunchContext): Promise<AdapterResolution>;
-  invalidate?(): void;
 }
 
-interface CacheRecord {
+interface ProviderCacheSlot {
+  cacheKey: string;
   resolution: AdapterResolution;
   expiresAt: number;
 }
 
-const resolutionCache = new Map<string, CacheRecord>();
+const resolutionCacheByProvider = new Map<string, ProviderCacheSlot>();
+const providerCacheEpochs = new Map<string, number>();
+const inflightResolutions = new Map<string, Promise<AdapterResolution>>();
 
-async function readJsonSafeNoSecrets(filePath: string): Promise<unknown | null> {
+function getProviderEpoch(providerId: string): number {
+  return providerCacheEpochs.get(providerId) ?? 0;
+}
+
+function bumpProviderEpoch(providerId?: string): void {
+  if (!providerId) {
+    for (const id of new Set([...resolutionCacheByProvider.keys(), ...providerCacheEpochs.keys(), ...adapters.keys()])) {
+      providerCacheEpochs.set(id, getProviderEpoch(id) + 1);
+    }
+    return;
+  }
+  providerCacheEpochs.set(providerId, getProviderEpoch(providerId) + 1);
+}
+
+async function readJsonSafeBounded(filePath: string, containmentRoot?: string): Promise<unknown | null> {
   try {
+    if (containmentRoot && !(await isRealPathContainedInside(containmentRoot, filePath))) return null;
+    const info = await stat(filePath);
+    if (!info.isFile() || info.size > MAX_CONFIG_JSON_BYTES) return null;
     const raw = await readFile(filePath, "utf8");
     return JSON.parse(raw);
   } catch {
@@ -102,29 +130,111 @@ function dedupeMcpServers(servers: ReadonlyArray<acp.McpServer>): acp.McpServer[
 
 async function listChildDirs(rootDir: string): Promise<string[]> {
   const entries = await readdir(rootDir, { withFileTypes: true }).catch(() => []);
-  return entries
-    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
-    .slice(0, MAX_SCAN_SUBDIRS)
-    .map((entry) => join(rootDir, entry.name));
+  const names = entries
+    .filter((entry) => !entry.name.startsWith(".") && (entry.isDirectory() || entry.isSymbolicLink()))
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b))
+    .slice(0, MAX_SCAN_SUBDIRS);
+  const dirs: string[] = [];
+  for (const name of names) {
+    const full = join(rootDir, name);
+    if (await isExistingDir(full)) dirs.push(full);
+  }
+  return dirs;
 }
 
-async function collectCodexPluginDirs(codexHome: string): Promise<string[]> {
+function compareVersionDesc(a: string, b: string): number {
+  const aBase = a.split(/[\\/]/).pop() ?? a;
+  const bBase = b.split(/[\\/]/).pop() ?? b;
+  const aPre = aBase.includes("-");
+  const bPre = bBase.includes("-");
+  const aCore = aBase.split("-")[0] ?? aBase;
+  const bCore = bBase.split("-")[0] ?? bBase;
+  if (aCore === bCore && aPre !== bPre) return aPre ? 1 : -1;
+  return bCore.localeCompare(aCore, undefined, { numeric: true }) || bBase.localeCompare(aBase, undefined, { numeric: true });
+}
+
+interface RawCodexPluginEntry {
+  name?: string;
+  id?: string;
+  enabled?: boolean;
+  installed?: boolean;
+  path?: string;
+  installPath?: string;
+}
+
+async function listEnabledCodexPluginNames(
+  codexCommand: string,
+  codexHome: string,
+  env: Record<string, string | undefined>
+): Promise<Set<string> | null> {
+  try {
+    const cwd = (await isExistingDir(codexHome)) ? codexHome : homedir();
+    const { stdout } = await execFileAsync(codexCommand, ["plugin", "list", "--json"], {
+      timeout: CLI_PLUGIN_LIST_TIMEOUT_MS,
+      maxBuffer: 2 * 1024 * 1024,
+      cwd,
+      env: cleanSpawnEnv(env, { CODEX_HOME: codexHome }),
+    });
+    const parsed = extractJsonArrayFromCliOutput<RawCodexPluginEntry>(String(stdout ?? ""));
+    if (!parsed) return null;
+    const enabled = new Set<string>();
+    for (const item of parsed) {
+      if (!item || item.enabled === false || item.installed === false) continue;
+      for (const candidate of [item.name, item.id]) {
+        if (typeof candidate === "string" && candidate.trim()) {
+          const clean = candidate.trim().toLowerCase();
+          enabled.add(clean);
+          const short = clean.split("@")[0];
+          if (short) enabled.add(short);
+        }
+      }
+    }
+    return enabled;
+  } catch {
+    return null;
+  }
+}
+
+async function collectCodexPluginBinDirs(
+  codexHome: string,
+  enabledNames: ReadonlySet<string> | null
+): Promise<string[]> {
+  // Never blindly activate cached/uninstalled plugin bins if CLI failed to confirm enabled set.
+  if (!enabledNames || enabledNames.size === 0) return [];
   const dirs: string[] = [];
+  const considerPluginDir = async (pluginDir: string) => {
+    const pluginName = (pluginDir.split(/[\\/]/).pop() ?? "").toLowerCase();
+    if (!pluginName || !enabledNames.has(pluginName)) return;
+    const directBin = join(pluginDir, "bin");
+    if ((await isExistingDir(directBin)) && (await isRealPathContainedInside(codexHome, directBin))) {
+      dirs.push(directBin);
+      return;
+    }
+    const subdirs = (await listChildDirs(pluginDir))
+      .filter((d) => {
+        const base = (d.split(/[\\/]/).pop() ?? "").toLowerCase();
+        return base !== "bin" && base !== "skills" && base !== "assets" && base !== "node_modules";
+      })
+      .sort(compareVersionDesc);
+    if (subdirs.length > 0) {
+      const versionBin = join(subdirs[0]!, "bin");
+      if ((await isExistingDir(versionBin)) && (await isRealPathContainedInside(codexHome, versionBin))) {
+        dirs.push(versionBin);
+      }
+    }
+  };
+
   const cacheRoot = join(codexHome, "plugins", "cache");
   for (const mpDir of await listChildDirs(cacheRoot)) {
     for (const pluginDir of await listChildDirs(mpDir)) {
-      const versions = await listChildDirs(pluginDir);
-      if (versions.length > 0) {
-        versions.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-        dirs.push(versions[0]);
-      } else {
-        dirs.push(pluginDir);
-      }
+      await considerPluginDir(pluginDir);
     }
   }
   for (const directDir of await listChildDirs(join(codexHome, "plugins"))) {
-    if (!directDir.endsWith("/cache") && !directDir.endsWith("\\cache")) {
-      dirs.push(directDir);
+    const base = (directDir.split(/[\\/]/).pop() ?? "").toLowerCase();
+    if (base !== "cache") {
+      await considerPluginDir(directDir);
     }
   }
   return dirs;
@@ -150,23 +260,24 @@ const codexAdapter: AcpProviderLaunchAdapter = {
     const home = ctx.homeDir ?? homedir();
     const codexHome = resolveCodexHome({ homeDir: home }, ctx.baseEnv);
     const officialNames: string[] = [];
-    const binDirs: string[] = [];
     let codexOverrides: Record<string, CodexMcpServerOverride> | undefined;
+    let binDirs: string[] = [];
+    let cacheable = true;
 
-    if (ctx.provider.cliPath) {
-      const info = await resolveCodexMcpLaunchInfo(ctx.baseEnv, {
-        codexPath: ctx.provider.cliPath,
-        codexHome,
-        extraSearchDirs: ctx.extraSearchDirs,
-      });
+    const codexCmd = ctx.provider.cliPath || ctx.provider.launchCommand;
+    if (codexCmd) {
+      const [info, enabledPluginNames] = await Promise.all([
+        resolveCodexMcpLaunchInfo(ctx.baseEnv, {
+          codexPath: codexCmd,
+          codexHome,
+          extraSearchDirs: ctx.extraSearchDirs,
+        }),
+        listEnabledCodexPluginNames(codexCmd, codexHome, ctx.baseEnv),
+      ]);
       codexOverrides = info.overrides;
       officialNames.push(...info.officialActiveMcpNames);
-    }
-
-    const pluginDirs = await collectCodexPluginDirs(codexHome);
-    for (const dir of pluginDirs) {
-      const binDir = join(dir, "bin");
-      if (await isExistingDir(binDir)) binDirs.push(binDir);
+      if (!info.ok) cacheable = false;
+      binDirs = await collectCodexPluginBinDirs(codexHome, enabledPluginNames);
     }
 
     return {
@@ -174,10 +285,8 @@ const codexAdapter: AcpProviderLaunchAdapter = {
       binDirs,
       extraMcpServers: [],
       officialToolKeys: collectOfficialKeysFromNames(officialNames),
+      cacheable,
     };
-  },
-  invalidate() {
-    invalidateCodexMcpOverrideCache();
   },
 };
 
@@ -194,15 +303,11 @@ async function listAgyPluginsViaCli(
 ): Promise<RawAgyPluginListEntry[] | null> {
   try {
     const { stdout } = await execFileAsync(agyCommand, ["plugin", "list", "--json"], {
-      timeout: AGY_PLUGIN_LIST_TIMEOUT_MS,
+      timeout: CLI_PLUGIN_LIST_TIMEOUT_MS,
       maxBuffer: 2 * 1024 * 1024,
-      env: { ...process.env, ...env },
+      env: cleanSpawnEnv(env),
     });
-    const raw = String(stdout ?? "").trim();
-    const start = raw.indexOf("[");
-    if (start < 0) return null;
-    const parsed = JSON.parse(raw.slice(start));
-    return Array.isArray(parsed) ? (parsed as RawAgyPluginListEntry[]) : null;
+    return extractJsonArrayFromCliOutput<RawAgyPluginListEntry>(String(stdout ?? ""));
   } catch {
     return null;
   }
@@ -214,123 +319,129 @@ const antigravityAdapter: AcpProviderLaunchAdapter = {
     const home = opts.homeDir ?? homedir();
     return [
       { path: join(home, ".gemini", "config", "plugins"), scanDepth: 2 },
-      // Metadata-only stat (mtime/size) to detect `agy plugin enable/disable` without reading file contents.
+      // Metadata-only stat (mtime/size) to detect `agy plugin enable/disable` without reading secrets.
       { path: join(home, ".gemini", "config", "config.json"), scanDepth: 0 },
       { path: join(home, ".gemini", "config", "mcp_config.json"), scanDepth: 0 },
+      { path: join(home, ".gemini", "antigravity-cli", "bin"), scanDepth: 1 },
       { path: join(home, ".gemini", "antigravity-cli", "plugin_bin"), scanDepth: 1 },
       { path: join(home, ".gemini", "antigravity-cli", "settings.json"), scanDepth: 0 },
-      { path: join(home, ".gemini", "extensions"), scanDepth: 2 },
     ];
   },
   async resolveInteractive(ctx) {
     const home = ctx.homeDir ?? homedir();
+    const geminiRoot = join(home, ".gemini");
     const officialNames: string[] = [];
     const repairedServers: acp.McpServer[] = [];
     const binDirs: string[] = [];
 
-    const agyCliBin = join(home, ".gemini", "antigravity-cli", "bin");
-    if (await isExistingDir(agyCliBin)) binDirs.push(agyCliBin);
-    const pluginBinRoot = join(home, ".gemini", "antigravity-cli", "plugin_bin");
+    const agyCliBin = join(geminiRoot, "antigravity-cli", "bin");
+    if ((await isExistingDir(agyCliBin)) && (await isRealPathContainedInside(geminiRoot, agyCliBin))) {
+      binDirs.push(agyCliBin);
+    }
+    const pluginBinRoot = join(geminiRoot, "antigravity-cli", "plugin_bin");
 
     const agyCmd = ctx.provider.cliPath || ctx.provider.launchCommand;
     const cliPlugins = agyCmd ? await listAgyPluginsViaCli(agyCmd, ctx.baseEnv) : null;
+    const cacheable = cliPlugins !== null || !agyCmd;
 
     if (cliPlugins) {
       for (const entry of cliPlugins) {
         if (!entry || entry.enabled === false) continue;
         const pluginName = typeof entry.name === "string" ? entry.name.trim() : "";
-        if (Array.isArray(entry.mcpServers)) {
-          for (const srvName of entry.mcpServers) {
-            if (typeof srvName === "string" && srvName.trim()) officialNames.push(srvName.trim());
-          }
-        }
         const pluginDir = typeof entry.path === "string" ? entry.path.trim() : "";
         let hasNativeBinary = false;
         if (pluginName && isSafeSegment(pluginName)) {
           const perPluginBin = join(pluginBinRoot, pluginName);
-          if (await isExistingDir(perPluginBin)) {
+          if ((await isExistingDir(perPluginBin)) && (await isRealPathContainedInside(pluginBinRoot, perPluginBin))) {
             binDirs.push(perPluginBin);
             hasNativeBinary = true;
           }
         }
+        let inspectedOfficialCount = 0;
         if (pluginDir && isAbsolute(pluginDir) && (await isExistingDir(pluginDir))) {
           const inspected = await inspectPluginMcpDir(pluginDir, {
+            hostSupportsPlaceholders: true,
             env: ctx.baseEnv,
             extraSearchDirs: ctx.extraSearchDirs,
           });
+          inspectedOfficialCount = inspected.officialNames.length;
           officialNames.push(...inspected.officialNames);
           repairedServers.push(...inspected.repairedServers);
           binDirs.push(...inspected.binDirs);
           if (inspected.binDirs.length > 0 || (await isExistingFile(join(pluginDir, "binaries.json")))) {
             hasNativeBinary = true;
           }
-          if (pluginName && (hasNativeBinary || inspected.officialNames.length > 0)) {
-            officialNames.push(pluginName);
+        }
+        if (Array.isArray(entry.mcpServers) && entry.mcpServers.length > 0) {
+          for (const srvName of entry.mcpServers) {
+            if (typeof srvName === "string" && srvName.trim()) officialNames.push(srvName.trim());
           }
-        } else if (pluginName && hasNativeBinary) {
+        }
+        if (
+          pluginName &&
+          (hasNativeBinary || inspectedOfficialCount > 0 || (Array.isArray(entry.mcpServers) && entry.mcpServers.length > 0))
+        ) {
           officialNames.push(pluginName);
         }
       }
     } else {
-      // Zero-subprocess fallback when `agy plugin list --json` is unavailable or times out.
-      const pluginsRoot = join(home, ".gemini", "config", "plugins");
-      for (const pluginDir of await listChildDirs(pluginsRoot)) {
-        const pluginName = pluginDir.split(/[\\/]/).pop() ?? "";
-        const inspected = await inspectPluginMcpDir(pluginDir, {
-          env: ctx.baseEnv,
-          extraSearchDirs: ctx.extraSearchDirs,
-        });
-        officialNames.push(...inspected.officialNames);
-        repairedServers.push(...inspected.repairedServers);
-        binDirs.push(...inspected.binDirs);
-        const perPluginBin = pluginName && isSafeSegment(pluginName) ? join(pluginBinRoot, pluginName) : "";
-        const hasPluginBin = Boolean(perPluginBin && (await isExistingDir(perPluginBin)));
-        if (hasPluginBin) binDirs.push(perPluginBin);
-        if (
-          pluginName &&
-          (hasPluginBin ||
-            inspected.binDirs.length > 0 ||
-            inspected.officialNames.length > 0 ||
-            (await isExistingFile(join(pluginDir, "binaries.json"))))
-        ) {
-          officialNames.push(pluginName);
+      // Safe degraded fallback when `agy plugin list --json` times out or is unavailable:
+      // never activate disabled plugins into officialToolKeys; only inspect explicit MCP configs below.
+      const pluginsRoot = join(geminiRoot, "config", "plugins");
+      if (await isExistingDir(pluginsRoot)) {
+        for (const pluginDir of await listChildDirs(pluginsRoot)) {
+          if (!(await isRealPathContainedInside(pluginsRoot, pluginDir))) continue;
+          const inspected = await inspectPluginMcpDir(pluginDir, {
+            hostSupportsPlaceholders: true,
+            env: ctx.baseEnv,
+            extraSearchDirs: ctx.extraSearchDirs,
+          });
+          repairedServers.push(...inspected.repairedServers);
         }
       }
     }
 
     const configFiles = [
-      { file: join(home, ".gemini", "config", "mcp_config.json"), baseDir: join(home, ".gemini", "config") },
-      { file: join(home, ".gemini", "antigravity-cli", "settings.json"), baseDir: join(home, ".gemini", "antigravity-cli") },
+      { file: join(geminiRoot, "config", "mcp_config.json"), baseDir: join(geminiRoot, "config") },
+      { file: join(geminiRoot, "antigravity-cli", "settings.json"), baseDir: join(geminiRoot, "antigravity-cli") },
     ];
     for (const { file, baseDir } of configFiles) {
-      const doc = extractOnlyMcpServersDoc(await readJsonSafeNoSecrets(file));
+      const doc = extractOnlyMcpServersDoc(await readJsonSafeBounded(file, geminiRoot));
       if (!doc) continue;
       const inspected = await inspectMcpConfigObject(doc, {
         baseDir,
+        strictWrapper: true,
+        hostSupportsPlaceholders: true,
         env: ctx.baseEnv,
         extraSearchDirs: ctx.extraSearchDirs,
       });
       officialNames.push(...inspected.officialNames);
       repairedServers.push(...inspected.repairedServers);
-    }
-
-    for (const extDir of await listChildDirs(join(home, ".gemini", "extensions"))) {
-      const inspected = await inspectPluginMcpDir(extDir, {
-        env: ctx.baseEnv,
-        extraSearchDirs: ctx.extraSearchDirs,
-      });
-      officialNames.push(...inspected.officialNames);
-      repairedServers.push(...inspected.repairedServers);
-      binDirs.push(...inspected.binDirs);
     }
 
     return {
       binDirs,
       extraMcpServers: dedupeMcpServers(repairedServers),
       officialToolKeys: collectOfficialKeysFromNames(officialNames),
+      cacheable,
     };
   },
 };
+
+function isClaudePluginDisabledInSettings(
+  pluginKey: string,
+  enabledPluginsMap: Record<string, unknown> | null
+): boolean {
+  if (!enabledPluginsMap) return false;
+  if (Object.hasOwn(enabledPluginsMap, pluginKey) && enabledPluginsMap[pluginKey] === false) {
+    return true;
+  }
+  const short = pluginKey.split("@")[0];
+  if (short && Object.hasOwn(enabledPluginsMap, short) && enabledPluginsMap[short] === false) {
+    return true;
+  }
+  return false;
+}
 
 const claudeAdapter: AcpProviderLaunchAdapter = {
   id: "claude",
@@ -345,22 +456,42 @@ const claudeAdapter: AcpProviderLaunchAdapter = {
   },
   async resolveInteractive(ctx) {
     const home = ctx.homeDir ?? homedir();
+    const claudeDir = join(home, ".claude");
+    const pluginsRoot = join(claudeDir, "plugins");
     const officialNames: string[] = [];
     const repairedServers: acp.McpServer[] = [];
     const binDirs: string[] = [];
 
-    const installedDoc = await readJsonSafeNoSecrets(join(home, ".claude", "plugins", "installed_plugins.json"));
+    const settingsRaw = await readJsonSafeBounded(join(claudeDir, "settings.json"), claudeDir);
+    const enabledPluginsMap =
+      isRecord(settingsRaw) && isRecord(settingsRaw.enabledPlugins) ? settingsRaw.enabledPlugins : null;
+
+    const normalizedProjectPath = ctx.projectPath ? resolve(ctx.projectPath) : null;
+    const installedDoc = await readJsonSafeBounded(join(pluginsRoot, "installed_plugins.json"), pluginsRoot);
     if (isRecord(installedDoc)) {
       const pluginMap = isRecord(installedDoc.plugins) ? installedDoc.plugins : installedDoc;
-      for (const val of Object.values(pluginMap)) {
+      for (const [pluginKey, val] of Object.entries(pluginMap)) {
+        if (!Object.hasOwn(pluginMap, pluginKey)) continue;
+        if (isClaudePluginDisabledInSettings(pluginKey, enabledPluginsMap)) continue;
         const records = Array.isArray(val) ? val : isRecord(val) ? [val] : [];
-        const latest = records.find(
-          (r): r is Record<string, unknown> => isRecord(r) && typeof r.installPath === "string" && r.installPath.trim().length > 0
-        );
-        if (!latest || latest.enabled === false) continue;
-        const installPath = String(latest.installPath).trim();
+        const applicable = records.filter((r): r is Record<string, unknown> => {
+          if (!isRecord(r) || r.enabled === false) return false;
+          if (typeof r.installPath !== "string" || !r.installPath.trim()) return false;
+          const scope = typeof r.scope === "string" ? r.scope.trim().toLowerCase() : "user";
+          if (scope === "user" || !scope) return true;
+          if ((scope === "project" || scope === "local") && typeof r.projectPath === "string" && normalizedProjectPath) {
+            return resolve(r.projectPath) === normalizedProjectPath;
+          }
+          return false;
+        });
+        const chosen = applicable[applicable.length - 1];
+        if (!chosen) continue;
+        const installPath = String(chosen.installPath).trim();
         if (!isAbsolute(installPath) || !(await isExistingDir(installPath))) continue;
+        // Require plugin installPath to reside within ~/.claude/plugins to block arbitrary host dir injection.
+        if (!(await isRealPathContainedInside(pluginsRoot, installPath))) continue;
         const inspected = await inspectPluginMcpDir(installPath, {
+          hostSupportsPlaceholders: true,
           env: ctx.baseEnv,
           extraSearchDirs: ctx.extraSearchDirs,
         });
@@ -371,15 +502,22 @@ const claudeAdapter: AcpProviderLaunchAdapter = {
     }
 
     // Read ONLY `mcpServers` keys from ~/.claude.json and ~/.claude/settings.json (never touch auth fields).
-    const claudeConfigFiles = [
-      { file: join(home, ".claude.json"), baseDir: home },
-      { file: join(home, ".claude", "settings.json"), baseDir: join(home, ".claude") },
+    const claudeConfigs: Array<{ doc: Record<string, unknown> | null; baseDir: string }> = [
+      {
+        doc: extractOnlyMcpServersDoc(await readJsonSafeBounded(join(home, ".claude.json"), home)),
+        baseDir: home,
+      },
+      {
+        doc: extractOnlyMcpServersDoc(settingsRaw),
+        baseDir: claudeDir,
+      },
     ];
-    for (const { file, baseDir } of claudeConfigFiles) {
-      const doc = extractOnlyMcpServersDoc(await readJsonSafeNoSecrets(file));
+    for (const { doc, baseDir } of claudeConfigs) {
       if (!doc) continue;
       const inspected = await inspectMcpConfigObject(doc, {
         baseDir,
+        strictWrapper: true,
+        hostSupportsPlaceholders: true,
         env: ctx.baseEnv,
         extraSearchDirs: ctx.extraSearchDirs,
       });
@@ -391,52 +529,7 @@ const claudeAdapter: AcpProviderLaunchAdapter = {
       binDirs,
       extraMcpServers: dedupeMcpServers(repairedServers),
       officialToolKeys: collectOfficialKeysFromNames(officialNames),
-    };
-  },
-};
-
-const geminiAdapter: AcpProviderLaunchAdapter = {
-  id: "gemini",
-  getFingerprintTargets(_providerId, opts) {
-    const home = opts.homeDir ?? homedir();
-    return [
-      { path: join(home, ".gemini", "extensions"), scanDepth: 2 },
-      { path: join(home, ".gemini", "settings.json"), scanDepth: 0 },
-    ];
-  },
-  async resolveInteractive(ctx) {
-    const home = ctx.homeDir ?? homedir();
-    const officialNames: string[] = [];
-    const repairedServers: acp.McpServer[] = [];
-    const binDirs: string[] = [];
-
-    for (const extDir of await listChildDirs(join(home, ".gemini", "extensions"))) {
-      const inspected = await inspectPluginMcpDir(extDir, {
-        env: ctx.baseEnv,
-        extraSearchDirs: ctx.extraSearchDirs,
-      });
-      officialNames.push(...inspected.officialNames);
-      repairedServers.push(...inspected.repairedServers);
-      binDirs.push(...inspected.binDirs);
-    }
-
-    const settingsDoc = extractOnlyMcpServersDoc(
-      await readJsonSafeNoSecrets(join(home, ".gemini", "settings.json"))
-    );
-    if (settingsDoc) {
-      const inspected = await inspectMcpConfigObject(settingsDoc, {
-        baseDir: join(home, ".gemini"),
-        env: ctx.baseEnv,
-        extraSearchDirs: ctx.extraSearchDirs,
-      });
-      officialNames.push(...inspected.officialNames);
-      repairedServers.push(...inspected.repairedServers);
-    }
-
-    return {
-      binDirs,
-      extraMcpServers: dedupeMcpServers(repairedServers),
-      officialToolKeys: collectOfficialKeysFromNames(officialNames),
+      cacheable: true,
     };
   },
 };
@@ -444,10 +537,11 @@ const geminiAdapter: AcpProviderLaunchAdapter = {
 const genericFallbackAdapter: AcpProviderLaunchAdapter = {
   id: "*",
   getFingerprintTargets(providerId, opts) {
-    if (!isSafeSegment(providerId)) return [];
+    if (!isSafeProviderDotDirId(providerId)) return [];
     const home = opts.homeDir ?? homedir();
     const dotDir = join(home, `.${providerId}`);
     const targets: FingerprintTarget[] = [
+      { path: join(dotDir, "bin"), scanDepth: 1 },
       { path: join(dotDir, "mcp.json"), scanDepth: 0 },
       { path: join(dotDir, ".mcp.json"), scanDepth: 0 },
       { path: join(dotDir, "settings.json"), scanDepth: 0 },
@@ -456,14 +550,14 @@ const genericFallbackAdapter: AcpProviderLaunchAdapter = {
       { path: join(dotDir, "extensions"), scanDepth: 2 },
     ];
     if (opts.installDir && isAbsolute(opts.installDir)) {
-      targets.push({ path: join(opts.installDir, "plugins"), scanDepth: 1 });
+      targets.push({ path: join(opts.installDir, providerId, "plugins"), scanDepth: 2 });
     }
     return targets;
   },
   async resolveInteractive(ctx) {
     const providerId = ctx.provider.id;
-    if (!isSafeSegment(providerId)) {
-      return { binDirs: [], extraMcpServers: [], officialToolKeys: new Set() };
+    if (!isSafeProviderDotDirId(providerId)) {
+      return { binDirs: [], extraMcpServers: [], officialToolKeys: new Set(), cacheable: true };
     }
     const home = ctx.homeDir ?? homedir();
     const dotDir = join(home, `.${providerId}`);
@@ -472,21 +566,24 @@ const genericFallbackAdapter: AcpProviderLaunchAdapter = {
     const binDirs: string[] = [];
 
     const dotBin = join(dotDir, "bin");
-    if (await isExistingDir(dotBin)) binDirs.push(dotBin);
+    if ((await isExistingDir(dotBin)) && (await isRealPathContainedInside(dotDir, dotBin))) {
+      binDirs.push(dotBin);
+    }
 
     const topFiles = [
-      join(dotDir, "mcp.json"),
-      join(dotDir, ".mcp.json"),
-      join(dotDir, "settings.json"),
-      join(dotDir, "config.json"),
+      { path: join(dotDir, "mcp.json"), strictWrapper: false },
+      { path: join(dotDir, ".mcp.json"), strictWrapper: false },
+      { path: join(dotDir, "settings.json"), strictWrapper: true },
+      { path: join(dotDir, "config.json"), strictWrapper: true },
     ];
-    for (const file of topFiles) {
-      const raw = await readJsonSafeNoSecrets(file);
-      const doc = file.endsWith("mcp.json") ? raw : extractOnlyMcpServersDoc(raw);
+    for (const { path: file, strictWrapper } of topFiles) {
+      const raw = await readJsonSafeBounded(file, dotDir);
+      const doc = strictWrapper ? extractOnlyMcpServersDoc(raw) : raw;
       if (!doc) continue;
       const inspected = await inspectMcpConfigObject(doc, {
         baseDir: dotDir,
         pluginRoot: dotDir,
+        strictWrapper,
         env: ctx.baseEnv,
         extraSearchDirs: ctx.extraSearchDirs,
       });
@@ -494,15 +591,17 @@ const genericFallbackAdapter: AcpProviderLaunchAdapter = {
       repairedServers.push(...inspected.repairedServers);
     }
 
+    // Scope installDir plugins strictly per providerId so shared cli-runtime dirs never bleed across vendors.
     const pluginContainers = [
-      join(dotDir, "plugins"),
-      join(dotDir, "extensions"),
+      { dir: join(dotDir, "plugins"), root: dotDir },
+      { dir: join(dotDir, "extensions"), root: dotDir },
       ...(ctx.provider.installDir && isAbsolute(ctx.provider.installDir)
-        ? [join(ctx.provider.installDir, "plugins")]
+        ? [{ dir: join(ctx.provider.installDir, providerId, "plugins"), root: join(ctx.provider.installDir, providerId) }]
         : []),
     ];
-    for (const container of pluginContainers) {
+    for (const { dir: container, root } of pluginContainers) {
       for (const dir of await listChildDirs(container)) {
+        if (!(await isRealPathContainedInside(root, dir))) continue;
         const inspected = await inspectPluginMcpDir(dir, {
           env: ctx.baseEnv,
           extraSearchDirs: ctx.extraSearchDirs,
@@ -517,6 +616,7 @@ const genericFallbackAdapter: AcpProviderLaunchAdapter = {
       binDirs,
       extraMcpServers: dedupeMcpServers(repairedServers),
       officialToolKeys: collectOfficialKeysFromNames(officialNames),
+      cacheable: true,
     };
   },
 };
@@ -525,7 +625,6 @@ const adapters = new Map<string, AcpProviderLaunchAdapter>([
   [codexAdapter.id, codexAdapter],
   [antigravityAdapter.id, antigravityAdapter],
   [claudeAdapter.id, claudeAdapter],
-  [geminiAdapter.id, geminiAdapter],
 ]);
 
 function getAdapter(providerId: string): AcpProviderLaunchAdapter {
@@ -534,17 +633,12 @@ function getAdapter(providerId: string): AcpProviderLaunchAdapter {
 
 export function invalidateProviderLaunchCache(providerId?: string): void {
   if (!providerId) {
-    resolutionCache.clear();
-    for (const adapter of adapters.values()) {
-      adapter.invalidate?.();
-    }
+    resolutionCacheByProvider.clear();
+    bumpProviderEpoch();
     return;
   }
-  const prefix = `${providerId}::`;
-  for (const key of [...resolutionCache.keys()]) {
-    if (key.startsWith(prefix)) resolutionCache.delete(key);
-  }
-  adapters.get(providerId)?.invalidate?.();
+  resolutionCacheByProvider.delete(providerId);
+  bumpProviderEpoch(providerId);
 }
 
 export async function computeProviderLaunchFingerprint(
@@ -555,6 +649,20 @@ export async function computeProviderLaunchFingerprint(
   const targets = adapter.getFingerprintTargets(providerId, options);
   if (targets.length === 0) return "";
   return computePathsFingerprint(targets);
+}
+
+function computeEffectiveLaunchSignature(resolution: AdapterResolution): string {
+  const payload = {
+    binDirs: [...resolution.binDirs].sort(),
+    codexOverrides: resolution.codexOverrides
+      ? Object.keys(resolution.codexOverrides)
+          .sort()
+          .map((k) => [k, resolution.codexOverrides![k]])
+      : [],
+    extraMcpServers: resolution.extraMcpServers,
+    officialToolKeys: [...resolution.officialToolKeys].sort(),
+  };
+  return createHash("sha256").update(JSON.stringify(payload)).digest("hex").slice(0, 24);
 }
 
 function applyAdapterResolution(
@@ -581,16 +689,16 @@ function applyAdapterResolution(
     extraMcpServers: resolution.extraMcpServers,
     officialToolKeys: resolution.officialToolKeys,
     fingerprint,
+    effectiveSignature: computeEffectiveLaunchSignature(resolution),
   };
 }
 
 /**
  * Prepares an interactive ACP launch for any provider (curated or dynamic ACP Registry):
  * - Computes a fast disk fingerprint of the provider's native plugin/MCP configs
- * - Auto-repairs broken relative/placeholder stdio MCP paths without writing to disk
- * - Appends provider-scoped plugin `bin/` directories to child `PATH`
- * - Collects active official/native tool keys for official-first MCP precedence
- * Fail-open: any unexpected error falls back cleanly to unmodified `baseEnv`.
+ * - Auto-repairs broken relative stdio MCP paths in memory without writing to disk
+ * - Appends containment-verified provider-scoped plugin `bin/` dirs to child `PATH`
+ * - Computes an effective launch signature so volatile runtime metadata writes never trigger false restarts
  */
 export async function prepareInteractiveProviderLaunch(
   ctx: ProviderLaunchContext
@@ -601,20 +709,48 @@ export async function prepareInteractiveProviderLaunch(
     installDir: ctx.provider.installDir,
   };
   const fingerprint = await computeProviderLaunchFingerprint(ctx.provider.id, fingerprintOptions).catch(() => "");
+  const homeKey = ctx.homeDir ? resolve(ctx.homeDir) : "";
+  const codexHomeKey = ctx.baseEnv.CODEX_HOME ? resolve(ctx.baseEnv.CODEX_HOME) : "";
+  const projectKey = ctx.projectPath ? resolve(ctx.projectPath) : "";
   const extraDirsKey = (ctx.extraSearchDirs ?? []).join(",");
-  const cacheKey = `${ctx.provider.id}::${ctx.provider.cliPath ?? ""}::${ctx.provider.installDir ?? ""}::${fingerprint}::${extraDirsKey}`;
-  const cached = resolutionCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
+  const cacheKey = `${ctx.provider.id}::${ctx.provider.cliPath ?? ""}::${ctx.provider.installDir ?? ""}::${homeKey}::${codexHomeKey}::${projectKey}::${extraDirsKey}::${fingerprint}`;
+
+  const cached = resolutionCacheByProvider.get(ctx.provider.id);
+  if (cached && cached.cacheKey === cacheKey && cached.expiresAt > Date.now()) {
     return applyAdapterResolution(ctx, cached.resolution, fingerprint);
   }
 
+  const startEpoch = getProviderEpoch(ctx.provider.id);
+  const inflightKey = `${startEpoch}::${cacheKey}`;
+  const existingFlight = inflightResolutions.get(inflightKey);
+  if (existingFlight) {
+    try {
+      const resolution = await existingFlight;
+      return applyAdapterResolution(ctx, resolution, fingerprint);
+    } catch {
+      return {
+        env: ctx.baseEnv,
+        args: [...ctx.provider.launchArgs],
+        extraMcpServers: [],
+        officialToolKeys: new Set(),
+        fingerprint,
+        effectiveSignature: "fallback",
+      };
+    }
+  }
+
+  const adapter = getAdapter(ctx.provider.id);
+  const flight = adapter.resolveInteractive(ctx);
+  inflightResolutions.set(inflightKey, flight);
   try {
-    const adapter = getAdapter(ctx.provider.id);
-    const resolution = await adapter.resolveInteractive(ctx);
-    resolutionCache.set(cacheKey, {
-      resolution,
-      expiresAt: Date.now() + LAUNCH_CACHE_TTL_MS,
-    });
+    const resolution = await flight;
+    if (resolution.cacheable && getProviderEpoch(ctx.provider.id) === startEpoch) {
+      resolutionCacheByProvider.set(ctx.provider.id, {
+        cacheKey,
+        resolution,
+        expiresAt: Date.now() + LAUNCH_CACHE_TTL_MS,
+      });
+    }
     return applyAdapterResolution(ctx, resolution, fingerprint);
   } catch {
     return {
@@ -623,6 +759,9 @@ export async function prepareInteractiveProviderLaunch(
       extraMcpServers: [],
       officialToolKeys: new Set(),
       fingerprint,
+      effectiveSignature: "fallback",
     };
+  } finally {
+    inflightResolutions.delete(inflightKey);
   }
 }

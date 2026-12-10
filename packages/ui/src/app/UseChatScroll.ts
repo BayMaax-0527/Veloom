@@ -36,6 +36,7 @@ export function useChatScroll(params: {
 
   useEffect(() => {
     if (!stickToBottomRef.current || messageTarget?.sessionId === activeSessionId) return;
+    if (document.activeElement?.closest(".elicit-card")) return;
     chatEndRef.current?.scrollIntoView({ behavior: isStreaming ? "auto" : "smooth" });
   }, [messages, activeLiveTurn, pendingPermission, pendingElicitation, isStreaming, activeSessionId, messageTarget?.sessionId]);
 

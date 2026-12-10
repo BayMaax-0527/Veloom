@@ -111,7 +111,7 @@ export interface VeloomApi {
     readText: (filePath: string, projectRoot: string) => Promise<import("./ProjectFiles.js").TextFileSnapshot>;
     readImageDataUrl: (
       filePath: string,
-      projectRoot: string
+      projectRoot?: string | null
     ) => Promise<{ dataUrl: string; size: number; mimeType: string }>;
     saveImageAsset: (params: {
       projectRoot: string;
@@ -119,6 +119,11 @@ export interface VeloomApi {
       mimeType: string;
       dataBase64: string;
       documentPath?: string | null;
+    }) => Promise<{ path: string; relativePath: string; markdownPath: string }>;
+    promoteToolScreenshotToProject: (params: {
+      sourcePath: string;
+      projectRoot: string;
+      fileName?: string;
     }) => Promise<{ path: string; relativePath: string; markdownPath: string }>;
     writeText: (filePath: string, projectRoot: string, content: string, expectedRevision: string) => Promise<{ ok: true; revision: string }>;
     createText: (filePath: string, projectRoot: string, content: string) => Promise<{ ok: true }>;
@@ -259,7 +264,11 @@ export interface VeloomApi {
     ) => Promise<{ ok: boolean; error?: string }>;
     cancel: (sessionId: string) => Promise<{ ok: boolean }>;
     respondPermission: (requestId: string, optionId: string | null) => Promise<{ ok: boolean }>;
-    respondElicitation: (requestId: string, decision: ElicitationDecisionPayload) => Promise<{ ok: boolean }>;
+    respondElicitation: (
+      requestId: string,
+      decision: ElicitationDecisionPayload,
+      sessionId?: string
+    ) => Promise<{ ok: boolean }>;
     onEvent: (listener: (event: StreamEvent) => void) => () => void;
   };
   extensions: {

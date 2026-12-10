@@ -1,27 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { dirname, relative } from "node:path";
-import type * as acp from "@agentclientprotocol/sdk";
+import * as acp from "@agentclientprotocol/sdk";
 import {
   AcpGatewaySession,
-  buildApiProviderConfigState,
-  extractApiProfileId,
   extractProviderConfigState,
-  isApiProviderId,
 } from "../../../packages/acp-gateway/src/Index.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
-import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
-import { resolvedMcpHttpMode } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import { applyStreamEventToBlocks } from "../../../packages/shared/src/Timeline.js";
 import type {
   ElicitationDecisionPayload,
-  McpServerConfig,
   PermissionRequestPayload,
-  ProviderConfigState,
-  ProviderId,
-  ScheduledTaskRecord,
 } from "../../../packages/shared/src/Types.js";
+import { buildMcpServersForSession, probeProviderConfig } from "./MainAcpConfig.js";
+
+export { buildMcpServersForSession, probeProviderConfig };
 import {
   buildAcpElicitationResponse,
   createAcpMcpApprovalTracker,
@@ -32,9 +25,13 @@ import {
   invalidateProviderLaunchCache,
   prepareInteractiveProviderLaunch,
 } from "./AcpProviderLaunchRegistry.js";
+import {
+  createTurnScreenshotBudget,
+  materializeConversationImageToProject,
+  materializeToolImagesToCliDir,
+} from "./CliToolMediaStore.js";
 import { computeRuntimeProviderFingerprint } from "./AcpProviderLaunchSync.js";
 import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
-import { mergeInteractiveMcpServersWithOfficialPrecedence } from "./StdioMcpPathResolver.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { openOfficeWriteApproval, OFFICE_TOOL_NAMES } from "../../../packages/workspace-mcp/src/OfficeWriteApproval.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
@@ -47,6 +44,7 @@ import {
   findActiveRunningTool,
   type LiveSessionEntry,
   type MainRuntime,
+  markAppWritten,
   resolveElicitationByProtocolId,
   sendEvent,
   showDesktopNotification,
@@ -66,6 +64,21 @@ function pickAllowOption(options: acp.PermissionOption[]): acp.PermissionOption 
     options.find((o) => o.kind === "allow_always") ??
     options.find((o) => String(o.kind).toLowerCase().startsWith("allow"))
   );
+}
+
+function hasRemainingSessionPrompts(rt: MainRuntime, sessionId: string): boolean {
+  for (const p of rt.pendingPermissions.values()) {
+    if (p.sessionId === sessionId) return true;
+  }
+  for (const e of rt.pendingElicitations.values()) {
+    if (e.sessionId === sessionId) return true;
+  }
+  return false;
+}
+
+function combineSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | undefined {
+  if (a && b) return AbortSignal.any([a, b]);
+  return a ?? b;
 }
 
 export async function requestDirectPermission(
@@ -166,161 +179,6 @@ export async function requestDirectPermission(
   return false;
 }
 
-export async function buildMcpServersForSession(
-  rt: MainRuntime,
-  project: { id?: string; name: string; path: string },
-  loomDir?: string,
-  task?: ScheduledTaskRecord,
-  configuredServers?: McpServerConfig[],
-  loomPhaseConfig?: { phase: "chat_read" | "distill" | "reason" | "consolidate"; isolationKey?: string; cycleRunId?: string },
-  officeApprovalEndpoint?: string,
-  vendorLaunch?: { officialToolKeys?: ReadonlySet<string>; extraMcpServers?: acp.McpServer[] }
-): Promise<acp.McpServer[]> {
-  const useSingleSpaceLoom = Boolean(loomPhaseConfig && project.id);
-  const taskOfficeWrites = Boolean(task?.permissions.nativeAgent && task.permissions.projectWrites && !task.dingtalk && !loomPhaseConfig);
-  const workspaceEnv = [
-    { name: "ELECTRON_RUN_AS_NODE", value: "1" },
-    { name: "VELOOM_WORKSPACE_NAME", value: project.name },
-    { name: "VELOOM_PROJECT_ROOT", value: project.path },
-    { name: "VELOOM_OFFICE_WRITE_MODE", value: taskOfficeWrites ? "task" : officeApprovalEndpoint && !task ? "interactive" : "disabled" },
-    { name: "VELOOM_OFFICE_APPROVAL_SOCKET", value: officeApprovalEndpoint ?? "" },
-    { name: "VELOOM_CANVAS_STATE_FILE", value: task ? "" : projectCanvasFile(rt.canvasRuntimeDir, project.path) },
-    { name: "VELOOM_DRAFTS_DIR", value: task ? "" : rt.draftsDir },
-    { name: "VELOOM_MCP_STATE_FILE", value: "" },
-    { name: "VELOOM_LOOM_DIR", value: useSingleSpaceLoom ? "" : (loomDir ?? "") },
-    { name: "VELOOM_LOOM_WRITES", value: !task || task.permissions.loomWrites ? "1" : "0" },
-    { name: "VELOOM_LOOM_DATA_ROOT", value: useSingleSpaceLoom ? rt.dataDir : "" },
-    { name: "VELOOM_PROJECT_ID", value: useSingleSpaceLoom ? GLOBAL_LOOM_ID : "" },
-    { name: "VELOOM_LOOM_PHASE", value: useSingleSpaceLoom ? loomPhaseConfig!.phase : "" },
-    { name: "VELOOM_LOOM_ISOLATION_KEY", value: loomPhaseConfig?.isolationKey ?? "" },
-    { name: "VELOOM_LOOM_CYCLE_ID", value: loomPhaseConfig?.cycleRunId ?? "" },
-  ];
-  const baseServers: acp.McpServer[] = !task || loomDir || useSingleSpaceLoom || taskOfficeWrites
-    ? [{ name: task ? `veloom-ws-${randomUUID().slice(0, 12)}` : "veloom-workspace", command: process.execPath, args: [rt.workspaceMcpScript], env: workspaceEnv }]
-    : [];
-  // Scheduled sessions receive the desktop-mediated connector separately.
-  if (task) return baseServers;
-  const genericServers: Array<{ id?: string; server: acp.McpServer }> = [];
-  for (const srv of configuredServers ?? await rt.configStore.listMcpServersWithAuth()) {
-    if (!srv.enabled || srv.name === "veloom-workspace") continue;
-    const name = srv.source === "plugin" ? srv.name.replace(/[^a-zA-Z0-9_-]+/g, "-") : srv.name;
-    if (srv.transport === "stdio" && srv.command) {
-      genericServers.push({
-        id: srv.id,
-        server: {
-          name,
-          command: srv.command,
-          args: srv.args ?? [],
-          env: Object.entries(srv.env ?? {}).map(([envName, value]) => ({ name: envName, value })),
-        },
-      });
-    } else if (srv.transport === "http" && srv.url) {
-      genericServers.push({
-        id: srv.id,
-        server: {
-          type: resolvedMcpHttpMode(srv) === "sse" ? "sse" : "http",
-          name,
-          url: srv.url,
-          headers: Object.entries(srv.headers ?? {}).map(([headerName, value]) => ({ name: headerName, value })),
-        },
-      });
-    }
-  }
-  return mergeInteractiveMcpServersWithOfficialPrecedence({
-    baseServers,
-    extraVendorServers: vendorLaunch?.extraMcpServers,
-    genericServers,
-    officialToolKeys: vendorLaunch?.officialToolKeys,
-  });
-}
-
-export async function probeProviderConfig(
-  rt: MainRuntime,
-  providerId: ProviderId,
-  cwd: string
-): Promise<ProviderConfigState> {
-  const scope = rt.providerConfigCache.scope(providerId, cwd);
-  if (isApiProviderId(providerId)) {
-    const profileId = extractApiProfileId(providerId);
-    const profiles = await rt.configStore.listApiProfiles();
-    const profile = profiles.find((p) => p.id === profileId);
-    if (!profile) return emptyProviderConfig(providerId);
-    const cfg = buildApiProviderConfigState(profile);
-    scope.state = cfg;
-    return cfg;
-  }
-  const cached = scope.state;
-  if (
-    cached &&
-    (cached.models.length > 0 ||
-      cached.thoughtLevels.length > 0 ||
-      (cached.modes?.length ?? 0) > 0 ||
-      (cached.commands?.length ?? 0) > 0)
-  ) {
-    return cached;
-  }
-  if (scope.pending) return scope.pending;
-
-  const task = (async () => {
-    const providers = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false });
-    const provider = providers.find((p) => p.id === providerId);
-    if (!provider || !provider.ready || !provider.launchCommand) {
-      return emptyProviderConfig(providerId);
-    }
-    let capturedCommands: ProviderConfigState["commands"] = [];
-    let receivedCommands = false;
-    let resolveCommands: (() => void) | null = null;
-    const commandsReady = new Promise<void>((resolve) => {
-      resolveCommands = resolve;
-    });
-    const probeClient = new AcpGatewaySession({
-      command: provider.launchCommand,
-      args: provider.launchArgs,
-      cwd,
-      env: await engineSpawnEnv(rt, provider),
-      onEvent: (ev) => {
-        if (ev.type === "available_commands_update") {
-          receivedCommands = true;
-          capturedCommands = ev.commands;
-          resolveCommands?.();
-          resolveCommands = null;
-        }
-      },
-    });
-    try {
-      await probeClient.connect();
-      const created = await probeClient.createSession({ cwd, mcpServers: [], timeoutMs: 20_000 });
-      if (!receivedCommands) {
-        let timer: NodeJS.Timeout | undefined;
-        await Promise.race([
-          commandsReady,
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, 900);
-          }),
-        ]);
-        clearTimeout(timer);
-      }
-      const state: ProviderConfigState = {
-        ...extractProviderConfigState(providerId, created.configOptions, created.modes),
-        commands: capturedCommands,
-      };
-      scope.state = state;
-      return state;
-    } catch {
-      return emptyProviderConfig(providerId);
-    } finally {
-      await probeClient.close();
-    }
-  })();
-
-  scope.pending = task;
-  try {
-    return await task;
-  } finally {
-    delete scope.pending;
-  }
-}
-
 export async function applyAcpMode(entry: LiveSessionEntry, desiredMode: string): Promise<void> {
   if (entry.configState.currentModeId === desiredMode) return;
   const config = entry.configState;
@@ -357,27 +215,21 @@ export async function ensureLiveSession(
   if (revision !== rt.liveSessionRevision) throw new Error("插件或会话配置已变更，请重新连接");
   const wantLoomRef = Boolean(sess.loomReferenceEnabled);
   const existing = rt.liveSessions.get(sessionId);
-  if (
+  const baseMatch = Boolean(
     existing &&
-    existing.providerId === sess.providerId &&
-    existing.client.isConnected &&
-    existing.mcpHeaderKey === mcpHeaderKey &&
-    existing.launchFingerprint === currentLaunchFingerprint &&
-    existing.loomReferenceEnabled === wantLoomRef
-  ) {
-    return existing;
-  }
-  if (existing) {
-    if (existing.providerId === sess.providerId && existing.launchFingerprint !== currentLaunchFingerprint) {
-      invalidateProviderLaunchCache(sess.providerId);
-      invalidateProviderMentionCache(sess.providerId);
-    }
-    await closeLiveSession(rt, sessionId);
+      existing.providerId === sess.providerId &&
+      existing.client.isConnected &&
+      existing.mcpHeaderKey === mcpHeaderKey &&
+      existing.loomReferenceEnabled === wantLoomRef
+  );
+  if (baseMatch && existing!.launchFingerprint === currentLaunchFingerprint) {
+    return existing!;
   }
 
   const providers = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false });
   const provider = providers.find((p) => p.id === sess.providerId);
   if (!provider || !provider.ready || !provider.launchCommand) {
+    if (existing) await closeLiveSession(rt, sessionId);
     throw new Error(`引擎「${sess.providerId}」尚未就绪，请先确认对应 CLI 已安装。`);
   }
 
@@ -385,12 +237,29 @@ export async function ensureLiveSession(
   const preparedLaunch = await prepareInteractiveProviderLaunch({
     provider,
     baseEnv: baseSpawnEnv,
+    projectPath: project.path,
     extraSearchDirs: rt.cachedPreferences?.runtimeEnv?.extraPathDirs ?? [],
   });
+
+  // Decouple volatile runtime metadata writes (e.g. ~/.claude.json lastCost/numStartups)
+  // from live-session teardown: only restart when the effective launch payload actually changed.
+  if (baseMatch && existing!.effectiveLaunchSignature === preparedLaunch.effectiveSignature) {
+    existing!.launchFingerprint = preparedLaunch.fingerprint || currentLaunchFingerprint;
+    return existing!;
+  }
+
+  if (existing) {
+    if (existing.providerId === sess.providerId && existing.effectiveLaunchSignature !== preparedLaunch.effectiveSignature) {
+      invalidateProviderLaunchCache(sess.providerId);
+      invalidateProviderMentionCache(sess.providerId);
+    }
+    await closeLiveSession(rt, sessionId);
+  }
 
   const entry: LiveSessionEntry = {
     mcpHeaderKey,
     launchFingerprint: preparedLaunch.fingerprint || currentLaunchFingerprint,
+    effectiveLaunchSignature: preparedLaunch.effectiveSignature,
     loomReferenceEnabled: wantLoomRef,
     providerId: sess.providerId,
     providerLabel: provider.label,
@@ -405,6 +274,8 @@ export async function ensureLiveSession(
     nativeCommands: new Set(),
     currentBlocks: [],
     turnWrittenFiles: new Set(),
+    mediaWorkQueue: Promise.resolve(),
+    turnScreenshotBudget: createTurnScreenshotBudget(),
     lastStageKey: null,
     lastTurnUsage: null,
   };
@@ -423,7 +294,7 @@ export async function ensureLiveSession(
     onEvent: (ev, update) => {
       if (update) {
         officeGuard.observe(update);
-        mcpTracker.observe(update);
+        mcpTracker.observe(update, client.sessionId);
       }
       if (ev.type === "config_option_update") {
         entry.configState = extractProviderConfigState(entry.providerId, ev.configOptions, undefined, entry.configState);
@@ -486,8 +357,72 @@ export async function ensureLiveSession(
         return;
       }
 
-      const streamEvent = acpTurnEvent(ev, sessionId);
-      if (!streamEvent) return;
+      const rawStreamEvent = acpTurnEvent(ev, sessionId);
+      if (!rawStreamEvent) return;
+      const mediaEnvOptions = {
+        dataDir: rt.dataDir,
+        codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
+      };
+
+      // Conversation-visible screenshots (`image_block`): persist directly to project folder (`assets/`),
+      // never storing base64 in SQLite.
+      if (rawStreamEvent.type === "image_block" && (rawStreamEvent.dataBase64 || rawStreamEvent.url)) {
+        entry.mediaWorkQueue = entry.mediaWorkQueue
+          .then(async () => {
+            const saved = await materializeConversationImageToProject({
+              providerId: entry.providerId,
+              sessionId,
+              projectRoot: project.path,
+              mimeType: rawStreamEvent.mimeType,
+              dataBase64: rawStreamEvent.dataBase64,
+              url: rawStreamEvent.url,
+              alt: rawStreamEvent.alt,
+              envOptions: mediaEnvOptions,
+              assertInsideProject: (target, root, allowMissing) => resolveProjectPath(root, target, allowMissing),
+              onProjectFileWritten: (absPath) => {
+                markAppWritten(rt, absPath);
+                const rel = relative(project.path, absPath);
+                if (rel && !rel.startsWith("..") && !rel.startsWith("/")) {
+                  entry.turnWrittenFiles.add(rel);
+                }
+              },
+            });
+            if (!saved) return;
+            const materializedEvent = {
+              type: "image_block" as const,
+              sessionId,
+              mimeType: saved.mimeType,
+              localPath: saved.localPath,
+              relativePath: saved.relativePath,
+              byteSize: saved.byteSize,
+              storageScope: saved.storageScope,
+              alt: saved.alt,
+            };
+            if (entry.inTurn) {
+              entry.currentBlocks = applyStreamEventToBlocks(entry.currentBlocks, materializedEvent);
+            }
+            sendEvent(rt, materializedEvent);
+          })
+          .catch(() => {});
+        return;
+      }
+
+      // Intermediate tool output screenshots: isolate in CLI tool default temp dir (outside project & SQLite).
+      let streamEvent = rawStreamEvent;
+      let pendingToolImages: {
+        toolCallId: string;
+        images: import("../../../packages/shared/src/Types.js").ToolCallImagePreview[];
+      } | null = null;
+      if (streamEvent.type === "tool_call" && streamEvent.tool.images && streamEvent.tool.images.length > 0) {
+        pendingToolImages = { toolCallId: streamEvent.tool.toolCallId, images: streamEvent.tool.images };
+        const { images: _drop, ...cleanTool } = streamEvent.tool;
+        streamEvent = { ...streamEvent, tool: cleanTool };
+      } else if (streamEvent.type === "tool_call_update" && streamEvent.images && streamEvent.images.length > 0) {
+        pendingToolImages = { toolCallId: streamEvent.toolCallId, images: streamEvent.images };
+        const { images: _drop, ...cleanUpdate } = streamEvent;
+        streamEvent = cleanUpdate;
+      }
+
       if (ev.type === "text_delta") emitStage(rt, sessionId, entry, "responding", "正在生成回复…");
       if (ev.type === "thought_delta") emitStage(rt, sessionId, entry, "thinking", "思考中…");
       if (ev.type === "plan_update") emitStage(rt, sessionId, entry, "planning", "正在更新任务计划…");
@@ -513,6 +448,32 @@ export async function ensureLiveSession(
       }
       sendEvent(rt, streamEvent);
 
+      if (pendingToolImages) {
+        const { toolCallId, images: rawImages } = pendingToolImages;
+        entry.mediaWorkQueue = entry.mediaWorkQueue
+          .then(async () => {
+            const materialized = await materializeToolImagesToCliDir({
+              providerId: entry.providerId,
+              sessionId,
+              images: rawImages,
+              budget: entry.turnScreenshotBudget,
+              envOptions: mediaEnvOptions,
+            });
+            if (materialized.length === 0) return;
+            const mediaEvent = {
+              type: "tool_call_update" as const,
+              sessionId,
+              toolCallId,
+              images: materialized,
+            };
+            if (entry.inTurn) {
+              entry.currentBlocks = applyStreamEventToBlocks(entry.currentBlocks, mediaEvent);
+            }
+            sendEvent(rt, mediaEvent);
+          })
+          .catch(() => {});
+      }
+
       if (ev.type === "tool_call_update") {
         if (ev.status === "completed") {
           void syncNewDraftsFromDisk(rt).catch((error) => console.error("读取修订草稿失败", error));
@@ -525,9 +486,14 @@ export async function ensureLiveSession(
         }
       }
     },
-    onPermission: async (params) => {
+    onPermission: async (params, reqSignal) => {
+      if (client.sessionId && params.sessionId && params.sessionId !== client.sessionId) {
+        return { outcome: { outcome: "cancelled" } };
+      }
       const policy = await rt.configStore.getPermissionPolicy();
-      if (!entry.inTurn || rt.activeTurns.get(sessionId)?.signal.aborted) return { outcome: { outcome: "cancelled" } };
+      const turn = rt.activeTurns.get(sessionId);
+      const cancelSignal = combineSignals(turn?.signal, reqSignal);
+      if (!entry.inTurn || cancelSignal?.aborted) return { outcome: { outcome: "cancelled" } };
       if (params._meta?.is_mcp_tool_approval === true) {
         const delegated = officeGuard.permission(params);
         if (delegated?.outcome.outcome === "selected") return delegated;
@@ -535,10 +501,12 @@ export async function ensureLiveSession(
       const allowOpt = pickAllowOption(params.options);
       const mcpApproval = mcpTracker.resolveMcpApproval(params);
 
+      const locations = params.toolCall.locations ?? [];
+      const hasProtectedFile = locations.some(
+        (loc) => isProtectedSensitiveFile(loc.path, policy.protectedFilePatterns).protected
+      );
       let scoped: boolean[] = [];
-      let hasProtectedFile = false;
-      if (!mcpApproval) {
-        const locations = params.toolCall.locations ?? [];
+      if (!mcpApproval && locations.length > 0) {
         scoped = await Promise.all(
           locations.map(async (location) => {
             const inProject = await resolveProjectPath(project.path, location.path, true).then(() => true, () => false);
@@ -547,9 +515,6 @@ export async function ensureLiveSession(
               ? isPathInsideTrustedExternalDirs(location.path, policy.trustedExternalReadDirs)
               : false;
           })
-        );
-        hasProtectedFile = locations.some(
-          (loc) => isProtectedSensitiveFile(loc.path, policy.protectedFilePatterns).protected
         );
       }
 
@@ -569,10 +534,15 @@ export async function ensureLiveSession(
         return { outcome: { outcome: "cancelled" } };
       }
 
-      // Re-check turn liveness AFTER async path/policy resolution so cancel cannot race with registration
-      if (!entry.inTurn || rt.activeTurns.get(sessionId)?.signal.aborted) {
+      if (!entry.inTurn || cancelSignal?.aborted) {
         return { outcome: { outcome: "cancelled" } };
       }
+
+      const permitRemember = Boolean(verdict.allowRemember && policy.rememberSessionApprovals);
+      const visibleOptions = permitRemember
+        ? params.options
+        : params.options.filter((o) => o.kind !== "allow_always");
+      const effectiveOptions = visibleOptions.length > 0 ? visibleOptions : params.options;
 
       const requestId = randomUUID();
       const payload: PermissionRequestPayload = {
@@ -581,7 +551,7 @@ export async function ensureLiveSession(
         title: verdict.title,
         kind: verdict.kind,
         summary: verdict.summary,
-        options: params.options.map((o) => ({
+        options: effectiveOptions.map((o) => ({
           optionId: o.optionId,
           name: o.name,
           kind: o.kind,
@@ -599,28 +569,61 @@ export async function ensureLiveSession(
         );
       }
       const chosenOptionId = await new Promise<string | null>((resolveChoice) => {
-        rt.pendingPermissions.set(requestId, { sessionId, resolve: resolveChoice });
+        if (cancelSignal?.aborted) {
+          sendEvent(rt, { type: "permission_resolved", sessionId, requestId });
+          resolveChoice(null);
+          return;
+        }
+        const onAbort = () => {
+          if (rt.pendingPermissions.delete(requestId)) {
+            sendEvent(rt, { type: "permission_resolved", sessionId, requestId });
+            resolveChoice(null);
+          }
+        };
+        cancelSignal?.addEventListener("abort", onAbort, { once: true });
+        rt.pendingPermissions.set(requestId, {
+          sessionId,
+          resolve: (value) => {
+            cancelSignal?.removeEventListener("abort", onAbort);
+            resolveChoice(value);
+          },
+        });
       });
       if (!chosenOptionId) {
-        emitStage(rt, sessionId, entry, "waiting_response", "已取消该操作，等待模型响应…");
+        if (!hasRemainingSessionPrompts(rt, sessionId)) {
+          emitStage(rt, sessionId, entry, "waiting_response", "已取消该操作，等待模型响应…");
+        }
         return { outcome: { outcome: "cancelled" } };
       }
-      const chosenOpt = params.options.find((o) => o.optionId === chosenOptionId);
+      const chosenOpt = effectiveOptions.find((o) => o.optionId === chosenOptionId);
       if (!chosenOpt) return { outcome: { outcome: "cancelled" } };
-      if (
-        verdict.allowRemember &&
-        verdict.permKey &&
-        String(chosenOpt.kind).toLowerCase().startsWith("allow") &&
-        (policy.rememberSessionApprovals || chosenOpt.kind === "allow_always")
-      ) {
-        entry.approvedPermissionKeys.add(verdict.permKey);
+      if (chosenOpt.kind === "allow_always" && !permitRemember) {
+        return { outcome: { outcome: "cancelled" } };
       }
-      emitStage(rt, sessionId, entry, "tooling", `已确认，继续执行：${verdict.title}`);
-      return { outcome: { outcome: "selected", optionId: chosenOptionId } };
+      let wireOptionId = chosenOptionId;
+      if (chosenOpt.kind === "allow_always" && permitRemember && verdict.permKey) {
+        entry.approvedPermissionKeys.add(verdict.permKey);
+        const onceOpt = params.options.find((o) => o.kind === "allow_once");
+        if (onceOpt) wireOptionId = onceOpt.optionId;
+      }
+      if (!hasRemainingSessionPrompts(rt, sessionId)) {
+        emitStage(rt, sessionId, entry, "tooling", `已确认，继续执行：${verdict.title}`);
+      }
+      return { outcome: { outcome: "selected", optionId: wireOptionId } };
     },
-    onElicitation: async (params) => {
+    onElicitation: async (params, reqSignal) => {
+      if (
+        client.sessionId &&
+        "sessionId" in params &&
+        typeof params.sessionId === "string" &&
+        params.sessionId &&
+        params.sessionId !== client.sessionId
+      ) {
+        return { action: "cancel" };
+      }
       const turn = rt.activeTurns.get(sessionId);
-      if (!entry.inTurn || turn?.signal.aborted) {
+      const cancelSignal = combineSignals(turn?.signal, reqSignal);
+      if (!entry.inTurn || cancelSignal?.aborted) {
         return { action: "cancel" };
       }
       const requestId = randomUUID();
@@ -638,7 +641,7 @@ export async function ensureLiveSession(
           });
           return { action: "decline" };
         }
-        return { action: "cancel" };
+        throw acp.RequestError.invalidParams(parsed.detail || "Unsupported elicitation request");
       }
 
       const payload = parsed.payload;
@@ -655,31 +658,34 @@ export async function ensureLiveSession(
       }
 
       const decision = await new Promise<ElicitationDecisionPayload>((resolveDecision) => {
+        if (cancelSignal?.aborted) {
+          sendEvent(rt, { type: "elicitation_resolved", sessionId, requestId });
+          resolveDecision({ action: "cancel" });
+          return;
+        }
         const onAbort = () => {
           if (rt.pendingElicitations.delete(requestId)) {
             sendEvent(rt, { type: "elicitation_resolved", sessionId, requestId });
             resolveDecision({ action: "cancel" });
           }
         };
-        if (turn?.signal.aborted) {
-          onAbort();
-          return;
-        }
-        turn?.signal.addEventListener("abort", onAbort, { once: true });
+        cancelSignal?.addEventListener("abort", onAbort, { once: true });
         rt.pendingElicitations.set(requestId, {
           sessionId,
           elicitationId: payload.elicitationId,
           resolve: (value) => {
-            turn?.signal.removeEventListener("abort", onAbort);
+            cancelSignal?.removeEventListener("abort", onAbort);
             resolveDecision(value);
           },
         });
       });
 
-      if (decision.action === "accept") {
-        emitStage(rt, sessionId, entry, "tooling", `已提交，继续执行：${payload.title}`);
-      } else {
-        emitStage(rt, sessionId, entry, "waiting_response", "已取消输入请求，等待模型响应…");
+      if (!hasRemainingSessionPrompts(rt, sessionId)) {
+        if (decision.action === "accept") {
+          emitStage(rt, sessionId, entry, "tooling", `已提交，继续执行：${payload.title}`);
+        } else {
+          emitStage(rt, sessionId, entry, "waiting_response", "已取消输入请求，等待模型响应…");
+        }
       }
       return buildAcpElicitationResponse(payload, decision);
     },
@@ -689,6 +695,13 @@ export async function ensureLiveSession(
   });
 
   entry.client = client;
+  const onStartupAbort = () => {
+    void client.close().catch(() => {});
+  };
+  if (turnSignal?.aborted) {
+    throw new Error("已手动停止生成");
+  }
+  turnSignal?.addEventListener("abort", onStartupAbort, { once: true });
   try {
     const initialized = await client.connect();
     if (emitStartupStages) {
@@ -780,10 +793,12 @@ export async function ensureLiveSession(
     if (revision !== rt.liveSessionRevision) throw new Error("插件或会话配置已变更，请重新连接");
     if (!rt.db.getSession(sessionId)) throw new Error("会话已被删除");
     if (!staged) rt.db.updateSessionAcpId(sessionId, created.sessionId);
+    turnSignal?.removeEventListener("abort", onStartupAbort);
     rt.liveSessions.set(sessionId, entry);
     sendEvent(rt, { type: "config_updated", sessionId, config: entry.configState });
     return entry;
   } catch (error) {
+    turnSignal?.removeEventListener("abort", onStartupAbort);
     await Promise.all([client.close(), entry.closeOfficeApproval?.()]);
     throw error;
   }

@@ -22,6 +22,7 @@ import type {
   SpreadsheetSearchLocation,
 } from "../../../packages/shared/src/Types.js";
 import { inspectHostPathsForChat } from "./ChatAttachments.js";
+import { promoteCliScreenshotToProject, readCliScreenshotDataUrl } from "./CliToolMediaStore.js";
 import { saveImageAssetToProject } from "./DocumentPromptCompiler.js";
 import {
   assertInsideProject,
@@ -107,7 +108,15 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     return readEditableText(safeFile);
   });
 
-  ipcMain.handle("veloom:files:readImageDataUrl", async (_e, filePath: string, projectRoot: string) => {
+  ipcMain.handle("veloom:files:readImageDataUrl", async (_e, filePath: string, projectRoot?: string | null) => {
+    const cliMedia = await readCliScreenshotDataUrl(filePath, {
+      dataDir: rt.dataDir,
+      codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
+    });
+    if (cliMedia) return cliMedia;
+    if (!projectRoot) {
+      throw new Error("目标图片不在允许访问的目录范围内");
+    }
     const safeFile = await assertInside(filePath, projectRoot);
     const info = await stat(safeFile);
     if (info.size > 15 * 1024 * 1024) {
@@ -133,6 +142,23 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       mimeType,
     };
   });
+
+  ipcMain.handle(
+    "veloom:files:promoteToolScreenshotToProject",
+    async (_e, params: { sourcePath: string; projectRoot: string; fileName?: string }) => {
+      return promoteCliScreenshotToProject({
+        sourcePath: params.sourcePath,
+        projectRoot: params.projectRoot,
+        fileName: params.fileName,
+        envOptions: {
+          dataDir: rt.dataDir,
+          codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
+        },
+        assertInsideProject: assertInside,
+        onProjectFileWritten: (absPath) => markAppWritten(rt, absPath),
+      });
+    }
+  );
 
   ipcMain.handle(
     "veloom:files:saveImageAsset",
@@ -283,6 +309,9 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   ipcMain.handle("veloom:files:openExternalUrl", async (_e, rawUrl: string) => {
     try {
       const parsed = new URL(rawUrl);
+      if (parsed.username || parsed.password) {
+        return { ok: false };
+      }
       if (parsed.protocol === "http:" || parsed.protocol === "https:") {
         await shell.openExternal(parsed.href);
         return { ok: true };

@@ -21,7 +21,6 @@ import {
   discoverAntigravityPlugins,
   discoverClaudeInstalledPlugins,
   discoverCodexMarketplace,
-  discoverGeminiInstalledPlugins,
 } from "./PluginMarketplaceCodex.js";
 import { isPluginCompatibleWithEngine } from "./PluginMarketplaceCommon.js";
 import {
@@ -48,11 +47,16 @@ interface CachedNativePlugins {
 }
 
 const nativePluginCache = new Map<string, CachedNativePlugins>();
+const nativePluginEpochs = new Map<string, number>();
 
 export function invalidateProviderMentionCache(providerId?: ProviderId): void {
   if (providerId) {
     nativePluginCache.delete(providerId);
+    nativePluginEpochs.set(providerId, (nativePluginEpochs.get(providerId) ?? 0) + 1);
   } else {
+    for (const id of new Set([...nativePluginCache.keys(), ...nativePluginEpochs.keys()])) {
+      nativePluginEpochs.set(id, (nativePluginEpochs.get(id) ?? 0) + 1);
+    }
     nativePluginCache.clear();
   }
 }
@@ -79,6 +83,7 @@ async function discoverNativePluginsForProvider(
     invalidateProviderLaunchCache(providerId);
   }
 
+  const startEpoch = nativePluginEpochs.get(providerId) ?? 0;
   let items: ProviderMentionPluginItem[] = [];
   let authoritative = false;
   try {
@@ -117,11 +122,6 @@ async function discoverNativePluginsForProvider(
       items = (await discoverClaudeInstalledPlugins())
         .filter((item) => item.enabled !== false && isPluginCompatibleWithEngine(item.engineScope, providerId))
         .map(mapMarketplaceToMentionPlugin);
-    } else if (providerId === "gemini") {
-      authoritative = true;
-      items = (await discoverGeminiInstalledPlugins())
-        .filter((item) => item.enabled !== false && isPluginCompatibleWithEngine(item.engineScope, providerId))
-        .map(mapMarketplaceToMentionPlugin);
     }
   } catch {
     if (providerId === "antigravity") {
@@ -131,7 +131,7 @@ async function discoverNativePluginsForProvider(
     }
   }
 
-  if (authoritative || items.length > 0) {
+  if ((authoritative || items.length > 0) && (nativePluginEpochs.get(providerId) ?? 0) === startEpoch) {
     nativePluginCache.set(providerId, {
       expiresAt: Date.now() + (authoritative ? NATIVE_PLUGIN_CACHE_TTL_MS : 10_000),
       revision: rt.liveSessionRevision,
@@ -212,24 +212,38 @@ export async function listProviderMentionContext(
     rawPlugins.push(item);
   }
 
+  const officialNativeKeys = collectOfficialKeysFromNames(
+    nativePlugins
+      .filter((item) => item.capabilities.includes("mcp"))
+      .flatMap((item) => [item.name, item.displayName])
+  );
+
   for (const plugin of veloomPlugins) {
     if (!plugin.enabled) continue;
     if (plugin.category === "memory" || plugin.id === "context-loom") continue;
     if (!isPluginCompatibleWithEngine(plugin.engineScope, providerId)) continue;
+    // Align @mention visibility with runtime official-first MCP precedence for MCP-only Veloom plugins
+    const isMcpOnlyPlugin =
+      (plugin.mcpServers?.length ?? 0) > 0 &&
+      (plugin.skillsCount ?? 0) === 0 &&
+      !plugin.cli;
+    if (
+      isMcpOnlyPlugin &&
+      plugin.mcpServers!.every((srv) => shouldPreferOfficialOverGenericMcp(srv.name, srv.id, officialNativeKeys))
+    ) {
+      for (const srv of plugin.mcpServers ?? []) {
+        ownedMcpIds.add(srv.id);
+      }
+      continue;
+    }
     rawPlugins.push(mapVeloomPluginToMentionPlugin(plugin));
     for (const srv of plugin.mcpServers ?? []) {
       ownedMcpIds.add(srv.id);
     }
   }
 
-  const officialNativeKeys = collectOfficialKeysFromNames(
-    nativePlugins
-      .filter((item) => item.capabilities.includes("mcp") || item.capabilities.includes("cli"))
-      .flatMap((item) => [item.name, item.displayName])
-  );
-
   for (const srv of mcpServers) {
-    if (!srv.enabled || srv.name === "veloom-workspace") continue;
+    if (!srv.enabled || srv.name.trim().toLowerCase() === "veloom-workspace") continue;
     if (srv.source === "plugin" && ownedMcpIds.has(srv.id)) continue;
     if (shouldPreferOfficialOverGenericMcp(srv.name, srv.id, officialNativeKeys)) continue;
     rawPlugins.push(mapMcpToMentionPlugin(srv));

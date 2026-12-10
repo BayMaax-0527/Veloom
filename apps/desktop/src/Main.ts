@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { app, dialog, nativeTheme } from "electron";
 import { ConfigStore } from "../../../packages/config-store/src/Store.js";
 import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
+import { pruneExpiredCliScreenshots } from "./CliToolMediaStore.js";
 import { installMainProcessCrashGuards } from "./CrashGuard.js";
 import { VeloomDatabase } from "./Database.js";
 import { startLoomAutoCadenceLoop } from "./LoomAutoCadence.js";
@@ -141,6 +142,12 @@ async function start() {
   const stopLoomCadence = startLoomAutoCadenceLoop(rt);
   const stopStartupProviderScan =
     process.env.VELOOM_SMOKE_TEST === "1" ? () => {} : scheduleStartupProviderLaunchScan(rt);
+  if (process.env.VELOOM_SMOKE_TEST !== "1") {
+    void pruneExpiredCliScreenshots({
+      dataDir: rt.dataDir,
+      codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
+    }).catch(() => {});
+  }
   stopBackgroundLoops = () => {
     stopStartupProviderScan();
     stopMaintenance();
@@ -251,6 +258,10 @@ async function shutDown(): Promise<void> {
     for (const [reqId, pending] of Array.from(rt.pendingPermissions.entries())) {
       rt.pendingPermissions.delete(reqId);
       pending.resolve(null);
+    }
+    for (const [reqId, pending] of Array.from(rt.pendingElicitations.entries())) {
+      rt.pendingElicitations.delete(reqId);
+      pending.resolve({ action: "cancel" });
     }
     const flushLoomBeforeQuit = settle(
       Promise.all([

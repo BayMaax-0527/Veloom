@@ -47,16 +47,20 @@ export function applyStreamEventToBlocks(blocks: TimelineBlock[], event: StreamE
   }
 
   if (event.type === "image_block") {
-    if (!event.dataBase64 && !event.url) return blocks;
+    if (!event.dataBase64 && !event.url && !event.localPath) return blocks;
     return [
       ...blocks,
       {
         id: nextBlockId("image"),
         type: "image",
         mimeType: event.mimeType || "image/png",
-        dataBase64: event.dataBase64,
-        url: event.url,
-        alt: event.alt,
+        ...(event.dataBase64 ? { dataBase64: event.dataBase64 } : {}),
+        ...(event.url ? { url: event.url } : {}),
+        ...(event.localPath ? { localPath: event.localPath } : {}),
+        ...(event.relativePath ? { relativePath: event.relativePath } : {}),
+        ...(event.byteSize !== undefined ? { byteSize: event.byteSize } : {}),
+        ...(event.storageScope ? { storageScope: event.storageScope } : {}),
+        ...(event.alt ? { alt: event.alt } : {}),
       },
     ];
   }
@@ -228,6 +232,32 @@ export function extractLegacySummaryFromBlocks(blocks: TimelineBlock[]): {
     thought: thoughts.join("\n\n").trim(),
     toolCalls,
   };
+}
+
+export function sanitizeBlocksForPersistence(blocks: TimelineBlock[]): TimelineBlock[] {
+  return blocks.map((block) => {
+    if (block.type === "image") {
+      // Never persist large/materialized inline base64 screenshots into SQLite blocks_json.
+      if (block.localPath || (block.dataBase64 && block.dataBase64.length > 0)) {
+        const { dataBase64: _dropBase64, ...rest } = block;
+        return rest;
+      }
+      return block;
+    }
+    if (block.type === "tool" && block.tool.images && block.tool.images.length > 0) {
+      const compactImages = block.tool.images
+        .map(({ dataBase64: _dropBase64, url: _dropUrl, ...rest }) => rest)
+        .filter((img) => Boolean(img.localPath));
+      return {
+        ...block,
+        tool: {
+          ...block.tool,
+          images: compactImages.length > 0 ? compactImages : undefined,
+        },
+      };
+    }
+    return block;
+  });
 }
 
 export function getRenderableBlocks(message: MessageRecord): TimelineBlock[] {

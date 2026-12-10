@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
-import { access } from "node:fs/promises";
+import { access, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type {
@@ -89,17 +89,28 @@ export function buildCliEnv(
   extraEnv?: Record<string, string | undefined>
 ): NodeJS.ProcessEnv {
   const base: NodeJS.ProcessEnv = { ...process.env };
-  const extraList = Array.isArray(extraPathDirs)
-    ? extraPathDirs
-    : extraPathDirs
-      ? [extraPathDirs]
-      : [];
+  const pathKey =
+    process.platform === "win32"
+      ? Object.keys(base).find((k) => k.toLowerCase() === "path") ?? "Path"
+      : "PATH";
+  const extraList = (
+    Array.isArray(extraPathDirs)
+      ? extraPathDirs
+      : extraPathDirs
+        ? [extraPathDirs]
+        : []
+  ).filter((d) => Boolean(d?.trim()) && isAbsolute(d.trim()));
+  const existingPath = base[pathKey] ?? base.PATH ?? "";
   const pathParts = [
     ...extraList,
-    ...(base.PATH ? base.PATH.split(":") : []),
+    ...(existingPath ? existingPath.split(delimiter) : []),
     ...expandSearchBinDirs([]),
   ].filter(Boolean);
-  base.PATH = Array.from(new Set(pathParts)).join(":");
+  const joinedPath = Array.from(new Set(pathParts)).join(delimiter);
+  base[pathKey] = joinedPath;
+  if (pathKey !== "PATH") {
+    delete base.PATH;
+  }
   if (!base.TERM || base.TERM === "dumb") {
     base.TERM = "xterm-256color";
   }
@@ -153,6 +164,33 @@ async function runCliSafe(
   }
 }
 
+async function checkExecutableRegularFile(targetPath: string): Promise<string | null> {
+  const candidates = [targetPath];
+  if (process.platform === "win32" && !/\.[A-Za-z0-9]{1,8}$/.test(targetPath)) {
+    const pathext = (process.env.PATHEXT || ".EXE;.CMD;.BAT;.COM")
+      .split(";")
+      .map((ext) => ext.trim())
+      .filter(Boolean);
+    for (const ext of pathext) {
+      candidates.push(`${targetPath}${ext}`);
+      candidates.push(`${targetPath}${ext.toLowerCase()}`);
+    }
+  }
+  for (const candidate of candidates) {
+    try {
+      const info = await stat(candidate);
+      if (!info.isFile()) continue;
+      if (process.platform !== "win32") {
+        await access(candidate, constants.X_OK);
+      }
+      return candidate;
+    } catch {
+      // continue
+    }
+  }
+  return null;
+}
+
 export async function resolveExecutable(
   command: string,
   env?: NodeJS.ProcessEnv,
@@ -161,29 +199,27 @@ export async function resolveExecutable(
   const clean = command.trim();
   if (!clean) return null;
   if (clean.includes("/") || clean.includes("\\")) {
-    try {
-      await access(clean, constants.X_OK);
-      return clean;
-    } catch {
-      return null;
-    }
+    return checkExecutableRegularFile(clean);
   }
 
   const probeEnv = env ?? buildCliEnv(extraDirs);
-  const pathDirs = (probeEnv.PATH ?? "")
+  const pathVal =
+    probeEnv.PATH ??
+    (process.platform === "win32"
+      ? Object.entries(probeEnv).find(([k]) => k.toLowerCase() === "path")?.[1] ?? ""
+      : "");
+  const pathDirs = pathVal
     .split(delimiter)
     .map((d) => d.trim())
-    .filter(Boolean);
-  const candidateDirs = Array.from(new Set([...extraDirs, ...pathDirs, ...expandSearchBinDirs([])]));
+    .filter((d) => Boolean(d) && isAbsolute(d));
+  const safeExtraDirs = extraDirs
+    .map((d) => d?.trim() ?? "")
+    .filter((d) => Boolean(d) && isAbsolute(d));
+  const candidateDirs = Array.from(new Set([...pathDirs, ...safeExtraDirs, ...expandSearchBinDirs([])]));
 
   for (const dir of candidateDirs) {
-    const candidate = join(dir, clean);
-    try {
-      await access(candidate, constants.X_OK);
-      return candidate;
-    } catch {
-      // continue
-    }
+    const found = await checkExecutableRegularFile(join(dir, clean));
+    if (found) return found;
   }
   return null;
 }

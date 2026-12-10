@@ -133,10 +133,16 @@ export interface ToolCallDiffPreview {
   newText: string;
 }
 
+export type ImageStorageScope = "cli_temp" | "project";
+
 export interface ToolCallImagePreview {
   mimeType: string;
   dataBase64?: string;
   url?: string;
+  localPath?: string;
+  relativePath?: string;
+  byteSize?: number;
+  storageScope?: ImageStorageScope;
   alt?: string;
 }
 
@@ -196,6 +202,10 @@ export type TimelineBlock =
       mimeType: string;
       dataBase64?: string;
       url?: string;
+      localPath?: string;
+      relativePath?: string;
+      byteSize?: number;
+      storageScope?: ImageStorageScope;
       alt?: string;
     }
   | { id: string; type: "tool"; tool: ToolCallItem }

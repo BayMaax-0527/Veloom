@@ -40,6 +40,7 @@ export async function closeIdleLiveSessionsForProvider(
     }
   }
   if (targets.length === 0) return;
+  rt.liveSessionRevision++;
   await Promise.all(targets.map((sessionId) => closeLiveSession(rt, sessionId).catch(() => {})));
 }
 

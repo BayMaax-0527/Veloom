@@ -7,7 +7,7 @@ export function acpTurnEvent(event: NormalizedAcpEvent, sessionId: string): Stre
     case "thought_delta":
       return event.text ? { ...event, sessionId } : null;
     case "image_block":
-      return event.dataBase64 || event.url ? { ...event, sessionId } : null;
+      return event.dataBase64 || event.url || event.localPath ? { ...event, sessionId } : null;
     case "tool_call": {
       const { type, sessionId: _providerSessionId, ...tool } = event;
       return { type, sessionId, tool };

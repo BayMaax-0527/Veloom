@@ -6,18 +6,18 @@ import { promisify } from "node:util";
 import { resolveExecutable } from "../../../packages/acp-gateway/src/Index.js";
 import {
   DEFAULT_SYSTEM_BIN_DIRS,
-  SENSITIVE_ENV_KEY_RE,
+  extractJsonArrayFromCliOutput,
   hasSensitiveEnvKeys,
-  isContainedInside,
   isExecutableFile,
   isExistingDir,
+  isRealPathContainedInside,
   isRecord,
   isSafeSegment,
+  resolveStdioCommandFromRoots,
 } from "./StdioMcpPathResolver.js";
 
 const execFileAsync = promisify(execFile);
 
-const CACHE_TTL_MS = 30_000;
 const LIST_TIMEOUT_MS = 3_500;
 
 export interface CodexMcpListEntry {
@@ -49,36 +49,77 @@ export interface CodexMcpServerOverride {
   tool_timeout_sec?: number;
 }
 
-interface CacheEntry {
-  overrides: Record<string, CodexMcpServerOverride>;
-  officialActiveMcpNames: string[];
-  expiresAt: number;
+export function cleanSpawnEnv(
+  baseEnv: Record<string, string | undefined>,
+  overrides?: Record<string, string | undefined>
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const source of [process.env, baseEnv, overrides]) {
+    if (!source) continue;
+    for (const [k, v] of Object.entries(source)) {
+      if (v === undefined) delete out[k];
+      else out[k] = v;
+    }
+  }
+  return out;
 }
 
-const overrideCache = new Map<string, CacheEntry>();
+function compareVersionDesc(a: string, b: string): number {
+  const aBase = a.split(/[\\/]/).pop() ?? a;
+  const bBase = b.split(/[\\/]/).pop() ?? b;
+  const aPre = aBase.includes("-");
+  const bPre = bBase.includes("-");
+  const aCore = aBase.split("-")[0] ?? aBase;
+  const bCore = bBase.split("-")[0] ?? bBase;
+  if (aCore === bCore && aPre !== bPre) {
+    // Stable release ranks above prerelease (e.g., 1.0.0 > 1.0.0-alpha)
+    return aPre ? 1 : -1;
+  }
+  return bCore.localeCompare(aCore, undefined, { numeric: true }) || bBase.localeCompare(aBase, undefined, { numeric: true });
+}
 
-export function invalidateCodexMcpOverrideCache(): void {
-  overrideCache.clear();
+async function listSubdirsFollowSymlinks(rootDir: string): Promise<string[]> {
+  const entries = await readdir(rootDir, { withFileTypes: true }).catch(() => []);
+  const names = entries
+    .filter((entry) => !entry.name.startsWith(".") && (entry.isDirectory() || entry.isSymbolicLink()))
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b));
+  const out: string[] = [];
+  for (const name of names) {
+    const full = join(rootDir, name);
+    if (await isExistingDir(full)) out.push(full);
+  }
+  return out;
 }
 
 async function collectPluginCacheRoots(codexHome: string, serverName: string): Promise<string[]> {
   if (!isSafeSegment(serverName)) return [];
-  const cacheRoot = join(codexHome, "plugins", "cache");
-  const marketplaces = await readdir(cacheRoot, { withFileTypes: true }).catch(() => []);
   const roots: string[] = [];
-
-  for (const mp of marketplaces) {
-    if (!mp.isDirectory() || mp.name.startsWith(".")) continue;
-    const pluginRoot = join(cacheRoot, mp.name, serverName);
+  const directPlugin = join(codexHome, "plugins", serverName);
+  if ((await isExistingDir(directPlugin)) && (await isRealPathContainedInside(codexHome, directPlugin))) {
+    roots.push(directPlugin);
+  }
+  const cacheRoot = join(codexHome, "plugins", "cache");
+  for (const mpDir of await listSubdirsFollowSymlinks(cacheRoot)) {
+    const pluginRoot = join(mpDir, serverName);
     if (!(await isExistingDir(pluginRoot))) continue;
-    const versions = await readdir(pluginRoot, { withFileTypes: true }).catch(() => []);
-    const sorted = versions
-      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
-      .sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
-    for (const ver of sorted) {
-      roots.push(join(pluginRoot, ver.name));
+    const subdirs = await listSubdirsFollowSymlinks(pluginRoot);
+    const hasDirectBin = subdirs.some((d) => (d.split(/[\\/]/).pop() ?? "").toLowerCase() === "bin");
+    if (hasDirectBin) {
+      roots.push(pluginRoot);
     }
-    roots.push(pluginRoot);
+    const versionDirs = subdirs
+      .filter((d) => {
+        const base = (d.split(/[\\/]/).pop() ?? "").toLowerCase();
+        return base !== "bin" && base !== "skills" && base !== "assets" && base !== "node_modules";
+      })
+      .sort(compareVersionDesc);
+    for (const ver of versionDirs) {
+      roots.push(ver);
+    }
+    if (!hasDirectBin) {
+      roots.push(pluginRoot);
+    }
   }
   return roots;
 }
@@ -109,6 +150,7 @@ async function collectCandidateRoots(
 function buildOverridePayload(
   entry: CodexMcpListEntry,
   resolvedCommand: string,
+  resolvedArgs: string[] | undefined,
   resolvedCwd: string | undefined,
   codexHome: string,
   attachCodexHomeEnv: boolean
@@ -117,8 +159,9 @@ function buildOverridePayload(
   const payload: CodexMcpServerOverride = {
     command: resolvedCommand,
   };
-  if (Array.isArray(transport.args) && transport.args.length > 0) {
-    payload.args = [...transport.args];
+  const finalArgs = resolvedArgs && resolvedArgs.length > 0 ? resolvedArgs : transport.args;
+  if (Array.isArray(finalArgs) && finalArgs.length > 0) {
+    payload.args = [...finalArgs];
   }
   if (resolvedCwd) {
     payload.cwd = resolvedCwd;
@@ -127,7 +170,7 @@ function buildOverridePayload(
   const baseEnv: Record<string, string> = {};
   if (transport.env && typeof transport.env === "object") {
     for (const [k, v] of Object.entries(transport.env)) {
-      if (typeof v === "string" && !SENSITIVE_ENV_KEY_RE.test(k)) {
+      if (typeof v === "string") {
         baseEnv[k] = v;
       }
     }
@@ -167,55 +210,72 @@ export async function resolveCodexMcpPathOverridesFromEntries(
 ): Promise<Record<string, CodexMcpServerOverride>> {
   const codexHome = resolve(options.codexHome);
   const extraSearchDirs = options.extraSearchDirs ?? [];
-  const overrides: Record<string, CodexMcpServerOverride> = {};
+  const overrides: Record<string, CodexMcpServerOverride> = Object.create(null);
 
   for (const entry of entries) {
     if (!entry || entry.enabled === false) continue;
     const name = typeof entry.name === "string" ? entry.name.trim() : "";
-    if (!name || entry.transport?.type !== "stdio") continue;
+    if (!name || name.toLowerCase() === "veloom-workspace" || entry.transport?.type !== "stdio") continue;
     // Never risk copying servers that carry secret env values into CODEX_CONFIG logs.
     if (hasSensitiveEnvKeys(entry.transport.env)) continue;
 
     const rawCmd = typeof entry.transport.command === "string" ? entry.transport.command.trim() : "";
     if (!rawCmd) continue;
-    const rawCwd = typeof entry.transport.cwd === "string" && entry.transport.cwd.trim() ? entry.transport.cwd.trim() : null;
+    const rawArgs = Array.isArray(entry.transport.args)
+      ? entry.transport.args.filter((a): a is string => typeof a === "string")
+      : [];
+    const rawCwd =
+      typeof entry.transport.cwd === "string" && entry.transport.cwd.trim()
+        ? entry.transport.cwd.trim()
+        : null;
 
     const hasPathSep = rawCmd.includes("/") || rawCmd.includes("\\");
     if (hasPathSep && !isAbsolute(rawCmd)) {
       const roots = await collectCandidateRoots(name, codexHome, extraSearchDirs);
-      for (const root of roots) {
-        const candidateCmd = resolve(root, rawCmd);
-        if (!isContainedInside(root, candidateCmd)) continue;
-        if (!(await isExecutableFile(candidateCmd))) continue;
-
-        let resolvedCwd: string | undefined = root;
-        if (rawCwd) {
-          if (isAbsolute(rawCwd)) {
-            resolvedCwd = (await isExistingDir(rawCwd)) ? rawCwd : root;
-          } else {
-            const candidateCwd = resolve(root, rawCwd);
-            resolvedCwd = isContainedInside(root, candidateCwd) && (await isExistingDir(candidateCwd))
-              ? candidateCwd
-              : root;
-          }
-        }
-        const attachCodexHome = isContainedInside(codexHome, candidateCmd);
-        overrides[name] = buildOverridePayload(entry, candidateCmd, resolvedCwd, codexHome, attachCodexHome);
-        break;
-      }
+      const resolution = await resolveStdioCommandFromRoots({
+        rawCommand: rawCmd,
+        rawArgs,
+        rawCwd,
+        candidateRoots: roots,
+        env: options.env,
+        extraSearchDirs,
+      });
+      if (!resolution.healthy || !resolution.command) continue;
+      const attachCodexHome = await isRealPathContainedInside(codexHome, resolution.command);
+      overrides[name] = buildOverridePayload(
+        entry,
+        resolution.command,
+        resolution.args,
+        resolution.cwd,
+        codexHome,
+        attachCodexHome
+      );
       continue;
     }
 
     if (!hasPathSep) {
-      // Bare command name (e.g. a CLI MCP in Homebrew / ~/.local/bin / extraPathDirs).
-      // Only pin to absolute path when resolved outside bare system directories so
-      // Electron-spawned Codex app-server never fails with ENOENT due to stripped PATH.
-      const resolvedBin = await resolveExecutable(rawCmd, options.env, extraSearchDirs);
-      if (!resolvedBin || !isAbsolute(resolvedBin)) continue;
-      const binDir = resolve(resolvedBin, "..");
-      if (DEFAULT_SYSTEM_BIN_DIRS.has(binDir)) continue;
-      const resolvedCwd = rawCwd && isAbsolute(rawCwd) ? rawCwd : undefined;
-      overrides[name] = buildOverridePayload(entry, resolvedBin, resolvedCwd, codexHome, false);
+      const roots = await collectCandidateRoots(name, codexHome, extraSearchDirs);
+      const resolution = await resolveStdioCommandFromRoots({
+        rawCommand: rawCmd,
+        rawArgs,
+        rawCwd,
+        candidateRoots: roots,
+        env: options.env,
+        extraSearchDirs,
+      });
+      if (!resolution.healthy || !resolution.command || !isAbsolute(resolution.command)) continue;
+      const binDir = resolve(resolution.command, "..");
+      const needsBarePin = !DEFAULT_SYSTEM_BIN_DIRS.has(binDir);
+      if (!needsBarePin && !resolution.repaired) continue;
+      const attachCodexHome = await isRealPathContainedInside(codexHome, resolution.command);
+      overrides[name] = buildOverridePayload(
+        entry,
+        resolution.command,
+        resolution.args,
+        resolution.cwd,
+        codexHome,
+        attachCodexHome
+      );
     }
   }
 
@@ -241,11 +301,18 @@ export function mergeCodexConfigEnv(
     }
   }
 
-  const existingMcp = isRecord(base.mcp_servers) ? { ...base.mcp_servers } : {};
+  const existingMcp: Record<string, unknown> = Object.create(null);
+  if (isRecord(base.mcp_servers)) {
+    for (const [k, v] of Object.entries(base.mcp_servers)) {
+      if (Object.hasOwn(base.mcp_servers, k)) existingMcp[k] = v;
+    }
+  }
   let changed = false;
   for (const [name, spec] of Object.entries(mcpOverrides)) {
-    // Respect explicit user overrides in CODEX_CONFIG (nested or dotted form).
-    if (name in existingMcp || Object.keys(base).some((k) => k === `mcp_servers.${name}` || k.startsWith(`mcp_servers.${name}.`))) {
+    if (
+      Object.hasOwn(existingMcp, name) ||
+      Object.keys(base).some((k) => k === `mcp_servers.${name}` || k.startsWith(`mcp_servers.${name}.`))
+    ) {
       continue;
     }
     existingMcp[name] = spec;
@@ -253,26 +320,27 @@ export function mergeCodexConfigEnv(
   }
 
   if (!changed) return existingRaw;
-  return JSON.stringify({ ...base, mcp_servers: existingMcp });
+  return JSON.stringify({ ...base, mcp_servers: { ...existingMcp } });
 }
 
 async function listCodexMcpEntries(
   codexPath: string,
+  codexHome: string,
   env: Record<string, string | undefined>
-): Promise<CodexMcpListEntry[]> {
+): Promise<{ ok: boolean; entries: CodexMcpListEntry[] }> {
   try {
+    const cwd = (await isExistingDir(codexHome)) ? codexHome : homedir();
     const { stdout } = await execFileAsync(codexPath, ["mcp", "list", "--json"], {
       timeout: LIST_TIMEOUT_MS,
       maxBuffer: 2 * 1024 * 1024,
-      env: { ...process.env, ...env },
+      cwd,
+      env: cleanSpawnEnv(env, { CODEX_HOME: codexHome }),
     });
-    const raw = String(stdout ?? "").trim();
-    const start = raw.indexOf("[");
-    if (start < 0) return [];
-    const parsed = JSON.parse(raw.slice(start));
-    return Array.isArray(parsed) ? (parsed as CodexMcpListEntry[]) : [];
+    const parsed = extractJsonArrayFromCliOutput<CodexMcpListEntry>(String(stdout ?? ""));
+    if (!parsed) return { ok: false, entries: [] };
+    return { ok: true, entries: parsed };
   } catch {
-    return [];
+    return { ok: false, entries: [] };
   }
 }
 
@@ -288,13 +356,13 @@ export async function collectActiveOfficialCodexMcpNames(
   for (const entry of entries) {
     if (!entry || entry.enabled === false) continue;
     const name = typeof entry.name === "string" ? entry.name.trim() : "";
-    if (!name) continue;
+    if (!name || name.toLowerCase() === "veloom-workspace") continue;
     const transportType = entry.transport?.type;
     if (transportType !== "stdio") {
       active.push(name);
       continue;
     }
-    if (name in overrides) {
+    if (Object.hasOwn(overrides, name)) {
       active.push(name);
       continue;
     }
@@ -314,7 +382,7 @@ export async function collectActiveOfficialCodexMcpNames(
 }
 
 export interface CodexMcpLaunchInfo {
-  env: Record<string, string | undefined>;
+  ok: boolean;
   overrides: Record<string, CodexMcpServerOverride>;
   officialActiveMcpNames: string[];
 }
@@ -331,51 +399,18 @@ export async function resolveCodexMcpLaunchInfo(
     options.codexHome || baseEnv.CODEX_HOME || process.env.CODEX_HOME || join(homedir(), ".codex")
   );
   const extraSearchDirs = options.extraSearchDirs ?? [];
-  const cacheKey = `${options.codexPath}::${codexHome}::${extraSearchDirs.join(",")}`;
-  const cached = overrideCache.get(cacheKey);
-  let overrides: Record<string, CodexMcpServerOverride>;
-  let officialActiveMcpNames: string[];
-
-  if (cached && cached.expiresAt > Date.now()) {
-    overrides = cached.overrides;
-    officialActiveMcpNames = cached.officialActiveMcpNames;
-  } else {
-    const entries = await listCodexMcpEntries(options.codexPath, baseEnv);
-    overrides = await resolveCodexMcpPathOverridesFromEntries(entries, {
-      codexHome,
-      env: baseEnv,
-      extraSearchDirs,
-    });
-    officialActiveMcpNames = await collectActiveOfficialCodexMcpNames(entries, overrides, {
-      env: baseEnv,
-      extraSearchDirs,
-    });
-    overrideCache.set(cacheKey, {
-      overrides,
-      officialActiveMcpNames,
-      expiresAt: Date.now() + CACHE_TTL_MS,
-    });
+  const listed = await listCodexMcpEntries(options.codexPath, codexHome, baseEnv);
+  if (!listed.ok) {
+    return { ok: false, overrides: {}, officialActiveMcpNames: [] };
   }
-
-  const mergedConfig = mergeCodexConfigEnv(baseEnv.CODEX_CONFIG ?? process.env.CODEX_CONFIG, overrides);
-  const env =
-    mergedConfig === undefined
-      ? baseEnv
-      : {
-          ...baseEnv,
-          CODEX_CONFIG: mergedConfig,
-        };
-  return { env, overrides, officialActiveMcpNames };
-}
-
-export async function withCodexMcpPathOverrides(
-  baseEnv: Record<string, string | undefined>,
-  options: {
-    codexPath: string;
-    codexHome?: string;
-    extraSearchDirs?: string[];
-  }
-): Promise<Record<string, string | undefined>> {
-  const info = await resolveCodexMcpLaunchInfo(baseEnv, options);
-  return info.env;
+  const overrides = await resolveCodexMcpPathOverridesFromEntries(listed.entries, {
+    codexHome,
+    env: baseEnv,
+    extraSearchDirs,
+  });
+  const officialActiveMcpNames = await collectActiveOfficialCodexMcpNames(listed.entries, overrides, {
+    env: baseEnv,
+    extraSearchDirs,
+  });
+  return { ok: true, overrides, officialActiveMcpNames };
 }

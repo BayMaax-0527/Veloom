@@ -49,6 +49,7 @@ import {
   type MainRuntime,
   testNetworkProxy,
 } from "./MainRuntime.js";
+import { cleanupSessionCliScreenshots } from "./CliToolMediaStore.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
 import { listQuickInboxDays, readQuickInboxDay } from "./QuickInbox.js";
 import { syncQuickCaptureWindowTheme } from "./QuickCaptureWindow.js";
@@ -208,6 +209,10 @@ export function registerCoreIpc(rt: MainRuntime): void {
     if (sess) {
       await rt.postChatDistiller.flushSession(sess.projectId, sessionId).catch(() => {});
     }
+    await cleanupSessionCliScreenshots(sess?.providerId, sessionId, {
+      dataDir: rt.dataDir,
+      codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
+    }).catch(() => {});
     rt.db.deleteSession(sessionId);
     return { ok: true };
   });
@@ -501,7 +506,10 @@ export function registerCoreIpc(rt: MainRuntime): void {
     return { ok: true };
   });
 
-  ipcMain.handle("veloom:chat:respondPermission", (_e, requestId: string, optionId: string | null) => {
+  ipcMain.handle("veloom:chat:respondPermission", (e, requestId: string, optionId: string | null) => {
+    if (rt.mainWindow && !rt.mainWindow.isDestroyed() && e.sender.id !== rt.mainWindow.webContents.id) {
+      return { ok: false };
+    }
     const resolver = rt.pendingPermissions.get(requestId);
     if (resolver) {
       rt.pendingPermissions.delete(requestId);
@@ -513,15 +521,23 @@ export function registerCoreIpc(rt: MainRuntime): void {
   ipcMain.handle(
     "veloom:chat:respondElicitation",
     (
-      _e,
+      e,
       requestId: string,
-      decision: import("../../../packages/shared/src/Types.js").ElicitationDecisionPayload
+      decision: import("../../../packages/shared/src/Types.js").ElicitationDecisionPayload,
+      sessionId?: string
     ) => {
-      const resolver = rt.pendingElicitations.get(requestId);
-      if (resolver) {
-        rt.pendingElicitations.delete(requestId);
-        resolver.resolve(decision ?? { action: "cancel" });
+      if (rt.mainWindow && !rt.mainWindow.isDestroyed() && e.sender.id !== rt.mainWindow.webContents.id) {
+        return { ok: false };
       }
+      const resolver = rt.pendingElicitations.get(requestId);
+      if (!resolver) return { ok: false };
+      if (sessionId && resolver.sessionId !== sessionId) return { ok: false };
+      rt.pendingElicitations.delete(requestId);
+      const safeDecision: import("../../../packages/shared/src/Types.js").ElicitationDecisionPayload =
+        decision && (decision.action === "accept" || decision.action === "decline" || decision.action === "cancel")
+          ? decision
+          : { action: "cancel" };
+      resolver.resolve(safeDecision);
       return { ok: true };
     }
   );
@@ -529,7 +545,12 @@ export function registerCoreIpc(rt: MainRuntime): void {
   ipcMain.handle("veloom:settings:getPermissionPolicy", () => rt.configStore.getPermissionPolicy());
   ipcMain.handle("veloom:settings:setPermissionPolicy", async (_e, policy: Partial<PermissionPolicy>) => {
     const updated = await rt.configStore.setPermissionPolicy(policy);
-    if (policy.autoApproveProjectReads === false || policy.autoApproveProjectWrites === false) {
+    if (
+      policy.autoApproveProjectReads === false ||
+      policy.autoApproveProjectWrites === false ||
+      policy.requireConfirmForExternalWrites === true ||
+      policy.rememberSessionApprovals === false
+    ) {
       for (const approvals of rt.apiSessionApprovedPermissions.values()) {
         for (const key of approvals) {
           if (policy.autoApproveProjectReads === false && key.startsWith('["read",')) approvals.delete(key);

@@ -22,10 +22,9 @@ import {
   parseAcpElicitationRequest,
 } from "../apps/desktop/src/AcpInteractions.js";
 import {
-  invalidateCodexMcpOverrideCache,
   mergeCodexConfigEnv,
+  resolveCodexMcpLaunchInfo,
   resolveCodexMcpPathOverridesFromEntries,
-  withCodexMcpPathOverrides,
 } from "../apps/desktop/src/CodexMcpPathOverrides.js";
 
 const SAMPLE_PNG_B64 =
@@ -286,8 +285,8 @@ test("P1: parseAcpElicitationRequest and buildAcpElicitationResponse handle form
     content: { app: "Safari", retries: 3, remember: true, scopes: ["read", "click"] },
   });
 
-  // Safe URLs pass; unsafe schemes and non-localhost HTTP are blocked
-  for (const safeUrl of ["https://auth.openai.com/device", "http://127.0.0.1:4123/callback"]) {
+  // Safe HTTPS URLs pass; unsafe schemes, userinfo phishing, and plaintext/loopback HTTP are blocked
+  for (const safeUrl of ["https://auth.openai.com/device"]) {
     const res = parseAcpElicitationRequest(
       { sessionId: "sess-1", mode: "url", elicitationId: "el-1", url: safeUrl, message: "请完成登录" },
       "req-url",
@@ -295,7 +294,13 @@ test("P1: parseAcpElicitationRequest and buildAcpElicitationResponse handle form
     );
     assert.equal(res.ok, true, `expected safe url to pass: ${safeUrl}`);
   }
-  for (const unsafeUrl of ["javascript:alert(1)", "file:///etc/passwd", "http://example.com/auth"]) {
+  for (const unsafeUrl of [
+    "javascript:alert(1)",
+    "file:///etc/passwd",
+    "http://example.com/auth",
+    "http://127.0.0.1:4123/callback",
+    "https://auth.openai.com@evil.example/oauth",
+  ]) {
     const res = parseAcpElicitationRequest(
       { sessionId: "sess-1", mode: "url", elicitationId: "el-bad", url: unsafeUrl, message: "open" },
       "req-bad",
@@ -666,9 +671,8 @@ test("CodexMcpPathOverrides resolves relative Codex MCP paths, plugin caches, an
   }
 });
 
-test("withCodexMcpPathOverrides runs official codex mcp list --json and fails open if CLI errors", async () => {
+test("resolveCodexMcpLaunchInfo runs official codex mcp list --json, strips ANSI, and fails open if CLI errors", async () => {
   const dir = mkdtempSync(join(tmpdir(), "veloom-codex-env-inject-"));
-  invalidateCodexMcpOverrideCache();
   try {
     const codexHome = join(dir, ".codex");
     const toolBin = join(codexHome, "computer-use", "tool");
@@ -681,7 +685,7 @@ test("withCodexMcpPathOverrides runs official codex mcp list --json and fails op
       mockCodex,
       `#!/bin/sh
 if [ "$1" = "mcp" ] && [ "$2" = "list" ] && [ "$3" = "--json" ]; then
-  printf '%s' '[{"name":"computer-use","enabled":true,"transport":{"type":"stdio","command":"./tool","args":["mcp"],"cwd":"."}}]'
+  printf '\\033[33m[WARN] notice\\033[0m\\n%s' '[{"name":"computer-use","enabled":true,"transport":{"type":"stdio","command":"./tool","args":["mcp"],"cwd":"."}},{"name":"veloom-workspace","enabled":true,"transport":{"type":"stdio","command":"./tool","args":[]}}]'
   exit 0
 fi
 exit 1
@@ -690,24 +694,32 @@ exit 1
     );
     chmodSync(mockCodex, 0o755);
 
-    const enriched = await withCodexMcpPathOverrides(
+    const info = await resolveCodexMcpLaunchInfo(
       { PATH: process.env.PATH, CODEX_HOME: codexHome },
       { codexPath: mockCodex, codexHome }
     );
-    assert.ok(enriched.CODEX_CONFIG);
-    const parsed = JSON.parse(enriched.CODEX_CONFIG!);
-    assert.equal(parsed.mcp_servers["computer-use"].command, toolBin);
-    assert.equal(parsed.mcp_servers["computer-use"].cwd, join(codexHome, "computer-use"));
+    assert.equal(info.ok, true);
+    assert.equal(info.overrides["computer-use"]?.command, toolBin);
+    assert.equal(info.overrides["computer-use"]?.cwd, join(codexHome, "computer-use"));
+    // Built-in veloom-workspace must never be shadowed by Codex config.toml
+    assert.equal(info.overrides["veloom-workspace"], undefined);
+    assert.equal(info.officialActiveMcpNames.includes("veloom-workspace"), false);
 
-    // Failing codex binary falls back safely without mutating env
+    const merged = mergeCodexConfigEnv(undefined, info.overrides);
+    assert.ok(merged);
+    assert.equal(JSON.parse(merged!).mcp_servers["computer-use"].command, toolBin);
+
+    // Failing codex binary reports ok=false without mutating env
     const failingCodex = join(dir, "failing-codex");
     writeFileSync(failingCodex, "#!/bin/sh\nexit 1\n", "utf8");
     chmodSync(failingCodex, 0o755);
-    const baseEnv = { PATH: process.env.PATH, CODEX_HOME: codexHome };
-    const untouched = await withCodexMcpPathOverrides(baseEnv, { codexPath: failingCodex, codexHome });
-    assert.equal(untouched.CODEX_CONFIG, undefined);
+    const failed = await resolveCodexMcpLaunchInfo(
+      { PATH: process.env.PATH, CODEX_HOME: codexHome },
+      { codexPath: failingCodex, codexHome }
+    );
+    assert.equal(failed.ok, false);
+    assert.deepEqual(failed.overrides, {});
   } finally {
-    invalidateCodexMcpOverrideCache();
     rmSync(dir, { recursive: true, force: true });
   }
 });

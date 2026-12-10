@@ -432,8 +432,13 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     marketIndex.remember(request, [...catalog.items, ...catalog.discoveredInstalled], complete);
     if (!query) {
       const hostBuckets = new Map<string, string[]>();
-      for (const providerKey of ["codex", "antigravity", "claude", "gemini"]) {
-        hostBuckets.set(providerKey, []);
+      for (const providerKey of ["codex", "antigravity", "claude"]) {
+        const failed = catalog.sources.some(
+          (source) => source.kind === providerKey && (!source.available || Boolean(source.error))
+        );
+        if (!failed) {
+          hostBuckets.set(providerKey, []);
+        }
       }
       for (const item of catalog.discoveredInstalled) {
         if (hostBuckets.has(item.sourceKind)) {

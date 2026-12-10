@@ -412,6 +412,8 @@ export class CliAgentAuthManager {
     return { ok: true };
   }
 
+  private readonly lastCheckedAuthStatus = new Map<string, CliAuthStatusResult["authStatus"]>();
+
   async checkAuth(providerId: string): Promise<CliAuthStatusResult> {
     const providers = await this.detectProvidersFn();
     const provider = providers.find((p) => p.id === providerId);
@@ -425,7 +427,9 @@ export class CliAgentAuthManager {
     }
     const env = await engineSpawnEnv(this.rt, provider);
     const result = await probeCliAuthStatus(provider, env, true);
-    if (result.authStatus === "authenticated") {
+    const prevStatus = this.lastCheckedAuthStatus.get(providerId) ?? provider.authStatus ?? "unknown";
+    this.lastCheckedAuthStatus.set(providerId, result.authStatus);
+    if (result.authStatus === "authenticated" && prevStatus !== "authenticated") {
       this.rt.providerConfigCache.delete(providerId);
       syncProviderAfterLifecycleChange(this.rt, providerId);
     }

@@ -32,6 +32,7 @@ export interface AppChatTimelineProps {
   activeSession: SessionRecord | null;
   pendingPermission: PermissionRequestPayload | null;
   pendingElicitation: ElicitationRequestPayload | null;
+  pendingElicitationCount?: number;
   isStreaming: boolean;
   loomEnabled: boolean;
   sessionToast: string | null;
@@ -57,8 +58,8 @@ export interface AppChatTimelineProps {
   onOpenLoomDoc?: (docId: string) => void;
   onCreateTodoFromMessage?: (content: string, title: string, domainScope: "work" | "personal") => void;
   onPermissionDecision: (optionId: string | null) => void;
-  onElicitationDecision: (decision: ElicitationDecisionPayload) => void;
-  onOpenExternalUrl: (url: string) => void;
+  onElicitationDecision: (requestId: string, decision: ElicitationDecisionPayload) => Promise<void> | void;
+  onOpenExternalUrl: (url: string) => Promise<boolean> | void;
 }
 
 export function AppChatTimeline(props: AppChatTimelineProps) {
@@ -71,6 +72,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     activeSession,
     pendingPermission,
     pendingElicitation,
+    pendingElicitationCount = 1,
     isStreaming,
     loomEnabled,
     sessionToast,
@@ -464,7 +466,9 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
 
           {pendingElicitation && (
             <ElicitationCard
+              key={pendingElicitation.requestId}
               request={pendingElicitation}
+              queueCount={pendingElicitationCount}
               onDecision={onElicitationDecision}
               onOpenExternalUrl={onOpenExternalUrl}
             />
