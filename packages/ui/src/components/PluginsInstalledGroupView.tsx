@@ -23,6 +23,7 @@ import { PluginAvatar, type InstalledPluginEntry } from "./PluginsSidebar.js";
 import { ActionMenu } from "./PluginsWorkbenchHelpers.js";
 
 export interface PluginsInstalledGroupViewProps {
+  navCapsule?: React.ReactNode;
   groupId: string;
   installedEntries: InstalledPluginEntry[];
   providers: ProviderInfo[];
@@ -38,6 +39,7 @@ export interface PluginsInstalledGroupViewProps {
 }
 
 export function PluginsInstalledGroupView({
+  navCapsule,
   groupId,
   installedEntries,
   providers,
@@ -166,11 +168,13 @@ export function PluginsInstalledGroupView({
     <>
       <div className="vl-catalog-toolbar" role="toolbar" aria-label={`已安装 · ${group.label}`}>
         <div className="vl-catalog-start">
-          <h1 tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
-            {group.kind === "common" ? <Blocks size={15} /> : <Terminal size={15} />}
-            <span className="vl-capsule-title">{group.label}</span>
-            <span className="vl-capsule-count">{group.entries.length} 个</span>
-          </h1>
+          {navCapsule ?? (
+            <h1 tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
+              {group.kind === "common" ? <Blocks size={15} /> : <Terminal size={15} />}
+              <span className="vl-capsule-title">{group.label}</span>
+              <span className="vl-capsule-count">{group.entries.length} 个</span>
+            </h1>
+          )}
         </div>
 
         <div className="vl-catalog-actions">

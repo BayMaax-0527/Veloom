@@ -523,46 +523,71 @@ export function LoomWorkbenchV2View({
   const viewKind: "graph" | "doc-list" | "doc-detail" =
     subView === "docs" ? (selectedDocId ? "doc-detail" : "doc-list") : "graph";
 
-  const loomSubNavItems = useMemo<ViewFilterItem[]>(() => {
-    const docs = snapshot?.docs ?? [];
+  const loomDocs = snapshot?.docs ?? [];
+  const loomMaxDocs = snapshot?.maxDocs ?? LOOM_MAX_DOCS;
+  const loomTotalChars = snapshot?.totalChars ?? 0;
+  const loomMaxTotalChars = snapshot?.maxTotalChars ?? LOOM_MAX_TOTAL_CHARS;
+
+  const loomViewItems = useMemo<ViewFilterItem[]>(
+    () => [
+      {
+        id: "graph",
+        label: "星图",
+        title: "脉络星图",
+        icon: Compass,
+        active: subView === "graph",
+        onSelect: () => (onOpenStarMap ? onOpenStarMap() : onSubViewChange("graph")),
+      },
+      {
+        id: "docs",
+        label: "文档",
+        title: "脉络文档列表",
+        icon: Layers,
+        count: loomDocs.length,
+        active: subView === "docs",
+        onSelect: () => onSelectRoleFilter?.(activeRoleFilter),
+      },
+    ],
+    [activeRoleFilter, loomDocs.length, onOpenStarMap, onSelectRoleFilter, onSubViewChange, subView]
+  );
+
+  const loomRoleItems = useMemo<ViewFilterItem[]>(() => {
+    const shortRoleLabels: Record<Exclude<LoomDocCategoryFilter, "all">, string> = {
+      entity: "人物",
+      matter: "事项",
+      domain: "领域",
+      case: "案例",
+      playbook: "方法",
+    };
     const counts: Record<LoomDocCategoryFilter, number> = {
-      all: docs.length,
+      all: loomDocs.length,
       entity: 0,
       matter: 0,
       domain: 0,
       case: 0,
       playbook: 0,
     };
-    for (const doc of docs) {
+    for (const doc of loomDocs) {
       if (doc.role in counts) counts[doc.role] += 1;
     }
     return [
       {
-        id: "graph",
-        label: "脉络星图",
-        icon: Compass,
-        active: subView === "graph",
-        onSelect: () => (onOpenStarMap ? onOpenStarMap() : onSubViewChange("graph")),
-      },
-      {
         id: "all",
-        label: "全部文档",
-        icon: Layers,
-        count: counts.all,
-        active: subView === "docs" && activeRoleFilter === "all",
-        separatorBefore: true,
+        label: "全部",
+        title: "全部文档",
+        active: activeRoleFilter === "all",
         onSelect: () => onSelectRoleFilter?.("all"),
       },
-      ...LOOM_DOC_CATEGORIES.map(({ id, label, icon }) => ({
+      ...LOOM_DOC_CATEGORIES.map(({ id, label }) => ({
         id,
-        label,
-        icon,
+        label: shortRoleLabels[id],
+        title: label,
         count: counts[id],
-        active: subView === "docs" && activeRoleFilter === id,
+        active: activeRoleFilter === id,
         onSelect: () => onSelectRoleFilter?.(id),
       })),
     ];
-  }, [activeRoleFilter, onOpenStarMap, onSelectRoleFilter, onSubViewChange, snapshot?.docs, subView]);
+  }, [activeRoleFilter, loomDocs, onSelectRoleFilter]);
 
   return (
     <div className="lv2-page">
@@ -571,7 +596,15 @@ export function LoomWorkbenchV2View({
         <>
           <div className="vl-catalog-toolbar" role="toolbar" aria-label="个人脉络">
             <div className="vl-catalog-start">
-              <ViewFilterStrip ariaLabel="脉络视图与文档分类" items={loomSubNavItems} />
+              <ViewFilterStrip ariaLabel="脉络视图" items={loomViewItems} />
+              {snapshot && (
+                <span
+                  className="vl-topbar-meta-text"
+                  title={`脉络容量：${loomDocs.length}/${loomMaxDocs} 篇，${loomTotalChars.toLocaleString()} / ${loomMaxTotalChars.toLocaleString()} 字`}
+                >
+                  {loomDocs.length}/{loomMaxDocs} 篇 · {(loomTotalChars / 10000).toFixed(1)} 万字
+                </span>
+              )}
             </div>
 
             <div className="vl-catalog-actions">
@@ -723,12 +756,17 @@ export function LoomWorkbenchV2View({
       {/* View 2: Space-Aligned Document Catalog List */}
       {viewKind === "doc-list" && (
         <LoomDocCatalogList
-          docs={snapshot?.docs ?? []}
+          docs={loomDocs}
           activeRoleFilter={activeRoleFilter}
-          subNavItems={loomSubNavItems}
-          maxDocs={snapshot?.maxDocs ?? LOOM_MAX_DOCS}
+          viewNavItems={loomViewItems}
+          roleNavItems={loomRoleItems}
+          configAlertHint={configAlertHint}
+          configAlertTarget={configAlertTarget === "sources" ? "sources" : "identity"}
+          configHasAlert={erroredSourceCount > 0 || pendingAiRuleCount > 0}
+          configHasError={erroredSourceCount > 0}
+          maxDocs={loomMaxDocs}
           totalChars={snapshot?.totalChars}
-          maxTotalChars={snapshot?.maxTotalChars ?? LOOM_MAX_TOTAL_CHARS}
+          maxTotalChars={loomMaxTotalChars}
           searchQuery={searchQuery}
           loading={loading}
           busy={busy}

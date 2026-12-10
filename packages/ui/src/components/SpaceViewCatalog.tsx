@@ -43,24 +43,31 @@ import {
   classifyFileEntry,
   formatBytes,
   formatModifiedTime,
-  SPACE_CATEGORY_TITLES,
   SPACE_SORT_LABELS,
   type SpaceCategory,
 } from "./SpaceViewHelpers.js";
 import { ViewFilterStrip, type ViewFilterItem } from "./ViewFilterStrip.js";
 
-const SPACE_FILTER_ITEMS: Array<{
+const SPACE_PRIMARY_FILTERS: Array<{
   id: SpaceCategory;
   label: string;
+  title: string;
+}> = [
+  { id: "all", label: "全部", title: "全部文件" },
+  { id: "markdown", label: "文档", title: "Markdown 文档" },
+  { id: "mindmap", label: "导图", title: "思维导图" },
+  { id: "office", label: "Office", title: "PDF / Office 文档" },
+  { id: "spreadsheet", label: "表格", title: "电子表格" },
+];
+
+const SPACE_OVERFLOW_FILTERS: Array<{
+  id: SpaceCategory;
+  label: string;
+  shortLabel: string;
   icon: React.ComponentType<{ size?: number }>;
 }> = [
-  { id: "all", label: "全部文件", icon: Folder },
-  { id: "markdown", label: "Markdown", icon: FileText },
-  { id: "mindmap", label: "思维导图", icon: GitBranch },
-  { id: "office", label: "PDF / Office", icon: Presentation },
-  { id: "spreadsheet", label: "表格", icon: FileSpreadsheet },
-  { id: "media", label: "图片与视频", icon: ImageIcon },
-  { id: "other", label: "其他", icon: FolderOpen },
+  { id: "media", label: "图片与视频", shortLabel: "图片与视频", icon: ImageIcon },
+  { id: "other", label: "其他文件", shortLabel: "其他", icon: FolderOpen },
 ];
 
 interface SpaceViewCatalogProps {
@@ -321,6 +328,13 @@ export function SpaceViewCatalog({
   }
 
   const folder = category === "all" && breadcrumbs.length > 1 ? breadcrumbs[breadcrumbs.length - 1] : null;
+  const activeOverflowFilter = SPACE_OVERFLOW_FILTERS.find((item) => item.id === category) ?? null;
+  const overflowCategoryItems: FileMenuItem[] = SPACE_OVERFLOW_FILTERS.map(({ id, label, icon: Icon }) => ({
+    label: typeof categoryCounts?.[id] === "number" ? `${label} (${categoryCounts[id]})` : label,
+    icon: <Icon size={14} />,
+    checked: category === id,
+    run: () => onSelectCategory?.(id),
+  }));
 
   return (
     <div className="space-page vl-management-page file-catalog">
@@ -337,11 +351,43 @@ export function SpaceViewCatalog({
               <ArrowLeft size={15} />
             </button>
           )}
-          <div className="vl-capsule-pill vl-capsule-identity" title={folder?.path ?? project.path}>
-            {folder ? <FolderOpen size={15} /> : <Layers size={15} />}
-            <span className="vl-capsule-title">{folder?.label ?? SPACE_CATEGORY_TITLES[category]}</span>
-            <span className="vl-capsule-count">{visibleEntries.length} 项</span>
-          </div>
+          <FileMenuButton
+            label="切换或打开本地文件夹"
+            title={`当前文件夹：${folder?.path ?? project.path}（点击切换或打开其他本地文件夹）`}
+            className="vl-capsule-pill vl-capsule-neutral vl-space-folder-trigger"
+            items={folderMenuItems}
+          >
+            <FolderOpen size={14} />
+            <span className="vl-space-folder-name">{folder?.label ?? project.name}</span>
+            <ChevronDown size={13} />
+          </FileMenuButton>
+          {onSelectCategory && (
+            <ViewFilterStrip
+              ariaLabel="空间资产分类"
+              items={SPACE_PRIMARY_FILTERS.map<ViewFilterItem>(({ id, label, title }) => ({
+                id,
+                label,
+                title,
+                count: categoryCounts?.[id],
+                active: category === id,
+                onSelect: () => onSelectCategory(id),
+              }))}
+              trailing={
+                <FileMenuButton
+                  label="更多文件分类"
+                  title="查看图片与视频或其他文件"
+                  className={`vl-capsule-seg-more${activeOverflowFilter ? " is-active" : ""}`}
+                  items={overflowCategoryItems}
+                >
+                  <span>{activeOverflowFilter ? activeOverflowFilter.shortLabel : "更多"}</span>
+                  {activeOverflowFilter && typeof categoryCounts?.[activeOverflowFilter.id] === "number" && (
+                    <span className="vl-capsule-seg-count">{categoryCounts[activeOverflowFilter.id]}</span>
+                  )}
+                  <ChevronDown size={12} />
+                </FileMenuButton>
+              }
+            />
+          )}
         </div>
 
         <div className="vl-catalog-actions">
@@ -365,16 +411,6 @@ export function SpaceViewCatalog({
               </button>
             )}
           </div>
-          <FileMenuButton
-            label="切换或打开本地文件夹"
-            title={`当前文件夹：${project.path}（点击切换或打开其他本地文件夹）`}
-            className="vl-capsule-pill vl-capsule-neutral vl-space-folder-trigger"
-            items={folderMenuItems}
-          >
-            <FolderOpen size={14} />
-            <span className="vl-space-folder-name">{project.name}</span>
-            <ChevronDown size={13} />
-          </FileMenuButton>
           <div className="vl-capsule-view" role="group" aria-label="视图模式">
             <button
               type="button"
@@ -409,22 +445,6 @@ export function SpaceViewCatalog({
           </FileMenuButton>
         </div>
       </div>
-
-      {onSelectCategory && (
-        <div className="vl-view-subnav-bar is-space">
-          <ViewFilterStrip
-            ariaLabel="空间资产分类"
-            items={SPACE_FILTER_ITEMS.map<ViewFilterItem>(({ id, label, icon }) => ({
-              id,
-              label,
-              icon,
-              count: categoryCounts?.[id],
-              active: category === id,
-              onSelect: () => onSelectCategory(id),
-            }))}
-          />
-        </div>
-      )}
 
       {selectionMode && (() => {
         const selectedFileCount = visibleEntries.filter(

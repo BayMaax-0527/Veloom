@@ -42,6 +42,7 @@ import {
 } from "./PluginsWorkbenchHelpers.js";
 
 export interface PluginsWorkbenchCatalogProps {
+  navCapsule?: React.ReactNode;
   activeView: Extract<PluginsNavView, { kind: "marketplace" }>;
   catalog: MarketplaceCatalogResponse | null;
   loadingCatalog: boolean;
@@ -95,6 +96,7 @@ export interface PluginsWorkbenchCatalogProps {
 }
 
 export function PluginsWorkbenchCatalog({
+  navCapsule,
   activeView,
   catalog,
   loadingCatalog,
@@ -255,21 +257,30 @@ export function PluginsWorkbenchCatalog({
     <>
       <div className="vl-catalog-toolbar" role="toolbar" aria-label={expandedCategory ?? "插件市场"}>
         <div className="vl-catalog-start">
-          {expandedCategory && (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title="返回插件市场"
-              aria-label="返回插件市场"
-              onClick={onBackToMarketplaceHome}
-            >
-              <ArrowLeft size={15} />
-            </button>
+          {expandedCategory ? (
+            <>
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+                title="返回插件市场"
+                aria-label="返回插件市场"
+                onClick={onBackToMarketplaceHome}
+              >
+                <ArrowLeft size={15} />
+              </button>
+              <h1 tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
+                <Blocks size={15} />
+                <span className="vl-capsule-title">{expandedCategory}</span>
+              </h1>
+            </>
+          ) : (
+            navCapsule ?? (
+              <h1 tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
+                <Blocks size={15} />
+                <span className="vl-capsule-title">插件市场</span>
+              </h1>
+            )
           )}
-          <h1 tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
-            <Blocks size={15} />
-            <span className="vl-capsule-title">{expandedCategory ?? "插件市场"}</span>
-          </h1>
         </div>
 
         <div className="vl-catalog-actions">

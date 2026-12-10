@@ -242,6 +242,7 @@ function buildDisclosureText(items: DirectorySkillItem[], expanded: boolean): st
 }
 
 export interface PluginsSkillsDirectoryProps {
+  navCapsule?: React.ReactNode;
   skills: SkillInfo[];
   installedEntries: InstalledPluginEntry[];
   hasProject: boolean;
@@ -254,6 +255,7 @@ export interface PluginsSkillsDirectoryProps {
 }
 
 export function PluginsSkillsDirectory({
+  navCapsule,
   skills,
   installedEntries,
   hasProject,
@@ -367,11 +369,13 @@ export function PluginsSkillsDirectory({
     <>
       <div className="vl-catalog-toolbar" role="toolbar" aria-label="技能目录">
         <div className="vl-catalog-start">
-          <h1 tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
-            <Sparkles size={15} />
-            <span className="vl-capsule-title">技能</span>
-            <span className="vl-capsule-count">{directory.all.length} 项</span>
-          </h1>
+          {navCapsule ?? (
+            <h1 tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
+              <Sparkles size={15} />
+              <span className="vl-capsule-title">技能</span>
+              <span className="vl-capsule-count">{directory.all.length} 项</span>
+            </h1>
+          )}
         </div>
         <div className="vl-catalog-actions">
           <div className="vl-capsule-search">

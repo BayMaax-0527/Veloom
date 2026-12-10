@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Blocks, Compass, Sparkles, Terminal } from "lucide-react";
+import { Compass, Sparkles } from "lucide-react";
 import { useFloatingToast } from "./FloatingToast.js";
 import type {
   LoomProfile,
@@ -624,25 +624,22 @@ export function PluginsWorkbenchView({
       },
       ...installedGroups.map<ViewFilterItem>((group, index) => ({
         id: `installed:${group.id}`,
-        label: group.label,
-        icon: group.kind === "common" ? Blocks : Terminal,
+        label: group.kind === "common" ? "通用" : group.label.replace(/\s*插件$/, ""),
+        title: group.label,
         count: group.entries.length,
         active: activeView.kind === "installed" && activeView.groupId === group.id,
         warnDot: group.needsActionCount > 0,
-        warnTitle: `有 ${group.needsActionCount} 个插件需要登录或完成配置`,
+        warnTitle: `${group.label}：有 ${group.needsActionCount} 个插件需要登录或完成配置`,
         separatorBefore: index === 0,
         onSelect: () => onSelectView({ kind: "installed", groupId: group.id }),
       })),
     ];
   }, [activeView, installedEntries, onSelectView, providers, skills]);
 
+  const pluginNavCapsule = <ViewFilterStrip ariaLabel="插件与技能导航" items={pluginSubNavItems} />;
+
   return (
     <div className="vl-plugins-workbench" ref={workbenchRef}>
-      {activeView.kind !== "detail" && (
-        <div className="vl-view-subnav-bar is-plugins">
-          <ViewFilterStrip ariaLabel="插件与技能导航" items={pluginSubNavItems} />
-        </div>
-      )}
       {catalogError && activeView.kind === "marketplace" && (
         <div className="vl-plugins-toast is-error" role="alert">
           <span>{catalogError}</span>
@@ -658,6 +655,7 @@ export function PluginsWorkbenchView({
 
       {activeView.kind === "marketplace" && (
         <PluginsWorkbenchCatalog
+          navCapsule={pluginNavCapsule}
           activeView={activeView}
           catalog={catalog}
           loadingCatalog={loadingCatalog}
@@ -711,6 +709,7 @@ export function PluginsWorkbenchView({
 
       {activeView.kind === "skills" && (
         <PluginsSkillsDirectory
+          navCapsule={pluginNavCapsule}
           skills={skills}
           installedEntries={installedEntries}
           hasProject={Boolean(project)}
@@ -726,6 +725,7 @@ export function PluginsWorkbenchView({
       {activeView.kind === "installed" && (
         <PluginsInstalledGroupView
           key={activeView.groupId}
+          navCapsule={pluginNavCapsule}
           groupId={activeView.groupId}
           installedEntries={installedEntries}
           providers={providers}

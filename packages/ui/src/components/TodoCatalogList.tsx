@@ -153,11 +153,11 @@ export function TodoCatalogList({
   const categoryCounts = useMemo(() => computeTodoCategoryCounts(actions, nowMs), [actions, nowMs]);
   const categoryFilterItems = useMemo<ViewFilterItem[]>(
     () => [
-      { id: "open", label: "待处理", icon: Inbox, count: categoryCounts.open, active: activeCategory === "open", onSelect: () => onSelectCategory?.("open") },
-      { id: "work", label: "工作", icon: Briefcase, count: categoryCounts.work, active: activeCategory === "work", onSelect: () => onSelectCategory?.("work") },
-      { id: "personal", label: "个人", icon: User, count: categoryCounts.personal, active: activeCategory === "personal", onSelect: () => onSelectCategory?.("personal") },
-      { id: "snoozed", label: "已延后", icon: Clock, count: categoryCounts.snoozed, active: activeCategory === "snoozed", separatorBefore: true, onSelect: () => onSelectCategory?.("snoozed") },
-      { id: "closed", label: "已闭环", icon: CheckCircle2, count: categoryCounts.closed, active: activeCategory === "closed", onSelect: () => onSelectCategory?.("closed") },
+      { id: "open", label: "待处理", title: "待处理事项", count: categoryCounts.open, active: activeCategory === "open", onSelect: () => onSelectCategory?.("open") },
+      { id: "work", label: "工作", title: "工作相关待办", count: categoryCounts.work, active: activeCategory === "work", onSelect: () => onSelectCategory?.("work") },
+      { id: "personal", label: "个人", title: "个人事务待办", count: categoryCounts.personal, active: activeCategory === "personal", onSelect: () => onSelectCategory?.("personal") },
+      { id: "snoozed", label: "已延后", title: "已延后处理的事项", count: categoryCounts.snoozed, active: activeCategory === "snoozed", separatorBefore: true, onSelect: () => onSelectCategory?.("snoozed") },
+      { id: "closed", label: "已闭环", title: "已完成或已闭环记录", count: categoryCounts.closed, active: activeCategory === "closed", onSelect: () => onSelectCategory?.("closed") },
     ],
     [activeCategory, categoryCounts, onSelectCategory]
   );

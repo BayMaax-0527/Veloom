@@ -48,7 +48,12 @@ const ROLE_ICON: Record<LoomDocCategoryFilter, React.ComponentType<{ size?: numb
 export interface LoomDocCatalogListProps {
   docs: LoomDocSummaryCard[];
   activeRoleFilter: LoomDocCategoryFilter;
-  subNavItems?: ViewFilterItem[];
+  viewNavItems?: ViewFilterItem[];
+  roleNavItems?: ViewFilterItem[];
+  configAlertHint?: string;
+  configAlertTarget?: "identity" | "sources";
+  configHasAlert?: boolean;
+  configHasError?: boolean;
   maxDocs?: number;
   totalChars?: number;
   maxTotalChars?: number;
@@ -82,7 +87,12 @@ export interface LoomDocCatalogListProps {
 export function LoomDocCatalogList({
   docs,
   activeRoleFilter,
-  subNavItems,
+  viewNavItems,
+  roleNavItems,
+  configAlertHint = "配置身份、规则、纳入的工作区文件夹、插件与收集原件",
+  configAlertTarget = "identity",
+  configHasAlert = false,
+  configHasError = false,
   maxDocs = 300,
   totalChars,
   maxTotalChars = 1_000_000,
@@ -164,8 +174,11 @@ export function LoomDocCatalogList({
     <div className="lv2-page vl-management-page vl-loom-doc-catalog-page">
       <div className="vl-catalog-toolbar" role="toolbar" aria-label="脉络文档列表">
         <div className="vl-catalog-start">
-          {subNavItems ? (
-            <ViewFilterStrip ariaLabel="脉络视图与文档分类" items={subNavItems} />
+          {viewNavItems || roleNavItems ? (
+            <>
+              {viewNavItems && <ViewFilterStrip ariaLabel="脉络视图" items={viewNavItems} />}
+              {roleNavItems && <ViewFilterStrip ariaLabel="脉络文档分类" items={roleNavItems} />}
+            </>
           ) : (
             <div className="vl-capsule-pill vl-capsule-identity">
               <HeaderIcon size={15} />
@@ -180,14 +193,6 @@ export function LoomDocCatalogList({
         </div>
 
         <div className="vl-catalog-actions">
-          {subNavItems && typeof totalChars === "number" && (
-            <span
-              className="vl-capsule-count"
-              title={`脉络容量：${docs.length}/${maxDocs} 篇，${totalChars.toLocaleString()} / ${maxTotalChars.toLocaleString()} 字`}
-            >
-              {docs.length}/{maxDocs} 篇 · {(totalChars / 10000).toFixed(1)}/{Math.round(maxTotalChars / 10000)} 万字
-            </span>
-          )}
           <div className="vl-capsule-search">
             <Search size={15} className="vl-capsule-search-icon" />
             <input
@@ -211,12 +216,18 @@ export function LoomDocCatalogList({
           </div>
           <button
             type="button"
-            className="vl-capsule-pill vl-capsule-neutral"
-            onClick={() => onOpenConfig("identity")}
-            title="配置身份、规则、纳入的工作区文件夹、插件与收集原件"
+            className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon vl-loom-config-icon-btn"
+            onClick={() => onOpenConfig(configAlertTarget)}
+            title={configAlertHint}
+            aria-label="配置脉络"
           >
-            <SlidersHorizontal size={14} />
-            <span>配置</span>
+            <SlidersHorizontal size={15} />
+            {configHasAlert && (
+              <span
+                className={`lv2-config-dot${configHasError ? " is-error" : ""}`}
+                aria-label={configAlertHint}
+              />
+            )}
           </button>
           <button
             type="button"
@@ -226,7 +237,7 @@ export function LoomDocCatalogList({
             title="扫描已纳入的工作区文件夹、已开启「脉络」的对话、快速收集与已启用插件源"
           >
             <Sparkles size={14} />
-            <span>{runningCycle ? "正在更新…" : "立即更新"}</span>
+            <span>{runningCycle ? "更新中…" : "更新"}</span>
           </button>
           <button
             type="button"

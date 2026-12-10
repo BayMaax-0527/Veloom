@@ -203,6 +203,7 @@ export function App() {
     <div
       className={`vl-shell ${nav.draggingSide ? "vl-resizing" : ""}`}
       data-sidebar-collapsed={nav.sidebarCollapsed ? "true" : undefined}
+      data-merged-topbar={navTab !== "chat" ? "true" : undefined}
       data-rightbar-docked={nav.rightbarDocked ? "true" : undefined}
       data-rightbar-fullscreen={nav.rightbarFullscreen ? "true" : undefined}
       style={shellStyle}
