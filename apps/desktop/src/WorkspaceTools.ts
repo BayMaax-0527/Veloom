@@ -275,11 +275,11 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       name: "veloom_propose_mindmap_edit",
       kind: "edit",
       description:
-        "Submit structured node/note/link/frame edit operations for the user's open MindMap (.vmap / .mindmap.json) so the user can selectively review and apply each change.",
+        "Submit structured node/note/link/frame edit operations for the user's open MindMap (.vmap) so the user can selectively review and apply each change.",
       inputSchema: {
         type: "object",
         properties: {
-          filePath: { type: "string", description: "Optional .vmap or .mindmap.json path (defaults to active canvas)" },
+          filePath: { type: "string", description: "Optional .vmap path (defaults to active canvas)" },
           rationale: { type: "string", description: "Short summary of the MindMap update" },
           ops: {
             type: "array",

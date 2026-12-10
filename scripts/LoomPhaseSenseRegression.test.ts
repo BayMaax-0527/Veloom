@@ -64,25 +64,42 @@ test("L1 SenseCollector aggregates chat session windows, hashes workspace files,
   });
   assert.equal(thirdWindow.delta?.sourceLocator, "session/sess-1#m3-m3");
 
-  // 2. Workspace files: MD + MindMap captured, PNG/MP4 strictly ignored, unchanged skipped, ZERO raw file copied into Loom docs/
+  // 2. Workspace files: MD + MindMap (.vmap only) parsed cleanly, legacy .mindmap.json treated as plain JSON, PNG/MP4 strictly ignored, unchanged skipped, ZERO raw file copied into Loom docs/
   mkdirSync(join(projectRoot, "docs"), { recursive: true });
   writeFileSync(join(projectRoot, "docs", "客户导入说明.md"), "# 客户导入说明\n\n仅交付 .ics 离线文件。\n");
   writeFileSync(
-    join(projectRoot, "roadmap.mindmap.json"),
+    join(projectRoot, "roadmap.vmap"),
     JSON.stringify({ title: "北岸路线图", nodes: [{ id: "1", data: { label: "周五验收", note: "18:00 前发出" } }] })
   );
   writeFileSync(
     join(projectRoot, "strategy.vmap"),
     JSON.stringify({ title: "季度策略", nodes: [{ id: "1", data: { label: "组织升级", note: "Q3 复盘" } }] })
   );
+  writeFileSync(
+    join(projectRoot, "legacy.mindmap.json"),
+    JSON.stringify({ title: "旧版导图", nodes: [{ id: "1", data: { label: "仅按普通JSON读取" } }] })
+  );
   writeFileSync(join(projectRoot, "screenshot.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   writeFileSync(join(projectRoot, "demo.mp4"), Buffer.from([0x00, 0x00, 0x00, 0x18]));
 
   const fileDeltas1 = await collectWorkspaceFileDeltas(kernel, projectRoot);
-  assert.equal(fileDeltas1.length, 3);
+  assert.equal(fileDeltas1.length, 4);
   assert.ok(fileDeltas1.some((f) => f.delta.sourceLocator === "workspace:docs/客户导入说明.md"));
-  assert.ok(fileDeltas1.some((f) => f.delta.sourceLocator === "workspace:roadmap.mindmap.json" && f.delta.excerpt.includes("周五验收")));
-  assert.ok(fileDeltas1.some((f) => f.delta.sourceLocator === "workspace:strategy.vmap" && f.delta.excerpt.includes("组织升级")));
+  assert.ok(
+    fileDeltas1.some(
+      (f) => f.delta.sourceLocator === "workspace:roadmap.vmap" && f.delta.excerpt.includes("周五验收") && !f.delta.excerpt.includes('"nodes"')
+    )
+  );
+  assert.ok(
+    fileDeltas1.some(
+      (f) => f.delta.sourceLocator === "workspace:strategy.vmap" && f.delta.excerpt.includes("组织升级") && !f.delta.excerpt.includes('"nodes"')
+    )
+  );
+  assert.ok(
+    fileDeltas1.some(
+      (f) => f.delta.sourceLocator === "workspace:legacy.mindmap.json" && f.delta.excerpt.includes('"nodes"')
+    )
+  );
   assert.equal(readdirSync(kernel.paths.docsDir).length, 0, "Raw workspace files MUST NOT be copied into Loom docs/");
 
   for (const fd of fileDeltas1) {

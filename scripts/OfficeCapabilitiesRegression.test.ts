@@ -167,10 +167,10 @@ test("Batch office prompts cover compare_table, diff_risk, summarize_deck, and n
 
   const draft = buildBatchOfficePrompt({
     action: "draft_document",
-    fileRelativePaths: ["docs/结构参考.md", "maps/框架.mindmap.json"],
+    fileRelativePaths: ["docs/结构参考.md", "maps/框架.vmap"],
   });
   assert.match(draft, /docs\/结构参考\.md/);
-  assert.match(draft, /maps\/框架\.mindmap\.json/);
+  assert.match(draft, /maps\/框架\.vmap/);
   assert.match(draft, /参考其风格与章节框架/);
 });
 

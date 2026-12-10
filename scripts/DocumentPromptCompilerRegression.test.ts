@@ -170,7 +170,7 @@ test("compileFileAttachmentForPrompt compiles MindMap with local + base64 images
       updatedAt: new Date().toISOString(),
     };
 
-    const mapPath = join(projectDir, "launch.mindmap.json");
+    const mapPath = join(projectDir, "launch.vmap");
     writeFileSync(mapPath, JSON.stringify(mapDoc, null, 2));
 
     // Verify parseMindMapJson preserves all 3 ref kinds including loom_note
@@ -185,9 +185,9 @@ test("compileFileAttachmentForPrompt compiles MindMap with local + base64 images
       attachment: {
         id: `file:${mapPath}`,
         kind: "file",
-        name: "launch.mindmap.json",
+        name: "launch.vmap",
         path: mapPath,
-        relativePath: "launch.mindmap.json",
+        relativePath: "launch.vmap",
         promptIntent: "create",
       },
       projectRoot: projectDir,
@@ -219,9 +219,9 @@ test("compileFileAttachmentForPrompt compiles MindMap with local + base64 images
       attachment: {
         id: `file:${mapPath}`,
         kind: "file",
-        name: "launch.mindmap.json",
+        name: "launch.vmap",
         path: mapPath,
-        relativePath: "launch.mindmap.json",
+        relativePath: "launch.vmap",
         nodeIds: ["branch-a"],
         promptIntent: "create",
       },
@@ -353,6 +353,7 @@ test("unified attachment registry and prompt compiler support Word, PPT, Excel, 
     ["script.py", "code", "code", "PY"],
     ["brief.markdown", "markdown", "markdown", "Markdown"],
     ["plan.vmap", "mindmap", "mindmap", "思维导图"],
+    ["legacy.mindmap.json", "code", "code", "JSON"],
     ["hero.png", "image", "media", "图片"],
     ["demo.mp4", "video", "media", "视频"],
   ];
@@ -441,16 +442,16 @@ test("unified attachment registry and prompt compiler support Word, PPT, Excel, 
       frames: [],
       updatedAt: new Date().toISOString(),
     };
-    const mapPath = join(root, "all-formats.mindmap.json");
+    const mapPath = join(root, "all-formats.vmap");
     writeFileSync(mapPath, JSON.stringify(mapDoc, null, 2));
 
     const compiled = await compileFileAttachmentForPrompt({
       attachment: {
         id: `file:${mapPath}`,
         kind: "file",
-        name: "all-formats.mindmap.json",
+        name: "all-formats.vmap",
         path: mapPath,
-        relativePath: "all-formats.mindmap.json",
+        relativePath: "all-formats.vmap",
         promptIntent: "create",
       },
       projectRoot: root,

@@ -184,13 +184,7 @@ export function extractDeliverables(blocks: TimelineBlock[], projectRoot?: strin
 }
 
 export function DeliverableIcon({ ext, name }: { ext: string; name?: string }) {
-  const lower = (name ?? "").toLowerCase();
-  if (
-    ext === ".vmap" ||
-    lower.endsWith(".mindmap.json") ||
-    lower.endsWith(".vmap.json") ||
-    lower.endsWith(".mm.json")
-  ) {
+  if (ext === ".vmap" || (name ?? "").toLowerCase().endsWith(".vmap")) {
     return <GitBranch size={18} />;
   }
   if (ext === ".xlsx" || ext === ".xls" || ext === ".csv") return <FileSpreadsheet size={18} />;

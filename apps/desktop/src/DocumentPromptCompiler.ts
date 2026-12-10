@@ -548,7 +548,7 @@ async function compileMarkdownContent(params: {
 
 /**
  * Compile a file attachment into rich prompt text + extracted multimodal image blocks.
- * - MindMap files (`.mindmap.json` / `.vmap`): parse structure, respect branch `nodeIds`,
+ * - MindMap files (`.vmap`): parse structure, respect branch `nodeIds`,
  *   strip raw base64, extract node images, and emit `<linked_files>` / `<linked_urls>`.
  * - Markdown files (`.md` / `.markdown`): strip raw base64 so text isn't truncated,
  *   extract local & inline images as multimodal blocks, and emit linked files/URLs.

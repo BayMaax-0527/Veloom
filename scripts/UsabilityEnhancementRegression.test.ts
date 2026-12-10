@@ -63,7 +63,7 @@ test("FullTextIndexer and searchProjectContent index and match inside DOCX, XLSX
       },
     });
     const mm = createDefaultMindMap("星辰项目蓝图");
-    await writeFile(join(dir, "plan.mindmap.json"), JSON.stringify(mm, null, 2), "utf8");
+    await writeFile(join(dir, "plan.vmap"), JSON.stringify(mm, null, 2), "utf8");
     await writeFile(join(dir, "notes.md"), "# 会议记录\n\n星辰项目计划下周二评审。\n", "utf8");
 
     const hits = await searchWorkspaceRichDocs(dir, "星辰", { maxHits: 20, maxHitsPerFile: 2 });
@@ -71,7 +71,7 @@ test("FullTextIndexer and searchProjectContent index and match inside DOCX, XLSX
     assert.ok(matchedRels.has("docs/季度策略.docx"), `Expected docx hit, got ${Array.from(matchedRels).join(", ")}`);
     assert.ok(matchedRels.has("sheets/预算表.xlsx"), `Expected xlsx hit, got ${Array.from(matchedRels).join(", ")}`);
     assert.ok(matchedRels.has("decks/汇报.pptx"), `Expected pptx hit, got ${Array.from(matchedRels).join(", ")}`);
-    assert.ok(matchedRels.has("plan.mindmap.json"), `Expected mindmap hit, got ${Array.from(matchedRels).join(", ")}`);
+    assert.ok(matchedRels.has("plan.vmap"), `Expected mindmap hit, got ${Array.from(matchedRels).join(", ")}`);
     assert.ok(matchedRels.has("notes.md"), `Expected markdown hit, got ${Array.from(matchedRels).join(", ")}`);
 
     // Verify ProjectDevtools right-pane content search also returns binary Office matches!

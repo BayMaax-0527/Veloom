@@ -116,8 +116,8 @@ test("long document changes reach the model excerpt; native mind map and Excel a
     map.nodes.root!.children.push(id);
     map.nodes[id] = { id, parentId: "root", children: [], label: "主题" + i, note: i === 44 ? "最终节点的归档批注" : "说明" };
   }
-  writeFileSync(join(workspace, "验收.mindmap.json"), JSON.stringify(map, null, 2));
-  const outline = (await collect("验收.mindmap.json"))[0]!.delta.excerpt;
+  writeFileSync(join(workspace, "验收.vmap"), JSON.stringify(map, null, 2));
+  const outline = (await collect("验收.vmap"))[0]!.delta.excerpt;
   assert.match(outline, /主题44/);
   assert.match(outline, /最终节点的归档批注/);
   assert.doesNotMatch(outline, /"parentId"/);

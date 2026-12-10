@@ -102,17 +102,11 @@ export const MINDMAP_DEFAULT_EXT = ".vmap";
 
 export function isMindMapFileName(nameOrPath: string): boolean {
   const clean = (nameOrPath || "").trim().split(/[?#]/)[0] || "";
-  const lower = clean.toLowerCase();
-  return (
-    lower.endsWith(".vmap") ||
-    lower.endsWith(".mindmap.json") ||
-    lower.endsWith(".vmap.json") ||
-    lower.endsWith(".mm.json")
-  );
+  return clean.toLowerCase().endsWith(MINDMAP_DEFAULT_EXT);
 }
 
 export function stripMindMapExt(name: string): string {
-  return name.replace(/(?:\.(?:mindmap|vmap|mm)\.json|\.vmap)$/i, "");
+  return name.replace(/\.vmap$/i, "");
 }
 
 export function isMarkdownExt(ext: string): boolean {
