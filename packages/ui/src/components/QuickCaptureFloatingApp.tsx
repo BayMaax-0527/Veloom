@@ -284,10 +284,17 @@ export function QuickCaptureFloatingApp() {
       <div ref={cardRef} className={`vl-float-card${dragging ? " is-dragging" : ""}`}>
         <header className="vl-float-head">
           <div className="vl-float-head-left">
-            <span className="vl-float-mark" aria-hidden="true">
-              <Sparkles size={13} />
+            <Sparkles size={14} className="vl-float-head-icon" aria-hidden="true" />
+            <span className="vl-float-head-title">快捷收集</span>
+            <span className="vl-float-head-dot-sep" aria-hidden="true">·</span>
+            <span className="vl-float-engine-status" title={ctx.activeEngineLabel ? `后台整理引擎：${ctx.activeEngineLabel}` : "暂存本机，引擎就绪后自动整理"}>
+              <span className={`vl-float-status-dot${ctx.activeEngineLabel ? " is-ready" : ""}`} aria-hidden="true" />
+              <span>{ctx.activeEngineLabel || "暂存本机"}</span>
             </span>
-            <div className="vl-float-domain-toggle" role="group" aria-label="归属域隔离">
+          </div>
+
+          <div className="vl-float-head-right">
+            <div className="vl-float-domain-toggle" role="group" aria-label="归属分类">
               <button
                 type="button"
                 className={domainScope === "work" ? "is-active" : undefined}
@@ -303,20 +310,17 @@ export function QuickCaptureFloatingApp() {
                 个人
               </button>
             </div>
-            <span className="vl-float-engine-pill">
-              {ctx.activeEngineLabel ? `后台脉络 · ${ctx.activeEngineLabel}` : "暂存本机 · 待引擎就绪"}
-            </span>
+            <span className="vl-float-head-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="vl-float-close"
+              title="收起浮窗 (Esc)"
+              aria-label="收起浮窗"
+              onClick={() => void window.veloom.quickInbox.hideWindow()}
+            >
+              <X size={15} />
+            </button>
           </div>
-
-          <button
-            type="button"
-            className="vl-float-close"
-            title="收起浮窗 (Esc)"
-            aria-label="收起浮窗"
-            onClick={() => void window.veloom.quickInbox.hideWindow()}
-          >
-            <X size={14} />
-          </button>
         </header>
 
         <textarea
@@ -324,7 +328,7 @@ export function QuickCaptureFloatingApp() {
           className="vl-float-input"
           rows={3}
           autoFocus
-          placeholder="丢入灵感、链接、⌘V 粘贴截图，或拖入任意本地文件… 后台自动按脉络规则整理"
+          placeholder="记录灵感、链接、⌘V 粘贴截图，或拖入本地文件…"
           value={text}
           onChange={(e) => { markEdited(); textRevision.current++; setText(e.target.value); }}
           onKeyDown={(e) => {
@@ -431,9 +435,9 @@ export function QuickCaptureFloatingApp() {
               onClick={() => void handlePickFiles()}
             >
               <Paperclip size={13} />
-              <span>添加本地文件</span>
+              <span>添加文件</span>
             </button>
-            <span className="vl-float-hint">原件按天留在本地，待办自动按「{domainScope === "personal" ? "个人" : "工作"}」隔离</span>
+            <span className="vl-float-hint">按天存至本机 · 归入「{domainScope === "personal" ? "个人" : "工作"}」</span>
           </div>
 
           <button

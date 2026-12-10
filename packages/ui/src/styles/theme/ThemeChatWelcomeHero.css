@@ -15,37 +15,49 @@
   padding: 0 calc(24px - var(--vl-scrollbar-width, 8px));
 }
 
-/* Optical vertical balance (~35% from top instead of heavy 50% mathematical dead-center) */
+/* Optical vertical balance — keeps the composer centered rather than floating high */
 .chat-hero-stage::before {
   content: "";
-  flex: 0.72 1 32px;
+  flex: 0.96 1 36px;
   min-height: 28px;
 }
 
 .chat-hero-stage::after {
   content: "";
-  flex: 1.28 1 48px;
-  min-height: 40px;
+  flex: 1.04 1 40px;
+  min-height: 36px;
 }
 
 .chat-hero-stage[data-has-cards="true"]::before {
-  flex: 0.64 1 28px;
+  flex: 0.92 1 32px;
   min-height: 24px;
 }
 
 .chat-hero-stage[data-has-cards="true"]::after {
-  flex: 1.36 1 40px;
-  min-height: 36px;
+  flex: 1.08 1 36px;
+  min-height: 32px;
 }
 
 .chat-hero-stack {
   width: 100%;
-  max-width: 780px;
+  max-width: calc(var(--vl-chat-content-width, 748px) + 32px);
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 0;
   container-type: inline-size;
+}
+
+.chat-hero-stack .composer-wrap.is-hero {
+  width: 100%;
+  padding: 0;
+}
+
+.chat-hero-stack .composer-wrap.is-hero .composer-box {
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  box-sizing: border-box;
 }
 
 /* Centered Dynamic Greeting */
@@ -85,13 +97,15 @@
   margin-bottom: 12px;
 }
 
-/* ── Below-Composer Launchpad Cards ── */
+/* ── Below-Composer Launchpad Cards (1:1 Flush with Composer Left/Right Edges) ── */
 .vl-welcome-launchpad {
-  margin-top: 18px;
+  margin-top: 16px;
   width: 100%;
+  box-sizing: border-box;
 }
 
 .vl-welcome-card-grid {
+  width: 100%;
   display: grid;
   gap: 10px;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -103,16 +117,23 @@
 }
 
 .vl-welcome-card-grid[data-count="1"] {
-  grid-template-columns: minmax(0, 420px);
-  justify-content: center;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.vl-welcome-card-grid[data-count="1"] .vl-welcome-card-rows:has(> :nth-child(2)) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 14px;
+  row-gap: 2px;
 }
 
 .vl-welcome-card {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 11px 11px 9px;
-  border-radius: 16px;
+  box-sizing: border-box;
+  padding: 11px 12px 9px;
+  border-radius: 18px;
   border: 0.5px solid var(--vl-border-l2);
   background: color-mix(in srgb, var(--vl-surface-2, #f6f7f9) 64%, var(--vl-bg));
   transition:

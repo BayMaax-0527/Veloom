@@ -5,10 +5,10 @@ import { attachWindowResilience } from "./CrashGuard.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { resolveActiveInboxEngine } from "./QuickInboxDistiller.js";
 
-const FLOAT_WIDTH = 588;
-const FLOAT_DEFAULT_HEIGHT = 200;
-const FLOAT_MIN_HEIGHT = 156;
-const FLOAT_MAX_HEIGHT = 460;
+const FLOAT_WIDTH = 620;
+const FLOAT_DEFAULT_HEIGHT = 204;
+const FLOAT_MIN_HEIGHT = 152;
+const FLOAT_MAX_HEIGHT = 480;
 
 function resolveEffectiveTheme(rt: MainRuntime): "light" | "dark" {
   const pref = rt.cachedPreferences.theme;
