@@ -238,6 +238,64 @@ export class VeloomDatabase {
     return this.getSession(id)!;
   }
 
+  private listEmptyDefaultSessions(projectId: string): SessionRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT s.id, s.project_id, s.provider_id, s.model_id, s.thought_level, s.mode_id, s.acp_session_id, s.title,
+                s.group_id, s.pinned, s.archived, s.loom_reference_enabled, s.linked_action_id, s.sort_order, s.created_at, s.updated_at
+         FROM sessions s
+         WHERE s.project_id = ?
+           AND s.archived = 0
+           AND s.linked_action_id IS NULL
+           AND s.title = '新对话'
+           AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)
+         ORDER BY s.pinned DESC, s.sort_order ASC, s.updated_at DESC`
+      )
+      .all(projectId) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapSession(r));
+  }
+
+  pruneDuplicateEmptySessions(projectId: string, excludeIds?: ReadonlySet<string>): number {
+    const candidates = this.listEmptyDefaultSessions(projectId).filter((s) => !excludeIds?.has(s.id));
+    if (candidates.length <= 1) return 0;
+    const removable = candidates.slice(1).filter((s) => !s.pinned && !s.groupId);
+    if (removable.length === 0) return 0;
+    runTransaction(this.db, () => {
+      const del = this.db.prepare("DELETE FROM sessions WHERE id = ?");
+      for (const extra of removable) del.run(extra.id);
+    });
+    return removable.length;
+  }
+
+  createOrReuseEmptySession(
+    projectId: string,
+    providerId: ProviderId,
+    excludeIds?: ReadonlySet<string>
+  ): SessionRecord {
+    return runTransaction(this.db, () => {
+      const candidates = this.listEmptyDefaultSessions(projectId).filter((s) => !excludeIds?.has(s.id));
+      if (candidates.length === 0) {
+        return this.createSession(projectId, providerId, "新对话");
+      }
+      const [reused, ...extras] = candidates;
+      const removable = extras.filter((s) => !s.pinned && !s.groupId);
+      if (removable.length > 0) {
+        const del = this.db.prepare("DELETE FROM sessions WHERE id = ?");
+        for (const extra of removable) del.run(extra.id);
+      }
+      const now = new Date().toISOString();
+      const minRow = this.db
+        .prepare("SELECT COALESCE(MIN(sort_order), 0) AS min_order FROM sessions WHERE project_id = ?")
+        .get(projectId) as { min_order: number };
+      const minOrder = Number(minRow?.min_order ?? 0);
+      const nextOrder = reused.sortOrder <= minOrder ? reused.sortOrder : minOrder - 1;
+      this.db
+        .prepare("UPDATE sessions SET sort_order = ?, updated_at = ? WHERE id = ?")
+        .run(nextOrder, now, reused.id);
+      return this.getSession(reused.id)!;
+    });
+  }
+
   renameSession(sessionId: string, title: string): SessionRecord {
     const trimmed = title.trim();
     if (!trimmed) throw new Error("对话名称不能为空");

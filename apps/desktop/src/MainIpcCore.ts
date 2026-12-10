@@ -181,13 +181,20 @@ export function registerCoreIpc(rt: MainRuntime): void {
     return { ok: true };
   });
 
-  ipcMain.handle("veloom:sessions:list", (_e, projectId: string, query?: string) =>
-    rt.db.listSessions(projectId, query)
-  );
+  ipcMain.handle("veloom:sessions:list", (_e, projectId: string, query?: string) => {
+    if (!query?.trim()) {
+      rt.db.pruneDuplicateEmptySessions(projectId, new Set(rt.activeTurns.keys()));
+    }
+    return rt.db.listSessions(projectId, query);
+  });
 
-  ipcMain.handle("veloom:sessions:create", (_e, projectId: string, providerId: ProviderId, title?: string) =>
-    rt.db.createSession(projectId, providerId, title)
-  );
+  ipcMain.handle("veloom:sessions:create", (_e, projectId: string, providerId: ProviderId, title?: string) => {
+    const normalizedTitle = title?.trim();
+    if (!normalizedTitle || normalizedTitle === "新对话") {
+      return rt.db.createOrReuseEmptySession(projectId, providerId, new Set(rt.activeTurns.keys()));
+    }
+    return rt.db.createSession(projectId, providerId, normalizedTitle);
+  });
 
   ipcMain.handle("veloom:sessions:delete", async (_e, sessionId: string) => {
     const sess = rt.db.getSession(sessionId);

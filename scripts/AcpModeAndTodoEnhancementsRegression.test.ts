@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -217,4 +217,68 @@ test("sanitizePreferences preserves default modes, default Loom toggle, backgrou
   assert.equal(prefs.loomBackgroundModelId, "gemini-2.5-flash");
   assert.equal(prefs.networkProxy?.enabled, true);
   assert.equal(prefs.networkProxy?.url, "http://127.0.0.1:7890");
+});
+
+test("VeloomDatabase enforces a single empty '新对话' per project and prunes legacy duplicates safely", () => {
+  const dir = mkdtempSync(join(tmpdir(), "veloom-single-empty-sess-"));
+  try {
+    const db = new VeloomDatabase(join(dir, "veloom.db"));
+    const proj = db.upsertProject("SingleEmptyTest", dir);
+
+    // 1. First createOrReuseEmptySession creates one empty "新对话"
+    const s1 = db.createOrReuseEmptySession(proj.id, "claude");
+    assert.equal(s1.title, "新对话");
+
+    // 2. Calling again while empty reuses the exact same session and keeps count at 1
+    const s1Again = db.createOrReuseEmptySession(proj.id, "codex");
+    assert.equal(s1Again.id, s1.id);
+    assert.equal(s1Again.providerId, "claude");
+    assert.equal(db.listSessions(proj.id).length, 1);
+
+    // 3. Active turn exclusion prevents hijacking an empty session that just started executing
+    const sDuringActiveTurn = db.createOrReuseEmptySession(proj.id, "codex", new Set([s1.id]));
+    assert.notEqual(sDuringActiveTurn.id, s1.id);
+    db.deleteSession(sDuringActiveTurn.id);
+
+    // 4. Once a message exists in s1 (even if title stays "新对话"), a fresh empty "新对话" is created
+    db.addMessage({ sessionId: s1.id, role: "user", content: "新对话", providerId: "claude" });
+    const s2 = db.createOrReuseEmptySession(proj.id, "claude");
+    assert.notEqual(s2.id, s1.id);
+    assert.equal(db.listSessions(proj.id).length, 2);
+
+    // 5. Legacy duplicate empty "新对话" rows are pruned to 1 while renamed/archived/pinned/real sessions survive
+    const dup1 = db.createSession(proj.id, "claude", "新对话");
+    const dup2 = db.createSession(proj.id, "claude", "新对话");
+    const renamedEmpty = db.createSession(proj.id, "claude", "自定义空对话");
+    const archivedEmpty = db.createSession(proj.id, "claude", "新对话");
+    db.setSessionArchived(archivedEmpty.id, true);
+    const pinnedEmpty = db.createSession(proj.id, "claude", "新对话");
+    db.setSessionPinned(pinnedEmpty.id, true);
+
+    const pruned = db.pruneDuplicateEmptySessions(proj.id);
+    assert.equal(pruned, 3); // s2, dup1, dup2 pruned because pinnedEmpty takes top spot
+    const remainingIds = new Set(db.listSessions(proj.id).map((s) => s.id));
+    assert.equal(remainingIds.has(s1.id), true);
+    assert.equal(remainingIds.has(renamedEmpty.id), true);
+    assert.equal(remainingIds.has(archivedEmpty.id), true);
+    assert.equal(remainingIds.has(pinnedEmpty.id), true);
+    assert.equal(remainingIds.has(dup1.id), false);
+    assert.equal(remainingIds.has(dup2.id), false);
+
+    // 6. Clicking "新对话" when only pinnedEmpty exists still reuses it instead of creating a 2nd empty one
+    const reusedPinned = db.createOrReuseEmptySession(proj.id, "claude");
+    assert.equal(reusedPinned.id, pinnedEmpty.id);
+
+    db.close();
+
+    // 7. Wire-level guard: MainIpcCore + UseChatActions enforce reuse and deduplication
+    const ipcSrc = readFileSync(join(process.cwd(), "apps/desktop/src/MainIpcCore.ts"), "utf8");
+    assert.match(ipcSrc, /createOrReuseEmptySession/);
+    assert.match(ipcSrc, /pruneDuplicateEmptySessions/);
+    const actionsSrc = readFileSync(join(process.cwd(), "packages/ui/src/app/UseChatActions.ts"), "utf8");
+    assert.match(actionsSrc, /creatingSession\.current/);
+    assert.match(actionsSrc, /prev\.filter\(\(s\) => s\.id !== finalSession\.id\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

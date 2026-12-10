@@ -191,6 +191,7 @@ export function useChatActions(params: UseChatActionsParams) {
   } = params;
 
   const sending = useRef(new Set<string>());
+  const creatingSession = useRef(false);
   const [sendingKey, setSendingKey] = useState<string | null>(null);
   const [compactingSession, setCompactingSession] = useState(false);
 
@@ -282,35 +283,44 @@ export function useChatActions(params: UseChatActionsParams) {
   }
 
   async function handleNewSession() {
-    if (!activeProjectId) return;
-    const preferredProvider =
-      preferences.defaultProviderId && providers.some((p) => p.id === preferences.defaultProviderId && p.ready)
-        ? preferences.defaultProviderId
-        : currentProviderId;
-    const preferredModel =
-      preferredProvider === preferences.defaultProviderId ? preferences.defaultModelId : currentModelId;
-    const preferredThought =
-      preferredProvider === preferences.defaultProviderId ? preferences.defaultThoughtLevel : currentThoughtLevel;
-    const preferredMode =
-      preferences.defaultModesByProvider?.[preferredProvider] ??
-      (preferredProvider === currentProviderId ? currentModeId : null);
-    const defaultLoom = Boolean(preferences.defaultLoomReferenceEnabled);
-    const created = await window.veloom.sessions.create(activeProjectId, preferredProvider);
-    let finalSession = created;
-    if (preferredModel || preferredThought || preferredMode || defaultLoom) {
-      const updated = await window.veloom.sessions.updateConfig(created.id, {
-        modelId: preferredModel,
-        thoughtLevel: preferredThought,
-        modeId: preferredMode,
-        loomReferenceEnabled: defaultLoom,
-      });
-      finalSession = updated.session;
+    const projectId = activeProjectId;
+    if (!projectId || creatingSession.current) return;
+    creatingSession.current = true;
+    try {
+      const preferredProvider =
+        preferences.defaultProviderId && providers.some((p) => p.id === preferences.defaultProviderId && p.ready)
+          ? preferences.defaultProviderId
+          : currentProviderId;
+      const preferredModel =
+        preferredProvider === preferences.defaultProviderId ? preferences.defaultModelId : currentModelId;
+      const preferredThought =
+        preferredProvider === preferences.defaultProviderId ? preferences.defaultThoughtLevel : currentThoughtLevel;
+      const preferredMode =
+        preferences.defaultModesByProvider?.[preferredProvider] ??
+        (preferredProvider === currentProviderId ? currentModeId : null);
+      const defaultLoom = Boolean(preferences.defaultLoomReferenceEnabled);
+      const created = await window.veloom.sessions.create(projectId, preferredProvider);
+      if (displayedProjectId.current !== projectId) return;
+      const wasExisting = sessions.some((s) => s.id === created.id);
+      let finalSession = created;
+      if (!wasExisting && (preferredModel || preferredThought || preferredMode || defaultLoom)) {
+        const updated = await window.veloom.sessions.updateConfig(created.id, {
+          modelId: preferredModel,
+          thoughtLevel: preferredThought,
+          modeId: preferredMode,
+          loomReferenceEnabled: defaultLoom,
+        });
+        if (displayedProjectId.current !== projectId) return;
+        finalSession = updated.session;
+      }
+      if (navTab === "chat" && activeSessionId && activeSessionId !== finalSession.id) recordVisit();
+      setMessageTarget(null);
+      setSessions((prev) => [finalSession, ...prev.filter((s) => s.id !== finalSession.id)]);
+      setActiveSessionId(finalSession.id);
+      setNavTab("chat");
+    } finally {
+      creatingSession.current = false;
     }
-    if (navTab === "chat" && activeSessionId) recordVisit();
-    setMessageTarget(null);
-    setSessions((prev) => [finalSession, ...prev]);
-    setActiveSessionId(finalSession.id);
-    setNavTab("chat");
   }
 
   async function handleSelectProvider(providerId: ProviderId): Promise<boolean> {
@@ -415,8 +425,16 @@ export function useChatActions(params: UseChatActionsParams) {
         const created = await window.veloom.sessions.create(projectId, draftProviderId, initialTitle);
         let finalSession = created;
         const needLoomRef = draftLoomRef || Boolean(todoSource);
-        if (draftModelId || draftThoughtLevel || draftModeId || needLoomRef || todoSource?.actionId) {
+        if (
+          created.providerId !== draftProviderId ||
+          draftModelId ||
+          draftThoughtLevel ||
+          draftModeId ||
+          needLoomRef ||
+          todoSource?.actionId
+        ) {
           const res = await window.veloom.sessions.updateConfig(created.id, {
+            providerId: draftProviderId,
             modelId: draftModelId,
             thoughtLevel: draftThoughtLevel,
             modeId: draftModeId,
@@ -435,7 +453,7 @@ export function useChatActions(params: UseChatActionsParams) {
           );
           setActiveProjectId(ensuredProject.id);
         }
-        setSessions((prev) => [finalSession, ...prev]);
+        setSessions((prev) => [finalSession, ...prev.filter((s) => s.id !== finalSession.id)]);
         saveSessionDraft(projectId, null, "");
         setActiveSessionId(finalSession.id);
         activeSessionRef.current = finalSession.id;
@@ -532,8 +550,15 @@ export function useChatActions(params: UseChatActionsParams) {
       if (!sessionId) {
         const created = await window.veloom.sessions.create(projectId, draftProviderId);
         let finalSession = created;
-        if (draftModelId || draftThoughtLevel || draftModeId || draftLoomRef) {
+        if (
+          created.providerId !== draftProviderId ||
+          draftModelId ||
+          draftThoughtLevel ||
+          draftModeId ||
+          draftLoomRef
+        ) {
           const res = await window.veloom.sessions.updateConfig(created.id, {
+            providerId: draftProviderId,
             modelId: draftModelId,
             thoughtLevel: draftThoughtLevel,
             modeId: draftModeId,
@@ -542,7 +567,7 @@ export function useChatActions(params: UseChatActionsParams) {
           finalSession = res.session;
         }
         if (displayedProjectId.current !== projectId || activeSessionRef.current !== null) return null;
-        setSessions((prev) => [finalSession, ...prev]);
+        setSessions((prev) => [finalSession, ...prev.filter((s) => s.id !== finalSession.id)]);
         saveSessionDraft(projectId, null, "");
         setActiveSessionId(finalSession.id);
         activeSessionRef.current = finalSession.id;
