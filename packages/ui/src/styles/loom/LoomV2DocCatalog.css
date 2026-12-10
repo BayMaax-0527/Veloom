@@ -123,12 +123,12 @@
 }
 
 .vl-menu-item-danger {
-  color: var(--vl-danger, #dc2626);
+  color: var(--vl-danger);
 }
 
 .vl-menu-item-danger:hover:not(:disabled) {
-  background: rgba(220, 38, 38, 0.08);
-  color: var(--vl-danger, #dc2626);
+  background: var(--vl-hover-danger);
+  color: var(--vl-danger);
 }
 
 /* ── Full-bleed Loom Document Editor Stage & Inline Banners ── */

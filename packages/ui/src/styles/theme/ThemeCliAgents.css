@@ -499,7 +499,7 @@
 }
 
 .engine-popover.is-cascading {
-  padding: 4px;
+  padding: var(--vl-menu-padding);
   gap: 0;
   width: max-content;
   min-width: min(244px, calc(100% - 20px));
@@ -507,10 +507,12 @@
   max-height: min(360px, calc(100vh - 140px));
   overflow: hidden;
   border: 0.5px solid var(--vl-float-stroke);
-  border-radius: var(--vl-radius-lg);
-  background: var(--vl-layer-2);
+  border-radius: var(--vl-menu-radius);
+  background: var(--vl-menu-fill);
+  backdrop-filter: blur(40px) saturate(150%);
   box-shadow: var(--vl-float-shadow);
   color: var(--vl-ink);
+  font-weight: var(--vl-menu-item-weight);
 }
 
 .ec-engine-pane {
@@ -525,19 +527,21 @@
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--vl-menu-item-gap);
   width: 100%;
-  min-height: 34px;
-  padding: 0 8px;
+  min-height: var(--vl-menu-item-height);
+  padding: var(--vl-menu-item-padding);
   border: none;
-  border-radius: var(--vl-radius-md);
+  border-radius: var(--vl-menu-item-radius);
   background: transparent;
   color: var(--vl-ink);
-  font-size: 13px;
-  line-height: 20px;
+  font-size: var(--vl-menu-item-size);
+  line-height: var(--vl-menu-item-leading);
+  font-weight: var(--vl-menu-item-weight);
   text-align: left;
   cursor: pointer;
   outline: none;
+  transition: background 100ms ease;
 }
 
 .ec-engine-cell:hover:not(:disabled),
@@ -679,9 +683,10 @@
 }
 
 .ec-engine-group-label {
-  padding: 6px 8px 3px;
-  font-size: 11px;
-  font-weight: 500;
+  padding: var(--vl-menu-label-padding);
+  font-size: var(--vl-menu-label-size);
+  line-height: 15px;
+  font-weight: var(--vl-menu-item-weight);
   color: var(--vl-muted);
 }
 
@@ -689,17 +694,18 @@
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--vl-menu-item-gap);
   width: 100%;
-  min-height: 34px;
-  padding: 5px 8px;
+  min-height: var(--vl-menu-item-height);
+  padding: var(--vl-menu-item-padding);
   border: none;
-  border-radius: var(--vl-radius-md);
+  border-radius: var(--vl-menu-item-radius);
   background: transparent;
   color: var(--vl-ink);
   text-align: left;
   cursor: pointer;
   outline: none;
+  transition: background 100ms ease;
 }
 
 .ec-engine-option:hover:not(:disabled),
@@ -724,8 +730,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
-  line-height: 18px;
+  font-size: var(--vl-menu-item-size);
+  line-height: var(--vl-menu-item-leading);
+  font-weight: var(--vl-menu-item-weight);
   color: inherit;
 }
 

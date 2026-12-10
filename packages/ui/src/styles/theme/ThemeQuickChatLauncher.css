@@ -240,14 +240,16 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   bottom: calc(100% + 10px);
   z-index: 120;
   width: 300px;
-  padding: 6px;
-  border-radius: 14px;
+  padding: var(--vl-menu-padding);
+  border-radius: var(--vl-menu-radius);
   border: 0.5px solid var(--vl-float-stroke);
-  background: var(--vl-layer-1);
+  background: var(--vl-menu-fill);
+  backdrop-filter: blur(40px) saturate(150%);
   box-shadow: var(--vl-float-shadow);
+  font-weight: var(--vl-menu-item-weight);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
 }
 
 .vl-quick-opts-subhead {
@@ -301,9 +303,10 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
 }
 
 .vl-quick-opts-group {
-  padding: 6px 8px 3px;
-  font-size: 11px;
-  font-weight: 600;
+  padding: var(--vl-menu-label-padding);
+  font-size: var(--vl-menu-label-size);
+  line-height: 15px;
+  font-weight: var(--vl-menu-item-weight);
   color: var(--vl-muted);
 }
 
@@ -312,23 +315,26 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 0;
 }
 
 .vl-quick-opts-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--vl-menu-item-gap);
   width: 100%;
-  min-height: 32px;
-  padding: 6px 8px;
+  min-height: var(--vl-menu-item-height);
+  padding: var(--vl-menu-item-padding);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--vl-menu-item-radius);
   background: transparent;
   color: var(--vl-ink);
-  font-size: 12.5px;
+  font-size: var(--vl-menu-item-size);
+  line-height: var(--vl-menu-item-leading);
+  font-weight: var(--vl-menu-item-weight);
   text-align: left;
   cursor: pointer;
+  transition: background 100ms ease;
 }
 
 .vl-quick-opts-item svg:first-child {

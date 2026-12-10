@@ -713,7 +713,7 @@
 
 .rb-popover-head {
   padding: 8px 10px;
-  border-bottom: 1px solid var(--vl-border);
+  border-bottom: 0.5px solid var(--vl-border-l2);
   background: var(--vl-subtle);
   font-size: 12px;
   display: flex;
@@ -723,7 +723,7 @@
 
 .rb-popover-search {
   padding: 6px 8px;
-  border-bottom: 1px solid var(--vl-border);
+  border-bottom: 0.5px solid var(--vl-border-l2);
 }
 
 .rb-popover-list {
@@ -759,8 +759,9 @@
 }
 
 .rb-popover-title {
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--vl-menu-item-size);
+  line-height: var(--vl-menu-item-leading);
+  font-weight: var(--vl-menu-item-weight);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -439,13 +439,15 @@
 
 .vl-dropdown-menu {
   z-index: 1200;
-  min-width: 224px;
-  padding: 5px;
-  border-radius: 13px;
+  min-width: 196px;
+  padding: var(--vl-menu-padding);
+  border-radius: var(--vl-menu-radius);
   background: var(--vl-menu-fill);
-  backdrop-filter: blur(18px);
+  backdrop-filter: blur(40px) saturate(150%);
   border: 0.5px solid var(--vl-float-stroke);
   box-shadow: var(--vl-float-shadow);
+  color: var(--vl-ink);
+  font-weight: var(--vl-menu-item-weight);
 }
 
 .vl-dropdown-anchored {
@@ -458,18 +460,26 @@
 
 .vl-dropdown-item {
   width: 100%;
+  min-height: var(--vl-menu-item-height);
   border: 0;
   background: transparent;
   text-align: left;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  font-size: 13px;
+  gap: var(--vl-menu-item-gap);
+  padding: var(--vl-menu-item-padding);
+  border-radius: var(--vl-menu-item-radius);
+  font-size: var(--vl-menu-item-size);
+  line-height: var(--vl-menu-item-leading);
+  font-weight: var(--vl-menu-item-weight);
   color: var(--vl-ink);
   cursor: pointer;
   outline: none;
+  transition: background 100ms ease;
+}
+
+.vl-dropdown-item > svg {
+  flex-shrink: 0;
 }
 
 .vl-dropdown-item:hover,
@@ -486,9 +496,9 @@
 }
 
 .vl-dropdown-sep {
-  height: 1px;
+  height: 0.5px;
   background: var(--vl-border-l2);
-  margin: 4px 6px;
+  margin: var(--vl-menu-sep-margin);
 }
 
 .vl-mp-dialog {

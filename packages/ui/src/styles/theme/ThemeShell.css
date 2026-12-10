@@ -523,9 +523,11 @@
   background: var(--vl-menu-fill);
   backdrop-filter: blur(40px) saturate(150%);
   border: 0.5px solid var(--vl-float-stroke);
-  border-radius: var(--vl-radius-lg);
-  padding: 4px;
+  border-radius: var(--vl-menu-radius);
+  padding: var(--vl-menu-padding);
   box-shadow: var(--vl-float-shadow);
+  color: var(--vl-ink);
+  font-weight: var(--vl-menu-item-weight);
   z-index: 60;
   display: flex;
   flex-direction: column;
@@ -542,7 +544,6 @@
   top: auto;
   right: auto;
   z-index: 1200;
-  background: var(--vl-layer-2);
 }
 
 .vl-menu-project {
@@ -551,32 +552,37 @@
 }
 
 .vl-menu-label {
-  padding: 6px 8px;
-  font-size: 11px;
+  padding: var(--vl-menu-label-padding);
+  font-size: var(--vl-menu-label-size);
   line-height: 15px;
-  font-weight: 400;
+  font-weight: var(--vl-menu-item-weight);
   color: var(--vl-muted);
 }
 
 .vl-menu-sep {
   height: 0.5px;
   background: var(--vl-border-l2);
-  margin: 3px 8px;
+  margin: var(--vl-menu-sep-margin);
 }
 
 .vl-menu-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--vl-menu-item-gap);
   width: 100%;
-  min-height: 34px;
-  padding: 6px 8px;
-  border-radius: var(--vl-radius-md);
-  font-size: 13px;
-  line-height: 20px;
+  min-height: var(--vl-menu-item-height);
+  padding: var(--vl-menu-item-padding);
+  border-radius: var(--vl-menu-item-radius);
+  font-size: var(--vl-menu-item-size);
+  line-height: var(--vl-menu-item-leading);
+  font-weight: var(--vl-menu-item-weight);
   color: var(--vl-ink);
   text-align: left;
   transition: background 100ms ease;
+}
+
+.vl-menu-item > svg {
+  flex-shrink: 0;
 }
 
 .vl-menu-item:hover {

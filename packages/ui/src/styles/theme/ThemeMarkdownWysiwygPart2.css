@@ -100,10 +100,12 @@
   z-index: 1260;
   width: 236px;
   padding: 8px;
-  border-radius: 12px;
+  border-radius: var(--vl-menu-radius);
   border: 0.5px solid var(--vl-float-stroke);
-  background: var(--vl-layer-1);
+  background: var(--vl-menu-fill);
+  backdrop-filter: blur(40px) saturate(150%);
   box-shadow: var(--vl-float-shadow);
+  font-weight: var(--vl-menu-item-weight);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -142,7 +144,7 @@
 }
 
 .vl-inline-rewrite-source-sep {
-  height: 1px;
+  height: 0.5px;
   margin: 4px 0 2px;
   background: var(--vl-border-l2);
 }
@@ -150,17 +152,20 @@
 .vl-inline-rewrite-source-clear {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--vl-menu-item-gap);
   width: 100%;
-  height: 28px;
-  padding: 0 8px;
+  min-height: var(--vl-menu-item-height);
+  padding: var(--vl-menu-item-padding);
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--vl-menu-item-radius);
   background: transparent;
-  color: var(--vl-ink-2);
-  font-size: 12px;
+  color: var(--vl-ink);
+  font-size: var(--vl-menu-item-size);
+  line-height: var(--vl-menu-item-leading);
+  font-weight: var(--vl-menu-item-weight);
   cursor: pointer;
   text-align: left;
+  transition: background 100ms ease;
 }
 
 .vl-inline-rewrite-source-clear:hover {

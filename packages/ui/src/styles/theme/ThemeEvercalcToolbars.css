@@ -522,16 +522,16 @@ button.vl-capsule-identity:hover:not(:disabled) {
 
 .mm-menu-pop {
   border: 0.5px solid var(--vl-float-stroke);
-  border-radius: var(--vl-radius-lg);
+  border-radius: var(--vl-menu-radius);
   background: var(--vl-menu-fill);
   backdrop-filter: blur(40px) saturate(150%);
   box-shadow: var(--vl-float-shadow);
-  padding: 4px;
+  padding: var(--vl-menu-padding);
 }
 
 .mm-menu-item {
-  border-radius: var(--vl-radius-md);
-  min-height: 32px;
+  border-radius: var(--vl-menu-item-radius);
+  min-height: var(--vl-menu-item-height);
 }
 
 /* Markdown Editor Toolbar -> floating capsule strip matching DocumentEditor.css */

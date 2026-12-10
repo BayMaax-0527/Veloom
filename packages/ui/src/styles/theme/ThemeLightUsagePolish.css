@@ -333,9 +333,11 @@
   z-index: 32;
   width: min(340px, calc(100vw - 48px));
   border: 0.5px solid var(--vl-float-stroke);
-  border-radius: var(--vl-radius-lg);
-  background: var(--vl-layer-2);
+  border-radius: var(--vl-menu-radius);
+  background: var(--vl-menu-fill);
+  backdrop-filter: blur(40px) saturate(150%);
   box-shadow: var(--vl-float-shadow);
+  font-weight: var(--vl-menu-item-weight);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -430,24 +432,26 @@
 .vl-ref-menu-list {
   max-height: 272px;
   overflow-y: auto;
-  padding: 2px 6px 6px;
+  padding: 2px var(--vl-menu-padding) var(--vl-menu-padding);
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 0;
 }
 .vl-ref-menu-group {
-  padding: 6px 8px 3px;
-  font-size: 11px;
-  font-weight: 500;
+  padding: var(--vl-menu-label-padding);
+  font-size: var(--vl-menu-label-size);
+  line-height: 15px;
+  font-weight: var(--vl-menu-item-weight);
   color: var(--vl-muted);
 }
 .vl-ref-menu-item {
   width: 100%;
+  min-height: var(--vl-menu-item-height);
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: var(--vl-radius-sm);
+  gap: var(--vl-menu-item-gap);
+  padding: var(--vl-menu-item-padding);
+  border-radius: var(--vl-menu-item-radius);
   background: transparent;
   color: var(--vl-ink);
   text-align: left;
@@ -473,9 +477,9 @@
   flex-direction: column;
 }
 .vl-ref-menu-title {
-  font-size: 12.5px;
-  font-weight: 500;
-  line-height: 17px;
+  font-size: var(--vl-menu-item-size);
+  font-weight: var(--vl-menu-item-weight);
+  line-height: var(--vl-menu-item-leading);
   color: var(--vl-ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -548,22 +552,25 @@
 .composer-add { position: relative; }
 .composer-add-menu {
   position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 16;
-  display: grid; gap: 2px; padding: 6px; width: max-content; min-width: 176px;
+  display: flex; flex-direction: column; gap: 0; padding: var(--vl-menu-padding); width: max-content; min-width: 176px;
   border: 0.5px solid var(--vl-float-stroke);
-  border-radius: 14px; background: var(--vl-layer-2); box-shadow: var(--vl-float-shadow);
+  border-radius: var(--vl-menu-radius); background: var(--vl-menu-fill); backdrop-filter: blur(40px) saturate(150%);
+  box-shadow: var(--vl-float-shadow); font-weight: var(--vl-menu-item-weight);
 }
 .composer-add-section {
-  padding: 4px 10px 6px;
-  font-size: 11.5px;
+  padding: var(--vl-menu-label-padding);
+  font-size: var(--vl-menu-label-size);
   line-height: 15px;
-  font-weight: 500;
+  font-weight: var(--vl-menu-item-weight);
   color: var(--vl-muted);
   user-select: none;
 }
 .composer-add-menu button {
-  display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px;
-  background: transparent; color: var(--vl-ink); font-size: 13px; font-weight: 450; text-align: start;
-  transition: background-color 110ms ease;
+  display: flex; align-items: center; gap: var(--vl-menu-item-gap); min-height: var(--vl-menu-item-height);
+  padding: var(--vl-menu-item-padding); border-radius: var(--vl-menu-item-radius);
+  background: transparent; color: var(--vl-ink); font-size: var(--vl-menu-item-size);
+  line-height: var(--vl-menu-item-leading); font-weight: var(--vl-menu-item-weight); text-align: start;
+  transition: background-color 100ms ease;
 }
 .composer-add-menu button > svg { flex: none; color: var(--vl-icon); }
 .composer-add-menu button:hover, .composer-add-menu button:focus-visible { background: var(--vl-hover); }
