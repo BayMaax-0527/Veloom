@@ -7,38 +7,34 @@ import { loadSessionDraft, saveSessionDraft } from "./WorkspaceSessionStorage.js
 export interface UseChatSessionMemoryParams {
   activeProjectId: string | null;
   activeSessionId: string | null;
-  isStreaming: boolean;
   input: string;
   attachments: PromptAttachment[];
   setInput: React.Dispatch<React.SetStateAction<string>>;
   setAttachments: React.Dispatch<React.SetStateAction<PromptAttachment[]>>;
-  onSendPayload: (payload: { text: string; attachments: PromptAttachment[] }) => Promise<void>;
 }
 
 export function useChatSessionMemory({
   activeProjectId,
   activeSessionId,
-  isStreaming,
   input,
   attachments,
   setInput,
   setAttachments,
-  onSendPayload,
 }: UseChatSessionMemoryParams) {
   const [queuedBySession, setQueuedBySession] = useState<Record<string, QueuedFollowUpItem[]>>({});
   const queuedRef = useRef(queuedBySession);
-  queuedRef.current = queuedBySession;
+  const replaceQueue = useCallback((sessionId: string, items: QueuedFollowUpItem[]) => {
+    const next = { ...queuedRef.current };
+    if (items.length) next[sessionId] = items;
+    else delete next[sessionId];
+    queuedRef.current = next;
+    setQueuedBySession(next);
+  }, []);
 
   const lastScopeRef = useRef<{ projectId: string | null; sessionId: string | null; key: string } | null>(null);
   const latestInputRef = useRef(input);
   latestInputRef.current = input;
   const hydratingRef = useRef(false);
-
-  // Track streaming transition PER queueKey so switching sessions never triggers another session's queue
-  const prevStreamingByKeyRef = useRef<Map<string, boolean>>(new Map());
-  const dispatchTimerRef = useRef<number | null>(null);
-  const onSendPayloadRef = useRef(onSendPayload);
-  onSendPayloadRef.current = onSendPayload;
 
   // Flush previous scope's unsent draft immediately before restoring new scope's draft
   useEffect(() => {
@@ -70,50 +66,73 @@ export function useChatSessionMemory({
     return () => window.clearTimeout(timer);
   }, [activeProjectId, activeSessionId, input]);
 
-  // Cleanup any pending dispatch timer only on unmount
+  // A turn can finish rendering before the main process releases the session.
+  // Send only after release, using the queue owner's ID even if the user has navigated away.
   useEffect(() => {
-    return () => {
-      if (dispatchTimerRef.current !== null) {
-        window.clearTimeout(dispatchTimerRef.current);
-        dispatchTimerRef.current = null;
-      }
-    };
-  }, []);
+    let mounted = true;
+    const dispatches = new Map<string, { started: boolean }>();
 
-  const queueKey = activeSessionId ?? `new:${activeProjectId ?? "none"}`;
-  const activeQueuedItems = queuedBySession[queueKey] ?? [];
+    async function dispatch(sessionId: string) {
+      if (dispatches.has(sessionId) || !queuedRef.current[sessionId]?.length) return;
+      const attempt = { started: false };
+      dispatches.set(sessionId, attempt);
+      try {
+        while (mounted && queuedRef.current[sessionId]?.length) {
+          const [item, ...rest] = queuedRef.current[sessionId];
+          replaceQueue(sessionId, rest);
+          attempt.started = false;
+          try {
+            const result = await window.veloom.chat.send(sessionId, item.text, item.attachments);
+            if (!result.ok) throw new Error(result.error || "发送失败");
+          } catch (error) {
+            if (mounted) {
+              // A started turn already owns its message in history. Keep rejected requests editable.
+              if (!attempt.started) replaceQueue(sessionId, [item, ...(queuedRef.current[sessionId] ?? [])]);
+              pushFloatingToast(`排队消息发送失败：${error instanceof Error ? error.message : String(error)}`, { tone: "error" });
+            }
+            break;
+          }
+        }
+      } finally {
+        dispatches.delete(sessionId);
+      }
+    }
+
+    const unsubscribe = window.veloom.chat.onEvent((event) => {
+      if (event.type === "turn_released") void dispatch(event.sessionId);
+      if (event.type === "turn_started") {
+        const attempt = dispatches.get(event.sessionId);
+        if (attempt) attempt.started = true;
+      }
+    });
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, [replaceQueue]);
+
+  const activeQueuedItems = activeSessionId ? queuedBySession[activeSessionId] ?? [] : [];
 
   const enqueueFollowUp = useCallback(() => {
     const cleanText = input.trim();
-    if (!cleanText && attachments.length === 0) return;
+    if (!activeSessionId || (!cleanText && attachments.length === 0)) return;
     const item: QueuedFollowUpItem = {
       id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       text: cleanText,
       attachments: attachments.slice(),
     };
-    setQueuedBySession((prev) => ({
-      ...prev,
-      [queueKey]: [...(prev[queueKey] ?? []), item],
-    }));
+    replaceQueue(activeSessionId, [...(queuedRef.current[activeSessionId] ?? []), item]);
     setInput("");
     setAttachments([]);
     saveSessionDraft(activeProjectId, activeSessionId, "");
     pushFloatingToast("已加入发送队列，本轮回复完成后将自动发送");
-  }, [activeProjectId, activeSessionId, attachments, input, queueKey, setAttachments, setInput]);
+  }, [activeProjectId, activeSessionId, attachments, input, replaceQueue, setAttachments, setInput]);
 
   const removeQueuedFollowUp = useCallback(
     (id: string) => {
-      setQueuedBySession((prev) => {
-        const list = (prev[queueKey] ?? []).filter((x) => x.id !== id);
-        if (list.length === 0) {
-          const next = { ...prev };
-          delete next[queueKey];
-          return next;
-        }
-        return { ...prev, [queueKey]: list };
-      });
+      if (activeSessionId) replaceQueue(activeSessionId, (queuedRef.current[activeSessionId] ?? []).filter((item) => item.id !== id));
     },
-    [queueKey]
+    [activeSessionId, replaceQueue]
   );
 
   const editQueuedFollowUp = useCallback(
@@ -126,37 +145,6 @@ export function useChatSessionMemory({
     },
     [removeQueuedFollowUp, setAttachments, setInput]
   );
-
-  // Auto-dispatch next queued follow-up when streaming transitions true -> false on the SAME queueKey.
-  // Deliberately omits queuedBySession from deps so popping nextItem never cancels the dispatch timer!
-  useEffect(() => {
-    const wasStreaming = prevStreamingByKeyRef.current.get(queueKey) ?? false;
-    prevStreamingByKeyRef.current.set(queueKey, isStreaming);
-    if (isStreaming) {
-      if (dispatchTimerRef.current !== null) {
-        window.clearTimeout(dispatchTimerRef.current);
-        dispatchTimerRef.current = null;
-      }
-      return;
-    }
-    if (!wasStreaming) return;
-    const list = queuedRef.current[queueKey];
-    if (!list || list.length === 0) return;
-    const [nextItem, ...rest] = list;
-    setQueuedBySession((prev) => {
-      const next = { ...prev };
-      if (rest.length === 0) delete next[queueKey];
-      else next[queueKey] = rest;
-      return next;
-    });
-    if (dispatchTimerRef.current !== null) {
-      window.clearTimeout(dispatchTimerRef.current);
-    }
-    dispatchTimerRef.current = window.setTimeout(() => {
-      dispatchTimerRef.current = null;
-      void onSendPayloadRef.current({ text: nextItem.text, attachments: nextItem.attachments });
-    }, 180);
-  }, [isStreaming, queueKey]);
 
   return {
     activeQueuedItems,

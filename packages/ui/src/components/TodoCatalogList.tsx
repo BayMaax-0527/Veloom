@@ -179,18 +179,19 @@ export function TodoCatalogList({
     domainScope: LoomDomainScope;
     dueAt: string | null;
     notes?: string;
-  }) => {
+  }): Promise<boolean> => {
     try {
-      await window.veloom.loom2.createManualTodo({
-        title: input.title,
-        domainScope: input.domainScope,
-        dueAt: input.dueAt,
-        notes: input.notes,
-      });
-      await onRefresh();
+      await window.veloom.loom2.createManualTodo(input);
     } catch (reason) {
       toast.error(reason instanceof Error ? reason.message : "创建待办失败");
+      return false;
     }
+    try {
+      await onRefresh();
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "刷新待办列表失败");
+    }
+    return true;
   };
 
   const handleRowComplete = async (event: React.MouseEvent, item: LoomActionItem) => {
@@ -350,8 +351,9 @@ export function TodoCatalogList({
     if (!names.length) return;
     const title = names.length === 1 ? `处理文件：${names[0]}` : `处理 ${names.length} 个文件（${names[0]} 等）`;
     const notes = paths.length ? `关联文件：\n${paths.join("\n")}` : `关联文件：${names.join("、")}`;
-    await handleQuickCreate({ title, domainScope: defaultDomain, dueAt: null, notes });
-    toast.success(`已从拖入文件创建待办「${title}」`);
+    if (await handleQuickCreate({ title, domainScope: defaultDomain, dueAt: null, notes })) {
+      toast.success(`已从拖入文件创建待办「${title}」`);
+    }
   };
 
   const getRowSummary = (item: LoomActionItem): string => {

@@ -159,10 +159,8 @@ export function collectInboxForBackup(root: string, archive: Archive, omitted: s
   }
 }
 
-export function planInboxMerge(root: string, archive: Archive) {
-  const changes = new Map<string, FileChange>();
+export function readInboxArchive(archive: Archive) {
   const assetMap = new Map<string, string>();
-  const previousIds = new Set<string>();
   const incoming: LoomSenseDeltaItem[] = [];
   let hasQueue = false;
   for (const [name, bytes] of archive) {
@@ -172,21 +170,28 @@ export function planInboxMerge(root: string, archive: Archive) {
     const target = globalPrefix + managedAsset(rel.split("/")[1], bytes, extname(rel));
     const stem = basename(rel, extname(rel));
     if (/^[a-f0-9]{64}$/.test(stem) && basename(target, extname(target)) !== stem) throw new Error(`收集箱图片校验失败：${name}`);
-    changes.set(target, plannedFile(root, target, bytes));
     assetMap.set(name, target);
   }
   for (const [name, contents] of archive) {
-    if (!inboxArchiveName(name)) continue;
-    const [, scope, leaf] = name.split("/");
-    if (leaf === "pending.json") {
-      hasQueue = true;
-      for (const row of parsePending(contents)) {
-        requireSnapshotImages(row.metadata ?? {}, scope, archive);
-        incoming.push({ ...row, metadata: portableInboxMetadata(row.metadata ?? {}, scope, row.excerpt, undefined, assetMap) });
-      }
-      continue;
+    if (!inboxArchiveName(name) || !name.endsWith("/pending.json")) continue;
+    const scope = name.split("/")[1];
+    hasQueue = true;
+    for (const row of parsePending(contents)) {
+      requireSnapshotImages(row.metadata ?? {}, scope, archive);
+      incoming.push({ ...row, metadata: portableInboxMetadata(row.metadata ?? {}, scope, row.excerpt, undefined, assetMap) });
     }
-    if (!leaf.endsWith(".md")) continue;
+  }
+  return { assetMap, incoming, hasQueue };
+}
+
+export function planInboxMerge(root: string, archive: Archive, prepared = readInboxArchive(archive)) {
+  const { assetMap, incoming, hasQueue } = prepared;
+  const changes = new Map<string, FileChange>();
+  const previousIds = new Set<string>();
+  for (const [name, target] of assetMap) changes.set(target, plannedFile(root, target, archive.get(name)!));
+  for (const [name, contents] of archive) {
+    if (!inboxArchiveName(name) || !name.endsWith(".md")) continue;
+    const [, scope, leaf] = name.split("/");
     const date = leaf.slice(0, 10);
     const dest = globalPrefix + leaf;
     const local = readOptional(resolveUnder(root, dest))?.toString("utf8") ?? "";

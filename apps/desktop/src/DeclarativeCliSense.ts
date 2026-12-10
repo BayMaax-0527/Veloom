@@ -6,10 +6,12 @@ import { expandSearchBinDirs } from "../../../packages/acp-gateway/src/Index.js"
 import {
   aggregateThreadedSenseSlices,
   appendUnifiedSenseChunks,
+  computeMirrorFingerprint,
   isLowSignalNoiseSlice,
   sha256Hex,
   type LoomKernel,
 } from "../../../packages/context-loom/src/Index.js";
+import { runImmediateTx } from "../../../packages/context-loom/src/Schema.js";
 import type {
   LoomDomainScope,
   LoomExternalSourceConfig,
@@ -349,6 +351,117 @@ export function extractOwnerHintsFromCliAuth(auth: DeclarativeCliAuthResult): st
   return [...hints];
 }
 
+interface CliListItem {
+  itemId: string;
+  title: string;
+  actor: string;
+  threadKey: string;
+  eventAt: string;
+  sourceEventAt?: string | null;
+  listHash?: string;
+  attempts?: number;
+  text: string;
+}
+
+interface CliScanProgress {
+  window?: { fromIso: string; untilIso: string; page: number; cursor: string };
+  retries: CliListItem[];
+}
+
+const MAX_DETAIL_RETRIES = 12;
+
+function parseScanProgress(raw: string | null): CliScanProgress {
+  if (!raw) return { retries: [] };
+  try {
+    const parsed = JSON.parse(raw) as Partial<CliScanProgress>;
+    const retries = Array.isArray(parsed?.retries) ? parsed.retries : [];
+    return { window: parsed?.window, retries };
+  } catch {
+    return { retries: [] };
+  }
+}
+
+function parseSourceTime(raw: string): string | null {
+  if (!raw) return null;
+  let millis: number;
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(raw)) {
+    const epoch = Number(raw);
+    // CLI sources use Unix seconds (up to ten digits) and milliseconds.
+    millis = Math.abs(epoch) < 10_000_000_000 ? epoch * 1000 : epoch;
+  } else {
+    millis = Date.parse(raw);
+  }
+  const date = new Date(millis);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+function hashDetailListing(record: Record<string, unknown>): string {
+  const listing = JSON.stringify(record, (_key, value: unknown) => {
+    if (typeof value === "string") return sanitizeSignedUrls(value);
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+    }
+    return value;
+  });
+  return sha256Hex(listing);
+}
+
+// Legacy item cursors contain only a text hash. Recover a single item's archived time
+// when available, so a changed deadline is received and an unchanged row is not replayed.
+function matchesLegacyItemTime(
+  kernel: LoomKernel, sourceLocator: string, channelId: string, oldHash: string, eventAt: string
+): boolean {
+  const fingerprint = (contentRevision: string) => computeMirrorFingerprint({
+    sourceKind: "external_plugin", sourceLocator, channelId, eventAt, excerpt: "", metadata: { contentRevision },
+  });
+  const row = kernel.db.prepare(
+    "SELECT event_at FROM loom_evidence WHERE project_id = ? AND mirror_fingerprint IN (?, ?) LIMIT 1"
+  ).get(kernel.projectId, fingerprint(oldHash), fingerprint(oldHash + ":0")) as { event_at: string } | undefined;
+  // Aggregated legacy threads do not have a per-item time receipt. Adopt their accepted baseline.
+  return !row || row.event_at === eventAt;
+}
+
+function readListItem(raw: unknown, spec: PluginSenseSourceSpec, untilIso: string): CliListItem {
+  const rec: Record<string, unknown> =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : { text: String(raw ?? "") };
+
+  const title = pickFirstString(rec, [spec.titlePath, "title", "subject", "name"]);
+  const actor = pickFirstString(rec, [
+    spec.actorPath,
+    "actor",
+    "senderName",
+    "senderNick",
+    "senderDisplayName",
+    "sender",
+    "author",
+    "from",
+  ]);
+  const threadKey = pickFirstString(rec, [spec.threadPath, "threadKey", "threadId", "chatId", "groupId", "conversationId"]);
+  const rawTime = pickFirstString(rec, [spec.timePath, "eventAt", "createTime", "sentTime", "updatedAt", "createdAt", "time"]);
+  const sourceEventAt = parseSourceTime(rawTime);
+  const itemId =
+    pickFirstString(rec, [spec.idPath, "id", "messageId", "taskId", "taskUuid"]) ||
+    sha256Hex(`${spec.senseId}|${actor}|${title}|${JSON.stringify(rec).slice(0, 240)}`).slice(0, 16);
+  const text = pickFirstString(rec, [spec.textPath, "text", "content.text.content", "content.content", "content", "summary", "body", "description"]);
+  return {
+    itemId, title, actor, threadKey, eventAt: sourceEventAt ?? untilIso, sourceEventAt,
+    listHash: spec.detailArgsTemplate?.length ? hashDetailListing(rec) : undefined,
+    text: text || (spec.detailArgsTemplate?.length ? "" : JSON.stringify(rec)),
+  };
+}
+
+function readDetailText(stdout: string, spec: PluginSenseSourceSpec): string {
+  let parsed: unknown;
+  try { parsed = JSON.parse(stdout); } catch { return stdout.trim(); }
+  const { payload } = unwrapStandardEnvelope(parsed);
+  return typeof payload === "string" ? payload : pickFirstString(
+    payload && typeof payload === "object" ? payload as Record<string, unknown> : {},
+    [spec.detailTextPath, "fullSummary", "summary", "content", "body", "text"]
+  );
+}
+
 /**
  * Universal, vendor-neutral runner for `plugin.senseSources` declared in ANY `plugin.json`.
  * Zero vendor TypeScript required in Veloom host code; supports cursor & numbered pagination,
@@ -413,7 +526,9 @@ export async function collectDeclarativeCliPluginSense(params: {
     }
   }
 
-  const untilIso = params.nowIso ?? new Date().toISOString();
+  const profileKey = plugin.cli.authProbe?.profileSettingKey;
+  const cliProfile = profileKey ? settings[profileKey] : undefined;
+  const nowIso = params.nowIso ?? new Date().toISOString();
   const scopePrefix = activeProfile
     ? `${baseKey}:account:${encodeURIComponent(activeProfile)}`
     : baseKey;
@@ -430,186 +545,171 @@ export async function collectDeclarativeCliPluginSense(params: {
 
     const specCursorKey = `${scopePrefix}:sense:${spec.senseId}`;
     const prevCursor = kernel.getIngestCursor(specCursorKey);
-    const fromIso = prevCursor?.cursorValue || new Date(Date.parse(untilIso) - 24 * 60 * 60 * 1000).toISOString();
+    const progressKey = specCursorKey + ":progress";
+    const previousProgress = kernel.getIngestCursor(progressKey)?.cursorValue ?? null;
+    const progress: CliScanProgress = parseScanProgress(previousProgress);
+    const window = progress.window;
+    const untilIso = window?.untilIso ?? nowIso;
+    const fromIso = window?.fromIso ?? (prevCursor?.cursorValue || new Date(Date.parse(untilIso) - 86_400_000).toISOString());
     const maxPages = Math.max(1, Math.min(spec.maxPages ?? 5, 10));
-
-    let pageCursor = "";
-    const seenCursors = new Set<string>();
+    const firstPage = window?.page ?? 1;
+    let pageCursor = window?.cursor ?? "";
+    let nextWindow: CliScanProgress["window"];
+    const seenCursors = new Set<string>(pageCursor ? [pageCursor] : []);
     const seenItemIds = new Set<string>();
+    const retries = new Map(progress.retries.map((item) => [item.itemId, item]));
+    const retryBatch = progress.retries.slice(0, 10);
+    const dueRetries = new Set(retryBatch.map((item) => item.itemId));
     const specSlices: LoomSenseDeltaItem[] = [];
-    let truncatedByMaxPages = false;
+    const checkpoints: LoomSourceCheckpoint[] = [];
+    const channelId = `${source.sourceId}:${spec.senseId}`;
 
-    for (let page = 1; page <= maxPages; page++) {
-      signal?.throwIfAborted();
-      const argv = buildDeclarativeSenseArgv(spec.argsTemplate, {
-        fromIso,
-        untilIso,
-        cursor: pageCursor,
-        page,
-        profile: plugin.cli.authProbe?.profileSettingKey ? settings[plugin.cli.authProbe.profileSettingKey] : undefined,
-        settings,
-      });
-      if (spec.numberedPageArg && !argv.includes(spec.numberedPageArg)) {
-        argv.push(spec.numberedPageArg, String(page));
+    const queueRetry = (item: CliListItem, reason?: string) => {
+      const nextAttempts = (item.attempts ?? 0) + 1;
+      if (nextAttempts >= MAX_DETAIL_RETRIES) {
+        console.warn(`详情重试已达上限 (${spec.senseId}/${item.itemId})，跳过该条${reason ? `: ${reason}` : ""}`);
+        return;
       }
+      retries.set(item.itemId, { ...item, attempts: nextAttempts });
+    };
+
+    const collectItem = async (item: CliListItem) => {
+      const { itemId, title, actor, threadKey, eventAt } = item;
+      if (seenItemIds.has(itemId)) return;
+      seenItemIds.add(itemId);
+      retries.delete(itemId);
+      const itemKey = `${specCursorKey}:item:${itemId}`;
+      const previous = kernel.getIngestCursor(itemKey);
+      const listCursor = item.listHash ? "list:" + item.listHash : null;
+      if (listCursor && previous?.cursorValue === listCursor) return;
+      let text = item.text;
+      if (spec.detailArgsTemplate?.length) {
+        try {
+          const detailArgv = buildDeclarativeSenseArgv(spec.detailArgsTemplate, {
+            itemId, profile: cliProfile, settings,
+          });
+          const detailOut = await execCli(command, detailArgv, signal);
+          const detail = readDetailText(detailOut.stdout, spec);
+          if (detail) text = detail;
+          else if (!text) { queueRetry(item); return; }
+        } catch (error) {
+          signal?.throwIfAborted();
+          const reason = error instanceof Error ? error.message : String(error);
+          queueRetry(item, reason);
+          console.warn(`稍后重试详情 (${spec.senseId}/${itemId}):`, reason);
+          return;
+        }
+      }
+      text = sanitizeSignedUrls(text);
+      if (isLowSignalNoiseSlice({ title, actorPrincipal: actor, body: text }).noisy) return;
+
+      const textHash = sha256Hex(`${title}\n${actor}\n${text}`);
+      const itemHash = item.sourceEventAt ? sha256Hex(JSON.stringify([textHash, item.sourceEventAt])) : textHash;
+      const sourceLocator = `${source.sourceId}/${spec.senseId}/${itemId}`;
+      const itemCheckpoint: LoomSourceCheckpoint = {
+        sourceKey: itemKey,
+        cursorValue: listCursor ?? "item:" + itemHash,
+        previousCursorValue: previous?.cursorValue ?? null,
+        contentHash: itemHash,
+      };
+      if (previous?.cursorValue === itemCheckpoint.cursorValue) return;
+      const sameLegacyItem = previous?.cursorValue === textHash &&
+        (!item.sourceEventAt || matchesLegacyItemTime(kernel, sourceLocator, channelId, textHash, item.sourceEventAt));
+      if (previous?.contentHash === itemHash || sameLegacyItem) {
+        checkpoints.push(itemCheckpoint);
+        return;
+      }
+
+      const formatted = [
+        headerTag,
+        `[${spec.label}]${title ? ` ${title}` : ""}`,
+        actor ? `发言/发起方：${actor}` : "",
+        text,
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      appendUnifiedSenseChunks(
+        specSlices,
+        {
+          sourceKey: itemKey,
+          sourceKind: "external_plugin",
+          sourceLocator,
+          channelId,
+          isolationKey: `${source.sourceId}:${spec.senseId}:${threadKey || itemId}`,
+          eventAt,
+          actorPrincipal: actor || null,
+          threadKey: threadKey || null,
+          excerpt: formatted,
+          metadata: {
+            pluginId: plugin.id,
+            senseId: spec.senseId,
+            itemId,
+            domainScope,
+            scopeInstruction: source.scopeInstruction,
+            contentRevision: itemHash,
+          },
+        },
+        [itemCheckpoint],
+        { kernel, ownerIdentifiers: [...effectiveOwnerIds] }
+      );
+    };
+
+    for (let offset = 0; offset < maxPages; offset++) {
+      signal?.throwIfAborted();
+      const page = firstPage + offset;
+      const argv = buildDeclarativeSenseArgv(spec.argsTemplate, {
+        fromIso, untilIso, cursor: pageCursor, page, profile: cliProfile, settings,
+      });
+      if (spec.numberedPageArg && !argv.includes(spec.numberedPageArg)) argv.push(spec.numberedPageArg, String(page));
       const { stdout } = await execCli(command, argv, signal);
       const { items, nextCursor, hasMore } = parseDeclarativeOutput(stdout, spec);
-
       for (const raw of items) {
         signal?.throwIfAborted();
-        const rec: Record<string, unknown> =
-          raw && typeof raw === "object" && !Array.isArray(raw)
-            ? (raw as Record<string, unknown>)
-            : { text: String(raw ?? "") };
-
-        const title = pickFirstString(rec, [spec.titlePath, "title", "subject", "name"]);
-        const actor = pickFirstString(rec, [
-          spec.actorPath,
-          "actor",
-          "senderName",
-          "senderNick",
-          "senderDisplayName",
-          "sender",
-          "author",
-          "from",
-        ]);
-        const threadKey = pickFirstString(rec, [spec.threadPath, "threadKey", "threadId", "chatId", "groupId", "conversationId"]);
-        const rawTime = pickFirstString(rec, [spec.timePath, "eventAt", "createTime", "sentTime", "updatedAt", "createdAt", "time"]);
-        const eventAt = rawTime && !Number.isNaN(Date.parse(rawTime)) ? new Date(rawTime).toISOString() : untilIso;
-        const itemId =
-          pickFirstString(rec, [spec.idPath, "id", "messageId", "taskId", "taskUuid"]) ||
-          sha256Hex(`${spec.senseId}|${actor}|${title}|${JSON.stringify(rec).slice(0, 240)}`).slice(0, 16);
-
-        if (seenItemIds.has(itemId)) continue;
-        seenItemIds.add(itemId);
-
-        let text = pickFirstString(rec, [spec.textPath, "text", "content.text.content", "content.content", "content", "summary", "body", "description"]);
-        let pendingDetailMissing = false;
-
-        // Optional per-item detail fetch (e.g. meeting summaries, issue descriptions)
-        if (spec.detailArgsTemplate && spec.detailArgsTemplate.length > 0) {
-          const preKey = `${specCursorKey}:item:${itemId}`;
-          const prevDetailCursor = kernel.getIngestCursor(preKey)?.cursorValue;
-          if (!prevDetailCursor || prevDetailCursor === "pending_empty") {
-            try {
-              const detailArgv = buildDeclarativeSenseArgv(spec.detailArgsTemplate, {
-                itemId,
-                profile: plugin.cli.authProbe?.profileSettingKey ? settings[plugin.cli.authProbe.profileSettingKey] : undefined,
-                settings,
-              });
-              const detailOut = await execCli(command, detailArgv, signal);
-              let detailText = "";
-              try {
-                const parsedDetail = JSON.parse(detailOut.stdout.trim()) as unknown;
-                const { payload } = unwrapStandardEnvelope(parsedDetail);
-                detailText =
-                  typeof payload === "string"
-                    ? payload
-                    : pickFirstString(
-                        (payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {}),
-                        [spec.detailTextPath, "fullSummary", "summary", "content", "body", "text"]
-                      );
-              } catch {
-                detailText = detailOut.stdout.trim();
-              }
-              if (detailText) text = detailText;
-              else pendingDetailMissing = true;
-            } catch (detailErr) {
-              if (signal?.aborted) throw detailErr;
-              // Single-item detail error must not abort the entire plugin sense pass
-              console.warn(`跳过单条详情抓取失败 (${spec.senseId}/${itemId}):`, detailErr instanceof Error ? detailErr.message : String(detailErr));
-              continue;
-            }
-          } else {
-            continue;
-          }
-        }
-
-        if (pendingDetailMissing && !text) {
-          // Summary still generating on remote service — do not permanently skip future retries
-          continue;
-        }
-        if (!text) text = JSON.stringify(rec);
-        text = sanitizeSignedUrls(text);
-        if (isLowSignalNoiseSlice({ title, actorPrincipal: actor, body: text }).noisy) continue;
-
-        const itemKey = `${specCursorKey}:item:${itemId}`;
-        const itemHash = sha256Hex(`${title}\n${actor}\n${text}`);
-        if (kernel.getIngestCursor(itemKey)?.cursorValue === itemHash) continue;
-
-        const formatted = [
-          headerTag,
-          `[${spec.label}]${title ? ` ${title}` : ""}`,
-          actor ? `发言/发起方：${actor}` : "",
-          text,
-        ]
-          .filter(Boolean)
-          .join("\n");
-
-        const itemCheckpoint: LoomSourceCheckpoint = {
-          sourceKey: itemKey,
-          cursorValue: itemHash,
-          contentHash: itemHash,
-        };
-
-        appendUnifiedSenseChunks(
-          specSlices,
-          {
-            sourceKey: itemKey,
-            sourceKind: "external_plugin",
-            sourceLocator: `${source.sourceId}/${spec.senseId}/${itemId}`,
-            channelId: `${source.sourceId}:${spec.senseId}`,
-            isolationKey: `${source.sourceId}:${spec.senseId}:${threadKey || itemId}`,
-            eventAt,
-            actorPrincipal: actor || null,
-            threadKey: threadKey || null,
-            excerpt: formatted,
-            metadata: {
-              pluginId: plugin.id,
-              senseId: spec.senseId,
-              itemId,
-              domainScope,
-              scopeInstruction: source.scopeInstruction,
-              contentRevision: itemHash,
-            },
-          },
-          [itemCheckpoint],
-          { kernel, ownerIdentifiers: [...effectiveOwnerIds] }
-        );
+        const item = readListItem(raw, spec, untilIso);
+        const existingRetry = retries.get(item.itemId);
+        const mergedItem: CliListItem = existingRetry
+          ? { ...item, attempts: existingRetry.listHash === item.listHash ? existingRetry.attempts : 0 }
+          : item;
+        if (existingRetry && !dueRetries.has(item.itemId)) retries.set(item.itemId, mergedItem);
+        else await collectItem(mergedItem);
       }
 
       if (spec.numberedPageArg) {
         if (!hasMore) break;
-        if (page === maxPages) truncatedByMaxPages = true;
       } else {
         if (!nextCursor || seenCursors.has(nextCursor)) break;
-        if (page === maxPages) {
-          truncatedByMaxPages = true;
-          break;
-        }
         seenCursors.add(nextCursor);
         pageCursor = nextCursor;
       }
+      if (offset + 1 === maxPages) nextWindow = { fromIso, untilIso, page: page + 1, cursor: pageCursor };
+    }
+
+    // Use the newest listed metadata for retries. Also retry failed IDs missing from this page or window.
+    for (const item of retryBatch) {
+      signal?.throwIfAborted();
+      await collectItem(item);
     }
 
     signal?.throwIfAborted();
     const aggregated = aggregateThreadedSenseSlices(specSlices);
-    if (truncatedByMaxPages) {
-      // Do not advance window cursor past untilIso when pagination hit maxPages; emit slices so already-fetched items still distill
+    const nextProgress = nextWindow || retries.size ? JSON.stringify({ window: nextWindow, retries: [...retries.values()] }) : "";
+    if (nextProgress !== (previousProgress ?? "")) checkpoints.push({
+      sourceKey: progressKey, cursorValue: nextProgress,
+      previousCursorValue: previousProgress,
+    });
+    if (!nextWindow) checkpoints.push({
+      sourceKey: specCursorKey, cursorValue: untilIso, previousCursorValue: prevCursor?.cursorValue ?? null,
+    });
+    const last = aggregated.at(-1);
+    if (last) {
+      last.sourceCheckpoints = [...(last.sourceCheckpoints ?? []), ...checkpoints];
       rawItems.push(...aggregated);
     } else {
-      const windowCheckpoint: LoomSourceCheckpoint = {
-        sourceKey: specCursorKey,
-        cursorValue: untilIso,
-        previousCursorValue: prevCursor?.cursorValue ?? null,
-      };
-      const last = aggregated.at(-1);
-      if (last) {
-        last.sourceCheckpoints = [...(last.sourceCheckpoints ?? []), windowCheckpoint];
-        rawItems.push(...aggregated);
-      } else {
-        kernel.setIngestCursor(specCursorKey, untilIso);
-      }
+      runImmediateTx(kernel.db, () => {
+        if (checkpoints.some((cp) => (kernel.getIngestCursor(cp.sourceKey)?.cursorValue ?? null) !== cp.previousCursorValue)) return;
+        for (const cp of checkpoints) kernel.setIngestCursor(cp.sourceKey, cp.cursorValue, cp.contentHash);
+      });
     }
   }
 

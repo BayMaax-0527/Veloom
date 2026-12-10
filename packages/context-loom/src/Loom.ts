@@ -1,7 +1,6 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { DatabaseSync } from "node:sqlite";
-import { setTimeout as delay } from "node:timers/promises";
+import { directoryWriteLockFilename, withDirectoryWriteLock } from "../../shared/src/DirectoryWriteLock.js";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { createTextFile, isExistingFile, isMissingFile, readEditableText, resolveProjectPath, saveEditableText } from "../../shared/src/ProjectFiles.js";
 import { writeFileAtomically } from "../../shared/src/StateFiles.js";
@@ -205,32 +204,9 @@ export async function listLoomNotes(rawLoomDir?: string | null): Promise<LoomNot
   return notes.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.title.localeCompare(b.title));
 }
 
-// The desktop host and ACP MCP servers run in separate processes. SQLite releases
-// this advisory writer lock on process exit, including after an interrupted write.
-const lockFilename = ".veloom-write-lock.sqlite";
-
-async function withLoomWrite<T>(dir: string, write: () => Promise<T>): Promise<T> {
-  const lock = new DatabaseSync(await assertInsideLoom(dir, lockFilename, true));
-  try {
-    const deadline = Date.now() + 10_000;
-    for (;;) {
-      try {
-        lock.exec("BEGIN IMMEDIATE");
-        break;
-      } catch (error) {
-        if ((error as { errcode?: number }).errcode !== 5 || Date.now() >= deadline) throw error;
-        await delay(20);
-      }
-    }
-    return await write();
-  } finally {
-    lock.close();
-  }
-}
-
 export async function rebuildLoomIndex(rawLoomDir?: string | null): Promise<string> {
   const dir = resolveLoomDir(rawLoomDir);
-  return withLoomWrite(dir, () => writeLoomIndex(dir));
+  return withDirectoryWriteLock(dir, () => writeLoomIndex(dir));
 }
 
 async function writeLoomIndex(dir: string): Promise<string> {
@@ -297,8 +273,8 @@ export async function readLoomFile(rawLoomDir: string, relativePath: string) {
 export async function writeLoomFile(rawLoomDir: string, relativePath: string, content: string, expectedRevision: string): Promise<string> {
   const dir = await ensureLoomInitialized(rawLoomDir);
   const path = await assertInsideLoom(dir, relativePath);
-  if (path === join(dir, lockFilename)) throw new Error("这是脉络内部文件");
-  return withLoomWrite(dir, async () => {
+  if (path === join(dir, directoryWriteLockFilename)) throw new Error("这是脉络内部文件");
+  return withDirectoryWriteLock(dir, async () => {
     const revision = await saveEditableText(dir, path, content, expectedRevision, Infinity);
     if (relative(dir, path).startsWith(`notes${sep}`)) await writeLoomIndex(dir);
     return revision;
@@ -386,7 +362,7 @@ export async function upsertLoomNote(rawLoomDir: string, input: LoomNoteWriteInp
   const mode = input.mode ?? "append";
   if (!["append", "create", "replace"].includes(mode)) throw new Error("未知的专题更新方式");
   if (mode === "replace" && !input.expectedRevision) throw new Error("替换专题前请先读取全文与版本");
-  return withLoomWrite(dir, async () => {
+  return withDirectoryWriteLock(dir, async () => {
     // User-authored Markdown can have a filename that differs from a Veloom-generated slug.
     const requested = (input.slug || input.title).trim();
     let slug = sanitizeSlug(requested);
@@ -419,7 +395,7 @@ export async function updateLoomNoteMetadata(rawLoomDir: string, input: LoomNote
   const slug = input.slug;
   if (!slug || /[\/\\\0]/.test(slug)) throw new Error("无效的专题文件名");
   const path = await assertInsideLoom(dir, `notes/${slug}.md`);
-  return withLoomWrite(dir, async () => {
+  return withDirectoryWriteLock(dir, async () => {
     const current = await readEditableText(path, Infinity);
     const fields = noteFields(current.content, slug);
     const changes = input.changes;
@@ -447,7 +423,7 @@ export async function deleteLoomNote(rawLoomDir: string, slugOrRelPath: string, 
   if (!relative(dir, safePath).startsWith(`notes${sep}`)) {
     throw new Error("仅允许删除 notes/ 目录下的专题脉络");
   }
-  await withLoomWrite(dir, async () => {
+  await withDirectoryWriteLock(dir, async () => {
     await remove(safePath);
     await writeLoomIndex(dir);
   });

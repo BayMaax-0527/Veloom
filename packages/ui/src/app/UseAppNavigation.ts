@@ -5,6 +5,7 @@ import type {
   SearchLocation,
   PromptAttachment,
 } from "../../../shared/src/Types.js";
+import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
 import type { LoomDocCategoryFilter } from "../components/LoomSidebarV2.js";
 import type { LoomSubView } from "../components/LoomWorkbenchV2View.js";
 import type { MarkdownEditorMode } from "../components/MarkdownEditor.js";
@@ -146,7 +147,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     flashSessionToast,
   } = params;
 
-  const [visitedSpace, setVisitedSpace] = useState(false);
+  const [visitedSpace, setVisitedSpace] = useState(navTab === "space");
   const [spaceLocation, setSpaceLocation] = useState<SpaceLocation>({ path: "", directory: true });
   const [spaceCategory, setSpaceCategory] = useState<SpaceCategory>("all");
   const [spaceCategoryCounts, setSpaceCategoryCounts] = useState<Record<SpaceCategory, number>>(
@@ -289,16 +290,38 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setVisits((previous) => ({ before: [...previous.before.slice(-63), currentPage], after: [] }));
   }
 
-  function setNavTab(tab: AppNavTab) {
-    if (tab === navTab) return;
+  const todoNavigation = useRef(0);
+  const displayedTab = useRef(navTab);
+  useLayoutEffect(() => {
+    displayedTab.current = navTab;
+  }, [navTab]);
+
+  async function saveTodoBeforeLeaving() {
+    if (displayedTab.current !== "todo") return true;
+    const request = ++todoNavigation.current;
+    return (await flushAllAutoSaves("todo")) && request === todoNavigation.current;
+  }
+
+  async function selectProject(id: string) {
+    if (id === activeProjectId) return true;
+    if (!(await saveTodoBeforeLeaving())) return false;
+    setActiveProjectId(id);
+    setSearchQuery("");
+    return true;
+  }
+
+  async function setNavTab(tab: AppNavTab) {
+    if (displayedTab.current === "todo" && !(await saveTodoBeforeLeaving())) return false;
+    if (tab === displayedTab.current) return true;
     recordVisit();
     if (tab === "space") setVisitedSpace(true);
     if (tab !== "chat") setMessageTarget(null);
     setQuickOpen(false);
     selectTab(tab);
+    return true;
   }
 
-  function openPluginView(view: PluginsNavView) {
+  async function openPluginView(view: PluginsNavView) {
     const changed =
       view.kind !== pluginsNavView.kind ||
       (view.kind === "detail" && pluginsNavView.kind === "detail" && view.itemKey !== pluginsNavView.itemKey) ||
@@ -306,16 +329,17 @@ export function useAppNavigation(params: UseAppNavigationParams) {
       (view.kind === "marketplace" &&
         pluginsNavView.kind === "marketplace" &&
         (view.categoryId ?? view.category ?? "") !== (pluginsNavView.categoryId ?? pluginsNavView.category ?? ""));
-    if (navTab !== "plugins") setNavTab("plugins");
-    else if (changed) recordVisit();
+    if (navTab === "plugins" && changed) recordVisit();
+    if (!(await setNavTab("plugins"))) return false;
     setPluginsNavView(view);
+    return true;
   }
 
-  function openPluginHome() {
+  async function openPluginHome() {
     if (navTab === "plugins" && pluginsNavView.kind === "marketplace" && !pluginsNavView.category && marketplaceQuery) {
       recordVisit();
     }
-    openPluginView({ kind: "marketplace" });
+    if (!(await openPluginView({ kind: "marketplace" }))) return;
     setPluginNavigation((version) => version + 1);
     void catalog.refresh(false, "");
   }
@@ -331,9 +355,10 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     selectTab(pending.page.tab);
   }
 
-  function openSpaceFile(filePath: string, location?: SearchLocation) {
+  async function openSpaceFile(filePath: string, location?: SearchLocation) {
     const ref = buildProjectReference(activeProject, filePath);
     if (!ref?.relativePath) return;
+    if (!(await setNavTab("space"))) return;
     setSpaceSearchTarget(location ? { filePath, location: { ...location } } : null);
     if (spaceLocation.directory || ref.relativePath !== spaceLocation.path) {
       pendingSpaceVisit.current = { page: currentPage, history: visits };
@@ -341,13 +366,13 @@ export function useAppNavigation(params: UseAppNavigationParams) {
       if (navTab === "space") recordVisit();
       setRequestedSpaceFilePath(filePath);
     }
-    setNavTab("space");
   }
 
-  function openSpaceFileInProject(filePath: string, projectId?: string | null, location?: SearchLocation) {
+  async function openSpaceFileInProject(filePath: string, projectId?: string | null, location?: SearchLocation) {
     if (projectId && projectId !== activeProjectId) {
       const targetProject = projects.find((p) => p.id === projectId);
       if (targetProject) {
+        if (!(await saveTodoBeforeLeaving())) return;
         pendingSpaceFileRef.current = { projectId, filePath, location };
         setVisitedSpace(true);
         setSearchQuery("");
@@ -356,7 +381,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
         return;
       }
     }
-    openSpaceFile(filePath, location);
+    await openSpaceFile(filePath, location);
   }
 
   function browseDirectory(path: string, category: SpaceCategory = "all") {
@@ -388,6 +413,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     const stack = back ? visits.before : visits.after;
     const destination = stack.at(-1);
     if (!destination) return;
+    if (!(await saveTodoBeforeLeaving())) return;
     if (
       (navTab === "loom" || destination.tab === "loom") &&
       (destination.loomSubView !== loomSubView ||
@@ -509,21 +535,22 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setQuickOpen(true);
   }
 
-  function moveToChat(prompt: string, filePath?: string, extraFilePaths?: string[]) {
+  async function moveToChat(prompt: string, filePath?: string, extraFilePaths?: string[]) {
+    if (!(await setNavTab("chat"))) return false;
     setInput((previous) => [previous.trimEnd(), prompt].filter(Boolean).join("\n\n"));
     const allPaths = [filePath, ...(extraFilePaths ?? [])].filter((p): p is string => Boolean(p));
     setAttachments((previous) =>
       allPaths.reduce((list, path) => addReference(list, buildProjectReference(activeProject, path)), previous)
     );
-    setNavTab("chat");
     if (filePath) {
       setShowRightPane(true);
       setRequestedFilePath(filePath);
     }
+    return true;
   }
 
-  function expandQuickChat() {
-    moveToChat(quickPrompt());
+  async function expandQuickChat() {
+    if (!(await moveToChat(quickPrompt()))) return;
     setAttachments((previous) =>
       quickSources.reduce(
         (list, source) => addReference(list, source.reference),
@@ -621,6 +648,8 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     quickDocked,
     projectReady,
     recordVisit,
+    saveTodoBeforeLeaving,
+    selectProject,
     setNavTab,
     openPluginView,
     openPluginHome,

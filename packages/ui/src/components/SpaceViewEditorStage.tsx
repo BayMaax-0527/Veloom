@@ -23,7 +23,7 @@ import type {
   SearchLocation,
 } from "../../../shared/src/Types.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
+import { canReviewDraftFile } from "./EditorDrafts.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import type { FileMenuItem } from "./FileActionMenu.js";
 import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
@@ -122,6 +122,7 @@ export function SpaceViewEditorStage({
   const revisionRef = React.useRef(revision);
   revisionRef.current = revision;
   const reloading = React.useRef(false);
+  const [diskReloadPending, setDiskReloadPending] = React.useState(false);
   const kind = classifyFileEntry(openFile);
   const isSvg = openFile.ext.toLowerCase() === ".svg";
   const editable =
@@ -144,12 +145,18 @@ export function SpaceViewEditorStage({
   }
 
   async function reloadDiskVersion() {
+    if (reloading.current) return;
     reloading.current = true;
-    clearEditorDraft(openFile.path, kind === "mindmap" ? "map" : "md");
+    setDiskReloadPending(true);
+    let replaced = false;
     try {
-      await onReloadFromDisk();
+      replaced = await onReloadFromDisk();
     } finally {
-      reloading.current = false;
+      // A successful reload mounts a new editor. Keep saves from this one blocked.
+      if (!replaced) {
+        reloading.current = false;
+        setDiskReloadPending(false);
+      }
     }
   }
 
@@ -331,7 +338,7 @@ export function SpaceViewEditorStage({
         <div className="disk-conflict-banner">
           <span>该文件已在磁盘上被外部修改，当前有未保存内容：</span>
           <div className="disk-conflict-actions">
-            <button type="button" className="btn-primary mm-tool-btn" onClick={() => void reloadDiskVersion()}>
+            <button type="button" className="btn-primary mm-tool-btn" disabled={diskReloadPending} onClick={() => void reloadDiskVersion()}>
               加载磁盘最新
             </button>
             <button type="button" className="btn-ghost mm-tool-btn" onClick={onDismissConflict}>
@@ -341,7 +348,7 @@ export function SpaceViewEditorStage({
         </div>
       )}
 
-      <div className={`space-canvas-host${hasDocumentToolbar ? " is-doc-editor" : ""}`}>
+      <div inert={diskReloadPending} className={`space-canvas-host${hasDocumentToolbar ? " is-doc-editor" : ""}`}>
         {kind === "mindmap" ? (
           <MindMapCanvas
             searchLocation={location?.kind === "mindmap" ? location : undefined}

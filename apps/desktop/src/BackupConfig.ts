@@ -102,9 +102,22 @@ function checkBinding(incoming: Fields, local: Fields | undefined, keys: string[
   }
 }
 
-export function restoreConfig(name: string, data: Buffer, existing?: Buffer, tokenFile?: Buffer): Buffer {
+export function restoreConfig(name: string, data: Buffer, existing?: Buffer, tokenFile?: Buffer): {
+  contents: Buffer; damagedOriginal?: Buffer;
+} {
   const safe = sanitizeConfig(name, JSON.parse(data.toString("utf8")));
-  const local: unknown = existing && JSON.parse(existing.toString("utf8"));
+  let local: unknown;
+  let damagedOriginal: Buffer | undefined;
+  if (existing) {
+    try {
+      local = JSON.parse(existing.toString("utf8"));
+    } catch (error) {
+      // These whole-file settings can be restored without borrowing local credentials.
+      if (!["preferences.json", "permission-policy.json", "plugin-marketplaces.json", "looms.json"].includes(name)) throw error;
+      damagedOriginal = existing;
+    }
+  }
+  if (name === "preferences.json") fields(safe);
   let result = safe;
   if (name === "api-providers.json") {
     result = { profiles: mergeAccounts(fields(safe).profiles, fields(local ?? {}).profiles ?? [], (item, old) => {
@@ -140,5 +153,5 @@ export function restoreConfig(name: string, data: Buffer, existing?: Buffer, tok
     }
     result = { mcpServers: Object.fromEntries(restored) };
   }
-  return Buffer.from(JSON.stringify(result, null, 2));
+  return { contents: Buffer.from(JSON.stringify(result, null, 2)), damagedOriginal };
 }

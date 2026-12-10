@@ -596,3 +596,62 @@ test("Scanned PDF detection and multimodal/OCR fallback compile real image-only 
     rmSync(cacheDir, { recursive: true, force: true });
   }
 });
+
+test("Excel structural edits preserve qualified ranges and reject unresolvable references before publishing", async () => {
+  const dir = makeTempDir("veloom-office-formulas-");
+  const path = join(dir, "formulas.xlsx");
+  try {
+    const book = new ExcelJS.Workbook();
+    const data = book.addWorksheet("数据");
+    data.addRows([[10], [20], [30], [40]]);
+    const summary = book.addWorksheet("Summary");
+    summary.getCell("A1").value = { formula: "SUM(数据!$A$2:A4)", result: 90 };
+    summary.getCell("B1").value = { formula: 'IF(数据!A3>0,"数据!A2","")' };
+    summary.getCell("D1").value = { formula: "SUMIFS(数据!$A$2:A4,数据!$A$2:A4,\">10\")" };
+    await book.xlsx.writeFile(path);
+    await editXlsxInPlace(path, [
+      { op: "rename_sheet", sheet: "数据", newName: "Jon's Data" },
+      { op: "delete_rows", sheet: "Jon's Data", startRow: 1, count: 1 },
+    ]);
+    const restored = new ExcelJS.Workbook();
+    await restored.xlsx.readFile(path);
+    assert.equal(restored.getWorksheet("Summary")!.getCell("A1").formula, "SUM('Jon''s Data'!$A$1:A3)");
+    assert.equal(restored.getWorksheet("Summary")!.getCell("B1").formula, "IF('Jon''s Data'!A2>0,\"数据!A2\",\"\")");
+    assert.equal(restored.getWorksheet("Summary")!.getCell("D1").formula, "SUMIFS('Jon''s Data'!$A$1:A3,'Jon''s Data'!$A$1:A3,\">10\")");
+    const original = readFileSync(path);
+    // Deleting row 2 destroys single-cell reference 'Jon''s Data'!A2 in B1 -> must reject atomically
+    await assert.rejects(editXlsxInPlace(path, [
+      { op: "set_cell", sheet: "Summary", cell: "C1", value: 123 },
+      { op: "delete_rows", sheet: "Jon's Data", startRow: 2, count: 1 },
+    ]), /引用的单元格将被删除/);
+    assert.deepEqual(readFileSync(path), original);
+    // Deleting all rows covered by range $A$1:A3 must also reject atomically
+    await assert.rejects(editXlsxInPlace(path, [
+      { op: "set_cell", sheet: "Summary", cell: "B1", value: null },
+      { op: "delete_rows", sheet: "Jon's Data", startRow: 1, count: 3 },
+    ]), /引用的单元格将被删除/);
+    assert.deepEqual(readFileSync(path), original);
+    await assert.rejects(editXlsxInPlace(path, [
+      { op: "set_cell", sheet: "Summary", cell: "C1", formula: 'INDIRECT("A1")' },
+      { op: "rename_sheet", sheet: "Jon's Data", newName: "New" },
+    ]), /无法安全调整/);
+    assert.deepEqual(readFileSync(path), original);
+    // Deleting boundary row 1 of range $A$1:A3 shrinks the range like Excel ($A$1:A2) while shifting A2 -> A1
+    await editXlsxInPlace(path, [
+      { op: "delete_rows", sheet: "Jon's Data", startRow: 1, count: 1 },
+    ]);
+    await restored.xlsx.readFile(path);
+    assert.equal(restored.getWorksheet("Summary")!.getCell("A1").formula, "SUM('Jon''s Data'!$A$1:A2)");
+    assert.equal(restored.getWorksheet("Summary")!.getCell("B1").formula, "IF('Jon''s Data'!A1>0,\"数据!A2\",\"\")");
+    await editXlsxInPlace(path, [
+      { op: "set_cell", sheet: "Summary", cell: "A1", value: null },
+      { op: "set_cell", sheet: "Summary", cell: "B1", value: null },
+      { op: "set_cell", sheet: "Summary", cell: "D1", value: null },
+      { op: "delete_rows", sheet: "Jon's Data", startRow: 2, count: 1 },
+    ]);
+    await restored.xlsx.readFile(path);
+    assert.equal(restored.getWorksheet("Jon's Data")!.rowCount, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

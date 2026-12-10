@@ -221,10 +221,11 @@ export function SettingsApiProfileForm({
         headers: parseKeyValueLines(apiHeadersText, ":"),
       });
       if (res.ok && res.models.length > 0) {
-        setApiModelsText(res.models.slice(0, 30).join(", "));
-        onNotice(
-          `已自动拉取 ${res.models.length} 个模型（已填入前 ${Math.min(30, res.models.length)} 个，可按需删减）。`
-        );
+        const models = apiProtocol === "openai-compatible" ? res.models.slice(0, 30) : res.models;
+        setApiModelsText(models.join(", "));
+        onNotice(models.length < res.models.length
+          ? `已拉取 ${res.models.length} 个模型，已填入前 ${models.length} 个，可按需删减。`
+          : `已填入全部 ${models.length} 个模型，可按需删减。`);
       } else {
         onNotice(`拉取模型列表失败：${res.error || "服务未返回模型列表，可手动填写模型 ID。"}`);
       }

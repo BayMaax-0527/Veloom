@@ -122,9 +122,13 @@ export async function executeChatTurn(
     sendEvent(rt, { type: "turn_error", sessionId, error: message });
     return { ok: false, error: message };
   } finally {
-    clearTurnPermissions(rt, sessionId);
-    if (!succeeded) await closeLiveSession(rt, sessionId);
-    rt.activeTurns.delete(sessionId);
+    try {
+      clearTurnPermissions(rt, sessionId);
+      if (!succeeded) await closeLiveSession(rt, sessionId);
+    } finally {
+      rt.activeTurns.delete(sessionId);
+      sendEvent(rt, { type: "turn_released", sessionId });
+    }
   }
 }
 

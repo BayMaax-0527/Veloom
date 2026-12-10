@@ -13,7 +13,7 @@ import type {
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { canReviewDraftFile } from "./EditorDrafts.js";
+import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import type { FileMenuAnchor } from "./FileActionMenu.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
@@ -414,7 +414,10 @@ export function SpaceView({
         }
         if (!watching) watchReadSequence.current++;
         if (reason === "open") selectedAnchor.current = null;
-        if (reason === "reload") setDiskReloadVersion((v) => v + 1);
+        if (reason === "reload") {
+          if (snapshot) clearEditorDraft(entry.path, kind === "mindmap" ? "map" : "md");
+          setDiskReloadVersion((v) => v + 1);
+        }
         setOpenFile(entry);
         setMediaZoom(1);
         setFileContent(snapshot?.content ?? "");

@@ -395,6 +395,7 @@ export function useAppState() {
     setShowRightPane,
     setRequestedFilePath,
     setNavTab: nav.setNavTab,
+    saveTodoBeforeLeaving: nav.saveTodoBeforeLeaving,
     recordVisit: nav.recordVisit,
     openSpaceFile: nav.openSpaceFileInProject,
     handleSelectLoomFile: loom.handleSelectLoomFile,
@@ -411,8 +412,8 @@ export function useAppState() {
   });
 
   const handleOpenLocalFile = useCallback(
-    (filePath: string, line?: number) => {
-      nav.setNavTab("chat");
+    async (filePath: string, line?: number) => {
+      if (!(await nav.setNavTab("chat"))) return;
       setShowRightPane(true);
       setRequestedFilePath(filePath);
       setRequestedFileLine(line ?? null);
@@ -421,8 +422,8 @@ export function useAppState() {
   );
 
   const handleOpenWebUrl = useCallback(
-    (url: string) => {
-      nav.setNavTab("chat");
+    async (url: string) => {
+      if (!(await nav.setNavTab("chat"))) return;
       setShowRightPane(true);
       setRequestedWebUrl(url);
     },
@@ -430,8 +431,8 @@ export function useAppState() {
   );
 
   const handlePreviewArtifact = useCallback(
-    (lang: "html" | "svg", code: string) => {
-      nav.setNavTab("chat");
+    async (lang: "html" | "svg", code: string) => {
+      if (!(await nav.setNavTab("chat"))) return;
       setShowRightPane(true);
       setRequestedArtifact({ lang, code, seq: Date.now() });
     },
@@ -483,12 +484,10 @@ export function useAppState() {
   const chatMemory = useChatSessionMemory({
     activeProjectId,
     activeSessionId,
-    isStreaming,
     input,
     attachments,
     setInput,
     setAttachments,
-    onSendPayload: (payload) => actions.handleSend(false, payload),
   });
 
   const handleDropFilesToQuick = useCallback(
@@ -544,7 +543,6 @@ export function useAppState() {
       const key = e.key.toLowerCase();
       if (!e.shiftKey && !e.altKey && key === "n") {
         e.preventDefault();
-        nav.setNavTab("chat");
         void actions.handleNewSession();
       } else if (!e.shiftKey && !e.altKey && key === "\\") {
         e.preventDefault();

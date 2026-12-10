@@ -6,6 +6,7 @@ import type {
   LoomExecutionPlanSpec,
 } from "../../../shared/src/Types.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
+import { resolveEditedTodoDueAt } from "./TodoReviewHubHelpers.js";
 
 export function useTodoMailAccounts(
   isMailDraft: boolean,
@@ -89,13 +90,13 @@ export function useTodoAutoSave(params: UseTodoAutoSaveParams) {
     const p = params;
     if (!p.action || !p.isUserEditableTodo || p.isClosed) return;
     const cleanTitle = p.editTitle.trim();
-    if (!cleanTitle) return;
+    if (!cleanTitle) throw new Error("待办标题不能为空");
     savedRevision.current = await window.veloom.loom2.updateManualTodo({
       actionId: p.action.actionId,
       title: cleanTitle,
       domainScope: p.editDomain,
       notes: p.editNotes.trim(),
-      dueAt: p.editDueDate ? `${p.editDueDate}T18:00:00` : null,
+      dueAt: resolveEditedTodoDueAt(p.action.dueAt, p.editDueDate),
     });
     await p.onRefresh();
   };
@@ -136,7 +137,8 @@ export function useTodoAutoSave(params: UseTodoAutoSaveParams) {
   const userSave = useDebouncedAutoSave({
     dirty: params.userEditDirty,
     changeKey: JSON.stringify([params.action?.actionId, params.editTitle, params.editDomain, params.editDueDate, params.editNotes]),
-    enabled: Boolean(params.action && params.isUserEditableTodo && !params.isClosed && params.editTitle.trim()),
+    enabled: Boolean(params.action && params.isUserEditableTodo && !params.isClosed),
+    autoEnabled: Boolean(params.editTitle.trim()),
     delayMs: 650,
     scope: "todo",
     onSave: persistUserTodo,

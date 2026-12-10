@@ -1,0 +1,189 @@
+import { rewriteFormulaReferences, type StructureChange } from "./OfficeFormulaReferences.js";
+import { children, elements, remove, type OfficeWorkbookPackage, type SheetPart } from "./OfficeWorkbookPackage.js";
+
+type RowDeletion = { startRow: number; count: number };
+
+function remainingRange(ref: string, deletion: RowDeletion): string | undefined {
+  const parts = /^(\$?[A-Z]+\$?)(\d+)(?::(\$?[A-Z]+\$?)(\d+))?$/i.exec(ref);
+  if (!parts) throw new Error(`无法安全调整区域 ${ref}`);
+  const top = Number(parts[2]);
+  const bottom = Number(parts[4] ?? parts[2]);
+  const firstDeleted = deletion.startRow;
+  const afterDeleted = firstDeleted + deletion.count;
+  if (top >= firstDeleted && bottom < afterDeleted) return undefined;
+  const newTop = top < firstDeleted ? top : Math.max(top - deletion.count, firstDeleted);
+  const newBottom = bottom < firstDeleted ? bottom : bottom < afterDeleted ? firstDeleted - 1 : bottom - deletion.count;
+  return parts[1] + newTop + (parts[3] ? ":" + parts[3] + newBottom : "");
+}
+
+function adjustRanges(root: Element, name: string, attr: string, deletion: RowDeletion): void {
+  for (const node of elements(root, name)) {
+    const ref = node.getAttribute(attr);
+    if (!ref) continue;
+    const result = ref.trim().split(/\s+/).map((part) => remainingRange(part, deletion)).filter(Boolean).join(" ");
+    if (result) node.setAttribute(attr, result);
+    else remove(node);
+  }
+}
+
+async function adjustTables(book: OfficeWorkbookPackage, sheet: SheetPart, root: Element, deletion: RowDeletion): Promise<void> {
+  for (const tablePart of elements(root, "tablePart")) {
+    const path = await book.relatedPart(sheet.path, tablePart);
+    const table = await book.xml(path);
+    const oldRef = table.getAttribute("ref")!;
+    const newRef = remainingRange(oldRef, deletion);
+    if (oldRef === newRef) continue;
+    if (!newRef) {
+      await book.removeRelatedPart(sheet.path, tablePart);
+      remove(tablePart);
+      continue;
+    }
+    const [first, last = first] = oldRef.split(":").map((p) => Number(p.match(/\d+$/)![0]));
+    const deleted = (row: number) => row >= deletion.startRow && row < deletion.startRow + deletion.count;
+    if (deleted(first) && table.getAttribute("headerRowCount") !== "0") {
+      table.setAttribute("headerRowCount", "0");
+      for (const filter of children(table, "autoFilter")) remove(filter);
+    }
+    if (deleted(last) && Number(table.getAttribute("totalsRowCount"))) {
+      table.setAttribute("totalsRowCount", "0");
+      table.setAttribute("totalsRowShown", "0");
+    }
+    table.setAttribute("ref", newRef);
+    for (const name of ["autoFilter", "sortState", "sortCondition"]) adjustRanges(table, name, "ref", deletion);
+    book.changed(path);
+  }
+}
+
+export async function deleteRows(book: OfficeWorkbookPackage, sheet: SheetPart, deletion: RowDeletion): Promise<void> {
+  const root = await book.xml(sheet.path);
+  await adjustTables(book, sheet, root, deletion);
+  for (const name of ["mergeCell", "autoFilter", "sortState", "sortCondition", "hyperlink"]) {
+    adjustRanges(root, name, "ref", deletion);
+  }
+  for (const name of ["conditionalFormatting", "dataValidation", "ignoredError", "protectedRange"]) {
+    adjustRanges(root, name, "sqref", deletion);
+  }
+  for (const node of elements(root, "mergeCell")) {
+    const [first, last] = node.getAttribute("ref")!.split(":");
+    if (!last || first === last) remove(node);
+  }
+  for (const [group, item] of [["tableParts", "tablePart"], ["mergeCells", "mergeCell"], ["dataValidations", "dataValidation"]]) {
+    for (const container of children(root, group)) {
+      const count = children(container, item).length;
+      if (count) container.setAttribute("count", String(count));
+      else remove(container);
+    }
+  }
+  const dimension = children(root, "dimension")[0];
+  if (dimension) dimension.setAttribute("ref", remainingRange(dimension.getAttribute("ref")!, deletion) ?? "A1");
+  let runningRow = 0;
+  for (const row of children(children(root, "sheetData")[0], "row")) {
+    const number = Number(row.getAttribute("r") || runningRow + 1);
+    runningRow = number;
+    if (number < deletion.startRow) continue;
+    if (number < deletion.startRow + deletion.count) {
+      remove(row);
+      continue;
+    }
+    const newRow = String(number - deletion.count);
+    row.setAttribute("r", newRow);
+    for (const cell of children(row, "c")) cell.setAttribute("r", cell.getAttribute("r")!.replace(/\d+$/, newRow));
+  }
+  book.changed(sheet.path);
+}
+
+function adjustPrintRanges(definition: Element, target: string, change: StructureChange): void {
+  // ExcelJS treats these two built-in names as worksheet page setup.
+  // The list can quote worksheet names that themselves contain commas or apostrophes.
+  const input = definition.textContent ?? "";
+  const token = /(?:'((?:[^']|'')+)'|([^!,]+))!(\$?(?:[A-Z]+\$?\d+|[A-Z]+|\d+))(?::(\$?(?:[A-Z]+\$?\d+|[A-Z]+|\d+)))?(?=,|$)/igy;
+  const output: string[] = [];
+  for (let pos = 0; pos < input.length;) {
+    token.lastIndex = pos;
+    const range = token.exec(input);
+    if (!range) throw new Error("工作簿含无法安全调整的打印区域");
+    pos = token.lastIndex + 1;
+    const sheet = range[1]?.replaceAll("''", "'") ?? range[2];
+    if (sheet.toLowerCase() !== target.toLowerCase()) {
+      output.push(range[0]);
+      continue;
+    }
+    const bang = range[0].lastIndexOf("!") + 1;
+    const coordinates = range[0].slice(bang);
+    if ("newName" in change) {
+      output.push("'" + change.newName.replaceAll("'", "''") + "'!" + coordinates);
+      continue;
+    }
+    const prefix = range[0].slice(0, bang);
+    if (/^\$?[A-Z]+$/i.test(range[3])) {
+      output.push(range[0]);
+    } else if (/^\$?\d+$/.test(range[3])) {
+      const withColumn = coordinates.split(":").map((row) => "A" + row).join(":");
+      const moved = remainingRange(withColumn, change);
+      if (moved) output.push(prefix + moved.replaceAll("A", ""));
+    } else {
+      const moved = remainingRange(coordinates, change);
+      if (moved) output.push(prefix + moved);
+    }
+  }
+  if (output.length) definition.textContent = output.join(",");
+  else remove(definition);
+}
+
+export async function updateStructuralFormulas(book: OfficeWorkbookPackage, target: SheetPart, change: StructureChange): Promise<void> {
+  const workbook = await book.xml(book.path);
+  const BUILTIN_RANGE_NAMES = new Set(["_xlnm.Print_Area", "_xlnm.Print_Titles", "_xlnm._FilterDatabase"]);
+  for (const definition of elements(workbook, "definedName")) {
+    const name = definition.getAttribute("name") ?? "";
+    if (BUILTIN_RANGE_NAMES.has(name)) {
+      adjustPrintRanges(definition, target.name, change);
+      continue;
+    }
+    const raw = (definition.textContent ?? "").trim();
+    if (!raw || !raw.includes("!")) continue;
+    // Skip named ranges that clearly do not touch the target sheet.
+    const lowered = raw.toLowerCase();
+    const targetLower = target.name.toLowerCase();
+    const quotedTarget = ("'" + target.name.replaceAll("'", "''") + "'!").toLowerCase();
+    if (!lowered.includes(targetLower + "!") && !lowered.includes(quotedTarget)) continue;
+    throw new Error(`工作簿含引用「${target.name}」的命名区域「${name || "未命名"}」，无法安全调整结构引用`);
+  }
+  for (const sheet of book.sheets) {
+    const doc = await book.xml(sheet.path);
+    for (const formula of elements(doc, "f")) {
+      const cell = formula.parentNode as Element;
+      if (cell.localName !== "c") continue;
+      const addr = cell.getAttribute("r")!;
+      const row = Number(addr.match(/\d+$/)?.[0]);
+      if ("startRow" in change && sheet === target && row >= change.startRow && row < change.startRow + change.count) continue;
+      try {
+        if ((formula.hasAttribute("t") && formula.getAttribute("t") !== "normal") || formula.hasAttribute("ref")) {
+          throw new Error("共享或数组公式需要在 Excel 中调整");
+        }
+        const before = formula.textContent ?? "";
+        const after = rewriteFormulaReferences(before, sheet.name, target.name, change);
+        if (before === after) continue;
+        formula.textContent = after;
+        for (const cached of children(cell, "v")) remove(cached);
+        cell.removeAttribute("t");
+        book.changed(sheet.path);
+      } catch (error) {
+        throw new Error(`无法修改工作表结构：${sheet.name}!${addr} ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+  for (const part of children(await book.xml("[Content_Types].xml"), "Override")) {
+    if (!part.getAttribute("ContentType")?.endsWith(".drawingml.chart+xml")) continue;
+    const path = part.getAttribute("PartName")!.slice(1);
+    const chart = await book.xml(path);
+    for (const formula of elements(chart, "f")) {
+      const before = formula.textContent ?? "";
+      const after = rewriteFormulaReferences(before, "", target.name, change);
+      if (before !== after) {
+        formula.textContent = after;
+        book.changed(path);
+      }
+    }
+  }
+  book.requestCalculation(workbook);
+}

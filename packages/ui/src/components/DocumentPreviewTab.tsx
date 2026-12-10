@@ -133,6 +133,10 @@ function DocumentPreviewFile({
   const revisionRef = useRef("");
   const lastSelfSaveAtRef = useRef(0);
   const reloadingRef = useRef(false);
+  const diskGeneration = useRef(0);
+  const [editorGeneration, setEditorGeneration] = useState(0);
+  const [diskReloadPending, setDiskReloadPending] = useState(false);
+  const retiredOrReloading = () => reloadingRef.current || editorGeneration !== diskGeneration.current;
   const toast = useFloatingToast();
 
   const isMap = isMindMapFile(entry.name);
@@ -145,23 +149,35 @@ function DocumentPreviewFile({
     !isMap && !isSheet && !isOffice && !isImage && !isVideo && canReviewDraftFile(entry.ext);
   const isMarkdownDoc = isTextEditable && isMarkdownExt(entry.ext);
 
+  const dirtyChangeRef = useRef(onDirtyChange);
+  dirtyChangeRef.current = onDirtyChange;
+  const handleDirtyChange = useCallback((nextDirty: boolean) => {
+    setDirty(nextDirty);
+    dirtyChangeRef.current?.(nextDirty);
+  }, []);
+
   const loadSequence = useRef(0);
   const loadContent = useCallback(async (discardLocalDraft = false) => {
     const sequence = ++loadSequence.current;
-    if (discardLocalDraft) {
-      // Abort any unmount-triggered auto-save and discard local draft BEFORE setting loading=true
+    const replaceEditor = discardLocalDraft && (isMap || isTextEditable);
+    if (replaceEditor) {
       reloadingRef.current = true;
-      clearEditorDraft(entry.path, isMap ? "map" : "md");
-      setDirty(false);
-      onDirtyChange?.(false);
+      setDiskReloadPending(true);
+    } else {
+      setLoading(true);
+      setExternalConflict(false);
     }
-    setLoading(true);
     setErrorText(null);
-    setExternalConflict(false);
     try {
       if (isMap || isTextEditable) {
         const res = await window.veloom.files.readText(entry.path, projectRoot);
         if (sequence !== loadSequence.current) return;
+        if (replaceEditor) {
+          clearEditorDraft(entry.path, isMap ? "map" : "md");
+          setEditorGeneration(++diskGeneration.current);
+          handleDirtyChange(false);
+          setExternalConflict(false);
+        }
         setContent(res.content);
         revisionRef.current = res.revision;
         setRevision(res.revision);
@@ -197,14 +213,17 @@ function DocumentPreviewFile({
       }
     } catch (err) {
       if (sequence !== loadSequence.current) return;
-      setErrorText(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      if (replaceEditor) toast.error(`读取失败：${message}`);
+      else setErrorText(message);
     } finally {
       if (sequence === loadSequence.current) {
         reloadingRef.current = false;
+        setDiskReloadPending(false);
         setLoading(false);
       }
     }
-  }, [entry.path, entry.ext, entry.relativePath, isImage, isMap, isOffice, isSheet, isTextEditable, isVideo, onDirtyChange, projectRoot]);
+  }, [entry.path, entry.ext, entry.relativePath, isImage, isMap, isOffice, isSheet, isTextEditable, isVideo, handleDirtyChange, projectRoot, toast]);
 
   useEffect(() => {
     void loadContent();
@@ -256,14 +275,6 @@ function DocumentPreviewFile({
       toast.info("已同步外部文件更新");
     });
   }, [fileChangedSignal?.seq]);
-
-  const handleDirtyChange = useCallback(
-    (nextDirty: boolean) => {
-      setDirty(nextDirty);
-      onDirtyChange?.(nextDirty);
-    },
-    [onDirtyChange]
-  );
 
   const handleTextSelection = useCallback(
     (selectedText: string) => {
@@ -450,7 +461,7 @@ function DocumentPreviewFile({
         <div className="disk-conflict-banner">
           <span>该文件已在磁盘上被外部更新，当前有未保存改动：</span>
           <div className="disk-conflict-actions">
-            <button type="button" className="btn-primary mm-tool-btn" onClick={() => void loadContent(true)}>
+            <button type="button" className="btn-primary mm-tool-btn" disabled={diskReloadPending} onClick={() => void loadContent(true)}>
               加载磁盘最新
             </button>
             <button
@@ -464,7 +475,7 @@ function DocumentPreviewFile({
         </div>
       )}
 
-      <div className="dp-body">
+      <div className="dp-body" key={editorGeneration} inert={diskReloadPending}>
         {loading ? (
           <div className="dp-placeholder">正在读取文件…</div>
         ) : errorText ? (
@@ -504,10 +515,10 @@ function DocumentPreviewFile({
               await onRefreshDrafts?.();
             }}
             onSave={async (nextJson) => {
-              if (reloadingRef.current) throw new DOMException("已切换到磁盘版本", "AbortError");
+              if (retiredOrReloading()) throw new DOMException("已切换到磁盘版本", "AbortError");
               lastSelfSaveAtRef.current = Date.now();
               const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextJson, revisionRef.current || revision);
-              if (reloadingRef.current) return;
+              if (retiredOrReloading()) return;
               lastSelfSaveAtRef.current = Date.now();
               revisionRef.current = saved.revision;
               setRevision(saved.revision);
@@ -630,10 +641,10 @@ function DocumentPreviewFile({
               }
             }}
             onSave={async (nextContent) => {
-              if (reloadingRef.current) throw new DOMException("已切换到磁盘版本", "AbortError");
+              if (retiredOrReloading()) throw new DOMException("已切换到磁盘版本", "AbortError");
               lastSelfSaveAtRef.current = Date.now();
               const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextContent, revisionRef.current || revision);
-              if (reloadingRef.current) return;
+              if (retiredOrReloading()) return;
               lastSelfSaveAtRef.current = Date.now();
               revisionRef.current = saved.revision;
               setRevision(saved.revision);
@@ -713,10 +724,10 @@ function DocumentPreviewFile({
               }
             }}
             onSave={async (nextContent) => {
-              if (reloadingRef.current) throw new DOMException("已切换到磁盘版本", "AbortError");
+              if (retiredOrReloading()) throw new DOMException("已切换到磁盘版本", "AbortError");
               lastSelfSaveAtRef.current = Date.now();
               const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextContent, revisionRef.current || revision);
-              if (reloadingRef.current) return;
+              if (retiredOrReloading()) return;
               lastSelfSaveAtRef.current = Date.now();
               revisionRef.current = saved.revision;
               setRevision(saved.revision);

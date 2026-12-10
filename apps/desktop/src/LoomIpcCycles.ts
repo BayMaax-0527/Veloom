@@ -112,10 +112,11 @@ export function registerLoom2CycleAndTodoIpc(deps: RegisterLoom2IpcDeps): void {
           })
         : null;
 
+    deps.interruptInboxCycle?.();
     return withSpaceSerialLock(GLOBAL_LOOM_ID, () =>
       withKernelAsync(dataDir, async (kernel) => {
         onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "sense", current: 0, total: 1, label: "正在扫描已纳入的信息来源…" });
-        const allProjects = db.listProjects();
+        const allProjects = db.listProjects({ includeHidden: true });
         const optedInWorkspaces = listOptedInWorkspaceSources(kernel, allProjects);
         const chatSessions = allProjects
           .flatMap((p) => db.listSessions(p.id))
@@ -182,6 +183,7 @@ export function registerLoom2CycleAndTodoIpc(deps: RegisterLoom2IpcDeps): void {
       ? await buildRunner({ providerId: chosenProvider, modelId: chosenModel, project: runnerProject })
       : null;
 
+    deps.interruptInboxCycle?.();
     return withSpaceSerialLock(GLOBAL_LOOM_ID, () =>
       withKernelAsync(dataDir, async (kernel) => {
         const report = await runCoalaSlowGardener({

@@ -1,0 +1,231 @@
+import { XMLSerializer } from "@xmldom/xmldom";
+import { append, children, element, elements, remove, type OfficeWorkbookPackage } from "./OfficeWorkbookPackage.js";
+import type { XlsxCellScalar } from "./OfficeInPlaceEditor.js";
+
+export function address(ref: string): { column: number; row: number } {
+  const match = /^\$?([A-Z]{1,3})\$?([1-9]\d*)$/i.exec(ref);
+  if (match) {
+    const column = [...match[1].toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+    const row = Number(match[2]);
+    if (column <= 16384 && row <= 1048576) return { column, row };
+  }
+  throw new Error(`无效的单元格坐标：${ref}（示例：B5、AA12）`);
+}
+
+function letters(n: number): string {
+  let result = "";
+  for (; n > 0; n = Math.floor((n - 1) / 26)) result = String.fromCharCode(65 + (n - 1) % 26) + result;
+  return result;
+}
+
+export class WorksheetCells {
+  private readonly data: Element;
+  private readonly byRow = new Map<number, Element>();
+  private readonly byColumn = new WeakMap<Element, Map<number, Element>>();
+  private readonly merges: Array<Array<ReturnType<typeof address>>>;
+  lastRow = 0;
+  private minColumn = Infinity;
+  private minRow = Infinity;
+  private maxColumn = 0;
+  private maxRow = 0;
+  constructor(private readonly root: Element) {
+    const mergeList = children(root, "mergeCells")[0];
+    this.merges = mergeList ? children(mergeList, "mergeCell").map((m) => m.getAttribute("ref")!.split(":").map(address)) : [];
+    this.data = children(root, "sheetData")[0];
+    if (!this.data) throw new Error("Excel 工作表缺少 sheetData");
+    let last = 0;
+    for (const item of children(this.data, "row")) {
+      const number = Number(item.getAttribute("r") || last + 1);
+      if (!item.getAttribute("r")) item.setAttribute("r", String(number));
+      this.byRow.set(number, item);
+      last = number;
+      this.lastRow = Math.max(this.lastRow, number);
+    }
+    const ref = children(root, "dimension")[0]?.getAttribute("ref");
+    if (ref) {
+      const parts = ref.split(":").map(address);
+      this.extend(parts[0].row, parts[0].column);
+      this.extend(parts.at(-1)!.row, parts.at(-1)!.column);
+    }
+  }
+
+  private extend(row: number, column: number): void {
+    this.minRow = Math.min(this.minRow, row);
+    this.maxRow = Math.max(this.maxRow, row);
+    this.minColumn = Math.min(this.minColumn, column);
+    this.maxColumn = Math.max(this.maxColumn, column);
+  }
+
+  updateDimension(): void {
+    const dimension = children(this.root, "dimension")[0];
+    if (!dimension || !this.maxRow) return;
+    const first = letters(this.minColumn) + this.minRow;
+    const last = letters(this.maxColumn) + this.maxRow;
+    dimension.setAttribute("ref", first === last ? first : first + ":" + last);
+  }
+
+  row(number: number): Element {
+    if (number < 1 || number > 1048576) throw new Error("行号超出 Excel 工作表范围");
+    let row = this.byRow.get(number);
+    if (!row) {
+      row = element(this.data, "row");
+      row.setAttribute("r", String(number));
+      const next = number > this.lastRow ? null : children(this.data, "row").find((r) => Number(r.getAttribute("r")) > number);
+      this.data.insertBefore(row, next ?? null);
+      this.byRow.set(number, row);
+      this.lastRow = Math.max(this.lastRow, number);
+    }
+    return row;
+  }
+
+  cell(row: Element, column: number): Element {
+    if (column > 16384) throw new Error("列号超出 Excel 工作表范围");
+    const number = Number(row.getAttribute("r"));
+    const ref = letters(column) + number;
+    let cells = this.byColumn.get(row);
+    if (!cells) {
+      cells = new Map(children(row, "c").map((c) => [address(c.getAttribute("r")!).column, c]));
+      this.byColumn.set(row, cells);
+    }
+    let cell = cells.get(column);
+    if (!cell) {
+      cell = element(row, "c");
+      cell.setAttribute("r", ref);
+      const last = row.lastChild as Element | null;
+      if (!last || (last.localName === "c" && address(last.getAttribute("r")!).column < column)) {
+        row.appendChild(cell);
+      } else {
+        const next = children(row).find((c) => c.localName !== "c" || address(c.getAttribute("r")!).column > column);
+        row.insertBefore(cell, next ?? null);
+      }
+      cells.set(column, cell);
+      row.removeAttribute("spans");
+    }
+    this.extend(number, column);
+    return cell;
+  }
+
+  setCell(ref: string, value?: XlsxCellScalar, formula?: string): void {
+    let point = address(ref);
+    for (const [start, end] of this.merges) {
+      if (end && point.row >= start.row && point.row <= end.row && point.column >= start.column && point.column <= end.column) {
+        point = start;
+        break;
+      }
+    }
+    const cell = this.cell(this.row(point.row), point.column);
+    const previous = children(cell, "f")[0];
+    if (previous?.getAttribute("t") === "shared" && previous.hasAttribute("ref") &&
+        elements(this.root, "f").some((f) => f !== previous && f.getAttribute("t") === "shared" && f.getAttribute("si") === previous.getAttribute("si"))) {
+      throw new Error("该单元格是共享公式的起点，无法单独替换");
+    }
+    assign(cell, value, formula);
+  }
+
+  setHeader(row: Element, column: number, text: string, style: string): void {
+    const cell = this.cell(row, column);
+    assign(cell, text, undefined, true);
+    cell.setAttribute("s", style);
+  }
+
+  async addRows(rows: XlsxCellScalar[][], styles: WorkbookStyles, inherit: boolean): Promise<void> {
+    const template = inherit ? this.byRow.get(this.lastRow) : undefined;
+    const templateStyles = new Map(template ? children(template, "c").map((c) =>
+      [address(c.getAttribute("r")!).column, c.getAttribute("s") || template.getAttribute("s") || "0"]) : []);
+    for (const values of rows) {
+      const row = this.row(this.lastRow + 1);
+      for (const [index, value] of values.entries()) {
+        const cell = this.cell(row, index + 1);
+        assign(cell, value);
+        const source = templateStyles.get(index + 1);
+        if (source && source !== "0") {
+          const style = await styles.inherit(source);
+          if (style !== "0") cell.setAttribute("s", style);
+        }
+      }
+    }
+  }
+}
+
+function assign(cell: Element, value?: XlsxCellScalar, formula?: string, literal = false): void {
+  for (const old of children(cell)) if (["f", "is", "v"].includes(old.localName)) remove(old);
+  cell.removeAttribute("t");
+  const before = children(cell, "extLst")[0] ?? null;
+  const insert = (name: string) => cell.insertBefore(element(cell, name), before);
+  const expression = typeof formula === "string" && formula.trim() ? formula.trim().replace(/^=/, "")
+    : !literal && typeof value === "string" && value.length > 1 && value[0] === "=" ? value.slice(1) : undefined;
+  if (expression !== undefined) {
+    insert("f").textContent = expression;
+  } else if (typeof value === "string") {
+    cell.setAttribute("t", "inlineStr");
+    const t = append(insert("is"), "t");
+    if (/^\s|\s$/.test(value)) t.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
+    t.textContent = value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
+  } else if (typeof value === "boolean") {
+    cell.setAttribute("t", "b");
+    insert("v").textContent = value ? "1" : "0";
+  } else if (typeof value === "number" && Number.isFinite(value)) {
+    insert("v").textContent = String(value);
+  }
+}
+
+export class WorkbookStyles {
+  private readonly inherited = new Map<string, string>();
+  private boldId?: string;
+  constructor(private readonly book: OfficeWorkbookPackage) {}
+
+  private index(parent: Element, item: Element, path: string): string {
+    const serializer = new XMLSerializer();
+    const signature = (node: Element) => serializer.serializeToString(node);
+    const sig = signature(item);
+    const items = children(parent, item.localName);
+    const found = items.findIndex((existing) => signature(existing) === sig);
+    if (found >= 0) return String(found);
+    parent.appendChild(item);
+    parent.setAttribute("count", String(items.length + 1));
+    this.book.changed(path);
+    return String(items.length);
+  }
+
+  async bold(): Promise<string> {
+    if (this.boldId) return this.boldId;
+    const { root, path } = await this.book.styles();
+    const fonts = children(root, "fonts")[0];
+    const font = element(fonts, "font");
+    append(font, "b");
+    const fontId = this.index(fonts, font, path);
+    const formats = children(root, "cellXfs")[0];
+    const xf = element(formats, "xf");
+    xf.setAttribute("fontId", fontId);
+    if (children(root, "cellStyleXfs").length) xf.setAttribute("xfId", "0");
+    xf.setAttribute("applyFont", "1");
+    this.boldId = this.index(formats, xf, path);
+    return this.boldId;
+  }
+
+  async inherit(sourceId: string): Promise<string> {
+    const cached = this.inherited.get(sourceId);
+    if (cached !== undefined) return cached;
+    const { root, path } = await this.book.styles();
+    const formats = children(root, "cellXfs")[0];
+    const source = children(formats, "xf")[Number(sourceId)];
+    if (!source) throw new Error(`工作表引用了无效样式 ${sourceId}`);
+    const alignment = children(source, "alignment")[0];
+    const xf = element(formats, "xf");
+    for (const attribute of ["borderId", "numFmtId"]) {
+      const value = source.getAttribute(attribute);
+      if (value && value !== "0") {
+        xf.setAttribute(attribute, value);
+        const apply = attribute === "borderId" ? "applyBorder" : "applyNumberFormat";
+        xf.setAttribute(apply, source.getAttribute(apply) || "1");
+      }
+    }
+    if (alignment) {
+      xf.setAttribute("applyAlignment", source.getAttribute("applyAlignment") || "1");
+      xf.appendChild(alignment.cloneNode(true));
+    }
+    const id = xf.attributes.length ? this.index(formats, xf, path) : "0";
+    this.inherited.set(sourceId, id);
+    return id;
+  }
+}

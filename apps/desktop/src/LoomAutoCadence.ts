@@ -95,10 +95,9 @@ export function startLoomAutoCadenceLoop(rt: MainRuntime): () => void {
       });
       if (!due.runFast && !due.runSlow) return;
 
-      const allProjects = rt.db.listProjects();
       const personalFallbackDir = join(rt.dataDir, "personal-workspace");
       mkdirSync(personalFallbackDir, { recursive: true });
-      const runnerProject = allProjects[0] ?? { id: GLOBAL_LOOM_ID, name: "个人工作区", path: personalFallbackDir };
+      const runnerProject = rt.db.listProjects()[0] ?? { id: GLOBAL_LOOM_ID, name: "个人工作区", path: personalFallbackDir };
       const runner = await buildLoomRunnerForProvider(rt, {
         providerId: chosenProvider,
         project: runnerProject,
@@ -128,6 +127,7 @@ export function startLoomAutoCadenceLoop(rt: MainRuntime): () => void {
               mcpServers,
               extraChannels: buildNativeMailDispatchChannels(mailAccounts, plugins),
             });
+            const allProjects = rt.db.listProjects({ includeHidden: true });
             const optedInWorkspaces = listOptedInWorkspaceSources(kernel, allProjects);
             const chatSessions = allProjects
               .flatMap((p) => rt.db.listSessions(p.id))

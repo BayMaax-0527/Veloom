@@ -11,7 +11,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import type { ProviderConfigState, ProviderId, ProviderInfo } from "../../../shared/src/Types.js";
+import { thoughtLevelsForModel, type ProviderConfigState, type ProviderId, type ProviderInfo } from "../../../shared/src/CoreTypes.js";
 
 type PickerPane = "root" | "provider" | "model" | "effort" | "mode";
 
@@ -97,14 +97,14 @@ export function EnginePicker({
   const isApiActive = activeProvider?.kind === "api";
   const effectiveModelId = selectedModelId ?? config?.currentModelId ?? null;
   const activeModel = config?.models.find((m) => m.value === effectiveModelId);
+  const thoughtLevels = thoughtLevelsForModel(config, effectiveModelId);
   const effectiveThought = selectedThoughtLevel ?? config?.currentThoughtLevel ?? null;
-  const activeThought = config?.thoughtLevels.find((t) => t.value === effectiveThought);
+  const activeThought = thoughtLevels.find((t) => t.value === effectiveThought);
   const modes = config?.modes ?? [];
   const effectiveModeId = selectedModeId ?? config?.currentModeId ?? null;
   const activeMode = modes.find((m) => m.value === effectiveModeId);
 
   const models = config?.models ?? [];
-  const thoughtLevels = config?.thoughtLevels ?? [];
   const showModelSearch = models.length > 4;
 
   const filteredModels = useMemo(() => {

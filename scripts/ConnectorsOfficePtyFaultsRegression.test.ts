@@ -9,6 +9,8 @@ import { ConfigStore } from "../packages/config-store/src/Store.js";
 import {
   buildValidatedCliArgs,
   DispatchRegistry,
+  runCoalaFastCycle,
+  upsertExternalSource,
   LoomKernel,
 } from "../packages/context-loom/src/Index.js";
 import type { PluginManifest } from "../packages/shared/src/Types.js";
@@ -388,6 +390,66 @@ test("ConfigStore clears permanently revoked OAuth refreshToken on invalid_grant
     await store.listMcpServersWithAuth();
     assert.equal(refreshCalls, 1);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI resumes cursor pagination and retries missing details after a restart", async () => {
+  const dir = makeTempDir("veloom-sense-resume-");
+  const spec = {
+    senseId: "minutes", label: "会议",
+    argsTemplate: ["list", "--from", "{{fromIso}}", "--until", "{{untilIso}}", "--cursor", "{{cursor}}"],
+    itemsPath: "items", nextCursorPath: "next", idPath: "id", detailArgsTemplate: ["detail", "{{itemId}}"], maxPages: 1,
+  };
+  const plugin: PluginManifest = {
+    id: "minutes", version: "1", name: "会议", category: "connector", description: "", enabled: true,
+    bundled: false, path: dir, skillsCount: 0, mcpServersCount: 0, cli: { command: "fixture" }, senseSources: [spec],
+  };
+  let kernel = new LoomKernel({ dataRoot: dir, projectId: "scope" });
+  try {
+    const source = upsertExternalSource(kernel, {
+      sourceId: "cli:minutes", pluginId: plugin.id, displayName: plugin.name, sourceType: "cli", domainScope: "work",
+      enabled: true, scopeInstruction: "", allowedReadTools: [], enhancedCollectorId: null,
+    });
+    const windowEnd = "2026-12-10T02:00:00.000Z";
+    const later = "2026-12-10T03:00:00.000Z";
+    const requests: string[][] = [];
+    let detailAvailable = false;
+    const collect = (nowIso: string) => collectDeclarativeCliPluginSense({
+      kernel, source, plugin, nowIso, execCli: async (_cmd, args) => {
+        requests.push(args);
+        const reply = (body: unknown) => ({ stdout: JSON.stringify(body), stderr: "" });
+        if (args[0] === "detail") {
+          if (args[1] === "retry" && !detailAvailable) throw new Error("详情暂不可读");
+          return reply({ summary: "会议纪要确认的工作事项 " + args[1] });
+        }
+        if (args.includes("page-two")) return reply({ items: [{ id: "last" }] });
+        return reply({ items: [{ id: "retry" }, { id: "first" }], next: "page-two" });
+      },
+    });
+    const ingest = (items: Awaited<ReturnType<typeof collect>>) => runCoalaFastCycle({
+      kernel, externalPluginItems: items, triggerSource: "scheduled_fast",
+      runner: async () => ({ summaryText: "", toolCallsExecuted: 0 }),
+    });
+    const key = "ext:cli:minutes:sense:minutes";
+    await collect(windowEnd);
+    assert.equal(kernel.getIngestCursor(key + ":progress"), null, "unaccepted deltas must be listed again");
+    const first = await ingest(await collect(windowEnd));
+    assert.equal(first.recordedEvidenceIds.length, 1);
+    assert.equal(kernel.getIngestCursor(key), null);
+    kernel.close();
+    kernel = new LoomKernel({ dataRoot: dir, projectId: "scope" });
+    detailAvailable = true;
+    requests.length = 0;
+    const second = await ingest(await collect(later));
+    const locators = kernel.readEvidence(second.recordedEvidenceIds).map((item) => item.sourceLocator).sort();
+    assert.deepEqual(locators, ["cli:minutes/minutes/last", "cli:minutes/minutes/retry"]);
+    assert.ok(requests.some((args) => args.includes("page-two") && args.includes(windowEnd)));
+    assert.ok(!requests.some((args) => args.includes("first")));
+    assert.equal(kernel.getIngestCursor(key)?.cursorValue, windowEnd);
+    assert.equal(kernel.getIngestCursor(key + ":progress")?.cursorValue, "");
+  } finally {
+    kernel.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

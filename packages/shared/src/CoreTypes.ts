@@ -64,6 +64,7 @@ export interface ProviderConfigState {
   thoughtConfigId: string | null;
   currentThoughtLevel: string | null;
   thoughtLevels: SelectOption[];
+  thoughtLevelsByModel?: Record<string, SelectOption[]>;
   /** Official ACP authorization / approval mode (via configOptions category="mode" or session/set_mode) */
   modeConfigId?: string | null;
   modeSource?: "config_option" | "session_mode" | null;
@@ -71,6 +72,13 @@ export interface ProviderConfigState {
   modes?: SelectOption[];
   /** Built-in slash commands / skills advertised by this CLI over ACP available_commands_update */
   commands?: AvailableCommandItem[];
+}
+
+export function thoughtLevelsForModel(config: ProviderConfigState | null, modelId: string | null): SelectOption[] {
+  if (!config) return [];
+  if (!config.thoughtLevelsByModel) return config.thoughtLevels;
+  const model = modelId || config.currentModelId;
+  return model && Object.hasOwn(config.thoughtLevelsByModel, model) ? config.thoughtLevelsByModel[model] : [];
 }
 
 export interface ProjectRecord {

@@ -18,6 +18,7 @@ import {
   type RunApiTurnOptions,
 } from "./ApiClientStream.js";
 import { runAnthropicTurn, runGeminiTurn, runOpenAiCompatibleTurn } from "./ApiClientProviders.js";
+import { geminiThinkingConfig } from "./GeminiThinking.js";
 
 export type {
   ApiChatTurnMessage,
@@ -71,15 +72,26 @@ export function buildApiProviderConfigState(profile: ApiProviderProfile): Provid
     new Set([...(profile.models ?? []), ...(profile.defaultModel ? [profile.defaultModel] : [])])
   ).filter(Boolean);
   const currentModelId = profile.defaultModel || models[0] || null;
-  const levels = (profile.thoughtLevels ?? []).filter(Boolean);
+  const options = (profile.thoughtLevels ?? []).filter(Boolean).map((value) => ({ value, name: value }));
+  const thoughtLevelsByModel: ProviderConfigState["thoughtLevelsByModel"] = profile.protocol === "gemini"
+    ? Object.fromEntries(models.map((model) => [
+        model,
+        options.filter((option) => geminiThinkingConfig(model, option.value)),
+      ]))
+    : undefined;
+  const levels = thoughtLevelsByModel ? thoughtLevelsByModel[currentModelId ?? ""] ?? [] : options;
+  const hasAnyThoughtLevels = thoughtLevelsByModel
+    ? Object.values(thoughtLevelsByModel).some((list) => list.length > 0)
+    : levels.length > 0;
   return {
     providerId: `api:${profile.id}`,
     modelConfigId: "model",
     currentModelId,
     models: models.map((m) => ({ value: m, name: m })),
-    thoughtConfigId: levels.length > 0 ? "thought_level" : null,
-    currentThoughtLevel: levels.length > 0 ? levels[0] : null,
-    thoughtLevels: levels.map((lvl) => ({ value: lvl, name: lvl })),
+    thoughtConfigId: hasAnyThoughtLevels ? "thought_level" : null,
+    currentThoughtLevel: profile.protocol === "gemini" ? null : levels[0]?.value ?? null,
+    thoughtLevels: levels,
+    ...(thoughtLevelsByModel && { thoughtLevelsByModel }),
   };
 }
 
@@ -103,38 +115,48 @@ export async function fetchApiModels(
       return { ok: true, models };
     }
 
-    if (profile.protocol === "anthropic") {
-      const url = buildAnthropicUrl(profile.baseUrl, "/v1/models");
-      const headers: Record<string, string> = {
-        "anthropic-version": "2023-06-01",
-        ...(profile.headers ?? {}),
-      };
-      if (profile.apiKey.trim()) headers["x-api-key"] = profile.apiKey.trim();
-      const res = await fetchImpl(url, { method: "GET", headers, signal: controller.signal });
-      if (!res.ok) return { ok: false, models: [], error: await readErrorBody(res) };
-      const json = (await res.json()) as { data?: Array<{ id?: string }> };
-      const models = Array.from(
-        new Set((json.data ?? []).map((item) => String(item.id ?? "").trim()).filter(Boolean))
-      );
-      return { ok: true, models };
-    }
-
-    // Gemini
-    const url = buildGeminiUrl(profile.baseUrl, "/models", profile.apiKey.trim());
-    const res = await fetchImpl(url, {
-      method: "GET",
-      headers: { ...(profile.headers ?? {}) },
-      signal: controller.signal,
-    });
-    if (!res.ok) return { ok: false, models: [], error: await readErrorBody(res) };
-    const json = (await res.json()) as {
-      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    const anthropic = profile.protocol === "anthropic";
+    const key = profile.apiKey.trim();
+    const url = new URL(anthropic
+      ? buildAnthropicUrl(profile.baseUrl, "/v1/models")
+      : buildGeminiUrl(profile.baseUrl, "/models", key));
+    const headers: Record<string, string> = {
+      ...(anthropic ? { "anthropic-version": "2023-06-01" } : {}),
+      ...profile.headers,
     };
-    const models = (json.models ?? [])
-      .filter((m) => !m.supportedGenerationMethods || m.supportedGenerationMethods.includes("generateContent"))
-      .map((m) => String(m.name ?? "").replace(/^models\//, "").trim())
-      .filter(Boolean);
-    return { ok: true, models: Array.from(new Set(models)) };
+    if (anthropic && key) headers["x-api-key"] = key;
+    const models = new Set<string>();
+    const cursors = new Set<string>();
+    for (;;) {
+      const res = await fetchImpl(url.toString(), { method: "GET", headers, signal: controller.signal });
+      if (!res.ok) return { ok: false, models: [], error: await readErrorBody(res) };
+      let next: string | undefined;
+      if (anthropic) {
+        const page = (await res.json()) as { data?: Array<{ id?: string }>; has_more?: boolean; last_id?: string };
+        for (const item of page.data ?? []) {
+          const id = String(item.id ?? "").trim();
+          if (id) models.add(id);
+        }
+        if (!page.has_more) break;
+        next = page.last_id;
+      } else {
+        const page = (await res.json()) as {
+          models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+          nextPageToken?: string;
+        };
+        for (const item of page.models ?? []) {
+          if (item.supportedGenerationMethods && !item.supportedGenerationMethods.includes("generateContent")) continue;
+          const id = String(item.name ?? "").replace(/^models\//, "").trim();
+          if (id) models.add(id);
+        }
+        if (!page.nextPageToken) break;
+        next = page.nextPageToken;
+      }
+      if (!next || cursors.has(next)) throw new Error("模型列表分页失败，服务未提供新的续页标识");
+      cursors.add(next);
+      url.searchParams.set(anthropic ? "after_id" : "pageToken", next);
+    }
+    return { ok: true, models: [...models] };
   } catch (err) {
     return {
       ok: false,

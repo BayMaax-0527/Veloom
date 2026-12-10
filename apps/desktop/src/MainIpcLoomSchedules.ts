@@ -316,6 +316,7 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
     dataDir: rt.dataDir,
     draftsDir: rt.draftsDir,
     selectedLoomDirs: rt.selectedLoomDirs,
+    interruptInboxCycle: () => rt.quickInboxDistiller.interruptActiveCycle(),
     getDb: () => rt.db,
     configStore: rt.configStore,
     fetchImpl: electronFetch,

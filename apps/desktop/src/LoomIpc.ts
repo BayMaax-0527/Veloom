@@ -100,6 +100,7 @@ export interface RegisterLoom2IpcDeps {
   dataDir: string;
   draftsDir: string;
   selectedLoomDirs?: Set<string>;
+  interruptInboxCycle?: () => void;
   getDb: () => VeloomDatabase;
   configStore: ConfigStore;
   fetchImpl: typeof fetch;

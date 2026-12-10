@@ -18,6 +18,8 @@ import {
   loadQuickInboxEvidenceImages,
 } from "./QuickInbox.js";
 
+import { isBackgroundPausedByBudget } from "./SecurityRules.js";
+import { computeBudgetStatus } from "./SettingsSystemIpc.js";
 import { migrateQuickInbox } from "./QuickInboxMigration.js";
 
 export interface ResolvedInboxEngine {
@@ -107,6 +109,7 @@ export class QuickInboxDistiller {
   private readonly inFlight = new Map<string, Promise<void>>();
   private readonly pendingRequeue = new Set<string>();
   private disposed = false;
+  private activeCycle?: AbortController;
 
   private readonly retries = new Map<string, number>();
   private migration?: Promise<void>;
@@ -184,71 +187,95 @@ export class QuickInboxDistiller {
 
   private async distill(targetInboxId: string): Promise<boolean> {
     return withSpaceSerialLock(GLOBAL_LOOM_ID, async () => {
-      const pending = await listPendingQuickInboxDeltas(this.rt.dataDir, targetInboxId);
-      if (!pending.length || this.disposed) return true;
-
-      const activeWorkspace =
-        (this.rt.activeProjectId ? this.rt.db?.getProject(this.rt.activeProjectId) : null) ??
-        this.rt.db?.listProjects()[0] ??
-        null;
-      const personalFallbackDir = join(this.rt.dataDir, "personal-workspace");
-      mkdirSync(personalFallbackDir, { recursive: true });
-      const runnerProject = activeWorkspace ?? { id: GLOBAL_LOOM_ID, name: "个人工作区", path: personalFallbackDir };
-
-      const engine = await resolveActiveInboxEngine(this.rt, activeWorkspace?.id ?? null);
-      if (!engine) {
-        appendRuntimeDiagnostic("warn", "quick_inbox", `No ready engine to distill ${pending.length} inbox item(s)`);
-        return false;
-      }
-
-      const runner = await buildLoomRunnerForProvider(this.rt, {
-        providerId: engine.providerId,
-        project: runnerProject,
-        modelId: engine.modelId,
-        thoughtLevel: engine.thoughtLevel,
-        usageSource: "loom_post_chat",
-      });
-      if (!runner) return false;
-
-      const [plugins, mcpServers, mailAccounts] = await Promise.all([
-        this.rt.configStore.listPlugins(),
-        this.rt.configStore.listMcpServers(),
-        this.rt.configStore.listMailAccounts(),
-      ]);
-      const availableDispatchChannels = buildAvailableDispatchChannels({
-        plugins,
-        mcpServers,
-        extraChannels: buildNativeMailDispatchChannels(mailAccounts, plugins),
-      });
-
-      const kernel = new LoomKernel({ dataRoot: this.rt.dataDir, projectId: GLOBAL_LOOM_ID });
+      const controller = new AbortController();
+      this.activeCycle = controller;
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]);
       try {
-        const report = await runCoalaFastCycle({
-          kernel,
-          runner,
-          externalPluginItems: pending,
-          availableDispatchChannels,
-          loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(this.rt.dataDir, targetInboxId, ev),
-          triggerSource: "post_chat",
-        });
-        await ackPendingQuickInboxDeltas(
-          this.rt.dataDir,
-          targetInboxId,
-          pending.map((item) => item.sourceKey)
-        );
-        if (!report.skippedZeroToken) {
-          notifyLoom2Updated(this.rt, GLOBAL_LOOM_ID, "quick_inbox_distilled");
-        }
-        appendRuntimeDiagnostic(
-          "info",
-          "quick_inbox",
-          `Distilled ${pending.length} inbox item(s) via ${engine.providerId} (actions=${report.submittedActionIds.length})`
-        );
-        return true;
+        return await this.distillLocked(targetInboxId, signal);
       } finally {
-        kernel.close();
+        this.activeCycle = undefined;
       }
     });
+  }
+
+  interruptActiveCycle(): void {
+    this.activeCycle?.abort(new Error("已暂停后台速记整理，待整理项将在稍后继续"));
+  }
+
+  private async distillLocked(targetInboxId: string, signal: AbortSignal): Promise<boolean> {
+    const pending = await listPendingQuickInboxDeltas(this.rt.dataDir, targetInboxId);
+    if (!pending.length || this.disposed) return true;
+    const budgetPaused = () => this.rt.cachedPreferences.budget?.pauseBackgroundOnLimit &&
+      isBackgroundPausedByBudget(computeBudgetStatus(this.rt));
+    if (budgetPaused()) return false;
+
+    const activeWorkspace =
+      (this.rt.activeProjectId ? this.rt.db?.getProject(this.rt.activeProjectId) : null) ??
+      this.rt.db?.listProjects()[0] ??
+      null;
+    const personalFallbackDir = join(this.rt.dataDir, "personal-workspace");
+    mkdirSync(personalFallbackDir, { recursive: true });
+    const runnerProject = activeWorkspace ?? { id: GLOBAL_LOOM_ID, name: "个人工作区", path: personalFallbackDir };
+
+    const engine = await resolveActiveInboxEngine(this.rt, activeWorkspace?.id ?? null);
+    if (!engine) {
+      appendRuntimeDiagnostic("warn", "quick_inbox", `No ready engine to distill ${pending.length} inbox item(s)`);
+      return false;
+    }
+
+    const runner = await buildLoomRunnerForProvider(this.rt, {
+      providerId: engine.providerId,
+      project: runnerProject,
+      modelId: engine.modelId,
+      thoughtLevel: engine.thoughtLevel,
+      usageSource: "loom_post_chat",
+      signal,
+    });
+    if (!runner) return false;
+
+    const [plugins, mcpServers, mailAccounts] = await Promise.all([
+      this.rt.configStore.listPlugins(),
+      this.rt.configStore.listMcpServers(),
+      this.rt.configStore.listMailAccounts(),
+    ]);
+    const availableDispatchChannels = buildAvailableDispatchChannels({
+      plugins,
+      mcpServers,
+      extraChannels: buildNativeMailDispatchChannels(mailAccounts, plugins),
+    });
+
+    signal.throwIfAborted();
+    const kernel = new LoomKernel({ dataRoot: this.rt.dataDir, projectId: GLOBAL_LOOM_ID });
+    try {
+      const report = await runCoalaFastCycle({
+        kernel,
+        runner: (request) => {
+          signal.throwIfAborted();
+          if (budgetPaused()) throw new Error("预算已达上限，后台速记整理已暂停");
+          return runner(request);
+        },
+        externalPluginItems: pending,
+        availableDispatchChannels,
+        loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(this.rt.dataDir, targetInboxId, ev),
+        triggerSource: "post_chat",
+      });
+      await ackPendingQuickInboxDeltas(
+        this.rt.dataDir,
+        targetInboxId,
+        pending.map((item) => item.sourceKey)
+      );
+      if (!report.skippedZeroToken) {
+        notifyLoom2Updated(this.rt, GLOBAL_LOOM_ID, "quick_inbox_distilled");
+      }
+      appendRuntimeDiagnostic(
+        "info",
+        "quick_inbox",
+        `Distilled ${pending.length} inbox item(s) via ${engine.providerId} (actions=${report.submittedActionIds.length})`
+      );
+      return true;
+    } finally {
+      kernel.close();
+    }
   }
 
   async flushAll(): Promise<void> {
@@ -260,6 +287,7 @@ export class QuickInboxDistiller {
 
   dispose(): void {
     this.disposed = true;
+    this.interruptActiveCycle();
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
     this.pendingRequeue.clear();

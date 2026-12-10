@@ -102,7 +102,8 @@ export function migrateDatabase(db: DatabaseSync): FtsState {
       name TEXT NOT NULL,
       path TEXT NOT NULL UNIQUE,
       created_at TEXT NOT NULL,
-      last_opened_at TEXT NOT NULL
+      last_opened_at TEXT NOT NULL,
+      hidden INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS conversation_groups (
@@ -224,6 +225,10 @@ export function migrateDatabase(db: DatabaseSync): FtsState {
     CREATE INDEX IF NOT EXISTS idx_usage_events_created ON usage_events(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_usage_events_project ON usage_events(project_id, created_at DESC);
   `);
+
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('projects') WHERE name = 'hidden'").get()) {
+    db.exec("ALTER TABLE projects ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0");
+  }
 
   const usageColumns = new Set(
     (db.prepare("PRAGMA table_info(usage_events)").all() as Array<{ name: string }>).map((col) => col.name)
@@ -363,15 +368,6 @@ export function deleteSessionFts(db: DatabaseSync, fts: FtsState, sessionId: str
   if (!fts.available) return;
   try {
     db.prepare("DELETE FROM messages_fts WHERE session_id = ?").run(sessionId);
-  } catch {
-    // ignore
-  }
-}
-
-export function deleteProjectFts(db: DatabaseSync, fts: FtsState, projectId: string): void {
-  if (!fts.available) return;
-  try {
-    db.prepare("DELETE FROM messages_fts WHERE project_id = ?").run(projectId);
   } catch {
     // ignore
   }

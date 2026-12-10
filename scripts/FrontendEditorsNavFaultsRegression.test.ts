@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { DEFAULT_PREFERENCES } from "../packages/ui/src/app/AppTypes.js";
+import { useAppNavigation, type UseAppNavigationParams } from "../packages/ui/src/app/UseAppNavigation.js";
+import { useChatActions, type UseChatActionsParams } from "../packages/ui/src/app/UseChatActions.js";
 import {
   flushAllAutoSaves,
   registerAutoSaveFlush,
@@ -51,11 +56,82 @@ test("AutoSaveRegistry.flushAllAutoSaves propagates failed unmount flush result"
   assert.equal(ok, false);
 });
 
+test("Leaving Todo only creates a chat or changes project after the latest save succeeds", async (t) => {
+  const effects: string[] = [];
+  let finishSave!: (ok: boolean) => void;
+  const unregister = registerAutoSaveFlush(() => new Promise(resolve => { finishSave = resolve; }), "todo");
+  t.after(unregister);
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const create = async () => {
+    effects.push("create");
+    return { id: "new" };
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { innerWidth: 1280, veloom: { sessions: { create } } },
+  });
+  t.after(() => {
+    if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  });
+
+  let newSession!: () => Promise<void>;
+  let selectProject!: (id: string) => Promise<boolean>;
+  function Harness() {
+    const navigationParams: Partial<UseAppNavigationParams> = {
+      navTab: "todo",
+      activeProjectId: "first",
+      setQuickOpen: () => {},
+      setSearchQuery: () => {},
+      selectTab: tab => effects.push("tab:" + tab),
+      setActiveProjectId: id => effects.push("project:" + id),
+    };
+    const nav = useAppNavigation(navigationParams as UseAppNavigationParams);
+    selectProject = nav.selectProject;
+    const chatParams: Partial<UseChatActionsParams> = {
+      navTab: "todo",
+      activeProjectId: "first",
+      displayedProjectId: nav.displayedProjectId,
+      setNavTab: nav.setNavTab,
+      preferences: DEFAULT_PREFERENCES,
+      providers: [],
+      currentProviderId: "codex",
+      setMessageTarget: () => {},
+      setSessions: () => {},
+      setActiveSessionId: id => effects.push("session:" + id),
+    };
+    newSession = useChatActions(chatParams as UseChatActionsParams).handleNewSession;
+    return null;
+  }
+  renderToStaticMarkup(createElement(Harness));
+
+  const blocked = newSession();
+  assert.deepEqual(effects, []);
+  finishSave(false);
+  await blocked;
+  assert.deepEqual(effects, []);
+
+  const superseded = newSession();
+  const finishFirst = finishSave;
+  const latest = selectProject("other");
+  finishFirst(true);
+  finishSave(true);
+  await superseded;
+  assert.equal(await latest, true);
+  assert.deepEqual(effects, ["project:other"]);
+
+  renderToStaticMarkup(createElement(Harness));
+  const retry = newSession();
+  finishSave(true);
+  await retry;
+  assert.deepEqual(effects, ["project:other", "tab:chat", "create", "session:new"]);
+});
+
 test("DocumentPreviewTab syncs revisionRef/lastSelfSaveAtRef on AI draft accept and guards reload from disk", () => {
   const src = readSource("packages/ui/src/components/DocumentPreviewTab.tsx");
   assert.match(src, /reloadingRef\.current\s*=\s*true/);
   assert.match(src, /clearEditorDraft\(entry\.path,\s*isMap\s*\?\s*"map"\s*:\s*"md"\)/);
-  assert.match(src, /if\s*\(\s*reloadingRef\.current\s*\)\s*throw\s+new\s+DOMException\(/);
+  assert.match(src, /if \(retiredOrReloading\(\)\) throw new DOMException\(/);
   assert.match(src, /lineSeq=\{lineSeq\}/);
   // Ensure load + all 3 save + all 3 AI draft acceptance handlers update revisionRef
   const revisionRefMatches = src.match(/revisionRef\.current\s*=\s*(?:res|saved)\.revision/g) ?? [];
@@ -67,12 +143,14 @@ test("DocumentPreviewTab syncs revisionRef/lastSelfSaveAtRef on AI draft accept 
   assert.match(src, /await loadContent\(true\)/);
 });
 
-test("SpaceViewEditorStage clears local draft before reload and updates revisionRef on AI draft accept", () => {
-  const src = readSource("packages/ui/src/components/SpaceViewEditorStage.tsx");
-  const clearIdx = src.indexOf("clearEditorDraft(");
-  const reloadIdx = src.indexOf("await onReloadFromDisk()");
-  assert.ok(clearIdx > 0 && reloadIdx > clearIdx, "clearEditorDraft must run BEFORE await onReloadFromDisk()");
-  assert.match(src, /finally\s*\{\s*reloading\.current\s*=\s*false/);
+test("Space only discards a draft after accepting the current disk snapshot", () => {
+  const stage = readSource("packages/ui/src/components/SpaceViewEditorStage.tsx");
+  const space = readSource("packages/ui/src/components/SpaceView.tsx");
+  const acceptIdx = space.indexOf("if (sequence !== readSequence.current) return false;", space.indexOf("const snapshot = text ?"));
+  const clearIdx = space.indexOf("if (snapshot) clearEditorDraft(");
+  assert.ok(acceptIdx > 0 && clearIdx > acceptIdx && clearIdx < space.indexOf("setDiskReloadVersion((v)"));
+  assert.doesNotMatch(stage, /clearEditorDraft/);
+  assert.match(stage, /if \(!replaced\) \{\s*reloading\.current = false/);
 });
 
 test("AI draft accept-all uses snapshot + ref-backed latest buffer across RevisionReviewLayer, MarkdownEditor, and CodeFileEditor", () => {

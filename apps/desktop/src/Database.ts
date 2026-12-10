@@ -22,7 +22,6 @@ import type {
 } from "../../../packages/shared/src/Types.js";
 import {
   deleteMessageFtsByIds,
-  deleteProjectFts,
   deleteSessionFts,
   indexMessageFts,
   migrateDatabase,
@@ -124,48 +123,7 @@ export class VeloomDatabase {
     };
   }
 
-  listProjects(): ProjectRecord[] {
-    const rows = this.db
-      .prepare("SELECT id, name, path, created_at, last_opened_at FROM projects ORDER BY last_opened_at DESC")
-      .all() as Array<Record<string, string>>;
-    return rows.map((r) => ({
-      id: r.id,
-      name: r.name,
-      path: r.path,
-      createdAt: r.created_at,
-      lastOpenedAt: r.last_opened_at,
-    }));
-  }
-
-  upsertProject(name: string, folderPath: string): ProjectRecord {
-    const now = new Date().toISOString();
-    const existing = this.db
-      .prepare("SELECT id, name, path, created_at FROM projects WHERE path = ?")
-      .get(folderPath) as Record<string, string> | undefined;
-
-    if (existing) {
-      this.db.prepare("UPDATE projects SET last_opened_at = ? WHERE id = ?").run(now, existing.id);
-      return {
-        id: existing.id,
-        name: existing.name,
-        path: existing.path,
-        createdAt: existing.created_at,
-        lastOpenedAt: now,
-      };
-    }
-
-    const id = randomUUID();
-    this.db
-      .prepare("INSERT INTO projects (id, name, path, created_at, last_opened_at) VALUES (?, ?, ?, ?, ?)")
-      .run(id, name, folderPath, now, now);
-    return { id, name, path: folderPath, createdAt: now, lastOpenedAt: now };
-  }
-
-  getProject(projectId: string): ProjectRecord | null {
-    const r = this.db
-      .prepare("SELECT id, name, path, created_at, last_opened_at FROM projects WHERE id = ?")
-      .get(projectId) as Record<string, string> | undefined;
-    if (!r) return null;
+  private mapProject(r: Record<string, string>): ProjectRecord {
     return {
       id: r.id,
       name: r.name,
@@ -175,11 +133,32 @@ export class VeloomDatabase {
     };
   }
 
-  removeProject(projectId: string): void {
-    runTransaction(this.db, () => {
-      deleteProjectFts(this.db, this.fts, projectId);
-      this.db.prepare("DELETE FROM projects WHERE id = ?").run(projectId);
-    });
+  listProjects(options: { includeHidden?: boolean } = {}): ProjectRecord[] {
+    const filter = options.includeHidden ? "" : "WHERE hidden = 0";
+    const rows = this.db.prepare(`SELECT id, name, path, created_at, last_opened_at FROM projects
+      ${filter} ORDER BY last_opened_at DESC`).all() as Array<Record<string, string>>;
+    return rows.map((r) => this.mapProject(r));
+  }
+
+  upsertProject(name: string, folderPath: string): ProjectRecord {
+    const now = new Date().toISOString();
+    const r = this.db.prepare(`
+      INSERT INTO projects (id, name, path, created_at, last_opened_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(path) DO UPDATE SET last_opened_at = excluded.last_opened_at, hidden = 0
+      RETURNING id, name, path, created_at, last_opened_at
+    `).get(randomUUID(), name, folderPath, now, now) as Record<string, string>;
+    return this.mapProject(r);
+  }
+
+  getProject(projectId: string): ProjectRecord | null {
+    const r = this.db
+      .prepare("SELECT id, name, path, created_at, last_opened_at FROM projects WHERE id = ?")
+      .get(projectId) as Record<string, string> | undefined;
+    return r ? this.mapProject(r) : null;
+  }
+
+  hideProject(projectId: string): void {
+    this.db.prepare("UPDATE projects SET hidden = 1 WHERE id = ?").run(projectId);
   }
 
   listSessions(projectId: string, query?: string): SessionRecord[] {
@@ -633,84 +612,55 @@ export class VeloomDatabase {
 
   searchMessages(query: string, preferredProjectId?: string | null, limit = 12): MessageSearchHit[] {
     const trimmed = query.trim();
-    if (!trimmed) return [];
+    if (!trimmed || limit <= 0) return [];
 
-    const hits: MessageSearchHit[] = [];
-    const seenSessions = new Set<string>();
-    const canUseFts = this.fts.available && (!this.fts.usesTrigram || trimmed.length >= 3);
-
-    if (canUseFts) {
-      try {
-        const escaped = `"${trimmed.replace(/"/g, '""')}"`;
-        const rows = this.db
-          .prepare(
-            `SELECT f.message_id, f.session_id, f.project_id, m.content, m.role, m.created_at,
-                    s.title AS session_title, p.name AS project_name
-             FROM messages_fts f
-             JOIN messages m ON m.id = f.message_id
-             JOIN sessions s ON s.id = f.session_id
-             JOIN projects p ON p.id = f.project_id
-             WHERE messages_fts MATCH ?
-             ORDER BY CASE WHEN f.project_id = ? THEN 0 ELSE 1 END, m.created_at DESC
-             LIMIT ?`
-          )
-          .all(escaped, preferredProjectId ?? "", limit * 3) as Array<Record<string, unknown>>;
-
-        for (const r of rows) {
-          const sid = String(r.session_id);
-          if (seenSessions.has(sid)) continue;
-          seenSessions.add(sid);
-          hits.push({
-            messageId: String(r.message_id),
-            sessionId: sid,
-            projectId: String(r.project_id),
-            projectName: String(r.project_name),
-            sessionTitle: String(r.session_title),
-            role: String(r.role),
-            snippet: buildExcerptSnippet(String(r.content ?? ""), trimmed),
-            createdAt: String(r.created_at),
-          });
-          if (hits.length >= limit) break;
-        }
-      } catch {
-        // fall through to LIKE fallback
-      }
-    }
-
-    if (hits.length < limit) {
-      const pattern = `%${escapeLikePattern(trimmed)}%`;
-      const rows = this.db
-        .prepare(
-          `SELECT m.id AS message_id, m.session_id, s.project_id, m.content, m.role, m.created_at,
-                  s.title AS session_title, p.name AS project_name
-           FROM messages m
-           JOIN sessions s ON s.id = m.session_id
-           JOIN projects p ON p.id = s.project_id
-           WHERE m.content LIKE ? ESCAPE '\\'
-           ORDER BY CASE WHEN s.project_id = ? THEN 0 ELSE 1 END, m.created_at DESC
-           LIMIT ?`
+    const findMatches = (useFts: boolean): MessageSearchHit[] => {
+      const source = useFts ? "JOIN messages_fts ON messages_fts.message_id = m.id" : "";
+      const predicate = useFts ? "messages_fts MATCH ?" : "m.content LIKE ? ESCAPE '\\'";
+      const term = useFts ? `"${trimmed.replace(/"/g, '""')}"` : `%${escapeLikePattern(trimmed)}%`;
+      const rows = this.db.prepare(`
+        WITH ranked AS (
+          SELECT m.rowid AS message_rowid,
+                 row_number() OVER (PARTITION BY m.session_id ORDER BY m.created_at DESC, m.rowid DESC) AS position
+          FROM messages m ${source} WHERE ${predicate}
         )
-        .all(pattern, preferredProjectId ?? "", limit * 3) as Array<Record<string, unknown>>;
+        SELECT m.id AS message_id, m.session_id, s.project_id, m.content, m.role, m.created_at,
+               s.title AS session_title, p.name AS project_name
+        FROM ranked
+        JOIN messages m ON m.rowid = ranked.message_rowid
+        JOIN sessions s ON s.id = m.session_id
+        JOIN projects p ON p.id = s.project_id
+        WHERE ranked.position = 1 AND p.hidden = 0
+        ORDER BY CASE WHEN p.id = ? THEN 0 ELSE 1 END, m.created_at DESC, m.rowid DESC
+        LIMIT ?
+      `).all(term, preferredProjectId ?? "", limit) as Array<Record<string, string>>;
+      return rows.map((r) => ({
+        messageId: r.message_id,
+        sessionId: r.session_id,
+        projectId: r.project_id,
+        projectName: r.project_name,
+        sessionTitle: r.session_title,
+        role: r.role,
+        snippet: buildExcerptSnippet(r.content, trimmed),
+        createdAt: r.created_at,
+      }));
+    };
 
-      for (const r of rows) {
-        const sid = String(r.session_id);
-        if (seenSessions.has(sid)) continue;
-        seenSessions.add(sid);
-        hits.push({
-          messageId: String(r.message_id),
-          sessionId: sid,
-          projectId: String(r.project_id),
-          projectName: String(r.project_name),
-          sessionTitle: String(r.session_title),
-          role: String(r.role),
-          snippet: buildExcerptSnippet(String(r.content ?? ""), trimmed),
-          createdAt: String(r.created_at),
-        });
-        if (hits.length >= limit) break;
+    let hits: MessageSearchHit[] = [];
+    if (this.fts.available && (!this.fts.usesTrigram || trimmed.length >= 3)) {
+      try {
+        hits = findMatches(true);
+      } catch {
+        // A database without a working FTS index can still use literal substring matching.
       }
     }
-
-    return hits;
+    if (hits.length >= limit) return hits;
+    const indexedSessions = new Set(hits.map((hit) => hit.sessionId));
+    const additional = findMatches(false).filter((hit) => !indexedSessions.has(hit.sessionId));
+    return hits.concat(additional).sort((a, b) =>
+      Number(b.projectId === preferredProjectId) - Number(a.projectId === preferredProjectId) ||
+      b.createdAt.localeCompare(a.createdAt)
+    ).slice(0, limit);
   }
 
   replaceSessionMessagesWithCompaction(

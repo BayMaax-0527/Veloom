@@ -1,14 +1,15 @@
+import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { basename } from "node:path";
 import JSZip from "jszip";
 import { backupConfigFiles, excludedBackupPart, restoreConfig, sanitizeConfig, sanitizeSkill } from "./BackupConfig.js";
-import { BackupDatabaseTransaction, checkLoomDocuments, exportDatabase } from "./BackupDatabase.js";
+import { BackupDatabaseTransaction, checkLoomDocuments, exportDatabase, readBackupDatabases } from "./BackupDatabase.js";
 import {
   BackupFileTransaction, backupRoots, readDirectory, readOptional, resolveUnder, safeSegment,
 } from "./BackupFiles.js";
 
 import {
-  collectInboxForBackup, planInboxMerge, portableInboxMetadata, requireSnapshotImages, sanitizeExportInboxImages,
+  collectInboxForBackup, planInboxMerge, portableInboxMetadata, readInboxArchive, requireSnapshotImages, sanitizeExportInboxImages,
 } from "./QuickInboxMigration.js";
 import { inboxArchiveName, withInboxLock } from "./QuickInboxStorage.js";
 
@@ -164,28 +165,41 @@ async function readArchive(buffer: Buffer): Promise<{ archive: Archive; executab
   return { archive, executable };
 }
 
-export async function restoreSanitizedBackupBuffer(params: Locations & { zipBuffer: Buffer }): Promise<{
-  ok: boolean; restoredFiles: number; error?: string;
-}> {
+interface RestoreResult { ok: boolean; restoredFiles: number; error?: string }
+type ApplyRestore = () => Promise<RestoreResult>;
+
+export async function restoreSanitizedBackupBuffer(
+  params: Locations & { zipBuffer: Buffer },
+  withRuntimePaused: (apply: ApplyRestore) => Promise<RestoreResult> = (apply) => apply()
+): Promise<RestoreResult> {
   try {
     const { archive, executable } = await readArchive(params.zipBuffer);
-    return await withInboxLock(params.dataDir, () => restoreLockedBackup(params, archive, executable));
+    const snapshots = readBackupDatabases(archive);
+    const inbox = readInboxArchive(archive);
+    for (const { directory, snapshot } of snapshots) {
+      if (directory) rewriteInboxEvidence(snapshot, directory, archive, inbox.assetMap);
+    }
+    for (const [name, contents] of archive) {
+      if (name.startsWith("config/") && backupConfigFiles.has(name.slice(7))) {
+        restoreConfig(name.slice(7), contents);
+      }
+    }
+    return await withRuntimePaused(() => withInboxLock(params.dataDir, () =>
+      restoreLockedBackup(params, archive, executable, snapshots, inbox)));
   } catch (error) {
     return { ok: false, restoredFiles: 0, error: `恢复失败：${error instanceof Error ? error.message : String(error)}` };
   }
 }
 
-function restoreLockedBackup(params: Locations, archive: Archive, executable: Set<string>) {
+function restoreLockedBackup(
+  params: Locations, archive: Archive, executable: Set<string>,
+  snapshots: ReturnType<typeof readBackupDatabases>, inbox: ReturnType<typeof readInboxArchive>
+) {
   const roots = backupRoots(params.dataDir, params.configDir);
-  const { changes, assetMap } = planInboxMerge(roots.data, archive);
+  const { changes } = planInboxMerge(roots.data, archive, inbox);
   for (const [name, contents] of archive) {
     if (name === "state/workspace.json" || inboxArchiveName(name)) continue;
-    if (/^looms\/[^/]+\/records\.json$/.test(name)) {
-      const snapshot = JSON.parse(contents.toString("utf8"));
-      rewriteInboxEvidence(snapshot, name.split("/")[1], archive, assetMap);
-      archive.set(name, Buffer.from(JSON.stringify(snapshot)));
-      continue;
-    }
+    if (/^looms\/[^/]+\/records\.json$/.test(name)) continue;
     const config = name.startsWith("config/");
     const root = config ? roots.config : roots.data;
     const rel = config ? name.slice(7) : name;
@@ -193,7 +207,12 @@ function restoreLockedBackup(params: Locations, archive: Archive, executable: Se
     let restored = contents;
     if (config && backupConfigFiles.has(rel)) {
       const vault = rel === "mcp.json" ? readOptional(resolveUnder(root, "mcp-tokens.json")) : undefined;
-      restored = restoreConfig(rel, contents, readOptional(dest), vault);
+      const configFile = restoreConfig(rel, contents, readOptional(dest), vault);
+      restored = configFile.contents;
+      if (configFile.damagedOriginal) {
+        changes.push({ root, rel: `${rel}.damaged-${randomUUID()}`, contents: configFile.damagedOriginal,
+          executable: false, createOnly: true });
+      }
     } else if (config) {
       const local = readOptional(dest);
       restored = sanitizeSkill(basename(dest), contents);
@@ -207,7 +226,7 @@ function restoreLockedBackup(params: Locations, archive: Archive, executable: Se
   let rolledBack = false;
   try {
     files.stage(changes);
-    databases.prepare(roots.data, archive);
+    databases.prepare(roots.data, snapshots);
     files.publish();
     databases.commit();
     committed = true;

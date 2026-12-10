@@ -17,6 +17,7 @@ import type {
   ProviderInfo,
   SessionRecord,
 } from "../../../shared/src/Types.js";
+import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
 
 interface QuickConversationOptionsProps {
   sessions: SessionRecord[];
@@ -111,6 +112,7 @@ export function QuickConversationOptions({
     const found = models.find((m) => m.value === (selectedModelId || config?.currentModelId));
     return found?.name ?? activeProvider?.label ?? providerId;
   }, [config, selectedModelId, activeProvider, providerId]);
+  const thoughtLevels = thoughtLevelsForModel(config, selectedModelId);
 
   const filteredSessions = useMemo(() => {
     const q = sessionQuery.trim().toLowerCase();
@@ -314,10 +316,10 @@ export function QuickConversationOptions({
                     })}
                   </>
                 )}
-                {(config?.thoughtLevels?.length ?? 0) > 0 && (
+                {thoughtLevels.length > 0 && (
                   <>
                     <div className="vl-quick-opts-group">推理深度</div>
-                    {(config?.thoughtLevels ?? []).map((t) => {
+                    {thoughtLevels.map((t) => {
                       const active = (selectedThoughtLevel || config?.currentThoughtLevel) === t.value;
                       return (
                         <button

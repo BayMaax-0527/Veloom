@@ -216,22 +216,45 @@ interface PendingDatabase {
   undo?: Snapshot;
 }
 
+export function readBackupDatabases(archive: ArchiveFiles) {
+  const inputs: Array<{ rel: string; snapshot: Snapshot; directory?: string }> = [];
+  for (const [name, contents] of archive) {
+    if (!/^looms\/[^/]+\/records\.json$/.test(name)) continue;
+    const directory = name.split("/")[1];
+    const snapshot = JSON.parse(contents.toString("utf8")) as Snapshot;
+    checkLoomDocuments(directory, snapshot, archive);
+    if (snapshot.tables.loom_meta?.length !== 1) throw new Error("备份缺少脉络元数据");
+    inputs.push({ rel: `looms/${directory}/loom.sqlite`, snapshot, directory });
+  }
+  const workspace = archive.get("state/workspace.json");
+  if (workspace) {
+    const snapshot: Snapshot = JSON.parse(workspace.toString("utf8"));
+    if (snapshot.projectId !== undefined || !workspaceTables.every((name) => Array.isArray(snapshot.tables?.[name]))) {
+      throw new Error("项目数据库备份格式无效");
+    }
+    inputs.push({ rel: "veloom.sqlite", snapshot });
+  }
+  for (const { directory, snapshot } of inputs) {
+    const validation = new DatabaseSync(":memory:");
+    try {
+      if (directory) initializeLoomSchema(validation, snapshot.projectId!);
+      else migrateDatabase(validation);
+      // A merge may reference rows already on the destination. Its live transaction
+      // checks those foreign keys after the archive's own fields and rows have been accepted.
+      validation.exec("PRAGMA foreign_keys = OFF; BEGIN");
+      applyTables(validation, directory ? currentLoomTables() : workspaceTables, snapshot);
+    } finally {
+      validation.close();
+    }
+  }
+  return inputs;
+}
+
 export class BackupDatabaseTransaction {
   private readonly pending: PendingDatabase[] = [];
   constructor(private readonly files: BackupFileTransaction) {}
 
-  prepare(root: string, archive: ArchiveFiles): void {
-    const inputs: Array<{ rel: string; snapshot: Snapshot; directory?: string }> = [];
-    for (const [name, contents] of archive) {
-      if (!/^looms\/[^/]+\/records\.json$/.test(name)) continue;
-      const directory = name.split("/")[1];
-      const snapshot = JSON.parse(contents.toString("utf8")) as Snapshot;
-      checkLoomDocuments(directory, snapshot, archive);
-      if (snapshot.tables.loom_meta?.length !== 1) throw new Error("备份缺少脉络元数据");
-      inputs.push({ rel: `looms/${directory}/loom.sqlite`, snapshot, directory });
-    }
-    const workspace = archive.get("state/workspace.json");
-    if (workspace) inputs.push({ rel: "veloom.sqlite", snapshot: JSON.parse(workspace.toString("utf8")) });
+  prepare(root: string, inputs: ReturnType<typeof readBackupDatabases>): void {
     // Last to commit is the main database. Its live connections, unrelated tables,
     // and local approval grants remain in place throughout restore.
     for (const { rel, directory, snapshot } of inputs) {
@@ -253,7 +276,6 @@ export class BackupDatabaseTransaction {
         if (!created) pending.undo = { projectId: snapshot.projectId, tables: readTables(db, tables, snapshot.projectId) };
         applyTables(db, tables, snapshot, root);
       } else {
-        if (snapshot.projectId !== undefined) throw new Error("项目数据库备份格式无效");
         applyTables(db, workspaceTables, snapshot, root);
       }
     }

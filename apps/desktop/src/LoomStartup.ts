@@ -30,7 +30,7 @@ function needsProjectRecovery(file: string): boolean {
 
 /** Called by the primary desktop instance before any IPC handler or scheduled job can dispatch. */
 export function recoverLoomAtStartup(dataRoot: string, db: VeloomDatabase): void {
-  const projects = db.listProjects().filter((p) => p.id !== GLOBAL_LOOM_ID && existsSync(resolveLoomSpacePaths(dataRoot, p.id).dbPath))
+  const projects = db.listProjects({ includeHidden: true }).filter((p) => p.id !== GLOBAL_LOOM_ID && existsSync(resolveLoomSpacePaths(dataRoot, p.id).dbPath))
     .sort((a, b) => a.id.localeCompare(b.id));
   if (!projects.length && !existsSync(resolveLoomSpacePaths(dataRoot, GLOBAL_LOOM_ID).dbPath)) return;
   let global: LoomKernel | undefined;

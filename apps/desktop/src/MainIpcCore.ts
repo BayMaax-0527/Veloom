@@ -168,18 +168,15 @@ export function registerCoreIpc(rt: MainRuntime): void {
   });
 
   ipcMain.handle("veloom:projects:remove", async (_e, projectId: string) => {
-    const tasks = rt.db.listScheduledTasks(projectId);
-    for (const task of tasks) rt.db.toggleScheduledTask(task.id, false);
-    await Promise.all(tasks.map((task) => rt.scheduler.cancel(task.id)));
     for (const sess of rt.db.listSessions(projectId)) {
-      rt.activeTurns.get(sess.id)?.abort(new Error("项目已关闭"));
+      rt.activeTurns.get(sess.id)?.abort(new Error("项目已隐藏"));
       clearTurnPermissions(rt, sess.id);
       rt.apiSessionApprovedPermissions.delete(sess.id);
       rt.autoTitleEligibleSessions.delete(sess.id);
       rt.liveSessionRevision += 1;
       await closeLiveSession(rt, sess.id);
     }
-    rt.db.removeProject(projectId);
+    rt.db.hideProject(projectId);
     return { ok: true };
   });
 
@@ -552,6 +549,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     rt.cachedPreferences = updated;
     await applyPreferencesSideEffects(updated, false);
     if (patch.theme !== undefined) syncQuickCaptureWindowTheme(rt);
+    if (patch.budget !== undefined) await rt.quickInboxDistiller.resume();
     if (JSON.stringify(updated.cliOverrides) !== prevOverrides) {
       rt.providerConfigCache.clear();
       await closeAllLiveSessions(rt);

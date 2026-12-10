@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { UsageInfo } from "../../shared/src/Types.js";
 import { fetchWithRetry } from "./ApiClientRetry.js";
+import { geminiThinkingConfig } from "./GeminiThinking.js";
 import {
   anthropicUsage,
   buildAnthropicUrl,
@@ -139,6 +140,8 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
     const indexByCallId = new Map<string, number>();
     let nextUnindexedSlot = 0;
 
+    let finished = false;
+    stopReason = "end_turn";
     const contentType = res.headers.get("content-type") || "";
     if (!res.body || !contentType.includes("text/event-stream")) {
       // Non-streaming JSON fallback (some proxies ignore stream:true)
@@ -176,9 +179,13 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
       });
       roundUsage = openAiUsage(json.usage);
       stopReason = choice?.finish_reason || "end_turn";
+      finished = true;
     } else {
       for await (const ev of iterateSseEvents(res.body, signal)) {
-        if (ev.data === "[DONE]") break;
+        if (ev.data === "[DONE]") {
+          finished = true;
+          break;
+        }
         let parsed: Record<string, unknown>;
         try {
           parsed = JSON.parse(ev.data) as Record<string, unknown>;
@@ -210,7 +217,10 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
         }>;
         const choice = choices?.[0];
         if (!choice) continue;
-        if (choice.finish_reason) stopReason = choice.finish_reason;
+        if (choice.finish_reason) {
+          finished = true;
+          stopReason = choice.finish_reason;
+        }
         const delta = choice.delta;
         if (!delta) continue;
 
@@ -257,6 +267,7 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
 
     if (roundUsage) callbacks?.onUsage?.(roundUsage);
     if (signal?.aborted) return { stopReason: "cancelled" };
+    if (!finished) throw new Error(`${profile.name} 流式响应提前结束，未收到完成事件`);
     const pendingTools = Array.from(toolCallsByIndex.entries())
       .sort((a, b) => a[0] - b[0])
       .map(([, item]) => item)
@@ -433,8 +444,10 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
       { type: string; id?: string; name?: string; text: string; signature: string; data?: string; inputJson: string }
     >();
     let snapshot: AnthropicUsage = {};
+    let finished = false;
+    stopReason = "end_turn";
 
-    if (!res.body) break;
+    if (!res.body) throw new Error(`${profile.name} 未返回响应流`);
     for await (const ev of iterateSseEvents(res.body, signal)) {
       let parsed: Record<string, unknown>;
       try {
@@ -482,16 +495,23 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
         }
       } else if (type === "message_delta") {
         const delta = parsed.delta as { stop_reason?: string } | undefined;
-        if (delta?.stop_reason) stopReason = delta.stop_reason;
+        if (delta?.stop_reason) {
+          finished = true;
+          stopReason = delta.stop_reason;
+        }
         snapshot = mergeAnthropicUsage(snapshot, parsed.usage as AnthropicUsage | undefined);
         const sample = anthropicUsage(snapshot);
         if (sample) callbacks?.onUsageProgress?.(sample);
+      } else if (type === "message_stop") {
+        finished = true;
+        break;
       }
     }
 
     const roundUsage = anthropicUsage(snapshot);
     if (roundUsage) callbacks?.onUsage?.(roundUsage);
     if (signal?.aborted) return { stopReason: "cancelled" };
+    if (!finished) throw new Error(`${profile.name} 流式响应提前结束，未收到完成事件`);
     const toolUses: Array<{
       id: string;
       name: string;
@@ -591,6 +611,7 @@ export async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopR
     `/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
     profile.apiKey.trim()
   );
+  const thinkingConfig = geminiThinkingConfig(model, options.thoughtLevel);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(profile.headers ?? {}),
@@ -625,6 +646,7 @@ export async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopR
     callbacks?.onStage?.("waiting_response", round === 0 ? `正在请求 ${model}…` : "工具已完成，等待模型继续…");
 
     const body: Record<string, unknown> = { contents };
+    if (thinkingConfig) body.generationConfig = { thinkingConfig };
     if (systemPrompt.trim()) {
       body.systemInstruction = { parts: [{ text: systemPrompt }] };
     }
@@ -661,8 +683,10 @@ export async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopR
     const modelParts: Array<Record<string, unknown>> = [];
     const calls: Array<{ id: string; name: string; args: Record<string, unknown> }> = [];
     let roundUsage: UsageInfo | undefined;
+    let failedFinishReason: string | undefined;
 
-    if (!res.body) break;
+    let finished = false;
+    if (!res.body) throw new Error(`${profile.name} 未返回响应流`);
     for await (const ev of iterateSseEvents(res.body, signal)) {
       let parsed: Record<string, unknown>;
       try {
@@ -706,7 +730,14 @@ export async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopR
       }>;
       const cand = candidates?.[0];
       if (!cand) continue;
-      if (cand.finishReason) stopReason = cand.finishReason;
+      if (cand.finishReason && cand.finishReason !== "FINISH_REASON_UNSPECIFIED") {
+        finished = true;
+        stopReason = cand.finishReason;
+        if (stopReason !== "STOP" && stopReason !== "MAX_TOKENS") {
+          failedFinishReason = stopReason;
+        }
+      }
+      if (failedFinishReason) continue;
       for (const part of cand.content?.parts ?? []) {
         const thoughtSignature =
           typeof part.thoughtSignature === "string" ? part.thoughtSignature : undefined;
@@ -738,6 +769,8 @@ export async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopR
 
     if (roundUsage) callbacks?.onUsage?.(roundUsage);
     if (signal?.aborted) return { stopReason: "cancelled" };
+    if (failedFinishReason) throw new Error(`${profile.name} 未能完成回复：${failedFinishReason}`);
+    if (!finished) throw new Error(`${profile.name} 流式响应提前结束，未收到完成事件`);
     if (calls.length === 0 || !options.executeTool || round >= maxRounds) {
       break;
     }

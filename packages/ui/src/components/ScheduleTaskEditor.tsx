@@ -4,6 +4,7 @@ import type {
   FileEntry, LoomProfile, ProjectRecord, ProviderConfigState, ProviderId, ProviderInfo,
   ScheduledTaskInput, ScheduledTaskPermissions, ScheduledTaskRecord,
 } from "../../../shared/src/Types.js";
+import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { ScheduleTiming } from "./ScheduleTiming.js";
 
@@ -91,6 +92,8 @@ export function ScheduleTaskEditor({
   const [thoughtLevel, setThoughtLevel] = useState(task ? task.thoughtLevel ?? "" : providerId === defaultProviderId ? defaultThoughtLevel ?? "" : "");
   const engineChosen = useRef(false);
   const [config, setConfig] = useState<ProviderConfigState | null>(null);
+  const availableThoughtLevels = thoughtLevelsForModel(config, modelId);
+  const hasSelectedLevel = availableThoughtLevels.some((option) => option.value === thoughtLevel);
   const [showEngine, setShowEngine] = useState(false);
   const [permissions, setPermissions] = useState<Partial<ScheduledTaskPermissions>>(task?.permissions ?? {});
   const [loomCycleMode, setLoomCycleMode] = useState<"" | "fast" | "slow">(task?.loom?.cycleMode ?? "");
@@ -348,10 +351,10 @@ export function ScheduleTaskEditor({
                 </select>
               </label>
               <label className="schedule-field"><span>思考强度</span>
-                <select className="text-input" value={thoughtLevel} disabled={!config?.thoughtLevels.length} onChange={(event) => { engineChosen.current = true; setThoughtLevel(event.target.value); }}>
+                <select className="text-input" value={config?.thoughtLevelsByModel && !hasSelectedLevel ? "" : thoughtLevel} disabled={!availableThoughtLevels.length} onChange={(event) => { engineChosen.current = true; setThoughtLevel(event.target.value); }}>
                   <option value="">默认思考强度</option>
-                  {thoughtLevel && !config?.thoughtLevels.some((item) => item.value === thoughtLevel) && <option value={thoughtLevel}>{thoughtLevel}</option>}
-                  {config?.thoughtLevels.map((item) => <option key={item.value} value={item.value}>{item.name}</option>)}
+                  {thoughtLevel && !config?.thoughtLevelsByModel && !hasSelectedLevel && <option value={thoughtLevel}>{thoughtLevel}</option>}
+                  {availableThoughtLevels.map((item) => <option key={item.value} value={item.value}>{item.name}</option>)}
                 </select>
               </label>
             </div>

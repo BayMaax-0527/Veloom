@@ -22,6 +22,28 @@ const store = (root: string) => new ConfigStore(join(root, "config"), join(root,
 });
 const restore = (zipBuffer: Buffer, dataDir: string) => restoreSanitizedBackupBuffer({ zipBuffer, dataDir });
 
+test("restore rejects unreadable archives and records before pausing live work", async (t) => {
+  const dataDir = await temp(t);
+  const zip = new JSZip();
+  const files = ["state/workspace.json"];
+  zip.file("manifest.json", JSON.stringify({ schema: "veloom-backup-v2", files, fileCount: files.length }));
+  zip.file(files[0], "{");
+  const invalidJson = await zip.generateAsync({ type: "nodebuffer" });
+  zip.file(files[0], JSON.stringify({ tables: { projects: [{ id: "broken", path: 10 }], scheduled_tasks: [] } }));
+  const invalidRecord = await zip.generateAsync({ type: "nodebuffer" });
+  let pauses = 0;
+  for (const zipBuffer of [Buffer.from("incomplete zip"), invalidJson, invalidRecord]) {
+    const result = await restoreSanitizedBackupBuffer({ zipBuffer, dataDir }, async (apply) => {
+      pauses++;
+      return apply();
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.restoredFiles, 0);
+  }
+  assert.equal(pauses, 0);
+  assert.deepEqual(await readdir(dataDir), []);
+});
+
 function loomSql(root: string, projectId: string) {
   return new DatabaseSync(join(root, "looms", projectId, "loom.sqlite"));
 }
@@ -293,4 +315,27 @@ test("v1 restores only documented configuration, re-sanitizing archived credenti
   assert.equal(result.restoredFiles, 1);
   assert.equal((await store(root).listCalendarFeeds())[0].location, "");
   assert.deepEqual(await readdir(join(root, "config")), ["calendar-feeds.json"]);
+});
+
+test("backup restore preserves damaged preferences byte for byte and refuses unreadable account bindings", async (t) => {
+  const root = await temp(t);
+  await store(root).setAppPreferences({ theme: "dark" });
+  const dir = join(root, "config");
+  const providers = join(dir, "api-providers.json");
+  await writeFile(providers, JSON.stringify({ profiles: [] }));
+  const { buffer } = await exportSanitizedBackupBuffer({ dataDir: root });
+  const prefs = join(dir, "preferences.json");
+  const damaged = Buffer.from('{"theme":');
+  await writeFile(prefs, damaged);
+  await writeFile(providers, "{");
+  assert.equal((await restore(buffer, root)).ok, false);
+  assert.deepEqual(await readFile(prefs), damaged);
+  assert.equal((await readdir(dir)).some((name) => name.includes(".damaged-")), false);
+
+  await writeFile(providers, JSON.stringify({ profiles: [] }));
+  assert.equal((await restore(buffer, root)).ok, true);
+  assert.equal((await store(root).getAppPreferences()).theme, "dark");
+  const originals = (await readdir(dir)).filter((name) => name.startsWith("preferences.json.damaged-"));
+  assert.equal(originals.length, 1);
+  assert.deepEqual(await readFile(join(dir, originals[0])), damaged);
 });

@@ -149,7 +149,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
             mcpServers,
             extraChannels: buildNativeMailDispatchChannels(mailAccounts, plugins),
           });
-          const allProjects = rt.db.listProjects();
+          const allProjects = rt.db.listProjects({ includeHidden: true });
           const optedInWorkspaces = listOptedInWorkspaceSources(kernel, allProjects);
           const projectSessions = allProjects
             .flatMap((p) => rt.db.listSessions(p.id))

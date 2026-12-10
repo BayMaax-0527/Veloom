@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import JSZip from "jszip";
+import ExcelJS from "exceljs";
+import { editDocxInPlace, editXlsxInPlace } from "../apps/desktop/src/OfficeInPlaceEditor.js";
 import { buildApiChatHistory, restoreChatImageAttachments } from "../apps/desktop/src/ChatImageHistory.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { createAcpLoomPhaseRunner } from "../apps/desktop/src/LoomRunner.js";
@@ -62,6 +64,34 @@ test("生产 MCP 构建在 Node 和 Electron/Node 握手、按会话权限列举
       const { path } = JSON.parse((result.content as Array<{ text: string }>)[0].text);
       const zip = await JSZip.loadAsync(await readFile(path));
       assert.ok(zip.file("xl/worksheets/sheet1.xml"));
+
+      const [remoteExcel] = await Promise.all([
+        client.callTool({ name: "veloom_edit_xlsx", arguments: {
+          path, ops: [{ op: "set_cell", sheet: "样本", cell: "A2", value: "MCP" }],
+        } }),
+        editXlsxInPlace(path, [{ op: "set_cell", sheet: "样本", cell: "B2", value: "Desktop" }]),
+      ]);
+      assert.notEqual(remoteExcel.isError, true);
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.readFile(path);
+      assert.equal(workbook.worksheets[0].getCell("A2").value, "MCP");
+      assert.equal(workbook.worksheets[0].getCell("B2").value, "Desktop");
+
+      const word = await client.callTool({ name: "veloom_generate_docx", arguments: { path: "notes.docx", title: "初稿" } });
+      const wordPath = JSON.parse((word.content as Array<{ text: string }>)[0].text).path;
+      const [remoteWord] = await Promise.all([
+        client.callTool({ name: "veloom_edit_docx", arguments: {
+          path: wordPath, ops: [{ op: "append_paragraph", text: "MCP 段落" }],
+        } }),
+        editDocxInPlace(wordPath, [{ op: "append_paragraph", text: "Desktop 段落" }]),
+      ]);
+      assert.notEqual(remoteWord.isError, true);
+      const updatedWord = await JSZip.loadAsync(await readFile(wordPath));
+      const xml = await updatedWord.file("word/document.xml")!.async("string");
+      assert.ok(xml.includes("MCP 段落") && xml.includes("Desktop 段落"));
+      // Ensure cross-process locks never pollute the user's project directory
+      assert.equal((await readdir(dir)).some((n) => n.includes("veloom-write-lock")), false);
+      assert.equal((await readdir(join(dir, "reports"))).some((n) => n.includes("veloom-write-lock")), false);
     });
   }
   for (const flags of [

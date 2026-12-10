@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { LoomActionItem, ProviderId } from "../../shared/src/Types.js";
-import { flushAllAutoSaves } from "./components/AutoSaveRegistry.js";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { FloatingToastViewport } from "./components/FloatingToast.js";
 import { buildTodoQuickContext, isOpenStatus } from "./components/TodoReviewHubHelpers.js";
@@ -108,33 +107,21 @@ export function App() {
   // Subscribe to macOS Menu Bar Tray & Desktop Notification deep-link navigation
   useEffect(() => {
     if (!window.veloom?.loom2?.onTrayNavigate) return;
-    return window.veloom.loom2.onTrayNavigate((payload) => {
+    return window.veloom.loom2.onTrayNavigate(async (payload) => {
+      if (!(await nav.setNavTab(payload.tab))) return;
       if (payload.projectId && payload.projectId !== activeProjectId) {
         if (payload.sessionId) pendingJumpSessionIdRef.current = payload.sessionId;
         setActiveProjectId(payload.projectId);
       } else if (payload.sessionId) {
         setActiveSessionId(payload.sessionId);
       }
-      if (payload.tab === "todo") {
-        if (payload.actionId) {
-          loom.focusTodoAction(payload.actionId);
-        }
-        nav.setNavTab("todo");
-      } else if (payload.tab === "loom") {
-        nav.setNavTab("loom");
-        if (payload.runCycle) void loom.handleRunLoom2FastCycle();
-      } else if (payload.tab === "schedules") {
-        if (payload.scheduleTaskId) {
-          setScheduleView("all");
-          setSelectedScheduleTaskId(payload.scheduleTaskId);
-        }
-        nav.setNavTab("schedules");
-      } else if (payload.tab === "space") {
-        nav.setNavTab("space");
-      } else if (payload.tab === "plugins") {
-        nav.setNavTab("plugins");
-      } else {
-        nav.setNavTab("chat");
+      if (payload.tab === "todo" && payload.actionId) {
+        loom.focusTodoAction(payload.actionId);
+      } else if (payload.tab === "loom" && payload.runCycle) {
+        void loom.handleRunLoom2FastCycle();
+      } else if (payload.tab === "schedules" && payload.scheduleTaskId) {
+        setScheduleView("all");
+        setSelectedScheduleTaskId(payload.scheduleTaskId);
       }
     });
   }, [
@@ -235,7 +222,8 @@ export function App() {
         todoCreating={todoCreating}
         pendingTodoCount={loom.pendingTodoCount}
         onOpenTodo={() => nav.setNavTab("todo")}
-        onReturnTodoList={() => {
+        onReturnTodoList={async () => {
+          if (!(await nav.saveTodoBeforeLeaving())) return;
           loom.setSelectedTodoActionId(null);
           setTodoCreating(false);
         }}
@@ -277,18 +265,15 @@ export function App() {
             searchQuery={searchQuery}
             onSelectNavTab={nav.setNavTab}
             onSearchQueryChange={setSearchQuery}
-            onSelectProject={(id) => {
-              setActiveProjectId(id);
-              setSearchQuery("");
-            }}
+            onSelectProject={nav.selectProject}
             onPickProject={() => void actions.handlePickProject()}
             onRemoveProject={(id) => void actions.handleRemoveProject(id)}
             onNewSession={() => void actions.handleNewSession()}
-            onSelectSession={(id) => {
+            onSelectSession={async (id) => {
+              if (!(await nav.setNavTab("chat"))) return;
               if (id !== activeSessionId && navTab === "chat") nav.recordVisit();
               setMessageTarget(null);
               setActiveSessionId(id);
-              nav.setNavTab("chat");
             }}
             onToggleTheme={() => prefs.handleChangeThemePreference(prefs.theme === "light" ? "dark" : "light")}
             onOpenUsage={() => {
@@ -343,10 +328,7 @@ export function App() {
                 onDistillFileToLoom={loom.handleDistillFileToLoom}
                 onAttachEntryToChat={(entry) => void actions.handleAttachMediaAssetToChat(entry)}
                 onCategoryCountsChange={nav.setSpaceCategoryCounts}
-                onSelectProject={(id) => {
-                  setActiveProjectId(id);
-                  setSearchQuery("");
-                }}
+                onSelectProject={nav.selectProject}
                 onPickProject={() => void actions.handlePickProject()}
                 onAskAiInChat={(prompt, filePath, opts) =>
                   nav.askHere(prompt, buildProjectReference(activeProject, filePath, opts), opts?.sourceLabel)
@@ -420,7 +402,7 @@ export function App() {
               }}
               onRunFastCycle={loom.handleRunLoom2FastCycle}
               onSelectCategory={async (category) => {
-                if (!(await flushAllAutoSaves("todo"))) return;
+                if (!(await nav.saveTodoBeforeLeaving())) return;
                 loom.setTodoCategory(category);
                 loom.setSelectedTodoActionId(null);
                 setTodoCreating(false);
@@ -437,24 +419,24 @@ export function App() {
                 }
                 loom.setSelectedTodoActionId(null);
               }}
-              onInspectStarMap={(actionId) => {
+              onInspectStarMap={async (actionId) => {
+                if (!(await nav.setNavTab("loom"))) return;
                 loom.setLoomSubView("graph");
                 loom.setLoomStarMapMode("focus");
                 loom.setLoomFocusedCoreId(actionId);
-                nav.setNavTab("loom");
               }}
-              onOpenLoomDoc={(docId, anchorId) => {
+              onOpenLoomDoc={async (docId, anchorId) => {
+                if (!(await nav.setNavTab("loom"))) return;
                 loom.setLoomDocReturnTarget("list");
                 loom.setLoomSelectedDocId(docId);
                 loom.setLoomHighlightedAnchorId(anchorId ?? null);
                 loom.setLoomSubView("docs");
-                nav.setNavTab("loom");
               }}
-              onOpenLoomPanorama={() => {
+              onOpenLoomPanorama={async () => {
+                if (!(await nav.setNavTab("loom"))) return;
                 loom.setLoomSubView("graph");
                 loom.setLoomStarMapMode("panorama");
                 loom.setLoomFocusedCoreId(null);
-                nav.setNavTab("loom");
               }}
               onOpenSpaceFile={handleOpenArtifactInSpace}
               onApproveAndRunPlan={handleApproveAndRunPlan}

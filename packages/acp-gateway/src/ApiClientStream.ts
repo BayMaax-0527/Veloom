@@ -291,6 +291,8 @@ export async function* iterateSseEvents(
   let completedNormally = false;
 
   const separatorRe = /\r?\n\r?\n/;
+  const stopReading = () => { void reader.cancel(signal?.reason).catch(() => {}); };
+  signal?.addEventListener("abort", stopReading, { once: true });
 
   try {
     while (true) {
@@ -317,6 +319,7 @@ export async function* iterateSseEvents(
       if (parsed) yield parsed;
     }
   } finally {
+    signal?.removeEventListener("abort", stopReading);
     if (!completedNormally) {
       try {
         await reader.cancel();

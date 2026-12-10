@@ -81,9 +81,9 @@ test("Gemini bills the final snapshot once per model request across a tool round
     requests++;
     if (requests === 1) return sse(
       { usageMetadata: { totalTokenCount: 102 } },
-      { usageMetadata: { totalTokenCount: 104 }, candidates: [{ content: { parts: [{ functionCall: { name: "sample", args: {} } }] } }] }
+      { usageMetadata: { totalTokenCount: 104 }, candidates: [{ finishReason: "STOP", content: { parts: [{ functionCall: { name: "sample", args: {} } }] } }] }
     );
-    return sse({ usageMetadata: { totalTokenCount: 5 } }, { usageMetadata: { totalTokenCount: 7 } });
+    return sse({ usageMetadata: { totalTokenCount: 5 } }, { usageMetadata: { totalTokenCount: 7 }, candidates: [{ finishReason: "STOP" }] });
   }, receipts);
   await runApiTurn({ ...options,
     callbacks: { ...options.callbacks, onUsageProgress: (sample) => progress.push(sample.used) },

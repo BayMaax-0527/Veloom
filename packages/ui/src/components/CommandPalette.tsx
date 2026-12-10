@@ -173,18 +173,62 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [regex, setRegex] = useState(false);
-  const [searchItems, setSearchItems] = useState<GlobalSearchItem[]>([]);
-  const [contentResult, setContentResult] = useState<ProjectContentSearchResult | null>(null);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [globalResult, setGlobalResult] = useState<{
+    projectId: string | null;
+    loomName?: string;
+    query: string;
+    items: GlobalSearchItem[] | null;
+    error: string | null;
+  } | null>(null);
+  const [contentState, setContentState] = useState<{
+    projectRoot: string;
+    query: string;
+    caseSensitive: boolean;
+    regex: boolean;
+    data: ProjectContentSearchResult | null;
+    error: string | null;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const trimmedQuery = query.trim();
+  const globalResolved =
+    globalResult?.query === query &&
+    globalResult.projectId === projectId &&
+    globalResult.loomName === loomName;
+  const globalFailed = globalResolved && globalResult.items === null;
+  const globalLoading = !globalResolved;
+
+  const contentIdle = !projectRoot || !trimmedQuery;
+  const contentResolved =
+    contentIdle ||
+    (contentState?.projectRoot === projectRoot &&
+      contentState.query === trimmedQuery &&
+      contentState.caseSensitive === caseSensitive &&
+      contentState.regex === regex);
+  const contentFailed = !contentIdle && contentResolved && contentState?.data === null;
+  const contentLoading = !contentResolved;
+
+  const loading = mode === "content" ? contentLoading : globalLoading;
+  const failed = mode === "content" ? contentFailed : globalFailed;
+  const searchError =
+    mode === "content"
+      ? contentFailed
+        ? contentState?.error ?? "搜索失败"
+        : null
+      : globalFailed
+        ? globalResult?.error ?? "搜索失败"
+        : null;
+  const contentResult = mode === "content" && !contentIdle && contentResolved ? contentState?.data ?? null : null;
+  const searchItems = mode === "all" && globalResolved ? globalResult?.items ?? [] : [];
 
   useEffect(() => {
     if (!open) return;
     setMode(projectRoot && initialMode === "content" ? "content" : "all");
     setQuery(initialQuery);
-    setSearchError(null);
+    setGlobalResult(null);
+    setContentState(null);
     setActiveIndex(0);
     requestAnimationFrame(() => {
       inputRef.current?.focus();
@@ -201,33 +245,30 @@ export function CommandPalette({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    setSearchError(null);
 
     if (mode === "content") {
       const trimmed = query.trim();
-      if (!projectRoot || !trimmed) {
-        setContentResult(null);
-        setLoading(false);
-        return;
-      }
-      setLoading(true);
+      setContentState(null);
+      if (!projectRoot || !trimmed) return;
       const timer = window.setTimeout(() => {
         void window.veloom.files
           .searchContent(projectRoot, trimmed, { caseSensitive, regex, maxMatches: 180 })
           .then((res) => {
             if (!cancelled) {
-              setContentResult(res);
-              setSearchError(null);
+              setContentState({ projectRoot, query: trimmed, caseSensitive, regex, data: res, error: null });
             }
           })
           .catch((err) => {
             if (!cancelled) {
-              setContentResult(null);
-              setSearchError(err instanceof Error ? err.message : String(err));
+              setContentState({
+                projectRoot,
+                query: trimmed,
+                caseSensitive,
+                regex,
+                data: null,
+                error: err instanceof Error ? err.message : String(err),
+              });
             }
-          })
-          .finally(() => {
-            if (!cancelled) setLoading(false);
           });
       }, 150);
       return () => {
@@ -236,25 +277,25 @@ export function CommandPalette({
       };
     }
 
-    setSearchItems([]);
-    setLoading(true);
+    setGlobalResult(null);
     const timer = window.setTimeout(() => {
       void window.veloom.search
         .global(projectId, query)
         .then((items) => {
           if (!cancelled) {
-            setSearchItems(items);
-            setSearchError(null);
+            setGlobalResult({ projectId, loomName, query, items, error: null });
           }
         })
         .catch((err) => {
           if (!cancelled) {
-            setSearchItems([]);
-            setSearchError(err instanceof Error ? err.message : String(err));
+            setGlobalResult({
+              projectId,
+              loomName,
+              query,
+              items: null,
+              error: err instanceof Error ? err.message : String(err),
+            });
           }
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
         });
     }, query ? 90 : 0);
 
@@ -262,7 +303,7 @@ export function CommandPalette({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, mode, projectId, projectRoot, loomName, query, caseSensitive, regex]);
+  }, [open, mode, projectId, projectRoot, loomName, query, caseSensitive, regex, attempt]);
 
   const entries = useMemo<PaletteEntry[]>(() => {
     const rawTrimmed = query.trim();
@@ -366,12 +407,13 @@ export function CommandPalette({
         a.subtitle.toLowerCase().includes(q) ||
         a.keywords.toLowerCase().includes(q)
     );
+    if (globalFailed && q) return instantEntries;
     const ordered = (["todo", "message", "session", "file", "loom_note", "quick_inbox"] as const)
       .flatMap((kind) => searchItems.filter((item) => item.kind === kind))
       .filter((item) => q || !recentIds.has(item.id));
 
     const fallbackCapture: PaletteEntry[] = [];
-    if (rawTrimmed.length >= 2 && !instant && !searchError) {
+    if (rawTrimmed.length >= 2 && !instant && !globalLoading && !globalFailed) {
       if (onQuickCreateTodo) {
         fallbackCapture.push({
           kind: "action",
@@ -416,6 +458,8 @@ export function CommandPalette({
   }, [
     actions,
     contentResult,
+    globalFailed,
+    globalLoading,
     mode,
     onOpenRecentItem,
     onQuickCreateTodo,
@@ -423,7 +467,6 @@ export function CommandPalette({
     projectId,
     query,
     recentItems,
-    searchError,
     searchItems,
   ]);
 
@@ -480,7 +523,8 @@ export function CommandPalette({
             onChange={(e) => {
               setQuery(e.target.value);
               setActiveIndex(0);
-              setSearchError(null);
+              setGlobalResult(null);
+              setContentState(null);
             }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
@@ -507,6 +551,7 @@ export function CommandPalette({
               if (e.key === "Enter" && entries.length > 0) {
                 e.preventDefault();
                 const picked = entries[activeIndex];
+                if (loading && (mode === "content" || (query.trim() && !parseInstantCommand(query.trim())))) return;
                 if (picked) runEntry(picked);
               }
             }}
@@ -572,21 +617,36 @@ export function CommandPalette({
           </span>
         </div>
 
+        {failed && (
+          <div className="cmdk-scope cmdk-scope-error" role="status">
+            <span>{searchError && searchError !== "搜索失败" ? `搜索失败：${searchError}` : "搜索失败"}</span>
+            <button
+              type="button"
+              onClick={() => {
+                if (mode === "content") setContentState(null);
+                else setGlobalResult(null);
+                setAttempt((previous) => previous + 1);
+                inputRef.current?.focus();
+              }}
+            >
+              重新搜索
+            </button>
+          </div>
+        )}
+
         <div className="cmdk-list" role="listbox" aria-label="搜索结果" id="palette-results">
-          {searchError ? (
-            <div className="cmdk-empty cmdk-empty-error" role="alert">
-              搜索出错：{searchError}
-            </div>
-          ) : entries.length === 0 ? (
-            <div className="cmdk-empty">
-              {loading
-                ? "检索中…"
-                : mode === "content" && !query.trim()
-                  ? "输入关键词跨文件检索代码、配置、Markdown、Office 与导图正文"
-                  : mode === "content"
-                    ? `在「${projectName || "当前项目"}」中未找到「${query.trim()}」`
-                    : "未找到匹配的对话、文档或命令"}
-            </div>
+          {entries.length === 0 ? (
+            !failed && (
+              <div className="cmdk-empty">
+                {loading
+                  ? "检索中…"
+                  : mode === "content" && !query.trim()
+                    ? "输入关键词跨文件检索代码、配置、Markdown、Office 与导图正文"
+                    : mode === "content"
+                      ? `在「${projectName || "当前项目"}」中未找到「${query.trim()}」`
+                      : "未找到匹配的对话、文档或命令"}
+              </div>
+            )
           ) : (
             entries.map((entry, idx) => {
               const isSelected = idx === activeIndex;

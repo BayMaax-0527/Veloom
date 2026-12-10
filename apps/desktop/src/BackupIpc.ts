@@ -69,28 +69,28 @@ export function registerBackupIpc(rt: MainRuntime): void {
     });
     if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
     const buf = await readFile(picked.filePaths[0]);
-    for (const [sid, controller] of rt.activeTurns) {
-      controller.abort(new Error("正在恢复备份，已停止进行中的对话"));
-      clearTurnPermissions(rt, sid);
-    }
-    await rt.scheduler?.stop();
-    let res: Awaited<ReturnType<typeof restoreSanitizedBackupBuffer>>;
-    try {
-      res = await withSpaceSerialLock(GLOBAL_LOOM_ID, () =>
-        rt.configStore.withBackupLock(async () => {
-          await closeAllLiveSessions(rt);
-          return restoreSanitizedBackupBuffer({ zipBuffer: buf, dataDir: rt.dataDir });
-        })
-      );
-    } catch (err) {
-      rt.scheduler?.start();
-      throw err;
-    }
+    const res = await restoreSanitizedBackupBuffer({ zipBuffer: buf, dataDir: rt.dataDir }, async (apply) => {
+      for (const [sid, controller] of rt.activeTurns) {
+        controller.abort(new Error("正在恢复备份，已停止进行中的对话"));
+        clearTurnPermissions(rt, sid);
+      }
+      await rt.scheduler?.stop();
+      try {
+        rt.quickInboxDistiller.interruptActiveCycle();
+        return await withSpaceSerialLock(GLOBAL_LOOM_ID, () =>
+          rt.configStore.withBackupLock(async () => {
+            await closeAllLiveSessions(rt);
+            return apply();
+          })
+        );
+      } catch (error) {
+        rt.scheduler?.start();
+        throw error;
+      }
+    });
     if (res.ok) {
       await syncRuntimeAfterBackupRestore(rt);
       appendRuntimeDiagnostic("info", "backup", `Restored backup (${res.restoredFiles} files)`);
-    } else {
-      rt.scheduler?.start();
     }
     return res;
   }));

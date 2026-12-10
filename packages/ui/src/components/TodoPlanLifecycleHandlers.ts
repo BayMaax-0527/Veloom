@@ -5,7 +5,7 @@ import type {
   ProviderId,
   ProviderInfo,
 } from "../../../shared/src/Types.js";
-import { buildSnoozePreset, formatShortTime } from "./TodoReviewHubHelpers.js";
+import { buildSnoozePreset, formatShortTime, resolveEditedTodoDueAt } from "./TodoReviewHubHelpers.js";
 import type { TodoNoticeState } from "./TodoReviewHubPanels.js";
 
 export interface TodoPlanAndLifecycleContext {
@@ -164,7 +164,7 @@ export function createTodoPlanAndLifecycleHandlers(ctx: TodoPlanAndLifecycleCont
       title: effectiveTitle,
       shortLabel: effectiveTitle.length > 24 ? `${effectiveTitle.slice(0, 23)}…` : effectiveTitle,
       domainScope: editDomain,
-      dueAt: editDueDate ? `${editDueDate}T18:00:00` : null,
+      dueAt: resolveEditedTodoDueAt(action.dueAt, editDueDate),
       reasoningView: { ...action.reasoningView, goal: editNotes.trim() },
     });
   };

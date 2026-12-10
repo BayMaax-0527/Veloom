@@ -475,7 +475,6 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                         setActiveProjectExpanded((v) => !v);
                       } else {
                         props.onSelectProject(proj.id);
-                        setActiveProjectExpanded(true);
                       }
                     }}
                   >

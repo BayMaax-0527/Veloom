@@ -7,7 +7,7 @@ import { parseIcsEvents } from "../apps/desktop/src/CalendarSense.js";
 import { collectDeclarativeCliPluginSense, type GenericCliExec } from "../apps/desktop/src/DeclarativeCliSense.js";
 import { collectOptedInExternalSources } from "../apps/desktop/src/LoomExternalSense.js";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
-import { LoomKernel, runCoalaFastCycle, upsertExternalSource } from "../packages/context-loom/src/Index.js";
+import { LoomKernel, runCoalaFastCycle, sha256Hex, upsertExternalSource } from "../packages/context-loom/src/Index.js";
 import type { LoomSenseDeltaItem, PluginManifest } from "../packages/shared/src/Types.js";
 
 async function openSourceFixture(t: TestContext) {
@@ -85,6 +85,98 @@ test("declarative CLI plugin acknowledges every record in a window, preserves lo
   assert.deepEqual(await poll(), []);
 });
 
+
+async function openRevisionFixture(t: TestContext, spec: NonNullable<PluginManifest["senseSources"]>[number]) {
+  const { root, kernel, ingest } = await openSourceFixture(t);
+  const plugin: PluginManifest = {
+    id: "cli", name: "Fixture", version: "1", description: "", bundled: false, enabled: true,
+    path: root, category: "connector", skillsCount: 0, mcpServersCount: 0, cli: { command: "fixture" }, senseSources: [spec],
+  };
+  const source = upsertExternalSource(kernel, {
+    sourceId: "cli:fixture", displayName: plugin.name, pluginId: plugin.id, sourceType: "cli",
+    enabled: true, scopeInstruction: "", allowedReadTools: [], enhancedCollectorId: null,
+  });
+  const poll = (execCli: GenericCliExec, nowIso: string) =>
+    collectDeclarativeCliPluginSense({ kernel, source, plugin, execCli, nowIso });
+  return { kernel, ingest, poll, source };
+}
+
+test("CLI revisions use source time across Unix and ISO representations and adopt existing time receipts", async (t) => {
+  const { kernel, source, poll, ingest } = await openRevisionFixture(t, {
+    senseId: "tasks", label: "任务", argsTemplate: ["list"], timePath: "due",
+  });
+  const original = "2026-12-08T09:30:00.000Z";
+  const later = "2026-12-16T09:30:00.000Z";
+  const scan = "2026-12-10T02:00:00.000Z";
+  const title = "核对供应商计划", text = "确认修订后的交付日期";
+  const oldHash = sha256Hex(`${title}\n\n${text}`);
+  const channelId = source.sourceId + ":tasks";
+  for (const [id, eventAt] of [["old", original], ["incorrect", scan]]) {
+    kernel.setIngestCursor(`ext:${source.sourceId}:sense:tasks:item:${id}`, oldHash, oldHash);
+    kernel.recordEvidence({
+      sourceKind: "external_plugin", sourceLocator: `${source.sourceId}/tasks/${id}`, channelId, isolationKey: id,
+      eventAt, excerpt: text, metadata: { contentRevision: oldHash },
+    });
+  }
+  let deadline: string | number = Date.parse(original) / 1000;
+  const collect: GenericCliExec = async () => ({
+    stdout: JSON.stringify({ items: [
+      { id: "old", title, text, due: original }, { id: "incorrect", title, text, due: String(Date.parse(original)) },
+      { id: "task", title, text, due: deadline }, { id: "undated", title, text, due: "" },
+    ] }), stderr: "",
+  });
+  const first = await poll(collect, scan);
+  assert.deepEqual(first.map(item => [item.metadata?.itemId, item.eventAt]), [
+    ["incorrect", original], ["task", original], ["undated", scan],
+  ]);
+  await ingest(first);
+  deadline = original;
+  assert.deepEqual(await poll(collect, later), []);
+  deadline = Date.parse(later);
+  const changed = await poll(collect, later);
+  assert.deepEqual(changed.map(item => [item.metadata?.itemId, item.eventAt]), [["task", later]]);
+  await ingest(changed);
+  deadline = String(Date.parse(later) / 1000);
+  assert.deepEqual(await poll(collect, later), []);
+});
+
+test("CLI detail retries use the newest listing and acknowledge unchanged summaries without replay", async (t) => {
+  const { poll, ingest } = await openRevisionFixture(t, {
+    senseId: "minutes", label: "听记", argsTemplate: ["list"], detailArgsTemplate: ["detail", "{{itemId}}"],
+  });
+  let revision = 1;
+  let title = "会议原题";
+  let summary = "约定交付一百件";
+  let failing = false;
+  let details = 0;
+  const collect: GenericCliExec = async (_cmd, args) => {
+    if (args[0] === "list") return { stdout: JSON.stringify({ items: [{ id: "one", title, revision }] }), stderr: "" };
+    details++;
+    if (failing) throw new Error("受控详情暂不可用");
+    return { stdout: JSON.stringify({ summary }), stderr: "" };
+  };
+  const scan = () => poll(collect, `2026-12-10T0${revision}:00:00.000Z`);
+  await ingest(await scan());
+  assert.deepEqual(await scan(), []);
+  assert.equal(details, 1);
+  revision++;
+  failing = true;
+  title = "第一次更正";
+  assert.deepEqual(await scan(), []);
+  assert.equal(details, 2);
+  revision++;
+  title = "最终更正";
+  summary = "约定交付两百件";
+  failing = false;
+  const corrected = await scan();
+  assert.equal(corrected.length, 1);
+  assert.match(corrected[0].excerpt, /最终更正\n约定交付两百件/);
+  await ingest(corrected);
+  revision++;
+  assert.deepEqual(await scan(), []);
+  assert.deepEqual(await scan(), []);
+  assert.equal(details, 4);
+});
 
 test("enabled declarative CLI source resolves one verified profile, rejects ambiguous accounts, and preserves its binding", async (t) => {
   if (process.platform === "win32") { t.skip("Local executable fixture requires a POSIX interpreter"); return; }

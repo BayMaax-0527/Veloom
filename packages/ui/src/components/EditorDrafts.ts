@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
+import { pushFloatingToast } from "./FloatingToast.js";
 
 export function canReviewDraftFile(ext: string): boolean {
   return isTextReviewableExt(ext);
@@ -27,19 +28,21 @@ function committed(transaction: IDBTransaction): Promise<void> {
 }
 
 declare global {
-  interface Window { veloomFlushEditorDrafts?: () => Promise<void> }
+  interface Window { veloomFlushEditorDrafts?: () => Promise<boolean> }
 }
 
 // Electron waits for active auto-saves and draft writes before destroying its renderer.
 if (typeof window !== "undefined") {
   window.veloomFlushEditorDrafts = async () => {
-    await flushAllAutoSaves();
+    const saved = await flushAllAutoSaves();
     let failure: PromiseRejectedResult | undefined;
     while (pendingWrites.size) {
       const results = await Promise.allSettled([...pendingWrites]);
       failure ??= results.find((result) => result.status === "rejected");
     }
     if (failure) throw failure.reason;
+    if (!saved) pushFloatingToast("更改尚未保存，已取消退出。", { tone: "error" });
+    return saved;
   };
 }
 

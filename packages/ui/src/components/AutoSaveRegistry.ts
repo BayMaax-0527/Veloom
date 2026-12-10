@@ -40,6 +40,7 @@ export interface UseDebouncedAutoSaveOptions {
   dirty: boolean;
   changeKey: unknown;
   enabled?: boolean;
+  autoEnabled?: boolean;
   delayMs?: number;
   scope?: AutoSaveScope;
   onSave: () => Promise<void>;
@@ -47,7 +48,7 @@ export interface UseDebouncedAutoSaveOptions {
 }
 
 export function useDebouncedAutoSave(options: UseDebouncedAutoSaveOptions) {
-  const { dirty, changeKey, enabled = true, delayMs = 650, scope = "default" } = options;
+  const { dirty, changeKey, enabled = true, autoEnabled = true, delayMs = 650, scope = "default" } = options;
   const [saving, setSaving] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
   const latest = useRef(options);
@@ -93,9 +94,9 @@ export function useDebouncedAutoSave(options: UseDebouncedAutoSaveOptions) {
   }, [clearTimer]);
 
   useEffect(() => {
-    if (enabled && dirty) timer.current = window.setTimeout(() => { void flushNow(); }, delayMs);
+    if (enabled && autoEnabled && dirty) timer.current = window.setTimeout(() => { void flushNow(); }, delayMs);
     return clearTimer;
-  }, [enabled, dirty, changeKey, delayMs, clearTimer, flushNow]);
+  }, [enabled, autoEnabled, dirty, changeKey, delayMs, clearTimer, flushNow]);
 
   useEffect(() => {
     mounted.current = true;

@@ -163,9 +163,8 @@ export function AppModalsHost({ app }: { app: AppState }) {
         keywords: `project workspace space switch 切换 空间 项目 ${p.name}`,
         icon: "project",
         group: "切换空间",
-        onRun: () => {
-          setSearchQuery("");
-          setActiveProjectId(p.id);
+        onRun: async () => {
+          if (!(await nav.selectProject(p.id))) return;
           pushFloatingToast(`已切换到空间「${p.name}」`);
         },
       }));
@@ -201,12 +200,11 @@ export function AppModalsHost({ app }: { app: AppState }) {
     loom,
     loomRefOn,
     nav.openPluginHome,
+    nav.selectProject,
     nav.setNavTab,
     prefs,
     projects,
     providers,
-    setActiveProjectId,
-    setSearchQuery,
     setSettingsOpen,
     setSettingsSection,
   ]);
@@ -224,9 +222,9 @@ export function AppModalsHost({ app }: { app: AppState }) {
         tone: "success",
         action: {
           label: "查看",
-          onClick: () => {
+          onClick: async () => {
+            if (!(await nav.setNavTab("todo"))) return;
             loom.focusTodoAction(created.actionId);
-            nav.setNavTab("todo");
           },
         },
       });
@@ -251,8 +249,9 @@ export function AppModalsHost({ app }: { app: AppState }) {
     }
   }
 
-  function handleOpenRecentItem(rec: RecentPaletteRecord) {
+  async function handleOpenRecentItem(rec: RecentPaletteRecord) {
     if (rec.kind === "session") {
+      if (!(await nav.setNavTab("chat"))) return;
       setSearchQuery("");
       if (rec.projectId && rec.projectId !== activeProjectId) {
         pendingJumpSessionIdRef.current = rec.targetId;
@@ -260,7 +259,6 @@ export function AppModalsHost({ app }: { app: AppState }) {
       } else {
         setActiveSessionId(rec.targetId);
       }
-      nav.setNavTab("chat");
       return;
     }
     if (rec.kind === "file") {
@@ -268,14 +266,14 @@ export function AppModalsHost({ app }: { app: AppState }) {
       return;
     }
     if (rec.kind === "todo") {
+      if (!(await nav.setNavTab("todo"))) return;
       loom.focusTodoAction(rec.targetId);
-      nav.setNavTab("todo");
       return;
     }
     if (rec.kind === "loom") {
+      if (!(await nav.setNavTab("loom"))) return;
       loom.setLoomSelectedDocId(rec.targetId);
       loom.setLoomSubView("docs");
-      nav.setNavTab("loom");
     }
   }
 

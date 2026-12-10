@@ -307,8 +307,9 @@ test("buildApiChatHistory rehydrates pasted_text/file/loom_note, normalizes alte
 
 test("Follow-up queue & FIFO permission queue structural contracts stay intact", () => {
   const memSrc = readFileSync(join(process.cwd(), "packages/ui/src/app/UseChatSessionMemory.ts"), "utf8");
-  assert.ok(memSrc.includes("prevStreamingByKeyRef"), "queue must track streaming state per queueKey");
-  assert.ok(!memSrc.includes("[isStreaming, queueKey, queuedBySession]"), "dispatch effect must not depend on queuedBySession");
+  assert.ok(memSrc.includes("dispatch(event.sessionId)"), "a released session must dispatch its own follow-ups");
+  assert.ok(memSrc.includes("window.veloom.chat.send(sessionId, item.text"), "dispatch must address the queue owner");
+  assert.ok(!memSrc.includes("[isStreaming, queueKey, queuedBySession]"), "queue edits must not restart dispatch");
 
   const compSrc = readFileSync(join(process.cwd(), "packages/ui/src/components/Composer.tsx"), "utf8");
   assert.ok(compSrc.includes("canQueue"), "Composer must allow queueing while streaming even when sending=true");
@@ -316,4 +317,64 @@ test("Follow-up queue & FIFO permission queue structural contracts stay intact",
   const evSrc = readFileSync(join(process.cwd(), "packages/ui/src/app/UseChatStreamEvents.ts"), "utf8");
   assert.ok(evSrc.includes("PermissionRequestPayload[]"), "pending permissions must be a FIFO queue per session");
   assert.ok(evSrc.includes("permission_resolved") && evSrc.includes("session_compacted"));
+});
+
+test("模型流的每一轮都必须收到本协议的结束事件", async () => {
+  const examples = [
+    {
+      protocol: "openai-compatible" as const,
+      partial: [{ choices: [{ delta: { content: "半句" }, finish_reason: null }] }],
+      terminal: { choices: [{ delta: {}, finish_reason: "stop" }] }, reason: "stop",
+    },
+    {
+      protocol: "anthropic" as const,
+      partial: [
+        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "半句" } },
+      ],
+      terminal: { type: "message_stop" }, reason: "end_turn",
+    },
+    {
+      protocol: "gemini" as const,
+      partial: [{ candidates: [{ content: { parts: [{ text: "半句" }] } }] }],
+      terminal: { candidates: [{ finishReason: "STOP" }] }, reason: "STOP",
+    },
+  ];
+  for (const { protocol, partial, terminal, reason } of examples) {
+    const run = (frames: unknown[]) => runApiTurn({
+      profile: profile(protocol), modelId: "m", thoughtLevel: null,
+      systemPrompt: "", messages: [{ role: "user", content: "核对" }],
+      fetchImpl: async () => new Response(frames.map((v) => `data: ${JSON.stringify(v)}\n\n`).join(""),
+        { headers: { "content-type": "text/event-stream" } }),
+    });
+    await assert.rejects(run(partial), /未收到完成事件/);
+    assert.equal((await run([...partial, terminal])).stopReason, reason);
+  }
+});
+
+test("truncated second tool round preserves reported usage and cannot execute the pending tool", async () => {
+  let requests = 0;
+  let executed = 0;
+  const usage: number[] = [];
+  await assert.rejects(runApiTurn({
+    profile: profile("openai-compatible"), modelId: "m", thoughtLevel: null,
+    systemPrompt: "", messages: [{ role: "user", content: "读取标题" }],
+    tools: [{ name: "read_title", description: "read", inputSchema: { type: "object" } }],
+    executeTool: async () => { executed++; return { outputText: "title" }; },
+    callbacks: { onUsage: (sample) => usage.push(sample.totalTokens ?? 0) },
+    fetchImpl: async () => {
+      requests++;
+      const frame = {
+        choices: [{
+          delta: { tool_calls: [{ id: "call-" + requests, index: 0, function: { name: "read_title", arguments: "{}" } }] },
+          finish_reason: requests === 1 ? "tool_calls" : null,
+        }],
+        usage: { total_tokens: requests * 5 },
+      };
+      return new Response(`data: ${JSON.stringify(frame)}\n\n`, { headers: { "content-type": "text/event-stream" } });
+    },
+  }), /未收到完成事件/);
+  assert.equal(requests, 2);
+  assert.equal(executed, 1);
+  assert.deepEqual(usage, [5, 10]);
 });

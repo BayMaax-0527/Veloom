@@ -28,6 +28,7 @@ import type {
   ProviderId,
   ProviderInfo,
 } from "../../../shared/src/Types.js";
+import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
 import { SettingsApiProfileForm } from "./SettingsApiProfileForm.js";
 import { SettingsCliAddDialog } from "./SettingsCliAddDialog.js";
 import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
@@ -54,6 +55,7 @@ export function SettingsModelsSection({
   const visibleAcpProviders = visibleProviders.filter((p) => p.kind !== "api");
   const hiddenAcpProviders = providers.filter((p) => p.kind !== "api" && p.hidden);
   const [defaultProviderCfg, setDefaultProviderCfg] = useState<ProviderConfigState | null>(null);
+  const defaultThoughtLevels = thoughtLevelsForModel(defaultProviderCfg, preferences.defaultModelId);
   const [loadingDefaultCfg, setLoadingDefaultCfg] = useState(false);
   const targetProviderId = preferences.defaultProviderId ?? visibleProviders.find((p) => p.ready)?.id ?? null;
   const [loomBgCfg, setLoomBgCfg] = useState<ProviderConfigState | null>(null);
@@ -338,7 +340,7 @@ export function SettingsModelsSection({
             </select>
           </div>
 
-          {(defaultProviderCfg?.thoughtLevels.length ?? 0) > 0 && (
+          {defaultThoughtLevels.length > 0 && (
             <div className="vl-settings-row">
               <div>
                 <div className="vl-setting-label">默认思考强度</div>
@@ -352,7 +354,7 @@ export function SettingsModelsSection({
                 }
               >
                 <option value="">使用引擎默认档位</option>
-                {(defaultProviderCfg?.thoughtLevels ?? []).map((lvl) => (
+                {defaultThoughtLevels.map((lvl) => (
                   <option key={lvl.value} value={lvl.value}>
                     {lvl.name}
                   </option>

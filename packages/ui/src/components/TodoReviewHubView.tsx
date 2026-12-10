@@ -329,7 +329,7 @@ export function TodoReviewHubView({
         onSelectCategory={onSelectCategory}
         onSelectAction={onSelectAction}
         onStartCreate={() => setCreatingTodo(true)}
-        onRefresh={() => void onRefresh()}
+        onRefresh={onRefresh}
         onRunFastCycle={onRunFastCycle}
         onOpenLoomPanorama={onOpenLoomPanorama}
         onCompleteTodo={async (item) => {

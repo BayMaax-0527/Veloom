@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
-import ExcelJS from "exceljs";
 import JSZip from "jszip";
+import { withPathWriteLock } from "../../../packages/shared/src/DirectoryWriteLock.js";
+import { elements, OfficeWorkbookPackage, type SheetPart } from "./OfficeWorkbookPackage.js";
+import { WorkbookStyles, WorksheetCells } from "./OfficeWorksheetCells.js";
+import { deleteRows, updateStructuralFormulas } from "./OfficeWorksheetStructure.js";
 
 export type XlsxCellScalar = string | number | boolean | null;
 
@@ -45,24 +48,9 @@ export interface XlsxInPlaceEditResult {
   summary: string;
 }
 
-const CELL_ADDR_RE = /^[A-Za-z]{1,3}[1-9]\d{0,6}$/;
-
 function sanitizeSheetName(raw: string): string {
   const cleaned = raw.replace(/[\\/?*[\]:]/g, " ").trim().slice(0, 31);
   return cleaned || "Sheet1";
-}
-
-function assignCellValue(cell: ExcelJS.Cell, value?: XlsxCellScalar, formula?: string): void {
-  if (typeof formula === "string" && formula.trim()) {
-    const cleanFormula = formula.trim().replace(/^=/, "");
-    cell.value = { formula: cleanFormula };
-    return;
-  }
-  if (typeof value === "string" && value.startsWith("=") && value.length > 1) {
-    cell.value = { formula: value.slice(1) };
-    return;
-  }
-  cell.value = value ?? null;
 }
 
 async function writeBufferAtomically(targetPath: string, data: Buffer): Promise<void> {
@@ -77,8 +65,7 @@ async function writeBufferAtomically(targetPath: string, data: Buffer): Promise<
 }
 
 /**
- * Edits an existing `.xlsx` workbook in place using ExcelJS while preserving
- * existing styles, fonts, column widths, merged cells, formulas, and untouched sheets.
+ * Edits existing worksheet parts while preserving the workbook package and its relationships.
  */
 export async function editXlsxInPlace(
   filePath: string,
@@ -91,121 +78,93 @@ export async function editXlsxInPlace(
     throw new Error("请至少提供一项 Excel 修改操作 (ops)");
   }
 
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.readFile(filePath);
+  return withPathWriteLock(await realpath(filePath), () => editXlsxLocked(filePath, ops));
+}
 
+async function editXlsxLocked(filePath: string, ops: XlsxEditOp[]): Promise<XlsxInPlaceEditResult> {
+  const workbook = await OfficeWorkbookPackage.load(await readFile(filePath));
+  const catalog = await workbook.xml(workbook.path);
+  const styles = new WorkbookStyles(workbook);
+  const sheets = new Map<SheetPart, WorksheetCells>();
+  const cellsOf = async (sheet: SheetPart) => {
+    let cells = sheets.get(sheet);
+    if (!cells) {
+      cells = new WorksheetCells(await workbook.xml(sheet.path));
+      sheets.set(sheet, cells);
+    }
+    return cells;
+  };
   const changedSheets = new Set<string>();
   const summaryParts: string[] = [];
-  let appliedOps = 0;
 
-  const requireSheet = (name: string): ExcelJS.Worksheet => {
-    const ws = workbook.getWorksheet(name);
-    if (!ws) {
-      const available = workbook.worksheets.map((s) => s.name).join("、") || "无";
-      throw new Error(`未找到工作表「${name}」（当前工作表：${available}）`);
+  const validateName = (name: string, current?: Element) => {
+    if (elements(catalog, "sheet").some((s) => s !== current && s.getAttribute("name")?.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`工作表「${name}」已存在`);
     }
-    return ws;
+    if (/^'|'$/.test(name) || name.toLowerCase() === "history") throw new Error(`无效的工作表名：${name}`);
   };
 
   for (const op of ops) {
     if (!op || typeof op !== "object") continue;
-
-    if (op.op === "set_cell") {
-      const ws = requireSheet(String(op.sheet ?? ""));
-      const addr = String(op.cell ?? "").trim().toUpperCase();
-      if (!CELL_ADDR_RE.test(addr)) {
-        throw new Error(`无效的单元格坐标：${op.cell}（示例：B5、AA12）`);
-      }
-      const cell = ws.getCell(addr);
-      assignCellValue(cell, op.value, op.formula);
-      changedSheets.add(ws.name);
-      appliedOps += 1;
-      summaryParts.push(`${ws.name}!${addr}`);
-      continue;
-    }
-
-    if (op.op === "append_rows") {
-      const ws = requireSheet(String(op.sheet ?? ""));
-      const rows = Array.isArray(op.rows) ? op.rows : [];
-      if (rows.length === 0) continue;
-      const templateRowIdx = ws.actualRowCount > 0 ? ws.actualRowCount : ws.rowCount;
-      const templateRow = templateRowIdx > 0 ? ws.getRow(templateRowIdx) : null;
-
-      for (const rowVals of rows) {
-        const nextRowIdx = ws.rowCount + 1;
-        const row = ws.getRow(nextRowIdx);
-        for (let c = 0; c < rowVals.length; c += 1) {
-          const cell = row.getCell(c + 1);
-          assignCellValue(cell, rowVals[c]);
-          // Inherit border & alignment from previous data row when present (preserving visual template)
-          const tplCell = templateRow?.getCell(c + 1);
-          if (tplCell) {
-            if (tplCell.border) cell.border = { ...tplCell.border };
-            if (tplCell.alignment) cell.alignment = { ...tplCell.alignment };
-            if (tplCell.numFmt) cell.numFmt = tplCell.numFmt;
-          }
-        }
-        row.commit();
-      }
-      changedSheets.add(ws.name);
-      appliedOps += 1;
-      summaryParts.push(`${ws.name} 追加 ${rows.length} 行`);
-      continue;
-    }
-
     if (op.op === "add_sheet") {
       const name = sanitizeSheetName(String(op.sheet ?? ""));
-      if (workbook.getWorksheet(name)) {
-        throw new Error(`工作表「${name}」已存在`);
+      validateName(name);
+      const sheet = await workbook.addSheet(name);
+      const cells = await cellsOf(sheet);
+      if (op.headers?.length) {
+        const row = cells.row(1);
+        const bold = await styles.bold();
+        row.setAttribute("s", bold);
+        row.setAttribute("customFormat", "1");
+        op.headers.forEach((title, i) => cells.setHeader(row, i + 1, title, bold));
       }
-      const ws = workbook.addWorksheet(name);
-      if (Array.isArray(op.headers) && op.headers.length > 0) {
-        const hdr = ws.addRow(op.headers);
-        hdr.font = { bold: true };
-      }
-      for (const rowVals of op.rows ?? []) {
-        const nextRowIdx = ws.rowCount + 1;
-        const row = ws.getRow(nextRowIdx);
-        rowVals.forEach((val, idx) => assignCellValue(row.getCell(idx + 1), val));
-        row.commit();
-      }
-      changedSheets.add(ws.name);
-      appliedOps += 1;
-      summaryParts.push(`新建工作表「${ws.name}」`);
+      await cells.addRows(op.rows ?? [], styles, false);
+      changedSheets.add(name);
+      summaryParts.push(`新建工作表「${name}」`);
       continue;
     }
 
-    if (op.op === "rename_sheet") {
-      const ws = requireSheet(String(op.sheet ?? ""));
-      const nextName = sanitizeSheetName(String(op.newName ?? ""));
-      if (!nextName) throw new Error("新工作表名不能为空");
-      if (nextName !== ws.name && workbook.getWorksheet(nextName)) {
-        throw new Error(`目标工作表名「${nextName}」已存在`);
+    const sheet = workbook.sheets.find((s) => s.name === op.sheet);
+    if (!sheet) throw new Error(`未找到工作表「${op.sheet}」（当前工作表：${workbook.sheets.map((s) => s.name).join("、") || "无"}）`);
+    if (op.op === "set_cell" || op.op === "append_rows") {
+      const cells = await cellsOf(sheet);
+      if (op.op === "set_cell") {
+        const addr = String(op.cell ?? "").trim().toUpperCase();
+        cells.setCell(addr, op.value, op.formula);
+        summaryParts.push(`${sheet.name}!${addr}`);
+      } else {
+        if (!Array.isArray(op.rows) || !op.rows.length) continue;
+        await cells.addRows(op.rows, styles, true);
+        summaryParts.push(`${sheet.name} 追加 ${op.rows.length} 行`);
       }
-      const oldName = ws.name;
-      ws.name = nextName;
-      changedSheets.add(nextName);
-      appliedOps += 1;
-      summaryParts.push(`重命名「${oldName}」→「${nextName}」`);
-      continue;
-    }
-
-    if (op.op === "delete_rows") {
-      const ws = requireSheet(String(op.sheet ?? ""));
+      cells.updateDimension();
+      workbook.changed(sheet.path);
+    } else if (op.op === "rename_sheet") {
+      const name = sanitizeSheetName(String(op.newName ?? ""));
+      validateName(name, sheet.entry);
+      summaryParts.push(`重命名「${sheet.name}」→「${name}」`);
+      if (sheet.name !== name) {
+        await updateStructuralFormulas(workbook, sheet, { newName: name });
+        await workbook.renameSheet(sheet, name);
+      }
+    } else if (op.op === "delete_rows") {
       const startRow = Math.floor(Number(op.startRow));
       const count = Math.max(1, Math.floor(Number(op.count ?? 1)));
-      if (!Number.isFinite(startRow) || startRow < 1) {
-        throw new Error("delete_rows 需要有效的 1-based startRow");
-      }
-      ws.spliceRows(startRow, count);
-      changedSheets.add(ws.name);
-      appliedOps += 1;
-      summaryParts.push(`${ws.name} 删除第 ${startRow} 行起共 ${count} 行`);
-    }
+      if (!Number.isSafeInteger(startRow) || startRow < 1) throw new Error("delete_rows 需要有效的 1-based startRow");
+      if (!Number.isSafeInteger(count)) throw new Error("delete_rows 需要有效的行数");
+      await updateStructuralFormulas(workbook, sheet, { startRow, count });
+      await deleteRows(workbook, sheet, { startRow, count });
+      sheets.delete(sheet);
+      summaryParts.push(`${sheet.name} 删除第 ${startRow} 行起共 ${count} 行`);
+    } else continue;
+    changedSheets.add(sheet.name);
   }
 
-  const outArrayBuf = await workbook.xlsx.writeBuffer();
-  await writeBufferAtomically(filePath, Buffer.from(outArrayBuf));
+  const appliedOps = summaryParts.length;
+  if (appliedOps) {
+    await workbook.invalidateCalculationChain();
+    await writeBufferAtomically(filePath, await workbook.buffer());
+  }
 
   return {
     ok: true,
@@ -286,7 +245,7 @@ export function replaceTextInWordXml(
   if (!find) return { xml, count: 0 };
   let totalCount = 0;
 
-  const nextXml = xml.replace(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g, (paraXml) => {
+  function replaceRunGroup(paraXml: string): string {
     if (!replaceAll && totalCount >= 1) return paraXml;
 
     interface WtNode {
@@ -299,7 +258,7 @@ export function replaceTextInWordXml(
     }
 
     const nodes: WtNode[] = [];
-    const wtRe = /(<w:t(?:\s[^>]*)?>)([\s\S]*?)<\/w:t>/g;
+    const wtRe = /(<w:t(?:\s[^>]*)?(?<!\/)>)([\s\S]*?)<\/w:t>/g;
     let m: RegExpExecArray | null;
     let cursor = 0;
 
@@ -361,13 +320,18 @@ export function replaceTextInWordXml(
     let lastPos = 0;
     for (let i = 0; i < nodes.length; i += 1) {
       out += paraXml.slice(lastPos, nodes[i].start);
-      out += formatWtElement(nodes[i].openTag, nodeTexts[i]);
+      out += nodeTexts[i] === nodes[i].text ? paraXml.slice(nodes[i].start, nodes[i].end)
+        : formatWtElement(nodes[i].openTag, nodeTexts[i]);
       lastPos = nodes[i].end;
     }
     out += paraXml.slice(lastPos);
     return out;
-  });
+  }
 
+  // These runs occupy a position in the visible document even without a w:t child.
+  const boundary = /(<w:(?:tab|ptab|br|cr|sym|drawing|pict|object|fldChar|instrText|footnoteReference|endnoteReference|noBreakHyphen|softHyphen)\b[^>]*>)/g;
+  const nextXml = xml.replace(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g, (paragraph) =>
+    paragraph.split(boundary).map((part, i) => i % 2 ? part : replaceRunGroup(part)).join(""));
   return { xml: nextXml, count: totalCount };
 }
 
@@ -401,6 +365,10 @@ export async function editDocxInPlace(
     throw new Error("请至少提供一项 Word 修改操作 (ops)");
   }
 
+  return withPathWriteLock(await realpath(filePath), () => editDocxLocked(filePath, ops));
+}
+
+async function editDocxLocked(filePath: string, ops: DocxEditOp[]): Promise<DocxInPlaceEditResult> {
   const rawBuf = await readFile(filePath);
   const zip = await JSZip.loadAsync(rawBuf);
   const docEntry = zip.file("word/document.xml");

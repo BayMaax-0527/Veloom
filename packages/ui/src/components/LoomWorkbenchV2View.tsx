@@ -486,10 +486,10 @@ export function LoomWorkbenchV2View({
   const handleMigrateLegacy = async () => {
     setMoreMenuOpen(false);
     try {
-      const picked = await window.veloom.files.pickExternalPaths();
-      if (!picked.length) return;
+      const picked = await window.veloom.settings.pickDirectory("选择要导入的旧脉络目录");
+      if (!picked) return;
       await withBusy(async () => {
-        const res = await window.veloom.loom2.migrateLegacy(GLOBAL_LOOM_ID, picked[0]);
+        const res = await window.veloom.loom2.migrateLegacy(GLOBAL_LOOM_ID, picked);
         const skipped = res.skippedCount ? `跳过 ${res.skippedCount} 篇。` : "";
         setNotice(`旧脉络目录迁移完成：导入 ${res.migratedCount} 篇文档。${skipped}${res.warnings.join(" ")}`);
       });

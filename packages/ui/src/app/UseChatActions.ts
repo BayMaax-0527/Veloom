@@ -94,7 +94,8 @@ export interface UseChatActionsParams {
   stickToBottomRef: React.MutableRefObject<boolean>;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
   setRequestedFilePath: React.Dispatch<React.SetStateAction<string | null>>;
-  setNavTab: (tab: AppNavTab) => void;
+  setNavTab: (tab: AppNavTab) => Promise<boolean>;
+  saveTodoBeforeLeaving: () => Promise<boolean>;
   recordVisit: () => void;
   openSpaceFile: (filePath: string, projectId?: string | null, location?: SearchLocation) => void;
   handleSelectLoomFile: (relPath: string) => Promise<void>;
@@ -175,6 +176,7 @@ export function useChatActions(params: UseChatActionsParams) {
     setShowRightPane,
     setRequestedFilePath,
     setNavTab,
+    saveTodoBeforeLeaving,
     recordVisit,
     openSpaceFile,
     handleSelectLoomFile,
@@ -261,16 +263,18 @@ export function useChatActions(params: UseChatActionsParams) {
   }, [activeSessionId, isStreaming, sessions, setDraftLoomRef, setErrorText, setSessions, setSessionToast]);
 
   async function handlePickProject() {
+    if (!(await saveTodoBeforeLeaving())) return;
     const proj = await window.veloom.projects.pickAndOpen();
     if (!proj) return;
     const list = await window.veloom.projects.list();
+    if (!(await setNavTab("chat"))) return;
     setProjects(list);
     setActiveProjectId(proj.id);
     setSearchQuery("");
-    setNavTab("chat");
   }
 
   async function handleRemoveProject(projectId: string) {
+    if (activeProjectId === projectId && !(await saveTodoBeforeLeaving())) return;
     await window.veloom.projects.remove(projectId);
     rightTabsByProject.current.delete(projectId);
     spacesByProject.current.delete(projectId);
@@ -287,6 +291,7 @@ export function useChatActions(params: UseChatActionsParams) {
     if (!projectId || creatingSession.current) return;
     creatingSession.current = true;
     try {
+      if (!(await setNavTab("chat"))) return;
       const preferredProvider =
         preferences.defaultProviderId && providers.some((p) => p.id === preferences.defaultProviderId && p.ready)
           ? preferences.defaultProviderId
@@ -301,7 +306,7 @@ export function useChatActions(params: UseChatActionsParams) {
       const defaultLoom = Boolean(preferences.defaultLoomReferenceEnabled);
       const created = await window.veloom.sessions.create(projectId, preferredProvider);
       if (displayedProjectId.current !== projectId) return;
-      const wasExisting = sessions.some((s) => s.id === created.id);
+      const wasExisting = (sessions ?? []).some((s) => s.id === created.id);
       let finalSession = created;
       if (!wasExisting && (preferredModel || preferredThought || preferredMode || defaultLoom)) {
         const updated = await window.veloom.sessions.updateConfig(created.id, {
@@ -317,7 +322,6 @@ export function useChatActions(params: UseChatActionsParams) {
       setMessageTarget(null);
       setSessions((prev) => [finalSession, ...prev.filter((s) => s.id !== finalSession.id)]);
       setActiveSessionId(finalSession.id);
-      setNavTab("chat");
     } finally {
       creatingSession.current = false;
     }
@@ -391,14 +395,9 @@ export function useChatActions(params: UseChatActionsParams) {
     }
   }
 
-  async function handleSend(
-    inline = false,
-    override?: { text: string; attachments: PromptAttachment[] }
-  ) {
-    const text = (override ? override.text : inline ? quickPrompt() : input).trim();
-    const sentAttachments = override
-      ? override.attachments
-      : inline
+  async function handleSend(inline = false) {
+    const text = (inline ? quickPrompt() : input).trim();
+    const sentAttachments = inline
       ? quickSources.reduce((list, source) => addReference(list, source.reference), quickAttachments)
       : attachments;
     const todoSource = inline ? quickSources.find((s) => s.kind === "todo" && s.actionId) : undefined;
@@ -756,9 +755,10 @@ export function useChatActions(params: UseChatActionsParams) {
       return;
     }
     if (res.savedPath && activeProject && res.savedPath.startsWith(activeProject.path.replace(/\/$/, "") + "/")) {
-      setNavTab("chat");
-      setShowRightPane(true);
-      setRequestedFilePath(res.savedPath);
+      if (await setNavTab("chat")) {
+        setShowRightPane(true);
+        setRequestedFilePath(res.savedPath);
+      }
       flashSessionToast("已将对话导出为 Word (.docx) 并归档到空间");
     } else if (res.savedPath) {
       flashSessionToast("已导出 Word (.docx) 文档");
@@ -784,6 +784,7 @@ export function useChatActions(params: UseChatActionsParams) {
   async function handleOpenSearchItem(item: GlobalSearchItem, query: string) {
     if (item.kind === "session" || item.kind === "message") {
       const targetSessionId = item.sessionId || item.targetId;
+      if (!(await setNavTab("chat"))) return;
       if (navTab === "chat" && targetSessionId !== activeSessionId) recordVisit();
       setSearchQuery("");
       setMessageTarget(
@@ -797,7 +798,6 @@ export function useChatActions(params: UseChatActionsParams) {
       } else {
         setActiveSessionId(targetSessionId);
       }
-      setNavTab("chat");
       return;
     }
     if (item.kind === "file" && item.path) {
@@ -805,25 +805,24 @@ export function useChatActions(params: UseChatActionsParams) {
       return;
     }
     if (item.kind === "todo") {
+      if (!(await setNavTab("todo"))) return;
       setTodoFilter("all");
       focusTodoAction(item.targetId);
-      setNavTab("todo");
       return;
     }
     if (item.kind === "quick_inbox") {
+      if (!(await setNavTab("loom"))) return;
       setInboxRequest({ date: item.targetId });
-      setNavTab("loom");
       return;
     }
     if (item.kind === "loom_note") {
+      if (!(await setNavTab("loom"))) return;
       if (item.id.startsWith("loom2:")) {
         setLoomSelectedDocId(item.targetId);
         setLoomHighlightedAnchorId(null);
         setLoomSubView("docs");
-        setNavTab("loom");
         return;
       }
-      setNavTab("loom");
       await handleSelectLoomFile(item.targetId);
     }
   }

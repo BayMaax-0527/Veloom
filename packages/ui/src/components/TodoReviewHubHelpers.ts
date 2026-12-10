@@ -175,6 +175,12 @@ export function extractUserTodoNotes(action: LoomActionItem): string {
   return (action.reasoningView.goal ?? "").trim();
 }
 
+export function resolveEditedTodoDueAt(original: LoomActionItem["dueAt"], date: string): string | null {
+  if (!date) return null;
+  if (original && original.slice(0, 10) === date) return original;
+  return `${date}T18:00:00`;
+}
+
 export function buildTodoQuickContext(action: LoomActionItem): {
   label: string;
   text: string;
