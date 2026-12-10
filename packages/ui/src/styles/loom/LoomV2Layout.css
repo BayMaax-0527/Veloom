@@ -308,6 +308,7 @@
 
 /* ── Main Workbench Containers ── */
 .lv2-page {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;

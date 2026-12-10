@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { AlertTriangle, ArrowUpRight, CalendarClock, FileText, History, Link2, Sparkles, X } from "lucide-react";
 import type { LoomActivityEntry, LoomActivityKind } from "../../../shared/src/Types.js";
 
@@ -38,6 +38,18 @@ export function LoomActivityDrawer({
   onClose,
   onOpenDoc,
 }: LoomActivityDrawerProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
@@ -56,7 +68,7 @@ export function LoomActivityDrawer({
           </div>
           <button
             type="button"
-            className="icon-btn-sm"
+            className="vl-settings-close"
             data-tooltip="关闭动态面板"
             aria-label="关闭动态面板"
             onClick={onClose}
