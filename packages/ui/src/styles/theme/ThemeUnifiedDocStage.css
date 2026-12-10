@@ -59,29 +59,32 @@
   background: var(--vl-bg);
 }
 
-.mde-preview {
+/* Unified Symmetric Scroll Stage Geometry (1:1 Left/Right Clearance Matching .chat-scroll) */
+.mde-preview,
+.vl-mdx-editor .mdxeditor-root-contenteditable,
+.word-scroll,
+.ppt-stage-scroll,
+.pdf-stage,
+.dp-image-stage,
+.dp-video-stage {
+  scrollbar-gutter: stable both-edges;
   background: var(--vl-doc-stage-bg);
-  padding: 20px 24px 40px;
+  padding: 20px calc(24px - var(--vl-scrollbar-width, 8px)) 36px;
 }
 
-.mde-preview > .vl-markdown {
-  max-width: 820px;
-  min-height: 100%;
-  margin: 0 auto;
-  padding: 32px 40px;
-  box-sizing: border-box;
-  background: var(--vl-doc-paper-bg);
-  border: 0.5px solid var(--vl-doc-paper-border);
-  border-radius: 14px;
-  box-shadow: var(--vl-doc-paper-shadow);
+.mde-root.compact .mde-preview,
+.mde-root.compact .vl-mdx-editor .mdxeditor-root-contenteditable,
+.office-wrap.compact .word-scroll,
+.office-wrap.compact .ppt-stage-scroll,
+.pdf-wrap.compact .pdf-stage,
+.right-pane .dp-image-stage,
+.right-pane .dp-video-stage {
+  padding: 12px calc(14px - var(--vl-scrollbar-width, 8px)) 24px;
 }
 
-.vl-mdx-editor .mdxeditor-root-contenteditable {
-  background: var(--vl-doc-stage-bg);
-  padding: 20px 24px 40px;
-}
-
+.mde-preview > .vl-markdown,
 .vl-mdx-editor .mdxeditor-contenteditable-wrapper {
+  width: 100%;
   max-width: 820px;
   min-height: 100%;
   margin: 0 auto;
@@ -94,13 +97,9 @@
 }
 
 /* Compact Right-Pane Paper Sizing (Zero Preview ↔ Edit Horizontal Jump) */
-.mde-root.compact .mde-preview,
-.mde-root.compact .vl-mdx-editor .mdxeditor-root-contenteditable {
-  padding: 12px 14px 28px;
-}
-
 .mde-root.compact .mde-preview > .vl-markdown,
 .mde-root.compact .vl-mdx-editor .mdxeditor-contenteditable-wrapper {
+  width: 100%;
   max-width: 820px;
   padding: 20px 22px;
   border-radius: 12px;
@@ -128,29 +127,22 @@
 }
 
 /* Word Structured Reading Paper (Aligned 1:1 with Markdown Paper) */
-.word-scroll {
-  background: var(--vl-doc-stage-bg);
-  padding: 20px 24px 36px;
-}
-
 .word-sheet {
+  width: 100%;
   max-width: 820px;
   margin: 0 auto;
   background: var(--vl-doc-paper-bg);
   border: 0.5px solid var(--vl-doc-paper-border);
   border-radius: 14px;
-  padding: 30px 36px;
+  padding: 32px 40px;
   box-shadow: var(--vl-doc-paper-shadow);
   gap: 6px;
 }
 
-.office-wrap.compact .word-scroll {
-  padding: 12px 14px 24px;
-}
-
 .word-sheet.compact {
+  width: 100%;
   max-width: 820px;
-  padding: 18px 20px;
+  padding: 20px 22px;
   border-radius: 12px;
 }
 
@@ -189,20 +181,11 @@
   background: var(--vl-modal-control);
 }
 
-.ppt-stage-scroll,
-.pdf-stage {
-  background: var(--vl-doc-stage-bg);
-  padding: 20px 24px 32px;
-}
-
-.office-wrap.compact .ppt-stage-scroll,
-.pdf-wrap.compact .pdf-stage {
-  padding: 12px 14px 24px;
-}
-
 .ppt-slide-card,
 .ppt-notes-card {
+  width: 100%;
   max-width: 820px;
+  margin: 0 auto;
   background: var(--vl-doc-paper-bg);
   border: 0.5px solid var(--vl-doc-paper-border);
   border-radius: 14px;
@@ -211,7 +194,7 @@
 
 .office-wrap.compact .ppt-slide-card {
   min-height: 180px;
-  padding: 14px 16px;
+  padding: 16px 18px;
   border-radius: 12px;
 }
 
@@ -220,7 +203,13 @@
   background: var(--vl-modal-group);
 }
 
+.pdf-stage {
+  justify-content: flex-start;
+}
+
 .pdf-canvas-box {
+  margin: 0 auto;
+  flex-shrink: 0;
   border-radius: 8px;
   border: 0.5px solid var(--vl-doc-paper-border);
   box-shadow: var(--vl-doc-paper-shadow);
@@ -242,12 +231,6 @@
 }
 
 /* Media Stage Unified Neutral Backdrop + Scrollable Zoom Fix */
-.dp-image-stage,
-.dp-video-stage {
-  background: var(--vl-doc-stage-bg);
-  padding: 20px;
-}
-
 .dp-image-stage {
   display: flex;
   justify-content: flex-start;

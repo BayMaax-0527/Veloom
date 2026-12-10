@@ -282,9 +282,9 @@ export function PdfPreview({
         currentPageRef.current = page;
 
         const baseViewport = page.getViewport({ scale: 1 });
-        const pad = compact ? 28 : 48;
+        const pad = compact ? 12 : 32;
         const containerWidth = stageRef.current?.clientWidth
-          ? Math.max(240, stageRef.current.clientWidth - pad)
+          ? Math.max(240, Math.min(820, stageRef.current.clientWidth - pad))
           : compact
             ? 300
             : 760;
