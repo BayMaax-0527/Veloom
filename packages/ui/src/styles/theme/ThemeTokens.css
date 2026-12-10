@@ -426,6 +426,7 @@ button, input, textarea, select {
 button {
   cursor: pointer;
   border: none;
+  padding: 0;
   background: transparent;
   -webkit-app-region: no-drag;
 }

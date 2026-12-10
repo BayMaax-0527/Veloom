@@ -261,6 +261,7 @@
   transform: translateY(-50%);
   width: 20px;
   height: 20px;
+  padding: 0;
   border-radius: 5px;
   display: grid;
   place-items: center;
@@ -290,6 +291,7 @@
 .rp-add-btn {
   width: 28px;
   height: 28px;
+  padding: 0;
   border-radius: 7px;
   display: grid;
   place-items: center;
@@ -498,6 +500,7 @@
   place-items: center;
   width: 20px;
   height: 20px;
+  padding: 0;
   border-radius: 50%;
   color: var(--vl-muted);
   flex: none;

@@ -785,6 +785,23 @@
   max-width: 320px;
 }
 
+.sched-ext-tag > button {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 4px;
+  color: var(--vl-muted);
+  flex-shrink: 0;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.sched-ext-tag > button:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
 .sched-task-prompt {
   font-size: 13px;
   color: var(--vl-ink);
