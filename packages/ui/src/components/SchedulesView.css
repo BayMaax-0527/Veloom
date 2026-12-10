@@ -14,7 +14,7 @@
 }
 
 .schedule-shell[data-panel] {
-  grid-template-columns: minmax(0, 1fr) clamp(380px, 45%, 490px);
+  grid-template-columns: minmax(0, 1fr) clamp(370px, 43%, 470px);
 }
 
 .schedule-list-pane,
@@ -359,24 +359,31 @@
   flex: none;
 }
 
-/* ── Responsive Toolbar Wrap (Prevents Capsule Clipping When Right Drawer Opens) ── */
+/* ── Single-Row Compact Toolbar (Compresses Search & Button Instead of Wrapping) ── */
+.schedule-toolbar[data-search-open="true"] .vl-capsule-search {
+  width: clamp(112px, 22cqi, 164px);
+}
+
 @container schedule-list (max-width: 740px) {
   .schedule-toolbar.vl-catalog-toolbar:has(.vl-capsule-seg) {
-    flex-wrap: wrap;
-    padding-inline: 16px;
-    row-gap: 8px;
+    flex-wrap: nowrap;
+    padding-inline: 14px;
+    gap: 6px;
   }
-  .schedule-toolbar.vl-catalog-toolbar:has(.vl-capsule-seg) .vl-catalog-start {
-    flex: 1 1 100%;
-    flex-wrap: wrap;
-  }
+  .schedule-toolbar.vl-catalog-toolbar:has(.vl-capsule-seg) .vl-catalog-start,
   .schedule-toolbar.vl-catalog-toolbar:has(.vl-capsule-seg) .vl-catalog-actions {
-    flex: 1 1 100%;
-    margin-inline-start: 0;
+    gap: 6px;
   }
-  .schedule-toolbar.vl-catalog-toolbar:has(.vl-capsule-seg) .vl-capsule-search {
-    flex: 1 1 140px;
-    width: auto;
+  .schedule-toolbar .vl-capsule-seg-btn {
+    padding: 0 9px;
+    font-size: 12.5px;
+  }
+  .schedule-toolbar .vl-capsule-search {
+    width: clamp(92px, 18cqi, 136px);
+    padding: 0 9px;
+  }
+  .schedule-toolbar .schedule-new {
+    padding: 0 11px;
   }
   .schedule-rows {
     padding-inline: 10px;
@@ -384,6 +391,22 @@
   .schedule-row-actions {
     gap: 0;
     padding-right: 4px;
+  }
+}
+
+@container schedule-list (max-width: 530px) {
+  .schedule-toolbar .vl-capsule-seg-btn {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .schedule-toolbar .schedule-new {
+    width: var(--vl-capsule-height, 36px);
+    min-width: var(--vl-capsule-height, 36px);
+    padding: 0;
+    justify-content: center;
+  }
+  .schedule-toolbar .schedule-new > span {
+    display: none;
   }
 }
 

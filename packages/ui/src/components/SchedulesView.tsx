@@ -56,8 +56,10 @@ function ScheduleWorkspace({
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [search, setSearch] = useState("");
+  const [searchExpanded, setSearchExpanded] = useState(false);
   const [filter, setFilter] = useState<StatusFilter>(activeView === "history" ? "all" : activeView);
   const [panel, setPanel] = useState<Panel | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const toast = useFloatingToast();
   const setFeedback = useCallback(
     (next: { error?: boolean; message: string } | null) => {
@@ -138,6 +140,7 @@ function ScheduleWorkspace({
   }
   function closePanel() {
     setPanel(null);
+    setSearchExpanded(false);
     onClearSelection?.();
     window.requestAnimationFrame(() => {
       if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
@@ -203,13 +206,20 @@ function ScheduleWorkspace({
   const openNew = (event: React.MouseEvent<HTMLButtonElement>) => openPanel({ kind: "new" }, event.currentTarget);
   const title = history ? "运行记录" : "定时任务";
   const hasPanel = panel?.kind === "new" || Boolean(activeTask || activeRun);
+  const compactSearch = hasPanel && !searchExpanded && !search.trim();
+  const searchLabel = history ? "搜索运行记录" : "搜索任务";
   return (
     <section className="space-page vl-management-page schedule-page" aria-label="定时任务工作区">
       <div className="schedule-shell" data-panel={hasPanel || undefined} onKeyDown={(event) => {
         if (hasPanel && event.key === "Escape" && !event.defaultPrevented && !(event.target instanceof HTMLSelectElement)) closePanel();
       }}>
         <div className="schedule-list-pane">
-          <div className="vl-catalog-toolbar schedule-toolbar" role="toolbar" aria-label={title}>
+          <div
+            className="vl-catalog-toolbar schedule-toolbar"
+            data-search-open={hasPanel && !compactSearch ? "true" : undefined}
+            role="toolbar"
+            aria-label={title}
+          >
             <div className="vl-catalog-start" ref={heading} tabIndex={-1}>
               {onSelectView ? (
                 <ViewFilterStrip
@@ -252,27 +262,57 @@ function ScheduleWorkspace({
               )}
             </div>
             <div className="vl-catalog-actions">
-              <div className="vl-capsule-search schedule-search">
-                <Search size={15} className="vl-capsule-search-icon" aria-hidden="true" />
-                <input
-                  type="search"
-                  aria-label={history ? "搜索运行记录" : "搜索任务"}
-                  placeholder={history ? "搜索运行记录" : "搜索任务"}
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                />
-                {search && (
-                  <button
-                    type="button"
-                    className="vl-capsule-search-clear"
-                    title="清空搜索"
-                    aria-label="清空搜索"
-                    onClick={() => setSearch("")}
-                  >
-                    <X size={13} />
-                  </button>
-                )}
-              </div>
+              {compactSearch ? (
+                <button
+                  type="button"
+                  className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon schedule-search-trigger"
+                  aria-label={searchLabel}
+                  title={searchLabel}
+                  onClick={() => {
+                    setSearchExpanded(true);
+                    window.requestAnimationFrame(() => searchInputRef.current?.focus());
+                  }}
+                >
+                  <Search size={15} />
+                </button>
+              ) : (
+                <div className="vl-capsule-search schedule-search">
+                  <Search size={15} className="vl-capsule-search-icon" aria-hidden="true" />
+                  <input
+                    ref={searchInputRef}
+                    type="search"
+                    aria-label={searchLabel}
+                    placeholder={searchLabel}
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    onBlur={() => {
+                      if (!search.trim()) setSearchExpanded(false);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        setSearch("");
+                        setSearchExpanded(false);
+                      }
+                    }}
+                  />
+                  {(search || (hasPanel && searchExpanded)) && (
+                    <button
+                      type="button"
+                      className="vl-capsule-search-clear"
+                      title={search ? "清空搜索" : "收起搜索"}
+                      aria-label={search ? "清空搜索" : "收起搜索"}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        setSearch("");
+                        setSearchExpanded(false);
+                      }}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
+              )}
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon schedule-refresh"
@@ -282,7 +322,13 @@ function ScheduleWorkspace({
               >
                 <RefreshCw size={15} />
               </button>
-              <button type="button" className="vl-capsule-pill vl-capsule-primary schedule-new" onClick={openNew}>
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-primary schedule-new"
+                aria-label="新建定时任务"
+                title="新建定时任务"
+                onClick={openNew}
+              >
                 <Plus size={15} />
                 <span>新建</span>
               </button>
