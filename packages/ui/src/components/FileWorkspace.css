@@ -141,7 +141,7 @@
 }
 
 .space-editor-page .space-canvas-host {
-  padding: 0 20px 14px;
+  padding: 0;
 }
 
 .space-editor-page .space-canvas-host.is-doc-editor {

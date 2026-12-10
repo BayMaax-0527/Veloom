@@ -10,8 +10,8 @@
   transition: opacity 140ms ease;
 }
 
-/* Hide edge launcher whenever a modal dialog/settings overlay or right editor drawer is active */
-body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backdrop, .schedule-detail)
+/* Hide edge launcher whenever a modal dialog/settings overlay or right editor/inspector drawer is active */
+body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backdrop, .schedule-detail, .lv2-activity-backdrop, .lv2-inspector)
   .vl-quick-chat:not([data-pinned]) {
   opacity: 0;
   visibility: hidden;

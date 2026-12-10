@@ -132,7 +132,11 @@ export function SpaceViewEditorStage({
     kind !== "spreadsheet" &&
     (isSvg || kind !== "media");
   const isMarkdownFile = editable && isMarkdownExt(openFile.ext);
-  const hasDocumentToolbar = kind === "mindmap" || editable || (kind === "office" && Boolean(officeData));
+  const hasDocumentToolbar =
+    kind === "mindmap" ||
+    editable ||
+    (kind === "office" && Boolean(officeData)) ||
+    (kind === "spreadsheet" && Boolean(spreadsheetData));
 
   async function saveText(content: string) {
     // A retired editor must not save its buffer against the revision the user chose to load.
@@ -421,11 +425,15 @@ export function SpaceViewEditorStage({
           <SpreadsheetPreview
             key={openFile.path}
             relativePath={openFile.relativePath}
+            fileName={openFile.name}
             data={spreadsheetData}
             target={location?.kind === "spreadsheet" ? location : undefined}
             filePath={openFile.path}
             projectRoot={project.path}
             askLabel="在此询问"
+            onBack={onReturnToDirectory}
+            fileActions={fileActions}
+            onAskHere={() => askAboutFile(onAskAiInChat)}
             onRangeSelected={(anchor) =>
               onRecordAnchor({ sheetRange: anchor?.range, selectedText: anchor?.previewText })
             }
@@ -453,6 +461,15 @@ export function SpaceViewEditorStage({
                 />
               </div>
             )}
+            <footer className="vl-viewer-statusbar">
+              <span className="vl-viewer-statusbar-left">
+                {openFile.ext.replace(/^\./, "").toUpperCase()}
+                {openFile.size > 0 ? ` · ${formatBytes(openFile.size)}` : ""}
+              </span>
+              <span className="vl-viewer-statusbar-right">
+                {isImageMediaExt(openFile.ext) ? `${Math.round(mediaZoom * 100)}% · ` : ""}只读预览
+              </span>
+            </footer>
           </div>
         ) : isMarkdownFile ? (
           <MarkdownEditor

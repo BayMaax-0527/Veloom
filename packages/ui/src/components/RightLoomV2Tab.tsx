@@ -1,10 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ArrowLeft,
-  Check,
   ChevronDown,
   ChevronUp,
-  Edit3,
   Layers,
   Maximize2,
   RefreshCw,
@@ -15,9 +12,8 @@ import type {
   LoomDocFullRecord,
   LoomDocRole,
 } from "../../../shared/src/Types.js";
-import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
-import { useFloatingToast } from "./FloatingToast.js";
+import { MarkdownEditor } from "./LazyDocumentEditors.js";
 import { MarkdownView } from "./MarkdownView.js";
 
 const ROLE_LABEL: Record<LoomDocRole, string> = {
@@ -45,6 +41,8 @@ interface RightLoomV2DocTabProps {
   onSaved?: () => Promise<void> | void;
   onOpenInLoomMain?: (docId: string) => void;
   onOpenCatalog?: () => void;
+  onOpenLocalFile?: (filePath: string) => void;
+  onOpenWebUrl?: (url: string) => void;
   onRegisterSendAction?: (fn: (() => Promise<boolean> | boolean) | null) => void;
   onSendDocPromptToChat?: (prompt: string) => void;
 }
@@ -59,27 +57,16 @@ export function RightLoomV2DocTab({
   onSaved,
   onOpenInLoomMain,
   onOpenCatalog,
+  onOpenLocalFile,
+  onOpenWebUrl,
   onRegisterSendAction,
   onSendDocPromptToChat,
 }: RightLoomV2DocTabProps) {
   const [doc, setDoc] = useState<LoomDocFullRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [titleBuf, setTitleBuf] = useState(fallbackTitle);
-  const [bodyBuf, setBodyBuf] = useState("");
   const [showAnchors, setShowAnchors] = useState(false);
-  const toast = useFloatingToast();
-  const titleRef = useRef(titleBuf);
-  const bodyRef = useRef(bodyBuf);
-  titleRef.current = titleBuf;
-  bodyRef.current = bodyBuf;
-
-  const dirty = Boolean(doc && (titleBuf !== doc.index.title || bodyBuf !== doc.body));
-
-  useEffect(() => {
-    onDirtyChange(dirty);
-  }, [dirty, onDirtyChange]);
+  const bodyRef = useRef("");
 
   const loadSeqRef = useRef(0);
   const loadDoc = useCallback(async () => {
@@ -94,8 +81,7 @@ export function RightLoomV2DocTab({
         setDoc(null);
       } else {
         setDoc(full);
-        setTitleBuf(full.index.title);
-        setBodyBuf(full.body);
+        bodyRef.current = full.body;
       }
     } catch (err) {
       if (loadSeqRef.current !== seq) return;
@@ -116,9 +102,9 @@ export function RightLoomV2DocTab({
     if (!onRegisterSendAction) return;
     if (active && doc && onSendDocPromptToChat) {
       onRegisterSendAction(() => {
-        const excerpt = bodyBuf.trim().slice(0, 2000);
+        const excerpt = (bodyRef.current || doc.body).trim().slice(0, 2000);
         onSendDocPromptToChat(
-          `参考空间脉络文档「${titleBuf || doc.index.title}」（${ROLE_LABEL[doc.index.role]}）：\n\n${excerpt}`
+          `参考空间脉络文档「${doc.index.title}」（${ROLE_LABEL[doc.index.role]}）：\n\n${excerpt}`
         );
         return true;
       });
@@ -128,175 +114,102 @@ export function RightLoomV2DocTab({
     return () => {
       if (active) onRegisterSendAction(null);
     };
-  }, [active, doc, titleBuf, bodyBuf, onRegisterSendAction, onSendDocPromptToChat]);
+  }, [active, doc, onRegisterSendAction, onSendDocPromptToChat]);
 
-  const persistLoomDoc = useCallback(async () => {
-    if (!doc) return;
-    const nextTitle = titleRef.current.trim() || doc.index.title;
-    const nextBody = bodyRef.current;
-    if (nextTitle === doc.index.title && nextBody === doc.body) return;
-    const res = await window.veloom.loom2.humanEditDoc(projectId, doc.index.docId, nextBody, nextTitle);
-    setDoc(res.doc);
-    await onSaved?.();
-  }, [doc, projectId, onSaved]);
-
-  const { saving, flushNow } = useDebouncedAutoSave({
-    dirty,
-    changeKey: `${titleBuf}\u0000${bodyBuf}`,
-    enabled: Boolean(doc && editing),
-    delayMs: 650,
-    scope: "workbench",
-    onSave: persistLoomDoc,
-    onError: (err) => {
-      toast.error(err instanceof Error ? err.message : String(err));
+  const handleSave = useCallback(
+    async (nextBody: string) => {
+      if (!doc) return;
+      const res = await window.veloom.loom2.humanEditDoc(projectId, doc.index.docId, nextBody, doc.index.title);
+      setDoc(res.doc);
+      bodyRef.current = res.doc.body;
+      await onSaved?.();
     },
-  });
+    [doc, projectId, onSaved]
+  );
 
-  const menuItems: ToolbarActionItem[] = [
-    ...(doc
-      ? [
-          {
-            id: "anchors",
-            label: showAnchors ? "收起摘要与锚点" : "摘要与段落锚点",
-            icon: showAnchors ? <ChevronUp size={14} /> : <ChevronDown size={14} />,
-            priority: 10,
-            active: showAnchors,
-            activeHint: "已展开摘要与锚点",
-            onSelect: () => setShowAnchors((v) => !v),
-          },
-        ]
-      : []),
-    ...(onOpenInLoomMain
-      ? [
-          {
-            id: "open-main",
-            label: "在「脉络」主视图打开",
-            icon: <Maximize2 size={14} />,
-            menuOnly: true,
-            onSelect: () => onOpenInLoomMain(docId),
-          },
-        ]
-      : []),
-    ...(onOpenCatalog
-      ? [
-          {
-            id: "open-catalog",
-            label: "返回内容索引",
-            icon: <Layers size={14} />,
-            menuOnly: true,
-            onSelect: onOpenCatalog,
-          },
-        ]
-      : []),
-    {
-      id: "reload",
-      label: "重新读取",
-      icon: <RefreshCw size={14} />,
-      menuOnly: true,
-      onSelect: () => void loadDoc(),
-    },
-  ];
-
-  const primaryBtn = doc ? (
-    editing ? (
-      <button
-        type="button"
-        className="vl-capsule-pill vl-capsule-neutral"
-        title="完成编辑并返回阅读（内容已自动保存）"
-        onClick={async () => {
-          if (await flushNow()) setEditing(false);
-        }}
-      >
-        <Check size={14} />
-        <span>{saving ? "保存中…" : "完成"}</span>
+  const fileActions = (
+    <>
+      {doc && (
+        <button type="button" className="vl-menu-item" role="menuitem" onClick={() => setShowAnchors((v) => !v)}>
+          {showAnchors ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          <span>{showAnchors ? "收起摘要与锚点" : "摘要与段落锚点"}</span>
+        </button>
+      )}
+      {onOpenInLoomMain && (
+        <button type="button" className="vl-menu-item" role="menuitem" onClick={() => onOpenInLoomMain(docId)}>
+          <Maximize2 size={14} />
+          <span>在「脉络」主视图打开</span>
+        </button>
+      )}
+      {onOpenCatalog && (
+        <button type="button" className="vl-menu-item" role="menuitem" onClick={onOpenCatalog}>
+          <Layers size={14} />
+          <span>返回内容索引</span>
+        </button>
+      )}
+      <button type="button" className="vl-menu-item" role="menuitem" onClick={() => void loadDoc()}>
+        <RefreshCw size={14} />
+        <span>重新读取</span>
       </button>
-    ) : (
-      <button
-        type="button"
-        className="vl-capsule-pill vl-capsule-primary"
-        onClick={() => setEditing(true)}
-      >
-        <Edit3 size={14} />
-        <span>编辑</span>
-      </button>
-    )
-  ) : null;
+    </>
+  );
 
-  return (
-    <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
-      <header className="editor-header" role="toolbar" aria-label="脉络文档操作">
-        <div className="editor-header-start">
-          {editing && (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title="返回阅读"
-              aria-label="返回阅读"
-              onClick={async () => {
-                if (await flushNow()) setEditing(false);
-              }}
-            >
-              <ArrowLeft size={15} />
-            </button>
-          )}
-          <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={titleBuf}>
-            <Sparkles size={13} />
-            <strong>{titleBuf}</strong>
-            {doc && <span className="vl-capsule-count">{ROLE_LABEL[doc.index.role]}</span>}
-          </span>
-        </div>
-        <div className="editor-header-actions">
-          <ResponsiveToolbarActions items={menuItems} primary={primaryBtn} menuLabel="更多脉络文档操作" />
-        </div>
-      </header>
-
-      <div className="dp-body vl-loom2-right-body">
-        {loading ? (
-          <div className="dp-placeholder">正在读取空间脉络文档…</div>
-        ) : error || !doc ? (
-          <div className="dp-placeholder">{error || "未找到文档"}</div>
-        ) : (
-          <div className="vl-loom2-right-scroll">
-            {showAnchors && (
-              <div className="vl-loom2-anchors-card">
-                {doc.semantics.semanticSummary && (
-                  <p className="vl-loom2-summary">{doc.semantics.semanticSummary}</p>
-                )}
-                {doc.semantics.sectionAnchors.length > 0 && (
-                  <div className="vl-loom2-anchor-list">
-                    {doc.semantics.sectionAnchors.map((a) => (
-                      <div key={a.anchorId} className="vl-loom2-anchor-item">
-                        <strong>{a.sectionHeading}</strong>
-                        {a.excerpt && <span>{a.excerpt}</span>}
-                      </div>
-                    ))}
-                  </div>
-                )}
+  const anchorsBanner =
+    doc && showAnchors ? (
+      <div className="vl-loom2-anchors-card">
+        {doc.semantics.semanticSummary && (
+          <p className="vl-loom2-summary">{doc.semantics.semanticSummary}</p>
+        )}
+        {doc.semantics.sectionAnchors.length > 0 && (
+          <div className="vl-loom2-anchor-list">
+            {doc.semantics.sectionAnchors.map((a) => (
+              <div key={a.anchorId} className="vl-loom2-anchor-item">
+                <strong>{a.sectionHeading}</strong>
+                {a.excerpt && <span>{a.excerpt}</span>}
               </div>
-            )}
-            {editing ? (
-              <div className="vl-loom2-edit-stack">
-                <input
-                  className="lv2-input"
-                  value={titleBuf}
-                  onChange={(e) => setTitleBuf(e.target.value)}
-                  placeholder="文档标题"
-                />
-                <textarea
-                  className="vl-loom2-textarea"
-                  value={bodyBuf}
-                  onChange={(e) => setBodyBuf(e.target.value)}
-                  spellCheck={false}
-                />
-              </div>
-            ) : (
-              <article className="vl-loom2-right-article">
-                <MarkdownView content={bodyBuf} projectRoot={projectRoot ?? undefined} />
-              </article>
-            )}
+            ))}
           </div>
         )}
       </div>
+    ) : null;
+
+  return (
+    <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
+      {loading ? (
+        <div className="dp-placeholder">正在读取空间脉络文档…</div>
+      ) : error || !doc ? (
+        <div className="dp-placeholder">{error || "未找到文档"}</div>
+      ) : (
+        <MarkdownEditor
+          key={`loom2-right:${doc.index.docId}`}
+          value={doc.body}
+          documentTitle={doc.index.title || fallbackTitle}
+          documentBadge={ROLE_LABEL[doc.index.role]}
+          documentFilePath={`loom2:${doc.index.docId}`}
+          projectRoot={projectRoot ?? undefined}
+          isMarkdown
+          compact
+          initialMode="preview"
+          autoSaveScope="workbench"
+          fileActions={fileActions}
+          headerBanner={anchorsBanner}
+          onSave={handleSave}
+          onContentChange={(draft) => {
+            bodyRef.current = draft;
+          }}
+          onDirtyChange={onDirtyChange}
+          onAskAiForSelection={
+            onSendDocPromptToChat
+              ? (selectedText) =>
+                  onSendDocPromptToChat(
+                    `针对脉络文档「${doc.index.title}」的选中段落：\n> ${selectedText.slice(0, 600)}\n\n请帮我补充或优化：`
+                  )
+              : undefined
+          }
+          onOpenLocalFile={onOpenLocalFile}
+          onOpenWebUrl={onOpenWebUrl}
+        />
+      )}
     </div>
   );
 }

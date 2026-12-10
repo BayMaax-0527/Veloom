@@ -337,11 +337,12 @@ export function ZoomPanel({
     <Panel position="top-right" className="mm-zoom-panel">
       <button
         type="button"
-        className="icon-btn-sm"
+        className="vl-capsule-view-btn"
         title="缩小"
+        aria-label="缩小"
         onClick={() => void flow.zoomOut({ duration: 120 })}
       >
-        <Minus size={12} />
+        <Minus size={13} />
       </button>
       <button
         type="button"
@@ -353,27 +354,30 @@ export function ZoomPanel({
       </button>
       <button
         type="button"
-        className="icon-btn-sm"
+        className="vl-capsule-view-btn"
         title="放大"
+        aria-label="放大"
         onClick={() => void flow.zoomIn({ duration: 120 })}
       >
-        <Plus size={12} />
+        <Plus size={13} />
       </button>
       <button
         type="button"
-        className="icon-btn-sm"
+        className="vl-capsule-view-btn"
         title="适应画布"
+        aria-label="适应画布"
         onClick={() => void flow.fitView({ padding: 0.2, minZoom: 0.2, maxZoom: 1.15, duration: 180 })}
       >
-        <Scan size={12} />
+        <Scan size={13} />
       </button>
       <button
         type="button"
-        className={`icon-btn-sm ${showMiniMap ? "active" : ""}`}
+        className={`vl-capsule-view-btn ${showMiniMap ? "active" : ""}`}
         title={showMiniMap ? "隐藏小地图" : "显示小地图"}
+        aria-label={showMiniMap ? "隐藏小地图" : "显示小地图"}
         onClick={onToggleMiniMap}
       >
-        <MapIcon size={12} />
+        <MapIcon size={13} />
       </button>
     </Panel>
   );

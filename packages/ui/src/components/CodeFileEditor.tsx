@@ -382,7 +382,15 @@ export function CodeFileEditor({
             label: viewKind === "preview" ? "查看源码" : "实时预览",
             icon: viewKind === "preview" ? <Code2 size={14} /> : <Eye size={14} />,
             priority: 5,
-            onSelect: () => setViewKind((v) => (v === "preview" ? "source" : "preview")),
+            onSelect: () => {
+              if (viewKind === "source") {
+                if (dirty) void handleSave();
+                setEditing(false);
+                setViewKind("preview");
+              } else {
+                setViewKind("source");
+              }
+            },
             control: (
               <div className="vl-capsule-view" role="group" aria-label="预览或源码">
                 <button
@@ -390,6 +398,7 @@ export function CodeFileEditor({
                   className="vl-capsule-tab"
                   aria-pressed={viewKind === "preview"}
                   onClick={() => {
+                    if (dirty) void handleSave();
                     setEditing(false);
                     setViewKind("preview");
                   }}
@@ -416,7 +425,15 @@ export function CodeFileEditor({
             label: viewKind === "tree" ? "查看源码" : "树形视图",
             icon: viewKind === "tree" ? <Code2 size={14} /> : <ListTree size={14} />,
             priority: 5,
-            onSelect: () => setViewKind((v) => (v === "tree" ? "source" : "tree")),
+            onSelect: () => {
+              if (viewKind === "source") {
+                if (dirty) void handleSave();
+                setEditing(false);
+                setViewKind("tree");
+              } else {
+                setViewKind("source");
+              }
+            },
             control: (
               <div className="vl-capsule-view" role="group" aria-label="树形或源码">
                 <button
@@ -424,6 +441,7 @@ export function CodeFileEditor({
                   className="vl-capsule-tab"
                   aria-pressed={viewKind === "tree"}
                   onClick={() => {
+                    if (dirty) void handleSave();
                     setEditing(false);
                     setViewKind("tree");
                   }}

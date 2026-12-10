@@ -219,12 +219,12 @@
   padding: 6px 12px;
   border-bottom: 0.5px solid var(--vl-border-l2);
   flex: none;
+  --vl-capsule-height: 28px;
 }
 
 .vl-json-search {
   flex: 1;
   min-width: 0;
-  --vl-capsule-height: 28px;
 }
 
 .vl-json-search input {

@@ -501,7 +501,7 @@ function MindMapInner({
             }}
             proOptions={{ hideAttribution: true }}
           >
-            <Background gap={18} size={1} color="var(--vl-border)" />
+            <Background gap={20} size={1} color="var(--vl-canvas-dot-color)" />
             <ZoomPanel showMiniMap={showMiniMap} onToggleMiniMap={() => setShowMiniMap((v) => !v)} />
             {showMiniMap && (
               <MiniMap
@@ -514,7 +514,7 @@ function MindMapInner({
                     ? "var(--vl-ink)"
                     : "var(--vl-border-strong)"
                 }
-                maskColor="var(--vl-hover)"
+                maskColor="var(--vl-minimap-mask)"
                 className="mm-minimap"
               />
             )}
@@ -644,7 +644,7 @@ function MindMapInner({
         </div>
       </CanvasApiContext.Provider>
 
-      <MindMapStatusBar doc={doc} notice={notice} />
+      <MindMapStatusBar doc={doc} notice={notice} editing={editing} dirty={dirty} saving={saving} />
 
       <input
         ref={imageInputRef}

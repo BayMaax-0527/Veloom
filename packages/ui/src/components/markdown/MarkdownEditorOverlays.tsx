@@ -278,6 +278,7 @@ export interface MarkdownStatusBarProps {
   readingMinutes: number;
   revisionActive: boolean;
   pendingRevisionCount: number;
+  readOnly?: boolean;
   dirty: boolean;
   saving?: boolean;
 }
@@ -289,9 +290,17 @@ export function MarkdownStatusBar({
   readingMinutes,
   revisionActive,
   pendingRevisionCount,
+  readOnly = false,
   dirty,
   saving = false,
 }: MarkdownStatusBarProps) {
+  const statusText = saving
+    ? "保存中…"
+    : dirty
+      ? "待自动保存…"
+      : readOnly
+        ? "只读预览"
+        : "已自动保存";
   return (
     <div className="mde-statusbar">
       <span>
@@ -300,7 +309,7 @@ export function MarkdownStatusBar({
       </span>
       <span>
         {revisionActive && pendingRevisionCount > 0 ? `${pendingRevisionCount} 处修订待审 · ` : ""}
-        {saving ? "保存中…" : dirty ? "待自动保存…" : "已自动保存"}
+        {statusText}
       </span>
     </div>
   );

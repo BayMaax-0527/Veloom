@@ -116,14 +116,14 @@
   padding: 0 !important;
   outline: none;
   color: var(--vl-ink);
-  font-size: 14.5px;
-  line-height: 1.78;
+  font-size: var(--vl-content-font-size, 14px);
+  line-height: 1.72;
   overflow-wrap: anywhere;
   caret-color: var(--vl-ink);
 }
 
 .mde-root.compact .vl-mdx-page {
-  font-size: 13.5px;
+  font-size: var(--vl-content-font-size, 14px);
 }
 
 .vl-mdx-page ul {
@@ -158,25 +158,25 @@
 }
 
 .vl-mdx-page h1 {
-  font-size: 1.65em;
-  font-weight: 700;
-  line-height: 1.35;
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.38;
   margin: 0.9em 0 0.45em;
   color: var(--vl-ink);
 }
 
 .vl-mdx-page h2 {
-  font-size: 1.35em;
-  font-weight: 650;
-  line-height: 1.38;
-  margin: 1.2em 0 0.45em;
+  font-size: 16.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 1.15em 0 0.45em;
   color: var(--vl-ink);
 }
 
 .vl-mdx-page h3 {
-  font-size: 1.14em;
-  font-weight: 620;
-  line-height: 1.4;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.42;
   margin: 1em 0 0.4em;
   color: var(--vl-ink);
 }
@@ -206,7 +206,11 @@
 }
 
 .vl-mdx-page a {
-  color: var(--vl-ink);
+  color: var(--vl-link);
+  text-decoration: none;
+}
+
+.vl-mdx-page a:hover {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -252,13 +256,16 @@
 }
 
 .vl-mdx-page table :is(th, td):not([data-tool-cell]) {
-  padding: 6px 10px;
-  border: 1px solid var(--vl-border-strong);
+  padding: 7px 10px;
+  border: 0;
+  border-bottom: 0.5px solid var(--vl-border-l2);
 }
 
 .vl-mdx-page table th:not([data-tool-cell]) {
-  background: var(--vl-subtle);
+  background: transparent;
+  border-bottom: 0.5px solid var(--vl-border-l3);
   font-weight: 600;
+  color: var(--vl-ink);
 }
 
 /* Dark theme contrast adaptations for rich Markdown text/highlight colors */

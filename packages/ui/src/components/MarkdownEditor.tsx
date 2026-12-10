@@ -787,6 +787,7 @@ function MarkdownEditorDocument({
         readingMinutes={readingMinutes}
         revisionActive={revisionActive}
         pendingRevisionCount={manualRevisions.length}
+        readOnly={mode === "preview"}
         dirty={dirty}
         saving={saving}
       />

@@ -70,7 +70,22 @@ function formatExcelCell(cell: ExcelJS.Cell): string {
   }
   if (typeof val === "object") {
     if ("result" in val && val.result !== undefined && val.result !== null) {
+      if (val.result instanceof Date) return val.result.toISOString().slice(0, 10);
+      if (typeof val.result === "object" && "error" in val.result && typeof val.result.error === "string") {
+        return val.result.error;
+      }
       return String(val.result);
+    }
+    if ("formula" in val && typeof val.formula === "string" && val.formula.trim()) {
+      const f = val.formula.trim();
+      return f.startsWith("=") ? f : `=${f}`;
+    }
+    if ("sharedFormula" in val && typeof val.sharedFormula === "string" && val.sharedFormula.trim()) {
+      const f = val.sharedFormula.trim();
+      return f.startsWith("=") ? f : `=${f}`;
+    }
+    if ("error" in val && typeof val.error === "string") {
+      return val.error;
     }
     if ("richText" in val && Array.isArray(val.richText)) {
       return val.richText.map((part) => part.text ?? "").join("");

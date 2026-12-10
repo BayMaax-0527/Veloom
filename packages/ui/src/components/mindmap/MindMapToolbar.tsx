@@ -5,6 +5,7 @@ import {
   ChevronDown,
   CornerDownRight,
   Download,
+  Edit3,
   GitFork,
   Group,
   Highlighter,
@@ -201,7 +202,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
       disabled={recoveryPending}
       onClick={onEnterEditMode}
     >
-      <Pencil size={14} />
+      <Edit3 size={14} />
       <span>编辑</span>
     </button>
   );

@@ -376,7 +376,10 @@ function DocumentPreviewFile({
         ? `${spreadsheetData.sheets[0].totalRows} × ${spreadsheetData.sheets[0].totalCols}`
         : null;
 
-  const hasOwnHeader = (isMap || isTextEditable || (isOffice && Boolean(officeData))) && !loading && !errorText;
+  const hasOwnHeader =
+    (isMap || isTextEditable || (isOffice && Boolean(officeData)) || (isSheet && Boolean(spreadsheetData))) &&
+    !loading &&
+    !errorText;
 
   return (
     <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
@@ -544,10 +547,13 @@ function DocumentPreviewFile({
         ) : isSheet && spreadsheetData ? (
           <SpreadsheetPreview
             relativePath={entry.relativePath}
+            fileName={entry.name}
             data={spreadsheetData}
             target={location?.kind === "spreadsheet" ? location : undefined}
             filePath={entry.path}
             projectRoot={projectRoot}
+            compact
+            fileActions={fileActions}
             onRangeSelected={handleSheetRange}
             onAskAiForRange={onAskAiForSelection}
           />
@@ -572,6 +578,10 @@ function DocumentPreviewFile({
                 style={{ transform: `scale(${imageZoom})`, transformOrigin: "center top" }}
               />
             </div>
+            <footer className="vl-viewer-statusbar">
+              <span className="vl-viewer-statusbar-left">{mediaMeta || "图片"}</span>
+              <span className="vl-viewer-statusbar-right">{Math.round(imageZoom * 100)}% · 只读预览</span>
+            </footer>
           </div>
         ) : isVideo ? (
           <div className="dp-image-view">
@@ -585,6 +595,10 @@ function DocumentPreviewFile({
                 preload="metadata"
               />
             </div>
+            <footer className="vl-viewer-statusbar">
+              <span className="vl-viewer-statusbar-left">{mediaMeta || "视频"}</span>
+              <span className="vl-viewer-statusbar-right">只读预览</span>
+            </footer>
           </div>
         ) : isMarkdownDoc ? (
           <MarkdownEditor

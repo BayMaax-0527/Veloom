@@ -86,6 +86,8 @@ test("XLSX generation preserves real Excel formulas and round-trips through Spre
     assert.equal(preview.sheets.length, 1);
     assert.equal(preview.sheets[0].name, "报价汇总");
     assert.equal(preview.sheets[0].rows[0]?.[0], "项目");
+    assert.equal(preview.sheets[0].rows[1]?.[3], "=B2-C2");
+    assert.equal(preview.sheets[0].rows[3]?.[1], "=SUM(B2:B3)");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

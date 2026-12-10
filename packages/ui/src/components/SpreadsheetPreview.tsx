@@ -1,15 +1,31 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search, Sparkles, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  ChevronLeft,
+  ChevronRight,
+  FileSpreadsheet,
+  Search,
+  Sparkles,
+  X,
+} from "lucide-react";
 import type { SpreadsheetPreviewData, SpreadsheetSearchLocation } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 
 interface Props {
   relativePath: string;
+  fileName?: string;
   data: SpreadsheetPreviewData;
   target?: SpreadsheetSearchLocation;
   filePath: string;
   projectRoot: string;
+  compact?: boolean;
   askLabel?: string;
+  onBack?: () => void;
+  fileActions?: React.ReactNode;
+  onAskHere?: () => void;
   onRangeSelected: (anchor: { range: string; previewText: string } | null) => void;
   onAskAiForRange: (promptText: string) => void;
 }
@@ -30,8 +46,11 @@ const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivit
 export function SpreadsheetPreview(props: Props) {
   const { data, target, filePath, projectRoot } = props;
   const sheet = data.sheets.find((item) => item.name === target?.sheet);
-  const needsWindow = Boolean(target && sheet &&
-    (target.row > sheet.rows.length || target.column > (sheet.rows[0]?.length ?? 0)));
+  const needsWindow = Boolean(
+    target &&
+      sheet &&
+      (target.row > sheet.rows.length || target.column > (sheet.rows[0]?.length ?? 0))
+  );
   const [manualWindow, setManualWindow] = useState<{
     source: SpreadsheetPreviewData;
     data: SpreadsheetPreviewData;
@@ -47,12 +66,19 @@ export function SpreadsheetPreview(props: Props) {
   useEffect(() => {
     if (!target || !needsWindow) return;
     let cancelled = false;
-    void window.veloom.files.readSpreadsheet(filePath, projectRoot, target).then((next) => {
-      if (!cancelled) setWindowResult({ source: data, target, data: next });
-    }, (error) => {
-      if (!cancelled) setWindowResult({ source: data, target, error: formatIpcError(error, "读取表格定位失败") });
-    });
-    return () => { cancelled = true; };
+    void window.veloom.files.readSpreadsheet(filePath, projectRoot, target).then(
+      (next) => {
+        if (!cancelled) setWindowResult({ source: data, target, data: next });
+      },
+      (error) => {
+        if (!cancelled) {
+          setWindowResult({ source: data, target, error: formatIpcError(error, "读取表格定位失败") });
+        }
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
   }, [target, data, needsWindow, filePath, projectRoot]);
 
   const handleLoadWindow = async (sheetName: string, centerRow: number, centerColumn: number) => {
@@ -82,7 +108,9 @@ export function SpreadsheetPreview(props: Props) {
         : data;
 
   if (needsWindow && manualWindow?.source !== data) {
-    if (windowResult?.source !== data || windowResult.target !== target) return <div className="sheet-empty">正在定位单元格…</div>;
+    if (windowResult?.source !== data || windowResult.target !== target) {
+      return <div className="sheet-empty">正在定位单元格…</div>;
+    }
     if (!windowResult.data) return <div className="sheet-empty">{windowResult.error}</div>;
   }
   return (
@@ -97,9 +125,14 @@ export function SpreadsheetPreview(props: Props) {
 
 function SpreadsheetGrid({
   relativePath,
+  fileName,
   data,
   target,
+  compact = false,
   askLabel = "询问 AI",
+  onBack,
+  fileActions,
+  onAskHere,
   onRangeSelected,
   onAskAiForRange,
   pagingBusy = false,
@@ -112,15 +145,20 @@ function SpreadsheetGrid({
   const [startCell, setStartCell] = useState<{ r: number; c: number } | null>(null);
   const [endCell, setEndCell] = useState<{ r: number; c: number } | null>(null);
   const [filterText, setFilterText] = useState("");
+  const [filterExpanded, setFilterExpanded] = useState(false);
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
+  const filterInputRef = useRef<HTMLInputElement>(null);
   const sheet = data.sheets[sheetIdx] ?? data.sheets[0];
   const rowOffset = sheet?.rowOffset ?? 0;
   const columnOffset = sheet?.columnOffset ?? 0;
   const grid = useRef<HTMLTableElement>(null);
   const notifyRange = useRef(onRangeSelected);
-  useEffect(() => { notifyRange.current = onRangeSelected; }, [onRangeSelected]);
+  useEffect(() => {
+    notifyRange.current = onRangeSelected;
+  }, [onRangeSelected]);
+
   useEffect(() => {
     if (!target) return;
     const index = data.sheets.findIndex((item) => item.name === target.sheet);
@@ -135,19 +173,24 @@ function SpreadsheetGrid({
     setSortCol(null);
     setStartCell({ r, c });
     setEndCell(null);
-    notifyRange.current({ range: target.sheet + "!" + colIndexToLetter(target.column - 1) + target.row, previewText: text });
+    notifyRange.current({
+      range: target.sheet + "!" + colIndexToLetter(target.column - 1) + target.row,
+      previewText: text,
+    });
     const frame = requestAnimationFrame(() => {
-      grid.current?.querySelector('[data-row="' + r + '"][data-col="' + c + '"]')?.scrollIntoView({ block: "center", inline: "nearest" });
+      grid.current
+        ?.querySelector('[data-row="' + r + '"][data-col="' + c + '"]')
+        ?.scrollIntoView({ block: "center", inline: "nearest" });
     });
     return () => cancelAnimationFrame(frame);
   }, [data, target]);
+
+  const hasHeader = Boolean(sheet && !sheet.rowOffset && sheet.rows.length >= 2);
 
   const displayedRows = useMemo(() => {
     if (!sheet) return [] as Array<{ origRow: number; cells: string[] }>;
     const q = filterText.trim().toLowerCase();
     const indexed = sheet.rows.map((cells, origRow) => ({ origRow, cells }));
-    // Keep row 0 as header row when sorting/filtering if there are >= 2 rows
-    const hasHeader = !sheet.rowOffset && indexed.length >= 2;
     const header = hasHeader ? indexed[0] : null;
     let body = hasHeader ? indexed.slice(1) : indexed;
 
@@ -163,7 +206,7 @@ function SpreadsheetGrid({
       });
     }
     return header ? [header, ...body] : body;
-  }, [sheet, filterText, sortCol, sortDir]);
+  }, [sheet, hasHeader, filterText, sortCol, sortDir]);
 
   const selection = useMemo(() => {
     if (!sheet || !startCell) return null;
@@ -207,6 +250,12 @@ function SpreadsheetGrid({
     }
   }
 
+  function clearSelection() {
+    setStartCell(null);
+    setEndCell(null);
+    onRangeSelected(null);
+  }
+
   function toggleColumnSort(colIdx: number) {
     if (sortCol !== colIdx) {
       setSortCol(colIdx);
@@ -219,14 +268,117 @@ function SpreadsheetGrid({
     }
   }
 
+  const displayName = fileName || relativePath.split(/[\\/]/).pop() || relativePath;
+  const showCollapsedFilter = compact && !filterExpanded && !filterText.trim();
+
   if (!sheet) {
     return <div className="sheet-empty">空表格文件</div>;
   }
 
   const colCount = sheet.rows[0]?.length ?? 0;
+  const matchedBodyRows = Math.max(0, displayedRows.length - (hasHeader ? 1 : 0));
+  const totalBodyRows = Math.max(0, sheet.totalRows - (hasHeader ? 1 : 0));
+
+  const toolbarItems: ToolbarActionItem[] = [
+    ...(onAskHere
+      ? [
+          {
+            id: "ask-here",
+            label: "在此询问",
+            icon: <Sparkles size={14} />,
+            display: "pill" as const,
+            priority: 10,
+            onSelect: onAskHere,
+          },
+        ]
+      : []),
+  ];
 
   return (
-    <div className="sheet-wrap">
+    <div className={`sheet-wrap${compact ? " compact" : ""}`}>
+      <header className="editor-header office-single-header" aria-label="表格工具栏">
+        <div className="editor-header-start">
+          {onBack && (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              title="返回文件列表"
+              aria-label="返回文件列表"
+              onClick={onBack}
+            >
+              <ArrowLeft size={15} />
+            </button>
+          )}
+          <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={relativePath}>
+            <FileSpreadsheet size={14} />
+            <strong>{displayName}</strong>
+            <span className="vl-capsule-count">
+              {sheet.totalRows} × {sheet.totalCols}
+            </span>
+          </span>
+        </div>
+
+        <div className="editor-header-actions">
+          {showCollapsedFilter ? (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              title="筛选表格行"
+              aria-label="筛选表格行"
+              onClick={() => {
+                setFilterExpanded(true);
+                window.requestAnimationFrame(() => filterInputRef.current?.focus());
+              }}
+            >
+              <Search size={14} />
+            </button>
+          ) : (
+            <div className="vl-capsule-search sheet-header-search">
+              <Search size={14} className="vl-capsule-search-icon" aria-hidden="true" />
+              <input
+                ref={filterInputRef}
+                type="search"
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+                placeholder="筛选行内容…"
+                aria-label="筛选表格行"
+                onBlur={() => {
+                  if (!filterText.trim()) setFilterExpanded(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setFilterText("");
+                    setFilterExpanded(false);
+                  }
+                }}
+              />
+              {(filterText || (compact && filterExpanded)) && (
+                <button
+                  type="button"
+                  className="vl-capsule-search-clear"
+                  title={filterText ? "清除筛选" : "收起筛选"}
+                  aria-label={filterText ? "清除筛选" : "收起筛选"}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setFilterText("");
+                    setFilterExpanded(false);
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+          )}
+
+          <ResponsiveToolbarActions
+            items={toolbarItems}
+            menuLabel="更多表格操作"
+            extraMenuChildren={fileActions}
+          />
+        </div>
+      </header>
+
       <div className="sheet-scroll">
         <table className="sheet-table" ref={grid}>
           <thead>
@@ -262,7 +414,8 @@ function SpreadsheetGrid({
                   return (
                     <td
                       key={c}
-                      data-row={origRow} data-col={c}
+                      data-row={origRow}
+                      data-col={c}
                       className={isSelected ? "sheet-cell selected" : "sheet-cell"}
                       onClick={(e) => handleCellClick(origRow, c, e.shiftKey)}
                       title={cell}
@@ -280,28 +433,34 @@ function SpreadsheetGrid({
       {selection && (
         <div className="selection-bar">
           <span className="sheet-sel-label">已选区域：{selection.range}</span>
-          <button
-            type="button"
-            className="btn-primary"
-            style={{ height: 26, fontSize: 12, padding: "0 10px" }}
-            onClick={() => {
-              onAskAiForRange(
-                `针对表格 \`${relativePath}\` 的选区 \`${selection.range}\`：\n\`\`\`\n${selection.previewText.slice(0, 600)}\n\`\`\`\n\n请帮我分析或修改该区域数据：`
-              );
-            }}
-          >
-            <Sparkles size={12} />
-            {askLabel}
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="btn-primary mm-tool-btn"
+              onClick={() => {
+                onAskAiForRange(
+                  `针对表格 \`${relativePath}\` 的选区 \`${selection.range}\`：\n\`\`\`\n${selection.previewText.slice(0, 600)}\n\`\`\`\n\n请帮我分析或修改该区域数据：`
+                );
+              }}
+            >
+              <Sparkles size={12} />
+              <span>{askLabel}</span>
+            </button>
+            <button type="button" className="icon-btn-sm" onClick={clearSelection} title="清除选区" aria-label="清除选区">
+              <X size={13} />
+            </button>
+          </div>
         </div>
       )}
 
       <footer className="sheet-footer">
-        {data.sheets.length > 1 && (
-          <div className="sheet-tabs">
+        {data.sheets.length > 1 ? (
+          <div className="sheet-tabs" role="tablist" aria-label="工作表切换">
             {data.sheets.map((s, idx) => (
               <button
                 type="button"
+                role="tab"
+                aria-selected={idx === sheetIdx}
                 key={s.name}
                 className={`sheet-tab ${idx === sheetIdx ? "active" : ""}`}
                 onClick={() => {
@@ -317,66 +476,60 @@ function SpreadsheetGrid({
               </button>
             ))}
           </div>
+        ) : (
+          <span className="vl-viewer-statusbar-left">
+            <FileSpreadsheet size={12} />
+            <span>{sheet.name}</span>
+          </span>
         )}
-        <div className="sheet-footer-filter">
-          <Search size={11} className="sheet-filter-ico" />
-          <input
-            type="text"
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-            placeholder="筛选行内容…"
-            aria-label="筛选表格行"
-          />
-          {filterText && (
-            <button type="button" className="sheet-filter-clear" onClick={() => setFilterText("")} title="清除筛选">
-              <X size={10} />
-            </button>
+
+        <div className="vl-viewer-statusbar-right">
+          <span className="sheet-footer-meta">
+            {filterText.trim()
+              ? `匹配 ${matchedBodyRows} / ${totalBodyRows} 行`
+              : `共 ${sheet.totalRows} 行 × ${sheet.totalCols} 列`}
+            {sheet.totalRows > sheet.rows.length
+              ? ` · 第 ${rowOffset + 1}–${rowOffset + sheet.rows.length} 行`
+              : ""}
+          </span>
+          {onLoadWindow && sheet.totalRows > sheet.rows.length && (
+            <div className="sheet-pager">
+              <button
+                type="button"
+                className="sheet-tab"
+                disabled={pagingBusy || rowOffset <= 0}
+                title="查看上一页行"
+                onClick={() => {
+                  const step = Math.max(1, sheet.rows.length);
+                  const targetStart = Math.max(0, rowOffset - step);
+                  const targetRow =
+                    targetStart === 0
+                      ? 1
+                      : Math.min(sheet.totalRows, Math.max(step + 1, targetStart + Math.ceil(step / 2)));
+                  onLoadWindow(sheet.name, targetRow, columnOffset + 1);
+                }}
+              >
+                <ChevronLeft size={11} />
+                上页
+              </button>
+              <button
+                type="button"
+                className="sheet-tab"
+                disabled={pagingBusy || rowOffset + sheet.rows.length >= sheet.totalRows}
+                title="查看下一页行"
+                onClick={() => {
+                  const step = Math.max(1, sheet.rows.length);
+                  const targetStart = Math.min(Math.max(0, sheet.totalRows - step), rowOffset + step);
+                  const targetRow = Math.min(sheet.totalRows, Math.max(step + 1, targetStart + Math.ceil(step / 2)));
+                  onLoadWindow(sheet.name, targetRow, columnOffset + 1);
+                }}
+              >
+                下页
+                <ChevronRight size={11} />
+              </button>
+            </div>
           )}
         </div>
-        <span className="sheet-footer-meta">
-          {filterText.trim()
-            ? `匹配 ${Math.max(0, displayedRows.length - (sheet.rows.length >= 2 ? 1 : 0))} / ${sheet.totalRows} 行`
-            : `共 ${sheet.totalRows} 行 × ${sheet.totalCols} 列`}
-          {sheet.totalRows > sheet.rows.length || sheet.totalCols > colCount
-            ? '（第 ' + (rowOffset + 1) + '–' + (rowOffset + sheet.rows.length) + ' 行，' + colIndexToLetter(columnOffset) + '–' + colIndexToLetter(columnOffset + colCount - 1) + ' 列）' : ""}
-        </span>
-        {onLoadWindow && sheet.totalRows > sheet.rows.length && (
-          <div className="sheet-pager" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-            <button
-              type="button"
-              className="sheet-tab"
-              disabled={pagingBusy || rowOffset <= 0}
-              title="查看上一页行"
-              onClick={() => {
-                const step = Math.max(1, sheet.rows.length);
-                const targetStart = Math.max(0, rowOffset - step);
-                const targetRow =
-                  targetStart === 0
-                    ? 1
-                    : Math.min(sheet.totalRows, Math.max(step + 1, targetStart + Math.ceil(step / 2)));
-                onLoadWindow(sheet.name, targetRow, columnOffset + 1);
-              }}
-            >
-              <ChevronLeft size={12} />
-              上页
-            </button>
-            <button
-              type="button"
-              className="sheet-tab"
-              disabled={pagingBusy || rowOffset + sheet.rows.length >= sheet.totalRows}
-              title="查看下一页行"
-              onClick={() => {
-                const step = Math.max(1, sheet.rows.length);
-                const targetStart = Math.min(Math.max(0, sheet.totalRows - step), rowOffset + step);
-                const targetRow = Math.min(sheet.totalRows, Math.max(step + 1, targetStart + Math.ceil(step / 2)));
-                onLoadWindow(sheet.name, targetRow, columnOffset + 1);
-              }}
-            >
-              下页
-              <ChevronRight size={12} />
-            </button>
-          </div>
-        )}
       </footer>
     </div>
   );

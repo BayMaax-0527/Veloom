@@ -1,12 +1,13 @@
 import React from "react";
-import type {
-  CanvasDraftRecord,
-  FileEntry,
-  LoomActionItem,
-  LoomDocSummaryCard,
-  LoomOverview,
-  PromptAttachment,
-  SearchLocation,
+import {
+  GLOBAL_LOOM_ID,
+  type CanvasDraftRecord,
+  type FileEntry,
+  type LoomActionItem,
+  type LoomDocSummaryCard,
+  type LoomOverview,
+  type PromptAttachment,
+  type SearchLocation,
 } from "../../../shared/src/Types.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
@@ -283,11 +284,11 @@ export function RightWorkbenchTabBody({
           );
         }
 
-        if (tab.kind === "loom2_doc" && projectId) {
+        if (tab.kind === "loom2_doc") {
           return (
             <RightLoomV2DocTab
               key={tab.id}
-              projectId={projectId}
+              projectId={projectId ?? GLOBAL_LOOM_ID}
               projectRoot={projectRoot}
               docId={tab.docId}
               fallbackTitle={tab.title}
@@ -296,6 +297,12 @@ export function RightWorkbenchTabBody({
               onSaved={onRefreshLoom2}
               onOpenInLoomMain={onOpenLoom2DocInMain}
               onOpenCatalog={() => onOpenCatalog()}
+              onOpenLocalFile={(filePath) => {
+                if (projectRoot) {
+                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false);
+                }
+              }}
+              onOpenWebUrl={(url) => onOpenBrowser(url)}
               onRegisterSendAction={isTabActive ? onRegisterActiveTabSendAction : undefined}
               onSendDocPromptToChat={onAskAiForSelection}
             />

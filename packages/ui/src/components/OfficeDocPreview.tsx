@@ -333,6 +333,14 @@ export function OfficeDocPreview({
             </div>
           </div>
         )}
+
+        <footer className="vl-viewer-statusbar">
+          <span className="vl-viewer-statusbar-left">
+            <FileText size={12} />
+            <span>Word 文档 · {blocks.length} 个内容块</span>
+          </span>
+          <span className="vl-viewer-statusbar-right">只读预览</span>
+        </footer>
       </div>
     );
   }
@@ -462,10 +470,30 @@ export function OfficeDocPreview({
               ...(hasPdfLayer
                 ? [
                     {
-                      id: "ppt-pdf-mode",
+                      id: "ppt-view-mode",
                       label: "切换版式预览 (PDF)",
                       icon: <Layers size={14} />,
-                      menuOnly: true,
+                      priority: 15,
+                      control: (
+                        <div className="vl-capsule-view" role="group" aria-label="演示文稿预览模式">
+                          <button
+                            type="button"
+                            className="vl-capsule-view-btn"
+                            title="按原版式渲染 (PDF)"
+                            onClick={() => setViewMode("pdf")}
+                          >
+                            版式
+                          </button>
+                          <button
+                            type="button"
+                            className="vl-capsule-view-btn active"
+                            title="按页面结构阅读与锚定"
+                            onClick={() => setViewMode("structured")}
+                          >
+                            结构
+                          </button>
+                        </div>
+                      ),
                       onSelect: () => setViewMode("pdf"),
                     },
                   ]
@@ -618,6 +646,16 @@ export function OfficeDocPreview({
           </div>
         </div>
       )}
+
+      <footer className="vl-viewer-statusbar">
+        <span className="vl-viewer-statusbar-left">
+          <Presentation size={12} />
+          <span>
+            演示文稿 · 第 {currentSlide ? currentSlide.slideNumber : 0} / {slides.length} 页
+          </span>
+        </span>
+        <span className="vl-viewer-statusbar-right">只读预览</span>
+      </footer>
     </div>
   );
 }

@@ -329,8 +329,8 @@
 .rp-send-ai {
   position: absolute;
   left: 0;
-  bottom: 76px;
-  z-index: 25;
+  bottom: 42px;
+  z-index: 15;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -340,19 +340,19 @@
 .rp-send-ai-btn {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: 0;
   border-radius: 50%;
   corner-shape: round;
   background: var(--vl-accent-blue);
   color: #ffffff;
-  opacity: 0.62;
+  opacity: 0.5;
   box-shadow: var(--vl-elevation-prominent);
   cursor: pointer;
   pointer-events: auto;
-  transform: translateX(-8px);
+  transform: translateX(-14px);
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1) 480ms, opacity 120ms ease, background 120ms ease;
 }
 

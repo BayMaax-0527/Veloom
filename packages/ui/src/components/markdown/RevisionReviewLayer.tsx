@@ -374,7 +374,7 @@ export function RevisionReviewLayer({
       host.querySelector<HTMLElement>(".mde-preview");
     const page =
       host.querySelector<HTMLElement>(".vl-mdx-page") ??
-      host.querySelector<HTMLElement>(".mde-preview .md-view");
+      host.querySelector<HTMLElement>(".mde-preview .vl-markdown");
     if (!scroller || !page) {
       setMarks([]);
       globalThis.CSS?.highlights?.delete("veloom-revision");
@@ -461,7 +461,7 @@ export function RevisionReviewLayer({
     const onTextClick = (e: MouseEvent) => {
       if (e.defaultPrevented || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as Element | null;
-      if (!target?.closest(".vl-mdx-page, .mde-preview .md-view") || target.closest("a, button, input")) return;
+      if (!target?.closest(".vl-mdx-page, .mde-preview .vl-markdown") || target.closest("a, button, input")) return;
       if (!document.getSelection()?.isCollapsed) return;
       const allDrawn = [...drawnAiRanges.entries(), ...drawnManualRanges.entries()];
       for (const [key, ranges] of allDrawn) {

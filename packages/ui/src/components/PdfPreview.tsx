@@ -169,7 +169,8 @@ export function PdfPreview({
   const [numPages, setNumPages] = useState(0);
   const [pageNumber, setPageNumber] = useState(1);
   const [pageInput, setPageInput] = useState("1");
-  const [zoom, setZoom] = useState(compact ? 0.9 : 1.15);
+  const [zoom, setZoom] = useState(compact ? 0.95 : 1.0);
+  const [stageWidth, setStageWidth] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -251,6 +252,26 @@ export function PdfPreview({
   }, [pdfDoc, location]);
 
   useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let raf = 0;
+    const ro = new ResizeObserver((entries) => {
+      const nextWidth = Math.round((entries[0]?.contentRect.width ?? el.clientWidth) / 16) * 16;
+      if (!raf) {
+        raf = window.requestAnimationFrame(() => {
+          raf = 0;
+          setStageWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+        });
+      }
+    });
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      if (raf) window.cancelAnimationFrame(raf);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!pdfDoc) return;
     let cancelled = false;
 
@@ -261,8 +282,9 @@ export function PdfPreview({
         currentPageRef.current = page;
 
         const baseViewport = page.getViewport({ scale: 1 });
+        const pad = compact ? 28 : 48;
         const containerWidth = stageRef.current?.clientWidth
-          ? Math.max(240, stageRef.current.clientWidth - 28)
+          ? Math.max(240, stageRef.current.clientWidth - pad)
           : compact
             ? 300
             : 760;
@@ -312,7 +334,7 @@ export function PdfPreview({
         }
       }
     };
-  }, [pdfDoc, pageNumber, zoom, compact]);
+  }, [pdfDoc, pageNumber, zoom, compact, stageWidth]);
 
   // Run full-document PDF search whenever searchQuery changes
   useEffect(() => {
@@ -823,6 +845,16 @@ export function PdfPreview({
           onClear={clearAnchor}
         />
       )}
+
+      <footer className="vl-viewer-statusbar">
+        <span className="vl-viewer-statusbar-left">
+          <FileText size={12} />
+          <span>
+            PDF · 第 {pageNumber} / {numPages || "—"} 页 · {Math.round(zoom * 100)}%
+          </span>
+        </span>
+        <span className="vl-viewer-statusbar-right">只读预览</span>
+      </footer>
     </div>
   );
 }

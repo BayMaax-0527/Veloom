@@ -86,6 +86,7 @@ export function LoomStarMapCanvas({
   const [showComets, setShowComets] = useState(true);
   const [hiddenGroups, setHiddenGroups] = useState<Set<LoomStarMapGroup>>(() => new Set());
   const [legendOpen, setLegendOpen] = useState(false);
+  const [zoomPct, setZoomPct] = useState(100);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
@@ -167,6 +168,7 @@ export function LoomStarMapCanvas({
 
   useEffect(() => {
     seedPositions(visibleGraph.nodes, mode);
+    setZoomPct(Math.round(simRef.current.zoom * 100));
     if (selectedNodeId && !visibleGraph.nodes.some((n) => n.id === selectedNodeId)) {
       setSelectedNodeId(null);
     }
@@ -276,6 +278,7 @@ export function LoomStarMapCanvas({
     const sim = simRef.current;
     const factor = e.deltaY < 0 ? 1.09 : 0.92;
     sim.zoom = Math.max(0.38, Math.min(2.4, sim.zoom * factor));
+    setZoomPct(Math.round(sim.zoom * 100));
   };
 
   useEffect(() => {
@@ -319,6 +322,7 @@ export function LoomStarMapCanvas({
   const zoomBy = (factor: number) => {
     const sim = simRef.current;
     sim.zoom = Math.max(0.38, Math.min(2.4, sim.zoom * factor));
+    setZoomPct(Math.round(sim.zoom * 100));
   };
 
   const resetView = () => {
@@ -327,6 +331,7 @@ export function LoomStarMapCanvas({
     sim.panY = 0;
     sim.zoom = mode === "focus" ? (showComets ? 0.82 : 0.96) : 1.0;
     sim.alpha = 0.7;
+    setZoomPct(Math.round(sim.zoom * 100));
   };
 
   const groupCounts = useMemo(() => {
@@ -531,7 +536,7 @@ export function LoomStarMapCanvas({
               </button>
             </div>
 
-            <div className="lv2-starmap-hud-bottom-right" aria-label="星图画布控制">
+            <div className="lv2-starmap-hud-top-right" aria-label="星图画布控制">
               <div className="lv2-starmap-pill">
                 <button
                   type="button"
@@ -552,11 +557,20 @@ export function LoomStarMapCanvas({
                 <button type="button" className="vl-capsule-view-btn" title="缩小" aria-label="缩小星图" onClick={() => zoomBy(0.85)}>
                   <Minus size={13} />
                 </button>
-                <button type="button" className="vl-capsule-view-btn" title="重置视图" aria-label="重置视图" onClick={resetView}>
-                  <RotateCcw size={13} />
+                <button
+                  type="button"
+                  className="lv2-starmap-zoom-pct"
+                  title="重置视图与缩放"
+                  aria-label="重置视图与缩放"
+                  onClick={resetView}
+                >
+                  {zoomPct}%
                 </button>
                 <button type="button" className="vl-capsule-view-btn" title="放大" aria-label="放大星图" onClick={() => zoomBy(1.18)}>
                   <Plus size={13} />
+                </button>
+                <button type="button" className="vl-capsule-view-btn" title="适应画布" aria-label="重置视图" onClick={resetView}>
+                  <RotateCcw size={13} />
                 </button>
                 <button
                   type="button"

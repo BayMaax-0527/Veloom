@@ -322,7 +322,7 @@ export function RichMarkdownTopToolbar({
                   size={13}
                   style={
                     activeHighlight
-                      ? { backgroundColor: activeHighlight.value, borderRadius: 2, padding: 1 }
+                      ? { backgroundColor: activeHighlight.value, color: "#292324", borderRadius: 3, padding: 1 }
                       : undefined
                   }
                 />
