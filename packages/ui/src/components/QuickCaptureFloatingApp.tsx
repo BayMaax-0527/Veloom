@@ -15,7 +15,7 @@ import type {
   QuickInboxWindowContext,
 } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
-import { SpeechInlineOverlays, SpeechMicButton } from "./SpeechVoiceBar.js";
+import { SpeechInlineOverlays, SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
 import { useSpeechRecorder } from "./UseSpeechRecorder.js";
 
 interface StagedFile {
@@ -294,6 +294,7 @@ export function QuickCaptureFloatingApp() {
     }
   }
 
+  const isSpeechCapsuleActive = speech.phase === "recording" || speech.phase === "finalizing";
   const canSubmit = Boolean((text.trim() || images.length > 0 || files.length > 0) && !submitting && !speech.active);
 
   return (
@@ -467,8 +468,14 @@ export function QuickCaptureFloatingApp() {
               <Paperclip size={13} />
               <span>添加文件</span>
             </button>
-            <SpeechMicButton speech={speech} withLabel disabled={submitting} />
-            <span className="vl-float-hint">按天存至本机 · 归入「{domainScope === "personal" ? "个人" : "工作"}」</span>
+            {isSpeechCapsuleActive ? (
+              <SpeechVoiceCapsule speech={speech} size="panel" />
+            ) : (
+              <>
+                <SpeechMicButton speech={speech} withLabel disabled={submitting} />
+                <span className="vl-float-hint">按天存至本机 · 归入「{domainScope === "personal" ? "个人" : "工作"}」</span>
+              </>
+            )}
           </div>
 
           <button

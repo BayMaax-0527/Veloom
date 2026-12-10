@@ -7,9 +7,37 @@ import type {
 
 export type SpeechRecorderPhase = "idle" | "starting" | "recording" | "finalizing";
 
-export const SPEECH_WAVE_BAR_COUNT = 16;
+export const SPEECH_WAVE_BAR_COUNT = 15;
+export const SPEECH_SILENCE_AUTO_STOP_MS = 5000;
+export const SPEECH_SILENCE_RMS_THRESHOLD = 0.015;
+export const SPEECH_MIC_FILL_NOISE_FLOOR = 0.01;
 const TARGET_SAMPLE_RATE = 16000;
 const CHUNK_SAMPLES = 4000; // 250ms @ 16kHz
+
+export function computeSpeechRms(samples: ArrayLike<number>): number {
+  if (samples.length === 0) return 0;
+  let sumSq = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    const sample = samples[i] ?? 0;
+    sumSq += sample * sample;
+  }
+  return Math.sqrt(sumSq / samples.length);
+}
+
+export function computeMicFillRatio(rms: number): number {
+  if (!Number.isFinite(rms) || rms <= SPEECH_MIC_FILL_NOISE_FLOOR) return 0;
+  const normalized = (rms - SPEECH_MIC_FILL_NOISE_FLOOR) / 0.14;
+  return Math.max(0, Math.min(1, Math.pow(normalized, 0.72)));
+}
+
+export function shouldAutoStopForSilence(
+  lastVoiceActivityAt: number,
+  now: number,
+  silenceTimeoutMs = SPEECH_SILENCE_AUTO_STOP_MS
+): boolean {
+  if (silenceTimeoutMs <= 0 || lastVoiceActivityAt <= 0) return false;
+  return now - lastVoiceActivityAt >= silenceTimeoutMs;
+}
 
 function downsampleToInt16(input: Float32Array, inputRate: number): Int16Array {
   if (input.length === 0) return new Int16Array(0);
@@ -103,6 +131,7 @@ export interface SpeechRecorderController {
   needsInstallPrompt: boolean;
   installing: boolean;
   barRefs: React.MutableRefObject<Array<SVGRectElement | null>>;
+  micFillRef: React.MutableRefObject<SVGRectElement | null>;
   clearError: () => void;
   dismissInstallPrompt: () => void;
   refreshStatus: () => Promise<SpeechRuntimeStatus | null>;
@@ -148,6 +177,9 @@ export function useSpeechRecorder({
   const segmentsRef = useRef<string[]>([]);
   const partialRef = useRef("");
   const barRefs = useRef<Array<SVGRectElement | null>>(Array(SPEECH_WAVE_BAR_COUNT).fill(null));
+  const micFillRef = useRef<SVGRectElement | null>(null);
+  const lastVoiceActivityAtRef = useRef<number>(0);
+  const stopRef = useRef<() => Promise<void>>(async () => {});
 
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -275,10 +307,12 @@ export function useSpeechRecorder({
     const offEvent = window.veloom.speech.onSessionEvent((evt: SpeechSessionEvent) => {
       if (!sessionIdRef.current || evt.sessionId !== sessionIdRef.current) return;
       if (evt.type === "segment") {
+        if (evt.text.trim()) lastVoiceActivityAtRef.current = Date.now();
         segmentsRef.current.push(evt.text);
         partialRef.current = "";
         applyTranscript(joinSpeechSegments(segmentsRef.current), false);
       } else if (evt.type === "partial") {
+        if (evt.text.trim()) lastVoiceActivityAtRef.current = Date.now();
         partialRef.current = evt.text;
         applyTranscript(joinSpeechSegments([...segmentsRef.current, evt.text]), false);
       } else if (evt.type === "status") {
@@ -319,7 +353,8 @@ export function useSpeechRecorder({
   const startWaveformLoop = useCallback((analyser: AnalyserNode) => {
     const timeData = new Uint8Array(analyser.fftSize);
     const barCount = SPEECH_WAVE_BAR_COUNT;
-    const heights = new Float32Array(barCount).fill(4);
+    const heights = new Float32Array(barCount).fill(2.6);
+    let micFillLevel = 0;
     let tick = 0;
 
     const frame = () => {
@@ -331,20 +366,35 @@ export function useSpeechRecorder({
         sumSq += centered * centered;
       }
       const rms = Math.sqrt(sumSq / timeData.length);
-      const energy = Math.min(1, rms * 5.2);
+      const targetFill = computeMicFillRatio(rms);
+      micFillLevel =
+        targetFill > micFillLevel
+          ? micFillLevel * 0.52 + targetFill * 0.48
+          : micFillLevel * 0.8 + targetFill * 0.2;
+      const clampedFill = micFillLevel < 0.015 ? 0 : Math.min(1, micFillLevel);
+      const micRect = micFillRef.current;
+      if (micRect) {
+        const fillH = clampedFill * 12;
+        micRect.setAttribute("height", fillH.toFixed(2));
+        micRect.setAttribute("y", (14.5 - fillH).toFixed(2));
+      }
+
       tick += 0.16;
 
       for (let i = 0; i < barCount; i += 1) {
         const centerDist = Math.abs(i - (barCount - 1) / 2) / ((barCount - 1) / 2);
-        const envelope = 1 - centerDist * 0.55;
-        const ripple = 0.55 + 0.45 * Math.sin(tick + i * 0.72);
-        const target = Math.max(3, Math.min(20, 3 + energy * 17 * envelope * ripple));
+        const envelope = 1 - centerDist * 0.58;
+        const ripple = 0.52 + 0.48 * Math.sin(tick + i * 0.78);
+        const target =
+          clampedFill > 0 ? Math.max(3, Math.min(18, 3 + clampedFill * 15.5 * envelope * ripple)) : 2.6;
         heights[i] = heights[i]! * 0.64 + target * 0.36;
         const rect = barRefs.current[i];
         if (rect) {
           const h = heights[i]!;
           rect.setAttribute("height", h.toFixed(1));
-          rect.setAttribute("y", ((22 - h) / 2).toFixed(1));
+          rect.setAttribute("y", ((20 - h) / 2).toFixed(1));
+          const ratio = Math.max(0, Math.min(1, (h - 2.6) / 15.4));
+          rect.setAttribute("fill-opacity", (0.24 + ratio * 0.68).toFixed(2));
         }
       }
       rafRef.current = window.requestAnimationFrame(frame);
@@ -470,6 +520,9 @@ export function useSpeechRecorder({
       processor.onaudioprocess = (event: AudioProcessingEvent) => {
         if (phaseRef.current !== "recording" || sessionIdRef.current !== sessionId) return;
         const input = event.inputBuffer.getChannelData(0);
+        if (computeSpeechRms(input) >= SPEECH_SILENCE_RMS_THRESHOLD) {
+          lastVoiceActivityAtRef.current = Date.now();
+        }
         const pcm16 = downsampleToInt16(input, audioCtx.sampleRate);
         const q = pcmQueueRef.current;
         for (let i = 0; i < pcm16.length; i += 1) {
@@ -480,16 +533,25 @@ export function useSpeechRecorder({
         }
       };
 
+      const startedAt = Date.now();
+      lastVoiceActivityAtRef.current = startedAt;
       setNeedsInstallPrompt(false);
       setElapsedSec(0);
       setStatusMessage(res.engine === "cloud_api" ? "云端录音中…" : "离线实时转写中…");
       setPhaseSafe("recording");
       startWaveformLoop(analyser);
 
-      const startedAt = Date.now();
       timerRef.current = window.setInterval(() => {
-        setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
-      }, 250);
+        const now = Date.now();
+        setElapsedSec(Math.floor((now - startedAt) / 1000));
+        if (
+          phaseRef.current === "recording" &&
+          sessionIdRef.current === sessionId &&
+          shouldAutoStopForSilence(lastVoiceActivityAtRef.current, now)
+        ) {
+          void stopRef.current();
+        }
+      }, 200);
     } catch (err) {
       teardownAudio();
       sessionIdRef.current = null;
@@ -512,6 +574,7 @@ export function useSpeechRecorder({
   const stop = useCallback(async () => {
     const sessionId = sessionIdRef.current;
     if (!sessionId || phaseRef.current !== "recording") return;
+    lastVoiceActivityAtRef.current = 0;
     setPhaseSafe("finalizing");
     setStatusMessage("正在整理转写结果…");
     flushPcmBuffer(sessionId, true);
@@ -537,9 +600,12 @@ export function useSpeechRecorder({
     }
   }, [applyTranscript, flushPcmBuffer, reportError, setPhaseSafe, teardownAudio, textareaRef]);
 
+  stopRef.current = stop;
+
   const cancel = useCallback(async () => {
     const sessionId = sessionIdRef.current;
     const anchor = anchorRef.current;
+    lastVoiceActivityAtRef.current = 0;
     sessionIdRef.current = null;
     anchorRef.current = null;
     segmentsRef.current = [];
@@ -586,6 +652,7 @@ export function useSpeechRecorder({
     needsInstallPrompt,
     installing,
     barRefs,
+    micFillRef,
     clearError: () => setError(null),
     dismissInstallPrompt: () => setNeedsInstallPrompt(false),
     refreshStatus,

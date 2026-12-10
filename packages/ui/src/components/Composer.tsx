@@ -48,7 +48,7 @@ import {
   ComposerAutocompletePopover,
   ComposerContextBar,
 } from "./ComposerMenus.js";
-import { SpeechInlineOverlays, SpeechMicButton } from "./SpeechVoiceBar.js";
+import { SpeechInlineOverlays, SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
 import { useSpeechRecorder } from "./UseSpeechRecorder.js";
 
 interface ComposerProps {
@@ -189,6 +189,7 @@ export function Composer({
     disabled: sending,
     onNotice: (msg) => floatingToast.info(msg),
   });
+  const isSpeechCapsuleActive = speech.phase === "recording" || speech.phase === "finalizing";
 
   const atTrigger = useMemo(
     () => (popoverDismissed ? null : detectAtTrigger(value, caretPos)),
@@ -685,9 +686,13 @@ export function Composer({
               onPaste={handlePaste}
             />
 
-            <div className="vl-quick-bar-actions">
-              {quickOptionsSlot}
-              <SpeechMicButton speech={speech} compact disabled={sending} />
+            <div className={`vl-quick-bar-actions${isSpeechCapsuleActive ? " is-speech-active" : ""}`}>
+              {!isSpeechCapsuleActive && quickOptionsSlot}
+              {isSpeechCapsuleActive ? (
+                <SpeechVoiceCapsule speech={speech} size="bar" />
+              ) : (
+                <SpeechMicButton speech={speech} compact disabled={sending} />
+              )}
               {isStreaming ? (
                 <button
                   type="button"
@@ -772,7 +777,7 @@ export function Composer({
                 {!acceptDocumentDrop && dragActive && <span className="composer-path">松开鼠标以添加文件或文件夹</span>}
               </div>
 
-              <div className="composer-controls-right">
+              <div className={`composer-controls-right${isSpeechCapsuleActive ? " is-speech-active" : ""}`}>
                 <EnginePicker
                   providers={providers}
                   providerId={providerId}
@@ -789,7 +794,11 @@ export function Composer({
                   onOpenEngineSettings={onOpenEngineSettings}
                 />
 
-                <SpeechMicButton speech={speech} disabled={sending} />
+                {isSpeechCapsuleActive ? (
+                  <SpeechVoiceCapsule speech={speech} size={isQuickPanel ? "panel" : "default"} />
+                ) : (
+                  <SpeechMicButton speech={speech} disabled={sending} />
+                )}
 
                 {isStreaming ? (
                   <>

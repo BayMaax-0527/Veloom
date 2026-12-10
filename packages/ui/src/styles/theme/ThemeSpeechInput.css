@@ -12,15 +12,14 @@
   }
 }
 
-@keyframes vl-speech-pulse {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
+@keyframes vl-speech-capsule-in {
+  from {
+    opacity: 0;
+    transform: translateX(6px) scale(0.96);
   }
-  50% {
-    opacity: 0.45;
-    transform: scale(0.84);
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
   }
 }
 
@@ -99,113 +98,182 @@
   margin: 0 18px 10px;
 }
 
-/* ── Live 60fps Waveform Strip ── */
-.vl-speech-strip {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 36px;
-  padding: 5px 8px 5px 12px;
-  border-radius: 12px;
-  border: 0.5px solid var(--vl-modal-stroke);
-  background: var(--vl-modal-group);
-  color: var(--vl-ink);
+.composer-box.is-quick-bar > .vl-speech-overlay-stack {
+  margin: 10px 10px 0;
 }
 
-.vl-speech-live-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--vl-danger);
-  flex-shrink: 0;
-  animation: vl-speech-pulse 1.35s ease-in-out infinite;
-}
-
-.vl-speech-live-dot.is-finalizing {
-  background: var(--vl-accent-blue);
-  animation: none;
-}
-
-.vl-speech-wave {
-  flex-shrink: 0;
-  display: block;
-}
-
-.vl-speech-wave-bar {
-  fill: var(--vl-ink);
-  opacity: 0.82;
-}
-
-.vl-speech-strip-icon {
-  color: var(--vl-muted);
-  flex-shrink: 0;
-}
-
-.vl-speech-timer {
-  font-family: var(--mono);
-  font-size: 12px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--vl-ink);
-  flex-shrink: 0;
-}
-
-.vl-speech-strip-label {
-  font-size: 12px;
-  color: var(--vl-muted);
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.vl-speech-strip-actions {
+/* ── Inline Voice Recording Capsule (Space Top Capsule Aesthetic, 190 × 36 px) ── */
+.vl-speech-capsule {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-left: auto;
+  width: 190px;
+  height: var(--vl-capsule-height, 36px);
+  margin: -1px 0;
+  padding: 0 5px 0 11px;
+  gap: 8px;
+  border-radius: 999px;
+  corner-shape: round;
+  box-sizing: border-box;
+  border: 0.5px solid var(--vl-capsule-stroke);
+  background: var(--vl-capsule-bg);
+  box-shadow: var(--vl-capsule-shadow);
+  color: var(--vl-ink);
   flex-shrink: 0;
+  user-select: none;
+  transform-origin: right center;
+  animation: vl-speech-capsule-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.vl-speech-strip-btn {
+.vl-speech-capsule.is-bar {
+  width: 186px;
+  height: 34px;
+  margin: -2px 0;
+  padding: 0 4px 0 10px;
+  gap: 7px;
+}
+
+.vl-speech-capsule.is-panel {
+  width: 184px;
+  height: 34px;
+  margin: 0;
+  padding: 0 4px 0 10px;
+  gap: 7px;
+}
+
+.vl-speech-capsule-mic {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 17px;
+  height: 17px;
+  color: var(--vl-icon-active);
+  flex-shrink: 0;
+}
+
+.vl-speech-capsule.is-panel .vl-speech-capsule-mic {
+  width: 16px;
+  height: 16px;
+}
+
+.vl-speech-capsule-mic-fill {
+  fill: #22c55e;
+}
+
+[data-theme="dark"] .vl-speech-capsule-mic-fill {
+  fill: #4ade80;
+}
+
+.vl-speech-capsule-wave {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  display: block;
+}
+
+.vl-speech-capsule-wave-bar {
+  fill: var(--vl-ink);
+}
+
+.vl-speech-capsule-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.vl-speech-capsule.is-bar .vl-speech-capsule-actions,
+.vl-speech-capsule.is-panel .vl-speech-capsule-actions {
   gap: 4px;
+}
+
+.vl-speech-capsule-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
   height: 26px;
-  padding: 0 10px;
-  border-radius: 999px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
   corner-shape: round;
-  border: 0.5px solid var(--vl-modal-stroke);
-  background: var(--vl-modal-control);
-  color: var(--vl-ink-2);
-  font-size: 12px;
-  font-weight: 500;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, transform 120ms cubic-bezier(0.32, 0.72, 0, 1), opacity 120ms ease;
 }
 
-.vl-speech-strip-btn:hover:not(:disabled) {
-  color: var(--vl-ink);
-  background: var(--vl-modal-row-active);
+.vl-speech-capsule.is-bar .vl-speech-capsule-btn,
+.vl-speech-capsule.is-panel .vl-speech-capsule-btn {
+  width: 25px;
+  height: 25px;
 }
 
-.vl-speech-strip-btn.is-done {
-  border-color: transparent;
-  background: var(--vl-ink);
-  color: var(--vl-bg);
+.vl-speech-capsule-btn:active:not(:disabled) {
+  transform: scale(0.93);
 }
 
-.vl-speech-strip-btn.is-done:hover:not(:disabled) {
-  background: var(--vl-ink);
-  color: var(--vl-bg);
-  opacity: 0.88;
+.vl-speech-capsule-btn.is-cancel {
+  background: #fdecec;
+  color: #dc2626;
 }
 
-.vl-speech-strip-btn:disabled {
-  opacity: 0.45;
+.vl-speech-capsule-btn.is-cancel:hover:not(:disabled) {
+  background: #fbd5d5;
+}
+
+[data-theme="dark"] .vl-speech-capsule-btn.is-cancel {
+  background: rgba(242, 90, 90, 0.18);
+  color: #f87171;
+}
+
+[data-theme="dark"] .vl-speech-capsule-btn.is-cancel:hover:not(:disabled) {
+  background: rgba(242, 90, 90, 0.28);
+}
+
+.vl-speech-capsule-btn.is-confirm {
+  background: #e6f9ed;
+  color: #16a34a;
+}
+
+.vl-speech-capsule-btn.is-confirm:hover:not(:disabled) {
+  background: #cef3dc;
+}
+
+[data-theme="dark"] .vl-speech-capsule-btn.is-confirm {
+  background: rgba(34, 197, 94, 0.20);
+  color: #4ade80;
+}
+
+[data-theme="dark"] .vl-speech-capsule-btn.is-confirm:hover:not(:disabled) {
+  background: rgba(34, 197, 94, 0.30);
+}
+
+.vl-speech-capsule-btn:disabled {
+  opacity: 0.65;
   cursor: not-allowed;
+}
+
+/* Narrow composer / Quick Panel: collapse engine picker while voice capsule is expanded in place */
+.composer-box.is-quick-panel .composer-controls-right.is-speech-active .engine-picker {
+  display: none;
+}
+
+@container (max-width: 620px) {
+  .composer-controls-right.is-speech-active .engine-picker {
+    display: none;
+  }
+}
+
+@container (max-width: 355px) {
+  .vl-speech-capsule,
+  .vl-speech-capsule.is-panel {
+    width: 168px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vl-speech-capsule {
+    animation: none;
+  }
 }
 
 /* ── Lightweight One-Line Setup Notice Bar ── */

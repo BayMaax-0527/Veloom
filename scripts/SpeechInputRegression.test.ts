@@ -23,6 +23,14 @@ import {
 } from "../apps/desktop/src/SpeechManifest.js";
 import { SpeechService, transcribeWithCloudApi } from "../apps/desktop/src/SpeechService.js";
 import { DEFAULT_APP_PREFERENCES, sanitizePreferences } from "../packages/config-store/src/StoreHelpers.js";
+import {
+  computeMicFillRatio,
+  computeSpeechRms,
+  shouldAutoStopForSilence,
+  SPEECH_MIC_FILL_NOISE_FLOOR,
+  SPEECH_SILENCE_AUTO_STOP_MS,
+  SPEECH_SILENCE_RMS_THRESHOLD,
+} from "../packages/ui/src/components/UseSpeechRecorder.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -458,4 +466,54 @@ test("transcribeWithCloudApi supports OpenAI multipart WAV, Gemini inlineData WA
       }),
     /暂不支持云端音频转写/
   );
+});
+
+test("speech silence auto-stop fires after 5s of silence and mic volume fill is noise-gated", () => {
+  assert.equal(SPEECH_SILENCE_AUTO_STOP_MS, 5000);
+  assert.ok(SPEECH_SILENCE_RMS_THRESHOLD > SPEECH_MIC_FILL_NOISE_FLOOR);
+
+  // Silence timer logic
+  assert.equal(shouldAutoStopForSilence(0, 10_000), false);
+  assert.equal(shouldAutoStopForSilence(10_000, 14_999), false);
+  assert.equal(shouldAutoStopForSilence(10_000, 15_000), true);
+  assert.equal(shouldAutoStopForSilence(10_000, 16_200), true);
+
+  // RMS & mic fill curve
+  assert.equal(computeSpeechRms([]), 0);
+  assert.equal(computeSpeechRms([0, 0, 0, 0]), 0);
+  assert.ok(Math.abs(computeSpeechRms([0.1, -0.1, 0.1, -0.1]) - 0.1) < 1e-6);
+
+  assert.equal(computeMicFillRatio(0), 0);
+  assert.equal(computeMicFillRatio(SPEECH_MIC_FILL_NOISE_FLOOR), 0);
+  const soft = computeMicFillRatio(0.03);
+  const mid = computeMicFillRatio(0.08);
+  const loud = computeMicFillRatio(0.2);
+  assert.ok(soft > 0 && soft < mid);
+  assert.ok(mid < loud);
+  assert.equal(loud, 1);
+});
+
+test("SpeechVoiceCapsule renders space-style inline capsule without legacy status strip text across all inputs", async () => {
+  const [barSrc, composerSrc, floatSrc, cssSrc] = await Promise.all([
+    readFile("packages/ui/src/components/SpeechVoiceBar.tsx", "utf8"),
+    readFile("packages/ui/src/components/Composer.tsx", "utf8"),
+    readFile("packages/ui/src/components/QuickCaptureFloatingApp.tsx", "utf8"),
+    readFile("packages/ui/src/styles/theme/ThemeSpeechInput.css", "utf8"),
+  ]);
+
+  assert.match(barSrc, /export function SpeechVoiceCapsule/);
+  assert.match(barSrc, /vl-speech-capsule-mic-fill/);
+  assert.match(barSrc, /vl-speech-capsule-wave-bar/);
+  assert.match(barSrc, /vl-speech-capsule-btn is-cancel/);
+  assert.match(barSrc, /vl-speech-capsule-btn is-confirm/);
+  assert.doesNotMatch(barSrc, /vl-speech-strip/);
+  assert.doesNotMatch(barSrc, /speech\.statusMessage/);
+
+  assert.match(composerSrc, /<SpeechVoiceCapsule speech=\{speech\} size="bar"/);
+  assert.match(composerSrc, /<SpeechVoiceCapsule speech=\{speech\} size=\{isQuickPanel \? "panel" : "default"\}/);
+  assert.match(floatSrc, /<SpeechVoiceCapsule speech=\{speech\} size="panel"/);
+
+  assert.match(cssSrc, /\.vl-speech-capsule\s*\{[\s\S]*width:\s*190px;/);
+  assert.match(cssSrc, /\.vl-speech-capsule-btn\.is-cancel\s*\{[\s\S]*background:\s*#fdecec;/);
+  assert.match(cssSrc, /\.vl-speech-capsule-btn\.is-confirm\s*\{[\s\S]*background:\s*#e6f9ed;/);
 });
