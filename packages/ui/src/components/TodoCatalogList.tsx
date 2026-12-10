@@ -629,6 +629,7 @@ export function TodoCatalogList({
                       <button
                         type="button"
                         className="icon-btn-sm"
+                        data-tooltip={isSelected ? "取消选择" : "选择此项"}
                         aria-label={isSelected ? `取消选择 ${item.title}` : `选择 ${item.title}`}
                         onClick={() => toggleSelect(item.actionId)}
                       >

@@ -300,6 +300,7 @@ export function SettingsNetworkEnvSection({
                     <button
                       type="button"
                       className="icon-btn-sm"
+                      data-tooltip={`移除 PATH 目录 ${dir}`}
                       aria-label={`移除 PATH 目录 ${dir}`}
                       onClick={() => {
                         void onUpdatePreferences({
@@ -327,6 +328,7 @@ export function SettingsNetworkEnvSection({
                     <button
                       type="button"
                       className="icon-btn-sm"
+                      data-tooltip={`删除环境变量 ${k}`}
                       aria-label={`删除环境变量 ${k}`}
                       onClick={() => {
                         const next = { ...customVars };

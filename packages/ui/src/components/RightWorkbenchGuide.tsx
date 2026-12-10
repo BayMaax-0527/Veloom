@@ -278,6 +278,7 @@ export function RightWorkbenchGuide({
               <button
                 type="button"
                 className="rp-guide-omnibox-clear"
+                data-tooltip="清空输入"
                 aria-label="清空输入"
                 onClick={() => {
                   setQuery("");

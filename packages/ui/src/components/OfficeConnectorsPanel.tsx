@@ -400,6 +400,7 @@ export function OfficeConnectorsPanel({
                     <button
                       type="button"
                       className="lv2-btn sm danger"
+                      data-tooltip={`删除邮箱 ${acc.email}`}
                       aria-label={`删除邮箱 ${acc.email}`}
                       onClick={() => void handleDeleteMail(acc.id)}
                     >
@@ -528,6 +529,7 @@ export function OfficeConnectorsPanel({
                     <button
                       type="button"
                       className="lv2-btn sm danger"
+                      data-tooltip={`删除日程源 ${feed.name}`}
                       aria-label={`删除日程源 ${feed.name}`}
                       onClick={() => void window.veloom.extensions.deleteCalendarFeed(feed.id).then(() => { void reload(); onChanged?.(); })}
                     >

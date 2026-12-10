@@ -166,7 +166,8 @@ export function FileMenuButton({ label, title, items, className, children }: {
       <button
         type="button"
         className={className}
-        title={title ?? label}
+        data-tooltip={!children ? (title ?? label) : undefined}
+        title={children ? (title ?? label) : undefined}
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={Boolean(anchor)}

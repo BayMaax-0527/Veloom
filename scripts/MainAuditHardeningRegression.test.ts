@@ -474,12 +474,14 @@ test("Quick Chat expand/collapse, instant hover tooltips, and /compact slash com
   assert.match(titlebarSrc, /aria-label="折叠回快捷对话"[\s\S]*onClick=\{onCollapseToQuickChat\}[\s\S]*<Minimize2/);
   assert.doesNotMatch(titlebarSrc, /压缩/);
 
-  // Quick Chat header buttons carry instant optical hover tooltips (data-tooltip)
+  // Quick Chat header buttons carry instant optical hover tooltips (data-tooltip) backed by GlobalOpticalTooltip portal
+  const mainTsxSrc = await readFile(join(process.cwd(), "packages/ui/src/Main.tsx"), "utf8");
   assert.match(quickChatSrc, /data-tooltip="切回底部输入条"/);
   assert.match(quickChatSrc, /data-tooltip=\{quickDocked \? "取消固定到右侧" : "固定到右侧栏"\}/);
   assert.match(quickChatSrc, /data-tooltip="在完整对话中打开"/);
   assert.match(quickChatSrc, /data-tooltip="收起快捷对话 \(Esc\)"/);
-  assert.match(shellCss, /\[data-tooltip\]::after/);
+  assert.match(shellCss, /\.vl-optical-tooltip\s*\{/);
+  assert.match(mainTsxSrc, /<GlobalOpticalTooltip\s*\/>/);
 
   // /compact is always available in slash commands (even for Direct API engines with empty availableCommands)
   const directApiSlash = buildSlashOptions("comp", [], [], []);

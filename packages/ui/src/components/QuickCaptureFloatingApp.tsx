@@ -387,6 +387,7 @@ export function QuickCaptureFloatingApp() {
                 <button
                   type="button"
                   className="vl-float-chip-remove"
+                  data-tooltip="移除截图"
                   aria-label="移除截图"
                   onClick={() => { markEdited(); setImages((prev) => prev.filter((item) => item.id !== img.id)); }}
                 >
@@ -434,6 +435,7 @@ export function QuickCaptureFloatingApp() {
                 <button
                   type="button"
                   className="vl-float-chip-remove"
+                  data-tooltip="移除文件"
                   aria-label="移除文件"
                   onClick={() => { markEdited(); setFiles((prev) => prev.filter((item) => item.id !== file.id)); }}
                 >

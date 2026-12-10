@@ -51,6 +51,7 @@ function RuleTagEditor({
               <button
                 type="button"
                 className="vl-rule-chip-rm"
+                data-tooltip={`移除规则 ${rule}`}
                 aria-label={`移除规则 ${rule}`}
                 disabled={disabled}
                 onClick={() => onChange(items.filter((x) => x !== rule))}
@@ -349,6 +350,7 @@ export function SettingsSecuritySection({ onNotice }: SettingsSecuritySectionPro
                     <button
                       type="button"
                       className="icon-btn-sm"
+                      data-tooltip={`移除信任目录 ${dir}`}
                       aria-label={`移除信任目录 ${dir}`}
                       disabled={saving}
                       onClick={() =>

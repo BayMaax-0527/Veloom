@@ -627,6 +627,7 @@ export function ComposerAttachmentRail({
                 <button
                   type="button"
                   className="icon-btn-sm"
+                  data-tooltip="关闭预览"
                   aria-label="关闭预览"
                   onClick={() => setPreviewPasted(null)}
                 >

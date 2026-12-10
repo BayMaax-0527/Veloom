@@ -54,7 +54,13 @@ export function LoomActivityDrawer({
             <span>脉络最近动态</span>
             <span className="lv2-badge">{activities.length}</span>
           </div>
-          <button type="button" className="icon-btn-sm" aria-label="关闭动态面板" onClick={onClose}>
+          <button
+            type="button"
+            className="icon-btn-sm"
+            data-tooltip="关闭动态面板"
+            aria-label="关闭动态面板"
+            onClick={onClose}
+          >
             <X size={15} />
           </button>
         </header>

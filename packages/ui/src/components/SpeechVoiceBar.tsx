@@ -235,6 +235,7 @@ export function SpeechInlineOverlays({
             <button
               type="button"
               className="vl-speech-install-close"
+              data-tooltip="关闭提醒"
               aria-label="关闭提醒"
               onClick={speech.dismissInstallPrompt}
             >
@@ -250,6 +251,7 @@ export function SpeechInlineOverlays({
           <button
             type="button"
             className="vl-speech-install-close"
+            data-tooltip="关闭错误提示"
             aria-label="关闭错误提示"
             onClick={speech.clearError}
           >

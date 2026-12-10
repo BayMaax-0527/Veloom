@@ -253,6 +253,7 @@ export function LoomDocCatalogList({
             <button
               type="button"
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              data-tooltip="更多脉络维护操作"
               aria-label="更多脉络维护操作"
               aria-expanded={moreMenuOpen}
               onClick={onToggleMoreMenu}

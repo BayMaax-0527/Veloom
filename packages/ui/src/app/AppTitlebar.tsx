@@ -181,7 +181,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
         <button
           type="button"
           className="vl-icon-button"
-          title={sidebarCollapsed ? "展开左侧栏" : "收起左侧栏"}
+          data-tooltip={sidebarCollapsed ? "展开左侧栏" : "收起左侧栏"}
           aria-label={sidebarCollapsed ? "展开左侧栏" : "收起左侧栏"}
           aria-expanded={!sidebarCollapsed}
           onClick={onToggleSidebar}
@@ -191,7 +191,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
         <button
           type="button"
           className="vl-icon-button"
-          title="全局搜索与命令面板 (⌘K)"
+          data-tooltip="全局搜索与命令面板 (⌘K)"
           aria-label="全局搜索与命令面板"
           onClick={onOpenPalette}
         >
@@ -201,7 +201,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
           <button
             type="button"
             className="vl-icon-button vl-titlebar-todo-btn"
-            title={`待办（${pendingTodoCount} 条待处理）`}
+            data-tooltip={`待办（${pendingTodoCount} 条待处理）`}
             aria-label={`打开待办（${pendingTodoCount} 条待处理）`}
             onClick={onOpenTodo}
           >
@@ -213,7 +213,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
           <button
             type="button"
             className="vl-icon-button"
-            title="新建对话"
+            data-tooltip="新建对话"
             aria-label="新建对话"
             onClick={onNewSession}
           >
@@ -224,7 +224,8 @@ export function AppTitlebar(props: AppTitlebarProps) {
           <button
             type="button"
             className="vl-icon-button"
-            title="返回上一页"
+            data-tooltip="返回上一页"
+            aria-label="返回上一页"
             disabled={!canGoBack}
             onClick={() => onTravel(true)}
           >
@@ -233,7 +234,8 @@ export function AppTitlebar(props: AppTitlebarProps) {
           <button
             type="button"
             className="vl-icon-button"
-            title="前进一页"
+            data-tooltip="前进一页"
+            aria-label="前进一页"
             disabled={!canGoForward}
             onClick={() => onTravel(false)}
           >

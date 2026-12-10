@@ -528,6 +528,9 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                   type="button"
                                   className="vl-icon-button vl-icon-button-xs"
                                   title="分组操作"
+                                  aria-label="分组操作"
+                                  aria-haspopup="menu"
+                                  aria-expanded={openGroupMenuId === section.id}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setOpenRowMenu(null);
@@ -635,6 +638,9 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                     type="button"
                                     className="vl-icon-button vl-icon-button-xs"
                                     title="更多操作"
+                                    aria-label="更多操作"
+                                    aria-haspopup="menu"
+                                    aria-expanded={openRowMenuId === item.id}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       setOpenGroupMenu(null);
@@ -753,6 +759,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                   type="button"
                                   className="vl-icon-button vl-icon-button-xs"
                                   title={item.archived ? "取消归档" : "归档对话"}
+                                  aria-label={item.archived ? "取消归档" : "归档对话"}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     void props.onToggleArchive(item.id, !item.archived);
@@ -766,6 +773,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                     type="button"
                                     className={`vl-icon-button vl-icon-button-xs ${item.pinned ? "active" : ""}`}
                                     title={item.pinned ? "取消置顶" : "置顶对话"}
+                                    aria-label={item.pinned ? "取消置顶" : "置顶对话"}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       void props.onTogglePin(item.id, !item.pinned);
