@@ -53,6 +53,7 @@ import {
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
 import { loadSkillContext } from "./SkillContext.js";
+import { runApiAutoSessionTitleTask } from "./SessionAutoTitle.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { apiTurnEvents } from "./TurnEvents.js";
@@ -195,7 +196,10 @@ async function executeReservedChatTurn(
   };
   if (!retry) {
     rt.db.addMessage(user);
-    rt.db.updateSessionTitleIfDefault(sessionId, fallbackTitle);
+    const updatedSession = rt.db.updateSessionTitleIfDefault(sessionId, fallbackTitle);
+    if (updatedSession) {
+      sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
+    }
   }
   function saveAssistant(assistant: MessageInput, stopReason: string, acpSessionId?: string) {
     if (!retry) return rt.db.addMessage(assistant);
@@ -490,6 +494,57 @@ async function executeReservedChatTurn(
         stopReason: result.stopReason,
         message: saved,
       });
+      if (
+        !retry &&
+        prior.length === 0 &&
+        rt.autoTitleEligibleSessions.has(sessionId) &&
+        process.env.VELOOM_SMOKE_TEST !== "1" &&
+        (trimmed.length > 0 || saved.content.trim().length > 0)
+      ) {
+        const titleModelId = sess.modelId || profile.defaultModel || profile.models[0] || null;
+        void runApiAutoSessionTitleTask(
+          {
+            autoTitleEligibleSessions: rt.autoTitleEligibleSessions,
+            getSession: (id) => rt.db.getSession(id),
+            renameSession: (id, nextTitle) => rt.db.renameSession(id, nextTitle),
+            emitSessionUpdated: (id, updated) => sendEvent(rt, { type: "session_updated", sessionId: id, session: updated }),
+            recordUsage: (usage, durationMs) => {
+              const total = usage.totalTokens ?? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
+              if (total <= 0) return;
+              rt.db.recordUsageEvent({
+                sessionId,
+                projectId: project.id,
+                source: "chat",
+                providerId: sess.providerId,
+                modelId: titleModelId,
+                tokensReported: true,
+                inputTokens: usage.inputTokens ?? 0,
+                outputTokens: usage.outputTokens ?? 0,
+                thoughtTokens: usage.thoughtTokens ?? 0,
+                cachedTokens: usage.cachedTokens ?? 0,
+                totalTokens: total,
+                contextUsed: usage.used ?? total,
+                contextSize: usage.size ?? 0,
+                costAmount: usage.cost?.amount ?? null,
+                costCurrency: usage.cost?.currency ?? null,
+                durationMs,
+              });
+            },
+            parentSignal: rt.extensionConnections.signal,
+            fetchImpl: electronFetch,
+          },
+          {
+            sessionId,
+            profile,
+            modelId: titleModelId,
+            providerId: sess.providerId,
+            userText: trimmed,
+            assistantText: saved.content,
+            attachments: safeAttachments,
+            customInstructions: rt.cachedPreferences.agent?.customInstructions ?? null,
+          }
+        );
+      }
       if (activeLinkedPlanId && planBeforeFiles) {
         const producedArtifacts = await diffProducedArtifacts(project.path, planBeforeFiles, turnWrittenFiles);
         completeLinkedPlanTurn(rt, project.id, activeLinkedPlanId, sessionId, saved.content, producedArtifacts);

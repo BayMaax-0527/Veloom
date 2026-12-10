@@ -29,6 +29,7 @@ import { normalizeSupportedVisionMime } from "./ChatImageHistory.js";
 import { compileFileAttachmentForPrompt, compileLoomNoteForPrompt } from "./DocumentPromptCompiler.js";
 import { buildNativeMailDispatchChannels } from "./LoomDeliverableOps.js";
 import { createAcpLoomPhaseRunner, createDirectApiLoomPhaseRunner } from "./LoomRunner.js";
+import { assemblePromptContentBlocks } from "./SessionAutoTitle.js";
 import {
   assertInsideProject,
   electronFetch,
@@ -369,14 +370,6 @@ export async function buildPromptBlocks(
     handoff?: string | null;
   }
 ): Promise<acp.ContentBlock[]> {
-  const textParts: string[] = [];
-  if (params.loomInjection) {
-    textParts.push(params.loomInjection);
-  }
-  if (params.handoff) {
-    textParts.push(params.handoff);
-  }
-
   const refLines: string[] = [];
   const imageBlocks: acp.ContentBlock[] = [];
   const attachments = params.attachments ?? [];
@@ -469,15 +462,11 @@ export async function buildPromptBlocks(
     }
   }
 
-  if (refLines.length > 0) {
-    textParts.push(`<veloom_referenced_context>\n${refLines.join("\n\n")}\n</veloom_referenced_context>`);
-  }
-
-  const userText =
-    params.text.trim() ||
-    (imageBlocks.length > 0 ? "请结合附带的图片内容进行说明与处理。" : "请结合附带的参考内容进行说明与处理。");
-  textParts.push(userText);
-
-  const blocks: acp.ContentBlock[] = [{ type: "text", text: textParts.join("\n\n") }, ...imageBlocks];
-  return blocks;
+  return assemblePromptContentBlocks({
+    text: params.text,
+    refLines,
+    handoff: params.handoff,
+    loomInjection: params.loomInjection,
+    imageBlocks,
+  });
 }

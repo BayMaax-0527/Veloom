@@ -28,6 +28,7 @@ import {
   runTransaction,
   type FtsState,
 } from "./DatabaseSchema.js";
+import { sanitizeFallbackSessionTitle } from "./SessionAutoTitle.js";
 import {
   createTaskRun as createTaskRunRow,
   deleteScheduledTask as deleteScheduledTaskRow,
@@ -441,12 +442,14 @@ export class VeloomDatabase {
     this.db.prepare("UPDATE sessions SET acp_session_id = ?, updated_at = ? WHERE id = ?").run(acpSessionId, now, sessionId);
   }
 
-  updateSessionTitleIfDefault(sessionId: string, text: string): void {
+  updateSessionTitleIfDefault(sessionId: string, text: string): SessionRecord | null {
     const session = this.getSession(sessionId);
-    if (!session || session.title !== "新对话") return;
-    const title = text.replace(/\s+/g, " ").trim().slice(0, 28) || "新对话";
+    if (!session || session.title !== "新对话") return null;
+    const title = sanitizeFallbackSessionTitle(text);
+    if (title === "新对话") return null;
     const now = new Date().toISOString();
     this.db.prepare("UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?").run(title, now, sessionId);
+    return this.getSession(sessionId);
   }
 
   deleteSession(sessionId: string): void {

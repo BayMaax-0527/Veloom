@@ -35,6 +35,7 @@ import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { openOfficeWriteApproval, OFFICE_TOOL_NAMES } from "../../../packages/workspace-mcp/src/OfficeWriteApproval.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
+import { sanitizeAutoSessionTitle } from "./SessionAutoTitle.js";
 import { nativeMcpHeaderKey } from "./MarketplaceActions.js";
 import {
   closeLiveSession,
@@ -344,14 +345,17 @@ export async function ensureLiveSession(
       }
 
       if (ev.type === "session_info_update") {
-        const nextTitle = ev.title?.trim();
-        if (nextTitle && rt.autoTitleEligibleSessions.has(sessionId)) {
-          try {
-            const updated = rt.db.renameSession(sessionId, nextTitle.slice(0, 40));
-            rt.autoTitleEligibleSessions.delete(sessionId);
-            sendEvent(rt, { type: "session_updated", sessionId, session: updated });
-          } catch {
-            // ignore rename failure
+        if (rt.autoTitleEligibleSessions.has(sessionId)) {
+          const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim() || "";
+          const cleanTitle = sanitizeAutoSessionTitle(ev.title, { customInstructions });
+          if (cleanTitle) {
+            try {
+              const updated = rt.db.renameSession(sessionId, cleanTitle);
+              rt.autoTitleEligibleSessions.delete(sessionId);
+              sendEvent(rt, { type: "session_updated", sessionId, session: updated });
+            } catch {
+              // ignore rename failure
+            }
           }
         }
         return;
