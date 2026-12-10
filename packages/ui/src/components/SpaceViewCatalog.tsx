@@ -43,31 +43,23 @@ import {
   classifyFileEntry,
   formatBytes,
   formatModifiedTime,
+  SPACE_CATEGORY_TITLES,
   SPACE_SORT_LABELS,
   type SpaceCategory,
 } from "./SpaceViewHelpers.js";
 import { ViewFilterStrip, type ViewFilterItem } from "./ViewFilterStrip.js";
 
-const SPACE_PRIMARY_FILTERS: Array<{
+const SPACE_FILTER_ITEMS: Array<{
   id: SpaceCategory;
   label: string;
-  title: string;
 }> = [
-  { id: "all", label: "全部", title: "全部文件" },
-  { id: "markdown", label: "文档", title: "Markdown 文档" },
-  { id: "mindmap", label: "导图", title: "思维导图" },
-  { id: "office", label: "Office", title: "PDF / Office 文档" },
-  { id: "spreadsheet", label: "表格", title: "电子表格" },
-];
-
-const SPACE_OVERFLOW_FILTERS: Array<{
-  id: SpaceCategory;
-  label: string;
-  shortLabel: string;
-  icon: React.ComponentType<{ size?: number }>;
-}> = [
-  { id: "media", label: "图片与视频", shortLabel: "图片与视频", icon: ImageIcon },
-  { id: "other", label: "其他文件", shortLabel: "其他", icon: FolderOpen },
+  { id: "all", label: "全部" },
+  { id: "markdown", label: "文档" },
+  { id: "mindmap", label: "导图" },
+  { id: "office", label: "Office" },
+  { id: "spreadsheet", label: "表格" },
+  { id: "media", label: "媒体" },
+  { id: "other", label: "其他" },
 ];
 
 interface SpaceViewCatalogProps {
@@ -328,13 +320,6 @@ export function SpaceViewCatalog({
   }
 
   const folder = category === "all" && breadcrumbs.length > 1 ? breadcrumbs[breadcrumbs.length - 1] : null;
-  const activeOverflowFilter = SPACE_OVERFLOW_FILTERS.find((item) => item.id === category) ?? null;
-  const overflowCategoryItems: FileMenuItem[] = SPACE_OVERFLOW_FILTERS.map(({ id, label, icon: Icon }) => ({
-    label: typeof categoryCounts?.[id] === "number" ? `${label} (${categoryCounts[id]})` : label,
-    icon: <Icon size={14} />,
-    checked: category === id,
-    run: () => onSelectCategory?.(id),
-  }));
 
   return (
     <div className="space-page vl-management-page file-catalog">
@@ -364,28 +349,14 @@ export function SpaceViewCatalog({
           {onSelectCategory && (
             <ViewFilterStrip
               ariaLabel="空间资产分类"
-              items={SPACE_PRIMARY_FILTERS.map<ViewFilterItem>(({ id, label, title }) => ({
+              items={SPACE_FILTER_ITEMS.map<ViewFilterItem>(({ id, label }) => ({
                 id,
                 label,
-                title,
+                title: SPACE_CATEGORY_TITLES[id],
                 count: categoryCounts?.[id],
                 active: category === id,
                 onSelect: () => onSelectCategory(id),
               }))}
-              trailing={
-                <FileMenuButton
-                  label="更多文件分类"
-                  title="查看图片与视频或其他文件"
-                  className={`vl-capsule-seg-more${activeOverflowFilter ? " is-active" : ""}`}
-                  items={overflowCategoryItems}
-                >
-                  <span>{activeOverflowFilter ? activeOverflowFilter.shortLabel : "更多"}</span>
-                  {activeOverflowFilter && typeof categoryCounts?.[activeOverflowFilter.id] === "number" && (
-                    <span className="vl-capsule-seg-count">{categoryCounts[activeOverflowFilter.id]}</span>
-                  )}
-                  <ChevronDown size={12} />
-                </FileMenuButton>
-              }
             />
           )}
         </div>

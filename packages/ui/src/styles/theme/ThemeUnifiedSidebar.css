@@ -365,7 +365,6 @@
 
 /* ── Signature Sculpted Segmented Capsule (White Outer Shell + Gliding Grey Active Pill) ── */
 .vl-capsule-seg {
-  position: relative;
   display: inline-flex;
   align-items: center;
   height: var(--vl-capsule-height, 36px);
@@ -375,11 +374,7 @@
   background: var(--vl-capsule-bg);
   border: 0.5px solid var(--vl-capsule-stroke);
   box-shadow: var(--vl-capsule-shadow);
-  gap: 1px;
   max-width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
   flex: 0 1 auto;
   min-width: 0;
   box-sizing: border-box;
@@ -390,14 +385,45 @@
   box-shadow: var(--vl-capsule-shadow-hover);
 }
 
-.vl-capsule-seg::-webkit-scrollbar {
+.vl-capsule-seg-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  height: 100%;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 100%;
+  border-radius: 999px;
+  corner-shape: round;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.vl-capsule-seg-track::-webkit-scrollbar {
   display: none;
+}
+
+.vl-capsule-seg-track[data-overflow-right="true"]:not([data-overflow-left="true"]) {
+  mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
+}
+
+.vl-capsule-seg-track[data-overflow-left="true"]:not([data-overflow-right="true"]) {
+  mask-image: linear-gradient(to right, transparent 0%, #000 22px);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 22px);
+}
+
+.vl-capsule-seg-track[data-overflow-left="true"][data-overflow-right="true"] {
+  mask-image: linear-gradient(to right, transparent 0%, #000 20px, #000 calc(100% - 20px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 20px, #000 calc(100% - 20px), transparent 100%);
 }
 
 .vl-capsule-seg-thumb {
   position: absolute;
-  top: 3px;
-  bottom: 3px;
+  top: 0;
+  bottom: 0;
   left: 0;
   z-index: 0;
   border-radius: 999px;
@@ -428,7 +454,7 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: calc(var(--vl-capsule-height, 36px) - 7px);
+  height: 100%;
   padding: 0 11px;
   border-radius: 999px;
   corner-shape: round;
@@ -446,7 +472,7 @@
     transform 120ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-.vl-capsule-seg.is-icon-only {
+.vl-capsule-seg.is-icon-only .vl-capsule-seg-track {
   gap: 2px;
 }
 
@@ -532,50 +558,5 @@
   padding-inline-start: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* Compact inline dropdown trigger sitting seamlessly inside a segmented capsule */
-.vl-capsule-seg-more {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: calc(var(--vl-capsule-height, 36px) - 7px);
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 0;
-  background: transparent;
-  color: var(--vl-ink-2);
-  font-size: 13px;
-  font-weight: 450;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition:
-    background-color 140ms ease,
-    color 160ms ease,
-    transform 120ms cubic-bezier(0.32, 0.72, 0, 1);
-}
-
-.vl-capsule-seg-more:hover {
-  color: var(--vl-ink);
-  background: var(--vl-hover);
-}
-
-.vl-capsule-seg-more:active {
-  transform: scale(0.965);
-}
-
-.vl-capsule-seg-more.is-active {
-  background: var(--vl-capsule-thumb-bg);
-  color: var(--vl-ink);
-  font-weight: 550;
-  box-shadow: var(--vl-capsule-thumb-shadow);
-}
-
-.vl-capsule-seg[data-thumb-ready="true"] .vl-capsule-seg-more.is-active,
-.vl-capsule-seg[data-thumb-ready="true"] .vl-capsule-seg-more.is-active:hover {
-  background: transparent;
-  box-shadow: none;
 }
 
