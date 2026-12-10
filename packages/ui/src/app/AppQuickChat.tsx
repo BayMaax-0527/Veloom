@@ -5,7 +5,6 @@ import {
   Expand,
   FileText,
   Minimize2,
-  PanelRightOpen,
   Pin,
   PinOff,
   Wand2,
@@ -223,39 +222,26 @@ export function AppQuickChat(props: AppQuickChatProps) {
           {renderComposer(true, false, "bar", {
             sources: renderQuickSources(true),
             options: (
-              <>
-                {hasTranscript && (
-                  <button
-                    type="button"
-                    className="vl-quick-bar-icon-btn"
-                    title="展开对话记录"
-                    aria-label="展开对话记录"
-                    onClick={() => onShowTranscript(true)}
-                  >
-                    <PanelRightOpen size={15} />
-                  </button>
-                )}
-                <QuickConversationOptions
-                  sessions={sessions}
-                  activeSessionId={activeSessionId}
-                  providers={providers}
-                  providerId={currentProviderId}
-                  config={currentProviderConfig}
-                  selectedModelId={currentModelId}
-                  selectedThoughtLevel={currentThoughtLevel}
-                  loomReferenceEnabled={loomReferenceEnabled}
-                  hasTranscript={hasTranscript}
-                  disabled={isStreaming}
-                  onSelectSession={onSelectSession}
-                  onCreateNewSession={onCreateNewSession}
-                  onSelectProvider={onSelectProvider}
-                  onSelectModel={onSelectModel}
-                  onSelectThoughtLevel={onSelectThoughtLevel}
-                  onToggleLoomReference={onToggleLoomReference}
-                  onOpenTranscript={() => onShowTranscript(true)}
-                  onOpenFullChat={onExpandFullChat}
-                />
-              </>
+              <QuickConversationOptions
+                sessions={sessions}
+                activeSessionId={activeSessionId}
+                providers={providers}
+                providerId={currentProviderId}
+                config={currentProviderConfig}
+                selectedModelId={currentModelId}
+                selectedThoughtLevel={currentThoughtLevel}
+                loomReferenceEnabled={loomReferenceEnabled}
+                hasTranscript={hasTranscript}
+                disabled={isStreaming}
+                onSelectSession={onSelectSession}
+                onCreateNewSession={onCreateNewSession}
+                onSelectProvider={onSelectProvider}
+                onSelectModel={onSelectModel}
+                onSelectThoughtLevel={onSelectThoughtLevel}
+                onToggleLoomReference={onToggleLoomReference}
+                onOpenTranscript={() => onShowTranscript(true)}
+                onOpenFullChat={onExpandFullChat}
+              />
             ),
             collapse: (
               <button
