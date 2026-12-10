@@ -31,11 +31,10 @@
   --vl-statusbar-bg: #17181c;
 }
 
-/* ── Consistent 0.5px Top Bar Seam Before Stages, Grids & Code ── */
-.mde-root > .editor-header,
-.office-wrap > .editor-header,
+/* ── 0.5px Top Bar Seam ONLY When Header Transitions Into a Stage, Grid, or Code Gutter ── */
+.office-wrap:has(.ppt-stage-scroll, .ppt-filmstrip) > .editor-header,
 .pdf-wrap > .editor-header,
-.vl-code-editor > .editor-header,
+.vl-code-editor-root > .editor-header,
 .sheet-wrap > .editor-header,
 .space-editor-page .file-view-toolbar,
 .right-pane .dp-root > .rp-subtoolbar {
@@ -43,69 +42,52 @@
 }
 
 /* =========================================================
-   1. UNIFIED PAPER-ON-STAGE (Word / Markdown / Loom Docs / PPT / PDF)
+   1A. PURE SEAMLESS DOCUMENT CANVAS (Markdown / Loom Docs / Word Structured)
+   No nested grey boxes or card frames — airy Notion / ChatGPT Canvas prose
    ========================================================= */
 
-/* Markdown Preview & WYSIWYG Unified Paper Sheet */
 .mde-body {
-  background: var(--vl-doc-stage-bg);
-}
-
-.mde-body.mode-edit {
   background: var(--vl-bg);
 }
 
-.mde-body.mode-split .mde-textarea {
-  background: var(--vl-bg);
-}
-
-/* Unified Symmetric Scroll Stage Geometry (1:1 Left/Right Clearance Matching .chat-scroll) */
 .mde-preview,
 .vl-mdx-editor .mdxeditor-root-contenteditable,
-.word-scroll,
-.ppt-stage-scroll,
-.pdf-stage,
-.dp-image-stage,
-.dp-video-stage {
+.word-scroll {
   scrollbar-gutter: stable both-edges;
-  background: var(--vl-doc-stage-bg);
-  padding: 20px calc(24px - var(--vl-scrollbar-width, 8px)) 36px;
+  background: var(--vl-bg);
+  padding: 20px calc(44px - var(--vl-scrollbar-width, 8px)) 56px;
 }
 
 .mde-root.compact .mde-preview,
 .mde-root.compact .vl-mdx-editor .mdxeditor-root-contenteditable,
-.office-wrap.compact .word-scroll,
-.office-wrap.compact .ppt-stage-scroll,
-.pdf-wrap.compact .pdf-stage,
-.right-pane .dp-image-stage,
-.right-pane .dp-video-stage {
-  padding: 12px calc(14px - var(--vl-scrollbar-width, 8px)) 24px;
+.office-wrap.compact .word-scroll {
+  padding: 14px calc(22px - var(--vl-scrollbar-width, 8px)) 36px;
 }
 
 .mde-preview > .vl-markdown,
 .vl-mdx-editor .mdxeditor-contenteditable-wrapper {
   width: 100%;
-  max-width: 820px;
+  max-width: 780px;
   min-height: 100%;
   margin: 0 auto;
-  padding: 32px 40px;
+  padding: 0;
   box-sizing: border-box;
-  background: var(--vl-doc-paper-bg);
-  border: 0.5px solid var(--vl-doc-paper-border);
-  border-radius: 14px;
-  box-shadow: var(--vl-doc-paper-shadow);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
-/* Compact Right-Pane Paper Sizing (Zero Preview ↔ Edit Horizontal Jump) */
+/* Compact Right-Pane Prose Width (Zero Preview ↔ Edit Horizontal Jump) */
 .mde-root.compact .mde-preview > .vl-markdown,
 .mde-root.compact .vl-mdx-editor .mdxeditor-contenteditable-wrapper {
   width: 100%;
-  max-width: 820px;
-  padding: 20px 22px;
-  border-radius: 12px;
+  max-width: 780px;
+  padding: 0;
+  border-radius: 0;
 }
 
-/* Outline Sidebar Aligned with Unified Stage */
+/* Outline Sidebar Aligned with Pure Canvas */
 .mde-outline,
 .vl-mdx-outline {
   width: 192px;
@@ -126,24 +108,18 @@
   color: var(--vl-ink-2);
 }
 
-/* Word Structured Reading Paper (Aligned 1:1 with Markdown Paper) */
-.word-sheet {
-  width: 100%;
-  max-width: 820px;
-  margin: 0 auto;
-  background: var(--vl-doc-paper-bg);
-  border: 0.5px solid var(--vl-doc-paper-border);
-  border-radius: 14px;
-  padding: 32px 40px;
-  box-shadow: var(--vl-doc-paper-shadow);
-  gap: 6px;
-}
-
+/* Word Structured Reading — Seamless Pure Canvas Matching Markdown 1:1 */
+.word-sheet,
 .word-sheet.compact {
   width: 100%;
-  max-width: 820px;
-  padding: 20px 22px;
-  border-radius: 12px;
+  max-width: 798px;
+  margin: 0 auto;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
+  gap: 6px;
 }
 
 .word-block {
@@ -164,7 +140,27 @@
 .word-heading.level-2 { font-size: 16.5px; }
 .word-heading.level-3 { font-size: 15px; }
 
-/* PowerPoint & PDF Unified Stage & Paper Elevation */
+/* =========================================================
+   1B. FIXED-PAGE / VISUAL ARTIFACT STAGE (PDF / PPT / Images / Video)
+   Soft neutral stage ONLY where physical pages/frames need edge contrast
+   ========================================================= */
+
+.ppt-stage-scroll,
+.pdf-stage,
+.dp-image-stage,
+.dp-video-stage {
+  scrollbar-gutter: stable both-edges;
+  background: var(--vl-doc-stage-bg);
+  padding: 20px calc(24px - var(--vl-scrollbar-width, 8px)) 36px;
+}
+
+.office-wrap.compact .ppt-stage-scroll,
+.pdf-wrap.compact .pdf-stage,
+.right-pane .dp-image-stage,
+.right-pane .dp-video-stage {
+  padding: 12px calc(14px - var(--vl-scrollbar-width, 8px)) 24px;
+}
+
 .ppt-filmstrip {
   padding: 7px 20px;
   background: var(--vl-bg);
