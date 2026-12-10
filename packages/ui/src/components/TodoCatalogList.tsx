@@ -27,7 +27,6 @@ import {
   TODO_SORT_LABELS,
   TodoBatchBar,
   TodoInlineScheduleMenu,
-  TodoQuickAddBar,
   type TodoSortMode,
 } from "./TodoCatalogControls.js";
 import {
@@ -174,7 +173,6 @@ export function TodoCatalogList({
   const CategoryIcon = CATEGORY_ICON[activeCategory];
   const categoryTitle = TODO_CATEGORY_LABEL[activeCategory];
   const defaultDomain: LoomDomainScope = activeCategory === "personal" ? "personal" : "work";
-  const showQuickAdd = activeCategory !== "closed" && activeCategory !== "snoozed";
 
   const handleQuickCreate = async (input: {
     title: string;
@@ -383,14 +381,14 @@ export function TodoCatalogList({
   const emptyCopy = searchQuery.trim()
     ? `没有与「${searchQuery.trim()}」匹配的待办。`
     : activeCategory === "work"
-    ? "当前没有待处理的工作事项，可以直接在上方输入回车快建或等待脉络自动整理。"
+    ? "当前没有待处理的工作事项，可以点击右上角「新建」或等待脉络自动整理。"
     : activeCategory === "personal"
-    ? "当前没有待处理的个人事务，可以随时在上方输入回车记录一条待办。"
+    ? "当前没有待处理的个人事务，可以点击右上角「新建」记录一条待办。"
     : activeCategory === "snoozed"
     ? "当前没有延后中的待办事项。"
     : activeCategory === "closed"
     ? "还没有已完成或已闭环的待办记录。"
-    : "对话结束或定时整理后，需要你拍板、确认发送或跟进的事项会自动汇总到这里；也可以直接在上方回车快速记录。";
+    : "对话结束或定时整理后，需要你拍板、确认发送或跟进的事项会自动汇总到这里；也可以点击右上角「新建」手动添加。";
 
   return (
     <div
@@ -544,12 +542,6 @@ export function TodoCatalogList({
             setSelectedIds([]);
           }}
         />
-      )}
-
-      {showQuickAdd && !selectionMode && (
-        <div className="vl-todo-quick-add-wrap">
-          <TodoQuickAddBar defaultDomain={defaultDomain} onCreate={handleQuickCreate} />
-        </div>
       )}
 
       {confirmDelete && (

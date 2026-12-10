@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Calendar, Check, Clock, Plus, Trash2, X } from "lucide-react";
-import type { LoomActionItem, LoomDomainScope } from "../../../shared/src/Types.js";
+import React, { useEffect, useRef } from "react";
+import { Calendar, Check, Clock, Trash2, X } from "lucide-react";
+import type { LoomActionItem } from "../../../shared/src/Types.js";
 import {
   computeDuePresetDate,
   computeSnoozeUntilIso,
@@ -39,111 +39,6 @@ export function sortTodoActions(actions: LoomActionItem[], sortMode: TodoSortMod
     if (aDue !== bDue) return aDue - bDue;
     return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
   });
-}
-
-export interface TodoQuickAddBarProps {
-  defaultDomain: LoomDomainScope;
-  onCreate: (input: {
-    title: string;
-    domainScope: LoomDomainScope;
-    dueAt: string | null;
-    notes?: string;
-  }) => Promise<void>;
-}
-
-export function TodoQuickAddBar({ defaultDomain, onCreate }: TodoQuickAddBarProps) {
-  const [title, setTitle] = useState("");
-  const [domain, setDomain] = useState<LoomDomainScope>(defaultDomain);
-  const [duePreset, setDuePreset] = useState<"none" | "today" | "tomorrow">("none");
-  const [saving, setSaving] = useState(false);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    setDomain(defaultDomain);
-  }, [defaultDomain]);
-
-  const submit = async () => {
-    const clean = title.trim();
-    if (!clean || saving) return;
-    setSaving(true);
-    try {
-      const dueDate =
-        duePreset === "today"
-          ? computeDuePresetDate("today")
-          : duePreset === "tomorrow"
-          ? computeDuePresetDate("tomorrow")
-          : null;
-      await onCreate({
-        title: clean,
-        domainScope: domain,
-        dueAt: dueDate ? `${dueDate}T23:59:59` : null,
-      });
-      setTitle("");
-      setDuePreset("none");
-      requestAnimationFrame(() => inputRef.current?.focus());
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <form
-      className="vl-todo-quick-add"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit();
-      }}
-    >
-      <Plus size={15} className="vl-todo-quick-add-icon" aria-hidden="true" />
-      <input
-        ref={inputRef}
-        type="text"
-        className="vl-todo-quick-add-input"
-        placeholder="快速记录一条待办，回车即建…"
-        aria-label="快速新建待办"
-        disabled={saving}
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-      />
-      <div className="vl-todo-quick-add-controls">
-        <div className="vl-domain-toggle" role="group" aria-label="快捷归属域">
-          <button
-            type="button"
-            className={domain === "work" ? "is-active" : undefined}
-            onClick={() => setDomain("work")}
-          >
-            工作
-          </button>
-          <button
-            type="button"
-            className={domain === "personal" ? "is-active" : undefined}
-            onClick={() => setDomain("personal")}
-          >
-            个人
-          </button>
-        </div>
-        <button
-          type="button"
-          className={`vl-todo-preset-chip${duePreset === "today" ? " is-active" : ""}`}
-          onClick={() => setDuePreset((p) => (p === "today" ? "none" : "today"))}
-        >
-          今天
-        </button>
-        <button
-          type="button"
-          className={`vl-todo-preset-chip${duePreset === "tomorrow" ? " is-active" : ""}`}
-          onClick={() => setDuePreset((p) => (p === "tomorrow" ? "none" : "tomorrow"))}
-        >
-          明天
-        </button>
-        {title.trim() && (
-          <button type="submit" className="lv2-btn sm primary" disabled={saving}>
-            {saving ? "添加中…" : "添加"}
-          </button>
-        )}
-      </div>
-    </form>
-  );
 }
 
 export interface TodoInlineScheduleMenuProps {
