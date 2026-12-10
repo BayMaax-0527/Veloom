@@ -423,13 +423,13 @@
   color: var(--vl-muted);
 }
 
-/* ── Sticky Editor Footer (Laser-Aligned with Cards Above) ── */
+/* ── Sticky Editor Footer (Compact Single-Bar Alignment Matching 56px Header) ── */
 .schedule-editor-footer {
   flex: none;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px var(--schedule-gutter) 14px;
+  padding: 12px var(--schedule-gutter);
   border-top: 0.5px solid var(--vl-modal-hair);
   background: var(--vl-modal-canvas);
 }
@@ -455,20 +455,29 @@
   color: var(--vl-warn-label);
 }
 
-.schedule-permission-summary {
+.schedule-footer-actions {
   display: flex;
+  justify-content: space-between;
   align-items: center;
+  gap: 14px;
+  min-height: 34px;
+}
+
+.vl-sched-footer-meta {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
   gap: 2px;
   min-width: 0;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--vl-muted);
+  flex: 1;
 }
 
 .vl-sched-perm-trigger {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  max-width: 100%;
   padding: 0;
   margin: 0;
   border: 0;
@@ -476,9 +485,9 @@
   color: var(--vl-ink-2);
   font: inherit;
   font-size: 12px;
-  font-weight: 500;
+  line-height: 16px;
+  font-weight: 450;
   cursor: pointer;
-  flex-shrink: 0;
   transition: color 120ms ease;
 }
 
@@ -486,18 +495,16 @@
   color: var(--vl-ink);
 }
 
+.vl-sched-perm-ico {
+  color: var(--vl-success-ink);
+  flex-shrink: 0;
+}
+
 .vl-sched-perm-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.schedule-footer-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
 }
 
 .schedule-footer-btns {
@@ -513,9 +520,17 @@
   font-size: 12.5px;
 }
 
+.schedule-footer-actions .vl-modal-pill-btn.is-primary:disabled {
+  opacity: 1;
+  background: var(--vl-modal-nav-active);
+  color: var(--vl-caption);
+  box-shadow: none;
+}
+
 .vl-sched-block-hint {
-  min-width: 0;
-  font-size: 12px;
+  max-width: 100%;
+  font-size: 11.5px;
+  line-height: 16px;
   color: var(--vl-muted);
   overflow: hidden;
   text-overflow: ellipsis;

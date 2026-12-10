@@ -659,7 +659,7 @@ export function ScheduleTaskEditor({
       </div>
 
       <footer className="schedule-editor-footer">
-        {needsNative ? (
+        {needsNative && (
           <div className="vl-sched-auth-banner" role="status">
             <span className="vl-sched-auth-copy">
               <span className="vl-dot is-amber" aria-hidden="true" />
@@ -673,54 +673,51 @@ export function ScheduleTaskEditor({
               立即授权
             </button>
           </div>
-        ) : (
-          <div className="schedule-permission-summary">
-            <button
-              type="button"
-              className="vl-sched-perm-trigger"
-              onClick={() => nativeAuthRef.current?.scrollIntoView({ block: "center", behavior: "smooth" })}
-            >
-              <ShieldCheck size={13} />
-              <span>授权范围</span>
-            </button>
-            <span className="vl-middot" aria-hidden="true">·</span>
-            <span
-              className="vl-sched-perm-text"
-              title={dwsSummary || grantLabels.join("、") || "仅可读取当前项目"}
-            >
-              {dwsSummary || grantLabels.join("、") || "仅可读取当前项目"}
-            </span>
-          </div>
         )}
 
         {error && <p className="schedule-error" role="alert">{error}</p>}
         {task?.lastRunStatus === "running" && <p className="schedule-feedback">本次运行结束后即可保存修改。</p>}
 
         <div className="schedule-footer-actions">
-          {task ? (
-            <>
+          <div className="vl-sched-footer-meta">
+            {!needsNative && (
+              <button
+                type="button"
+                className="vl-sched-perm-trigger"
+                title={dwsSummary || grantLabels.join("、") || "仅可读取当前项目"}
+                onClick={() => nativeAuthRef.current?.scrollIntoView({ block: "center", behavior: "smooth" })}
+              >
+                <ShieldCheck size={13} className="vl-sched-perm-ico" />
+                <span className="vl-sched-perm-text">
+                  {dwsSummary || grantLabels.join("、") || "仅可读取当前项目"}
+                </span>
+              </button>
+            )}
+            {task ? (
               <span className="vl-sched-block-hint">
                 {autoSaving ? "保存中…" : existingDirty ? "待自动保存…" : "修改已自动保存"}
               </span>
-              <div className="schedule-footer-btns">
-                <button
-                  type="button"
-                  className="vl-modal-pill-btn is-primary"
-                  disabled={existingDirty && !canSave}
-                  onClick={async () => {
-                    if (await flushExistingSave()) onCancel();
-                  }}
-                >
-                  完成
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <span className="vl-sched-block-hint">
-                {!needsNative ? blockReason : ""}
-              </span>
-              <div className="schedule-footer-btns">
+            ) : (
+              !needsNative && blockReason && (
+                <span className="vl-sched-block-hint">{blockReason}</span>
+              )
+            )}
+          </div>
+
+          <div className="schedule-footer-btns">
+            {task ? (
+              <button
+                type="button"
+                className="vl-modal-pill-btn is-primary"
+                disabled={existingDirty && !canSave}
+                onClick={async () => {
+                  if (await flushExistingSave()) onCancel();
+                }}
+              >
+                完成
+              </button>
+            ) : (
+              <>
                 <button type="button" className="vl-modal-pill-btn" disabled={saving} onClick={onCancel}>
                   取消
                 </button>
@@ -732,9 +729,9 @@ export function ScheduleTaskEditor({
                 >
                   {saving ? "保存中…" : "创建任务"}
                 </button>
-              </div>
-            </>
-          )}
+              </>
+            )}
+          </div>
         </div>
       </footer>
     </form>
