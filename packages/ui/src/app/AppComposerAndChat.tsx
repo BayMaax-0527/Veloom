@@ -151,6 +151,8 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
     activeLiveTurn,
     isStreaming,
     pendingPermission,
+    pendingElicitation,
+    handleElicitationDecision,
     activeUsage,
     setPreviewMessageImage,
     handleOpenLocalFile,
@@ -169,6 +171,7 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
         activeProject={activeProject}
         activeSession={activeSession}
         pendingPermission={pendingPermission}
+        pendingElicitation={pendingElicitation}
         isStreaming={isStreaming}
         loomEnabled={loom.loomEnabled}
         sessionToast={sessionToast}
@@ -200,6 +203,8 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
           void loom.handleCreateTodoFromMessage(content, title, domain)
         }
         onPermissionDecision={(optionId) => void actions.handlePermissionDecision(optionId)}
+        onElicitationDecision={(decision) => void handleElicitationDecision(decision)}
+        onOpenExternalUrl={(url) => void window.veloom.files.openExternalUrl(url)}
       />
     </ErrorBoundary>
   );

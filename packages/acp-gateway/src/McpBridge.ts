@@ -79,7 +79,7 @@ export async function testMcpConnection(srv: McpServerConfig, fetchImpl?: typeof
   let transport: ReturnType<typeof createMcpClientTransport> | undefined;
   try {
     transport = createMcpClientTransport(srv, fetchImpl);
-    const options = { timeout: 12_000, signal: AbortSignal.timeout(12_000) };
+    const options = { timeout: 25_000, signal: AbortSignal.timeout(25_000) };
     await connectMcpWithSignal(client, transport, options);
     const tools = await listMcpTools(client, options);
     return {

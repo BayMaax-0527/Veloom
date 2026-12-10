@@ -1,5 +1,6 @@
 import type {
   AvailableCommandItem,
+  ElicitationRequestPayload,
   LoomRecallBlockItem,
   LoomRecallClueItem,
   MessageRecord,
@@ -11,6 +12,7 @@ import type {
   SessionRecord,
   TimelineBlock,
   ToolCallDiffPreview,
+  ToolCallImagePreview,
   ToolCallItem,
   ToolCallLocationItem,
   TurnStage,
@@ -376,6 +378,7 @@ export type StreamEvent =
       inputPreview?: string;
       outputPreview?: string;
       diffs?: ToolCallDiffPreview[];
+      images?: ToolCallImagePreview[];
     }
   | {
       type: "plan_update";
@@ -402,6 +405,8 @@ export type StreamEvent =
   | { type: "commands_updated"; sessionId: string; providerId: ProviderId; commands: AvailableCommandItem[] }
   | { type: "permission_request"; sessionId: string; request: PermissionRequestPayload }
   | { type: "permission_resolved"; sessionId: string; requestId: string }
+  | { type: "elicitation_request"; sessionId: string; request: ElicitationRequestPayload }
+  | { type: "elicitation_resolved"; sessionId: string; requestId: string }
   | { type: "session_compacted"; sessionId: string }
   | { type: "config_updated"; sessionId: string; config: ProviderConfigState }
   | { type: "turn_completed"; sessionId: string; stopReason: string; message: MessageRecord }

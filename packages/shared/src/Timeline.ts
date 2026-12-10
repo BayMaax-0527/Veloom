@@ -95,6 +95,7 @@ export function applyStreamEventToBlocks(blocks: TimelineBlock[], event: StreamE
             inputPreview: event.inputPreview ?? existing.tool.inputPreview,
             outputPreview: event.outputPreview ?? existing.tool.outputPreview,
             diffs: event.diffs ?? existing.tool.diffs,
+            images: event.images ?? existing.tool.images,
           }),
         };
         return next;
@@ -111,6 +112,7 @@ export function applyStreamEventToBlocks(blocks: TimelineBlock[], event: StreamE
       inputPreview: event.inputPreview,
       outputPreview: event.outputPreview,
       diffs: event.diffs,
+      images: event.images,
     };
     return [...blocks, { id: `tool-${event.toolCallId}`, type: "tool", tool: synthesized }];
   }
@@ -199,6 +201,7 @@ function mergeToolCall(prev: ToolCallItem, incoming: ToolCallItem): ToolCallItem
     inputPreview: incoming.inputPreview ?? prev.inputPreview,
     outputPreview: incoming.outputPreview ?? prev.outputPreview,
     diffs: incoming.diffs && incoming.diffs.length > 0 ? incoming.diffs : prev.diffs,
+    images: incoming.images && incoming.images.length > 0 ? incoming.images : prev.images,
   };
 }
 
@@ -213,7 +216,12 @@ export function extractLegacySummaryFromBlocks(blocks: TimelineBlock[]): {
   for (const block of blocks) {
     if (block.type === "text" && block.text) texts.push(block.text);
     else if (block.type === "thought" && block.text) thoughts.push(block.text);
-    else if (block.type === "tool") toolCalls.push(block.tool);
+    else if (block.type === "tool") {
+      // Avoid duplicating base64 image previews inside the legacy tool_calls_json column;
+      // full TimelineBlocks already carry `tool.images`.
+      const { images: _images, ...compactTool } = block.tool;
+      toolCalls.push(compactTool);
+    }
   }
   return {
     content: texts.join("\n\n").trim(),

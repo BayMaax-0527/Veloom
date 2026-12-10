@@ -15,12 +15,26 @@ import { resolvedMcpHttpMode } from "../../../packages/shared/src/PluginMarketpl
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import { applyStreamEventToBlocks } from "../../../packages/shared/src/Timeline.js";
 import type {
+  ElicitationDecisionPayload,
   McpServerConfig,
   PermissionRequestPayload,
   ProviderConfigState,
   ProviderId,
   ScheduledTaskRecord,
 } from "../../../packages/shared/src/Types.js";
+import {
+  buildAcpElicitationResponse,
+  createAcpMcpApprovalTracker,
+  evaluateInteractiveAcpPermission,
+  parseAcpElicitationRequest,
+} from "./AcpInteractions.js";
+import {
+  invalidateProviderLaunchCache,
+  prepareInteractiveProviderLaunch,
+} from "./AcpProviderLaunchRegistry.js";
+import { computeRuntimeProviderFingerprint } from "./AcpProviderLaunchSync.js";
+import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
+import { mergeInteractiveMcpServersWithOfficialPrecedence } from "./StdioMcpPathResolver.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { openOfficeWriteApproval, OFFICE_TOOL_NAMES } from "../../../packages/workspace-mcp/src/OfficeWriteApproval.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
@@ -33,6 +47,7 @@ import {
   findActiveRunningTool,
   type LiveSessionEntry,
   type MainRuntime,
+  resolveElicitationByProtocolId,
   sendEvent,
   showDesktopNotification,
   syncNewDraftsFromDisk,
@@ -44,38 +59,6 @@ import {
   isPathInsideTrustedExternalDirs,
   isProtectedSensitiveFile,
 } from "./SecurityRules.js";
-
-function summarizePermission(params: acp.RequestPermissionRequest): { title: string; kind: string; summary: string } {
-  const tc = params.toolCall;
-  const title = tc?.title || tc?.kind || "执行操作";
-  const kind = tc?.kind || "other";
-  if (title.includes("veloom_get_canvas_selection")) {
-    return { title: "读取当前工作台选区", kind, summary: "允许 AI 读取你在 Veloom 中打开的文件与选中段落。" };
-  }
-  if (title.includes("veloom_propose_mindmap_edit")) {
-    return {
-      title: "提交思维导图修订建议",
-      kind,
-      summary: "允许 AI 向当前思维导图提交结构化修订草稿（需你在画布中勾选确认才会写入）。",
-    };
-  }
-  if (title.includes("veloom_propose_edit")) {
-    return { title: "提交修订草稿", kind, summary: "允许 AI 向 Veloom 提交待审修订草稿（不会直接覆盖原文件）。" };
-  }
-  if (kind === "edit" || kind === "delete" || kind === "move") {
-    return { title, kind, summary: "AI 请求修改、移动或删除本地文件，请确认是否放行。" };
-  }
-  if (kind === "execute") {
-    return { title, kind, summary: "AI 请求在项目目录内执行命令或工具，请确认是否放行。" };
-  }
-  return { title, kind, summary: `AI 请求执行「${title}」，请确认是否允许。` };
-}
-
-function getPermissionKey(params: acp.RequestPermissionRequest): string {
-  const kind = params.toolCall?.kind || "other";
-  const title = (params.toolCall?.title || "").trim();
-  return JSON.stringify([kind, title, params.toolCall.locations ?? [], params.toolCall.rawInput ?? null]);
-}
 
 function pickAllowOption(options: acp.PermissionOption[]): acp.PermissionOption | undefined {
   return (
@@ -190,7 +173,8 @@ export async function buildMcpServersForSession(
   task?: ScheduledTaskRecord,
   configuredServers?: McpServerConfig[],
   loomPhaseConfig?: { phase: "chat_read" | "distill" | "reason" | "consolidate"; isolationKey?: string; cycleRunId?: string },
-  officeApprovalEndpoint?: string
+  officeApprovalEndpoint?: string,
+  vendorLaunch?: { officialToolKeys?: ReadonlySet<string>; extraMcpServers?: acp.McpServer[] }
 ): Promise<acp.McpServer[]> {
   const useSingleSpaceLoom = Boolean(loomPhaseConfig && project.id);
   const taskOfficeWrites = Boolean(task?.permissions.nativeAgent && task.permissions.projectWrites && !task.dingtalk && !loomPhaseConfig);
@@ -211,31 +195,43 @@ export async function buildMcpServersForSession(
     { name: "VELOOM_LOOM_ISOLATION_KEY", value: loomPhaseConfig?.isolationKey ?? "" },
     { name: "VELOOM_LOOM_CYCLE_ID", value: loomPhaseConfig?.cycleRunId ?? "" },
   ];
-  const servers: acp.McpServer[] = !task || loomDir || useSingleSpaceLoom || taskOfficeWrites
+  const baseServers: acp.McpServer[] = !task || loomDir || useSingleSpaceLoom || taskOfficeWrites
     ? [{ name: task ? `veloom-ws-${randomUUID().slice(0, 12)}` : "veloom-workspace", command: process.execPath, args: [rt.workspaceMcpScript], env: workspaceEnv }]
     : [];
   // Scheduled sessions receive the desktop-mediated connector separately.
-  if (task) return servers;
+  if (task) return baseServers;
+  const genericServers: Array<{ id?: string; server: acp.McpServer }> = [];
   for (const srv of configuredServers ?? await rt.configStore.listMcpServersWithAuth()) {
     if (!srv.enabled || srv.name === "veloom-workspace") continue;
     const name = srv.source === "plugin" ? srv.name.replace(/[^a-zA-Z0-9_-]+/g, "-") : srv.name;
     if (srv.transport === "stdio" && srv.command) {
-      servers.push({
-        name,
-        command: srv.command,
-        args: srv.args ?? [],
-        env: Object.entries(srv.env ?? {}).map(([envName, value]) => ({ name: envName, value })),
+      genericServers.push({
+        id: srv.id,
+        server: {
+          name,
+          command: srv.command,
+          args: srv.args ?? [],
+          env: Object.entries(srv.env ?? {}).map(([envName, value]) => ({ name: envName, value })),
+        },
       });
     } else if (srv.transport === "http" && srv.url) {
-      servers.push({
-        type: resolvedMcpHttpMode(srv) === "sse" ? "sse" : "http",
-        name,
-        url: srv.url,
-        headers: Object.entries(srv.headers ?? {}).map(([headerName, value]) => ({ name: headerName, value })),
+      genericServers.push({
+        id: srv.id,
+        server: {
+          type: resolvedMcpHttpMode(srv) === "sse" ? "sse" : "http",
+          name,
+          url: srv.url,
+          headers: Object.entries(srv.headers ?? {}).map(([headerName, value]) => ({ name: headerName, value })),
+        },
       });
     }
   }
-  return servers;
+  return mergeInteractiveMcpServersWithOfficialPrecedence({
+    baseServers,
+    extraVendorServers: vendorLaunch?.extraMcpServers,
+    genericServers,
+    officialToolKeys: vendorLaunch?.officialToolKeys,
+  });
 }
 
 export async function probeProviderConfig(
@@ -293,7 +289,7 @@ export async function probeProviderConfig(
     });
     try {
       await probeClient.connect();
-      const created = await probeClient.createSession({ cwd, mcpServers: [] });
+      const created = await probeClient.createSession({ cwd, mcpServers: [], timeoutMs: 20_000 });
       if (!receivedCommands) {
         let timer: NodeJS.Timeout | undefined;
         await Promise.race([
@@ -357,6 +353,7 @@ export async function ensureLiveSession(
   await resolveProjectPath(project.path, project.path);
   const configuredServers = await rt.configStore.listMcpServersWithAuth();
   const mcpHeaderKey = nativeMcpHeaderKey(configuredServers);
+  const currentLaunchFingerprint = await computeRuntimeProviderFingerprint(rt, sess.providerId);
   if (revision !== rt.liveSessionRevision) throw new Error("插件或会话配置已变更，请重新连接");
   const wantLoomRef = Boolean(sess.loomReferenceEnabled);
   const existing = rt.liveSessions.get(sessionId);
@@ -365,11 +362,16 @@ export async function ensureLiveSession(
     existing.providerId === sess.providerId &&
     existing.client.isConnected &&
     existing.mcpHeaderKey === mcpHeaderKey &&
+    existing.launchFingerprint === currentLaunchFingerprint &&
     existing.loomReferenceEnabled === wantLoomRef
   ) {
     return existing;
   }
   if (existing) {
+    if (existing.providerId === sess.providerId && existing.launchFingerprint !== currentLaunchFingerprint) {
+      invalidateProviderLaunchCache(sess.providerId);
+      invalidateProviderMentionCache(sess.providerId);
+    }
     await closeLiveSession(rt, sessionId);
   }
 
@@ -379,8 +381,16 @@ export async function ensureLiveSession(
     throw new Error(`引擎「${sess.providerId}」尚未就绪，请先确认对应 CLI 已安装。`);
   }
 
+  const baseSpawnEnv = await engineSpawnEnv(rt, provider);
+  const preparedLaunch = await prepareInteractiveProviderLaunch({
+    provider,
+    baseEnv: baseSpawnEnv,
+    extraSearchDirs: rt.cachedPreferences?.runtimeEnv?.extraPathDirs ?? [],
+  });
+
   const entry: LiveSessionEntry = {
     mcpHeaderKey,
+    launchFingerprint: preparedLaunch.fingerprint || currentLaunchFingerprint,
     loomReferenceEnabled: wantLoomRef,
     providerId: sess.providerId,
     providerLabel: provider.label,
@@ -404,13 +414,17 @@ export async function ensureLiveSession(
   }
 
   const officeGuard = createScheduledAcpRelayGuard(sess.providerId);
+  const mcpTracker = createAcpMcpApprovalTracker();
   const client = new AcpGatewaySession({
     command: provider.launchCommand,
-    args: provider.launchArgs,
+    args: preparedLaunch.args,
     cwd: project.path,
-    env: await engineSpawnEnv(rt, provider),
+    env: preparedLaunch.env,
     onEvent: (ev, update) => {
-      if (update) officeGuard.observe(update);
+      if (update) {
+        officeGuard.observe(update);
+        mcpTracker.observe(update);
+      }
       if (ev.type === "config_option_update") {
         entry.configState = extractProviderConfigState(entry.providerId, ev.configOptions, undefined, entry.configState);
         if (rt.liveSessions.get(sessionId) === entry && entry.configState.currentModeId) {
@@ -518,56 +532,41 @@ export async function ensureLiveSession(
         const delegated = officeGuard.permission(params);
         if (delegated?.outcome.outcome === "selected") return delegated;
       }
-      const permKey = getPermissionKey(params);
       const allowOpt = pickAllowOption(params.options);
+      const mcpApproval = mcpTracker.resolveMcpApproval(params);
 
-      const locations = params.toolCall.locations ?? [];
-      const scoped = await Promise.all(
-        locations.map(async (location) => {
-          const inProject = await resolveProjectPath(project.path, location.path, true).then(() => true, () => false);
-          if (inProject) return true;
-          return (params.toolCall.kind ?? "other") === "read"
-            ? isPathInsideTrustedExternalDirs(location.path, policy.trustedExternalReadDirs)
-            : false;
-        })
-      );
-      const hasProtectedFile = locations.some(
-        (loc) => isProtectedSensitiveFile(loc.path, policy.protectedFilePatterns).protected
-      );
-      const toolKind = params.toolCall.kind ?? "other";
-      if (
-        allowOpt &&
-        !hasProtectedFile &&
-        policy.autoApproveProjectReads &&
-        toolKind === "read" &&
-        scoped.length > 0 &&
-        scoped.every(Boolean)
-      ) {
-        return { outcome: { outcome: "selected", optionId: allowOpt.optionId } };
+      let scoped: boolean[] = [];
+      let hasProtectedFile = false;
+      if (!mcpApproval) {
+        const locations = params.toolCall.locations ?? [];
+        scoped = await Promise.all(
+          locations.map(async (location) => {
+            const inProject = await resolveProjectPath(project.path, location.path, true).then(() => true, () => false);
+            if (inProject) return true;
+            return (params.toolCall.kind ?? "other") === "read"
+              ? isPathInsideTrustedExternalDirs(location.path, policy.trustedExternalReadDirs)
+              : false;
+          })
+        );
+        hasProtectedFile = locations.some(
+          (loc) => isProtectedSensitiveFile(loc.path, policy.protectedFilePatterns).protected
+        );
       }
-      if (
-        allowOpt &&
-        !hasProtectedFile &&
-        policy.autoApproveProjectWrites &&
-        toolKind === "edit" &&
-        scoped.length > 0 &&
-        scoped.every(Boolean)
-      ) {
-        return { outcome: { outcome: "selected", optionId: allowOpt.optionId } };
+
+      const verdict = evaluateInteractiveAcpPermission({
+        params,
+        policy,
+        mcpApproval,
+        approvedPermissionKeys: entry.approvedPermissionKeys,
+        scoped,
+        hasProtectedFile,
+        allowOpt,
+      });
+      if (verdict.decision === "allow") {
+        return { outcome: { outcome: "selected", optionId: verdict.optionId } };
       }
-      if (toolKind === "execute") {
-        const rawInput = params.toolCall.rawInput as { command?: string; cmd?: string } | undefined;
-        const cmdText = String(rawInput?.command ?? rawInput?.cmd ?? params.toolCall.title ?? "").trim();
-        const verdict = evaluateShellCommandPolicy(cmdText, policy);
-        if (verdict.decision === "deny") {
-          return { outcome: { outcome: "cancelled" } };
-        }
-        if (allowOpt && verdict.decision === "allow") {
-          return { outcome: { outcome: "selected", optionId: allowOpt.optionId } };
-        }
-      }
-      if (allowOpt && policy.rememberSessionApprovals && entry.approvedPermissionKeys.has(permKey)) {
-        return { outcome: { outcome: "selected", optionId: allowOpt.optionId } };
+      if (verdict.decision === "deny") {
+        return { outcome: { outcome: "cancelled" } };
       }
 
       // Re-check turn liveness AFTER async path/policy resolution so cancel cannot race with registration
@@ -576,27 +575,26 @@ export async function ensureLiveSession(
       }
 
       const requestId = randomUUID();
-      const summary = summarizePermission(params);
       const payload: PermissionRequestPayload = {
         requestId,
         sessionId,
-        title: summary.title,
-        kind: summary.kind,
-        summary: summary.summary,
+        title: verdict.title,
+        kind: verdict.kind,
+        summary: verdict.summary,
         options: params.options.map((o) => ({
           optionId: o.optionId,
           name: o.name,
           kind: o.kind,
         })),
       };
-      emitStage(rt, sessionId, entry, "waiting_permission", `等待你的确认：${summary.title}`);
+      emitStage(rt, sessionId, entry, "waiting_permission", `等待你的确认：${verdict.title}`);
       sendEvent(rt, { type: "permission_request", sessionId, request: payload });
       if (
         rt.cachedPreferences.notifications.permissionNeededInBackground &&
         (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
       ) {
         const targetSess = rt.db.getSession(sessionId);
-        showDesktopNotification("Veloom 需要你的权限确认", summary.title, () =>
+        showDesktopNotification("Veloom 需要你的权限确认", verdict.title, () =>
           sendAppNavigate(rt, { tab: "chat", projectId: targetSess?.projectId, sessionId })
         );
       }
@@ -610,14 +608,83 @@ export async function ensureLiveSession(
       const chosenOpt = params.options.find((o) => o.optionId === chosenOptionId);
       if (!chosenOpt) return { outcome: { outcome: "cancelled" } };
       if (
-        chosenOpt &&
+        verdict.allowRemember &&
+        verdict.permKey &&
         String(chosenOpt.kind).toLowerCase().startsWith("allow") &&
         (policy.rememberSessionApprovals || chosenOpt.kind === "allow_always")
       ) {
-        entry.approvedPermissionKeys.add(permKey);
+        entry.approvedPermissionKeys.add(verdict.permKey);
       }
-      emitStage(rt, sessionId, entry, "tooling", `已确认，继续执行：${summary.title}`);
+      emitStage(rt, sessionId, entry, "tooling", `已确认，继续执行：${verdict.title}`);
       return { outcome: { outcome: "selected", optionId: chosenOptionId } };
+    },
+    onElicitation: async (params) => {
+      const turn = rt.activeTurns.get(sessionId);
+      if (!entry.inTurn || turn?.signal.aborted) {
+        return { action: "cancel" };
+      }
+      const requestId = randomUUID();
+      const rawToolCallId = "toolCallId" in params ? params.toolCallId : null;
+      const toolCallId = typeof rawToolCallId === "string" ? rawToolCallId : null;
+      const parsed = parseAcpElicitationRequest(params, requestId, sessionId, mcpTracker.getToolMeta(toolCallId));
+      if (!parsed.ok) {
+        if (parsed.reason === "unsafe_url") {
+          sendEvent(rt, {
+            type: "notice",
+            sessionId,
+            severity: "warning",
+            title: "已拦截不安全的外部链接请求",
+            description: parsed.rawUrl ? `目标地址不在允许范围：${parsed.rawUrl}` : "目标地址格式无效",
+          });
+          return { action: "decline" };
+        }
+        return { action: "cancel" };
+      }
+
+      const payload = parsed.payload;
+      emitStage(rt, sessionId, entry, "waiting_permission", `等待你的输入：${payload.title}`);
+      sendEvent(rt, { type: "elicitation_request", sessionId, request: payload });
+      if (
+        rt.cachedPreferences.notifications.permissionNeededInBackground &&
+        (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
+      ) {
+        const targetSess = rt.db.getSession(sessionId);
+        showDesktopNotification("Veloom 需要你补充信息", payload.title, () =>
+          sendAppNavigate(rt, { tab: "chat", projectId: targetSess?.projectId, sessionId })
+        );
+      }
+
+      const decision = await new Promise<ElicitationDecisionPayload>((resolveDecision) => {
+        const onAbort = () => {
+          if (rt.pendingElicitations.delete(requestId)) {
+            sendEvent(rt, { type: "elicitation_resolved", sessionId, requestId });
+            resolveDecision({ action: "cancel" });
+          }
+        };
+        if (turn?.signal.aborted) {
+          onAbort();
+          return;
+        }
+        turn?.signal.addEventListener("abort", onAbort, { once: true });
+        rt.pendingElicitations.set(requestId, {
+          sessionId,
+          elicitationId: payload.elicitationId,
+          resolve: (value) => {
+            turn?.signal.removeEventListener("abort", onAbort);
+            resolveDecision(value);
+          },
+        });
+      });
+
+      if (decision.action === "accept") {
+        emitStage(rt, sessionId, entry, "tooling", `已提交，继续执行：${payload.title}`);
+      } else {
+        emitStage(rt, sessionId, entry, "waiting_response", "已取消输入请求，等待模型响应…");
+      }
+      return buildAcpElicitationResponse(payload, decision);
+    },
+    onElicitationComplete: (params) => {
+      resolveElicitationByProtocolId(rt, sessionId, params.elicitationId);
     },
   });
 
@@ -646,7 +713,11 @@ export async function ensureLiveSession(
       undefined,
       configuredServers,
       wantLoomRef ? { phase: "chat_read" } : undefined,
-      approval.endpoint
+      approval.endpoint,
+      {
+        officialToolKeys: preparedLaunch.officialToolKeys,
+        extraMcpServers: preparedLaunch.extraMcpServers,
+      }
     );
     const installedSkills = await rt.configStore.listSkills(project.path);
     const additionalDirectories = [...new Set(installedSkills.map((skill) => dirname(skill.path)))];

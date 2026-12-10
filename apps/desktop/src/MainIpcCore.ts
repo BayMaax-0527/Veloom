@@ -31,7 +31,9 @@ import type {
 import { searchWorkspaceRichDocs } from "./FullTextIndexer.js";
 import { searchProjectContent } from "./ProjectDevtools.js";
 import { applyAcpMode, probeProviderConfig } from "./MainAcpSession.js";
-import { listProviderMentionContext } from "./ProviderMentionContext.js";
+import { invalidateProviderLaunchCache } from "./AcpProviderLaunchRegistry.js";
+import { warmAllReadyProvidersSilently } from "./AcpProviderLaunchSync.js";
+import { invalidateProviderMentionCache, listProviderMentionContext } from "./ProviderMentionContext.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { registerUsabilityIpc } from "./MainIpcUsability.js";
 import {
@@ -508,6 +510,22 @@ export function registerCoreIpc(rt: MainRuntime): void {
     return { ok: true };
   });
 
+  ipcMain.handle(
+    "veloom:chat:respondElicitation",
+    (
+      _e,
+      requestId: string,
+      decision: import("../../../packages/shared/src/Types.js").ElicitationDecisionPayload
+    ) => {
+      const resolver = rt.pendingElicitations.get(requestId);
+      if (resolver) {
+        rt.pendingElicitations.delete(requestId);
+        resolver.resolve(decision ?? { action: "cancel" });
+      }
+      return { ok: true };
+    }
+  );
+
   ipcMain.handle("veloom:settings:getPermissionPolicy", () => rt.configStore.getPermissionPolicy());
   ipcMain.handle("veloom:settings:setPermissionPolicy", async (_e, policy: Partial<PermissionPolicy>) => {
     const updated = await rt.configStore.setPermissionPolicy(policy);
@@ -544,15 +562,24 @@ export function registerCoreIpc(rt: MainRuntime): void {
   ipcMain.handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferences());
   ipcMain.handle("veloom:settings:setPreferences", async (_e, patch: AppPreferencesPatch) => {
     const prevOverrides = JSON.stringify(rt.cachedPreferences.cliOverrides);
+    const prevRuntimeEnv = JSON.stringify(rt.cachedPreferences.runtimeEnv);
+    const prevInstallDir = rt.cachedPreferences.cliInstallDir ?? "";
     const updated = await rt.configStore.setAppPreferences(patch,
       patch.globalShortcut === undefined ? undefined : (prefs) => prepareGlobalShortcut(prefs.globalShortcut));
     rt.cachedPreferences = updated;
     await applyPreferencesSideEffects(updated, false);
     if (patch.theme !== undefined) syncQuickCaptureWindowTheme(rt);
     if (patch.budget !== undefined) await rt.quickInboxDistiller.resume();
-    if (JSON.stringify(updated.cliOverrides) !== prevOverrides) {
+    if (
+      JSON.stringify(updated.cliOverrides) !== prevOverrides ||
+      JSON.stringify(updated.runtimeEnv) !== prevRuntimeEnv ||
+      (updated.cliInstallDir ?? "") !== prevInstallDir
+    ) {
       rt.providerConfigCache.clear();
+      invalidateProviderLaunchCache();
+      invalidateProviderMentionCache();
       await closeAllLiveSessions(rt);
+      warmAllReadyProvidersSilently(rt);
     }
     return updated;
   });

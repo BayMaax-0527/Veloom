@@ -27,6 +27,7 @@ import type {
   ProviderInfo,
 } from "../../../packages/shared/src/Types.js";
 import { buildCliSpawnEnv, electronFetch, type MainRuntime } from "./MainRuntime.js";
+import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -623,6 +624,8 @@ export class CliAgentInstaller {
     );
     provider.authStatus = auth.authStatus;
     provider.authDetail = auth.detail;
+
+    syncProviderAfterLifecycleChange(this.rt, providerId);
 
     this.onEvent({
       providerId,

@@ -4,6 +4,7 @@ import { pushFloatingToast } from "../components/FloatingToast.js";
 import type {
   CanvasDraftRecord,
   ConversationOrganization,
+  ElicitationDecisionPayload,
   MessageRecord,
   ProjectRecord,
   PromptAttachment,
@@ -228,7 +229,26 @@ export function useAppState() {
   const isStreaming = activeLiveTurn !== null;
   const streamingSessionId = useMemo(() => Object.keys(stream.liveTurns)[0] ?? null, [stream.liveTurns]);
   const pendingPermission = activeSessionId ? stream.pendingPermissionsBySession[activeSessionId]?.[0] ?? null : null;
+  const pendingElicitation = activeSessionId ? stream.pendingElicitationsBySession[activeSessionId]?.[0] ?? null : null;
   const activeUsage = activeSessionId ? stream.sessionUsages[activeSessionId] ?? null : null;
+
+  const handleElicitationDecision = useCallback(
+    async (decision: ElicitationDecisionPayload) => {
+      if (!pendingElicitation) return;
+      const { requestId, sessionId } = pendingElicitation;
+      stream.setPendingElicitationsBySession((prev) => {
+        const queue = prev[sessionId];
+        if (!queue) return prev;
+        const remaining = queue.filter((item) => item.requestId !== requestId);
+        const next = { ...prev };
+        if (remaining.length === 0) delete next[sessionId];
+        else next[sessionId] = remaining;
+        return next;
+      });
+      await window.veloom.chat.respondElicitation(requestId, decision);
+    },
+    [pendingElicitation, stream.setPendingElicitationsBySession]
+  );
 
   const nav = useAppNavigation({
     navTab,
@@ -298,6 +318,7 @@ export function useAppState() {
     messages,
     activeLiveTurn,
     pendingPermission,
+    pendingElicitation,
     isStreaming,
     messageTarget,
     setMessageTarget,
@@ -634,6 +655,8 @@ export function useAppState() {
     isStreaming,
     streamingSessionId,
     pendingPermission,
+    pendingElicitation,
+    handleElicitationDecision,
     activeUsage,
     input,
     setInput,

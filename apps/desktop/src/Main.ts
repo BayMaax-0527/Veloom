@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, dialog, nativeTheme } from "electron";
 import { ConfigStore } from "../../../packages/config-store/src/Store.js";
+import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
 import { installMainProcessCrashGuards } from "./CrashGuard.js";
 import { VeloomDatabase } from "./Database.js";
 import { startLoomAutoCadenceLoop } from "./LoomAutoCadence.js";
@@ -138,7 +139,10 @@ async function start() {
   rt.scheduler.start();
   const stopMaintenance = startSettingsMaintenanceLoop(rt);
   const stopLoomCadence = startLoomAutoCadenceLoop(rt);
+  const stopStartupProviderScan =
+    process.env.VELOOM_SMOKE_TEST === "1" ? () => {} : scheduleStartupProviderLaunchScan(rt);
   stopBackgroundLoops = () => {
+    stopStartupProviderScan();
     stopMaintenance();
     stopLoomCadence();
   };

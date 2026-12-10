@@ -8,6 +8,7 @@ import type {
   ProviderId,
   SelectOption,
   ToolCallDiffPreview,
+  ToolCallImagePreview,
   ToolCallLocationItem,
   UsageInfo,
 } from "../../shared/src/Types.js";
@@ -15,6 +16,10 @@ import type {
 const MAX_INPUT_PREVIEW_CHARS = 700;
 const MAX_OUTPUT_PREVIEW_CHARS = 2600;
 const MAX_DIFF_TEXT_CHARS = 4000;
+export const MAX_TOOL_OUTPUT_IMAGES = 3;
+export const MAX_TOOL_OUTPUT_IMAGE_BASE64_CHARS = 2_000_000;
+const SAFE_IMAGE_MIME_RE = /^image\/(?:png|jpeg|jpg|webp|gif)$/i;
+const SAFE_IMAGE_URL_RE = /^(?:https?:\/\/|data:image\/(?:png|jpeg|jpg|webp|gif);base64,)/i;
 
 function truncate(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
@@ -142,19 +147,111 @@ function formatCompactUnknown(value: unknown, maxChars: number): string | undefi
   }
 }
 
-function extractToolOutputs(
+function extractSafeToolImage(
+  block: { type?: unknown; data?: unknown; uri?: unknown; url?: unknown; mimeType?: unknown; alt?: unknown } | null | undefined,
+  images: ToolCallImagePreview[],
+  textParts: string[]
+): boolean {
+  if (!block || typeof block !== "object" || block.type !== "image") return false;
+  const rawMime = typeof block.mimeType === "string" && SAFE_IMAGE_MIME_RE.test(block.mimeType.trim())
+    ? block.mimeType.trim().toLowerCase()
+    : "image/png";
+  const rawData = typeof block.data === "string" ? block.data.trim() : "";
+  const rawUrl = typeof block.uri === "string"
+    ? block.uri.trim()
+    : typeof block.url === "string"
+      ? block.url.trim()
+      : "";
+  const safeUrl = rawUrl && SAFE_IMAGE_URL_RE.test(rawUrl) ? rawUrl : "";
+
+  if (!rawData && !safeUrl) {
+    textParts.push("[图片]");
+    return true;
+  }
+  if (images.length >= MAX_TOOL_OUTPUT_IMAGES) {
+    textParts.push("[图片（已超过预览上限）]");
+    return true;
+  }
+  if (rawData && rawData.length > MAX_TOOL_OUTPUT_IMAGE_BASE64_CHARS) {
+    textParts.push("[图片（体积过大，已省略预览）]");
+    return true;
+  }
+  if (!rawData && safeUrl.startsWith("data:") && safeUrl.length > MAX_TOOL_OUTPUT_IMAGE_BASE64_CHARS + 64) {
+    textParts.push("[图片（体积过大，已省略预览）]");
+    return true;
+  }
+  images.push({
+    mimeType: rawMime,
+    ...(rawData ? { dataBase64: rawData } : {}),
+    ...(!rawData && safeUrl ? { url: safeUrl } : {}),
+    alt: typeof block.alt === "string" && block.alt.trim() ? block.alt.trim() : "工具输出图片",
+  });
+  return true;
+}
+
+function extractMcpRawOutputContent(
+  rawOutput: unknown,
+  textParts: string[],
+  images: ToolCallImagePreview[]
+): boolean {
+  if (!rawOutput || typeof rawOutput !== "object" || Array.isArray(rawOutput)) return false;
+  const rec = rawOutput as Record<string, unknown>;
+  const resultObj = rec.result && typeof rec.result === "object" && !Array.isArray(rec.result)
+    ? (rec.result as Record<string, unknown>)
+    : null;
+  const mcpBlocks = Array.isArray(resultObj?.content)
+    ? resultObj.content
+    : Array.isArray(rec.content)
+      ? rec.content
+      : null;
+  if (!mcpBlocks) return false;
+
+  let handled = false;
+  for (const entry of mcpBlocks) {
+    if (!entry || typeof entry !== "object") continue;
+    const block = entry as Record<string, unknown>;
+    if (block.type === "text" && typeof block.text === "string") {
+      handled = true;
+      if (block.text.trim()) textParts.push(block.text.trim());
+    } else if (block.type === "image") {
+      handled = true;
+      extractSafeToolImage(block, images, textParts);
+    } else if (block.type === "resource" && block.resource && typeof block.resource === "object") {
+      const res = block.resource as { text?: unknown; uri?: unknown };
+      handled = true;
+      if (typeof res.text === "string" && res.text.trim()) textParts.push(res.text.trim());
+      else if (typeof res.uri === "string" && res.uri.trim()) textParts.push(`[嵌入资源：${res.uri}]`);
+    }
+  }
+  if (rec.error !== undefined && rec.error !== null) {
+    const errText = formatCompactUnknown(rec.error, 600);
+    if (errText) {
+      handled = true;
+      textParts.push(`错误：${errText}`);
+    }
+  }
+  return handled;
+}
+
+export function extractToolOutputs(
   content?: acp.ToolCallContent[] | null,
   rawOutput?: unknown
-): { outputPreview?: string; diffs?: ToolCallDiffPreview[] } {
+): { outputPreview?: string; diffs?: ToolCallDiffPreview[]; images?: ToolCallImagePreview[] } {
   const textParts: string[] = [];
   const diffs: ToolCallDiffPreview[] = [];
+  const images: ToolCallImagePreview[] = [];
 
   if (Array.isArray(content)) {
     for (const item of content) {
       if (!item || typeof item !== "object") continue;
       if (item.type === "content") {
-        const text = extractContentBlockText(item.content);
-        if (text.trim()) textParts.push(text.trim());
+        const inner = item.content as { type?: unknown; data?: unknown; uri?: unknown; mimeType?: unknown } | undefined;
+        if (inner && inner.type === "image") {
+          extractSafeToolImage(inner, images, textParts);
+        } else {
+          const text = extractContentBlockText(item.content);
+          if (text.trim()) textParts.push(text.trim());
+        }
       } else if (item.type === "diff") {
         diffs.push({
           path: item.path,
@@ -167,16 +264,21 @@ function extractToolOutputs(
     }
   }
 
+  const parsedMcpRaw = textParts.length === 0 && images.length === 0
+    ? extractMcpRawOutputContent(rawOutput, textParts, images)
+    : false;
+
   let outputPreview: string | undefined;
   if (textParts.length > 0) {
     outputPreview = truncate(textParts.join("\n\n"), MAX_OUTPUT_PREVIEW_CHARS);
-  } else {
+  } else if (!parsedMcpRaw) {
     outputPreview = formatCompactUnknown(rawOutput, MAX_OUTPUT_PREVIEW_CHARS);
   }
 
   return {
     outputPreview,
     diffs: diffs.length > 0 ? diffs : undefined,
+    images: images.length > 0 ? images : undefined,
   };
 }
 
@@ -205,6 +307,7 @@ export type NormalizedAcpEvent =
       inputPreview?: string;
       outputPreview?: string;
       diffs?: ToolCallDiffPreview[];
+      images?: ToolCallImagePreview[];
     }
   | {
       type: "tool_call_update";
@@ -218,6 +321,7 @@ export type NormalizedAcpEvent =
       inputPreview?: string;
       outputPreview?: string;
       diffs?: ToolCallDiffPreview[];
+      images?: ToolCallImagePreview[];
     }
   | {
       type: "plan_update";
@@ -254,7 +358,17 @@ export interface AcpGatewayOptions {
   env?: Record<string, string | undefined>;
   onEvent?: (event: NormalizedAcpEvent, raw?: acp.SessionNotification) => void;
   onPermission?: (params: acp.RequestPermissionRequest) => Promise<acp.RequestPermissionResponse>;
+  onElicitation?: (params: acp.CreateElicitationRequest) => Promise<acp.CreateElicitationResponse>;
+  onElicitationComplete?: (params: acp.CompleteElicitationNotification) => void;
   onStderr?: (chunk: string) => void;
+}
+
+export function buildAcpClientCapabilities(supportsElicitation: boolean): acp.ClientCapabilities {
+  return {
+    plan: {},
+    session: { notices: {}, compaction: {} },
+    ...(supportsElicitation ? { elicitation: { form: {}, url: {} } } : {}),
+  };
 }
 
 function normalizeUpdate(params: acp.SessionNotification): NormalizedAcpEvent {
@@ -292,7 +406,7 @@ function normalizeUpdate(params: acp.SessionNotification): NormalizedAcpEvent {
       };
 
     case "tool_call": {
-      const { outputPreview, diffs } = extractToolOutputs(update.content, update.rawOutput);
+      const { outputPreview, diffs, images } = extractToolOutputs(update.content, update.rawOutput);
       return {
         type: "tool_call",
         sessionId,
@@ -305,11 +419,12 @@ function normalizeUpdate(params: acp.SessionNotification): NormalizedAcpEvent {
         inputPreview: formatCompactUnknown(update.rawInput, MAX_INPUT_PREVIEW_CHARS),
         outputPreview,
         diffs,
+        images,
       };
     }
 
     case "tool_call_update": {
-      const { outputPreview, diffs } = extractToolOutputs(update.content, update.rawOutput);
+      const { outputPreview, diffs, images } = extractToolOutputs(update.content, update.rawOutput);
       return {
         type: "tool_call_update",
         sessionId,
@@ -322,6 +437,7 @@ function normalizeUpdate(params: acp.SessionNotification): NormalizedAcpEvent {
         inputPreview: formatCompactUnknown(update.rawInput, MAX_INPUT_PREVIEW_CHARS),
         outputPreview,
         diffs,
+        images,
       };
     }
 
@@ -453,6 +569,8 @@ export class AcpGatewaySession {
   private readonly env: Record<string, string | undefined>;
   private readonly onEvent: (event: NormalizedAcpEvent, raw?: acp.SessionNotification) => void;
   private readonly onPermission?: (params: acp.RequestPermissionRequest) => Promise<acp.RequestPermissionResponse>;
+  private readonly onElicitation?: (params: acp.CreateElicitationRequest) => Promise<acp.CreateElicitationResponse>;
+  private readonly onElicitationComplete?: (params: acp.CompleteElicitationNotification) => void;
   private readonly onStderr: (chunk: string) => void;
 
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -468,6 +586,8 @@ export class AcpGatewaySession {
     this.env = options.env ?? {};
     this.onEvent = options.onEvent ?? (() => {});
     this.onPermission = options.onPermission;
+    this.onElicitation = options.onElicitation;
+    this.onElicitationComplete = options.onElicitationComplete;
     this.onStderr = options.onStderr ?? (() => {});
   }
 
@@ -518,6 +638,15 @@ export class AcpGatewaySession {
           return await this.onPermission(params);
         }
         return { outcome: { outcome: "cancelled" } };
+      })
+      .onRequest(acp.methods.client.elicitation.create, async (context) => {
+        if (this.onElicitation) {
+          return await this.onElicitation(context.params);
+        }
+        return { action: "cancel" };
+      })
+      .onNotification(acp.methods.client.elicitation.complete, (context) => {
+        this.onElicitationComplete?.(context.params);
       });
 
     this.connection = app.connect(stream);
@@ -525,10 +654,7 @@ export class AcpGatewaySession {
       this.initializeResult = await this.waitForRequest(this.connection.agent.request(acp.methods.agent.initialize, {
         protocolVersion: acp.PROTOCOL_VERSION,
         clientInfo: { name: "veloom", version: "0.1.0" },
-        clientCapabilities: {
-          plan: {},
-          session: { notices: {}, compaction: {} },
-        },
+        clientCapabilities: buildAcpClientCapabilities(Boolean(this.onElicitation)),
       }), "ACP initialize", 15_000);
       return this.initializeResult;
     } catch (error) {
@@ -573,6 +699,7 @@ export class AcpGatewaySession {
       cwd?: string;
       mcpServers?: acp.McpServer[];
       additionalDirectories?: string[];
+      timeoutMs?: number;
     } = {}
   ): Promise<acp.NewSessionResponse> {
     if (!this.connection) throw new Error("ACP connection not started");
@@ -583,7 +710,11 @@ export class AcpGatewaySession {
     if (params.additionalDirectories?.length) {
       req.additionalDirectories = params.additionalDirectories;
     }
-    const result = await this.waitForRequest(this.connection.agent.request(acp.methods.agent.session.new, req), "ACP session creation", 20_000);
+    const result = await this.waitForRequest(
+      this.connection.agent.request(acp.methods.agent.session.new, req),
+      "ACP session creation",
+      params.timeoutMs ?? 45_000
+    );
     this.sessionId = result.sessionId;
     return result;
   }

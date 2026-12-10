@@ -275,6 +275,8 @@ const api: VeloomApi = {
     cancel: (sessionId: string) => ipcRenderer.invoke("veloom:chat:cancel", sessionId),
     respondPermission: (requestId: string, optionId: string | null) =>
       ipcRenderer.invoke("veloom:chat:respondPermission", requestId, optionId),
+    respondElicitation: (requestId, decision) =>
+      ipcRenderer.invoke("veloom:chat:respondElicitation", requestId, decision),
     onEvent: (listener: (event: StreamEvent) => void) => {
       const wrapped = (_event: Electron.IpcRendererEvent, payload: StreamEvent) => listener(payload);
       ipcRenderer.on("veloom:event", wrapped);

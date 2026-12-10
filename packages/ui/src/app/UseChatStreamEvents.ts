@@ -3,6 +3,7 @@ import { applyStreamEventToBlocks } from "../../../shared/src/Timeline.js";
 import type {
   AvailableCommandItem,
   CanvasDraftRecord,
+  ElicitationRequestPayload,
   MessageRecord,
   PermissionRequestPayload,
   PluginAuthProbeResult,
@@ -61,6 +62,9 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
   const [sessionUsages, setSessionUsages] = useState<Record<string, UsageInfo>>({});
   const [pendingPermissionsBySession, setPendingPermissionsBySession] = useState<
     Record<string, PermissionRequestPayload[]>
+  >({});
+  const [pendingElicitationsBySession, setPendingElicitationsBySession] = useState<
+    Record<string, ElicitationRequestPayload[]>
   >({});
   const messagesFetchSeqRef = useRef(0);
   const activeProjectIdRef = useRef(activeProjectId);
@@ -225,6 +229,29 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         return;
       }
 
+      if (ev.type === "elicitation_request") {
+        setPendingElicitationsBySession((prev) => {
+          const queue = prev[ev.sessionId] ?? [];
+          if (queue.some((item) => item.requestId === ev.request.requestId)) return prev;
+          return { ...prev, [ev.sessionId]: [...queue, ev.request] };
+        });
+        return;
+      }
+
+      if (ev.type === "elicitation_resolved") {
+        setPendingElicitationsBySession((prev) => {
+          const queue = prev[ev.sessionId];
+          if (!queue || queue.length === 0) return prev;
+          const nextQueue = queue.filter((item) => item.requestId !== ev.requestId);
+          if (nextQueue.length === queue.length) return prev;
+          const next = { ...prev };
+          if (nextQueue.length === 0) delete next[ev.sessionId];
+          else next[ev.sessionId] = nextQueue;
+          return next;
+        });
+        return;
+      }
+
       if (ev.type === "session_compacted") {
         if (ev.sessionId === activeSessionRef.current) {
           const seq = ++messagesFetchSeqRef.current;
@@ -245,6 +272,12 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           return next;
         });
         setPendingPermissionsBySession((prev) => {
+          if (!(ev.sessionId in prev)) return prev;
+          const next = { ...prev };
+          delete next[ev.sessionId];
+          return next;
+        });
+        setPendingElicitationsBySession((prev) => {
           if (!(ev.sessionId in prev)) return prev;
           const next = { ...prev };
           delete next[ev.sessionId];
@@ -301,6 +334,12 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           delete next[ev.sessionId];
           return next;
         });
+        setPendingElicitationsBySession((prev) => {
+          if (!(ev.sessionId in prev)) return prev;
+          const next = { ...prev };
+          delete next[ev.sessionId];
+          return next;
+        });
         setInlineAiTasksByFile((prev) => {
           let changed = false;
           const next: typeof prev = {};
@@ -327,6 +366,8 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     sessionUsages,
     pendingPermissionsBySession,
     setPendingPermissionsBySession,
+    pendingElicitationsBySession,
+    setPendingElicitationsBySession,
     commandsBySession,
     fileChangedSignal,
     latestScheduleRun,

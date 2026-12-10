@@ -14,6 +14,7 @@ import type {
   AppPreferencesPatch,
   CliTestResult,
   ConversationOrganization,
+  ElicitationDecisionPayload,
   GlobalSearchItem,
   SpreadsheetSearchLocation,
   LocalAttachmentIntakeResult,
@@ -258,6 +259,7 @@ export interface VeloomApi {
     ) => Promise<{ ok: boolean; error?: string }>;
     cancel: (sessionId: string) => Promise<{ ok: boolean }>;
     respondPermission: (requestId: string, optionId: string | null) => Promise<{ ok: boolean }>;
+    respondElicitation: (requestId: string, decision: ElicitationDecisionPayload) => Promise<{ ok: boolean }>;
     onEvent: (listener: (event: StreamEvent) => void) => () => void;
   };
   extensions: {

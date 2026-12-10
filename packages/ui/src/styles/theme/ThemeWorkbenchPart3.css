@@ -206,12 +206,174 @@
 .perm-summary {
   font-size: 13px;
   color: var(--vl-ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .perm-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.elicit-card {
+  gap: 12px;
+}
+
+.elicit-desc {
+  font-size: 12.5px;
+  color: var(--vl-muted);
+}
+
+.elicit-url-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--vl-surface-2, var(--vl-bg));
+  border: 1px solid var(--vl-border);
+}
+
+.elicit-url-code {
+  font-family: var(--vl-font-mono);
+  font-size: 12px;
+  color: var(--vl-ink);
+  word-break: break-all;
+}
+
+.elicit-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.elicit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.elicit-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--vl-ink);
+}
+
+.elicit-req {
+  color: var(--vl-danger, #dc2626);
+  margin-left: 3px;
+}
+
+.elicit-hint {
+  font-size: 11.5px;
+  color: var(--vl-muted);
+}
+
+.elicit-input {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--vl-border-strong);
+  background: var(--vl-bg);
+  color: var(--vl-ink);
+  font-size: 13px;
+  outline: none;
+}
+
+.elicit-input:focus {
+  border-color: var(--vl-ink);
+}
+
+.elicit-bool-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.elicit-bool-row input {
+  margin-top: 3px;
+}
+
+.elicit-bool-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.elicit-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.elicit-option-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--vl-border-strong);
+  background: var(--vl-bg);
+  color: var(--vl-ink);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.elicit-option-chip:hover {
+  background: var(--vl-hover-solid);
+}
+
+.elicit-option-chip.is-selected {
+  border-color: var(--vl-ink);
+  background: var(--vl-surface-2, var(--vl-hover-solid));
+  font-weight: 500;
+}
+
+.elicit-option-desc {
+  font-size: 11.5px;
+  color: var(--vl-muted);
+}
+
+.elicit-error {
+  font-size: 12px;
+  color: var(--vl-danger, #dc2626);
+}
+
+.tl-term-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--vl-border);
+}
+
+.tl-term-img-thumb {
+  border: 1px solid var(--vl-border);
+  border-radius: 8px;
+  padding: 0;
+  overflow: hidden;
+  background: var(--vl-bg);
+  cursor: pointer;
+  max-width: 240px;
+  max-height: 160px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tl-term-img-thumb:hover {
+  border-color: var(--vl-border-strong);
+}
+
+.tl-term-img-thumb img {
+  display: block;
+  max-width: 240px;
+  max-height: 160px;
+  object-fit: contain;
 }
 
 /* Composer */

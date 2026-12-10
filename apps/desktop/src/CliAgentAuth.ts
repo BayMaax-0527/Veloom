@@ -17,6 +17,7 @@ import type {
   ProviderInfo,
 } from "../../../packages/shared/src/Types.js";
 import { engineSpawnEnv, type MainRuntime } from "./MainRuntime.js";
+import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
 
 interface ActiveAuthSession {
   sessionId: string;
@@ -150,6 +151,7 @@ export class CliAgentAuthManager {
             if (session.canceled) return;
             this.rt.providerConfigCache.delete(providerId);
             invalidateCliAuthCache();
+            syncProviderAfterLifecycleChange(this.rt, providerId);
             this.onEvent({
               sessionId,
               providerId,
@@ -310,6 +312,7 @@ export class CliAgentAuthManager {
       invalidateCliAuthCache();
       if (code === 0) {
         const verified = await probeCliAuthStatus(provider, env, true).catch(() => null);
+        syncProviderAfterLifecycleChange(this.rt, providerId);
         this.onEvent({
           sessionId,
           providerId,
@@ -424,6 +427,7 @@ export class CliAgentAuthManager {
     const result = await probeCliAuthStatus(provider, env, true);
     if (result.authStatus === "authenticated") {
       this.rt.providerConfigCache.delete(providerId);
+      syncProviderAfterLifecycleChange(this.rt, providerId);
     }
     return result;
   }

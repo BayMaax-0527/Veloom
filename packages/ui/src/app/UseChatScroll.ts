@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { MessageRecord, PermissionRequestPayload } from "../../../shared/src/Types.js";
+import type {
+  ElicitationRequestPayload,
+  MessageRecord,
+  PermissionRequestPayload,
+} from "../../../shared/src/Types.js";
 import type { AppNavTab, LiveTurnState } from "./AppTypes.js";
 
 export function useChatScroll(params: {
@@ -8,6 +12,7 @@ export function useChatScroll(params: {
   messages: MessageRecord[];
   activeLiveTurn: LiveTurnState | null;
   pendingPermission: PermissionRequestPayload | null;
+  pendingElicitation: ElicitationRequestPayload | null;
   isStreaming: boolean;
   messageTarget: { sessionId: string; id: string; query: string } | null;
   setMessageTarget: React.Dispatch<React.SetStateAction<{ sessionId: string; id: string; query: string } | null>>;
@@ -18,6 +23,7 @@ export function useChatScroll(params: {
     messages,
     activeLiveTurn,
     pendingPermission,
+    pendingElicitation,
     isStreaming,
     messageTarget,
     setMessageTarget,
@@ -31,7 +37,7 @@ export function useChatScroll(params: {
   useEffect(() => {
     if (!stickToBottomRef.current || messageTarget?.sessionId === activeSessionId) return;
     chatEndRef.current?.scrollIntoView({ behavior: isStreaming ? "auto" : "smooth" });
-  }, [messages, activeLiveTurn, pendingPermission, isStreaming, activeSessionId, messageTarget?.sessionId]);
+  }, [messages, activeLiveTurn, pendingPermission, pendingElicitation, isStreaming, activeSessionId, messageTarget?.sessionId]);
 
   function handleChatScroll() {
     const el = chatScrollRef.current;

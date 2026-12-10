@@ -25,6 +25,7 @@ import type {
   CliProbeResult,
   DraftResolution,
   DraftResolutionInput,
+  ElicitationDecisionPayload,
   ProviderConfigState,
   ProviderId,
   ProviderInfo,
@@ -39,6 +40,7 @@ import { appendRuntimeDiagnostic, isWithinQuietHours } from "./BackupDiagnostics
 import { validateCliProbeRequest, validateElectronFetchUrl } from "./SecurityRules.js";
 import { CliAgentAuthManager } from "./CliAgentAuth.js";
 import { CliAgentInstaller } from "./CliAgentInstaller.js";
+import { invalidateProviderLaunchCache } from "./AcpProviderLaunchRegistry.js";
 import { ProviderConfigCache } from "./ProviderConfigCache.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
 import type { PluginAuthWindowManager } from "./PluginAuthWindow.js";
@@ -48,6 +50,7 @@ import type { SpeechService } from "./SpeechService.js";
 
 export interface LiveSessionEntry {
   mcpHeaderKey: string;
+  launchFingerprint: string;
   loomReferenceEnabled: boolean;
   providerId: ProviderId;
   providerLabel: string;
@@ -92,6 +95,10 @@ export interface MainRuntime {
   readonly activeTurns: Map<string, AbortController>;
   readonly apiSessionApprovedPermissions: Map<string, Set<string>>;
   readonly pendingPermissions: Map<string, { sessionId: string; resolve: (optionId: string | null) => void }>;
+  readonly pendingElicitations: Map<
+    string,
+    { sessionId: string; elicitationId?: string; resolve: (decision: ElicitationDecisionPayload) => void }
+  >;
   readonly providerConfigCache: ProviderConfigCache;
   readonly sessionConfigUpdates: Map<string, Promise<unknown>>;
   readonly autoTitleEligibleSessions: Set<string>;
@@ -166,6 +173,10 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     activeTurns: new Map<string, AbortController>(),
     apiSessionApprovedPermissions: new Map<string, Set<string>>(),
     pendingPermissions: new Map<string, { sessionId: string; resolve: (optionId: string | null) => void }>(),
+    pendingElicitations: new Map<
+      string,
+      { sessionId: string; elicitationId?: string; resolve: (decision: ElicitationDecisionPayload) => void }
+    >(),
     providerConfigCache: new ProviderConfigCache(),
     sessionConfigUpdates: new Map(),
     autoTitleEligibleSessions: new Set<string>(),
@@ -479,6 +490,25 @@ export function clearTurnPermissions(rt: MainRuntime, sessionId: string): void {
     pending.resolve(null);
     sendEvent(rt, { type: "permission_resolved", sessionId, requestId: id });
   }
+  for (const [id, pending] of rt.pendingElicitations) {
+    if (pending.sessionId !== sessionId) continue;
+    rt.pendingElicitations.delete(id);
+    pending.resolve({ action: "cancel" });
+    sendEvent(rt, { type: "elicitation_resolved", sessionId, requestId: id });
+  }
+}
+
+export function resolveElicitationByProtocolId(
+  rt: MainRuntime,
+  sessionId: string,
+  elicitationId: string
+): void {
+  for (const [id, pending] of rt.pendingElicitations) {
+    if (pending.sessionId !== sessionId || pending.elicitationId !== elicitationId) continue;
+    rt.pendingElicitations.delete(id);
+    pending.resolve({ action: "accept" });
+    sendEvent(rt, { type: "elicitation_resolved", sessionId, requestId: id });
+  }
 }
 
 export function createElectronSecretCodec(): SecretCodec {
@@ -759,6 +789,7 @@ export async function closeLiveSession(rt: MainRuntime, sessionId: string): Prom
 
 export async function closeAllLiveSessions(rt: MainRuntime): Promise<void> {
   rt.liveSessionRevision++;
+  invalidateProviderLaunchCache();
   await Promise.all([...rt.liveSessions.keys()].map((id) => {
     clearTurnPermissions(rt, id);
     return closeLiveSession(rt, id);

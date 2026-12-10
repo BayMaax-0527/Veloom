@@ -19,6 +19,7 @@ import type {
 } from "../../../packages/shared/src/Types.js";
 import { testMailConnection } from "./MailClient.js";
 import { tencentLocationEndpoint } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
 import { probeDeclarativeCliAuth } from "./DeclarativeCliSense.js";
 import { installManagedConnectorCli, withTerminalLoginCommand } from "./ManagedConnectorCli.js";
 import { isDiscoveredHostSkillPath } from "./PluginMarketplaceCodex.js";
@@ -55,6 +56,7 @@ import type { OfficialBenchmarkSnapshot } from "./PluginMarketplaceOfficialSourc
 
 export function registerPluginsIpc(rt: MainRuntime): void {
   const marketIndex = new MarketplaceActionIndex();
+  const lastDiscoveredHostSignatures = new Map<string, string>();
   const pages = new Map<string, { sourceId: string; query: string; cursor: string; benchmark: OfficialBenchmarkSnapshot }>();
   function rememberPage(sourceId: string, query: string, cursor: string, benchmark: OfficialBenchmarkSnapshot) {
     // Two refreshes can return the same upstream cursor with different admission lists.
@@ -428,6 +430,28 @@ export function registerPluginsIpc(rt: MainRuntime): void {
           .filter((source) => source.enabled && source.available && !source.hasMore && !source.error && !source.fromCache)
           .map((source) => source.id);
     marketIndex.remember(request, [...catalog.items, ...catalog.discoveredInstalled], complete);
+    if (!query) {
+      const hostBuckets = new Map<string, string[]>();
+      for (const providerKey of ["codex", "antigravity", "claude", "gemini"]) {
+        hostBuckets.set(providerKey, []);
+      }
+      for (const item of catalog.discoveredInstalled) {
+        if (hostBuckets.has(item.sourceKind)) {
+          hostBuckets
+            .get(item.sourceKind)!
+            .push(`${item.id}|${item.enabled !== false ? "1" : "0"}|${item.version ?? ""}|${item.installPath ?? ""}`);
+        }
+      }
+      for (const [providerKey, entries] of hostBuckets.entries()) {
+        entries.sort();
+        const sig = entries.join("\n");
+        const prev = lastDiscoveredHostSignatures.get(providerKey);
+        lastDiscoveredHostSignatures.set(providerKey, sig);
+        if (prev !== undefined && prev !== sig) {
+          syncProviderAfterLifecycleChange(rt, providerKey);
+        }
+      }
+    }
     return catalog;
   });
 
@@ -509,6 +533,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       await officialPluginAction("antigravity", "install", target, confirm);
       marketIndex.invalidate("antigravity");
       await closeAllLiveSessions(rt);
+      syncProviderAfterLifecycleChange(rt, "antigravity", { closeIdleSessions: false, warm: true });
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -586,6 +611,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
         await officialPluginAction(codex ? "codex" : "antigravity", codex ? "add" : "install", codex ? spec.pluginId : spec.target, confirm);
         marketIndex.itemChanged(item);
         await closeAllLiveSessions(rt);
+        syncProviderAfterLifecycleChange(rt, codex ? "codex" : "antigravity", { closeIdleSessions: false, warm: true });
         const authProbe = await probePluginAuthState({ pluginKey: item.id, targetKind: codex ? "codex_plugin" : "agy_plugin" })
           .catch((error): PluginAuthProbeResult => ({ pluginKey: item.id, state: "error", detail: String(error) }));
         return { ok: true, authProbe };
@@ -626,6 +652,9 @@ export function registerPluginsIpc(rt: MainRuntime): void {
           marketIndex.externalPlugin(input.sourceKind, input.pluginId);
         });
         marketIndex.itemChanged(item);
+        await revokeExtensionConnections(rt);
+        syncProviderAfterLifecycleChange(rt, codex ? "codex" : "antigravity", { closeIdleSessions: false, warm: true });
+        return { ok: true };
       }
       await revokeExtensionConnections(rt);
       return { ok: true };
@@ -644,6 +673,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       marketIndex.itemChanged(item);
       if (input.enabled) await closeAllLiveSessions(rt);
       else await revokeExtensionConnections(rt);
+      syncProviderAfterLifecycleChange(rt, input.sourceKind, { closeIdleSessions: false, warm: true });
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };

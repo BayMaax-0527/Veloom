@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowDown, Check, Copy, GitFork, Pencil, ShieldAlert } from "lucide-react";
 import { getRenderableBlocks } from "../../../shared/src/Timeline.js";
 import type {
+  ElicitationDecisionPayload,
+  ElicitationRequestPayload,
   MessageRecord,
   PermissionRequestPayload,
   ProjectRecord,
@@ -16,6 +18,7 @@ import {
 } from "../components/ChatAttachments.js";
 import { ChatInPageSearchBar } from "../components/ChatInPageSearchBar.js";
 import { ChatTurnNavigator, type ChatTurnRailItem } from "../components/ChatTurnNavigator.js";
+import { ElicitationCard } from "../components/ElicitationCard.js";
 import { MessageTimeline } from "../components/MessageTimeline.js";
 import { VeloomBrandMark } from "../components/VeloomBrandMark.js";
 import { buildChatTurnRailItems, type LiveTurnState } from "./AppTypes.js";
@@ -28,6 +31,7 @@ export interface AppChatTimelineProps {
   activeProject: ProjectRecord | null;
   activeSession: SessionRecord | null;
   pendingPermission: PermissionRequestPayload | null;
+  pendingElicitation: ElicitationRequestPayload | null;
   isStreaming: boolean;
   loomEnabled: boolean;
   sessionToast: string | null;
@@ -53,6 +57,8 @@ export interface AppChatTimelineProps {
   onOpenLoomDoc?: (docId: string) => void;
   onCreateTodoFromMessage?: (content: string, title: string, domainScope: "work" | "personal") => void;
   onPermissionDecision: (optionId: string | null) => void;
+  onElicitationDecision: (decision: ElicitationDecisionPayload) => void;
+  onOpenExternalUrl: (url: string) => void;
 }
 
 export function AppChatTimeline(props: AppChatTimelineProps) {
@@ -64,6 +70,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     activeProject,
     activeSession,
     pendingPermission,
+    pendingElicitation,
     isStreaming,
     loomEnabled,
     sessionToast,
@@ -89,6 +96,8 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     onOpenLoomDoc,
     onCreateTodoFromMessage,
     onPermissionDecision,
+    onElicitationDecision,
+    onOpenExternalUrl,
   } = props;
 
   const [editingUserMsgId, setEditingUserMsgId] = useState<string | null>(null);
@@ -451,6 +460,14 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                 </button>
               </div>
             </div>
+          )}
+
+          {pendingElicitation && (
+            <ElicitationCard
+              request={pendingElicitation}
+              onDecision={onElicitationDecision}
+              onOpenExternalUrl={onOpenExternalUrl}
+            />
           )}
 
           {errorText && <div className="error-banner">{errorText}</div>}

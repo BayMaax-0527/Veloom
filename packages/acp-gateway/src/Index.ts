@@ -1,6 +1,10 @@
 export {
   AcpGatewaySession,
+  MAX_TOOL_OUTPUT_IMAGES,
+  MAX_TOOL_OUTPUT_IMAGE_BASE64_CHARS,
+  buildAcpClientCapabilities,
   extractProviderConfigState,
+  extractToolOutputs,
   type AcpGatewayOptions,
   type NormalizedAcpEvent,
 } from "./Client.js";

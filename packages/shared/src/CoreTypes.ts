@@ -133,6 +133,13 @@ export interface ToolCallDiffPreview {
   newText: string;
 }
 
+export interface ToolCallImagePreview {
+  mimeType: string;
+  dataBase64?: string;
+  url?: string;
+  alt?: string;
+}
+
 export interface ToolCallItem {
   toolCallId: string;
   title: string;
@@ -143,6 +150,7 @@ export interface ToolCallItem {
   inputPreview?: string;
   outputPreview?: string;
   diffs?: ToolCallDiffPreview[];
+  images?: ToolCallImagePreview[];
 }
 
 export interface PlanEntryItem {
@@ -550,4 +558,49 @@ export interface PermissionRequestPayload {
   kind: string;
   summary: string;
   options: PermissionOption[];
+}
+
+export interface ElicitationEnumOption {
+  value: string;
+  label: string;
+  description?: string;
+}
+
+export interface ElicitationFieldSpec {
+  name: string;
+  type: "string" | "number" | "integer" | "boolean" | "array";
+  title: string;
+  description?: string;
+  required: boolean;
+  secret?: boolean;
+  format?: "email" | "uri" | "date" | "date-time";
+  defaultValue?: string | number | boolean | string[];
+  options?: ElicitationEnumOption[];
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+  minimum?: number;
+  maximum?: number;
+  minItems?: number;
+  maxItems?: number;
+}
+
+export type ElicitationContentValue = string | number | boolean | string[];
+
+export interface ElicitationRequestPayload {
+  requestId: string;
+  sessionId: string;
+  mode: "form" | "url";
+  title: string;
+  message: string;
+  description?: string;
+  toolCallId?: string | null;
+  fields?: ElicitationFieldSpec[];
+  url?: string;
+  elicitationId?: string;
+}
+
+export interface ElicitationDecisionPayload {
+  action: "accept" | "decline" | "cancel";
+  content?: Record<string, ElicitationContentValue> | null;
 }

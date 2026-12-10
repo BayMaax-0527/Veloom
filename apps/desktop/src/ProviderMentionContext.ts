@@ -7,8 +7,16 @@ import type {
   ProviderMentionContext,
   ProviderMentionPluginItem,
 } from "../../../packages/shared/src/Types.js";
+import {
+  computeProviderLaunchFingerprint,
+  invalidateProviderLaunchCache,
+} from "./AcpProviderLaunchRegistry.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { engineSpawnEnv, type MainRuntime } from "./MainRuntime.js";
+import {
+  collectOfficialKeysFromNames,
+  shouldPreferOfficialOverGenericMcp,
+} from "./StdioMcpPathResolver.js";
 import {
   discoverAntigravityPlugins,
   discoverClaudeInstalledPlugins,
@@ -35,6 +43,7 @@ const NATIVE_PLUGIN_CACHE_TTL_MS = 60_000;
 interface CachedNativePlugins {
   expiresAt: number;
   revision: number;
+  fingerprint: string;
   items: ProviderMentionPluginItem[];
 }
 
@@ -53,9 +62,21 @@ async function discoverNativePluginsForProvider(
   providerId: ProviderId
 ): Promise<ProviderMentionPluginItem[]> {
   if (isApiProviderId(providerId)) return [];
+  const fingerprint = await computeProviderLaunchFingerprint(providerId, {
+    codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
+    installDir: rt.cachedPreferences?.cliOverrides?.[providerId]?.installDir ?? null,
+  }).catch(() => "");
   const cached = nativePluginCache.get(providerId);
-  if (cached && cached.expiresAt > Date.now() && cached.revision === rt.liveSessionRevision) {
+  if (
+    cached &&
+    cached.expiresAt > Date.now() &&
+    cached.revision === rt.liveSessionRevision &&
+    cached.fingerprint === fingerprint
+  ) {
     return cached.items;
+  }
+  if (cached && cached.fingerprint !== fingerprint) {
+    invalidateProviderLaunchCache(providerId);
   }
 
   let items: ProviderMentionPluginItem[] = [];
@@ -114,6 +135,7 @@ async function discoverNativePluginsForProvider(
     nativePluginCache.set(providerId, {
       expiresAt: Date.now() + (authoritative ? NATIVE_PLUGIN_CACHE_TTL_MS : 10_000),
       revision: rt.liveSessionRevision,
+      fingerprint,
       items,
     });
   }
@@ -200,9 +222,16 @@ export async function listProviderMentionContext(
     }
   }
 
+  const officialNativeKeys = collectOfficialKeysFromNames(
+    nativePlugins
+      .filter((item) => item.capabilities.includes("mcp") || item.capabilities.includes("cli"))
+      .flatMap((item) => [item.name, item.displayName])
+  );
+
   for (const srv of mcpServers) {
     if (!srv.enabled || srv.name === "veloom-workspace") continue;
     if (srv.source === "plugin" && ownedMcpIds.has(srv.id)) continue;
+    if (shouldPreferOfficialOverGenericMcp(srv.name, srv.id, officialNativeKeys)) continue;
     rawPlugins.push(mapMcpToMentionPlugin(srv));
   }
 

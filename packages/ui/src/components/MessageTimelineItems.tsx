@@ -392,10 +392,12 @@ export function ToolBlockView({
   tool,
   projectRoot,
   onOpenLocalFile,
+  onPreviewImage,
 }: {
   tool: ToolCallItem;
   projectRoot?: string | null;
   onOpenLocalFile?: (filePath: string, line?: number) => void;
+  onPreviewImage?: (img: { src: string; alt: string }) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
@@ -415,8 +417,9 @@ export function ToolBlockView({
     );
   }
 
+  const toolImages = tool.images ?? [];
   const hasDetails = Boolean(
-    tool.inputPreview || tool.outputPreview || (tool.diffs && tool.diffs.length > 0)
+    tool.inputPreview || tool.outputPreview || (tool.diffs && tool.diffs.length > 0) || toolImages.length > 0
   );
   const isRunning = tool.status === "in_progress" || tool.status === "pending";
   const isFailed = tool.status === "failed";
@@ -479,6 +482,11 @@ export function ToolBlockView({
               )}
             </span>
           )}
+          {toolImages.length > 0 && (
+            <span className="tl-tool-loc" title="展开查看工具输出图片">
+              {toolImages.length} 张图片
+            </span>
+          )}
           {isRunning && <span className="tl-tool-running-dot" aria-label="执行中" />}
           {isFailed && <span className="tl-tool-fail-tag">失败</span>}
         </div>
@@ -488,7 +496,7 @@ export function ToolBlockView({
         <div className="tl-disc-body">
           <div className="tl-term-card">
             {tool.inputPreview && (
-              <div className={`tl-term-header${tool.outputPreview ? " has-body" : ""}`}>
+              <div className={`tl-term-header${tool.outputPreview || toolImages.length > 0 ? " has-body" : ""}`}>
                 <span
                   className={`tl-term-state-dot${isRunning ? " is-running" : isFailed ? " is-error" : " is-done"}`}
                   aria-hidden="true"
@@ -512,6 +520,28 @@ export function ToolBlockView({
             {tool.outputPreview && (
               <div className="tl-term-output">
                 <pre className="tl-term-pre">{tool.outputPreview}</pre>
+              </div>
+            )}
+            {toolImages.length > 0 && (
+              <div className="tl-term-images">
+                {toolImages.map((img, idx) => {
+                  const src = img.dataBase64
+                    ? `data:${img.mimeType || "image/png"};base64,${img.dataBase64}`
+                    : img.url || "";
+                  if (!src) return null;
+                  const alt = img.alt || `${tool.title || "工具"} 截图 ${idx + 1}`;
+                  return (
+                    <button
+                      type="button"
+                      key={`${idx}-${alt}`}
+                      className="tl-term-img-thumb"
+                      title="点击查看大图"
+                      onClick={() => onPreviewImage?.({ src, alt })}
+                    >
+                      <img src={src} alt={alt} loading="lazy" />
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>

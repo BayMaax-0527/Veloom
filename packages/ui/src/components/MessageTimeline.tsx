@@ -167,6 +167,7 @@ export function MessageTimeline({
           tool={block.tool}
           projectRoot={projectRoot}
           onOpenLocalFile={onOpenLocalFile}
+          onPreviewImage={onPreviewImage}
         />
       );
     }
