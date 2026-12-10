@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -63,6 +63,7 @@ export interface AppTitlebarProps {
   onBrowseSpaceBreadcrumb: (path: string, category?: SpaceCategory) => void;
   onOpenPluginHome: () => void;
   onCollapseToQuickChat?: () => void;
+  onRenameSession?: (sessionId: string, title: string) => Promise<void> | void;
   onExportConversation: () => void;
   onExportConversationDocx?: () => void;
   onOpenQuickCapture?: () => void;
@@ -106,12 +107,73 @@ export function AppTitlebar(props: AppTitlebarProps) {
     onBrowseSpaceBreadcrumb,
     onOpenPluginHome,
     onCollapseToQuickChat,
+    onRenameSession,
     onExportConversation,
     onExportConversationDocx,
     onOpenQuickCapture,
     onOpenPalette,
     onExpandRightPane,
   } = props;
+
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const skipBlurCommitRef = useRef(false);
+  const committingRef = useRef(false);
+
+  const canInlineRename = navTab === "chat" && Boolean(activeSession && onRenameSession);
+  const currentTitle = activeSession?.title || "新对话";
+
+  useEffect(() => {
+    setEditingTitle(false);
+    setTitleDraft("");
+    skipBlurCommitRef.current = false;
+    committingRef.current = false;
+  }, [activeSession?.id, navTab]);
+
+  useEffect(() => {
+    if (!editingTitle) return;
+    const el = titleInputRef.current;
+    if (!el) return;
+    el.focus();
+    el.select();
+  }, [editingTitle]);
+
+  function beginEditTitle() {
+    if (!canInlineRename || !activeSession) return;
+    skipBlurCommitRef.current = false;
+    committingRef.current = false;
+    setTitleDraft(activeSession.title || "");
+    setEditingTitle(true);
+  }
+
+  function cancelEditTitle() {
+    skipBlurCommitRef.current = true;
+    setEditingTitle(false);
+    setTitleDraft("");
+  }
+
+  async function commitEditTitle() {
+    if (committingRef.current) return;
+    if (skipBlurCommitRef.current) {
+      skipBlurCommitRef.current = false;
+      return;
+    }
+    const targetSession = activeSession;
+    const nextTitle = titleDraft.trim();
+    setEditingTitle(false);
+    if (!targetSession || !onRenameSession || !nextTitle || nextTitle === targetSession.title) {
+      return;
+    }
+    committingRef.current = true;
+    try {
+      await onRenameSession(targetSession.id, nextTitle);
+    } catch {
+      // keep existing title if rename fails
+    } finally {
+      committingRef.current = false;
+    }
+  }
 
   return (
     <header className="vl-window-chrome">
@@ -182,9 +244,41 @@ export function AppTitlebar(props: AppTitlebarProps) {
 
       <div className="vl-window-location">
         {navTab === "chat" ? (
-          <span className="vl-window-title">
-            {activeSession?.title || "新对话"}
-          </span>
+          editingTitle && activeSession ? (
+            <input
+              ref={titleInputRef}
+              type="text"
+              className="vl-window-title-input"
+              aria-label="编辑对话名称"
+              maxLength={80}
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={() => void commitEditTitle()}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void commitEditTitle();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  cancelEditTitle();
+                }
+              }}
+            />
+          ) : canInlineRename ? (
+            <button
+              type="button"
+              className="vl-window-title vl-window-title-btn"
+              data-tooltip="点击重命名对话"
+              data-tooltip-align="start"
+              aria-label={`重命名对话：${currentTitle}`}
+              onClick={beginEditTitle}
+            >
+              <span className="vl-window-title-text">{currentTitle}</span>
+            </button>
+          ) : (
+            <span className="vl-window-title">{currentTitle}</span>
+          )
         ) : navTab === "space" ? (
           <nav className="vl-window-breadcrumbs" aria-label="文件位置">
             <ol>

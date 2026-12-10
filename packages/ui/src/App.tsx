@@ -252,6 +252,10 @@ export function App() {
         }}
         onOpenPluginHome={nav.openPluginHome}
         onCollapseToQuickChat={() => void nav.collapseBackToQuickChat()}
+        onRenameSession={async (id, title) => {
+          const updated = await window.veloom.sessions.rename(id, title);
+          setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        }}
         onExportConversation={() => void actions.handleExportConversation()}
         onExportConversationDocx={() => void actions.handleExportConversationDocx()}
         onOpenQuickCapture={() => void window.veloom.quickInbox.openWindow(activeProjectId)}

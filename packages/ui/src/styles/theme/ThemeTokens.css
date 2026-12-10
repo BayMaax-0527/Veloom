@@ -469,7 +469,9 @@ textarea {
 .vl-sched-inline-select:focus,
 .vl-sched-inline-select:focus-visible,
 .vl-sched-time-input:focus,
-.vl-sched-time-input:focus-visible {
+.vl-sched-time-input:focus-visible,
+.vl-window-title-input:focus,
+.vl-window-title-input:focus-visible {
   outline: none;
 }
 
