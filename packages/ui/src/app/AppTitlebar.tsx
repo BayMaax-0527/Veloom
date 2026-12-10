@@ -4,10 +4,8 @@ import {
   ChevronRight,
   FileDown,
   FileText,
-  FoldVertical,
   Inbox,
   ListTodo,
-  Loader2,
   Minimize2,
   PanelLeft,
   PanelRight,
@@ -41,10 +39,7 @@ export interface AppTitlebarProps {
   activeSession: SessionRecord | null;
   activeSessionId: string | null;
   messageCount: number;
-  compactMinMessages?: number;
   quickChatReturnTab?: Exclude<AppNavTab, "chat"> | null;
-  isStreaming: boolean;
-  compactingSession: boolean;
   spaceCategory: SpaceCategory;
   spaceLocation: SpaceLocation;
   scheduleView: ScheduleSidebarView;
@@ -68,7 +63,6 @@ export interface AppTitlebarProps {
   onBrowseSpaceBreadcrumb: (path: string, category?: SpaceCategory) => void;
   onOpenPluginHome: () => void;
   onCollapseToQuickChat?: () => void;
-  onCompactSession: () => void;
   onExportConversation: () => void;
   onExportConversationDocx?: () => void;
   onOpenQuickCapture?: () => void;
@@ -88,10 +82,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
     activeSession,
     activeSessionId,
     messageCount,
-    compactMinMessages = 8,
     quickChatReturnTab = null,
-    isStreaming,
-    compactingSession,
     spaceCategory,
     spaceLocation,
     scheduleView,
@@ -115,7 +106,6 @@ export function AppTitlebar(props: AppTitlebarProps) {
     onBrowseSpaceBreadcrumb,
     onOpenPluginHome,
     onCollapseToQuickChat,
-    onCompactSession,
     onExportConversation,
     onExportConversationDocx,
     onOpenQuickCapture,
@@ -312,7 +302,8 @@ export function AppTitlebar(props: AppTitlebarProps) {
               <button
                 type="button"
                 className="vl-icon-button"
-                title={`折叠回「${NAV_LABEL[quickChatReturnTab]}」快捷对话`}
+                data-tooltip={`折叠回「${NAV_LABEL[quickChatReturnTab]}」快捷对话`}
+                data-tooltip-align="end"
                 aria-label="折叠回快捷对话"
                 onClick={onCollapseToQuickChat}
               >
@@ -324,15 +315,6 @@ export function AppTitlebar(props: AppTitlebarProps) {
                 label="更多对话操作"
                 className="vl-icon-button"
                 items={[
-                  messageCount >= compactMinMessages
-                    ? {
-                        label: compactingSession ? "正在压缩上下文…" : "压缩较早历史上下文",
-                        subtitle: "整理早期对话为摘要，释放上下文窗口",
-                        icon: compactingSession ? <Loader2 size={14} className="spin" /> : <FoldVertical size={14} />,
-                        disabled: isStreaming || compactingSession,
-                        run: onCompactSession,
-                      }
-                    : null,
                   {
                     label: activeProject ? "导出归档到空间 Markdown" : "导出为 Markdown",
                     icon: <FileDown size={14} />,
@@ -356,7 +338,8 @@ export function AppTitlebar(props: AppTitlebarProps) {
           <button
             type="button"
             className="vl-icon-button"
-            title="快速收件箱 · 速记与截图 (⌥Space)"
+            data-tooltip="快速收件箱 · 速记与截图 (⌥Space)"
+            data-tooltip-align="end"
             aria-label="快速收件箱"
             onClick={onOpenQuickCapture}
           >
@@ -367,7 +350,8 @@ export function AppTitlebar(props: AppTitlebarProps) {
           <button
             type="button"
             className="vl-icon-button"
-            title={navTab === "chat" ? "展开右侧栏" : "返回对话后使用右侧栏"}
+            data-tooltip={navTab === "chat" ? "展开右侧栏" : "返回对话后使用右侧栏"}
+            data-tooltip-align="end"
             aria-label="展开右侧栏"
             aria-expanded={false}
             disabled={navTab !== "chat"}

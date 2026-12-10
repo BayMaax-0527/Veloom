@@ -370,6 +370,14 @@ export function useAppState() {
     setShowJumpBottom: scroll.setShowJumpBottom,
   });
 
+  const activeAvailableCommands =
+    activeSessionId && stream.commandsBySession[activeSessionId]?.providerId === currentProviderId
+      ? stream.commandsBySession[activeSessionId]!.commands
+      : currentProviderConfig?.commands ?? [];
+  const hasNativeCompactCommand =
+    !currentProviderId.startsWith("api:") &&
+    activeAvailableCommands.some((cmd) => cmd.name.trim().replace(/^\/+/, "").toLowerCase() === "compact");
+
   const actions = useChatActions({
     navTab,
     preferences: prefs.preferences,
@@ -407,6 +415,7 @@ export function useAppState() {
     setDraftLoomRef,
     setProviderConfigs,
     setLoadingConfig,
+    hasNativeCompactCommand,
     isStreaming,
     input,
     setInput,

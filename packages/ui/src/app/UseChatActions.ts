@@ -66,6 +66,7 @@ export interface UseChatActionsParams {
   setDraftLoomRef: React.Dispatch<React.SetStateAction<boolean>>;
   setProviderConfigs: React.Dispatch<React.SetStateAction<Partial<Record<ProviderId, ProviderConfigState>>>>;
   setLoadingConfig: React.Dispatch<React.SetStateAction<boolean>>;
+  hasNativeCompactCommand: boolean;
   isStreaming: boolean;
   input: string;
   setInput: React.Dispatch<React.SetStateAction<string>>;
@@ -150,6 +151,7 @@ export function useChatActions(params: UseChatActionsParams) {
     setDraftLoomRef,
     setProviderConfigs,
     setLoadingConfig,
+    hasNativeCompactCommand,
     isStreaming,
     input,
     setInput,
@@ -405,6 +407,16 @@ export function useChatActions(params: UseChatActionsParams) {
     const todoSource = inline ? quickSources.find((s) => s.kind === "todo" && s.actionId) : undefined;
     const changeInput = inline ? setQuickInput : setInput;
     const changeAttachments = inline ? setQuickAttachments : setAttachments;
+    if (/^\/compact$/i.test(text) && sentAttachments.length === 0 && !hasNativeCompactCommand) {
+      if (isStreaming) return;
+      changeInput("");
+      if (!activeSessionId) {
+        flashSessionToast("当前还没有可压缩的历史对话");
+        return;
+      }
+      await handleCompactSession();
+      return;
+    }
     const initialKey = activeSessionId ?? "new:" + (activeProjectId ?? "personal");
     let projectId = activeProjectId;
     if ((!text && !sentAttachments.length) || isStreaming || sending.current.has(initialKey)) return;

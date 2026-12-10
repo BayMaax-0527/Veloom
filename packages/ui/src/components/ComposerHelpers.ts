@@ -403,6 +403,17 @@ export function buildSlashOptions(
     });
   }
 
+  if (!dedup.has("compact")) {
+    dedup.set("compact", {
+      name: "compact",
+      displayName: "compact",
+      description: "压缩较早历史消息为精简摘要，释放上下文窗口",
+      category: "command",
+      source: "acp",
+      sourceLabel: "内置",
+    });
+  }
+
   for (const sk of skills) {
     const key = normalizeSlashCommandKey(sk.name);
     if (!key || dedup.has(key)) continue;

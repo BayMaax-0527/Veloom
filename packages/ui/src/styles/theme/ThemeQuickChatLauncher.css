@@ -414,6 +414,8 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
 }
 
 .vl-quick-header {
+  position: relative;
+  z-index: 4;
   display: flex;
   align-items: center;
   flex: none;

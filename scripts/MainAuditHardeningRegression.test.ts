@@ -454,12 +454,15 @@ test("Office OOXML, MindMap update_node, BackupConfig skill JSON, and fallback C
   }
 });
 
-test("Quick Chat expand/collapse round-trip and titlebar compact menu alignment", async () => {
+test("Quick Chat expand/collapse, instant hover tooltips, and /compact slash command", async () => {
   const { readFile } = await import("node:fs/promises");
-  const [navSrc, titlebarSrc, appSrc] = await Promise.all([
+  const { buildSlashOptions } = await import("../packages/ui/src/components/ComposerHelpers.js");
+  const [navSrc, titlebarSrc, quickChatSrc, chatActionsSrc, shellCss] = await Promise.all([
     readFile("packages/ui/src/app/UseAppNavigation.ts", "utf8"),
     readFile("packages/ui/src/app/AppTitlebar.tsx", "utf8"),
-    readFile("packages/ui/src/App.tsx", "utf8"),
+    readFile("packages/ui/src/app/AppQuickChat.tsx", "utf8"),
+    readFile("packages/ui/src/app/UseChatActions.ts", "utf8"),
+    readFile("packages/ui/src/styles/theme/ThemeShell.css", "utf8"),
   ]);
 
   // Expanding quick chat records origin tab; collapsing restores origin tab + quick chat panel
@@ -467,12 +470,20 @@ test("Quick Chat expand/collapse round-trip and titlebar compact menu alignment"
   assert.match(navSrc, /async function collapseBackToQuickChat\(\)/);
   assert.match(navSrc, /setQuickShowTranscript\(true\);\s*setQuickOpen\(true\);/);
 
-  // Titlebar Minimize2 button is dedicated strictly to collapsing back to Quick Chat, NOT compacting
+  // Titlebar Minimize2 button is dedicated strictly to collapsing back to Quick Chat; compact removed from titlebar
   assert.match(titlebarSrc, /aria-label="折叠回快捷对话"[\s\S]*onClick=\{onCollapseToQuickChat\}[\s\S]*<Minimize2/);
-  // Compact action lives inside the overflow menu with aligned message-count threshold (keepRecent + 2)
-  assert.match(titlebarSrc, /messageCount >= compactMinMessages/);
-  assert.match(titlebarSrc, /压缩较早历史上下文/);
-  assert.doesNotMatch(titlebarSrc, /messageCount >= 5/);
-  assert.match(appSrc, /compactMinMessages=\{Math\.max\(2, Math\.min\(20, prefs\.preferences\.agent\?\.autoCompactKeepRecentMessages \?\? 6\)\) \+ 2\}/);
-  assert.match(appSrc, /onCollapseToQuickChat=\{\(\) => void nav\.collapseBackToQuickChat\(\)\}/);
+  assert.doesNotMatch(titlebarSrc, /压缩/);
+
+  // Quick Chat header buttons carry instant optical hover tooltips (data-tooltip)
+  assert.match(quickChatSrc, /data-tooltip="切回底部输入条"/);
+  assert.match(quickChatSrc, /data-tooltip=\{quickDocked \? "取消固定到右侧" : "固定到右侧栏"\}/);
+  assert.match(quickChatSrc, /data-tooltip="在完整对话中打开"/);
+  assert.match(quickChatSrc, /data-tooltip="收起快捷对话 \(Esc\)"/);
+  assert.match(shellCss, /\[data-tooltip\]::after/);
+
+  // /compact is always available in slash commands (even for Direct API engines with empty availableCommands)
+  const directApiSlash = buildSlashOptions("comp", [], [], []);
+  assert.equal(directApiSlash.some((o) => o.name === "compact" && o.category === "command"), true);
+  assert.match(chatActionsSrc, /\^\\\/compact\$/);
+  assert.match(chatActionsSrc, /await handleCompactSession\(\);/);
 });

@@ -261,7 +261,9 @@ export function AppQuickChat(props: AppQuickChatProps) {
               <button
                 type="button"
                 className="vl-quick-bar-icon-btn vl-quick-bar-collapse"
-                title="收起快捷对话 (Esc)"
+                data-tooltip="收起快捷对话 (Esc)"
+                data-tooltip-pos="top"
+                data-tooltip-align="end"
                 aria-label="收起快捷对话"
                 onClick={onCollapseQuick}
               >
@@ -292,8 +294,9 @@ export function AppQuickChat(props: AppQuickChatProps) {
                 <button
                   type="button"
                   className="vl-icon-button"
-                  title="切回紧凑输入条"
-                  aria-label="切回紧凑输入条"
+                  data-tooltip="切回底部输入条"
+                  data-tooltip-align="end"
+                  aria-label="切回底部输入条"
                   onClick={() => onShowTranscript(false)}
                 >
                   <Minimize2 size={14} />
@@ -303,8 +306,9 @@ export function AppQuickChat(props: AppQuickChatProps) {
                 <button
                   type="button"
                   className={`vl-icon-button${quickDocked ? " is-active" : ""}`}
-                  title={quickDocked ? "取消固定" : "固定到右侧"}
-                  aria-label={quickDocked ? "取消固定" : "固定到右侧"}
+                  data-tooltip={quickDocked ? "取消固定到右侧" : "固定到右侧栏"}
+                  data-tooltip-align="end"
+                  aria-label={quickDocked ? "取消固定到右侧" : "固定到右侧栏"}
                   aria-pressed={quickDocked}
                   onClick={onTogglePinned}
                 >
@@ -314,7 +318,8 @@ export function AppQuickChat(props: AppQuickChatProps) {
               <button
                 type="button"
                 className="vl-icon-button"
-                title="在完整对话中打开"
+                data-tooltip="在完整对话中打开"
+                data-tooltip-align="end"
                 aria-label="在完整对话中打开"
                 onClick={onExpandFullChat}
               >
@@ -323,7 +328,8 @@ export function AppQuickChat(props: AppQuickChatProps) {
               <button
                 type="button"
                 className="vl-icon-button"
-                title="收起快捷对话 (Esc)"
+                data-tooltip="收起快捷对话 (Esc)"
+                data-tooltip-align="end"
                 aria-label="收起快捷对话"
                 onClick={onCollapseQuick}
               >
