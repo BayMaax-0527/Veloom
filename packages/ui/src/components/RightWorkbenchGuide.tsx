@@ -400,18 +400,6 @@ export function RightWorkbenchGuide({
               <span className="rp-guide-tile-label">终端</span>
             </button>
 
-            <button
-              type="button"
-              className="rp-guide-tile"
-              title="打开内置浏览器预览网页或本地服务"
-              onClick={() => onOpenBrowser("", tabId)}
-            >
-              <span className="rp-guide-tile-top">
-                <Globe size={17} strokeWidth={1.8} />
-              </span>
-              <span className="rp-guide-tile-label">内置浏览器</span>
-            </button>
-
             {hasLoomTile && (
               <button
                 type="button"

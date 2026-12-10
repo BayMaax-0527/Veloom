@@ -186,7 +186,8 @@ button.vl-capsule-identity:hover:not(:disabled) {
 }
 
 .vl-capsule-search:focus-within {
-  border-color: var(--vl-accent-blue);
+  border-color: var(--vl-border-strong);
+  box-shadow: var(--vl-capsule-shadow-hover);
 }
 
 .vl-capsule-search-icon {
