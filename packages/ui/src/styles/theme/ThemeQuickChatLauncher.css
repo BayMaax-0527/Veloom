@@ -112,6 +112,7 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   margin: 0;
   max-width: none;
   width: 100%;
+  background: transparent;
 }
 
 .composer-box.is-quick-bar {
