@@ -283,12 +283,19 @@ export function AppQuickChat(props: AppQuickChatProps) {
               <VeloomBrandMark size={15} />
               <strong>快捷对话</strong>
             </span>
-            <span
-              className="vl-quick-source-name"
-              title={quickSources[0]?.label || activeSession?.title || "新对话"}
-            >
-              {quickSources[0]?.label || activeSession?.title || "新对话"}
-            </span>
+            {(() => {
+              const rawSubtitle = quickSources[0]?.label || activeSession?.title || "";
+              const headerSubtitle = rawSubtitle && rawSubtitle !== "新对话" ? rawSubtitle : "";
+              if (!headerSubtitle) return null;
+              return (
+                <>
+                  <span className="vl-quick-header-dot" aria-hidden="true">·</span>
+                  <span className="vl-quick-source-name" title={headerSubtitle}>
+                    {headerSubtitle}
+                  </span>
+                </>
+              );
+            })()}
             <div className="vl-quick-header-actions">
               {!quickDocked && (
                 <button
@@ -325,6 +332,7 @@ export function AppQuickChat(props: AppQuickChatProps) {
               >
                 <Expand size={14} />
               </button>
+              <span className="vl-quick-header-sep" aria-hidden="true" />
               <button
                 type="button"
                 className="vl-icon-button"

@@ -389,7 +389,7 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   min-width: 0;
   min-height: 0;
   z-index: 12;
-  border-inline-start: 0.5px solid var(--vl-border);
+  border-inline-start: 0.5px solid var(--vl-border-l2);
 }
 
 .vl-quick-panel {
@@ -399,17 +399,30 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   min-height: 0;
   width: 100%;
   height: min(62dvh, 560px);
-  border: 0.5px solid var(--vl-border-l2);
-  border-radius: 16px;
+  border: 0;
+  border-radius: 20px;
   background: var(--vl-bg);
-  box-shadow: var(--vl-elevation-prominent);
+  box-shadow:
+    0 0 0 0.5px rgba(15, 17, 21, 0.095),
+    0 20px 52px -14px rgba(15, 17, 21, 0.15),
+    0 6px 18px -6px rgba(15, 17, 21, 0.06);
   overflow: hidden;
 }
 
-.vl-quick-panel.is-pinned {
+[data-theme="dark"] .vl-quick-panel {
+  background: #1c1d21;
+  box-shadow:
+    0 0 0 0.5px rgba(255, 255, 255, 0.125),
+    0 26px 64px -14px rgba(0, 0, 0, 0.66),
+    0 8px 22px -6px rgba(0, 0, 0, 0.36);
+}
+
+.vl-quick-panel.is-pinned,
+[data-theme="dark"] .vl-quick-panel.is-pinned {
   height: 100%;
   border: 0;
   border-radius: 0;
+  background: var(--vl-bg);
   box-shadow: none;
 }
 
@@ -420,10 +433,16 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   align-items: center;
   flex: none;
   min-width: 0;
-  gap: 8px;
-  padding: 8px 10px 8px 14px;
-  border-bottom: 0.5px solid var(--vl-border);
-  background: var(--vl-bg);
+  min-height: 46px;
+  gap: 7px;
+  padding: 6px 12px 4px 18px;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.vl-quick-panel.is-pinned .vl-quick-header {
+  min-height: 48px;
+  padding: 6px 14px 4px 18px;
 }
 
 .vl-quick-title {
@@ -437,7 +456,15 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
 
 .vl-quick-title strong {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+}
+
+.vl-quick-header-dot {
+  color: var(--vl-caption);
+  font-size: 12px;
+  flex-shrink: 0;
+  user-select: none;
 }
 
 .vl-quick-source-name {
@@ -458,9 +485,19 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   margin-inline-start: auto;
 }
 
+.vl-quick-header-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--vl-border-l2);
+  margin: 0 3px;
+  flex-shrink: 0;
+}
+
 .vl-quick-header-actions .vl-icon-button {
   width: 28px;
   height: 28px;
+  border-radius: 50%;
+  corner-shape: round;
 }
 
 .vl-quick-header-actions .vl-icon-button[aria-pressed="true"],
@@ -470,6 +507,7 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
 }
 
 .vl-quick-panel .chat-transcript-frame {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -477,14 +515,34 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   overflow: hidden;
 }
 
+.vl-quick-panel .chat-transcript-frame:has(.msg-row)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 16px;
+  background: linear-gradient(180deg, var(--vl-bg) 0%, transparent 100%);
+  pointer-events: none;
+  z-index: 2;
+}
+
+[data-theme="dark"] .vl-quick-panel:not(.is-pinned) .chat-transcript-frame:has(.msg-row)::before {
+  background: linear-gradient(180deg, #1c1d21 0%, transparent 100%);
+}
+
 .vl-quick-panel .chat-scroll {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding: 12px 14px 14px;
+  padding: 10px 18px 14px;
   overscroll-behavior: contain;
 }
 
 .vl-quick-panel .chat-container {
+  flex: 1 0 auto;
+  min-height: 100%;
   max-width: none;
   width: 100%;
   padding: 0;
@@ -492,38 +550,40 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
 }
 
 .vl-quick-empty {
-  margin: auto 0;
-  padding: 28px 16px;
+  flex: 1;
+  margin: 0;
+  padding: 0 20px 34px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 7px;
   text-align: center;
 }
 
-.vl-quick-empty-mark {
-  color: var(--vl-muted);
-  opacity: 0.72;
-  margin-bottom: 4px;
-}
-
 .vl-quick-empty-title {
-  font-size: 13.5px;
-  font-weight: 500;
+  font-size: 15px;
+  font-weight: 520;
+  letter-spacing: -0.015em;
   color: var(--vl-ink);
 }
 
 .vl-quick-empty-sub {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--vl-muted);
-  line-height: 1.5;
+  line-height: 1.55;
+  max-width: 310px;
 }
 
+/* Option B: Borderless Concentric Recessed Input Well (20px outer - 8px inset = 12px) */
 .vl-quick-composer-seat {
   flex: none;
-  background: var(--vl-bg);
-  padding: 6px 10px 10px;
+  background: transparent;
+  padding: 4px 8px 8px;
+}
+
+.vl-quick-panel.is-pinned .vl-quick-composer-seat {
+  padding: 4px 10px 10px;
 }
 
 .vl-quick-composer-seat .composer-wrap {
@@ -531,34 +591,102 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   margin: 0;
   max-width: none;
   width: 100%;
+  background: transparent;
 }
 
 .composer-box.is-quick-panel {
+  border: 0;
+  border-radius: 12px;
+  padding: 11px 12px 10px 14px;
+  gap: 10px;
+  background: var(--vl-subtle);
+  box-shadow: none;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.vl-quick-panel.is-pinned .composer-box.is-quick-panel {
   border-radius: 14px;
-  padding: 8px 10px 6px;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04), 0 0 0 1px var(--vl-border-l2);
+}
+
+.composer-box.is-quick-panel:focus-within {
+  border: 0;
+  background: #f0f2f6;
+  box-shadow: none;
+}
+
+.composer-box.is-quick-panel.drag-active {
+  border: 0;
+  background: var(--vl-accent-blue-soft);
+  box-shadow: inset 0 0 0 1.5px var(--vl-accent-blue);
 }
 
 [data-theme="dark"] .composer-box.is-quick-panel {
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.25), 0 0 0 1px var(--vl-border-l3);
+  background: #25272d;
+  box-shadow: none;
+}
+
+[data-theme="dark"] .composer-box.is-quick-panel:focus-within {
+  background: #2a2d35;
+  box-shadow: none;
+}
+
+[data-theme="dark"] .vl-quick-panel.is-pinned .composer-box.is-quick-panel {
+  background: #222328;
+}
+
+[data-theme="dark"] .vl-quick-panel.is-pinned .composer-box.is-quick-panel:focus-within {
+  background: #272930;
 }
 
 .composer-box.is-quick-panel .composer-textarea {
   min-height: 36px;
   max-height: 132px;
-  padding: 2px 2px 4px;
+  padding: 1px 2px 2px;
   font-size: 13.5px;
-  line-height: 1.5;
+  line-height: 1.55;
+}
+
+.composer-box.is-quick-panel .composer-textarea::placeholder {
+  color: #6f757f;
+}
+
+[data-theme="dark"] .composer-box.is-quick-panel .composer-textarea::placeholder {
+  color: #8d93a0;
 }
 
 .composer-box.is-quick-panel .composer-footer {
-  padding-top: 4px;
+  padding-top: 2px;
   gap: 6px;
 }
 
 .composer-box.is-quick-panel .composer-tools-left {
-  gap: 4px;
+  gap: 6px;
   flex-shrink: 0;
+}
+
+.composer-box.is-quick-panel .composer-tool-btn.is-primary-add {
+  background: var(--vl-bg);
+  box-shadow: 0 0 0 0.5px var(--vl-border-l2);
+}
+
+.composer-box.is-quick-panel .composer-tool-btn.is-primary-add:hover:not(:disabled) {
+  background: var(--vl-bg);
+  box-shadow: 0 0 0 0.5px var(--vl-border-l4);
+}
+
+[data-theme="dark"] .composer-box.is-quick-panel .composer-tool-btn.is-primary-add {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.10);
+}
+
+[data-theme="dark"] .composer-box.is-quick-panel .composer-tool-btn.is-primary-add:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.composer-box.is-quick-panel .composer-send-circle {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
 }
 
 .composer-box.is-quick-panel .composer-controls-right {
@@ -590,7 +718,7 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 6px 10px 0;
+  padding: 4px 10px 4px;
   max-height: 120px;
   overflow-y: auto;
   flex-shrink: 0;
@@ -607,14 +735,14 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   gap: 6px;
   min-width: 0;
   border-radius: 10px;
-  border: 0.5px solid var(--vl-border-l2);
+  border: 0.5px solid var(--vl-border-l1);
   background: var(--vl-subtle);
 }
 
 .vl-quick-source.is-create,
 .vl-quick-source.is-todo {
-  border-color: var(--vl-border-strong);
-  background: var(--vl-surface);
+  border-color: var(--vl-border-l2);
+  background: var(--vl-subtle);
 }
 
 .vl-quick-source.is-todo summary svg {

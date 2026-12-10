@@ -20,7 +20,6 @@ import { ChatInPageSearchBar } from "../components/ChatInPageSearchBar.js";
 import { ChatTurnNavigator, type ChatTurnRailItem } from "../components/ChatTurnNavigator.js";
 import { ElicitationCard } from "../components/ElicitationCard.js";
 import { MessageTimeline } from "../components/MessageTimeline.js";
-import { VeloomBrandMark } from "../components/VeloomBrandMark.js";
 import { buildChatTurnRailItems, type LiveTurnState } from "./AppTypes.js";
 
 export interface AppChatTimelineProps {
@@ -208,7 +207,6 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
         <div className="chat-container">
           {inline && messages.length === 0 && !activeLiveTurn && (
             <div className="vl-quick-empty">
-              <VeloomBrandMark size={22} className="vl-quick-empty-mark" />
               <div className="vl-quick-empty-title">随时发起快捷对话</div>
               <div className="vl-quick-empty-sub">支持当前页面上下文、@ 引用空间文件或 / 调用技能</div>
             </div>
