@@ -108,7 +108,12 @@ export function useAppState() {
   const [scheduleView, setScheduleView] = useState<ScheduleSidebarView>("all");
   const [scheduleTasks, setScheduleTasks] = useState<ScheduledTaskRecord[]>([]);
   const [selectedScheduleTaskId, setSelectedScheduleTaskId] = useState<string | null>(null);
+  const [selectedScheduleRunId, setSelectedScheduleRunId] = useState<string | null>(null);
   const [scheduleCreateSignal, setScheduleCreateSignal] = useState(0);
+
+  useEffect(() => {
+    setSelectedScheduleRunId(null);
+  }, [activeProjectId]);
 
   const [showRightPane, setShowRightPane] = useState(false);
 
@@ -651,6 +656,8 @@ export function useAppState() {
     setScheduleTasks,
     selectedScheduleTaskId,
     setSelectedScheduleTaskId,
+    selectedScheduleRunId,
+    setSelectedScheduleRunId,
     scheduleCreateSignal,
     setScheduleCreateSignal,
     showRightPane,

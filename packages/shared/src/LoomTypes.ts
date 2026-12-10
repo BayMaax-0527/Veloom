@@ -845,3 +845,19 @@ export interface LoomQuotaErrorDetails {
   maxCount: number;
   coldCandidates?: Array<{ docId: string; title: string; temperature: LoomTemperature; salienceScore: number; updatedAt: string }>;
 }
+
+export type WelcomeTimePeriod =
+  | "morning"
+  | "forenoon"
+  | "noon"
+  | "afternoon"
+  | "evening"
+  | "late_night";
+
+export interface LoomWelcomeGreetingCache {
+  candidates: string[];
+  period: WelcomeTimePeriod;
+  contextDigest: string;
+  source: "llm" | "local";
+  generatedAt: string;
+}

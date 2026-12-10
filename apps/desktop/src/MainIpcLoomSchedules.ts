@@ -41,6 +41,8 @@ import {
 import { discardCollectionCheckpoint } from "./MainScheduledRuns.js";
 import { refreshTrayMenu } from "./MainWindow.js";
 import { approvedExternalPath } from "./ScheduledContext.js";
+import { isBackgroundPausedByBudget } from "./SecurityRules.js";
+import { computeBudgetStatus } from "./SettingsSystemIpc.js";
 import { lacksNativeAuthorization, nativeAuthorizationMessage, taskPermissions } from "./TaskPermissions.js";
 
 export function registerLoomSchedulesIpc(rt: MainRuntime): void {
@@ -324,8 +326,9 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
     onDraftsChanged: () => syncNewDraftsFromDisk(rt),
     onLoomUpdated: (projectId, reason) => notifyLoom2Updated(rt, projectId, reason),
     onLoomProgress: (progress) => notifyLoom2Progress(rt, progress),
-    buildRunner: ({ providerId, project, modelId }) =>
-      buildLoomRunnerForProvider(rt, { providerId, project, modelId, usageSource: "loom_manual" }),
+    isBackgroundPaused: () => isBackgroundPausedByBudget(computeBudgetStatus(rt)),
+    buildRunner: ({ providerId, project, modelId, signal }) =>
+      buildLoomRunnerForProvider(rt, { providerId, project, modelId, signal, usageSource: "loom_manual" }),
     buildSenseCompute: ({ providerId, project, modelId }) =>
       buildSenseComputeForProvider(rt, { providerId, projectRoot: project.path, modelId }),
   });

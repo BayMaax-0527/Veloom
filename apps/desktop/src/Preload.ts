@@ -445,6 +445,8 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:loom2:exportActionDeliverable", projectId, input),
     runFastCycleNow: (projectId: string) => ipcRenderer.invoke("veloom:loom2:runFastCycleNow", projectId),
     runSlowGardenerNow: (projectId: string) => ipcRenderer.invoke("veloom:loom2:runSlowGardenerNow", projectId),
+    refreshWelcomeGreeting: (projectId?: string | null) =>
+      ipcRenderer.invoke("veloom:loom2:refreshWelcomeGreeting", projectId ?? null),
     migrateLegacy: (projectId: string, legacyDir: string) =>
       ipcRenderer.invoke("veloom:loom2:migrateLegacy", projectId, legacyDir),
     onUpdated: (listener: (payload: { projectId: string; reason: string }) => void) => {

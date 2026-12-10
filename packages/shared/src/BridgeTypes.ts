@@ -436,6 +436,7 @@ export interface VeloomApi {
       totalChars?: number;
       maxTotalChars?: number;
       pendingActionCount: number;
+      welcomeGreeting?: import("./LoomTypes.js").LoomWelcomeGreetingCache | null;
     }>;
     projectStarMap: (
       projectId: string,
@@ -647,6 +648,9 @@ export interface VeloomApi {
     ) => Promise<import("./OfficeConnectorTypes.js").LoomActionDeliverableExportResult>;
     runFastCycleNow: (projectId: string) => Promise<unknown>;
     runSlowGardenerNow: (projectId: string) => Promise<unknown>;
+    refreshWelcomeGreeting: (
+      projectId?: string | null
+    ) => Promise<import("./LoomTypes.js").LoomWelcomeGreetingCache | null>;
     migrateLegacy: (projectId: string, legacyDir: string) => Promise<{
       migratedCount: number; skippedCount: number; migratedSelfAnchor: boolean; warnings: string[];
     }>;

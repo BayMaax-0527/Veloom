@@ -30,6 +30,7 @@ import {
   collectWorkspaceFileDeltas,
   listExternalSources,
 } from "./SenseCollector.js";
+import { persistPiggybackWelcomeGreetingFromSummary } from "./WelcomeGreeting.js";
 
 export { assembleConsolidateWorkingMemory, assembleDistillWorkingMemory, assembleReasonWorkingMemory };
 
@@ -270,11 +271,18 @@ export async function runCoalaFastCycle(input: FastCycleInput): Promise<FastCycl
       cycleRunId,
     });
     const ctx = { phase: "reason" as const, cycleRunId };
-    await input.runner({
+    const reasonResult = await input.runner({
       ...ctx, ...prompts, allowedTools: getAllowedToolsForPhase("reason"),
       executeTool: (name, args) => executeLoomPrimitive(kernel, name, args, ctx),
     });
     const effects = finishCycle(kernel, cycleRunId);
+    if (reasonResult?.summaryText) {
+      persistPiggybackWelcomeGreetingFromSummary({
+        kernel,
+        summaryText: reasonResult.summaryText,
+        now: new Date(nowIso),
+      });
+    }
     for (const item of dueCyclicDocs) {
       kernel.markCyclicDocTriggered(item.docId, item.cycleKey, nowIso);
       kernel.recordActivity({

@@ -22,6 +22,7 @@ interface Props {
   activeView: ScheduleSidebarView;
   onSelectView?: (view: ScheduleSidebarView) => void;
   selectedTaskId: string | null;
+  selectedRunId?: string | null;
   createSignal: number;
   latestRunUpdate: { taskId: string; run: ScheduledTaskRunRecord } | null;
   loomEnabled?: boolean;
@@ -48,7 +49,7 @@ export function SchedulesView(props: Props) {
 }
 
 function ScheduleWorkspace({
-  project, providers, defaultProviderId, defaultModelId, defaultThoughtLevel, backgroundProviderId, backgroundModelId, activeView, onSelectView, selectedTaskId, createSignal,
+  project, providers, defaultProviderId, defaultModelId, defaultThoughtLevel, backgroundProviderId, backgroundModelId, activeView, onSelectView, selectedTaskId, selectedRunId, createSignal,
   latestRunUpdate, loomEnabled = false, onTasksChange, onClearSelection, onOpenLocalFile, onOpenLoom, onDistillRunToLoom,
 }: Props & { project: ProjectRecord }) {
   const [tasks, setTasks] = useState<ScheduledTaskRecord[]>([]);
@@ -75,6 +76,7 @@ function ScheduleWorkspace({
   const priorSignal = useRef(createSignal);
   const priorView = useRef(activeView);
   const previousSelection = useRef<string | null>(null);
+  const previousRunSelection = useRef<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -128,6 +130,14 @@ function ScheduleWorkspace({
       setPanel({ kind: "task", id: selectedTaskId, tab: "edit" });
     }
   }, [selectedTaskId, tasks]);
+  useEffect(() => {
+    if (!selectedRunId) { previousRunSelection.current = null; return; }
+    const matched = runs.find((run) => run.id === selectedRunId);
+    if (previousRunSelection.current !== selectedRunId && matched) {
+      previousRunSelection.current = selectedRunId;
+      setPanel({ kind: "run", run: matched });
+    }
+  }, [selectedRunId, runs]);
   const panelIdentity = panel?.kind === "task" ? panel.id : panel?.kind === "run" ? panel.run.id : panel?.kind;
   useEffect(() => {
     if (panelIdentity && panelIdentity !== "new") closeButton.current?.focus({ preventScroll: true });

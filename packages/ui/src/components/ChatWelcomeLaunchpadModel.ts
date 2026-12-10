@@ -1,0 +1,194 @@
+import type {
+  FileEntry,
+  LoomActionItem,
+  LoomDocSummaryCard,
+  ScheduledTaskRunRecord,
+} from "../../../shared/src/Types.js";
+import {
+  isTodoActionActiveOpen,
+  scoreTodoUrgency,
+} from "../../../shared/src/WelcomeGreetingHelpers.js";
+
+export type WelcomeProjectRun = ScheduledTaskRunRecord & { taskName: string };
+
+export interface WelcomeCardRow {
+  id: string;
+  title: string;
+  badge?: string;
+  badgeTone?: "danger" | "accent" | "neutral";
+  meta?: string;
+  /** Concise prompt text if the user clicks the subtle hover "带入对话" action. */
+  chatPrompt?: string;
+  target:
+    | { kind: "todo"; actionId: string }
+    | { kind: "loom_doc"; docId: string }
+    | { kind: "schedule_run"; runId: string; taskId: string }
+    | { kind: "space_file"; relativePath: string };
+}
+
+export interface WelcomeLaunchpadCard {
+  id: "todos" | "loom" | "schedule" | "files";
+  title: string;
+  headerMeta: string;
+  headerTarget: "todo" | "loom" | "schedules" | "space";
+  rows: WelcomeCardRow[];
+}
+
+export function formatRelativeTimeCompact(isoOrMs: string | number | null | undefined, nowMs: number): string {
+  const ms = typeof isoOrMs === "number" ? isoOrMs : isoOrMs ? Date.parse(isoOrMs) : NaN;
+  if (!Number.isFinite(ms)) return "";
+  const diffMs = Math.max(0, nowMs - ms);
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 2) return "刚刚";
+  if (mins < 60) return `${mins} 分钟前`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return "昨天";
+  if (days < 7) return `${days} 天前`;
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+function getTodoRowTag(
+  action: LoomActionItem,
+  now: Date
+): { label: string; tone: "danger" | "accent" | "neutral" } | null {
+  if (action.dueAt) {
+    const dueMs = Date.parse(action.dueAt);
+    if (Number.isFinite(dueMs)) {
+      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const endOfToday = startOfToday + 24 * 60 * 60 * 1000 - 1;
+      if (dueMs < now.getTime() && dueMs < startOfToday) {
+        return { label: "逾期", tone: "danger" };
+      }
+      if (dueMs <= endOfToday) {
+        return { label: "今日", tone: "accent" };
+      }
+    }
+  }
+  if (action.status === "awaiting_review") return { label: "待验收", tone: "accent" };
+  if (action.status === "draft_saved" || action.aiDraftText) return { label: "草稿", tone: "neutral" };
+  if (action.status === "plan_saved" || action.aiExecutionPlan) return { label: "方案", tone: "neutral" };
+  if (action.actionKind === "decision") return { label: "待拍板", tone: "neutral" };
+  return null;
+}
+
+function isInterestingWorkspaceFile(entry: FileEntry): boolean {
+  if (entry.isDirectory) return false;
+  if (entry.name.startsWith(".")) return false;
+  if (entry.relativePath.startsWith(".veloom/") || entry.relativePath.includes("/.veloom/")) return false;
+  return true;
+}
+
+export function buildWelcomeLaunchpadCards(params: {
+  actions: readonly LoomActionItem[];
+  docs: readonly LoomDocSummaryCard[];
+  recentRuns: readonly WelcomeProjectRun[];
+  recentFiles: readonly FileEntry[];
+  now?: Date;
+}): WelcomeLaunchpadCard[] {
+  const now = params.now ?? new Date();
+  const nowMs = now.getTime();
+  const cards: WelcomeLaunchpadCard[] = [];
+
+  // Card 1: Pending Todos & Decisions (highest priority)
+  const openTodos = params.actions
+    .filter((a) => isTodoActionActiveOpen(a, nowMs))
+    .slice()
+    .sort((a, b) => scoreTodoUrgency(b, now) - scoreTodoUrgency(a, now));
+
+  if (openTodos.length > 0) {
+    cards.push({
+      id: "todos",
+      title: "待办",
+      headerMeta: `${openTodos.length} 项`,
+      headerTarget: "todo",
+      rows: openTodos.slice(0, 2).map((action) => {
+        const tag = getTodoRowTag(action, now);
+        const title = action.shortLabel?.trim() || action.title.trim();
+        return {
+          id: action.actionId,
+          title,
+          badge: tag?.label,
+          badgeTone: tag?.tone,
+          chatPrompt: `请帮我推进这条待办：「${title}」`,
+          target: { kind: "todo", actionId: action.actionId },
+        };
+      }),
+    });
+  }
+
+  // Card 2: Recent Loom Updates
+  const activeDocs = params.docs
+    .filter((d) => d.lifecycle !== "superseded" && d.temperature !== "cold")
+    .slice()
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+  if (activeDocs.length > 0) {
+    const newestLabel = formatRelativeTimeCompact(activeDocs[0]?.updatedAt, nowMs);
+    cards.push({
+      id: "loom",
+      title: "脉络更新",
+      headerMeta: newestLabel || `${activeDocs.length} 篇`,
+      headerTarget: "loom",
+      rows: activeDocs.slice(0, 2).map((doc) => ({
+        id: doc.docId,
+        title: doc.title.trim(),
+        meta: formatRelativeTimeCompact(doc.updatedAt, nowMs),
+        chatPrompt: `结合脉络文档《${doc.title.trim()}》，帮我梳理接下来的重点。`,
+        target: { kind: "loom_doc", docId: doc.docId },
+      })),
+    });
+  }
+
+  // Card 3 (Adaptive): Latest Finished Scheduled Briefs -> fallback to Recently Updated Workspace Files
+  const finishedRuns = params.recentRuns
+    .filter((r) => r.status === "succeeded" || r.status === "failed")
+    .slice()
+    .sort((a, b) => (b.finishedAt ?? b.startedAt).localeCompare(a.finishedAt ?? a.startedAt))
+    .filter((r) => {
+      const ts = Date.parse(r.finishedAt ?? r.startedAt);
+      return Number.isFinite(ts) && nowMs - ts <= 14 * 24 * 60 * 60 * 1000;
+    });
+
+  if (finishedRuns.length > 0) {
+    cards.push({
+      id: "schedule",
+      title: "定时产出",
+      headerMeta: formatRelativeTimeCompact(finishedRuns[0]?.finishedAt ?? finishedRuns[0]?.startedAt, nowMs),
+      headerTarget: "schedules",
+      rows: finishedRuns.slice(0, 2).map((run) => ({
+        id: run.id,
+        title: run.taskName.trim() || "定时任务",
+        badge: run.status === "failed" ? "失败" : undefined,
+        badgeTone: run.status === "failed" ? "danger" : undefined,
+        meta: formatRelativeTimeCompact(run.finishedAt ?? run.startedAt, nowMs),
+        chatPrompt: `基于定时任务「${run.taskName.trim()}」的最新产出，帮我提炼需要立即处理的事项。`,
+        target: { kind: "schedule_run", runId: run.id, taskId: run.taskId },
+      })),
+    });
+  } else {
+    const files = params.recentFiles
+      .filter(isInterestingWorkspaceFile)
+      .slice()
+      .sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0));
+    if (files.length > 0) {
+      cards.push({
+        id: "files",
+        title: "空间文档",
+        headerMeta: `${files.length} 份`,
+        headerTarget: "space",
+        rows: files.slice(0, 2).map((file) => ({
+          id: file.relativePath,
+          title: file.name,
+          meta: formatRelativeTimeCompact(file.mtimeMs, nowMs),
+          chatPrompt: `请结合工作区文件 \`${file.relativePath}\` 帮我继续推进。`,
+          target: { kind: "space_file", relativePath: file.relativePath },
+        })),
+      });
+    }
+  }
+
+  return cards.slice(0, 3);
+}

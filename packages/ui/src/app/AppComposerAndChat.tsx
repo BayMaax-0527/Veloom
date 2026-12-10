@@ -1,5 +1,6 @@
 import React from "react";
 import { AuthAlertPill } from "../components/AuthAlertPill.js";
+import { ChatWelcomeHero } from "../components/ChatWelcomeHero.js";
 import { Composer } from "../components/Composer.js";
 import { ComposerFollowUpQueue } from "../components/ComposerFollowUpQueue.js";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
@@ -201,7 +202,7 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
 }
 
 export function AppChatMainStage({ app }: { app: AppState }) {
-  const { messages, isStreaming, errorText, loom, ext, nav } = app;
+  const { messages, isStreaming, loom, ext, nav } = app;
   const openAuthTarget = (target: { kind: "plugins"; pluginKey: string } | { kind: "loom_connectors" }) => {
     if (target.kind === "plugins") {
       nav.openPluginView({ kind: "detail", itemKey: target.pluginKey });
@@ -213,20 +214,11 @@ export function AppChatMainStage({ app }: { app: AppState }) {
 
   if (messages.length === 0 && !isStreaming) {
     return (
-      <div className="chat-hero-stage">
-        <div className="chat-hero-stack">
-          <div className="empty-state hero">
-            <h2>今天想推进什么？</h2>
-          </div>
-          {errorText && <div className="error-banner">{errorText}</div>}
-          <AuthAlertPill
-            refreshSignal={loom.loom2RefreshSignal}
-            pluginAuthProbes={ext.pluginAuthProbes}
-            onOpenTarget={openAuthTarget}
-          />
-          {renderAppComposer(app, false, true)}
-        </div>
-      </div>
+      <ChatWelcomeHero
+        app={app}
+        composerSlot={renderAppComposer(app, false, true)}
+        onOpenAuthTarget={openAuthTarget}
+      />
     );
   }
 

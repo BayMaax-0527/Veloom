@@ -278,6 +278,10 @@ export function assembleReasonWorkingMemory(params: {
           ),
         ].join("\n")
       : "",
+    "",
+    "[块 6 · 顺路生成新对话欢迎语（零额外调用，放在最终文字总结末尾即可）]",
+    "请在完成工具调用后的最终文字总结末尾另起一行，按当下脉络/待办焦点输出 3 条 10–22 字的单行中文欢迎语（克制专业、无感叹号、无 emoji、落点开放）：",
+    'VELOOM_GREETING_JSON: {"candidates":["...","...","..."]}',
   ]
     .filter(Boolean)
     .join("\n");

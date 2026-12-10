@@ -16,3 +16,4 @@ export * from "./LoomPrompts.js";
 export * from "./CoalaRuntime.js";
 export * from "./DispatchRegistry.js";
 export * from "./LoomDocRewrite.js";
+export * from "./WelcomeGreeting.js";

@@ -9,6 +9,7 @@ import {
   LoomGuardrailError,
   LoomKernel,
   parseLoomDocRewriteResponse,
+  readWelcomeGreetingCache,
   upsertExternalSource,
   type LoomPhaseRunner,
 } from "../../../packages/context-loom/src/Index.js";
@@ -38,6 +39,7 @@ import {
 import type { AgenticSenseCompute } from "./AgenticReadOnlySensor.js";
 import { isLoomCliSource, isLoomPluginSource, listEffectiveLoomSources } from "./LoomExternalSense.js";
 import { registerLoom2CycleAndTodoIpc } from "./LoomIpcCycles.js";
+import { refreshWelcomeGreetingInBackground } from "./WelcomeGreetingService.js";
 
 const PLAN_CATEGORY_LABEL: Record<LoomExecutionPlanCategory, string> = {
   code: "代码修改",
@@ -108,10 +110,12 @@ export interface RegisterLoom2IpcDeps {
   onDraftsChanged?: () => Promise<void> | void;
   onLoomUpdated?: (projectId: string, reason: string) => void;
   onLoomProgress?: (progress: LoomCycleProgress) => void;
+  isBackgroundPaused?: () => boolean;
   buildRunner: (params: {
     providerId: ProviderId;
     project: { id: string; name: string; path: string };
     modelId?: string | null;
+    signal?: AbortSignal;
   }) => Promise<LoomPhaseRunner | null>;
   buildSenseCompute?: (params: {
     providerId: ProviderId;
@@ -238,6 +242,7 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
         totalChars: kernel.countTotalDocChars(),
         maxTotalChars: LOOM_MAX_TOTAL_CHARS,
         pendingActionCount,
+        welcomeGreeting: readWelcomeGreetingCache(kernel),
       };
     });
   });
@@ -700,6 +705,19 @@ export function registerLoom2Ipc(deps: RegisterLoom2IpcDeps): void {
 
   ipcMain.handle("veloom:loom2:deleteAction", async (_e, projectId: string, actionId: string) => {
     return withKernel(dataDir, projectId, (kernel) => kernel.deleteAction(actionId));
+  });
+
+  ipcMain.handle("veloom:loom2:refreshWelcomeGreeting", async (_e, projectId?: string | null) => {
+    return refreshWelcomeGreetingInBackground({
+      dataDir,
+      db: getDb(),
+      configStore,
+      fetchImpl,
+      projectId,
+      isBackgroundPaused: deps.isBackgroundPaused,
+      onLoomUpdated,
+      buildRunner,
+    });
   });
 
   registerLoom2CycleAndTodoIpc(deps);

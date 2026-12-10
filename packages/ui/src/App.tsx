@@ -75,6 +75,8 @@ export function App() {
     setScheduleTasks,
     selectedScheduleTaskId,
     setSelectedScheduleTaskId,
+    selectedScheduleRunId,
+    setSelectedScheduleRunId,
     scheduleCreateSignal,
     showRightPane,
     setShowRightPane,
@@ -351,16 +353,21 @@ export function App() {
               defaultThoughtLevel={prefs.preferences.defaultThoughtLevel}
               activeView={scheduleView}
               onSelectView={(view) => {
-                if (view !== scheduleView || selectedScheduleTaskId) nav.recordVisit();
+                if (view !== scheduleView || selectedScheduleTaskId || selectedScheduleRunId) nav.recordVisit();
                 setScheduleView(view);
                 setSelectedScheduleTaskId(null);
+                setSelectedScheduleRunId(null);
               }}
               selectedTaskId={selectedScheduleTaskId}
+              selectedRunId={selectedScheduleRunId}
               createSignal={scheduleCreateSignal}
               latestRunUpdate={stream.latestScheduleRun}
               loomEnabled={loom.loomEnabled}
               onTasksChange={setScheduleTasks}
-              onClearSelection={() => setSelectedScheduleTaskId(null)}
+              onClearSelection={() => {
+                setSelectedScheduleTaskId(null);
+                setSelectedScheduleRunId(null);
+              }}
               onOpenLocalFile={handleOpenLocalFile}
               onOpenLoom={(id) => {
                 nav.setNavTab("loom");
