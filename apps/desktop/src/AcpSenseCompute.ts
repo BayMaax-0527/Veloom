@@ -16,7 +16,11 @@ import type { ProviderId } from "../../../packages/shared/src/Types.js";
 import { createDirectApiSenseCompute, type AgenticSenseCompute } from "./AgenticReadOnlySensor.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { electronFetch, engineSpawnEnv, type MainRuntime } from "./MainRuntime.js";
-import { createScheduledAcpRelayGuard, matchScopedMcpPermissionRequest } from "./ScheduledAcpRelay.js";
+import {
+  createScheduledAcpRelayGuard,
+  describeDeniedPermissionRequest,
+  matchScopedMcpPermissionRequest,
+} from "./ScheduledAcpRelay.js";
 
 /**
  * Official ACP CLI implementation of `AgenticSenseCompute`.
@@ -40,6 +44,10 @@ export function createAcpSenseCompute(options: {
       const allowedNames = req.tools.map((t) => t.name);
       const allowedSet = new Set(allowedNames);
       const relayGuard = createScheduledAcpRelayGuard(options.providerId);
+      let relayCallsExecuted = 0;
+      let approvedPermissions = 0;
+      let deniedPermissions = 0;
+      let firstDeniedSample = "";
 
       const server = new Server({ name: serverName, version: "1" }, { capabilities: { tools: {} } });
       server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -60,6 +68,7 @@ export function createAcpSenseCompute(options: {
             ? (request.params.arguments as Record<string, unknown>)
             : {};
         const out = await req.executeTool(name, args);
+        relayCallsExecuted++;
         return { content: [{ type: "text", text: out.outputText }], isError: out.isError };
       });
 
@@ -129,11 +138,24 @@ export function createAcpSenseCompute(options: {
           onPermission: async (request) => {
             if (options.signal?.aborted) return { outcome: { outcome: "cancelled" } };
             const guarded = relayGuard.permission(request);
-            if (guarded) return guarded;
+            if (guarded) {
+              if (guarded.outcome.outcome === "selected") {
+                approvedPermissions++;
+              } else {
+                deniedPermissions++;
+                if (!firstDeniedSample) firstDeniedSample = describeDeniedPermissionRequest(request);
+              }
+              return guarded;
+            }
             if (matchScopedMcpPermissionRequest(request, serverName, allowedSet)) {
               const allow = request.options.find((o) => o.kind === "allow_once");
-              if (allow) return { outcome: { outcome: "selected", optionId: allow.optionId } };
+              if (allow) {
+                approvedPermissions++;
+                return { outcome: { outcome: "selected", optionId: allow.optionId } };
+              }
             }
+            deniedPermissions++;
+            if (!firstDeniedSample) firstDeniedSample = describeDeniedPermissionRequest(request);
             return { outcome: { outcome: "cancelled" } };
           },
         });
@@ -152,6 +174,11 @@ export function createAcpSenseCompute(options: {
         options.signal?.throwIfAborted();
         if (promptRes?.stopReason === "cancelled") {
           throw new Error("只读巡检已中止");
+        }
+        if (deniedPermissions > 0 && approvedPermissions === 0 && relayCallsExecuted === 0) {
+          throw new Error(
+            `只读信息采集（${options.providerId}）发起 ${deniedPermissions} 次工具权限请求但全部被拦截，且未成功执行任何采集工具（${firstDeniedSample}）。本轮已中止，未推进采集进度。`,
+          );
         }
       } finally {
         options.signal?.removeEventListener("abort", stop);

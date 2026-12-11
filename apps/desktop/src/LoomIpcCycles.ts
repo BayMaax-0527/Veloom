@@ -116,54 +116,57 @@ export function registerLoom2CycleAndTodoIpc(deps: RegisterLoom2IpcDeps): void {
     return withSpaceSerialLock(GLOBAL_LOOM_ID, () =>
       withKernelAsync(dataDir, async (kernel) => {
         onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "sense", current: 0, total: 1, label: "正在扫描已纳入的信息来源…" });
-        const allProjects = db.listProjects({ includeHidden: true });
-        const optedInWorkspaces = listOptedInWorkspaceSources(kernel, allProjects);
-        const chatSessions = allProjects
-          .flatMap((p) => db.listSessions(p.id))
-          .filter((s) => Boolean(s.loomReferenceEnabled))
-          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-          .slice(0, 30)
-          .map((s) => ({
-            sessionId: s.id,
-            sessionTitle: s.title,
-            messages: db.listMessages(s.id).map((m) => ({
-              id: m.originMessageId ?? m.id,
-              role: m.role,
-              content: m.content,
-              createdAt: m.createdAt,
-            })),
-          }));
-        const [externalPluginItems, pendingInboxItems] = await Promise.all([
-          collectOptedInExternalSources({
+        try {
+          const allProjects = db.listProjects({ includeHidden: true });
+          const optedInWorkspaces = listOptedInWorkspaceSources(kernel, allProjects);
+          const chatSessions = allProjects
+            .flatMap((p) => db.listSessions(p.id))
+            .filter((s) => Boolean(s.loomReferenceEnabled))
+            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+            .slice(0, 30)
+            .map((s) => ({
+              sessionId: s.id,
+              sessionTitle: s.title,
+              messages: db.listMessages(s.id).map((m) => ({
+                id: m.originMessageId ?? m.id,
+                role: m.role,
+                content: m.content,
+                createdAt: m.createdAt,
+              })),
+            }));
+          const [externalPluginItems, pendingInboxItems] = await Promise.all([
+            collectOptedInExternalSources({
+              kernel,
+              configStore,
+              fetchImpl,
+              senseCompute,
+              onProgress: (label) => onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "sense", current: 0, total: 1, label }),
+            }),
+            listPendingQuickInboxDeltas(dataDir, GLOBAL_LOOM_ID),
+          ]);
+          const report = await runCoalaFastCycle({
             kernel,
-            configStore,
-            fetchImpl,
-            senseCompute,
-            onProgress: (label) => onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "sense", current: 0, total: 1, label }),
-          }),
-          listPendingQuickInboxDeltas(dataDir, GLOBAL_LOOM_ID),
-        ]);
-        const report = await runCoalaFastCycle({
-          kernel,
-          workspaceSources: optedInWorkspaces,
-          runner,
-          chatSessions,
-          externalPluginItems: [...externalPluginItems, ...pendingInboxItems],
-          availableDispatchChannels,
-          loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(dataDir, GLOBAL_LOOM_ID, ev),
-          onProgress: onLoomProgress,
-          triggerSource: "scheduled_fast",
-        });
-        if (pendingInboxItems.length > 0) {
-          await ackPendingQuickInboxDeltas(
-            dataDir,
-            GLOBAL_LOOM_ID,
-            pendingInboxItems.map((item) => item.sourceKey)
-          );
+            workspaceSources: optedInWorkspaces,
+            runner,
+            chatSessions,
+            externalPluginItems: [...externalPluginItems, ...pendingInboxItems],
+            availableDispatchChannels,
+            loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(dataDir, GLOBAL_LOOM_ID, ev),
+            onProgress: onLoomProgress,
+            triggerSource: "scheduled_fast",
+          });
+          if (pendingInboxItems.length > 0) {
+            await ackPendingQuickInboxDeltas(
+              dataDir,
+              GLOBAL_LOOM_ID,
+              pendingInboxItems.map((item) => item.sourceKey)
+            );
+          }
+          if (!report.skippedZeroToken) onLoomUpdated?.(GLOBAL_LOOM_ID, "fast_cycle");
+          return report;
+        } finally {
+          onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "done", current: 1, total: 1, label: "" });
         }
-        onLoomProgress?.({ projectId: GLOBAL_LOOM_ID, stage: "done", current: 1, total: 1, label: "" });
-        if (!report.skippedZeroToken) onLoomUpdated?.(GLOBAL_LOOM_ID, "fast_cycle");
-        return report;
       })
     );
   });

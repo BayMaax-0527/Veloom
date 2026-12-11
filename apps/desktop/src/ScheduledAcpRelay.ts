@@ -82,11 +82,62 @@ function readTrimmedString(record: Record<string, unknown>, keys: readonly strin
   return "";
 }
 
+const SHELL_COMMAND_KEYS = [
+  "command",
+  "cmd",
+  "Command",
+  "Cmd",
+  "shell_command",
+  "shellCommand",
+  "ShellCommand",
+] as const;
+
+const MCP_SERVER_KEYS = [
+  "server",
+  "serverName",
+  "ServerName",
+  "server_name",
+  "mcpServer",
+  "mcp_server",
+  "McpServer",
+] as const;
+
+const MCP_TOOL_KEYS = [
+  "tool",
+  "toolName",
+  "ToolName",
+  "tool_name",
+  "mcpTool",
+  "mcp_tool",
+  "McpTool",
+  "name",
+] as const;
+
+/**
+ * Produces a metadata-only diagnostic summary (truncated title + top-level input key names,
+ * never raw values) when a scoped ACP permission request is rejected.
+ */
+export function describeDeniedPermissionRequest(request: acp.RequestPermissionRequest): string {
+  const call = request.toolCall;
+  const title = (call.title ?? "").trim().slice(0, 60);
+  const rawInput =
+    call.rawInput && typeof call.rawInput === "object" && !Array.isArray(call.rawInput)
+      ? (call.rawInput as Record<string, unknown>)
+      : undefined;
+  const keys = rawInput ? Object.keys(rawInput).slice(0, 8) : [];
+  const parts: string[] = [];
+  if (title) parts.push(`title="${title}"`);
+  if (keys.length > 0) parts.push(`keys=[${keys.join(", ")}]`);
+  if (parts.length === 0 && call.kind) parts.push(`kind=${call.kind}`);
+  return parts.join(", ") || "无元数据";
+}
+
 /**
  * Strictly validates an inline ACP MCP permission request against a single ephemeral
  * Loom/Sense MCP server and its phase-allowed tool subset.
- * Supports lowercase/camelCase (Codex/generic: `server`/`tool`/`serverName`/`toolName`)
- * and PascalCase (Antigravity CLI `agy`: `ServerName`/`ToolName`/`Arguments`) while
+ * Supports lowercase/camelCase (`server`/`tool`/`serverName`/`toolName`),
+ * PascalCase (Antigravity CLI `agy`: `ServerName`/`ToolName`/`Arguments`), and
+ * snake_case (`server_name`/`tool_name`/`mcp_server`/`mcp_tool`) while
  * fail-closing on shell commands, file locations, foreign MCP servers, or disallowed tools.
  */
 export function matchScopedMcpPermissionRequest(
@@ -100,12 +151,12 @@ export function matchScopedMcpPermissionRequest(
     call.rawInput && typeof call.rawInput === "object" && !Array.isArray(call.rawInput)
       ? (call.rawInput as Record<string, unknown>)
       : undefined;
-  if (rawInput && readTrimmedString(rawInput, ["command", "cmd", "Command", "Cmd"])) {
+  if (rawInput && readTrimmedString(rawInput, SHELL_COMMAND_KEYS)) {
     return false;
   }
 
-  const rawServer = rawInput ? readTrimmedString(rawInput, ["server", "serverName", "ServerName"]) : "";
-  const rawTool = rawInput ? readTrimmedString(rawInput, ["tool", "toolName", "ToolName", "name"]) : "";
+  const rawServer = rawInput ? readTrimmedString(rawInput, MCP_SERVER_KEYS) : "";
+  const rawTool = rawInput ? readTrimmedString(rawInput, MCP_TOOL_KEYS) : "";
   if (rawServer) {
     return rawServer === serverName && Boolean(rawTool) && allowedTools.has(rawTool);
   }
@@ -115,7 +166,9 @@ export function matchScopedMcpPermissionRequest(
     ? titleStr.slice(`mcp__${serverName}__`.length)
     : titleStr.startsWith(`${serverName}/`)
       ? titleStr.slice(`${serverName}/`.length)
-      : titleStr;
+      : titleStr.startsWith(`${serverName}:`)
+        ? titleStr.slice(`${serverName}:`.length)
+        : titleStr;
   return (
     (Boolean(rawTool) && allowedTools.has(rawTool)) ||
     (Boolean(extractedFromTitle) && allowedTools.has(extractedFromTitle))
