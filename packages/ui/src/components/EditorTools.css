@@ -1,6 +1,6 @@
 /* Unified Floating Capsule Header for Document / MindMap / Preview Editors
-   Full-page: 36px capsules, 14px 20px 10px padding (1:1 aligned with SpaceView .vl-catalog-toolbar)
-   Compact right-pane (.right-pane / .compact): 28px capsules, 10px 12px 8px padding */
+   Full-page: 36px capsules, 2px 20px 10px padding (1:1 aligned with SpaceView .vl-catalog-toolbar)
+   Compact right-pane (.right-pane / .compact): 28px capsules, 2px 12px 8px padding */
 
 .editor-header {
   display: flex;
@@ -10,8 +10,8 @@
   z-index: 32;
   flex: 0 0 auto;
   min-width: 0;
-  min-height: calc(var(--vl-capsule-height, 36px) + 24px);
-  padding: 14px 20px 10px;
+  min-height: calc(var(--vl-capsule-height, 36px) + 12px);
+  padding: 2px 20px 10px;
   background: var(--vl-bg);
   color: var(--vl-ink);
 }
@@ -22,8 +22,8 @@
 .office-wrap.compact .editor-header,
 .pdf-wrap.compact .editor-header,
 .sheet-wrap.compact .editor-header {
-  min-height: calc(var(--vl-capsule-height, 28px) + 18px);
-  padding: 10px 12px 8px;
+  min-height: calc(var(--vl-capsule-height, 28px) + 10px);
+  padding: 2px 12px 8px;
   gap: 6px;
 }
 

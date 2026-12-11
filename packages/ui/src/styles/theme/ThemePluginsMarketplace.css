@@ -256,7 +256,7 @@
 
 .vl-plugins-toast {
   position: sticky;
-  top: 64px;
+  top: 52px;
   z-index: 25;
   max-width: 720px;
   margin: 0 auto 8px;

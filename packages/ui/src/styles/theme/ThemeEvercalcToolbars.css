@@ -13,7 +13,7 @@
   min-width: 0;
   min-height: var(--vl-capsule-height);
   gap: 8px var(--vl-capsule-gap);
-  padding: 14px 20px 10px;
+  padding: 2px 20px 10px;
   background: var(--vl-bg);
   position: sticky;
   top: 0;

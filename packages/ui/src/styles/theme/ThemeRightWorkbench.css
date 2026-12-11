@@ -716,8 +716,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  min-height: 46px;
-  padding: 10px 12px 8px;
+  min-height: 38px;
+  padding: 2px 12px 8px;
   background: var(--vl-bg);
   flex-shrink: 0;
   min-width: 0;
