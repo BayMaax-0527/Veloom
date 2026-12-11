@@ -194,7 +194,7 @@ export function RightWorkbenchTabStrip({
           aria-label="新建标签页"
           onClick={onOpenGuide}
         >
-          <Plus size={14} />
+          <Plus size={14} strokeWidth={1.75} />
         </button>
       )}
 
@@ -206,7 +206,7 @@ export function RightWorkbenchTabStrip({
           aria-label={fullscreen ? "恢复分栏" : "放大右栏"}
           onClick={onToggleFullscreen}
         >
-          {fullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
+          {fullscreen ? <Minimize size={16} strokeWidth={1.75} /> : <Maximize size={16} strokeWidth={1.75} />}
         </button>
         <button
           type="button"
@@ -215,7 +215,7 @@ export function RightWorkbenchTabStrip({
           aria-label="收起右侧栏"
           onClick={onCollapse}
         >
-          <PanelRight size={16} />
+          <PanelRight size={16} strokeWidth={1.75} />
         </button>
       </div>
     </div>

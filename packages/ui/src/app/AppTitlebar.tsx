@@ -194,7 +194,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
           aria-expanded={!sidebarCollapsed}
           onClick={onToggleSidebar}
         >
-          <PanelLeft size={16} />
+          <PanelLeft size={16} strokeWidth={1.75} />
         </button>
         <button
           type="button"
@@ -203,7 +203,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
           aria-label="全局搜索与命令面板"
           onClick={onOpenPalette}
         >
-          <Search size={16} />
+          <Search size={16} strokeWidth={1.75} />
         </button>
         {onOpenQuickCapture && (
           <button
@@ -224,7 +224,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
             aria-label={`打开待办（${pendingTodoCount} 条待处理）`}
             onClick={onOpenTodo}
           >
-            <ListTodo size={16} />
+            <ListTodo size={16} strokeWidth={1.75} />
             <span className="vl-titlebar-todo-dot" aria-hidden="true" />
           </button>
         )}
@@ -237,7 +237,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
             disabled={!canGoBack}
             onClick={() => onTravel(true)}
           >
-            <ChevronLeft size={16} />
+            <ChevronLeft size={16} strokeWidth={1.75} />
           </button>
           <button
             type="button"
@@ -247,7 +247,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
             disabled={!canGoForward}
             onClick={() => onTravel(false)}
           >
-            <ChevronRight size={16} />
+            <ChevronRight size={16} strokeWidth={1.75} />
           </button>
         </div>
       </div>
@@ -326,7 +326,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
                 aria-label="折叠回快捷对话"
                 onClick={onCollapseToQuickChat}
               >
-                <Minimize2 size={15} />
+                <Minimize2 size={15} strokeWidth={1.75} />
               </button>
             )}
             {activeSessionId && messageCount > 0 && (
@@ -363,7 +363,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
             aria-expanded={false}
             onClick={onExpandRightPane}
           >
-            <PanelRight size={16} />
+            <PanelRight size={16} strokeWidth={1.75} />
           </button>
         )}
       </div>
