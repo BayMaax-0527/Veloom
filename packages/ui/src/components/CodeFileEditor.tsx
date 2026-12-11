@@ -31,6 +31,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { useDebouncedAutoSave, type AutoSaveScope } from "./AutoSaveRegistry.js";
 import { useEditorDraft } from "./EditorDrafts.js";
 import { useFloatingToast } from "./FloatingToast.js";
+import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import {
   bracketMatching,
   foldGutter,
@@ -394,28 +395,28 @@ export function CodeFileEditor({
               }
             },
             control: (
-              <div className="vl-capsule-view" role="group" aria-label="预览或源码">
-                <button
-                  type="button"
-                  className="vl-capsule-tab"
-                  aria-pressed={viewKind === "preview"}
-                  onClick={() => {
-                    if (dirty) void handleSave();
-                    setEditing(false);
-                    setViewKind("preview");
-                  }}
-                >
-                  预览
-                </button>
-                <button
-                  type="button"
-                  className="vl-capsule-tab"
-                  aria-pressed={viewKind === "source"}
-                  onClick={() => setViewKind("source")}
-                >
-                  源码
-                </button>
-              </div>
+              <ViewFilterStrip
+                ariaLabel="预览或源码"
+                groupKey={`code-preview:${relativePath}`}
+                items={[
+                  {
+                    id: "preview",
+                    label: "预览",
+                    active: viewKind === "preview",
+                    onSelect: () => {
+                      if (dirty) void handleSave();
+                      setEditing(false);
+                      setViewKind("preview");
+                    },
+                  },
+                  {
+                    id: "source",
+                    label: "源码",
+                    active: viewKind === "source",
+                    onSelect: () => setViewKind("source"),
+                  },
+                ]}
+              />
             ),
           },
         ]
@@ -437,28 +438,28 @@ export function CodeFileEditor({
               }
             },
             control: (
-              <div className="vl-capsule-view" role="group" aria-label="树形或源码">
-                <button
-                  type="button"
-                  className="vl-capsule-tab"
-                  aria-pressed={viewKind === "tree"}
-                  onClick={() => {
-                    if (dirty) void handleSave();
-                    setEditing(false);
-                    setViewKind("tree");
-                  }}
-                >
-                  树形
-                </button>
-                <button
-                  type="button"
-                  className="vl-capsule-tab"
-                  aria-pressed={viewKind === "source"}
-                  onClick={() => setViewKind("source")}
-                >
-                  源码
-                </button>
-              </div>
+              <ViewFilterStrip
+                ariaLabel="树形或源码"
+                groupKey={`json-mode:${relativePath}`}
+                items={[
+                  {
+                    id: "tree",
+                    label: "树形",
+                    active: viewKind === "tree",
+                    onSelect: () => {
+                      if (dirty) void handleSave();
+                      setEditing(false);
+                      setViewKind("tree");
+                    },
+                  },
+                  {
+                    id: "source",
+                    label: "源码",
+                    active: viewKind === "source",
+                    onSelect: () => setViewKind("source"),
+                  },
+                ]}
+              />
             ),
           },
         ]

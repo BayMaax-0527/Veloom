@@ -15,15 +15,23 @@ export interface ViewFilterItem {
 
 export interface ViewFilterStripProps {
   ariaLabel: string;
+  groupKey?: string;
   items: ViewFilterItem[];
   className?: string;
 }
 
-interface ThumbRect {
+export interface ThumbRect {
   x: number;
   w: number;
   visible: boolean;
   animate: boolean;
+}
+
+export interface StoredThumbSnapshot {
+  x: number;
+  w: number;
+  activeId: string;
+  scrollLeft: number;
 }
 
 interface OverflowState {
@@ -31,17 +39,61 @@ interface OverflowState {
   right: boolean;
 }
 
-const lastThumbByGroup = new Map<string, { x: number; w: number; activeId: string }>();
+const lastThumbByGroup = new Map<string, StoredThumbSnapshot>();
 
-export function ViewFilterStrip({ ariaLabel, items, className }: ViewFilterStripProps) {
+/**
+ * Computes the next steady-state thumb rect without ever stripping `animate: true`
+ * during an in-flight CSS transition when ResizeObserver reports identical geometry.
+ */
+export function resolveSteadyThumbUpdate(
+  cur: ThumbRect,
+  nextX: number,
+  nextW: number,
+  shouldAnimate: boolean,
+  activeChanged: boolean,
+): ThumbRect {
+  if (cur.visible && cur.x === nextX && cur.w === nextW) {
+    return cur;
+  }
+  const nextAnimate = shouldAnimate && activeChanged;
+  return { x: nextX, w: nextW, visible: true, animate: nextAnimate };
+}
+
+/**
+ * Decides whether a freshly mounted strip should kick off a cross-remount glide
+ * from the previous instance's stored snapshot.
+ */
+export function shouldStartCrossRemountGlide(
+  previous: StoredThumbSnapshot | undefined,
+  activeId: string,
+): previous is StoredThumbSnapshot {
+  return Boolean(previous && previous.activeId !== activeId && previous.w > 0);
+}
+
+export function clearViewFilterThumbCacheForTest(): void {
+  lastThumbByGroup.clear();
+}
+
+export function getViewFilterThumbSnapshotForTest(key: string): StoredThumbSnapshot | undefined {
+  return lastThumbByGroup.get(key);
+}
+
+export function ViewFilterStrip({ ariaLabel, groupKey, items, className }: ViewFilterStripProps) {
+  const storageKey = groupKey ?? ariaLabel;
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const thumbRef = useRef<HTMLSpanElement | null>(null);
   const hasMeasuredRef = useRef(false);
   const prevActiveIdRef = useRef<string | null>(null);
+  const pendingEntryRef = useRef<{ activeId: string; fromX: number; fromW: number } | null>(null);
   const rafRef = useRef<number | null>(null);
   const [thumb, setThumb] = useState<ThumbRect>({ x: 0, w: 0, visible: false, animate: false });
+  const thumbStateRef = useRef<ThumbRect>(thumb);
+  thumbStateRef.current = thumb;
   const [overflow, setOverflow] = useState<OverflowState>({ left: false, right: false });
 
   const activeId = items.find((item) => item.active)?.id ?? "";
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
   const layoutSignature = items
     .map((item) => `${item.id}:${item.active ? 1 : 0}:${item.label ?? ""}:${item.count ?? ""}:${item.warnDot ? 1 : 0}`)
     .join("|");
@@ -55,7 +107,47 @@ export function ViewFilterStrip({ ariaLabel, items, className }: ViewFilterStrip
     setOverflow((cur) =>
       cur.left === nextLeft && cur.right === nextRight ? cur : { left: nextLeft, right: nextRight }
     );
-  }, []);
+    const curSnap = lastThumbByGroup.get(storageKey);
+    if (curSnap && curSnap.activeId === activeIdRef.current) {
+      curSnap.scrollLeft = track.scrollLeft;
+    }
+  }, [storageKey]);
+
+  // Preserve the live in-flight visual thumb position synchronously during layout unmount
+  // (guaranteed to run BEFORE the replacement ViewFilterStrip's useLayoutEffect mounts)
+  // so switches across remounted toolbars (Plugins, Loom, Office) glide continuously.
+  useLayoutEffect(() => {
+    return () => {
+      const track = trackRef.current;
+      const thumbEl = thumbRef.current;
+      const currentActiveId = activeIdRef.current;
+      if (!currentActiveId) return;
+      const curState = thumbStateRef.current;
+      let liveX = curState.x;
+      let liveW = curState.w;
+      if (thumbEl && typeof window !== "undefined") {
+        const cs = window.getComputedStyle(thumbEl);
+        const parsedW = Number.parseFloat(cs.width);
+        if (Number.isFinite(parsedW) && parsedW > 0) liveW = parsedW;
+        if (cs.transform && cs.transform !== "none" && typeof DOMMatrixReadOnly !== "undefined") {
+          try {
+            const matrix = new DOMMatrixReadOnly(cs.transform);
+            if (Number.isFinite(matrix.m41)) liveX = matrix.m41;
+          } catch {
+            // keep curState.x
+          }
+        }
+      }
+      if (liveW > 0) {
+        lastThumbByGroup.set(storageKey, {
+          x: liveX,
+          w: liveW,
+          activeId: currentActiveId,
+          scrollLeft: track?.scrollLeft ?? 0,
+        });
+      }
+    };
+  }, [storageKey]);
 
   useLayoutEffect(() => {
     const track = trackRef.current;
@@ -66,10 +158,44 @@ export function ViewFilterStrip({ ariaLabel, items, className }: ViewFilterStrip
         '.vl-capsule-seg-btn[aria-current="page"], .vl-capsule-seg-btn[aria-pressed="true"]'
       );
 
+    const scheduleEntrySlide = () => {
+      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = window.requestAnimationFrame(() => {
+        rafRef.current = window.requestAnimationFrame(() => {
+          rafRef.current = null;
+          pendingEntryRef.current = null;
+          const liveEl = findActiveEl();
+          if (!liveEl || liveEl.offsetWidth === 0) {
+            setThumb((cur) => (cur.visible ? { ...cur, visible: false, animate: false } : cur));
+            return;
+          }
+          const liveX = liveEl.offsetLeft;
+          const liveW = liveEl.offsetWidth;
+          lastThumbByGroup.set(storageKey, {
+            x: liveX,
+            w: liveW,
+            activeId,
+            scrollLeft: track.scrollLeft,
+          });
+          setThumb({ x: liveX, w: liveW, visible: true, animate: true });
+          if (track.scrollWidth > track.clientWidth + 2) {
+            liveEl.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+          }
+        });
+      });
+    };
+
     const applyMeasure = (shouldAnimate: boolean) => {
       syncOverflow();
+
+      // Never allow ResizeObserver's immediate frame-1 callback to snap/cancel a pending entry glide.
+      if (!shouldAnimate && pendingEntryRef.current !== null) {
+        return;
+      }
+
       const activeEl = findActiveEl();
       if (!activeEl || activeEl.offsetWidth === 0) {
+        pendingEntryRef.current = null;
         setThumb((cur) => (cur.visible ? { ...cur, visible: false, animate: false } : cur));
         return;
       }
@@ -79,34 +205,57 @@ export function ViewFilterStrip({ ariaLabel, items, className }: ViewFilterStrip
       if (!hasMeasuredRef.current) {
         hasMeasuredRef.current = true;
         prevActiveIdRef.current = activeId;
-        const previous = lastThumbByGroup.get(ariaLabel);
-        lastThumbByGroup.set(ariaLabel, { x: nextX, w: nextW, activeId });
+        const previous = lastThumbByGroup.get(storageKey);
 
-        if (previous && previous.activeId !== activeId && previous.w > 0) {
-          setThumb({ x: previous.x, w: previous.w, visible: true, animate: false });
-          if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
-          rafRef.current = window.requestAnimationFrame(() => {
-            rafRef.current = window.requestAnimationFrame(() => {
-              rafRef.current = null;
-              setThumb({ x: nextX, w: nextW, visible: true, animate: true });
-            });
+        if (shouldStartCrossRemountGlide(previous, activeId)) {
+          if (previous.scrollLeft > 0) {
+            track.scrollLeft = previous.scrollLeft;
+          }
+          pendingEntryRef.current = { activeId, fromX: previous.x, fromW: previous.w };
+          lastThumbByGroup.set(storageKey, {
+            x: nextX,
+            w: nextW,
+            activeId,
+            scrollLeft: track.scrollLeft,
           });
+          setThumb({ x: previous.x, w: previous.w, visible: true, animate: false });
+          scheduleEntrySlide();
           return;
         }
+
+        lastThumbByGroup.set(storageKey, {
+          x: nextX,
+          w: nextW,
+          activeId,
+          scrollLeft: track.scrollLeft,
+        });
         setThumb({ x: nextX, w: nextW, visible: true, animate: false });
+        return;
+      }
+
+      if (pendingEntryRef.current !== null) {
+        pendingEntryRef.current.activeId = activeId;
+        prevActiveIdRef.current = activeId;
+        lastThumbByGroup.set(storageKey, {
+          x: nextX,
+          w: nextW,
+          activeId,
+          scrollLeft: track.scrollLeft,
+        });
+        scheduleEntrySlide();
         return;
       }
 
       const activeChanged = prevActiveIdRef.current !== activeId;
       prevActiveIdRef.current = activeId;
-      lastThumbByGroup.set(ariaLabel, { x: nextX, w: nextW, activeId });
+      lastThumbByGroup.set(storageKey, {
+        x: nextX,
+        w: nextW,
+        activeId,
+        scrollLeft: track.scrollLeft,
+      });
 
-      const nextAnimate = shouldAnimate && activeChanged;
-      setThumb((cur) =>
-        cur.x === nextX && cur.w === nextW && cur.visible && cur.animate === nextAnimate
-          ? cur
-          : { x: nextX, w: nextW, visible: true, animate: nextAnimate }
-      );
+      setThumb((cur) => resolveSteadyThumbUpdate(cur, nextX, nextW, shouldAnimate, activeChanged));
 
       if (activeChanged && track.scrollWidth > track.clientWidth + 2) {
         activeEl.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
@@ -127,7 +276,10 @@ export function ViewFilterStrip({ ariaLabel, items, className }: ViewFilterStrip
     if (typeof ResizeObserver === "undefined") {
       return () => {
         track.removeEventListener("wheel", onWheel);
-        if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+        if (rafRef.current !== null) {
+          window.cancelAnimationFrame(rafRef.current);
+          rafRef.current = null;
+        }
       };
     }
 
@@ -146,7 +298,7 @@ export function ViewFilterStrip({ ariaLabel, items, className }: ViewFilterStrip
         rafRef.current = null;
       }
     };
-  }, [ariaLabel, activeId, layoutSignature, syncOverflow]);
+  }, [storageKey, activeId, layoutSignature, syncOverflow]);
 
   const iconOnly = items.length > 0 && items.every((item) => !item.label);
 
@@ -164,6 +316,7 @@ export function ViewFilterStrip({ ariaLabel, items, className }: ViewFilterStrip
         onScroll={syncOverflow}
       >
         <span
+          ref={thumbRef}
           className="vl-capsule-seg-thumb"
           aria-hidden="true"
           data-animate={thumb.animate ? "true" : undefined}

@@ -400,8 +400,26 @@
   box-shadow: var(--vl-capsule-shadow-hover);
 }
 
-.right-pane .vl-capsule-seg {
+.right-pane .vl-capsule-seg,
+.vl-quick-panel .vl-capsule-seg,
+.mde-root.compact .vl-capsule-seg,
+.mm-wrap.compact .vl-capsule-seg,
+.office-wrap.compact .vl-capsule-seg,
+.pdf-wrap.compact .vl-capsule-seg,
+.sheet-wrap.compact .vl-capsule-seg {
   padding: 2px;
+}
+
+.right-pane .vl-capsule-seg-btn,
+.vl-quick-panel .vl-capsule-seg-btn,
+.mde-root.compact .vl-capsule-seg-btn,
+.mm-wrap.compact .vl-capsule-seg-btn,
+.office-wrap.compact .vl-capsule-seg-btn,
+.pdf-wrap.compact .vl-capsule-seg-btn,
+.sheet-wrap.compact .vl-capsule-seg-btn {
+  padding: 0 9px;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .vl-capsule-seg-track {

@@ -384,6 +384,7 @@ export function SpaceViewCatalog({
           </div>
           <ViewFilterStrip
             ariaLabel="视图模式"
+            groupKey="space-view-mode"
             items={[
               {
                 id: "list",

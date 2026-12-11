@@ -23,6 +23,7 @@ import type {
 import { confirmAction } from "./ConfirmDialog.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
+import { ViewFilterStrip } from "./ViewFilterStrip.js";
 
 interface RightChangesTabProps {
   projectRoot: string | null;
@@ -403,26 +404,25 @@ export function RightChangesTab({
             </span>
           </div>
         ) : (
-          <div className="vl-capsule-view" role="tablist" aria-label="变更视图切换">
-            <button
-              type="button"
-              role="tab"
-              className="vl-capsule-tab"
-              aria-selected={subTab === "git"}
-              onClick={() => setSubTab("git")}
-            >
-              Git 变更{status?.isRepo && status.files.length > 0 ? ` (${status.files.length})` : ""}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="vl-capsule-tab"
-              aria-selected={subTab === "drafts"}
-              onClick={() => setSubTab("drafts")}
-            >
-              待审修订{drafts.length > 0 ? ` (${drafts.length})` : ""}
-            </button>
-          </div>
+          <ViewFilterStrip
+            ariaLabel="变更视图切换"
+            items={[
+              {
+                id: "git",
+                label: "Git 变更",
+                count: status?.isRepo && status.files.length > 0 ? status.files.length : undefined,
+                active: subTab === "git",
+                onSelect: () => setSubTab("git"),
+              },
+              {
+                id: "drafts",
+                label: "待审修订",
+                count: drafts.length > 0 ? drafts.length : undefined,
+                active: subTab === "drafts",
+                onSelect: () => setSubTab("drafts"),
+              },
+            ]}
+          />
         )}
 
         <div className="rp-subtoolbar-actions">

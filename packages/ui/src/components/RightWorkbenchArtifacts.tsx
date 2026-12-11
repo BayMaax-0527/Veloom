@@ -10,6 +10,7 @@ import type { PromptAttachment } from "../../../shared/src/Types.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { MarkdownEditor } from "./LazyDocumentEditors.js";
+import { ViewFilterStrip } from "./ViewFilterStrip.js";
 
 export function ArtifactPreviewTab({
   lang,
@@ -58,24 +59,24 @@ export function ArtifactPreviewTab({
           </span>
         </div>
         <div className="rp-subtoolbar-actions">
-          <div className="vl-capsule-view" role="group" aria-label="预览或源码">
-            <button
-              type="button"
-              className="vl-capsule-tab"
-              aria-pressed={mode === "preview"}
-              onClick={() => setMode("preview")}
-            >
-              预览
-            </button>
-            <button
-              type="button"
-              className="vl-capsule-tab"
-              aria-pressed={mode === "source"}
-              onClick={() => setMode("source")}
-            >
-              源码
-            </button>
-          </div>
+          <ViewFilterStrip
+            ariaLabel="预览或源码"
+            groupKey={`artifact-mode:${title}`}
+            items={[
+              {
+                id: "preview",
+                label: "预览",
+                active: mode === "preview",
+                onSelect: () => setMode("preview"),
+              },
+              {
+                id: "source",
+                label: "源码",
+                active: mode === "source",
+                onSelect: () => setMode("source"),
+              },
+            ]}
+          />
         </div>
       </header>
       <div className="dp-body">

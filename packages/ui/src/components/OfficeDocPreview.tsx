@@ -20,6 +20,7 @@ import type {
 } from "../../../shared/src/Types.js";
 import type { ComponentProps } from "react";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { ViewFilterStrip } from "./ViewFilterStrip.js";
 const LazyPdf = React.lazy(async () => ({ default: (await import("./PdfPreview.js")).PdfPreview }));
 
 function PdfPreview(props: ComponentProps<typeof LazyPdf>) {
@@ -112,24 +113,26 @@ export function OfficeDocPreview({
             priority: 15,
             onSelect: () => setViewMode("structured"),
             control: (
-              <div className="vl-capsule-view" role="group" aria-label="视图模式">
-                <button
-                  type="button"
-                  className="vl-capsule-tab"
-                  aria-pressed={true}
-                  onClick={() => setViewMode("pdf")}
-                >
-                  版式
-                </button>
-                <button
-                  type="button"
-                  className="vl-capsule-tab"
-                  aria-pressed={false}
-                  onClick={() => setViewMode("structured")}
-                >
-                  {structuredLabel}
-                </button>
-              </div>
+              <ViewFilterStrip
+                ariaLabel="视图模式"
+                groupKey={`office-mode:${relativePath}`}
+                items={[
+                  {
+                    id: "pdf",
+                    label: "版式",
+                    title: "按原版式渲染 (PDF)",
+                    active: true,
+                    onSelect: () => setViewMode("pdf"),
+                  },
+                  {
+                    id: "structured",
+                    label: structuredLabel,
+                    title: data.kind === "word" ? "按段落结构阅读与锚定" : "按页面结构阅读与锚定",
+                    active: false,
+                    onSelect: () => setViewMode("structured"),
+                  },
+                ]}
+              />
             ),
           }
         : undefined;
@@ -229,24 +232,26 @@ export function OfficeDocPreview({
                         priority: 15,
                         onSelect: () => setViewMode("pdf"),
                         control: (
-                          <div className="vl-capsule-view" role="group" aria-label="视图模式">
-                            <button
-                              type="button"
-                              className="vl-capsule-tab"
-                              aria-pressed={false}
-                              onClick={() => setViewMode("pdf")}
-                            >
-                              版式
-                            </button>
-                            <button
-                              type="button"
-                              className="vl-capsule-tab"
-                              aria-pressed={true}
-                              onClick={() => setViewMode("structured")}
-                            >
-                              段落
-                            </button>
-                          </div>
+                          <ViewFilterStrip
+                            ariaLabel="视图模式"
+                            groupKey={`office-mode:${relativePath}`}
+                            items={[
+                              {
+                                id: "pdf",
+                                label: "版式",
+                                title: "按原版式渲染 (PDF)",
+                                active: false,
+                                onSelect: () => setViewMode("pdf"),
+                              },
+                              {
+                                id: "structured",
+                                label: "段落",
+                                title: "按段落结构阅读与锚定",
+                                active: true,
+                                onSelect: () => setViewMode("structured"),
+                              },
+                            ]}
+                          />
                         ),
                       },
                     ]
@@ -502,26 +507,26 @@ export function OfficeDocPreview({
                       icon: <Layers size={14} />,
                       priority: 15,
                       control: (
-                        <div className="vl-capsule-view" role="group" aria-label="演示文稿预览模式">
-                          <button
-                            type="button"
-                            className="vl-capsule-tab"
-                            aria-pressed={false}
-                            title="按原版式渲染 (PDF)"
-                            onClick={() => setViewMode("pdf")}
-                          >
-                            版式
-                          </button>
-                          <button
-                            type="button"
-                            className="vl-capsule-tab"
-                            aria-pressed={true}
-                            title="按页面结构阅读与锚定"
-                            onClick={() => setViewMode("structured")}
-                          >
-                            结构
-                          </button>
-                        </div>
+                        <ViewFilterStrip
+                          ariaLabel="演示文稿预览模式"
+                          groupKey={`office-mode:${relativePath}`}
+                          items={[
+                            {
+                              id: "pdf",
+                              label: "版式",
+                              title: "按原版式渲染 (PDF)",
+                              active: false,
+                              onSelect: () => setViewMode("pdf"),
+                            },
+                            {
+                              id: "structured",
+                              label: "结构",
+                              title: "按页面结构阅读与锚定",
+                              active: true,
+                              onSelect: () => setViewMode("structured"),
+                            },
+                          ]}
+                        />
                       ),
                       onSelect: () => setViewMode("pdf"),
                     },
