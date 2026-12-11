@@ -206,8 +206,8 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
             type: "text_delta",
             sessionId: run.id,
             text: report.skippedZeroToken
-              ? "本轮脉络快循环未检测到新增量与脏文档，已 0-Token 跳过。"
-              : `本轮脉络快循环完成：增量切片 ${report.stage0DeltaCount} 条，单源蒸馏 ${report.stage1DistillRuns} 次，更新文档 ${report.touchedDocIds.length} 篇，提交高信噪比行动卡 ${report.submittedActionIds.length} 条。`,
+              ? "本轮脉络更新未检测到新动态与变更文档，已自动跳过。"
+              : `本轮脉络更新完成：处理新动态 ${report.stage0DeltaCount} 条，梳理来源 ${report.stage1DistillRuns} 次，更新文档 ${report.touchedDocIds.length} 篇，生成待办建议 ${report.submittedActionIds.length} 条。`,
           });
         } else {
           const report = await runCoalaSlowGardener({
@@ -219,7 +219,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           emit({
             type: "text_delta",
             sessionId: run.id,
-            text: `本轮脉络慢循环园丁整理完成：降冷休眠 ${report.deterministicReport.dormantCooledDocIds.length} 篇，唤醒周期文档 ${report.deterministicReport.warmedCyclicDocIds?.length ?? 0} 篇，归并 ${report.deterministicReport.mergedDocIds.length} 篇，刷新聚落 ${report.deterministicReport.clustersRebuilt} 个，当前容量 ${report.deterministicReport.docCountAfter}/300 篇（约 ${((report.deterministicReport.totalCharsAfter ?? 0) / 10000).toFixed(1)}/100 万字）。`,
+            text: `本轮脉络整理归档完成：归档休眠 ${report.deterministicReport.dormantCooledDocIds.length} 篇，唤醒周期文档 ${report.deterministicReport.warmedCyclicDocIds?.length ?? 0} 篇，合并整理 ${report.deterministicReport.mergedDocIds.length} 篇，刷新主题分组 ${report.deterministicReport.clustersRebuilt} 个，当前容量 ${report.deterministicReport.docCountAfter}/300 篇（约 ${((report.deterministicReport.totalCharsAfter ?? 0) / 10000).toFixed(1)}/100 万字）。`,
           });
         }
       } finally {

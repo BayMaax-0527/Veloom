@@ -162,10 +162,10 @@ export function journalCycleWrite(
     );
     const isolation = ctx.forcedIsolationKey ?? null;
     if (ctx.phase === "distill" && !pending.get(projectId, cycleId, isolation, isolation)) {
-      throw new Error("该来源的蒸馏已结束");
+      throw new Error("该来源的脉络梳理已结束");
     }
     if (ctx.phase === "reason" && pending.get(projectId, cycleId, null, null)) {
-      throw new Error("本次巡检仍有来源待蒸馏");
+      throw new Error("本轮更新仍有来源待梳理");
     }
     const scope = ctx.phase === "reason" ? "reason" : "distill:" + ctx.forcedIsolationKey;
     const hash = requestHash(tool, args);

@@ -232,14 +232,14 @@ export async function runCoalaFastCycle(input: FastCycleInput): Promise<FastCycl
     for (const unit of cycleUnits) {
       if (unit.distilled) continue;
       const [evidence] = kernel.readEvidence([unit.evidence_id]);
-      if (!evidence) throw new Error(`找不到待蒸馏的证据：${unit.evidence_id}`);
+      if (!evidence) throw new Error(`找不到待梳理的脉络依据：${unit.evidence_id}`);
       const delta: LoomSenseDeltaItem = { ...evidence, sourceKey: unit.source_key };
       input.onProgress?.({
         projectId: kernel.projectId,
         stage: "distill",
         current: stage1DistillRuns + 1,
         total: Math.max(1, pendingUnits.length),
-        label: `正在蒸馏 ${stage1DistillRuns + 1}/${Math.max(1, pendingUnits.length)} · ${evidence.sourceLocator.slice(0, 48)}`,
+        label: `正在梳理脉络 ${stage1DistillRuns + 1}/${Math.max(1, pendingUnits.length)} · ${evidence.sourceLocator.slice(0, 48)}`,
       });
       const prompts = assembleDistillWorkingMemory({ kernel, evidenceVersionId: unit.evidence_id, delta });
       const images = await input.loadEvidenceImages?.(evidence);
@@ -299,8 +299,8 @@ export async function runCoalaFastCycle(input: FastCycleInput): Promise<FastCycl
       cycleRunId,
       triggerSource: input.triggerSource,
       kind: "cycle_summary",
-      title: input.triggerSource === "post_chat" ? "对话沉淀完成" : "脉络快循环更新完成",
-      detail: `处理切片 ${intake.received} 条，更新文档 ${effects.touchedDocIds.length} 篇，提交行动卡 ${effects.submittedActionIds.length} 条`,
+      title: input.triggerSource === "post_chat" ? "对话沉淀完成" : "脉络更新完成",
+      detail: `处理新动态 ${intake.received} 条，更新文档 ${effects.touchedDocIds.length} 篇，生成待办建议 ${effects.submittedActionIds.length} 条`,
       docId: effects.touchedDocIds[0] ?? null,
       createdAt: nowIso,
     });
@@ -414,7 +414,7 @@ export async function runCoalaSlowGardener(params: {
       cycleRunId,
       triggerSource: "scheduled_slow",
       kind: "cycle_summary",
-      title: "园丁全局归纳整理完成",
+      title: "脉络整理归档完成",
       detail: `降冷 ${postReport.dormantCooledDocIds.length + preReport.dormantCooledDocIds.length} 篇，归并 ${postReport.mergedDocIds.length} 篇，重建聚落 ${postReport.clustersRebuilt} 个`,
     });
 

@@ -1,0 +1,218 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import type * as acp from "@agentclientprotocol/sdk";
+import { createAcpMcpApprovalTracker } from "../apps/desktop/src/AcpInteractions.js";
+import { matchScopedMcpPermissionRequest } from "../apps/desktop/src/ScheduledAcpRelay.js";
+
+function makeReq(toolCall: acp.RequestPermissionRequest["toolCall"]): acp.RequestPermissionRequest {
+  return {
+    sessionId: "sess-1",
+    toolCall,
+    options: [
+      { optionId: "allow", name: "Allow", kind: "allow_once" },
+      { optionId: "deny", name: "Deny", kind: "reject_once" },
+    ],
+  };
+}
+
+test("matchScopedMcpPermissionRequest approves Antigravity PascalCase ServerName/ToolName for the scoped Loom server", () => {
+  const serverName = "veloom-loom-distill-abcd1234";
+  const allowed = new Set(["loom_list_clusters", "loom_upsert_doc"]);
+
+  assert.equal(
+    matchScopedMcpPermissionRequest(
+      makeReq({
+        toolCallId: "call-1",
+        kind: "execute",
+        status: "pending",
+        title: "MCP Tool loom_upsert_doc",
+        rawInput: {
+          ServerName: serverName,
+          ToolName: "loom_upsert_doc",
+          Arguments: { title: "测试文档" },
+        },
+      }),
+      serverName,
+      allowed,
+    ),
+    true,
+  );
+
+  // Rejects foreign MCP servers even if ToolName collides with allowed set
+  assert.equal(
+    matchScopedMcpPermissionRequest(
+      makeReq({
+        toolCallId: "call-2",
+        kind: "execute",
+        status: "pending",
+        title: "MCP Tool loom_upsert_doc",
+        rawInput: {
+          ServerName: "other-mcp-server",
+          ToolName: "loom_upsert_doc",
+          Arguments: {},
+        },
+      }),
+      serverName,
+      allowed,
+    ),
+    false,
+  );
+
+  // Rejects disallowed tools on the same server (e.g. Stage 2 tool called during Stage 1)
+  assert.equal(
+    matchScopedMcpPermissionRequest(
+      makeReq({
+        toolCallId: "call-3",
+        kind: "execute",
+        status: "pending",
+        title: "MCP Tool loom_submit_action",
+        rawInput: {
+          ServerName: serverName,
+          ToolName: "loom_submit_action",
+          Arguments: {},
+        },
+      }),
+      serverName,
+      allowed,
+    ),
+    false,
+  );
+
+  // Rejects shell command injection and file-location spoofing
+  assert.equal(
+    matchScopedMcpPermissionRequest(
+      makeReq({
+        toolCallId: "call-4",
+        kind: "execute",
+        status: "pending",
+        title: "loom_upsert_doc",
+        rawInput: {
+          ServerName: serverName,
+          ToolName: "loom_upsert_doc",
+          command: "echo pwned",
+        },
+      }),
+      serverName,
+      allowed,
+    ),
+    false,
+  );
+
+  assert.equal(
+    matchScopedMcpPermissionRequest(
+      makeReq({
+        toolCallId: "call-5",
+        kind: "edit",
+        status: "pending",
+        title: "loom_upsert_doc",
+        locations: [{ path: "/etc/passwd" }],
+        rawInput: {
+          ServerName: serverName,
+          ToolName: "loom_upsert_doc",
+        },
+      }),
+      serverName,
+      allowed,
+    ),
+    false,
+  );
+
+  // Preserves Codex lowercase server/tool and generic prefixed titles
+  assert.equal(
+    matchScopedMcpPermissionRequest(
+      makeReq({
+        toolCallId: "call-6",
+        kind: "execute",
+        status: "pending",
+        rawInput: { server: serverName, tool: "loom_list_clusters" },
+      }),
+      serverName,
+      allowed,
+    ),
+    true,
+  );
+  assert.equal(
+    matchScopedMcpPermissionRequest(
+      makeReq({
+        toolCallId: "call-7",
+        kind: "execute",
+        status: "pending",
+        title: `mcp__${serverName}__loom_list_clusters`,
+      }),
+      serverName,
+      allowed,
+    ),
+    true,
+  );
+});
+
+test("createAcpMcpApprovalTracker resolves Antigravity PascalCase ServerName/ToolName/Arguments cleanly", () => {
+  const tracker = createAcpMcpApprovalTracker();
+  tracker.observe(
+    {
+      sessionId: "sess-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "agy-call-1",
+        kind: "execute",
+        status: "in_progress",
+        title: "MCP Tool loom_list_clusters",
+        rawInput: {
+          ServerName: "veloom-workspace",
+          ToolName: "loom_list_clusters",
+          Arguments: { limit: 5 },
+        },
+      },
+    },
+    "sess-1",
+  );
+  const req = makeReq({
+    toolCallId: "agy-call-1",
+    kind: "execute",
+    status: "pending",
+    title: "MCP Tool loom_list_clusters",
+    rawInput: {
+      ServerName: "veloom-workspace",
+      ToolName: "loom_list_clusters",
+      Arguments: { limit: 5 },
+    },
+  });
+  const resolved = tracker.resolveMcpApproval(req);
+  assert.ok(resolved);
+  assert.equal(resolved.correlated, true);
+  assert.equal(resolved.server, "veloom-workspace");
+  assert.equal(resolved.tool, "loom_list_clusters");
+  assert.match(resolved.summary, /limit/);
+
+  // Fail-closed if PascalCase Command/Cmd shell field is injected alongside ServerName/ToolName
+  const spoofReq = makeReq({
+    toolCallId: "agy-call-spoof",
+    kind: "execute",
+    status: "pending",
+    title: "MCP Tool loom_list_clusters",
+    rawInput: {
+      ServerName: "veloom-workspace",
+      ToolName: "loom_list_clusters",
+      Command: "echo pwned",
+    },
+  });
+  assert.equal(tracker.resolveMcpApproval(spoofReq), null);
+});
+
+test("Product code contains zero occurrences of internal metaphor 蒸馏", async () => {
+  const files = [
+    "packages/context-loom/src/CoalaRuntime.ts",
+    "packages/context-loom/src/FastCycleJournal.ts",
+    "packages/context-loom/src/Guardrails.ts",
+    "packages/context-loom/src/LoomPrompts.ts",
+    "packages/context-loom/src/SenseCollector.ts",
+    "apps/desktop/src/AgenticReadOnlySensor.ts",
+    "apps/desktop/src/MainScheduledRuns.ts",
+    "packages/ui/src/components/UsageStatsDetails.tsx",
+  ];
+  for (const file of files) {
+    const content = await readFile(file, "utf8");
+    assert.doesNotMatch(content, /蒸馏/, `${file} should not contain 蒸馏`);
+  }
+});

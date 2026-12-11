@@ -175,7 +175,7 @@ export function assertSingleSourceIsolation(
   if (foreign.length > 0) {
     throw new LoomGuardrailError(
       "SINGLE_SOURCE_ISOLATION_VIOLATION",
-      `铁律 #3 单源隔离拦截：Stage 1 蒸馏批次（${expectedIsolationKey}）严禁混入其他来源原件（${foreign.map((f) => f.isolationKey).join(", ")}）`
+      `铁律 #3 单源隔离拦截：Stage 1 梳理批次（${expectedIsolationKey}）严禁混入其他来源原件（${foreign.map((f) => f.isolationKey).join(", ")}）`
     );
   }
 }

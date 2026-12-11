@@ -77,7 +77,7 @@ export function assembleDistillWorkingMemory(params: {
     docTitleCache.get(docId) ?? kernel.readDoc(docId, "semantic")?.index.title ?? docId;
 
   const systemPrompt = [
-    "你是 Veloom 的 L3 CoALA 脉络蒸馏器（Stage 1 · Single-Source Learning）。",
+    "你是 Veloom 的 L3 CoALA 脉络梳理器（Stage 1 · Single-Source Learning）。",
     "核心目标：从本轮**单一来源切片**中，只提炼真正值得长期记住的认知资产，沉淀进脉络文档、高价值线索关联与推演节点。",
     "",
     "【一、宁缺毋滥 · 弃权准入原则（最重要）】",

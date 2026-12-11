@@ -73,3 +73,51 @@ export function createScheduledAcpRelayGuard(providerId: string) {
 
   return { bind, observe, permission };
 }
+
+function readTrimmedString(record: Record<string, unknown>, keys: readonly string[]): string {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+/**
+ * Strictly validates an inline ACP MCP permission request against a single ephemeral
+ * Loom/Sense MCP server and its phase-allowed tool subset.
+ * Supports lowercase/camelCase (Codex/generic: `server`/`tool`/`serverName`/`toolName`)
+ * and PascalCase (Antigravity CLI `agy`: `ServerName`/`ToolName`/`Arguments`) while
+ * fail-closing on shell commands, file locations, foreign MCP servers, or disallowed tools.
+ */
+export function matchScopedMcpPermissionRequest(
+  request: acp.RequestPermissionRequest,
+  serverName: string,
+  allowedTools: ReadonlySet<string>,
+): boolean {
+  const call = request.toolCall;
+  if (Array.isArray(call.locations) && call.locations.length > 0) return false;
+  const rawInput =
+    call.rawInput && typeof call.rawInput === "object" && !Array.isArray(call.rawInput)
+      ? (call.rawInput as Record<string, unknown>)
+      : undefined;
+  if (rawInput && readTrimmedString(rawInput, ["command", "cmd", "Command", "Cmd"])) {
+    return false;
+  }
+
+  const rawServer = rawInput ? readTrimmedString(rawInput, ["server", "serverName", "ServerName"]) : "";
+  const rawTool = rawInput ? readTrimmedString(rawInput, ["tool", "toolName", "ToolName", "name"]) : "";
+  if (rawServer) {
+    return rawServer === serverName && Boolean(rawTool) && allowedTools.has(rawTool);
+  }
+
+  const titleStr = (call.title ?? "").trim();
+  const extractedFromTitle = titleStr.startsWith(`mcp__${serverName}__`)
+    ? titleStr.slice(`mcp__${serverName}__`.length)
+    : titleStr.startsWith(`${serverName}/`)
+      ? titleStr.slice(`${serverName}/`.length)
+      : titleStr;
+  return (
+    (Boolean(rawTool) && allowedTools.has(rawTool)) ||
+    (Boolean(extractedFromTitle) && allowedTools.has(extractedFromTitle))
+  );
+}

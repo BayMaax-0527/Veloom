@@ -208,7 +208,7 @@ export function collectChatSessionWindowDelta(
 
   const derivativeFilePaths = [...derivativeSet];
   if (derivativeFilePaths.length > 0) {
-    lines.push(`本窗口写入项目空间衍生文件：${derivativeFilePaths.join("、")}（原件保留在项目空间，需经脉络蒸馏规则单独总结引用）`);
+    lines.push(`本窗口写入项目空间衍生文件：${derivativeFilePaths.join("、")}（原件保留在项目空间，需经脉络梳理规则单独总结引用）`);
   }
 
   const excerpt = lines.join("\n").slice(0, MAX_EXCERPT_CHARS);

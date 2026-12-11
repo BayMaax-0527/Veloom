@@ -66,7 +66,9 @@ function hasShellCommandInput(rawInput: unknown): boolean {
   if (!isRecord(rawInput)) return false;
   return (
     (typeof rawInput.command === "string" && rawInput.command.trim().length > 0) ||
-    (typeof rawInput.cmd === "string" && rawInput.cmd.trim().length > 0)
+    (typeof rawInput.cmd === "string" && rawInput.cmd.trim().length > 0) ||
+    (typeof rawInput.Command === "string" && rawInput.Command.trim().length > 0) ||
+    (typeof rawInput.Cmd === "string" && rawInput.Cmd.trim().length > 0)
   );
 }
 
@@ -97,15 +99,19 @@ function extractMcpIdentity(
   if (isRecord(rawInput)) {
     if (typeof rawInput.server === "string" && rawInput.server.trim()) server = rawInput.server.trim();
     else if (typeof rawInput.serverName === "string" && rawInput.serverName.trim()) server = rawInput.serverName.trim();
+    else if (typeof rawInput.ServerName === "string" && rawInput.ServerName.trim()) server = rawInput.ServerName.trim();
 
     if (typeof rawInput.tool === "string" && rawInput.tool.trim()) tool = rawInput.tool.trim();
     else if (typeof rawInput.toolName === "string" && rawInput.toolName.trim()) tool = rawInput.toolName.trim();
+    else if (typeof rawInput.ToolName === "string" && rawInput.ToolName.trim()) tool = rawInput.ToolName.trim();
 
     if (typeof rawInput.description === "string" && rawInput.description.trim()) {
       description = truncateText(rawInput.description.trim(), MAX_ARGS_PREVIEW_CHARS);
     }
     if ("arguments" in rawInput && rawInput.arguments !== undefined) {
       argumentsPreview = formatArgsPreview(rawInput.arguments);
+    } else if ("Arguments" in rawInput && rawInput.Arguments !== undefined) {
+      argumentsPreview = formatArgsPreview(rawInput.Arguments);
     }
   }
 

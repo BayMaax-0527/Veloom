@@ -12,7 +12,7 @@ import {
 } from "../../../packages/context-loom/src/Index.js";
 import type { ApiProviderProfile, ProviderId, UsageInfo } from "../../../packages/shared/src/Types.js";
 import { extractAcpPromptUsage } from "./AcpPromptUsage.js";
-import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
+import { createScheduledAcpRelayGuard, matchScopedMcpPermissionRequest } from "./ScheduledAcpRelay.js";
 
 /**
  * Direct LLM API implementation of CoALA's stateless LoomPhaseRunner.
@@ -149,7 +149,7 @@ export function createAcpLoomPhaseRunner(options: {
         if (ev.type === "text_delta" && ev.text) {
           summaryText += ev.text;
           options.onTextDelta?.(ev.text);
-        } else if (ev.type === "tool_call") {
+        } else if (ev.type === "tool_call_update" && ev.status === "completed") {
           toolCallsExecuted++;
         }
       },
@@ -157,26 +157,8 @@ export function createAcpLoomPhaseRunner(options: {
         if (options.signal?.aborted) return { outcome: { outcome: "cancelled" } };
         const guarded = relayGuard.permission(request);
         if (guarded) return guarded;
-        const rawInput = request.toolCall.rawInput as { server?: string; tool?: string; name?: string } | undefined;
         const allowedSet = new Set<string>(req.allowedTools);
-        const titleStr = (request.toolCall.title ?? "").trim();
-        const rawToolName =
-          typeof rawInput?.tool === "string"
-            ? rawInput.tool
-            : typeof rawInput?.name === "string"
-              ? rawInput.name
-              : "";
-        const extractedFromTitle = titleStr.startsWith(`mcp__${serverName}__`)
-          ? titleStr.slice(`mcp__${serverName}__`.length)
-          : titleStr.startsWith(`${serverName}/`)
-            ? titleStr.slice(`${serverName}/`.length)
-            : titleStr;
-        const isCodexScopedMatch = rawInput?.server === serverName && Boolean(rawToolName) && allowedSet.has(rawToolName);
-        const isGenericScopedMatch =
-          !rawInput?.server &&
-          ((Boolean(rawToolName) && allowedSet.has(rawToolName)) ||
-            (Boolean(extractedFromTitle) && allowedSet.has(extractedFromTitle)));
-        if (isCodexScopedMatch || isGenericScopedMatch) {
+        if (matchScopedMcpPermissionRequest(request, serverName, allowedSet)) {
           const allow = request.options.find((o) => o.kind === "allow_once");
           if (allow) return { outcome: { outcome: "selected", optionId: allow.optionId } };
         }

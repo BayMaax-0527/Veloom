@@ -127,7 +127,7 @@ export async function runAgenticReadOnlySensor(params: {
 
   const systemPrompt = [
     "你是 Veloom 的通用只读增量巡检器（Universal Read-Only Sensor）。",
-    "职责：仅调用已授权的只读外部工具，检索指定时间窗内的新增高价值动态，并调用 `loom_emit_sense_slice` 标准化输出给脉络蒸馏内核。",
+    "职责：仅调用已授权的只读外部工具，检索指定时间窗内的新增高价值动态，并调用 `loom_emit_sense_slice` 标准化输出给脉络内核。",
     "硬性准则：",
     "1. 严格只读：绝不尝试修改、回复或发送任何外部内容；若工具报错或需要未配置的参数，直接跳过不要死循环重试。",
     "2. 宁缺毋滥：验证码、纯寒暄、营销广告、无实质内容的系统推送一律跳过；若本窗口没有值得关注的新动态，0 次调用 `loom_emit_sense_slice` 直接结束即可。",
