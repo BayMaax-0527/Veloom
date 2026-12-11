@@ -297,6 +297,7 @@ export function App() {
               setMessageTarget(null);
               setActiveSessionId(id);
             }}
+            onOpenQuickCapture={() => void window.veloom.quickInbox.openWindow(activeProjectId)}
             onToggleTheme={() => prefs.handleChangeThemePreference(prefs.theme === "light" ? "dark" : "light")}
             onOpenUsage={() => {
               app.setSettingsSection("usage");

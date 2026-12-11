@@ -205,7 +205,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
         >
           <Search size={16} strokeWidth={1.75} />
         </button>
-        {onOpenQuickCapture && (
+        {sidebarCollapsed && !rightbarFullscreen && onOpenQuickCapture && (
           <button
             type="button"
             className="vl-icon-button"

@@ -24,6 +24,7 @@ import {
   Sun,
   Trash2,
   X,
+  Zap,
 } from "lucide-react";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type {
@@ -65,6 +66,7 @@ export interface UnifiedSidebarProps {
   onCreateGroup: (name: string) => Promise<void>;
   onRenameGroup: (groupId: string, name: string) => Promise<void>;
   onRemoveGroup: (groupId: string) => Promise<void>;
+  onOpenQuickCapture?: () => void;
   onToggleTheme: () => void;
   onOpenUsage: () => void;
   onOpenSettings: () => void;
@@ -825,23 +827,37 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
         </button>
 
         <div className="vl-sidebar-footer-actions">
+          {props.onOpenQuickCapture && (
+            <button
+              type="button"
+              className="vl-icon-button vl-icon-button-xs"
+              data-tooltip="快捷收集 · 速记与截图 (⌥Space)"
+              data-tooltip-pos="top"
+              aria-label="快捷收集"
+              onClick={props.onOpenQuickCapture}
+            >
+              <Zap size={14} strokeWidth={1.75} />
+            </button>
+          )}
           <button
             type="button"
             className="vl-icon-button vl-icon-button-xs"
-            title="用量与费用统计"
+            data-tooltip="用量与费用统计"
+            data-tooltip-pos="top"
             aria-label="用量与费用统计"
             onClick={props.onOpenUsage}
           >
-            <BarChart3 size={14} />
+            <BarChart3 size={14} strokeWidth={1.75} />
           </button>
           <button
             type="button"
             className="vl-icon-button vl-icon-button-xs"
-            title={theme === "light" ? "切换深色主题" : "切换浅色主题"}
+            data-tooltip={theme === "light" ? "切换深色主题" : "切换浅色主题"}
+            data-tooltip-pos="top"
             aria-label={theme === "light" ? "切换深色主题" : "切换浅色主题"}
             onClick={props.onToggleTheme}
           >
-            {theme === "light" ? <Moon size={14} /> : <Sun size={14} />}
+            {theme === "light" ? <Moon size={14} strokeWidth={1.75} /> : <Sun size={14} strokeWidth={1.75} />}
           </button>
         </div>
       </footer>

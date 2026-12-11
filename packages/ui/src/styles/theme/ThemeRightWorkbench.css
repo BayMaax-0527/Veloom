@@ -28,9 +28,9 @@
   border-inline-start: var(--vl-border-width) solid var(--vl-float-stroke);
 }
 
-/* Clear macOS traffic lights + sidebar toggle + search + quick capture + history arrows when fullscreen AND left sidebar collapsed */
+/* Clear macOS traffic lights + sidebar toggle + search + history arrows when fullscreen AND left sidebar collapsed */
 .vl-shell[data-rightbar-fullscreen="true"][data-sidebar-collapsed="true"] .rp-tabstrip {
-  padding-inline-start: 242px;
+  padding-inline-start: 224px;
 }
 
 .rp-tabs-scroll {
