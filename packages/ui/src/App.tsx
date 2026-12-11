@@ -247,7 +247,6 @@ export function App() {
           loom.setLoomSubView(loom.loomDocReturnTarget === "graph" ? "graph" : "docs");
         }}
         onToggleSidebar={() => nav.setSidebarCollapsed((v) => !v)}
-        onNewSession={() => void actions.handleNewSession()}
         onTravel={(back) => void nav.travel(back)}
         onBrowseSpaceBreadcrumb={(path, category) => {
           nav.recordVisit();

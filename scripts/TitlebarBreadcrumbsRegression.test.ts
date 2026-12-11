@@ -134,9 +134,16 @@ test("buildTitlebarBreadcrumbs builds clickable ancestor paths for nested Space,
   assert.equal(pluginReturned, 2);
 });
 
-test("AppTitlebar hides the right-pane toggle on non-chat tabs instead of rendering a disabled icon", async () => {
+test("AppTitlebar hides the right-pane toggle on non-chat tabs and pins Quick Capture in leading chrome", async () => {
   const src = await readFile("packages/ui/src/app/AppTitlebar.tsx", "utf8");
   assert.match(src, /\{navTab === "chat" && !showRightPane && \(/);
   assert.doesNotMatch(src, /返回对话后使用右侧栏/);
   assert.doesNotMatch(src, /disabled=\{navTab !== "chat"\}/);
+  // Collapsed-only "新建对话" button removed from leading chrome; lightweight Zap Quick Capture always pinned in leading chrome
+  assert.doesNotMatch(src, /SquarePen/);
+  assert.doesNotMatch(src, /aria-label="新建对话"/);
+  const leadingSection = src.slice(src.indexOf('className="vl-window-leading"'), src.indexOf('className="vl-window-location"'));
+  const actionsSection = src.slice(src.indexOf('className="vl-window-actions"'));
+  assert.match(leadingSection, /aria-label="快捷收集"[\s\S]*<Zap/);
+  assert.doesNotMatch(actionsSection, /onOpenQuickCapture/);
 });

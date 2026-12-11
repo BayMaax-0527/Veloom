@@ -4,13 +4,12 @@ import {
   ChevronRight,
   FileDown,
   FileText,
-  Inbox,
   ListTodo,
   Minimize2,
   PanelLeft,
   PanelRight,
   Search,
-  SquarePen,
+  Zap,
 } from "lucide-react";
 import type {
   MarketplaceCatalogResponse,
@@ -51,7 +50,6 @@ export interface AppTitlebarProps {
   onReturnTodoList: () => void;
   onReturnLoomHome: () => void;
   onToggleSidebar: () => void;
-  onNewSession: () => void;
   onTravel: (back: boolean) => void;
   onBrowseSpaceBreadcrumb: (path: string, category?: SpaceCategory) => void;
   onOpenPluginHome: () => void;
@@ -92,7 +90,6 @@ export function AppTitlebar(props: AppTitlebarProps) {
     onReturnTodoList,
     onReturnLoomHome,
     onToggleSidebar,
-    onNewSession,
     onTravel,
     onBrowseSpaceBreadcrumb,
     onOpenPluginHome,
@@ -208,6 +205,17 @@ export function AppTitlebar(props: AppTitlebarProps) {
         >
           <Search size={16} />
         </button>
+        {onOpenQuickCapture && (
+          <button
+            type="button"
+            className="vl-icon-button"
+            data-tooltip="快捷收集 · 速记与截图 (⌥Space)"
+            aria-label="快捷收集"
+            onClick={onOpenQuickCapture}
+          >
+            <Zap size={16} strokeWidth={1.75} />
+          </button>
+        )}
         {sidebarCollapsed && !rightbarFullscreen && pendingTodoCount > 0 && navTab !== "todo" && onOpenTodo && (
           <button
             type="button"
@@ -218,17 +226,6 @@ export function AppTitlebar(props: AppTitlebarProps) {
           >
             <ListTodo size={16} />
             <span className="vl-titlebar-todo-dot" aria-hidden="true" />
-          </button>
-        )}
-        {sidebarCollapsed && !rightbarFullscreen && navTab === "chat" && activeProject && (
-          <button
-            type="button"
-            className="vl-icon-button"
-            data-tooltip="新建对话"
-            aria-label="新建对话"
-            onClick={onNewSession}
-          >
-            <SquarePen size={16} />
           </button>
         )}
         <div className="vl-window-history">
@@ -355,18 +352,6 @@ export function AppTitlebar(props: AppTitlebarProps) {
               />
             )}
           </div>
-        )}
-        {onOpenQuickCapture && (
-          <button
-            type="button"
-            className="vl-icon-button"
-            data-tooltip="快速收件箱 · 速记与截图 (⌥Space)"
-            data-tooltip-align="end"
-            aria-label="快速收件箱"
-            onClick={onOpenQuickCapture}
-          >
-            <Inbox size={16} />
-          </button>
         )}
         {navTab === "chat" && !showRightPane && (
           <button

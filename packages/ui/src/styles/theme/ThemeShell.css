@@ -32,7 +32,7 @@
   align-items: center;
   gap: 12px;
   min-width: 0;
-  padding: 0 16px 0 90px;
+  padding: 0 16px 0 82px;
   -webkit-app-region: drag;
   user-select: none;
 }
@@ -69,8 +69,8 @@
 .vl-window-leading {
   display: flex;
   align-items: center;
-  gap: 4px;
-  width: calc(var(--vl-sidebar-width, 240px) - 90px);
+  gap: 2px;
+  width: calc(var(--vl-sidebar-width, 240px) - 82px);
   padding-inline-end: 6px;
   flex-shrink: 0;
 }
@@ -78,7 +78,7 @@
 .vl-window-history {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 0;
   margin-inline-start: auto;
   flex-shrink: 0;
 }
