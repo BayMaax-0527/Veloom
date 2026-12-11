@@ -433,7 +433,7 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   min-width: 0;
   min-height: 0;
   z-index: 12;
-  border-inline-start: 0.5px solid var(--vl-border-l2);
+  border-inline-start: var(--vl-border-width) solid var(--vl-float-stroke);
 }
 
 .vl-quick-panel {

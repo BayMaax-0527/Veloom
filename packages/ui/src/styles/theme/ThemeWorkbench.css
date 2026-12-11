@@ -11,7 +11,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border-inline-start: var(--vl-border-width) solid var(--vl-border);
+  border-inline-start: var(--vl-border-width) solid var(--vl-float-stroke);
   border-radius: var(--vl-workbench-radius) 0 0 var(--vl-workbench-radius);
   background: var(--vl-bg);
 }

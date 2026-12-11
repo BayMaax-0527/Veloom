@@ -23,18 +23,9 @@
   user-select: none;
 }
 
-/* Subtle 18px centered vertical hairline separating chat titlebar and rightbar tabs in docked split */
-.vl-shell[data-rightbar-docked="true"] .rp-tabstrip::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: var(--vl-border-width);
-  height: 18px;
-  background: var(--vl-border-strong);
-  opacity: 0.7;
-  pointer-events: none;
+/* Continuous full-height whisper-thin hairline separating main workbench and docked rightbar */
+.vl-shell[data-rightbar-docked="true"] .right-pane:not(.fullscreen) {
+  border-inline-start: var(--vl-border-width) solid var(--vl-float-stroke);
 }
 
 /* Clear macOS traffic lights + sidebar toggle + search + history arrows when fullscreen AND left sidebar collapsed */
@@ -398,10 +389,6 @@
   .rp-send-ai-btn {
     transition: none;
   }
-}
-
-.vl-shell[data-rightbar-docked="true"] .rp-content-shell {
-  border-inline-start: var(--vl-border-width) solid var(--vl-border);
 }
 
 .rp-body {
