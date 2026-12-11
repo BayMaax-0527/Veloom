@@ -7,6 +7,7 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type {
   LoomActionItem,
   LoomDocFullRecord,
@@ -317,7 +318,7 @@ export function RightLoomV2ActionTab({
                       className="vl-capsule-pill vl-capsule-neutral"
                       onClick={() => onOpenInTodoMain(action.actionId)}
                     >
-                      <Layers size={12} />
+                      <LoomGraphIcon size={12} />
                       <span>在待办中查看完整星图依据</span>
                     </button>
                   </div>

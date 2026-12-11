@@ -4,7 +4,6 @@ import {
   Check,
   ChevronDown,
   Clock,
-  Compass,
   EyeOff,
   MoreHorizontal,
   RotateCcw,
@@ -13,6 +12,7 @@ import {
   User,
   XCircle,
 } from "lucide-react";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type { LoomActionItem } from "../../../shared/src/Types.js";
 import {
   formatShortTime,
@@ -249,7 +249,7 @@ export function TodoDetailToolbar({
             className="vl-capsule-pill vl-capsule-neutral"
             onClick={onInspectStarMap}
           >
-            <Compass size={15} />
+            <LoomGraphIcon size={15} strokeWidth={1.75} />
             <span>查看来龙去脉</span>
           </button>
         )}

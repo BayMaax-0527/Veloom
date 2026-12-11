@@ -8,7 +8,6 @@ import {
   FileDown,
   GitFork,
   Info,
-  Layers,
   Maximize2,
   RotateCcw,
 } from "lucide-react";
@@ -17,6 +16,7 @@ import type {
   TurnStage,
   UsageInfo,
 } from "../../../shared/src/Types.js";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { MarkdownView } from "./MarkdownView.js";
 import { ConversationImageCard } from "./SafeMediaPreview.js";
 import {
@@ -397,7 +397,7 @@ export function MessageTimeline({
               aria-label="沉淀到脉络"
               onClick={onDistillToLoom}
             >
-              <Layers size={15} />
+              <LoomGraphIcon size={15} strokeWidth={1.75} />
             </button>
           )}
           {plainReplyText && onCreateTodo && (

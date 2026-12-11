@@ -11,12 +11,12 @@ import {
   FolderOpen,
   GitBranch,
   Globe,
-  Layers,
   Paperclip,
   Presentation,
   Search,
   X,
 } from "lucide-react";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import {
   ATTACHMENT_PICKER_CATEGORIES,
   classifyAttachmentKind,
@@ -331,7 +331,7 @@ export function WorkspaceAttachmentPicker({
                     return (
                       <div key={`${item.kind}:${item.target}`} className="mm-ref-chip">
                         {item.kind === "loom_note" ? (
-                          <Layers size={12} />
+                          <LoomGraphIcon size={12} />
                         ) : (
                           <AttachmentKindIcon nameOrPath={item.target || item.label} size={12} />
                         )}

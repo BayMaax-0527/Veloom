@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
-import { ChevronDown, FolderOpen, FolderPlus, Layers, ShieldCheck, X } from "lucide-react";
+import { ChevronDown, FolderOpen, FolderPlus, ShieldCheck, X } from "lucide-react";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type {
   FileEntry, LoomProfile, ProjectRecord, ProviderConfigState, ProviderId, ProviderInfo,
   ScheduledTaskInput, ScheduledTaskPermissions, ScheduledTaskRecord,
@@ -583,7 +584,7 @@ export function ScheduleTaskEditor({
                       className="vl-modal-text-btn"
                       onClick={() => onOpenLoom(task.loom!.id)}
                     >
-                      <Layers size={13} />
+                      <LoomGraphIcon size={13} />
                       <span>查看已绑定的脉络</span>
                     </button>
                   </div>

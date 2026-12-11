@@ -12,13 +12,13 @@ import {
   FileVideo,
   Folder,
   GitBranch,
-  Layers,
   MessageSquare,
   Plug,
   Presentation,
   ScrollText,
   X,
 } from "lucide-react";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 
@@ -71,7 +71,7 @@ export function AttachmentTypeGlyph({ attachment, size = 18 }: { attachment: Pro
   const cat = attachmentCategory(attachment);
   switch (cat) {
     case "loom":
-      return <Layers size={size} />;
+      return <LoomGraphIcon size={size} />;
     case "rule":
       return <ScrollText size={size} />;
     case "conversation":

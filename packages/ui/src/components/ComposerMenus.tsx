@@ -7,7 +7,6 @@ import {
   Folder,
   FolderOpen,
   GitBranch,
-  Layers,
   MessageSquare,
   Paperclip,
   Plug,
@@ -19,6 +18,7 @@ import {
   Terminal,
   X,
 } from "lucide-react";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 import type { MentionOption, SlashOption } from "./ComposerHelpers.js";
@@ -276,7 +276,7 @@ export function ComposerContextBar({
                               onClick={() => handleToggleReference(opt)}
                             >
                               <span className="vl-ref-menu-ico">
-                                <Layers size={13} />
+                                <LoomGraphIcon size={13} />
                               </span>
                               <span className="vl-ref-menu-texts">
                                 <span className="vl-ref-menu-title">{opt.name}</span>
@@ -414,7 +414,7 @@ export function ComposerAutocompletePopover({
   }, [mode, slashOptions]);
 
   const renderMentionIcon = (opt: MentionOption) => {
-    if (opt.kind === "loom_note") return <Layers size={14} />;
+    if (opt.kind === "loom_note") return <LoomGraphIcon size={14} />;
     if (opt.kind === "rule") return <ScrollText size={14} />;
     if (opt.kind === "plugin") return <Plug size={14} />;
     if (opt.kind === "conversation") return <MessageSquare size={14} />;

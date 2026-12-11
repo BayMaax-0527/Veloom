@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   CheckSquare,
   Clock,
-  Compass,
   FileText,
   Inbox,
   ListChecks,
@@ -44,6 +43,7 @@ import {
   type TodoSidebarCategory,
 } from "./TodoReviewHubHelpers.js";
 import { ViewFilterStrip, type ViewFilterItem } from "./ViewFilterStrip.js";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 
 function TodoChecklistMark() {
   return (
@@ -505,7 +505,7 @@ export function TodoCatalogList({
             aria-label="前往脉络"
             onClick={onOpenLoomPanorama}
           >
-            <Compass size={16} strokeWidth={1.85} />
+            <LoomGraphIcon size={16} strokeWidth={1.75} />
           </button>
           <button
             type="button"
