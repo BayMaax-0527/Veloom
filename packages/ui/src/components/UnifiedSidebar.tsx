@@ -9,6 +9,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Inbox,
   List,
   ListTodo,
   Loader2,
@@ -24,7 +25,6 @@ import {
   Sun,
   Trash2,
   X,
-  Zap,
 } from "lucide-react";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type {
@@ -836,7 +836,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
               aria-label="快捷收集"
               onClick={props.onOpenQuickCapture}
             >
-              <Zap size={14} strokeWidth={1.75} />
+              <Inbox size={14} strokeWidth={1.75} />
             </button>
           )}
           <button

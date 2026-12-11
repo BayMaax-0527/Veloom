@@ -150,8 +150,8 @@ test("AppTitlebar hides the right-pane toggle on non-chat tabs and Quick Capture
     titlebarSrc.indexOf('className="vl-window-location"'),
   );
   const actionsSection = titlebarSrc.slice(titlebarSrc.indexOf('className="vl-window-actions"'));
-  assert.match(leadingSection, /sidebarCollapsed && !rightbarFullscreen && onOpenQuickCapture[\s\S]*aria-label="快捷收集"[\s\S]*<Zap/);
+  assert.match(leadingSection, /sidebarCollapsed && !rightbarFullscreen && onOpenQuickCapture[\s\S]*aria-label="快捷收集"[\s\S]*<Inbox/);
   assert.doesNotMatch(actionsSection, /onOpenQuickCapture/);
   const footerSection = sidebarSrc.slice(sidebarSrc.indexOf('className="vl-sidebar-footer"'));
-  assert.match(footerSection, /aria-label="快捷收集"[\s\S]*<Zap/);
+  assert.match(footerSection, /aria-label="快捷收集"[\s\S]*<Inbox/);
 });

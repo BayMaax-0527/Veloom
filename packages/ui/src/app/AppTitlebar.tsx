@@ -4,12 +4,12 @@ import {
   ChevronRight,
   FileDown,
   FileText,
+  Inbox,
   ListTodo,
   Minimize2,
   PanelLeft,
   PanelRight,
   Search,
-  Zap,
 } from "lucide-react";
 import type {
   MarketplaceCatalogResponse,
@@ -213,7 +213,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
             aria-label="快捷收集"
             onClick={onOpenQuickCapture}
           >
-            <Zap size={16} strokeWidth={1.75} />
+            <Inbox size={16} strokeWidth={1.75} />
           </button>
         )}
         {sidebarCollapsed && !rightbarFullscreen && pendingTodoCount > 0 && navTab !== "todo" && onOpenTodo && (
