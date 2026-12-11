@@ -578,11 +578,11 @@
   transition: box-shadow 160ms ease, border-color 140ms ease;
 }
 
-.composer-box:not(.is-quick-bar):not(.is-quick-panel):hover {
+.composer-box:hover {
   box-shadow: var(--vl-capsule-shadow-hover);
 }
 
-.composer-box:not(.is-quick-bar):not(.is-quick-panel):not(.drag-active):focus-within {
+.composer-box:not(.drag-active):focus-within {
   border-color: var(--vl-border-strong);
   box-shadow: var(--vl-capsule-shadow-hover);
 }

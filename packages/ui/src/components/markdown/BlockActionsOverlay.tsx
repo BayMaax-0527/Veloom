@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   $createCodeBlockNode,
@@ -49,6 +49,11 @@ import {
   Trash2,
 } from "lucide-react";
 import { blockAnchor } from "./RichFormatting.js";
+import {
+  CascadingSubmenuPortal,
+  isWithinCascadingGroup,
+  useHoverSubmenuController,
+} from "../CascadingSubmenu.js";
 
 const HEADING_TAGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 const LIST_TAGS = ["bullet", "number", "check"] as const;
@@ -123,10 +128,13 @@ export function BlockActionsOverlay({
   const wrapper = useCellValue(contentEditableWrapperElement$);
   const [hovered, setHovered] = useState<HTMLElement | null>(null);
   const [selected, setSelected] = useState<SelectedBlockInfo | null>(null);
-  const [showConvertSub, setShowConvertSub] = useState(false);
+  const convertSubmenu = useHoverSubmenuController<"convert">(140);
   const [handlePos, setHandlePos] = useState<{ top: number; left: number } | null>(null);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
   const handleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const blockMenuRef = useRef<HTMLDivElement | null>(null);
+  const convertTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuGroupId = `block-menu-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   const currentEl = selected?.element ?? hovered;
 
@@ -157,7 +165,7 @@ export function BlockActionsOverlay({
 
     setHovered(element);
     setSelected(block);
-    setShowConvertSub(false);
+    convertSubmenu.closeSubmenuImmediate();
 
     const btnRect = handleBtnRef.current?.getBoundingClientRect() ?? element.getBoundingClientRect();
     setMenuPos({
@@ -170,7 +178,7 @@ export function BlockActionsOverlay({
     if (!selected || !editor) return;
     const prevKey = selected.key;
     setSelected(null);
-    setShowConvertSub(false);
+    convertSubmenu.closeSubmenuImmediate();
     setMenuPos(null);
     if (!wrapper?.matches(":hover")) setHovered(null);
     editor.update(
@@ -224,11 +232,17 @@ export function BlockActionsOverlay({
     if (!selected) return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest(".vl-block-handle, .vl-block-menu")) return;
+      if (target?.closest(".vl-block-handle") || isWithinCascadingGroup(e.target, blockMenuRef.current, menuGroupId)) return;
       closeMenu();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeMenu();
+      if (e.key === "Escape") {
+        if (convertSubmenu.activeKey !== null) {
+          convertSubmenu.closeSubmenuImmediate();
+        } else {
+          closeMenu();
+        }
+      }
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -236,7 +250,7 @@ export function BlockActionsOverlay({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [selected, editor, wrapper]);
+  }, [selected, editor, wrapper, convertSubmenu.activeKey, convertSubmenu.closeSubmenuImmediate, menuGroupId]);
 
   // Track handle position relative to wrapper
   useLayoutEffect(() => {
@@ -279,7 +293,7 @@ export function BlockActionsOverlay({
     const key = selected.key;
     setSelected(null);
     setHovered(null);
-    setShowConvertSub(false);
+    convertSubmenu.closeSubmenuImmediate();
     setMenuPos(null);
 
     if (actionId === "copy-link") {
@@ -356,45 +370,61 @@ export function BlockActionsOverlay({
         menuPos &&
         createPortal(
           <div
+            ref={blockMenuRef}
             className="vl-rich-popover vl-block-menu"
             style={{ position: "fixed", left: menuPos.left, top: menuPos.top, zIndex: 1245 }}
             role="menu"
+            onMouseEnter={convertSubmenu.cancelClose}
+            onMouseLeave={convertSubmenu.scheduleClose}
           >
             {selected.style && (
-              <div
-                className="vl-block-sub-trigger"
-                onMouseEnter={() => setShowConvertSub(true)}
-                onMouseLeave={() => setShowConvertSub(false)}
-              >
+              <div className="vl-block-sub-trigger">
                 <button
+                  ref={convertTriggerRef}
                   type="button"
-                  className="vl-rich-menu-item"
+                  aria-haspopup="menu"
+                  aria-expanded={convertSubmenu.activeKey === "convert"}
+                  className={`vl-rich-menu-item${convertSubmenu.activeKey === "convert" ? " active" : ""}`}
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setShowConvertSub((v) => !v)}
+                  onMouseEnter={() => convertSubmenu.openSubmenu("convert")}
+                  onClick={() => {
+                    if (convertSubmenu.activeKey === "convert") convertSubmenu.closeSubmenuImmediate();
+                    else convertSubmenu.openSubmenu("convert");
+                  }}
                 >
                   <Repeat2 size={13} />
                   <span style={{ flex: 1 }}>转换为</span>
                   <ChevronRight size={12} />
                 </button>
-                {showConvertSub && (
-                  <div className="vl-rich-popover vl-block-submenu">
-                    {CONVERT_OPTIONS.map((opt) => {
-                      const IconComp = opt.icon;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          className={`vl-rich-menu-item ${selected.style === opt.id ? "active" : ""}`}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => executeAction(opt.id)}
-                        >
-                          <IconComp size={13} />
-                          <span>{opt.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                <CascadingSubmenuPortal
+                  open={convertSubmenu.activeKey === "convert"}
+                  anchorEl={convertTriggerRef.current}
+                  parentEl={blockMenuRef.current}
+                  groupId={menuGroupId}
+                  ariaLabel="转换段落格式"
+                  zIndex={1260}
+                  onMouseEnter={convertSubmenu.cancelClose}
+                  onMouseLeave={convertSubmenu.scheduleClose}
+                >
+                  {CONVERT_OPTIONS.map((opt) => {
+                    const IconComp = opt.icon;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`vl-rich-menu-item ${selected.style === opt.id ? "active" : ""}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          convertSubmenu.closeSubmenuImmediate();
+                          executeAction(opt.id);
+                        }}
+                      >
+                        <IconComp size={13} />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </CascadingSubmenuPortal>
               </div>
             )}
 
@@ -402,6 +432,7 @@ export function BlockActionsOverlay({
               type="button"
               className="vl-rich-menu-item"
               onMouseDown={(e) => e.preventDefault()}
+              onMouseEnter={convertSubmenu.scheduleClose}
               onClick={() => executeAction("below")}
             >
               <Plus size={13} />
@@ -412,6 +443,7 @@ export function BlockActionsOverlay({
               className="vl-rich-menu-item"
               disabled={!selected.canMoveUp}
               onMouseDown={(e) => e.preventDefault()}
+              onMouseEnter={convertSubmenu.scheduleClose}
               onClick={() => executeAction("up")}
             >
               <ArrowUp size={13} />
@@ -422,6 +454,7 @@ export function BlockActionsOverlay({
               className="vl-rich-menu-item"
               disabled={!selected.canMoveDown}
               onMouseDown={(e) => e.preventDefault()}
+              onMouseEnter={convertSubmenu.scheduleClose}
               onClick={() => executeAction("down")}
             >
               <ArrowDown size={13} />

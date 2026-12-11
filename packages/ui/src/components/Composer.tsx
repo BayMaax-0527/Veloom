@@ -661,8 +661,8 @@ export function Composer({
                 setPopoverDismissed(true);
               }}
               disabled={!projectRoot || isStreaming}
-              buttonClassName="vl-quick-bar-icon-btn"
-              iconSize={18}
+              buttonClassName="composer-tool-btn is-primary-add"
+              iconSize={15}
               onPickLocalFiles={() => void handlePickLocalFiles()}
               onTriggerShortcut={triggerShortcutPrefix}
             />
@@ -687,7 +687,27 @@ export function Composer({
             />
 
             <div className={`vl-quick-bar-actions${isSpeechCapsuleActive ? " is-speech-active" : ""}`}>
-              {!isSpeechCapsuleActive && quickOptionsSlot}
+              {!isSpeechCapsuleActive && (
+                <>
+                  <EnginePicker
+                    providers={providers}
+                    providerId={providerId}
+                    config={config}
+                    selectedModelId={selectedModelId}
+                    selectedThoughtLevel={selectedThoughtLevel}
+                    selectedModeId={selectedModeId}
+                    loadingConfig={loadingConfig}
+                    disabled={isStreaming}
+                    compact
+                    onSelectProvider={onSelectProvider}
+                    onSelectModel={onSelectModel}
+                    onSelectThoughtLevel={onSelectThoughtLevel}
+                    onSelectMode={onSelectMode}
+                    onOpenEngineSettings={onOpenEngineSettings}
+                  />
+                  {quickOptionsSlot}
+                </>
+              )}
               {isSpeechCapsuleActive ? (
                 <SpeechVoiceCapsule speech={speech} size="bar" />
               ) : (

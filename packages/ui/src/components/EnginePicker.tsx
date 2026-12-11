@@ -1,18 +1,27 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   Loader2,
   Plus,
   Search,
   X,
 } from "lucide-react";
-import { thoughtLevelsForModel, type ProviderConfigState, type ProviderId, type ProviderInfo } from "../../../shared/src/CoreTypes.js";
+import {
+  thoughtLevelsForModel,
+  type ProviderConfigState,
+  type ProviderId,
+  type ProviderInfo,
+} from "../../../shared/src/CoreTypes.js";
+import {
+  CascadingSubmenuPortal,
+  isWithinCascadingGroup,
+  useHoverSubmenuController,
+} from "./CascadingSubmenu.js";
 import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
 
-type PickerPane = "root" | "provider" | "model" | "effort" | "mode";
+type SubmenuKey = "provider" | "model" | "effort" | "mode";
 
 interface Props {
   providers: ProviderInfo[];
@@ -23,6 +32,7 @@ interface Props {
   selectedModeId?: string | null;
   loadingConfig: boolean;
   disabled?: boolean;
+  compact?: boolean;
   onSelectProvider: (providerId: ProviderId) => void;
   onSelectModel: (modelId: string) => void;
   onSelectThoughtLevel: (thoughtLevel: string) => void;
@@ -39,6 +49,7 @@ export function EnginePicker({
   selectedModeId = null,
   loadingConfig,
   disabled,
+  compact = false,
   onSelectProvider,
   onSelectModel,
   onSelectThoughtLevel,
@@ -46,29 +57,38 @@ export function EnginePicker({
   onOpenEngineSettings,
 }: Props) {
   const [open, setOpen] = useState(false);
-  const [pane, setPane] = useState<PickerPane>("root");
   const [modelQuery, setModelQuery] = useState("");
+  const submenu = useHoverSubmenuController<SubmenuKey>(140);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const rootMenuRef = useRef<HTMLDivElement | null>(null);
+  const rowRefs = useRef<Record<SubmenuKey, HTMLButtonElement | null>>({
+    provider: null,
+    model: null,
+    effort: null,
+    mode: null,
+  });
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const menuGroupId = `engine-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   const closeMenu = () => {
     setOpen(false);
-    setPane("root");
+    submenu.closeSubmenuImmediate();
     setModelQuery("");
   };
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+      if (!isWithinCascadingGroup(e.target, wrapRef.current, menuGroupId)) {
         closeMenu();
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        if (pane !== "root") {
-          setPane("root");
+        e.stopPropagation();
+        if (submenu.activeKey !== null) {
+          submenu.closeSubmenuImmediate();
           setModelQuery("");
         } else {
           closeMenu();
@@ -76,12 +96,12 @@ export function EnginePicker({
       }
     };
     window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open, pane]);
+  }, [open, submenu.activeKey, menuGroupId]);
 
   const acpProviders = useMemo(
     () => providers.filter((p) => p.kind !== "api" && !p.hidden),
@@ -117,13 +137,6 @@ export function EnginePicker({
     );
   }, [models, modelQuery]);
 
-  useEffect(() => {
-    if (open && pane === "model" && showModelSearch) {
-      const timer = setTimeout(() => searchRef.current?.focus(), 20);
-      return () => clearTimeout(timer);
-    }
-  }, [open, pane, showModelSearch]);
-
   const providerLabel = activeProvider?.label ?? providerId;
   const modelLabel = activeModel?.name ?? (loadingConfig ? "加载模型…" : "默认模型");
   const effortLabel = activeThought?.name ?? null;
@@ -134,7 +147,12 @@ export function EnginePicker({
     : loadingConfig
       ? "加载模型…"
       : providerLabel;
-  const fullTooltip = [providerLabel, activeModel?.name ?? null, effortLabel, modeLabel ? `授权：${modeLabel}` : null]
+  const fullTooltip = [
+    providerLabel,
+    activeModel?.name ?? null,
+    effortLabel,
+    modeLabel ? `授权：${modeLabel}` : null,
+  ]
     .filter(Boolean)
     .join(" · ");
 
@@ -142,137 +160,244 @@ export function EnginePicker({
     if (open) {
       closeMenu();
     } else {
-      setPane("root");
+      submenu.closeSubmenuImmediate();
       setModelQuery("");
       setOpen(true);
     }
   }
 
+  function handleHoverRow(key: SubmenuKey, rowDisabled = false) {
+    if (rowDisabled) {
+      submenu.scheduleClose();
+      return;
+    }
+    if (key === "model" && submenu.activeKey !== "model") {
+      setModelQuery("");
+    }
+    submenu.openSubmenu(key);
+  }
+
+  function handleToggleRow(key: SubmenuKey, rowDisabled = false) {
+    if (rowDisabled) return;
+    if (submenu.activeKey === key) {
+      submenu.closeSubmenuImmediate();
+    } else {
+      if (key === "model") setModelQuery("");
+      submenu.openSubmenu(key);
+    }
+  }
+
+  function handleRowKeyDown(e: React.KeyboardEvent, key: SubmenuKey, rowDisabled = false) {
+    if (rowDisabled) return;
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      if (key === "model") setModelQuery("");
+      submenu.openSubmenu(key);
+    } else if (e.key === "ArrowLeft" && submenu.activeKey === key) {
+      e.preventDefault();
+      submenu.closeSubmenuImmediate();
+    }
+  }
+
+  const activeSubmenu = submenu.activeKey;
+  const submenuAriaLabel =
+    activeSubmenu === "provider"
+      ? "选择供应商"
+      : activeSubmenu === "model"
+        ? `${providerLabel} · 选择模型`
+        : activeSubmenu === "effort"
+          ? "选择思考强度"
+          : "选择官方授权模式";
+
   return (
-    <div className="engine-picker" ref={wrapRef}>
+    <div className={`engine-picker${compact ? " is-compact" : ""}`} ref={wrapRef}>
       {open && (
         <div
+          ref={rootMenuRef}
           className="engine-popover is-cascading"
           role="menu"
           aria-label="供应商、模型与思考强度设置"
+          onMouseEnter={submenu.cancelClose}
+          onMouseLeave={submenu.scheduleClose}
         >
-          {pane === "root" && (
-            <div className="ec-engine-pane">
-              <button
-                type="button"
-                role="menuitem"
-                className="ec-engine-cell"
-                onClick={() => setPane("provider")}
-              >
-                <span className="ec-engine-cell-label">供应商</span>
-                <span className="ec-engine-cell-value ec-engine-cell-brand">
-                  <ProviderBrandIcon
-                    provider={activeProvider}
-                    modelId={effectiveModelId}
-                    size={13}
-                    className="engine-trigger-brand"
-                  />
-                  <span>{providerLabel}</span>
-                </span>
-                <ChevronRight size={13} className="ec-engine-cell-chevron" />
-              </button>
+          <div className="ec-engine-pane">
+            <button
+              ref={(el) => {
+                rowRefs.current.provider = el;
+              }}
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={activeSubmenu === "provider"}
+              className={`ec-engine-cell${activeSubmenu === "provider" ? " is-submenu-open" : ""}`}
+              onMouseEnter={() => handleHoverRow("provider")}
+              onClick={() => handleToggleRow("provider")}
+              onKeyDown={(e) => handleRowKeyDown(e, "provider")}
+            >
+              <span className="ec-engine-cell-label">供应商</span>
+              <span className="ec-engine-cell-value ec-engine-cell-brand">
+                <ProviderBrandIcon
+                  provider={activeProvider}
+                  modelId={effectiveModelId}
+                  size={13}
+                  className="engine-trigger-brand"
+                />
+                <span>{providerLabel}</span>
+              </span>
+              <ChevronRight size={13} className="ec-engine-cell-chevron" />
+            </button>
 
+            <button
+              ref={(el) => {
+                rowRefs.current.model = el;
+              }}
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={activeSubmenu === "model"}
+              className={`ec-engine-cell${activeSubmenu === "model" ? " is-submenu-open" : ""}`}
+              onMouseEnter={() => handleHoverRow("model")}
+              onClick={() => handleToggleRow("model")}
+              onKeyDown={(e) => handleRowKeyDown(e, "model")}
+            >
+              <span className="ec-engine-cell-label">模型</span>
+              <span className="ec-engine-cell-value">
+                {loadingConfig && !activeModel ? (
+                  <span className="ec-engine-inline-loading">
+                    <Loader2 size={11} className="spin" />
+                    <span>加载中…</span>
+                  </span>
+                ) : (
+                  modelLabel
+                )}
+              </span>
+              <ChevronRight size={13} className="ec-engine-cell-chevron" />
+            </button>
+
+            <button
+              ref={(el) => {
+                rowRefs.current.effort = el;
+              }}
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={activeSubmenu === "effort"}
+              className={`ec-engine-cell${activeSubmenu === "effort" ? " is-submenu-open" : ""}`}
+              disabled={thoughtLevels.length === 0}
+              title={
+                thoughtLevels.length === 0
+                  ? "当前模型不支持独立调节思考强度"
+                  : `当前思考强度：${effortLabel ?? "默认"}`
+              }
+              onMouseEnter={() => handleHoverRow("effort", thoughtLevels.length === 0)}
+              onClick={() => handleToggleRow("effort", thoughtLevels.length === 0)}
+              onKeyDown={(e) => handleRowKeyDown(e, "effort", thoughtLevels.length === 0)}
+            >
+              <span className="ec-engine-cell-label">思考强度</span>
+              <span className="ec-engine-cell-value">
+                {thoughtLevels.length === 0 ? "不支持" : effortLabel ?? "默认"}
+              </span>
+              <ChevronRight size={13} className="ec-engine-cell-chevron" />
+            </button>
+
+            {!isApiActive && modes.length > 0 && onSelectMode && (
               <button
-                type="button"
-                role="menuitem"
-                className="ec-engine-cell"
-                onClick={() => {
-                  setModelQuery("");
-                  setPane("model");
+                ref={(el) => {
+                  rowRefs.current.mode = el;
                 }}
-              >
-                <span className="ec-engine-cell-label">模型</span>
-                <span className="ec-engine-cell-value">
-                  {loadingConfig && !activeModel ? (
-                    <span className="ec-engine-inline-loading">
-                      <Loader2 size={11} className="spin" />
-                      <span>加载中…</span>
-                    </span>
-                  ) : (
-                    modelLabel
-                  )}
-                </span>
-                <ChevronRight size={13} className="ec-engine-cell-chevron" />
-              </button>
-
-              <button
                 type="button"
                 role="menuitem"
-                className="ec-engine-cell"
-                disabled={thoughtLevels.length === 0}
-                title={
-                  thoughtLevels.length === 0
-                    ? "当前模型不支持独立调节思考强度"
-                    : `当前思考强度：${effortLabel ?? "默认"}`
-                }
-                onClick={() => setPane("effort")}
+                aria-haspopup="menu"
+                aria-expanded={activeSubmenu === "mode"}
+                className={`ec-engine-cell${activeSubmenu === "mode" ? " is-submenu-open" : ""}`}
+                title={`当前官方授权模式：${modeLabel ?? "默认"}`}
+                onMouseEnter={() => handleHoverRow("mode")}
+                onClick={() => handleToggleRow("mode")}
+                onKeyDown={(e) => handleRowKeyDown(e, "mode")}
               >
-                <span className="ec-engine-cell-label">思考强度</span>
-                <span className="ec-engine-cell-value">
-                  {thoughtLevels.length === 0 ? "不支持" : effortLabel ?? "默认"}
-                </span>
+                <span className="ec-engine-cell-label">授权模式</span>
+                <span className="ec-engine-cell-value">{modeLabel ?? "默认"}</span>
                 <ChevronRight size={13} className="ec-engine-cell-chevron" />
               </button>
+            )}
 
-              {!isApiActive && modes.length > 0 && onSelectMode && (
+            {onOpenEngineSettings && (
+              <div className="ec-engine-footer" onMouseEnter={submenu.scheduleClose}>
                 <button
                   type="button"
                   role="menuitem"
-                  className="ec-engine-cell"
-                  title={`当前官方授权模式：${modeLabel ?? "默认"}`}
-                  onClick={() => setPane("mode")}
+                  className="ec-engine-cell ec-engine-manage-row"
+                  onClick={() => {
+                    closeMenu();
+                    onOpenEngineSettings();
+                  }}
                 >
-                  <span className="ec-engine-cell-label">授权模式</span>
-                  <span className="ec-engine-cell-value">{modeLabel ?? "默认"}</span>
-                  <ChevronRight size={13} className="ec-engine-cell-chevron" />
+                  <Plus size={13} />
+                  <span>添加或管理 CLI / API 引擎…</span>
                 </button>
-              )}
-
-              {onOpenEngineSettings && (
-                <div className="ec-engine-footer">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="ec-engine-cell ec-engine-manage-row"
-                    onClick={() => {
-                      closeMenu();
-                      onOpenEngineSettings();
-                    }}
-                  >
-                    <Plus size={13} />
-                    <span>添加或管理 CLI / API 引擎…</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {pane === "provider" && (
-            <div className="ec-engine-pane">
-              <div className="ec-engine-subhead">
-                <button
-                  type="button"
-                  className="ec-engine-back-btn"
-                  title="返回上级菜单"
-                  onClick={() => setPane("root")}
-                >
-                  <ChevronLeft size={14} />
-                  <span>返回</span>
-                </button>
-                <span className="ec-engine-subhead-title">选择供应商</span>
               </div>
+            )}
+          </div>
+        </div>
+      )}
 
-              <div className="ec-engine-scroll">
-                <div className="ec-engine-group-label">本地 CLI (ACP)</div>
-                {acpProviders.length === 0 ? (
-                  <div className="ec-engine-empty">暂未检测到已安装的 CLI Agent</div>
-                ) : (
-                  acpProviders.map((p) => {
+      <CascadingSubmenuPortal
+        open={open && activeSubmenu !== null}
+        anchorEl={activeSubmenu ? rowRefs.current[activeSubmenu] : null}
+        parentEl={rootMenuRef.current}
+        groupId={menuGroupId}
+        ariaLabel={submenuAriaLabel}
+        className="ec-engine-flyout"
+        onMouseEnter={submenu.cancelClose}
+        onMouseLeave={submenu.scheduleClose}
+      >
+        {activeSubmenu === "provider" && (
+          <div className="ec-engine-pane">
+            <div className="ec-engine-scroll">
+              <div className="ec-engine-group-label">本地 CLI (ACP)</div>
+              {acpProviders.length === 0 ? (
+                <div className="ec-engine-empty">暂未检测到已安装的 CLI Agent</div>
+              ) : (
+                acpProviders.map((p) => {
+                  const isSelected = p.id === providerId;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={isSelected}
+                      className="ec-engine-option"
+                      disabled={!p.ready}
+                      title={
+                        p.ready
+                          ? `${p.label}${p.cliVersion ? ` (${p.cliVersion})` : ""}`
+                          : `${p.label}（需补齐 ACP 适配器）`
+                      }
+                      onClick={() => {
+                        onSelectProvider(p.id);
+                        submenu.closeSubmenuImmediate();
+                      }}
+                    >
+                      <span className="ec-engine-option-icon">
+                        <ProviderBrandIcon provider={p} size={15} />
+                        <span className={`status-dot ${p.ready ? "ready" : ""}`} />
+                      </span>
+                      <span className="ec-engine-option-copy">
+                        <span className="ec-engine-option-name">{p.label}</span>
+                        <span className="ec-engine-option-desc">{p.vendor}</span>
+                      </span>
+                      <span className="ec-engine-check">
+                        {isSelected ? <Check size={14} /> : null}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+
+              {apiProviders.length > 0 && (
+                <>
+                  <div className="ec-engine-group-label">直连模型 API</div>
+                  {apiProviders.map((p) => {
                     const isSelected = p.id === providerId;
                     return (
                       <button
@@ -282,18 +407,14 @@ export function EnginePicker({
                         aria-checked={isSelected}
                         className="ec-engine-option"
                         disabled={!p.ready}
-                        title={
-                          p.ready
-                            ? `${p.label}${p.cliVersion ? ` (${p.cliVersion})` : ""}`
-                            : `${p.label}（需补齐 ACP 适配器）`
-                        }
+                        title={p.ready ? `${p.label} (${p.vendor})` : `${p.label}（未启用或缺少配置）`}
                         onClick={() => {
                           onSelectProvider(p.id);
-                          setPane("root");
+                          submenu.closeSubmenuImmediate();
                         }}
                       >
                         <span className="ec-engine-option-icon">
-                          <ProviderBrandIcon provider={p} size={15} />
+                          <ProviderBrandIcon provider={p} modelId={p.cliVersion} size={15} />
                           <span className={`status-dot ${p.ready ? "ready" : ""}`} />
                         </span>
                         <span className="ec-engine-option-copy">
@@ -305,261 +426,165 @@ export function EnginePicker({
                         </span>
                       </button>
                     );
-                  })
-                )}
+                  })}
+                </>
+              )}
+            </div>
+          </div>
+        )}
 
-                {apiProviders.length > 0 && (
-                  <>
-                    <div className="ec-engine-group-label">直连模型 API</div>
-                    {apiProviders.map((p) => {
-                      const isSelected = p.id === providerId;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={isSelected}
-                          className="ec-engine-option"
-                          disabled={!p.ready}
-                          title={p.ready ? `${p.label} (${p.vendor})` : `${p.label}（未启用或缺少配置）`}
-                          onClick={() => {
-                            onSelectProvider(p.id);
-                            setPane("root");
-                          }}
-                        >
-                          <span className="ec-engine-option-icon">
-                            <ProviderBrandIcon provider={p} modelId={p.cliVersion} size={15} />
-                            <span className={`status-dot ${p.ready ? "ready" : ""}`} />
-                          </span>
-                          <span className="ec-engine-option-copy">
-                            <span className="ec-engine-option-name">{p.label}</span>
-                            <span className="ec-engine-option-desc">{p.vendor}</span>
-                          </span>
-                          <span className="ec-engine-check">
-                            {isSelected ? <Check size={14} /> : null}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </>
-                )}
-              </div>
-
-              {onOpenEngineSettings && (
-                <div className="ec-engine-footer">
+        {activeSubmenu === "model" && (
+          <div className="ec-engine-pane">
+            {showModelSearch && (
+              <div className="ec-engine-search-row">
+                <Search size={12} className="ec-engine-search-icon" />
+                <input
+                  ref={searchRef}
+                  type="text"
+                  role="searchbox"
+                  aria-label="搜索模型"
+                  className="ec-engine-search-input"
+                  placeholder="搜索模型…"
+                  value={modelQuery}
+                  onChange={(e) => setModelQuery(e.target.value)}
+                />
+                {modelQuery && (
                   <button
                     type="button"
-                    role="menuitem"
-                    className="ec-engine-cell ec-engine-manage-row"
+                    className="ec-engine-search-clear"
+                    aria-label="清除搜索"
+                    title="清除搜索"
                     onClick={() => {
-                      closeMenu();
-                      onOpenEngineSettings();
+                      setModelQuery("");
+                      searchRef.current?.focus();
                     }}
                   >
-                    <Plus size={13} />
-                    <span>添加或管理 CLI / API 引擎…</span>
+                    <X size={12} />
                   </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {pane === "model" && (
-            <div className="ec-engine-pane">
-              <div className="ec-engine-subhead">
-                <button
-                  type="button"
-                  className="ec-engine-back-btn"
-                  title="返回上级菜单"
-                  onClick={() => {
-                    setModelQuery("");
-                    setPane("root");
-                  }}
-                >
-                  <ChevronLeft size={14} />
-                  <span>返回</span>
-                </button>
-                <span className="ec-engine-subhead-title">{providerLabel} · 模型</span>
-                {loadingConfig && <Loader2 size={12} className="spin" />}
+                )}
               </div>
+            )}
 
-              {showModelSearch && (
-                <div className="ec-engine-search-row">
-                  <Search size={12} className="ec-engine-search-icon" />
-                  <input
-                    ref={searchRef}
-                    type="text"
-                    role="searchbox"
-                    aria-label="搜索模型"
-                    className="ec-engine-search-input"
-                    placeholder="搜索模型…"
-                    value={modelQuery}
-                    onChange={(e) => setModelQuery(e.target.value)}
-                  />
-                  {modelQuery && (
+            <div className="ec-engine-scroll">
+              {loadingConfig && models.length === 0 ? (
+                <div className="ec-engine-empty">正在读取 {providerLabel} 可用模型…</div>
+              ) : models.length === 0 ? (
+                <div className="ec-engine-empty">当前引擎使用默认模型</div>
+              ) : filteredModels.length === 0 ? (
+                <div className="ec-engine-empty">未找到匹配的模型</div>
+              ) : (
+                filteredModels.map((m) => {
+                  const isSelected = m.value === effectiveModelId;
+                  return (
                     <button
+                      key={m.value}
                       type="button"
-                      className="ec-engine-search-clear"
-                      aria-label="清除搜索"
-                      title="清除搜索"
+                      role="menuitemradio"
+                      aria-checked={isSelected}
+                      className="ec-engine-option"
+                      title={m.description ? `${m.name} — ${m.description}` : m.name}
                       onClick={() => {
-                        setModelQuery("");
-                        searchRef.current?.focus();
+                        onSelectModel(m.value);
+                        submenu.closeSubmenuImmediate();
                       }}
                     >
-                      <X size={12} />
+                      <span className="ec-engine-option-copy">
+                        <span className="ec-engine-option-name">{m.name}</span>
+                        {m.description && (
+                          <span className="ec-engine-option-desc">{m.description}</span>
+                        )}
+                      </span>
+                      <span className="ec-engine-check">
+                        {isSelected ? <Check size={14} /> : null}
+                      </span>
                     </button>
-                  )}
-                </div>
+                  );
+                })
               )}
-
-              <div className="ec-engine-scroll">
-                {loadingConfig && models.length === 0 ? (
-                  <div className="ec-engine-empty">正在读取 {providerLabel} 可用模型…</div>
-                ) : models.length === 0 ? (
-                  <div className="ec-engine-empty">当前引擎使用默认模型</div>
-                ) : filteredModels.length === 0 ? (
-                  <div className="ec-engine-empty">未找到匹配的模型</div>
-                ) : (
-                  filteredModels.map((m) => {
-                    const isSelected = m.value === effectiveModelId;
-                    return (
-                      <button
-                        key={m.value}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={isSelected}
-                        className="ec-engine-option"
-                        title={m.description ? `${m.name} — ${m.description}` : m.name}
-                        onClick={() => {
-                          onSelectModel(m.value);
-                          closeMenu();
-                        }}
-                      >
-                        <span className="ec-engine-option-copy">
-                          <span className="ec-engine-option-name">{m.name}</span>
-                          {m.description && (
-                            <span className="ec-engine-option-desc">{m.description}</span>
-                          )}
-                        </span>
-                        <span className="ec-engine-check">
-                          {isSelected ? <Check size={14} /> : null}
-                        </span>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
             </div>
-          )}
+          </div>
+        )}
 
-          {pane === "effort" && (
-            <div className="ec-engine-pane">
-              <div className="ec-engine-subhead">
-                <button
-                  type="button"
-                  className="ec-engine-back-btn"
-                  title="返回上级菜单"
-                  onClick={() => setPane("root")}
-                >
-                  <ChevronLeft size={14} />
-                  <span>返回</span>
-                </button>
-                <span className="ec-engine-subhead-title">思考强度</span>
-              </div>
-
-              <div className="ec-engine-scroll">
-                {thoughtLevels.length === 0 ? (
-                  <div className="ec-engine-empty">当前模型不支持独立调节思考强度</div>
-                ) : (
-                  thoughtLevels.map((t) => {
-                    const isSelected = t.value === effectiveThought;
-                    return (
-                      <button
-                        key={t.value}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={isSelected}
-                        className="ec-engine-option"
-                        title={t.description || t.name}
-                        onClick={() => {
-                          onSelectThoughtLevel(t.value);
-                          closeMenu();
-                        }}
-                      >
-                        <span className="ec-engine-option-copy">
-                          <span className="ec-engine-option-name">{t.name}</span>
-                          {t.description && (
-                            <span className="ec-engine-option-desc">{t.description}</span>
-                          )}
-                        </span>
-                        <span className="ec-engine-check">
-                          {isSelected ? <Check size={14} /> : null}
-                        </span>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
+        {activeSubmenu === "effort" && (
+          <div className="ec-engine-pane">
+            <div className="ec-engine-scroll">
+              {thoughtLevels.length === 0 ? (
+                <div className="ec-engine-empty">当前模型不支持独立调节思考强度</div>
+              ) : (
+                thoughtLevels.map((t) => {
+                  const isSelected = t.value === effectiveThought;
+                  return (
+                    <button
+                      key={t.value}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={isSelected}
+                      className="ec-engine-option"
+                      title={t.description || t.name}
+                      onClick={() => {
+                        onSelectThoughtLevel(t.value);
+                        submenu.closeSubmenuImmediate();
+                      }}
+                    >
+                      <span className="ec-engine-option-copy">
+                        <span className="ec-engine-option-name">{t.name}</span>
+                        {t.description && (
+                          <span className="ec-engine-option-desc">{t.description}</span>
+                        )}
+                      </span>
+                      <span className="ec-engine-check">
+                        {isSelected ? <Check size={14} /> : null}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
             </div>
-          )}
+          </div>
+        )}
 
-          {pane === "mode" && (
-            <div className="ec-engine-pane">
-              <div className="ec-engine-subhead">
-                <button
-                  type="button"
-                  className="ec-engine-back-btn"
-                  title="返回上级菜单"
-                  onClick={() => setPane("root")}
-                >
-                  <ChevronLeft size={14} />
-                  <span>返回</span>
-                </button>
-                <span className="ec-engine-subhead-title">官方授权模式</span>
-              </div>
-
-              <div className="ec-engine-scroll">
-                {modes.length === 0 ? (
-                  <div className="ec-engine-empty">当前引擎未返回可选官方授权模式</div>
-                ) : (
-                  modes.map((m) => {
-                    const isSelected = m.value === effectiveModeId;
-                    return (
-                      <button
-                        key={m.value}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={isSelected}
-                        className="ec-engine-option"
-                        title={m.description || m.name}
-                        onClick={() => {
-                          onSelectMode?.(m.value);
-                          closeMenu();
-                        }}
-                      >
-                        <span className="ec-engine-option-copy">
-                          <span className="ec-engine-option-name">{m.name}</span>
-                          {m.description && (
-                            <span className="ec-engine-option-desc">{m.description}</span>
-                          )}
-                        </span>
-                        <span className="ec-engine-check">
-                          {isSelected ? <Check size={14} /> : null}
-                        </span>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
+        {activeSubmenu === "mode" && (
+          <div className="ec-engine-pane">
+            <div className="ec-engine-scroll">
+              {modes.length === 0 ? (
+                <div className="ec-engine-empty">当前引擎未返回可选官方授权模式</div>
+              ) : (
+                modes.map((m) => {
+                  const isSelected = m.value === effectiveModeId;
+                  return (
+                    <button
+                      key={m.value}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={isSelected}
+                      className="ec-engine-option"
+                      title={m.description || m.name}
+                      onClick={() => {
+                        onSelectMode?.(m.value);
+                        submenu.closeSubmenuImmediate();
+                      }}
+                    >
+                      <span className="ec-engine-option-copy">
+                        <span className="ec-engine-option-name">{m.name}</span>
+                        {m.description && (
+                          <span className="ec-engine-option-desc">{m.description}</span>
+                        )}
+                      </span>
+                      <span className="ec-engine-check">
+                        {isSelected ? <Check size={14} /> : null}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
             </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+      </CascadingSubmenuPortal>
 
       <button
         type="button"
-        className={`engine-trigger ${open ? "open" : ""}`}
+        className={`engine-trigger${open ? " open" : ""}${compact ? " is-compact" : ""}`}
         disabled={disabled}
         onClick={toggleMenu}
         aria-label="选择供应商、模型、思考强度与授权模式"

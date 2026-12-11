@@ -331,6 +331,8 @@
 .editor-popover > button,
 .editor-popover .vl-menu-submenu-trigger,
 .editor-popover .vl-menu-submenu-list > button,
+.vl-menu-submenu-flyout > button,
+.vl-menu-submenu-flyout .vl-menu-submenu-trigger,
 .editor-popover .editor-command > button,
 .editor-popover .editor-command > div > button {
   display: flex;
@@ -355,11 +357,14 @@
 
 .editor-popover > button > svg,
 .editor-popover .vl-menu-submenu-trigger > svg,
-.editor-popover .vl-menu-submenu-list > button > svg {
+.editor-popover .vl-menu-submenu-list > button > svg,
+.vl-menu-submenu-flyout > button > svg,
+.vl-menu-submenu-flyout .vl-menu-submenu-trigger > svg {
   flex-shrink: 0;
 }
 
-.editor-popover .vl-menu-item-text {
+.editor-popover .vl-menu-item-text,
+.vl-menu-submenu-flyout .vl-menu-item-text {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -367,19 +372,25 @@
   white-space: nowrap;
 }
 
-.editor-popover button.is-active {
+.editor-popover button.is-active,
+.vl-menu-submenu-flyout button.is-active {
   color: var(--vl-accent-blue);
   font-weight: 500;
 }
 
-.editor-popover button:disabled {
+.editor-popover button:disabled,
+.vl-menu-submenu-flyout button:disabled {
   opacity: 0.45;
   cursor: default;
 }
 
 .editor-popover > button:hover:not(:disabled),
 .editor-popover .vl-menu-submenu-trigger:hover:not(:disabled),
+.editor-popover .vl-menu-submenu-trigger.is-submenu-open:not(:disabled),
 .editor-popover .vl-menu-submenu-list > button:hover:not(:disabled),
+.vl-menu-submenu-flyout > button:hover:not(:disabled),
+.vl-menu-submenu-flyout .vl-menu-submenu-trigger:hover:not(:disabled),
+.vl-menu-submenu-flyout .vl-menu-submenu-trigger.is-submenu-open:not(:disabled),
 .editor-popover .editor-command button:hover:not(:disabled) {
   background: var(--vl-hover);
 }
@@ -393,18 +404,10 @@
 .vl-menu-submenu-arrow {
   flex: none;
   color: var(--vl-muted);
-  transition: transform 140ms ease;
 }
 
-.vl-menu-submenu-arrow.is-open {
-  transform: rotate(90deg);
-}
-
-.vl-menu-submenu-list {
-  display: flex;
-  flex-direction: column;
-  padding-inline-start: 14px;
-  margin: 2px 0 4px;
+.vl-menu-submenu-flyout {
+  min-width: 176px;
 }
 
 .editor-format-popover .editor-command {

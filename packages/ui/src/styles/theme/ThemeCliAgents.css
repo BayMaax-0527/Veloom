@@ -611,8 +611,14 @@
 }
 
 .ec-engine-cell:hover:not(:disabled),
-.ec-engine-cell:focus-visible:not(:disabled) {
+.ec-engine-cell:focus-visible:not(:disabled),
+.ec-engine-cell.is-submenu-open:not(:disabled) {
   background: var(--vl-hover);
+}
+
+.ec-engine-flyout {
+  min-width: 220px;
+  max-width: min(320px, calc(100vw - 16px));
 }
 
 .ec-engine-cell:disabled {

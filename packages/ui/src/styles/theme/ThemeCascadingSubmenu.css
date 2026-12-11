@@ -1,0 +1,54 @@
+/* Shared Hover-Cascading Side Flyout Submenu Surface (macOS NSMenu parity) */
+.vl-cascading-flyout {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 196px;
+  max-width: min(320px, calc(100vw - 16px));
+  max-height: min(360px, calc(100vh - 24px));
+  padding: var(--vl-menu-padding, 4px);
+  border: 0.5px solid var(--vl-float-stroke);
+  border-radius: var(--vl-menu-radius, 14px);
+  background: var(--vl-menu-fill);
+  backdrop-filter: blur(40px) saturate(150%);
+  box-shadow: var(--vl-float-shadow);
+  color: var(--vl-ink);
+  font-weight: var(--vl-menu-item-weight, 400);
+  animation: vl-flyout-in 110ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Invisible hover-intent bridge across the 6px gap between parent menu and flyout */
+.vl-cascading-flyout::before {
+  content: "";
+  position: absolute;
+  top: -8px;
+  bottom: -8px;
+  width: 12px;
+  pointer-events: auto;
+}
+
+.vl-cascading-flyout[data-side="right"]::before {
+  left: -12px;
+}
+
+.vl-cascading-flyout[data-side="left"]::before {
+  right: -12px;
+}
+
+@keyframes vl-flyout-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vl-cascading-flyout {
+    animation: none;
+  }
+}

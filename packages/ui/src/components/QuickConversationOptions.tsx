@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronRight,
@@ -16,103 +16,97 @@ import type {
   ProviderInfo,
   SessionRecord,
 } from "../../../shared/src/Types.js";
-import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
-import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
+import {
+  CascadingSubmenuPortal,
+  isWithinCascadingGroup,
+  useHoverSubmenuController,
+} from "./CascadingSubmenu.js";
 
 interface QuickConversationOptionsProps {
   sessions: SessionRecord[];
   activeSessionId: string | null;
-  providers: ProviderInfo[];
-  providerId: ProviderId;
-  config: ProviderConfigState | null;
-  selectedModelId: string | null;
-  selectedThoughtLevel: string | null;
+  providers?: ProviderInfo[];
+  providerId?: ProviderId;
+  config?: ProviderConfigState | null;
+  selectedModelId?: string | null;
+  selectedThoughtLevel?: string | null;
   loomReferenceEnabled: boolean;
   hasTranscript: boolean;
   disabled?: boolean;
-  onSelectSession: (sessionId: string) => void;
+  onSelectSession: (id: string) => void;
   onCreateNewSession: () => void;
-  onSelectProvider: (id: ProviderId) => void;
-  onSelectModel: (modelId: string) => void;
-  onSelectThoughtLevel: (level: string) => void;
+  onSelectProvider?: (id: ProviderId) => void;
+  onSelectModel?: (modelId: string) => void;
+  onSelectThoughtLevel?: (level: string) => void;
   onToggleLoomReference: () => void;
   onOpenTranscript: () => void;
   onOpenFullChat: () => void;
 }
 
-type SubView = "root" | "sessions" | "engine";
+type QuickSubmenuKey = "sessions";
 
 /**
- * Compact options popover for the bottom-right quick conversation bar,
- * aligned with EverCalc final QuickConversationOptions.jsx.
+ * Compact Quick Bar conversation options popover (current conversation hover-flyout,
+ * Loom context toggle, and expand/open-full-chat actions). Engine selection is now
+ * unified with the main Composer's EnginePicker right on the Quick Bar.
  */
 export function QuickConversationOptions({
   sessions,
   activeSessionId,
-  providers,
-  providerId,
-  config,
-  selectedModelId,
-  selectedThoughtLevel,
   loomReferenceEnabled,
   hasTranscript,
-  disabled = false,
+  disabled,
   onSelectSession,
   onCreateNewSession,
-  onSelectProvider,
-  onSelectModel,
-  onSelectThoughtLevel,
   onToggleLoomReference,
   onOpenTranscript,
   onOpenFullChat,
 }: QuickConversationOptionsProps) {
   const [open, setOpen] = useState(false);
-  const [subView, setSubView] = useState<SubView>("root");
   const [sessionQuery, setSessionQuery] = useState("");
-  const rootRef = useRef<HTMLDivElement | null>(null);
+  const submenu = useHoverSubmenuController<QuickSubmenuKey>(140);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const sessionRowRef = useRef<HTMLButtonElement>(null);
+  const menuGroupId = `quick-opts-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+
+  const closeMenu = () => {
+    setOpen(false);
+    submenu.closeSubmenuImmediate();
+    setSessionQuery("");
+  };
 
   useEffect(() => {
-    if (!open) {
-      setSubView("root");
-      setSessionQuery("");
-      return;
-    }
-    const onPointerDown = (e: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
+    if (!open) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (!isWithinCascadingGroup(e.target, rootRef.current, menuGroupId)) {
+        closeMenu();
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
         e.stopPropagation();
-        if (subView !== "root") setSubView("root");
-        else setOpen(false);
+        if (submenu.activeKey !== null) {
+          submenu.closeSubmenuImmediate();
+          setSessionQuery("");
+        } else {
+          closeMenu();
+        }
       }
     };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open, subView]);
+  }, [open, submenu.activeKey, menuGroupId]);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? null,
     [sessions, activeSessionId]
   );
-
-  const activeProvider = useMemo(
-    () => providers.find((p) => p.id === providerId) ?? null,
-    [providers, providerId]
-  );
-
-  const activeModelLabel = useMemo(() => {
-    const models = config?.models ?? [];
-    const found = models.find((m) => m.value === (selectedModelId || config?.currentModelId));
-    return found?.name ?? activeProvider?.label ?? providerId;
-  }, [config, selectedModelId, activeProvider, providerId]);
-  const thoughtLevels = thoughtLevelsForModel(config, selectedModelId);
 
   const filteredSessions = useMemo(() => {
     const q = sessionQuery.trim().toLowerCase();
@@ -121,241 +115,173 @@ export function QuickConversationOptions({
     return list.filter((s) => (s.title || "新对话").toLowerCase().includes(q)).slice(0, 16);
   }, [sessions, sessionQuery]);
 
-  const readyProviders = useMemo(() => providers.filter((p) => p.ready || p.id === providerId), [providers, providerId]);
-
   return (
     <div className="vl-quick-opts-wrap" ref={rootRef}>
       <button
         type="button"
         className={`vl-quick-bar-icon-btn${open ? " is-active" : ""}`}
-        title="对话选项与切换"
+        data-tooltip="对话选项与切换"
+        data-tooltip-pos="top"
         aria-label="对话选项"
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (open) {
+            closeMenu();
+          } else {
+            submenu.closeSubmenuImmediate();
+            setSessionQuery("");
+            setOpen(true);
+          }
+        }}
       >
         <SlidersHorizontal size={15} />
       </button>
 
       {open && (
-        <div className="vl-quick-opts-menu" role="menu" aria-label="快捷对话选项">
-          {subView === "root" && (
-            <>
-              <button
-                type="button"
-                role="menuitem"
-                className="vl-quick-opts-item"
-                onClick={() => setSubView("sessions")}
-              >
-                <MessageSquare size={14} />
-                <span className="vl-quick-opts-label">当前对话</span>
-                <span className="vl-quick-opts-value">{activeSession?.title || "新对话"}</span>
-                <ChevronRight size={13} className="vl-quick-opts-arrow" />
-              </button>
+        <div
+          ref={menuRef}
+          className="vl-quick-opts-menu"
+          role="menu"
+          aria-label="快捷对话选项"
+          onMouseEnter={submenu.cancelClose}
+          onMouseLeave={submenu.scheduleClose}
+        >
+          <button
+            ref={sessionRowRef}
+            type="button"
+            role="menuitem"
+            aria-haspopup="menu"
+            aria-expanded={submenu.activeKey === "sessions"}
+            className={`vl-quick-opts-item${submenu.activeKey === "sessions" ? " is-submenu-open" : ""}`}
+            onMouseEnter={() => submenu.openSubmenu("sessions")}
+            onClick={() => {
+              if (submenu.activeKey === "sessions") submenu.closeSubmenuImmediate();
+              else submenu.openSubmenu("sessions");
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowRight") {
+                e.preventDefault();
+                submenu.openSubmenu("sessions");
+              } else if (e.key === "ArrowLeft" && submenu.activeKey === "sessions") {
+                e.preventDefault();
+                submenu.closeSubmenuImmediate();
+              }
+            }}
+          >
+            <MessageSquare size={14} />
+            <span className="vl-quick-opts-label">当前对话</span>
+            <span className="vl-quick-opts-value">{activeSession?.title || "新对话"}</span>
+            <ChevronRight size={13} className="vl-quick-opts-arrow" />
+          </button>
 
-              <button
-                type="button"
-                role="menuitem"
-                className="vl-quick-opts-item"
-                onClick={() => setSubView("engine")}
-              >
-                <ProviderBrandIcon
-                  provider={activeProvider}
-                  modelId={selectedModelId || config?.currentModelId || null}
-                  size={14}
-                  className="vl-engine-brand"
-                />
-                <span className="vl-quick-opts-label">模型与引擎</span>
-                <span className="vl-quick-opts-value">{activeModelLabel}</span>
-                <ChevronRight size={13} className="vl-quick-opts-arrow" />
-              </button>
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={loomReferenceEnabled}
+            className="vl-quick-opts-item"
+            onMouseEnter={submenu.scheduleClose}
+            onClick={onToggleLoomReference}
+          >
+            <Layers size={14} />
+            <span className="vl-quick-opts-label">脉络</span>
+            <span className="vl-quick-opts-value">{loomReferenceEnabled ? "已开启" : "已关闭"}</span>
+            {loomReferenceEnabled && <Check size={13} className="vl-quick-opts-check" />}
+          </button>
 
-              <button
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={loomReferenceEnabled}
-                className="vl-quick-opts-item"
-                onClick={onToggleLoomReference}
-              >
-                <Layers size={14} />
-                <span className="vl-quick-opts-label">脉络</span>
-                <span className="vl-quick-opts-value">{loomReferenceEnabled ? "已开启" : "已关闭"}</span>
-                {loomReferenceEnabled && <Check size={13} className="vl-quick-opts-check" />}
-              </button>
+          <div className="vl-quick-opts-sep" onMouseEnter={submenu.scheduleClose} />
 
-              <div className="vl-quick-opts-sep" />
-
-              {hasTranscript && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="vl-quick-opts-item"
-                  onClick={() => {
-                    setOpen(false);
-                    onOpenTranscript();
-                  }}
-                >
-                  <PanelRightOpen size={14} />
-                  <span className="vl-quick-opts-label">展开对话记录</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                role="menuitem"
-                className="vl-quick-opts-item"
-                onClick={() => {
-                  setOpen(false);
-                  onOpenFullChat();
-                }}
-              >
-                <Expand size={14} />
-                <span className="vl-quick-opts-label">在完整对话中打开</span>
-              </button>
-            </>
+          {hasTranscript && (
+            <button
+              type="button"
+              role="menuitem"
+              className="vl-quick-opts-item"
+              onMouseEnter={submenu.scheduleClose}
+              onClick={() => {
+                closeMenu();
+                onOpenTranscript();
+              }}
+            >
+              <PanelRightOpen size={14} />
+              <span className="vl-quick-opts-label">展开对话记录</span>
+            </button>
           )}
 
-          {subView === "sessions" && (
-            <>
-              <div className="vl-quick-opts-subhead">
-                <button type="button" className="vl-quick-opts-back" onClick={() => setSubView("root")}>
-                  返回
-                </button>
-                <span>切换对话</span>
-              </div>
-              {sessions.length > 5 && (
-                <div className="vl-quick-opts-search">
-                  <Search size={12} />
-                  <input
-                    type="text"
-                    value={sessionQuery}
-                    placeholder="搜索对话…"
-                    onChange={(e) => setSessionQuery(e.target.value)}
-                    autoFocus
-                  />
-                </div>
-              )}
-              <button
-                type="button"
-                role="menuitem"
-                className="vl-quick-opts-item is-accent"
-                onClick={() => {
-                  setOpen(false);
-                  onCreateNewSession();
-                }}
-              >
-                <Plus size={14} />
-                <span className="vl-quick-opts-label">新建快捷对话</span>
-              </button>
-              <div className="vl-quick-opts-sep" />
-              <div className="vl-quick-opts-scroll">
-                {filteredSessions.length === 0 ? (
-                  <div className="vl-quick-opts-empty">暂无匹配的对话</div>
-                ) : (
-                  filteredSessions.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={s.id === activeSessionId}
-                      className={`vl-quick-opts-item${s.id === activeSessionId ? " is-selected" : ""}`}
-                      onClick={() => {
-                        setOpen(false);
-                        onSelectSession(s.id);
-                      }}
-                    >
-                      <span className="vl-quick-opts-label">{s.title || "未命名对话"}</span>
-                      {s.id === activeSessionId && <Check size={13} className="vl-quick-opts-check" />}
-                    </button>
-                  ))
-                )}
-              </div>
-            </>
-          )}
-
-          {subView === "engine" && (
-            <>
-              <div className="vl-quick-opts-subhead">
-                <button type="button" className="vl-quick-opts-back" onClick={() => setSubView("root")}>
-                  返回
-                </button>
-                <span>引擎与模型</span>
-              </div>
-              <div className="vl-quick-opts-scroll">
-                <div className="vl-quick-opts-group">引擎</div>
-                {readyProviders.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={p.id === providerId}
-                    className={`vl-quick-opts-item${p.id === providerId ? " is-selected" : ""}`}
-                    onClick={() => onSelectProvider(p.id)}
-                  >
-                    <ProviderBrandIcon
-                      provider={p}
-                      modelId={p.kind === "api" ? p.cliVersion : null}
-                      size={14}
-                      className="vl-engine-brand"
-                    />
-                    <span className="vl-quick-opts-label">{p.label}</span>
-                    {p.id === providerId && <Check size={13} className="vl-quick-opts-check" />}
-                  </button>
-                ))}
-                {(config?.models?.length ?? 0) > 0 && (
-                  <>
-                    <div className="vl-quick-opts-group">模型</div>
-                    {(config?.models ?? []).map((m) => {
-                      const active = (selectedModelId || config?.currentModelId) === m.value;
-                      return (
-                        <button
-                          key={m.value}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={active}
-                          className={`vl-quick-opts-item${active ? " is-selected" : ""}`}
-                          onClick={() => {
-                            onSelectModel(m.value);
-                            setOpen(false);
-                          }}
-                        >
-                          <span className="vl-quick-opts-label">{m.name}</span>
-                          {active && <Check size={13} className="vl-quick-opts-check" />}
-                        </button>
-                      );
-                    })}
-                  </>
-                )}
-                {thoughtLevels.length > 0 && (
-                  <>
-                    <div className="vl-quick-opts-group">推理深度</div>
-                    {thoughtLevels.map((t) => {
-                      const active = (selectedThoughtLevel || config?.currentThoughtLevel) === t.value;
-                      return (
-                        <button
-                          key={t.value}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={active}
-                          className={`vl-quick-opts-item${active ? " is-selected" : ""}`}
-                          onClick={() => {
-                            onSelectThoughtLevel(t.value);
-                            setOpen(false);
-                          }}
-                        >
-                          <span className="vl-quick-opts-label">{t.name}</span>
-                          {active && <Check size={13} className="vl-quick-opts-check" />}
-                        </button>
-                      );
-                    })}
-                  </>
-                )}
-              </div>
-            </>
-          )}
+          <button
+            type="button"
+            role="menuitem"
+            className="vl-quick-opts-item"
+            onMouseEnter={submenu.scheduleClose}
+            onClick={() => {
+              closeMenu();
+              onOpenFullChat();
+            }}
+          >
+            <Expand size={14} />
+            <span className="vl-quick-opts-label">在完整对话中打开</span>
+          </button>
         </div>
       )}
+
+      <CascadingSubmenuPortal
+        open={open && submenu.activeKey === "sessions"}
+        anchorEl={sessionRowRef.current}
+        parentEl={menuRef.current}
+        groupId={menuGroupId}
+        ariaLabel="切换对话"
+        preferSide="left"
+        className="vl-quick-opts-flyout"
+        onMouseEnter={submenu.cancelClose}
+        onMouseLeave={submenu.scheduleClose}
+      >
+        {sessions.length > 5 && (
+          <div className="vl-quick-opts-search">
+            <Search size={12} />
+            <input
+              type="text"
+              value={sessionQuery}
+              placeholder="搜索对话…"
+              onChange={(e) => setSessionQuery(e.target.value)}
+            />
+          </div>
+        )}
+        <button
+          type="button"
+          role="menuitem"
+          className="vl-quick-opts-item is-accent"
+          onClick={() => {
+            onCreateNewSession();
+            submenu.closeSubmenuImmediate();
+          }}
+        >
+          <Plus size={14} />
+          <span className="vl-quick-opts-label">新建对话</span>
+        </button>
+        <div className="vl-quick-opts-sep" />
+        <div className="vl-quick-opts-scroll">
+          {filteredSessions.length === 0 ? (
+            <div className="vl-quick-opts-empty">暂无匹配的对话</div>
+          ) : (
+            filteredSessions.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={s.id === activeSessionId}
+                className={`vl-quick-opts-item${s.id === activeSessionId ? " is-selected" : ""}`}
+                onClick={() => {
+                  onSelectSession(s.id);
+                  submenu.closeSubmenuImmediate();
+                }}
+              >
+                <span className="vl-quick-opts-label">{s.title || "新对话"}</span>
+                {s.id === activeSessionId && <Check size={13} className="vl-quick-opts-check" />}
+              </button>
+            ))
+          )}
+        </div>
+      </CascadingSubmenuPortal>
     </div>
   );
 }

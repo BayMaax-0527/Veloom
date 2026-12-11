@@ -1,6 +1,23 @@
-import React, { Children, Fragment, isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { Children, createContext, Fragment, isValidElement, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Ellipsis } from "lucide-react";
+import {
+  CascadingSubmenuPortal,
+  isWithinCascadingGroup,
+  useHoverSubmenuController,
+} from "./CascadingSubmenu.js";
 import "./EditorTools.css";
+
+interface EditorMenuContextValue {
+  groupId: string;
+  popoverRef: React.RefObject<HTMLDivElement | null>;
+  activeSubmenuId: string | null;
+  openSubmenu: (id: string) => void;
+  closeSubmenuImmediate: () => void;
+  scheduleClose: () => void;
+  cancelClose: () => void;
+}
+
+const EditorMenuContext = createContext<EditorMenuContextValue | null>(null);
 
 const MENU_HOST_SELECTOR =
   ".mde-root, .mm-wrap, .dp-root, .rb-root, .rcat-root, .rft-root, .office-wrap, .pdf-wrap, .sheet-wrap, .space-page, .lv2-page";
@@ -24,17 +41,46 @@ export function EditorMenu({
 }: EditorMenuProps) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const submenu = useHoverSubmenuController<string>(140);
+  const menuGroupId = `editor-menu-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const menuContextValue = useMemo<EditorMenuContextValue>(
+    () => ({
+      groupId: menuGroupId,
+      popoverRef,
+      activeSubmenuId: submenu.activeKey,
+      openSubmenu: submenu.openSubmenu,
+      closeSubmenuImmediate: submenu.closeSubmenuImmediate,
+      scheduleClose: submenu.scheduleClose,
+      cancelClose: submenu.cancelClose,
+    }),
+    [
+      menuGroupId,
+      submenu.activeKey,
+      submenu.openSubmenu,
+      submenu.closeSubmenuImmediate,
+      submenu.scheduleClose,
+      submenu.cancelClose,
+    ]
+  );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      submenu.closeSubmenuImmediate();
+      return;
+    }
     const close = (e: PointerEvent) => {
-      if (e.target instanceof Node && !root.current?.contains(e.target)) setOpen(false);
+      if (!isWithinCascadingGroup(e.target, root.current, menuGroupId)) setOpen(false);
     };
     const escape = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || !root.current?.getClientRects().length || !(e.target instanceof Element)) return;
       const host = root.current.closest(MENU_HOST_SELECTOR);
       if (!host || e.target.closest(MENU_HOST_SELECTOR) !== host) return;
+      if (submenu.activeKey !== null) {
+        submenu.closeSubmenuImmediate();
+        return;
+      }
       setOpen(false);
       trigger.current?.focus();
     };
@@ -47,7 +93,7 @@ export function EditorMenu({
       document.removeEventListener("keydown", escape);
       window.removeEventListener("blur", onBlur);
     };
-  }, [open]);
+  }, [open, menuGroupId, submenu.activeKey, submenu.closeSubmenuImmediate]);
 
   const triggerClass = format
     ? `editor-strip-more ${className}`.trim()
@@ -72,23 +118,26 @@ export function EditorMenu({
         {format ? <ChevronDown size={14} /> : <Ellipsis size={15} />}
       </button>
       {open && (
-        <div
-          className={`editor-popover ${format ? "editor-format-popover" : ""}`}
-          role="menu"
-          aria-label={label}
-          onClick={(e) => {
-            const button = (e.target as Element).closest("button");
-            if (!button) return;
-            if (button.dataset.submenuToggle === "true") return;
-            if (!button.closest(".vl-rich-menu-wrap, .mm-dropdown-wrap")) {
-              setOpen(false);
-              return;
-            }
-            if (button.matches(".vl-rich-menu-item, .mm-menu-item")) setOpen(false);
-          }}
-        >
-          {children}
-        </div>
+        <EditorMenuContext.Provider value={menuContextValue}>
+          <div
+            ref={popoverRef}
+            className={`editor-popover ${format ? "editor-format-popover" : ""}`}
+            role="menu"
+            aria-label={label}
+            onClick={(e) => {
+              const button = (e.target as Element).closest("button");
+              if (!button) return;
+              if (button.dataset.submenuToggle === "true") return;
+              if (!button.closest(".vl-rich-menu-wrap, .mm-dropdown-wrap")) {
+                setOpen(false);
+                return;
+              }
+              if (button.matches(".vl-rich-menu-item, .mm-menu-item")) setOpen(false);
+            }}
+          >
+            {children}
+          </div>
+        </EditorMenuContext.Provider>
       )}
     </div>
   );
@@ -115,32 +164,94 @@ export interface ToolbarActionItem {
   title?: string;
 }
 
-function MenuActionEntry({ item, isFirst = false }: { item: ToolbarActionItem; isFirst?: boolean }) {
-  const [expanded, setExpanded] = useState(false);
+function MenuActionEntry({
+  item,
+  isFirst = false,
+  onLeafSelect,
+  isNested = false,
+}: {
+  item: ToolbarActionItem;
+  isFirst?: boolean;
+  onLeafSelect?: () => void;
+  isNested?: boolean;
+}) {
+  const menuCtx = useContext(EditorMenuContext);
+  const localSubmenu = useHoverSubmenuController<string>(140);
+  const entryUid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const submenuKey = `${item.id}-${entryUid}`;
+  const groupId = menuCtx?.groupId ?? `submenu-${entryUid}`;
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  const useSharedCtx = Boolean(menuCtx && !isNested);
+  const activeKey = useSharedCtx ? menuCtx!.activeSubmenuId : localSubmenu.activeKey;
+  const openSubmenu = useSharedCtx ? menuCtx!.openSubmenu : localSubmenu.openSubmenu;
+  const closeSubmenuImmediate = useSharedCtx
+    ? menuCtx!.closeSubmenuImmediate
+    : localSubmenu.closeSubmenuImmediate;
+  const scheduleClose = useSharedCtx ? menuCtx!.scheduleClose : localSubmenu.scheduleClose;
+  const cancelClose = useSharedCtx ? menuCtx!.cancelClose : localSubmenu.cancelClose;
 
   if (item.submenu && item.submenu.length > 0) {
+    const expanded = activeKey === submenuKey;
     return (
       <div className="vl-menu-submenu">
         {!isFirst && item.dividerBefore && <div className="vl-menu-divider" role="separator" />}
         <button
+          ref={triggerRef}
           type="button"
-          className="vl-menu-submenu-trigger"
+          className={`vl-menu-submenu-trigger${expanded ? " is-submenu-open" : ""}`}
           data-submenu-toggle="true"
+          aria-haspopup="menu"
           aria-expanded={expanded}
           disabled={item.disabled}
-          onClick={() => setExpanded((v) => !v)}
+          onMouseEnter={() => {
+            if (!item.disabled) openSubmenu(submenuKey);
+            else scheduleClose();
+          }}
+          onMouseLeave={scheduleClose}
+          onClick={() => {
+            if (item.disabled) return;
+            if (expanded) closeSubmenuImmediate();
+            else openSubmenu(submenuKey);
+          }}
+          onKeyDown={(e) => {
+            if (item.disabled) return;
+            if (e.key === "ArrowRight") {
+              e.preventDefault();
+              openSubmenu(submenuKey);
+            } else if (e.key === "ArrowLeft" && expanded) {
+              e.preventDefault();
+              closeSubmenuImmediate();
+            }
+          }}
         >
           {item.icon}
           <span className="vl-menu-item-text">{item.label}</span>
-          <ChevronRight size={13} className={`vl-menu-submenu-arrow${expanded ? " is-open" : ""}`} />
+          <ChevronRight size={13} className="vl-menu-submenu-arrow" />
         </button>
-        {expanded && (
-          <div className="vl-menu-submenu-list" role="group" aria-label={item.label}>
-            {item.submenu.map((sub, subIdx) => (
-              <MenuActionEntry key={sub.id} item={sub} isFirst={subIdx === 0} />
-            ))}
-          </div>
-        )}
+        <CascadingSubmenuPortal
+          open={expanded}
+          anchorEl={triggerRef.current}
+          parentEl={useSharedCtx ? menuCtx!.popoverRef.current ?? triggerRef.current : triggerRef.current}
+          groupId={groupId}
+          ariaLabel={item.label}
+          className="vl-menu-submenu-flyout"
+          onMouseEnter={cancelClose}
+          onMouseLeave={scheduleClose}
+        >
+          {item.submenu.map((sub, subIdx) => (
+            <MenuActionEntry
+              key={sub.id}
+              item={sub}
+              isFirst={subIdx === 0}
+              isNested
+              onLeafSelect={() => {
+                closeSubmenuImmediate();
+                onLeafSelect?.();
+              }}
+            />
+          ))}
+        </CascadingSubmenuPortal>
       </div>
     );
   }
@@ -153,7 +264,11 @@ function MenuActionEntry({ item, isFirst = false }: { item: ToolbarActionItem; i
         className={item.active ? "is-active" : undefined}
         disabled={item.disabled}
         title={item.title ?? item.label}
-        onClick={() => item.onSelect?.()}
+        onMouseEnter={!isNested ? scheduleClose : undefined}
+        onClick={() => {
+          item.onSelect?.();
+          onLeafSelect?.();
+        }}
       >
         {item.icon}
         <span className="vl-menu-item-text">{item.label}</span>
