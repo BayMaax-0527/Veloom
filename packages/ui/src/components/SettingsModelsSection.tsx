@@ -29,6 +29,7 @@ import type {
 } from "../../../shared/src/Types.js";
 import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
 import { SettingsApiProfileForm } from "./SettingsApiProfileForm.js";
+import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
 import { SettingsCliAddDialog } from "./SettingsCliAddDialog.js";
 import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
 
@@ -563,6 +564,7 @@ export function SettingsModelsSection({
                     }
                   >
                     <span className={`vl-cred-dot ${dotClass}`} />
+                    <ProviderBrandIcon provider={p} size={15} className="vl-engine-brand" />
                     <strong>{p.label}</strong>
                     <small>{p.catalogSource === "acp_registry" ? "ACP 生态" : "官方 CLI"}</small>
                     {p.id === targetProviderId && <span className="pill-tag">默认</span>}
@@ -726,6 +728,21 @@ export function SettingsModelsSection({
               <details className="vl-settings-disclosure vl-engine-entry" key={prof.id}>
                 <summary>
                   <span className={`vl-cred-dot ${provider?.ready ? "ready" : "missing"}`} />
+                  <ProviderBrandIcon
+                    provider={
+                      provider ?? {
+                        id: `api:${prof.id}`,
+                        kind: "api",
+                        label: prof.name,
+                        protocol: prof.protocol,
+                        baseUrl: prof.baseUrl,
+                        modelId: prof.defaultModel || prof.models[0] || null,
+                      }
+                    }
+                    modelId={prof.defaultModel || prof.models[0] || null}
+                    size={15}
+                    className="vl-engine-brand"
+                  />
                   <strong>{prof.name}</strong>
                   <small>直连 API</small>
                   {targetProviderId === `api:${prof.id}` && <span className="pill-tag">默认</span>}

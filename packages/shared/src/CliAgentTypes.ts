@@ -35,6 +35,7 @@ export interface CliCatalogItem {
   protocol: "acp-native" | "acp-adapter";
   version?: string | null;
   website?: string | null;
+  iconUrl?: string | null;
   repository?: string | null;
   installed: boolean;
   ready: boolean;

@@ -43,6 +43,7 @@ export interface ProviderDef {
   vendor: string;
   description?: string;
   website?: string;
+  iconUrl?: string;
   catalogSource: "curated" | "acp_registry";
   protocol: "acp-native" | "acp-adapter";
   command: string;
@@ -275,6 +276,7 @@ export function getProviderDefinitions(
         vendor: override?.vendor || dyn.vendor,
         description: override?.description || dyn.description,
         website: override?.website || dyn.website || undefined,
+        iconUrl: override?.iconUrl || dyn.iconUrl || undefined,
         catalogSource: "acp_registry",
         protocol: dyn.protocol,
         command: override?.launchCommand || dyn.launchCommand,
@@ -299,6 +301,7 @@ export function getProviderDefinitions(
         vendor: ov.vendor || "ACP Agent",
         description: ov.description,
         website: ov.website,
+        iconUrl: ov.iconUrl,
         catalogSource: ov.catalogSource || "acp_registry",
         protocol: ov.protocol || "acp-native",
         command: ov.launchCommand || probeCmd,
@@ -490,6 +493,7 @@ export async function detectProviders(
         installDir: ov?.installDir ?? null,
         catalogSource: def.catalogSource,
         website: def.website ?? null,
+        iconUrl: def.iconUrl ?? null,
         description: def.description ?? null,
         adapterPackage: def.adapterPackage ?? null,
         canAutoInstallAdapter: Boolean(def.adapterPackage && cliPath && !launchPath),

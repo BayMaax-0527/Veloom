@@ -379,6 +379,9 @@ export function sanitizeCliOverrideEntry(raw: CliOverrideConfig | null | undefin
   if (raw.protocol === "acp-native" || raw.protocol === "acp-adapter") out.protocol = raw.protocol;
   if (raw.catalogSource === "curated" || raw.catalogSource === "acp_registry") out.catalogSource = raw.catalogSource;
   if (typeof raw.website === "string" && raw.website.trim()) out.website = raw.website.trim();
+  if (typeof raw.iconUrl === "string" && raw.iconUrl.trim().startsWith("https://") && raw.iconUrl.trim().length <= 512) {
+    out.iconUrl = raw.iconUrl.trim();
+  }
   if (typeof raw.description === "string" && raw.description.trim()) out.description = raw.description.trim();
   if (typeof raw.binaryCmd === "string" && raw.binaryCmd.trim()) out.binaryCmd = raw.binaryCmd.trim();
   if (typeof raw.npxPackage === "string" && raw.npxPackage.trim()) out.npxPackage = raw.npxPackage.trim();

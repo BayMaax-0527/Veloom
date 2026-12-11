@@ -21,6 +21,7 @@ import type {
   ProviderInfo,
 } from "../../../shared/src/Types.js";
 import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
+import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
 
 type CatalogTab = "curated" | "acp_registry" | "hidden";
 
@@ -360,6 +361,18 @@ export function SettingsCliAddDialog({
                       <div className="vl-cli-catalog-item" key={item.id}>
                         <div className="vl-cli-catalog-meta">
                           <div className="vl-cli-catalog-name-row">
+                            <ProviderBrandIcon
+                              provider={{
+                                id: item.id,
+                                label: item.label,
+                                vendor: item.vendor,
+                                website: item.website,
+                                kind: "acp",
+                              }}
+                              iconUrl={item.iconUrl}
+                              size={15}
+                              className="vl-engine-brand"
+                            />
                             <strong>{item.label}</strong>
                             <span className="vl-cli-catalog-vendor">{item.vendor}</span>
                             <span className="vl-cli-state-pill">

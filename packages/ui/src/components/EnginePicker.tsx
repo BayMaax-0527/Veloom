@@ -4,14 +4,13 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Cpu,
-  KeyRound,
   Loader2,
   Plus,
   Search,
   X,
 } from "lucide-react";
 import { thoughtLevelsForModel, type ProviderConfigState, type ProviderId, type ProviderInfo } from "../../../shared/src/CoreTypes.js";
+import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
 
 type PickerPane = "root" | "provider" | "model" | "effort" | "mode";
 
@@ -130,12 +129,11 @@ export function EnginePicker({
   const effortLabel = activeThought?.name ?? null;
   const modeLabel = activeMode?.name ?? null;
 
-  const triggerPrimary =
-    activeModel?.name && activeModel.name !== providerLabel
-      ? `${providerLabel} · ${activeModel.name}`
-      : loadingConfig && !activeModel
-        ? `${providerLabel} · 加载模型…`
-        : providerLabel;
+  const triggerPrimary = activeModel?.name
+    ? activeModel.name
+    : loadingConfig
+      ? "加载模型…"
+      : providerLabel;
   const fullTooltip = [providerLabel, activeModel?.name ?? null, effortLabel, modeLabel ? `授权：${modeLabel}` : null]
     .filter(Boolean)
     .join(" · ");
@@ -167,7 +165,15 @@ export function EnginePicker({
                 onClick={() => setPane("provider")}
               >
                 <span className="ec-engine-cell-label">供应商</span>
-                <span className="ec-engine-cell-value">{providerLabel}</span>
+                <span className="ec-engine-cell-value ec-engine-cell-brand">
+                  <ProviderBrandIcon
+                    provider={activeProvider}
+                    modelId={effectiveModelId}
+                    size={13}
+                    className="engine-trigger-brand"
+                  />
+                  <span>{providerLabel}</span>
+                </span>
                 <ChevronRight size={13} className="ec-engine-cell-chevron" />
               </button>
 
@@ -286,7 +292,10 @@ export function EnginePicker({
                           setPane("root");
                         }}
                       >
-                        <span className={`status-dot ${p.ready ? "ready" : ""}`} />
+                        <span className="ec-engine-option-icon">
+                          <ProviderBrandIcon provider={p} size={15} />
+                          <span className={`status-dot ${p.ready ? "ready" : ""}`} />
+                        </span>
                         <span className="ec-engine-option-copy">
                           <span className="ec-engine-option-name">{p.label}</span>
                           <span className="ec-engine-option-desc">{p.vendor}</span>
@@ -318,7 +327,10 @@ export function EnginePicker({
                             setPane("root");
                           }}
                         >
-                          <span className={`status-dot ${p.ready ? "ready" : ""}`} />
+                          <span className="ec-engine-option-icon">
+                            <ProviderBrandIcon provider={p} modelId={p.cliVersion} size={15} />
+                            <span className={`status-dot ${p.ready ? "ready" : ""}`} />
+                          </span>
                           <span className="ec-engine-option-copy">
                             <span className="ec-engine-option-name">{p.label}</span>
                             <span className="ec-engine-option-desc">{p.vendor}</span>
@@ -555,7 +567,12 @@ export function EnginePicker({
         aria-expanded={open}
         title={fullTooltip}
       >
-        {isApiActive ? <KeyRound size={13} /> : <Cpu size={13} />}
+        <ProviderBrandIcon
+          provider={activeProvider}
+          modelId={effectiveModelId}
+          size={14}
+          className="engine-trigger-brand"
+        />
         <span className="engine-trigger-text">{triggerPrimary}</span>
         {effortLabel && <span className="engine-trigger-effort">{effortLabel}</span>}
         {!isApiActive && modeLabel && <span className="engine-trigger-effort">{modeLabel}</span>}

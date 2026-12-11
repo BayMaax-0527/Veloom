@@ -6,7 +6,6 @@ import {
   Download,
   Eye,
   EyeOff,
-  KeyRound,
   Loader2,
   ShieldCheck,
   X,
@@ -17,6 +16,7 @@ import type {
   ApiProviderProfile,
   ApiTestResult,
 } from "../../../shared/src/Types.js";
+import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
 
 const API_PRESETS: Array<{
   id: string;
@@ -250,7 +250,18 @@ export function SettingsApiProfileForm({
     <form className="vl-settings-module" onSubmit={handleSaveApiProfile}>
       <div className="ext-card-top">
         <div className="ext-card-title">
-          <KeyRound size={15} color="var(--icon-active)" />
+          <ProviderBrandIcon
+            provider={{
+              kind: "api",
+              id: editingApiId ? `api:${editingApiId}` : undefined,
+              label: apiName,
+              protocol: apiProtocol,
+              baseUrl: apiBaseUrl,
+              modelId: apiModelsText.split(/[\n,]+/)[0]?.trim() || null,
+            }}
+            size={16}
+            className="vl-engine-brand"
+          />
           <span>{editingApiId ? `编辑 API 配置：${apiName}` : "添加直连模型 API"}</span>
           {keychainEncrypted && (
             <span className="pill-tag" title="API Key 与自定义请求头已由系统安全存储（macOS 钥匙串）加密落盘">
@@ -279,7 +290,18 @@ export function SettingsApiProfileForm({
             className="api-preset-chip"
             onClick={() => applyApiPreset(preset)}
           >
-            {preset.label}
+            <ProviderBrandIcon
+              provider={{
+                kind: "api",
+                id: `api:${preset.id}`,
+                label: preset.name,
+                protocol: preset.protocol,
+                baseUrl: preset.baseUrl,
+              }}
+              size={13}
+              className="vl-engine-brand"
+            />
+            <span>{preset.label}</span>
           </button>
         ))}
       </div>

@@ -81,7 +81,7 @@ export class CliAgentInstaller {
       forceRefresh,
       fetchImpl: this.fetchImpl,
     });
-    const { curatedInstallExtras, dynamicRecipes } = buildCuratedWithRegistryEnrichment(registry.agents);
+    const { curatedInstallExtras, curatedIconUrls, dynamicRecipes } = buildCuratedWithRegistryEnrichment(registry.agents);
     this.cachedDynamicRecipes = dynamicRecipes;
 
     const detected = await detectProviders(this.rt.appRoot, this.rt.cachedPreferences.cliOverrides, {
@@ -112,6 +112,7 @@ export class CliAgentInstaller {
         protocol: recipe.protocol,
         version: info?.cliVersion ?? null,
         website: recipe.website,
+        iconUrl: curatedIconUrls.get(recipe.id) ?? info?.iconUrl ?? null,
         repository: recipe.repository ?? null,
         installed: Boolean(info?.cliInstalled),
         ready: Boolean(info?.ready),
@@ -139,6 +140,7 @@ export class CliAgentInstaller {
         protocol: dyn.protocol,
         version: info?.cliVersion ?? dyn.version,
         website: dyn.website,
+        iconUrl: dyn.iconUrl ?? info?.iconUrl ?? null,
         repository: dyn.repository,
         installed: Boolean(info?.cliInstalled),
         ready: Boolean(info?.ready),
@@ -297,6 +299,7 @@ export class CliAgentInstaller {
         protocol: item.protocol,
         catalogSource: item.source,
         website: item.website ?? undefined,
+        iconUrl: item.iconUrl ?? undefined,
         description: item.description,
         launchArgs: item.launchArgs,
         ...(customDir ? { installDir: customDir } : {}),

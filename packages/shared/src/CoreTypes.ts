@@ -44,6 +44,7 @@ export interface ProviderInfo {
   installDir?: string | null;
   catalogSource?: "curated" | "acp_registry";
   website?: string | null;
+  iconUrl?: string | null;
   description?: string | null;
   adapterPackage?: string | null;
   canAutoInstallAdapter?: boolean;
@@ -435,6 +436,7 @@ export interface CliOverrideConfig {
   protocol?: "acp-native" | "acp-adapter";
   catalogSource?: "curated" | "acp_registry";
   website?: string;
+  iconUrl?: string;
   description?: string;
   binaryCmd?: string;
   npxPackage?: string;

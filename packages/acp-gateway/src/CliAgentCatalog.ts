@@ -79,6 +79,7 @@ export interface DynamicCliAgentRecipe {
   description: string;
   version: string | null;
   website: string | null;
+  iconUrl: string | null;
   repository: string | null;
   protocol: "acp-native" | "acp-adapter";
   probeCommand: string;
@@ -380,11 +381,25 @@ function normalizeBinaryCmdName(cmd: string, fallbackId: string): string {
   return parts[parts.length - 1] || fallbackId;
 }
 
+function sanitizeRegistryIconUrl(raw?: string): string | null {
+  if (typeof raw !== "string") return null;
+  const clean = raw.trim();
+  if (!clean || clean.length > 512) return null;
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 export function buildCuratedWithRegistryEnrichment(
   registryAgents: ReadonlyArray<AcpRegistryAgentRaw>,
   platformKey = getPlatformKey()
 ): {
   curatedInstallExtras: Map<string, CliInstallOption[]>;
+  curatedIconUrls: Map<string, string>;
   dynamicRecipes: DynamicCliAgentRecipe[];
 } {
   const aliasToCuratedId = new Map<string, string>();
@@ -396,6 +411,7 @@ export function buildCuratedWithRegistryEnrichment(
   }
 
   const curatedInstallExtras = new Map<string, CliInstallOption[]>();
+  const curatedIconUrls = new Map<string, string>();
   const dynamicRecipes: DynamicCliAgentRecipe[] = [];
 
   for (const agent of registryAgents) {
@@ -406,8 +422,12 @@ export function buildCuratedWithRegistryEnrichment(
     const binTarget = agent.distribution?.binary?.[platformKey];
     const npxSpec = agent.distribution?.npx;
     const uvxSpec = agent.distribution?.uvx;
+    const iconUrl = sanitizeRegistryIconUrl(agent.icon);
 
     if (matchedCuratedId) {
+      if (iconUrl && !curatedIconUrls.has(matchedCuratedId)) {
+        curatedIconUrls.set(matchedCuratedId, iconUrl);
+      }
       if (binTarget?.archive && binTarget?.cmd) {
         const list = curatedInstallExtras.get(matchedCuratedId) ?? [];
         const cmdBase = normalizeBinaryCmdName(binTarget.cmd, matchedCuratedId);
@@ -503,6 +523,7 @@ export function buildCuratedWithRegistryEnrichment(
       description: (agent.description || `${agent.name || rawId} (ACP Registry 官方代理)`).trim(),
       version: agent.version?.trim() || null,
       website: agent.website?.trim() || null,
+      iconUrl,
       repository: agent.repository?.trim() || null,
       protocol: "acp-native",
       probeCommand: binCmd,
@@ -515,7 +536,7 @@ export function buildCuratedWithRegistryEnrichment(
     });
   }
 
-  return { curatedInstallExtras, dynamicRecipes };
+  return { curatedInstallExtras, curatedIconUrls, dynamicRecipes };
 }
 
 export async function readCachedAcpRegistry(cachePath?: string): Promise<AcpRegistryCachePayload | null> {

@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronRight,
-  Cpu,
   Expand,
   Layers,
   MessageSquare,
@@ -18,6 +17,7 @@ import type {
   SessionRecord,
 } from "../../../shared/src/Types.js";
 import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
+import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
 
 interface QuickConversationOptionsProps {
   sessions: SessionRecord[];
@@ -160,7 +160,12 @@ export function QuickConversationOptions({
                 className="vl-quick-opts-item"
                 onClick={() => setSubView("engine")}
               >
-                <Cpu size={14} />
+                <ProviderBrandIcon
+                  provider={activeProvider}
+                  modelId={selectedModelId || config?.currentModelId || null}
+                  size={14}
+                  className="vl-engine-brand"
+                />
                 <span className="vl-quick-opts-label">模型与引擎</span>
                 <span className="vl-quick-opts-value">{activeModelLabel}</span>
                 <ChevronRight size={13} className="vl-quick-opts-arrow" />
@@ -288,6 +293,12 @@ export function QuickConversationOptions({
                     className={`vl-quick-opts-item${p.id === providerId ? " is-selected" : ""}`}
                     onClick={() => onSelectProvider(p.id)}
                   >
+                    <ProviderBrandIcon
+                      provider={p}
+                      modelId={p.kind === "api" ? p.cliVersion : null}
+                      size={14}
+                      className="vl-engine-brand"
+                    />
                     <span className="vl-quick-opts-label">{p.label}</span>
                     {p.id === providerId && <Check size={13} className="vl-quick-opts-check" />}
                   </button>
