@@ -95,6 +95,16 @@ export function SettingsModal({
               panelRef.current.focus({ preventScroll: true });
             }
           }}
+          onPointerDownOutside={(e) => {
+            if ((e.target as HTMLElement | null)?.closest(".vl-picker-popover")) {
+              e.preventDefault();
+            }
+          }}
+          onInteractOutside={(e) => {
+            if ((e.target as HTMLElement | null)?.closest(".vl-picker-popover")) {
+              e.preventDefault();
+            }
+          }}
         >
           <Dialog.Title className="vl-settings-nav-title">设置</Dialog.Title>
 

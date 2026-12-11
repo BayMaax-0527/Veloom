@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { TimePickerPopover } from "./TimePickerPopover.js";
 
 const FREQUENCIES = { daily: "每天", workdays: "工作日", weekly: "每周", hourly: "每小时", custom: "自定义 Cron" } as const;
 const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
@@ -132,19 +133,17 @@ export function ScheduleTiming({ cron, onChange, onValidityChange }: {
             </select>
           </label>
         ) : (
-          <label className="vl-sched-row">
+          <div className="vl-sched-row">
             <span className="vl-sched-row-k">触发时间</span>
-            <input
-              className="vl-sched-time-input"
-              type="time"
-              required
+            <TimePickerPopover
+              ariaLabel="触发时间"
               value={`${timing.hour}:${timing.minute}`}
-              onChange={(event) => {
-                const [hour, minute] = event.target.value.split(":");
+              onChange={(next) => {
+                const [hour, minute] = next.split(":");
                 if (hour && minute) onChange(cronFromTiming({ ...timing, hour, minute }));
               }}
             />
-          </label>
+          </div>
         )}
 
         <div className="vl-sched-row vl-sched-next-row">

@@ -19,6 +19,7 @@ import {
   localDateOffsetIso,
   nextFridayIso,
 } from "./TodoReviewHubHelpers.js";
+import { DatePickerPopover } from "./DatePickerPopover.js";
 
 export interface TodoNoticeState {
   text: string;
@@ -148,14 +149,11 @@ export function TodoManualCreateStage({
               <div className="lv2-field" style={{ flex: 1, minWidth: 200 }}>
                 <span>截止日期（可选）</span>
                 <div className="vl-todo-due-row">
-                  <div className="vl-todo-due-picker">
-                    <input
-                      type="date"
-                      aria-label="截止日期"
-                      value={dueDate}
-                      onChange={(e) => setDueDate(e.target.value)}
-                    />
-                  </div>
+                  <DatePickerPopover
+                    ariaLabel="截止日期"
+                    value={dueDate}
+                    onChange={setDueDate}
+                  />
                   <div className="vl-todo-due-presets">
                     <button
                       type="button"

@@ -2,6 +2,7 @@ import React from "react";
 import { CheckCircle2 } from "lucide-react";
 import type { LoomDomainScope } from "../../../shared/src/Types.js";
 import { localDateOffsetIso, nextFridayIso } from "./TodoReviewHubHelpers.js";
+import { DatePickerPopover } from "./DatePickerPopover.js";
 
 export interface TodoUserDetailEditorProps {
   title: string;
@@ -87,15 +88,12 @@ export function TodoUserDetailEditor({
         <div className="vl-todo-doc-meta-item">
           <span className="vl-todo-doc-meta-label">截止</span>
           <div className="vl-todo-due-row">
-            <div className="vl-todo-due-picker">
-              <input
-                type="date"
-                aria-label="截止日期"
-                disabled={isClosed || busy}
-                value={dueDate}
-                onChange={(e) => onChangeDueDate(e.target.value)}
-              />
-            </div>
+            <DatePickerPopover
+              ariaLabel="截止日期"
+              disabled={isClosed || busy}
+              value={dueDate}
+              onChange={onChangeDueDate}
+            />
             {!isClosed && (
               <div className="vl-todo-due-presets">
                 <button

@@ -1,6 +1,7 @@
 import React from "react";
 import * as Switch from "@radix-ui/react-switch";
 import type { AppPreferences, AppPreferencesPatch } from "../../../shared/src/Types.js";
+import { TimePickerPopover } from "./TimePickerPopover.js";
 
 interface SettingsNotificationsSectionProps {
   preferences: AppPreferences;
@@ -124,20 +125,16 @@ export function SettingsNotificationsSection({
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               {preferences.quietHours?.enabled && (
                 <div className="vl-time-range">
-                  <input
-                    type="time"
-                    className="text-input vl-settings-time-input"
-                    aria-label="勿扰开始时间"
+                  <TimePickerPopover
+                    ariaLabel="勿扰开始时间"
                     value={preferences.quietHours?.start ?? "22:00"}
-                    onChange={(e) => void onUpdatePreferences({ quietHours: { start: e.target.value } })}
+                    onChange={(next) => void onUpdatePreferences({ quietHours: { start: next } })}
                   />
                   <span>至</span>
-                  <input
-                    type="time"
-                    className="text-input vl-settings-time-input"
-                    aria-label="勿扰结束时间"
+                  <TimePickerPopover
+                    ariaLabel="勿扰结束时间"
                     value={preferences.quietHours?.end ?? "08:30"}
-                    onChange={(e) => void onUpdatePreferences({ quietHours: { end: e.target.value } })}
+                    onChange={(next) => void onUpdatePreferences({ quietHours: { end: next } })}
                   />
                 </div>
               )}

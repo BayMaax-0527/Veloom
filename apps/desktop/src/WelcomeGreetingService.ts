@@ -214,7 +214,7 @@ async function runRefreshCore(deps: RefreshWelcomeGreetingDeps): Promise<LoomWel
       period: snapshot.period,
       contextDigest: snapshot.contextDigest,
       source: "llm",
-      generatedAt: new Date().toISOString(),
+      generatedAt: now.toISOString(),
     };
     const saveKernel = new LoomKernel({ dataRoot: deps.dataDir, projectId: GLOBAL_LOOM_ID });
     try {
