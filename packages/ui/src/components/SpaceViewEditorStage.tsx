@@ -6,12 +6,12 @@ import {
   FileText,
   Film,
   Image as ImageIcon,
-  Layers,
   MessageSquare,
   Sparkles,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { isMarkdownExt, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
 import { buildLocalMediaUrl, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
 import type {
@@ -206,7 +206,7 @@ export function SpaceViewEditorStage({
       ? [{ label: "在完整对话中打开", icon: <MessageSquare size={14} />, run: () => askAboutFile(onOpenFullChat) }]
       : []),
     ...(loomEnabled && onDistillFileToLoom
-      ? [{ label: "沉淀到脉络", icon: <Layers size={14} />, run: () => onDistillFileToLoom(openFile) }]
+      ? [{ label: "沉淀到脉络", icon: <LoomGraphIcon size={14} />, run: () => onDistillFileToLoom(openFile) }]
       : []),
     {
       label: "在访达中显示",

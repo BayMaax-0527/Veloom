@@ -9,7 +9,6 @@ import {
   FolderOpen,
   History,
   Inbox,
-  Layers,
   ListTodo,
   Loader2,
   MessageSquare,
@@ -21,6 +20,7 @@ import {
   Sparkles,
   Sun,
 } from "lucide-react";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type { GlobalSearchItem, ProjectContentSearchResult, SearchLocation } from "../../../shared/src/Types.js";
 import type { RecentPaletteRecord } from "../app/WorkspaceSessionStorage.js";
 
@@ -168,7 +168,7 @@ function ActionIcon({ icon, theme }: { icon: PaletteActionIcon; theme: "light" |
     case "project":
       return <FolderOpen size={16} />;
     case "loom":
-      return <Layers size={16} />;
+      return <LoomGraphIcon size={16} />;
     case "loom-toggle":
       return <Sparkles size={16} />;
     case "loom-refresh":
@@ -197,7 +197,7 @@ function RecentIcon({ kind }: { kind: RecentPaletteRecord["kind"] }) {
     case "file":
       return <FileText size={16} />;
     case "loom":
-      return <Layers size={16} />;
+      return <LoomGraphIcon size={16} />;
     case "schedule":
       return <Clock size={16} />;
     case "session":
@@ -774,7 +774,7 @@ export function CommandPalette({
                         ) : item?.kind === "file" ? (
                           <FileText size={16} />
                         ) : item?.kind === "loom_note" ? (
-                          <Layers size={16} />
+                          <LoomGraphIcon size={16} />
                         ) : (
                           <MessageSquare size={16} />
                         )}

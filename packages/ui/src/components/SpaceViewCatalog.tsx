@@ -20,7 +20,6 @@ import {
   FolderPlus,
   GitBranch,
   Image as ImageIcon,
-  Layers,
   LayoutGrid,
   List,
   MoreHorizontal,
@@ -48,6 +47,7 @@ import {
   type SpaceCategory,
 } from "./SpaceViewHelpers.js";
 import { ViewFilterStrip, type ViewFilterItem } from "./ViewFilterStrip.js";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 
 const SPACE_FILTER_ITEMS: Array<{
   id: SpaceCategory;
@@ -257,7 +257,7 @@ export function SpaceViewCatalog({
         ? [{ label: "引用到对话", icon: <AtSign size={14} />, run: () => onAttachEntryToChat(entry) }]
         : []),
       ...(!entry.isDirectory && loomEnabled && onDistillFileToLoom
-        ? [{ label: "沉淀到脉络", icon: <Layers size={14} />, run: () => onDistillFileToLoom(entry) }]
+        ? [{ label: "沉淀到脉络", icon: <LoomGraphIcon size={14} />, run: () => onDistillFileToLoom(entry) }]
         : []),
       ...(isMarkdownLike
         ? [

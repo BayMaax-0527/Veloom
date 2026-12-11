@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { FileDown, Layers, Sparkles } from "lucide-react";
+import { FileDown, Sparkles } from "lucide-react";
 import type { ScheduledTaskRecord, ScheduledTaskRunRecord } from "../../../shared/src/Types.js";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { MarkdownView } from "./MarkdownView.js";
 
 export const RUN_LABELS = { running: "运行中", succeeded: "已完成", failed: "失败" };
@@ -35,7 +36,7 @@ export function ScheduleRunDetails({ run, name, loomId, providerLabel, onSaveOut
       {!run.error && !run.output && (run.summary || run.status === "running") && <p className="schedule-run-summary">{run.summary || "正在执行…"}</p>}
       {run.output && <div className="schedule-output"><MarkdownView content={run.output} onOpenLocalFile={onOpenLocalFile} /></div>}
       {run.status !== "running" && <div className="schedule-run-actions">
-        {loomId && onOpenLoom && <button type="button" className="schedule-text-action" onClick={() => onOpenLoom(loomId)}><Layers size={14} />查看关联脉络</button>}
+        {loomId && onOpenLoom && <button type="button" className="schedule-text-action" onClick={() => onOpenLoom(loomId)}><LoomGraphIcon size={14} />查看关联脉络</button>}
         {run.output && <button type="button" className="schedule-text-action" onClick={() => onSaveOutput(name, run)}><FileDown size={14} />存为空间文档</button>}
         {run.output && onDistill && <button type="button" className="schedule-text-action" onClick={() => onDistill(name, run.output)}><Sparkles size={14} />沉淀到脉络</button>}
       </div>}

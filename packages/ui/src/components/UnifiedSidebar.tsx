@@ -9,7 +9,6 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
-  Layers,
   List,
   ListTodo,
   Loader2,
@@ -26,6 +25,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type {
   ConversationGroup,
   ConversationOrganization,
@@ -233,7 +233,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           title="脉络（脉络星图 · 规则与文档 · ⌘4）"
           onClick={() => onSelectNavTab("loom")}
         >
-          <Layers size={16} strokeWidth={1.75} />
+          <LoomGraphIcon size={16} strokeWidth={1.75} />
           <span className="vl-sidebar-nav-label">脉络</span>
           {loomRunningCycle && <span className="vl-sidebar-nav-dot" title="脉络正在整理更新中" />}
         </button>

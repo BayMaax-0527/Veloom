@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { FolderOpen, Layers, RefreshCw } from "lucide-react";
+import { FolderOpen, RefreshCw } from "lucide-react";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type { LoomProfile, McpServerConfig, McpTestResult } from "../../../shared/src/Types.js";
 
 export function BundleService({ server, enabled }: { server: McpServerConfig; enabled: boolean }) {
@@ -42,7 +43,7 @@ export function LoomPluginTools({ enabled, active, open, pick, rebuild }: LoomTo
   }
   return <section className="vl-detail-config-card"><div className="vl-detail-config-row">
     <div><h3>{active?.name || "脉络"}</h3>{active && <p>{active.dir}</p>}</div>
-    <button type="button" className="vl-mp-secondary-btn" onClick={open}><Layers size={14}/>打开脉络</button></div>
+    <button type="button" className="vl-mp-secondary-btn" onClick={open}><LoomGraphIcon size={14} />打开脉络</button></div>
     <div className="vl-detail-config-actions"><button type="button" className="vl-mp-secondary-btn" disabled={!active || !pick || busy} onClick={() => void act("pick")}><FolderOpen size={14}/>选择目录</button>
       <button type="button" className="vl-mp-secondary-btn" disabled={!active || busy} onClick={() => void act("reveal")}>在访达中显示</button>
       <button type="button" className="vl-mp-secondary-btn" disabled={!active || !rebuild || !enabled || busy} onClick={() => void act("rebuild")}><RefreshCw size={14}/>重建索引</button></div>

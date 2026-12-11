@@ -3,13 +3,13 @@ import {
   Check,
   ChevronRight,
   Expand,
-  Layers,
   MessageSquare,
   PanelRightOpen,
   Plus,
   Search,
   SlidersHorizontal,
 } from "lucide-react";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type {
   ProviderConfigState,
   ProviderId,
@@ -184,7 +184,7 @@ export function QuickConversationOptions({
             onMouseEnter={submenu.scheduleClose}
             onClick={onToggleLoomReference}
           >
-            <Layers size={14} />
+            <LoomGraphIcon size={14} />
             <span className="vl-quick-opts-label">脉络</span>
             <span className="vl-quick-opts-value">{loomReferenceEnabled ? "已开启" : "已关闭"}</span>
             {loomReferenceEnabled && <Check size={13} className="vl-quick-opts-check" />}

@@ -3,10 +3,10 @@ import {
   CalendarClock,
   ChevronRight,
   FolderOpen,
-  Layers,
   ListTodo,
   MessageSquarePlus,
 } from "lucide-react";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type {
   WelcomeCardRow,
   WelcomeLaunchpadCard,
@@ -24,7 +24,7 @@ function CardIcon({ id }: { id: WelcomeLaunchpadCard["id"] }) {
     case "todos":
       return <ListTodo size={14} strokeWidth={1.75} />;
     case "loom":
-      return <Layers size={14} strokeWidth={1.75} />;
+      return <LoomGraphIcon size={14} strokeWidth={1.75} />;
     case "schedule":
       return <CalendarClock size={14} strokeWidth={1.75} />;
     case "files":

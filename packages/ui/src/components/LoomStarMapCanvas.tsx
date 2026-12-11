@@ -5,7 +5,6 @@ import {
   BookOpen,
   ChevronDown,
   ChevronUp,
-  Compass,
   Eye,
   EyeOff,
   Focus,
@@ -19,6 +18,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type {
   LoomStarMapGroup,
   LoomStarMapNode,
@@ -409,7 +409,7 @@ export function LoomStarMapCanvas({
                 </>
               ) : (
                 <>
-                  <Compass size={13} />
+                  <LoomGraphIcon size={13} />
                   <strong>脉络全景</strong>
                   <span className="lv2-starmap-count">{visibleGraph.nodes.length} 节点</span>
                 </>
@@ -909,7 +909,7 @@ export function LoomStarMapCanvas({
       </div>
       <footer className="vl-viewer-statusbar">
         <span className="vl-viewer-statusbar-left">
-          <Compass size={12} />
+          <LoomGraphIcon size={12} />
           <span>
             脉络星图 · {visibleGraph.nodes.length} 节点 · {visibleGraph.edges.length} 关联 · {zoomPct}%
           </span>

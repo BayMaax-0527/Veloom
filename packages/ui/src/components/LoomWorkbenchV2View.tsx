@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  Compass,
   FolderInput,
   History,
   Inbox,
@@ -11,6 +10,7 @@ import {
   Sparkles,
   Wand2,
 } from "lucide-react";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import {
   GLOBAL_LOOM_ID,
   LOOM_MAX_DOCS,
@@ -541,7 +541,7 @@ export function LoomWorkbenchV2View({
         id: "graph",
         label: "星图",
         title: "脉络星图",
-        icon: Compass,
+        icon: LoomGraphIcon,
         active: subView === "graph",
         onSelect: () => (onOpenStarMap ? onOpenStarMap() : onSubViewChange("graph")),
       },

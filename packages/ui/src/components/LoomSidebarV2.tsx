@@ -2,12 +2,12 @@ import React, { useMemo } from "react";
 import {
   BookMarked,
   Briefcase,
-  Compass,
   Layers,
   Lightbulb,
   Users,
   Wrench,
 } from "lucide-react";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type { LoomDocRole, ProjectRecord } from "../../../shared/src/Types.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "./LoomWorkbenchV2View.js";
 
@@ -83,7 +83,7 @@ export function LoomSidebarV2({
           aria-current={inGraph ? "page" : undefined}
           onClick={onOpenStarMap}
         >
-          <Compass size={15} />
+          <LoomGraphIcon size={15} />
           <span>脉络星图</span>
         </button>
         <button
