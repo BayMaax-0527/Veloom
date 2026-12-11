@@ -355,17 +355,6 @@
   --shadow-md: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 8px 28px rgba(0, 0, 0, 0.55);
 }
 
-/* Re-evaluate elevation only on surfaces that locally override --vl-elevation-stroke-color */
-.composer-box {
-  --vl-elevation-stroke: 0 0 0 0.5px var(--vl-elevation-stroke-color);
-  --vl-elevation-panel:
-    var(--vl-elevation-stroke), 0 3px 8px 0 var(--vl-shadow-panel-a), 0 0 16px 0 var(--vl-shadow-panel-b);
-  --vl-elevation-prominent:
-    var(--vl-elevation-stroke), 0 3px 8px 0 var(--vl-shadow-prominent-a), 0 0 20px 0 var(--vl-shadow-prominent-b);
-  --vl-elevation-soft:
-    var(--vl-elevation-stroke), 0 4px 16px 0 var(--vl-shadow-soft-a), 0 0 24px 0 var(--vl-shadow-soft-b);
-}
-
 /* Smooth Apple-style squircle corners from evercalc-next corner-shape.css */
 @supports (corner-shape: superellipse(1.5)) {
   :root {

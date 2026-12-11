@@ -567,23 +567,24 @@
 .composer-box {
   max-width: calc(var(--vl-chat-content-width, 748px) + 32px);
   margin: 0 auto;
-  background: var(--vl-input-major);
-  border: 0;
-  --vl-elevation-stroke-color: var(--vl-border-l2);
+  background: var(--vl-capsule-bg);
+  border: 0.5px solid var(--vl-capsule-stroke);
   border-radius: var(--vl-radius-panel);
   padding: 12px 12px 10px 14px;
-  box-shadow: var(--vl-elevation-soft);
+  box-shadow: var(--vl-capsule-shadow);
   display: flex;
   flex-direction: column;
   gap: 10px;
-  transition: box-shadow 140ms ease;
+  transition: box-shadow 160ms ease, border-color 140ms ease;
 }
 
-.composer-box:focus-within {
-  --vl-elevation-stroke-color: var(--vl-border-l4);
-  --vl-elevation-stroke: 0 0 0 1px var(--vl-elevation-stroke-color);
-  --vl-elevation-soft:
-    var(--vl-elevation-stroke), 0 4px 16px 0 var(--vl-shadow-soft-a), 0 0 24px 0 var(--vl-shadow-soft-b);
+.composer-box:not(.is-quick-bar):not(.is-quick-panel):hover {
+  box-shadow: var(--vl-capsule-shadow-hover);
+}
+
+.composer-box:not(.is-quick-bar):not(.is-quick-panel):not(.drag-active):focus-within {
+  border-color: var(--vl-border-strong);
+  box-shadow: var(--vl-capsule-shadow-hover);
 }
 
 .msg-user-edit-box:focus-within {
