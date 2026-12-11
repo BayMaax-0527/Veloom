@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { computeFlyoutPosition } from "../packages/ui/src/components/CascadingSubmenu.js";
+import { EnginePicker } from "../packages/ui/src/components/EnginePicker.js";
 
 test("computeFlyoutPosition opens right when space permits and aligns vertically to hovered row", () => {
   const pos = computeFlyoutPosition({
@@ -79,4 +82,59 @@ test("All three AI composer surfaces share unified .composer-box border/shadow/h
   assert.doesNotMatch(quickCss, /\.composer-box\.is-quick-panel:focus-within/);
   assert.doesNotMatch(quickCss, /\.composer-box\.is-quick-bar:focus-within/);
   assert.doesNotMatch(quickCss, /\.engine-trigger-btn/);
+});
+
+test("EnginePicker compact mode (Quick Bar & Mini Window) shows only brand icon + model name in trigger while preserving full tooltip", () => {
+  const baseProps = {
+    providers: [
+      {
+        id: "codex",
+        label: "Codex",
+        vendor: "OpenAI",
+        protocol: "acp-adapter" as const,
+        kind: "acp" as const,
+        cliInstalled: true,
+        cliPath: "/bin/codex",
+        cliVersion: "0.9",
+        adapterAvailable: true,
+        launchCommand: "codex-acp",
+        launchArgs: [],
+        ready: true,
+      },
+    ],
+    providerId: "codex",
+    config: {
+      providerId: "codex",
+      modelConfigId: "model",
+      currentModelId: "6.2-astra",
+      models: [{ value: "6.2-astra", name: "6.2 Astra" }],
+      thoughtConfigId: "effort",
+      currentThoughtLevel: "max",
+      thoughtLevels: [{ value: "max", name: "Max" }],
+      modeConfigId: "mode",
+      currentModeId: "auto",
+      modes: [{ value: "auto", name: "Auto review" }],
+    },
+    selectedModelId: "6.2-astra",
+    selectedThoughtLevel: "max",
+    selectedModeId: "auto",
+    loadingConfig: false,
+    onSelectProvider: () => {},
+    onSelectModel: () => {},
+    onSelectThoughtLevel: () => {},
+    onSelectMode: () => {},
+  };
+
+  const fullHtml = renderToStaticMarkup(React.createElement(EnginePicker, baseProps));
+  assert.ok(fullHtml.includes("6.2 Astra"));
+  assert.ok(fullHtml.includes("Max"));
+  assert.ok(fullHtml.includes("Auto review"));
+
+  const compactHtml = renderToStaticMarkup(
+    React.createElement(EnginePicker, { ...baseProps, compact: true })
+  );
+  assert.ok(compactHtml.includes("vl-brand-icon"));
+  assert.ok(compactHtml.includes("6.2 Astra"));
+  assert.ok(!compactHtml.includes("engine-trigger-effort"));
+  assert.ok(compactHtml.includes("Codex · 6.2 Astra · Max · 授权：Auto review"));
 });

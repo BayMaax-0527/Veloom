@@ -599,8 +599,8 @@ export function EnginePicker({
           className="engine-trigger-brand"
         />
         <span className="engine-trigger-text">{triggerPrimary}</span>
-        {effortLabel && <span className="engine-trigger-effort">{effortLabel}</span>}
-        {!isApiActive && modeLabel && <span className="engine-trigger-effort">{modeLabel}</span>}
+        {!compact && effortLabel && <span className="engine-trigger-effort">{effortLabel}</span>}
+        {!compact && !isApiActive && modeLabel && <span className="engine-trigger-effort">{modeLabel}</span>}
         <ChevronDown size={13} className={`engine-trigger-chevron ${open ? "open" : ""}`} />
       </button>
     </div>

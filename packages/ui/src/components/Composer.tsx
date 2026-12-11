@@ -807,6 +807,7 @@ export function Composer({
                   selectedModeId={selectedModeId}
                   loadingConfig={loadingConfig}
                   disabled={isStreaming}
+                  compact={isQuickPanel}
                   onSelectProvider={onSelectProvider}
                   onSelectModel={onSelectModel}
                   onSelectThoughtLevel={onSelectThoughtLevel}
