@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { computeFlyoutPosition } from "../packages/ui/src/components/CascadingSubmenu.js";
+import { computeNextQuickBarExpanded } from "../packages/ui/src/components/ComposerHelpers.js";
 import { EnginePicker } from "../packages/ui/src/components/EnginePicker.js";
 
 test("computeFlyoutPosition opens right when space permits and aligns vertically to hovered row", () => {
@@ -137,4 +138,58 @@ test("EnginePicker compact mode (Quick Bar & Mini Window) shows only brand icon 
   assert.ok(compactHtml.includes("6.2 Astra"));
   assert.ok(!compactHtml.includes("engine-trigger-effort"));
   assert.ok(compactHtml.includes("Codex · 6.2 Astra · Max · 授权：Auto review"));
+});
+
+test("computeNextQuickBarExpanded expands on wrap/newline and uses hysteresis to avoid jitter when backspacing", () => {
+  // Empty / short single-line stays compact pill
+  assert.equal(
+    computeNextQuickBarExpanded({ currentlyExpanded: false, value: "", scrollHeight: 28 }),
+    false
+  );
+  assert.equal(
+    computeNextQuickBarExpanded({ currentlyExpanded: false, value: "简短提问", scrollHeight: 28 }),
+    false
+  );
+
+  // Explicit newline immediately expands
+  assert.equal(
+    computeNextQuickBarExpanded({ currentlyExpanded: false, value: "第一行\n第二行", scrollHeight: 28 }),
+    true
+  );
+
+  // Wrapped single-line text exceeding single-line height threshold expands
+  assert.equal(
+    computeNextQuickBarExpanded({ currentlyExpanded: false, value: "啊".repeat(40), scrollHeight: 52 }),
+    true
+  );
+
+  // Once expanded, text sitting near the collapsed boundary stays expanded (hysteresis prevents flip-flop!)
+  assert.equal(
+    computeNextQuickBarExpanded({
+      currentlyExpanded: true,
+      value: "啊".repeat(26),
+      scrollHeight: 24,
+      measuredTextWidth: 365,
+      collapsedInnerWidth: 380,
+    }),
+    true
+  );
+
+  // Only collapses back once text fits comfortably inside collapsed width - 28px margin
+  assert.equal(
+    computeNextQuickBarExpanded({
+      currentlyExpanded: true,
+      value: "简短提问",
+      scrollHeight: 24,
+      measuredTextWidth: 60,
+      collapsedInnerWidth: 380,
+    }),
+    false
+  );
+
+  // Clearing text always collapses immediately
+  assert.equal(
+    computeNextQuickBarExpanded({ currentlyExpanded: true, value: "", scrollHeight: 36 }),
+    false
+  );
 });

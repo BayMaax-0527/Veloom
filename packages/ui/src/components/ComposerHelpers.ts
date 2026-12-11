@@ -485,3 +485,45 @@ export function mergePromptAttachments(
     warning: extraWarnings.length > 0 ? extraWarnings[0] : null,
   };
 }
+
+export interface QuickBarExpandInput {
+  currentlyExpanded: boolean;
+  value: string;
+  scrollHeight: number;
+  singleLineHeightThreshold?: number;
+  measuredTextWidth?: number | null;
+  collapsedInnerWidth?: number;
+  collapseHysteresisPx?: number;
+}
+
+/**
+ * Decides whether the floating Quick Input Bar should switch between its sleek
+ * single-row pill layout and its upward-expanding full-width multi-line composer
+ * layout (with bottom-docked `+` and right-side engine/action controls).
+ * Uses measured-width hysteresis when already expanded to prevent oscillation.
+ */
+export function computeNextQuickBarExpanded(input: QuickBarExpandInput): boolean {
+  const {
+    currentlyExpanded,
+    value,
+    scrollHeight,
+    singleLineHeightThreshold = 34,
+    measuredTextWidth = null,
+    collapsedInnerWidth = 0,
+    collapseHysteresisPx = 28,
+  } = input;
+
+  if (!value) return false;
+  if (value.includes("\n")) return true;
+  if (!currentlyExpanded) {
+    return scrollHeight > singleLineHeightThreshold;
+  }
+  if (
+    measuredTextWidth !== null &&
+    collapsedInnerWidth > collapseHysteresisPx &&
+    measuredTextWidth <= collapsedInnerWidth - collapseHysteresisPx
+  ) {
+    return false;
+  }
+  return true;
+}

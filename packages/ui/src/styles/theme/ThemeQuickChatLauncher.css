@@ -126,8 +126,10 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   overflow: visible;
 }
 
-.composer-box.is-quick-bar:has(> .vl-quick-sources) {
-  border-radius: 20px;
+.composer-box.is-quick-bar:has(> .vl-quick-sources),
+.composer-box.is-quick-bar.is-expanded {
+  border-radius: 22px;
+  corner-shape: var(--vl-corner-shape, round);
 }
 
 .composer-box.is-quick-bar .engine-picker {
@@ -147,18 +149,27 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
 }
 
 .vl-quick-bar-row {
-  display: flex;
-  align-items: flex-end;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "add input actions";
+  align-items: center;
+  column-gap: 6px;
   min-height: 48px;
-  padding: 9px 10px 9px 10px;
+  padding: 9px 10px;
+}
+
+.vl-quick-bar-add {
+  grid-area: add;
+  display: inline-flex;
+  align-items: center;
 }
 
 .vl-quick-bar-input {
-  flex: 1;
+  grid-area: input;
+  width: 100%;
   min-width: 0;
   min-height: 28px !important;
-  max-height: 112px !important;
+  max-height: 180px !important;
   padding: 2px 4px !important;
   margin: 0 !important;
   font-size: 14px !important;
@@ -167,11 +178,27 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
 }
 
 .vl-quick-bar-actions {
+  grid-area: actions;
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
-  flex-shrink: 0;
-  padding-bottom: 1px;
+  min-width: 0;
+}
+
+.vl-quick-bar-row.is-expanded {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "input input input"
+    "add . actions";
+  row-gap: 10px;
+  padding: 12px 12px 10px 14px;
+}
+
+.vl-quick-bar-row.is-expanded .vl-quick-bar-input {
+  min-height: 36px !important;
+  max-height: 180px !important;
+  padding: 0 2px !important;
 }
 
 .vl-quick-bar-icon-btn {

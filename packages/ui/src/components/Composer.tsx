@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   CornerDownLeft,
@@ -36,6 +36,7 @@ import {
   buildMentionOptions,
   buildProviderMentionCandidates,
   buildSlashOptions,
+  computeNextQuickBarExpanded,
   detectAtTrigger,
   detectSlashTrigger,
   mergePromptAttachments,
@@ -155,6 +156,9 @@ export function Composer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isQuickBar = quickMode === "bar";
   const isQuickPanel = quickMode === "panel";
+  const [quickBarExpanded, setQuickBarExpanded] = useState(false);
+  const quickBarCollapsedWidthRef = useRef<number>(0);
+  const measureCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     if (!autoFocus) return;
@@ -164,13 +168,55 @@ export function Composer({
     return () => window.cancelAnimationFrame(id);
   }, [autoFocus]);
 
-  useEffect(() => {
-    if (!isQuickBar) return;
+  useLayoutEffect(() => {
+    if (!isQuickBar) {
+      if (quickBarExpanded) setQuickBarExpanded(false);
+      return;
+    }
     const el = textareaRef.current;
     if (!el) return;
+    const cs = window.getComputedStyle(el);
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    if (!quickBarExpanded) {
+      const usable = Math.max(0, el.clientWidth - padX);
+      if (usable > 40) quickBarCollapsedWidthRef.current = usable;
+    }
+
     el.style.height = "auto";
-    el.style.height = `${Math.min(112, Math.max(28, el.scrollHeight))}px`;
-  }, [value, isQuickBar]);
+    const scrollH = el.scrollHeight;
+
+    let measuredTextWidth: number | null = null;
+    if (quickBarExpanded && value && !value.includes("\n")) {
+      if (!measureCanvasRef.current) {
+        measureCanvasRef.current = document.createElement("canvas");
+      }
+      const ctx = measureCanvasRef.current.getContext("2d");
+      if (ctx) {
+        ctx.font = cs.font || `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+        measuredTextWidth = ctx.measureText(value).width;
+      }
+    }
+
+    const effectiveCollapsedWidth = quickBarExpanded
+      ? Math.min(quickBarCollapsedWidthRef.current, Math.max(100, el.clientWidth - 280))
+      : quickBarCollapsedWidthRef.current;
+
+    const nextExpanded = computeNextQuickBarExpanded({
+      currentlyExpanded: quickBarExpanded,
+      value,
+      scrollHeight: scrollH,
+      measuredTextWidth,
+      collapsedInnerWidth: effectiveCollapsedWidth,
+    });
+
+    if (nextExpanded !== quickBarExpanded) {
+      setQuickBarExpanded(nextExpanded);
+      return;
+    }
+
+    const minH = nextExpanded ? 36 : 28;
+    el.style.height = `${Math.min(180, Math.max(minH, scrollH))}px`;
+  }, [value, isQuickBar, quickBarExpanded]);
   const [caretPos, setCaretPos] = useState(0);
   const [projectFiles, setProjectFiles] = useState<FileEntry[]>([]);
   const [mentionContext, setMentionContext] = useState<ProviderMentionContext | null>(null);
@@ -610,7 +656,7 @@ export function Composer({
       {followUpQueueSlot}
 
       <div
-        className={`composer-box${isQuickBar ? " is-quick-bar" : ""}${isQuickPanel ? " is-quick-panel" : ""}${!acceptDocumentDrop && dragActive ? " drag-active" : ""}`}
+        className={`composer-box${isQuickBar ? " is-quick-bar" : ""}${isQuickBar && quickBarExpanded ? " is-expanded" : ""}${isQuickPanel ? " is-quick-panel" : ""}${!acceptDocumentDrop && dragActive ? " drag-active" : ""}`}
         onDragOver={(e) => {
           if (acceptDocumentDrop) return;
           if (!isOsPathDropTransfer(e.dataTransfer)) return;
@@ -652,20 +698,22 @@ export function Composer({
         <SpeechInlineOverlays speech={speech} onOpenSettings={onOpenSpeechSettings} />
 
         {isQuickBar ? (
-          <div className="vl-quick-bar-row">
-            <ComposerAddMenu
-              open={addOpen}
-              onOpenChange={setAddOpen}
-              onBeforeOpen={() => {
-                setRefMenuOpen(false);
-                setPopoverDismissed(true);
-              }}
-              disabled={!projectRoot || isStreaming}
-              buttonClassName="composer-tool-btn is-primary-add"
-              iconSize={15}
-              onPickLocalFiles={() => void handlePickLocalFiles()}
-              onTriggerShortcut={triggerShortcutPrefix}
-            />
+          <div className={`vl-quick-bar-row${quickBarExpanded ? " is-expanded" : ""}`}>
+            <div className="vl-quick-bar-add">
+              <ComposerAddMenu
+                open={addOpen}
+                onOpenChange={setAddOpen}
+                onBeforeOpen={() => {
+                  setRefMenuOpen(false);
+                  setPopoverDismissed(true);
+                }}
+                disabled={!projectRoot || isStreaming}
+                buttonClassName="composer-tool-btn is-primary-add"
+                iconSize={15}
+                onPickLocalFiles={() => void handlePickLocalFiles()}
+                onTriggerShortcut={triggerShortcutPrefix}
+              />
+            </div>
 
             <textarea
               ref={textareaRef}
