@@ -84,7 +84,7 @@ export interface ProjectComposerCache {
 export const NAV_LABEL: Record<AppNavTab, string> = {
   chat: "对话",
   todo: "待办",
-  space: "项目空间",
+  space: "空间",
   loom: "脉络",
   schedules: "定时任务",
   plugins: "插件",

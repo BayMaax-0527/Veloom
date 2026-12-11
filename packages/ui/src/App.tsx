@@ -224,24 +224,27 @@ export function App() {
         quickChatReturnTab={nav.quickChatReturnOrigin?.tab ?? null}
         spaceCategory={nav.spaceCategory}
         spaceLocation={nav.spaceLocation}
-        scheduleView={scheduleView}
         pluginsNavView={nav.pluginsNavView}
-        providers={providers}
         installedPluginEntries={ext.installedPluginEntries}
         marketplaceCatalog={ext.marketplace.catalog}
         loomSubView={loom.loomSubView}
-        loomDocRoleFilter={loom.loomDocRoleFilter}
         loom2Snapshot={loom.loom2Snapshot}
         loomSelectedDocId={loom.loomSelectedDocId}
-        todoCategory={loom.todoCategory}
         todoSelectedTitle={loom.selectedTodoAction?.title ?? null}
         todoCreating={todoCreating}
         pendingTodoCount={loom.pendingTodoCount}
         onOpenTodo={() => nav.setNavTab("todo")}
         onReturnTodoList={async () => {
           if (!(await nav.saveTodoBeforeLeaving())) return;
+          nav.recordVisit();
           loom.setSelectedTodoActionId(null);
           setTodoCreating(false);
+        }}
+        onReturnLoomHome={() => {
+          nav.recordVisit();
+          loom.setLoomSelectedDocId(null);
+          loom.setLoomHighlightedAnchorId(null);
+          loom.setLoomSubView(loom.loomDocReturnTarget === "graph" ? "graph" : "docs");
         }}
         onToggleSidebar={() => nav.setSidebarCollapsed((v) => !v)}
         onNewSession={() => void actions.handleNewSession()}

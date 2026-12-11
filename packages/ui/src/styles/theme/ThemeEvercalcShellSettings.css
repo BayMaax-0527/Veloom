@@ -12,6 +12,8 @@
 .vl-window-breadcrumbs {
   min-width: 0;
   overflow: hidden;
+  padding: 2px 5px;
+  margin: -2px -5px;
   color: var(--vl-ink);
   font-size: 13px;
   line-height: 20px;
@@ -35,6 +37,10 @@
   color: var(--vl-ink-2);
 }
 
+.vl-window-breadcrumbs li:not(:only-child):first-child {
+  flex-shrink: 0;
+}
+
 .vl-window-breadcrumbs .vl-bc-sep {
   color: var(--vl-caption);
   flex-shrink: 0;
@@ -43,11 +49,11 @@
 .vl-window-breadcrumbs .vl-bc-link {
   border: 0;
   background: transparent;
-  padding: 2px 4px;
-  margin: -2px -4px;
+  padding: 2px 5px;
+  margin: -2px -5px;
   border-radius: 6px;
   font: inherit;
-  color: var(--vl-ink-2);
+  color: var(--vl-muted);
   cursor: pointer;
   -webkit-app-region: no-drag;
   transition: background-color 120ms ease, color 120ms ease;
