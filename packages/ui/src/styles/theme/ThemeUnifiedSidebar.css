@@ -263,6 +263,7 @@
 
 /* ── Bottom Pinned Footer Bar ── */
 .vl-sidebar-footer {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -270,8 +271,19 @@
   height: 46px;
   margin: 0 -10px;
   padding: 0 10px;
-  border-top: var(--vl-border-width) solid var(--vl-border);
   flex-shrink: 0;
+}
+
+/* Soft upward fade above borderless sidebar footer so long scrolled lists dissolve cleanly */
+.vl-sidebar-footer::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 14px;
+  background: linear-gradient(180deg, transparent 0%, var(--vl-side) 100%);
+  pointer-events: none;
 }
 
 .vl-sidebar-footer-main {

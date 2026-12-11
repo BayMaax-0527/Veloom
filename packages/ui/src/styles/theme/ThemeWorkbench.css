@@ -21,17 +21,6 @@
   border-radius: 0;
 }
 
-.vl-workbench::before {
-  content: "";
-  grid-column: 1 / -1;
-  grid-row: 1;
-  align-self: end;
-  height: var(--vl-border-width);
-  background: var(--vl-border);
-  pointer-events: none;
-  z-index: 32;
-}
-
 /* Draggable dividers */
 .vl-sidebar-divider {
   position: absolute;
@@ -183,6 +172,19 @@
   display: flex;
   flex-direction: column;
   container-type: inline-size;
+}
+
+/* Soft top scroll fade below borderless titlebar when transcript has messages */
+.chat-transcript-frame:has(.msg-row)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 14px;
+  background: linear-gradient(180deg, var(--vl-bg) 0%, transparent 100%);
+  pointer-events: none;
+  z-index: 2;
 }
 
 .chat-scroll {
