@@ -62,10 +62,18 @@ function extract(content: string, block: number) {
 
 function summarize({ facts, decisions, topic }: Context) {
   const refs = facts.map(f => f.n);
-  const first = facts[0];
-  const links = facts.slice(1).map(f => ({
-    left: first.n, right: f.n, relation: "detail", why: "同一事项的另一项依据",
-  }));
+  const counts = facts.filter(f=>f.kind==="open" && /^\d+(?:\.\d+)?[\p{Script=Han}%]+$/u.test(f.value));
+  const [a,b] = counts;
+  const compared = counts.length===2 && a.doc!==b.doc && a.subject===b.subject &&
+    a.attribute.slice(-2)===b.attribute.slice(-2) && a.value!==b.value &&
+    a.value.replace(/^[\d.]+/,"")===b.value.replace(/^[\d.]+/,"");
+  // Compare the two pending measurements. Their quotations may also include
+  // a request about a different field, in any position in the input.
+  const links = compared ? [{left:a.n,right:b.n,relation:"conflict",
+    why:a.attribute+"为"+a.value+"，"+b.attribute+"为"+b.value+"，两项记录不一致。"}] :
+    facts.slice(1).map(f => ({
+      left: facts[0].n, right: f.n, relation: "detail", why: "同一事项的另一项依据",
+    }));
   const has = (text: string) => facts.some(f => f.quote.includes(text));
   let summary = "本期材料已归入" + topic + "。";
   const unknowns: string[] = [];
@@ -77,7 +85,6 @@ function summarize({ facts, decisions, topic }: Context) {
   if (has("40人") && has("60人")) {
     summary += "审批表40人，说明书60人。可以独立调整标题格式。";
     unknowns.push("试点人数尚未核准。");
-    for (const edge of links) if (facts[edge.right-1].value === "60人") edge.relation = "conflict";
   }
   if (has("董事会正式任命")) summary += "李总已接替张总。";
   else if (has("张总负责")) summary += "张总负责项目。";

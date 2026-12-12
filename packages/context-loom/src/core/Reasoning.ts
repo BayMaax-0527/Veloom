@@ -1,10 +1,15 @@
+import { preparation, writingForm, writingReady, writingRules } from "./Writing.js";
+import { headingSatisfied } from "./HeadingChange.js";
+import { awarenessPrompt, observedChanges } from "./Awareness.js";
 import { z } from "zod";
 import type { CoreChoice, CoreLink, CoreSelection, SourceCoverage } from "../../../shared/src/LoomCoreTypes.js";
 import { check, date, requireItem, unique, type StoredRevision } from "./Contracts.js";
-import { decisionsFor, lacksBasis, needsSentCheck, obligation, receiptFor, replied, replyRequest, requested, resolvedByAuthority, supportingRequest } from "./Obligations.js";
+import { decisionsFor, lacksBasis, needsSentCheck, obligation, pendingChoice, receiptFor, replied, replyRequest, requested,
+  repeatsRoutine, resolvedByAuthority, routineRequest, supportingRequest } from "./Obligations.js";
 import { type Matter, type Observation, prompt, responsible } from "./Evidence.js";
 
 import { checkMeasures, completeFormulas, quantity } from "./Calculations.js";
+import { conflictEvidence } from "./ConflictEvidence.js";
 import { checkAppointment, disposition, uncertain } from "./FactStatus.js";
 export { disposition } from "./FactStatus.js";
 
@@ -32,6 +37,7 @@ export interface Analysis {
 export interface Context {
   matter: Matter;
   me: CoreSelection;
+  memory?: import("./Memory.js").MemoryContext;
   decisions: string[];
   rulings: NonNullable<StoredRevision["decision"]>[];
   notes: string[];
@@ -247,6 +253,23 @@ function recompute(m: Matter, specs: z.infer<typeof analysisSchema>["calculation
   return unique(rows);
 }
 
+function checkedLinks(m:Matter,support:string[],input:CoreLink[]) {
+  const links = conflictEvidence(m.facts.map(f=>f.view),support,input);
+  const origins = new Map(m.facts.map(f=>[f.view.id,f.original.origin]));
+  if (new Set(origins.values()).size>1 && !links.some(l=>origins.has(l.left) && origins.has(l.right) &&
+      origins.get(l.left)!==origins.get(l.right))) return;
+  return links;
+}
+
+/** Stored work holds already-parsed links. An unusable prior comparison is
+ * a cache miss, never a permanent failure or a substitute for cross-source evidence. */
+export function checkedAnalysis(ctx:Context,prior:Analysis) {
+  if (!Array.isArray(prior.support) || !Array.isArray(prior.links) ||
+      prior.links.some(l=>!l || typeof l.why!=="string")) return;
+  const links = checkedLinks(ctx.matter,prior.support,prior.links);
+  if (links) return {...prior,links};
+}
+
 export function analyze(ctx: Context, json: unknown): Analysis {
   const m = ctx.matter;
   const output = analysisSchema.parse(json);
@@ -261,7 +284,7 @@ export function analyze(ctx: Context, json: unknown): Analysis {
   }
   const support = selected.map(f => f.view.id);
   const edges = new Set<string>();
-  const links = output.links.map(({ left, right, relation, why }) => {
+  const proposed = output.links.map(({ left, right, relation, why }) => {
     const a = fact(m, left), b = fact(m, right);
     grounded(why, all);
     checkCompletion(why, m.facts, proof);
@@ -273,26 +296,25 @@ export function analyze(ctx: Context, json: unknown): Analysis {
     edges.add([left, right, relation].join("/"));
     return { left: a.view.id, right: b.view.id, relation, why };
   });
-  if (new Set(m.facts.map(f => f.original.origin)).size > 1) {
-    check(output.links.some(l => fact(m, l.left).original.origin !== fact(m, l.right).original.origin),
-      "有多份材料，必须核对跨原件的关系");
-  }
+  const links = checkedLinks(m,support,proposed);
+  check(links,"有多份材料，必须核对跨原件的关系");
   const calculations = recompute(m, output.calculations, all, links);
   return { support, links, summary: output.summary, unknowns: output.unknowns, calculations };
 }
 
 const choice = z.strictObject({ text: short, impact: short });
 const judgmentSchema = z.strictObject({
+  insights: z.unknown().optional(),
   conclusion: short, refs, reasons: z.array(short).max(12),
   actions: z.array(z.strictObject({
-    kind: z.enum(["decision","draft","plan","todo","patch"]), title: short, why: short,
+    kind: z.enum(["decision","draft","document","plan","todo","patch"]), title: short, why: short,
     request: ref, refs, target: z.number().int().nonnegative(), due: z.string().max(80),
     priority: z.enum(["critical","high","normal","low"]), options: z.array(choice).max(8),
     cost: z.enum(["low","high"]), risk: z.string().max(320),
   })).max(64),
 });
 export type Candidate = z.infer<typeof judgmentSchema>["actions"][number];
-export interface Judgment { conclusion: string; reasons: string[]; candidates: Candidate[]; support: string[] }
+export interface Judgment { insights?: import("../../../shared/src/LoomCoreTypes.js").CoreInsight[]; conclusion: string; reasons: string[]; candidates: Candidate[]; support: string[] }
 
 const actionRules = [
   "S3 推演。先找已办或不必做的理由，再按轻重缓急判断本人本次真正要做什么。输出",
@@ -306,13 +328,26 @@ const actionRules = [
   "当一条邮件要求回复且其他资料要求作出同一决定时，优先用原邮件请求作为 request。若仅有对方问询，尚无可靠依据或本人决定，不得擅自确认或拟定具体答复。已批准的同一口径且有明确请求则直接准备待审回复。",
   "同一业务问题只保留一个行动。已有本人决定时不得再问。真实存在且确需本人决定的口径取舍才是 decision，给至少两个具体且互斥、含数字及口径的选项与影响。未决时不得同时给依赖该决定的草稿。选项只写本人可选的结论，保留每个分项的数量及口径。其他未采用的总数只在影响中作为对照。不能代加承诺。",
   "明确的简单邮件答复用 draft，target 填对应收件的事实编号。对方已收到本次答复时不再要求处理。不了解已发送情况则注明缺口，不催办。本人已拍板时直接预备答复。",
+  writingRules,
   "明确的局部文件格式修改用 patch，target 填工作区目标文件中的事实编号，其他待定部分不阻止这项独立修改。高审核成本用 plan，线下必须本人执行才用 todo。非 draft/patch 的 target 一律填 0。非 decision 的 options 一律 []。",
   "due 只原样抄写有依据的最晚期限，无则留空。priority 只能为 critical、high、normal、low，考虑错过代价、准备时间和快速审阅的价值。cost 是审核与返工成本 low 或 high。risk 单列可能泄密的位置、理由与披露范围。只有相关材料涉及敏感信息时才填写，无关的个人规则、内容分歧和业务风险不要填。面向本人使用自然语言，结论和原因不写 JSON 字段名、工具名、内部编号或假设的新数字与期限。顶层 refs 必须覆盖 conclusion 中每一个数值和日期，包括作为对照的旧值。",
 ].join("\n");
 
+function requestsForOwner(ctx: Context) {
+  const policy = ctx.memory?.routine;
+  const restrict = policy?.responsible === false || policy?.reminders === false;
+  const myRequests: number[] = [], backgroundRequests: number[] = [];
+  ctx.matter.facts.forEach((f, i) => {
+    if (!responsible(f, ctx.me)) return;
+    if (restrict && routineRequest(f)) backgroundRequests.push(i + 1);
+    else myRequests.push(i + 1);
+  });
+  return { myRequests, backgroundRequests };
+}
+
 export function judgeRequest(ctx: Context, analysis: Analysis) {
   const { matter, me } = ctx;
-  const myRequests = matter.facts.flatMap((f, i) => responsible(f, me) ? [i + 1] : []);
+  const { myRequests, backgroundRequests } = requestsForOwner(ctx);
   const answered = myRequests.filter(n => replied(matter, fact(matter,n)));
   const unchecked = myRequests.filter(n => needsSentCheck(ctx, fact(matter,n)));
   const decided = myRequests.filter(n => decisionsFor(ctx, fact(matter,n)).length);
@@ -324,15 +359,41 @@ export function judgeRequest(ctx: Context, analysis: Analysis) {
     "分工与其他人的职责不代表已经完成。不能声称本人赞同了新安排。注意 status 为待核、尚未生效的信息不能改写当前事实。",
     "scope 是在每一份原文或标题中核对到的明确归属。按原文陈述任命范围、时间及决定。不要把无关规则和姓名填进结论。refs 要列明结论中所有数字、日期、口径和依据对应的事实号。用自然语言，不写字段名或内部编号。事实更正引发的复算不需要本人再拍板。事后变化不抹去历史时点。",
   ].join("\n");
-  return prompt("S3", rules, { ...material(ctx), summary: analysis.summary, unknowns: analysis.unknowns,
+  const guidance = backgroundRequests.length ?
+    "backgroundRequests 是本人明确免除或不希望提醒的日常执行要求。只作背景，不建行动，不在结论或理由中催办。不能推定已完成、已转交或已更换负责人。保留独立的重大决定。" :
+    ctx.memory?.routine ? "本人已更新日常工作的要求。按本次原文和 myRequests 判断，不沿用被本人更改的旧要求。" : "";
+  const awareness = awarenessPrompt(ctx,myRequests.length > 0);
+  return prompt("S3", [rules,guidance,awareness].filter(Boolean).join("\n"), { ...material(ctx),
+    ...(awareness && me.role ? { role:me.role } : {}), summary: analysis.summary, unknowns: analysis.unknowns,
     calculations: analysis.calculations.length ? "核算在正文单独展示。判断与理由只写有原文依据的数字，不写运算结果。" : "",
     myRequests, answered, unchecked, decided, missing,
+    ...(backgroundRequests.length ? { backgroundRequests } : {}),
     rules: myRequests.length ? me.rules : undefined });
 }
 
+function blanketDismissal(text: string, name: string) {
+  return text.split(/[，,。；;！!\n]/).some(part => {
+    const clause = part.replace(/\s+/g,"").replace(/^(?:当前|目前|现阶段|暂时|暂)/,"");
+    return [name,"本人","我"].some(owner =>
+      ["无需","无须","不需要","没有需要","未见需要"].some(prefix => {
+        const start = prefix + owner;
+        return clause.startsWith(start) && /^(?:处理|跟进|决定|拍板|行动)(?:的事项|的事情)?$/.test(clause.slice(start.length));
+      }));
+  });
+}
+
 export function judge(ctx: Context, analysis: Analysis, raw: unknown): Judgment {
-  const value = judgmentSchema.parse(raw);
+  const output = judgmentSchema.parse(raw);
   const { matter: m } = ctx;
+  const { myRequests, backgroundRequests } = requestsForOwner(ctx);
+  const background = backgroundRequests.map(n => fact(m, n));
+  // A replay can ignore the prompt entirely. Drop the unwanted action before priority,
+  // previews and duplicate-decision checks. Never let its imperative survive as prose.
+  const value = backgroundRequests.length ? { ...output,
+    actions: output.actions.filter(a => !backgroundRequests.includes(a.request) &&
+      !repeatsRoutine(a.title, fact(m, a.request), background)),
+    conclusion: "日常请求按本人要求仅作背景。", reasons: [],
+  } : output;
   const selected = cited(m, value.refs);
   grounded(value.conclusion, supports(ctx, selected));
   const proof = replyEvidence(ctx);
@@ -342,11 +403,15 @@ export function judge(ctx: Context, analysis: Analysis, raw: unknown): Judgment 
     grounded(reason, supports(ctx, m.facts));
     checkCompletion(reason, m.facts, proof);
   }
+  const pending = !myRequests.length && !background.length ? pendingChoice(ctx,analysis) : undefined;
+  const restore = pending && blanketDismissal(value.conclusion,ctx.me.name);
   const candidates: Candidate[] = [];
-  for (const action of value.actions) {
-    const ask = fact(m, action.request);
-    const basis = cited(m, action.refs);
-    check(action.refs.includes(action.request) && responsible(ask, ctx.me), "请求者或责任人不明确，不能归给本人");
+  const formatted: Observation[] = [];
+  for (const candidate of value.actions) {
+    const ask = fact(m, candidate.request);
+    const basis = cited(m, candidate.refs);
+    check(candidate.refs.includes(candidate.request) && responsible(ask, ctx.me), "请求者或责任人不明确，不能归给本人");
+    const action = preparation(candidate,ask);
     const sources = supports(ctx, basis);
     grounded(action.title, sources);
     grounded(action.why, sources);
@@ -381,6 +446,10 @@ export function judge(ctx: Context, analysis: Analysis, raw: unknown): Judgment 
       reasons.push("已发送范围未核实，暂不催办");
       continue;
     }
+    if (action.kind==="document" && (!writingForm(ask) || !writingReady(analysis,basis,ctx.at))) {
+      reasons.push("文稿缺少明确写作要求或可核实的本期材料");
+      continue;
+    }
     if ((action.kind === "todo" || action.kind === "plan") && lacksBasis(ctx, ask)) {
       reasons.push("只有核实请求，缺少可比较的明细或明确口径");
       continue;
@@ -393,30 +462,46 @@ export function judge(ctx: Context, analysis: Analysis, raw: unknown): Judgment 
       if (!target.original.mail.message || !target.original.actor) { reasons.push("原邮件缺少可核实的回复位置"); continue; }
     } else if (action.kind === "patch") {
       const target = fact(m, action.target).original;
-      check(target.category === "workspace", "文件必须来自授权的工作区");
+      check(target.category === "workspace" && /\.(?:mdx?|txt|csv|tsv|rst)$/i.test(target.locator), "只能预览授权工作区内的纯文本修改");
       const filename = target.title.replace(/\.[a-z0-9]+$/i, "");
       const matches = unique(m.facts.filter(f => f.original.category === "workspace" &&
         f.original.title === target.title).map(f => f.original.id));
       check(filename && requested(ask).includes(filename) && matches.length === 1,
         "无法唯一核对请求中的目标文件");
       check(/格式|排版|标题|加粗|斜体|缩进|列表/.test(requested(ask)), "没有要求修改格式的明确依据");
+      if (headingSatisfied(target.text,requested(ask),target.title)) {
+        formatted.push(ask,fact(m,action.target));
+        continue;
+      }
     } else check(!action.target, "非回复或文件预览不能绑定交付目标");
     if (action.priority === "low") continue;
     candidates.push(action);
   }
   // Missing delivery evidence affects the wording too. No card plus an unsupported imperative is still a reminder.
-  const unchecked = m.facts.filter(f => responsible(f, ctx.me) && needsSentCheck(ctx, f));
+  const unchecked = myRequests.map(n => fact(m, n)).filter(f => needsSentCheck(ctx, f));
   if (unchecked.length || reasons.includes("已发送范围未核实，暂不催办")) {
     const support = unique([...selected, ...unchecked].map(f => f.view.id));
     const conclusion = "已发送邮件未核实，无法确认是否已回复。核实前暂停这项提醒。" +
       (candidates.length ? "另有可独立处理的事项，请查看下方建议。" : "");
     return { conclusion, reasons: ["其他已读材料已整理，可在正文和原件中核对"], candidates, support };
   }
-  const receipts = proof.matches;
+  const receipts = background.length ? myRequests.flatMap(n => {
+    const ask = fact(m,n), receipt = receiptFor(m,ask);
+    return receipt ? [ask,receipt] : [];
+  }) : proof.matches;
   // The user should be able to tell why a draft disappeared even if the model only mentioned
   // the reply in its internal reasons. Keep the evidence for both ends of that exact exchange.
-  const summary = receipts.length && !/已.{0,9}(?:回信|回邮|回复|答复|回应|回覆|作答)/.test(value.conclusion)
-    ? "已在原邮件线程核实本人的回复。" + value.conclusion : value.conclusion;
-  return { conclusion: summary, reasons: unique(reasons), candidates,
-    support: unique([...selected, ...receipts].map(f => f.view.id)) };
+  const formatStatus = "已核对原文件，指定标题的级别符合要求，无需重复修改。";
+  const independent = background.length ? candidates[0] : undefined;
+  const current = formatted.length && !candidates.length && formatted.length===2*value.actions.length ?
+    formatStatus : restore ? pending.note : independent?.title ?? value.conclusion;
+  if (formatted.length && candidates.length) reasons.push(formatStatus);
+  const summary = receipts.length && !/已.{0,9}(?:回信|回邮|回复|答复|回应|回覆|作答)/.test(current)
+    ? "已在原邮件线程核实本人的回复。" + current : current;
+  const insights = observedChanges(ctx,analysis,value.insights);
+  const proofForTitle = independent ? cited(m, independent.refs) : [];
+  const support = [...selected, ...receipts, ...formatted, ...proofForTitle].map(f => f.view.id);
+  if (restore) support.push(pending.ref);
+  return { ...(insights.length ? { insights } : {}), conclusion: summary, candidates, support: unique(support),
+    reasons: unique(pending ? reasons.filter(r => !blanketDismissal(r,ctx.me.name)) : reasons) };
 }

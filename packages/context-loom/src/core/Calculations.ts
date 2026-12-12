@@ -6,8 +6,9 @@ interface Formula { label: string; op: "sum" | "difference" | "percent"; left: n
 type Measure = { value: number; unit: string };
 
 const normalize = (s: string) => s.normalize("NFKC").replace(/(\d),(?=\d{3}(?!\d))/g, "$1").replace(/\s+/g, "");
+const magnitude = /(-?\d+(?:\.\d+)?)([万亿千]?(?:元|人|名|位|件|单|个|户|吨|%|小时|天|分|台|套|份|家|笔|万|亿))/g;
 const amounts = (s: string): Measure[] =>
-  [...normalize(s).matchAll(/(-?\d+(?:\.\d+)?)([万亿千]?(?:元|人|名|位|件|单|个|户|吨|%|小时|天|分|台|套|份|家|笔|万|亿))/g)]
+  [...normalize(s).matchAll(magnitude)]
     .map(m => ({ value: Number(m[1]), unit: m[2].replace(/[名位]$/, "人") }));
 
 function measurable(f: Observation) {
@@ -27,16 +28,46 @@ export function quantity(f: Observation): Measure {
 
 // Only strip markers of time or amendment. Distinct metrics with the same unit
 // or value must not become interchangeable (e.g. cost and revenue).
-function metric(f: Observation) {
-  const label = normalize(f.claim.attribute).toLowerCase();
+function metricName(label: string) {
   const key = label.replace(/^(?:原始|原有|原先|原|目前|当前|现有|现|最新|结算时|结算|(?:更正|修正|调整|变动|变化|变更|纠正)[前后])/, "")
     .replace(/(?:更正|修正|调整|变动|变化|变更|纠正)[前后]$/, "");
   return key.length >= 2 ? key : label;
 }
 
+const generic = /^(?:金额|数额|数值|数量|数目|原值|新值|现值|值)$/;
+
+// Some readers put the actual measure in the verbatim subject and use a
+// generic attribute such as “更正后金额”. Require a single named clause with
+// this value directly attached to its subject, or a simple old → new pair.
+// Never borrow a name from another clause or use a currency as the metric.
+function namedAmount(f: Observation) {
+  const subject = normalize(f.claim.subject).toLowerCase();
+  const name = metricName(subject);
+  if (name.length < 2 || generic.test(name) || /[\d,。;、!?]/.test(name)) return;
+  const clauses = normalize(f.claim.quote).toLowerCase().split(/[,。;!?]/).filter(s => s.startsWith(subject));
+  if (clauses.length !== 1) return;
+  const tail = clauses[0].slice(subject.length);
+  const values = [...tail.matchAll(magnitude)].map(m=>m[0]);
+  const value = normalize(f.claim.value);
+  if (values.filter(v=>v===value).length !== 1) return;
+  if (!/^(?:为|是|:|=)?#(?:(?:应|现|需)?(?:更正|修正|纠正|改|调整|变更)为#)?$/.test(tail.replace(magnitude,"#"))) return;
+  if (values.length === 2 && f.claim.kind === "correction" && values[1] !== value) return;
+  return name;
+}
+
+function metric(f: Observation) {
+  const label = metricName(normalize(f.claim.attribute).toLowerCase());
+  return generic.test(label) ? { name:namedAmount(f), fromSubject:true } : { name:label, fromSubject:false };
+}
+
 function compatible(a: Observation, b: Observation) {
   const x = metric(a), y = metric(b);
-  return x === y || x.length >= 2 && y.length >= 2 && (x.endsWith(y) || y.endsWith(x));
+  if (!x.name || !y.name) return false;
+  if (x.fromSubject || y.fromSubject) {
+    return x.name === y.name && [a,b].every(f=>namedAmount(f)===x.name);
+  }
+  return x.name === y.name || x.name.length >= 2 && y.name.length >= 2 &&
+    (x.name.endsWith(y.name) || y.name.endsWith(x.name));
 }
 
 // A request and its answer, or an open question and its resolution, express
@@ -72,8 +103,8 @@ function basis(rate: Observation) {
 }
 
 function sameBasis(amount: Observation, name: string) {
-  const key = metric(amount);
-  return key === name || (key.length >= 2 && name.endsWith(key));
+  const { name:key, fromSubject } = metric(amount);
+  return !!key && (key === name || (!fromSubject && key.length >= 2 && name.endsWith(key)));
 }
 
 /** Fill omitted arithmetic only when a verified transition supplies both operands.

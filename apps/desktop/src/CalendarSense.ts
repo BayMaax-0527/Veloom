@@ -49,7 +49,7 @@ function resolveIanaTimeZone(raw: string): string {
   return WINDOWS_TIMEZONE_MAP[cleaned.toLowerCase()] ?? cleaned;
 }
 
-function zonedIcsInstant(wallTime: string, timeZone: string): string | null {
+function zonedIcsInstant(wallTime: string, timeZone: string, strict = false): string | null {
   const wallMs = Date.parse(`${wallTime}Z`);
   if (!Number.isFinite(wallMs)) return null;
   let formatter: Intl.DateTimeFormat;
@@ -60,6 +60,7 @@ function zonedIcsInstant(wallTime: string, timeZone: string): string | null {
       hour: "2-digit", minute: "2-digit", second: "2-digit",
     });
   } catch {
+    if (strict) return null;
     // Unknown/custom VTIMEZONE identifiers fall back to local wall time rather than aborting the entire feed.
     const fallback = new Date(wallTime);
     return Number.isNaN(fallback.getTime()) ? null : fallback.toISOString();
@@ -236,6 +237,20 @@ function embeddedIcsInstant(wallTime: string, zone: EmbeddedTimezone): string | 
     offsetSec = change.nextSec;
   }
   return new Date(wallMs - offsetSec * 1000).toISOString();
+}
+
+/** Core reads cannot silently substitute local time for an unknown TZID. Build the embedded clock once. */
+export function calendarClock(unfolded: string) {
+  const zones = embeddedTimezones(unfolded);
+  return (wall: number, timeZone: string): number => {
+    if (timeZone === "UTC") return wall;
+    const value = new Date(wall).toISOString().slice(0,19);
+    if (!timeZone) return Date.parse(value);
+    const zone = zones.get(timeZone);
+    const instant = zone ? embeddedIcsInstant(value, zone) : zonedIcsInstant(value, timeZone, true);
+    if (!instant) throw new Error("日历时区无法确认");
+    return Date.parse(instant);
+  };
 }
 
 function parseIcsDate(raw: string, timeZone?: string, zones?: Map<string, EmbeddedTimezone>): string | null {

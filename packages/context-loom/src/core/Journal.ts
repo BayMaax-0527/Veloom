@@ -1,15 +1,22 @@
+import { mirrorSources, primaryEngine, readerEngine, verifiedModels } from "./ModelScope.js";
+import { pruneLookbacks, saveLookbacks, type LookbackRecord } from "./Lookback.js";
+import { recheckSchema } from "./MatterRecheck.js";
 import { randomUUID } from "node:crypto";
 import type { CoreCall, CoreProgress, CoreStage, SourceCoverage } from "../../../shared/src/LoomCoreTypes.js";
-import { type Authorization, type Binding, check, date, type Grant, hash, iso, key, originalKey, type ReadIndex, type ReadPage,
+import { type Authorization, type Binding, check, date, type Grant, hash, iso, key, originalKey, type ReadIndex, type ReadPage, type RunOptions,
   readableError, selectionSchema, type StoredOriginal, unique } from "./Contracts.js";
+import { clearedInput, forgetInTransaction, trimWatermarks, type ClearImpact } from "./Forget.js";
+import { discardPulse,pulseCursor,pulsePriorities,resetPulse,settlePulse } from "./Pulse.js";
+import { maintainMemory, pruneMemory } from "./Memory.js";
+import { readPlan, selectedForRun } from "./ReadPlan.js";
+import { ageWindow, windowStart, type StoredCoverage } from "./WindowAging.js";
 import { CoreDatabase } from "./Database.js";
 import { confirmedSources, dependsOnRenewal, releaseHistory, withholdHistory } from "./RevisionAccess.js";
 
 const SIZE = 2800;
 export const blockSize = SIZE;
-export const dayMs = 86400000;
-const storeWindow = 30 * dayMs;
-export const windowStart = (until: string) => iso(date(until) - storeWindow);
+export { dayMs, windowStart } from "./WindowAging.js";
+const leaseDuration = 15 * 60000;
 const bySource = (a: Binding, b: Binding) => a.source.localeCompare(b.source);
 
 function invalidate(db: CoreDatabase, origin: string, lost = false) {
@@ -21,6 +28,9 @@ function invalidate(db: CoreDatabase, origin: string, lost = false) {
 /** A page is signed for one binding and one time window by the host adapter, never by the model. */
 export class Journal {
   private lease?: Grant;
+  // Local model work has no S0 listing. Keep it out of the source ledger, coverage,
+  // event cursors and housekeeping. The pending human revision is already durable.
+  private local?: CoreProgress;
   private review?: {
     run: string;
     confirmed: ReadonlySet<string>;
@@ -37,17 +47,21 @@ export class Journal {
     });
   }
 
-  configure(input: Authorization, expected: number) {
+  configure(input: Authorization, expected: number, clear?:ClearImpact) {
     const selection = selectionSchema.parse(input.selection);
     const bindings = [...input.bindings].sort(bySource);
     check(unique(bindings.map(b => b.source)).length === bindings.length, "来源重复");
     return this.db.tx(() => {
       const old = this.db.auth;
       check(input.revision === expected && expected === old.revision, "授权范围已经变化，请重新打开设置");
-      const next = { selection, engine: input.engine, revision: expected, bindings };
-      if (hash(old) === hash(next)) return old;
+      const models = verifiedModels(input);
+      const next: Authorization = { selection, ...(models ? { models } : {}), engine: input.engine, revision: expected, bindings,
+        ...(input.automaticEngine ? { automaticEngine: input.automaticEngine } : {}) };
+      if (hash(old) === hash(next) && !clear) return old;
       const withdrawn = old.bindings.filter(item => !bindings.some(b => b.source === item.source &&
         b.fingerprint === item.fingerprint && b.domain === item.domain && b.account === item.account && b.category === item.category));
+      if (clear) forgetInTransaction(this.db,withdrawn,clear,this.now());
+      trimWatermarks(this.db,this.now(),withdrawn);
       withholdHistory(this.db,withdrawn);
       for (const item of withdrawn) {
         for (const row of this.db.sql.prepare(
@@ -60,25 +74,45 @@ export class Journal {
         this.db.run("DELETE FROM coverage WHERE id=?", item.source);
         this.db.run("DELETE FROM receipts WHERE source=?", item.source);
       }
+      const held = unique([...(old.selection.paused ?? []),...(selection.paused ?? [])])
+        .filter(s => !!old.selection.paused?.includes(s) !== !!selection.paused?.includes(s));
+      // Re-enable suggestions only after a fresh check. The last verified body and history stay available.
+      if (held.length) {
+        this.suspendHeads(held);
+        this.db.run("UPDATE matters SET state='pending',basis='' WHERE state='current' AND id IN (" +
+          "SELECT matter FROM dependencies d JOIN originals o ON d.origin=o.id WHERE o.source IN (SELECT value FROM json_each(?)))",
+          JSON.stringify(held));
+        for (const id of held) if (!selection.paused?.includes(id)) this.db.run("DELETE FROM coverage WHERE id=?",id);
+      }
       if (old.selection.name !== selection.name || old.selection.role !== selection.role ||
-          old.selection.rules !== selection.rules || old.engine !== next.engine) {
+          old.selection.rules !== selection.rules || primaryEngine(old) !== primaryEngine(next)) {
         this.db.run("UPDATE matters SET state='pending' WHERE state='current'");
         this.db.run("DELETE FROM work");
       }
-      if (old.engine && old.engine !== next.engine) {
-        // A different model cannot silently inherit the earlier model's extraction results.
-        this.db.run("UPDATE blocks SET result=NULL,attempted=0");
+      const reassigned = old.bindings.filter(b => !b.localOnly &&
+        readerEngine(old,b.source) !== readerEngine(next,b.source)).map(b=>b.source);
+      if (reassigned.length) {
+        const ids = JSON.stringify(reassigned);
+        this.db.run("UPDATE blocks SET result=NULL,attempted=0 WHERE parent IN " +
+          "(SELECT id FROM originals WHERE source IN (SELECT value FROM json_each(?)))",ids);
+        this.db.run("UPDATE matters SET state='pending',basis='' WHERE state='current' AND id IN (" +
+          "SELECT matter FROM dependencies d JOIN originals o ON o.id=d.origin WHERE o.source IN (SELECT value FROM json_each(?)))",ids);
+        // Per-matter cache keys include every contributing reader. Retire the old retry positions too.
+        this.db.run("DELETE FROM work WHERE subject IN (SELECT id FROM matters WHERE state='pending' AND basis='')");
       }
       this.cancelInside("设置已变更，旧任务停止");
       this.db.trim(this.db.meta<number>("generation"), Number.MIN_SAFE_INTEGER);
       this.db.set("auth", { ...next, revision: expected + 1 });
+      pruneMemory(this.db);
+      pruneLookbacks(this.db,this.now());
+      resetPulse(this.db,this.now(),old);
       return this.db.auth;
     });
   }
 
   index(grant: Grant, source: string): ReadIndex {
     this.assert(grant, "S0");
-    check(this.db.auth.bindings.some(b => b.source === source), "未授权来源");
+    check(selectedForRun(grant,source) && this.db.auth.bindings.some(b => b.source === source), "未授权来源");
     return this.db.sql.prepare(
       "SELECT id,object,version,json_extract(data,'$.stamp') stamp FROM originals WHERE active=1 AND source=? AND occurred>=?"
     ).all(source, date(windowStart(grant.asOf))).map(row => ({
@@ -87,34 +121,52 @@ export class Journal {
     }));
   }
 
-  latest() { return this.db.get<CoreProgress>("SELECT data FROM runs ORDER BY generation DESC LIMIT 1"); }
+  lastRead() { return this.db.get<CoreProgress>("SELECT data FROM runs ORDER BY generation DESC LIMIT 1"); }
+  latest() { return this.local ? structuredClone(this.local) : this.lastRead(); }
 
   // Older diagnostics can contain revoked file names or topics. Never project them onto a new scope.
   visibleProgress() {
     const last = this.latest();
-    if (last?.scopeRevision === this.db.auth.revision) return last;
-    // A user who withdrew access during a run still needs confirmation that it stopped.
-    if (last?.status === "cancelled") return { ...last, issues: ["设置已变更，旧任务停止"], calls: [] };
-    return undefined;
+    if (last && (last.scopeRevision === this.db.auth.revision || last.status === "cancelled")) {
+      return this.forScope(last);
+    }
   }
 
-  start(model: string, revision: number, asOf = iso(this.now())): Grant {
+  private forScope(run: CoreProgress): CoreProgress {
+    if (run.scopeRevision === this.db.auth.revision) return run;
+    // A cancellation can be returned by a different channel than the overview.
+    return { ...run, status: "cancelled", sources: [], issues: ["设置已变更，旧任务停止"], calls: [] };
+  }
+
+  start(model: string, revision: number, asOf = iso(this.now()), options: RunOptions = {}): Grant {
     const grant = this.db.tx(() => {
       const current = this.latest();
       check(!current || current.status !== "running", "脉络正在更新");
       check(!current || date(asOf) >= date(current.startedAt), "回放须从早到晚，逆序请使用独立空库");
       check(model.trim() && revision === this.db.auth.revision && this.db.auth.bindings.length, "请核对来源与模型设置");
       const runId = randomUUID();
+      if (options.recheck) {
+        const item = recheckSchema.parse(options.recheck);
+        check(options.trigger==="retry" && item.scope===revision && !options.focus?.length &&
+          asOf===iso(date(asOf)) && date(asOf)<=this.now(), "核对请求或授权已变化");
+        return { ...structuredClone(options),focus:[],runId,generation:this.db.meta<number>("generation"),
+          revision,asOf,model,expires:this.now()+leaseDuration };
+      }
       const generation = this.db.meta<number>("generation") + 1;
       this.db.set("generation", generation);
-      const data: CoreProgress = { runId, scopeRevision: revision, stage: "S0", status: "running", startedAt: asOf, issues: [], calls: [] };
+      const { plan, focus, priority } = readPlan(this.db.auth, model, asOf, options, pulsePriorities(this.db,date(asOf)));
+      const data: CoreProgress = { sources: plan, trigger: options.trigger ?? "manual", runId, scopeRevision: revision, stage: "S0", status: "running", startedAt: asOf, issues: [], calls: [] };
       this.db.run("INSERT INTO runs VALUES(?,?,?)", runId, generation, JSON.stringify(data));
       this.db.run("DELETE FROM runs WHERE generation<?", generation - 99);
       // Keep only recent page proofs. The original index, not an old receipt, is the restart cursor.
       this.db.run("DELETE FROM receipts WHERE json_extract(data,'$.run') NOT IN (SELECT id FROM runs WHERE generation>=?)", generation - 9);
-      this.db.run("DELETE FROM coverage");
-      return { runId, generation, revision, asOf, model, expires: this.now() + 15 * 60000 };
+      if (!focus) this.db.run("DELETE FROM coverage");
+      else this.db.run("DELETE FROM coverage WHERE id IN (SELECT value FROM json_each(?))", JSON.stringify(focus));
+      ageWindow(this.db, generation, asOf);
+      return { ...structuredClone(options), pulseCursor:pulseCursor(this.db), priority, focus, runId, generation, revision, asOf, model, expires: this.now() + leaseDuration };
     });
+    if (grant.recheck) this.local = { trigger:"retry", sources:[], runId:grant.runId, scopeRevision:revision,
+      stage:"S2",status:"running",startedAt:asOf,issues:[],calls:[] };
     this.lease = Object.freeze(grant);
     this.review = undefined;
     return grant;
@@ -122,16 +174,32 @@ export class Journal {
 
   assert(grant: Grant, stage?: CoreStage) {
     const run = this.latest();
+    const now = this.now();
     check(this.lease && hash(this.lease) === hash(grant) && run?.runId === grant.runId && run.status === "running" && this.db.meta<number>("generation") === grant.generation
-      && this.db.auth.revision === grant.revision && run.startedAt === grant.asOf && this.now() <= grant.expires,
+      && this.db.auth.revision === grant.revision && run.startedAt === grant.asOf &&
+      now >= grant.expires - leaseDuration && now <= grant.expires,
       "任务已取消、授权过期或运行版本失效");
     check(!stage || run.stage === stage, "阶段已变更");
     return run;
   }
 
   private save(run: CoreProgress) {
+    if (this.local?.runId===run.runId) { this.local=structuredClone(run); return run; }
     this.db.run("UPDATE runs SET data=? WHERE id=?", JSON.stringify(run), run.runId);
     return run;
+  }
+
+  sourceProgress(grant: Grant, source: string, state: "running" | "complete" | "partial" | "failed", pages = 0) {
+    return this.db.tx(() => {
+      const run = this.assert(grant, "S0");
+      const part = run.sources?.find(p => p.source === source);
+      check(part && selectedForRun(grant, source), "读取分片未授权");
+      part.startedAt ??= iso(this.now());
+      if (state !== "running") part.finishedAt = iso(this.now());
+      part.status = state;
+      part.pages = pages;
+      return this.save(run);
+    });
   }
 
   advance(grant: Grant, stage: CoreStage) {
@@ -141,7 +209,9 @@ export class Journal {
       if (stage === "S1") {
         // Any source omitted from this listing is unverified. Keep its stored history, never an active suggestion.
         this.db.run("UPDATE matters SET state='pending' WHERE state='current' AND id IN (" +
-          "SELECT matter FROM dependencies JOIN originals o ON o.id=origin WHERE o.seen!=? OR o.active=0)", grant.generation);
+          "SELECT matter FROM dependencies JOIN originals o ON o.id=origin WHERE (o.seen!=? OR o.active=0) " +
+          "AND (? IS NULL OR o.source IN (SELECT value FROM json_each(?))))",
+          grant.generation, grant.focus ? 1 : null, JSON.stringify(grant.focus ?? []));
       }
       if (stage === "S2") {
         this.review = { run: grant.runId, confirmed: confirmedSources(this.db,grant), pending: [] };
@@ -156,14 +226,30 @@ export class Journal {
     return this.review.confirmed;
   }
 
+  // A mixed document can still carry a paused source's handwritten paragraph after the
+  // current evidence changed. Keep it available locally but outside active references.
+  private suspendHeads(sources:string[], matter?:string) {
+    if (!sources.length) return;
+    this.db.run("UPDATE matters SET state='pending',basis='' WHERE state='current' AND (? IS NULL OR id=?) " +
+      "AND EXISTS(SELECT 1 FROM revisions v,json_each(v.data,'$.sources') s " +
+      "WHERE v.matter=matters.id AND v.revision=matters.revision AND s.value IN (SELECT value FROM json_each(?)))",
+      matter ?? null,matter ?? null,JSON.stringify(sources));
+  }
+
   /** Cache only the publication closure, never an open transaction. Unrelated matters keep
    * their independent checkpoints. A cancelled or interrupted run loses these closures. */
   publish(grant: Grant, matter: string, restoring: boolean, write: () => unknown) {
     this.assert(grant,"S4");
+    if (grant.recheck) check(grant.recheck.id===matter && !restoring,"核对的事项已变化，请重新更新");
+    const publish = () => {
+      const value = write();
+      this.suspendHeads(this.db.auth.selection.paused ?? [],matter);
+      return value;
+    };
     if (restoring || dependsOnRenewal(this.db,matter,this.verifiedSources())) {
       check(this.review?.run === grant.runId,"本轮来源复核已过期");
-      this.review.pending.push({ matter, write });
-    } else this.db.tx(write);
+      this.review.pending.push({ matter,write:publish });
+    } else this.db.tx(publish);
   }
 
   private commitReviewed(grant: Grant, issues: string[]) {
@@ -195,7 +281,21 @@ export class Journal {
     });
   }
 
-  finish(grant: Grant, issues: string[], failed = false) {
+  finish(grant: Grant, issues: string[], failed = false, reviews: LookbackRecord[] = [], readIssues = 0) {
+    if (grant.recheck) {
+      const r=this.local;
+      check(r?.runId===grant.runId,"过时结果不能更新新任务");
+      if (r.status==="running") {
+        const expired=this.now()>grant.expires;
+        if (!expired && !failed) this.assert(grant,"S4");
+        r.status=failed || expired ? "failed" : issues.length ? "partial" : "completed";
+        r.finishedAt=iso(this.now());
+        r.issues=unique(expired ? [...issues,"核对已超时"] : issues).slice(0,10);
+      }
+      this.local=undefined;
+      this.lease=undefined;
+      return this.forScope(r);
+    }
     const result = this.db.tx(() => {
       const r = this.latest();
       check(r?.runId === grant.runId, "过时结果不能更新新任务");
@@ -207,44 +307,75 @@ export class Journal {
         // A lost source has no read capability or coverage row. Never label it as a complete read.
         if (selection.projectIds.length > bindings.filter(b => b.category === "workspace").length ||
             selection.mailIds.length > bindings.filter(b => b.category === "mail").length ||
+            (selection.calendarIds?.length ?? 0) > bindings.filter(b => b.category === "calendar").length ||
+            (selection.connectors?.length ?? 0) > bindings.filter(b => b.category === "cli" || b.category === "mcp").length ||
+            (selection.chatIds?.length ?? 0) > bindings.filter(b => b.category === "chat").length ||
             (selection.captures && !bindings.some(b => b.category === "capture"))) {
           issues = [...issues, "部分来源未读取，请重新核对范围。其他已授权来源已单独处理"];
         }
-        if (!issues.length && this.coverage().some(c => c.status !== "complete" || c.processed !== c.blocks)) {
+        if (!issues.length && this.coverage().some(c => selectedForRun(grant, c.source) && (c.status !== "complete" || c.processed !== c.blocks))) {
           issues = ["存在未签收或未归纳的材料，更新时继续"];
         }
         issues = this.commitReviewed(grant,issues);
+        maintainMemory(this,grant);
+        saveLookbacks(this,grant,reviews);
+        trimWatermarks(this.db,date(grant.asOf));
         this.db.trim(grant.generation, date(windowStart(grant.asOf)));
       }
       r.status = failed || expired ? "failed" : issues.length ? "partial" : "completed";
       r.finishedAt = iso(this.now());
+      for (const part of r.sources ?? []) if (part.status === "queued" || part.status === "running") {
+        part.status = "failed";
+        part.finishedAt = r.finishedAt;
+      }
       r.issues = unique(expired ? [...issues, "达到本轮时间上限"] : issues).slice(0, 100);
+      // A failed source may share this batch with an independent, fully processed source.
+      // Any problem after S0 (including delayed publication) preserves the retry queue.
+      const independent = r.status==="partial" && readIssues>0 && issues.length===readIssues ?
+        this.verifiedSources() : undefined;
+      settlePulse(this.db,grant,r,this.now(),independent);
       return this.save(r);
     });
     if (this.review?.run === grant.runId) this.review = undefined;
-    return result;
+    return this.forScope(result);
   }
 
-  cancel() { return this.db.tx(() => this.cancelInside("已取消，保留已提交的结果")); }
+  cancel(explicit = true) {
+    return this.db.tx(() => {
+      if (explicit && this.lease && !this.local && this.latest()?.status === "running") discardPulse(this.db,this.lease,this.now());
+      this.cancelInside("已取消，保留已提交的结果");
+    });
+  }
 
   private cancelInside(reason: string) {
     const r = this.latest();
     if (r?.status === "running") {
       this.review = undefined;
-      this.db.set("generation", this.db.meta<number>("generation") + 1);
+      if (!this.local) this.db.set("generation", this.db.meta<number>("generation") + 1);
+      for (const part of r.sources ?? []) if (part.status === "queued" || part.status === "running") {
+        part.status = "cancelled";
+        part.finishedAt = iso(this.now());
+      }
       this.save({ ...r, status: "cancelled", issues: [reason], finishedAt: iso(this.now()) });
     }
   }
 
   coverage(): SourceCoverage[] {
     const generation = this.db.sql.prepare("SELECT max(generation) last FROM runs").get()?.last ?? 0;
-    return this.db.auth.bindings.map(b => {
-      const item = this.db.get<SourceCoverage>("SELECT data FROM coverage WHERE id=?", b.source);
+    const auth = this.db.auth;
+    const parts = this.lastRead()?.sources;
+    return auth.bindings.map(b => {
+      const item = this.db.get<StoredCoverage>("SELECT data FROM coverage WHERE id=?", b.source);
+      if (item) delete item.aged;
+      const paused = auth.selection.paused?.includes(b.source);
+      const retained = paused || parts && !parts.some(p => p.source === b.source);
       const result = this.db.sql.prepare(`SELECT count(*) AS n, count(b.result) AS done
-        FROM blocks b JOIN originals o ON b.parent=o.id WHERE o.source=? AND o.active=1 AND o.seen=?`).get(b.source, generation)!;
+        FROM blocks b JOIN originals o ON b.parent=o.id WHERE o.source=? AND o.active=1 AND (? OR o.seen=?)`).get(b.source, retained ? 1 : 0, generation)!;
       return {
         ...(item ?? { source: b.source, category: b.category, label: b.label, status: "pending" as const,
           received: 0, from: "", until: "", gaps: [] }),
+        ...(retained ? { retained: true } : {}),
+        ...(paused ? { status: "disabled" as const, paused: true } : {}),
         blocks: Number(result.n), processed: Number(result.done),
       };
     });
@@ -269,17 +400,22 @@ export class Journal {
 
   receive(grant: Grant, page: ReadPage, seen: Set<string>, cursor: string) {
     const binding = this.db.auth.bindings.find(b => b.source === page.source);
-    check(binding && binding.fingerprint === page.fingerprint, "读取来源或账号未授权");
+    check(binding && selectedForRun(grant, page.source) && binding.fingerprint === page.fingerprint, "读取来源或账号未授权");
     check(page.cursor === cursor && (!page.next || page.next !== cursor), "读取分页没有前进");
     check(page.until === grant.asOf && date(page.from) === date(windowStart(grant.asOf))
       && date(page.from) <= date(page.until), "读取时间窗不匹配");
     check(!page.complete || (!page.next && !page.gaps.length), "有缺口的来源不能标为已读完");
     check(page.complete || page.gaps.length || page.next, "缺少读取完成凭证");
     const rows: StoredOriginal[] = [];
+    const cleared = clearedInput(this.db,binding);
     for (const item of page.items) {
       check(item.object && item.origin && item.version && item.locator && item.text.trim(), "缺少原件或定位");
       check(date(item.when) <= date(grant.asOf) && date(item.when) >= date(page.from), "原件超出本次读取时点");
+      if (cleared(item)) continue;
       check(item.text.length <= 256000 && (!item.mail || ["mail", "sent"].includes(binding.category)), "原件超出授权范围");
+      check(!item.calendar || binding.category === "calendar" && date(item.calendar.end) >= date(item.calendar.start),
+        "日历实例时间或来源无效");
+      check(!binding.localOnly || (binding.category === "calendar" && !!item.calendar), "私密日历缺少时段");
       const id = key(binding.source, binding.fingerprint, item.object, item.version);
       rows.push({ ...item, id, source: binding.source, collected: grant.asOf, account: binding.account,
         domain: binding.domain, category: binding.category });
@@ -321,9 +457,10 @@ export class Journal {
         const identity = originalKey(row);
         this.db.run(`INSERT INTO originals VALUES(?,?,?,?,1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET active=1,seen=excluded.seen`,
           row.id, row.source, row.object, row.version, grant.generation, date(row.when), identity, JSON.stringify(row));
-        if (!old) {
-          const previous = this.db.sql.prepare("SELECT id FROM originals WHERE identity=? AND active=1 AND id!=? ORDER BY rowid LIMIT 1")
-            .get(identity, row.id);
+        if (!old && !binding.localOnly) {
+          const previous = this.db.sql.prepare("SELECT id FROM originals WHERE identity=? AND active=1 AND id!=? " +
+            "AND source IN (SELECT value FROM json_each(?)) ORDER BY rowid LIMIT 1")
+            .get(identity, row.id, JSON.stringify(mirrorSources(this.db.auth,row.source)));
           for (let offset = 0; offset < row.text.length; offset += SIZE) {
             // Reuse only the current engine's verified result for an exact, host-identified representation.
             const mirrored = previous && this.db.sql.prepare("SELECT result FROM blocks WHERE parent=? AND offset=?").get(previous.id, offset);

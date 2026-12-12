@@ -1,13 +1,20 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Folder, Inbox, Mail, X } from "lucide-react";
+import { X } from "lucide-react";
 import { GLOBAL_LOOM_ID } from "../../../shared/src/LoomTypes.js";
-import type { CoreSelection, CoreState } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreSelection, CoreState, SourceOption } from "../../../shared/src/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
 import { QuickInboxHistoryCard } from "./QuickInboxHistoryCard.js";
+import { CoreSettingsAutomation, CoreSettingsManage } from "./CoreSettingsManage.js";
+import { CoreSettingsSources } from "./CoreSettingsSources.js";
+import { sameScope, settingsForSave } from "./CoreSettingsScope.js";
+import { pushFloatingToast } from "./FloatingToast.js";
+import { CoreSettingsSection } from "./CoreSettingsSection.js";
+import "./CoreSettings.css";
 
-type Section = "sources" | "records";
+type Section = "sources" | "records" | "manage" | "updates";
+const sections: [Section,string][] = [["sources","身份与范围"],["manage","来源管理"],["updates","更新与提醒"],["records","收集记录"]];
 interface Props {
   state: CoreState;
   section: Section;
@@ -17,24 +24,26 @@ interface Props {
   close(): void;
 }
 
-function select(items: string[], id: string, included: boolean) {
-  return included ? [...new Set([...items, id])] : items.filter(x => x !== id);
-}
-
 export function LoomConfigModal({ state, section, date, refreshSignal, onSaved, close }: Props) {
   const [options] = useState(state.options);
-  const [form, setForm] = useState(options.selection);
+  const [initial] = useState(() => ({ ...options.selection,
+    paused: options.selection.paused ?? options.sources?.filter(s => s.paused).map(s => s.source) }));
+  const [form, setForm] = useState<CoreSelection>(initial);
   const [tab, setTab] = useState(section);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const committing = useRef(false);
   const patch = (value: Partial<CoreSelection>) => setForm(old => ({ ...old, ...value }));
-  const projects = options.projects;
-  const mail = options.mail;
-  const selected = form.projectIds.filter(id => projects.some(item => item.id === id));
-  const accounts = form.mailIds.filter(id => mail.some(item => item.id === id && !item.unavailable));
-  const lost = selected.length !== form.projectIds.length || accounts.length !== form.mailIds.length;
+  const scope = { form,options,patch };
+  const { next,lost } = settingsForSave(form,options);
+  const dirty = !sameScope(initial,form);
+  const stale = options.revision !== state.options.revision;
+  const modelLabel = (provider?: string,model?: string) =>
+    [options.engines?.find(e => e.id === provider)?.label,model].filter(Boolean).join(" · ");
 
-  async function save() {
+  async function commit(item?: SourceOption) {
+    if (committing.current || stale || (item && dirty)) return;
+    committing.current = true;
     setSaving(true);
     setError("");
     try {
@@ -42,77 +51,74 @@ export function LoomConfigModal({ state, section, date, refreshSignal, onSaved, 
         setError("有编辑尚未保存。请先核对脉络或对话右栏中的输入。");
         return;
       }
-      await window.veloom.loom2.core.configure({
-        ...form, projectIds: selected, mailIds: accounts,
-        personalProjectIds: form.personalProjectIds?.filter(id => selected.includes(id)),
-      }, options.revision);
-      await onSaved();
+      if (item) {
+        const result = await window.veloom.loom2.core.clearSource(item.source,options.revision);
+        if (!result.cleared) return;
+        pushFloatingToast("已清除该来源的脉络数据。",{ tone:"success" });
+      } else {
+        await window.veloom.loom2.core.configure(next,options.revision);
+      }
+      try { await onSaved(); }
+      catch { pushFloatingToast("更改已生效，请重新打开脉络查看最新状态。",{ tone:"error" }); }
       close();
-    } catch (e) { setError(formatIpcError(e, "未能保存，请核对来源")); }
-    finally { setSaving(false); }
+    } catch (e) { setError(formatIpcError(e,item ? "未能清除，请核对来源" : "未能保存，请核对来源")); }
+    finally { committing.current = false; setSaving(false); }
   }
 
   return <Dialog.Root open onOpenChange={open => { if (!open && !saving) close(); }}>
     <Dialog.Portal>
-      <Dialog.Overlay className="lc-shade" />
-      <Dialog.Content className="lc lc-modal" aria-describedby={undefined}>
-        <div className="lc-bar">
-          <Dialog.Title>脉络设置</Dialog.Title>
-          <Dialog.Close asChild><button className="lc-icon" aria-label="关闭设置"><X size={17}/></button></Dialog.Close>
+      <Dialog.Overlay className="vl-settings-mask" />
+      <Dialog.Content className="vl-loom-cfg-panel lc-config" aria-describedby={undefined}>
+        <div className="vl-loom-cfg-top">
+          <Dialog.Title className="vl-loom-cfg-title">脉络设置</Dialog.Title>
+          <nav className="vl-loom-cfg-tabs" aria-label="脉络设置选项">
+            {sections.map(([id,label]) => <button key={id} type="button" aria-pressed={tab === id} disabled={saving}
+              className={"vl-loom-cfg-tab" + (tab === id ? " active" : "")}
+              onClick={() => { setError(""); setTab(id); }}>{label}</button>)}
+          </nav>
+          <div className="vl-loom-cfg-right">
+            <Dialog.Close asChild><button className="vl-settings-close" aria-label="关闭设置" disabled={saving}><X size={17}/></button></Dialog.Close>
+          </div>
         </div>
-        <div className="lc-tabs">
-          <button aria-pressed={tab === "sources"} onClick={() => setTab("sources")}>身份与范围</button>
-          <button aria-pressed={tab === "records"} onClick={() => setTab("records")}>收集记录</button>
-        </div>
-        <div className="lc-settings">
-          {tab === "records" ? <QuickInboxHistoryCard projectId={GLOBAL_LOOM_ID} requestedDate={date} refreshSignal={refreshSignal} /> : <>
-            <div className="lc-pair">
-              <label>我的姓名<input placeholder="材料中如何称呼你" maxLength={80} value={form.name}
-                onChange={e => patch({ name: e.target.value })}/></label>
-              <label>职责<input placeholder="例如，项目负责人" maxLength={180} value={form.role}
-                onChange={e => patch({ role: e.target.value })}/></label>
+        <div className="vl-loom-cfg-scroll" key={tab}>
+          {tab === "records" ? <QuickInboxHistoryCard projectId={GLOBAL_LOOM_ID} requestedDate={date} refreshSignal={refreshSignal} /> :
+            <fieldset className="lc-settings-body" disabled={saving || stale}>
+            {tab === "updates" ? <CoreSettingsAutomation {...scope} status={state.background}/> :
+            tab === "manage" ? <CoreSettingsManage {...scope} dirty={dirty} clear={item => commit(item)}/> : <>
+            <CoreSettingsSection title="关于我">
+              <div className="vl-settings-row lc-pair">
+                <label className="vl-setting-label">我的姓名<input placeholder="材料中如何称呼你" maxLength={80} value={form.name}
+                  onChange={e => patch({ name: e.target.value })}/></label>
+                <label className="vl-setting-label">职责<input placeholder="例如，项目负责人" maxLength={180} value={form.role}
+                  onChange={e => patch({ role: e.target.value })}/></label>
+              </div>
+              <label className="vl-settings-row lc-rules"><span className="vl-setting-label">需要遵守的规则</span><textarea aria-label="需要遵守的规则" aria-describedby="loom-mail-rule" placeholder="例如，实名名册不发群" rows={2} maxLength={2000} value={form.rules}
+                onChange={e => patch({ rules: e.target.value })}/>
+                <small id="loom-mail-rule">单独写一行“禁止发送邮件”可阻止脉络签发回信。一般保密提醒不影响生成草稿。</small></label>
+            </CoreSettingsSection>
+            <div className="lc-config-intro">
+              <strong>允许读取</strong>
+              <small>近 7 天深入整理，往前至 30 天了解概况。更早只按明确线索核对曾读过的原件。工作和个人分开归纳。取消勾选并保存后，相关判断和预览随即停用。</small>
             </div>
-            <label>需要遵守的规则<textarea placeholder="例如，实名名册不发群" rows={2} maxLength={2000} value={form.rules}
-              onChange={e => patch({ rules: e.target.value })}/></label>
-            <h3>允许读取</h3>
-            <p className="lc-secondary">点击更新时，近 7 天深入整理，再往前至 30 天了解概况。工作与个人分开归纳。取消勾选并保存后，相关判断和预览随即停用。</p>
-            <h4><Folder size={15}/>工作区</h4>
-            <p className="lc-secondary">读取选定目录内的 Markdown、纯文本和表格文本。跳过链接、隐藏目录和备份。</p>
-            {!projects.length && <small>还没有可选的工作区，请先在空间中打开一个文件夹。</small>}
-            {projects.map(p => <div key={p.id} className="lc-check">
-              <label title={p.path}><input type="checkbox" checked={selected.includes(p.id)} onChange={e => patch({
-                projectIds: select(form.projectIds, p.id, e.target.checked),
-                personalProjectIds: !e.target.checked ? select(form.personalProjectIds ?? [], p.id, false) : form.personalProjectIds,
-              })}/><span>{p.name}<small>{p.path}</small></span></label>
-              {selected.includes(p.id) && <select aria-label={p.name + "归属"} value={form.personalProjectIds?.includes(p.id) ? "personal" : "work"}
-                onChange={e => patch({ personalProjectIds: select(form.personalProjectIds ?? [], p.id, e.target.value === "personal") })}>
-                <option value="work">工作</option><option value="personal">个人</option>
-              </select>}
-            </div>)}
-            <h4><Mail size={15}/>邮箱</h4>
-            <p className="lc-secondary">只读收件箱和已发送。读取邮件时可能包含附件，仅归纳正文，不改变已读状态。</p>
-            {!mail.length && <small>可在插件的邮箱设置里添加账户。</small>}
-            {mail.map(m => <div className="lc-check" key={m.id}>
-              <label><input type="checkbox" disabled={!!m.unavailable} checked={accounts.includes(m.id)} onChange={e => patch({
-                mailIds: select(form.mailIds, m.id, e.target.checked),
-              })}/><span>{m.name} · {m.email}{m.unavailable && <small>{m.unavailable}</small>}</span></label>
-            </div>)}
-            <h4><Inbox size={15}/>快速收集</h4>
-            <div className="lc-check"><label><input type="checkbox" checked={form.captures}
-              onChange={e => patch({ captures: e.target.checked })}/>工作和个人速记的文字</label></div>
+            <CoreSettingsSources {...scope}/>
             {options.scopeIssue && <div className="lc-alert">{options.scopeIssue}</div>}
-            {lost && <div className="lc-alert">原有来源中有项目或账户已不可用。保存时将移除这些授权。</div>}
-            <div className="lc-summary">
-              <b>{options.model || "尚未选择模型"}</b>
-              <p>更新会将选中的材料、你的身份和规则交给此模型。建议选择能准确引用原文、区分责任人并稳定返回结构化结果的模型。</p>
-              {options.unavailable && <p>{options.unavailable}</p>}
-            </div>
+            <CoreSettingsSection title="整理模型">
+                <div className="vl-settings-row"><div>
+                  <div className="vl-setting-label">{options.model ? modelLabel(options.provider,options.model) : "尚未选择"}</div>
+                  {options.lightModel && <p>初筛模型 · {modelLabel(options.lightProvider,options.lightModel)}</p>}
+                  <p>除仅在本机比对忙闲的日历外，更新时会把授权材料、身份和规则交给所选模型。可在「设置 → 模型与引擎」中调整。</p>
+                  {options.unavailable && <small className="lc-warn">{options.unavailable}</small>}
+                </div></div>
+            </CoreSettingsSection>
           </>}
+          </fieldset>}
         </div>
+        {lost && <div className="lc-alert">部分原有来源已不可用。保存时将移除这些授权。</div>}
+        {stale && <div className="lc-alert" role="alert">读取范围已变化，请关闭并重新打开设置。</div>}
         {error && <div role="alert" className="lc-alert">{error}</div>}
-        <div className="lc-footer">
-          <button onClick={close} disabled={saving}>{tab === "records" ? "关闭" : "取消"}</button>
-          {tab === "sources" && <button className="lc-primary" onClick={save} disabled={saving}>{saving ? "保存中" : "保存范围"}</button>}
+        <div className="lc-config-footer">
+          <button className="vl-modal-text-btn" onClick={close} disabled={saving}>{tab === "records" && !dirty ? "关闭" : "取消"}</button>
+          {(tab !== "records" || dirty) && <button className="vl-modal-pill-btn is-primary" onClick={() => commit()} disabled={saving || stale}>{saving ? "保存中" : tab === "updates" ? "保存设置" : "保存范围"}</button>}
         </div>
       </Dialog.Content>
     </Dialog.Portal>

@@ -1,0 +1,17 @@
+.lc-proposal-actions:empty { display: none; }
+.lc-proposal-actions:not(:empty) { margin-top: 10px; }
+.lc-proposal-actions > :is(.lc-reprepare-review, [role="status"], .lc-alert) {
+  order: 1;
+  flex: 1 0 100%;
+  min-width: 0;
+  margin: 2px 0 0;
+}
+.lc .lc-reprepare-review {
+  padding: 12px 0 4px; border-top: 1px solid var(--lc-rule);
+  font-size: 13px; line-height: 1.65;
+}
+.lc .lc-reprepare-review > b { display: block; margin: 4px 0; }
+.lc .lc-reprepare-review > small.lc-reprepare-risk { color: var(--lc-warn); margin: 6px 0; }
+.lc .lc-reprepare-review .lc-diff { margin: 8px 0 12px; overflow-wrap: anywhere; }
+.lc .lc-reprepare-review .lc-row small { flex: 1 1 200px; }
+.lc .lc-reprepare-review .lc-primary { flex: none; }

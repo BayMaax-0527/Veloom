@@ -133,7 +133,7 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
         input,
         ownerPrincipal: null,
       });
-      rt.loomCore.captureSaved();
+      if (result.ok) rt.loomCore.captureSaved(input.domainScope ?? "work",result.entryId);
       return result;
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };

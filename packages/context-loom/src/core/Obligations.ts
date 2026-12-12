@@ -1,6 +1,6 @@
 import { date, key, type StoredOriginal, type StoredRevision } from "./Contracts.js";
 import type { Matter, Observation } from "./Evidence.js";
-import type { Context } from "./Reasoning.js";
+import type { Analysis, Context } from "./Reasoning.js";
 
 type Ruling = NonNullable<StoredRevision["decision"]>;
 
@@ -41,6 +41,77 @@ function part(f: Observation): Excerpt {
 
 export function requested(f: Observation) { return part(f).text; }
 
+// Only an unambiguous, verbatim request for routine execution qualifies. A title, a
+// model-provided attribute or an action type is not evidence that something is routine.
+const consequential = /重大|重要|关键|紧急|异常|应急|事故|风险|合规|决策|决定|拍板|裁定|审批|批准|核准|签批|签发|签署|签订|付款|授权|同意|选择|取舍|是否|能否|[？?]/;
+const qualified = /假如|如果|除|以外|之外|例外|非|不|无需|超常规|临时|并|而且|同时|以及|另外|还要|[、和与及]/;
+const routineWork = /日常|例行|常规/;
+const execution = /整理|记录|登记|维护|更新|归档|提交|汇总|填写|填报|报送|上报|上传|发送|回复|分发|跟进|处理|执行|落实|办理|收集|统计|同步/;
+const boundary = (text: string, index: number) => index === 0 || index === text.length ||
+  /[；。！？;!?\n]/.test(text[index - 1]) ||
+  /^[，,]\s*(?:另请|还请|也请|再请|请另外|同时请|另外请|并请)/.test(text.slice(index - 1, index + 12));
+
+// An open, explicitly assigned choice is not itself a request. Keep it visible
+// only when the original sentence and the current analysis agree on owner and issue.
+export function pendingChoice(ctx: Context, analysis: Analysis) {
+  const { name } = ctx.me;
+  if (!name || ctx.decisions.length || !analysis.unknowns.length ||
+      ctx.matter.facts.some(f => ["decision","result","correction","change"].includes(f.claim.kind))) return;
+  const person = tidy(name);
+  const choices = new Map<string, string>();
+  for (const f of ctx.matter.facts) {
+    const { claim: c, original: o } = f;
+    if (c.kind !== "open" || c.subject !== name || !analysis.support.includes(f.view.id) ||
+        o.category === "sent" || o.category === "chat" || o.category === "mail" && !o.mail?.direct ||
+        o.calendar?.cancelled || o.calendar?.tentative || c.quote !== o.text.slice(c.start, c.end)) continue;
+    const { text, start, ambiguous } = part(f);
+    const end = start + text.length;
+    if (ambiguous || !boundary(o.text, start) || !boundary(o.text, end) && !/[；。！;!\n]/.test(o.text[end])) continue;
+    const line = tidy(text).replace(/[。;!]$/, "");
+    if (/如果|假设|假如|可能|建议|据说|传闻|拟由|暂不|撤回|取消|不再|[?？]/.test(line)) continue;
+    const assignment = line.split(/[,:]/).at(-1)!;
+    if (!assignment.startsWith("由" + person) ||
+        !/^(?:最终)?(?:决定|拍板|判定|裁定|定夺)$/.test(assignment.slice(person.length + 1))) continue;
+    // Only lift an already verified open question. The issue and its unresolved
+    // status must be verbatim, and neither a longer name nor a new request may follow.
+    for (const note of analysis.unknowns) {
+      const parts = tidy(note).replace(/。$/, "").split(",待" + person);
+      if (parts.length !== 2 || !/^(?:明确|确认|决定|拍板|判定|裁定|定夺)$/.test(parts[1])) continue;
+      if (c.attribute.length >= 2 && parts[0].includes(tidy(c.attribute)) && /尚未|未定|待定|待决|待确认/.test(parts[0]) &&
+          line.endsWith(parts[0] + "," + assignment)) choices.set(note, f.view.id);
+    }
+  }
+  if (choices.size !== 1) return;
+  const [note, ref] = [...choices][0];
+  return { note, ref };
+}
+
+export function routineRequest(f: Observation) {
+  const { original: o, claim: c } = f;
+  if (c.kind !== "request" || c.quote !== o.text.slice(c.start, c.end) ||
+      !c.value || c.quote.indexOf(c.value) !== c.quote.lastIndexOf(c.value)) return false;
+  const segment = part(f);
+  if (segment.ambiguous) return false;
+  const { text, start } = segment;
+  const end = start + text.length;
+  // A clipped quote must not omit a condition, another actor or an important decision
+  // attached to this very sentence. Separate "另请…" requests retain independent spans.
+  if (!boundary(o.text, start) || !boundary(o.text, end) && !/[；。！;!\n]/.test(o.text[end])) return false;
+  const body = text.trim();
+  const addressed = c.subject && body.startsWith(c.subject) ? body.slice(c.subject.length).replace(/^[,，:：\s]+/,"") : body;
+  const task = addressed.replace(/^(?:另|还|再|同时|另外|并)?请(?:你|您)?/,"");
+  if (consequential.test(task) || qualified.test(task)) return false;
+  return routineWork.test(task) && execution.test(task);
+}
+
+// Replaying the literal routine action under a sibling's request number must not
+// displace a genuine decision in the one-action-per-request priority pass.
+export function repeatsRoutine(title: string, ask: Observation, background: Observation[]) {
+  const task = tidy(title).replace(/^(?:请)?(?:本人)?(?:立即|及时|尽快)?/,"").replace(/[。!]+$/,"");
+  return task.length >= 4 && routineWork.test(task) && execution.test(task) &&
+    !tidy(requested(ask)).includes(task) && background.some(f => tidy(requested(f)).includes(task));
+}
+
 export function obligation(f: Observation) {
   const { original: o, claim: c } = f;
   const segment = part(f);
@@ -68,7 +139,7 @@ const responseMarker = /^(?:>+|\s*[-_]{2,}\s*(?:原始邮件|转发|original mes
 const received = /^(?:收到|好的?|知道了|明白|已阅|谢谢|了解|OK|noted|thanks)[。！!.，,\s]*$/i;
 const unresolved = /尚未|未定|待定|稍后|再确认|不确定|待核|还没|以后再|我会|将会|拟定|可能|[?？]/;
 const tidy = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
-const quantity = /(\d+(?:\.\d+)?)\s*(万元|亿元|元|人|名|位|个|组|份|台|件|笔|%|套|次|期|家|天|小时)/g;
+const quantity = /(\d+(?:\.\d+)?)\s*(万元|亿元|元|人|名|位|个|组|份|台|件|笔|%|套|项|吨|单|次|期|家|天|小时)/g;
 export const parsedAmounts = (s: string) => [...tidy(s).matchAll(quantity)].map(m =>
   ({ amount: m[1], unit: m[2].replace(/^[位名]$/, "人") }));
 export const withoutAmounts = (s: string) => tidy(s).replace(quantity," ");
@@ -176,7 +247,7 @@ export function needsSentCheck(ctx: Context, ask: Observation) {
 export function sentKnown(ctx: Context, original: StoredOriginal) {
   if (original.category !== "mail") return true;
   return ctx.coverage.some(c => c.source === "sent:" + original.source.slice(5) &&
-    c.status === "complete" && c.processed === c.blocks && c.until === ctx.at && date(c.from) <= date(original.when));
+    !c.retained && c.status === "complete" && c.processed === c.blocks && c.until === ctx.at && date(c.from) <= date(original.when));
 }
 
 export function resolvedByAuthority(ctx: Context, ask: Observation) {

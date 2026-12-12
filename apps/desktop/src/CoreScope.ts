@@ -1,0 +1,107 @@
+import { dialog, shell } from "electron";
+import { mkdtemp } from "node:fs/promises";
+import { join } from "node:path";
+import type { CoreOptions, CoreSelection, SourceOption } from "../../../packages/shared/src/LoomCoreTypes.js";
+import type { ConnectorReadGrant } from "../../../packages/shared/src/ConnectorReadTypes.js";
+import { check, clearIdentity, hash, requireItem, type Binding } from "../../../packages/context-loom/src/core/Contracts.js";
+import type { ClearImpact } from "../../../packages/context-loom/src/core/Forget.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import type { CoreWorkerClient } from "./CoreWorkerClient.js";
+import { findAccess, type Access } from "./CoreAccess.js";
+
+const same = (a:SourceOption,b:SourceOption) => a.category===b.category && !!a.selectionId &&
+  a.selectionId===b.selectionId && (a.category==="cli" || a.category==="mcp" ? a.account===b.account && a.tool===b.tool :
+    a.category==="capture" ? a.domain===b.domain : true);
+
+export function preserveChoices(previous:CoreOptions, input:CoreSelection, latest:CoreOptions) {
+  const next = structuredClone(input);
+  const find = (source:string) => {
+    const before = previous.sources?.find(b => b.source===source);
+    return before && latest.sources?.find(b => same(b,before));
+  };
+  if (input.paused) next.paused = input.paused.map(s => find(s)?.source ?? s);
+  if (input.readers) next.readers = input.readers.flatMap(r => {
+    const mapped = find(r.source);
+    return mapped?.localOnly ? [] : [{ ...r, source:mapped?.source ?? r.source }];
+  });
+  return next;
+}
+
+export function approvedTool(grant:ConnectorReadGrant) {
+  return hash(grant.instance,grant.kind,grant.account,grant.tool,grant.revision);
+}
+
+export function withoutSource(options:CoreOptions, id:string, bindings?:Binding[]) {
+  const target = requireItem(options.sources?.find(b => b.source===id),"来源不可用");
+  const value = requireItem(target.selectionId,"无法核实来源身份");
+  const next = structuredClone(options.selection);
+  const current = bindings?.find(b => b.source===id);
+  const aliases = current && bindings?.filter(b => clearIdentity(b)===clearIdentity(current)).map(b => b.source);
+  const group = options.sources?.filter(b => aliases ? aliases.includes(b.source) : b.source===id || b.selectionId===value && (
+    ["mail","sent"].includes(target.category) && ["mail","sent"].includes(b.category) ||
+    target.category==="capture" && b.category==="capture")) ?? [];
+  const sources = group.map(b => b.source);
+  check(!bindings || aliases && aliases.length===sources.length,"无法核对同一来源的其他名称");
+  const ids = group.map(b => requireItem(b.selectionId,"无法核实来源身份"));
+  switch (target.category) {
+    case "workspace":
+      next.projectIds = next.projectIds.filter(p => !ids.includes(p));
+      next.officeProjectIds = next.officeProjectIds?.filter(p => !ids.includes(p));
+      next.personalProjectIds = next.personalProjectIds?.filter(p => !ids.includes(p));
+      break;
+    case "mail": case "sent": next.mailIds = next.mailIds.filter(p => !ids.includes(p)); break;
+    case "calendar":
+      next.calendarIds = next.calendarIds?.filter(p => !ids.includes(p));
+      next.busyCalendarIds = next.busyCalendarIds?.filter(p => !ids.includes(p));
+      break;
+    case "chat":
+      next.chatIds = next.chatIds?.filter(p => p!==value);
+      next.personalChatIds = next.personalChatIds?.filter(p => p!==value);
+      break;
+    case "capture": next.captures = false; break;
+    case "cli": case "mcp":
+      next.connectors = next.connectors?.filter(p => !(p.instance===value && p.account===target.account && p.tool===target.tool));
+  }
+  next.readers = next.readers?.filter(r => !sources.includes(r.source));
+  next.paused = next.paused?.filter(s => !sources.includes(s));
+  return { next, sources, labels:group.map(b => b.label) };
+}
+
+export async function removeSource(rt: MainRuntime, client: CoreWorkerClient, access: Access,
+  source:string,revision:number, stop:()=>Promise<void>) {
+  const win = rt.mainWindow;
+  check(win && win.isVisible() && !win.isDestroyed() && access.enabled && access.auth.revision===revision,
+    "请在主窗口核对最新范围");
+  const {next,sources,labels} = withoutSource({ ...access.options,selection:access.auth.selection },source,access.auth.bindings);
+  const impact = await client.call("impact",sources,revision);
+  const answer = await dialog.showMessageBox(win, {
+    type:"warning", message:"清除这些来源在脉络中的记录？",
+    detail: [
+      labels.join("、"),
+      "将移除 " + impact.originals + " 条原件摘录、" + impact.notes + " 条记忆和 " +
+        impact.versions + " 个相关版本，涉及 " + impact.matters + " 个事项。",
+      "包含同一来源的其他名称、手改版本和混合来源的事项。重新选择来源也不会重新导入已清除的旧记录。",
+      "清除前会将当前可读资料存入系统废纸篓内的独立数据库。其余来源下次更新时重新整理。" +
+        (impact.withheld ? "其中 " + impact.withheld + " 个已撤权或尚未解锁的版本无法复制，清除后无法从废纸篓找回。" : ""),
+      "同时停止这次读取与未发出的授权。外部原件、已经发送的内容、其他设备、既有备份或导出文件不受影响。",
+    ].join("\n\n"),
+    buttons:["取消","清除来源记忆"],defaultId:0,cancelId:0,noLink:true,
+  });
+  if (answer.response!==1) return { cleared:false,matters:impact.matters };
+  check(!win.isDestroyed() && !rt.isQuitting && rt.mainWindow===win,"窗口已改变");
+  await stop();
+  const current = await findAccess(rt,access.auth.selection,revision,false,access.auth);
+  check(current.enabled && hash(current.auth)===hash(access.auth),"授权已改变，请重新核对");
+  const dest = await mkdtemp(join(rt.dataDir,".loom-clear-"));
+  let copy:ClearImpact;
+  try { copy = await client.call("impact",sources,revision,join(dest,"恢复记录.sqlite"),impact.seal); }
+  finally { await shell.trashItem(dest); }
+  check(impact.seal===copy.seal,"确认期间内容有变化，请重新核对");
+  const remaining = await findAccess(rt,next,revision,false,access.auth);
+  const verified = await findAccess(rt,access.auth.selection,revision,false,access.auth);
+  check(remaining.enabled && verified.enabled && hash(verified.auth)===hash(access.auth) &&
+    hash(remaining.auth.bindings)===hash(access.auth.bindings.filter(b => !sources.includes(b.source))) &&
+    !win.isDestroyed() && win.isVisible() && rt.mainWindow===win && !rt.isQuitting,"授权或窗口已改变，请重新核对");
+  await client.call("forget",remaining.auth,impact);
+  return { cleared:true, matters:impact.matters };
+}

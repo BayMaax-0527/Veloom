@@ -15,6 +15,7 @@ import {
   AttachmentTypeGlyph,
   attachmentCategory,
   attachmentMetaText,
+  historyLabels,
 } from "../components/ChatAttachments.js";
 import { ChatInPageSearchBar } from "../components/ChatInPageSearchBar.js";
 import { ChatTurnNavigator, type ChatTurnRailItem } from "../components/ChatTurnNavigator.js";
@@ -64,7 +65,7 @@ export interface AppChatTimelineProps {
 export function AppChatTimeline(props: AppChatTimelineProps) {
   const {
     inline = false,
-    messages,
+    messages: originalMessages,
     activeLiveTurn,
     activeUsage,
     activeProject,
@@ -101,6 +102,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     onOpenExternalUrl,
   } = props;
 
+  const messages = useMemo(() => originalMessages.map(historyLabels), [originalMessages]);
   const [editingUserMsgId, setEditingUserMsgId] = useState<string | null>(null);
   const [editingUserMsgText, setEditingUserMsgText] = useState("");
   const [copiedUserMsgId, setCopiedUserMsgId] = useState<string | null>(null);
@@ -280,7 +282,8 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                           }
                           const cat = attachmentCategory(att);
                           const displayTitle = att.isDirectory ? `${att.name}/` : att.name;
-                          const meta = attachmentMetaText(att);
+                          const meta = att.kind === "loom_note"
+                            ? (att.sourceLabel ? "仅供审核" : "本轮引用") : attachmentMetaText(att);
                           const canOpen = Boolean(att.path && activeProject);
                           const handleOpenAtt = () => {
                             if (!att.path || !activeProject) return;
@@ -369,6 +372,14 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                       )}
                     </div>
                   </>
+                )}
+                {/* The optimistic row has no host verdict. Wait until the saved row or the first output. */}
+                {(!m.id.startsWith("local-") || idx < messages.length - 1 || !!activeLiveTurn?.blocks.length) &&
+                  m.attachments?.some(a => a.kind === "loom_note" && a.sourceLabel === "可能含敏感信息") && (
+                  <div className="lc lc-alert" role="note" style={{ alignSelf: "flex-start", margin: 0 }}>
+                    <ShieldAlert size={16} aria-hidden="true"/>
+                    <strong>本轮回复可能含敏感信息，请核对外发范围</strong>
+                  </div>
                 )}
               </div>
             ) : (

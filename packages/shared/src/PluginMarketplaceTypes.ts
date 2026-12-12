@@ -272,6 +272,8 @@ export interface PluginSenseSourceSpec {
   description?: string;
   /** Argv executed via execFile (NO shell interpolation). Supports {{fromIso}}, {{untilIso}}, {{cursor}}, {{setting.<key>}}. */
   argsTemplate: string[];
+  /** Read-only metadata probe. Object, version and occurrence time only. */
+  metadataArgsTemplate?: string[];
   /** Optional plugin setting keys required to run this sense command (skipped cleanly when unset). */
   requiredSettings?: string[];
   /** Dot-path to the items array inside JSON stdout (omit for root array or plain text / NDJSON). */

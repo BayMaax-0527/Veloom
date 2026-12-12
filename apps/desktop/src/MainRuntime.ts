@@ -111,6 +111,9 @@ export interface MainRuntime {
   pluginAuthManager: PluginAuthWindowManager | null;
   tray: Tray | null;
   refreshTray?: () => void;
+  /** Set only while a valid independent service owns the single instance. */
+  openInteractive?: () => Promise<void>;
+  openBrief?: () => void;
   isQuitting: boolean;
   shutdown: Promise<void> | null;
   shutdownComplete: boolean;
@@ -420,6 +423,11 @@ async function applyNetworkProxy(proxy?: AppPreferences["networkProxy"]): Promis
   }
 }
 
+export async function applyServicePreferences(prefs: AppPreferences): Promise<void> {
+  activeQuietHours = prefs.quietHours;
+  await applyNetworkProxy(prefs.networkProxy);
+}
+
 let preferencesSideEffectsQueue: Promise<void> = Promise.resolve();
 
 export function applyPreferencesSideEffects(prefs: AppPreferences, syncShortcut = true): Promise<void> {
@@ -444,37 +452,38 @@ export function applyPreferencesSideEffects(prefs: AppPreferences, syncShortcut 
 
 const liveNotifications = new Set<Notification>();
 
-export function showDesktopNotification(title: string, body: string, onClick?: () => void): void {
-  if (process.env.VELOOM_SMOKE_TEST === "1") return;
-  if (isWithinQuietHours(activeQuietHours)) return;
-  if (!Notification.isSupported()) return;
+export function showDesktopNotification(title: string, body: string, onClick?: () => void, onFailed?: () => void): void {
+  let notified = false;
+  let cleanup = () => {};
+  const failed = () => {
+    if (notified) return;
+    notified = true;
+    cleanup();
+    onFailed?.();
+  };
   try {
+    if (process.env.VELOOM_SMOKE_TEST === "1" || isWithinQuietHours(activeQuietHours) ||
+        !Notification.isSupported()) return failed();
     const notification = new Notification({ title, body });
     liveNotifications.add(notification);
-    let cleaned = false;
-    const cleanup = () => {
-      if (cleaned) return;
-      cleaned = true;
+    const gcTimer = setTimeout(() => cleanup(), 20_000);
+    gcTimer.unref?.();
+    cleanup = () => {
+      notified = true;
       liveNotifications.delete(notification);
       clearTimeout(gcTimer);
     };
-    const gcTimer = setTimeout(cleanup, 20_000);
-    gcTimer.unref?.();
+    notification.on("failed", failed);
+    notification.on("show", () => { notified = true; });
     notification.on("close", cleanup);
     if (onClick) {
       notification.on("click", () => {
         cleanup();
-        try {
-          onClick();
-        } catch {
-          // ignore navigation handler error
-        }
+        try { onClick(); } catch { /* Ignore navigation handler errors. */ }
       });
     }
     notification.show();
-  } catch {
-    // ignore notification error
-  }
+  } catch { failed(); }
 }
 
 export { extractAcpPromptUsage } from "./AcpPromptUsage.js";
@@ -576,15 +585,6 @@ export function notifyLoom2Updated(rt: MainRuntime, projectId: string, reason: s
     rt.refreshTray?.();
   } catch {
     // ignore tray refresh error
-  }
-}
-
-export function notifyLoom2Progress(
-  rt: MainRuntime,
-  progress: import("../../../packages/shared/src/Types.js").LoomCycleProgress
-): void {
-  if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
-    rt.mainWindow.webContents.send("veloom:loom2:progress", progress);
   }
 }
 

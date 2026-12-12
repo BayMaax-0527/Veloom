@@ -99,7 +99,7 @@ export function useAppState() {
   }, [draftProviderId, prefs.preferences.defaultModesByProvider]);
 
   const { input, edit: setInput, restore: restoreText } = useChatText(activeProjectId, activeSessionId);
-  const { input: quickInput, edit: setQuickInput, restore: restoreQuickText } = useChatText(activeProjectId, activeSessionId, true);
+  const { input: actualQuickInput, edit: updateQuickInput, restore: restoreQuickText } = useChatText(activeProjectId, activeSessionId, true);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickShowTranscript, setQuickShowTranscript] = useState(false);
   const [quickPinned, setQuickPinned] = useState(false);
@@ -202,10 +202,15 @@ export function useAppState() {
     setSessionToast,
   });
 
-  const { access, attachments, setAttachments, suggestion, dismiss, quickAttachments, setQuickAttachments, quickSources, setQuickSources } =
+  const { access, attachments, setAttachments, suggestion, dismiss, quickAttachments, setQuickAttachments, quickSuggestion, dismissQuick, quickSources, setQuickSources } =
     useMatterDrafts(activeProjectId, activeSessionId, loom.loom2Snapshot);
   // The editable suggestion belongs to the live selection, never to the persisted text draft.
   const matterSuggestion = input ? undefined : suggestion;
+  const quickInput = actualQuickInput || quickSuggestion || "";
+  const setQuickInput = useCallback<typeof updateQuickInput>(change => {
+    if (quickSuggestion) dismissQuick();
+    updateQuickInput(prev => typeof change==="function" ? change(prev || quickSuggestion || "") : change);
+  }, [updateQuickInput,quickSuggestion,dismissQuick]);
   const quickAttachmentsRef = useRef(quickAttachments);
   quickAttachmentsRef.current = quickAttachments;
 

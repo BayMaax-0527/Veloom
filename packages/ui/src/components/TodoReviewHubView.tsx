@@ -4,8 +4,9 @@ import { GLOBAL_LOOM_ID, type LoomActionItem } from "../../../shared/src/Types.j
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useTodoAutoSave } from "./UseTodoAutoSave.js";
 import { confirmAction } from "./ConfirmDialog.js";
+import { TodoCorrection } from "./MatterCorrection.js";
 import { TodoCatalogList } from "./TodoCatalogList.js";
-import { extractUserTodoNotes, isOpenStatus, isActionSnoozed, resolveEditedTodoDueAt, type TodoReviewHubViewProps } from "./TodoReviewHubHelpers.js";
+import { extractUserTodoNotes, isOpenStatus, isActionSnoozed, resolveEditedTodoDueAt, todoDueParts, type TodoReviewHubViewProps } from "./TodoReviewHubHelpers.js";
 import { TodoManualCreateStage } from "./TodoReviewHubPanels.js";
 import { TodoUserDetailEditor } from "./TodoUserDetailEditor.js";
 
@@ -13,7 +14,7 @@ export type { TodoFilterTab, TodoReviewHubViewProps, TodoSidebarCategory } from 
 export { TodoSidebar, type TodoDomainFilter, type TodoSidebarProps } from "./TodoSidebar.js";
 
 const values = (item: LoomActionItem) => ({
-  title: item.title, domain: item.domainScope, date: item.dueAt?.slice(0, 10) || "", notes: extractUserTodoNotes(item),
+  title: item.title, domain: item.domainScope, ...todoDueParts(item.dueAt), notes: extractUserTodoNotes(item),
 });
 const api = () => window.veloom.loom2;
 
@@ -26,7 +27,7 @@ function ManualDetail({ item, view }: { item: LoomActionItem; view: TodoReviewHu
   const dirty = JSON.stringify(values(item)) !== JSON.stringify({ ...form, title: form.title.trim() });
   const { savingUserTodo, flushUserTodo } = useTodoAutoSave({
     targetProjectId: GLOBAL_LOOM_ID, action: item, isClosed, isUserEditableTodo: true, userEditDirty: dirty,
-    editTitle: form.title, editDomain: form.domain, editDueDate: form.date, editNotes: form.notes,
+    editTitle: form.title, editDomain: form.domain, editDueDate: form.date, editDueTime: form.time, editNotes: form.notes,
     onRefresh: async () => { setError(""); await view.onRefresh(); }, onError: setError,
   });
   async function submit(kind: "back" | "delete" | "toggle" | "snooze" | "delegate") {
@@ -38,7 +39,7 @@ function ManualDetail({ item, view }: { item: LoomActionItem; view: TodoReviewHu
       if (kind === "delegate") {
         view.onDelegateTodoToQuickAi?.({
           ...item, title: form.title.trim(), shortLabel: form.title.trim(), domainScope: form.domain,
-          dueAt: resolveEditedTodoDueAt(item.dueAt, form.date),
+          dueAt: resolveEditedTodoDueAt(item.dueAt, form.date, form.time),
           draftText: form.notes, reasoningView: { ...item.reasoningView, goal: form.notes },
         });
         return;
@@ -55,27 +56,28 @@ function ManualDetail({ item, view }: { item: LoomActionItem; view: TodoReviewHu
     } catch (e) { setError(formatIpcError(e, "待办更新失败")); }
     finally { setBusy(false); }
   }
-  return <div className="lv2-page lc">
-    <div className="lc-bar lc-top">
-      <button aria-label="返回待办列表" onClick={() => submit("back")}><ArrowLeft size={15}/>待办</button>
-      <div className="lc-row">
+  return <div className="lv2-page vl-management-page">
+    <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办操作">
+      <button className="vl-capsule-pill vl-capsule-neutral" aria-label="返回待办列表" onClick={() => submit("back")}><ArrowLeft size={15}/>待办</button>
+      <div className="vl-catalog-actions">
         {!isClosed && <>
-          <button disabled={busy || savingUserTodo || !dirty} onClick={() => flushUserTodo()}>保存</button>
-          <button disabled={busy} onClick={() => submit("snooze")}>{snoozed ? "取消延后" : "延后一天"}</button>
-          {view.onDelegateTodoToQuickAi && <button disabled={busy} onClick={() => submit("delegate")}>询问 AI</button>}
+          <button className="vl-capsule-pill vl-capsule-neutral" disabled={busy || savingUserTodo || !dirty} onClick={() => flushUserTodo()}>保存</button>
+          <button className="vl-capsule-pill vl-capsule-neutral" disabled={busy} onClick={() => submit("snooze")}>{snoozed ? "取消延后" : "延后一天"}</button>
+          {view.onDelegateTodoToQuickAi && <button className="vl-capsule-pill vl-capsule-neutral" disabled={busy} onClick={() => submit("delegate")}>询问 AI</button>}
         </>}
-        <button disabled={busy} onClick={() => submit("delete")}>删除</button>
-        <button className="lc-primary" disabled={busy} onClick={() => submit("toggle")}>{isClosed ? "重新打开" : "标记完成"}</button>
+        <button className="vl-capsule-pill vl-capsule-neutral" disabled={busy} onClick={() => submit("delete")}>删除</button>
+        <button className="vl-capsule-pill vl-capsule-primary" disabled={busy} onClick={() => submit("toggle")}>{isClosed ? "重新打开" : "标记完成"}</button>
       </div>
     </div>
-    {error && <div className="lc-alert" role="alert">{error}</div>}
-    <div className="lc-scroll">
-      <TodoUserDetailEditor title={form.title} domain={form.domain} dueDate={form.date} notes={form.notes}
+    {error && <div className="lc"><div className="lc-alert" role="alert">{error}</div></div>}
+    <div className="lc-scroll"><div className="lc-wrap">
+      <TodoUserDetailEditor title={form.title} domain={form.domain} dueDate={form.date} dueTime={form.time} notes={form.notes}
         dirty={dirty} saving={savingUserTodo} busy={busy} isClosed={isClosed}
         onChangeTitle={title => setForm({ ...form, title })} onChangeDomain={domain => setForm({ ...form, domain })}
-        onChangeDueDate={date => setForm({ ...form, date })} onChangeNotes={notes => setForm({ ...form, notes })}
+        onChangeDueDate={date => setForm({ ...form, date, time: date ? form.time : "" })}
+        onChangeDueTime={time => setForm({ ...form, time })} onChangeNotes={notes => setForm({ ...form, notes })}
         onSaveShortcut={() => void flushUserTodo()}/>
-    </div>
+    </div></div>
   </div>;
 }
 export function TodoReviewHubView(view: TodoReviewHubViewProps) {
@@ -97,10 +99,13 @@ export function TodoReviewHubView(view: TodoReviewHubViewProps) {
       }}/>
   </div>;
   if (action?.origin === "user") return <ManualDetail item={action} view={view} key={action.actionId}/>;
-  if (action) return <div className="lc lc-screen">
-    <div className="lc-bar lc-top">
-      <button onClick={view.onBackToList}><ArrowLeft size={14}/>待办</button>
-      {action.threadKey && <button className="lc-primary" onClick={() => onOpenLoomDoc(action.threadKey!, action.actionId)}>在脉络中审阅</button>}
+  if (action) return <div className="lv2-page lc lc-screen vl-management-page">
+    <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办操作">
+      <button className="vl-capsule-pill vl-capsule-neutral" onClick={view.onBackToList}><ArrowLeft size={14}/>待办</button>
+      <div className="vl-catalog-actions">
+        <TodoCorrection item={action}/>
+        {action.threadKey && <button className="vl-capsule-pill vl-capsule-primary" onClick={() => onOpenLoomDoc(action.threadKey!, action.actionId)}>在脉络中审阅</button>}
+      </div>
     </div>
     <div className="lc-scroll"><div className="lc-wrap">
       <small>AI 建议 · 仅供审阅</small><h1>{action.title}</h1>

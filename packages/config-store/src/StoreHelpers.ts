@@ -156,6 +156,10 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   defaultLoomReferenceEnabled: false,
   loomBackgroundProviderId: null,
   loomBackgroundModelId: null,
+  loomBackgroundThoughtLevel: null,
+  loomLightProviderId: null,
+  loomLightModelId: null,
+  loomLightThoughtLevel: null,
   summaryProviderId: null,
   summaryModelId: null,
   closeBehavior: "tray",
@@ -439,6 +443,10 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
       typeof raw?.defaultThoughtLevel === "string" && raw.defaultThoughtLevel.trim() ? raw.defaultThoughtLevel.trim() : null,
     defaultModesByProvider,
     defaultLoomReferenceEnabled: Boolean(raw?.defaultLoomReferenceEnabled),
+    loomBackgroundThoughtLevel: typeof raw?.loomBackgroundThoughtLevel === "string" ? raw.loomBackgroundThoughtLevel.trim() || null : null,
+    loomLightProviderId: typeof raw?.loomLightProviderId === "string" ? raw.loomLightProviderId.trim() as AppPreferences["loomLightProviderId"] || null : null,
+    loomLightModelId: typeof raw?.loomLightModelId === "string" ? raw.loomLightModelId.trim() || null : null,
+    loomLightThoughtLevel: typeof raw?.loomLightThoughtLevel === "string" ? raw.loomLightThoughtLevel.trim() || null : null,
     loomBackgroundProviderId:
       typeof raw?.loomBackgroundProviderId === "string" && raw.loomBackgroundProviderId.trim()
         ? (raw.loomBackgroundProviderId.trim() as AppPreferences["loomBackgroundProviderId"])

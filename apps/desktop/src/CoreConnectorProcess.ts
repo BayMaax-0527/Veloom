@@ -1,0 +1,155 @@
+import { spawn } from "node:child_process";
+import { realpath, stat } from "node:fs/promises";
+import { basename, delimiter, dirname, isAbsolute } from "node:path";
+import { homedir } from "node:os";
+import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { hash } from "../../../packages/context-loom/src/core/Contracts.js";
+import { expandSearchBinDirs, resolveExecutable } from "../../../packages/acp-gateway/src/Registry.js";
+import { ConnectorIssue, ensure, type Session } from "./CoreConnectorSession.js";
+
+const limit = 2 * 1024 * 1024;
+const shellOrInstaller = /^(?:bash|sh|zsh|fish|dash|cmd|powershell|pwsh|env|sudo|osascript|npx|npm|bunx|uv|uvx|pipx|yarn|pnpm|xargs|open|curl|wget|ssh|rundll32|wscript|cscript|mshta)(?:\.(?:exe|cmd|bat))?$/i;
+const interpreter = /^(?:node(?:js)?|python(?:\d(?:\.\d+)?)?|ruby|perl|bun|deno)(?:\.exe)?$/i;
+const unsafeEnv = /^(?:__proto__|prototype|constructor|PATH|PATHEXT|HOME|USERPROFILE|SHELL|COMSPEC|BASH_ENV|ENV|NODE_.*|LD_.*|DYLD_.*|ELECTRON_.*|PYTHON.*|RUBY.*|PERL.*|NPM_.*|GIT_.*|.*_PROXY)$/i;
+const shellValue = /[\0\r\n]|\$\{|\{\{|^enc:v1:|^•+$|^\(\)/;
+
+export function configuredValue(value: unknown) {
+  return typeof value === "string" && !!value.trim() && !shellValue.test(value);
+}
+export function checkedEnv(env: Record<string, string> = {}) {
+  const seen = new Set<string>();
+  for (const [key, value] of Object.entries(env)) {
+    ensure(/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key) && !unsafeEnv.test(key) && !seen.has(key.toLowerCase()),
+      "插件启动环境不符合只读要求");
+    ensure(configuredValue(value), "插件启动环境未配置完整，请在插件设置中补齐");
+    seen.add(key.toLowerCase());
+  }
+}
+async function identity(file: string) {
+  const path = await realpath(file);
+  const info = await stat(path);
+  ensure(info.isFile(), "插件程序不可用");
+  return { path, stamp: hash(path, info.dev, info.ino, info.size, info.ctimeMs, info.mtimeMs) };
+}
+
+export async function program(command: string, args: string[] = [], env: Record<string,string> = {}, search: string[] = []) {
+  checkedEnv(env);
+  ensure(configuredValue(command) && (isAbsolute(command) || !/[\\/]/.test(command)), "请配置可用的本地插件程序");
+  ensure(args.length <= 64 && args.every(arg => configuredValue(arg) && arg.length <= 4096), "插件启动参数无效");
+  const dirs = [...expandSearchBinDirs(search), ...(process.env.PATH ?? "").split(delimiter), "/usr/bin", "/bin"];
+  const path = [...new Set(dirs.filter(dir => isAbsolute(dir) && !shellValue.test(dir)))].join(delimiter);
+  const binary = await resolveExecutable(command, { PATH: path });
+  ensure(binary && isAbsolute(binary), "找不到已安装的插件程序");
+  const resolved = await identity(binary);
+  const names = [basename(binary), basename(resolved.path)];
+  ensure(!names.some(n => shellOrInstaller.test(n) || /\.(?:cmd|bat)$/i.test(n)),
+    "脉络不运行安装器和命令解释器，请先安装并配置本地服务程序");
+  let script;
+  if (names.some(n => interpreter.test(n))) {
+    ensure(args[0] && isAbsolute(args[0]), "本地插件需要指定固定的脚本文件");
+    script = await identity(args[0]);
+    args = [script.path, ...args.slice(1)];
+  } else {
+    const physical = resolved.path.replaceAll("\\", "/");
+    ensure(!/^(?:\/(?:usr\/)?s?bin|\/System|[A-Z]:\/Windows\/(?:System32|SysWOW64))\//i.test(physical),
+      "系统工具不可作为本地插件服务启动");
+  }
+  const base: NodeJS.ProcessEnv = { PATH: path, HOME: homedir(), LANG: "en_US.UTF-8" };
+  if (process.platform === "win32") {
+    for (const name of ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "TEMP"]) {
+      if (process.env[name]) base[name] = process.env[name];
+    }
+  }
+  // No inherited API keys, injected runtime arguments, workspace cwd or proxy credentials.
+  const cwd = dirname(script?.path ?? resolved.path);
+  return { executable: resolved.path, args, cwd, env: { ...base, ...env }, stamp: hash(resolved.stamp, script?.stamp, args, env, path) };
+}
+export type Program = Awaited<ReturnType<typeof program>>;
+
+function start(session: Session, spec: Program, args: string[]) {
+  session.check();
+  const detached = process.platform !== "win32";
+  const child = spawn(spec.executable, args, {
+    cwd: spec.cwd, env: spec.env, stdio: ["pipe", "pipe", "ignore"], shell: false, detached, windowsHide: true,
+  });
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    child.stdin.destroy();
+    child.stdout.destroy();
+    // Kill our own isolated group, including a launcher still waiting on a child.
+    if (detached && child.pid) {
+      try { process.kill(-child.pid, "SIGKILL"); } catch { /* already exited */ }
+    } else if (child.exitCode === null) child.kill("SIGKILL");
+  };
+  const dispose = session.onClose(stop);
+  child.once("close", () => { dispose(); stop(); });
+  child.stdin.on("error", () => stop());
+  return { child, stop };
+}
+
+export function cliOutput(session: Session, spec: Program, args: string[]) {
+  return session.call(() => new Promise<string>((resolve, reject) => {
+    const { child, stop } = start(session, spec, args);
+    const chunks: Buffer[] = [];
+    let count = 0;
+    child.stdin.end();
+    child.once("error", () => reject(new ConnectorIssue("无法启动插件")));
+    child.stdout.once("error", () => reject(new ConnectorIssue("插件返回中断")));
+    child.stdout.on("data", (chunk: Buffer) => {
+      try {
+        session.take(chunk.length);
+        ensure((count += chunk.length) <= limit, "插件单次返回超过限制");
+        chunks.push(chunk);
+      } catch (error) { stop(); reject(error); }
+    });
+    child.once("close", code => {
+      if (code !== 0) { reject(new ConnectorIssue("只读命令未成功完成，请核对插件和账号授权")); return; }
+      try { resolve(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
+      catch { reject(new ConnectorIssue("插件未返回完整的 UTF-8 内容")); }
+    });
+  }));
+}
+
+/** SDK framing with host-owned process lifetime. SDK's default stdio env cannot be narrowed. */
+export function stdio(session: Session, spec: Program): Transport {
+  let running: ReturnType<typeof start> | undefined;
+  const buffer = new ReadBuffer({ maxBufferSize: limit });
+  const transport: Transport = {
+    async start() {
+      const { child, stop } = running = start(session, spec, spec.args);
+      const fail = () => {
+        transport.onerror?.(new ConnectorIssue("本地服务返回无效或超出限制"));
+        stop();
+      };
+      child.once("close", () => transport.onclose?.());
+      child.stdout.once("error", fail);
+      child.stdout.on("data", (chunk: Buffer) => {
+        try {
+          session.take(chunk.length);
+          buffer.append(chunk);
+          for (let message = buffer.readMessage(); message; message = buffer.readMessage()) transport.onmessage?.(message);
+        } catch { fail(); }
+      });
+      await new Promise<void>((resolve, reject) => {
+        child.once("spawn", resolve);
+        child.once("error", () => { fail(); reject(new ConnectorIssue("无法启动本地服务")); });
+      });
+    },
+    async send(message) {
+      session.check();
+      const input = running?.child.stdin;
+      ensure(input && input.writable, "本地服务连接已断开");
+      await new Promise<void>((resolve, reject) => {
+        input.write(serializeMessage(message), error => error ? reject(new ConnectorIssue("插件连接中断")) : resolve());
+      });
+    },
+    async close() {
+      running?.stop();
+      buffer.clear();
+    },
+  };
+  return transport;
+}

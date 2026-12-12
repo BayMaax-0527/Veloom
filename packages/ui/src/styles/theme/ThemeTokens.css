@@ -80,6 +80,7 @@
   --vl-warn: #f59e0b;
   --vl-warn-label: #dd8629;
   --vl-warn-soft: #fef5e7;
+  --vl-warning-ink: #874507;
   --vl-danger: #ec1313;
   --vl-danger-soft: rgba(236, 19, 19, 0.07);
 
@@ -281,6 +282,7 @@
   --vl-warn: #f59e0b;
   --vl-warn-label: #f7ad31;
   --vl-warn-soft: #27241f;
+  --vl-warning-ink: #ffc58d;
   --vl-danger: #f25a5a;
   --vl-danger-soft: rgba(242, 90, 90, 0.15);
 

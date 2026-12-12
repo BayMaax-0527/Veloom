@@ -6,7 +6,7 @@ import { connectSocket, IMAP_LITERAL_KEEP_BYTES, imapCommand, imapQuote, parseMi
 const monthNames = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 // UIDs prove immutable bytes, not the completeness of an earlier decoder's extraction.
 // Changing the stamp also changes the evidence version, leaving historical quotations intact.
-const mimeStamp = "mime-v2";
+const mimeStamp = "mime-v3";
 // Display names may contain other addresses. Only a single, unambiguous envelope address is an identity.
 // Unsupported group and obsolete address syntax cannot establish responsibility or a receipt.
 const safeId = (s?: string) => s?.trim().match(/^<[^<>\s@]+@[^<>\s@]+>$/)?.[0] ?? "";
@@ -28,6 +28,8 @@ export function mailBinding(account: MailAccountConfig, kind: "mail" | "sent"): 
   const fingerprint = hash(account.id, account.imapHost, account.imapPort, account.imapTls, account.email,
     account.username, account.domainScope ?? "work");
   return { source: kind + ":" + key(fingerprint), fingerprint, category: kind,
+    clearScope:key(account.imapHost.trim().toLowerCase(),account.imapPort,account.username.trim() || account.email.trim(),
+      account.email.trim().toLowerCase()),
     label: account.name + (kind === "mail" ? " · 收件箱" : " · 已发送"),
     domain: account.domainScope ?? "work", account: account.email.trim().toLowerCase() };
 }
@@ -45,7 +47,7 @@ function mailTime(value: string) {
   return Date.parse(stamp);
 }
 
-function parseOriginal(raw: string, binding: Binding, namespace: string, uid: number): Original {
+export function parseOriginal(raw: string, binding: Binding, namespace: string, uid: number): Original {
   check(!raw.endsWith("[邮件过大，剩余附件内容已跳过]"), "邮件体积过大，正文未完整读取");
   const head = raw.split(/\r?\n\r?\n/, 1)[0];
   const headers = parseMimeHeadersMap(head);
@@ -67,7 +69,10 @@ function parseOriginal(raw: string, binding: Binding, namespace: string, uid: nu
     object, stamp: mimeStamp, version: hash(mimeStamp, raw), origin: message ? key(binding.account, message) : key(binding.source, object),
     title: parsed.subject, text: parsed.textBody, when: iso(mailTime(stamp)), actor,
     locator: binding.label + " · UID " + object.split("/").slice(-2).join("/") + (message ? " · " + message : ""),
-    mail: { message, replyTo, recipient: to.join(", "), direct, sentBySelf: binding.category === "sent" && actor === binding.account },
+    mail: { message, replyTo, recipient: to.join(", "), direct, sentBySelf: binding.category === "sent" && actor === binding.account,
+      // Missing/invalid parent IDs are not evidence of independence when any thread header exists.
+      standalone: !/^(?:in-reply-to|references|thread-index|thread-topic)\s*:/im.test(head) &&
+        !/^\s*(?:re|fw|fwd|回复|答复|转发)\s*[:：]/i.test(parsed.subject) },
   };
 }
 

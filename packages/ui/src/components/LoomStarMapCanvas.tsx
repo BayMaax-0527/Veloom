@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { AlertTriangle, ArrowRight, FileText, Inbox, Mail, X } from "lucide-react";
-import type { CoreDocument, CoreLink, CoreProposal, EvidenceView, SourceCoverage } from "../../../shared/src/LoomCoreTypes.js";
-import { changedPreview, currentSuggestions, panoramaOrder, pendingJudgment, priorityLabel } from "./CoreOverview.js";
+import { AlertTriangle, ArrowRight, CalendarDays, FileText, Inbox, Mail, MessageSquare, Plug, Send, X } from "lucide-react";
+import type { CoreDocument, CoreLink, CoreProposal, EvidenceView, SourceCoverage, SourceKind } from "../../../shared/src/LoomCoreTypes.js";
+import { judgmentText, priorityLabel, verifiedSummary } from "./CoreOverview.js";
+import { matterName, panorama, periodOf, sourceLabel, type PanoramaContext } from "./CorePanorama.js";
+import { AsOf, CorePanoramaHighlights } from "./CorePanoramaHighlights.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 
 export const relationLabel: Record<CoreLink["relation"], string> = {
@@ -10,17 +12,18 @@ export const relationLabel: Record<CoreLink["relation"], string> = {
   correction: "原值纠正", dependency: "依赖", sequence: "不同节点",
 };
 export const kindLabel: Record<CoreProposal["kind"], string> = {
-  decision: "需要拍板", draft: "回复草稿", patch: "修改预览", todo: "本人处理", plan: "建议方案",
+  decision: "需要拍板", draft: "回复草稿", document: "文稿待审", patch: "修改预览", todo: "本人处理", plan: "建议方案",
 };
 export function shortTime(iso: string) {
-  return iso ? new Date(iso).toLocaleString("zh-CN", {
+  return Number.isFinite(Date.parse(iso)) ? new Date(iso).toLocaleString("zh-CN", {
     month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
   }) : "尚未读取";
 }
-export function CoreEvidenceDialog({ doc, evidence, close }: {
+export function CoreEvidenceDialog({ doc, evidence, close, returnFocus }: {
   doc: CoreDocument;
   evidence: EvidenceView;
   close(): void;
+  returnFocus?: HTMLElement;
 }) {
   const [result, setResult] = useState<{ content: string; start: number; end: number }>();
   const [error, setError] = useState("");
@@ -38,11 +41,16 @@ export function CoreEvidenceDialog({ doc, evidence, close }: {
 
   return <Dialog.Root open onOpenChange={open => !open && close()}>
     <Dialog.Portal>
-      <Dialog.Overlay className="lc-shade"/>
-      <Dialog.Content className="lc lc-modal" aria-describedby={undefined}>
-        <div className="lc-bar">
-          <Dialog.Title>{evidence.title}</Dialog.Title>
-          <Dialog.Close asChild><button aria-label="关闭原件" className="lc-icon"><X size={16}/></button></Dialog.Close>
+      <Dialog.Overlay className="vl-dialog-overlay"/>
+      <Dialog.Content className="vl-dialog-content lc lc-modal" aria-describedby={undefined} onCloseAutoFocus={event => {
+        if (returnFocus?.isConnected) {
+          event.preventDefault();
+          returnFocus.focus({ preventScroll: true });
+        }
+      }}>
+        <div className="lc-bar lc-modal-head">
+          <Dialog.Title className="vl-dialog-title">{evidence.title}</Dialog.Title>
+          <Dialog.Close asChild><button aria-label="关闭原件" className="vl-settings-close"><X size={16}/></button></Dialog.Close>
         </div>
         <div className="lc-secondary">{evidence.actor && evidence.actor + " · "}{shortTime(evidence.when)} · 已读版本 {evidence.version.slice(0, 8)}</div>
         <small>{evidence.positions.join(" · ")}</small>
@@ -57,91 +65,128 @@ export function CoreEvidenceDialog({ doc, evidence, close }: {
   </Dialog.Root>;
 }
 
-interface Props {
+interface Props extends PanoramaContext {
   documents: CoreDocument[];
   sources: SourceCoverage[];
   open(id: string, ref?: string): void;
   focused?: string | null;
   focus(id: string | null): void;
 }
-export function LoomStarMapCanvas({ documents, sources, open, focused, focus }: Props) {
-  const [inspection, setInspection] = useState<{ id: string; ref: string }>();
-  const selected = documents.find(d => d.id === inspection?.id);
-  const evidence = selected?.evidence.find(e => e.id === inspection?.ref);
-  const current = useMemo(() => {
-    const entries = documents.filter(d => d.status === "current");
-    const weights = new Map(entries.map(d => [d.id, panoramaOrder(d)]));
-    return entries.sort((a, b) => weights.get(a.id)! - weights.get(b.id)!);
-  }, [documents]);
+
+const sourceIcon: Record<SourceKind, typeof Mail> = {
+  workspace: FileText, capture: Inbox, chat: MessageSquare, cli: Plug, mcp: Plug,
+  mail: Mail, calendar: CalendarDays, sent: Send,
+};
+
+export function LoomStarMapCanvas({ documents, sources, open, focused, focus, progress, scopeRevision, owner, visibleActions }: Props) {
+  const [inspection, setInspection] = useState<{
+    id: string; ref: string; revision: number; scope?: number; trigger: HTMLElement;
+  }>();
+  const current = useMemo(() => documents.filter(d => d.status === "current"), [documents]);
   const focusDoc = current.find(d => d.id === focused || d.proposals.some(p => p.id === focused));
-  const rows = focusDoc ? [focusDoc] : current;
-  const names = new Map(sources.map(s => [s.source, s]));
-  const counts = useMemo(() => ({
-    active: current.length,
-    changes: current.filter(d => d.links.some(l => ["correction", "revision"].includes(l.relation))).length,
-    decisions: current.flatMap(d => d.proposals).filter(p => p.kind === "decision" && p.state !== "changed").length,
-  }), [current]);
+  const view = useMemo(() => panorama(focusDoc ? [focusDoc] : current, sources, { progress, owner, scopeRevision, visibleActions }),
+    [current, focusDoc, sources, progress, owner, scopeRevision, visibleActions]);
+  const inspect = (d: CoreDocument, e: EvidenceView, trigger: HTMLElement) =>
+    setInspection({ id: d.id, ref: e.id, revision: d.revision, scope: scopeRevision, trigger });
+  const selected = inspection && inspection.scope === scopeRevision
+    ? view.matters.find(m => !m.masked && m.doc.id === inspection.id && m.doc.revision === inspection.revision)?.doc
+    : undefined;
+  const evidence = selected?.evidence.find(e => e.id === inspection?.ref);
+  const highlights = !!(view.mine.length || view.compared || view.notes.length);
+  const hasRecent = view.matters.some(m => m.period === "recent");
 
   return <div className="lc-map" aria-label="脉络全景">
-    <div className="lc-bar lc-map-head">
-      <div><h2>{focusDoc ? "聚焦事项" : "近期进展"}</h2>
-        <small>{counts.active} 个当前事项{counts.changes > 0 && " · " + counts.changes + " 个有更正或变动"} · {counts.decisions} 个需要拍板</small>
-      </div>
-      {focusDoc && <button onClick={() => focus(null)}>回到全景</button>}
-    </div>
-    {!rows.length && <div className="lc-summary">还没有可核实的当前事项。已读范围和未读原因可以在下方查看。</div>}
-    {rows.map(d => {
-      const suggestions = currentSuggestions(d);
-      const pending = pendingJudgment(d);
+    {focusDoc && <div className="lc-bar lc-map-head">
+      <h2>聚焦事项</h2><button onClick={() => focus(null)}>回到全景</button>
+    </div>}
+    <CorePanoramaHighlights view={view} labels={relationLabel} open={open} inspect={inspect}/>
+    {(!focusDoc || !highlights) && <div className="lc-bar lc-map-head">
+      {!focusDoc && <h2>{highlights ? "事项脉络" : hasRecent ? "近期进展" : "当前事项"}</h2>}
+      {!highlights && !!view.matters.length && <AsOf view={view}/>}
+    </div>}
+    {!view.matters.length && <div className="lc-summary">
+      {progress ? "还没有可核实的当前事项。已读范围和未读原因可以在下方查看。" :
+        "首次更新将从近 7 天的工作开始。可在下方核对各来源的读取范围。"}
+    </div>}
+    {view.matters.map(({ doc: d, suggestions, pending, latest, period, masked }) => {
       const groups = new Map<string, EvidenceView[]>();
       for (const item of d.evidence) {
         if (!groups.has(item.origin)) groups.set(item.origin, []);
         groups.get(item.origin)!.push(item);
       }
-      return <article key={d.id} className="lc-lane">
+      const periodName = period === "recent" ? "近 7 天" : period === "background" ? "第 8 至 30 天 · 背景" : "原件";
+      const personal = d.domain === "personal";
+      const sensitive = !!d.risk || !!d.lookback?.risk || d.proposals.some(p => !!p.risk);
+      return <article key={d.id} className="lc-lane" data-period={period}>
         <div className="lc-track">
-          {[...groups.values()].map(group => {
+          {[...groups.values()].map((group, i) => {
             const e = group[0];
-            const src = names.get(e.source);
-            const Icon = src?.category === "workspace" ? FileText : src?.category === "capture" ? Inbox : Mail;
-            return <button key={e.origin} title={e.title + " · 查看原件"} onClick={() => setInspection({ id: d.id, ref: e.id })}>
-              <Icon size={15}/><span>{src?.category === "sent" ? "已发送" : e.title}</span><small>{group.length}</small>
+            const src = view.sourceMap.get(e.source);
+            const Icon = src ? sourceIcon[src.category] : FileText;
+            const background = period === "recent" && periodOf(e.when, view.at) === "background";
+            const label = masked ? (src ? sourceLabel[src.category] : "原件") + " " + (i + 1) :
+              src?.category === "sent" ? "已发送" : e.title;
+            return <button key={e.origin} title={label + (masked ? " · 在事项内查看" : " · 查看原件")}
+              onClick={event => masked ? open(d.id, e.id) : inspect(d, e, event.currentTarget)}>
+              <Icon size={15}/><span>{label}</span>{background && <small>背景</small>}<small>{group.length}</small>
             </button>;
           })}
         </div>
         <div className="lc-pivot">
           <div className="lc-row lc-secondary">
-            <span>{d.domain === "work" ? "工作" : "个人"} · {d.group || "未指定团队"}{d.period && " · " + d.period}</span>
-            <time>{shortTime(d.createdAt)}</time>
+            <span>{personal ? "个人" : "工作"}{!masked && <>
+              {" · "}{d.group || "未指定团队"}{d.period && " · " + d.period}
+            </>}</span>
+            {latest ? <time dateTime={latest}>{periodName} · {shortTime(latest)}</time> : <span>原件时间待核实</span>}
           </div>
           <button className="lc-link-title" onClick={() => open(d.id)}>
-            {d.title === [d.group, d.period, d.topic].filter(Boolean).join(" · ") ? d.topic : d.title}<ArrowRight size={15}/>
+            {masked ? personal ? "查看个人事项" : "查看敏感事项" : matterName(d)}<ArrowRight size={15}/>
           </button>
-          <p>{changedPreview(d) && "上次更新时的判断 · "}{d.conclusion || "判断待核实"}</p>
+          {!masked && <p>{judgmentText(d) || "判断待核实"}</p>}
           <div className="lc-row lc-minor">
             <button onClick={() => open(d.id, d.evidence[0]?.id)}>{d.evidence.length} 条依据 · {d.links.length} 处关联</button>
+            {d.lookback && !masked && <button onClick={() => open(d.id, "lookback")}>
+              {d.lookback.status === "matched" ? "历史原件已核对" : "历史原件未核实"}
+            </button>}
             {current.length > 1 && !focusDoc && <button onClick={() => focus(d.id)}>聚焦</button>}
           </div>
         </div>
         <div className="lc-outcome">
           {suggestions.map(p => <button key={p.id} onClick={() => open(d.id, p.id)}>
             <b>{priorityLabel[p.priority] && <span className="lc-urgent">{priorityLabel[p.priority]} · </span>}{kindLabel[p.kind]}</b>
-            {p.title}
-            {p.due && <small>{p.due}</small>}
-            {p.risk && <span className="lc-risk" title={p.risk}><AlertTriangle size={13}/>可能含敏感信息</span>}
+            {masked ? "在事项内查看" : p.title}
+            {!masked && p.due && <small>{p.due}</small>}
+            {p.risk && <span className="lc-risk"><AlertTriangle size={13}/>可能含敏感信息</span>}
           </button>)}
           {pending ? <span className="lc-warn">{pending}</span> :
-            !suggestions.length && <span>暂无行动建议</span>}
-          {d.risk && !suggestions.some(p => p.risk) &&
-            <span className="lc-risk" title={d.risk}><AlertTriangle size={13}/>可能含敏感信息</span>}
+            !suggestions.length && <span>{!masked && verifiedSummary(d) ? "暂无其他建议" : !masked && d.insights?.length ? "仅供了解" : "暂无行动建议"}</span>}
+          {sensitive && !suggestions.some(p => p.risk) &&
+            <span className="lc-risk"><AlertTriangle size={13}/>可能含敏感信息</span>}
         </div>
       </article>;
     })}
-    {selected && evidence && <CoreEvidenceDialog key={evidence.id} doc={selected} evidence={evidence} close={() => setInspection(undefined)}/>}
+    {selected && evidence && <CoreEvidenceDialog key={evidence.id} doc={selected} evidence={evidence}
+      returnFocus={inspection?.trigger} close={() => setInspection(undefined)}/>}
   </div>;
 }
 
+/** Several facts can point to the very same passage. Keep every anchor and
+ * relationship, but only combine rows that would open the same original range. */
+export function sharedPassages(items: EvidenceView[]) {
+  const groups = new Map<string, { first: EvidenceView; ids: string[] }>();
+  for (const e of items) {
+    const exact = e.origin && e.version && e.source && e.start >= 0 && e.end > e.start && e.quote.length === e.end-e.start;
+    const key = exact ? JSON.stringify([e.source,e.origin,e.version,e.locator,e.title,e.when,e.actor,e.positions,
+      e.start,e.end,e.quote]) : e.id;
+    const group = groups.get(key);
+    if (group) group.ids.push(e.id);
+    else groups.set(key,{ first:e, ids:[e.id] });
+  }
+  return [...groups.values()];
+}
+
 export function EvidenceList({ doc, open }: { doc: CoreDocument; open(e: EvidenceView): void }) {
+  const passages = sharedPassages(doc.evidence);
   const lookup = new Map(doc.evidence.map((f,i) => [f.id, { e: f, i: i + 1 }]));
   const tag = (id: string) => {
     const entry = lookup.get(id);
@@ -150,15 +195,18 @@ export function EvidenceList({ doc, open }: { doc: CoreDocument; open(e: Evidenc
     </button>;
   };
   return <section className="lc-proof" id="lc-proof">
-    <h3>判断依据 <small>{doc.evidence.length} 条</small></h3>
+    <h3>判断依据 <small>{doc.evidence.length} 条{passages.length!==doc.evidence.length && " · "+passages.length+" 段原文"}</small></h3>
     {doc.links.map(l => <div key={[l.left,l.right,l.relation].join(".")} className="lc-link-row">
       <div className="lc-row">{tag(l.left)}<span>{relationLabel[l.relation]} →</span>{tag(l.right)}</div>
       <p>{l.why}</p>
     </div>)}
     <div className="lc-list">
-      {doc.evidence.map((e,i) => <button key={e.id} id={"lc-" + e.id} onClick={() => open(e)}>
-        <span className="lc-count">{i+1}</span>
-        <span><b>{e.title}</b>　<small>{shortTime(e.when)} · {e.actor || e.locator}</small><br/>{e.quote}</span>
+      {passages.map(({first:e,ids}) => <button key={e.id} id={"lc-" + e.id} onClick={() => open(e)}>
+        <span className="lc-count">{ids.map((id,i) => <span key={id} id={i ? "lc-"+id : undefined}>
+          {i ? "、" : ""}{lookup.get(id)?.i}
+        </span>)}</span>
+        <span><b>{e.title}</b><small>{shortTime(e.when)}{(e.actor || e.locator) !== e.title && " · "+(e.actor || e.locator)}</small>
+          <span className="lc-passage">{e.quote}</span></span>
         <ArrowRight size={15}/>
       </button>)}
     </div>

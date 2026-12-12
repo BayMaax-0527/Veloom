@@ -8,6 +8,7 @@ import {
   type PluginAuthProbeResult,
 } from "../../../shared/src/Types.js";
 import { OfficeConnectorsPanel } from "./OfficeConnectorsPanel.js";
+import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
 import type { InstalledPluginEntry, PluginsNavView } from "./PluginsSidebar.js";
 import { readArgs } from "./PluginPresentation.js";
 import {
@@ -15,6 +16,8 @@ import {
   formatKeyValueLines,
   parseKeyValueLines,
 } from "./PluginsWorkbenchHelpers.js";
+
+const loomReadHint = "脉络默认不采集。在「脉络设置 → 身份与范围」点击「检查账户与工具」，核实并勾选可用的只读来源后保存。";
 
 export interface PluginsWorkbenchDetailConfigProps {
   open: boolean;
@@ -85,8 +88,15 @@ export function PluginsWorkbenchDetailConfig({
     setSettingDrafts({ ...(entry.manifest?.settings ?? {}) });
   }, [entry.key, entry.enabled, settingsSignature]);
 
+  async function preserveLoomEdits() {
+    if (await saveBeforeLoomScopeChange()) return true;
+    showNotice("脉络中还有未保存的内容，请核对后再更改连接。", "error");
+    return false;
+  }
+
   async function handleSaveInlineMcp() {
     if (!entry.mcpServer) return;
+    if (!(await preserveLoomEdits())) return;
     const srv = entry.mcpServer;
     const args = srv.transport === "stdio" ? readArgs(inlineMcpArgs) : undefined;
     invalidateAuth(entry.key);
@@ -124,6 +134,12 @@ export function PluginsWorkbenchDetailConfig({
   async function handleSaveDeclarativeSetting(fieldKey: string, value: string, label: string) {
     if (!entry.manifest) return;
     await runAction(`${entry.key}:setting:${fieldKey}`, async () => {
+      if (entry.manifest?.senseSources?.length && !(await preserveLoomEdits())) {
+        if (entry.manifest.settingsSchema?.some(field => field.key === fieldKey && field.kind === "profile_select")) {
+          setSettingDrafts(prev => prev[fieldKey] !== value ? prev : { ...prev, [fieldKey]: entry.manifest?.settings?.[fieldKey] ?? "" });
+        }
+        return;
+      }
       invalidateAuth(entry.key);
       await window.veloom.extensions.updatePluginSetting(entry.manifest!.id, fieldKey, value.trim());
       await onReloadExtensions();
@@ -142,6 +158,7 @@ export function PluginsWorkbenchDetailConfig({
       {entry.mcpServer && (
         <div className="vl-detail-config-form">
           <h3>MCP 连接配置</h3>
+          <p className="vl-field-hint">连接成功不代表工具适用于脉络。{loomReadHint}</p>
           {entry.mcpServer.transport === "http" ? (
             <>
               <label className="vl-field">
@@ -350,6 +367,7 @@ export function PluginsWorkbenchDetailConfig({
                   disabled={busyKeys.has(entry.key)}
                   onClick={() =>
                     void runAction(entry.key, async () => {
+                      if (senseSources.length && !(await preserveLoomEdits())) return;
                       invalidateAuth(entry.key);
                       await window.veloom.extensions.updatePluginSetting(
                         entry.manifest!.id,
@@ -452,14 +470,16 @@ export function PluginsWorkbenchDetailConfig({
               );
             })}
 
-            {senseSources.length > 0 && (
+            {senseSources.length > 0 ? (
               <>
                 <div className="vl-detail-config-divider" />
                 <p className="vl-field-hint" role="status">
-                  已声明 {senseSources.length} 项只读能力（
-                  {senseSources.map((s) => s.label).join("、")}）。脉络暂未接入这类插件。
+                  插件声明了 {senseSources.length} 项只读来源（{senseSources.map(s => s.label).join("、")}），
+                  实际可用范围以检查结果为准。{loomReadHint}
                 </p>
               </>
+            ) : (
+              <p className="vl-field-hint">此插件未声明脉络可检查的只读来源。</p>
             )}
 
             <div className="vl-detail-config-actions">

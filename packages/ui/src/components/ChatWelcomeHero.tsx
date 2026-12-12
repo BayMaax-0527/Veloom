@@ -6,6 +6,7 @@ import {
   selectDisplayWelcomeGreeting,
 } from "../../../shared/src/WelcomeGreetingHelpers.js";
 import type { AppState } from "../app/UseAppState.js";
+import { CoreBriefStrip } from "./CoreBriefPanel.js";
 import { AuthAlertPill } from "./AuthAlertPill.js";
 import { ChatWelcomeLaunchpad } from "./ChatWelcomeLaunchpad.js";
 import {
@@ -225,6 +226,7 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
           onOpenTarget={onOpenAuthTarget}
         />
         {composerSlot}
+        <CoreBriefStrip home/>
         <ChatWelcomeLaunchpad
           cards={cards}
           onOpenHeader={handleOpenHeader}

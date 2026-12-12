@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { connectorReadGrantSchema } from "../../../shared/src/ConnectorReadTypes.js";
 import type {
   CoreProgress, CoreRevision, CoreSelection, CoreStage, LoomDomain, SourceKind, SourceCoverage,
 } from "../../../shared/src/LoomCoreTypes.js";
@@ -10,16 +11,30 @@ export const selectionSchema = z.strictObject({
   name: z.string().trim().max(80),
   role: z.string().trim().max(180),
   rules: z.string().trim().max(2000),
+  automation: z.strictObject({
+    cadence: z.enum(["manual", "daily", "weekly"]), events: z.boolean(),
+    independent: z.boolean(), notifications: z.boolean(),
+  }).optional(),
   projectIds: z.array(id).max(20),
   personalProjectIds: z.array(id).max(20).optional(),
   mailIds: z.array(id).max(10),
+  calendarIds: z.array(id).max(20).optional(),
+  busyCalendarIds: z.array(id).max(20).optional(),
+  officeProjectIds: z.array(id).max(20).optional(),
+  connectors: z.array(connectorReadGrantSchema).max(32).optional(),
+  chatIds: z.array(id).max(40).optional(),
+  personalChatIds: z.array(id).max(40).optional(),
+  paused: z.array(id).max(160).optional(),
+  readers: z.array(z.strictObject({ source: id, provider: id, model: id, thoughtLevel: id.optional() })).max(160).optional(),
   captures: z.boolean(),
 });
 export const emptySelection: CoreSelection = {
   name: "", role: "", rules: "", projectIds: [], mailIds: [], captures: false,
 };
 const change = { requestId: id, id, revision: z.number().int().positive() };
-export const editSchema = z.strictObject({ ...change, title: text, body: z.string().max(120000) });
+export const editSchema = z.strictObject({
+  ...change, title: text, body: z.string().max(120000), resolutionBase: change.revision.optional(),
+});
 export const decideSchema = z.strictObject({ ...change, proposal: id, choice: z.number().int().min(0).max(7) });
 export const previewSchema = z.strictObject({ ...change, proposal: id, body: z.string().max(30000) });
 
@@ -31,11 +46,19 @@ export interface Binding {
   account: string;
   domain: LoomDomain;
   fingerprint: string;
+  /** Opaque physical source identity for erasure only. Never use it to grant access or resume a read. */
+  clearScope?: string;
+  localOnly?: boolean;
+  resource?: string;
+  signals?: boolean;
 }
 export interface Authorization {
   selection: CoreSelection;
   revision: number;
   engine: string;
+  /** Effective per-stage non-secret identity. 'engine' still fences the entire active run. */
+  models?: { primary: string; readers: Record<string,string> };
+  automaticEngine?: string;
   bindings: Binding[];
 }
 export interface Original {
@@ -48,7 +71,8 @@ export interface Original {
   text: string;
   actor: string;
   stamp?: string;
-  mail?: { message: string; replyTo: string; recipient: string; direct: boolean; sentBySelf: boolean };
+  calendar?: { start: string; end: string; cancelled: boolean; allDay?: boolean; tentative?: boolean };
+  mail?: { message: string; replyTo: string; recipient: string; direct: boolean; sentBySelf: boolean; standalone?: boolean };
 }
 /** Content-free version hints for an overlapping listing. Never accept a hint without rechecking membership. */
 export type ReadIndex = Array<{ id: string; object: string; version: string; stamp?: string }>;
@@ -59,6 +83,8 @@ export interface ReadPage {
   until: string;
   items: Original[];
   unchanged?: string[];
+  /** Verified original IDs matched on this page, for ordering only. */
+  priority?: string[];
   gaps: string[];
   cursor: string;
   next: string;
@@ -79,7 +105,17 @@ export interface Block {
   offset: number;
   content: string;
 }
-export interface Grant {
+export interface RunOptions {
+  recheck?: import("../../../shared/src/LoomCoreTypes.js").MatterRecheck;
+  trigger?: import("../../../shared/src/LoomCoreTypes.js").RunTrigger;
+  /** A targeted run never refreshes or signs off on a different source. */
+  focus?: string[];
+  readers?: Record<string, { provider: string; model: string; lane?: string }>;
+  provider?: string;
+}
+export interface Grant extends RunOptions {
+  pulseCursor?: number;
+  priority?: Record<string,string[]>;
   runId: string;
   generation: number;
   revision: number;
@@ -88,6 +124,7 @@ export interface Grant {
   expires: number;
 }
 export interface Request {
+  source?: string;
   stage: Exclude<CoreStage, "S0">;
   system: string;
   input: string;
@@ -102,7 +139,9 @@ export interface ModelResponse {
   outputTokens?: number;
 }
 export interface Services {
-  read(binding: Binding, options: { cursor: string; until: string; signal: AbortSignal; known: ReadIndex }): AsyncIterable<ReadPage>;
+  lookback?(binding: Binding, target: import("./Lookback.js").LookbackTarget, until: string,
+    signal: AbortSignal): Promise<import("./Lookback.js").LookbackReply>;
+  read(binding: Binding, options: { cursor: string; until: string; signal: AbortSignal; known: ReadIndex; priority?: string[] }): AsyncIterable<ReadPage>;
   infer(request: Request, signal: AbortSignal): Promise<ModelResponse>;
   check(signal: AbortSignal): Promise<void>;
   progress(progress: CoreProgress): void;
@@ -142,6 +181,11 @@ function canonical(_field: string, value: unknown) {
 }
 export const hash = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts, canonical)).digest("hex");
 export const key = (...parts: unknown[]) => hash(...parts).slice(0, 32);
+export function clearIdentity(b: Binding) {
+  const kind = b.category === "sent" ? "mail" : b.category;
+  const fallback = kind === "cli" || kind === "mcp" ? key(b.source,b.account) : key(b.account);
+  return key("clear-v1",kind,b.clearScope ?? fallback);
+}
 // The host is the only issuer of origin IDs. Equal prose from different objects is never a shared origin.
 export const originalKey = (o: StoredOriginal) => key(o.domain, o.origin, o.version, o.when, o.title, o.text,
   o.mail ? [o.account, o.category, o.actor, o.mail] : null);

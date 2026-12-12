@@ -178,8 +178,7 @@ export function OfficeConnectorsPanel({
 
   async function handleSaveCalendar(event: React.FormEvent) {
     event.preventDefault();
-    if (!calName.trim()) return;
-    if (calKind !== "macos_calendar" && !calLocation.trim()) return;
+    if (!calName.trim() || !calLocation.trim()) return;
     setSavingCal(true);
     try {
       await window.veloom.extensions.upsertCalendarFeed({
@@ -201,6 +200,7 @@ export function OfficeConnectorsPanel({
   }
 
   async function handleToggleCalendar(feed: CalendarFeedConfig) {
+    if (feed.enabled && !(await saveBeforeLoomScopeChange())) return;
     await window.veloom.extensions.upsertCalendarFeed({
       id: feed.id,
       name: feed.name,
@@ -209,6 +209,13 @@ export function OfficeConnectorsPanel({
       enabled: !feed.enabled,
       domainScope: feed.domainScope === "personal" ? "personal" : "work",
     });
+    await reload();
+    onChanged?.();
+  }
+
+  async function handleDeleteCalendar(id: string) {
+    if (!(await saveBeforeLoomScopeChange())) return;
+    await window.veloom.extensions.deleteCalendarFeed(id);
     await reload();
     onChanged?.();
   }
@@ -227,7 +234,7 @@ export function OfficeConnectorsPanel({
         <div className="lv2-card-title">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <Mail size={15} />
-            通用邮箱直连（IMAP 只读）
+            通用邮箱直连
           </span>
           <button
             type="button"
@@ -244,7 +251,9 @@ export function OfficeConnectorsPanel({
         </div>
 
         <p style={{ margin: 0, fontSize: 12.5, color: "var(--vl-muted)", lineHeight: 1.5 }}>
-          本机通过 IMAP 只读连接。你在脉络中勾选账号并手动更新时，邮件内容会交给所选模型整理。回复仅供预览，不会发送邮件。
+          脉络默认不采集。请在「脉络设置 → 身份与范围」核实并勾选账号，保存后更新时才会通过 IMAP 只读访问收件箱和已发送邮件，将正文交给所选模型整理。
+          <br/>
+          <strong>外发前请核对收件人和正文。</strong>单独签发后，脉络仅可通过 SMTP 在原线程回复原发件人，不支持群发、抄送或附件。
         </p>
 
         {showMailForm && (
@@ -446,7 +455,8 @@ export function OfficeConnectorsPanel({
         </div>
 
         <p style={{ margin: 0, fontSize: 12.5, color: "var(--vl-muted)", lineHeight: 1.5 }}>
-          可配置标准 .ics 日历订阅链接、本地 .ics 文件或本机系统日历。脉络当前不读取日历。
+          可添加 HTTPS 订阅、本地 .ics 文件或已授权的 macOS 日历。脉络默认不采集。
+          请在「脉络设置 → 身份与范围」核实并勾选日历，选择只在本机比对忙闲，或将详情交给所选模型整理，再保存范围。
         </p>
 
         {showCalForm && (
@@ -467,7 +477,10 @@ export function OfficeConnectorsPanel({
                 <select
                   className="lv2-input"
                   value={calKind}
-                  onChange={(e) => setCalKind(e.target.value as CalendarSourceKind)}
+                  onChange={(e) => {
+                    setCalKind(e.target.value as CalendarSourceKind);
+                    setCalLocation("");
+                  }}
                 >
                   <option value="ics_url">.ics 订阅链接 (HTTPS)</option>
                   <option value="ics_file">本地 .ics 文件路径</option>
@@ -491,17 +504,17 @@ export function OfficeConnectorsPanel({
                     ? "ICS 订阅地址"
                     : calKind === "ics_file"
                       ? "本地 .ics 文件绝对路径"
-                      : "日历名称过滤关键词（留空读取全部）"}
+                      : "系统日历完整名称（须唯一）"}
                 </span>
                 <input
                   className="lv2-input"
-                  required={calKind !== "macos_calendar"}
+                  required
                   placeholder={
                     calKind === "ics_url"
                       ? "https://calendar.example.com/private/basic.ics"
                       : calKind === "ics_file"
                         ? "/Users/.../schedule.ics"
-                        : "例如：工作（可选）"
+                        : "与 macOS 日历中的名称完全一致"
                   }
                   value={calLocation}
                   onChange={(e) => setCalLocation(e.target.value)}
@@ -512,7 +525,7 @@ export function OfficeConnectorsPanel({
               <button type="button" className="lv2-btn sm" onClick={() => setShowCalForm(false)}>
                 取消
               </button>
-              <button type="submit" className="lv2-btn sm primary" disabled={savingCal}>
+              <button type="submit" className="lv2-btn sm primary" disabled={savingCal || !calName.trim() || !calLocation.trim()}>
                 {savingCal ? "保存中…" : "保存日程源"}
               </button>
             </div>
@@ -547,7 +560,7 @@ export function OfficeConnectorsPanel({
                       className="lv2-btn sm danger"
                       data-tooltip={`删除日程源 ${feed.name}`}
                       aria-label={`删除日程源 ${feed.name}`}
-                      onClick={() => void window.veloom.extensions.deleteCalendarFeed(feed.id).then(() => { void reload(); onChanged?.(); })}
+                      onClick={() => void handleDeleteCalendar(feed.id)}
                     >
                       <Trash2 size={12} />
                     </button>

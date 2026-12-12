@@ -7,6 +7,7 @@ import type { LiveSessionEntry, MainRuntime } from "./MainRuntime.js";
 
 export interface ChatMatterReferences {
   prompt(id: string): string;
+  briefLabel(id: string): string | undefined;
   assertCurrent(): Promise<void>;
   guard(send: typeof fetch): typeof fetch;
 }
@@ -145,17 +146,42 @@ export async function prepareChatMatters(
     }
     const documents = state?.documents ?? await rt.loomCore.documents();
     const rows = new Map<string, string>();
-    for (const id of ids) rows.set(id, formatMatterReference(id.slice("loom2:".length), documents));
+    const positions = new Set<number>();
+    const labels = new Map<string,string>();
+    for (const id of ids) {
+      const matter = id.slice("loom2:".length);
+      const matching = attachments.filter(a=>a.kind==="loom_note" && a.id===id && a.brief);
+      const pin = matching[0]?.brief;
+      if (!pin) {
+        rows.set(id,formatMatterReference(matter,documents));
+        continue;
+      }
+      const item = state?.brief?.items.find(i=>i.id===pin.signal && i.matter===matter && i.revision===pin.revision);
+      const doc = documents.find(d=>d.id===matter && d.revision===pin.revision && d.status==="current");
+      const suggestion = doc?.proposals.find(p=>p.id===item?.proposal && p.state!=="changed");
+      if (matching.length!==1 || positions.has(pin.position) || pin.scope!==state?.options.revision ||
+          pin.scope!==state.brief?.scope || !item || !suggestion || !doc) throw new Error(changed);
+      positions.add(pin.position);
+      // Include the selected advice without account IDs, raw evidence, delivery routes or other suggestions.
+      const {title,kind,why,options,due} = suggestion;
+      const text = JSON.stringify({ title:doc.title,revision:doc.revision,body:doc.body,
+        advice:{ title,kind,why,options,due }, sensitive:item.risk });
+      labels.set(id,item.risk === false ? "简报审核" : "可能含敏感信息");
+      const warning = item.risk ? "可能含敏感信息，请核对外发范围。" : "";
+      rows.set(id,"简报原第 " + pin.position + " 项。" + warning + "\n<veloom_matter>" +
+        text.replace(/</g,"\\u003c") + "</veloom_matter>");
+    }
     await destination?.assertCurrent();
-    return rows;
+    return {rows,labels};
   }
 
-  const original = await snapshot();
+  const {rows:original,labels} = await snapshot();
   async function assertCurrent() {
-    const latest = await snapshot();
+    const {rows:latest} = await snapshot();
     for (const [id, text] of original) if (latest.get(id) !== text) throw new Error(changed);
   }
   return {
+    briefLabel: id => labels.get(id),
     prompt(id) {
       const text = original.get(id);
       if (!text) throw new Error(changed);

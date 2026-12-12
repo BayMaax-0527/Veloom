@@ -78,17 +78,17 @@ class LineSocket {
     while (true) {
       const idx = this.buf.indexOf(0x0a);
       if (idx >= 0) {
-        const line = this.buf.subarray(0, idx).toString("utf8").replace(/\r$/, "");
+        // IMAP and SMTP replies end in CRLF. A partial tagged OK left at EOF,
+        // or a stray newline in a broken response, cannot acknowledge a command.
+        if (idx === 0 || this.buf[idx-1] !== 0x0d || this.buf.subarray(0,idx-1).includes(0x0d)) {
+          throw new Error("邮件服务器响应行格式错误");
+        }
+        const line = this.buf.subarray(0, idx-1).toString("utf8");
         this.buf = this.buf.subarray(idx + 1);
         return line;
       }
       if (this.err) throw this.err;
       if (this.closed) {
-        if (this.buf.length > 0) {
-          const rest = this.buf.toString("utf8").replace(/\r$/, "");
-          this.buf = Buffer.alloc(0);
-          return rest;
-        }
         throw new Error("邮件服务器意外断开连接");
       }
       await this.waitMore(timeoutMs);
@@ -431,8 +431,8 @@ export async function imapCommand(
   while (true) {
     const line = await conn.readLine();
     if (line.startsWith(`${tag} `)) {
-      const rest = line.slice(tag.length + 1).trim();
-      const status = rest.startsWith("OK") ? "OK" : rest.startsWith("NO") ? "NO" : "BAD";
+      const token = line.slice(tag.length + 1).split(" ", 1)[0].toUpperCase();
+      const status = token === "OK" || token === "NO" ? token : "BAD";
       return { status, lines, literals };
     }
     lines.push(line);

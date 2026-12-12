@@ -67,6 +67,11 @@ export function syncSystemIconsForCurrentAppearance(rt: MainRuntime): void {
 }
 
 export function showMainWindow(rt: MainRuntime): void {
+  if (rt.isQuitting) return;
+  if (rt.openInteractive) {
+    void rt.openInteractive().then(() => { if (!rt.isQuitting) showMainWindow(rt); }).catch(() => {});
+    return;
+  }
   if (!rt.mainWindow || rt.mainWindow.isDestroyed()) {
     createWindow(rt);
     return;
@@ -84,9 +89,14 @@ export interface AppNavigatePayload {
   sessionId?: string;
   scheduleTaskId?: string;
   runCycle?: boolean;
+  openBrief?: boolean;
 }
 
 export function sendAppNavigate(rt: MainRuntime, payload: AppNavigatePayload): void {
+  if (rt.openInteractive) {
+    void rt.openInteractive().then(() => { if (!rt.isQuitting) sendAppNavigate(rt,payload); }).catch(() => {});
+    return;
+  }
   showMainWindow(rt);
   if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
     const dispatch = () => {
@@ -141,7 +151,8 @@ export function refreshTrayMenu(rt: MainRuntime): void {
         }
         topTodos = open.slice(0, 3).map((item) => ({
           actionId: item.actionId,
-          title: item.title,
+          title: item.domainScope === "personal" ? "个人事项" :
+            item.reasoningView.risks.length ? "含敏感信息的事项" : item.title,
           domainScope: item.domainScope === "personal" ? "personal" : "work",
         }));
     }
@@ -162,7 +173,27 @@ export function refreshTrayMenu(rt: MainRuntime): void {
       ? `待处理待办：工作 ${workCount} · 个人 ${personalCount}`
       : "待处理待办：暂无待拍板事项";
 
-  const template: Electron.MenuItemConstructorOptions[] = [
+  const bg = rt.loomCore?.background;
+  const control = (op: "pause"|"resume"|"stop") => {
+    void rt.loomCore.controlBackground(op).then(() => {
+      if (op === "stop" && rt.openInteractive) app.quit();
+    }).catch(() => showMainWindow(rt));
+  };
+  const tools: Electron.MenuItemConstructorOptions[] = bg && (bg.independent || bg.running || bg.issue) ? [
+    { label: bg.issue || (bg.independent ? "脉络独立运行中" : "脉络随应用运行"), enabled:false },
+    { label: bg.running ? "暂停脉络一小时" : "恢复脉络", enabled: bg.running || !!bg.pausedUntil,
+      click: () => control(bg.running ? "pause" : "resume") },
+    { label: "停止脉络后台运行", click: () => control("stop") },
+    { type: "separator" },
+  ] : [];
+  const template: Electron.MenuItemConstructorOptions[] = rt.openInteractive ? [
+    { label: "打开 Veloom", click: () => showMainWindow(rt) },
+    { label: "查看脉络简报", click: () => sendAppNavigate(rt,{ tab:"todo",openBrief:true }) },
+    { type:"separator" }, ...tools,
+    { label:"退出后台进程",click:() => app.quit() },
+  ] : [
+    ...tools,
+    { label:"查看脉络简报", click: () => sendAppNavigate(rt,{ tab:"todo",openBrief:true }) },
     { label: todoHeader, click: () => sendTrayNavigate(rt, { tab: "todo" }) },
     ...topTodos.map((t) => ({
       label: `  [${t.domainScope === "personal" ? "个人" : "工作"}] ${t.title.length > 26 ? `${t.title.slice(0, 25)}…` : t.title}`,
@@ -182,7 +213,7 @@ export function refreshTrayMenu(rt: MainRuntime): void {
     },
     { type: "separator" },
     {
-      label: "退出 Veloom",
+      label: bg?.independent ? "退出 Veloom，保留脉络后台运行" : "退出 Veloom",
       click: () => {
         rt.isQuitting = true;
         app.quit();
@@ -191,7 +222,7 @@ export function refreshTrayMenu(rt: MainRuntime): void {
   ];
   const menu = Menu.buildFromTemplate(template);
   rt.tray.setToolTip(
-    totalTodos > 0
+    rt.openInteractive ? "Veloom · 脉络后台服务" : totalTodos > 0
       ? `Veloom · 待办 ${totalTodos} 条（工作 ${workCount} / 个人 ${personalCount}）`
       : `Veloom（${enabledCount} 个定时任务已启用）`
   );

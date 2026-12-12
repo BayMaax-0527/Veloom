@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
-import { authorityMap, authorizedRevision, check, editSchema, hash, selectionSchema, type StoredRevision, unique } from "./Contracts.js";
+import { authorityMap, authorizedRevision, check, clearIdentity, editSchema, hash, selectionSchema, type StoredRevision, unique } from "./Contracts.js";
 import { CoreDatabase, FORMAT } from "./Database.js";
 import type { Journal } from "./Journal.js";
 import { readableRevision } from "./RevisionAccess.js";
@@ -40,6 +40,8 @@ export const personalSchema = z.strictObject({
 export type Personal = z.infer<typeof personalSchema>;
 const entry = z.strictObject({
   id, domain, period: line, group: line, topic: line,
+  // Unkeyed, erasure-only hints can remove this sealed entry. Never use them to open it or delete local records.
+  clearScopes: z.array(z.string().regex(/^[a-f0-9]{32}$/)).max(160).optional(),
   history: z.array(revision).min(1),
   references: z.array(z.strictObject({ id, origin: id, source: id, version: id, start: z.number().int().nonnegative(),
     end: z.number().int().positive(), locator: line })),
@@ -84,7 +86,8 @@ export function parseSnapshot(raw: unknown): CoreBackup {
     e.history.forEach((v, i) => {
       check(v.id === e.id && v.revision === i + 1 && v.sections.map(p => p.text).join("\n\n") === v.body,
         "快照的事项版本缺失或正文不一致");
-      check(v.sources.length && unique(v.sources).length === v.sources.length && v.authorities.length === v.sources.length, "快照的授权标签缺失或重复");
+      check(v.sources.length && unique(v.sources).length === v.sources.length && v.authorities.length === v.sources.length &&
+        unique(v.authorities).length === v.authorities.length, "快照的授权标签缺失或重复");
       check(unique(v.sections.map(s => s.id)).length === v.sections.length, "快照的段落标识重复");
       check((v.author === "decision") === !!v.decision, "快照决定缺失或作者不符");
       if (v.decision) check(v.decision.basis.length > 0 && v.decision.owner.trim(), "快照决定依据无效");
@@ -98,7 +101,8 @@ export function parseSnapshot(raw: unknown): CoreBackup {
 export function makeSnapshot(db: CoreDatabase): CoreBackup {
   const raw = db.tx(() => {
     const { name, role, rules } = db.auth.selection;
-    const allowed = authorityMap(db.auth.bindings);
+    const bindings = db.auth.bindings;
+    const allowed = authorityMap(bindings);
     const readable = readableRevision(db);
     const personal = db.items<Personal>("SELECT data FROM personal ORDER BY id").filter(item => item.status !== "deleted");
     const totalRevisions = Number(db.sql.prepare("SELECT count(*) AS n FROM revisions").get()!.n);
@@ -115,7 +119,11 @@ export function makeSnapshot(db: CoreDatabase): CoreBackup {
     // Never launder restricted history through a new, visible head or an unverified earlier restore.
     check(entries.every(e => e.history.length && e.references.every(r => allowed.has(r.source))), "脉络备份存在未经授权的来源");
     const restricted = totalRevisions - entries.reduce((n, e) => n + e.history.length, 0);
-    return { format: FORMAT, entries, personal, profile: { name, role, rules },
+    const portable = entries.map(e => {
+      const included = new Set(e.history.flatMap(v => v.sources));
+      return { ...e,clearScopes:unique(bindings.filter(b => included.has(b.source)).map(clearIdentity)) };
+    });
+    return { format: FORMAT, entries:portable, personal, profile: { name, role, rules },
       ...(sealed || restricted ? { withheld: { sealed, restricted } } : {}) };
   });
   const data = payload.parse(raw);
@@ -144,9 +152,11 @@ export function sealedItems(db: CoreDatabase) {
 
 type References = SnapshotBody["entries"][number]["references"];
 function matchingEntry(db: CoreDatabase, id: string, references: References) {
-  const sources = authorityMap(db.auth.bindings);
   const match = sealedItems(db).find(e => e.id === id);
-  if (!match || !match.history.every(v => authorizedRevision(v, sources))) return;
+  if (!match) return;
+  const { bindings,selection } = db.auth;
+  const sources = authorityMap(bindings.filter(b => !selection.paused?.includes(b.source) && !b.localOnly && b.domain===match.domain));
+  if (!match.history.every(v => authorizedRevision(v, sources))) return;
   const verified = new Map(references.map(ref => [ref.id, ref]));
   if (verified.size !== references.length || !match.references.every(ref => {
     const next = verified.get(ref.id);

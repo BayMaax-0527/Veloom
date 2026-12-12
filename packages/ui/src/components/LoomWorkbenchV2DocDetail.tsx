@@ -1,21 +1,31 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { CoreExport } from "./CoreExport.js";
+import React, { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { diffLines } from "diff";
 import { ArrowLeft, History, Pencil, Save } from "lucide-react";
 import type { CoreDocument, CoreProposal, CoreRevision } from "../../../shared/src/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { flushAllAutoSaves, useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { CoreEvidenceDialog, EvidenceList, shortTime } from "./LoomStarMapCanvas.js";
-import { changedPreview, pendingJudgment, previewChange, requestFor, type RequestTicket } from "./CoreOverview.js";
+import { changedPreview, verifiedSummary, pendingJudgment, previewChange, requestFor, type RequestTicket } from "./CoreOverview.js";
+import { CoreContextNotes } from "./CoreContextNotes.js";
+import { CoreLearning } from "./CoreLearning.js";
+import { CoreDeliveryReview } from "./CoreDeliveryReview.js";
 import { CoreProposalCard } from "./CoreProposalCard.js";
+import { CoreDocumentConflict } from "./CoreDocumentConflict.js";
+import { HeldDocumentInput, noteReadText, unavailableDocument } from "./CoreDocumentAccess.js";
+import { confirmAction } from "./ConfirmDialog.js";
+import { afterDocumentSave, sameText, type DocumentText } from "./CoreDocumentMerge.js";
 
 interface Props {
   doc: CoreDocument;
+  scopeRevision?: number;
   highlight?: string | null;
   goBack?: () => void;
   run?: () => Promise<void>;
   compact?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
   onSaved?: () => Promise<void> | void;
+  retryRead?: () => Promise<void>;
   busy?: boolean;
 }
 
@@ -23,8 +33,8 @@ function comparison(before: string, after: string) {
   const parts = diffLines(before + "\n", after + "\n", { timeout: 80 }) ?? [{ value: before, removed: true, added: false },
     { value: after, added: true, removed: false }];
   return <div className="lc-diff" aria-label="版本差异">{parts.map((part,i) => {
-    if (part.added) return <ins key={i} className="lc-add">{part.value}</ins>;
-    if (part.removed) return <del key={i} className="lc-del">{part.value}</del>;
+    if (part.added) return <ins key={i} className="tl-diff-line is-add lc-add">{part.value}</ins>;
+    if (part.removed) return <del key={i} className="tl-diff-line is-del lc-del">{part.value}</del>;
     return <span key={i}>{part.value}</span>;
   })}</div>;
 }
@@ -43,10 +53,13 @@ export function Versions({ entries, head, onClose }: {
   const section = useRef<HTMLElement>(null);
   useEffect(() => { section.current?.scrollIntoView({ block: "start" }); }, []);
   return <section className="lc-versions" ref={section}>
-    <div className="lc-bar"><b>历史版本与当前内容</b><button onClick={onClose}>收起</button></div>
-    <select value={index} aria-label="选择历史版本" onChange={e => setIndex(Number(e.target.value))}>
-      {entries.map((v,i) => <option key={v.revision} value={i}>v{v.revision} · {label[v.author]} · {shortTime(v.createdAt)} · {v.note}</option>)}
+    <div className="lc-bar"><b>历史版本与当前内容</b><button className="vl-modal-text-btn" onClick={onClose}>收起</button></div>
+    <select className="vl-settings-select" value={index} aria-label="选择历史版本" onChange={e => setIndex(Number(e.target.value))}>
+      {entries.map((v,i) => <option key={v.revision} value={i}>v{v.revision} · {label[v.author]} · {shortTime(v.createdAt)}{v.unresolvedDelivery ? " · 签发结果待核实" : ""} · {v.note}</option>)}
     </select>
+    {entry?.unresolvedDelivery && <p className="lc-alert" role="status">
+      当时的签发结果仍待核实，请以原邮箱或文件记录为准。旧签发已失效，不会重新执行。
+    </p>}
     <small>红色为旧内容，绿色为新增内容</small>
     {preview && <div className="lc-history-preview">
       <h3>待审内容 · {preview.title}</h3>
@@ -67,7 +80,7 @@ export function Versions({ entries, head, onClose }: {
 }
 
 /** Scoped to doc.id by both main and right-side hosts. An in-flight save retains its original base. */
-export function LoomWorkbenchV2DocDetail({ doc, goBack, run, compact, busy, highlight, onSaved, onDirtyChange }: Props) {
+export function LoomWorkbenchV2DocDetail({ doc, scopeRevision, goBack, run, compact, busy, highlight, onSaved, onDirtyChange, retryRead }: Props) {
   const core = window.veloom.loom2.core;
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(doc.title);
@@ -76,12 +89,27 @@ export function LoomWorkbenchV2DocDetail({ doc, goBack, run, compact, busy, high
   const [error, setError] = useState("");
   const [history, setHistory] = useState<CoreRevision[] | null>(null);
   const [inspecting, setInspecting] = useState<string>();
-  const [conflict, setConflict] = useState(false);
+  const inspectTrigger = useRef<HTMLElement | undefined>(undefined);
+  function inspect(id:string) {
+    inspectTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    setInspecting(id);
+  }
+  const [conflict, setConflict] = useState<DocumentText>();
+  const [review, setReview] = useState(0);
+  const [resolving, setResolving] = useState(false);
+  const [mergedRevision, setMergedRevision] = useState<number>();
+  const [unavailable, setUnavailable] = useState(false);
+  const [checkedScope, setCheckedScope] = useState(scopeRevision);
+  const [retry, setRetry] = useState(0);
+  const blocked = useRef(false);
+  const submitting = useRef(false);
+  const scopeSeq = useRef(0);
   const activeDocIdRef = useRef(doc.id);
   const revisionRef = useRef(doc.revision);
   const historySeq = useRef(0);
   const pendingRequest = useRef<RequestTicket | null>(null);
   const [draft, setDraft] = useState<CoreProposal>();
+  const [draftDirty, setDraftDirty] = useState(false);
   const editingDraft = draft ? doc.proposals.find(p => p.id === draft.id) : undefined;
   // An answered request disappears. Keep a detached editor only while the user has unsaved text.
   const detached = draft && (!editingDraft || draft.target !== editingDraft.target) ? draft : undefined;
@@ -90,28 +118,87 @@ export function LoomWorkbenchV2DocDetail({ doc, goBack, run, compact, busy, high
   }] : doc.proposals;
   const inFlight = useRef<Pick<CoreRevision, "title" | "body"> | null>(null);
   const currentInput = useRef({ title, body });
+  const seen = useRef(new Set<string>());
+  const reportedDirty = useRef<boolean | undefined>(undefined);
   const committed = useRef<CoreRevision>(doc);
-  currentInput.current = { title, body };
-  const dirty = head.title !== title || head.body !== body ||
+  const dirty = !!conflict || head.title !== title || head.body !== body ||
     !!(inFlight.current && (inFlight.current.title !== title || inFlight.current.body !== body));
+  const pendingInput = dirty || !!draft && draftDirty;
+  const restricted = doc.status === "restricted";
+  const hidden = restricted || unavailable || (dirty && scopeRevision !== checkedScope);
   const pending = pendingJudgment(doc);
   const selected = doc.evidence.find(e => e.id === inspecting);
   const area = useRef<HTMLTextAreaElement>(null);
   const panel = useRef<HTMLElement>(null);
 
+  function updateInput(text: DocumentText) {
+    currentInput.current = { title: text.title, body: text.body };
+    setTitle(text.title);
+    setBody(text.body);
+  }
+  function accept(v: CoreRevision, next: DocumentText) {
+    pendingRequest.current = null;
+    revisionRef.current = v.revision;
+    committed.current = v;
+    setHead(v);
+    updateInput(next);
+    blocked.current = false;
+    setConflict(undefined);
+    setError("");
+  }
+  function compare(base: DocumentText) {
+    blocked.current = true;
+    setConflict(base);
+    setHistory(null);
+    historySeq.current++;
+  }
+  async function refreshAfterSave() {
+    try { await onSaved?.(); }
+    catch { if (activeDocIdRef.current === doc.id) setError("修改已保存，刷新失败，请稍后重试"); }
+  }
+
   useEffect(() => {
     activeDocIdRef.current = doc.id;
     return () => { activeDocIdRef.current = ""; historySeq.current++; };
   }, [doc.id]);
+  useLayoutEffect(() => { scopeSeq.current++; }, [doc.id, scopeRevision, restricted]);
+  useLayoutEffect(() => {
+    if (!dirty) seen.current.clear();
+    else if (!restricted && doc.revision > head.revision) noteReadText(seen.current, doc);
+  }, [dirty, restricted, doc.id, doc.revision, head.revision]);
+  useLayoutEffect(() => {
+    historySeq.current++;
+    setHistory(null);
+    setInspecting(undefined);
+  },[doc.id,doc.revision,doc.status,scopeRevision]);
+  useLayoutEffect(() => {
+    if (restricted) { setUnavailable(true); return; }
+    if (!hidden) { setCheckedScope(scopeRevision); return; }
+    let active = true;
+    const original = committed.current;
+    // A reselected source is not permission to reuse an old draft. The exact
+    // baseline must reappear in authorized history before showing the editor.
+    void core.history(doc.id).then(items => {
+      const latest = items.at(-1);
+      if (!active || committed.current !== original || latest?.id !== doc.id || latest.revision < doc.revision) return;
+      if (dirty) {
+        if (!items.some(v => v.id === doc.id && v.revision === original.revision && sameText(v, original))) return;
+        if (latest.revision > original.revision && !blocked.current) compare(original);
+      } else accept(latest, latest);
+      setCheckedScope(scopeRevision);
+      setUnavailable(false);
+    }).catch(() => { if (active) setUnavailable(true); });
+    return () => { active = false; };
+  }, [doc.id, doc.status, doc.revision, scopeRevision, retry]);
   useEffect(() => {
-    if (dirty || doc.revision <= revisionRef.current) return;
-    revisionRef.current = doc.revision;
-    setTitle(doc.title);
-    setBody(doc.body);
-    committed.current = doc;
-    setHead(doc);
-  }, [doc, dirty]);
-  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+    if (dirty || hidden || doc.revision <= revisionRef.current) return;
+    accept(doc, doc);
+  }, [doc, dirty, hidden]);
+  useLayoutEffect(() => {
+    if (reportedDirty.current === pendingInput) return;
+    reportedDirty.current = pendingInput;
+    onDirtyChange?.(pendingInput);
+  }, [pendingInput, onDirtyChange]);
   useEffect(() => {
     if (!highlight || compact) return;
     const frame = requestAnimationFrame(() => {
@@ -125,34 +212,38 @@ export function LoomWorkbenchV2DocDetail({ doc, goBack, run, compact, busy, high
       area.current.style.height = "auto";
       area.current.style.height = Math.max(230, area.current.scrollHeight + 10) + "px";
     }
-  }, [editing, body]);
+  }, [editing, body, hidden]);
 
   const save = useDebouncedAutoSave({
-    scope: compact ? "loomPane" : "loom", dirty, autoEnabled: !!title.trim() && !conflict,
+    scope: compact ? "loomPane" : "loom", dirty, autoEnabled: !!title.trim() && !conflict && !hidden,
     changeKey: JSON.stringify([doc.id, title, body]),
     onSave: async () => {
-      if (title === committed.current.title && body === committed.current.body) return;
-      if (!title.trim()) throw new Error("标题不能为空，输入已保留");
-      if (conflict) throw new Error("请先核对两个版本");
+      if (hidden) throw new Error("读取权限待核对，已暂停保存");
+      if (blocked.current || submitting.current) throw new Error("请先核对修改并保存合并结果。输入已保留");
+      const sent = currentInput.current;
+      if (sameText(sent, committed.current)) return;
+      if (!sent.title.trim()) throw new Error("标题不能为空，输入已保留");
       const targetDocId = doc.id;
+      const scope = scopeSeq.current;
       const revision = revisionRef.current;
-      const change = requestFor(pendingRequest, { id: targetDocId, revision, title, body });
-      inFlight.current = { title, body };
+      const change = requestFor(pendingRequest, { id: targetDocId, revision, ...sent });
+      inFlight.current = sent;
       const v = await core.edit(change).finally(() => { inFlight.current = null; });
       if (activeDocIdRef.current !== targetDocId) return;
       pendingRequest.current = null;
-      revisionRef.current = v.revision;
-      committed.current = v;
-      setHead(v);
-      if (currentInput.current.title === title) setTitle(v.title);
-      if (currentInput.current.body === body) setBody(v.body);
-      setError("");
-      await onSaved?.();
+      const next = scope === scopeSeq.current && afterDocumentSave(sent, currentInput.current, v);
+      if (!next) {
+        compare(sent);
+        throw new Error("保存期间又有修改，请核对后保存。输入已保留");
+      }
+      accept(v, next);
+      await refreshAfterSave();
     },
     onError: e => {
       const msg = formatIpcError(e, "保存失败，输入已保留");
       setError(msg);
-      if (msg.includes("同一段") || msg.includes("基线")) setConflict(true);
+      if (/基线|无权|撤回|授权变更|已停用/.test(msg)) setUnavailable(true);
+      else if (!blocked.current && /同一段|顺序或插入位置/.test(msg)) compare(committed.current);
     },
   });
 
@@ -166,14 +257,65 @@ export function LoomWorkbenchV2DocDetail({ doc, goBack, run, compact, busy, high
       if (historySeq.current === seq && activeDocIdRef.current === doc.id) setHistory(items);
     } catch (e) { if (historySeq.current === seq) setError(formatIpcError(e, "读取历史版本失败")); }
   }
-  function useLatest(keep: boolean) {
-    if (doc.revision <= revisionRef.current) return;
-    revisionRef.current = doc.revision;
-    committed.current = doc;
-    setHead(doc);
-    if (!keep) { setTitle(doc.title); setBody(doc.body); }
-    setError("");
-    setConflict(false);
+  async function saveMerge(latest: CoreRevision, merged: DocumentText) {
+    if (hidden || !blocked.current || submitting.current || latest.id !== doc.id || latest.revision < doc.revision ||
+        !sameText(currentInput.current, { title, body })) return;
+    const scope = scopeSeq.current;
+    const current = () => activeDocIdRef.current === doc.id && scope === scopeSeq.current;
+    submitting.current = true;
+    setResolving(true);
+    try {
+      const change = requestFor(pendingRequest, {
+        id: doc.id, revision: latest.revision, resolutionBase: head.revision, ...merged,
+      });
+      const v = await core.edit(change);
+      if (!current()) return;
+      accept(v, v);
+      setMergedRevision(v.revision);
+    } catch (e) {
+      if (current()) {
+        const message = formatIpcError(e, "合并失败，输入已保留");
+        setError(message);
+        if (/基线|无权|撤回|授权变更|已停用/.test(message)) setUnavailable(true);
+        setReview(n => n + 1);
+      }
+      return;
+    } finally {
+      submitting.current = false;
+      setResolving(false);
+    }
+    await refreshAfterSave();
+  }
+  async function discardInput() {
+    const seq = historySeq.current;
+    const snapshot = currentInput.current;
+    const valid = () => seq === historySeq.current && activeDocIdRef.current === doc.id && snapshot === currentInput.current;
+    const ok = await confirmAction({
+      title: "放弃本次未保存的输入？", description: "输入框中的未保存修改会丢失。库中版本保持不变。",
+      confirmLabel: "确认放弃", cancelLabel: "保留输入", tone: "danger",
+    });
+    if (!ok || !valid() || submitting.current) return;
+    submitting.current = true;
+    setResolving(true);
+    try {
+      const latest = !hidden && await core.history(doc.id).then(items => items.at(-1)).catch(() => undefined);
+      if (!valid()) return;
+      if (latest && latest.id === doc.id && latest.revision >= doc.revision) accept(latest, latest);
+      else {
+        setUnavailable(true);
+        const empty = unavailableDocument(doc.id);
+        accept(empty, empty);
+      }
+      setEditing(false);
+    } finally {
+      submitting.current = false;
+      setResolving(false);
+    }
+  }
+  async function retryAccess() {
+    try { await retryRead?.(); }
+    catch { setUnavailable(true); }
+    finally { setRetry(n => n + 1); }
   }
   async function toggleEditor() {
     if (!await flushHere()) return;
@@ -182,49 +324,68 @@ export function LoomWorkbenchV2DocDetail({ doc, goBack, run, compact, busy, high
     setEditing(!editing);
     panel.current?.scrollIntoView({ block: "start" });
   }
+  if (hidden && !draft) return <HeldDocumentInput base={head} input={{ title, body }} seen={seen.current} dirty={dirty} busy={save.saving || resolving}
+    back={goBack} retry={retryAccess} discard={discardInput}/>;
   return <article ref={panel} className={"lc-detail" + (compact ? " is-compact" : "")}
     onKeyDown={e => { if (editing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
       e.preventDefault(); void save.flushNow();
     } }}>
-    <div className="lc-bar lc-toolbar">
-      {goBack && <button aria-label="返回" onClick={goBack}><ArrowLeft size={15}/>返回</button>}
-      <small aria-live="polite">v{head.revision} · {save.saving ? "保存中" : dirty ? "待保存" : save.lastSavedAt ? "已保存" : label[head.author]}</small>
-      <div className="lc-row">
-        <button onClick={toggleHistory} aria-pressed={!!history}><History size={14}/>历史差异</button>
-        {editing && <button disabled={save.saving || !dirty} onClick={() => save.flushNow()}><Save size={14}/>保存</button>}
-        <button onClick={toggleEditor} aria-pressed={editing}><Pencil size={14}/>{editing ? "阅读" : "编辑"}</button>
+    {!hidden && <>
+      <div className="lc-bar lc-toolbar">
+        {goBack && <button className="vl-modal-text-btn" aria-label="返回" onClick={goBack}><ArrowLeft size={15}/>返回</button>}
+        <small aria-live="polite">v{head.revision} · {save.saving || resolving ? "保存中" : conflict ? "待核对" :
+          dirty ? "待保存" : save.lastSavedAt || head.revision === mergedRevision ? "已保存" : label[head.author]}</small>
+        <div className="lc-row">
+          <CoreExport documents={[{ ...doc, ...head }]} disabled={dirty || save.saving || !!draft || !!busy}/>
+          {conflict ? <button className="vl-modal-pill-btn" onClick={discardInput} disabled={save.saving || resolving}>放弃本次输入</button> :
+            <button className="vl-modal-pill-btn" onClick={toggleHistory} aria-pressed={!!history}><History size={14}/>历史差异</button>}
+          {editing && !conflict && <button className="vl-modal-pill-btn" disabled={save.saving || !dirty} onClick={() => save.flushNow()}><Save size={14}/>保存</button>}
+          <button className="vl-modal-pill-btn" onClick={toggleEditor} disabled={!!conflict} aria-pressed={editing}><Pencil size={14}/>{editing ? "阅读" : "编辑"}</button>
+        </div>
+        {error && <div className="lc-alert" role="alert">{error}</div>}
       </div>
-      {error && <div className="lc-alert" role="alert">{error}</div>}
-    </div>
-    {conflict && <div className="lc-versions">
-      {comparison(versionText(doc), versionText({ title, body }))}
-      <p>红色是库中版本，绿色是当前输入。选择保留输入会将这份修改保存为新版本。</p>
-      <button onClick={() => useLatest(false)}>载入库中版本</button>
-      <button onClick={() => useLatest(true)}>保留当前输入</button>
-    </div>}
-    {history && <Versions entries={history} head={{ title, body }} onClose={() => setHistory(null)}/>}
-    <div className="lc-secondary">{doc.domain === "personal" ? "个人" : "工作"} · {doc.period || "期次待核实"} · {shortTime(head.createdAt)}</div>
-    {doc.risk && !compact && (editing || !run || !proposals.some(p => p.risk)) &&
-      <p className="lc-alert"><b>可能含敏感信息，请核对外发范围</b> {doc.risk}</p>}
-    {doc.status !== "current" && <p className="lc-alert">{doc.status === "history" ? "历史记录，已不参与当前判断" :
-      "依据或决定已变化，相关判断已撤下。更新后重新核对。"}</p>}
-    {editing ? <div className="lc-editor">
-      <input aria-label="事项标题" value={title} maxLength={200} onChange={e => setTitle(e.target.value)}/>
-      <textarea aria-label="事项正文" ref={area} value={body} maxLength={120000} onChange={e => setBody(e.target.value)}/>
-    </div> : <>
-      <h1>{title}</h1>
-      {doc.conclusion && <div className="lc-summary"><b>{changedPreview(doc) ? "上次更新时的判断" : "当前判断"}</b><p>{doc.conclusion}</p></div>}
-      {doc.status === "current" && pending && <p role="status" className="lc-alert">{pending}，更新后继续核对。</p>}
-      {run && proposals.map(p => <CoreProposalCard key={p.id} doc={doc} proposal={p} run={run}
-        editing={draft?.id === p.id} withdrawn={detached?.id === p.id} setEditor={setDraft} busy={!!busy} open={e => setInspecting(e.id)}/>)}
+      {conflict && <CoreDocumentConflict
+        key={JSON.stringify([doc.id, doc.revision, doc.status, scopeRevision, review])}
+        original={head} minimum={doc.revision} base={conflict} mine={{ title, body }}
+        disabled={resolving || save.saving} onSave={saveMerge} onRead={v => noteReadText(seen.current, v)}
+        onUnavailable={() => setUnavailable(true)}/>}
+      {history && <Versions entries={history} head={{ title, body }} onClose={() => setHistory(null)}/>}
+      <div className="lc-secondary">{doc.domain === "personal" ? "个人" : "工作"} · {doc.period || "期次待核实"} · {shortTime(head.createdAt)}</div>
+      {doc.risk && !compact && (editing || !run || !proposals.some(p => p.risk)) &&
+        <p className="lc-alert"><b>可能含敏感信息，请核对外发范围</b> {doc.risk}</p>}
+      {doc.status !== "current" && <p className="lc-alert">{doc.status === "history" ? "历史记录，已不参与当前判断" :
+        doc.recheck ? "已收起原判断，可按已读材料核对这一项，也可更新脉络获取新进展。" :
+        "依据或决定已变化，相关判断已撤下。更新后重新核对。"}</p>}
+      {editing ? <div className="lc-editor">
+        <input aria-label="事项标题" value={title} maxLength={200} readOnly={resolving}
+          onChange={e => updateInput({ ...currentInput.current, title: e.target.value })}/>
+        <textarea aria-label="事项正文" ref={area} value={body} maxLength={120000} readOnly={resolving}
+          onChange={e => updateInput({ ...currentInput.current, body: e.target.value })}/>
+      </div> : <>
+        <h1>{title}</h1>
+        {doc.conclusion && <div className="lc-summary"><b>{changedPreview(doc) ? "上次更新时的判断" :
+          verifiedSummary(doc) ? verifiedSummary(doc)+" · 签发前判断" : "当前判断"}</b><p>{doc.conclusion}</p></div>}
+        {doc.status === "current" && !pending && !compact && <CoreContextNotes doc={doc} open={inspect}/>}
+        {doc.status === "current" && pending && <p role="status" className="lc-alert">{doc.proposals.some(p=>p.replacement)
+          ? "已按当前依据准备新预览，比较后可选用。旧稿保留在历史中。" : pending+"，更新后继续核对。"}</p>}
+      </>}
+    </>}
+    {/* A missing projection must not unmount the only copy of a pending preview edit. */}
+    {!editing && run && proposals.filter(p => !hidden || draft?.id === p.id).map(p =>
+      <CoreProposalCard key={p.id} doc={doc} proposal={p} run={run} onRefresh={async()=>{await onSaved?.();}}
+        scopeRevision={scopeRevision} hidden={hidden} onUnavailable={() => setUnavailable(true)} retryRead={retryAccess} onDirtyChange={setDraftDirty}
+        editing={draft?.id === p.id} withdrawn={detached?.id === p.id} setEditor={setDraft} busy={!!busy} open={e => inspect(e.id)}/>)}
+    {!hidden && !editing && <>
+      {run && <CoreDeliveryReview key={scopeRevision} open={inspect} doc={doc} disabled={!!busy || !!draft || dirty || save.saving} onRefresh={async()=>{ await onSaved?.(); }}/> }
+      <CoreLearning doc={doc} disabled={!!busy || !!draft || dirty || save.saving} onRefresh={async()=>{await onSaved?.();}}/>
       <div className="lc-body">{body.split("\n\n").map((block,i) => {
         const [first, ...rest] = block.split("\n");
         return first.startsWith("## ") ? <section key={i}><h3>{first.slice(3)}</h3>{rest.join("\n")}</section>
           : <p key={i}>{block}</p>;
       })}</div>
       {!!doc.reasons.length && <details><summary>为什么这样判断</summary>{doc.reasons.map((r,i) => <p key={i}>{r}</p>)}</details>}
-      {!!doc.evidence.length && !compact && <EvidenceList doc={doc} open={e => setInspecting(e.id)}/>}
-      {selected && <CoreEvidenceDialog doc={doc} evidence={selected} close={() => setInspecting(undefined)}/>}
+      {!!doc.evidence.length && !compact && <EvidenceList doc={doc} open={e => inspect(e.id)}/>}
+      {selected && <CoreEvidenceDialog doc={doc} evidence={selected} returnFocus={inspectTrigger.current} close={() => setInspecting(undefined)}/>}
     </>}
   </article>;
 }

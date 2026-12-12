@@ -14,7 +14,7 @@ import type {
 import { runTransaction } from "./DatabaseSchema.js";
 
 function usageSource(value: unknown): UsageSource {
-  return value === "schedule" || value === "loom_manual" || value === "loom_post_chat" ? value : "chat";
+  return value === "schedule" || value === "loom_manual" || value === "loom_auto" || value === "loom_post_chat" ? value : "chat";
 }
 
 function emptyUsageRollup(): UsageRollup {

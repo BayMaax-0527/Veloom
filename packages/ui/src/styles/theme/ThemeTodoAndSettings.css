@@ -91,9 +91,27 @@
   container: todo-catalog / inline-size;
 }
 
-.vl-todo-catalog-page .vl-catalog-start {
-  flex: 1 0 auto;
+/* The whole category strip must fit before sharing a row with actions.
+   Its own overflow control is for very long counts, not a second toolbar. */
+.vl-todo-catalog-page .vl-catalog-toolbar:has(.vl-capsule-seg) {
+  flex-wrap: wrap;
+}
+.vl-todo-catalog-page .vl-catalog-toolbar:has(.vl-capsule-seg) .vl-catalog-start {
+  flex: 1 0 max-content;
+  max-width: 100%;
   flex-wrap: nowrap;
+}
+.vl-todo-catalog-page .vl-catalog-toolbar:has(.vl-capsule-seg) .vl-catalog-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+}
+@container todo-catalog (max-width: 920px) {
+  .vl-todo-catalog-page .vl-catalog-toolbar:has(.vl-capsule-seg) .vl-catalog-actions { flex: 1 0 100%; }
+  .vl-todo-catalog-page .vl-catalog-actions .vl-capsule-search { flex: 1 1 128px; }
+}
+@container todo-catalog (max-width: 548px) {
+  .vl-todo-catalog-page .vl-catalog-actions .vl-capsule-search { flex-basis: 100%; }
 }
 
 .vl-todo-catalog-page .vl-capsule-identity {

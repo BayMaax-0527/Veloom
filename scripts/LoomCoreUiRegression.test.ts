@@ -44,11 +44,15 @@ function fakeWindow(t: TestContext, props: object = {}) {
 }
 const proposal: CoreProposal = {
   id: "request", request: "ask", title: "核对交付范围", target: "原邮件", kind: "draft", due: "周三前",
-  priority: "high", refs: [], risk: "仅发指定对象", options: [], body: "待审正文", edited: false, state: "preview", why: "在本人职责内",
+  priority: "high", refs: ["ask"], risk: "仅发指定对象", options: [], body: "待审正文", edited: false, state: "preview", why: "在本人职责内",
 };
 const doc: CoreDocument = {
   id: "a", title: "人员盘点", body: "日期有调整", domain: "work", status: "current", revision: 2, author: "model",
-  createdAt: noon, note: "", period: "本期", group: "渠道组", topic: "任务", evidence: [], links: [], conclusion: "时间调整到周五",
+  createdAt: noon, note: "", period: "本期", group: "渠道组", topic: "任务", evidence: [{
+    id: "ask", source: "sent", locator: "inbox/1", version: "v1", origin: "original", when: noon,
+    title: "核对交付范围", actor: "王明", quote: "陈澈，请核对交付范围。", start: 0, end: "陈澈，请核对交付范围。".length,
+    type: "request", subject: "陈澈", value: "核对交付范围", attribute: "交付范围", effective: "", positions: [],
+  }], links: [], conclusion: "时间调整到周五",
   unknowns: [], reasons: [], proposals: [proposal], decisions: [],
 };
 const complete: SourceCoverage = {
@@ -122,6 +126,13 @@ test("T5 preview history compares the actual edit even when the document body di
   assert.match(html, /<ins[^>]*>本人新稿/);
   assert.match(html, /历史预览可能含敏感信息/);
   assert.match(html, /事项标题和正文未变化/);
+  assert.doesNotMatch(html,/签发结果仍待核实/);
+  const pending = renderToStaticMarkup(createElement(Versions, {
+    entries:[entries[0],{...latest,unresolvedDelivery:true}], head:latest, onClose() {},
+  }));
+  assert.match(pending,/<option[^>]*>v2[^<]*签发结果待核实[^<]*<\/option>/);
+  assert.match(pending,/当时的签发结果仍待核实.*旧签发已失效.*不会重新执行/);
+  assert.doesNotMatch(pending,/<button[^>]*>[^<]*(?:签发|重试|核实)/);
   const withoutBefore = { id: "mail", title: "回复原信", target: "其他收件人", body: "另一封信" };
   entries.push({ ...latest, revision: 3, editedPreview: withoutBefore });
   assert.equal(previewChange(entries,2)?.before, undefined, "different target cannot become previous text");
@@ -208,6 +219,7 @@ test("Todo list highlights urgent and sensitive previews, manual editing reaches
   const h = setUp(t);
   const task = changeTask(h.journal, { op: "create", title: "初稿", domainScope: "work", dueAt: "2026-12-10T23:59:59+08:00" });
   const actions = listTasks(h.journal, [doc]);
+  assert.deepEqual(listTasks(h.journal,[{...doc,evidence:[]}]).filter(a=>a.origin==="ai"),[]);
   const snapshot = buildWelcomeContextSnapshot({ actions: actions.slice(0,1), docs: [], now: new Date(noon) });
   assert.equal(snapshot.topTodos[0].title,"核对交付范围");
   const greetings = buildFallbackWelcomeGreetings(snapshot);
@@ -439,13 +451,16 @@ test("T7 only manual tasks offer deadline notifications, even when legacy remind
     { preferences, onUpdatePreferences: async () => {} }));
   assert.match(ui, /待办临期提醒/);
   assert.doesNotMatch(ui, /脉络提炼出|后台整理发现/);
-  assert.match(ui, /手动创建.*脉络建议只在应用内显示/);
+  assert.match(ui, /手动创建.*脉络简报.*更新与提醒.*单独开启.*只显示重要变化的数量/);
+  assert.match(ui, /至少间隔 3 小时.*24 小时内最多 2 次/);
+  assert.doesNotMatch(ui,/脉络建议只在应用内显示/);
 });
 
-test("T7 mail configuration explains the model boundary and offers no delivery", () => {
+test("T7 mail configuration explains read scope and requires separate signature for a restricted reply", () => {
   const ui = renderToStaticMarkup(createElement<OfficeConnectorsPanelProps>(OfficeConnectorsPanel, { mode:"mail" }));
-  assert.doesNotMatch(ui, /确认发信|零第三方|审批锁定/);
-  assert.match(ui, /手动更新.*所选模型.*不会发送邮件/);
+  assert.doesNotMatch(ui, /仅供预览|不会发送邮件|确认发信|零第三方|审批锁定/);
+  assert.match(ui, /默认不采集.*核实并勾选.*IMAP.*所选模型/);
+  assert.match(ui, /单独签发后.*SMTP.*原线程回复原发件人.*不支持群发/);
   assert.match(mailAccountStatus({ enabled:true, hasPassword:false }), /密码或授权码/);
   assert.equal(mailAccountStatus({ enabled:true, hasPassword:true }), "账号已启用");
   assert.equal(mailAccountStatus({ enabled:false, hasPassword:false }), "已停用");

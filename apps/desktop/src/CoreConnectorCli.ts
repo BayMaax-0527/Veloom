@@ -1,0 +1,199 @@
+import { readFile, readdir, realpath, stat } from "node:fs/promises";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
+import { hash } from "../../../packages/context-loom/src/core/Contracts.js";
+import type { PluginCliAuthProbeSpec, PluginManifest, PluginSenseSourceSpec } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
+import { buildDeclarativeSenseArgv } from "./PluginCliAuth.js";
+import { cliOutput, configuredValue, program, type Program } from "./CoreConnectorProcess.js";
+import { field, pathValue, payload } from "./CoreConnectorRows.js";
+import {
+  ConnectorIssue, ensure, json, option, record, type Capability, type ConnectorHost, type Instance, type Query, type Session,
+} from "./CoreConnectorSession.js";
+
+type ReadSpec = PluginSenseSourceSpec & { metadataArgsTemplate?: string[] };
+export interface CliTarget extends Instance {
+  kind: "cli";
+  process: Program;
+  specs: ReadSpec[];
+  scopes: ReadonlyMap<string, string>;
+  settings: Record<string,string>;
+  probe: PluginCliAuthProbeSpec;
+  versionArgs: string[];
+}
+
+function inside(root: string, path: string) {
+  const rel = relative(root, path);
+  return !!rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
+}
+/** Never run arbitrary commands from a marketplace manifest. Match the complete read
+ * declaration against a host-shipped template, including the separate authentication argv. */
+async function trustedSource(host: ConnectorHost, plugin: PluginManifest) {
+  const bundled = await realpath(host.bundledPluginsDir);
+  const templates = join(bundled, "templates");
+  const files = plugin.bundled ? [plugin.path] : (await readdir(templates, { withFileTypes: true }))
+    .filter(d => d.isDirectory()).map(d => join(templates, d.name, "plugin.json"));
+  const matches: PluginManifest[] = [];
+  for (const file of files) {
+    try {
+      const actual = await realpath(file);
+      if (!inside(bundled, actual) || (await stat(actual)).size > 256000) continue;
+      const source = JSON.parse(await readFile(actual, "utf8")) as PluginManifest;
+      if (source.id === plugin.id) matches.push(source);
+    } catch { /* Missing or malformed declarations are not authority. */ }
+  }
+  ensure(matches.length === 1, "未找到可核实的只读插件声明");
+  return matches[0];
+}
+
+function safeArg(value: unknown): value is string {
+  return configuredValue(value) && (value as string).length <= 1024 && !/^[-@]|\s$|^\s/.test(value as string);
+}
+function settingNames(argv: string[]) {
+  return argv.flatMap(arg => [...arg.matchAll(/\{\{setting\.([a-zA-Z0-9_]+)\}\}/g)].map(match => match[1]));
+}
+function supports(args: string[], name: string) {
+  return args.some(arg => arg.includes("{{" + name + "}}"));
+}
+export async function prepareCli(host: ConnectorHost, source: Omit<Instance,"local">, plugin: PluginManifest): Promise<CliTarget> {
+  ensure(plugin.enabled && plugin.cli && plugin.senseSources?.length, "插件没有声明可读取的来源");
+  const trusted = await trustedSource(host, plugin);
+  const probe = trusted.cli?.authProbe;
+  const versionArgs = trusted.cli?.versionArgs;
+  ensure(trusted.version === plugin.version && trusted.cli?.command === plugin.cli.command &&
+    probe?.authenticatedPath && probe.statusArgs?.length && versionArgs?.length &&
+    hash(probe, versionArgs) === hash(plugin.cli.authProbe, plugin.cli.versionArgs), "插件程序、版本或账号检查声明未通过核对");
+  const settings = plugin.settings ?? {};
+  const selectedSettings = (keys: Iterable<string>) => Object.fromEntries([...keys].map(k => [k, settings[k] ?? ""]));
+  const keys = new Set<string>(settingNames([...probe.statusArgs, ...probe.profileListArgs ?? []]));
+  if (probe.profileSettingKey) keys.add(probe.profileSettingKey);
+  const auth = selectedSettings(keys);
+  const inputs = new Map<string, Record<string,string>>();
+  const specs: ReadSpec[] = [];
+  const declarations: ReadSpec[] = trusted.senseSources ?? [];
+  for (const spec of declarations) {
+    const selected = plugin.senseSources.filter(other => other.senseId === spec.senseId);
+    if (selected.length !== 1 || hash(selected[0]) !== hash(spec)) continue;
+    const operations = [spec.argsTemplate, spec.detailArgsTemplate, spec.metadataArgsTemplate]
+      .filter((args): args is string[] => !!args?.length);
+    const required = [...spec.requiredSettings ?? [], ...operations.flatMap(settingNames)];
+    if (!required.every(key => safeArg(settings[key]))) continue;
+    if (probe.profileListArgs?.length &&
+        (!supports(probe.statusArgs, "profile") || operations.some(args => !supports(args,"profile")))) continue;
+    if (spec.detailArgsTemplate?.length && !supports(spec.detailArgsTemplate, "itemId")) continue;
+    if (spec.numberedPageArg && !/^--[a-z0-9-]+$/i.test(spec.numberedPageArg)) continue;
+    for (const key of required) keys.add(key);
+    inputs.set(spec.senseId, selectedSettings(required));
+    specs.push(spec);
+  }
+  ensure(specs.length, "没有范围完整且与内置声明一致的只读来源，请核对插件设置");
+  // Another connector's private installation must not override a binary with the same name.
+  const dirs = managedConnectorSearchDirs(host.dataDir).filter(path =>
+    basename(path) === "plugin-cli-runtime" || "veloom.connector." + basename(path) === trusted.id);
+  const proc = await program(plugin.cli.command, [], {}, dirs);
+  // Credentials and executable are shared. A parameter for a group is not part
+  // of an unrelated task grant, even when both use the same installed CLI.
+  const shared = hash("cli", plugin.id, plugin.version, plugin.path, proc.stamp, probe, versionArgs, auth);
+  const scopes = new Map(specs.map(spec => [spec.senseId, hash(shared, spec, inputs.get(spec.senseId))]));
+  return {
+    ...source, kind: "cli", process: proc, settings: selectedSettings(keys), probe, specs, versionArgs,
+    local: hash([...scopes]), scopes,
+  };
+}
+
+function argv(source: CliTarget, args: string[], profile?: string, input?: Query, itemId?: string) {
+  for (const key of settingNames(args)) ensure(safeArg(source.settings[key]), "插件读取参数尚未配置");
+  if (itemId !== undefined) ensure(safeArg(itemId), "详情编号不能作为只读参数");
+  if (input?.cursor) ensure(safeArg(input.cursor), "分页游标不能作为只读参数");
+  if (supports(args, "profile")) ensure(safeArg(profile), "请明确选择授权账号");
+  ensure(args.every(arg => !arg.replace(/\{\{(?:profile|fromIso|untilIso|itemId|cursor|page|setting\.[a-zA-Z0-9_]+)\}\}/g, "").includes("{{")),
+    "插件读取参数未识别");
+  return buildDeclarativeSenseArgv(args, {
+    fromIso: input?.from, untilIso: input?.until, page: input?.page, cursor: input?.cursor, profile, itemId,
+    settings: source.settings,
+  });
+}
+async function profiles(source: CliTarget, session: Session, selected?: string) {
+  const { probe } = source;
+  if (!probe.profileListArgs?.length) return [""];
+  const response = json(await cliOutput(session, source.process, argv(source, probe.profileListArgs)));
+  const data = payload(response);
+  const path = probe.profileItemsPath || "profiles";
+  const rows = Array.isArray(data) ? data : pathValue(data, path) ?? pathValue(response, path);
+  ensure(Array.isArray(rows) && rows.length > 0, "没有可核实的已登录账号，请先在前台登录");
+  const ids = rows.map(row => field(row, probe.profileIdPath || "profile"));
+  ensure(ids.every(safeArg) && new Set(ids).size === ids.length, "插件返回了空账号或重名账号");
+  if (selected) {
+    ensure(ids.includes(selected), "选定的插件账号不可用");
+    return [selected];
+  }
+  ensure(ids.length <= 16, "插件账号过多，请先限定授权范围");
+  return ids;
+}
+async function status(source: CliTarget, session: Session, profile: string) {
+  const { probe } = source;
+  const raw = json(await cliOutput(session, source.process, argv(source, probe.statusArgs, profile)));
+  const data = payload(raw);
+  const ok = pathValue(data, probe.authenticatedPath!) ?? pathValue(raw, probe.authenticatedPath!);
+  ensure(record(data) && ok === true && data.token_valid !== false && data.expired !== true,
+    "账号未授权或授权过期，请先在前台登录");
+  const profileId = field(data, "profile|profileId|profile_id");
+  const user = field(data, "accountId|account_id|userId|user_id|openId|open_id|user.id|account");
+  const tenant = field(data, "tenantId|tenant_id|tenant_key|corpId|corp_id");
+  const account = profile || profileId || user;
+  ensure(safeArg(account) && (!profile || !profileId || profile === profileId), "无法核实插件当前账号");
+  return { account, fingerprint: hash(account, user, tenant) };
+}
+export async function openCli(source: CliTarget, session: Session, selected?: string) {
+  const version = (await cliOutput(session, source.process, source.versionArgs)).trim();
+  ensure(!!version && version.length <= 512, "无法核实插件程序版本");
+  const capabilities: Capability[] = [];
+  for (const profile of await profiles(source, session, selected)) {
+    let actor: Awaited<ReturnType<typeof status>>;
+    try { actor = await status(source, session, profile); }
+    catch (error) { session.check(); if (selected) throw error; continue; }
+    if (selected) ensure(actor.account === selected, "选定账号与当前插件身份不符");
+    // A profile can be re-bound to a different user between two commands. Even a detail
+    // authorization failure aborts the whole session before another object can be requested.
+    const verifyActor = async () => {
+      try {
+        const current = await status(source, session, profile);
+        ensure(current.fingerprint === actor.fingerprint, "插件账号已改变，未接受返回结果");
+      } catch (error) {
+        session.check();
+        const reason = error instanceof ConnectorIssue ? error : new ConnectorIssue("无法核验插件账号授权");
+        session.close(reason);
+        throw reason;
+      }
+    };
+    const command = async (args: string[]) => {
+      await verifyActor();
+      const raw = await cliOutput(session, source.process, args);
+      await verifyActor();
+      return json(raw);
+    };
+    for (const spec of source.specs) {
+      const settings = settingNames(spec.argsTemplate);
+      const metadata = spec.metadataArgsTemplate ?? [];
+      const events = supports(metadata, "fromIso") && supports(metadata, "untilIso") &&
+        settings.every(key => settingNames(metadata).includes(key));
+      const seen = option({ ...source, local: source.scopes.get(spec.senseId)! }, spec.senseId,
+        actor.account, [version, actor.fingerprint, spec], events, spec.label);
+      const scope = spec.threadPath && settings.length === 1 ? source.settings[settings[0]] : undefined;
+      capabilities.push({
+        option: seen, paths: spec, scope, cost: 3, maxPages: Math.min(10, Math.max(1, spec.maxPages ?? 5)),
+        cursor: supports(spec.argsTemplate, "cursor"), numbered: !!spec.numberedPageArg,
+        async list(input) {
+          const template = input.metadataOnly ? spec.metadataArgsTemplate : spec.argsTemplate;
+          ensure(template?.length, "该插件未声明只读变化元数据");
+          const args = argv(source, template, profile, input);
+          if (spec.numberedPageArg) args.push(spec.numberedPageArg, String(input.page));
+          return command(args);
+        },
+        detail: spec.detailArgsTemplate?.length ? (id, input) =>
+          command(argv(source, spec.detailArgsTemplate!, profile, input, id)) : undefined,
+      });
+    }
+  }
+  if (!capabilities.length) throw new ConnectorIssue("未找到可核实且已授权的账户，请在插件设置中核对登录");
+  return capabilities;
+}

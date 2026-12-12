@@ -1,7 +1,7 @@
 import type { AcpProviderId, ProviderId } from "./CoreTypes.js";
 
 export type UsageRange = "today" | "7d" | "30d" | "all";
-export type UsageSource = "chat" | "schedule" | "loom_manual" | "loom_post_chat";
+export type UsageSource = "chat" | "schedule" | "loom_manual" | "loom_auto" | "loom_post_chat";
 
 export interface UsageEventInput {
   sessionId?: string | null;

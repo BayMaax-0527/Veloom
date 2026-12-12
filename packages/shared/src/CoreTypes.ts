@@ -260,6 +260,8 @@ export type TurnStage =
   | "compacting";
 
 export interface PromptAttachment {
+  /** A selected numbered briefing remains bound to this matter's version and original position. */
+  brief?:{ signal:string; scope:number; revision:number; position:number };
   id: string;
   kind: "image" | "file" | "loom_note" | "rule" | "conversation" | "plugin" | "pasted_text";
   name: string;
@@ -457,6 +459,10 @@ export interface AppPreferences {
   defaultLoomReferenceEnabled?: boolean;
   loomBackgroundProviderId?: ProviderId | null;
   loomBackgroundModelId?: string | null;
+  loomBackgroundThoughtLevel?: string | null;
+  loomLightProviderId?: ProviderId | null;
+  loomLightModelId?: string | null;
+  loomLightThoughtLevel?: string | null;
   summaryProviderId?: ProviderId | null;
   summaryModelId?: string | null;
   closeBehavior: CloseWindowBehavior;

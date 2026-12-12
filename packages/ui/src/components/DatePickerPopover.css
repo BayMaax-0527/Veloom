@@ -67,8 +67,9 @@
   border-radius: 16px;
   border: 0.5px solid var(--vl-float-stroke);
   background: var(--vl-menu-fill, var(--vl-modal-canvas));
-  backdrop-filter: blur(40px) saturate(150%);
+  /* Keep the standard declaration last when minifying for Electron. */
   -webkit-backdrop-filter: blur(40px) saturate(150%);
+  backdrop-filter: blur(40px) saturate(150%);
   box-shadow: var(--vl-float-shadow);
   color: var(--vl-ink);
   user-select: none;
@@ -290,6 +291,8 @@
   padding-top: 8px;
   border-top: 0.5px solid var(--vl-modal-hair, var(--vl-border-l2));
 }
+
+.vl-date-foot .vl-modal-text-btn:only-child { margin-left: auto; }
 
 .vl-date-foot .vl-modal-text-btn {
   height: 26px;

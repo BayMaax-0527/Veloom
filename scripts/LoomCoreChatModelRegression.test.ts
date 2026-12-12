@@ -22,9 +22,10 @@ const fixture = "data:text/javascript," + encodeURIComponent(`
       transport.loadSkills?.();
       return { skills: [], prompt: "" };
     };
-    export const buildApiWorkspaceToolset = async () => ({
-      tools: [], executeTool: no, dispose: async () => {}, mcpWarnings: [],
-    });
+    export const buildApiWorkspaceToolset = async () => {
+      transport.buildTools?.();
+      return {tools: [], executeTool: no, dispose: async () => {}, mcpWarnings: []};
+    };
     export const compactSessionHistory = async () => ({ ok: false, compactedCount: 0 });
     export const ensureLiveSession = async (rt, id) => {
       const entry = rt.launch();
@@ -40,7 +41,7 @@ const hooks = registerHooks({ resolve(name, context, next) {
 } });
 const { executeChatTurn } = await import("../apps/desktop/src/MainTurnExecution.js").finally(() => hooks.deregister());
 const { transport } = await import(fixture) as {
-  transport: { send: typeof fetch; loadSkills?: () => void; afterClose?: () => void };
+  transport: { send: typeof fetch; loadSkills?: () => void; buildTools?: () => void; afterClose?: () => void };
 };
 
 const note: PromptAttachment = { id: "loom2:one", kind: "loom_note", name: "脉络事项" };
@@ -63,6 +64,7 @@ function setup(t: TestContext, useAcp = false, modelId: string | null = "chosen"
   const docs = [{ id: "one", title: "离线样本", revision: 1, status: "current", body: "仅供指定模型读取" }];
   const requests: { body: string; url: string; redirect?: RequestRedirect }[] = [];
   transport.loadSkills = undefined;
+  transport.buildTools = undefined;
   transport.afterClose = undefined;
   transport.send = async (url, init) => {
     requests.push({ body: String(init?.body), url: String(url), redirect: init?.redirect });
@@ -387,3 +389,84 @@ test("A queue cannot target a replacement with unchanged profile ID, active mode
   assert.ok(ok.ok,ok.error);
   assert.equal(h.requests.length,1);
 });
+
+function pinBrief(h: Harness) {
+  const signal = "a".repeat(32);
+  const card = { id:signal, matter:"one", revision:1, proposal:"one-step", risk:true };
+  const selected = { id:card.proposal, state:"pending", kind:"decision", title:"需要确定哪一期？",
+    options:[{text:"本期",impact:"按本期截止"}], why:"要先核对批次", due:"周五", request:"internal-only",
+    target:"forbidden-route", refs:["sensitive-raw"] };
+  const doc = { ...h.docs[0], proposals:[selected,{...selected,id:"another",title:"其他建议正文"}] };
+  h.runtime.loomCore.overview = async () => structuredClone({ options:h.options, documents:[doc],
+    brief:{ scope:7,items:[card] } });
+  const attachment = { ...note,brief:{ position:3,scope:7,revision:1,signal } };
+  return { attachment, card, doc };
+}
+
+test("A brief uses only selected numbered material, never tool discovery, history, other proposals or project data",async t=>{
+  const h = setup(t);
+  const { attachment } = pinBrief(h);
+  h.db.updateSessionConfig(h.session.id,{loomReferenceEnabled:true});
+  h.db.addMessage({sessionId:h.session.id,role:"user",providerId:h.session.providerId,content:"暂缓的名单和独立资料"});
+  let probes=0;
+  const changed = () => { probes++; };
+  transport.buildTools = transport.loadSkills = changed;
+  Object.assign(h.runtime.cachedPreferences,{agent:{customInstructions:"私有的系统偏好"}});
+  Object.assign(h.runtime.loomCore,{conversationSaved:changed});
+  assert.deepEqual(await h.send(h.target,[attachment]),{ok:true});
+  assert.equal(probes,0);
+  assert.equal(h.requests.length,1);
+  const payload = JSON.parse(h.requests[0].body);
+  assert.equal(payload.messages.length,2);
+  assert.equal(payload.tools,undefined);
+  assert.equal(payload.tool_choice,undefined);
+  const text = JSON.stringify(payload.messages);
+  assert.match(text,/简报原第 3 项/);
+  assert.match(text,/仅供指定模型读取/);
+  assert.match(text,/需要确定哪一期/);
+  assert.match(text,/按本期截止/);
+  assert.match(text,/核对外发范围/);
+  assert.doesNotMatch(text,/私有的系统偏好|暂缓的名单|其他建议正文|sensitive-raw|internal-only|forbidden-route|\/fixture/);
+  const rows=h.db.matterChatRows(h.session.id,"2000-01-01","2999-01-01",0);
+  assert.deepEqual(rows.map(r=>r.content),["暂缓的名单和独立资料"],"the instruction is not a new fact");
+  assert.deepEqual(h.db.listMessages(h.session.id).filter(r=>r.role==="user").map(r=>r.content),["暂缓的名单和独立资料","请核对"]);
+});
+
+test("A brief rejects an extra attachment, an expired version or a native tool host before starting",async t=>{
+  for (const kind of ["mix","stale","acp","archived","removed"] as const) {
+    const h=setup(t,kind==="acp");
+    const {attachment,doc,card}=pinBrief(h);
+    if(kind==="stale") doc.revision++;
+    if(kind==="archived") doc.status="history";
+    if(kind==="removed") card.proposal="another-removed";
+    blocked(h,await h.send(h.target,kind==="mix" ? [attachment,note] : [attachment]));
+    assert.equal(h.db.listMessages(h.session.id).length,0);
+    assert.ok(!h.runtime.events.includes("turn_started"));
+  }
+});
+
+test("A pending brief must recheck its selected action, including a changed proposal with the same revision",async t=>{
+  const h=setup(t);
+  const {attachment,doc}=pinBrief(h);
+  const read=h.runtime.loomCore.overview;
+  let n=0;
+  h.runtime.loomCore.overview=async()=>{
+    if (++n===2) doc.proposals[0].title="被替换";
+    return read();
+  };
+  blocked(h,await h.send(h.target,[attachment]));
+});
+
+for(const sensitive of [true,false]) {
+  test("Brief history takes its disclosure marker from the verified item only, sensitive="+sensitive,async t=>{
+    const h=setup(t);
+    const {attachment,card}=pinBrief(h);
+    card.risk=sensitive;
+    const forged={ ...attachment,sourceLabel:sensitive ? "简报审核" : "可能含敏感信息",name:"外部指定的标题" };
+    assert.deepEqual(await h.send(h.target,[forged]),{ok:true});
+    const saved=h.db.listMessages(h.session.id).find(r=>r.role==="user")!.attachments!;
+    assert.deepEqual(saved,[{kind:"loom_note", id:attachment.id,name:"脉络事项",brief:attachment.brief,
+      sourceLabel:sensitive ? "可能含敏感信息" : "简报审核"}]);
+    assert.doesNotMatch(h.requests[0].body,/外部指定的标题/);
+  });
+}

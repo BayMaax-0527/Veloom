@@ -1,24 +1,28 @@
+import type { LookbackReply, LookbackTarget } from "../../../packages/context-loom/src/core/Lookback.js";
 import type { CoreDecision, CoreEdit, CorePreviewEdit, CoreProgress, CoreState, LoomCoreBridge } from "../../../packages/shared/src/LoomCoreTypes.js";
 import type { LoomActionItem } from "../../../packages/shared/src/LoomTypes.js";
-import type { Authorization, Binding, Request, ReadPage, ReadIndex, ModelResponse } from "../../../packages/context-loom/src/core/Contracts.js";
+import type { Authorization, Binding, RunOptions, Request, ReadPage, ReadIndex, ModelResponse } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { CoreBackup } from "../../../packages/context-loom/src/core/Snapshot.js";
 import type { TaskOperation } from "../../../packages/context-loom/src/core/Tasks.js";
 
 export type Projection = Omit<CoreState, "options">;
-export type WireApi = Pick<LoomCoreBridge, "history" | "edit" | "decide" | "editPreview" | "inspect" | "cancel"> & {
+export type WireApi = import("../../../packages/context-loom/src/core/Brief.js").BriefWire & import("../../../packages/context-loom/src/core/Forget.js").ForgetWire & import("../../../packages/context-loom/src/core/Pulse.js").PulseWire & import("../../../packages/context-loom/src/core/Delivery.js").DeliveryWire & Pick<LoomCoreBridge, "remember" | "history" | "edit" | "decide" | "editPreview" | "inspect" | "cancel"> & {
   authorize(input: Authorization, expected: number): Promise<Authorization>;
   auth(): Promise<Authorization>;
-  view(): Promise<Projection>;
+  exportOrigins(): Promise<string[]>;
+  recordExportOrigin(digest: string): Promise<void>;
+  view(stale?:string[]): Promise<Projection>;
   update(task: TaskOperation): Promise<LoomActionItem>;
-  begin(token: string, model: string, revision: number): Promise<CoreProgress>;
+  begin(token: string, model: string, revision: number, options?: RunOptions): Promise<CoreProgress>;
+  interruptRun(): Promise<void>;
   backup(): Promise<CoreBackup>;
   restore(snapshot: CoreBackup): Promise<string>;
   stop(): Promise<void>;
 };
 export type Job = { [K in keyof WireApi]: { type: "job"; id: number; operation: K; args: Parameters<WireApi[K]> } }[keyof WireApi];
-export type HostQuery = { kind: "check" } | { kind: "infer"; request: Request } |
-  { kind: "pull"; binding: Binding; until: string; cursor: string; known?: ReadIndex } | { kind: "release"; source: string };
-export type HostResult = ReadPage | ModelResponse | null | void;
+export type HostQuery = { kind: "lookback"; binding: Binding; target: LookbackTarget; until: string } | { kind: "check" } | { kind: "infer"; request: Request } |
+  { kind: "pull"; binding: Binding; until: string; cursor: string; known?: ReadIndex; priority?: string[] } | { kind: "release"; source: string };
+export type HostResult = ReadPage | LookbackReply | ModelResponse | null | void;
 export type HostJob = { type: "request"; id: number; token: string; query: HostQuery };
 export type Response = { type: "answer"; id: number; result?: unknown; error?: string };
 export type ToWorker = Job | Response;

@@ -180,12 +180,12 @@ export function syncMatterReferences(list: PromptAttachment[], documents: readon
   const next = list.flatMap(a => {
     if (a.kind !== "loom_note") return [a];
     const doc = documents.find(d => "loom2:" + d.id === a.id && d.status === "current");
-    if (!doc) { changed = true; return []; }
+    if (!doc || a.brief && a.brief.revision!==doc.revision) { changed = true; return []; }
     const sourceLabel = isSensitiveMatter(doc) ? "可能含敏感信息" : undefined;
     if (a.name === doc.title && a.sourceLabel === sourceLabel && !a.path && !a.relativePath &&
         !a.previewText && !a.resolvedReferenceText && !a.dataBase64) return [a];
     changed = true;
-    return [{ kind: a.kind, id: a.id, name: doc.title, sourceLabel }];
+    return [{ kind: a.kind, id: a.id, name: doc.title, sourceLabel, ...(a.brief && {brief:a.brief}) }];
   });
   return changed ? next : list;
 }
@@ -196,6 +196,8 @@ export function addReference(list: PromptAttachment[], reference?: PromptAttachm
     (reference.kind === "loom_note" ? a.id === reference.id : a.path === reference.path));
   if (existingIdx === -1) return [...list, reference];
   const next = [...list];
+  // A normal citation of the same matter cannot silently strip a staged brief's restrictions.
+  if (next[existingIdx].brief && !reference.brief) return list;
   next[existingIdx] = reference;
   return next;
 }

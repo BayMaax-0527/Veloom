@@ -12,6 +12,7 @@ import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.
 
 import { isSensitiveMatter } from "./CoreOverview.js";
 import { LoomWorkbenchV2DocDetail } from "./LoomWorkbenchV2DocDetail.js";
+import { unavailableDocument } from "./CoreDocumentAccess.js";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 
@@ -42,6 +43,8 @@ export function RightLoomV2DocTab({
   active, docId, onDirtyChange, onSaved, onOpenInLoomMain, onRegisterSendAction, onSendDocPromptToChat,
 }: RightLoomV2DocTabProps) {
   const [doc, setDoc] = useState<CoreDocument>();
+  const [editingId, setEditingId] = useState<string>();
+  const [scope, setScope] = useState<number>();
   const [error, setError] = useState("");
   const loadSeqRef = useRef(0);
   const loadDoc = useCallback(async () => {
@@ -49,7 +52,8 @@ export function RightLoomV2DocTab({
     try {
       const state = await window.veloom.loom2.core.overview();
       if (loadSeqRef.current !== seq) return;
-      const found = state.documents.find(d => d.id === docId);
+      const found = state.options.enabled ? state.documents.find(d => d.id === docId) : undefined;
+      setScope(state.options.revision);
       setDoc(found);
       setError(found ? "" : "未找到事项或授权已改变。");
     } catch {
@@ -76,17 +80,19 @@ export function RightLoomV2DocTab({
     } : null);
     return () => onRegisterSendAction(null);
   }, [doc, docId, active, onRegisterSendAction, onSendDocPromptToChat, loadDoc]);
+  const detail = doc?.id === docId ? doc : editingId === docId ? unavailableDocument(docId) : undefined;
   return <div className="lc lc-screen" style={{ display: active ? "flex" : "none" }}>
     <div className="lc-top lc-bar">
       <span>脉络文档</span>
       {doc?.id === docId && isSensitiveMatter(doc) && <span className="lc-urgent">可能含敏感信息</span>}
-      {doc?.id === docId && <button onClick={async () => { if (await flushAllAutoSaves("workbench")) onOpenInLoomMain?.(docId); }}>
+      {doc?.id === docId && <button className="vl-modal-pill-btn" onClick={async () => { if (await flushAllAutoSaves("workbench")) onOpenInLoomMain?.(docId); }}>
         <Maximize2 size={14}/>查看依据
       </button>}
     </div>
     <div className="lc-scroll">
-      {doc?.id === docId ? <LoomWorkbenchV2DocDetail key={docId} compact doc={doc}
-        onDirtyChange={onDirtyChange} onSaved={onSaved}/> : <p>{error || "读取中…"}</p>}
+      {detail ? <LoomWorkbenchV2DocDetail key={docId} compact doc={detail} scopeRevision={scope} retryRead={loadDoc}
+        onDirtyChange={dirty => { setEditingId(dirty ? docId : undefined); onDirtyChange(dirty); }}
+        onSaved={onSaved}/> : <p>{error || "读取中…"}</p>}
     </div>
   </div>;
 }

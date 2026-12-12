@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PromptAttachment, SessionRecord } from "../../../shared/src/Types.js";
-import { matterAttachmentHandle, type MatterTurnTarget } from "../../../shared/src/MatterAttachment.js";
+import { hasBrief, matterAttachmentHandle, type MatterTurnTarget } from "../../../shared/src/MatterAttachment.js";
 import type { QueuedFollowUpItem } from "../components/ComposerFollowUpQueue.js";
 import { hasChatPayload } from "../components/ComposerHelpers.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
@@ -185,6 +185,10 @@ export function useChatSessionMemory({
     const owner = current.current.activeSession;
     if (!activeProjectId || !activeSessionId || current.current.key !== key || owner !== activeSession ||
         owner?.projectId !== activeProjectId || !hasChatPayload(text.trim(), attachments)) return;
+    if (hasBrief(attachments)) {
+      pushFloatingToast("简报需要在新对话中审核。指令已保留，请等当前回复结束后再发送。");
+      return;
+    }
     const item: FollowUp = {
       id: nextId(), projectId: activeProjectId, text, suggested: Boolean(matterSuggestion),
       attachments: attachments.map(matterAttachmentHandle),

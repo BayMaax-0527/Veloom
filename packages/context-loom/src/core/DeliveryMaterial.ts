@@ -1,0 +1,238 @@
+import { isAbsolute } from "node:path";
+import { z } from "zod";
+import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
+import type { DeliveryReview, DeliverySelection } from "../../../shared/src/LoomDelivery.js";
+import { check, date, hash, key, requireItem, unique, type Authorization, type Binding, type StoredOriginal, type StoredRevision } from "./Contracts.js";
+import { disclosure, markDisclosures, ownerProhibitsMail } from "./Disclosure.js";
+import { dayMs, type Journal } from "./Journal.js";
+import { readableRevision } from "./RevisionAccess.js";
+import { windowState } from "./WindowAging.js";
+import { sourceRead } from "./SourceVerification.js";
+import { approvalFingerprint } from "./DeliveryHistory.js";
+
+const opaque = z.string().regex(/^[a-f0-9]{32}$/);
+export const deliverySelection = z.strictObject({ id: opaque, revision: z.number().int().positive(), proposal: opaque });
+export const ticketId = z.uuid();
+export const timeWindow = z.strictObject({ notBefore: z.iso.datetime(), expiresAt: z.iso.datetime() });
+export type WindowSpec = z.infer<typeof timeWindow>;
+export const deliveryIssue = timeWindow.partial().extend({ reviewId: ticketId }).strict();
+export const deliveryBatch = timeWindow.partial().extend({
+  reviewIds: z.array(ticketId).min(1).max(8).refine(ids => new Set(ids).size === ids.length),
+}).strict();
+export const maxWindow = dayMs;
+
+export function checkDeliveryAccess(auth: Authorization, sources: string[]) {
+  const selection: Authorization["selection"] & { paused?: string[] } = auth.selection;
+  for (const source of unique(sources)) {
+    const b = requireItem(auth.bindings.find(b => b.source === source), "相关来源已撤权");
+    check(!selection.paused?.includes(source), "相关来源已暂停，请核实来源权限");
+    check(["workspace", "mail", "sent", "capture"].includes(b.category), "相关来源尚不支持执行前独立核验");
+  }
+}
+
+export function checkWindow(window: WindowSpec, now: number) {
+  const end = date(window.expiresAt), start = date(window.notBefore);
+  check(end > now && end <= now + maxWindow && start < end && start >= now - 5 * 60000, "请核对执行时段，授权最长 24 小时");
+}
+
+/** A proposal ID can survive a human edit. A signature belongs to one version only. */
+export function currentDeliveryPreview(journal: Journal, item: DeliverySelection, seal?:string) {
+  const doc = journal.db.get<CoreDocument>(`SELECT m.data FROM matters m, json_each(m.data,'$.proposals') p
+    WHERE m.id=? AND m.revision=? AND m.state='current' AND json_extract(m.data,'$.pendingStage') IS NULL
+      AND json_extract(p.value,'$.id')=? AND json_extract(p.value,'$.state')='preview'`,
+    item.id,item.revision,item.proposal);
+  if (doc) return windowState(doc,journal.now()) === "current";
+  if (!seal) return false;
+  try { return deliveryMaterial(journal,item,seal).seal===seal; }
+  catch { return false; }
+}
+
+export type SourceCheck = {
+  source: string;
+  object: string;
+  version: string;
+  locator: string;
+  stamp?: string;
+  when: string;
+};
+export type MailTarget = { message: string; sentSource: string; knownReplies: string[] };
+export type FileTarget = { before: string; after: string };
+export type DeliveryMaterial = Omit<DeliveryReview, "reviewId" | "expiresAt"> & {
+  source: string;
+  origin: string;
+  grant: number;
+  action: string;
+  seal: string;
+  output: string;
+  destination: string;
+  refs: SourceCheck[];
+  mail?: MailTarget;
+  patch?: FileTarget;
+};
+
+// Require a single ASCII mailbox. No groups, quoted local parts, routes or header syntax.
+export function mailbox(value: string) {
+  const [local, domain, extra] = value.split("@");
+  return value.length <= 254 && extra === undefined && !!local && local.length <= 64 &&
+    /^[a-z0-9!#$%&'*+/=?^_{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_{|}~-]+)*$/i.test(local) && !!domain &&
+    domain.includes(".") && domain.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
+}
+
+const hidden = /[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\uFEFF]/u;
+export function safeLine(value: string) {
+  return !!value.trim() && value.trim() === value && !hidden.test(value) && !/[\r\n\t\u2028\u2029]/.test(value);
+}
+
+export function fileTarget(body: string) {
+  const parts = body.split("\n+ ");
+  check(body.startsWith("− ") && parts.length === 2, "修改对比不明确，不能提交");
+  const before = parts[0].slice(2), after = parts[1];
+  // Asterisks, angle brackets and whitespace can also be arithmetic operators,
+  // comparisons and number separators. Only recognize paired styles or headings.
+  const plain = (s: string) => s.split(/\r?\n/).map(line => line
+    .replace(/^( {0,3})#{1,6}[\t ]+/,"$1")
+    .replace(/^(\*\*|__)([^\s*_](?:.*[^\s*_])?)\1$/,"$2")
+    .replace(/[\t ]+/g," ")).join("\n").trim();
+  check(before !== after && before.length <= 4000 && after.length <= 4000 && plain(before) &&
+    plain(before) === plain(after), "只支持不改变文字的精确格式修改");
+  return { before, after };
+}
+
+export function applyPatch(text: string, patch: FileTarget) {
+  const pos = text.indexOf(patch.before);
+  check(pos >= 0 && text.lastIndexOf(patch.before) === pos, "未找到唯一匹配的原文");
+  const following = pos + patch.before.length;
+  if ([patch.before,patch.after].some(s => /^ {0,3}#{1,6}[\t ]+/m.test(s))) {
+    check((!pos || text[pos-1] === "\n") && (following === text.length || /[\r\n]/.test(text[following])),
+      "标题修改须包含唯一完整的原行");
+  }
+  const edges = [patch.before,patch.after];
+  check(!(/[\d.]/.test(text[pos-1] || "") && edges.some(s => /^\s*[\d.*_]/.test(s))) &&
+    !(/[\d.]/.test(text[following] || "") && edges.some(s => /[\d.*_]\s*$/.test(s))),
+    "修改边界涉及数量或运算，不能按格式提交");
+  const next = text.slice(0, pos) + patch.after + text.slice(pos + patch.before.length);
+  check(Buffer.byteLength(next) <= 256000, "修改后的文件超出可核验范围");
+  return next;
+}
+
+export function mailOutput(from: string, to: string, subject: string, thread: string, body: string) {
+  return hash("mail-result", from, to, subject, thread, body);
+}
+
+function getMail(journal: Journal, original: StoredOriginal, binding: Binding): MailTarget {
+  const { actor, mail } = original;
+  check(binding.category === "mail" && mail?.direct && !mail.sentBySelf &&
+    mailbox(actor) && mailbox(binding.account) && actor.toLowerCase() !== binding.account.toLowerCase() &&
+    mail.recipient.split(", ").includes(binding.account) && /^<[^<>@\s]+@[^<>@\s]+>$/.test(mail.message) &&
+    mailbox(mail.message.slice(1, -1)) && original.origin === key(binding.account, mail.message),
+    "无法确认原邮件、本人邮箱或原发件人");
+  const candidates = journal.db.auth.bindings.filter(b => b.category === "sent" && b.account === binding.account &&
+    b.fingerprint === binding.fingerprint && b.domain === binding.domain);
+  check(candidates.length === 1, "原邮箱的已发送范围没有独立确认");
+  const sentSource = candidates[0].source;
+  const replies = journal.db.sql.prepare(
+    "SELECT object,version FROM originals WHERE active=1 AND source=? AND json_extract(data,'$.mail.replyTo')=? ORDER BY object LIMIT 33"
+  ).all(sentSource, mail.message);
+  check(replies.length <= 32, "线程回复较多，请在原邮箱核实");
+  return { message: mail.message, sentSource, knownReplies: replies.map(r => hash(r.object, r.version)) };
+}
+
+/** Reconstruct only inside the writer. No sender, path, body or receipt supplied by a caller
+ * can substitute for the live proposal, evidence, source ownership and source-specific read. */
+export function deliveryMaterial(journal: Journal, item: DeliverySelection, signedSeal?:string): DeliveryMaterial {
+  const { db } = journal;
+  const auth = db.auth;
+  deliverySelection.parse(item);
+  const doc = requireItem(db.get<CoreDocument>(
+    "SELECT data FROM matters WHERE id=? AND revision=json_extract(data,'$.revision') AND state='current'", item.id),
+    "事项已变化，请重新打开预览");
+  check(doc.revision===item.revision || !!signedSeal && doc.revision>item.revision,"事项已变化，请重新打开预览");
+  const version = requireItem(db.get<StoredRevision>("SELECT data FROM revisions WHERE matter=? AND revision=?", item.id, item.revision));
+  check(version.id === item.id && version.revision === item.revision && readableRevision(db)(version) &&
+    doc.id === item.id &&
+    doc.status === "current" && !doc.pendingStage && windowState(doc,journal.now()) === "current",
+    "事项未完成、原始依据已经撤回或超出执行时窗");
+  checkDeliveryAccess(auth,version.sources);
+  const approved=approvalFingerprint(journal,doc,version,item);
+  markDisclosures(doc, auth.selection.rules);
+  const p = requireItem(doc.proposals.find(p => p.id === item.proposal), "预览已撤下");
+  check(p.state === "preview" && (p.kind === "draft" || p.kind === "patch") && p.targetRef &&
+    p.refs.includes(p.targetRef) && p.body.trim() && p.body.length <= 30000 && !hidden.test(p.body) &&
+    !/\r(?!\n)/.test(p.body) && Buffer.from(p.body).toString() === p.body,
+    "仅能签发有明确对象和完整正文的原邮件回复或文件修改");
+  const refs = new Map<string, StoredOriginal>();
+  const find = (source: string) => requireItem(auth.bindings.find(b => b.source === source), "来源已撤权");
+  let target: StoredOriginal | undefined;
+  const checked = new Map<string, ReturnType<typeof sourceRead>>();
+  const covered = (binding: Binding) => {
+    const proof = checked.get(binding.source) ?? sourceRead(journal,auth.revision,binding);
+    checked.set(binding.source,proof);
+    return proof;
+  };
+  for (const id of unique(p.refs)) {
+    const e = requireItem(doc.evidence.find(e => e.id === id), "依据缺失");
+    check(version.sources.includes(e.source), "依据与已审核版本的来源不符");
+    const b = find(e.source);
+    const read = covered(b);
+    const o = refs.get(e.origin) ?? requireItem(db.get<StoredOriginal>(
+      "SELECT data FROM originals WHERE id=? AND source=? AND version=? AND active=1 AND seen=?",
+      e.origin, e.source, e.version, read.generation), "依据未在该来源的最近一次读取中核实");
+    check(o.id === e.origin && o.source === b.source && o.category === b.category && o.account === b.account &&
+      o.id === key(b.source, b.fingerprint, o.object, o.version) && o.version === e.version &&
+      o.locator === e.locator && o.actor === e.actor && o.when === e.when && o.title === e.title &&
+      o.domain === doc.domain && o.domain === b.domain &&
+      o.text.slice(e.start, e.end) === e.quote && e.quote && date(o.when) >= read.from && date(o.when) <= read.until &&
+      date(o.when) > journal.now() - 30 * dayMs, "引用原件不完整、已变更或超出执行时窗");
+    refs.set(o.id, o);
+    if (id === p.targetRef) target = o;
+  }
+  check(target && refs.size <= 32, "预览缺少可核实的单一目标或超出逐项核验上限");
+  const binding = find(target.source);
+  let from: string, to: string, subject: string, action: string, output: string;
+  let mail: MailTarget | undefined;
+  let patch: FileTarget | undefined;
+  if (p.kind === "draft") {
+    mail = getMail(journal, target, binding);
+    from = binding.account;
+    to = target.actor;
+    subject = /^re:/i.test(target.title) ? target.title : "Re: " + target.title;
+    check(safeLine(subject) && Buffer.byteLength(subject) <= 680 &&
+      p.target === to + " · " + target.title + " · " + target.locator,
+      "邮件对象或主题不明确");
+    check(!ownerProhibitsMail(auth.selection.rules,to,subject,p.body),
+      "与本人设置的禁止外发规则冲突。草稿已保留，请核对正文、收件人和规则。");
+    action = hash("reply", from, to, mail.message, p.request);
+    output = mailOutput(from, to, subject, mail.message, p.body);
+  } else {
+    check(target.category === "workspace" && target.object === target.locator && target.object === p.target &&
+      safeLine(p.target) && !isAbsolute(p.target) && !p.target.split(/[\\/]/).some(s => !s || s.startsWith(".")) &&
+      /\.(?:md|txt|rst)$/i.test(p.target), "只能修改原工作区内可核实的纯文本文件");
+    patch = fileTarget(p.body);
+    check(!p.edited, "文件对比已变化，请重新生成");
+    from = binding.label;
+    to = target.locator;
+    subject = target.title;
+    action = hash("patch", binding.source, to, target.version);
+    output = hash("file-result", applyPatch(target.text, patch));
+  }
+  const needed = new Set([...refs.values()].map(o => o.source));
+  if (mail) needed.add(mail.sentSource);
+  checkDeliveryAccess(auth,[...needed]);
+  if (mail) {
+    const read = covered(find(mail.sentSource));
+    check(date(target.when) >= read.from && date(target.when) <= read.until, "已发送邮件的核验时窗未覆盖原来信");
+  }
+  const values = [target, ...[...refs.values()].filter(o => o !== target)];
+  const risk = unique([p.risk || doc.risk || "", disclosure(p.body,auth.selection.rules,p.kind !== "patch")]
+    .map(s => s.trim().replace(/。+$/,"")).filter(Boolean)).join("。");
+  check([p.title,from,to,subject].every(safeLine) && !hidden.test(risk), "签发信息含有无法安全显示的字符");
+  const fields = {
+    item, kind: p.kind, title: p.title, target: to, from, subject, body: p.body, risk,
+    source: binding.source, origin: target.id, grant: auth.revision, action, output, mail, patch, thread: mail?.message,
+    destination: hash(binding.source, target.object),
+    refs: values.map(({ source, object, version, locator, stamp, when }) => ({ source, object, version, locator, stamp, when })),
+  };
+  const seal=hash(fields,p.request,p.refs,version.authorities,approved);
+  check(signedSeal===undefined || signedSeal===seal,"签发内容或依据已变化");
+  return { ...fields, seal };
+}

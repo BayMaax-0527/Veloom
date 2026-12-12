@@ -26,6 +26,7 @@ import {
   installDocumentDropEvents,
   isOsPathDropTransfer,
 } from "./ChatAttachments.js";
+import { ChatCorrection } from "./MatterCorrection.js";
 import { EnginePicker } from "./EnginePicker.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import {
@@ -685,8 +686,13 @@ export function Composer({
         )}
 
         {quickSourcesSlot}
+        {quickMode && loomEnabled && loomReferenceEnabled && contextSources?.map(source =>
+          source.kind === "loom" && source.reference?.kind === "loom_note" &&
+          !attachments.some(a => a.id === source.reference!.id) &&
+          <ChatCorrection key={source.reference.id} item={source.reference} showTitle/>)}
 
         <ComposerAttachmentRail
+          allowCorrection={loomEnabled && loomReferenceEnabled}
           attachments={attachments}
           onRemove={(id) => onChangeAttachments(attachments.filter((a) => a.id !== id))}
           onExpandPastedText={(att) => {

@@ -1,6 +1,7 @@
+import { createSendingSession } from "./ChatSendSession.js";
 import { useCallback, useRef, useState } from "react";
 import { isImageMediaExt } from "../../../shared/src/MediaPortals.js";
-import { matterAttachmentHandle, type MatterTurnTarget } from "../../../shared/src/MatterAttachment.js";
+import { briefTurnIssue, hasBrief, matterAttachmentHandle, type MatterTurnTarget } from "../../../shared/src/MatterAttachment.js";
 import type {
   AppPreferences,
   CanvasDraftRecord,
@@ -418,6 +419,12 @@ export function useChatActions(params: UseChatActionsParams) {
     const sentAttachments = (inline
       ? quickSources.reduce((list, source) => addReference(list, source.reference), quickAttachments)
       : attachments).map(matterAttachmentHandle);
+    const brief = hasBrief(sentAttachments);
+    if (brief) {
+      const issue = briefTurnIssue(sentAttachments,currentProviderId) ||
+        (inline && quickSources.length ? "简报只处理选中的事项，请先移除其他对话资料。" : "");
+      if (issue) { flashSessionToast(issue); return; }
+    }
     const todoSource = inline ? quickSources.find((s) => s.kind === "todo" && s.actionId) : undefined;
     const hasMatter = sentAttachments.some(item => item.kind === "loom_note");
     let expected: MatterTurnTarget | undefined;
@@ -454,35 +461,17 @@ export function useChatActions(params: UseChatActionsParams) {
       }
 
       if (hasMatter) {
-        if (params.access.revision === undefined || !params.access.allows(sentAttachments)) return;
+        if (params.access.revision === undefined || !params.access.allows(sentAttachments)) {
+          flashSessionToast("事项或授权已变，请重新核对后发送。");
+          return;
+        }
         const instanceId = params.access.instances?.[currentProviderId];
         expected = { projectId, providerId: currentProviderId, modelId: params.visibleModelId,
           scopeRevision: params.access.revision, ...(instanceId && {instanceId}) };
       }
-      if (!sessionId) {
-        const initialTitle = todoSource ? todoSource.label.slice(0, 36) : undefined;
-        const created = await window.veloom.sessions.create(projectId, draftProviderId, initialTitle);
-        let finalSession = created;
-        const needLoomRef = draftLoomRef || Boolean(todoSource);
-        if (
-          created.providerId !== draftProviderId ||
-          draftModelId ||
-          draftThoughtLevel ||
-          draftModeId ||
-          needLoomRef ||
-          todoSource?.actionId
-        ) {
-          const res = await window.veloom.sessions.updateConfig(created.id, {
-            providerId: draftProviderId,
-            modelId: draftModelId,
-            thoughtLevel: draftThoughtLevel,
-            modeId: draftModeId,
-            loomReferenceEnabled: needLoomRef,
-            linkedActionId: todoSource?.actionId ?? null,
-          });
-          finalSession = res.session;
-        }
-        if (displayedProjectId.current !== activeProjectId || activeSessionRef.current !== null ||
+      if (!sessionId || brief) {
+        const finalSession = await createSendingSession(params,projectId,brief,todoSource);
+        if (displayedProjectId.current !== activeProjectId || activeSessionRef.current !== activeSessionId ||
           finalSession.projectId !== projectId || (expected && !params.access.allows(sentAttachments))) return;
         if (ensuredProject) {
           activeProjectPathRef.current = ensuredProject.path;
@@ -518,7 +507,7 @@ export function useChatActions(params: UseChatActionsParams) {
         createdAt: new Date().toISOString(),
       };
       optimisticId = optimisticUser.id;
-      setMessages((prev) => [...prev, optimisticUser]);
+      setMessages((prev) => brief ? [optimisticUser] : [...prev, optimisticUser]);
       setMessageTarget(null);
       stickToBottomRef.current = true;
       setShowJumpBottom(false);

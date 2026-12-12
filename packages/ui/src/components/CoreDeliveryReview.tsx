@@ -1,0 +1,319 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, CalendarClock, FilePenLine, Mail, RefreshCw } from "lucide-react";
+import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
+import type { DeliveryReceipt } from "../../../shared/src/LoomDelivery.js";
+import { formatIpcError } from "../app/ErrorMessages.js";
+import { DatePickerPopover } from "./DatePickerPopover.js";
+import { TimePickerPopover } from "./TimePickerPopover.js";
+import { currentImpacts } from "./CoreDeliveryImpact.js";
+import {
+  candidates, canRevoke, defaultSchedule, deliveryLimit, deliveryWindow, itemLabel, needsAttention, readReviews,
+  ReceiptLine, requestDelivery, ReviewContent, targetLabel, time, type Reviewed, type Schedule,
+} from "./CoreDeliveryReviewParts.js";
+
+interface Props {
+  doc: CoreDocument;
+  disabled: boolean;
+  onRefresh: () => Promise<void>;
+  open?:(id:string)=>void;
+}
+
+function SchedulePoint({ label, value, change }: { label:string; value:string; change:(value:string)=>void }) {
+  const [date,time] = value.split("T");
+  return <div role="group" aria-label={label+"时间"}>
+    <small>{label}时间</small>
+    <div className="lc-row">
+      <DatePickerPopover required ariaLabel={label+"日期"} value={date} onChange={next=>change(next+"T"+time)}/>
+      <TimePickerPopover ariaLabel={label+"时间"} value={time} onChange={next=>change(date+"T"+next)}/>
+    </div>
+  </div>;
+}
+
+function Timing({ value, update }: { value: Schedule | null; update:(schedule: Schedule | null) => void }) {
+  return <div className="lc-delivery-time">
+    <div className="lc-bar">
+      <b>{value ? "指定执行时段" : "签发后立即执行"}</b>
+      <button type="button" className="vl-modal-pill-btn" aria-pressed={!!value} onClick={() => update(value ? null : defaultSchedule(Date.now()))}>
+        <CalendarClock size={14}/>{value ? "改为立即执行" : "指定时段"}
+      </button>
+    </div>
+    {value && <div className="lc-delivery-fields">
+      <SchedulePoint label="开始" value={value.start} change={start=>update(defaultSchedule(Date.now(),start))}/>
+      <SchedulePoint label="截止" value={value.end} change={end=>update({...value,end})}/>
+    </div>}
+    <small>{value ? "限未来 24 小时内，按本地时间。请在时段内保持 Veloom 运行。" :
+      "授权有效期 10 分钟。"}仅在对象、内容和依据复核通过后执行一次，提交前可撤回。</small>
+  </div>;
+}
+
+function Choices({ items, selected, toggle, disabled, prepare }: {
+  items:CoreProposal[];
+  selected:CoreProposal[];
+  toggle:(id:string) => void;
+  disabled:boolean;
+  prepare:(items:CoreProposal[]) => void;
+}) {
+  const single = items.length === 1;
+  return <div className={single ? "lc-delivery-single" : ""}>
+    <div className="lc-delivery-choices">
+      {items.map(p => {
+        const checked = selected.includes(p);
+        const busy = disabled || (!checked && selected.length >= deliveryLimit);
+        const title = <>
+          {p.kind === "draft" ? <Mail size={16}/> : <FilePenLine size={16}/>}
+          <span><b>{p.title}</b><small>{p.kind === "draft" ? "回复至" : "修改"} · <bdi dir="ltr">{targetLabel(p)}</bdi></small></span>
+          {p.risk && <AlertTriangle size={15} className="lc-warn" aria-label="可能含敏感信息"/>}
+        </>;
+        return single ? <div className="lc-delivery-choice" key={p.id}>{title}</div> :
+          <label key={p.id} className="lc-delivery-choice">
+            <input type="checkbox" aria-label={itemLabel(p)} disabled={busy} checked={checked} onChange={() => toggle(p.id)}/>
+            {title}
+          </label>;
+      })}
+    </div>
+    <div className="lc-bar">
+      {!single && <small>{items.length > deliveryLimit ? "每次最多选择 " + deliveryLimit + " 项" : "可选多项，一起审阅"}</small>}
+      <button type="button" className="vl-modal-pill-btn is-primary lc-primary" disabled={disabled || (!single && !selected.length)}
+        onClick={() => prepare(single ? items : selected)}>
+        {single ? (items[0].kind === "draft" ? "审阅回复" : "审阅修改") :
+          selected.length ? "审阅所选 " + selected.length + " 项" : "审阅所选"}
+      </button>
+    </div>
+  </div>;
+}
+
+function Session({ doc,disabled,onRefresh,open:inspect }: Props) {
+  const [records,setRecords] = useState<DeliveryReceipt[]>([]);
+  const [loaded,setLoaded] = useState(false);
+  const [readError,setReadError] = useState(false);
+  const [selected,setSelected] = useState<string[]>([]);
+  const [reviews,setReviews] = useState<Reviewed[]>([]);
+  const [schedule,setSchedule] = useState<Schedule | null>(null);
+  const [timeError,setTimeError] = useState("");
+  const [issues,setIssues] = useState<string[]>([]);
+  const [phase,setPhase] = useState<"idle" | "review" | "issue">("idle");
+  const [action,setAction] = useState<string[]>([]);
+  const [note,setNote] = useState("");
+  const alive = useRef(false);
+  const listSequence = useRef(0);
+  const reviewSequence = useRef(0);
+  const locked = useRef(false);
+  const pending = useRef(new Set<string>());
+  const title = useRef<HTMLHeadingElement>(null);
+  const focus = useRef(false);
+
+  const refresh = useCallback(async () => {
+    const request = ++listSequence.current;
+    try {
+      const rows = await window.veloom.loom2.core.deliveryList();
+      if (alive.current && listSequence.current === request) {
+        setRecords(rows.filter(r => r.item.id === doc.id));
+        setReadError(false);
+      }
+    } catch {
+      if (alive.current && listSequence.current === request) setReadError(true);
+    } finally {
+      if (alive.current && listSequence.current === request) setLoaded(true);
+    }
+  },[doc.id]);
+
+  useEffect(() => {
+    alive.current = true;
+    void refresh();
+    const unsubscribe = window.veloom.loom2.onUpdated(({ reason }) => { if (reason === "delivery") void refresh(); });
+    window.addEventListener("focus",refresh);
+    return () => {
+      alive.current = false;
+      listSequence.current++;
+      reviewSequence.current++;
+      unsubscribe();
+      window.removeEventListener("focus",refresh);
+    };
+  },[refresh]);
+
+  const available = candidates(doc,records);
+  const choices = available.filter(item => selected.includes(item.id));
+  const blocked = disabled || readError || !loaded;
+  const outdated = reviews.some(({ proposal }) => !available.some(p => p.id === proposal.id &&
+    p.body === proposal.body && p.target === proposal.target && p.targetRef === proposal.targetRef));
+  const open = reviews.length > 0 && !blocked && !outdated;
+  const expires = Math.min(...reviews.map(({ view }) => Date.parse(view.expiresAt)));
+
+  useEffect(() => {
+    if (blocked || outdated) {
+      reviewSequence.current++;
+      setReviews([]);
+      setSelected([]);
+      setSchedule(null);
+      if (outdated) setIssues(["该预览已变化，请重新审阅。"]);
+    }
+  },[blocked,outdated]);
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setTimeout(() => {
+      setReviews([]);
+      setIssues(["审阅已过期，请重新核对。"]);
+    },Math.max(0,expires-Date.now()));
+    return () => window.clearTimeout(timer);
+  },[open,expires]);
+  useEffect(() => {
+    if (!focus.current || phase !== "idle") return;
+    focus.current = false;
+    const heading = title.current;
+    if (!heading) return;
+    const toolbar = heading.closest(".lc-detail")?.querySelector(":scope > .lc-toolbar");
+    // Account for wrapped buttons and larger UI fonts in the sticky header.
+    if (toolbar) heading.style.scrollMarginTop = Math.ceil(toolbar.getBoundingClientRect().height + 16) + "px";
+    heading.focus({ preventScroll:true });
+    heading.scrollIntoView({ block:open ? "start" : "nearest" });
+  },[open,phase]);
+
+  function toggle(id:string) {
+    setSelected(ids => ids.includes(id) ? ids.filter(v => v !== id) :
+      [...ids.filter(x => available.some(p => p.id === x)),id].slice(0,deliveryLimit));
+  }
+
+  async function prepare(items: CoreProposal[]) {
+    if (locked.current || blocked || !items.length || items.length > deliveryLimit) return;
+    locked.current = true;
+    const request = ++reviewSequence.current;
+    setPhase("review");
+    setIssues([]);
+    setNote("");
+    setSchedule(null);
+    setTimeError("");
+    try {
+      const { ready,errors } = await readReviews(window.veloom.loom2.core,doc,items);
+      if (!alive.current || reviewSequence.current !== request) return;
+      focus.current = true;
+      setReviews(ready);
+      setIssues(errors);
+    } finally {
+      locked.current = false;
+      if (alive.current) setPhase("idle");
+    }
+  }
+
+  function merge(rows: DeliveryReceipt[]) {
+    listSequence.current++;
+    setRecords(old => [...rows.filter(r => r.item.id === doc.id),...old.filter(r => !rows.some(v => v.ticket === r.ticket))]);
+  }
+
+  function sync() {
+    if (!alive.current) return;
+    void refresh();
+    void onRefresh().catch(() => {
+      if (alive.current) setNote("事项更新未完成，请刷新记录，不要重复提交。");
+    });
+  }
+
+  async function issue() {
+    if (locked.current || !open) return;
+    const now = Date.now();
+    try { deliveryWindow(schedule,now); }
+    catch (e) { setTimeError(formatIpcError(e,"请核对执行时段。")); return; }
+    locked.current = true;
+    setPhase("issue");
+    setIssues([]);
+    setReviews([]);
+    setSelected([]);
+    setSchedule(null);
+    try {
+      const result = await requestDelivery(window.veloom.loom2.core,reviews,schedule,now);
+      if (!alive.current) return;
+      merge(result.receipts);
+      setIssues(result.errors);
+    } catch (e) {
+      if (alive.current) setIssues([formatIpcError(e,"未取得签发回执，请核对执行记录，不要重复提交。")]);
+    } finally {
+      locked.current = false;
+      if (alive.current) {
+        focus.current = true;
+        setPhase("idle");
+        sync();
+      }
+    }
+  }
+
+  async function act(r: DeliveryReceipt) {
+    const revoke = canRevoke(r.status);
+    if ((!revoke && disabled) || pending.current.has(r.ticket)) return;
+    pending.current.add(r.ticket);
+    setAction([...pending.current]);
+    setNote("");
+    try {
+      const core = window.veloom.loom2.core;
+      const row = revoke ? await core.deliveryRevoke(r.ticket) : await core.deliveryVerify(r.ticket);
+      if (!alive.current) return;
+      if (row.ticket !== r.ticket || row.item.id !== doc.id) throw new Error("回执与当前事项不符，请刷新记录。");
+      merge([row]);
+      if (revoke && row.status === "attempting") setNote("已开始提交，无法撤回，请核对执行记录。");
+    } catch (e) {
+      if (alive.current) setNote(formatIpcError(e,revoke ? "未确认撤回，请刷新记录。" : "暂时无法核实，请查看原位置。"));
+    } finally {
+      pending.current.delete(r.ticket);
+      if (alive.current) {
+        setAction([...pending.current]);
+        sync();
+      }
+    }
+  }
+
+  const visible = (r:DeliveryReceipt,i:number) => i <= 1 || needsAttention(r) ||
+    (!readError && currentImpacts(doc,r).some(item => item.relation === "correction"));
+  const history = records.filter((r,i) => !visible(r,i));
+  const line = (r: DeliveryReceipt) => <ReceiptLine key={r.ticket} doc={doc} receipt={readError ? {...r,impact:undefined} : r}
+    disabled={disabled} waiting={action.includes(r.ticket)} act={act} open={inspect}/>;
+  if (doc.status === "restricted" || (!available.length && !records.length && !issues.length && !readError && phase === "idle")) return null;
+  const one = reviews.length === 1;
+  const submitLabel = one ? (reviews[0].view.kind === "draft" ? "发送" : "修改") : "签发 " + reviews.length + " 项";
+  return <section className="lc-delivery" aria-label="审阅与签发">
+    <div className="lc-bar lc-delivery-heading">
+      <h3 tabIndex={-1} ref={title}>{open ? "签发前核对" : available.length ? "审阅与签发" : "执行记录"}</h3>
+      {open ? <button type="button" className="vl-modal-text-btn" onClick={() => {
+        focus.current = true;
+        setReviews([]);
+        setIssues([]);
+        setSchedule(null);
+      }}>返回选择</button> : records.length > 0 && <button className="lc-icon" type="button"
+        aria-label="刷新执行记录" title="刷新执行记录" onClick={() => refresh()}><RefreshCw size={15}/></button>}
+    </div>
+    {readError && <div role="alert" className="lc-alert">
+      <span>无法核实最新回执，请先刷新记录，避免重复提交。</span>
+      <button type="button" className="vl-modal-pill-btn" onClick={() => refresh()}>刷新记录</button>
+    </div>}
+    {!!issues.length && <div role="alert" className="lc-alert">
+      <AlertTriangle size={16}/><div>{issues.map((error,i) => <div key={i}>{error}</div>)}</div>
+    </div>}
+    {phase !== "idle" && <small role="status">{phase === "review" ? "正在核对预览与对象…" : "正在等待签发结果…"}</small>}
+    {phase === "idle" && !open && !!available.length && <>
+      <Choices items={available} selected={choices} disabled={blocked} toggle={toggle} prepare={prepare}/>
+      {disabled && <small>请先结束编辑或等待更新完成。</small>}
+    </>}
+    {open && <>
+      <small>v{doc.revision} · {reviews.length} 项 · 请在 {time(new Date(expires).toISOString())} 前确认</small>
+      {reviews.map(entry => <ReviewContent key={entry.view.reviewId} entry={entry} fallbackRisk={doc.risk}/>)}
+      <Timing value={schedule} update={value => { setSchedule(value); setTimeError(""); }}/>
+      {timeError && <div role="alert" className="lc-alert">{timeError}</div>}
+      <div className="lc-bar lc-delivery-submit">
+        <small>下一步将在系统窗口中确认{one ? "。" : "，逐项记录结果。"}</small>
+        <button className="vl-modal-pill-btn is-primary lc-primary" type="button" onClick={issue}>
+          {schedule ? "授权稍后" : "确认"}{submitLabel}…
+        </button>
+      </div>
+    </>}
+    {note && <div role="alert" className="lc-alert">{note}</div>}
+    {records.length > 0 && <div className="lc-delivery-history" aria-live="polite">
+      {(available.length > 0 || open) && <h4>执行记录</h4>}
+      {records.filter(visible).map(line)}
+      {history.length > 0 && <details><summary>更早的执行记录 · {history.length}</summary>{history.map(line)}</details>}
+    </div>}
+  </section>;
+}
+
+export function CoreDeliveryReview(props: Props) {
+  const { doc } = props;
+  // A late review or receipt for another matter must never take over this detail pane.
+  return doc.status === "restricted" ? null :
+    <Session key={[doc.id,doc.revision,doc.status,doc.pendingStage].join("/")} {...props}/>;
+}

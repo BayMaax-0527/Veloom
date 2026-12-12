@@ -57,7 +57,7 @@ import { listQuickInboxDays, readQuickInboxDay } from "./QuickInbox.js";
 import { syncQuickCaptureWindowTheme } from "./QuickCaptureWindow.js";
 import { listSearchFiles } from "./DocumentSearch.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
-import { coreProvider, observeChatInstances, sameCoreCredentials } from "./CoreProvider.js";
+import { coreProvider, observeChatInstances, sameCorePlanCredentials } from "./CoreProvider.js";
 
 async function runSessionConfigUpdate<T>(rt: MainRuntime, sessionId: string, update: () => Promise<T>): Promise<T> {
   const previous = rt.sessionConfigUpdates.get(sessionId);
@@ -132,7 +132,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     const before = previous && coreProvider(rt.cachedPreferences, previous);
     const after = coreProvider(rt.cachedPreferences, updated);
     const { changed } = observeChatInstances(rt,updated);
-    if (!before || before.engine !== after.engine || !sameCoreCredentials(before.profile, after.profile)) {
+    if (!before || before.engine !== after.engine || !sameCorePlanCredentials(before, after) || rt.loomCore.usesReader?.("api:" + id)) {
       await rt.loomCore.settingsChanged();
     } else if (changed) notifyLoom2Updated(rt,GLOBAL_LOOM_ID,"chat-instance");
     return updated;
@@ -197,8 +197,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
     return rt.db.listSessions(projectId, query);
   });
 
-  ipcMain.handle("veloom:sessions:create", (_e, projectId: string, providerId: ProviderId, title?: string) => {
+  ipcMain.handle("veloom:sessions:create", (_e, projectId: string, providerId: ProviderId, title?: string, mode?: "fresh") => {
     const normalizedTitle = title?.trim();
+    if (mode==="fresh") return rt.db.createSession(projectId,providerId,normalizedTitle || "新对话");
     if (!normalizedTitle || normalizedTitle === "新对话") {
       return rt.db.createOrReuseEmptySession(projectId, providerId, new Set(rt.activeTurns.keys()));
     }
@@ -218,6 +219,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
     }).catch(() => {});
     rt.db.deleteSession(sessionId);
+    await rt.loomCore?.sourceChanged?.("chat", sessionId);
     return { ok: true };
   });
 
@@ -237,7 +239,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
       rt.liveSessionRevision += 1;
       await closeLiveSession(rt, sessionId);
     }
-    return rt.db.setSessionArchived(sessionId, archived);
+    const saved = rt.db.setSessionArchived(sessionId, archived);
+    if (archived) await rt.loomCore?.sourceChanged?.("chat",sessionId);
+    return saved;
   });
 
   ipcMain.handle("veloom:sessions:moveToGroup", (_e, sessionId: string, groupId: string | null) =>
@@ -295,6 +299,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       const { modeId, ...otherChanges } = patch;
       const applyLiveMode = Boolean(modeId && live?.client.isConnected && !providerChanged);
       let updatedSession = rt.db.updateSessionConfig(sessionId, applyLiveMode ? otherChanges : patch);
+      if (patch.loomReferenceEnabled === false) await rt.loomCore?.sourceChanged?.("chat",sessionId);
       let config: ProviderConfigState | null = null;
       const projectPath = rt.db.getProject(current.projectId)?.path ?? rt.appRoot;
 
@@ -587,7 +592,8 @@ export function registerCoreIpc(rt: MainRuntime): void {
       patch.globalShortcut === undefined ? undefined : (prefs) => prepareGlobalShortcut(prefs.globalShortcut));
     const previous = rt.cachedPreferences;
     rt.cachedPreferences = updated;
-    if (["loomBackgroundProviderId", "loomBackgroundModelId", "defaultProviderId", "defaultModelId", "defaultThoughtLevel"]
+    if (["loomBackgroundProviderId", "loomBackgroundModelId", "loomBackgroundThoughtLevel",
+      "loomLightProviderId", "loomLightModelId", "loomLightThoughtLevel", "defaultProviderId", "defaultModelId", "defaultThoughtLevel"]
         .some(k => k in patch)) {
       const profiles = await rt.configStore.listApiProfiles().catch(() => null);
       if (!profiles || coreProvider(previous, profiles).engine !== coreProvider(updated, profiles).engine) {

@@ -1,13 +1,14 @@
 import React from "react";
 import { CheckCircle2 } from "lucide-react";
 import type { LoomDomainScope } from "../../../shared/src/Types.js";
-import { localDateOffsetIso, nextFridayIso } from "./TodoReviewHubHelpers.js";
-import { DatePickerPopover } from "./DatePickerPopover.js";
+import { TodoDuePicker } from "./TodoDuePicker.js";
 
 export interface TodoUserDetailEditorProps {
   title: string;
   domain: LoomDomainScope;
   dueDate: string;
+  dueTime: string;
+  onChangeDueTime: (value: string) => void;
   notes: string;
   dirty: boolean;
   saving?: boolean;
@@ -24,6 +25,8 @@ export function TodoUserDetailEditor({
   title,
   domain,
   dueDate,
+  dueTime,
+  onChangeDueTime,
   notes,
   dirty,
   saving = false,
@@ -35,9 +38,6 @@ export function TodoUserDetailEditor({
   onChangeNotes,
   onSaveShortcut,
 }: TodoUserDetailEditorProps) {
-  const todayIso = localDateOffsetIso(0);
-  const tomorrowIso = localDateOffsetIso(1);
-  const fridayIso = nextFridayIso();
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
@@ -87,52 +87,8 @@ export function TodoUserDetailEditor({
 
         <div className="vl-todo-doc-meta-item">
           <span className="vl-todo-doc-meta-label">截止</span>
-          <div className="vl-todo-due-row">
-            <DatePickerPopover
-              ariaLabel="截止日期"
-              disabled={isClosed || busy}
-              value={dueDate}
-              onChange={onChangeDueDate}
-            />
-            {!isClosed && (
-              <div className="vl-todo-due-presets">
-                <button
-                  type="button"
-                  disabled={busy}
-                  className={`vl-todo-preset-chip${dueDate === todayIso ? " is-active" : ""}`}
-                  onClick={() => onChangeDueDate(todayIso)}
-                >
-                  今天
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  className={`vl-todo-preset-chip${dueDate === tomorrowIso ? " is-active" : ""}`}
-                  onClick={() => onChangeDueDate(tomorrowIso)}
-                >
-                  明天
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  className={`vl-todo-preset-chip${dueDate === fridayIso ? " is-active" : ""}`}
-                  onClick={() => onChangeDueDate(fridayIso)}
-                >
-                  本周五
-                </button>
-                {dueDate && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className="vl-todo-preset-chip"
-                    onClick={() => onChangeDueDate("")}
-                  >
-                    清除
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+          <TodoDuePicker date={dueDate} time={dueTime} disabled={busy} closed={isClosed}
+            onDate={onChangeDueDate} onTime={onChangeDueTime}/>
         </div>
       </div>
 

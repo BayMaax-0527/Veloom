@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Calendar, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
-import "./DatePickerPopover.css";
 
 export interface DatePickerPopoverProps {
   value: string;
@@ -9,6 +8,7 @@ export interface DatePickerPopoverProps {
   disabled?: boolean;
   ariaLabel?: string;
   placeholder?: string;
+  required?: boolean;
   className?: string;
 }
 
@@ -84,6 +84,7 @@ export function DatePickerPopover({
   disabled = false,
   ariaLabel = "选择日期",
   placeholder = "年 / 月 / 日",
+  required = false,
   className = "",
 }: DatePickerPopoverProps) {
   const today = useMemo(() => todayParts(), []);
@@ -288,7 +289,7 @@ export function DatePickerPopover({
             )}
 
             <div className="vl-date-foot">
-              <button
+              {!required && <button
                 type="button"
                 className="vl-modal-text-btn"
                 disabled={!value}
@@ -298,7 +299,7 @@ export function DatePickerPopover({
                 }}
               >
                 清除
-              </button>
+              </button>}
               <button
                 type="button"
                 className="vl-modal-text-btn"

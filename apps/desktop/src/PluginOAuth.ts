@@ -33,24 +33,7 @@ function signalFor(signal: AbortSignal | undefined, ms: number) {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-async function jsonResponse(res: Response): Promise<Record<string, unknown>> {
-  if (!res.ok) {
-    let oauthError = "";
-    try {
-      const text = (await res.text()).slice(0, 4096);
-      const parsed = JSON.parse(text) as { error?: unknown };
-      if (typeof parsed.error === "string") oauthError = parsed.error.trim();
-    } catch {
-      // ignore non-JSON error body
-    }
-    const err = new Error(oauthError ? `服务返回 HTTP ${res.status} (${oauthError})` : `服务返回 HTTP ${res.status}`) as Error & {
-      oauthPermanentError?: string;
-    };
-    if (["invalid_grant", "invalid_client", "unauthorized_client"].includes(oauthError.toLowerCase())) {
-      err.oauthPermanentError = oauthError.toLowerCase();
-    }
-    throw err;
-  }
+async function responseText(res: Response, limit: number) {
   const reader = res.body?.getReader();
   if (!reader) throw new Error("响应内容为空");
   const chunks: Uint8Array[] = [];
@@ -60,11 +43,31 @@ async function jsonResponse(res: Response): Promise<Record<string, unknown>> {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.length;
-      if (size > 512 * 1024) { await reader.cancel(); throw new Error("授权响应内容过大"); }
+      if (size > limit) { await reader.cancel(); throw new Error("授权响应内容过大"); }
       chunks.push(value);
     }
   } finally { reader.releaseLock(); }
-  const value = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+const permanent = new Set(["invalid_grant", "invalid_client", "unauthorized_client"]);
+async function jsonResponse(res: Response): Promise<Record<string, unknown>> {
+  if (!res.ok) {
+    let oauthError = "";
+    try {
+      const text = await responseText(res, 4096);
+      const parsed = JSON.parse(text) as { error?: unknown };
+      if (typeof parsed.error === "string" && permanent.has(parsed.error.trim().toLowerCase())) oauthError = parsed.error.trim().toLowerCase();
+    } catch {
+      // ignore non-JSON error body
+    }
+    const err = new Error(oauthError ? `服务返回 HTTP ${res.status} (${oauthError})` : `服务返回 HTTP ${res.status}`) as Error & {
+      oauthPermanentError?: string;
+    };
+    if (oauthError) err.oauthPermanentError = oauthError;
+    throw err;
+  }
+  const value = JSON.parse(await responseText(res, 512 * 1024)) as unknown;
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("授权响应格式无效");
   return value as Record<string, unknown>;
 }
@@ -187,12 +190,19 @@ export async function exchangeMcpAuthorization(oauth: OAuthDiscoveryResult, clie
   return { ...await exchange(form, oauth.tokenEndpoint, fetchImpl, signal), resource: oauth.resource, tokenEndpoint: oauth.tokenEndpoint, clientId };
 }
 
-export async function refreshRemoteMcpGrant(grant: McpOAuthGrant, fetchImpl: typeof fetch): Promise<McpOAuthGrant> {
+export async function refreshRemoteMcpGrant(grant: McpOAuthGrant, fetchImpl: typeof fetch, signal?: AbortSignal): Promise<McpOAuthGrant> {
   if (!grant.refreshToken || !grant.clientId || !grant.tokenEndpoint) throw new Error("该授权需要重新登录");
-  const resource = grant.resource ? oauthUrl(grant.resource) : undefined;
-  const endpoint = oauthUrl(grant.tokenEndpoint, resource);
-  const form = new URLSearchParams({ grant_type: "refresh_token", refresh_token: grant.refreshToken, client_id: grant.clientId });
-  if (grant.resource) form.set("resource", grant.resource);
-  const next = await exchange(form, endpoint.href, fetchImpl);
-  return { ...grant, ...next, refreshToken: next.refreshToken ?? grant.refreshToken };
+  try {
+    const resource = grant.resource ? oauthUrl(grant.resource) : undefined;
+    const endpoint = oauthUrl(grant.tokenEndpoint, resource);
+    const form = new URLSearchParams({ grant_type: "refresh_token", refresh_token: grant.refreshToken, client_id: grant.clientId });
+    if (grant.resource) form.set("resource", grant.resource);
+    const next = await exchange(form, endpoint.href, fetchImpl, signal);
+    return { ...grant, ...next, refreshToken: next.refreshToken ?? grant.refreshToken };
+  } catch (error) {
+    if (signal?.aborted) throw new DOMException("已取消插件续期", "AbortError");
+    const code = (error as { oauthPermanentError?: string } | null)?.oauthPermanentError;
+    if (code && permanent.has(code)) throw Object.assign(new Error("插件授权已失效"), { oauthPermanentError: code });
+    throw new Error("插件授权续期失败");
+  }
 }

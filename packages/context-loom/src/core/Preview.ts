@@ -1,3 +1,5 @@
+import { checkDocument, concisePlan, documentRules, planRules, preparation, writingFacts, writingForm, writingReady } from "./Writing.js";
+import { headingDepth, requestedHeading } from "./HeadingChange.js";
 import { z } from "zod";
 import { disclosure } from "./Disclosure.js";
 import type { CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
@@ -20,12 +22,13 @@ export function prioritize(ctx: Context, analysis: Analysis, judgment: Judgment,
   const ordered = judgment.candidates.filter(c => c.priority !== "low").sort((a,b) =>
     weights[a.priority] - weights[b.priority] || a.request - b.request);
   const { matter: m } = ctx;
-  for (const c of ordered) {
-    if (c.priority === "low" || (busy && c.priority === "normal" && !c.due && c.kind === "plan")) continue;
-    const target = c.target ? fact(m,c.target) : undefined;
-    const request = fact(m, c.request);
-    let kind = c.kind;
-    if (c.cost === "high" && (kind === "draft" || kind === "patch")) kind = "plan";
+  for (const candidate of ordered) {
+    const request = fact(m, candidate.request);
+    const c = preparation(candidate,request);
+    const { kind } = c;
+    if (c.priority === "low" || (busy && c.priority === "normal" && !c.due && kind === "plan")) continue;
+    if (kind==="document" && (!writingForm(request) || !writingReady(analysis,cited(m,c.refs),ctx.at))) continue;
+    const target = (kind==="patch" || kind==="draft") && c.target ? fact(m,c.target) : undefined;
     const requestId = obligation(request);
     if (kind === "draft" && ordered.some(a => a.kind === "decision" && obligation(fact(m, a.request)) === requestId)) continue;
     if (kind === "draft" && lacksBasis(ctx, request, cited(m, c.refs))) continue;
@@ -54,7 +57,7 @@ export function prioritize(ctx: Context, analysis: Analysis, judgment: Judgment,
   return intents;
 }
 export function needsPreview(p: CoreProposal) {
-  return ["patch", "draft", "plan"].includes(p.kind);
+  return ["patch", "draft", "document", "plan"].includes(p.kind);
 }
 
 export function draftRequest(ctx: Context, analysis: Analysis, intent: Intent) {
@@ -67,23 +70,35 @@ export function draftRequest(ctx: Context, analysis: Analysis, intent: Intent) {
   const ruling = !decisions.length && p.kind === "draft" ? authorityFor(ctx,request) : undefined;
   const approved = ruling ? requested(ruling) : undefined;
   const chosen = decisions.at(-1) ?? approved;
-  const inputs = p.kind === "draft" && chosen ? {
+  const target = intent.target?.original;
+  const operation = requested(request);
+  // Resolve a heading against the complete file locally. The model only needs
+  // the matching line. For other formatting the cited passage is the boundary.
+  const excerpt = p.kind !== "patch" || !target ? undefined : headingDepth(operation) ?
+    requestedHeading(target.text,operation,target.title)?.line : intent.target?.claim.quote;
+  const inputs = p.kind === "document" ? {
+    kind:p.kind, form:writingForm(request), subject:ctx.matter.topic, period:ctx.matter.period,
+    materials:unique(writingFacts(analysis,selected,ctx.at).map(f=>requested(f))),
+  } : p.kind === "patch" ? {
+    kind:p.kind, task:operation, original:excerpt ?? "",
+  } : p.kind === "draft" && chosen ? {
     kind: p.kind, subject: ctx.matter.topic, decisions, approved,
     requiredAmounts: unique(parsedAmounts(chosen).map(q => q.amount + q.unit)),
   } : {
     kind: p.kind, task: p.title, purpose: p.why, subject: ctx.matter.topic, period: ctx.matter.period,
     materials: unique(selected.map(f => f.claim.quote)), decisions,
     conclusion: analysis.summary, unresolved: analysis.unknowns,
-    ...(p.kind === "patch" ? { original: intent.target?.original.text } : {}),
   };
   const rules = [
     'S4 仅生成目前可供本人审核的文字。格式 {"body":"","before":"","after":"","risk":""}。不得执行任何动作。',
+    p.kind==="document" ? "只依据所给材料成文。敏感信息的位置和披露提醒只写在 risk，不能出现在正文中。" :
     "只使用所给材料。敏感信息的披露范围或可能泄密的位置单独写到 risk，禁止混入正文。本人规则和提醒只供内部判断，即使材料中出现也绝不可抄入回信。禁止列出姓名、通讯录、邮件地址、模板占位符、标题、解释、签名，或编造日期和承诺。遵循本人明示规则。",
     "risk 仅在实际涉及敏感信息、个人资料或限制披露的内容时填写。格式变更、未批准、业务分歧和一般注意事项不算泄密风险。无风险填空串。",
+    ...(p.kind==="document" || p.kind==="plan" ? [] : [
     "draft 只写简洁的原邮件答复正文。保留实际采纳的数量、各分项和纳入或排除口径。不得调换各分项与数量，不复述他人任务，不请求重新确认，不添加承诺。before 和 after 填空串。",
     "若有 decisions，它是本人已确认的回复口径。若有 approved，只转述其中已核准的口径，不代替审批者发言，不反推其他明细。优先逐字沿用其中关键短句，仅调整语气。requiredAmounts 中每个数字及单位都必须出现在 body，包括不计入或单列的分项数量。不得省略分项，也不能把数字移到 risk。",
-    "patch 只做明确的格式调整。before 必须为原文件中唯一且连续的最小原文，after 为对应替换，不改变任何事实、数字或措辞。调整标题级别时只给已有标题的完整一行，只改开头井号的数量。body 填空串。",
-    "plan 在 body 提供极短的目标、路径、未决点与风险，不能试制或写成已经完成。before 和 after 填空串。",
+    "patch 只做明确的格式调整。before 必须为原文件中唯一且连续的最小原文，after 为对应替换，不改变任何事实、数字或措辞。调整标题级别时只给已有标题的完整一行，只改开头井号的数量。body 填空串。"]),
+    ...(p.kind==="plan" ? [planRules] : p.kind==="document" ? [documentRules] : []),
   ].join("\n");
   return prompt("S4", rules, inputs);
 }
@@ -149,30 +164,7 @@ function checkDistribution(chosen: string, body: string) {
   }
 }
 
-// Only a complete, uniquely targeted Markdown heading can be promoted/demoted. A line
-// resembling a heading inside a fenced example belongs to the example, not the outline.
-function checkHeading(original: string, operation: string, before: string, after: string, level: number, file: string) {
-  const headings: { line: string; depth: number; title: string }[] = [];
-  let fence = "";
-  for (const line of original.split(/\r\n?|\n/)) {
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-    if (fence) {
-      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
-      continue;
-    }
-    if (marker) { fence = marker[1]; continue; }
-    const m = line.match(/^ {0,3}(#{1,6})[\t ]+(.+)$/);
-    if (m && m[2].trim()) headings.push({ line, depth: m[1].length, title: m[2].trim() });
-  }
-  const quoted = [...operation.matchAll(/[「“『"《]([^」”』"》]+)[」”』"》]/g)].map(m => m[1]).filter(t =>
-    t !== file && t !== file.replace(/\.[a-z0-9]+$/i,""));
-  const named = headings.filter(h => quoted.length ? quoted.includes(h.title) : operation.includes(h.title));
-  const allowed = quoted.length || named.length ? named : headings.length === 1 ? headings : headings.filter(h => h.depth === 1);
-  check(allowed.length === 1 && before === allowed[0].line, "必须引用唯一指定的完整标题行");
-  check(after === before.replace(/^( {0,3})#+/, "$1" + "#".repeat(level)), "仅允许调整所要求的标题级别");
-}
-
-export function validateDraft(ctx: Context, intent: Intent, raw: unknown): CoreProposal {
+export function validateDraft(ctx: Context, intent: Intent, raw: unknown, analysis?:Analysis): CoreProposal {
   const result = content.parse(raw);
   const { proposal: p, candidate: c } = intent;
   let body = result.body;
@@ -192,16 +184,26 @@ export function validateDraft(ctx: Context, intent: Intent, raw: unknown): CoreP
       "局部修改必须引用文件中唯一的原文");
     check(before !== after && plain(before) === plain(after) && plain(before), "格式预览不能改动文字、数字或事实");
     const operation = requested(request);
-    const level = operation.match(/([一二三四五六1-6])级标题/)?.[1];
+    const level = headingDepth(operation);
     if (level) {
-      const n = Number(level) || "一二三四五六".indexOf(level) + 1;
-      checkHeading(original, operation, before, after, n, intent.target!.original.title);
+      const target = requestedHeading(original,operation,intent.target!.original.title);
+      check(target && before === target.line, "必须引用唯一指定的完整标题行");
+      check(after === before.replace(/^( {0,3})#+/, "$1" + "#".repeat(level)), "仅允许调整所要求的标题级别");
     }
     body = "− " + before + "\n+ " + after;
   } else {
     check(body && !result.before && !result.after, "缺少可审阅正文");
-    grounded(body, sources);
-    check(!/已(?:经)?(?:发送|提交|上报|答复|回复|完成|交付|上传|发出|通知|抄送|签发|更新|修改|为您)|确认发送|(?:发送|提交|上报|交付|上传)完毕/.test(body), "预览不能声称已经执行");
+    if (p.kind==="plan") body=concisePlan(body);
+    if (p.kind==="document") {
+      check(analysis && !p.target && !p.targetRef && c.cost==="low" && writingReady(analysis,basis,ctx.at),
+        "文稿的写作范围或本期材料未核实");
+      const facts=writingFacts(analysis,basis,ctx.at);
+      checkDocument(body,request,facts);
+      const excerpts=unique(facts.map(f=>requested(f)));
+      grounded(body,[ctx.matter.topic,ctx.matter.period,...excerpts]);
+      checkDistribution(excerpts.join("\n"),body);
+    } else grounded(body,sources);
+    check(p.kind==="document" || !/已(?:经)?(?:发送|提交|上报|答复|回复|完成|交付|上传|发出|通知|抄送|签发|更新|修改|为您)|确认发送|(?:发送|提交|上报|交付|上传)完毕/.test(body), "预览不能声称已经执行");
     if (p.kind === "draft") {
       check(intent.target?.original.id === request.original.id && request.original.mail?.direct &&
         request.original.mail.message && request.original.actor && p.targetRef === intent.target.view.id,

@@ -1,0 +1,162 @@
+import { hash, key, type Binding } from "../../../packages/context-loom/src/core/Contracts.js";
+import type { McpReadFilter, McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
+import type { Renewal } from "../../../packages/config-store/src/StoreMcpRenewal.js";
+import { connectorReadGrantSchema, type ConnectorReadGrant, type ConnectorReadOption } from "../../../packages/shared/src/ConnectorReadTypes.js";
+import type { McpServerConfig, PluginManifest, PluginSenseSourceSpec } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+
+export interface ConnectorHost {
+  dataDir: string;
+  bundledPluginsDir: string;
+  extensionConnections?: AbortController;
+  configStore: {
+    listPlugins(): Promise<PluginManifest[]>;
+    listMcpServers(): Promise<McpServerConfig[]>;
+    /** Local sealed configuration only. Never refresh an unrelated OAuth grant here. */
+    listMcpServersForRead?(select?: McpReadFilter): Promise<McpReadServer[]>;
+    renewMcpServerForRead?(id: string, identity: string, signal: AbortSignal): Promise<Renewal>;
+  };
+}
+export type ConnectorGuard = () => void | Promise<void>;
+export type Instance = {
+  instance: string;
+  kind: ConnectorReadGrant["kind"];
+  label: string;
+  local: string;
+};
+export type Query = { from: string; until: string; cursor: string; page: number; metadataOnly: boolean };
+export type RecordPaths = Partial<Pick<PluginSenseSourceSpec, "itemsPath" | "idPath" | "timePath" | "actorPath" |
+  "textPath" | "titlePath" | "nextCursorPath" | "detailTextPath" | "threadPath">>;
+export interface Capability {
+  option: ConnectorReadOption;
+  paths: RecordPaths;
+  maxPages: number;
+  numbered: boolean;
+  cursor: boolean;
+  scope?: string;
+  /** Include any independent auth probes required by the next command. */
+  cost?: number;
+  list(input: Query): Promise<unknown>;
+  detail?(itemId: string, input: Query): Promise<unknown>;
+}
+
+export class ConnectorIssue extends Error {}
+export function ensure(value: unknown, reason: string): asserts value {
+  if (!value) throw new ConnectorIssue(reason);
+}
+export function publicIssue(error: unknown) {
+  // SDK, subprocess and network errors can include secrets, commands, bodies and signed URLs.
+  return error instanceof ConnectorIssue ? error : new ConnectorIssue("插件读取失败，请检查连接、账号及只读能力");
+}
+export function issueText(error: unknown) { return publicIssue(error).message; }
+export function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+export function json(value: string) {
+  try { return JSON.parse(value) as unknown; }
+  catch { throw new ConnectorIssue("插件未返回可核实的 JSON 数据"); }
+}
+
+export function option(source: Instance, tool: string, account: string, evidence: unknown, events: boolean,
+  label = tool): ConnectorReadOption {
+  const { kind, instance } = source;
+  const revision = [source.local, hash("connector-read-v1", instance, account, tool, evidence, events), Number(events)].join(".");
+  const grant = connectorReadGrantSchema.parse({ instance, kind, tool, account, revision, domain: "work" });
+  return { kind, instance, events, label: source.label + " · " + account + " · " + label, grant };
+}
+export function sourceFor(grant: ConnectorReadGrant) {
+  const fingerprint = hash("read-scope-v1", grant);
+  return { source: grant.kind + ":" + key(fingerprint), fingerprint };
+}
+export function bindingFor(grant: ConnectorReadGrant, label: string) {
+  return {
+    ...sourceFor(grant), category: grant.kind, label, account: grant.account, domain: grant.domain,
+    clearScope:key(grant.instance,grant.tool,grant.account),
+    resource: grant.instance, signals: grant.revision.endsWith(".1"),
+  };
+}
+
+/** Per-operation budget independent of model calls. Always closed, including on iterator return. */
+export class Session {
+  readonly signal: AbortSignal;
+  private readonly controller = new AbortController();
+  private readonly deadline: AbortSignal;
+  private calls = 0;
+  private bytes = 0;
+  private readonly closeHandlers = new Set<() => void>();
+  private reason?: ConnectorIssue;
+  constructor(parent: AbortSignal, private readonly guard?: ConnectorGuard, metadata = false) {
+    this.deadline = AbortSignal.timeout(metadata ? 15_000 : 80_000);
+    this.signal = AbortSignal.any([parent, this.deadline, this.controller.signal]);
+    this.signal.addEventListener("abort", () => {
+      for (const close of this.closeHandlers) close();
+      this.closeHandlers.clear();
+    }, { once: true });
+    this.check();
+  }
+  onClose(close: () => void) {
+    if (this.signal.aborted) close();
+    else this.closeHandlers.add(close);
+    return () => { this.closeHandlers.delete(close); };
+  }
+  close(reason?: ConnectorIssue) {
+    if (!this.controller.signal.aborted) this.reason = reason;
+    this.controller.abort();
+  }
+  check() {
+    if (this.reason) throw this.reason;
+    if (this.deadline.aborted) throw new ConnectorIssue("插件读取超时，尚未核实完整范围");
+    if (this.signal.aborted) throw new ConnectorIssue("插件读取已取消");
+  }
+  async verify() {
+    this.check();
+    try { if (this.guard) await this.wait(async () => this.guard!()); }
+    catch (e) {
+      this.check();
+      const reason = e instanceof ConnectorIssue ? e : new ConnectorIssue("读取授权已变更或预算不足");
+      this.close(reason);
+      throw reason;
+    }
+    this.check();
+  }
+  take(bytes: number) {
+    this.bytes += bytes;
+    if (this.bytes > 8 * 1024 * 1024) this.close(new ConnectorIssue("插件读取量达到本轮限制"));
+    this.check();
+  }
+  available(requests = 1) { return this.calls + requests <= 64; }
+  async call<T>(operation: (signal: AbortSignal) => Promise<T>, timeout = 10_000): Promise<T> {
+    await this.verify();
+    if (!this.available()) {
+      const reason = new ConnectorIssue("插件调用达到本轮限制");
+      this.close(reason);
+      throw reason;
+    }
+    this.calls++;
+    return this.wait(operation, timeout);
+  }
+  /** Local configuration and authorization can also stall while a session is cancelled. */
+  async wait<T>(operation: (signal: AbortSignal) => Promise<T>, timeout = 10_000): Promise<T> {
+    this.check();
+    const timer = AbortSignal.timeout(timeout);
+    const signal = AbortSignal.any([this.signal, timer]);
+    let rejectAbort!: (error: ConnectorIssue) => void;
+    const interrupted = new Promise<never>((_, reject) => { rejectAbort = reject; });
+    const stop = () => {
+      const reason = this.reason ?? new ConnectorIssue(timer.aborted || this.deadline.aborted
+        ? "插件读取超时，尚未核实完整范围" : "插件读取已取消");
+      rejectAbort(reason);
+      this.close(reason);
+    };
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      const result = await Promise.race([operation(signal), interrupted]);
+      this.check();
+      return result;
+    } catch (e) {
+      this.check();
+      throw e;
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
+  }
+}

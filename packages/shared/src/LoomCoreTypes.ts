@@ -1,13 +1,71 @@
-/** Renderer contract. This surface has no execution, approval, raw ingestion or model-result commands. */
+import type { LoomDeliveryBridge } from "./LoomDelivery.js";
+import type { ConnectorReadGrant, ConnectorReadOption } from "./ConnectorReadTypes.js";
+
+/** Renderer commands identify existing objects. The host alone can supply originals or model results. */
 export type LoomDomain = "work" | "personal";
 export type CoreStage = "S0" | "S1" | "S2" | "S3" | "S4";
-export type SourceKind = "workspace" | "mail" | "sent" | "capture";
+export type SourceKind = "workspace" | "mail" | "sent" | "capture" | "calendar" | "cli" | "mcp" | "chat";
+export type RunTrigger = "manual" | "retry" | "periodic" | "event" | "capture" | "chat";
+export interface ReadingEngine {
+  source: string;
+  provider: string;
+  model: string;
+  thoughtLevel?: string;
+}
+export interface SourceOption {
+  source: string;
+  label: string;
+  category: SourceKind;
+  account: string;
+  domain: LoomDomain;
+  selectionId?: string;
+  tool?: string;
+  canSignal?: boolean;
+  unavailable?: string;
+  paused?: boolean;
+  localOnly?: boolean;
+}
+export interface SourceRun {
+  source: string;
+  enqueuedAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+  status: "queued" | "running" | "complete" | "partial" | "failed" | "cancelled" | "paused";
+  pages: number;
+  model?: string;
+  provider?: string;
+}
+export interface CoreAutomation {
+  cadence: "manual" | "daily" | "weekly";
+  events: boolean;
+  independent: boolean;
+  notifications: boolean;
+}
+
+export interface BackgroundStatus {
+  running: boolean;
+  independent: boolean;
+  waiting: number;
+  pausedUntil?: string;
+  nextUpdate?: string;
+  lastScan?: string;
+  issue?: string;
+}
 export interface CoreSelection {
+  automation?: CoreAutomation;
   name: string;
   role: string;
   projectIds: string[];
   personalProjectIds?: string[];
   mailIds: string[];
+  calendarIds?: string[];
+  busyCalendarIds?: string[];
+  officeProjectIds?: string[];
+  connectors?: ConnectorReadGrant[];
+  chatIds?: string[];
+  personalChatIds?: string[];
+  paused?: string[];
+  readers?: ReadingEngine[];
   captures: boolean;
   rules: string;
 }
@@ -17,6 +75,13 @@ export interface CoreOptions {
   revision: number;
   projects: Array<{ id: string; name: string; path: string }>;
   mail: Array<{ id: string; name: string; email: string; unavailable?: string }>;
+  sources?: SourceOption[];
+  chats?: Array<{ id: string; name: string; projectId: string }>;
+  calendars?: Array<{ id: string; name: string; kind: string; domain: LoomDomain }>;
+  connectors?: ConnectorReadOption[];
+  engines?: Array<{ id: string; label: string; models: string[] }>;
+  lightModel?: string;
+  lightProvider?: string;
   provider: string;
   model: string;
   unavailable?: string;
@@ -35,6 +100,8 @@ export interface SourceCoverage {
   blocks: number;
   processed: number;
   gaps: string[];
+  paused?: boolean;
+  retained?: boolean;
   fingerprint?: string;
   next?: string;
 }
@@ -69,7 +136,7 @@ export interface CoreChoice {
 }
 export interface CoreProposal {
   id: string;
-  kind: "decision" | "draft" | "plan" | "todo" | "patch";
+  kind: "decision" | "draft" | "document" | "plan" | "todo" | "patch";
   title: string;
   why: string;
   due: string;
@@ -80,6 +147,8 @@ export interface CoreProposal {
   risk: string;
   body: string;
   edited: boolean;
+  replacement?: string;
+  previousRevision?: number;
   /** An advisory view never contains authorization or outbound arguments. */
   state: "pending" | "preview" | "changed";
   targetRef?: string;
@@ -93,9 +162,39 @@ export interface CoreRevision {
   author: "model" | "human" | "decision";
   createdAt: string;
   note: string;
+  /** Only returned for an authorized history entry. Never stored on revision content. */
+  unresolvedDelivery?: true;
   editedPreview?: { id: string; title: string; target: string; body: string; before?: string };
 }
+/** Context-only observations. They never grant work, create tasks or claim delivery. */
+export interface CoreInsight {
+  kind: "risk" | "opportunity" | "problem" | "goal";
+  note: string;
+  refs: string[];
+}
+export interface CoreLookback {
+  status: "matched" | "unavailable";
+  source: string;
+  checkedAt: string;
+  when: string;
+  quote?: string;
+  risk?: string;
+  request: string;
+}
+/** Bound to a specific saved head, grant and original reading. No refresh of the source. */
+export interface MatterRecheck {
+  id:string;
+  revision:number;
+  scope:number;
+  readAt:string;
+}
 export interface CoreDocument extends CoreRevision {
+  recheck?: MatterRecheck;
+  insights?: CoreInsight[];
+  lookback?: CoreLookback;
+  /** Read-only status of exact, verified outputs. It does not close the matter. */
+  verifiedActions?: ("draft" | "patch")[];
+  memory?: import("./LoomMemoryTypes.js").MemoryView[];
   /** Derived from current evidence and text, independent of open tasks. */
   risk?: string;
   pendingStage?: "S3" | "S4";
@@ -113,6 +212,8 @@ export interface CoreDocument extends CoreRevision {
   proposals: CoreProposal[];
 }
 export interface CoreCall {
+  source?: string;
+  provider?: string;
   stage: CoreStage;
   inputHash: string;
   model: string;
@@ -123,6 +224,8 @@ export interface CoreCall {
   error?: string;
 }
 export interface CoreProgress {
+  trigger?: RunTrigger;
+  sources?: SourceRun[];
   runId: string;
   scopeRevision?: number;
   stage: CoreStage;
@@ -133,7 +236,9 @@ export interface CoreProgress {
   calls: CoreCall[];
 }
 export interface CoreState {
+  brief?: import("./LoomBrief.js").CoreBrief;
   options: CoreOptions;
+  background?: BackgroundStatus;
   actions: import("./LoomTypes.js").LoomActionItem[];
   documents: CoreDocument[];
   coverage: SourceCoverage[];
@@ -144,13 +249,21 @@ export interface CoreChange {
   id: string;
   revision: number;
 }
-export type CoreEdit = CoreChange & { title: string; body: string };
+/** During conflict resolution revision is the reviewed head, resolutionBase the original edit baseline. */
+export type CoreEdit = CoreChange & { title: string; body: string; resolutionBase?: number };
 export type CoreDecision = CoreChange & { proposal: string; choice: number };
-export type CorePreviewEdit = CoreChange & { proposal: string; body: string };
-export interface LoomCoreBridge {
+export type CorePreviewEdit = CoreChange & { proposal: string } & ({ body: string } | { reprepare: true });
+export interface LoomCoreBridge extends LoomDeliveryBridge {
+  exportDocuments(input: import("./LoomExport.js").ExportRequest): Promise<import("./LoomExport.js").ExportResult>;
+  arrange(input: import("./LoomBrief.js").BriefCommand):Promise<import("./LoomBrief.js").BriefReply>;
+  clearSource(source: string, revision: number): Promise<{ cleared: boolean; matters: number }>;
+  remember(input: import("./LoomMemoryTypes.js").MemoryInput): Promise<void>;
   overview(): Promise<CoreState>;
   configure(input: CoreSelection, revision: number): Promise<void>;
   run(): Promise<CoreProgress>;
+  retry(sources: string[]): Promise<CoreProgress>;
+  recheck(item: MatterRecheck): Promise<CoreProgress>;
+  inspectConnector(instance: string): Promise<ConnectorReadOption[]>;
   cancel(): Promise<void>;
   history(id: string): Promise<CoreRevision[]>;
   edit(input: CoreEdit): Promise<CoreRevision>;

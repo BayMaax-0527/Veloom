@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, dialog, nativeTheme, shell } from "electron";
+import { app, dialog, nativeTheme, powerMonitor, shell } from "electron";
 import { ConfigStore } from "../../../packages/config-store/src/Store.js";
 import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
 import { pruneExpiredCliScreenshots } from "./CliToolMediaStore.js";
@@ -16,6 +16,7 @@ import { registerWorkspaceIpc } from "./MainIpcWorkspace.js";
 import { registerSettingsSystemIpc, startSettingsMaintenanceLoop } from "./SettingsSystemIpc.js";
 import {
   applyPreferencesSideEffects,
+  applyServicePreferences,
   clearTurnPermissions,
   closeAllLiveSessions,
   createElectronSecretCodec,
@@ -55,7 +56,14 @@ const appRoot = resolve(currentDir, "../..");
 const rt = createMainRuntime(appRoot);
 let stopBackgroundLoops: (() => void) | undefined;
 installMainProcessCrashGuards(rt);
-rt.speechService = createSpeechService(rt);
+const serviceFlag = "--veloom-loom-service";
+let service = process.argv.includes(serviceFlag);
+let shutdownFromOS = false;
+let ready: Promise<void>;
+let serviceWatch: ReturnType<typeof setInterval> | undefined;
+function activate() {
+  void ready.then(() => { if (!rt.isQuitting) showMainWindow(rt); }).catch(() => {});
+}
 
 function registerIpcHandlers(): void {
   registerCoreIpc(rt);
@@ -70,8 +78,11 @@ function registerIpcHandlers(): void {
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
 else {
-  app.on("second-instance", () => showMainWindow(rt));
-  void app.whenReady().then(start).catch((error) => {
+  app.on("second-instance", (_event, args) => {
+    if (!args.includes(serviceFlag)) activate();
+  });
+  ready = app.whenReady().then(start);
+  void ready.catch((error) => {
     console.error("Veloom 启动失败", error);
     app.exit(1);
   });
@@ -85,10 +96,50 @@ async function start() {
     join(rt.dataDir, "config"),
     rt.bundledPluginsDir,
     createElectronSecretCodec(),
-    (grant) => refreshRemoteMcpGrant(grant, electronFetch)
+    (grant, signal) => refreshRemoteMcpGrant(grant, electronFetch, signal)
   );
   rt.cachedPreferences = await rt.configStore.getAppPreferences();
-  await rt.loomCore.start().catch(error => console.error("脉络已暂停", error));
+  powerMonitor.on("shutdown", () => { shutdownFromOS = true; });
+  app.on("browser-window-created", (_event, win) => {
+    win.on("session-end", () => { shutdownFromOS = true; });
+  });
+  if (service) {
+    app.dock?.hide();
+    await applyServicePreferences(rt.cachedPreferences);
+  }
+  rt.openBrief = () => sendAppNavigate(rt,{tab:"todo",openBrief:true});
+  await rt.loomCore.start(service).catch(error => console.error("脉络已暂停", error));
+  if (service) {
+    // Never bootstrap a background capability from a command line argument.
+    if (!rt.loomCore.background.independent) { app.quit(); return; }
+    let entering: Promise<void> | undefined;
+    rt.openInteractive = () => entering ??= (async () => {
+      if (rt.isQuitting) return;
+      clearInterval(serviceWatch);
+      await rt.loomCore.enterForeground().catch(() => {});
+      if (rt.isQuitting) return;
+      await openInteractive();
+      service = false;
+      rt.openInteractive = undefined;
+      rt.refreshTray?.();
+      await app.dock?.show();
+    })().catch(error => {
+      console.error("打开 Veloom 失败",error);
+      app.quit();
+      throw error;
+    });
+    ensureTray(rt);
+    if (process.env.VELOOM_SMOKE_TEST === "1") console.log("VELOOM_SERVICE_READY");
+    else if (!rt.tray) { app.quit(); return; }
+    serviceWatch = setInterval(() => {
+      if (!rt.loomCore.background.independent && !rt.isQuitting && !entering) app.quit();
+    }, 5000).unref();
+  } else await openInteractive();
+  app.on("activate", activate);
+}
+
+async function openInteractive() {
+  rt.speechService = createSpeechService(rt);
   setQuickCaptureShortcutHandler(() => {
     toggleQuickCaptureWindow(rt);
   });
@@ -150,7 +201,7 @@ async function start() {
   if (process.env.VELOOM_SMOKE_TEST === "1") {
     rt.mainWindow?.webContents.once("did-finish-load", () => {
       console.log("VELOOM_SMOKE_READY");
-      if (!app.isPackaged && process.env.VELOOM_INTERACTIVE_SMOKE === "1" &&
+      if (process.env.VELOOM_INTERACTIVE_SMOKE === "1" &&
           process.argv.some(arg => arg.startsWith("--user-data-dir="))) return;
       setTimeout(() => {
         rt.isQuitting = true;
@@ -159,13 +210,10 @@ async function start() {
     });
   }
 
-  app.on("activate", () => {
-    showMainWindow(rt);
-  });
 }
 
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
+  if (!service && process.platform !== "darwin") app.quit();
 });
 
 app.on("before-quit", (event) => {
@@ -230,6 +278,8 @@ async function saveBeforeQuit(): Promise<boolean> {
 }
 
 async function shutDown(): Promise<void> {
+  clearInterval(serviceWatch);
+  const continueAfterQuit = !service && !!rt.loomCore?.background.independent;
   const settle = (work: Promise<unknown>, label: string, ms?: number) =>
     withQuitTimeout(work, label, ms).catch((error) => console.error(`${label}失败`, error));
   try {
@@ -258,7 +308,7 @@ async function shutDown(): Promise<void> {
       rt.pendingElicitations.delete(reqId);
       pending.resolve({ action: "cancel" });
     }
-    const closeMatterStore = settle(rt.loomCore.close(), "关闭脉络数据库");
+    const closeMatterStore = rt.loomCore && settle(rt.loomCore.close(), "关闭脉络数据库");
     const stopScheduler = rt.scheduler ? settle(rt.scheduler.stop(), "停止定时任务调度器") : Promise.resolve();
     const closeSessions = settle(closeAllLiveSessions(rt), "关闭活跃引擎会话");
     const disposeAuth = settle(rt.cliAgentAuth.disposeAll(), "清理 CLI 认证子进程");
@@ -272,6 +322,16 @@ async function shutDown(): Promise<void> {
     rt.db?.close();
   } catch (error) {
     console.error("关闭数据库失败", error);
+  }
+  if (continueAfterQuit && !shutdownFromOS) {
+    // Preserve the data root, never forward inspector ports, URLs, user commands or development flags.
+    const root = app.getPath("userData");
+    const dataArgs = process.argv.some(a => a.startsWith("--user-data-dir=")) ? ["--user-data-dir=" + root] : [];
+    if (process.env.VELOOM_SMOKE_TEST==="1" && dataArgs.length && process.argv.includes("--use-mock-keychain"))
+      dataArgs.push("--use-mock-keychain");
+    const args = [...(app.isPackaged ? [] : [appRoot]), ...dataArgs, serviceFlag];
+    try { app.relaunch({ args }); }
+    catch { console.error("无法启动独立脉络服务，重新打开 Veloom 后可继续"); }
   }
   rt.shutdownComplete = true;
   app.quit();

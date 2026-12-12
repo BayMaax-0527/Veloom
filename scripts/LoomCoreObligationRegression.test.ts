@@ -49,6 +49,55 @@ function card(ctx: Context, ...actions: Candidate[]) {
   return prioritize(ctx, analysis, judgment);
 }
 
+test("A named open decision survives a blanket dismissal without becoming an action", () => {
+  const line = "评审纪要，候补是否计入本批上报人数尚未决定，由陈澈决定。";
+  const question = "候补是否计入本批上报人数";
+  const pending = question + "尚未决定，待陈澈明确。";
+  const source = original("例会。" + line + "附件由周南负责。","minutes");
+  const open = observation(workspace,source,"open","尚未决定",question,owner.name,line);
+  const other = observation(workspace,source,"request","附件","负责事项","周南","附件由周南负责。");
+  const ctx = context(open,other);
+  const a = { ...analysis, support:[open.view.id,other.view.id],unknowns:[pending] };
+  const raw = { conclusion:"口径待核，附件由周南负责，当前无需陈澈处理。",refs:[1,2],
+    reasons:["未见附件完成回执。","无需本人处理。"],actions:[] };
+  const j=judge(ctx,a,raw);
+  assert.equal(j.conclusion,pending);
+  assert.deepEqual(j.reasons,["未见附件完成回执。"]);
+  assert.ok(j.support.includes(open.view.id));
+  assert.deepEqual(j.candidates,[]);
+  assert.deepEqual(prioritize(ctx,a,j),[]);
+  assert.deepEqual(JSON.parse(judgeRequest(ctx,a).input).myRequests,[]);
+  // Explicitly limited statements about other work must keep their meaning.
+  const scoped="附件由周南负责，无需本人处理附件。";
+  assert.equal(judge(ctx,a,{...raw,conclusion:scoped,reasons:[]}).conclusion,scoped);
+  for (const unknown of ["另外的交付是否已送达？",pending.replace("陈澈","陈澈明"),
+    pending+"请立即签发。", pending.replace("尚未决定","已获批准")]) {
+    assert.equal(judge(ctx,{...a,unknowns:[unknown]},raw).conclusion,raw.conclusion,unknown);
+  }
+  assert.equal(judge({...ctx,decisions:["按正式人数上报"]},a,raw).conclusion,raw.conclusion);
+  assert.equal(judge(context(open,other,ruling("新口径已获批准。","已获批准")),a,raw).conclusion,raw.conclusion);
+});
+
+test("Only direct, complete evidence of an outstanding personal decision can change an idle summary", () => {
+  const issue="选址范围";
+  const line="选址范围尚未决定，由陈澈拍板。";
+  const wait="选址范围尚未决定，待陈澈拍板。";
+  const raw={ conclusion:"当前没有需要本人处理的事项。", refs:[1],reasons:[],actions:[] };
+  function result(text:string,quote=text,subject=owner.name,name=owner.name){
+    const item=observation(workspace,original(text),"open","尚未决定",issue,subject,quote);
+    const ctx={...context(item),me:{...owner,name}};
+    return judge(ctx,{...analysis,support:[item.view.id],unknowns:[wait]},raw).conclusion;
+  }
+  assert.equal(result(line),wait);
+  assert.equal(result(line,line,owner.name,"陈"),raw.conclusion);
+  assert.equal(result(line.replace("陈澈","陈澈明"),undefined,"陈澈明"),raw.conclusion);
+  assert.equal(result("如果"+line),raw.conclusion);
+  assert.equal(result("假设"+line,line),raw.conclusion);
+  assert.equal(result(line.replace("由","不由")),raw.conclusion);
+  assert.equal(result(line.replace("。","的说法已撤回。")),raw.conclusion);
+  assert.equal(result(line.replace("陈澈","赵若"),undefined,"赵若"),raw.conclusion);
+});
+
 test("T3 original thread with overlapping request descriptions only closes the answered list", () => {
   const quote = "陈澈，请确认正式名单按15人上报。另请确认候补名单按3人上报。";
   const first = ask(quote, "15人", "正式名单人数"), second = ask(quote, "3人", "候补名单人数");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import type { CoreStage } from "../../packages/shared/src/LoomCoreTypes.js";
 import { hash } from "../../packages/context-loom/src/core/Contracts.js";
 import { isolatedRoot } from "../fixtures/CoreSamples.js";
@@ -33,14 +33,15 @@ function match(registry: Record<string,string>, input: string) {
   return JSON.stringify(value);
 }
 
-test("B 两条主线 · 原始模型返回逐次核对 · 拍板、已答、独立修改及零调用重放",async t => {
-  const data: Recording = JSON.parse(await readFile(new URL("../fixtures/CoreRecorded.json",import.meta.url),"utf8"));
+async function replayRecorded(t:TestContext, scope:"main" | "writing", fixture:string) {
+  const data: Recording = JSON.parse(await readFile(new URL("../fixtures/"+fixture,import.meta.url),"utf8"));
   assert.equal(data.model,"deepseek-v4.1-flash");
   const steps = data.runs.flatMap(run => run.responses.map(record => ({ origins:run.origins,record })));
   const results: unknown[] = [];
+  const failures: unknown[] = [];
   let problem: unknown;
   try {
-    await runScenario(isolatedRoot(t),"main","opencode",data.model,async (req,signal) => {
+    await runScenario(isolatedRoot(t),scope,"opencode",data.model,async (req,signal) => {
       signal.throwIfAborted();
       try {
         assert.ok(!problem,"回放已经停止");
@@ -54,13 +55,30 @@ test("B 两条主线 · 原始模型返回逐次核对 · 拍板、已答、独�
         return {reported:record.reported,text:record.output};
       } catch (e) { problem ??= e; throw e; }
     },entry => {
-      const row = entry as { name?:string; result?:{ status:string; calls: unknown[] } };
-      if (row.name) results.push([row.name,row.result?.status,row.result?.calls.length]);
+      const row = entry as { name?:string; result?:{ status:string; calls: { stage:string; attempt:number; error?:string }[] } };
+      if (row.name && row.result) {
+        results.push([row.name,row.result.status,row.result.calls.length]);
+        for (const [index,call] of row.result.calls.entries()) {
+          if (call.error) failures.push([row.name,index,call.stage,call.attempt,call.error]);
+        }
+      }
     });
   } catch (e) { throw problem ?? e; }
   assert.ifError(problem);
   assert.equal(steps.length,0);
+  return {results,failures};
+}
+
+test("B 两条主线 · 原始模型返回逐次核对 · 拍板、已答、独立修改及零调用重放",async t => {
+  const {results,failures}=await replayRecorded(t,"main","CoreRecorded.json");
+  assert.deepEqual(failures,[]);
   assert.deepEqual(results,[
     ["first","completed",7],["decision","completed",3],["sent","completed",3],["repeat","completed",0],
   ]);
+});
+
+test("D 文稿与方案 · 逐次核对原始模型响应、引文拒绝、重试和静止轮",async t=>{
+  const {results,failures}=await replayRecorded(t,"writing","WritingRecorded.json");
+  assert.deepEqual(results,[["first","completed",12],["repeat","completed",0]]);
+  assert.deepEqual(failures,[["first",1,"S1",1,"引文、值、主体、生效时间必须是本块逐字原文"]]);
 });

@@ -18,10 +18,12 @@ import {
   ScrollText,
   X,
 } from "lucide-react";
+import { ChatCorrection } from "./MatterCorrection.js";
 import { matterCaption } from "./CoreOverview.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
-import type { PromptAttachment } from "../../../shared/src/Types.js";
+import { matterAttachmentHandle } from "../../../shared/src/MatterAttachment.js";
+import type { MessageRecord, PromptAttachment } from "../../../shared/src/Types.js";
 
 const WHEEL_LINE_PX = 16;
 
@@ -100,6 +102,28 @@ export function AttachmentTypeGlyph({ attachment, size = 18 }: { attachment: Pro
     default:
       return <FileText size={size} />;
   }
+}
+
+/** History, search and turn previews share this display-only projection. A past reference
+ * never authorizes resolving a title, a path or a source body, even if an old record cached one. */
+export function historyLabels(message: MessageRecord): MessageRecord {
+  if (!message.attachments?.some(a => a.kind === "loom_note")) return message;
+  const attachments = message.attachments.map((item): PromptAttachment => {
+    if (item.kind !== "loom_note") return item;
+    const plain = { kind: item.kind, id: item.id, name: "脉络事项" };
+    if (item.brief === undefined) return plain;
+    try {
+      const pin = matterAttachmentHandle(item).brief;
+      if (pin && typeof item.id === "string" && item.id.startsWith("loom2:") && item.id.length > 6) {
+        return { ...plain, name: "简报第 " + pin.position + " 项",
+          sourceLabel: item.sourceLabel === "简报审核" ? "简报审核" : "可能含敏感信息" };
+      }
+    } catch {
+      // Older or damaged handles cannot supply a reliable number or a clearance.
+    }
+    return { ...plain, name: "简报事项", sourceLabel: "可能含敏感信息" };
+  });
+  return { ...message, attachments };
 }
 
 export function attachmentMetaText(att: PromptAttachment): string {
@@ -433,8 +457,10 @@ export function ComposerAttachmentRail({
   attachments,
   onRemove,
   onExpandPastedText,
+  allowCorrection,
 }: {
   attachments: PromptAttachment[];
+  allowCorrection?: boolean;
   onRemove: (id: string) => void;
   onExpandPastedText?: (att: PromptAttachment) => void;
 }) {
@@ -576,6 +602,7 @@ export function ComposerAttachmentRail({
                   <span className="vl-att-file-meta" style={att.kind === "loom_note" && att.sourceLabel === "可能含敏感信息"
                     ? { color: "var(--warning, #ae5206)", fontWeight: 600 } : undefined}>{attachmentMetaText(att)}</span>
                 </span>
+                {allowCorrection && att.kind === "loom_note" && <ChatCorrection item={att}/>}
                 <button
                   type="button"
                   className="vl-att-remove"

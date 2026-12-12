@@ -78,7 +78,7 @@ export function SettingsNotificationsSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">待办临期提醒</div>
-              <p>仅提醒你手动创建且不足 2 小时到期的未完成待办，每项每天最多一次。脉络建议只在应用内显示。</p>
+              <p>仅提醒你手动创建且将在 2 小时内到期的未完成待办，每项每天最多一次。</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -91,13 +91,20 @@ export function SettingsNotificationsSection({
               <Switch.Thumb className="switch-thumb" />
             </Switch.Root>
           </div>
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">脉络简报</div>
+              <p>提醒默认关闭，可在「脉络设置 → 更新与提醒」单独开启。桌面只显示重要变化的数量。</p>
+              <p>各来源合并提醒，两次提醒至少间隔 3 小时，24 小时内最多 2 次。</p>
+            </div>
+          </div>
         </div>
       </section>
 
       <section className="vl-settings-section">
         <header>
           <h3>勿扰时段</h3>
-          <p>在休息时段内静音全部系统桌面弹窗提醒，后台任务仍按计划静默执行并记录结果。</p>
+          <p>勿扰时段内暂停桌面提醒，脉络的后台检查与自动更新也会推迟。</p>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">

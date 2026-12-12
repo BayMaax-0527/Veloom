@@ -1,24 +1,37 @@
-import { authorityMap, authorizedRevision, type Binding, type Grant, type StoredRevision } from "./Contracts.js";
+import { authorityMap, authorizedRevision, clearIdentity, type Binding, type Grant, type StoredRevision } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 
 // A source can be selected again under the same identity before any read succeeds.
 // Retain one cutoff per withdrawn identity, never a copy of the historical text. Revisions
 // are append-only. New work from genuinely read pages must not inherit an old restriction.
 const holdKey = "withdrawnRevisions";
+const scopeKey = "withdrawnScopes";
+export const withdrawnScopes = (db:CoreDatabase) =>
+  new Map(db.get<[string,string][]>("SELECT value data FROM meta WHERE id=?",scopeKey) ?? []);
 function holds(db: CoreDatabase) {
   return new Map(db.get<Array<[string,number]>>("SELECT value AS data FROM meta WHERE id=?",holdKey) ?? []);
 }
 
 export function withholdHistory(db: CoreDatabase, withdrawn: Binding[]) {
   if (!withdrawn.length) return;
-  const ids = [...authorityMap(withdrawn).values()];
+  const tags = authorityMap(withdrawn);
+  const added = new Set(tags.values());
+  const held = holds(db);
+  const scopes = withdrawnScopes(db);
+  for (const b of withdrawn) scopes.set(tags.get(b.source)!,clearIdentity(b));
+  const ids = [...new Set([...added,...held.keys(),...scopes.keys()])];
   const rows = db.sql.prepare(`SELECT a.value AS authority, max(v.rowid) AS cutoff
     FROM revisions v, json_each(v.data,'$.authorities') a
     WHERE a.value IN (SELECT value FROM json_each(?)) GROUP BY a.value`).all(JSON.stringify(ids));
-  if (!rows.length) return;
-  const held = holds(db);
-  for (const row of rows) held.set(String(row.authority), Number(row.cutoff));
-  db.set(holdKey,[...held]);
+  // Explicit clears can remove the last version under an earlier name. Prune its markers in
+  // the same transaction. Do not extend a hold on unrelated or already renewed versions.
+  const used = new Map(rows.map(r => [String(r.authority),Number(r.cutoff)]));
+  for (const [tag,cutoff] of used) if (added.has(tag)) held.set(tag,cutoff);
+  for (const [id,values] of [[holdKey,[...held]],[scopeKey,[...scopes]]] as const) {
+    const keep = values.filter(([tag]) => used.has(tag));
+    if (keep.length) db.set(id,keep);
+    else db.run("DELETE FROM meta WHERE id=?",id);
+  }
 }
 
 // An empty final page is valid. No page, an unfinished cursor, or a later reader failure
@@ -58,7 +71,9 @@ export function dependsOnRenewal(db: CoreDatabase, matter: string, confirmed: Re
 /** External reads and backups pass no proofs. Only a live run may prepare a new version
  * from just-verified sources before that version and its renewed access commit together. */
 export function readableRevision(db: CoreDatabase, confirmed?: ReadonlySet<string>) {
-  const current = authorityMap(db.auth.bindings);
+  const auth = db.auth;
+  // Pausing keeps local history readable. Only a live analysis must exclude its notes and rulings.
+  const current = authorityMap(auth.bindings.filter(b => !confirmed || !auth.selection.paused?.includes(b.source)));
   const held = holds(db);
   if (confirmed) {
     for (const [source,authority] of current) if (confirmed.has(source)) held.delete(authority);

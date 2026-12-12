@@ -4,11 +4,23 @@ import type { CoreDocument, CoreProposal, CoreRevision, CoreState, CoreProgress,
 export { matterCaption } from "../../../shared/src/WelcomeGreetingHelpers.js";
 
 export function isSensitiveMatter(doc: CoreDocument) {
-  return !!doc.risk || doc.proposals.some(p => !!p.risk);
+  return !!doc.risk || !!doc.lookback?.risk || doc.proposals.some(p => !!p.risk);
 }
 
 export function changedPreview(doc: CoreDocument) {
   return doc.proposals.some(p => p.state === "changed");
+}
+
+export function verifiedSummary(doc: CoreDocument) {
+  const completed = doc.verifiedActions;
+  if (!completed?.length) return "";
+  if (completed.length > 1) return completed.length + " 项签发结果已核验";
+  return completed[0] === "patch" ? "文件修改已核验" : "已在已发送邮件中核验回复";
+}
+export function judgmentText(doc: CoreDocument) {
+  const status = verifiedSummary(doc);
+  const label = changedPreview(doc) ? "上次更新时的判断" : status ? "签发前判断" : "";
+  return [status, label, doc.conclusion].filter(Boolean).join(" · ");
 }
 
 /** A projection for existing search, onboarding, composer, welcome cards and breadcrumbs. No file paths. */
@@ -25,7 +37,7 @@ export function toSnapshot(state: CoreState): LoomWorkspaceSnapshot {
     docId: doc.id, slug: doc.id, title: doc.title, role: "matter", lifecycle: doc.unknowns.length ? "disputed" : "active",
     temperature: doc.proposals.length ? "hot" : "warm", cadence: "one_off", rhythm: null,
     sensitivity: isSensitiveMatter(doc) ? "confidential" : "internal",
-    semanticSummary: changedPreview(doc) ? "旧预览已失效，需重新核实" : doc.conclusion, eventAt: doc.createdAt,
+    semanticSummary: changedPreview(doc) ? "旧预览已失效，需重新核实" : judgmentText(doc), eventAt: doc.createdAt,
     bodyCharCount: doc.body.length, semanticStale: changedPreview(doc), salienceScore: doc.proposals.length ? 1 : 0.4,
     tags: [doc.group, doc.period].filter(Boolean), updatedAt: doc.createdAt,
   }));
@@ -66,7 +78,7 @@ export function pendingJudgment(doc: CoreDocument) {
   if (changedPreview(doc)) return "旧预览已失效";
   const { pendingStage } = doc;
   if (pendingStage === "S3" || !doc.conclusion.trim()) return "判断尚未完成";
-  if (pendingStage === "S4" || doc.proposals.some(p => p.state === "pending" && ["draft", "plan", "patch"].includes(p.kind))) {
+  if (pendingStage === "S4" || doc.proposals.some(p => p.state === "pending" && ["draft", "document", "plan", "patch"].includes(p.kind))) {
     return "预览尚未完成";
   }
   return "";
@@ -74,8 +86,8 @@ export function pendingJudgment(doc: CoreDocument) {
 
 export function progressWarning(state: Pick<CoreState, "coverage" | "progress" | "documents"> & { options?: Pick<CoreState["options"], "scopeIssue"> }) {
   const { progress, coverage, documents } = state;
-  const unread = coverage.filter(s => s.status !== "complete" || s.gaps.length || s.next);
-  const blocks = coverage.reduce((n,s) => n + Math.max(0, s.blocks - s.processed), 0);
+  const unread = coverage.filter(s => !s.paused && (s.status !== "complete" || s.gaps.length || s.next));
+  const blocks = coverage.filter(s=>!s.paused).reduce((n,s) => n + Math.max(0, s.blocks - s.processed), 0);
   const pending = documents.filter(d => pendingJudgment(d)).length;
   const parts: string[] = [];
   if (progress && !["running", "completed", "partial"].includes(progress.status)) parts.push(progressText(progress));
@@ -92,7 +104,7 @@ export function progressWarning(state: Pick<CoreState, "coverage" | "progress" |
 }
 
 export function hasSourceGap(s: SourceCoverage) {
-  return s.status !== "complete" || !!s.gaps.length || !!s.next || s.processed < s.blocks;
+  return !s.paused && (s.status !== "complete" || !!s.gaps.length || !!s.next || s.processed < s.blocks);
 }
 
 /** Compare an edit only with the matching draft for the same target. Old snapshots may lack the first AI text. */
@@ -113,5 +125,5 @@ export function requestFor<T extends { id: string; revision: number }>(ticket: {
 }
 
 export function editablePreview(proposal: CoreProposal) {
-  return proposal.state === "preview" && ["plan", "draft"].includes(proposal.kind);
+  return proposal.state === "preview" && ["plan", "document", "draft"].includes(proposal.kind);
 }

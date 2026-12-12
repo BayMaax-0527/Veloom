@@ -72,6 +72,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     revoke = true
   ): Promise<McpServerConfig[]> {
     const list = await update;
+    await rt.loomCore?.sourceChanged?.("plugin");
     marketIndex.registrationChanged("installedMcpId", id);
     if (revoke) await revokeExtensionConnections(rt);
     else await closeAllLiveSessions(rt);
@@ -101,7 +102,8 @@ export function registerPluginsIpc(rt: MainRuntime): void {
   );
   ipcMain.handle("veloom:ext:togglePlugin", async (_e, id: string, enabled: boolean) => {
     const updated = await rt.configStore.togglePlugin(id, enabled);
-    if (id === "veloom.context-loom" || id === "veloom.connector.mail") await rt.loomCore.settingsChanged();
+    if (["veloom.context-loom","veloom.connector.mail","veloom.connector.calendar"].includes(id)) await rt.loomCore.settingsChanged();
+    else await rt.loomCore?.sourceChanged?.("plugin");
     marketIndex.registrationChanged("installedPluginId", id);
     if (enabled) await closeAllLiveSessions(rt);
     else await revokeExtensionConnections(rt);
@@ -110,6 +112,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
   ipcMain.handle("veloom:ext:updatePluginSetting", async (_e, id: string, key: string, value: string) => {
     if (id === "veloom.context-loom" && key === "loomDir") throw new Error("脉络仅保存在数据库中");
     const updated = await rt.configStore.updatePluginSetting(id, key, value);
+    await rt.loomCore?.sourceChanged?.("plugin");
     return updated;
   });
   ipcMain.handle("veloom:ext:importPlugin", async () => {
@@ -710,11 +713,11 @@ export function registerPluginsIpc(rt: MainRuntime): void {
 
   ipcMain.handle("veloom:ext:listMailAccounts", () => rt.configStore.listMailAccounts());
   ipcMain.handle("veloom:ext:upsertMailAccount", (_e, input: MailAccountUpsertInput) =>
-    rt.configStore.upsertMailAccount(input).then(async result => { await rt.loomCore.settingsChanged(); return result; })
+    rt.configStore.upsertMailAccount(input).then(async result => { await rt.loomCore.mailAccountChanged(result.id); return result; })
   );
   ipcMain.handle("veloom:ext:deleteMailAccount", async (_e, id: string) => {
     await rt.configStore.deleteMailAccount(id);
-    await rt.loomCore.settingsChanged();
+    await rt.loomCore.mailAccountChanged(id);
     return { ok: true };
   });
   ipcMain.handle("veloom:ext:testMailAccount", async (_e, input: MailAccountUpsertInput) => {
@@ -739,10 +742,11 @@ export function registerPluginsIpc(rt: MainRuntime): void {
 
   ipcMain.handle("veloom:ext:listCalendarFeeds", () => rt.configStore.listCalendarFeeds());
   ipcMain.handle("veloom:ext:upsertCalendarFeed", (_e, input: CalendarFeedUpsertInput) =>
-    rt.configStore.upsertCalendarFeed(input)
+    rt.configStore.upsertCalendarFeed(input).then(async item => { await rt.loomCore.sourceChanged("calendar",item.id); return item; })
   );
   ipcMain.handle("veloom:ext:deleteCalendarFeed", async (_e, id: string) => {
     await rt.configStore.deleteCalendarFeed(id);
+    await rt.loomCore.sourceChanged("calendar",id);
     return { ok: true };
   });
 }

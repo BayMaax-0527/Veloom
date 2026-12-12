@@ -17,6 +17,9 @@ import {
   SpaceView,
   TodoReviewHubView,
 } from "./app/LazyAppViews.js";
+import { BriefContext, CoreBriefPanel } from "./components/CoreBriefPanel.js";
+import { MatterCorrectionProvider } from "./components/MatterCorrection.js";
+import "./components/MatterCorrection.css";
 import { useAppState } from "./app/UseAppState.js";
 
 type NavTab = "chat" | "todo" | "space" | "loom" | "schedules" | "plugins";
@@ -24,6 +27,7 @@ type NavTab = "chat" | "todo" | "space" | "loom" | "schedules" | "plugins";
 export function App() {
   const app = useAppState();
   const [todoCreating, setTodoCreating] = useState(false);
+  const [briefOpen,setBriefOpen] = useState(false);
 
   const navTab: NavTab = app.navTab;
   const {
@@ -117,6 +121,7 @@ export function App() {
       } else if (payload.sessionId) {
         setActiveSessionId(payload.sessionId);
       }
+      if (payload.openBrief) setBriefOpen(true);
       if (payload.tab === "todo" && payload.actionId) {
         loom.focusTodoAction(payload.actionId);
       } else if (payload.tab === "loom" && payload.runCycle) {
@@ -154,6 +159,8 @@ export function App() {
   }
 
   return (
+    <BriefContext.Provider value={{brief:loom.loom2Snapshot?.brief,open:()=>setBriefOpen(true)}}>
+    <MatterCorrectionProvider app={app}>
     <div
       className={`vl-shell ${nav.draggingSide ? "vl-resizing" : ""}`}
       data-sidebar-collapsed={nav.sidebarCollapsed ? "true" : undefined}
@@ -559,8 +566,11 @@ export function App() {
         )}
       </section>
 
+      {briefOpen && <CoreBriefPanel app={app} close={()=>setBriefOpen(false)}/>}
       <AppModalsHost app={app} />
       <FloatingToastViewport scope="app" />
     </div>
+    </MatterCorrectionProvider>
+    </BriefContext.Provider>
   );
 }

@@ -1,4 +1,6 @@
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { lookupLimit } from "../../../packages/context-loom/src/core/Lookback.js";
+import { reviewOriginal } from "./CoreLookback.js";
 import { randomUUID } from "node:crypto";
 import { check, hash, requireItem, selectionSchema, type Authorization, type Binding, type ReadIndex, type ReadPage } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { CoreOptions, CoreSelection } from "../../../packages/shared/src/LoomCoreTypes.js";
@@ -9,8 +11,13 @@ import { electronFetch, type MainRuntime } from "./MainRuntime.js";
 import { excludedLocation, projectBinding, readProject } from "./CoreSources.js";
 import { captureBinding, type CaptureIndex, type CaptureReads, readCaptures } from "./CoreCaptures.js";
 import { mailBinding, readMailbox } from "./CoreMail.js";
-import { coreCompletion } from "./CoreModel.js";
-import { coreProvider, observeChatInstances, sameCoreCredentials } from "./CoreProvider.js";
+import { coreEngineCompletion } from "./CoreModel.js";
+import { planReaders, sameReaders, selectedReader } from "./CoreRoutes.js";
+import { chatBinding, readChat } from "./CoreChatSource.js";
+import { calendarBinding, readCalendar } from "./CoreCalendar.js";
+import { grantForBinding, listConnectorReads, readConnector } from "./CoreConnectors.js";
+import { pairedTargets } from "../../../packages/context-loom/src/core/ReadPlan.js";
+import { coreRoute, observeChatInstances } from "./CoreProvider.js";
 import type { HostJob, HostResult } from "./CoreWire.js";
 
 const within = (outer: string, inner: string) => {
@@ -30,10 +37,18 @@ export async function findAccess(rt: MainRuntime, selection: CoreSelection, revi
   previous?: Authorization) {
   const requested = selectionSchema.parse(selection);
   const prefs = rt.cachedPreferences;
-  const [profiles, accounts, { enabled, mailEnabled, excludedRoot }] = await Promise.all([
+  const [profiles, accounts, { enabled, mailEnabled, calendarEnabled, excludedRoot }] = await Promise.all([
     rt.configStore.listApiProfiles(), rt.configStore.listMailAccounts(), rt.configStore.loomSwitches(),
   ]);
-  const { provider, profile, model, thoughtLevel, engine } = coreProvider(prefs, profiles);
+  const [feeds, discovery] = await Promise.all([
+    calendarEnabled ? rt.configStore.listCalendarFeeds() : [],
+    enabled ?
+      listConnectorReads(rt, requested.connectors) : { options: [], bindings: [] },
+  ]);
+  const calendars = feeds.filter(f => f.enabled).map(f => ({
+    id:f.id, name:f.name, kind:f.sourceKind, domain:f.domainScope ?? "work" as const,
+  }));
+  const chats = enabled ? rt.db.matterChatOptions?.() ?? [] : [];
   const projects = rt.db.listProjects().filter(p => eligibleProject(rt.dataDir, p.path) && !excludedLocation(p.path, excludedRoot))
     .map(({ id, name, path }) => ({ id, name, path }));
   const mail = accounts.filter(a => mailEnabled && a.enabled).map(({ id, name, email, hasPassword }) => ({
@@ -57,13 +72,16 @@ export async function findAccess(rt: MainRuntime, selection: CoreSelection, revi
     bindings.push(...items);
     return true;
   };
-  const { personalProjectIds = [] } = requested;
+  const { personalProjectIds = [], officeProjectIds = [], busyCalendarIds = [], personalChatIds = [] } = requested;
+  check(officeProjectIds.every(id => requested.projectIds.includes(id)), "文档读取须在授权项目内");
+  check(busyCalendarIds.every(id => requested.calendarIds?.includes(id)), "忙闲时段须在授权日历内");
+  check(personalChatIds.every(id => requested.chatIds?.includes(id)), "个人对话须在授权范围内");
   check(personalProjectIds.every(id => requested.projectIds.includes(id)), "个人项目须在授权范围内");
   for (const id of requested.projectIds) {
     const project = projects.find(item => item.id === id);
     if (!project) { absent("项目"); continue; }
     try {
-      const binding = await projectBinding(project, personalProjectIds.includes(id) ? "personal" : "work", excludedRoot);
+      const binding = await projectBinding(project, personalProjectIds.includes(id) ? "personal" : "work", excludedRoot, officeProjectIds.includes(id));
       if (admit([binding])) selected.projectIds.push(id);
     }
     catch { absent("项目 " + project.name); }
@@ -74,23 +92,90 @@ export async function findAccess(rt: MainRuntime, selection: CoreSelection, revi
     if (!account.hasPassword) { absent("邮箱凭据"); continue; }
     if (admit([mailBinding(account, "mail"), mailBinding(account, "sent")])) selected.mailIds.push(id);
   }
+  if (requested.officeProjectIds) selected.officeProjectIds = officeProjectIds.filter(id => selected.projectIds.includes(id));
+  if (requested.calendarIds) {
+    selected.calendarIds = [];
+    for (const id of requested.calendarIds) {
+      const feed = feeds.find(f => f.id === id && f.enabled);
+      if (!feed) { absent("日历"); continue; }
+      try {
+        const binding = calendarBinding(feed,busyCalendarIds.includes(id) ? "busy" : "details");
+        if (admit([binding])) selected.calendarIds.push(id);
+      } catch { absent("日历 " + feed.name); }
+    }
+    if (requested.busyCalendarIds) selected.busyCalendarIds = busyCalendarIds.filter(id => selected.calendarIds!.includes(id));
+  }
+  if (requested.chatIds) {
+    selected.chatIds = [];
+    for (const id of requested.chatIds) {
+      if (!chats.some(c => c.id === id)) { absent("对话"); continue; }
+      const b = chatBinding(rt.db,id,personalChatIds.includes(id) ? "personal" : "work");
+      if (admit([b])) selected.chatIds.push(id);
+    }
+    if (requested.personalChatIds) selected.personalChatIds = personalChatIds.filter(id => selected.chatIds!.includes(id));
+  }
+  if (requested.connectors) {
+    selected.connectors = [];
+    for (const binding of discovery.bindings) {
+      const grant = grantForBinding(binding, requested.connectors);
+      if (admit([binding])) selected.connectors.push(grant);
+    }
+    if (discovery.bindings.length !== requested.connectors.length) absent("插件账号、版本或授权");
+  }
   if (requested.personalProjectIds) selected.personalProjectIds = personalProjectIds.filter(id => selected.projectIds.includes(id));
   if (requested.captures) selected.captures = admit([captureBinding("work"), captureBinding("personal")]);
   bindings.sort((a, b) => a.source.localeCompare(b.source));
-  const auth: Authorization = { selection: requested, revision, engine, bindings };
+  if (requested.paused) {
+    const ids = pairedTargets(bindings, requested.paused.filter(s => bindings.some(b => b.source === s))).sort();
+    selected.paused = ids;
+    if (explicit) requested.paused = ids;
+  }
+  if (requested.readers) {
+    selected.readers = requested.readers.filter(r => bindings.some(b => !b.localOnly && b.source === r.source));
+    if (explicit) requested.readers = selected.readers;
+  }
+  const routes = planReaders(prefs, profiles, requested, bindings);
+  const { provider, profile, model, thoughtLevel, light } = routes.primary;
+  const automation = requested.automation;
+  const automaticEngine = explicit
+    ? automation && (automation.events || automation.cadence !== "manual" || automation.notifications) ? routes.engine : undefined
+    : previous?.automaticEngine;
+  const auth: Authorization = { selection: requested, revision, engine: routes.engine, models: routes.models, bindings,
+    ...(automaticEngine ? { automaticEngine } : {}) };
   const scopeIssue = missing.length ? missing.length + " 个来源已离线、移除或身份改变。已暂停读取，请核对并重新保存范围。" : undefined;
-  const unavailable = !enabled ? "脉络扩展已停用" :
-    !profile || profile.protocol !== "openai-compatible" ? "当前支持已启用的 OpenAI 兼容接口。可前往设置选择，未自动切换模型。" :
-    profile.credentialsUnavailable ? "所选模型的凭据不可用，请在模型设置中核对密钥和请求头" :
-    !profile.baseUrl.trim() ? "请在设置中填写所选模型的服务地址" :
-    !model ? "请在设置中选择模型" : undefined;
+  const unavailable = !enabled ? "脉络扩展已停用" : routes.primary.unavailable;
+  const sourceSelection = (b:Binding) => {
+    if (b.category==="cli" || b.category==="mcp") {
+      const grant = grantForBinding(b,selected.connectors ?? []);
+      return { selectionId:grant.instance,tool:grant.tool };
+    }
+    const kind = b.category;
+    if (kind==="mail" || kind==="sent") return { selectionId:accounts.find(a => mailBinding(a,kind).source===b.source)?.id };
+    return { selectionId:kind==="capture" ? "captures" : b.account };
+  };
+  const sources = bindings.map(b => ({
+    ...sourceSelection(b),
+    source:b.source, category:b.category, label:b.label, account:b.account, domain:b.domain,
+    paused:selected.paused?.includes(b.source), localOnly:b.localOnly,
+    canSignal: ["workspace","chat","capture"].includes(b.category) ||
+      ((b.category === "cli" || b.category === "mcp") &&
+        grantForBinding(b,selected.connectors ?? []).revision.endsWith(".1")),
+    unavailable:routes.approved.get(b.source)?.unavailable,
+  }));
+  const engines = [
+    ...profiles.filter(p => p.enabled && p.protocol === "openai-compatible")
+      .map(p => ({id:"api:"+p.id,label:p.name,models:[...new Set([p.defaultModel,...p.models].filter(Boolean))]})),
+    { id:"antigravity",label:"Antigravity",models:[] }, { id:"codex",label:"Codex",models:[] },
+  ];
   const chatInstances = observeChatInstances(rt,profiles).ids;
-  const options: CoreOptions = { chatInstances, enabled, provider: provider ?? "", model, projects, mail, selection: selected, revision, unavailable, scopeIssue };
-  return { options, auth, enabled, missing, profile, provider, thoughtLevel, excludedRoot };
+  const options: CoreOptions = { chatInstances, enabled, provider: provider ?? "", model, projects, mail,
+    calendars, chats, connectors:discovery.options, sources, engines, lightModel: light?.model, lightProvider:light?.provider,
+    selection: selected, revision, unavailable, scopeIssue };
+  return { options, auth, enabled, missing, profile, provider, thoughtLevel, routes, excludedRoot };
 }
-export type Access = Awaited<ReturnType<typeof findAccess>>;
+export type Access = Awaited<ReturnType<typeof findAccess>> & { exportOrigins?: ReadonlySet<string> };
 
-function budget(rt: MainRuntime) {
+export function budget(rt: MainRuntime) {
   check(!isBackgroundPausedByBudget(computeBudgetStatus(rt)), "已达预算上限，请核对用量与预算");
 }
 
@@ -106,12 +191,14 @@ type Reader = {
 export class ReadSession {
   readonly token = randomUUID();
   readonly controller = new AbortController();
+  private readonly reviewed = new Set<string>();
   private readonly streams = new Map<string, Reader>();
   private readonly expires = Date.now() + 15 * 60000;
   private readonly timer = setTimeout(() => this.close(), 15 * 60000).unref();
   private readonly days: CaptureReads = new Map();
   constructor(private readonly rt: MainRuntime, readonly access: Access,
-    private readonly captureIndex: CaptureIndex = new Map()) {}
+    private readonly captureIndex: CaptureIndex = new Map(),
+    private readonly focus?: string[], private readonly trigger = "manual") {}
   close() {
     clearTimeout(this.timer);
     this.controller.abort();
@@ -125,13 +212,24 @@ export class ReadSession {
     reader.controller.abort();
     void reader.pages.then(pages => pages.return(undefined)).catch(() => {});
   }
-  private async stream(b: Binding, until: string, signal: AbortSignal, known: ReadIndex) {
+  private async stream(b: Binding, until: string, signal: AbortSignal, known: ReadIndex, priority?: string[]) {
     const { rt, access } = this;
     check(Date.parse(until) <= Date.now(), "超出授权时点");
     if (b.category === "capture") return readCaptures(b, rt.dataDir, until, signal, known, this.captureIndex, this.days);
     if (b.category === "workspace") {
       const project = requireItem(access.options.projects.find(p => p.id === b.account));
-      return readProject(b, project, until, signal, known, access.excludedRoot);
+      return readProject(b, project, until, signal, known, access.excludedRoot,
+        access.auth.selection.officeProjectIds?.includes(project.id), access.exportOrigins, priority);
+    }
+    if (b.category === "calendar") {
+      const feeds = await rt.configStore.listCalendarFeeds();
+      const feed = requireItem(feeds.find(f => f.enabled && f.id === b.account), "日历选择已改变");
+      return readCalendar(feed,b,until,signal,known);
+    }
+    if (b.category === "chat") return readChat(rt.db,b,until,signal,known);
+    if (b.category === "cli" || b.category === "mcp") {
+      const grant = grantForBinding(b,access.auth.selection.connectors ?? []);
+      return readConnector(rt,b,grant,until,signal,known,() => this.revalidate(signal),priority);
     }
     const category = b.category;
     const accounts = await rt.configStore.listMailAccountsWithSecrets();
@@ -140,6 +238,17 @@ export class ReadSession {
     signal.throwIfAborted();
     return readMailbox(account, b, until, signal, known);
   }
+  private async revalidate(signal: AbortSignal) {
+    signal.throwIfAborted();
+    const { rt, access: {auth} } = this;
+    const current = await findAccess(rt, auth.selection, auth.revision, false, auth);
+    signal.throwIfAborted();
+    if (current.options.unavailable || hash(current.auth) !== hash(auth) || !sameReaders(this.access.routes,current.routes)) {
+      // A restored configuration cannot revalidate a capability that has already been revoked.
+      this.close();
+      throw new Error("身份、范围或模型配置已经改变，旧授权失效");
+    }
+  }
   async handle(job: HostJob, interrupt: AbortSignal): Promise<HostResult> {
     const signal = AbortSignal.any([interrupt, this.controller.signal]);
     const { token, query } = job;
@@ -147,30 +256,40 @@ export class ReadSession {
     check(token === this.token && Date.now() < this.expires, "读取授权已过期");
     if (query.kind === "release") return this.release(query.source);
     const { rt, access } = this;
-    const { auth, profile, provider } = access;
-    const current = await findAccess(rt, auth.selection, auth.revision, false, auth);
-    signal.throwIfAborted();
-    if (current.options.unavailable || hash(current.auth) !== hash(auth) || !sameCoreCredentials(current.profile, profile)) {
-      // A restored configuration cannot revalidate a capability that has already been revoked.
-      this.close();
-      throw new Error("身份、范围或模型配置已经改变，旧授权失效");
-    }
+    const { auth } = access;
+    await this.revalidate(signal);
     if (query.kind === "check") return;
+    if (query.kind === "lookback") {
+      const { binding, target, until } = query;
+      const selected = requireItem(auth.bindings.find(b => b.source === binding.source && hash(b) === hash(binding)),
+        "历史原件不在当前授权内");
+      check(!selected.localOnly && !auth.selection.paused?.includes(selected.source) &&
+        (!this.focus || this.focus.includes(selected.source)), "来源已暂停或不在本轮范围");
+      check(this.reviewed.size < lookupLimit && !this.reviewed.has(target.origin), "已达到本轮定向核对上限");
+      this.reviewed.add(target.origin);
+      const part = AbortSignal.any([signal,AbortSignal.timeout(10000)]);
+      const result = await reviewOriginal(rt,access,selected,target,until,part,() => this.revalidate(part));
+      await this.revalidate(part);
+      return result;
+    }
     if (query.kind === "pull") {
       const { binding, until } = query;
       const source = binding.source;
       const selected = requireItem(auth.bindings.find(b => b.source === source && hash(b) === hash(binding)),
         "来源不在授权范围");
+      check(!auth.selection.paused?.includes(source) && (!this.focus || this.focus.includes(source)), "该来源已暂停或不在本轮范围");
       let reader = this.streams.get(source);
       if (!reader) {
         check(!query.cursor, "分页读取缺少起始页");
         const controller = new AbortController();
-        const pages = this.stream(selected, until, controller.signal, query.known ?? []);
+        check(!query.priority || query.priority.length <= 32 && query.priority.every(id => /^[a-f0-9]{32}$/.test(id)),
+          "事件线索格式错误");
+        const pages = this.stream(selected, until, controller.signal, query.known ?? [], query.priority);
         reader = { controller, pages, until, cursor: "", busy: false };
         this.streams.set(source, reader);
       }
       check(!reader.busy && reader.cursor === query.cursor && until === reader.until &&
-        (!query.cursor || query.known === undefined), "读取凭证与当前分页不匹配");
+        (!query.cursor || query.known === undefined && query.priority === undefined), "读取凭证与当前分页不匹配");
       reader.busy = true;
       // A worker timeout belongs to this source only. Cancelling the whole run still closes every reader.
       const stop = () => this.release(source, reader);
@@ -196,16 +315,25 @@ export class ReadSession {
     check(query.kind === "infer" && ["S1", "S2", "S3", "S4"].includes(query.request?.stage) &&
       query.request.hash === hash(query.request.stage, query.request.system, query.request.input),
       "推理请求与当前阶段或输入不匹配");
-    check(profile && provider, "所选模型不可用");
+    const { source, stage } = query.request;
+    if (stage === "S1" && (source || auth.bindings.length)) {
+      check(source && (!this.focus || this.focus.includes(source)) && !auth.selection.paused?.includes(source) &&
+        auth.bindings.some(b => b.source === source && !b.localOnly), "来源不允许交给初筛模型");
+    } else check(!source, "不允许按来源改派关联或判断模型");
+    const route = stage === "S1" ? selectedReader(access.routes,source) : coreRoute(access.routes.primary,stage);
+    const { model, provider } = route;
     budget(rt);
     const start = Date.now();
-    const model = access.options.model;
-    return coreCompletion(profile, model, query.request, signal, electronFetch, result => {
+    return coreEngineCompletion(route, query.request, signal, electronFetch, result => {
       rt.db.recordUsageEvent({
-        providerId: provider, modelId: model, sessionId: "loom:" + token, source: "loom_manual",
+        providerId: provider, modelId: model, sessionId: "loom:" + token, source: this.trigger === "manual" || this.trigger === "retry" ? "loom_manual" : "loom_auto",
         durationMs: Date.now() - start, inputTokens: result.inputTokens, outputTokens: result.outputTokens,
         totalTokens: result.tokens, tokensReported: result.tokens != null,
       });
-    }, access.thoughtLevel);
+    }, async () => {
+      await this.revalidate(signal);
+      // Another reader may have consumed the last available budget during the checks.
+      budget(rt);
+    });
   }
 }

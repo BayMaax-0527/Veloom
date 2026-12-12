@@ -500,6 +500,25 @@ export class VeloomDatabase {
     return items.map((item, i) => typeof large[i] === "string" ? { ...item, dataBase64: large[i] } : item);
   }
 
+  // Only sessions with the foreground switch on are eligible for a second, explicit grant.
+  matterChatOptions() {
+    return this.db.prepare(
+      "SELECT id, title AS name, project_id AS projectId FROM sessions WHERE archived=0 AND loom_reference_enabled=1 ORDER BY updated_at DESC"
+    ).all() as Array<{ id: string; name: string; projectId: string }>;
+  }
+
+  // No assistant turns, reasoning, tools, images, or generated attachment bodies enter this view.
+  matterChatRows(sessionId: string, after: string, until: string, skip: number) {
+    return this.db.prepare(
+      "SELECT m.id, m.origin_message_id AS origin, m.created_at AS at, m.content FROM messages m JOIN sessions s ON m.session_id=s.id " +
+      "WHERE m.session_id=? AND m.role='user' AND s.loom_reference_enabled=1 AND s.archived=0 AND m.created_at>=? AND m.created_at<=? " +
+      // A numbered briefing is a user instruction about existing material, never a new independent source.
+      "AND (m.attachments_json IS NULL OR CASE WHEN json_valid(m.attachments_json) THEN NOT EXISTS (" +
+      "SELECT 1 FROM json_each(m.attachments_json) a WHERE a.type!='object' OR json_type(a.value,'$.brief') IS NOT NULL) ELSE 0 END) " +
+      "ORDER BY m.created_at DESC,m.rowid DESC LIMIT 24 OFFSET ?"
+    ).all(sessionId,after,until,skip) as Array<{id:string;origin:string|null;at:string;content:string}>;
+  }
+
   listMessages(sessionId: string): MessageRecord[] {
     const rows = this.db
       .prepare(

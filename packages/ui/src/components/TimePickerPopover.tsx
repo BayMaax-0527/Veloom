@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Clock } from "lucide-react";
-import "./DatePickerPopover.css";
 
 export interface TimePickerPopoverProps {
   value: string;
   onChange: (next: string) => void;
   disabled?: boolean;
   ariaLabel?: string;
+  optional?: boolean;
   className?: string;
 }
 
@@ -27,9 +27,11 @@ export function TimePickerPopover({
   onChange,
   disabled = false,
   ariaLabel = "选择时间",
+  optional = false,
   className = "",
 }: TimePickerPopoverProps) {
   const { hour, minute } = useMemo(() => parseTime(value), [value]);
+  const empty = optional && !value;
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
 
@@ -56,6 +58,7 @@ export function TimePickerPopover({
     if (top + popH > window.innerHeight - 12 && rect.top - gap - popH >= 12) {
       top = rect.top - gap - popH;
     }
+    top = Math.max(12, Math.min(top, window.innerHeight - popH - 12));
     setPos({ left: Math.round(left), top: Math.round(top) });
   }, []);
 
@@ -109,12 +112,13 @@ export function TimePickerPopover({
         type="button"
         disabled={disabled}
         aria-label={ariaLabel}
+        title={optional ? (empty ? "可选，仅在有明确时限时设置" : "截止时间 " + value) : undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className={`vl-picker-trigger vl-time-trigger${className ? ` ${className}` : ""}`}
+        className={`vl-picker-trigger vl-time-trigger${empty ? " is-placeholder" : ""}${className ? ` ${className}` : ""}`}
         onClick={() => !disabled && setOpen((v) => !v)}
       >
-        <span>{`${hour}:${minute}`}</span>
+        <span>{empty ? "时间" : `${hour}:${minute}`}</span>
         <Clock size={12.5} className="vl-picker-trigger-icon" aria-hidden="true" />
       </button>
 
@@ -166,6 +170,13 @@ export function TimePickerPopover({
                 </div>
               </div>
             </div>
+            {optional && <div className="vl-date-foot">
+              <button type="button" className="vl-modal-text-btn" onClick={() => {
+                onChange("");
+                setOpen(false);
+                triggerRef.current?.focus();
+              }}>不限时间</button>
+            </div>}
           </div>,
           document.body
         )}

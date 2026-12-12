@@ -16,6 +16,7 @@ export interface UseTodoAutoSaveParams {
   editTitle: string;
   editDomain: LoomDomainScope;
   editDueDate: string;
+  editDueTime?: string;
   editNotes: string;
   // Refresh & error
   onRefresh: () => Promise<void>;
@@ -37,14 +38,14 @@ export function useTodoAutoSave(params: UseTodoAutoSaveParams) {
       title: cleanTitle,
       domainScope: p.editDomain,
       notes: p.editNotes,
-      dueAt: resolveEditedTodoDueAt(p.action.dueAt, p.editDueDate),
+      dueAt: resolveEditedTodoDueAt(p.action.dueAt, p.editDueDate, p.editDueTime),
     });
     await p.onRefresh();
   };
 
   const userSave = useDebouncedAutoSave({
     dirty: params.userEditDirty,
-    changeKey: JSON.stringify([params.action?.actionId, params.editTitle, params.editDomain, params.editDueDate, params.editNotes]),
+    changeKey: JSON.stringify([params.action?.actionId, params.editTitle, params.editDomain, params.editDueDate, params.editDueTime, params.editNotes]),
     enabled: Boolean(params.action && params.isUserEditableTodo && !params.isClosed),
     autoEnabled: Boolean(params.editTitle.trim()),
     delayMs: 650,

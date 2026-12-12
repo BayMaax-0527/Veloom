@@ -1,11 +1,18 @@
+import { recheckMatter } from "./MatterRecheck.js";
+import { reviewLookbacks } from "./Lookback.js";
+import { reasoningEngine } from "./ModelScope.js";
 import type { CoreCall, CoreProgress, CoreProposal, CoreStage } from "../../../shared/src/LoomCoreTypes.js";
 import { check, date, type Grant, hash, iso, key, type ModelResponse, readableError, type Request, type Services } from "./Contracts.js";
+import { eventDigest, readResource, routeKey, runLanes, selectedForRun } from "./ReadPlan.js";
+import { extractionWaves } from "./ExtractionOrder.js";
+import { mixedHeads } from "./WindowAging.js";
+import { memoryRequest } from "./Memory.js";
 import { needsSentCheck } from "./Obligations.js";
 import { Documents } from "./Documents.js";
 import { acceptBlocks, batches, extractRequest, matters, responsible } from "./Evidence.js";
 import { Journal } from "./Journal.js";
 import { draftRequest, needsPreview, prioritize, validateDraft } from "./Preview.js";
-import { type Analysis, analyze, analyzeRequest, type Context, disposition, type Judgment, judge, judgeRequest } from "./Reasoning.js";
+import { type Analysis, analyze, analyzeRequest, checkedAnalysis, type Context, disposition, type Judgment, judge, judgeRequest } from "./Reasoning.js";
 
 interface Work {
   ctx: Context;
@@ -30,9 +37,10 @@ function parse(text: string) {
 export class Pipeline {
   readonly docs: Documents;
   private count = 0;
+  private readonly priority = new Set<string>();
   private readonly issues: string[] = [];
   constructor(readonly journal: Journal, readonly grant: Grant, readonly services: Services, readonly signal: AbortSignal) {
-    this.docs = new Documents(journal);
+    this.docs = new Documents(journal,grant.recheck ? grant.asOf : undefined);
   }
 
   private guard(stage: CoreStage) {
@@ -46,7 +54,8 @@ export class Pipeline {
     this.guard(stage);
   }
 
-  private async ask<T>(request: Request, attempt: number, reason: string, validate: (value: unknown) => T) {
+  private async ask<T>(request: Request, attempt: number, reason: string, validate: (value: unknown) => T,
+    current?: () => void) {
     const { grant, journal } = this;
     const stage = request.stage;
     check(this.count < MAX_CALLS, "达到本轮调用上限，其余判断留待继续");
@@ -59,18 +68,25 @@ export class Pipeline {
     const corrected = reason ? { ...request, system: request.system +
       "\n上次结果校验失败，请按当前输入从头返回完整结果，注意修正以下问题。" + reason } : request;
     corrected.hash = hash(stage, corrected.system, corrected.input);
+    const reader = stage === "S1" && request.source ? grant.readers?.[request.source] : undefined;
     const entry: CoreCall = {
-      stage, model: grant.model, reported: "", inputHash: hash(corrected.system, corrected.input),
+      source: request.source, provider: reader?.provider ?? grant.provider,
+      stage, model: reader?.model ?? grant.model, reported: "", inputHash: hash(corrected.system, corrected.input),
       elapsedMs: 0, attempt,
     };
+    // A check may yield to an edit or a scope change. Revalidate immediately before
+    // each dispatch, even when retrying a malformed answer with the same input.
+    current?.();
+    // A refused reservation never reached the provider. Only log actual dispatches.
+    check(this.count < (stage === "S1" ? MAX_CALLS / 2 : MAX_CALLS), "已达本轮调用上限");
+    this.count++;
     try {
-      this.count++;
       answer = await this.services.infer(corrected, timed);
       entry.reported = answer.reported;
       entry.tokens = answer.tokens;
       timed.throwIfAborted();
       await this.authorize(stage);
-      check(answer.reported === grant.model, "无法核实响应模型，已保留断点");
+      check(answer.reported === entry.model, "无法核实响应模型，已保留断点");
       check(!answer.rejected, answer.rejected || "模型输出不完整");
       return validate(parse(answer.text));
     } catch (e) {
@@ -84,14 +100,19 @@ export class Pipeline {
     }
   }
 
-  private async cached<T>(work: Pick<Work, "ctx" | "revision">, subject: string, request: Request, validate: (json: unknown) => T) {
+  private async cached<T>(work: Pick<Work, "ctx" | "revision">, subject: string, request: Request, validate: (json: unknown) => T,
+    reuse?: (prior:T)=>T | undefined) {
+    request = memoryRequest(work.ctx.memory,request);
     const { db } = this.journal;
     this.guard(request.stage);
     this.docs.guard(work.ctx, work.revision);
-    const digest = hash(this.grant.model, db.auth.engine, request.hash, work.ctx.matter.facts.map(f =>
+    const digest = hash(this.grant.model, reasoningEngine(db.auth,work.ctx.matter.facts.map(f=>f.original.source)), request.hash, work.ctx.matter.facts.map(f =>
       [f.view.id, f.original.id, f.original.source, f.original.account, f.original.locator]));
     const previous = db.cached<T>(request.stage, subject, digest);
-    if (previous) return previous;
+    if (previous) {
+      const accepted = reuse ? reuse(previous) : previous;
+      if (accepted) return accepted;
+    }
     let reason = "";
     for (let i = 1; i <= MAX_ATTEMPTS; i++) {
       try {
@@ -103,6 +124,10 @@ export class Pipeline {
             db.remember(request.stage, subject, digest, accepted);
             return accepted;
           });
+        }, () => {
+          this.guard(request.stage);
+          this.docs.guard(work.ctx, work.revision);
+          if (this.grant.recheck) recheckMatter(this.journal,this.grant.recheck,iso(this.journal.now()));
         });
       } catch (e) {
         reason = readableError(e);
@@ -113,21 +138,37 @@ export class Pipeline {
   }
 
   private async read() {
-    for (const binding of this.journal.db.auth.bindings) {
+    const bindings = this.journal.db.auth.bindings.filter(b => selectedForRun(this.grant, b.source));
+    await runLanes(bindings, readResource, this.signal, async binding => {
       await this.authorize("S0");
       let cursor = "", received = false;
       const seen = new Set<string>();
-      let pages = 0;
-      const signal = AbortSignal.any([this.signal, AbortSignal.timeout(90000)]);
+      let pages = 0, total = 0;
+      const deadline = Math.max(1, Math.min(90000, this.grant.expires - this.journal.now()));
+      const signal = AbortSignal.any([this.signal, AbortSignal.timeout(deadline)]);
+      const part = (state: "running" | "complete" | "partial" | "failed") =>
+        this.services.progress(this.journal.sourceProgress(this.grant, binding.source, state, total));
+      part("running");
       try {
         // Always re-list membership. A positional cursor alone can miss an item inserted ahead of it.
         const known = this.journal.index(this.grant, binding.source);
-        const stream = this.services.read(binding, { cursor, until: this.grant.asOf, signal, known });
+        const priority = this.grant.priority?.[binding.source];
+        const stream = this.services.read(binding, { cursor, until: this.grant.asOf, signal, known, priority });
         for await (const page of stream) {
           signal.throwIfAborted();
           check(page.source === binding.source && (!received || cursor), "收到错误来源或重复的末页");
           await this.authorize("S0");
+          check(++total <= 512, "该来源分页超出范围，稍后继续");
           this.journal.receive(this.grant, page, seen, cursor);
+          if (priority?.length) {
+            for (const id of page.priority ?? []) if (seen.has(id)) this.priority.add(id);
+            // Direct capture/chat hints use a different, host-issued identity than listed feeds.
+            if (binding.category === "capture" || binding.category === "chat") for (const item of page.items) {
+              const hint = eventDigest(binding.source, key(binding.category, item.object), key(binding.source, item.object));
+              const id = key(binding.source, binding.fingerprint, item.object, item.version);
+              if (priority.includes(hint) && seen.has(id)) this.priority.add(id);
+            }
+          }
           received = true;
           if (page.gaps.length) this.issues.push(binding.label + " · " + page.gaps[0]);
           cursor = page.next;
@@ -135,26 +176,28 @@ export class Pipeline {
         }
         check(received, "没有实际读取凭证");
         check(!cursor, "尚有未读取的分页");
+        part(this.journal.coverage().find(c => c.source === binding.source)?.status === "complete" ? "complete" : "partial");
       } catch (error) {
         this.guard("S0");
         const message = readableError(error);
         this.journal.gap(this.grant, binding.source, message);
         this.issues.push(binding.label + " · " + message);
+        part(received ? "partial" : "failed");
       }
-    }
+    });
   }
 
   private async extract() {
-    const queue = batches(this.journal.db, this.grant.asOf, Math.floor(MAX_CALLS / 2) + 1);
-    for (let group of queue) {
+    const queue = batches(this.journal.db, this.grant.asOf, Math.floor(MAX_CALLS / 2) + 1, [...this.priority]);
+    const processGroup = async (group: typeof queue[number]) => {
       if (this.count >= Math.floor(MAX_CALLS / 2)) {
         this.issues.push("已达本轮归纳限额，保留未处理的材料块，更新时继续");
-        break;
+        return;
       }
       this.guard("S1");
       let reason = "";
       for (let i = 1; group.length && i <= MAX_ATTEMPTS && this.count < Math.floor(MAX_CALLS / 2); i++) {
-        const request = extractRequest(group, this.grant.asOf);
+        const request = { ...extractRequest(group, this.grant.asOf), source: group[0].evidence.source };
         try {
           await this.ask(request, i, reason, json => {
             const result = acceptBlocks(this.journal, this.grant, group, json, request.hash);
@@ -175,12 +218,21 @@ export class Pipeline {
           for (const b of group) db.run("UPDATE blocks SET attempted=? WHERE id=? AND result IS NULL", this.grant.generation, b.id);
         });
       }
+    };
+    for (const wave of extractionWaves(queue, this.grant.asOf)) {
+      await runLanes(wave, group => routeKey(this.grant, group[0].evidence.source), this.signal, processGroup);
     }
   }
 
   private async relate() {
     const { grant, journal } = this;
-    const grouped = matters(journal.db, grant.asOf);
+    const affected = !grant.recheck && grant.focus ? new Set(journal.db.sql.prepare(
+      "SELECT DISTINCT matter FROM dependencies JOIN originals ON originals.id=origin WHERE source IN (SELECT value FROM json_each(?))"
+    ).all(JSON.stringify(grant.focus)).map(r => String(r.matter))) : undefined;
+    const aged = affected && mixedHeads(journal.db, grant.asOf);
+    const grouped = grant.recheck ? [recheckMatter(journal,grant.recheck,grant.asOf)] :
+      matters(journal.db, grant.asOf, grant.focus).filter(m => !affected ||
+      affected.has(m.id) || aged?.has(m.id) || m.facts.some(f => selectedForRun(grant, f.original.source)));
     const recent = (m: typeof grouped[number]) => Math.max(...m.facts.map(f => date(f.original.when)));
     // A few permanently bad matters must not use up every subsequent run. Only a stable key and the
     // generation are retained, never a copy of the input. A different scope clears the retry queue.
@@ -190,13 +242,25 @@ export class Pipeline {
     grouped.sort((a,b) => (attempts.get(a.id) ?? 0) - (attempts.get(b.id) ?? 0) ||
       recent(b) - recent(a) || a.id.localeCompare(b.id));
     const work: Work[] = [];
-    this.docs.retireAbsent(grant, new Set(grouped.map(m => m.id)));
+    if (!grant.recheck) this.docs.retireAbsent(grant, new Set(grouped.map(m => m.id)), affected);
     for (const matter of grouped) {
-      const ctx = this.docs.context(matter, grant.asOf);
-      const basis = hash(grant.model, journal.db.auth.engine, ctx.me, ctx.rulings, ctx.notes,
-        matter.facts.map(f => [{ ...f.view, positions: [] }, disposition(f, ctx.at),
-          responsible(f, ctx.me) && needsSentCheck(ctx, f)]));
-      const revision = this.docs.begin(grant, matter, basis);
+      // The facts and sent-folder coverage are still as of the original read.
+      // Only the owner's corrections and decisions are newer.
+      const ctx = this.docs.context(matter, grant.recheck?.readAt ?? grant.asOf);
+      const engine = reasoningEngine(journal.db.auth,matter.facts.map(f=>f.original.source));
+      const signature = (retained = false) => hash(grant.model, engine, ctx.me.name, ctx.me.role, ctx.me.rules,
+        ctx.rulings, ctx.notes, ...(ctx.memory ? [ctx.memory.digest] : []), matter.facts.map(f => {
+          const unchecked = responsible(f,ctx.me) && needsSentCheck(ctx,f);
+          // The old receipt can explain a *previous* decision. It never certifies a new judgment.
+          const previous = retained && unchecked && ctx.coverage.find(c=>c.retained &&
+            c.source==="sent:"+f.original.source.slice(5) && c.status==="complete" && !c.gaps.length &&
+            !c.next && c.processed===c.blocks && c.until<=ctx.at && c.until>=f.original.when && c.from<=f.original.when);
+          return [{ ...f.view, positions:[] }, disposition(f,ctx.at), unchecked && !previous];
+        }));
+      const basis = signature();
+      const prior = grant.focus && this.docs.current(matter.id);
+      const unchanged = prior && prior.state==="current" && prior.basis!==basis && prior.basis===signature(true);
+      const revision = this.docs.begin(grant,matter,unchanged ? String(prior.basis) : basis);
       if (revision === null) continue;
       // Start fewer new matters if doing so would consume all remaining judgment and preview calls.
       if (this.count + (work.length + 1) * 2 >= MAX_CALLS) {
@@ -205,7 +269,8 @@ export class Pipeline {
       }
       try {
         const request = analyzeRequest(ctx);
-        const summary = await this.cached({ ctx, revision }, matter.id, request, value => analyze(ctx, value));
+        const summary = await this.cached({ ctx, revision }, matter.id, request, value => analyze(ctx, value),
+          previous => checkedAnalysis(ctx,previous));
         work.push({ ctx, revision, summary, basis });
       } catch (error) { this.problem("S2", ctx, error); }
     }
@@ -246,7 +311,7 @@ export class Pipeline {
         }
         try {
           previews.push(await this.cached(w, intent.proposal.id, draftRequest(ctx, summary, intent),
-            raw => validateDraft(ctx, intent, raw)));
+            raw => validateDraft(ctx, intent, raw, summary)));
         } catch (error) {
           partial = true;
           this.problem("S4", ctx, error);
@@ -254,6 +319,10 @@ export class Pipeline {
         }
       }
       await this.authorize("S4");
+      if (this.grant.recheck) {
+        if (partial) continue;
+        recheckMatter(this.journal,this.grant.recheck,iso(this.journal.now()));
+      }
       try { this.docs.publish(this.grant, ctx, w.revision, w.basis, summary, judgment, previews, partial); }
       catch (error) { this.problem("S4", ctx, error); }
     }
@@ -263,16 +332,23 @@ export class Pipeline {
     try {
       this.services.progress(this.journal.assert(this.grant));
       const advance = (stage: CoreStage) => this.services.progress(this.journal.advance(this.grant, stage));
-      await this.read();
-      advance("S1");
-      await this.extract();
-      advance("S2");
+      let readIssues = 0;
+      if (this.grant.recheck) await this.authorize("S2");
+      else {
+        await this.read();
+        readIssues = this.issues.length;
+        advance("S1");
+        await this.extract();
+        advance("S2");
+      }
       const work = await this.relate();
       advance("S3");
       await this.decide(work);
       advance("S4");
       await this.preview(work);
-      return this.journal.finish(this.grant, this.issues);
+      const reviews = !this.grant.recheck && this.services.lookback ? await reviewLookbacks(this.journal, this.grant, this.services, this.signal,
+        this.docs.list()) : [];
+      return this.journal.finish(this.grant, this.issues, false, reviews, readIssues);
     } catch (error) {
       return this.journal.finish(this.grant, [...this.issues, readableError(error)], true);
     }

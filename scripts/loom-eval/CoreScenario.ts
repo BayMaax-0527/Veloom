@@ -53,13 +53,29 @@ export async function runScenario(root: string, scope: string, providerId: strin
     const grant = journal.start(model, db.auth.revision, noon);
     const result = await new Pipeline(journal, grant, live, new AbortController().signal).execute();
     const view = docs.list().map(d => ({ id: d.id, title: d.title, revision: d.revision, body: d.body,
-      conclusion: d.conclusion, risk: d.risk, proposals: d.proposals, reasons: d.reasons, links: d.links, evidence: d.evidence }));
+      conclusion: d.conclusion, risk: d.risk, insights: d.insights, proposals: d.proposals, reasons: d.reasons, links: d.links, evidence: d.evidence }));
     log({ name, result, view, coverage: journal.coverage(), commands: service.commands.slice(-14) });
     return { result, view };
   };
   try {
     journal.configure({ revision: 0, selection: owner, engine: hash(providerId, model), bindings: [binding, mail, sent] }, 0);
-    assert.ok(scope && ["main","roster","pilot","changes","negative","baseline","approved","gap"].includes(scope));
+    assert.ok(scope && ["main","roster","pilot","changes","negative","baseline","approved","gap","awareness","writing"].includes(scope));
+    if (scope === "writing") {
+      service.inbox.push(
+        { id:"report", title:"运营组 2026年四季度 青藤进度", body:"运营组 2026年四季度 青藤进度。陈澈，请整理一份简短周报，列出本周实测和复核情况。" },
+        { id:"notice", title:"行政组 2026年四季度 资料归档", body:"行政组 2026年四季度 资料归档。陈澈，请起草一份简短通知，公布本期归档时间和地点。" },
+        { id:"bid", title:"渠道组 2026年四季度 金杉项目", body:"渠道组 2026年四季度 金杉项目。陈澈，请编制本次投标文件，需要设计实施方案并测算成本。报价上限尚未确定。" },
+      );
+      await file("青藤进度","运营组 2026年四季度 青藤进度。本周实测通过18台，另有2台待复核。");
+      await file("资料归档","行政组 2026年四季度 资料归档。本期归档时间定为周四，地点为星湖会议室。");
+      await file("金杉项目","渠道组 2026年四季度 金杉项目。投标范围包含设备交付和安装服务，安装成本尚未核定。仅限内部。");
+    }
+    if (scope === "awareness") {
+      await file("东区交付","运营组 2026年四季度 东区交付。上游控制器短缺，预计影响本周交付。");
+      await file("联合仓储","渠道组 2026年四季度 联合仓储。合作方新增共享仓名额，本周开放申请。");
+      await file("客户升级","运营组 2026年四季度 客户升级。验收系统故障，升级材料无法提交。此事仅限内部。");
+      await file("南区配送","渠道组 2026年四季度 南区配送。演练期间发生过模拟故障，实际配送没有发生延期。");
+    }
     const title = "运营组 2026年四季度 人才盘点";
     const sample = { id: "ask", title, body: samples.ask };
     if (all || scope === "roster") {
@@ -112,6 +128,61 @@ export async function runScenario(root: string, scope: string, providerId: strin
       if (scope === "gap") service.setUnavailable(true);
     }
     const first = await run("first");
+    if (scope==="writing") {
+      assert.equal(first.result.status,"completed",first.result.issues.join());
+      const current=docs.list();
+      assert.equal(current.length,3);
+      for(const [topic,kind] of [["青藤进度","document"],["资料归档","document"],["金杉项目","plan"]]) {
+        const doc=current.find(d=>d.topic.includes(topic));
+        assert.ok(doc,topic);
+        assert.equal(doc.proposals.length,1,doc.conclusion);
+        const [p]=doc.proposals;
+        assert.equal(p.kind,kind,p.title);
+        assert.equal(p.state,"preview");
+        assert.equal(p.target,"");
+        assert.equal(p.targetRef,undefined);
+        assert.doesNotMatch(p.body,/已发送|已发出|我会|承诺|已提交/);
+        if(topic==="青藤进度") {
+          assert.match(p.body,/周报/);
+          assert.match(p.body,/通过.{0,5}18台|18台.{0,5}通过/);
+          assert.match(p.body,/待复核.{0,5}2台|2台.{0,5}待复核/);
+        }
+        if(topic==="资料归档") {
+          assert.match(p.body,/通知/);
+          assert.match(p.body,/周四/);
+          assert.match(p.body,/星湖会议室/);
+        }
+        if(kind==="plan") {
+          assert.ok(doc.risk);
+          assert.ok(p.body.length<=640);
+          assert.deepEqual(p.body.split("\n").map(s=>s.split("　")[0]),["目标","路径","需决定","风险"]);
+          assert.match(p.body,/投标|竞标/);
+          assert.match(p.body,/安装/);
+          assert.match(p.body.split("\n")[2],/报价|上限/);
+        }
+      }
+    }
+    if (scope === "awareness") {
+      const current = docs.list();
+      assert.equal(first.result.status,"completed",first.result.issues.join());
+      assert.ok(current.every(d=>d.proposals.length===0),"仅旁观不等于本人负责");
+      for (const [topic,kind] of [["东区交付","risk"],["联合仓储","opportunity"],["客户升级","problem"]]) {
+        const doc = current.find(d=>d.topic===topic);
+        const observation = doc?.insights?.find(w=>w.kind===kind);
+        assert.ok(doc && observation,topic+" 缺少可核对的动向");
+        assert.ok(doc.evidence.some(e=>observation.refs.includes(e.id) && e.quote.includes(observation.note)));
+        if (topic==="客户升级") assert.ok(doc.risk,"保留原文披露提示");
+      }
+      assert.ok(!current.find(d=>d.topic==="南区配送")?.insights?.length,"演练与否定不得转成风险");
+      await file("东区交付进展","运营组 2026年四季度 东区交付。控制器已经补齐，供货恢复正常，不影响交付。");
+      const next = await run("resolved");
+      assert.equal(next.result.status,"completed",next.result.issues.join());
+      assert.equal(docs.list().find(d=>d.topic==="东区交付")?.insights?.length ?? 0,0);
+      assert.ok(docs.list().every(d=>!d.proposals.length));
+      for(const d of current.filter(d=>d.topic!=="东区交付")) {
+        assert.deepEqual(docs.list().find(item=>item.id===d.id),d);
+      }
+    }
     if (scope === "changes" || scope === "negative") {
       const content = (key: string) => {
         const d = first.view.find(doc => doc.title.includes(key));

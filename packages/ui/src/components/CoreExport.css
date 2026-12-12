@@ -1,0 +1,24 @@
+.lc button.lc-export-button { flex-shrink: 0; white-space: nowrap; }
+.lc.lc-modal.lc-export { width: min(500px, 92vw); gap: 12px; }
+.lc-export .lc-alert, .lc-export p { margin: 0; }
+.lc-export p { line-height: 1.65; }
+.lc-export-count { padding-inline: 6px 10px; }
+.lc-export label, .lc-export-file {
+  display: flex; align-items: flex-start; gap: 10px;
+  min-width: 0; font-size: 13px; font-weight: 480;
+}
+.lc-export label { cursor: pointer; }
+.lc-export input[type=checkbox] { margin: 3px 0 0; }
+.lc-export-list {
+  min-height: 0; max-height: 45vh; overflow-y: auto;
+  overscroll-behavior: contain; scrollbar-gutter: stable;
+}
+.lc-export-list > * { padding: 9px 6px; border-radius: 8px; }
+.lc-export-list label:is(:hover, :focus-within), .lc-export-file:hover { background: var(--vl-subtle); }
+.lc-export-list span { min-width: 0; flex: 1; }
+.lc-export-list small.lc-warn, .lc-export-file svg { color: var(--lc-warn); }
+.lc-export-file svg { margin-top: 3px; flex-shrink: 0; }
+.lc-export-file svg.lucide-check { color: var(--lc-blue); }
+.lc-export-summary small { margin-top: 4px; user-select: text; }
+.lc-export-file span { user-select: text; }
+.lc-export .lc-footer { margin-top: auto; }

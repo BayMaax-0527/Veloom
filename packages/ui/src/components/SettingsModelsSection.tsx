@@ -32,6 +32,7 @@ import { SettingsApiProfileForm } from "./SettingsApiProfileForm.js";
 import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
 import { SettingsCliAddDialog } from "./SettingsCliAddDialog.js";
 import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
+import { CoreSettingsModels } from "./CoreSettingsModels.js";
 
 interface SettingsModelsSectionProps {
   preferences: AppPreferences;
@@ -58,14 +59,6 @@ export function SettingsModelsSection({
   const defaultThoughtLevels = thoughtLevelsForModel(defaultProviderCfg, preferences.defaultModelId);
   const [loadingDefaultCfg, setLoadingDefaultCfg] = useState(false);
   const targetProviderId = preferences.defaultProviderId ?? visibleProviders.find((p) => p.ready)?.id ?? null;
-  const [loomOptions, setLoomOptions] = useState<{ source: ProviderInfo; config: ProviderConfigState | null }>();
-  const loomBgProviderId = preferences.loomBackgroundProviderId ?? null;
-  const loomProvider = visibleProviders.find(p => p.id === loomBgProviderId);
-  // A previous instance's options must not be selectable during a switch or provider refresh.
-  const loadingLoomBgCfg = !!loomProvider?.ready && loomOptions?.source !== loomProvider;
-  const loomModels = loomProvider?.ready && loomOptions?.source === loomProvider ? loomOptions.config?.models ?? [] : [];
-  const loomModel = preferences.loomBackgroundModelId ?? "";
-
   // CLI Add / Inline Auth / Adapter Install state
   const [cliAddOpen, setCliAddOpen] = useState(false);
   const [cliAddInitialTab, setCliAddInitialTab] = useState<"curated" | "acp_registry" | "hidden">("curated");
@@ -111,23 +104,6 @@ export function SettingsModelsSection({
       cancelled = true;
     };
   }, [targetProviderId, providers]);
-
-  useEffect(() => {
-    setLoomOptions(undefined);
-    if (!loomProvider?.ready) return;
-    let cancelled = false;
-    void window.veloom.providers
-      .getConfig(loomProvider.id, null)
-      .then((cfg) => {
-        if (!cancelled) setLoomOptions({ source: loomProvider, config: cfg?.providerId === loomProvider.id ? cfg : null });
-      })
-      .catch(() => {
-        if (!cancelled) setLoomOptions({ source: loomProvider, config: null });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [loomProvider]);
 
   useEffect(() => {
     let active = true;
@@ -372,56 +348,8 @@ export function SettingsModelsSection({
             </div>
           )}
 
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">脉络整理模型</div>
-              <p>建议选择能准确引用原文、区分责任人并稳定输出结构化结果的模型。当前手动更新支持 OpenAI 兼容接口，其他选择会保留，无法运行时会提示。</p>
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flexShrink: 0 }}>
-              <select
-                className="text-input vl-settings-select"
-                aria-label="后台脉络整理引擎"
-                value={preferences.loomBackgroundProviderId ?? ""}
-                onChange={(e) =>
-                  void onUpdatePreferences({
-                    loomBackgroundProviderId: (e.target.value || null) as ProviderId | null,
-                    loomBackgroundModelId: null,
-                  })
-                }
-              >
-                <option value="">跟随主对话默认引擎</option>
-                {loomBgProviderId && !loomProvider && (
-                  <option value={loomBgProviderId} disabled>{loomBgProviderId} · 不可用</option>
-                )}
-                {visibleProviders.map((p) => (
-                  <option key={p.id} value={p.id} disabled={!p.ready}>
-                    {p.label}（{p.kind === "api" ? "直连 API" : p.vendor}）{p.ready ? "" : " · 未就绪"}
-                  </option>
-                ))}
-              </select>
-              {loomBgProviderId && (loadingLoomBgCfg || loomModels.length > 0 || !!loomModel) && (
-                <select
-                  className="text-input vl-settings-select"
-                  aria-label="后台脉络整理模型"
-                  disabled={loadingLoomBgCfg || !loomProvider?.ready}
-                  value={loomModel}
-                  onChange={(e) =>
-                    void onUpdatePreferences({ loomBackgroundModelId: e.target.value || null })
-                  }
-                >
-                  <option value="">{loadingLoomBgCfg ? "读取模型中…" : "使用该引擎默认模型"}</option>
-                  {loomModel && !loomModels.some(m => m.value === loomModel) && (
-                    <option value={loomModel}>{loomModel} · {loadingLoomBgCfg ? "读取中" : "未在列表中"}</option>
-                  )}
-                  {loomModels.map((m) => (
-                    <option key={m.value} value={m.value}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-          </div>
+          <CoreSettingsModels providers={visibleProviders} preferences={preferences}
+            defaultConfig={defaultProviderCfg} onUpdatePreferences={onUpdatePreferences} onNotice={onNotice} />
 
           <div className="vl-settings-row">
             <div>

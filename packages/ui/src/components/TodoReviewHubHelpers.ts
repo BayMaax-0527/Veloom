@@ -173,10 +173,39 @@ export function extractUserTodoNotes(action: LoomActionItem): string {
   return action.reasoningView.goal ?? "";
 }
 
-export function resolveEditedTodoDueAt(original: LoomActionItem["dueAt"], date: string): string | null {
+/** Earlier date-only controls stored local placeholder hours. Never present them as promises. */
+export function todoDueParts(due: LoomActionItem["dueAt"]) {
+  const date = due?.slice(0,10) || "";
+  if (!due || /^\d{4}-\d\d-\d\d(?:T(?:00:00|18:00)(?::00(?:\.0+)?)?|T23:59:59(?:\.0+)?)?$/.test(due)) {
+    return { date, time: "" };
+  }
+  const instant = new Date(due);
+  if (!Number.isFinite(instant.getTime())) return { date, time: "" };
+  const local = new Date(instant.getTime() - instant.getTimezoneOffset() * 60000).toISOString();
+  return { date: local.slice(0,10), time: local.slice(11,16) };
+}
+export function todoDueLabel(due: string) {
+  const { date, time } = todoDueParts(due);
+  return time ? date + " " + time : date;
+}
+export function todoOverdue(due: string, now: number) {
+  const { date, time } = todoDueParts(due);
+  return Date.parse(time ? due : date + "T23:59:59.999") < now;
+}
+export function resolveEditedTodoDueAt(original: LoomActionItem["dueAt"], date: string, time?: string): string | null {
   if (!date) return null;
-  if (original && original.slice(0, 10) === date) return original;
-  return `${date}T18:00:00`;
+  if (time === undefined && original?.slice(0,10) === date) return original;
+  const previous = todoDueParts(original);
+  if (original && previous.date === date && previous.time === time) return original;
+  if (!time) return date + "T18:00:00";
+  const stamp = date + "T" + time + ":00";
+  const local = new Date(stamp);
+  const offset = -local.getTimezoneOffset();
+  if (!Number.isFinite(offset) || new Date(local.getTime() + offset * 60000).toISOString().slice(0,19) !== stamp) {
+    throw new Error("所选日期或时间在本地时区无效，请重新选择");
+  }
+  const pad = (n: number) => String(n).padStart(2,"0");
+  return stamp + (offset < 0 ? "-" : "+") + pad(Math.floor(Math.abs(offset)/60)) + ":" + pad(Math.abs(offset)%60);
 }
 
 export function buildTodoQuickContext(action: LoomActionItem): {
@@ -192,7 +221,7 @@ export function buildTodoQuickContext(action: LoomActionItem): {
     `- 归属：${action.domainScope === "personal" ? "个人事务" : "工作事项"}`,
   ];
   if (action.dueAt) {
-    lines.push(`- 截止日期：${action.dueAt.slice(0, 10)}`);
+    lines.push(`- 截止日期：${todoDueLabel(action.dueAt)}`);
   }
   const detailText = userOrig
     ? extractUserTodoNotes(action)

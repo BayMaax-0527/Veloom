@@ -2,7 +2,7 @@
   "id": "veloom.connector.mail",
   "name": "邮箱",
   "version": "1.0.0",
-  "description": "本机通过 IMAP 只读连接邮箱。勾选账号后手动更新脉络时，邮件内容会交给所选模型整理。回复仅供预览，不会发送邮件。",
+  "description": "脉络默认不采集。核实并勾选账号后，更新时通过 IMAP 只读访问收件箱和已发送邮件，将正文交给所选模型整理。单独签发后，才可通过 SMTP 在原线程回复原发件人，不支持群发。",
   "category": "connector",
   "defaultEnabled": true,
   "settings": {

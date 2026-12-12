@@ -2,7 +2,7 @@
   "id": "veloom.connector.wecom",
   "name": "企业微信连接器（wecom-cli）",
   "version": "1.1.0",
-  "description": "在对话中通过本机企业微信 CLI（wecom-cli）按权限查询日程、审批与群消息。脉络暂未接入此插件。",
+  "description": "在对话中通过本机企业微信 CLI（wecom-cli）按权限查询日程、审批与指定群消息。脉络默认不采集。请在脉络设置中核实并勾选账户和只读工具，保存后才允许读取。",
   "category": "connector",
   "defaultEnabled": false,
   "settings": {
@@ -14,7 +14,7 @@
       "label": "群聊 ID（可选）",
       "kind": "text",
       "placeholder": "企业微信群 ID",
-      "description": "仅保存群标识，填写后不会自动读取群消息。"
+      "description": "填写群 ID 不会开启采集。要让脉络读取这个群，请在脉络设置中检查并勾选对应来源。"
     }
   ],
   "cli": {

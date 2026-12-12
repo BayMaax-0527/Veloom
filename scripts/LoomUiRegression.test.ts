@@ -74,7 +74,10 @@ test("App shell wires unified single sidebar with Todo badge, manual todos, evid
   }
   assert.doesNotMatch(todoSrc, /authorizeAndDispatch|reconcileDispatch|getActiveUnknownAttempt|rejectActionAsWrong/);
 
-  const loomSrc = readSrc("packages/ui/src/components/LoomWorkbenchV2View.tsx");
+  const page = readSrc("packages/ui/src/components/LoomWorkbenchV2View.tsx");
+  const toolbar = readSrc("packages/ui/src/components/CoreToolbar.tsx");
+  assert.ok(page.includes("<CoreToolbar") && page.includes("refresh={onRunFastCycle}") && toolbar.includes("onClick={props.refresh}"));
+  const loomSrc = page + toolbar;
   const loomSideSrc = readSrc("packages/ui/src/components/LoomSidebarV2.tsx");
   const loomDetailSrc = readSrc("packages/ui/src/components/LoomWorkbenchV2DocDetail.tsx");
   for (const roleLabel of ["人物与组织", "事项与项目", "领域与知识", "案例与复盘", "方法与套路"]) {

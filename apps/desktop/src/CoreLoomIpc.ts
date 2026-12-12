@@ -10,7 +10,7 @@ export function ownsLoomFrame(rt: MainRuntime,event: IpcMainInvokeEvent) {
     event.senderFrame === owner.webContents.mainFrame;
 }
 
-/** No generic callable method, exchange of model results, raw input import or execution transport. */
+/** Foreground methods are explicitly registered. A signed delivery is reconstructed and confirmed in the host. */
 export function registerCoreLoomIpc(rt: MainRuntime) {
   const guard = (event: IpcMainInvokeEvent) => {
     check(ownsLoomFrame(rt,event), "该窗口不能访问脉络");
@@ -25,6 +25,19 @@ export function registerCoreLoomIpc(rt: MainRuntime) {
   handle("overview", core.overview);
   handle("configure", core.configure);
   handle("run", core.run);
+  handle("retry", core.retry);
+  handle("recheck", core.recheck);
+  handle("inspectConnector", core.inspectConnector);
+  handle("remember", core.remember);
+  handle("exportDocuments", core.exportDocuments);
+  handle("arrange", core.arrange);
+  handle("clearSource", core.clearSource);
+  handle("deliveryIssue", core.deliveryIssue);
+  handle("deliveryBatch", core.deliveryBatch);
+  handle("deliveryList", core.deliveryList);
+  handle("deliveryVerify", core.deliveryVerify);
+  handle("deliveryRevoke", core.deliveryRevoke);
+  handle("deliveryReview", core.deliveryReview);
   handle("cancel", core.cancel);
   handle("history", core.history);
   handle("inspect", core.inspect);

@@ -39,10 +39,13 @@ import {
   invalidateMcpGrants,
   listMcpServersWithAuthOp,
   readRegisteredMcpServersOp,
+  renewMcpServerForReadOp,
   setMcpOAuthGrantOp,
   toggleMcpServerOp,
   writeMcpServerOp,
   type StoreMcpContext,
+  type McpReadFilter,
+  type McpReadServer,
 } from "./StoreMcp.js";
 import {
   createOrUpdateCliPluginOp,
@@ -97,7 +100,7 @@ export class ConfigStore {
     configDir: string,
     bundledPluginsDir: string,
     secretCodec?: SecretCodec,
-    private readonly refreshMcpGrant?: (grant: McpOAuthGrant) => Promise<McpOAuthGrant>
+    private readonly refreshMcpGrant?: (grant: McpOAuthGrant, signal?: AbortSignal) => Promise<McpOAuthGrant>
   ) {
     this.configDir = resolve(configDir);
     this.bundledPluginsDir = bundledPluginsDir;
@@ -180,6 +183,16 @@ export class ConfigStore {
     return this.serialize(() => readRegisteredMcpServersOp(this.mcpContext(), "marketplace"));
   }
 
+  /** Read stored credentials only. Inspecting a source must never start a fleet-wide refresh. */
+  listMcpServersForRead(select?: McpReadFilter): Promise<McpReadServer[]> {
+    return this.serialize(() => readRegisteredMcpServersOp(this.mcpContext(), "read", select));
+  }
+
+  /** The identity must come from this instance's local snapshot. No interactive login. */
+  renewMcpServerForRead(id: string, identity: string, signal: AbortSignal) {
+    return renewMcpServerForReadOp(this.mcpContext(), id, identity, signal);
+  }
+
   listMcpServersWithAuth(): Promise<McpServerConfig[]> {
     return listMcpServersWithAuthOp(this.mcpContext());
   }
@@ -206,6 +219,7 @@ export class ConfigStore {
     return { enabled: state.enabled["veloom.context-loom"] === true,
       // One-way exclusion only. Never resolve old data, expose the path in a manifest or import a registry.
       excludedRoot: typeof excluded === "string" ? excluded.trim() : "",
+      calendarEnabled: state.enabled["veloom.connector.calendar"] !== false,
       mailEnabled: state.enabled["veloom.connector.mail"] !== false };
   }
 

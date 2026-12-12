@@ -4,6 +4,8 @@ import type { LoomActionItem } from "../../../shared/src/Types.js";
 import {
   computeDuePresetDate,
   computeSnoozeUntilIso,
+  resolveEditedTodoDueAt,
+  todoDueParts,
   isActionSnoozed,
   isUserOrigin,
   type SnoozePreset,
@@ -77,7 +79,9 @@ export function TodoInlineScheduleMenu({
 
   const runDue = (preset: "today" | "tomorrow" | "friday" | null) => {
     onClose();
-    const iso = preset ? `${computeDuePresetDate(preset)}T23:59:59` : null;
+    const time = todoDueParts(item.dueAt).time;
+    const date = preset ? computeDuePresetDate(preset) : "";
+    const iso = date && !time ? date + "T23:59:59" : resolveEditedTodoDueAt(item.dueAt, date, time);
     void onSetDueDate(iso);
   };
 

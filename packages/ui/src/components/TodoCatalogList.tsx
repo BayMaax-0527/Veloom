@@ -40,6 +40,8 @@ import {
   isActionSnoozed,
   isOpenStatus,
   isUserOrigin,
+  todoDueLabel,
+  todoOverdue,
   STATUS_LABEL,
   TODO_CATEGORY_LABEL,
   type TodoSidebarCategory,
@@ -68,6 +70,9 @@ const CATEGORY_ICON: Record<TodoSidebarCategory, React.ComponentType<{ size?: nu
   snoozed: Clock,
   closed: CheckCircle2,
 };
+
+import { TodoCorrection } from "./MatterCorrection.js";
+import { CoreBriefStrip } from "./CoreBriefPanel.js";
 
 export interface TodoCatalogListProps {
   actions: LoomActionItem[];
@@ -271,7 +276,7 @@ export function TodoCatalogList({
         dueAt,
       });
       await onRefresh();
-      toast.info(dueAt ? `已设置截止日期 ${dueAt.slice(0, 10)}` : "已清除截止日期");
+      toast.info(dueAt ? `已设置截止日期 ${todoDueLabel(dueAt)}` : "已清除截止日期");
     } catch (reason) {
       toast.error(reason instanceof Error ? reason.message : "更新截止日期失败");
     } finally {
@@ -401,9 +406,11 @@ export function TodoCatalogList({
     if (proposal?.due) return { text: proposal.due, tone: proposal.priority === "critical" ? "warn" : undefined };
     if (item.staleNeedsRefresh) return { text: "上游有变动", tone: "warn" };
     if (item.dueAt) {
-      const overdue = Date.parse(item.dueAt) < nowMs;
-      return { text: `${overdue ? "已逾期 · " : "截止 "}${item.dueAt.slice(0, 10)}`, tone: overdue ? "warn" : undefined };
+      const overdue = todoOverdue(item.dueAt, nowMs);
+      return { text: `${overdue ? "已逾期 · " : "截止 "}${todoDueLabel(item.dueAt)}`, tone: overdue ? "warn" : undefined };
     }
+    if (proposal) return {text: proposal.kind === "decision" ? "待拍板" :
+      proposal.state === "preview" ? "待审阅" : "待处理", tone:"muted"};
     return { text: formatShortTime(item.updatedAt), tone: "muted" };
   };
 
@@ -417,7 +424,7 @@ export function TodoCatalogList({
     ? "当前没有延后中的待办事项。"
     : activeCategory === "closed"
     ? "还没有已完成或已闭环的待办记录。"
-    : "对话结束或定时整理后，需要你拍板、确认发送或跟进的事项会自动汇总到这里；也可以点击右上角「新建」手动添加。";
+    : "脉络更新后，需要你拍板、审阅或跟进的事项会汇总到这里。也可以点击「新建」手动添加。";
 
   return (
     <div
@@ -594,6 +601,7 @@ export function TodoCatalogList({
         </div>
       )}
 
+      {activeCategory==="open" && !searchQuery.trim() && <CoreBriefStrip/>}
       {visibleActions.length === 0 ? (
         <div className="lv2-todo-stage-wrap">
           <div className="lv2-todo-stage-frame">
@@ -746,6 +754,7 @@ export function TodoCatalogList({
                   </div>
 
                   <div className="vl-todo-row-actions">
+                    {!userOrig && open && <TodoCorrection item={item}/>}
                     {userOrig && canReopen && (
                       <button
                         type="button"

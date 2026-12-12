@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { CoreDecision, CoreDocument, CoreEdit, CorePreviewEdit, CoreProposal, CoreRevision } from "../../../shared/src/LoomCoreTypes.js";
-import { authorityMap, check, decideSchema, editSchema, hash, iso, key, previewSchema, requireItem,
+import { authorityMap, check, decideSchema, editSchema, hash, iso, key, requireItem,
   type Grant, type Section, type StoredOriginal, type StoredRevision, unique } from "./Contracts.js";
+import { projectInsights } from "./Awareness.js";
+import { unresolvedDeliveryRevisions } from "./DeliveryTrail.js";
 import { markDisclosures } from "./Disclosure.js";
+import { conflictEvidence } from "./ConflictEvidence.js";
 import { activeRulings } from "./Obligations.js";
 import type { Matter } from "./Evidence.js";
 import type { Analysis, Context, Judgment } from "./Reasoning.js";
@@ -10,6 +13,9 @@ import type { Journal } from "./Journal.js";
 import type { CoreDatabase } from "./Database.js";
 import { checkStoredRevision, logicalHistory, recoverHistory, verifiedRecovery } from "./Snapshot.js";
 import { readableRevision } from "./RevisionAccess.js";
+import { windowState } from "./WindowAging.js";
+import { activatePreview, checkedReplacement, holdForRetry, missingPreview, previewChangeSchema, projectPreviews,
+  retainPreview, samePreview } from "./Reprepare.js";
 
 const plain = (v: StoredRevision): CoreRevision => ({
   id: v.id, revision: v.revision, author: v.author, title: v.title, body: v.body, createdAt: v.createdAt, note: v.note,
@@ -121,29 +127,63 @@ function merge(base: StoredRevision, head: StoredRevision, input: CoreEdit) {
   return { title, sections: combine(base.sections, head.sections, sections), modified };
 }
 
+import { offerAfterEdit, readingForEdit, recheckOffer } from "./MatterRecheck.js";
+import { recallMemory, guardMemory } from "./Memory.js";
+
 export class Documents {
   readonly db: CoreDatabase;
-  constructor(readonly journal: Journal) { this.db = journal.db; }
+  constructor(readonly journal: Journal, private readonly memoryTime?:string) { this.db = journal.db; }
 
   get(id: string) {
     return this.db.get<CoreDocument>("SELECT data FROM matters WHERE id=? AND state!='restricted'", id);
   }
 
+  // Older heads have no top-level S2 refs. Use only this revision's untouched
+  // summary, never a neighboring version or an unverified user paragraph.
+  private projectConflicts(doc:CoreDocument) {
+    if (!doc.links.some(l=>l.relation==="conflict")) return;
+    const v = this.db.get<StoredRevision>("SELECT data FROM revisions WHERE matter=? AND revision=? AND json_valid(data)",doc.id,doc.revision);
+    const paused = this.db.auth.selection.paused;
+    const verified = v && v.id===doc.id && v.revision===doc.revision && v.author===doc.author &&
+      v.body===doc.body && v.title===doc.title && v.createdAt===doc.createdAt && readableRevision(this.db)(v) &&
+      doc.evidence.every(e=>v.sources.includes(e.source)) && !v.sources.some(source=>paused?.includes(source));
+    const support = verified ? v.sections.find(s=>s.id===key(doc.id,"summary") && !s.human)?.refs : undefined;
+    const links = conflictEvidence(doc.evidence,support ?? [],doc.links);
+    if (links.length<doc.links.length) doc.unknowns = unique([...doc.unknowns,"有一处原文关系尚未核实，暂不判断是否冲突。"]);
+    doc.links = links;
+  }
+
   list(): CoreDocument[] {
-    const rows = this.db.sql.prepare("SELECT state,data FROM matters WHERE state!='restricted' ORDER BY rowid DESC").all();
+    const rows = this.db.sql.prepare("SELECT state,basis,data FROM matters WHERE state!='restricted' ORDER BY rowid DESC").all();
     const rules = this.db.auth.selection.rules;
+    const now = this.journal.now();
     return rows.map(r => {
       const doc: CoreDocument = JSON.parse(String(r.data));
+      // A reader can open the app long after the last run, or while its clock is behind.
+      const status = r.state === "current" ? windowState(doc, now) : r.state as CoreDocument["status"];
+      if (status==="current" && r.basis && doc.status==="current") this.projectConflicts(doc);
+      projectPreviews(this.journal, doc, status === "current" ? String(r.basis) : "");
+      projectInsights(doc,now);
       markDisclosures(doc, rules);
-      if (r.state === "current") return doc;
-      return { ...doc, status: r.state as CoreDocument["status"], conclusion: "", links: [], evidence: [],
+      if (status === "current") return doc;
+      if (status==="pending") {
+        const ticket=recheckOffer(this.journal,doc);
+        if (ticket) doc.recheck=ticket;
+      }
+      delete doc.insights;
+      return { ...doc, status, conclusion: "", links: [], evidence: [], decisions: [],
         unknowns: [], reasons: [], proposals: doc.proposals.filter(p => p.edited).map(p => ({ ...p, state: "changed" as const })) };
     });
   }
 
   history(id: string) {
     check(this.get(id), "无权读取该事项");
-    return revisions(this.db,id).filter(readableRevision(this.db)).map(plain);
+    const pending = unresolvedDeliveryRevisions(this.db,id,this.journal.now());
+    return revisions(this.db,id).filter(readableRevision(this.db)).map(v => {
+      const entry = plain(v);
+      if (pending.has(v.revision)) entry.unresolvedDelivery = true;
+      return entry;
+    });
   }
 
   inspect(id: string, ref: string) {
@@ -179,11 +219,12 @@ export class Documents {
     const prior = this.verifiedPrior(matter) ? revisions(this.db, matter.id) : [];
     const recovered = this.readyToRestore(matter);
     const versions = [...(recovered?.history ?? []), ...logicalHistory(prior).filter(readable)];
+    const live = new Set(matter.facts.map(f => f.view.id));
     const notes = unique([prior.at(-1), recovered?.history.at(-1)].flatMap(v =>
-      v && readable(v) ? v.sections.filter(s => s.human).map(s => s.text) : []));
+      v && readable(v) ? v.sections.filter(s => s.human && s.refs.every(ref => live.has(ref))).map(s => s.text) : []));
     const me = this.db.auth.selection;
     const rulings = activeRulings(matter, versions, me.name);
-    return { matter, me, coverage: this.journal.coverage(), at,
+    return { matter, me, memory: recallMemory(this.journal,matter,this.memoryTime ?? at), coverage: this.journal.coverage(), at,
       notes, rulings, decisions: unique(rulings.map(r => r.text)) };
   }
 
@@ -204,9 +245,11 @@ export class Documents {
           this.db.run("UPDATE matters SET data=? WHERE id=?", JSON.stringify({ ...current, evidence }), matter.id);
           this.dependencies(matter);
         }
-        return null;
+        // Upgrade a previously stranded edit from the same verified S4 cache, without replaying unrelated work.
+        if (!missingPreview(current, digest)) return null;
       }
-      if (row && row.state !== "restricted") this.db.run("UPDATE matters SET state='pending' WHERE id=?", matter.id);
+      if (row && row.state !== "restricted") this.db.run(
+        "UPDATE matters SET state='pending',basis=CASE WHEN state='current' THEN basis ELSE '' END WHERE id=?", matter.id);
       return Number(row?.revision ?? 0);
     });
   }
@@ -219,6 +262,7 @@ export class Documents {
   }
 
   guard(ctx: Context, revision: number) {
+    guardMemory(this.journal,ctx.matter,this.memoryTime ?? ctx.at,ctx.memory);
     const id = ctx.matter.id;
     check(Number(this.current(id)?.revision ?? 0) === revision, "用户已编辑，旧的计算结果已失效");
     for (const f of ctx.matter.facts) {
@@ -243,28 +287,41 @@ export class Documents {
       const old = previous.at(-1);
       const editable = prior && old && readable(old) ? old : undefined;
       const evidence = m.facts.map(f => f.view);
-      const proposals = [...previews];
-      for (const p of prior?.proposals.filter(p => p.edited) ?? []) {
-        const found = proposals.findIndex(next => next.id === p.id && next.target === p.target);
-        if (found === -1) continue; // Keep edits in history, never as a duplicate card after a verified answer.
+      // Recovery can mark a proposal stale in place. Keep this publication's verified output separate.
+      const proposals = previews.map(p => ({ ...p }));
+      const baseline = this.current(m.id);
+      for (const p of prior?.proposals.filter(p => editable && p.edited) ?? []) {
+        const found = proposals.findIndex(next => samePreview(next, p));
+        if (found === -1) {
+          // A failed judgment is not a verified reply. Preserve the hand edit until the retry decides.
+          if (incomplete && !judgment.conclusion) proposals.push(holdForRetry(p));
+          continue;
+        }
         const fresh = proposals[found];
-        const same = hash([...fresh.refs].sort()) === hash([...p.refs].sort()) && p.state === "preview";
+        const same = baseline?.basis === digest && baseline.state !== "restricted" && !incomplete &&
+          hash([...fresh.refs].sort()) === hash([...p.refs].sort()) && p.state === "preview" && fresh.state === "preview";
         proposals[found] = { ...fresh, body: p.body, edited: true, state: same ? "preview" : "changed" };
       }
+      if (ctx.memory?.risk) for (const p of proposals) p.risk ||= ctx.memory.risk;
       const doc: CoreDocument = {
+        ...(ctx.memory?.risk ? { risk: ctx.memory.risk } : {}),
         id: m.id, title: [m.group, m.period, m.topic].filter(Boolean).join(" · "), body: "",
         topic: m.topic, group: m.group, period: m.period, domain: m.facts[0].original.domain,
         revision: revision + 1, status: "current", author: "model", createdAt: iso(this.journal.now()),
         note: revision ? "依据或判断已更新" : "首次归纳", evidence, links: summary.links,
+        ...(!incomplete && judgment.insights?.length ? { insights: judgment.insights } : {}),
         conclusion: judgment.conclusion, unknowns: summary.unknowns, reasons: judgment.reasons,
         decisions: ctx.decisions, proposals,
         pendingStage: incomplete ? (judgment.conclusion ? "S4" : "S3") : undefined,
       };
       const recovered = recoverHistory(this.journal,doc,previous.filter(readable));
+      retainPreview(doc, digest, previews, this.db.auth.selection.rules);
       const restored = recovered.at(-1);
       const head = editable && editable.title !== doc.title ? editable : restored ?? editable;
       const versions = [...previous, ...recovered];
-      doc.revision = (versions.at(-1)?.revision ?? 0) + 1;
+      // A cleared source may remove the last revision while unrelated history keeps this matter alive.
+      // Its previous version number must never be reused by a fresh publication or ticket.
+      doc.revision = Math.max(revision, versions.at(-1)?.revision ?? 0) + 1;
       if (head) doc.title = head.title;
       const carried = new Map<string, Section>();
       for (const previous of [editable, restored]) {
@@ -313,20 +370,20 @@ export class Documents {
     });
   }
 
-  retireAbsent(grant: Grant, active: Set<string>) {
+  retireAbsent(grant: Grant, active: Set<string>, affected?: Set<string>) {
     this.db.tx(() => {
       this.journal.assert(grant, "S2");
       for (const r of this.db.sql.prepare("SELECT subject FROM work WHERE stage='retry'").all()) {
-        if (!active.has(String(r.subject))) this.db.run("DELETE FROM work WHERE stage='retry' AND subject=?", r.subject);
+        if ((!affected || affected.has(String(r.subject))) && !active.has(String(r.subject))) this.db.run("DELETE FROM work WHERE stage='retry' AND subject=?", r.subject);
       }
       for (const r of this.db.sql.prepare("SELECT id FROM matters WHERE state='pending'").all()) {
-        if (!active.has(String(r.id))) this.db.run("UPDATE matters SET state='history' WHERE id=?", r.id);
+        if ((!affected || affected.has(String(r.id))) && !active.has(String(r.id))) this.db.run("UPDATE matters SET state='history' WHERE id=?", r.id);
       }
     });
   }
 
   change(kind: "edit" | "decide" | "preview", raw: CoreEdit | CoreDecision | CorePreviewEdit) {
-    const input = kind === "edit" ? editSchema.parse(raw) : kind === "decide" ? decideSchema.parse(raw) : previewSchema.parse(raw);
+    const input = kind === "edit" ? editSchema.parse(raw) : kind === "decide" ? decideSchema.parse(raw) : previewChangeSchema.parse(raw);
     const digest = hash(kind, input);
     return this.db.tx(() => {
       const doc = requireItem(this.get(input.id), "事项已撤回或授权变更");
@@ -341,9 +398,20 @@ export class Documents {
       const base = requireItem(all.find(v => v.revision === input.revision && readable(v)),
         "编辑基线不存在或已撤回");
       check(readable(head), "授权已撤回");
+      if ("title" in input && input.resolutionBase !== undefined) {
+        // A choice applies only to the exact head reviewed. Never carry earlier restricted
+        // text into a later revision whose readers need fewer source permissions.
+        check(head.revision === input.revision && doc.revision === head.revision,
+          "库中版本再次更新，请重新核对。输入已保留");
+        const original = all.find(v => v.revision === input.resolutionBase && readable(v));
+        check(original && original.revision < head.revision, "编辑基线不存在或已撤回");
+        check(original.authorities.every(id => head.authorities.includes(id)),
+          "事项来源范围已变化，无法合并旧版本。输入已保留");
+      }
       const v: StoredRevision = { ...head, decision: undefined, editedPreview: undefined, author: "human", note: "本人编辑", createdAt: iso(this.journal.now()) };
       let changed = true;
       let state = String(this.current(doc.id)!.state);
+      const readAt="choice" in input || "title" in input ? readingForEdit(this.journal,doc,state) : undefined;
       if ("title" in input) {
         const merged = merge(base, head, input);
         v.title = merged.title;
@@ -352,17 +420,23 @@ export class Documents {
         changed = v.title !== head.title || v.body !== head.body;
         if (changed) {
           const touched = new Set(merged.modified.flatMap(s => s.refs));
-          if (touched.size) {
-            state = "pending";
-            doc.proposals = doc.proposals.filter(p => p.edited).map(p => ({ ...p, state: "changed" }));
+          if (touched.size || v.body !== head.body && doc.proposals.some(p => p.edited)) {
+            if (state === "current") state = "pending";
+            doc.proposals = doc.proposals.filter(p => p.edited).map(holdForRetry);
           }
           if (v.body !== head.body) this.db.run("UPDATE matters SET basis='' WHERE id=?", doc.id);
         }
       } else {
-        check(head.revision === input.revision && state === "current", "依据或版本已更新，请重新核对");
+        check(head.revision === input.revision && state === "current" && windowState(doc,this.journal.now()) === "current",
+          "依据或版本已更新，请重新核对");
         const proposal = requireItem(doc.proposals.find(p => p.id === input.proposal));
-        check(proposal.state !== "changed", "预览已失效，不能沿用");
-        if ("choice" in input) {
+        if ("reprepare" in input) {
+          const body = checkedReplacement(this.journal, doc, proposal, String(this.current(doc.id)!.basis));
+          check(body, "新预览或依据已变化，请更新脉络后核对");
+          activatePreview(proposal, body);
+          v.note = "本人选择了按当前依据重新准备的预览";
+        } else if ("choice" in input) {
+          check(proposal.state !== "changed", "预览已失效，不能沿用");
           check(proposal.kind === "decision", "只能采纳当前决策选项");
           const chosen = requireItem(proposal.options[input.choice], "该选项不存在");
           v.author = "decision";
@@ -375,6 +449,7 @@ export class Documents {
           state = "pending";
           doc.proposals = doc.proposals.filter(p => p.id !== proposal.id);
         } else {
+          check(proposal.state !== "changed", "预览已失效，不能沿用");
           check(proposal.state === "preview" && proposal.kind !== "patch", "此内容仅供对比");
           v.note = "本人修改了待审内容";
           changed = proposal.body !== input.body;
@@ -389,6 +464,7 @@ export class Documents {
         Object.assign(doc, plain(v), { status: state });
         delete doc.editedPreview;
         addRevision(this.db, v);
+        if (state==="pending") offerAfterEdit(this.journal,doc,readAt);
         this.db.run("UPDATE matters SET revision=?,state=?,data=? WHERE id=?", v.revision, state, JSON.stringify(doc), doc.id);
       }
       this.db.run("INSERT INTO requests VALUES(?,?,?,?)", input.requestId, digest, doc.id, v.revision);

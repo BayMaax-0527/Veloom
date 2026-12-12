@@ -12,5 +12,24 @@ export interface MatterTurnTarget {
 /** An explicit Loom selection grants one lookup, never trust in the renderer's cached contents. */
 export function matterAttachmentHandle(item: PromptAttachment): PromptAttachment {
   if (item.kind !== "loom_note") return item;
+  if (item.brief !== undefined) {
+    const {signal,scope,revision,position} = item.brief;
+    if (typeof signal!=="string" || !/^[a-f0-9]{32}$/.test(signal) ||
+      ![scope,revision,position].every(n=>Number.isSafeInteger(n) && n>0) || position>2000)
+      throw new Error("简报引用无效，请重新选择");
+    return { kind:"loom_note",id:item.id,name:"脉络事项",brief:{signal,scope,revision,position} };
+  }
   return { kind: "loom_note", id: item.id, name: "脉络事项" };
+}
+
+export const hasBrief = (items: readonly PromptAttachment[]) =>
+  items.some(item => item.kind === "loom_note" && item.brief !== undefined);
+
+/** A numbered instruction cannot inherit another attachment, workspace or tool permission. */
+export function briefTurnIssue(items: readonly PromptAttachment[], providerId: string) {
+  if (!hasBrief(items)) return;
+  if (!providerId.startsWith("api:")) return "当前对话引擎无法单独关闭工具。请在对话中选择 API 模型后再发送简报。";
+  if (items.some(item => item.kind !== "loom_note" || !item.brief) ||
+      new Set(items.map(item => item.id)).size !== items.length)
+    return "简报对话只处理本次选中的事项，请移除其他附件后再发送。";
 }

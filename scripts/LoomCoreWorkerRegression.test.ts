@@ -13,7 +13,10 @@ import type { HostJob, HostQuery, HostResult } from "../apps/desktop/src/CoreWir
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
 import type { ApiProviderProfile, MailAccountConfig } from "../packages/shared/src/Types.js";
 import type { CoreProgress } from "../packages/shared/src/LoomCoreTypes.js";
-import { hash, type ModelResponse, type Request } from "../packages/context-loom/src/core/Contracts.js";
+import { hash, key, type ModelResponse, type Request } from "../packages/context-loom/src/core/Contracts.js";
+import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
+import { Journal } from "../packages/context-loom/src/core/Journal.js";
+import { controlPulse } from "../packages/context-loom/src/core/Pulse.js";
 import { parseSnapshot } from "../packages/context-loom/src/core/Snapshot.js";
 import { fixtureModel, replay } from "./fixtures/CoreReplay.js";
 import { isolatedRoot, original, owner, page, samples, workspace } from "./fixtures/CoreSamples.js";
@@ -23,7 +26,12 @@ import { isolatedRoot, original, owner, page, samples, workspace } from "./fixtu
 async function desktopAccess() {
   const api = "data:text/javascript," + encodeURIComponent(
     "export const net={},app={},BrowserWindow={},Menu={},Tray={},ipcMain={},shell={},dialog={},globalShortcut={}," +
-    "nativeTheme={},Notification={},session={},safeStorage={},screen={},nativeImage={},protocol={};");
+    "nativeTheme={},session={},safeStorage={},screen={},nativeImage={},protocol={};" +
+    "import {EventEmitter} from 'node:events'; export class Notification extends EventEmitter {" +
+    "static mode='unsupported'; static isSupported(){return this.mode!=='unsupported'}; show(){" +
+    "const mode=Notification.mode; if(mode==='throw') throw new Error('test');" +
+    "if(mode==='fail'){this.emit('failed');this.emit('failed');return;} " +
+    "this.emit('show'); this.emit('click'); this.emit('failed');this.emit('close')}}" );
   const imports = registerHooks({
     resolve(name, context, next) {
       return name === "electron" ? { shortCircuit: true, url: api } : next(name, context);
@@ -33,12 +41,31 @@ async function desktopAccess() {
     const { findAccess, ReadSession } = await import("../apps/desktop/src/CoreAccess.js");
     const { net } = await import(api) as { net: { fetch: typeof fetch } };
     const { DesktopLoom } = await import("../apps/desktop/src/DesktopLoom.js");
-    return { findAccess, ReadSession, net, DesktopLoom };
+    const { Notification } = await import(api) as {Notification:{mode:string}};
+    const { showDesktopNotification } = await import("../apps/desktop/src/MainRuntime.js");
+    return { findAccess, ReadSession, net, DesktopLoom, Notification, showDesktopNotification };
   } finally {
     imports.deregister();
   }
 }
-const { findAccess, ReadSession, net, DesktopLoom } = await desktopAccess();
+const { findAccess, ReadSession, net, DesktopLoom, Notification, showDesktopNotification } = await desktopAccess();
+
+test("desktop notices: unsupported, synchronous and native failures report once; no refund after display or click",()=>{
+  const smoke = process.env.VELOOM_SMOKE_TEST;
+  try {
+    delete process.env.VELOOM_SMOKE_TEST;
+    for (const mode of ["unsupported","throw","fail","success"]) {
+      Notification.mode=mode;
+      let failures=0,clicks=0;
+      showDesktopNotification("脉络简报","2 项重要变化",()=>clicks++,()=>failures++);
+      assert.equal(failures,mode==="success" ? 0 : 1);
+      assert.equal(clicks,mode==="success" ? 1 : 0);
+    }
+  } finally {
+    Notification.mode="unsupported";
+    if (smoke!==undefined) process.env.VELOOM_SMOKE_TEST=smoke;
+  }
+});
 const signal = () => new AbortController().signal;
 const profile: ApiProviderProfile = {
   protocol: "openai-compatible", baseUrl: "https://mock.example.test/v1", enabled: true,
@@ -89,10 +116,110 @@ test("T7 actual desktop storage worker, isolated bundles and services", { timeou
   });
   const bundle = pathToFileURL(outfile);
 
+  for (const op of ["pause", "cancel", "stop", "source pause", "withdraw", "quit"] as const) {
+    await t.test("an in-flight capture across desktop " + op + " leaves only authorized unfinished work", async t => {
+      const shouldResume = op==="pause" || op==="quit";
+      const { rt } = await runtime(t);
+      const selection = { ...owner, captures:true,
+        automation:{ events:true, cadence:"manual" as const, independent:false, notifications:false } };
+      const initial = await findAccess(rt,selection,0,true);
+      const source = initial.auth.bindings.find(b => b.category === "capture" && b.domain === "work")!.source;
+      // Open a real, already-due note without waiting for the debounce timer. Only
+      // the worker owns this database once the desktop starts.
+      const store = isolatedRoot(t);
+      const db = new CoreDatabase(store);
+      const at = Date.now()-60000;
+      const id = "one-capture";
+      try {
+        const journal = new Journal(db,()=>at);
+        const { revision } = journal.configure(initial.auth,0);
+        controlPulse(journal,{ op:"note",revision,source,reason:"capture",object:key("capture",id),version:key(source,id) });
+      } finally { db.close(); }
+
+      const entered = deferred(), release = deferred(), returned = deferred();
+      const reads:string[] = [], stages:string[] = [];
+      let aborted = false;
+      const host:Host = async ({query},signal) => {
+        if (query.kind === "pull") {
+          reads.push(query.binding.source);
+          const previous = query.known?.find(o=>o.object===id);
+          if (previous) return page(query.binding,[],query.until,{ unchanged:[previous.id] });
+          return page(query.binding,[original(samples.role,id,{when:new Date(at).toISOString()})],query.until);
+        }
+        if (query.kind !== "infer") return;
+        stages.push(query.request.stage);
+        if (stages.length===1) {
+          signal.addEventListener("abort",()=>{aborted=true;},{ once:true });
+          entered.done();
+          await release.ready;
+          returned.done();
+        }
+        return { reported:fixtureModel,text:JSON.stringify(replay(query.request)) };
+      };
+      const desktop = () => {
+        const loom = new DesktopLoom(rt);
+        const client = new CoreWorkerClient(store,host,()=>{},message=>assert.fail(message),bundle);
+        Object.assign(loom,{connection:client});
+        return loom;
+      };
+      let loom = desktop();
+      const tick = () => loom["continuity"]["tick"]();
+      try {
+        await loom.refresh();
+        const first = tick();
+        await Promise.race([entered.ready, first.then(()=>assert.fail("capture never reached S1"))]);
+        if (op==="quit") await loom.close();
+        else if (op==="cancel") await loom.cancel();
+        else await loom.controlBackground(op==="stop" ? "stop" : "pause");
+        await first;
+        assert.ok(aborted);
+        release.done();
+        await returned.ready;
+        assert.deepEqual(stages,["S1"]);
+        if (op==="withdraw" || op==="source pause") {
+          const cut = op==="withdraw" ? { captures:false } : { paused:[source] };
+          await loom.configure({...selection,...cut},(await loom.overview()).options.revision);
+          await loom.configure(selection,(await loom.overview()).options.revision);
+        }
+        if (op!=="quit") await loom.close();
+        loom = desktop();
+        const paused = await loom.overview();
+        assert.equal(paused.progress?.status,"cancelled");
+        assert.equal(paused.documents.length,0);
+        if (op!=="quit") await tick();
+        assert.deepEqual(reads,[source]);
+        assert.equal(loom.background.waiting,shouldResume ? 1 : 0);
+        if (op==="pause" || op==="source pause") {
+          assert.ok(loom.background.pausedUntil);
+          await loom.controlBackground("resume");
+        }
+        await tick();
+        if (shouldResume) loom.captureSaved("work",id);
+        await tick();
+        const after = await loom.overview();
+        assert.equal(loom.background.waiting,0);
+        assert.deepEqual(reads,shouldResume ? [source,source] : [source]);
+        assert.deepEqual(stages,shouldResume ? ["S1","S1","S2","S3"] : ["S1"]);
+        assert.equal(after.documents.length,shouldResume ? 1 : 0);
+        if (shouldResume) {
+          assert.equal(after.progress?.status,"completed");
+          assert.equal(after.progress.trigger,"capture");
+          assert.equal(after.documents[0].revision,1);
+        }
+      } finally {
+        release.done();
+        await loom.close();
+      }
+    });
+  }
+
   await t.test("a final focus refresh during quit gets no old state, no new notifications and cannot reopen storage", async t => {
     const { rt, selection } = await runtime(t);
     const loom = new DesktopLoom(rt);
     await assert.rejects(loom.overview(), /未启动/); // A startup fault must never look like an empty store.
+    await assert.rejects(loom.deliveryList(), /未启动/);
+    const preview = () => loom.checkPreview("doc", 1, "proposal");
+    await assert.rejects(preview(), /未启动/);
     const { client } = await makeClient(t, bundle, async () => {});
     Object.assign(loom, { connection:client });
     const events:string[] = [];
@@ -104,7 +231,16 @@ test("T7 actual desktop storage worker, isolated bundles and services", { timeou
       } } });
       loom.cachedActions = [{ origin:"ai" } as typeof loom.cachedActions[number]];
       const pending = loom.overview();
+      const receipts = loom.deliveryList();
+      const verifying = preview();
       const stop = loom.close();
+      const results = await Promise.all([verifying, stop.then(preview)]);
+      for (const result of results) {
+        assert.equal(result.valid, false);
+        assert.match(result.message, /关闭/);
+      }
+      assert.deepEqual(await receipts,[]);
+      assert.deepEqual(await stop.then(()=>loom.deliveryList()),[]);
       const [during, after] = await Promise.all([pending, stop.then(() => loom.overview())]);
       for (const view of [during,after]) {
         assert.equal(view.options.enabled, false);
@@ -194,6 +330,118 @@ test("T7 actual desktop storage worker, isolated bundles and services", { timeou
       assert.deepEqual(reads,[initial.id,initial.id,initial.id]);
     } finally { await loom.close(); }
   });
+  await t.test("saving a mailbox outside the selected scope cannot revoke other signed work",async t=>{
+    const {rt,selection} = await runtime(t,143);
+    const loom = new DesktopLoom(rt);
+    const client = new CoreWorkerClient(isolatedRoot(t),async()=>assert.fail("unexpected read"),()=>{},message=>assert.fail(message),bundle);
+    Object.assign(loom,{connection:client});
+    try {
+      await loom.configure(selection,0);
+      let invalidations=0;
+      Object.assign(loom,{async settingsChanged(){ invalidations++; }});
+      await loom.mailAccountChanged("never-enrolled");
+      assert.equal(invalidations,0);
+      await loom.mailAccountChanged(selection.mailIds[0]);
+      assert.equal(invalidations,1);
+    } finally {await loom.close();}
+  });
+
+  await t.test("exact lookback crosses two independent desktop workers and the host checks the real historical file",async t=>{
+    const {rt,selection}=await runtime(t);
+    const stamp = Date.now()-65*86400000;
+    const previous = join(root,"PriorWorker.cjs");
+    await build({
+      entryPoints:[fileURLToPath(new URL("../apps/desktop/src/CoreWorker.ts",import.meta.url))],
+      bundle:true,platform:"node",target:"node24",format:"cjs",outfile:previous,
+      banner:{js:"Date.now=()=>"+stamp+";"},
+    });
+    const project = rt.db.listProjects()[0];
+    const oldFile = join(project.path,"project.md");
+    const old = samples.approved.replace("四季度","三季度")+"仅限内部。";
+    const oldDate = new Date(stamp-120000);
+    await writeFile(oldFile,old);
+    await utimes(oldFile,oldDate,oldDate);
+    const store = isolatedRoot(t);
+    const targets:string[] = [];
+    const calls:string[] = [];
+    const enter = (url:URL)=>{
+      const loom = new DesktopLoom(rt);
+      const client = new CoreWorkerClient(store,async(job,signal)=>{
+        const q=job.query;
+        if (q.kind==="infer") {
+          calls.push(q.request.input);
+          net.fetch=async()=>completion(JSON.stringify(replay(q.request)));
+        }
+        if (q.kind==="lookback") targets.push(q.target.object);
+        const session = Reflect.get(loom,"current") as InstanceType<typeof ReadSession>;
+        return session.handle(job,signal);
+      },()=>{},message=>assert.fail(message),url);
+      Object.assign(loom,{connection:client});
+      return loom;
+    };
+    const first = enter(pathToFileURL(previous));
+    try {
+      await first.configure(selection,0);
+      const run=await first.run();
+      assert.equal(run.status,"completed",run.issues.join());
+      assert.equal((await first.overview()).documents[0].evidence[0].type,"decision");
+    } finally {await first.close();}
+    assert.deepEqual(targets,[]);
+    calls.length=0;
+    const name = join(project.path,"当期.md");
+    await writeFile(name,"运营组 2026年四季度 人才盘点。陈澈，请核对上次批准的口径，本批尚未决定。");
+    const today = new Date(Date.now()-30000);
+    await utimes(name,today,today);
+    const current = enter(bundle);
+    try {
+      const run=await current.run();
+      assert.equal(run.status,"completed",run.issues.join());
+      const view=await current.overview();
+      const doc=view.documents.find(d=>d.status==="current")!;
+      assert.deepEqual(targets,["project.md"]);
+      assert.equal(doc.lookback?.quote,old);
+      assert.ok(doc.risk && doc.lookback.risk);
+      assert.equal(doc.evidence.length,1);
+      assert.equal(view.coverage[0].received,1);
+      assert.ok(calls.length>0 && calls.every(p=>!p.includes("15人")));
+      assert.equal(view.actions.length,0);
+      assert.equal((await current.run()).calls.length,0);
+      assert.deepEqual(targets,["project.md"]);
+    } finally {await current.close();}
+  });
+
+  await t.test("a single-matter review completes in the desktop worker without asking the host to retrieve anything",async t=>{
+    let initial=true;
+    const requests:string[]=[];
+    const {client,events,revision}=await makeClient(t,bundle,async ({query})=>{
+      if(!initial) requests.push(query.kind);
+      if(query.kind==="pull") return data(query);
+      if(query.kind==="infer") return {reported:fixtureModel,text:JSON.stringify(replay(query.request))};
+    });
+    try {
+      const run=await client.call("begin","first",fixtureModel,revision);
+      assert.equal(run.status,"completed",run.issues.join());
+      const {documents:[d],coverage}=await client.call("view");
+      await client.call("remember",{id:d.id,requestId:"this-matter",revision:d.revision,kind:"correction",
+        text:"此处确认的是项目负责人。"});
+      const recheck=(await client.call("view")).documents[0].recheck;
+      assert.ok(recheck);
+      initial=false;
+      events.length=0;
+      const done=await client.call("begin","local",fixtureModel,revision,{trigger:"retry",focus:[],recheck});
+      assert.equal(done.status,"completed",done.issues.join());
+      assert.ok(requests.includes("infer"));
+      assert.ok(requests.every(q=>q==="check"||q==="infer"));
+      assert.ok(events.every(p=>!["S0","S1"].includes(p.stage)));
+      assert.equal(events.at(-1)?.status,"completed");
+      const view=await client.call("view");
+      assert.equal(view.documents[0].status,"current");
+      assert.equal(view.documents[0].recheck,undefined);
+      assert.deepEqual(view.progress,run);
+      assert.deepEqual(view.coverage,coverage);
+    } finally {await client.close();}
+  });
+
   await t.test("one writer, current time reads, first-page hints only, snapshots and reopening without inference", async t => {
     const pulls: Pull[] = [];
     const released: string[] = [];
@@ -429,7 +677,7 @@ test("T7 principal, binding, model, key rotation, budget and stop are enforced a
   };
   const perform = (query: HostQuery, token: string = session.token) =>
     session.handle({ type: "request", token, query, id: 1 }, signal());
-  const infer: HostQuery = { kind: "infer", request };
+  const infer: HostQuery = { kind: "infer", request: { ...request, source: selected.auth.bindings[0].source } };
   try {
     await assert.rejects(perform(infer, "other"), /授权/);
     const read: Pull = { kind: "pull", binding: selected.auth.bindings[0], until: new Date().toISOString(), cursor: "" };
@@ -452,6 +700,8 @@ test("T7 principal, binding, model, key rotation, budget and stop are enforced a
     session = new ReadSession(rt, selected);
     await assert.rejects(perform({ kind: "infer", request: { ...request, input: "changed" } }), /请求/);
     await assert.rejects(perform({ kind: "dispatch", request } as unknown as HostQuery), /请求/);
+    await assert.rejects(perform({ kind: "infer", request }), /来源/);
+    await assert.rejects(perform({ kind: "infer", request: { ...request, source: "other" } }), /来源/);
     settings.cost = 6;
     await assert.rejects(perform(infer), /预算/);
     assert.equal(sent, 0);

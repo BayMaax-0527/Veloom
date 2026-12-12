@@ -4,6 +4,7 @@ import { GLOBAL_LOOM_ID, type LoomActionItem, type LoomDomainScope } from "../..
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import { check, iso, key, requireItem } from "./Contracts.js";
 import type { Journal } from "./Journal.js";
+import { windowState } from "./WindowAging.js";
 import { type Personal, personalSchema } from "./Snapshot.js";
 
 const id = z.string().min(1).max(256);
@@ -46,9 +47,9 @@ function personalView(item: Personal) {
 function suggestion(doc: CoreDocument, p: CoreProposal) {
   const view = base(p.id, p.title, doc.domain, doc.createdAt);
   view.origin = "ai";
-  view.actionKind = p.kind === "patch" ? "draft" : p.kind;
+  view.actionKind = p.kind === "patch" || p.kind === "document" ? "draft" : p.kind;
   view.threadKey = doc.id;
-  view.reasoningView = { ...view.reasoningView, origin: doc.title, considerations: p.why, risks: p.risk ? [p.risk] : [] };
+  view.reasoningView = { ...view.reasoningView, origin: doc.title, considerations: p.why, risks: [...new Set([p.risk, doc.risk].filter((v): v is string => !!v))] };
   view.evidenceVersionIds = doc.evidence.filter(e => p.refs.includes(e.id)).map(e => e.version);
   view.draftText = p.body || null;
   view.fingerprint = key(doc.id, doc.revision, p.id);
@@ -59,7 +60,8 @@ export function listTasks(journal: Journal, documents: CoreDocument[]): LoomActi
   const manual = journal.db.items<Personal>("SELECT data FROM personal ORDER BY rowid DESC")
     .filter(r => r.status !== "deleted").map(personalView);
   const weights = { critical: 0, high: 1, normal: 2 };
-  const suggestions = documents.filter(d => d.status === "current").flatMap(d =>
+  const now = journal.now();
+  const suggestions = documents.filter(d => d.status === "current" && windowState(d,now) === "current").flatMap(d =>
     d.proposals.filter(p => p.state !== "changed").map(p => ({ d, p })))
     .sort((a,b) => weights[a.p.priority] - weights[b.p.priority]).map(({d,p}) => suggestion(d, p));
   return [...suggestions, ...manual];

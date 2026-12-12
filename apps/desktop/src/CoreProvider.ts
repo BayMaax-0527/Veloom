@@ -1,21 +1,71 @@
 import { randomUUID } from "node:crypto";
-import { hash } from "../../../packages/context-loom/src/core/Contracts.js";
+import { coreApiTarget } from "./CoreEngineEndpoint.js";
+import { check, hash, type Request } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { ApiProviderProfile, AppPreferences } from "../../../packages/shared/src/CoreTypes.js";
 
 type Preferences = Pick<AppPreferences, "defaultProviderId" | "defaultModelId" | "defaultThoughtLevel" |
-  "loomBackgroundProviderId" | "loomBackgroundModelId">;
+  "loomBackgroundProviderId" | "loomBackgroundModelId"> & {
+    loomBackgroundThoughtLevel?: string | null;
+    loomLightProviderId?: string | null;
+    loomLightModelId?: string | null;
+    loomLightThoughtLevel?: string | null;
+  };
 
-/** Resolve only the selected instance. A model list is a picker, not a whitelist. */
-export function coreProvider(prefs: Preferences, profiles: readonly ApiProviderProfile[]) {
-  const provider = prefs.loomBackgroundProviderId || prefs.defaultProviderId;
-  const profile = profiles.find(p => p.enabled && "api:" + p.id === provider);
-  // Match the gateway's default for older profiles that have a list but no explicit default.
+/** Host only. The worker receives the selected model IDs and the engine identity, never a route. */
+export interface CoreRoute {
+  provider: string;
+  profile?: ApiProviderProfile;
+  model: string;
+  thoughtLevel: string | null;
+  engine: string;
+  unavailable?: string;
+}
+type CorePlan = Omit<CoreRoute, "provider"> & { provider: string | null; primaryEngine?: string; light?: CoreRoute };
+
+function unavailable(provider: string, profile: ApiProviderProfile | undefined, model: string) {
+  if (!provider) return "请在设置中选择脉络引擎和模型";
+  // Neither the agent's read-only mode nor an empty MCP list proves that native tools are disabled.
+  if (provider === "codex") return "Codex 后台推理受限，无法核实实际响应型号和工具关闭状态。已保留选择，未自动切换模型。";
+  if (provider === "antigravity") return "Agy 后台推理受限，无法确认已禁用全部工具。已保留选择，未自动切换模型。";
+  if (!profile) return "所选模型接口不可用，请在设置中核对启用状态和实例，未自动切换模型。";
+  try { coreApiTarget(profile, model); }
+  catch (error) { return error instanceof Error ? error.message : "请核对模型接口配置"; }
+}
+
+/** A model list is a picker, not a whitelist. Effort follows the default only for that exact instance and model. */
+function route(prefs: Preferences, profiles: readonly ApiProviderProfile[], provider: string,
+  modelId?: string | null, effort?: string | null): CoreRoute {
+  const candidates = profiles.filter(p => "api:" + p.id === provider);
+  // Snapshot the selected credentials. An in-place edit must not also rewrite the previous grant.
+  const item = candidates.length === 1 && candidates[0].enabled ? candidates[0] : undefined;
+  const profile = item && { ...item, headers: item.headers && { ...item.headers } };
   const fallback = profile?.defaultModel || profile?.models[0] || "";
-  const model = (prefs.loomBackgroundProviderId ? prefs.loomBackgroundModelId : prefs.defaultModelId) || fallback;
-  const thoughtLevel = provider && model && provider === prefs.defaultProviderId && model === (prefs.defaultModelId || fallback)
-    ? prefs.defaultThoughtLevel : null;
-  const engine = hash(provider ?? "", model, thoughtLevel, profile?.enabled, profile?.baseUrl, profile?.protocol);
-  return { provider, profile, model, thoughtLevel, engine };
+  const model = modelId || fallback;
+  const matches = provider && model && provider === prefs.defaultProviderId && model === (prefs.defaultModelId || fallback);
+  const thoughtLevel = effort || (matches ? prefs.defaultThoughtLevel : null);
+  const engine = hash(provider, model, thoughtLevel, profile?.enabled, profile?.baseUrl, profile?.protocol);
+  return { provider, profile, model, thoughtLevel, engine, unavailable: unavailable(provider, profile, model) };
+}
+
+export function coreProvider(prefs: Preferences, profiles: readonly ApiProviderProfile[]): CorePlan {
+  const provider = prefs.loomBackgroundProviderId || prefs.defaultProviderId;
+  const primary = route(prefs, profiles, provider ?? "",
+    prefs.loomBackgroundProviderId ? prefs.loomBackgroundModelId : prefs.defaultModelId, prefs.loomBackgroundThoughtLevel);
+  if (!prefs.loomLightProviderId) return { ...primary, provider };
+  const light = route(prefs, profiles, prefs.loomLightProviderId, prefs.loomLightModelId, prefs.loomLightThoughtLevel);
+  const unavailable = primary.unavailable ?? (light.unavailable && "初筛模型不可用。" + light.unavailable);
+  return { ...primary, provider, light, primaryEngine: primary.engine, engine: hash(primary.engine, light.engine), unavailable };
+}
+
+export function coreRoute(plan: CorePlan, stage: Request["stage"]): CoreRoute {
+  const { light, provider, primaryEngine, ...primary } = plan;
+  check(provider && !plan.unavailable, plan.unavailable ?? "所选模型不可用");
+  check(["S1", "S2", "S3", "S4"].includes(stage), "未知推理阶段");
+  return stage === "S1" && light ? light : { ...primary, provider, engine: primaryEngine ?? primary.engine };
+}
+
+export function sameCorePlanCredentials(a: CorePlan, b: CorePlan) {
+  return sameCoreCredentials(a.profile, b.profile) && sameCoreCredentials(a.light?.profile, b.light?.profile);
 }
 
 // Credentials are compared in the host only. They must never be part of the stored engine key.

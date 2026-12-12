@@ -5,7 +5,7 @@ import type { PromptAttachment } from "../../../shared/src/Types.js";
 import { addReference, syncMatterReferences, type QuickSourceItem } from "./AppTypes.js";
 import type { UseChatActionsParams } from "./UseChatActions.js";
 
-type Selection = { id: string; index: number; grant: symbol };
+type Selection = { id: string; index: number; grant: symbol; brief?: PromptAttachment["brief"] };
 type MatterSelection = { items: Selection[]; suggestion?: string };
 type Draft<T> = { ordinary: T[]; selections: Map<string, MatterSelection> };
 export type SetChatAttachments = (change: SetStateAction<PromptAttachment[]>, suggestion?: string) => void;
@@ -30,16 +30,20 @@ export type MatterAccess = {
   revision?: number;
   instances?: CoreState["options"]["chatInstances"];
   grants: ReadonlyMap<string, symbol>;
+  signals: ReadonlyMap<string,string>;
   allows(items: readonly PromptAttachment[]): boolean;
 };
 
 /** An ID can disappear and return while a send is pending. Preserve its token only while
  * continuously authorized. The token and revision are independent of titles and document text. */
-function useMatterAccess(documents: readonly CoreDocument[], revision?: number, instances?: MatterAccess["instances"]): MatterAccess {
+const pinKey = (pin:NonNullable<PromptAttachment["brief"]>) => [pin.scope,pin.signal,pin.revision].join("/");
+function useMatterAccess(documents: readonly CoreDocument[], revision?: number, instances?: MatterAccess["instances"],
+  brief?:CoreState["brief"]): MatterAccess {
   const latest = useRef<MatterAccess | undefined>(undefined);
   const access = useMemo(() => {
     const before = latest.current;
     const grants = new Map<string, symbol>();
+    const signals = new Map(brief?.items.map(i=>["loom2:"+i.matter,[brief.scope,i.id,i.revision].join("/")]));
     for (const doc of documents) {
       if (doc.status !== "current") continue;
       const id = "loom2:" + doc.id;
@@ -47,23 +51,33 @@ function useMatterAccess(documents: readonly CoreDocument[], revision?: number, 
       grants.set(id, valid ?? Symbol());
     }
     return {
-      revision, grants, instances,
+      revision, grants, instances, signals,
       allows: (items: readonly PromptAttachment[]) => items.every(item => item.kind !== "loom_note" ||
-        (grants.has(item.id) && grants.get(item.id) === latest.current?.grants.get(item.id))),
+        (grants.has(item.id) && grants.get(item.id) === latest.current?.grants.get(item.id) &&
+          (!item.brief || signals.get(item.id) === pinKey(item.brief) &&
+            latest.current?.signals.get(item.id) === pinKey(item.brief)))),
     };
-  }, [documents, revision, instances]);
+  }, [documents, revision, instances, brief]);
   useLayoutEffect(() => { latest.current = access; }, [access]);
   return access;
+}
+
+function authorizedSelection(items: Selection[],access:MatterAccess) {
+  const active = (item:Selection) => access.grants.get(item.id) === item.grant &&
+    (!item.brief || access.signals.get(item.id) === pinKey(item.brief));
+  // Numbers refer to a single frozen list. A revoked item must not silently shift the remaining instruction.
+  const invalid = items.some(item=>item.brief && !active(item));
+  return items.filter(item=>active(item) && (!invalid || !item.brief));
 }
 
 function materialize<T>(draft: Draft<T>, scope: string, documents: readonly CoreDocument[], projection: Projection<T>, access: MatterAccess) {
   const selected = draft.selections.get(scope)?.items;
   if (!selected?.length) return draft.ordinary;
   const items = [...draft.ordinary];
-  for (const { id, index, grant } of selected) {
-    if (access.grants.get(id) !== grant) continue;
+  for (const { id, index, brief } of authorizedSelection(selected,access)) {
     const [reference] = syncMatterReferences([{ kind: "loom_note", id, name: "" }], documents);
-    if (reference) items.splice(index, 0, projection.display(reference));
+    if (reference) items.splice(index, 0, projection.display(brief ?
+      {...reference, brief, name:"第" + brief.position + "项 · " + reference.name} : reference));
   }
   return items;
 }
@@ -81,10 +95,11 @@ function useScopedDraft<T>(scope: string, documents: readonly CoreDocument[], pr
     setDraft(prev => {
       let selections = prev.selections;
       for (const [owner, selection] of prev.selections) {
-        const valid = selection.items.filter(item => access.grants.get(item.id) === item.grant);
+        const valid = authorizedSelection(selection.items,access);
         if (valid.length === selection.items.length) continue;
         if (selections === prev.selections) selections = new Map(selections);
-        if (valid.length) selections.set(owner, { ...selection, items: valid });
+        if (valid.length) selections.set(owner, { items: valid,
+          suggestion:selection.items.some(i=>i.brief) ? undefined : selection.suggestion });
         else selections.delete(owner);
       }
       return selections === prev.selections ? prev : { ...prev, selections };
@@ -107,7 +122,7 @@ function useScopedDraft<T>(scope: string, documents: readonly CoreDocument[], pr
         const grant = ref && access.grants.get(ref.id);
         if (ref?.kind === "loom_note" && grant && !ids.has(ref.id) && access.allows([ref])) {
           ids.add(ref.id);
-          selected.push({ id: ref.id, index: ordinary.length + selected.length, grant });
+          selected.push({ id: ref.id, index: ordinary.length + selected.length, grant,brief:ref.brief });
         }
       });
       const selections = new Map(prev.selections);
@@ -115,7 +130,8 @@ function useScopedDraft<T>(scope: string, documents: readonly CoreDocument[], pr
       if (selected.length) {
         // Extending a selection must not refill a suggestion that the user already cleared.
         const prior = prev.selections.get(scope);
-        const retained = prior?.items.some(item => ids.has(item.id));
+        const retained = prior?.items.some(item => ids.has(item.id)) &&
+          (!prior.items.some(item=>item.brief) || selected.some(item=>item.brief));
         selections.set(scope, { items: selected, suggestion: retained ? prior?.suggestion : suggestion });
       }
       // Match the existing text draft limit. Never persist selections in localStorage.
@@ -143,11 +159,11 @@ export function useMatterDrafts(projectId: string | null, sessionId: string | nu
   const revision = snapshot?.options.enabled && Number.isSafeInteger(snapshot.options.revision) && snapshot.options.revision >= 0
     ? snapshot.options.revision : undefined;
   const documents = revision === undefined ? empty : snapshot!.documents;
-  const access = useMatterAccess(documents, revision, snapshot?.options.chatInstances);
+  const access = useMatterAccess(documents, revision, snapshot?.options.chatInstances, snapshot?.brief);
   const [attachments, setAttachments, suggestion, dismiss] = useScopedDraft(scope, documents, attachment, access);
-  const [quickAttachments, setQuickAttachments] = useScopedDraft(scope, documents, attachment, access);
+  const [quickAttachments, setQuickAttachments, quickSuggestion, dismissQuick] = useScopedDraft(scope, documents, attachment, access);
   const [quickSources, setQuickSources] = useScopedDraft(scope, documents, quickSource, access);
-  return { access, attachments, setAttachments, suggestion, dismiss, quickAttachments, setQuickAttachments, quickSources, setQuickSources };
+  return { access, attachments, setAttachments, suggestion, dismiss, quickAttachments, setQuickAttachments, quickSuggestion, dismissQuick, quickSources, setQuickSources };
 }
 
 type RejectedDraft = {

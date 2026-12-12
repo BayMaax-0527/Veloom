@@ -228,8 +228,8 @@ const api: VeloomApi = {
   },
   sessions: {
     list: (projectId: string, query?: string) => ipcRenderer.invoke("veloom:sessions:list", projectId, query),
-    create: (projectId: string, providerId: ProviderId, title?: string) =>
-      ipcRenderer.invoke("veloom:sessions:create", projectId, providerId, title),
+    create: (projectId: string, providerId: ProviderId, title?: string, mode?: "fresh") =>
+      ipcRenderer.invoke("veloom:sessions:create", projectId, providerId, title, mode),
     delete: (sessionId: string) => ipcRenderer.invoke("veloom:sessions:delete", sessionId),
     rename: (sessionId: string, title: string) => ipcRenderer.invoke("veloom:sessions:rename", sessionId, title),
     setPinned: (sessionId: string, pinned: boolean) =>
@@ -366,6 +366,19 @@ const api: VeloomApi = {
       overview: () => ipcRenderer.invoke("veloom:core:overview"),
       configure: (selection, revision) => ipcRenderer.invoke("veloom:core:configure", selection, revision),
       run: () => ipcRenderer.invoke("veloom:core:run"),
+      retry: sources => ipcRenderer.invoke("veloom:core:retry", sources),
+      recheck: item => ipcRenderer.invoke("veloom:core:recheck", item),
+      inspectConnector: instance => ipcRenderer.invoke("veloom:core:inspectConnector", instance),
+      clearSource: (source,revision) => ipcRenderer.invoke("veloom:core:clearSource",source,revision),
+      exportDocuments: input => ipcRenderer.invoke("veloom:core:exportDocuments", input),
+      arrange: input => ipcRenderer.invoke("veloom:core:arrange", input),
+      remember: input => ipcRenderer.invoke("veloom:core:remember", input),
+      deliveryBatch: input => ipcRenderer.invoke("veloom:core:deliveryBatch",input),
+      deliveryIssue: input => ipcRenderer.invoke("veloom:core:deliveryIssue", input),
+      deliveryList: () => ipcRenderer.invoke("veloom:core:deliveryList"),
+      deliveryVerify: ticket => ipcRenderer.invoke("veloom:core:deliveryVerify", ticket),
+      deliveryRevoke: ticket => ipcRenderer.invoke("veloom:core:deliveryRevoke", ticket),
+      deliveryReview: item => ipcRenderer.invoke("veloom:core:deliveryReview", item),
       cancel: () => ipcRenderer.invoke("veloom:core:cancel"),
       history: id => ipcRenderer.invoke("veloom:core:history", id),
       inspect: (id, ref) => ipcRenderer.invoke("veloom:core:inspect", id, ref),
@@ -411,6 +424,7 @@ const api: VeloomApi = {
         sessionId?: string;
         scheduleTaskId?: string;
         runCycle?: boolean;
+        openBrief?: boolean;
       }) => void
     ) => {
       const wrapped = (
@@ -423,6 +437,7 @@ const api: VeloomApi = {
           sessionId?: string;
           scheduleTaskId?: string;
           runCycle?: boolean;
+        openBrief?: boolean;
         }
       ) => listener(payload);
       ipcRenderer.on("veloom:tray:navigate", wrapped);

@@ -1,3 +1,4 @@
+import { mirrorSources } from "./ModelScope.js";
 import { z } from "zod";
 import type { CoreSelection, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
 import { type Block, check, date, type Grant, hash, key, originalKey, type Request, type StoredOriginal, unique } from "./Contracts.js";
@@ -69,6 +70,17 @@ function validateBlock(block: Block, value: z.infer<typeof itemSchema>, digest: 
   return { status: value.status, reason: value.reason, claims, hash: digest };
 }
 
+/** Re-evaluate offsets and the extraction contract for a saved block. The original
+ * batch hash is an opaque input fingerprint, never permission to reuse edited text. */
+export function verifiedBlock(block: Block, result: BlockResult) {
+  try {
+    if (!/^[a-f0-9]{64}$/.test(result.hash)) return false;
+    const item = itemSchema.parse({ block:1, status:result.status, reason:result.reason,
+      claims:result.claims.map(({ start, end, ...claim })=>claim) });
+    return hash(validateBlock(block,item,result.hash))===hash(result);
+  } catch { return false; }
+}
+
 /** A partial answer may commit valid blocks. Missing or invalid blocks remain unprocessed. */
 export function acceptBlocks(journal: Journal, grant: Grant, blocks: Block[], value: unknown, digest: string) {
   const { results } = responseSchema.parse(value);
@@ -95,48 +107,14 @@ export function acceptBlocks(journal: Journal, grant: Grant, blocks: Block[], va
       check(update.changes === 1, "材料块已处理或原件不匹配");
       // Give credit only to separately verified, byte-identical locations of this one host identity.
       db.run('UPDATE blocks SET result=? WHERE offset=? AND result IS NULL AND parent IN ' +
-        '(SELECT id FROM originals WHERE identity=? AND active=1 AND seen=?)',
-        JSON.stringify(result), block.offset, originalKey(original), grant.generation);
+        '(SELECT id FROM originals WHERE identity=? AND active=1 AND seen=? AND source IN (SELECT value FROM json_each(?)))',
+        JSON.stringify(result), block.offset, originalKey(original), grant.generation, JSON.stringify(mirrorSources(db.auth,original.source)));
     }
   });
   return { pending: blocks.filter(b => !accepted.has(b)), error: unique(errors).join("。") };
 }
 
-export function batches(db: CoreDatabase, at: string, maxGroups = 21): Block[][] {
-  // Sort small identifiers, never repeat a full original in each row of a potentially large join.
-  // Give each source a turn before starting a second group of eight from a large document.
-  // Rank only identifiers so a flood of long messages cannot exclude the receipt or project sources.
-  const rows = db.sql.prepare(`WITH ranked AS (
-    SELECT b.id,b.offset,b.parent,b.attempted,o.source,o.occurred>? AS recent,
-      (row_number() OVER (PARTITION BY o.source ORDER BY b.attempted, o.occurred DESC, o.object, b.offset)-1) AS position
-    FROM blocks b JOIN originals o ON b.parent=o.id
-    WHERE b.result IS NULL AND o.active=1 AND o.seen=? AND o.occurred<=?
-      AND NOT EXISTS (SELECT 1 FROM originals twin JOIN blocks other ON other.parent=twin.id
-        WHERE twin.active=1 AND twin.seen=o.seen AND twin.identity=o.identity AND twin.rowid<o.rowid
-        AND other.offset=b.offset AND other.result IS NULL)
-  ) SELECT id,offset,parent FROM ranked ORDER BY attempted, position / 8, recent DESC, source, position LIMIT ?`).all(
-    date(at) - 7 * dayMs, db.meta<number>("generation"), date(at), maxGroups * 8);
-  const all: Block[][] = [];
-  const originals = new Map<string, StoredOriginal>();
-  let count = 0;
-  for (const r of rows) {
-    const id = String(r.parent);
-    const o = originals.get(id) ?? db.get<StoredOriginal>("SELECT data FROM originals WHERE id=?", id);
-    if (!o || date(o.collected) > date(at)) continue;
-    originals.set(id, o);
-    const offset = Number(r.offset);
-    const content = o.text.slice(offset, offset + blockSize);
-    const current = all.at(-1);
-    if (!current || current[0].evidence.source !== o.source || current.length >= 8 || count + content.length > 5600) {
-      if (all.length >= maxGroups) break;
-      count = 0;
-      all.push([]);
-    }
-    all.at(-1)!.push({ id: String(r.id), evidence: o, content, offset });
-    count += content.length;
-  }
-  return all;
-}
+export { batches } from "./ExtractionOrder.js";
 
 export interface Observation {
   view: EvidenceView;
@@ -152,12 +130,20 @@ export interface Matter {
   facts: Observation[];
 }
 const normalize = (s: string) => s.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
-export function matters(db: CoreDatabase, at: string): Matter[] {
+export function matters(db: CoreDatabase, at: string, focus?: string[], only?:string): Matter[] {
   const list = new Map<string, Matter>();
   const representations = new Map<string, Observation[]>();
-  const rows = db.sql.prepare(`SELECT id,identity,data FROM originals o WHERE o.active=1 AND o.seen=? AND o.occurred<=?
+  // A targeted check may consult existing, sealed evidence from unchanged sources. It cannot
+  // advance their cursors, sign an empty page, or pull unseen blocks into a new model run.
+  const retained = focus ? db.auth.bindings.filter(b => !focus.includes(b.source) &&
+    !db.auth.selection.paused?.includes(b.source) && !b.localOnly).map(b => b.source) : [];
+  const rows = db.sql.prepare(`SELECT id,identity,data FROM originals o WHERE o.active=1 AND
+    (o.seen=? OR (o.source IN (SELECT value FROM json_each(?)) AND o.occurred>=? AND
+      EXISTS (SELECT 1 FROM coverage c WHERE c.id=o.source AND json_extract(c.data,'$.status')='complete')))
+    AND o.occurred<=?
+    AND (? IS NULL OR o.id IN (SELECT origin FROM dependencies WHERE matter=?))
     AND NOT EXISTS(SELECT 1 FROM blocks todo WHERE todo.parent=o.id AND todo.result IS NULL)
-    ORDER BY o.rowid`).iterate(db.meta<number>("generation"), date(at));
+    ORDER BY o.rowid`).iterate(db.meta<number>("generation"), JSON.stringify(retained), date(at)-30*dayMs, date(at),only ?? null,only ?? null);
   const results = db.sql.prepare("SELECT result FROM blocks WHERE parent=? ORDER BY offset");
   for (const row of rows) {
     const original: StoredOriginal = JSON.parse(String(row.data));
@@ -179,6 +165,7 @@ export function matters(db: CoreDatabase, at: string): Matter[] {
       const boundary = group && period ? "" : original.category === "mail" || original.category === "sent" ?
         key(original.account, original.mail?.replyTo || original.mail?.message || original.origin) : original.origin;
       const id = key(original.domain, normalize(group), normalize(period), normalize(topic), boundary);
+      if (only && id!==only) continue;
       if (!list.has(id)) list.set(id, { id, topic, period, group, facts: [] });
       const m = list.get(id)!;
       const ref = key(identity, claim.start, claim.end, claim.subject, claim.value, claim.attribute);
@@ -204,7 +191,7 @@ export function matters(db: CoreDatabase, at: string): Matter[] {
 export function responsible(f: Observation, me: CoreSelection) {
   if (!me.name || f.claim.kind !== "request") return false;
   const { original: o, claim: c } = f;
-  if (o.category === "sent") return false;
+  if (o.category === "sent" || o.category === "chat" || o.calendar?.cancelled || o.calendar?.tentative) return false;
   if (o.category === "mail" && !o.mail?.direct) return false;
   return c.subject === me.name || (!!o.mail?.direct && (c.subject === "你" || c.subject === "您"));
 }

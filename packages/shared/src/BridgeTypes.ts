@@ -213,7 +213,7 @@ export interface VeloomApi {
   };
   sessions: {
     list: (projectId: string, query?: string) => Promise<SessionRecord[]>;
-    create: (projectId: string, providerId: ProviderId, title?: string) => Promise<SessionRecord>;
+    create: (projectId: string, providerId: ProviderId, title?: string, mode?: "fresh") => Promise<SessionRecord>;
     delete: (sessionId: string) => Promise<{ ok: boolean }>;
     rename: (sessionId: string, title: string) => Promise<SessionRecord>;
     setPinned: (sessionId: string, pinned: boolean) => Promise<SessionRecord>;
@@ -438,6 +438,7 @@ export interface VeloomApi {
         sessionId?: string;
         scheduleTaskId?: string;
         runCycle?: boolean;
+        openBrief?: boolean;
       }) => void
     ) => () => void;
   };

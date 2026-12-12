@@ -1,0 +1,343 @@
+import type { ConnectorChangeSet } from "../../../packages/shared/src/ConnectorReadTypes.js";
+import { hash, key, type Binding, type Original, type ReadIndex, type ReadPage } from "../../../packages/context-loom/src/core/Contracts.js";
+import { dayMs, windowStart } from "../../../packages/context-loom/src/core/Journal.js";
+import { eventDigest } from "../../../packages/context-loom/src/core/ReadPlan.js";
+import { ConnectorIssue, ensure, record, type Capability, type Query, type RecordPaths, type Session } from "./CoreConnectorSession.js";
+
+export function pathValue(data: unknown, path: string) {
+  for (const key of path.split(".")) {
+    if (!record(data) || !Object.hasOwn(data, key) || /^(?:__proto__|prototype|constructor)$/.test(key)) return undefined;
+    data = data[key];
+  }
+  return data;
+}
+export function field(data: unknown, names: string) {
+  for (const path of names.split("|")) {
+    const value = pathValue(data, path.trim());
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (Number.isSafeInteger(value)) return String(value);
+  }
+  return "";
+}
+function success(raw: unknown) {
+  if (!record(raw)) return;
+  const empty = (v: unknown) => v == null || v === false || v === "" || (Array.isArray(v) && v.length === 0);
+  ensure((raw.success == null || raw.success === true) && (raw.ok == null || raw.ok === true) &&
+    empty(raw.error) && empty(raw.isError) && empty(raw.failed) && empty(raw.errors) && empty(raw.warnings) &&
+    (raw.outcome == null || raw.outcome === "success") &&
+    (raw.code == null || ["0", "200", "OK", "success"].includes(String(raw.code))),
+    "插件报告读取失败，未确认本页");
+}
+export function payload(raw: unknown) {
+  if (Array.isArray(raw)) return raw;
+  ensure(record(raw), "插件未返回结构化结果");
+  success(raw);
+  ensure(raw.data == null || raw.result == null, "插件同时返回不同的结果载荷");
+  const data = raw.data ?? raw.result ?? raw;
+  if (data !== raw) success(data);
+  return data;
+}
+function accountOf(raw: unknown, account: string) {
+  if (!record(raw)) return;
+  for (const name of ["account", "accountId", "account_id", "profile"]) {
+    if (Object.hasOwn(raw, name)) ensure(field(raw, name) === account, "插件结果与选定账号不符");
+  }
+}
+function completeRecord(raw: unknown) {
+  for (const path of ["truncated", "isTruncated", "is_truncated", "partial", "incomplete", "meta.truncated", "meta.partial",
+    "meta.incomplete", "pagination.truncated", "meta.pagination.truncated"]) {
+    const value = pathValue(raw, path);
+    ensure(value === undefined || value === false, "插件报告内容不完整");
+  }
+}
+
+type Count = { received: number; total?: number };
+function pageResult(raw: unknown, cap: Capability, input: Query, count: Count) {
+  const data = payload(raw);
+  const fallback = "items|results|records|messages|events|tasks";
+  const roots = data === raw ? [raw] : [raw, data];
+  let items: unknown[] | undefined;
+  const cursors = new Set<string>();
+  const flags = new Set<boolean>();
+  for (const root of roots) {
+    accountOf(root, cap.option.grant!.account);
+    completeRecord(root);
+    if (input.metadataOnly && record(root)) ensure(!["body", "content", "text", "snippet", "snippets", "summary", "description"]
+      .some(name => Object.hasOwn(root, name)), "插件未按约定返回纯变化元数据");
+    if (Array.isArray(root)) {
+      ensure(!items || items === root, "插件返回多个结果列表");
+      items = root;
+    }
+    for (const path of (cap.paths.itemsPath || fallback).split("|")) {
+      const found = pathValue(root, path);
+      if (found == null) continue;
+      ensure(Array.isArray(found) && (!items || items === found), "插件列表缺失或有歧义");
+      items = found;
+    }
+    for (const path of [cap.paths.nextCursorPath, "nextCursor", "next_cursor", "nextToken", "nextPageToken",
+      "next_page_token", "next_token", "meta.pagination.next_token", "pagination.nextCursor", "pagination.next_cursor",
+      "pagination.next_token", "page_token", "next"]) {
+      if (!path) continue;
+      const value = pathValue(root, path);
+      if (value == null || value === "") continue;
+      ensure(typeof value === "string" && value.length <= 1024 && !/[\s\p{Cc}]/u.test(value), "插件分页游标无效");
+      cursors.add(value);
+    }
+    for (const path of ["hasMore", "has_more", "more", "pagination.hasMore", "pagination.has_more",
+      "meta.pagination.has_more", "meta.pagination.hasMore", "complete"]) {
+      const value = pathValue(root, path);
+      if (value === undefined) continue;
+      ensure(typeof value === "boolean", "插件翻页标识无效");
+      flags.add(path === "complete" ? !value : value);
+    }
+    for (const path of ["total", "totalCount", "total_count", "pagination.total", "meta.pagination.total"]) {
+      const n = pathValue(root, path);
+      if (n === undefined) continue;
+      const total = typeof n === "string" && /^\d+$/.test(n) ? Number(n) : n;
+      ensure(typeof total === "number" && Number.isSafeInteger(total) && total >= 0 &&
+        (count.total === undefined || count.total === total), "插件分页总数不一致");
+      count.total = total;
+    }
+  }
+  ensure(items && items.length <= 256, "插件未返回明确的列表或单页条数超限");
+  ensure(cursors.size <= 1 && flags.size <= 1 && !(cursors.size && flags.has(false)), "插件分页状态不一致");
+  const cursor = [...cursors][0] ?? "";
+  ensure(!cursor || (cap.cursor && !cap.numbered), "插件返回了未授权的翻页方式");
+  const more = !!cursor || flags.has(true) || (cap.numbered && !flags.has(false) && items.length > 0);
+  ensure(!more || !!cursor || cap.numbered, "插件仍有下一页，但缺少可用游标");
+  count.received += items.length;
+  ensure(count.total === undefined || (more ? count.received <= count.total : count.received === count.total),
+    "插件返回数量与总数不符，未确认读取完整");
+  return { items, more, cursor, page: input.page + 1 };
+}
+
+function timeOf(raw: string) {
+  let n: number;
+  if (/^\d{10}(?:\d{3})?$/.test(raw)) n = Number(raw) * (raw.length === 10 ? 1000 : 1);
+  else {
+    const iso = raw.match(/^(\d{4}-\d\d-\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:?\d\d)$/i);
+    ensure(iso && new Date(iso[1]).toISOString().slice(0, 10) === iso[1], "原件时间不可核实");
+    n = Date.parse(raw);
+  }
+  ensure(Number.isFinite(n), "原件时间不可核实");
+  return new Date(n).toISOString();
+}
+const idPaths = "id|objectId|recordId|messageId|taskId|taskUuid|eventId";
+const timePaths = "updatedAt|updated_at|modifiedAt|eventAt|createdAt|createTime|sentTime|when|timestamp";
+const revPaths = "version|revision|etag|updatedAt|updated_at|modifiedAt";
+const secretUrl = /https?:\/\/[^\s<>"\]]+(?:[?&](?:x-(?:oss|amz)-[^=]+|signature|access_token|token|api_key|key)=[^\s<>"\]]*)/gi;
+function textOf(raw: unknown, path: string) {
+  for (const p of path.split("|")) {
+    const value = pathValue(raw, p);
+    if (typeof value === "string" && value.trim()) return value;
+  }
+  return "";
+}
+function lineage(item: unknown, paths: RecordPaths, input: Query, account: string, scope?: string) {
+  ensure(record(item), "原件不是对象");
+  accountOf(item, account);
+  completeRecord(item);
+  const id = field(item, paths.idPath || idPaths);
+  ensure(id && id.length <= 320 && !/[\p{Cc}]|^https?:/iu.test(id), "缺少可核实的原件编号");
+  // A task deadline may be months ahead of a change to the task itself.
+  const changed = paths.timePath && /(?:due|finishdate)/i.test(paths.timePath)
+    ? field(item, timePaths + "|todoTask.modifiedAt|todoTask.updatedAt|todoTask.createTime") : "";
+  const when = timeOf(changed || field(item, paths.timePath || timePaths));
+  const thread = field(item, paths.threadPath || "threadId|chatId|conversationId");
+  if (scope) ensure(thread === scope, "无法确认原件在选定的范围内");
+  if (when < input.from || when > input.until) return null;
+  return { id, when, revision: field(item, revPaths), thread };
+}
+
+type ReadOutcome = Original | { object: string; deferred: true } | { object: string; unchanged: string };
+type Listed = NonNullable<ReturnType<typeof lineage>> & {
+  object: string; title: string; actor: string; text: string; token: string; proof: string;
+  hit: boolean; rank: number;
+};
+async function original(row: Listed, cap: Capability, input: Query, binding: Binding,
+  hints: ReadonlyMap<string, ReadIndex[number]>, session: Session): Promise<ReadOutcome> {
+  const { id, when, revision, thread, object, title, actor, token, proof } = row;
+  let text = row.text;
+  let detailVersion = "";
+  let stamp: string | undefined;
+  if (cap.detail) {
+    // Reuse only an explicit immutable revision previously confirmed on both the
+    // list and detail. A timestamp or the fact a title did not change is insufficient.
+    const previous = hints.get(object);
+    if (proof && previous?.stamp?.startsWith(proof + ".")) return { object, unchanged: previous.id };
+    if (!session.available(cap.cost)) return { object, deferred: true };
+    const raw = await cap.detail(id, input);
+    const detail = payload(raw);
+    for (const root of [raw, detail]) {
+      accountOf(root, binding.account);
+      completeRecord(root);
+    }
+    const returnedId = field(detail, cap.paths.idPath || idPaths) || field(detail, idPaths);
+    ensure(returnedId === id, "详情与列表对象不符");
+    const detailTime = field(detail, cap.paths.timePath || timePaths) || field(detail, timePaths);
+    if (detailTime) ensure(timeOf(detailTime) === when, "详情与列表时间不符");
+    detailVersion = field(detail, revPaths);
+    if (revision && detailVersion) ensure(revision === detailVersion, "详情与列表版本不符");
+    text = textOf(detail, cap.paths.detailTextPath || "text|content|body");
+    if (proof && field(detail, "version|revision|etag") === token) {
+      stamp = proof + "." + hash("historical-detail", object, token, when, thread, text.replace(secretUrl,"[签名链接已省略]"));
+    }
+  }
+  ensure(text.trim() && text.length <= 256000 && !text.includes("\0") && title.length <= 512 && actor.length <= 256,
+    "正文缺失、含二进制或超出读取限制");
+  const clean = [title, actor, text].map(value => value.replace(secretUrl, "[签名链接已省略]"));
+  return {
+    object, origin: key(binding.source, id, thread), version: hash(object, when, revision, detailVersion, thread, clean, stamp), stamp,
+    title: clean[0], actor: clean[1], text: clean[2], when, locator: binding.label + " · " + id,
+  } satisfies Original;
+}
+
+export async function* readRows(cap: Capability, binding: Binding, until: string, known: ReadIndex,
+  session: Session, priority?: string[]): AsyncGenerator<ReadPage> {
+  const from = windowStart(until);
+  const recent = Date.parse(until) - 7 * dayMs;
+  const events = new Set(priority);
+  const hints = new Map(known.map(item => [item.object, item]));
+  const objects = new Set<string>(), cursors = new Set<string>(), gaps = new Set<string>();
+  const count: Count = { received: 0 };
+  let cursor = "", fresh = 0;
+  const query: Query = { from, until, page: 1, cursor: "", metadataOnly: false };
+  while (true) {
+    const rows = pageResult(await cap.list(query), cap, query, count);
+    const items: Original[] = [], unchanged: string[] = [], matched: string[] = [];
+    const listed: Listed[] = [];
+    for (const raw of rows.items) {
+      session.check();
+      try {
+        // The queue cannot introduce an ID, thread or version. Only the current, authorized
+        // listing supplies detail arguments. A stale signal simply loses priority.
+        const row = lineage(raw, cap.paths, query, binding.account, cap.scope);
+        if (!row) continue;
+        const object = key(binding.source, row.id);
+        ensure(!objects.has(object), "插件分页中出现重复或冲突对象");
+        objects.add(object);
+        const fresh = Date.parse(row.when) > recent;
+        const hit = fresh && !!row.revision && !!events.size &&
+          events.has(eventDigest(binding.source, object, hash(object, row.revision, row.when)));
+        const title = field(raw, cap.paths.titlePath || "title|subject|name") || binding.label;
+        const actor = field(raw, cap.paths.actorPath || "actor|author|sender|from");
+        const text = textOf(raw, cap.paths.textPath || "text|body|content|description");
+        const token = cap.detail ? field(raw, "version|revision|etag") : "";
+        const proof = token && hash("detail-v1", object, token, row.when, row.thread, title, actor, text);
+        const previous = hints.get(object);
+        const pending = !previous || !!previous.stamp && (!proof || !previous.stamp.startsWith(proof + "."));
+        const rank = hit ? 0 : (fresh ? 1 : 3) + Number(!pending);
+        listed.push({ ...row, object, title, actor, text, token, proof, hit, rank });
+      } catch (error) {
+        gaps.add(error instanceof ConnectorIssue ? error.message : "有原件未能核实");
+      }
+    }
+    // Resume previously unseen rows first within each age tier. An unversioned known row
+    // still requires its own detail check before we may sign it as unchanged.
+    if (cap.detail) listed.sort((a, b) => a.rank - b.rank || Date.parse(b.when) - Date.parse(a.when));
+    // Once every recent item has already been seen, leave one slot for an unread older
+    // detail if otherwise the same unversioned rechecks would consume every run. The
+    // displaced recheck still records an explicit gap. No fresh event or change is deferred.
+    const tail = cap.detail && !listed.some(row => row.rank < 2) ? listed.findIndex(row => row.rank === 3) : -1;
+    const cost = cap.cost ?? 1;
+    for (let i = 0; i < listed.length; i++) {
+      session.check();
+      if (i < tail && !hints.get(listed[i].object)?.stamp && session.available(cost) && !session.available(2 * cost)) {
+        [listed[i], listed[tail]] = [listed[tail], listed[i]];
+      }
+      const row = listed[i];
+      try {
+        const item = await original(row, cap, query, binding, hints, session);
+        if ("deferred" in item) { gaps.add("已达详情请求上限，仍有原件未核实"); continue; }
+        if (row.hit) matched.push("unchanged" in item ? item.unchanged :
+          key(binding.source, binding.fingerprint, item.object, item.version));
+        if ("unchanged" in item) { unchanged.push(item.unchanged); continue; }
+        const old = hints.get(item.object);
+        if (old?.version === item.version) unchanged.push(old.id);
+        else items.push(item);
+      } catch (error) {
+        session.check();
+        gaps.add(error instanceof ConnectorIssue ? error.message : "有原件或详情未能核实");
+      }
+    }
+    if (items.length) fresh++;
+    const loop = !!rows.cursor && cursors.has(rows.cursor);
+    if (rows.cursor) cursors.add(rows.cursor);
+    const capped = rows.more && (fresh >= cap.maxPages || query.page >= 40 || !session.available(cap.cost));
+    if (loop) gaps.add("插件分页游标重复，已停止读取");
+    if (capped) gaps.add("已达本次插件分页上限，尚有未读内容");
+    // A token may contain credential material. Only its opaque, source-specific proof crosses the host boundary.
+    const next = rows.more && !loop ? key(binding.source, until, rows.page, rows.cursor) : "";
+    await session.verify();
+    yield { source: binding.source, fingerprint: binding.fingerprint, cursor, next, from, until,
+      items, unchanged, ...(matched.length ? { priority: matched } : {}), gaps: [...gaps], complete: !next && !gaps.size };
+    if (!next || capped) return;
+    cursor = next;
+    query.cursor = rows.cursor;
+    query.page = rows.page;
+  }
+}
+
+function metadataFields(item: unknown, paths: string[], prefix = "") {
+  ensure(record(item), "插件变化元数据格式无效");
+  for (const [name, value] of Object.entries(item)) {
+    const path = prefix + name;
+    if (paths.includes(path) && (typeof value === "string" || Number.isSafeInteger(value))) continue;
+    ensure(paths.some(p => p.startsWith(path + ".")), "插件没有返回独立的变化元数据");
+    metadataFields(value, paths, path + ".");
+  }
+}
+
+/** An event is only an opaque change hint. It never claims coverage or delivers evidence. */
+export async function metadata(cap: Capability, binding: Binding, until: string, session: Session): Promise<ConnectorChangeSet> {
+  ensure(cap.option.events, "该来源未提供只读变化元数据");
+  const from = new Date(Date.parse(until) - dayMs).toISOString();
+  const query: Query = { from, until, cursor: "", page: 1, metadataOnly: true };
+  const changes: ConnectorChangeSet["changes"] = [];
+  const seen = new Set<string>();
+  const count: Count = { received: 0 };
+  const fields = [cap.paths.idPath || idPaths, cap.paths.timePath || timePaths, revPaths,
+    cap.paths.threadPath || "threadId|chatId|conversationId", "account|accountId|account_id|profile"].join("|").split("|");
+  while (true) {
+    const result = pageResult(await cap.list(query), cap, query, count);
+    for (const item of result.items) {
+      metadataFields(item, fields);
+      const row = lineage(item, cap.paths, query, binding.account, cap.scope);
+      if (!row) continue;
+      ensure(row.revision, "插件变化元数据缺少版本");
+      const object = key(binding.source, row.id);
+      ensure(!seen.has(object) && seen.size < 64, "变化列表重复或超过本轮限制");
+      seen.add(object);
+      changes.push({ object, version: hash(object, row.revision, row.when), when: row.when });
+    }
+    if (!result.more) break;
+    ensure(query.page < 2, "变化元数据分页未读完");
+    query.page = result.page;
+    query.cursor = result.cursor;
+  }
+  await session.verify();
+  return { status: "complete", changes };
+}
+
+/** Reuse only the explicitly versioned detail capability. No list fallback or alternate object. */
+export async function historicalDetail(cap: Capability, binding: Binding,
+  target: import("../../../packages/context-loom/src/core/Lookback.js").LookbackTarget) {
+  const { detailId, object, stamp, when, version } = target;
+  ensure(cap.detail && detailId && key(binding.source,detailId) === object && stamp &&
+    /^[\da-f]{64}\.[\da-f]{64}$/.test(stamp), "没有可复核版本的只读详情");
+  const raw = await cap.detail(detailId, { from:when, until:when, page:1, cursor:"",metadataOnly:false });
+  const row = payload(raw);
+  for (const r of [raw,row]) {
+    accountOf(r, binding.account);
+    completeRecord(r);
+  }
+  const id = field(row, cap.paths.idPath || idPaths) || field(row, idPaths);
+  const thread = field(row, cap.paths.threadPath || "threadId|chatId|conversationId");
+  const timestamp = field(row, cap.paths.timePath || timePaths) || field(row,timePaths);
+  const token = field(row, "version|revision|etag");
+  const text = textOf(row,cap.paths.detailTextPath || "text|content|body").replace(secretUrl,"[签名链接已省略]");
+  ensure(id === detailId && token && text.length > 0 && text.length <= 256000 && !text.includes("\0") &&
+    (!cap.scope || thread === cap.scope) && (!timestamp || timeOf(timestamp) === when) &&
+    stamp.split(".")[1] === hash("historical-detail", object, token, when, thread, text), "原件版本、范围或内容已改变");
+  return { text, when, version };
+}
