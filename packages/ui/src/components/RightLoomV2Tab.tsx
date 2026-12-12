@@ -1,29 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ChevronDown,
-  ChevronUp,
-  Layers,
   Maximize2,
-  RefreshCw,
   Sparkles,
 } from "lucide-react";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type {
   LoomActionItem,
-  LoomDocFullRecord,
-  LoomDocRole,
+  PromptAttachment,
 } from "../../../shared/src/Types.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
-import { MarkdownEditor } from "./LazyDocumentEditors.js";
-import { MarkdownView } from "./MarkdownView.js";
 
-const ROLE_LABEL: Record<LoomDocRole, string> = {
-  entity: "人物与组织",
-  matter: "事项与项目",
-  domain: "领域与知识",
-  case: "案例与复盘",
-  playbook: "方法与套路",
-};
+import { isSensitiveMatter } from "./CoreOverview.js";
+import { LoomWorkbenchV2DocDetail } from "./LoomWorkbenchV2DocDetail.js";
+import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
+import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 
 const ACTION_KIND_LABEL: Record<string, string> = {
   decision: "决策建议",
@@ -45,174 +35,60 @@ interface RightLoomV2DocTabProps {
   onOpenLocalFile?: (filePath: string) => void;
   onOpenWebUrl?: (url: string) => void;
   onRegisterSendAction?: (fn: (() => Promise<boolean> | boolean) | null) => void;
-  onSendDocPromptToChat?: (prompt: string) => void;
+  onSendDocPromptToChat?: (prompt: string, reference: PromptAttachment) => void | Promise<boolean>;
 }
 
 export function RightLoomV2DocTab({
-  projectId,
-  projectRoot,
-  docId,
-  fallbackTitle,
-  active,
-  onDirtyChange,
-  onSaved,
-  onOpenInLoomMain,
-  onOpenCatalog,
-  onOpenLocalFile,
-  onOpenWebUrl,
-  onRegisterSendAction,
-  onSendDocPromptToChat,
+  active, docId, onDirtyChange, onSaved, onOpenInLoomMain, onRegisterSendAction, onSendDocPromptToChat,
 }: RightLoomV2DocTabProps) {
-  const [doc, setDoc] = useState<LoomDocFullRecord | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [showAnchors, setShowAnchors] = useState(false);
-  const bodyRef = useRef("");
-
+  const [doc, setDoc] = useState<CoreDocument>();
+  const [error, setError] = useState("");
   const loadSeqRef = useRef(0);
   const loadDoc = useCallback(async () => {
     const seq = ++loadSeqRef.current;
-    setLoading(true);
-    setError(null);
     try {
-      const full = await window.veloom.loom2.readDoc(projectId, docId, "full");
+      const state = await window.veloom.loom2.core.overview();
       if (loadSeqRef.current !== seq) return;
-      if (!full) {
-        setError("未找到该脉络文档，可能已被归档或删除。");
-        setDoc(null);
-      } else {
-        setDoc(full);
-        bodyRef.current = full.body;
-      }
-    } catch (err) {
+      const found = state.documents.find(d => d.id === docId);
+      setDoc(found);
+      setError(found ? "" : "未找到事项或授权已改变。");
+    } catch {
       if (loadSeqRef.current !== seq) return;
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (loadSeqRef.current === seq) setLoading(false);
+      setDoc(undefined);
+      setError("事项暂时不可用");
     }
-  }, [projectId, docId]);
-
+  }, [docId]);
   useEffect(() => {
     void loadDoc();
-    return () => {
-      loadSeqRef.current += 1;
-    };
+    const off = window.veloom.loom2.onUpdated(() => { void loadDoc(); });
+    return () => { loadSeqRef.current++; off(); };
   }, [loadDoc]);
-
   useEffect(() => {
-    if (!onRegisterSendAction) return;
-    if (active && doc && onSendDocPromptToChat) {
-      onRegisterSendAction(() => {
-        const excerpt = (bodyRef.current || doc.body).trim().slice(0, 2000);
-        onSendDocPromptToChat(
-          `参考空间脉络文档「${doc.index.title}」（${ROLE_LABEL[doc.index.role]}）：\n\n${excerpt}`
-        );
-        return true;
-      });
-    } else if (active) {
-      onRegisterSendAction(null);
-    }
-    return () => {
-      if (active) onRegisterSendAction(null);
-    };
-  }, [active, doc, onRegisterSendAction, onSendDocPromptToChat]);
-
-  const handleSave = useCallback(
-    async (nextBody: string) => {
-      if (!doc) return;
-      const res = await window.veloom.loom2.humanEditDoc(projectId, doc.index.docId, nextBody, doc.index.title);
-      setDoc(res.doc);
-      bodyRef.current = res.doc.body;
-      await onSaved?.();
-    },
-    [doc, projectId, onSaved]
-  );
-
-  const fileActions = (
-    <>
-      {doc && (
-        <button type="button" className="vl-menu-item" role="menuitem" onClick={() => setShowAnchors((v) => !v)}>
-          {showAnchors ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-          <span>{showAnchors ? "收起摘要与锚点" : "摘要与段落锚点"}</span>
-        </button>
-      )}
-      {onOpenInLoomMain && (
-        <button type="button" className="vl-menu-item" role="menuitem" onClick={() => onOpenInLoomMain(docId)}>
-          <Maximize2 size={14} />
-          <span>在「脉络」主视图打开</span>
-        </button>
-      )}
-      {onOpenCatalog && (
-        <button type="button" className="vl-menu-item" role="menuitem" onClick={onOpenCatalog}>
-          <Layers size={14} />
-          <span>返回内容索引</span>
-        </button>
-      )}
-      <button type="button" className="vl-menu-item" role="menuitem" onClick={() => void loadDoc()}>
-        <RefreshCw size={14} />
-        <span>重新读取</span>
-      </button>
-    </>
-  );
-
-  const anchorsBanner =
-    doc && showAnchors ? (
-      <div className="vl-loom2-anchors-card">
-        {doc.semantics.semanticSummary && (
-          <p className="vl-loom2-summary">{doc.semantics.semanticSummary}</p>
-        )}
-        {doc.semantics.sectionAnchors.length > 0 && (
-          <div className="vl-loom2-anchor-list">
-            {doc.semantics.sectionAnchors.map((a) => (
-              <div key={a.anchorId} className="vl-loom2-anchor-item">
-                <strong>{a.sectionHeading}</strong>
-                {a.excerpt && <span>{a.excerpt}</span>}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    ) : null;
-
-  return (
-    <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
-      {loading ? (
-        <div className="dp-placeholder">正在读取空间脉络文档…</div>
-      ) : error || !doc ? (
-        <div className="dp-placeholder">{error || "未找到文档"}</div>
-      ) : (
-        <MarkdownEditor
-          key={`loom2-right:${doc.index.docId}`}
-          value={doc.body}
-          documentTitle={doc.index.title || fallbackTitle}
-          documentBadge={ROLE_LABEL[doc.index.role]}
-          documentFilePath={`loom2:${doc.index.docId}`}
-          projectRoot={projectRoot ?? undefined}
-          isMarkdown
-          compact
-          initialMode="preview"
-          autoSaveScope="workbench"
-          fileActions={fileActions}
-          headerBanner={anchorsBanner}
-          onSave={handleSave}
-          onContentChange={(draft) => {
-            bodyRef.current = draft;
-          }}
-          onDirtyChange={onDirtyChange}
-          onAskAiForSelection={
-            onSendDocPromptToChat
-              ? (selectedText) =>
-                  onSendDocPromptToChat(
-                    `针对脉络文档「${doc.index.title}」的选中段落：\n> ${selectedText.slice(0, 600)}\n\n请帮我补充或优化：`
-                  )
-              : undefined
-          }
-          onOpenLocalFile={onOpenLocalFile}
-          onOpenWebUrl={onOpenWebUrl}
-        />
-      )}
+    if (!active || !onRegisterSendAction) return;
+    onRegisterSendAction(onSendDocPromptToChat && doc?.id === docId && doc.status === "current" ? async () => {
+      if (!(await flushAllAutoSaves("workbench"))) return false;
+      const fresh = (await window.veloom.loom2.core.overview()).documents.find(d => d.id === docId && d.status === "current");
+      if (!fresh) { await loadDoc(); return false; }
+      return (await onSendDocPromptToChat("请结合所选脉络，帮我梳理接下来的重点。", {
+        id: "loom2:" + fresh.id, kind: "loom_note", name: fresh.title,
+        sourceLabel: isSensitiveMatter(fresh) ? "可能含敏感信息" : undefined,
+      })) !== false;
+    } : null);
+    return () => onRegisterSendAction(null);
+  }, [doc, docId, active, onRegisterSendAction, onSendDocPromptToChat, loadDoc]);
+  return <div className="lc lc-screen" style={{ display: active ? "flex" : "none" }}>
+    <div className="lc-top lc-bar">
+      <span>脉络文档</span>
+      {doc?.id === docId && isSensitiveMatter(doc) && <span className="lc-urgent">可能含敏感信息</span>}
+      {doc?.id === docId && <button onClick={async () => { if (await flushAllAutoSaves("workbench")) onOpenInLoomMain?.(docId); }}>
+        <Maximize2 size={14}/>查看依据
+      </button>}
     </div>
-  );
+    <div className="lc-scroll">
+      {doc?.id === docId ? <LoomWorkbenchV2DocDetail key={docId} compact doc={doc}
+        onDirtyChange={onDirtyChange} onSaved={onSaved}/> : <p>{error || "读取中…"}</p>}
+    </div>
+  </div>;
 }
 
 interface RightLoomV2ActionTabProps {
@@ -230,19 +106,18 @@ export function RightLoomV2ActionTab({
   fallbackTitle,
   active,
   onOpenInTodoMain,
-  onOpenLoomDoc,
   onRegisterSendAction,
   onSendActionPromptToChat,
 }: RightLoomV2ActionTabProps) {
   useEffect(() => {
     if (!onRegisterSendAction) return;
-    if (active && action && onSendActionPromptToChat) {
+    if (active && action?.origin === "user" && onSendActionPromptToChat) {
       onRegisterSendAction(() => {
         const detail = [
           `参考当前空间待办「${action.title}」（${ACTION_KIND_LABEL[action.actionKind] ?? action.actionKind}）：`,
           action.reasoningView?.goal ? `目标：${action.reasoningView.goal}` : "",
           action.reasoningView?.origin ? `缘起：${action.reasoningView.origin}` : "",
-          action.draftText ? `预制草稿：\n${action.draftText.slice(0, 1200)}` : "",
+          !action.reasoningView?.goal && action.draftText ? "备注 · " + action.draftText.slice(0, 1200) : "",
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -293,7 +168,8 @@ export function RightLoomV2ActionTab({
             <div className="vl-loom2-anchors-card">
               {action.reasoningView?.goal && <p className="vl-loom2-summary">{action.reasoningView.goal}</p>}
               {action.reasoningView?.origin && <p className="vl-loom2-summary">{action.reasoningView.origin}</p>}
-              {action.draftText && (
+              {action.reasoningView.risks.map((risk,i) => <p key={i} className="lc-alert">可能含敏感信息 · {risk}</p>)}
+              {action.origin === "ai" && action.draftText && (
                 <div className="vl-loom2-draft-preview">
                   <div className="vl-loom2-section-label">预制草稿内容</div>
                   <pre className="vl-loom2-draft-pre">{action.draftText}</pre>

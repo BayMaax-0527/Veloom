@@ -5,12 +5,11 @@ import type {
   ProviderId,
   ScheduledLoomTarget,
   ScheduledTaskInput,
-  ScheduledTaskPermissions,
   ScheduledTaskRecord,
   ScheduledTaskRunRecord,
   TimelineBlock,
 } from "../../../packages/shared/src/Types.js";
-import { taskPermissions } from "./TaskPermissions.js";
+import { scheduleBlockReason, storedSchedulePolicy, taskPermissions } from "./TaskPermissions.js";
 import { runTransaction } from "./DatabaseSchema.js";
 
 function mapScheduledTask(r: Record<string, unknown>): ScheduledTaskRecord {
@@ -44,7 +43,7 @@ function mapScheduledTask(r: Record<string, unknown>): ScheduledTaskRecord {
     mindmapPath: r.mindmap_path ? String(r.mindmap_path) : null,
     docPaths: parseStrArr(r.doc_paths_json),
     externalPaths: parseStrArr(r.external_paths_json),
-    permissions: taskPermissions(parseRecord<ScheduledTaskPermissions>(r.permissions_json)),
+    ...storedSchedulePolicy(r),
     loom: parseRecord<ScheduledLoomTarget>(r.loom_json),
     dingtalk: parseRecord<DingTalkScheduleSource>(r.dingtalk_json),
     scheduleSince: String(r.schedule_since ?? r.updated_at),
@@ -117,6 +116,12 @@ export function upsertScheduledTask(
   input: ScheduledTaskInput,
   loom: ScheduledLoomTarget | null = null
 ): ScheduledTaskRecord {
+  const reason = scheduleBlockReason(loom == null ? input : { ...input, loom });
+  if (reason) throw new Error(reason);
+  return runTransaction(db, () => saveSchedule(db, input));
+}
+
+function saveSchedule(db: DatabaseSync, input: ScheduledTaskInput): ScheduledTaskRecord {
   const now = new Date().toISOString();
   const name = input.name.trim();
   const cron = input.cron.trim();
@@ -127,27 +132,19 @@ export function upsertScheduledTask(
 
   const existing = input.id ? getScheduledTask(db, input.id) : null;
   if (input.id && (!existing || existing.projectId !== input.projectId)) throw new Error("定时任务不存在于当前项目");
+  if (existing?.retiredReason) throw new Error(existing.retiredReason);
   const id = existing?.id ?? randomUUID();
   const since = existing && existing.cron === cron && existing.enabled === input.enabled ? existing.scheduleSince : now;
-  const sameCollection =
-    JSON.stringify(existing?.dingtalk ?? null) === JSON.stringify(input.dingtalk ?? null) &&
-    JSON.stringify(existing?.loom ?? null) === JSON.stringify(loom);
-  const initialCursor = input.dingtalk
-    ? new Date(Math.floor(Date.now() / 1000) * 1000 - 86_400_000).toISOString()
-    : null;
   db.prepare(
     `INSERT INTO scheduled_tasks (
        id, project_id, name, cron, enabled, provider_id, model_id, thought_level, prompt, mindmap_path,
-       doc_paths_json, external_paths_json, permissions_json, loom_json, dingtalk_json, schedule_since,
-       collection_cursor, collection_pending_until, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       doc_paths_json, external_paths_json, permissions_json, schedule_since, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET name = excluded.name, cron = excluded.cron, enabled = excluded.enabled,
        provider_id = excluded.provider_id, model_id = excluded.model_id, thought_level = excluded.thought_level,
        prompt = excluded.prompt, mindmap_path = excluded.mindmap_path, doc_paths_json = excluded.doc_paths_json,
        external_paths_json = excluded.external_paths_json, permissions_json = excluded.permissions_json,
-       loom_json = excluded.loom_json, dingtalk_json = excluded.dingtalk_json, schedule_since = excluded.schedule_since,
-       collection_cursor = excluded.collection_cursor, collection_pending_until = excluded.collection_pending_until,
-       updated_at = excluded.updated_at`
+       schedule_since = excluded.schedule_since, updated_at = excluded.updated_at`
   ).run(
     id,
     input.projectId,
@@ -162,11 +159,7 @@ export function upsertScheduledTask(
     JSON.stringify(input.docPaths ?? []),
     JSON.stringify(input.externalPaths ?? []),
     JSON.stringify(taskPermissions(input.permissions)),
-    loom ? JSON.stringify(loom) : null,
-    input.dingtalk ? JSON.stringify(input.dingtalk) : null,
     since,
-    sameCollection ? existing?.collectionCursor ?? initialCursor : initialCursor,
-    sameCollection ? existing?.collectionPendingUntil ?? null : null,
     existing?.createdAt ?? now,
     now
   );
@@ -174,15 +167,18 @@ export function upsertScheduledTask(
 }
 
 export function toggleScheduledTask(db: DatabaseSync, taskId: string, enabled: boolean): ScheduledTaskRecord {
-  const now = new Date().toISOString();
-  const active = enabled ? 1 : 0;
-  db.prepare(
-    `UPDATE scheduled_tasks SET enabled = ?, updated_at = ?,
-     schedule_since = CASE WHEN enabled <> ? THEN ? ELSE schedule_since END WHERE id = ?`
-  ).run(active, now, active, now, taskId);
-  const updated = getScheduledTask(db, taskId);
-  if (!updated) throw new Error("定时任务不存在");
-  return updated;
+  return runTransaction(db, () => {
+    const task = getScheduledTask(db, taskId);
+    if (!task) throw new Error("定时任务不存在");
+    if (enabled && task.retiredReason) throw new Error(task.retiredReason);
+    const now = new Date().toISOString();
+    const active = enabled ? 1 : 0;
+    db.prepare(
+      `UPDATE scheduled_tasks SET enabled = ?, updated_at = ?,
+       schedule_since = CASE WHEN enabled <> ? THEN ? ELSE schedule_since END WHERE id = ?`
+    ).run(active, now, active, now, taskId);
+    return getScheduledTask(db, taskId)!;
+  });
 }
 
 export function hasScheduledReadGrant(db: DatabaseSync, taskId: string, toolKey: string): boolean {
@@ -208,7 +204,7 @@ export function createTaskRun(
   return runTransaction(db, () => {
     const current = getScheduledTask(db, task.id);
     if (
-      !current ||
+      !current || current.retiredReason || scheduleBlockReason(task) || pendingUntil != null ||
       (scheduledAt &&
         (!current.enabled ||
           scheduledAt <= current.scheduleSince ||
@@ -243,9 +239,9 @@ export function createTaskRun(
     ).run(id, task.id, task.projectId, task.providerId, now, scheduledAt);
     db.prepare(
       `UPDATE scheduled_tasks SET last_run_at = ?, last_run_status = 'running',
-       last_scheduled_at = COALESCE(?, last_scheduled_at), collection_pending_until = COALESCE(?, collection_pending_until)
+       last_scheduled_at = COALESCE(?, last_scheduled_at)
        WHERE id = ?`
-    ).run(now, scheduledAt, pendingUntil, task.id);
+    ).run(now, scheduledAt, task.id);
     return getTaskRun(db, id);
   });
 }

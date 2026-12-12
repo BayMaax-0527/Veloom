@@ -1,17 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  ackPendingQuickInboxDeltas,
-  listPendingQuickInboxDeltas,
   listQuickInboxDays,
   loadQuickInboxEvidenceImages,
   promoteQuickInboxDayToProject,
   readQuickInboxDay,
   saveQuickInboxCapture,
 } from "../apps/desktop/src/QuickInbox.js";
+import { legacyControl } from "./fixtures/InboxControl.js";
+import { isolatedRoot } from "./fixtures/CoreSamples.js";
 import { LoomKernel, runCoalaFastCycle } from "../packages/context-loom/src/Index.js";
 
 // Valid 1x1 transparent PNG encoded as base64
@@ -19,11 +18,10 @@ const TINY_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
 test("QuickInbox routes 4 content types cleanly with ZERO project-directory pollution by default", async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "veloom-qinbox-")));
+  const root = isolatedRoot(t);
   const dataDir = join(root, "app-data");
   const projectRoot = join(root, "project-space");
   const externalDir = join(root, "desktop-external");
-  t.after(() => rm(root, { recursive: true, force: true }));
 
   await mkdir(dataDir, { recursive: true });
   await mkdir(projectRoot, { recursive: true });
@@ -131,20 +129,17 @@ test("QuickInbox routes 4 content types cleanly with ZERO project-directory poll
   assert.match(promotedContent, /刚跟王总电话沟通/);
 });
 
-test("QuickInbox feeds silent CoALA fast cycle with multimodal screenshot images and crash-safe ack", async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "veloom-qinbox-loom-")));
+test("QuickInbox stores originals without queue or automatic distillation, old multimodal control stays isolated", async (t) => {
+  const root = isolatedRoot(t);
   const dataDir = join(root, "app-data");
   const projectRoot = join(root, "project-space");
   await mkdir(dataDir, { recursive: true });
   await mkdir(projectRoot, { recursive: true });
 
   const kernel = new LoomKernel({ dataRoot: dataDir, projectId: "proj-silent" });
-  t.after(async () => {
-    kernel.close();
-    await rm(root, { recursive: true, force: true });
-  });
+  t.after(() => kernel.close());
 
-  await saveQuickInboxCapture({
+  const capture = await saveQuickInboxCapture({
     dataDir,
     projectId: "proj-silent",
     projectRoot,
@@ -156,7 +151,10 @@ test("QuickInbox feeds silent CoALA fast cycle with multimodal screenshot images
     },
   });
 
-  const pendingBefore = await listPendingQuickInboxDeltas(dataDir, "proj-silent");
+  const original = await readFile(capture.result.rawFilePath!, "utf8");
+  const pendingBefore = [legacyControl(capture, original)];
+  const path = join(dataDir, "inbox", "proj-silent", "pending.json");
+  await assert.rejects(readFile(path), { code: "ENOENT" });
   assert.equal(pendingBefore.length, 1);
   assert.equal(pendingBefore[0].sourceKind, "quick_inbox");
 
@@ -183,11 +181,7 @@ test("QuickInbox feeds silent CoALA fast cycle with multimodal screenshot images
   assert.equal(receivedImagesCount, 1, "Stage 1 distill runner must receive multimodal clipboard screenshot");
   assert.match(receivedPrompt, /下周三演示/);
 
-  await ackPendingQuickInboxDeltas(
-    dataDir,
-    "proj-silent",
-    pendingBefore.map((item) => item.sourceKey)
-  );
-  const pendingAfter = await listPendingQuickInboxDeltas(dataDir, "proj-silent");
-  assert.equal(pendingAfter.length, 0);
+  await assert.rejects(readFile(path), { code: "ENOENT" });
+  assert.equal(await readFile(capture.result.rawFilePath!, "utf8"), original);
+
 });

@@ -86,7 +86,7 @@ export function QuickInboxHistoryCard({ projectId, refreshSignal = 0, requestedD
       <div className="vl-settings-list">
         {days.length === 0 ? (
           <div className="vl-settings-row-empty">
-            暂无本地收集记录。随时按下 ⌥Space 唤起独立悬浮窗，丢入想法、截图或本地文件后，原件会按天留存在本机并自动整理。
+            暂无本地收集记录。随时按下 ⌥Space 唤起独立悬浮窗，丢入想法、截图或本地文件后，原件按天保存在本机，允许读取后可在脉络中手动更新。
           </div>
         ) : (
           <div className="vl-inbox-history">

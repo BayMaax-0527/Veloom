@@ -1,8 +1,9 @@
 import {
-  closeSync, constants, copyFileSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync,
-  realpathSync, renameSync, rmdirSync, rmSync, writeFileSync,
+  closeSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync,
+  realpathSync, renameSync, writeFileSync,
 } from "node:fs";
 import { writeFile } from "node:fs/promises";
+import { trashBackupPath } from "./BackupTrash.js";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 export function safeSegment(part: string): boolean {
@@ -76,6 +77,11 @@ export function validateDatabaseLocation(root: string, rel: string): string {
   return join(root, rel);
 }
 
+function version(path: string) {
+  const stat = inspect(path);
+  return stat ? [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join("/") : undefined;
+}
+
 export interface FileChange {
   root: string;
   rel: string;
@@ -89,7 +95,8 @@ interface StagedFile extends FileChange {
   staged: string;
   moved: boolean;
   published: boolean;
-  createdStat?: { dev: number; ino: number };
+  prior?: string;
+  publishedVersion?: string;
 }
 
 // Stage and publish on each destination's filesystem. Directory entries are renamed,
@@ -125,7 +132,8 @@ export class BackupFileTransaction {
         this.stages.set(parent, area);
       }
       const stem = join(area, String(this.files.length));
-      const entry = { ...file, original: stem + ".original", staged: stem + ".new", published: false, moved: false };
+      const entry = { ...file, original: stem + ".original", staged: stem + ".new", prior: version(dest),
+        published: false, moved: false };
       this.files.push(entry);
       yield entry;
     }
@@ -146,22 +154,12 @@ export class BackupFileTransaction {
   publish(): void {
     for (const file of this.files) {
       const dest = resolveUnder(file.root, file.rel);
+      if (!file.createOnly && version(dest) !== file.prior) throw new Error("备份期间目标已变化，未覆盖 " + file.rel);
       if (file.createOnly) {
-        try {
-          linkSync(file.staged, dest);
-        } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code ?? "";
-          if (!["ENOTSUP", "EOPNOTSUPP", "EPERM"].includes(code)) throw error;
-          const fd = openSync(dest, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, file.executable ? 0o700 : 0o600);
-          try {
-            writeFileSync(fd, file.contents);
-            const info = fstatSync(fd);
-            file.createdStat = { dev: info.dev, ino: info.ino };
-          } finally {
-            closeSync(fd);
-          }
-        }
+        // A hard-link in the system trash would keep the user's published file attached to a second path.
+        copyFileSync(file.staged, dest, constants.COPYFILE_EXCL);
         file.published = true;
+        file.publishedVersion = version(dest);
         continue;
       }
       if (existingFile(dest)) {
@@ -174,36 +172,46 @@ export class BackupFileTransaction {
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code ?? "";
         if (!file.moved || !["EEXIST", "EPERM", "EACCES"].includes(code)) throw error;
-        renameSync(dest, file.original);
+        renameSync(dest, file.original + ".previous");
         renameSync(file.staged, dest);
       }
       file.published = true;
+      file.publishedVersion = version(dest);
     }
   }
 
   rollback(): void {
+    let conflict = false;
     for (const file of this.files.slice().reverse()) {
       if (!file.moved && !file.published) continue;
       const dest = resolveUnder(file.root, file.rel);
-      if (file.moved) renameSync(file.original, dest);
-      else if (file.createOnly) {
-        const created = file.createdStat ?? inspect(file.staged);
-        const current = inspect(dest);
-        if (created && current && current.dev === created.dev && current.ino === created.ino && readOptional(dest)?.equals(file.contents)) {
-          rmSync(dest);
+      if (file.published) {
+        // Move our own publication back to staging. Never erase a replacement from another writer.
+        if (!file.publishedVersion || version(dest) !== file.publishedVersion || !readOptional(dest)?.equals(file.contents)) {
+          conflict = true;
+          continue;
         }
-      } else if (file.published) rmSync(dest);
+        renameSync(dest, file.staged + ".rollback");
+      }
+      if (file.moved && !existingFile(dest)) renameSync(file.original, dest);
+      else if (file.moved && version(dest) !== file.prior) conflict = true;
     }
+    if (conflict) throw new Error("恢复期间目标已由其他程序改动，已保留暂存区和原件供核对");
   }
 
-  cleanup(failed: boolean): void {
-    for (const area of this.stages.values()) rmSync(area, { recursive: true, force: true });
-    if (failed) {
-      for (const path of [...this.dirs].reverse()) {
-        try { rmdirSync(path); } catch (error) {
-          if (!["ENOENT", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-        }
-      }
-    }
+  async cleanup(failed: boolean, recycle = trashBackupPath): Promise<boolean> {
+    let complete = true;
+    const dispose = async (path: string, requireEmpty: boolean) => {
+      try {
+        const stat = inspect(path);
+        if (!stat) return;
+        if (!stat.isDirectory() || realpathSync(path) !== path) { complete = false; return; }
+        if (requireEmpty && readdirSync(path).length) return;
+        await recycle(path);
+      } catch { complete = false; }
+    };
+    for (const area of this.stages.values()) await dispose(area, false);
+    if (failed) for (const path of [...this.dirs].reverse()) await dispose(path, true);
+    return complete;
   }
 }

@@ -52,6 +52,7 @@ export function createSpeechService(rt: MainRuntime): SpeechService {
   return new SpeechService({
     appRoot: rt.appRoot,
     dataDir: rt.dataDir,
+    glossary: () => rt.loomCore.glossary(),
     fetchImpl: electronFetch,
     getPreferences: () =>
       rt.cachedPreferences.speech ?? {

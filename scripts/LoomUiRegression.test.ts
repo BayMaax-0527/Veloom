@@ -24,7 +24,9 @@ test("L4 UI and loom2 IPC contain zero hardcoded vendor names", () => {
     "packages/ui/src/components/LoomWorkbenchV2DocDetail.tsx",
     "packages/ui/src/components/LoomWorkbenchV2View.tsx",
     "packages/ui/src/components/LoomStarMapCanvas.tsx",
-    "apps/desktop/src/LoomIpc.ts",
+    "apps/desktop/src/CoreLoomIpc.ts",
+    "packages/ui/src/components/LoomConfigModal.tsx",
+    "packages/ui/src/components/CoreProposalCard.tsx",
   ];
   const forbidden = /\b(dingtalk|feishu|slack|wecom|dws)\b|钉钉|飞书|企微/i;
 
@@ -53,7 +55,7 @@ test("L4 UI exposes zero CoALA academic jargon to human users", () => {
   }
 });
 
-test("App shell wires unified single sidebar with Todo badge, single-space Loom V2, inline filters, and Schedule cycleMode", () => {
+test("App shell wires unified single sidebar with Todo badge, manual todos, evidence and review-only previews with no legacy cycles", () => {
   const appSrc = readSrc("packages/ui/src/App.tsx");
   const unifiedSrc = readSrc("packages/ui/src/components/UnifiedSidebar.tsx");
   assert.match(appSrc, /type NavTab = "chat" \| "todo" \| "space" \| "loom" \| "schedules" \| "plugins";/);
@@ -66,19 +68,11 @@ test("App shell wires unified single sidebar with Todo badge, single-space Loom 
   assert.match(appSrc, /onSelectRoleFilter=\{/);
 
   const todoSrc = readSrc("packages/ui/src/components/TodoReviewHubView.tsx");
-  for (const apiCall of [
-    "decideAction",
-    "saveDraftEdit",
-    "authorizeAndDispatch",
-    "reconcileDispatch",
-    "getActiveUnknownAttempt",
-    "completeActionManually",
-    "dismissAction",
-    "rejectActionAsWrong",
-    "deleteAction",
-  ]) {
-    assert.ok(todoSrc.includes(apiCall), `TodoReviewHubView must wire ${apiCall}`);
+  assert.ok(todoSrc.includes('action?.origin === "user"'));
+  for (const apiCall of ["snoozeAction","completeActionManually","deleteAction","reopenAction","onOpenLoomDoc"]) {
+    assert.ok(todoSrc.includes(apiCall), apiCall);
   }
+  assert.doesNotMatch(todoSrc, /authorizeAndDispatch|reconcileDispatch|getActiveUnknownAttempt|rejectActionAsWrong/);
 
   const loomSrc = readSrc("packages/ui/src/components/LoomWorkbenchV2View.tsx");
   const loomSideSrc = readSrc("packages/ui/src/components/LoomSidebarV2.tsx");
@@ -86,20 +80,26 @@ test("App shell wires unified single sidebar with Todo badge, single-space Loom 
   for (const roleLabel of ["人物与组织", "事项与项目", "领域与知识", "案例与复盘", "方法与套路"]) {
     assert.ok(loomSideSrc.includes(roleLabel), `LoomSidebarV2 must include 5-role label ${roleLabel}`);
   }
-  assert.ok(loomSrc.includes("摘要与段落锚点"), "LoomWorkbenchV2View must provide collapsible understanding lens");
-  assert.ok(loomSrc.includes("setSelfAnchor"), "LoomWorkbenchV2View must wire self anchor");
-  assert.ok(loomSrc.includes("setHumanRule"), "LoomWorkbenchV2View must wire immutable human rules");
-  assert.ok(loomSrc.includes("humanEditDoc"), "LoomWorkbenchV2View must wire pure doc human edit");
-  assert.ok(loomDetailSrc.includes("<MarkdownEditor"), "Loom doc detail must use universal MarkdownEditor");
-  assert.ok(loomDetailSrc.includes("rewriteDoc"), "Loom doc detail must wire local/full AI rewrite IPC");
-
-  const starSrc = readSrc("packages/ui/src/components/LoomStarMapCanvas.tsx");
-  assert.ok(starSrc.includes("projectStarMap"), "Star map must read live projectStarMap IPC");
-  assert.ok(starSrc.includes("adoptedByCoreIds"), "Star map must surface cross-galaxy comet adoption jumps");
-  assert.ok(starSrc.includes("显示未采纳段落"), "Star map must allow toggling comets");
-
-  const schedSrc = readSrc("packages/ui/src/components/ScheduleTaskEditor.tsx");
-  assert.ok(schedSrc.includes("loomCycleMode"), "ScheduleTaskEditor must wire native fast/slow Loom cycles");
+  const config = readSrc("packages/ui/src/components/LoomConfigModal.tsx");
+  const proposal = readSrc("packages/ui/src/components/CoreProposalCard.tsx");
+  const ipc = readSrc("apps/desktop/src/CoreLoomIpc.ts");
+  const preload = readSrc("apps/desktop/src/Preload.ts");
+  const star = readSrc("packages/ui/src/components/LoomStarMapCanvas.tsx");
+  const sched = readSrc("packages/ui/src/components/ScheduleTaskEditor.tsx");
+  assert.ok(loomSrc.includes("读取与处理范围") && loomSrc.includes("onProgress"));
+  assert.ok(loomSrc.includes("onSearchQueryChange") && loomSrc.includes("更新脉络"));
+  assert.ok(config.includes("core.configure") && config.includes("我的姓名") && config.includes("需要遵守的规则"));
+  for (const token of ["core.history", "core.edit", "历史差异", "useDebouncedAutoSave", "事项正文", "事项标题"]) {
+    assert.ok(loomDetailSrc.includes(token), token);
+  }
+  for (const token of ["core.decide", "core.checkPreview", "core.editPreview", "请核对外发范围", "仅供审阅"]) {
+    assert.ok(proposal.includes(token), token);
+  }
+  assert.ok(star.includes("core.inspect") && star.includes("doc.links") && star.includes("聚焦"));
+  assert.match(ipc, /senderFrame === owner\.webContents\.mainFrame/);
+  assert.doesNotMatch(ipc + preload, /authorizeAndDispatch|rewriteDoc|importLegacy|loom2:upsert|loom2:runCycle/);
+  assert.match(sched, /loomWrites:\s*false/);
+  assert.doesNotMatch(sched, /loomCycleMode|setLoomWrites/);
 });
 
 test("Star Map live projection dynamically classifies same doc anchors as Planet vs Comet with cross-galaxy links", () => {

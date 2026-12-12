@@ -374,7 +374,7 @@ test("Stage 2 Working Memory injects generic availableDispatchChannels and PostC
   }
 });
 
-test("Per-session loomReferenceEnabled persists in VeloomDatabase and Composer/App wire toggle + flush + live onUpdated", () => {
+test("Per-session loomReferenceEnabled persists in VeloomDatabase and Composer/App wire explicit citations and live onUpdated without silent flush", () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "veloom-gap-session-db-")));
   const db = new VeloomDatabase(join(dir, "veloom.sqlite"));
   try {
@@ -407,10 +407,20 @@ test("Per-session loomReferenceEnabled persists in VeloomDatabase and Composer/A
   assert.ok(menusSrc.includes("技能与命令"));
 
   const appSrc = readFileSync(join(process.cwd(), "packages/ui/src/App.tsx"), "utf8");
-  assert.ok(appSrc.includes("window.veloom.sessions.flushLoom"));
+  assert.ok(!appSrc.includes("window.veloom.sessions.flushLoom"));
+  assert.ok(composerSrc.includes("loomReferenceEnabled ? buildLoomMentionCandidates"));
+  const builder = readFileSync(join(process.cwd(), "apps/desktop/src/MainPromptBuilder.ts"), "utf8");
+  assert.ok(builder.includes("await prepareChatMatters(rt, attachments)"));
+  assert.ok(builder.includes("matters.prompt(att.id)"));
+  assert.ok(builder.includes("await matters.assertCurrent()"));
+  const source = readFileSync(join(process.cwd(), "apps/desktop/src/ChatMatterReferences.ts"), "utf8");
+  assert.ok(source.includes("await rt.loomCore.overview"));
+  assert.ok(source.includes("await rt.loomCore.documents()"));
+  assert.ok(source.includes("旧版脉络引用已停用"));
   assert.ok(appSrc.includes("window.veloom.loom2.onUpdated"));
 
   const starSrc = readFileSync(join(process.cwd(), "packages/ui/src/components/LoomStarMapCanvas.tsx"), "utf8");
-  assert.ok(starSrc.includes("rejectInference"));
-  assert.ok(starSrc.includes("标记此推演有误"));
+  assert.ok(starSrc.includes("core.inspect(doc.id, evidence.id)"));
+  assert.ok(starSrc.includes("<mark ref={mark}"));
+  assert.ok(!starSrc.includes("rejectInference"));
 });

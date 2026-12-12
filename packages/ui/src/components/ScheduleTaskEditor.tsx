@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { ChevronDown, FolderOpen, FolderPlus, ShieldCheck, X } from "lucide-react";
-import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type {
-  FileEntry, LoomProfile, ProjectRecord, ProviderConfigState, ProviderId, ProviderInfo,
+  FileEntry, ProjectRecord, ProviderConfigState, ProviderId, ProviderInfo,
   ScheduledTaskInput, ScheduledTaskPermissions, ScheduledTaskRecord,
 } from "../../../shared/src/Types.js";
 import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
@@ -31,12 +30,6 @@ const PERMISSIONS = [
     desc: "只读工具首次确认后信任，写入类操作每次仍需确认",
     summary: "调用外部 MCP",
   },
-  {
-    key: "loomWrites",
-    label: "写回关联脉络",
-    desc: "允许将定时整理结果写入下方选择的脉络",
-    summary: "写回脉络",
-  },
 ] as const;
 
 const TEMPLATES: Array<{
@@ -45,16 +38,15 @@ const TEMPLATES: Array<{
   name: string;
   cron: string;
   prompt: string;
-  cycleMode?: "fast" | "slow";
   projectWrites?: boolean;
 }> = [
   {
     id: "morning_brief", label: "晨间简报", name: "工作日晨间简报", cron: "50 8 * * 1-5",
-    prompt: "结合本空间脉络、未闭环待办、今日日历会议与最新邮件/文档变更，生成一份 1 分钟可读完的《晨间行动简报》：列出今日最重要 3 件事、即将召开的会议与待回复事项，并给出建议处理顺序。",
+    prompt: "结合本空间可读取的资料、今日日历会议与最新邮件/文档变更，生成一份 1 分钟可读完的《晨间行动简报》：列出今日最重要 3 件事、即将召开的会议与待回复事项，并给出建议处理顺序。",
   },
   {
     id: "pre_meeting", label: "会前背景简报", name: "工作日会前背景简报", cron: "30 9 * * 1-5",
-    prompt: "检查今日日历会议列表，结合空间脉络中的人物、历史决议与关联文档，为每场重要会议准备 3-5 条会前背景摘要、未决问题与建议确认口径。",
+    prompt: "检查今日日历会议列表，结合已授权的参考资料中的人物、历史决议与关联文档，为每场重要会议准备 3-5 条会前背景摘要、未决问题与建议确认口径。",
   },
   {
     id: "evening_recap", label: "晚间收口复盘", name: "每日晚间收口复盘", cron: "0 18 * * 1-5",
@@ -64,16 +56,6 @@ const TEMPLATES: Array<{
     id: "weekly_report_docx", label: "周五周报成稿", name: "周五周报自动成稿", cron: "0 16 * * 5",
     prompt: "汇总本周空间内的项目进展、关键成果、下周计划与待协调风险，整理出结构化周报，并调用 veloom_generate_docx 将正式周报 Word 文档保存到 reports/本周工作周报.docx。",
     projectWrites: true,
-  },
-  {
-    id: "loom_fast", label: "同步更新脉络", name: "定时更新脉络与待办", cron: "0 */4 * * *",
-    prompt: "检查近期开启「脉络」的对话、已纳入的工作区变更与已启用信息源，整理更新个人脉络文档并生成需要处理的待办（无新变化时自动跳过）。",
-    cycleMode: "fast",
-  },
-  {
-    id: "loom_slow", label: "深度整理脉络", name: "每周整理归档脉络", cron: "0 18 * * 5",
-    prompt: "清理超过 45 天未活跃内容、合并重复碎片文档，并从近期反馈记录中总结个人偏好。",
-    cycleMode: "slow",
   },
   {
     id: "mindmap", label: "按脑图执行", name: "按脑图定时执行", cron: "0 9 * * 1-5",
@@ -94,16 +76,29 @@ interface EditorProps {
   backgroundModelId?: string | null;
   defaultModelId?: string | null;
   defaultThoughtLevel?: string | null;
-  loomEnabled: boolean;
-  onOpenLoom?: (id: string) => void;
   onCancel: () => void;
   onSaved: (saved: ScheduledTaskRecord, opts?: { auto?: boolean }) => void;
   hidden: boolean;
 }
 
-export function ScheduleTaskEditor({
-  project, task, providers, defaultProviderId, defaultModelId, defaultThoughtLevel, backgroundProviderId, backgroundModelId,
-  loomEnabled, onOpenLoom, onCancel, onSaved, hidden,
+export function ScheduleTaskEditor(props: EditorProps) {
+  const { task, hidden } = props;
+  if (!task?.retiredReason) return <ActiveTaskEditor {...props} />;
+  return (
+    <div className="schedule-form" hidden={hidden}>
+      <div className="schedule-form-scroll">
+        <p className="schedule-feedback" role="status">{task.retiredReason}。可查看历史记录或删除此任务。</p>
+        <label className="vl-sched-stack-row">
+          <span className="vl-sched-stack-label">原任务指令（只读）</span>
+          <textarea className="vl-sched-flush-textarea" rows={6} value={task.prompt} readOnly />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+function ActiveTaskEditor({
+  project, task, providers, defaultProviderId, defaultModelId, defaultThoughtLevel, onCancel, onSaved, hidden,
 }: EditorProps) {
   const defaultReady = providers.find((item) => item.id === defaultProviderId && item.ready) ?? providers.find((item) => item.ready);
   const [name, setName] = useState(task?.name ?? "");
@@ -121,10 +116,6 @@ export function ScheduleTaskEditor({
   const hasSelectedLevel = availableThoughtLevels.some((option) => option.value === thoughtLevel);
   const [showModelOptions, setShowModelOptions] = useState(Boolean(task?.modelId || task?.thoughtLevel));
   const [permissions, setPermissions] = useState<Partial<ScheduledTaskPermissions>>(task?.permissions ?? {});
-  const [loomCycleMode, setLoomCycleMode] = useState<"" | "fast" | "slow">(task?.loom?.cycleMode ?? "");
-  const [loomId, setLoomId] = useState(task?.loom?.cycleMode ? "" : task?.loom?.id ?? "");
-  const [loomChanged, setLoomChanged] = useState(false);
-  const [looms, setLooms] = useState<LoomProfile[]>([]);
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [mindmapPath, setMindmapPath] = useState(task?.mindmapPath ?? "");
   const [docPaths, setDocPaths] = useState<string[]>(task?.docPaths ?? []);
@@ -135,8 +126,6 @@ export function ScheduleTaskEditor({
   const mounted = useRef(true);
   const nativeAuthRef = useRef<HTMLDivElement>(null);
   const native = !providerId.startsWith("api:");
-  const dws = task?.dingtalk;
-  const loomName = looms.find((item) => item.id === loomId)?.name ?? loomId;
   const mindmaps = files.filter(isMindMap);
   const documents = files.filter((item) => !isMindMap(item));
   const attachments = docPaths.length + externalPaths.length + Number(Boolean(mindmapPath));
@@ -144,17 +133,13 @@ export function ScheduleTaskEditor({
   const providerLabel = provider?.label ?? providerId;
   const needsNative = native && !permissions.nativeAgent && (task?.enabled ?? true);
 
-  const extraGrants = PERMISSIONS.filter((item) => permissions[item.key] && (item.key !== "loomWrites" || loomId))
-    .map((item) => item.key === "loomWrites" ? `写回「${loomName}」` : item.summary);
-  const grantLabels = [...extraGrants];
+  const extraGrants = PERMISSIONS.filter((item) => permissions[item.key])
+    .map((item) => item.summary);
+  const grantLabels: string[] = [...extraGrants];
   if (native && permissions.nativeAgent) grantLabels.unshift("本机引擎后台运行");
-  if (loomId && !permissions.loomWrites) grantLabels.push(`读取「${loomName}」`);
   if (externalPaths.length) grantLabels.push(`读取 ${externalPaths.length} 项外部资料`);
 
   const contextSummaryParts: string[] = [];
-  if (loomCycleMode === "fast") contextSummaryParts.push("自动同步脉络");
-  else if (loomCycleMode === "slow") contextSummaryParts.push("自动深度整理");
-  else if (loomId) contextSummaryParts.push(`脉络：${loomName}`);
   if (attachments > 0) contextSummaryParts.push(`${attachments} 项资料`);
   const contextSummary = contextSummaryParts.length > 0 ? contextSummaryParts.join(" · ") : "未配置";
 
@@ -168,9 +153,6 @@ export function ScheduleTaskEditor({
     void window.veloom.files.listProjectFiles(project.path)
       .then((items) => { if (active) setFiles(items.filter((item) => !item.isDirectory)); })
       .catch((reason) => { if (active) setError(`无法加载项目资料 · ${String(reason)}`); });
-    void window.veloom.loom.listProfiles()
-      .then((registry) => { if (active) setLooms(registry.looms); })
-      .catch((reason) => { if (active) setError(`无法加载脉络 · ${String(reason)}`); });
     return () => { active = false; };
   }, [hidden, project.path]);
   useEffect(() => {
@@ -184,44 +166,17 @@ export function ScheduleTaskEditor({
     return () => { active = false; };
   }, [hidden, project.id, provider?.ready, providerId, showModelOptions]);
 
-  function changeLoom(value: string) {
-    setLoomId(value);
-    setLoomChanged(true);
-    if (!value) setPermissions((previous) => ({ ...previous, loomWrites: false }));
-  }
-
-  function changeCycleMode(mode: "" | "fast" | "slow") {
-    setLoomCycleMode(mode);
-    if (task || engineChosen.current || mode === loomCycleMode) return;
-    const dedicated = Boolean(
-      mode && backgroundProviderId && providers.some((item) => item.id === backgroundProviderId && item.ready)
-    );
-    const nextProvider = dedicated ? backgroundProviderId! : defaultReady?.id ?? "antigravity";
-    setProviderId(nextProvider);
-    setModelId(dedicated ? backgroundModelId ?? "" : nextProvider === defaultProviderId ? defaultModelId ?? "" : "");
-    setThoughtLevel(!dedicated && nextProvider === defaultProviderId ? defaultThoughtLevel ?? "" : "");
-    if (nextProvider !== providerId) setPermissions((previous) => ({ ...previous, nativeAgent: false }));
-  }
-
   function applyTemplate(template: typeof TEMPLATES[number]) {
     setActiveTemplateId(template.id);
     setName(template.name);
     setPrompt(template.prompt);
     setCron(template.cron);
     setTimingVersion((previous) => previous + 1);
-    changeCycleMode(template.cycleMode ?? "");
-    if (template.cycleMode) {
-      changeLoom("");
-    } else if (template.id === "mindmap") {
+    if (template.id === "mindmap") {
       if (mindmaps[0]) setMindmapPath(mindmaps[0].relativePath);
     } else {
       if (template.projectWrites) {
         setPermissions((previous) => ({ ...previous, projectWrites: true }));
-      }
-      const target = loomId || (loomEnabled ? looms[0]?.id : "");
-      if (target) {
-        changeLoom(target);
-        setPermissions((previous) => ({ ...previous, loomWrites: true }));
       }
     }
   }
@@ -229,13 +184,11 @@ export function ScheduleTaskEditor({
   const buildTaskInput = useCallback((): ScheduledTaskInput => ({
     id: task?.id, projectId: project.id, name: name.trim(), prompt: prompt.trim(), cron: cron.trim(),
     enabled: task?.enabled ?? true, providerId, modelId: modelId || null, thoughtLevel: thoughtLevel || null,
-    permissions: { ...permissions, nativeAgent: native && Boolean(permissions.nativeAgent), loomWrites: Boolean(!loomCycleMode && loomId && permissions.loomWrites) },
-    loomId: loomCycleMode ? null : (task?.loom && !task.loom.cycleMode && !loomChanged ? undefined : loomId || null),
-    loomCycleMode: loomCycleMode || null,
+    permissions: { ...permissions, nativeAgent: native && Boolean(permissions.nativeAgent), loomWrites: false },
     mindmapPath: mindmapPath || null, docPaths, externalPaths,
-  }), [task, project.id, name, prompt, cron, providerId, modelId, thoughtLevel, permissions, native, loomCycleMode, loomId, loomChanged, mindmapPath, docPaths, externalPaths]);
+  }), [task, project.id, name, prompt, cron, providerId, modelId, thoughtLevel, permissions, native, mindmapPath, docPaths, externalPaths]);
 
-  const canSave = Boolean(name.trim() && prompt.trim() && validCron === cron && !needsNative && (!dws || loomId)
+  const canSave = Boolean(name.trim() && prompt.trim() && validCron === cron && !needsNative
     && task?.lastRunStatus !== "running");
 
   const blockReason = !name.trim()
@@ -244,9 +197,7 @@ export function ScheduleTaskEditor({
       ? "请先填写任务指令"
       : validCron !== cron
         ? "正在校验或请修正运行时间"
-        : dws && !loomId
-          ? "请先选择目标脉络"
-          : "";
+        : "";
 
   const formSignature = useMemo(() => JSON.stringify(buildTaskInput()), [buildTaskInput]);
   const lastSavedSigRef = useRef(task ? formSignature : null);
@@ -305,8 +256,6 @@ export function ScheduleTaskEditor({
       if (mounted.current) setError(reason instanceof Error ? reason.message : String(reason));
     }
   }
-
-  const dwsSummary = dws && `钉钉账号 ${dws.profile} 的待办与听记摘要${dws.groupId ? `、群聊 ${dws.groupId} 的消息` : ""}，交给所选模型整理并写入「${loomName || "请选择脉络"}」。`;
 
   return (
     <form className="schedule-form" onSubmit={(event) => void save(event)} hidden={hidden}>
@@ -404,7 +353,7 @@ export function ScheduleTaskEditor({
               >
                 {!provider && <option value={providerId} disabled>{providerId}（未就绪）</option>}
                 {providers
-                  .filter((item) => (!item.hidden || item.id === providerId) && (!dws || item.id.startsWith("api:")))
+                  .filter((item) => !item.hidden || item.id === providerId)
                   .map((item) => (
                     <option key={item.id} value={item.id} disabled={!item.ready}>
                       {item.label}{item.ready ? "" : "（未就绪）"}
@@ -467,7 +416,7 @@ export function ScheduleTaskEditor({
               </div>
             </details>
 
-            {native && !dws && (
+            {native && (
               <div
                 ref={nativeAuthRef}
                 className={`vl-sched-switch-row${needsNative ? " is-required-warn" : ""}`}
@@ -494,164 +443,105 @@ export function ScheduleTaskEditor({
               </div>
             )}
 
-            {!dws && (
-              <details className="vl-sched-inner-disclosure" open={extraGrants.length > 0 || undefined}>
-                <summary className="vl-sched-disclosure-sum">
-                  <span>额外操作权限</span>
-                  <small>{extraGrants.length > 0 ? `已开 ${extraGrants.length} 项` : "仅读取项目"}</small>
-                  <ChevronDown size={14} className="vl-sched-chev" />
-                </summary>
-                <div className="vl-sched-disclosure-body">
-                  {PERMISSIONS.map(({ key, label, desc }) => {
-                    const disabled = key === "loomWrites" && !loomId;
-                    return (
-                      <div key={key} className={`vl-sched-switch-row${disabled ? " is-muted" : ""}`}>
-                        <div className="vl-sched-switch-copy">
-                          <div className="vl-sched-switch-title">{label}</div>
-                          <p>{disabled ? "请先在下方关联一个脉络后开启" : desc}</p>
-                        </div>
-                        <Switch.Root
-                          className="vl-switch"
-                          checked={Boolean(permissions[key])}
-                          disabled={disabled}
-                          aria-label={label}
-                          onCheckedChange={(checked) => setPermissions({ ...permissions, [key]: checked })}
-                        >
-                          <Switch.Thumb className="vl-switch-thumb" />
-                        </Switch.Root>
-                      </div>
-                    );
-                  })}
-                </div>
-              </details>
-            )}
-          </div>
-        </section>
-
-        {/* Section 4: Loom & Attached References (Collapsible Optional) */}
-        <section className="vl-sched-section" aria-label={dws ? "钉钉采集与脉络" : "脉络与参考资料"}>
-          <div className="vl-sched-group">
-            <details
-              className="vl-sched-inner-disclosure"
-              open={Boolean(dws || loomCycleMode || loomId || attachments > 0) || undefined}
-            >
-              <summary className="vl-sched-disclosure-sum is-top-level">
-                <span>{dws ? "钉钉采集与脉络" : "脉络与参考资料（可选）"}</span>
-                <small>{dws ? (loomName || "请选择脉络") : contextSummary}</small>
+            <details className="vl-sched-inner-disclosure" open={extraGrants.length > 0 || undefined}>
+              <summary className="vl-sched-disclosure-sum">
+                <span>额外操作权限</span>
+                <small>{extraGrants.length > 0 ? `已开 ${extraGrants.length} 项` : "仅读取项目"}</small>
                 <ChevronDown size={14} className="vl-sched-chev" />
               </summary>
               <div className="vl-sched-disclosure-body">
-                {!dws && (
-                  <label className="vl-sched-row">
-                    <span className="vl-sched-row-k">自动整理模式</span>
-                    <select
-                      className="vl-sched-inline-select"
-                      value={loomCycleMode}
-                      onChange={(event) => {
-                        const mode = event.target.value as "" | "fast" | "slow";
-                        changeCycleMode(mode);
-                        if (mode) changeLoom("");
-                      }}
-                    >
-                      <option value="">普通定时任务</option>
-                      <option value="fast">同步新内容并更新待办</option>
-                      <option value="slow">深度整理归档与总结偏好</option>
-                    </select>
-                  </label>
-                )}
+                {PERMISSIONS.map(({ key, label, desc }) => {
+                  return (
+                    <div key={key} className="vl-sched-switch-row">
+                      <div className="vl-sched-switch-copy">
+                        <div className="vl-sched-switch-title">{label}</div>
+                        <p>{desc}</p>
+                      </div>
+                      <Switch.Root
+                        className="vl-switch"
+                        checked={Boolean(permissions[key])}
+                        aria-label={label}
+                        onCheckedChange={(checked) => setPermissions({ ...permissions, [key]: checked })}
+                      >
+                        <Switch.Thumb className="vl-switch-thumb" />
+                      </Switch.Root>
+                    </div>
+                  );
+                })}
+              </div>
+            </details>
+          </div>
+        </section>
 
-                {!loomCycleMode && (
-                  <label className="vl-sched-row">
-                    <span className="vl-sched-row-k">关联脉络</span>
-                    <select
-                      className="vl-sched-inline-select"
-                      value={loomId}
-                      onChange={(event) => changeLoom(event.target.value)}
-                    >
-                      <option value="">不关联脉络</option>
-                      {loomEnabled && looms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                      {loomId && (!loomEnabled || !looms.some((item) => item.id === loomId)) && (
-                        <option value={loomId}>{loomName}（当前不可用）</option>
-                      )}
-                    </select>
-                  </label>
-                )}
+        {/* Section 4: Attached References (Collapsible Optional) */}
+        <section className="vl-sched-section" aria-label="参考资料">
+          <div className="vl-sched-group">
+            <details
+              className="vl-sched-inner-disclosure"
+              open={attachments > 0 || undefined}
+            >
+              <summary className="vl-sched-disclosure-sum is-top-level">
+                <span>参考资料（可选）</span>
+                <small>{contextSummary}</small>
+                <ChevronDown size={14} className="vl-sched-chev" />
+              </summary>
+              <div className="vl-sched-disclosure-body">
+                <label className="vl-sched-row">
+                  <span className="vl-sched-row-k">思维导图</span>
+                  <select
+                    className="vl-sched-inline-select"
+                    value={mindmapPath}
+                    onChange={(event) => setMindmapPath(event.target.value)}
+                  >
+                    <option value="">不附带</option>
+                    {mindmapPath && !mindmaps.some((item) => item.relativePath === mindmapPath) && (
+                      <option value={mindmapPath}>{mindmapPath}</option>
+                    )}
+                    {mindmaps.map((item) => (
+                      <option key={item.relativePath} value={item.relativePath}>{item.relativePath}</option>
+                    ))}
+                  </select>
+                </label>
 
-                {task?.loom && onOpenLoom && (
-                  <div className="vl-sched-row">
-                    <button
-                      type="button"
-                      className="vl-modal-text-btn"
-                      onClick={() => onOpenLoom(task.loom!.id)}
-                    >
-                      <LoomGraphIcon size={13} />
-                      <span>查看已绑定的脉络</span>
-                    </button>
+                <label className="vl-sched-row">
+                  <span className="vl-sched-row-k">项目内文档</span>
+                  <select
+                    className="vl-sched-inline-select"
+                    value=""
+                    onChange={(event) => {
+                      if (event.target.value) setDocPaths([...docPaths, event.target.value]);
+                    }}
+                  >
+                    <option value="">{documents.length ? "添加文档…" : "暂无可选文档"}</option>
+                    {documents
+                      .filter((item) => !docPaths.includes(item.relativePath))
+                      .map((item) => (
+                        <option key={item.relativePath} value={item.relativePath}>{item.relativePath}</option>
+                      ))}
+                  </select>
+                </label>
+
+                {docPaths.length > 0 && (
+                  <div className="vl-sched-tags-row">
+                    <PathList paths={docPaths} onRemove={(path) => setDocPaths(docPaths.filter((item) => item !== path))} />
                   </div>
                 )}
 
-                {dws && <div className="vl-sched-note-row">{dwsSummary}</div>}
+                <div className="vl-sched-row">
+                  <span className="vl-sched-row-k">外部参考资料</span>
+                  <button type="button" className="vl-modal-text-btn" onClick={() => void pickExternal()}>
+                    <FolderPlus size={13} />
+                    <span>选择文件或目录</span>
+                  </button>
+                </div>
 
-                {!dws && (
-                  <>
-                    <label className="vl-sched-row">
-                      <span className="vl-sched-row-k">思维导图</span>
-                      <select
-                        className="vl-sched-inline-select"
-                        value={mindmapPath}
-                        onChange={(event) => setMindmapPath(event.target.value)}
-                      >
-                        <option value="">不附带</option>
-                        {mindmapPath && !mindmaps.some((item) => item.relativePath === mindmapPath) && (
-                          <option value={mindmapPath}>{mindmapPath}</option>
-                        )}
-                        {mindmaps.map((item) => (
-                          <option key={item.relativePath} value={item.relativePath}>{item.relativePath}</option>
-                        ))}
-                      </select>
-                    </label>
-
-                    <label className="vl-sched-row">
-                      <span className="vl-sched-row-k">项目内文档</span>
-                      <select
-                        className="vl-sched-inline-select"
-                        value=""
-                        onChange={(event) => {
-                          if (event.target.value) setDocPaths([...docPaths, event.target.value]);
-                        }}
-                      >
-                        <option value="">{documents.length ? "添加文档…" : "暂无可选文档"}</option>
-                        {documents
-                          .filter((item) => !docPaths.includes(item.relativePath))
-                          .map((item) => (
-                            <option key={item.relativePath} value={item.relativePath}>{item.relativePath}</option>
-                          ))}
-                      </select>
-                    </label>
-
-                    {docPaths.length > 0 && (
-                      <div className="vl-sched-tags-row">
-                        <PathList paths={docPaths} onRemove={(path) => setDocPaths(docPaths.filter((item) => item !== path))} />
-                      </div>
-                    )}
-
-                    <div className="vl-sched-row">
-                      <span className="vl-sched-row-k">外部参考资料</span>
-                      <button type="button" className="vl-modal-text-btn" onClick={() => void pickExternal()}>
-                        <FolderPlus size={13} />
-                        <span>选择文件或目录</span>
-                      </button>
-                    </div>
-
-                    {externalPaths.length > 0 && (
-                      <div className="vl-sched-tags-row">
-                        <PathList
-                          paths={externalPaths}
-                          onRemove={(path) => setExternalPaths(externalPaths.filter((item) => item !== path))}
-                        />
-                      </div>
-                    )}
-                  </>
+                {externalPaths.length > 0 && (
+                  <div className="vl-sched-tags-row">
+                    <PathList
+                      paths={externalPaths}
+                      onRemove={(path) => setExternalPaths(externalPaths.filter((item) => item !== path))}
+                    />
+                  </div>
                 )}
               </div>
             </details>
@@ -685,12 +575,12 @@ export function ScheduleTaskEditor({
               <button
                 type="button"
                 className="vl-sched-perm-trigger"
-                title={dwsSummary || grantLabels.join("、") || "仅可读取当前项目"}
+                title={grantLabels.join("、") || "仅可读取当前项目"}
                 onClick={() => nativeAuthRef.current?.scrollIntoView({ block: "center", behavior: "smooth" })}
               >
                 <ShieldCheck size={13} className="vl-sched-perm-ico" />
                 <span className="vl-sched-perm-text">
-                  {dwsSummary || grantLabels.join("、") || "仅可读取当前项目"}
+                  {grantLabels.join("、") || "仅可读取当前项目"}
                 </span>
               </button>
             )}

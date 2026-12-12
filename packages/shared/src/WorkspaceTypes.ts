@@ -228,6 +228,8 @@ export interface ScheduledTaskRecord {
   name: string;
   cron: string;
   enabled: boolean;
+  /** Derived by the desktop from the stored rule. Such entries can only be inspected, stopped or removed. */
+  retiredReason?: string;
   providerId: ProviderId;
   modelId: string | null;
   thoughtLevel: string | null;

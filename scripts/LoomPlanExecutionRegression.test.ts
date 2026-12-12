@@ -517,7 +517,7 @@ test("LoomKernel losslessly migrates v1 loom_actions SQLite table to v2 with pla
   }
 });
 
-test("VeloomDatabase persists linkedActionId on sessions and UI keeps Plan execution in bottom-right quick panel", (t) => {
+test("VeloomDatabase preserves linkedActionId for sessions, no active plan grants survive in UI or preload", (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "veloom-db-linked-")));
   const db = new VeloomDatabase(join(root, "veloom.sqlite"));
   t.after(() => {
@@ -537,16 +537,11 @@ test("VeloomDatabase persists linkedActionId on sessions and UI keeps Plan execu
   assert.equal(db.getSession(sess.id)?.linkedActionId, "act_plan_123");
   assert.equal(db.listSessions(proj.id)[0]?.linkedActionId, "act_plan_123");
 
-  // Verify UI contract: App.tsx opens vl-quick-panel (setQuickOpen(true)) without switching navTab to "chat"
-  const appSrc = readFileSync(join(process.cwd(), "packages/ui/src/App.tsx"), "utf8");
-  const approveBlockMatch = appSrc.match(/async function handleApproveAndRunPlan[\s\S]*?^  \}/m);
-  assert.ok(approveBlockMatch, "App.tsx must define handleApproveAndRunPlan");
-  assert.ok(approveBlockMatch[0].includes("setQuickOpen(true)"), "Plan execution must open bottom-right quick panel");
-  assert.ok(
-    !approveBlockMatch[0].includes('setNavTab("chat")'),
-    "Plan execution must NOT jump away to the full Chat page"
-  );
-
+  for (const rel of ["packages/ui/src/App.tsx", "apps/desktop/src/Preload.ts", "apps/desktop/src/CoreLoomIpc.ts",
+    "packages/ui/src/components/CoreProposalCard.tsx", "packages/ui/src/components/TodoReviewHubView.tsx"]) {
+    const src = readFileSync(join(process.cwd(), rel), "utf8");
+    assert.doesNotMatch(src, /handleApproveAndRunPlan|authorizeAndDispatch|approveAndRunPlan|reconcileDispatch|runLoomPlan/);
+  }
   const todoSrc = readFileSync(join(process.cwd(), "packages/ui/src/components/TodoReviewHubView.tsx"), "utf8");
   for (const label of [
     "批准并后台执行",
@@ -558,6 +553,6 @@ test("VeloomDatabase persists linkedActionId on sessions and UI keeps Plan execu
     "在空间查看修订",
     "转为执行方案",
   ]) {
-    assert.ok(todoSrc.includes(label), `TodoReviewHubView must render "${label}"`);
+    assert.ok(!todoSrc.includes(label), `TodoReviewHubView must not offer "${label}"`);
   }
 });

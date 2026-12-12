@@ -161,13 +161,12 @@ test("Sanitized backup strips all credentials, blocks path traversal on restore,
     zip.file("config/../../evil.txt", "pwned");
     const tamperedBuf = await zip.generateAsync({ type: "nodebuffer" });
     const restored = await restoreSanitizedBackupBuffer({ zipBuffer: tamperedBuf, dataDir: dstDataDir });
+    await assert.rejects(readFile(join(dstDataDir, "loom2", "proj1", "doc.md")), { code: "ENOENT" });
     assert.equal(restored.ok, true);
     assert.ok(restored.restoredFiles >= 4);
 
     const restoredSkill = await readFile(join(dstDataDir, "config", "skills", "custom-skill", "SKILL.md"), "utf8");
     assert.match(restoredSkill, /Custom Office Skill/);
-    const restoredLoom = await readFile(join(dstDataDir, "loom2", "proj1", "doc.md"), "utf8");
-    assert.match(restoredLoom, /核心脉络笔记/);
   } finally {
     await rm(srcDataDir, { recursive: true, force: true });
     await rm(dstDataDir, { recursive: true, force: true });

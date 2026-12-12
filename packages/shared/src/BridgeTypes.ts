@@ -1,3 +1,4 @@
+import type { MatterTurnTarget } from "./MatterAttachment.js";
 import type {
   CliAuthEvent,
   CliAuthStartResult,
@@ -238,7 +239,6 @@ export interface VeloomApi {
         linkedActionId?: string | null;
       }
     ) => Promise<{ session: SessionRecord; config: ProviderConfigState | null }>;
-    flushLoom: (sessionId: string) => Promise<{ ok: boolean; triggered: boolean }>;
     getMessages: (sessionId: string) => Promise<MessageRecord[]>;
     compact: (
       sessionId: string
@@ -256,7 +256,7 @@ export interface VeloomApi {
     forkFromMessage: (sessionId: string, messageId: string) => Promise<SessionRecord>;
   };
   chat: {
-    send: (sessionId: string, text: string, attachments?: PromptAttachment[]) => Promise<{ ok: boolean; error?: string }>;
+    send: (sessionId: string, text: string, attachments?: PromptAttachment[], expected?: MatterTurnTarget) => Promise<{ ok: boolean; error?: string }>;
     retryFromMessage: (
       sessionId: string,
       messageId: string,
@@ -373,14 +373,14 @@ export interface VeloomApi {
     pickDirectory: (title?: string) => Promise<string | null>;
     setThemeSource: (theme: ThemePreference) => Promise<{ ok: boolean; resolvedTheme: "light" | "dark" }>;
     openDataDir: () => Promise<{ ok: boolean; path: string }>;
-    exportBackup: () => Promise<{ ok: boolean; savedPath?: string; fileCount?: number; omittedCount?: number; canceled?: boolean; error?: string }>;
-    restoreBackup: () => Promise<{ ok: boolean; restoredFiles?: number; canceled?: boolean; error?: string }>;
+    exportBackup: () => Promise<{ ok: boolean; savedPath?: string; fileCount?: number; omittedCount?: number; notice?: string; canceled?: boolean; error?: string }>;
+    restoreBackup: () => Promise<{ ok: boolean; restoredFiles?: number; notice?: string; canceled?: boolean; error?: string }>;
     exportDiagnostics: () => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
     testProxy: (proxyUrl: string) => Promise<{ ok: boolean; latencyMs: number; error?: string }>;
     getRuntimeEnvCheck: () => Promise<import("./CoreTypes.js").RuntimeEnvProbeResult>;
-    getStorageBreakdown: () => Promise<import("./CoreTypes.js").StorageBreakdownResult>;
+    getStorageBreakdown: () => Promise<import("./CoreTypes.js").StorageBreakdownResult & { lastBackupPartial?: boolean }>;
     cleanupStorage: () => Promise<{ ok: boolean; freedBytes: number; prunedRuns: number; error?: string }>;
-    runAutoBackupNow: () => Promise<{ ok: boolean; savedPath?: string; fileCount?: number; totalCopies?: number; error?: string }>;
+    runAutoBackupNow: () => Promise<{ ok: boolean; savedPath?: string; fileCount?: number; totalCopies?: number; notice?: string; error?: string }>;
     getBudgetStatus: () => Promise<import("./CoreTypes.js").BudgetStatusSnapshot>;
   };
   usage: {
@@ -390,217 +390,8 @@ export interface VeloomApi {
   search: {
     global: (projectId: string | null, query: string) => Promise<GlobalSearchItem[]>;
   };
-  loom: {
-    listProfiles: () => Promise<LoomRegistryState>;
-    createProfile: (input: { name: string; description?: string; dir?: string }) => Promise<{
-      profile: LoomProfile;
-      registry: LoomRegistryState;
-      overview: LoomOverview;
-    }>;
-    renameProfile: (loomId: string, name: string, description?: string) => Promise<LoomRegistryState>;
-    selectActiveProfile: (loomId: string) => Promise<{ registry: LoomRegistryState; overview: LoomOverview }>;
-    removeProfile: (loomId: string) => Promise<LoomRegistryState>;
-    getOverview: (loomId?: string) => Promise<LoomOverview>;
-    init: (loomId?: string) => Promise<LoomOverview>;
-    pickDir: (loomId?: string) => Promise<{ ok: boolean; dir?: string; registry?: LoomRegistryState; overview?: LoomOverview }>;
-    pickNewLoomDir: () => Promise<string | null>;
-    openInFinder: (loomId?: string) => Promise<{ ok: boolean }>;
-    readFile: (relativePath: string, loomId?: string) => Promise<{ path: string; content: string; revision: string }>;
-    saveFile: (relativePath: string, content: string, loomId: string | undefined, expectedRevision: string) => Promise<LoomOverview & { revision: string }>;
-    updateNoteMetadata: (input: LoomNoteMetadataUpdate, loomId?: string) => Promise<{
-      overview: LoomOverview;
-      file: { path: string; content: string; revision: string };
-    }>;
-    upsertNote: (
-      input: LoomNoteWriteInput,
-      loomId?: string
-    ) => Promise<{ note: LoomNoteMeta; overview: LoomOverview }>;
-    deleteNote: (slug: string, loomId?: string) => Promise<LoomOverview>;
-    search: (query: string, loomId?: string) => Promise<LoomSearchHit[]>;
-    rebuildIndex: (loomId?: string) => Promise<LoomOverview>;
-    scanTodos: (loomId?: string) => Promise<LoomTodoItem[]>;
-  };
   loom2: {
-    getWorkspaceState: (projectId?: string) => Promise<{
-      projectId: string;
-      spaceDir: string;
-      selfAnchor: import("./LoomTypes.js").LoomSelfAnchor | null;
-      docs: import("./LoomTypes.js").LoomDocSummaryCard[];
-      rules: import("./LoomTypes.js").LoomUserRule[];
-      feedbackLedger: import("./LoomTypes.js").LoomFeedbackEntry[];
-      externalSources: import("./LoomTypes.js").LoomExternalSourceConfig[];
-      workspaces: Array<{ id: string; name: string; path: string }>;
-      availablePlugins: Array<{
-        pluginId: string;
-        displayName: string;
-        bundled?: boolean;
-        builtinConnector?: "mail" | "calendar" | null;
-        sourceType: import("./LoomTypes.js").LoomExternalSourceType;
-        hasDispatchActions: boolean;
-      }>;
-      availableMcpServers: Array<{ id: string; name: string }>;
-      clusters: import("./LoomTypes.js").LoomClusterRecord[];
-      docLinks?: import("./LoomTypes.js").LoomDocLinkRecord[];
-      activities?: import("./LoomTypes.js").LoomActivityEntry[];
-      docCount: number;
-      maxDocs: number;
-      totalChars?: number;
-      maxTotalChars?: number;
-      pendingActionCount: number;
-      welcomeGreeting?: import("./LoomTypes.js").LoomWelcomeGreetingCache | null;
-    }>;
-    projectStarMap: (
-      projectId: string,
-      mode: "panorama" | "focus",
-      focusedCoreId?: string | null,
-      includeComets?: boolean
-    ) => Promise<import("./LoomTypes.js").LoomStarMapProjection>;
-    setSelfAnchor: (
-      projectId: string,
-      input: import("./LoomTypes.js").LoomSelfAnchorPatch
-    ) => Promise<import("./LoomTypes.js").LoomSelfAnchor>;
-    readDoc: (
-      projectId: string,
-      docIdOrSlug: string,
-      layer?: "semantic" | "body" | "full"
-    ) => Promise<import("./LoomTypes.js").LoomDocFullRecord | null>;
-    humanEditDoc: (
-      projectId: string,
-      docId: string,
-      body: string,
-      title?: string
-    ) => Promise<{
-      doc: import("./LoomTypes.js").LoomDocFullRecord;
-      modifiedAnchors: string[];
-      deletedAnchors: string[];
-      invalidatedActionIds: string[];
-    }>;
-    updateDocMeta: (
-      projectId: string,
-      docId: string,
-      patch: import("./LoomTypes.js").LoomDocMetaPatch
-    ) => Promise<import("./LoomTypes.js").LoomDocFullRecord | null>;
-    listDocLinks: (
-      projectId: string,
-      docIds?: string[]
-    ) => Promise<import("./LoomTypes.js").LoomDocLinkRecord[]>;
-    removeDocLink: (projectId: string, linkId: string) => Promise<{ removed: boolean }>;
-    rewriteDoc: (input: {
-      docId: string;
-      mode: "selection" | "full";
-      currentContent: string;
-      selectedText?: string;
-      selectionStart?: number;
-      instruction?: string;
-      previousReplacement?: string;
-    }) => Promise<{
-      ok: boolean;
-      originalText?: string;
-      replacement?: string;
-      rationale?: string;
-      matchedScope?: "exact" | "block" | "full";
-      error?: string;
-    }>;
-    deleteDoc: (
-      projectId: string,
-      docId: string
-    ) => Promise<{ deleted: boolean; detachedInferenceIds: string[]; cancelledActionIds: string[] }>;
-    setHumanRule: (
-      projectId: string,
-      input: {
-        ruleId?: string;
-        strength: import("./LoomTypes.js").LoomRuleStrength;
-        audience: string;
-        channel: string;
-        docKind: string;
-        statement: string;
-        enabled?: boolean;
-      }
-    ) => Promise<import("./LoomTypes.js").LoomUserRule>;
-    toggleRule: (projectId: string, ruleId: string, enabled: boolean) => Promise<import("./LoomTypes.js").LoomUserRule | null>;
-    suppressRule: (projectId: string, ruleId: string) => Promise<import("./LoomTypes.js").LoomUserRule | null>;
-    upsertExternalSource: (
-      projectId: string,
-      input: Omit<import("./LoomTypes.js").LoomExternalSourceConfig, "projectId" | "updatedAt">
-    ) => Promise<import("./LoomTypes.js").LoomExternalSourceConfig>;
-    listActions: (
-      projectId: string,
-      statusFilter?: import("./LoomTypes.js").LoomActionStatus[]
-    ) => Promise<import("./LoomTypes.js").LoomActionItem[]>;
-    decideAction: (
-      projectId: string,
-      params: { actionId: string; chosenOptionId?: string | null; chosenSummary: string; targetMatterDocId?: string | null; rationale?: string }
-    ) => Promise<{ action: import("./LoomTypes.js").LoomActionItem; resolvedInferenceIds: string[]; unlockedActionIds: string[]; updatedDocId: string | null }>;
-    saveDraftEdit: (
-      projectId: string,
-      actionId: string,
-      draftText: string,
-      mailAccountId?: string
-    ) => Promise<import("./LoomTypes.js").LoomActionItem>;
-    savePlanEdit: (
-      projectId: string,
-      actionId: string,
-      executionPlan: import("./LoomTypes.js").LoomExecutionPlanSpec
-    ) => Promise<import("./LoomTypes.js").LoomActionItem>;
-    escalateDraftToPlan: (
-      projectId: string,
-      params: {
-        actionId: string;
-        category?: import("./LoomTypes.js").LoomExecutionPlanCategory;
-        reason?: string;
-      }
-    ) => Promise<import("./LoomTypes.js").LoomActionItem>;
-    approveAndStartPlan: (
-      projectId: string,
-      params: {
-        actionId: string;
-        providerId?: ProviderId;
-        modelId?: string | null;
-        thoughtLevel?: string | null;
-      }
-    ) => Promise<{
-      action: import("./LoomTypes.js").LoomActionItem;
-      session: SessionRecord;
-      promptText: string;
-    }>;
-    acceptPlanArtifacts: (
-      projectId: string,
-      params: {
-        actionId: string;
-        note?: string;
-        createFollowUpDraft?: {
-          title?: string;
-          draftText?: string;
-          channelLabel?: string;
-          targetLabel?: string;
-        };
-      }
-    ) => Promise<{
-      action: import("./LoomTypes.js").LoomActionItem;
-      clearedBlockingEdgeIds: string[];
-      followUpDraftAction: import("./LoomTypes.js").LoomActionItem | null;
-    }>;
-    stageDraftToWorkspaceRevision: (
-      projectId: string,
-      actionId: string
-    ) => Promise<{ ok: boolean; draftId?: string; filePath?: string; error?: string }>;
-    authorizeAndDispatch: (
-      projectId: string,
-      actionId: string,
-      providedApprovalHash: string
-    ) => Promise<{
-      attempt: import("./LoomTypes.js").LoomDispatchAuditRecord;
-      action: import("./LoomTypes.js").LoomActionItem;
-      diffFeedback: { changed: boolean; factOnly: boolean; summary: string } | null;
-    }>;
-    reconcileDispatch: (
-      projectId: string,
-      params: { attemptId: string; resolvedStatus: "dispatched" | "failed"; receiptId?: string | null; note?: string }
-    ) => Promise<{ attempt: import("./LoomTypes.js").LoomDispatchAuditRecord; action: import("./LoomTypes.js").LoomActionItem }>;
-    getActiveUnknownAttempt: (
-      projectId: string,
-      actionId: string
-    ) => Promise<import("./LoomTypes.js").LoomDispatchAuditRecord | null>;
+    core: import("./LoomCoreTypes.js").LoomCoreBridge;
     completeActionManually: (
       projectId: string,
       actionId: string,
@@ -613,23 +404,6 @@ export interface VeloomApi {
         suppressCategory?: { audience: string; channel: string; docKind: string; statement: string };
       }
     ) => Promise<{ action: import("./LoomTypes.js").LoomActionItem; createdRule: import("./LoomTypes.js").LoomUserRule | null }>;
-    rejectActionAsWrong: (
-      projectId: string,
-      params: { actionId: string; reason: string; wrongInferenceIds?: string[] }
-    ) => Promise<{
-      action: import("./LoomTypes.js").LoomActionItem;
-      rejectedInferenceIds: string[];
-      affectedSiblingActionIds: string[];
-      rootDocAnchorRefs: Array<{ docId: string; anchorId: string }>;
-    }>;
-    rejectInference: (
-      projectId: string,
-      params: { inferenceId: string; reason: string }
-    ) => Promise<{
-      inference: import("./LoomTypes.js").LoomInferenceNode;
-      affectedActionIds: string[];
-      rootDocAnchorRefs: Array<{ docId: string; anchorId: string }>;
-    }>;
     deleteAction: (projectId: string, actionId: string) => Promise<{ deleted: boolean }>;
     createManualTodo: (input: {
       title: string;
@@ -653,20 +427,8 @@ export interface VeloomApi {
       snoozedUntil: string | null
     ) => Promise<import("./LoomTypes.js").LoomActionItem>;
     reopenAction: (actionId: string) => Promise<import("./LoomTypes.js").LoomActionItem>;
-    exportActionDeliverable: (
-      projectId: string,
-      input: import("./OfficeConnectorTypes.js").LoomActionDeliverableExportInput
-    ) => Promise<import("./OfficeConnectorTypes.js").LoomActionDeliverableExportResult>;
-    runFastCycleNow: (projectId: string) => Promise<unknown>;
-    runSlowGardenerNow: (projectId: string) => Promise<unknown>;
-    refreshWelcomeGreeting: (
-      projectId?: string | null
-    ) => Promise<import("./LoomTypes.js").LoomWelcomeGreetingCache | null>;
-    migrateLegacy: (projectId: string, legacyDir: string) => Promise<{
-      migratedCount: number; skippedCount: number; migratedSelfAnchor: boolean; warnings: string[];
-    }>;
     onUpdated: (listener: (payload: { projectId: string; reason: string }) => void) => () => void;
-    onProgress: (listener: (progress: import("./LoomTypes.js").LoomCycleProgress) => void) => () => void;
+    onProgress: (listener: (progress: import("./LoomCoreTypes.js").CoreProgress) => void) => () => void;
     onTrayNavigate: (
       listener: (payload: {
         tab?: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";

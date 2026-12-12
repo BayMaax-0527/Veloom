@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { MatterTurnTarget } from "../../../packages/shared/src/MatterAttachment.js";
 import type {
   AcpProviderId,
   ActiveCanvasState,
@@ -259,7 +260,6 @@ const api: VeloomApi = {
         linkedActionId?: string | null;
       }
     ) => ipcRenderer.invoke("veloom:sessions:updateConfig", sessionId, patch),
-    flushLoom: (sessionId: string) => ipcRenderer.invoke("veloom:sessions:flushLoom", sessionId),
     getMessages: (sessionId: string) => ipcRenderer.invoke("veloom:sessions:getMessages", sessionId),
     compact: (sessionId: string) => ipcRenderer.invoke("veloom:sessions:compact", sessionId),
     exportMarkdown: (params: { sessionId: string; messageId?: string; saveToSpace?: boolean }) =>
@@ -270,8 +270,9 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:sessions:forkFromMessage", sessionId, messageId),
   },
   chat: {
-    send: (sessionId: string, text: string, attachments?: PromptAttachment[]) =>
-      ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments),
+    send: (sessionId: string, text: string, attachments?: PromptAttachment[], expected?: MatterTurnTarget) =>
+      expected ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected)
+        : ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments),
     retryFromMessage: (sessionId: string, messageId: string, editedText?: string) =>
       ipcRenderer.invoke("veloom:chat:retryFromMessage", sessionId, messageId, editedText),
     cancel: (sessionId: string) => ipcRenderer.invoke("veloom:chat:cancel", sessionId),
@@ -360,111 +361,46 @@ const api: VeloomApi = {
     global: (projectId: string | null, query: string) =>
       ipcRenderer.invoke("veloom:search:global", projectId, query),
   },
-  loom: {
-    listProfiles: () => ipcRenderer.invoke("veloom:loom:listProfiles"),
-    createProfile: (input) => ipcRenderer.invoke("veloom:loom:createProfile", input),
-    renameProfile: (loomId: string, name: string, description?: string) =>
-      ipcRenderer.invoke("veloom:loom:renameProfile", loomId, name, description),
-    selectActiveProfile: (loomId: string) => ipcRenderer.invoke("veloom:loom:selectActiveProfile", loomId),
-    removeProfile: (loomId: string) => ipcRenderer.invoke("veloom:loom:removeProfile", loomId),
-    getOverview: (loomId?: string) => ipcRenderer.invoke("veloom:loom:getOverview", loomId),
-    init: (loomId?: string) => ipcRenderer.invoke("veloom:loom:init", loomId),
-    pickDir: (loomId?: string) => ipcRenderer.invoke("veloom:loom:pickDir", loomId),
-    pickNewLoomDir: () => ipcRenderer.invoke("veloom:loom:pickNewLoomDir"),
-    openInFinder: (loomId?: string) => ipcRenderer.invoke("veloom:loom:openInFinder", loomId),
-    readFile: (relativePath: string, loomId?: string) =>
-      ipcRenderer.invoke("veloom:loom:readFile", relativePath, loomId),
-    saveFile: (relativePath: string, content: string, loomId: string | undefined, expectedRevision: string) =>
-      ipcRenderer.invoke("veloom:loom:saveFile", relativePath, content, loomId, expectedRevision),
-    updateNoteMetadata: (input, loomId?: string) => ipcRenderer.invoke("veloom:loom:updateNoteMetadata", input, loomId),
-    upsertNote: (input, loomId?: string) => ipcRenderer.invoke("veloom:loom:upsertNote", input, loomId),
-    deleteNote: (slug: string, loomId?: string) => ipcRenderer.invoke("veloom:loom:deleteNote", slug, loomId),
-    search: (query: string, loomId?: string) => ipcRenderer.invoke("veloom:loom:search", query, loomId),
-    rebuildIndex: (loomId?: string) => ipcRenderer.invoke("veloom:loom:rebuildIndex", loomId),
-    scanTodos: (loomId?: string) => ipcRenderer.invoke("veloom:loom:scanTodos", loomId),
-  },
   loom2: {
-    getWorkspaceState: (projectId?: string) => ipcRenderer.invoke("veloom:loom2:getWorkspaceState", projectId),
-    projectStarMap: (projectId: string, mode: "panorama" | "focus", focusedCoreId?: string | null, includeComets = true) =>
-      ipcRenderer.invoke("veloom:loom2:projectStarMap", projectId, mode, focusedCoreId ?? null, includeComets),
-    setSelfAnchor: (projectId: string, input) => ipcRenderer.invoke("veloom:loom2:setSelfAnchor", projectId, input),
-    readDoc: (projectId: string, docIdOrSlug: string, layer?: "semantic" | "body" | "full") =>
-      ipcRenderer.invoke("veloom:loom2:readDoc", projectId, docIdOrSlug, layer ?? "full"),
-    humanEditDoc: (projectId: string, docId: string, body: string, title?: string) =>
-      ipcRenderer.invoke("veloom:loom2:humanEditDoc", projectId, docId, body, title),
-    updateDocMeta: (projectId: string, docId: string, patch) =>
-      ipcRenderer.invoke("veloom:loom2:updateDocMeta", projectId, docId, patch),
-    listDocLinks: (projectId: string, docIds?: string[]) =>
-      ipcRenderer.invoke("veloom:loom2:listDocLinks", projectId, docIds),
-    removeDocLink: (projectId: string, linkId: string) =>
-      ipcRenderer.invoke("veloom:loom2:removeDocLink", projectId, linkId),
-    rewriteDoc: (input) => ipcRenderer.invoke("veloom:loom2:rewriteDoc", input),
-    deleteDoc: (projectId: string, docId: string) => ipcRenderer.invoke("veloom:loom2:deleteDoc", projectId, docId),
-    setHumanRule: (projectId: string, input) => ipcRenderer.invoke("veloom:loom2:setHumanRule", projectId, input),
-    toggleRule: (projectId: string, ruleId: string, enabled: boolean) =>
-      ipcRenderer.invoke("veloom:loom2:toggleRule", projectId, ruleId, enabled),
-    suppressRule: (projectId: string, ruleId: string) =>
-      ipcRenderer.invoke("veloom:loom2:suppressRule", projectId, ruleId),
-    upsertExternalSource: (projectId: string, input) =>
-      ipcRenderer.invoke("veloom:loom2:upsertExternalSource", projectId, input),
-    listActions: (projectId: string, statusFilter?: string[]) =>
-      ipcRenderer.invoke("veloom:loom2:listActions", projectId, statusFilter),
-    decideAction: (projectId: string, params) => ipcRenderer.invoke("veloom:loom2:decideAction", projectId, params),
-    saveDraftEdit: (projectId: string, actionId: string, draftText: string, mailAccountId?: string) =>
-      ipcRenderer.invoke("veloom:loom2:saveDraftEdit", projectId, actionId, draftText, mailAccountId),
-    savePlanEdit: (projectId: string, actionId: string, executionPlan) =>
-      ipcRenderer.invoke("veloom:loom2:savePlanEdit", projectId, actionId, executionPlan),
-    escalateDraftToPlan: (projectId: string, params) =>
-      ipcRenderer.invoke("veloom:loom2:escalateDraftToPlan", projectId, params),
-    approveAndStartPlan: (projectId: string, params) =>
-      ipcRenderer.invoke("veloom:loom2:approveAndStartPlan", projectId, params),
-    acceptPlanArtifacts: (projectId: string, params) =>
-      ipcRenderer.invoke("veloom:loom2:acceptPlanArtifacts", projectId, params),
-    stageDraftToWorkspaceRevision: (projectId: string, actionId: string) =>
-      ipcRenderer.invoke("veloom:loom2:stageDraftToWorkspaceRevision", projectId, actionId),
-    authorizeAndDispatch: (projectId: string, actionId: string, providedApprovalHash: string) =>
-      ipcRenderer.invoke("veloom:loom2:authorizeAndDispatch", projectId, actionId, providedApprovalHash),
-    reconcileDispatch: (projectId: string, params) =>
-      ipcRenderer.invoke("veloom:loom2:reconcileDispatch", projectId, params),
-    getActiveUnknownAttempt: (projectId: string, actionId: string) =>
-      ipcRenderer.invoke("veloom:loom2:getActiveUnknownAttempt", projectId, actionId),
-    completeActionManually: (projectId: string, actionId: string, note?: string) =>
-      ipcRenderer.invoke("veloom:loom2:completeActionManually", projectId, actionId, note),
-    dismissAction: (projectId: string, params) =>
-      ipcRenderer.invoke("veloom:loom2:dismissAction", projectId, params),
-    rejectActionAsWrong: (projectId: string, params) =>
-      ipcRenderer.invoke("veloom:loom2:rejectActionAsWrong", projectId, params),
-    rejectInference: (projectId: string, params) =>
-      ipcRenderer.invoke("veloom:loom2:rejectInference", projectId, params),
-    deleteAction: (projectId: string, actionId: string) =>
-      ipcRenderer.invoke("veloom:loom2:deleteAction", projectId, actionId),
-    createManualTodo: (input) => ipcRenderer.invoke("veloom:loom2:createManualTodo", input),
-    updateManualTodo: (input) => ipcRenderer.invoke("veloom:loom2:updateManualTodo", input),
-    updateActionDomain: (actionId: string, domainScope) =>
-      ipcRenderer.invoke("veloom:loom2:updateActionDomain", actionId, domainScope),
-    snoozeAction: (actionId: string, snoozedUntil: string | null) =>
-      ipcRenderer.invoke("veloom:loom2:snoozeAction", actionId, snoozedUntil),
-    reopenAction: (actionId: string) => ipcRenderer.invoke("veloom:loom2:reopenAction", actionId),
-    exportActionDeliverable: (projectId: string, input) =>
-      ipcRenderer.invoke("veloom:loom2:exportActionDeliverable", projectId, input),
-    runFastCycleNow: (projectId: string) => ipcRenderer.invoke("veloom:loom2:runFastCycleNow", projectId),
-    runSlowGardenerNow: (projectId: string) => ipcRenderer.invoke("veloom:loom2:runSlowGardenerNow", projectId),
-    refreshWelcomeGreeting: (projectId?: string | null) =>
-      ipcRenderer.invoke("veloom:loom2:refreshWelcomeGreeting", projectId ?? null),
-    migrateLegacy: (projectId: string, legacyDir: string) =>
-      ipcRenderer.invoke("veloom:loom2:migrateLegacy", projectId, legacyDir),
+    core: {
+      overview: () => ipcRenderer.invoke("veloom:core:overview"),
+      configure: (selection, revision) => ipcRenderer.invoke("veloom:core:configure", selection, revision),
+      run: () => ipcRenderer.invoke("veloom:core:run"),
+      cancel: () => ipcRenderer.invoke("veloom:core:cancel"),
+      history: id => ipcRenderer.invoke("veloom:core:history", id),
+      inspect: (id, ref) => ipcRenderer.invoke("veloom:core:inspect", id, ref),
+      edit: input => ipcRenderer.invoke("veloom:core:edit", input),
+      decide: input => ipcRenderer.invoke("veloom:core:decide", input),
+      editPreview: input => ipcRenderer.invoke("veloom:core:editPreview", input),
+      checkPreview: (id, revision, proposal) => ipcRenderer.invoke("veloom:core:checkPreview", id, revision, proposal),
+    },
+    createManualTodo: input => ipcRenderer.invoke("veloom:core:manual", { ...input, op: "create" }),
+    updateManualTodo: input => ipcRenderer.invoke("veloom:core:manual", { ...input, op: "update" }),
+    updateActionDomain: (actionId, domainScope) => ipcRenderer.invoke("veloom:core:manual", { op: "domain", actionId, domainScope }),
+    snoozeAction: (actionId, until) => ipcRenderer.invoke("veloom:core:manual", { op: "snooze", actionId, until }),
+    reopenAction: actionId => ipcRenderer.invoke("veloom:core:manual", { op: "reopen", actionId }),
+    deleteAction: async (_projectId, actionId) => {
+      await ipcRenderer.invoke("veloom:core:manual", { op: "delete", actionId });
+      return { deleted: true };
+    },
+    completeActionManually: async (_projectId, actionId) => ({
+      action: await ipcRenderer.invoke("veloom:core:manual", { op: "complete", actionId }), clearedBlockingEdgeIds: [],
+    }),
+    dismissAction: async (_projectId, { actionId }) => ({
+      action: await ipcRenderer.invoke("veloom:core:manual", { op: "dismiss", actionId }), createdRule: null,
+    }),
     onUpdated: (listener: (payload: { projectId: string; reason: string }) => void) => {
       const wrapped = (_event: Electron.IpcRendererEvent, payload: { projectId: string; reason: string }) => listener(payload);
       ipcRenderer.on("veloom:loom2:updated", wrapped);
       return () => ipcRenderer.off("veloom:loom2:updated", wrapped);
     },
-    onProgress: (listener: (progress: import("../../../packages/shared/src/Types.js").LoomCycleProgress) => void) => {
+    onProgress: (listener: (progress: import("../../../packages/shared/src/LoomCoreTypes.js").CoreProgress) => void) => {
       const wrapped = (
         _event: Electron.IpcRendererEvent,
-        progress: import("../../../packages/shared/src/Types.js").LoomCycleProgress
+        progress: import("../../../packages/shared/src/LoomCoreTypes.js").CoreProgress
       ) => listener(progress);
-      ipcRenderer.on("veloom:loom2:progress", wrapped);
-      return () => ipcRenderer.off("veloom:loom2:progress", wrapped);
+      ipcRenderer.on("veloom:core:progress", wrapped);
+      return () => ipcRenderer.off("veloom:core:progress", wrapped);
     },
     onTrayNavigate: (
       listener: (payload: {

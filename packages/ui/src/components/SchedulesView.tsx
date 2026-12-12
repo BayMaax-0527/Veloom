@@ -212,7 +212,8 @@ function ScheduleWorkspace({
       if (alive.current) setFeedback({ error: true, message: `保存失败 · ${reason instanceof Error ? reason.message : String(reason)}` });
     }
   }
-  const runActions = { onSaveOutput: saveOutput, onOpenLocalFile, onOpenLoom, onDistill: loomEnabled ? onDistillRunToLoom : undefined };
+  const runActions = { onSaveOutput: saveOutput, onOpenLocalFile, onOpenLoom: loomEnabled ? onOpenLoom : undefined,
+    onDistill: loomEnabled ? onDistillRunToLoom : undefined };
   const openNew = (event: React.MouseEvent<HTMLButtonElement>) => openPanel({ kind: "new" }, event.currentTarget);
   const title = history ? "运行记录" : "定时任务";
   const hasPanel = panel?.kind === "new" || Boolean(activeTask || activeRun);
@@ -368,29 +369,31 @@ function ScheduleWorkspace({
                 {visibleTasks.map((task) => {
                   const running = task.lastRunStatus === "running";
                   const busy = busyIds.has(task.id);
+                  const retired = Boolean(task.retiredReason);
                   return <li key={task.id} className="schedule-task-row" data-selected={activeTask?.id === task.id || undefined}>
-                    <button type="button" className="schedule-list-row" aria-expanded={activeTask?.id === task.id} aria-label={`编辑 ${task.name}`}
+                    <button type="button" className="schedule-list-row" aria-expanded={activeTask?.id === task.id} aria-label={`${retired ? "查看" : "编辑"} ${task.name}`}
                       onClick={(event) => openPanel({ kind: "task", id: task.id, tab: "edit" }, event.currentTarget)}>
                       <Clock size={18} />
                       <span className="schedule-row-copy"><strong>{task.name}</strong>
                         <span className="schedule-row-meta">
-                          <span className={task.enabled ? "schedule-state-pill is-on" : "schedule-state-pill"}>
-                            {task.enabled ? "已启用" : "已暂停"}
+                          <span className={task.enabled && !retired ? "schedule-state-pill is-on" : "schedule-state-pill"} title={task.retiredReason}>
+                            {retired ? "已停用" : task.enabled ? "已启用" : "已暂停"}
                           </span>
                           <span>{scheduleFrequencyLabel(task.cron)}</span>
-                          {task.dingtalk && <span>钉钉 · {task.dingtalk.profile}</span>}
                         </span>
                         <span className="schedule-row-meta"><span>最近运行 {formatScheduleTime(task.lastRunAt)}</span>{task.lastRunStatus && <span className="schedule-status" data-status={task.lastRunStatus}>{RUN_LABELS[task.lastRunStatus]}</span>}
-                          {!task.providerId.startsWith("api:") && !task.permissions.nativeAgent && <span className="schedule-warn-pill">待授权本机引擎</span>}
+                          {!retired && !task.providerId.startsWith("api:") && !task.permissions.nativeAgent && <span className="schedule-warn-pill">待授权本机引擎</span>}
                         </span>
                       </span>
                     </button>
                     <div className="schedule-row-actions">
-                      <button type="button" className="icon-btn-sm" disabled={busy} title={running ? "停止" : "立即运行"} aria-label={`${running ? "停止" : "立即运行"} ${task.name}`}
+                      <button type="button" className="icon-btn-sm" disabled={busy || (retired && !running)} title={running ? "停止" : task.retiredReason ?? "立即运行"} aria-label={`${running ? "停止" : "立即运行"} ${task.name}`}
                         onClick={(event) => { opener.current = event.currentTarget; void taskAction(task, running ? "stop" : "run"); }}>{running ? <Square size={13} /> : <Play size={14} />}</button>
                       <button type="button" className="icon-btn-sm" title="运行记录" aria-label={`查看 ${task.name} 的运行记录`}
                         onClick={(event) => openPanel({ kind: "task", id: task.id, tab: "runs" }, event.currentTarget)}><History size={15} /></button>
-                      <Switch.Root className="switch-root" checked={task.enabled} disabled={busy} title={task.enabled ? `暂停 ${task.name}` : `启用 ${task.name}`} aria-label={`启用 ${task.name}`} onCheckedChange={() => void taskAction(task, "toggle")}><Switch.Thumb className="switch-thumb" /></Switch.Root>
+                      <Switch.Root className="switch-root" checked={task.enabled} disabled={busy || (retired && !task.enabled)}
+                        title={task.enabled ? `暂停 ${task.name}` : task.retiredReason ?? `启用 ${task.name}`} aria-label={`启用 ${task.name}`}
+                        onCheckedChange={() => void taskAction(task, "toggle")}><Switch.Thumb className="switch-thumb" /></Switch.Root>
                     </div>
                   </li>;
                 })}
@@ -449,7 +452,7 @@ function ScheduleWorkspace({
           </header>
           {(panel?.kind === "new" || activeTask) && <ScheduleTaskEditor key={activeTask?.id ?? "new"}
             task={activeTask} project={project} providers={providers} backgroundProviderId={backgroundProviderId} backgroundModelId={backgroundModelId} defaultProviderId={defaultProviderId} defaultModelId={defaultModelId} defaultThoughtLevel={defaultThoughtLevel}
-            loomEnabled={loomEnabled} onOpenLoom={onOpenLoom} hidden={panel?.kind === "task" && panel.tab === "runs"}
+            hidden={panel?.kind === "task" && panel.tab === "runs"}
             onCancel={closePanel} onSaved={(saved, opts) => {
               if (!alive.current) return;
               if (opts?.auto) {
@@ -463,7 +466,7 @@ function ScheduleWorkspace({
           {panel?.kind === "task" && panel.tab === "runs" && activeTask && <ScheduleTaskHistory key={`runs-${activeTask.id}`} task={activeTask}
             latestRun={currentEvent?.taskId === activeTask.id ? currentEvent : undefined} providers={providerLabels} {...runActions} />}
           {activeRun && <div className="schedule-history-scroll"><ScheduleRunDetails run={activeRun} name={activeRun.taskName}
-            loomId={tasks.find((task) => task.id === activeRun.taskId)?.loom?.id} providerLabel={providerLabels.get(activeRun.providerId)} {...runActions} /></div>}
+            retiredReason={tasks.find((task) => task.id === activeRun.taskId)?.retiredReason} providerLabel={providerLabels.get(activeRun.providerId)} {...runActions} /></div>}
         </aside>}
       </div>
     </section>

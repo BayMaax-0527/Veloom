@@ -86,10 +86,9 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
   useEffect(() => {
     let active = true;
     void (async () => {
-      const [provs, projs, registry, persistedPrefs] = await Promise.all([
+      const [provs, projs, persistedPrefs] = await Promise.all([
         window.veloom.providers.list(),
         window.veloom.projects.list(),
-        window.veloom.loom.listProfiles(),
         window.veloom.settings.getPreferences().catch((error) => {
           if (active) setErrorText(String(error));
           return null;
@@ -116,7 +115,7 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
         setDraftThoughtLevel(savedPrefs.defaultThoughtLevel);
       }
       setProjects(projs);
-      setLoomRegistry(registry);
+      setLoomRegistry({ activeLoomId: null, looms: [] });
       if (projs.length > 0) {
         const savedProjectId = loadPersistedWorkspace().lastProjectId;
         const matched = savedProjectId ? projs.find((p) => p.id === savedProjectId) : null;

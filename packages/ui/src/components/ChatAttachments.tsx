@@ -18,6 +18,7 @@ import {
   ScrollText,
   X,
 } from "lucide-react";
+import { matterCaption } from "./CoreOverview.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
@@ -109,7 +110,8 @@ export function attachmentMetaText(att: PromptAttachment): string {
     return lines > 0 ? `粘贴文本 · ${chars} 字 · ${lines} 行` : `粘贴文本 · ${chars} 字`;
   }
   if (att.kind === "loom_note") {
-    return `${att.relativePath ? `个人脉络 · ${att.relativePath}` : "个人脉络"}${createSuffix}`;
+    if (att.sourceLabel === "可能含敏感信息") return att.sourceLabel;
+    return `${att.relativePath ? `脉络事项 · ${att.relativePath}` : "脉络事项"}${createSuffix}`;
   }
   if (att.kind === "rule") {
     return `${att.sourceLabel || "规则"}${att.relativePath ? ` · ${att.relativePath}` : ""}`;
@@ -552,7 +554,7 @@ export function ComposerAttachmentRail({
             }
 
             const cat = attachmentCategory(att);
-            const displayTitle = att.isDirectory ? `${att.name}/` : att.name;
+            const displayTitle = att.kind === "loom_note" ? matterCaption(att.name) : att.isDirectory ? `${att.name}/` : att.name;
             const tooltip =
               att.kind === "pasted_text"
                 ? `${att.name} · 点击预览或展开到输入框`
@@ -571,13 +573,14 @@ export function ComposerAttachmentRail({
                 </span>
                 <span className="vl-att-file-body">
                   <span className="vl-att-file-name">{displayTitle}</span>
-                  <span className="vl-att-file-meta">{attachmentMetaText(att)}</span>
+                  <span className="vl-att-file-meta" style={att.kind === "loom_note" && att.sourceLabel === "可能含敏感信息"
+                    ? { color: "var(--warning, #ae5206)", fontWeight: 600 } : undefined}>{attachmentMetaText(att)}</span>
                 </span>
                 <button
                   type="button"
                   className="vl-att-remove"
-                  title={`移除${isPasted ? "粘贴文本" : att.isDirectory ? "文件夹" : "文件"} ${att.name}`}
-                  aria-label={`移除${isPasted ? "粘贴文本" : att.isDirectory ? "文件夹" : "文件"} ${att.name}`}
+                  title={`移除${isPasted ? "粘贴文本" : att.kind === "loom_note" ? "脉络引用" : att.isDirectory ? "文件夹" : "文件"} ${att.name}`}
+                  aria-label={`移除${isPasted ? "粘贴文本" : att.kind === "loom_note" ? "脉络引用" : att.isDirectory ? "文件夹" : "文件"} ${att.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     onRemove(att.id);

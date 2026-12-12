@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
-import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { dialog } from "electron";
+import { dialog, shell } from "electron";
 import {
   AcpGatewaySession,
   extractApiProfileId,
@@ -9,38 +8,16 @@ import {
   runApiTurn,
 } from "../../../packages/acp-gateway/src/Index.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { getLoomContextInjection } from "../../../packages/context-loom/src/Loom.js";
-import {
-  buildAvailableDispatchChannels,
-  listOptedInWorkspaceSources,
-  LoomKernel,
-  runCoalaFastCycle,
-  runCoalaSlowGardener,
-  withSpaceSerialLock,
-} from "../../../packages/context-loom/src/Index.js";
-import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
-import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import type { ScheduledTaskRecord, UsageInfo } from "../../../packages/shared/src/Types.js";
 import { approveScheduledExternal, type ToolPermission } from "./ExternalToolPermissions.js";
 import { OFFICE_TOOL_NAMES } from "../../../packages/workspace-mcp/src/OfficeWriteApproval.js";
-import { buildNativeMailDispatchChannels } from "./LoomDeliverableOps.js";
-import { buildSenseComputeForProvider } from "./AcpSenseCompute.js";
-import { collectOptedInExternalSources } from "./LoomExternalSense.js";
-import {
-  ackPendingQuickInboxDeltas,
-  listPendingQuickInboxDeltas,
-  loadQuickInboxEvidenceImages,
-} from "./QuickInbox.js";
 import { buildMcpServersForSession } from "./MainAcpSession.js";
-import { buildLoomRunnerForProvider } from "./MainPromptBuilder.js";
 import {
   electronFetch,
   engineSpawnEnv,
   extractAcpPromptUsage,
-  getLoomPluginState,
   type MainRuntime,
   markAppWritten,
-  notifyLoom2Updated,
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
@@ -48,25 +25,16 @@ import { buildScheduledPrompt } from "./ScheduledContext.js";
 import { openScheduledMcp } from "./ScheduledMcp.js";
 import type { ScheduledRunContext } from "./Scheduler.js";
 import { loadSkillContext } from "./SkillContext.js";
-import { lacksNativeAuthorization, nativeAuthorizationMessage, scheduledAcpPermission } from "./TaskPermissions.js";
+import { lacksNativeAuthorization, nativeAuthorizationMessage, scheduledAcpPermission, scheduleBlockReason } from "./TaskPermissions.js";
 import { acpTurnEvent, apiTurnEvents } from "./TurnEvents.js";
 import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
 import { isBackgroundPausedByBudget } from "./SecurityRules.js";
 import { computeBudgetStatus } from "./SettingsSystemIpc.js";
 
-async function resolveScheduledLoom(rt: MainRuntime, task: ScheduledTaskRecord): Promise<string | undefined> {
-  if (!task.loom) return undefined;
-  const current = await getLoomPluginState(rt, task.loom.id);
-  if (!current.enabled || current.dir !== task.loom.dir) {
-    throw new Error("绑定的脉络已禁用或目录已变更，请重新授权该任务");
-  }
-  return resolveProjectPath(current.dir, current.dir);
-}
-
 export async function discardCollectionCheckpoint(rt: MainRuntime, taskId: string): Promise<void> {
   try {
     const hash = createHash("sha256").update(taskId).digest("hex");
-    await rm(join(rt.dataDir, "dingtalk-collections", hash), { recursive: true, force: true });
+    await shell.trashItem(join(rt.dataDir, "dingtalk-collections", hash));
   } catch (error) {
     console.warn("清理旧版采集缓存失败", error);
   }
@@ -104,148 +72,12 @@ async function confirmScheduledExternal(
 
 export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunContext): Promise<void> {
   const { task, project, run, signal, emit } = context;
+  const reason = scheduleBlockReason(task);
+  if (reason) throw new Error(reason);
   const runStartedAt = Date.now();
   if (isBackgroundPausedByBudget(computeBudgetStatus(rt))) {
     throw new Error("已超出设定预算上限，后台定时任务已自动暂停（可在 设置 → 用量与预算 中调整）");
   }
-  if (task.dingtalk) {
-    throw new Error("旧版独立连接器定时采集已升级至统一「脉络」信息源协议：请删除此旧任务，并在「脉络 → 配置 → 信息来源」中启用插件，由脉络快循环自动增量巡检。");
-  }
-
-  // M7-3: Native CoALA Fast / Slow Loom Cycle execution (works identically with Direct API or ACP official CLI!)
-  if (task.loom?.cycleMode === "fast" || task.loom?.cycleMode === "slow") {
-    let tokensReported = false;
-    let accInput = 0, accOutput = 0, accThought = 0, accCached = 0, accTotal = 0;
-    const runner = await buildLoomRunnerForProvider(rt, {
-      providerId: task.providerId,
-      project,
-      modelId: task.modelId,
-      thoughtLevel: task.thoughtLevel,
-      signal,
-      onUsage: (u) => {
-        tokensReported = true;
-        if (u.inputTokens) accInput += u.inputTokens;
-        if (u.outputTokens) accOutput += u.outputTokens;
-        if (u.thoughtTokens) accThought += u.thoughtTokens;
-        if (u.cachedTokens) accCached += u.cachedTokens;
-        if (u.totalTokens) accTotal += u.totalTokens;
-      },
-      onTextDelta: (text) => emit({ type: "text_delta", sessionId: run.id, text }),
-    });
-    if (!runner) throw new Error(`未找到可用的模型引擎（${task.providerId}）`);
-
-    await withSpaceSerialLock(GLOBAL_LOOM_ID, async () => {
-      signal.throwIfAborted();
-      const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
-      try {
-        if (task.loom!.cycleMode === "fast") {
-          const [plugins, mcpServers, mailAccounts] = await Promise.all([
-            rt.configStore.listPlugins(),
-            rt.configStore.listMcpServers(),
-            rt.configStore.listMailAccounts(),
-          ]);
-          const availableDispatchChannels = buildAvailableDispatchChannels({
-            plugins,
-            mcpServers,
-            extraChannels: buildNativeMailDispatchChannels(mailAccounts, plugins),
-          });
-          const allProjects = rt.db.listProjects({ includeHidden: true });
-          const optedInWorkspaces = listOptedInWorkspaceSources(kernel, allProjects);
-          const projectSessions = allProjects
-            .flatMap((p) => rt.db.listSessions(p.id))
-            .filter((s) => Boolean(s.loomReferenceEnabled))
-            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-            .slice(0, 30)
-            .map((s) => ({
-              sessionId: s.id,
-              sessionTitle: s.title,
-              messages: rt.db.listMessages(s.id).map((m) => ({
-                id: m.originMessageId ?? m.id,
-                role: m.role,
-                content: m.content,
-                createdAt: m.createdAt,
-              })),
-            }));
-          const senseCompute = await buildSenseComputeForProvider(rt, {
-            providerId: task.providerId,
-            modelId: task.modelId,
-            projectRoot: project.path,
-            signal,
-          });
-          const [externalPluginItems, pendingInboxItems] = await Promise.all([
-            collectOptedInExternalSources({
-              kernel,
-              configStore: rt.configStore,
-              fetchImpl: electronFetch,
-              senseCompute,
-              signal,
-            }),
-            listPendingQuickInboxDeltas(rt.dataDir, GLOBAL_LOOM_ID),
-          ]);
-          signal.throwIfAborted();
-          const report = await runCoalaFastCycle({
-            kernel,
-            workspaceSources: optedInWorkspaces,
-            runner,
-            chatSessions: projectSessions,
-            externalPluginItems: [...externalPluginItems, ...pendingInboxItems],
-            availableDispatchChannels,
-            loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(rt.dataDir, GLOBAL_LOOM_ID, ev),
-            triggerSource: "scheduled_fast",
-          });
-          signal.throwIfAborted();
-          if (pendingInboxItems.length > 0) {
-            await ackPendingQuickInboxDeltas(
-              rt.dataDir,
-              GLOBAL_LOOM_ID,
-              pendingInboxItems.map((item) => item.sourceKey)
-            );
-          }
-          if (!report.skippedZeroToken) notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "scheduled_fast");
-          emit({
-            type: "text_delta",
-            sessionId: run.id,
-            text: report.skippedZeroToken
-              ? "本轮脉络更新未检测到新动态与变更文档，已自动跳过。"
-              : `本轮脉络更新完成：处理新动态 ${report.stage0DeltaCount} 条，梳理来源 ${report.stage1DistillRuns} 次，更新文档 ${report.touchedDocIds.length} 篇，生成待办建议 ${report.submittedActionIds.length} 条。`,
-          });
-        } else {
-          const report = await runCoalaSlowGardener({
-            kernel,
-            runner,
-            allowColdEviction: true,
-          });
-          notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "scheduled_slow");
-          emit({
-            type: "text_delta",
-            sessionId: run.id,
-            text: `本轮脉络整理归档完成：归档休眠 ${report.deterministicReport.dormantCooledDocIds.length} 篇，唤醒周期文档 ${report.deterministicReport.warmedCyclicDocIds?.length ?? 0} 篇，合并整理 ${report.deterministicReport.mergedDocIds.length} 篇，刷新主题分组 ${report.deterministicReport.clustersRebuilt} 个，当前容量 ${report.deterministicReport.docCountAfter}/300 篇（约 ${((report.deterministicReport.totalCharsAfter ?? 0) / 10000).toFixed(1)}/100 万字）。`,
-          });
-        }
-      } finally {
-        kernel.close();
-        if (tokensReported) {
-          rt.db.recordUsageEvent({
-            sessionId: run.id,
-            projectId: project.id,
-            source: "schedule",
-            providerId: task.providerId,
-            modelId: task.modelId ?? null,
-            tokensReported: true,
-            inputTokens: accInput,
-            outputTokens: accOutput,
-            thoughtTokens: accThought,
-            cachedTokens: accCached,
-            totalTokens: accTotal,
-            durationMs: Date.now() - runStartedAt,
-          });
-        }
-      }
-    });
-    return;
-  }
-
-  const loomDir = await resolveScheduledLoom(rt, task);
   if (isApiProviderId(task.providerId)) {
     const profileId = extractApiProfileId(task.providerId);
     const profile = (await rt.configStore.listApiProfiles()).find((item) => item.id === profileId && item.enabled);
@@ -295,11 +127,10 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     };
 
     const { prompt } = await buildScheduledPrompt(context);
-    const loomInjection = loomDir ? await getLoomContextInjection(loomDir) : null;
     const skillContext = await loadSkillContext(rt.configStore, project.path, task.prompt, {
       allowCommands: task.permissions.commands,
       allowExternalMcp: task.permissions.externalMcp,
-      allowLoom: Boolean(loomDir),
+      allowLoom: false,
     });
     const toolset = await buildApiWorkspaceToolset({
       mcpFetch: electronFetch,
@@ -307,7 +138,6 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       projectRoot: project.path,
       projectName: project.name,
       task,
-      loomDir,
       draftsDir: rt.draftsDir,
       signal,
       listMcpServers: () => rt.configStore.listMcpServersWithAuth(),
@@ -333,7 +163,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         thoughtLevel: task.thoughtLevel,
         signal,
         fetchImpl: electronFetch,
-        systemPrompt: [`你是 Veloom 定时任务执行器。当前项目：${project.name}`, loomInjection, skillContext.prompt].filter(Boolean).join("\n\n"),
+        systemPrompt: [`你是 Veloom 定时任务执行器。当前项目：${project.name}`, skillContext.prompt].filter(Boolean).join("\n\n"),
         messages: [{ role: "user", content: prompt }],
         tools: toolset.tools,
         executeTool: toolset.executeTool,
@@ -385,7 +215,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   signal.addEventListener("abort", stop, { once: true });
   try {
     await client.connect();
-    const servers = await buildMcpServersForSession(rt, project, loomDir, task);
+    const servers = await buildMcpServersForSession(rt, project, task);
     const workspaceServer = servers[0];
     if (task.permissions.externalMcp) {
       const connectorSignal = AbortSignal.any([signal, rt.extensionConnections.signal]);
@@ -414,22 +244,20 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     const skillContext = await loadSkillContext(rt.configStore, project.path, task.prompt, {
       allowCommands: task.permissions.commands,
       allowExternalMcp: task.permissions.externalMcp,
-      allowLoom: Boolean(loomDir),
+      allowLoom: false,
       native: true,
     });
-    const directories = [...new Set([...additionalDirectories, ...skillContext.skills.map((skill) => dirname(skill.path)), ...(loomDir ? [loomDir] : [])])];
+    const directories = [...new Set([...additionalDirectories, ...skillContext.skills.map((skill) => dirname(skill.path))])];
     const created = await client.createSession({ cwd: project.path, mcpServers: servers, additionalDirectories: directories });
     if (workspaceServer) {
-      const tools = loomDir ? ["veloom_loom_read_summary", "veloom_loom_search", "veloom_loom_read_note"] : [];
-      if (loomDir && task.permissions.loomWrites) tools.push("veloom_loom_upsert_note", "veloom_loom_update_summary");
+      const tools: string[] = [];
       if (task.permissions.projectWrites) tools.push(...OFFICE_TOOL_NAMES);
       relayGuard.bind(created.sessionId, workspaceServer.name, tools);
     }
     if (guardedMcp) relayGuard.bind(created.sessionId, guardedMcp.definition.name, guardedMcp.toolNames);
     const config = await client.applySessionPreferences(task, created.configOptions);
     signal.throwIfAborted();
-    const loomInjection = loomDir ? await getLoomContextInjection(loomDir) : null;
-    const result = await client.prompt([loomInjection, skillContext.prompt, prompt].filter(Boolean).join("\n\n"));
+    const result = await client.prompt([skillContext.prompt, prompt].filter(Boolean).join("\n\n"));
     if (result.stopReason === "cancelled") throw new Error("引擎已停止执行");
     try {
       const extracted = extractAcpPromptUsage(result, lastUsage);

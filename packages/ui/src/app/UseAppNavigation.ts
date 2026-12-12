@@ -6,6 +6,7 @@ import type {
   PromptAttachment,
 } from "../../../shared/src/Types.js";
 import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
+import { saveRightPane } from "../components/LoomEditorSaves.js";
 import type { LoomDocCategoryFilter } from "../components/LoomSidebarV2.js";
 import type { LoomSubView } from "../components/LoomWorkbenchV2View.js";
 import type { MarkdownEditorMode } from "../components/MarkdownEditor.js";
@@ -185,6 +186,11 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   const replaySpace = useRef<SpaceLocation | null>(null);
   const composerByProject = useRef(new Map<string, ProjectComposerCache>());
   const displayedProjectId = useRef(activeProjectId);
+  const displayedSessionId = useRef(activeSessionId);
+  useLayoutEffect(() => { displayedSessionId.current = activeSessionId; }, [activeSessionId]);
+  function sameDraft() {
+    return displayedProjectId.current === activeProjectId && displayedSessionId.current === activeSessionId;
+  }
   const resizeCleanupRef = useRef<(() => void) | null>(null);
 
   const quickRootRef = useRef<HTMLDivElement | null>(null);
@@ -212,11 +218,9 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     const previous = displayedProjectId.current;
     if (previous && projects.some((project) => project.id === previous)) {
       composerByProject.current.set(previous, {
-        input,
-        attachments,
-        quickInput,
-        quickAttachments,
-        quickSources,
+        attachments: attachments.filter(a => a.kind !== "loom_note"),
+        quickAttachments: quickAttachments.filter(a => a.kind !== "loom_note"),
+        quickSources: quickSources.filter(a => a.kind !== "loom" && a.reference?.kind !== "loom_note"),
       });
     }
     const saved = activeProjectId ? composerByProject.current.get(activeProjectId) : undefined;
@@ -265,9 +269,8 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setQuickPinned(false);
     setQuickChatReturnOrigin(null);
     setInlineAiTasksByFile({});
-    setQuickInput(saved?.quickInput ?? "");
-    setQuickAttachments(saved?.quickAttachments ?? []);
-    setQuickSources(saved?.quickSources ?? []);
+    setQuickAttachments(prev => [...(saved?.quickAttachments ?? []), ...prev.filter(a => a.kind === "loom_note")]);
+    setQuickSources(prev => [...(saved?.quickSources ?? []), ...prev.filter(a => a.kind === "loom")]);
     setActiveSessionId(null);
     setMessages([]);
     setErrorText(null);
@@ -275,7 +278,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     const pendingTaskId = pendingJumpScheduleTaskIdRef.current;
     pendingJumpScheduleTaskIdRef.current = null;
     setSelectedScheduleTaskId(pendingTaskId);
-    setAttachments(saved?.attachments ?? []);
+    setAttachments(prev => [...(saved?.attachments ?? []), ...prev.filter(a => a.kind === "loom_note")]);
   }, [activeProjectId]);
 
   const currentPage: PageVisit = {
@@ -306,22 +309,48 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     displayedTab.current = navTab;
   }, [navTab]);
 
+  const loomNavigation = useRef(0);
+  async function saveLoomBeforeLeaving() {
+    if (displayedTab.current !== "loom") return true;
+    const request = ++loomNavigation.current;
+    return (await confirmDiscardLoomDirty()) && request === loomNavigation.current;
+  }
+
   async function saveTodoBeforeLeaving() {
     if (displayedTab.current !== "todo") return true;
     const request = ++todoNavigation.current;
     return (await flushAllAutoSaves("todo")) && request === todoNavigation.current;
   }
 
+  const projectNavigation = useRef(0);
+  async function saveBeforeProjectChange(removingId?: string) {
+    const request = ++projectNavigation.current;
+    const changingProject = !removingId || removingId === activeProjectId;
+    const [todo, loom, right] = await Promise.all([
+      changingProject ? saveTodoBeforeLeaving() : true,
+      saveLoomBeforeLeaving(),
+      saveRightPane(changingProject ? "workbench" : "loomPane"),
+    ]);
+    return todo && loom && right && request === projectNavigation.current &&
+      displayedProjectId.current === activeProjectId;
+  }
+
   async function selectProject(id: string) {
-    if (id === activeProjectId) return true;
-    if (!(await saveTodoBeforeLeaving())) return false;
+    if (id === activeProjectId) { projectNavigation.current++; return true; }
+    if (!(await saveBeforeProjectChange())) return false;
     setActiveProjectId(id);
     setSearchQuery("");
     return true;
   }
 
-  async function setNavTab(tab: AppNavTab) {
-    if (displayedTab.current === "todo" && !(await saveTodoBeforeLeaving())) return false;
+  async function setNavTab(tab: AppNavTab, projectId?: string | null) {
+    if (projectId && projectId !== activeProjectId) {
+      if (!(await saveBeforeProjectChange())) return false;
+    } else {
+      projectNavigation.current++;
+      if (displayedTab.current === "todo" && !(await saveTodoBeforeLeaving())) return false;
+      if (displayedTab.current === "loom" && !(await saveLoomBeforeLeaving())) return false;
+    }
     if (tab === displayedTab.current) return true;
     recordVisit();
     if (tab === "space") setVisitedSpace(true);
@@ -383,7 +412,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     if (projectId && projectId !== activeProjectId) {
       const targetProject = projects.find((p) => p.id === projectId);
       if (targetProject) {
-        if (!(await saveTodoBeforeLeaving())) return;
+        if (!(await saveBeforeProjectChange())) return;
         pendingSpaceFileRef.current = { projectId, filePath, location };
         setVisitedSpace(true);
         setSearchQuery("");
@@ -424,17 +453,8 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     const stack = back ? visits.before : visits.after;
     const destination = stack.at(-1);
     if (!destination) return;
-    if (!(await saveTodoBeforeLeaving())) return;
-    if (
-      (navTab === "loom" || destination.tab === "loom") &&
-      (destination.loomSubView !== loomSubView ||
-        destination.loomSelectedDocId !== loomSelectedDocId ||
-        destination.loomId !== activeLoomProfileId ||
-        destination.loomFile !== loomSelectedFile) &&
-      !(await confirmDiscardLoomDirty())
-    ) {
-      return;
-    }
+    projectNavigation.current++;
+    if (!(await saveTodoBeforeLeaving()) || !(await saveLoomBeforeLeaving())) return;
     setVisits((prev) => {
       const curStack = back ? prev.before : prev.after;
       if (curStack.at(-1) !== destination) return prev;
@@ -548,7 +568,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   }
 
   async function moveToChat(prompt: string, filePath?: string, extraFilePaths?: string[]) {
-    if (!(await setNavTab("chat"))) return false;
+    if (!sameDraft() || !(await setNavTab("chat")) || !sameDraft()) return false;
     setInput((previous) => [previous.trimEnd(), prompt].filter(Boolean).join("\n\n"));
     const allPaths = [filePath, ...(extraFilePaths ?? [])].filter((p): p is string => Boolean(p));
     setAttachments((previous) =>
@@ -565,7 +585,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     const originTab = displayedTab.current !== "chat" ? displayedTab.current : null;
     const wasTranscript = quickShowTranscript;
     const wasPinned = quickPinned;
-    if (!(await moveToChat(quickPrompt()))) return;
+    if (!(await moveToChat(quickPrompt())) || !sameDraft()) return;
     setQuickChatReturnOrigin(
       originTab ? { tab: originTab, showTranscript: wasTranscript, pinned: wasPinned } : null
     );
@@ -585,7 +605,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     if (!origin) return;
     const draftInput = input;
     const draftAttachments = attachments;
-    if (!(await setNavTab(origin.tab))) return;
+    if (!sameDraft() || !(await setNavTab(origin.tab)) || !sameDraft()) return;
     if (draftInput.trim()) {
       setQuickInput((previous) => [previous.trimEnd(), draftInput.trim()].filter(Boolean).join("\n\n"));
       setInput("");
@@ -687,6 +707,8 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     projectReady,
     recordVisit,
     saveTodoBeforeLeaving,
+    saveLoomBeforeLeaving,
+    saveBeforeProjectChange,
     selectProject,
     setNavTab,
     openPluginView,

@@ -1,3 +1,4 @@
+import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import type { AppNavTab } from "./AppTypes.js";
 
 const LAYOUT_KEY = "veloom:ui:layout:v1";
@@ -110,14 +111,15 @@ export function makeSessionDraftKey(projectId: string | null, sessionId: string 
 }
 
 export function loadSessionDraft(projectId: string | null, sessionId: string | null): string {
-  const map = readJson<Record<string, { text: string; updatedAt: number }>>(SESSION_DRAFTS_KEY);
+  const map = readJson<Record<string, { text: string; updatedAt: number; projectId?: string | null }>>(SESSION_DRAFTS_KEY);
   if (!map || typeof map !== "object") return "";
   const entry = map[makeSessionDraftKey(projectId, sessionId)];
+  if (entry?.projectId !== undefined && entry.projectId !== projectId) return "";
   return typeof entry?.text === "string" ? entry.text : "";
 }
 
 export function saveSessionDraft(projectId: string | null, sessionId: string | null, text: string): void {
-  const map = readJson<Record<string, { text: string; updatedAt: number }>>(SESSION_DRAFTS_KEY) ?? {};
+  const map = readJson<Record<string, { text: string; updatedAt: number; projectId?: string | null }>>(SESSION_DRAFTS_KEY) ?? {};
   const key = makeSessionDraftKey(projectId, sessionId);
   if (!text) {
     if (key in map) {
@@ -126,7 +128,7 @@ export function saveSessionDraft(projectId: string | null, sessionId: string | n
     }
     return;
   }
-  map[key] = { text: text.slice(0, 40_000), updatedAt: Date.now() };
+  map[key] = { text: text.slice(0, 40_000), updatedAt: Date.now(), projectId };
   // Keep at most 40 most recent drafts
   const keys = Object.keys(map);
   if (keys.length > 40) {
@@ -138,14 +140,39 @@ export function saveSessionDraft(projectId: string | null, sessionId: string | n
   writeJson(SESSION_DRAFTS_KEY, map);
 }
 
-export function loadRecentPaletteItems(): RecentPaletteRecord[] {
+// A palette visit is a navigation hint. Labels from Loom must follow the live authorization.
+function paletteHint(item: RecentPaletteRecord): RecentPaletteRecord {
+  if (item.kind !== "loom" && item.kind !== "todo") return item;
+  return { id: item.id, kind: item.kind, targetId: item.targetId, title: "", visitedAt: item.visitedAt };
+}
+
+function paletteHints() {
   const list = readJson<RecentPaletteRecord[]>(RECENT_ITEMS_KEY);
   if (!Array.isArray(list)) return [];
-  return list.filter((x) => x && typeof x.id === "string" && typeof x.title === "string").slice(0, 12);
+  const safe = list.filter(x => x && typeof x.id === "string" && typeof x.title === "string")
+    .slice(0, 12).map(paletteHint);
+  if (list.some(item => (item?.kind === "loom" || item?.kind === "todo") && (item.title || item.subtitle))) {
+    writeJson(RECENT_ITEMS_KEY, safe);
+  }
+  return safe;
+}
+
+export function loadRecentPaletteItems(state?: Pick<CoreState, "documents" | "actions"> | null): RecentPaletteRecord[] {
+  return paletteHints().flatMap(item => {
+    if (item.kind === "loom") {
+      const doc = state?.documents.find(d => d.id === item.targetId && d.status === "current");
+      return doc ? [{ ...item, title: doc.title, subtitle: "脉络 · 事项" }] : [];
+    }
+    if (item.kind === "todo") {
+      const task = state?.actions.find(a => a.actionId === item.targetId && a.status !== "deleted");
+      return task ? [{ ...item, title: task.title, subtitle: task.origin === "user" ? "自建待办" : "脉络 · AI 建议" }] : [];
+    }
+    return [item];
+  });
 }
 
 export function recordRecentPaletteItem(item: Omit<RecentPaletteRecord, "visitedAt">): void {
-  const cur = loadRecentPaletteItems().filter((x) => x.id !== item.id);
-  const next: RecentPaletteRecord[] = [{ ...item, visitedAt: Date.now() }, ...cur].slice(0, 12);
+  const cur = paletteHints().filter((x) => x.id !== item.id);
+  const next: RecentPaletteRecord[] = [paletteHint({ ...item, visitedAt: Date.now() }), ...cur].slice(0, 12);
   writeJson(RECENT_ITEMS_KEY, next);
 }

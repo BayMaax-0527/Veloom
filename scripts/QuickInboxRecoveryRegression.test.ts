@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, open, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, open, readFile, readdir, rename, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import JSZip from "jszip";
 import { BackupFileTransaction } from "../apps/desktop/src/BackupFiles.js";
-import { plannedFile } from "../apps/desktop/src/QuickInboxStorage.js";
+import { captureBinding, readCaptures } from "../apps/desktop/src/CoreCaptures.js";
+import { isolatedRoot } from "./fixtures/CoreSamples.js";
+import { legacyControl } from "./fixtures/InboxControl.js";
+import { dayEntries, plannedFile } from "../apps/desktop/src/QuickInboxStorage.js";
 import { exportSanitizedBackupBuffer, restoreSanitizedBackupBuffer } from "../apps/desktop/src/BackupArchive.js";
 import {
-  ackPendingQuickInboxDeltas, listPendingQuickInboxDeltas, listQuickInboxDays, loadQuickInboxEvidenceImages,
+  listQuickInboxDays, loadQuickInboxEvidenceImages,
   promoteQuickInboxDayToProject, readQuickInboxDay, saveQuickInboxCapture,
 } from "../apps/desktop/src/QuickInbox.js";
 import { migrateQuickInbox } from "../apps/desktop/src/QuickInboxMigration.js";
@@ -19,13 +21,12 @@ import { GLOBAL_LOOM_ID as globalId, type LoomSenseDeltaItem } from "../packages
 const now = new Date(2026, 11, 8, 9, 30);
 const date = "2026-12-08";
 async function scratch(t: TestContext) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "veloom-inbox-recovery-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  return root;
+  return isolatedRoot(t);
 }
-const queue = (root: string) => listPendingQuickInboxDeltas(root, globalId);
+const noQueue = (root: string) => assert.rejects(readFile(join(root, "inbox", globalId, "pending.json")), { code: "ENOENT" });
+const storedIds = async (root: string) => dayEntries((await readQuickInboxDay(root, globalId, date))!.markdown).map(e => e.id);
 
-test("offline capture keeps the entire pending queue and file provenance through a selective acknowledgement", async (t) => {
+test("offline capture keeps all original IDs and file provenance without a duplicate pending queue", async (t) => {
   const dataDir = await scratch(t);
   const unavailable = join(dataDir, "offline");
   const captures = [];
@@ -35,7 +36,8 @@ test("offline capture keeps the entire pending queue and file provenance through
       input: { text: `会议 ${i}\n\n### 09:30 人工正文` },
     }));
   }
-  assert.deepEqual((await queue(dataDir)).map((item) => item.sourceKey), captures.map((capture) => capture.delta.sourceKey));
+  assert.deepEqual(await storedIds(dataDir), captures.map(c => c.receipt.entryId));
+  await noQueue(dataDir);
   const [summary] = await listQuickInboxDays(dataDir, globalId);
   assert.equal(summary.entryCount, 61);
   for (const id of ["a", "b"]) {
@@ -43,14 +45,15 @@ test("offline capture keeps the entire pending queue and file provenance through
     const path = join(root, "reference.txt");
     await mkdir(root);
     await writeFile(path, "同名文件");
-    const { delta } = await saveQuickInboxCapture({ dataDir, now, projectId: globalId, projectRoot: root, workspaceId: id, input: { files: [{ path }] } });
-    const metadata = delta.metadata!;
-    assert.deepEqual(metadata.projectFilePaths, ["reference.txt"]);
-    assert.equal((metadata.recordedFiles as Array<{ workspaceId: string }>)[0].workspaceId, id);
-    assert.ok(delta.excerpt.includes(root) && delta.excerpt.includes(path));
+    const { result } = await saveQuickInboxCapture({ dataDir, now, projectId: globalId, projectRoot: root, workspaceId: id, input: { files: [{ path }] } });
+    const record = result.recordedFiles![0];
+    assert.equal(record.projectRelativePath, "reference.txt");
+    assert.equal(record.workspaceId, id);
+    const original = await readFile(result.rawFilePath!, "utf8");
+    assert.ok(original.includes(root) && original.includes(path));
   }
-  await ackPendingQuickInboxDeltas(dataDir, globalId, captures.map((capture) => capture.delta.sourceKey));
-  assert.equal((await queue(dataDir)).length, 2);
+  assert.equal((await storedIds(dataDir)).length, 63);
+  await noQueue(dataDir);
 });
 
 test("a failed multi-file capture leaves copies, day and queue intact and a repaired input can be retried", async (t) => {
@@ -70,16 +73,19 @@ test("a failed multi-file capture leaves copies, day and queue intact and a repa
   for (let i = 0; i < 2; i++) await assert.rejects(saveQuickInboxCapture(args), /50 MB/);
   assert.deepEqual(await readdir(projectRoot), []);
   assert.deepEqual(await listQuickInboxDays(dataDir, globalId), []);
-  assert.deepEqual(await queue(dataDir), []);
+  await noQueue(dataDir);
   await assert.rejects(readdir(join(dataDir, "inbox", globalId, "assets")), { code: "ENOENT" });
   await writeFile(large, "repaired");
   await saveQuickInboxCapture(args);
   const day = await readQuickInboxDay(dataDir, globalId, date);
   const pendingPath = join(dataDir, "inbox", globalId, "pending.json");
   await writeFile(pendingPath, "{broken");
-  await assert.rejects(saveQuickInboxCapture(args));
+  await saveQuickInboxCapture({ dataDir, projectId: globalId, now, input: { text: "旧队列损坏仍可保存" } });
   assert.equal(await readFile(pendingPath, "utf8"), "{broken");
-  assert.equal((await readQuickInboxDay(dataDir, globalId, date))?.markdown, day?.markdown);
+  const next = (await readQuickInboxDay(dataDir, globalId, date))!.markdown;
+  assert.ok(next.startsWith(day!.markdown) && next.includes("旧队列损坏仍可保存"));
+  const zip = await JSZip.loadAsync((await exportSanitizedBackupBuffer({ dataDir })).buffer);
+  assert.ok(!Object.keys(zip.files).some(name => name.endsWith("/pending.json")));
   assert.deepEqual((await readdir(projectRoot)).sort(), ["large.bin", "source.txt"]);
 });
 
@@ -99,18 +105,18 @@ test("six screenshots and the frozen in-place image survive distillation, promot
   await writeFile(image, "modified image");
   const expected = [...screenshots.map(({ dataBase64 }) => dataBase64), selected.toString("base64")];
   const kernel = new LoomKernel({ dataRoot: dataDir, projectId: globalId });
-  let evidenceId: string;
+  let savedEvidence: ReturnType<LoomKernel["readEvidence"]>[number];
   try {
     const report = await runCoalaFastCycle({
-      kernel, triggerSource: "post_chat", externalPluginItems: await queue(dataDir),
+      kernel, triggerSource: "post_chat", externalPluginItems: [legacyControl(first, "截图和外部图片")],
       loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(dataDir, globalId, ev),
       runner: async (request) => {
         if (request.phase === "distill") assert.deepEqual(request.images?.map((img) => img.dataBase64), expected);
         return { summaryText: "整理", toolCallsExecuted: 0 };
       },
     });
-    [evidenceId] = report.recordedEvidenceIds;
-    await ackPendingQuickInboxDeltas(dataDir, globalId, [first.delta.sourceKey]);
+    [savedEvidence] = kernel.readEvidence(report.recordedEvidenceIds);
+    await noQueue(dataDir);
   } finally { kernel.close(); }
   const saved = await promoteQuickInboxDayToProject({ dataDir, projectId: globalId, projectRoot: project, date });
   const links = [...(await readFile(saved.path, "utf8")).matchAll(/\]\(([^)]+\.png)\)/g)].map((m) => m[1]);
@@ -119,12 +125,14 @@ test("six screenshots and the frozen in-place image survive distillation, promot
   const second = await saveQuickInboxCapture({ dataDir, projectId: globalId, now, input: { text: "尚未整理" } });
   const local = await saveQuickInboxCapture({ dataDir: dest, projectId: globalId, now, input: { text: "目标原有" } });
   const { buffer } = await exportSanitizedBackupBuffer({ dataDir });
-  await rm(dataDir, { recursive: true });
+  await rename(dataDir, join(root, "offline-source"));
   assert.equal((await restoreSanitizedBackupBuffer({ dataDir: dest, zipBuffer: buffer })).ok, true);
-  assert.deepEqual((await queue(dest)).map((item) => item.sourceKey), [local.delta.sourceKey, second.delta.sourceKey]);
+  assert.deepEqual(await storedIds(dest), [local.receipt.entryId, first.receipt.entryId, second.receipt.entryId]);
+  await noQueue(dest);
   const restored = new LoomKernel({ dataRoot: dest, projectId: globalId });
   try {
-    const [evidence] = restored.readEvidence([evidenceId!]);
+    assert.deepEqual(restored.readEvidence([savedEvidence!.versionId]), [], "old Loom cache is excluded");
+    const evidence = savedEvidence!;
     assert.ok(!String(evidence.metadata.rawFilePath).includes(root));
     assert.equal(await readFile(join(dest, String(evidence.metadata.rawFilePath)), "utf8").then((md) => md.includes("尚未整理")), true);
     assert.deepEqual((await loadQuickInboxEvidenceImages(dest, globalId, evidence)).map((item) => item.dataBase64), expected);
@@ -139,13 +147,99 @@ test("six screenshots and the frozen in-place image survive distillation, promot
     assert.ok(exportAfterEdit.buffer.length > 0);
     assert.ok(exportAfterEdit.omittedCount >= 1);
   } finally { restored.close(); }
-  await ackPendingQuickInboxDeltas(dest, globalId, [second.delta.sourceKey]);
+  await noQueue(dest);
   assert.equal((await restoreSanitizedBackupBuffer({ dataDir: dest, zipBuffer: buffer })).ok, true);
-  assert.deepEqual((await queue(dest)).map((item) => item.sourceKey), [local.delta.sourceKey]);
+  assert.deepEqual(await storedIds(dest), [local.receipt.entryId, first.receipt.entryId, second.receipt.entryId]);
   assert.equal((await listQuickInboxDays(dest, globalId))[0].entryCount, 3);
 });
 
-test("old project inboxes with colliding image names merge once, preserve IDs and keep verified legacy bytes", async (t) => {
+test("T7 file image snapshots remain linked after a cold restore without an old queue, receipt or external file", async t => {
+  const root = isolatedRoot(t);
+  const source = join(root, "source");
+  const projectRoot = join(root, "project");
+  const dest = join(root, "restored");
+  const outside = join(root, "external.png");
+  const inside = join(projectRoot, "internal.jpeg");
+  const copied = join(root, "copied.webp");
+  await mkdir(projectRoot);
+  await writeFile(outside, "external-image");
+  await writeFile(inside, "internal-image");
+  await writeFile(copied, "copied-image");
+  await saveQuickInboxCapture({ dataDir: source, projectId: globalId, projectRoot, now,
+    input: { text: "只整理这句", files: [{ path: outside }, { path: inside }, { path: copied, copyToProject: true }] } });
+  const full = await exportSanitizedBackupBuffer({ dataDir: source });
+  assert.ok(!full.notice);
+  await rename(source, join(root, "offline-source"));
+  await rename(outside, join(root, "offline-external.png"));
+  await rename(copied, join(root, "offline-copy.webp"));
+  await rename(projectRoot, join(root, "offline-project"));
+  const result = await restoreSanitizedBackupBuffer({ dataDir: dest, zipBuffer: full.buffer });
+  assert.ok(result.ok, result.error);
+  const restored = await readQuickInboxDay(dest, globalId, date);
+  assert.ok(restored);
+  assert.equal(restored.assetPaths.length, 3);
+  assert.deepEqual(await Promise.all(restored.assetPaths.map(p => readFile(p, "utf8"))),
+    ["external-image", "internal-image", "copied-image"]);
+  await noQueue(dest);
+  const seen = [];
+  for await (const p of readCaptures(captureBinding("work"), dest, now.toISOString(), new AbortController().signal)) {
+    seen.push(...p.items.map(item => item.text));
+    assert.ok(p.gaps.length);
+  }
+  assert.deepEqual(seen, ["只整理这句"]);
+  // A file reference does not grant permission to publish a copy of the frozen bytes.
+  const publication = join(root, "promoted");
+  await mkdir(publication);
+  const promoted = await promoteQuickInboxDayToProject({ dataDir: dest, projectId: globalId, date, projectRoot: publication });
+  assert.deepEqual(await readdir(publication), [promoted.relativePath]);
+  assert.doesNotMatch(await readFile(promoted.path, "utf8"), /assets\//);
+  await rename(restored.assetPaths[1], join(root, "missing.jpg"));
+  const partial = await exportSanitizedBackupBuffer({ dataDir: dest });
+  assert.match(partial.notice!, /收集箱/);
+  const damaged = await JSZip.loadAsync(partial.buffer);
+  const manifest = JSON.parse(await damaged.file("manifest.json")!.async("string"));
+  assert.equal(manifest.omitted.length, 1);
+  const missing = manifest.omitted[0];
+  assert.ok(!damaged.file(missing));
+  let paused = false;
+  for (const omitted of [[], ["config/skills/sample/.env"], [missing, manifest.files[0]]]) {
+    damaged.file("manifest.json", JSON.stringify({ ...manifest, omitted }));
+    const invalid = await restoreSanitizedBackupBuffer({ dataDir: join(root, "invalid"),
+      zipBuffer: await damaged.generateAsync({ type: "nodebuffer" }) }, apply => { paused = true; return apply(); });
+    assert.equal(invalid.ok, false);
+  }
+  assert.equal(paused, false);
+  const again = join(root, "partial");
+  const reloaded = await restoreSanitizedBackupBuffer({ dataDir: again, zipBuffer: partial.buffer });
+  assert.ok(reloaded.ok, reloaded.error);
+  assert.match(reloaded.notice!, /收集箱/);
+  assert.equal((await readQuickInboxDay(again, globalId, date))!.assetPaths.length, 2);
+  assert.match((await exportSanitizedBackupBuffer({ dataDir: again })).notice!, /收集箱/);
+  const complete = await restoreSanitizedBackupBuffer({ dataDir: again, zipBuffer: full.buffer });
+  assert.ok(complete.ok, complete.error);
+  assert.equal((await readQuickInboxDay(again, globalId, date))!.assetPaths.length, 3);
+  assert.equal((await storedIds(again)).length, 1);
+  assert.ok(!(await exportSanitizedBackupBuffer({ dataDir: again })).notice);
+});
+
+test("T7 corrupt clipboard snapshots cannot be copied into a project after a partial restore", async t => {
+  const root = isolatedRoot(t);
+  const projectRoot = join(root, "project");
+  await mkdir(projectRoot);
+  const image = await saveQuickInboxCapture({ dataDir: root, projectId: globalId, now,
+    input: { images: [{ fileName: "sample.png", mimeType: "image/png", dataBase64: "AQI=" }] } });
+  const file = join(root, image.receipt.imagePaths[0]);
+  await rename(file, join(root, "original.png"));
+  await writeFile(file, "unverified bytes");
+  const partial = await exportSanitizedBackupBuffer({ dataDir: root });
+  assert.match(partial.notice!, /收集箱/);
+  const restored = await restoreSanitizedBackupBuffer({ dataDir: root, zipBuffer: partial.buffer });
+  assert.ok(restored.ok, restored.error);
+  await assert.rejects(promoteQuickInboxDayToProject({ dataDir: root, projectRoot, projectId: globalId, date }), /原图/);
+  assert.deepEqual(await readdir(projectRoot), []);
+});
+
+test("old project inboxes with colliding image names merge once, preserve original IDs and bytes without opening old queues or external paths", async (t) => {
   const root = await scratch(t);
   const ref = join(root, "original.png");
   await writeFile(ref, "external");
@@ -168,18 +262,20 @@ test("old project inboxes with colliding image names merge once, preserve IDs an
     await writeFile(join(dir, "pending.json"), JSON.stringify([item]));
   }
   await migrateQuickInbox(root);
-  const [first, second] = await queue(root);
-  assert.deepEqual([first.metadata!.entryId, second.metadata!.entryId], ids);
+  await noQueue(root);
+  assert.deepEqual(await storedIds(root), ids);
   const files = await readQuickInboxDay(root, globalId, date);
   assert.equal(files!.assetPaths.length, 2);
   assert.deepEqual(await Promise.all(files!.assetPaths.map((path) => readFile(path, "utf8"))), ["scope0", "scope1"]);
-  const images = first.metadata!.imagePaths as string[];
-  assert.equal(await readFile(join(root, images[1]), "utf8"), "external");
-  assert.equal((second.metadata!.imagePaths as string[]).length, 1);
-  assert.equal(second.metadata!.unavailableImageCount, 1);
-  await ackPendingQuickInboxDeltas(root, globalId, [first.sourceKey]);
+  assert.equal(await readFile(ref, "utf8"), "external");
+  assert.equal((await readdir(join(root, "inbox", globalId, "assets", date))).length, 2);
+  for (const i of [0,1]) {
+    const legacy = await readFile(join(root, "inbox", "workspace" + i, "pending.json"), "utf8");
+    assert.equal(JSON.parse(legacy)[0].metadata.entryId, ids[i]);
+  }
   await migrateQuickInbox(root);
-  assert.deepEqual((await queue(root)).map((i) => i.sourceKey), [second.sourceKey]);
+  assert.deepEqual(await storedIds(root), ids);
+  await noQueue(root);
   assert.equal((await listQuickInboxDays(root, globalId))[0].entryCount, 2);
 });
 
@@ -192,7 +288,7 @@ test("inbox restore rejects linked assets and only publishes listed managed file
     { fileName: "test.png", mimeType: "image/png", dataBase64: "AQ==" }] } });
   const { buffer } = await exportSanitizedBackupBuffer({ dataDir: source });
   const zip = await JSZip.loadAsync(buffer);
-  const name = (row.delta.metadata!.imagePaths as string[])[0];
+  const name = row.receipt.imagePaths[0];
   const dest = join(root, "dest");
   const incomplete = await JSZip.loadAsync(buffer);
   const manifest = JSON.parse(await incomplete.file("manifest.json")!.async("string"));
@@ -209,7 +305,7 @@ test("inbox restore rejects linked assets and only publishes listed managed file
   await symlink(target, join(dir, "assets"));
   assert.equal((await restoreSanitizedBackupBuffer({ dataDir: dest, zipBuffer: buffer })).ok, false);
   assert.deepEqual(await readdir(target), []);
-  assert.deepEqual(await queue(dest), []);
+  await noQueue(dest);
 });
 
 test("a concurrent user copy blocks publication and rolls back prior writes without touching the new owner", async (t) => {
@@ -220,7 +316,7 @@ test("a concurrent user copy blocks publication and rolls back prior writes with
     plannedFile(root, "concurrent.txt", "requested copy", true)]);
   await writeFile(join(root, "concurrent.txt"), "another writer");
   try { assert.throws(() => tx.publish(), { code: "EEXIST" }); }
-  finally { tx.rollback(); tx.cleanup(true); }
+  finally { tx.rollback(); await tx.cleanup(true); }
   assert.deepEqual((await readdir(root)).sort(), ["concurrent.txt", "daily.md"]);
   assert.equal(await readFile(join(root, "daily.md"), "utf8"), "original");
   assert.equal(await readFile(join(root, "concurrent.txt"), "utf8"), "another writer");

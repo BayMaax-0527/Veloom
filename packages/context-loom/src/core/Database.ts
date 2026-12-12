@@ -1,0 +1,189 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { check, emptySelection, hash, type Authorization } from "./Contracts.js";
+
+export const FORMAT = "veloom.matter-store.1";
+const applicationId = 0x564c4d33;
+export const CORE_DIRECTORY = "loom-core";
+export const databasePath = (root: string) => join(root, CORE_DIRECTORY, "state.sqlite");
+const schema = `
+CREATE TABLE meta (id TEXT PRIMARY KEY, value TEXT NOT NULL CHECK(json_valid(value))) STRICT;
+CREATE TABLE runs (id TEXT PRIMARY KEY, generation INTEGER NOT NULL UNIQUE, data TEXT NOT NULL) STRICT;
+CREATE TABLE receipts (id TEXT PRIMARY KEY, source TEXT NOT NULL, data TEXT NOT NULL) STRICT;
+CREATE TABLE coverage (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
+CREATE TABLE originals (
+  id TEXT PRIMARY KEY, source TEXT NOT NULL, object TEXT NOT NULL, version TEXT NOT NULL,
+  active INTEGER NOT NULL CHECK(active IN (0,1)), seen INTEGER NOT NULL, occurred INTEGER NOT NULL,
+  identity TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(source,object,version)
+) STRICT;
+CREATE INDEX recent_receipts ON originals(source,seen,active);
+CREATE INDEX mirror_identity ON originals(identity,active);
+CREATE UNIQUE INDEX active_origin ON originals(source,object) WHERE active=1;
+CREATE TABLE blocks (
+  id TEXT PRIMARY KEY, parent TEXT NOT NULL REFERENCES originals(id), offset INTEGER NOT NULL,
+  result TEXT, attempted INTEGER NOT NULL DEFAULT 0, UNIQUE(parent,offset)
+) STRICT;
+CREATE TABLE matters (
+  id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL,
+  basis TEXT NOT NULL, data TEXT NOT NULL
+) STRICT;
+CREATE TABLE revisions (
+  matter TEXT NOT NULL REFERENCES matters(id), revision INTEGER NOT NULL, data TEXT NOT NULL,
+  PRIMARY KEY(matter,revision)
+) STRICT;
+CREATE TABLE dependencies (
+  matter TEXT NOT NULL REFERENCES matters(id), origin TEXT NOT NULL REFERENCES originals(id),
+  PRIMARY KEY(matter,origin)
+) STRICT;
+CREATE INDEX reverse_dependency ON dependencies(origin);
+CREATE TABLE work (
+  stage TEXT NOT NULL, subject TEXT NOT NULL, hash TEXT NOT NULL, result TEXT NOT NULL, generation INTEGER NOT NULL,
+  PRIMARY KEY(stage,subject)
+) STRICT;
+CREATE TABLE requests (
+  id TEXT PRIMARY KEY, hash TEXT NOT NULL, matter TEXT NOT NULL, revision INTEGER NOT NULL,
+  FOREIGN KEY(matter,revision) REFERENCES revisions(matter,revision)
+) STRICT;
+CREATE TABLE personal (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
+`;
+
+const blankAuth: Authorization = { revision: 0, selection: emptySelection, engine: "", bindings: [] };
+function prepare(root: string) {
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const folder = join(root, CORE_DIRECTORY);
+  if (!existsSync(folder)) {
+    // A crash before the atomic publish leaves an unreferenced staging directory,
+    // never a live empty file that could be mistaken for a user's database.
+    const stage = mkdtempSync(join(root, ".loom-init-"));
+    const db = new DatabaseSync(join(stage, "state.sqlite"));
+    try {
+      db.exec("BEGIN IMMEDIATE");
+      db.exec(schema);
+      db.exec("PRAGMA application_id=" + applicationId + "; PRAGMA user_version=1");
+      const insert = db.prepare("INSERT INTO meta VALUES(?, ?)");
+      for (const [k, v] of Object.entries({
+        format: FORMAT, instance: randomUUID(), auth: blankAuth, generation: 0, schema: hash(schema),
+      })) insert.run(k, JSON.stringify(v));
+      db.exec("COMMIT");
+    } finally {
+      db.close();
+    }
+    // A concurrent initializer cannot replace a non-empty live directory.
+    check(!existsSync(folder), "脉络正在另一窗口初始化");
+    renameSync(stage, folder);
+  }
+  const file = databasePath(root);
+  check(lstatSync(folder).isDirectory() && existsSync(file), "脉络初始化未完成或数据库缺失，已停止写入");
+  const stat = lstatSync(file);
+  check(stat.isFile() && stat.nlink === 1 && stat.size > 0, "脉络数据库异常，已停止写入");
+  for (const suffix of ["-journal", "-wal", "-shm"]) {
+    if (!existsSync(file + suffix)) continue;
+    const aux = lstatSync(file + suffix);
+    check(aux.isFile() && aux.nlink === 1, "脉络数据库辅助文件异常");
+  }
+  return file;
+}
+
+function verify(db: DatabaseSync) {
+  const one = (sql: string) => Object.values(db.prepare(sql).get() ?? {})[0];
+  check(one("PRAGMA application_id") === applicationId && one("PRAGMA user_version") === 1,
+    "脉络数据库版本不受支持，已停止写入");
+  check(one("PRAGMA quick_check") === "ok" && !db.prepare("PRAGMA foreign_key_check").get(),
+    "脉络数据库未通过完整性检查");
+  const found = db.prepare("SELECT id,value FROM meta").all();
+  const meta = new Map(found.map(row => [row.id, JSON.parse(String(row.value))]));
+  check(meta.get("format") === FORMAT && meta.get("schema") === hash(schema)
+    && typeof meta.get("instance") === "string" && Number.isSafeInteger(meta.get("generation"))
+    && Number.isSafeInteger(meta.get("auth")?.revision), "脉络初始化或格式校验失败");
+  const expected = new DatabaseSync(":memory:");
+  const definitions = (conn: DatabaseSync) => conn.prepare(
+    "SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name"
+  ).all();
+  try {
+    expected.exec(schema);
+    check(hash(definitions(db)) === hash(definitions(expected)), "脉络表结构异常，已停止写入");
+  } finally {
+    expected.close();
+  }
+}
+
+/** Owned by the desktop worker for its lifetime. No renderer or workspace tool receives this handle. */
+export class CoreDatabase {
+  readonly sql: DatabaseSync;
+  constructor(root: string) {
+    const file = prepare(root);
+    this.sql = new DatabaseSync(file, { enableForeignKeyConstraints: true, enableDoubleQuotedStringLiterals: false });
+    try {
+      this.sql.exec("PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=250; PRAGMA locking_mode=EXCLUSIVE");
+      this.sql.exec("BEGIN EXCLUSIVE");
+      verify(this.sql);
+      this.sql.exec("COMMIT");
+    } catch (e) {
+      this.sql.close();
+      throw e;
+    }
+  }
+
+  tx<T>(action: () => T): T {
+    this.sql.exec("BEGIN IMMEDIATE");
+    try {
+      const result = action();
+      check(!(result instanceof Promise), "事务中不能等待异步操作");
+      this.sql.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.sql.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  run(statement: string, ...params: SQLInputValue[]) {
+    return this.sql.prepare(statement).run(...params);
+  }
+
+  items<T>(statement: string, ...params: SQLInputValue[]): T[] {
+    return this.sql.prepare(statement).all(...params).map(row => JSON.parse(String(row.data)));
+  }
+
+  get<T>(statement: string, ...params: SQLInputValue[]): T | undefined {
+    const row = this.sql.prepare(statement).get(...params);
+    return row ? JSON.parse(String(row.data)) : undefined;
+  }
+
+  meta<T>(id: string): T {
+    const row = this.sql.prepare("SELECT value FROM meta WHERE id=?").get(id);
+    check(row, "脉络元数据缺失");
+    return JSON.parse(String(row.value));
+  }
+
+  set(id: string, value: unknown) {
+    this.run("INSERT INTO meta VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET value=excluded.value", id, JSON.stringify(value));
+  }
+
+  get auth() { return this.meta<Authorization>("auth"); }
+
+  remember(stage: string, subject: string, digest: string, value: unknown) {
+    this.run(`INSERT INTO work VALUES(?,?,?,?,?) ON CONFLICT(stage,subject)
+      DO UPDATE SET hash=excluded.hash,result=excluded.result,generation=excluded.generation`,
+      stage, subject, digest, JSON.stringify(value), this.meta<number>("generation"));
+  }
+
+  cached<T>(stage: string, subject: string, digest: string) {
+    return this.get<T>("SELECT result AS data FROM work WHERE stage=? AND subject=? AND hash=?", stage, subject, digest);
+  }
+
+  /** Retain durable document history separately from rolling raw inputs and transient computations. */
+  trim(generation: number, oldest: number) {
+    this.run("DELETE FROM work WHERE stage!='retry' AND generation<?", generation - 9);
+    this.run("DELETE FROM dependencies WHERE matter IN (SELECT id FROM matters WHERE state IN ('history','restricted'))");
+    // A disconnected source or an endless partial listing must not pin expired raw messages indefinitely.
+    this.run("UPDATE originals SET active=0 WHERE occurred<? AND NOT EXISTS (SELECT 1 FROM dependencies WHERE origin=originals.id)", oldest);
+    const expired = "SELECT id FROM originals WHERE active=0 AND NOT EXISTS (SELECT 1 FROM dependencies WHERE origin=originals.id)";
+    this.run("DELETE FROM blocks WHERE parent IN (" + expired + ")");
+    this.run("DELETE FROM originals WHERE id IN (" + expired + ")");
+  }
+
+  close() { this.sql.close(); }
+}

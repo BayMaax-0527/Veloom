@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as yieldTurn } from "node:timers/promises";
@@ -14,7 +15,7 @@ import { makeCanvasDraft, projectCanvasFile, readActiveCanvas, readCanvasDrafts,
 import { writeStateJson } from "../packages/shared/src/StateFiles.js";
 import { createTextFile, readEditableText, renameProjectItem, resolveProjectPath, saveEditableText } from "../packages/shared/src/ProjectFiles.js";
 import { applyTextReplacement } from "../packages/shared/src/TextDrafts.js";
-import type { ApiProviderProfile, ScheduledTaskInput } from "../packages/shared/src/Types.js";
+import type { ApiProviderProfile, ScheduledTaskInput, ScheduledTaskRecord } from "../packages/shared/src/Types.js";
 import { latestCronSlot, validateCronExpression } from "../apps/desktop/src/Cron.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import {
@@ -25,6 +26,7 @@ import {
 import { LoomKernel, upsertExternalSource } from "../packages/context-loom/src/Index.js";
 import type { PluginManifest } from "../packages/shared/src/Types.js";
 import { TaskScheduler } from "../apps/desktop/src/Scheduler.js";
+import { allowsScheduledTool, scheduledAcpPermission, storedScheduleBlockReason } from "../apps/desktop/src/TaskPermissions.js";
 import { readExternalReference } from "../apps/desktop/src/ScheduledContext.js";
 import { buildApiWorkspaceToolset } from "../apps/desktop/src/WorkspaceTools.js";
 
@@ -220,39 +222,219 @@ test("scheduler reserves before launch, records failures and deduplicates restar
   assert.equal(db.listTaskRuns(task.id).find((run) => run.id === interrupted.id)?.status, "failed");
 });
 
-test("failed collection keeps its time window until a successful result", async (t) => {
-  const dir = await fixture(t);
-  const db = new VeloomDatabase(join(dir, "state.sqlite"));
+test("retired collection never dispatches or advances, previously recorded windows still require a successful result", async (t) => {
+  const dir = "/fixture";
+  const db = new VeloomDatabase(":memory:");
   t.after(() => db.close());
   const project = db.upsertProject("Fixture", dir);
   const format: ScheduledTaskInput = {
     projectId: project.id, name: "Collection", cron: "* * * * *", enabled: true, providerId: "api:fixture", prompt: "summarize",
-    dingtalk: { profile: "corp:fixture", groupId: null },
   };
-  const task = db.upsertScheduledTask(format, { id: "loom-a", dir });
-  const windows: Array<{ from: string; until: string } | null> = [];
-  let fail = true;
-  const scheduler = new TaskScheduler({
-    db,
-    execute: async ({ window }) => {
-      windows.push(window);
-      if (fail) throw new Error("partial response");
-    },
-    onRunUpdated: () => {},
-  });
+  assert.throws(() => db.upsertScheduledTask(format, { id: "loom-a", dir }), /停用/);
+  const original = db.upsertScheduledTask(format);
+  const raw = db["db"];
+  raw.prepare("UPDATE scheduled_tasks SET loom_json=?, dingtalk_json=?, collection_cursor=? WHERE id=?").run(
+    JSON.stringify({ id: "loom-a", dir }), JSON.stringify({ profile: "corp:fixture", groupId: null }),
+    original.scheduleSince, original.id
+  );
+  const task = db.getScheduledTask(original.id)!;
+  let dispatched = 0;
+  const scheduler = new TaskScheduler({ db, execute: async () => { dispatched++; }, onRunUpdated: () => { dispatched++; } });
   const end = new Date(Date.parse(task.scheduleSince) + 60_000);
-  assert.equal(scheduler.runTask(task.id, null, end).ok, true);
+  const rejected = scheduler.runTask(task.id);
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.error!, /停用/);
   await yieldTurn();
+  assert.equal(dispatched, 0);
   assert.equal(db.getScheduledTask(task.id)?.collectionCursor, task.collectionCursor);
-  assert.ok(db.getScheduledTask(task.id)?.collectionPendingUntil);
-  fail = false;
-  db.toggleScheduledTask(task.id, false);
-  assert.equal(scheduler.runTask(task.id, null, new Date(end.getTime() + 600_000)).ok, true);
-  await yieldTurn();
-  assert.equal(windows.length, 2);
-  assert.deepEqual(windows[1], windows[0]);
   assert.equal(db.getScheduledTask(task.id)?.collectionPendingUntil, null);
-  assert.equal(db.getScheduledTask(task.id)?.collectionCursor, windows[0]?.until);
+  assert.equal(db.createTaskRun(task, null, end.toISOString()), null);
+  // Only pre-existing run rows can be completed. The reservation API must reject legacy work.
+  const historicalRun = raw.prepare(`INSERT INTO scheduled_task_runs (id, task_id, project_id, provider_id, status, started_at)
+    VALUES (?, ?, ?, ?, 'running', ?)`);
+  raw.prepare("UPDATE scheduled_tasks SET collection_pending_until=? WHERE id=?").run(end.toISOString(), task.id);
+  historicalRun.run("failed", task.id, task.projectId, task.providerId, task.scheduleSince);
+  db.finishTaskRun("failed", task.id, { status: "failed", output: "", summary: "partial response" });
+  const pending = db.getScheduledTask(task.id)!;
+  assert.equal(pending.collectionCursor, task.collectionCursor);
+  assert.equal(pending.collectionPendingUntil, end.toISOString());
+  db.toggleScheduledTask(task.id, false);
+  assert.equal(scheduler.runTask(task.id).ok, false);
+  assert.equal(db.getScheduledTask(task.id)?.collectionPendingUntil, end.toISOString());
+  historicalRun.run("done", task.id, task.projectId, task.providerId, task.scheduleSince);
+  db.finishTaskRun("done", task.id, { status: "succeeded", output: "", summary: "ok",
+    collectionCursor: pending.collectionPendingUntil! });
+  assert.equal(db.getScheduledTask(task.id)?.collectionPendingUntil, null);
+  assert.equal(db.getScheduledTask(task.id)?.collectionCursor, end.toISOString());
+  assert.equal(dispatched, 0);
+});
+
+// Register the production IPC handlers without starting Electron, a model or a connector.
+async function scheduleHandlers(db: VeloomDatabase, scheduler: TaskScheduler) {
+  const electron = "data:text/javascript," + encodeURIComponent(`
+    export const handlers = new Map(), ipcMain = { handle: (key, handler) => handlers.set(key, handler) };
+    export let app, dialog, shell, BrowserWindow, Menu, nativeImage, nativeTheme, Tray, globalShortcut, net,
+      Notification, safeStorage, session, screen, protocol, systemPreferences;
+  `);
+  const hooks = registerHooks({ resolve(specifier, context, next) {
+    return specifier === "electron" ? { url: electron, shortCircuit: true } : next(specifier, context);
+  } });
+  try {
+    const { registerLoomSchedulesIpc } = await import("../apps/desktop/src/MainIpcLoomSchedules.js");
+    const { runScheduledTask } = await import("../apps/desktop/src/MainScheduledRuns.js");
+    const handlers: Map<string, (...args: unknown[]) => unknown> = (await import(electron)).handlers;
+    const runtime = { db, scheduler, loomCore: {} } as Parameters<typeof registerLoomSchedulesIpc>[0];
+    registerLoomSchedulesIpc(runtime);
+    return {
+      async invoke(method: string, ...args: unknown[]) {
+        const handler = handlers.get("veloom:schedules:" + method);
+        assert.ok(handler, method);
+        return handler({}, ...args);
+      },
+      dispatch(task: ScheduledTaskRecord) {
+        return runScheduledTask(runtime, { task } as Parameters<typeof runScheduledTask>[1]);
+      },
+    };
+  } finally {
+    hooks.deregister();
+  }
+}
+
+test("schedule boundary rejects retired and malformed rules through IPC, startup, ticks, manual execution and tool gates", async (t) => {
+  const db = new VeloomDatabase(":memory:");
+  const project = db.upsertProject("Fixture", "/fixture");
+  const input: ScheduledTaskInput = {
+    name: "Ordinary", cron: "* * * * *", projectId: project.id, prompt: "定时汇总本地文档",
+    providerId: "api:fixture", enabled: true,
+    permissions: { projectWrites: true, externalMcp: true, nativeAgent: true, commands: true, loomWrites: false },
+  };
+  const legacyTemplate = "使用本机 dws CLI（结合 dingtalk-* 技能）汇总我今天的重点待办、AI 听记摘要与关键群聊结论，输出简报。";
+  const cases = [
+    ["loom_json", '{"id":"old","dir":"/fixture","cycleMode":"slow"}'],
+    ["dingtalk_json", '{"profile":"corp","groupId":null}'],
+    ["loom_json", "{"], ["loom_json", "null"], ["loom_json", "[]"], ["loom_json", ""],
+    ["dingtalk_json", "bad"], ["dingtalk_json", "false"],
+    ["permissions_json", '{"loomWrites":true}'], ["permissions_json", '{"loomWrites":"true"}'],
+    ["permissions_json", '{"loomWrites":'], ["permissions_json", "[]"], ["permissions_json", "null"],
+    ["collection_cursor", "2026-12-01"], ["collection_pending_until", "2026-12-02"],
+    ["prompt", legacyTemplate],
+  ];
+  const raw = db["db"];
+  const retired = cases.map(([column, value], index) => {
+    const original = db.upsertScheduledTask({ ...input, name: "Retired " + index });
+    raw.prepare(`UPDATE scheduled_tasks SET ${column} = ? WHERE id = ?`).run(value, original.id);
+    assert.equal(db.createTaskRun(original, null, null), null, "stale, previously eligible snapshot");
+    const task = db.getScheduledTask(original.id)!;
+    assert.match(task.retiredReason ?? "", /停用/, column + value);
+    assert.ok(Object.values(task.permissions).every(value => value === false));
+    assert.equal(storedScheduleBlockReason(raw.prepare("SELECT * FROM scheduled_tasks WHERE id=?").get(task.id)!), task.retiredReason);
+    return task;
+  });
+  let launches = 0;
+  let updates = 0;
+  const scheduler = new TaskScheduler({
+    db, now: () => new Date(Date.parse(retired.at(-1)!.scheduleSince) + 600_000),
+    execute: async () => { launches++; }, onRunUpdated: () => { updates++; },
+  });
+  t.after(async () => { await scheduler.stop(); db.close(); });
+  const ipc = await scheduleHandlers(db, scheduler);
+  for (const flags of [
+    { loomId: "legacy" }, { loom: { id: "old" } }, { loomCycleMode: "fast" }, { permissions: { loomWrites: true } },
+    { permissions: { loomWrites: "false" } }, { dingtalk: {} }, { prompt: legacyTemplate },
+  ]) {
+    await assert.rejects(ipc.invoke("upsert", { ...input, ...flags }), /停用/);
+  }
+  assert.equal(db.listScheduledTasks(project.id).length, retired.length);
+  scheduler.tick();
+  await yieldTurn();
+  assert.equal(launches, 0);
+  scheduler.start();
+  const listed = await ipc.invoke("list", project.id) as ScheduledTaskRecord[];
+  assert.equal(listed.length, retired.length);
+  assert.ok(listed.every(task => !task.enabled && task.retiredReason));
+  for (const task of retired) {
+    const cleaned = { ...input, id: task.id, enabled: false };
+    await assert.rejects(ipc.invoke("upsert", cleaned), /停用/);
+    await assert.rejects(ipc.invoke("toggle", task.id, true), /停用/);
+    await assert.rejects(ipc.dispatch(task), /停用/);
+    assert.deepEqual(await ipc.invoke("runNow", task.id), { ok: false, error: task.retiredReason });
+    assert.throws(() => db.upsertScheduledTask(cleaned), /停用/);
+    assert.throws(() => db.toggleScheduledTask(task.id, true), /停用/);
+    assert.equal(db.getScheduledTask(task.id)?.retiredReason, task.retiredReason);
+    assert.equal(db.getScheduledTask(task.id)?.lastScheduledAt, null);
+    assert.equal(db.listTaskRuns(task.id).length, 0);
+    assert.equal(allowsScheduledTool(task, "list_project_files"), false);
+    assert.equal(allowsScheduledTool(task, "write_project_file"), false);
+    assert.equal(allowsScheduledTool(task, "fixture", true), false);
+    assert.equal((await scheduledAcpPermission(task, project.path, {
+      sessionId: "fixture", options: [{ optionId: "yes", kind: "allow_once", name: "allow" }],
+      toolCall: { toolCallId: "cmd", kind: "execute", title: "fixture" },
+    })).outcome.outcome, "cancelled");
+  }
+  assert.equal(launches, 0);
+  assert.equal(updates, 0);
+  let connectorProbes = 0;
+  const tools = await buildApiWorkspaceToolset({
+    task: retired[2], projectRoot: process.cwd(), projectName: project.name, draftsDir: "/fixture",
+    listMcpServers: async () => { connectorProbes++; return []; },
+    onDraft: async () => {}, onWrite: () => {},
+  });
+  try {
+    assert.equal(connectorProbes, 0);
+    assert.equal(tools.tools.length, 0);
+    assert.equal((await tools.executeTool("list_project_files", {})).isError, true);
+  } finally { await tools.dispose(); }
+  await ipc.invoke("toggle", retired[0].id, false);
+  await ipc.invoke("delete", retired[0].id);
+  assert.equal(db.getScheduledTask(retired[0].id), null);
+
+  const saved = await ipc.invoke("upsert", { ...input, prompt: "整理钉钉任务中的脉络信息" }) as ScheduledTaskRecord;
+  assert.equal(saved.retiredReason, undefined);
+  assert.deepEqual(saved.permissions, input.permissions);
+  assert.equal(allowsScheduledTool(saved, "write_project_file"), true);
+  assert.equal(allowsScheduledTool(saved, "fixture", true), true);
+  await ipc.invoke("toggle", saved.id, false);
+  await ipc.invoke("toggle", saved.id, true);
+  assert.equal((await ipc.invoke("runNow", saved.id) as { ok: boolean }).ok, true);
+  await yieldTurn();
+  assert.equal(launches, 1);
+  assert.equal(db.listTaskRuns(saved.id)[0]?.status, "succeeded");
+  await assert.rejects(ipc.invoke("upsert", { ...input, providerId: "codex", permissions: {} }), /授权/);
+});
+
+test("schedule boundary preserves ordinary API and authorized native jobs and rechecks a newly retired reservation", async (t) => {
+  const db = new VeloomDatabase(":memory:");
+  const project = db.upsertProject("Fixture", "/fixture");
+  const input: ScheduledTaskInput = {
+    projectId: project.id, name: "Ordinary", cron: "* * * * *", enabled: true, providerId: "api:fixture", prompt: "Read",
+  };
+  const api = db.upsertScheduledTask(input);
+  const native = db.upsertScheduledTask({ ...input, providerId: "codex", permissions: { nativeAgent: true } });
+  const noGrant = db.upsertScheduledTask({ ...input, providerId: "codex" });
+  const race = db.upsertScheduledTask({ ...input, enabled: false });
+  db["db"].prepare("UPDATE scheduled_tasks SET permissions_json=NULL WHERE id=?").run(api.id);
+  db.grantScheduledRead(native.id, "fixture-tool");
+  const launches: string[] = [];
+  const scheduler = new TaskScheduler({
+    db, now: () => new Date(Date.parse(race.scheduleSince) + 600_000),
+    execute: async ({ task }) => { launches.push(task.id); }, onRunUpdated: () => {},
+  });
+  t.after(async () => { await scheduler.stop(); db.close(); });
+  scheduler.start();
+  await yieldTurn();
+  scheduler.tick();
+  await yieldTurn();
+  assert.deepEqual(launches.sort(), [api.id, native.id].sort());
+  assert.equal(db.hasScheduledReadGrant(native.id, "fixture-tool"), true);
+  assert.equal(db.getScheduledTask(api.id)?.enabled, true);
+  assert.equal(db.getScheduledTask(native.id)?.enabled, true);
+  assert.equal(db.getScheduledTask(noGrant.id)?.enabled, false);
+  assert.match(scheduler.runTask(noGrant.id).error!, /授权/);
+  assert.equal(scheduler.runTask(race.id).ok, true);
+  db["db"].prepare("UPDATE scheduled_tasks SET loom_json='broken' WHERE id=?").run(race.id);
+  await yieldTurn();
+  assert.equal(launches.length, 2);
+  assert.match(db.listTaskRuns(race.id)[0]?.error ?? "", /停用/);
 });
 
 test("scheduled toolset exposes scoped reads and honours explicit writes", async (t) => {

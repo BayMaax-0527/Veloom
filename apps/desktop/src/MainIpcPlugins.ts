@@ -4,7 +4,6 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { dialog, ipcMain, nativeImage, shell } from "electron";
 import { testMcpConnection } from "../../../packages/acp-gateway/src/McpBridge.js";
 import { testSingleCliProvider } from "../../../packages/acp-gateway/src/Index.js";
-import { ensureLoomInitialized } from "../../../packages/context-loom/src/Loom.js";
 import { hasSameMailCredentialBinding, normalizeMailConnection } from "../../../packages/shared/src/OfficeConnectorTypes.js";
 import type {
   CalendarFeedUpsertInput,
@@ -20,7 +19,7 @@ import type {
 import { testMailConnection } from "./MailClient.js";
 import { tencentLocationEndpoint } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
-import { probeDeclarativeCliAuth } from "./DeclarativeCliSense.js";
+import { probeDeclarativeCliAuth } from "./PluginCliAuth.js";
 import { installManagedConnectorCli, withTerminalLoginCommand } from "./ManagedConnectorCli.js";
 import { isDiscoveredHostSkillPath } from "./PluginMarketplaceCodex.js";
 import {
@@ -29,7 +28,6 @@ import {
   electronFetch,
   engineSpawnEnv,
   execFileAsync,
-  getLoomPluginState,
   type MainRuntime,
   probeLocalCliCommand,
   revokeExtensionConnections,
@@ -103,24 +101,15 @@ export function registerPluginsIpc(rt: MainRuntime): void {
   );
   ipcMain.handle("veloom:ext:togglePlugin", async (_e, id: string, enabled: boolean) => {
     const updated = await rt.configStore.togglePlugin(id, enabled);
+    if (id === "veloom.context-loom" || id === "veloom.connector.mail") await rt.loomCore.settingsChanged();
     marketIndex.registrationChanged("installedPluginId", id);
-    if (id === "veloom.context-loom" && enabled) {
-      const loom = await getLoomPluginState(rt);
-      await ensureLoomInitialized(loom.dir);
-    }
     if (enabled) await closeAllLiveSessions(rt);
     else await revokeExtensionConnections(rt);
     return updated;
   });
   ipcMain.handle("veloom:ext:updatePluginSetting", async (_e, id: string, key: string, value: string) => {
+    if (id === "veloom.context-loom" && key === "loomDir") throw new Error("脉络仅保存在数据库中");
     const updated = await rt.configStore.updatePluginSetting(id, key, value);
-    if (id === "veloom.context-loom" && key === "loomDir") {
-      const loom = await getLoomPluginState(rt);
-      if (loom.enabled) {
-        await ensureLoomInitialized(loom.dir);
-      }
-      await closeAllLiveSessions(rt);
-    }
     return updated;
   });
   ipcMain.handle("veloom:ext:importPlugin", async () => {
@@ -721,10 +710,11 @@ export function registerPluginsIpc(rt: MainRuntime): void {
 
   ipcMain.handle("veloom:ext:listMailAccounts", () => rt.configStore.listMailAccounts());
   ipcMain.handle("veloom:ext:upsertMailAccount", (_e, input: MailAccountUpsertInput) =>
-    rt.configStore.upsertMailAccount(input)
+    rt.configStore.upsertMailAccount(input).then(async result => { await rt.loomCore.settingsChanged(); return result; })
   );
   ipcMain.handle("veloom:ext:deleteMailAccount", async (_e, id: string) => {
     await rt.configStore.deleteMailAccount(id);
+    await rt.loomCore.settingsChanged();
     return { ok: true };
   });
   ipcMain.handle("veloom:ext:testMailAccount", async (_e, input: MailAccountUpsertInput) => {

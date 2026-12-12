@@ -168,7 +168,7 @@ export function SettingsSecuritySection({ onNotice }: SettingsSecuritySectionPro
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">自动放行项目只读与检索</div>
-              <p>AI 读取当前项目内非敏感文件、搜索内容或检索脉络摘要时自动放行。</p>
+              <p>AI 读取当前项目内非敏感文件或搜索项目内容时自动放行。</p>
             </div>
             <Switch.Root
               className="switch-root"

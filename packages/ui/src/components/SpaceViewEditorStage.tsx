@@ -11,7 +11,6 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { isMarkdownExt, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
 import { buildLocalMediaUrl, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
 import type {
@@ -57,7 +56,6 @@ interface SpaceViewEditorStageProps {
   externalConflict: boolean;
   statusMessage: string | null;
   fileDrafts: CanvasDraftRecord[];
-  loomEnabled: boolean;
   inlineAiStatus: DocumentAiStatus | null;
   getSelectedAnchor: () => CanvasAnchor | undefined;
   onReturnToDirectory: () => void;
@@ -72,7 +70,6 @@ interface SpaceViewEditorStageProps {
   onOpenLocalEntry: (entry: FileEntry) => void;
   onRefreshDrafts?: () => Promise<void>;
   onRefreshFiles: () => Promise<void>;
-  onDistillFileToLoom?: (entry: FileEntry) => void;
   onAskAiInChat: SpaceAskAiHandler;
   onInlineAiRewrite?: (payload: {
     filePath: string;
@@ -97,7 +94,6 @@ export function SpaceViewEditorStage({
   externalConflict,
   statusMessage,
   fileDrafts,
-  loomEnabled,
   inlineAiStatus,
   getSelectedAnchor,
   onReturnToDirectory,
@@ -112,7 +108,6 @@ export function SpaceViewEditorStage({
   onOpenLocalEntry,
   onRefreshDrafts,
   onRefreshFiles,
-  onDistillFileToLoom,
   onAskAiInChat,
   onInlineAiRewrite,
   onOpenInlineAiReply,
@@ -204,9 +199,6 @@ export function SpaceViewEditorStage({
   const fileMenu: FileMenuItem[] = [
     ...(onOpenFullChat
       ? [{ label: "在完整对话中打开", icon: <MessageSquare size={14} />, run: () => askAboutFile(onOpenFullChat) }]
-      : []),
-    ...(loomEnabled && onDistillFileToLoom
-      ? [{ label: "沉淀到脉络", icon: <LoomGraphIcon size={14} />, run: () => onDistillFileToLoom(openFile) }]
       : []),
     {
       label: "在访达中显示",

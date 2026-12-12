@@ -1,3 +1,4 @@
+import { scheduleBlockReason } from "./TaskPermissions.js";
 import { randomUUID } from "node:crypto";
 import type * as acp from "@agentclientprotocol/sdk";
 import {
@@ -8,7 +9,6 @@ import {
   isApiProviderId,
 } from "../../../packages/acp-gateway/src/Index.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
-import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import { resolvedMcpHttpMode } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import type {
   McpServerConfig,
@@ -23,16 +23,13 @@ import { mergeInteractiveMcpServersWithOfficialPrecedence } from "./StdioMcpPath
 export async function buildMcpServersForSession(
   rt: MainRuntime,
   project: { id?: string; name: string; path: string },
-  loomDir?: string,
   task?: ScheduledTaskRecord,
   configuredServers?: McpServerConfig[],
-  loomPhaseConfig?: { phase: "chat_read" | "distill" | "reason" | "consolidate"; isolationKey?: string; cycleRunId?: string },
   officeApprovalEndpoint?: string,
   vendorLaunch?: { officialToolKeys?: ReadonlySet<string>; extraMcpServers?: acp.McpServer[] }
 ): Promise<acp.McpServer[]> {
-  const useSingleSpaceLoom = Boolean(loomPhaseConfig && project.id);
   const taskOfficeWrites = Boolean(
-    task?.permissions.nativeAgent && task.permissions.projectWrites && !task.dingtalk && !loomPhaseConfig
+    task?.permissions.nativeAgent && task.permissions.projectWrites && !scheduleBlockReason(task)
   );
   const workspaceEnv = [
     { name: "ELECTRON_RUN_AS_NODE", value: "1" },
@@ -43,16 +40,9 @@ export async function buildMcpServersForSession(
     { name: "VELOOM_CANVAS_STATE_FILE", value: task ? "" : projectCanvasFile(rt.canvasRuntimeDir, project.path) },
     { name: "VELOOM_DRAFTS_DIR", value: task ? "" : rt.draftsDir },
     { name: "VELOOM_MCP_STATE_FILE", value: "" },
-    { name: "VELOOM_LOOM_DIR", value: useSingleSpaceLoom ? "" : (loomDir ?? "") },
-    { name: "VELOOM_LOOM_WRITES", value: !task || task.permissions.loomWrites ? "1" : "0" },
-    { name: "VELOOM_LOOM_DATA_ROOT", value: useSingleSpaceLoom ? rt.dataDir : "" },
-    { name: "VELOOM_PROJECT_ID", value: useSingleSpaceLoom ? GLOBAL_LOOM_ID : "" },
-    { name: "VELOOM_LOOM_PHASE", value: useSingleSpaceLoom ? loomPhaseConfig!.phase : "" },
-    { name: "VELOOM_LOOM_ISOLATION_KEY", value: loomPhaseConfig?.isolationKey ?? "" },
-    { name: "VELOOM_LOOM_CYCLE_ID", value: loomPhaseConfig?.cycleRunId ?? "" },
   ];
   const baseServers: acp.McpServer[] =
-    !task || loomDir || useSingleSpaceLoom || taskOfficeWrites
+    !task || taskOfficeWrites
       ? [{ name: task ? `veloom-ws-${randomUUID().slice(0, 12)}` : "veloom-workspace", command: process.execPath, args: [rt.workspaceMcpScript], env: workspaceEnv }]
       : [];
   // Scheduled sessions receive the desktop-mediated connector separately.

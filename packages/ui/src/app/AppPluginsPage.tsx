@@ -1,5 +1,5 @@
 import React from "react";
-import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
+import { saveBeforeLoomScopeChange } from "../components/LoomEditorSaves.js";
 import { PluginsWorkbenchView } from "../components/PluginsWorkbenchView.js";
 import type { AppState } from "./UseAppState.js";
 
@@ -16,15 +16,7 @@ export function AppPluginsPage({ app }: { app: AppState }) {
       <PluginsWorkbenchView
         key={nav.pluginNavigation}
         activeLoom={loom.activeLoomProfile}
-        onPickLoomDir={loom.handlePickLoomDir}
-        onRebuildLoomIndex={loom.handleRebuildLoomIndex}
-        confirmDisableLoom={async () => {
-          if (loom.loomDirtyRef.current) {
-            if (!(await flushAllAutoSaves("loom"))) return false;
-            loom.loomDirtyRef.current = false;
-          }
-          return true;
-        }}
+        confirmDisableLoom={saveBeforeLoomScopeChange}
         activeView={nav.pluginsNavView}
         onSelectView={(view) =>
           view.kind === "marketplace" && !view.category ? nav.openPluginHome() : nav.openPluginView(view)

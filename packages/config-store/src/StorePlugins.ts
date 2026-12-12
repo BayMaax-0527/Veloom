@@ -240,6 +240,7 @@ export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets =
       const enabled = state.enabled[raw.id] ?? Boolean(raw.defaultEnabled);
       const mergedSettings = { ...(raw.settings ?? {}), ...(state.settings[raw.id] ?? {}) };
       if (!Object.hasOwn(state.settings[raw.id] ?? {}, "marketplaceDirectory")) delete mergedSettings.marketplaceDirectory;
+      if (raw.id === "veloom.context-loom") delete mergedSettings.loomDir;
       const pluginDir = dirname(filePath);
       const discovered = await scanSkillsDir(join(pluginDir, "skills"), "plugin");
       const scannedSkills = !isLocalCliManifest(raw)
@@ -280,7 +281,7 @@ export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets =
       const parsedMcp = parsePluginMcpServers(baseManifest, raw);
       const capabilities: PluginCapability[] = [];
       if (baseManifest.skillsCount > 0 || scannedSkills.length > 0) capabilities.push("skill");
-      if (parsedMcp.length > 0 || raw.id === "veloom.context-loom") capabilities.push("mcp");
+      if (parsedMcp.length > 0) capabilities.push("mcp");
       if (cliConfig) capabilities.push("cli");
       const rawDispatch = raw.dispatchActions ?? tpl?.dispatchActions;
       const dispatchActions: PluginDispatchActionSpec[] | undefined = Array.isArray(rawDispatch)

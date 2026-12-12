@@ -9,7 +9,6 @@ export * from "./KernelGraph.js";
 export * from "./SensePipeline.js";
 export * from "./ChatRecall.js";
 export * from "./Kernel.js";
-export * from "./MigrateLegacy.js";
 export * from "./PhaseTools.js";
 export * from "./SenseCollector.js";
 export * from "./LoomPrompts.js";

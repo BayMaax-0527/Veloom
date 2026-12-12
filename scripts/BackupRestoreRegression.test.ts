@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readFile, readdir, rename, stat, symlink, writeFile } from "node:fs/promises";
+import { isolatedRoot } from "./fixtures/CoreSamples.js";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
@@ -11,9 +11,7 @@ import { ConfigStore } from "../packages/config-store/src/Store.js";
 import { LoomKernel } from "../packages/context-loom/src/Kernel.js";
 
 async function temp(t: TestContext) {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-backup-audit-")));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return dir;
+  return isolatedRoot(t);
 }
 const store = (root: string) => new ConfigStore(join(root, "config"), join(root, "bundled"), {
   isAvailable: () => true,
@@ -66,7 +64,7 @@ function seedLoomJournals(root: string, id: string, evidenceId: string): string[
   } finally { db.close(); }
 }
 
-test("backup reads live WAL, restores project IDs, rules, Loom bodies, self anchor and search through normal APIs", async (t) => {
+test("backup reads live WAL, restores project IDs and ordinary schedules, excludes legacy Loom and preserves conflicting local data", async (t) => {
   const root = await temp(t);
   const src = join(root, "source");
   const dst = join(root, "fresh");
@@ -89,8 +87,8 @@ test("backup reads live WAL, restores project IDs, rules, Loom bodies, self anch
     await store(src).setAppPreferences({ theme: "dark" });
     const { buffer } = await exportSanitizedBackupBuffer({ dataDir: src });
     const zip = await JSZip.loadAsync(buffer);
-    const snapshot = JSON.parse(await zip.file(`looms/${project.id}/records.json`)!.async("string"));
-    assert.deepEqual(Object.keys(snapshot.tables).sort(), expectedTables);
+    assert.ok(expectedTables.length > 0);
+    assert.equal(Object.keys(zip.files).filter(x => /^looms?2?\//.test(x)).length, 0);
     assert.doesNotMatch(await zip.file("state/workspace.json")!.async("string"), /不在配置备份范围/);
 
     const conflict = join(root, "conflict");
@@ -116,27 +114,20 @@ test("backup reads live WAL, restores project IDs, rules, Loom bodies, self anch
     const target = new VeloomDatabase(join(dst, "veloom.sqlite"));
     const targetLoom = new LoomKernel({ dataRoot: dst, projectId: project.id });
     try {
-      const restoredSql = loomSql(dst, project.id);
-      try {
-        for (const table of journalTables.filter((name) => expectedTables.includes(name))) {
-          assert.deepEqual(restoredSql.prepare(`SELECT * FROM ${table}`).all().map((row) => ({ ...row })), snapshot.tables[table]);
-          assert.equal(snapshot.tables[table].length, 1);
-        }
-      } finally { restoredSql.close(); }
       assert.equal(target.getProject(project.id)?.path, project.path);
       assert.equal(target.getScheduledTask(task.id)?.enabled, false);
       assert.equal(target.getScheduledTask(active.id)?.enabled, true);
-      assert.equal(targetLoom.getSelfAnchor()?.ownerName, "本机样本");
-      assert.equal(targetLoom.readDoc(doc.index.docId, "body")?.body, doc.body);
-      assert.deepEqual(targetLoom.searchDocs({ query: "归档查询" }).map((item) => item.docId), [doc.index.docId]);
-      assert.equal(targetLoom.listAllDocs().length, 1);
+      assert.ok(!targetLoom.getSelfAnchor());
+      assert.equal(targetLoom.readDoc(doc.index.docId, "body"), null);
+      assert.deepEqual(targetLoom.searchDocs({ query: "归档查询" }).map((item) => item.docId), []);
+      assert.equal(targetLoom.listAllDocs().length, 0);
       const retained = target.upsertProject("本机其他空间", join(root, "local-project"));
       const session = target.createSession(project.id, "codex", "本地会话");
       const repeated = await restore(buffer, dst);
       assert.equal(repeated.ok, true, repeated.error);
       assert.ok(target.getProject(retained.id));
       assert.ok(target.getSession(session.id));
-      assert.equal(targetLoom.listAllDocs().length, 1);
+      assert.equal(targetLoom.listAllDocs().length, 0);
       assert.equal(target.listScheduledTasks(project.id).length, 2);
     } finally {
       targetLoom.close();
@@ -148,27 +139,28 @@ test("backup reads live WAL, restores project IDs, rules, Loom bodies, self anch
   }
 });
 
-test("older unopened Loom databases migrate on restore and missing journals in older archives keep their defaults", async (t) => {
-  const dir = await temp(t);
-  const source = join(dir, "source");
-  const dest = join(dir, "target");
-  const id = "existing-space";
-  for (const root of [source, dest]) {
-    const kernel = new LoomKernel({ dataRoot: root, projectId: id });
-    kernel.setSelfAnchor({ ownerName: root === source ? "来自备份" : "原身份卡", ownerPrincipal: "owner" });
-    kernel.close();
-    const db = loomSql(root, id);
-    for (const table of [...journalTables].reverse()) db.exec(`DROP TABLE IF EXISTS ${table}`);
-    db.close();
+test("mixed backups omit legacy databases, old directories and queued Loom tasks without disturbing preferences", async t => {
+  const root = await temp(t);
+  for (const schema of ["veloom-backup-v2", "veloom-backup-v1"]) {
+    const dir = join(root, schema);
+    const zip = new JSZip();
+    const entries = {
+      "config/preferences.json": JSON.stringify({ theme: "dark" }),
+      "config/looms.json": "not valid JSON and must never be read",
+      "loom2/old/doc.md": "legacy",
+      "looms/global/records.json": "incompatible",
+      "looms/global/docs/old.md": "legacy",
+      "state/workspace.json": JSON.stringify({ tables: { projects: [], scheduled_tasks: [{ loom_json: "{}", enabled: 1 }] } }),
+    };
+    for (const [name, body] of Object.entries(entries)) zip.file(name, body);
+    zip.file("manifest.json", JSON.stringify({ schema, files: Object.keys(entries), fileCount: Object.keys(entries).length }));
+    const res = await restore(await zip.generateAsync({ type: "nodebuffer" }), dir);
+    assert.equal(res.ok, true, res.error);
+    assert.match(res.notice!, /跳过旧版/);
+    if (schema.endsWith("v2")) assert.match(res.notice!, /1 个任务/);
+    assert.equal((await store(dir).getAppPreferences()).theme, "dark");
+    for (const name of ["looms", "loom2", "config/looms.json"]) await assert.rejects(stat(join(dir, name)), { code: "ENOENT" });
   }
-  const { buffer } = await exportSanitizedBackupBuffer({ dataDir: source });
-  const zip = await JSZip.loadAsync(buffer);
-  const snapshot = JSON.parse(await zip.file(`looms/${id}/records.json`)!.async("string"));
-  assert.equal(journalTables.some((name) => Object.hasOwn(snapshot.tables, name)), false);
-  const result = await restore(buffer, dest);
-  assert.equal(result.ok, true, result.error);
-  const db = loomSql(dest, id);
-  try { assert.equal(db.prepare("SELECT owner_name FROM loom_self_anchor").get()?.owner_name, "来自备份"); } finally { db.close(); }
 });
 
 test("credential-free export preserves locally bound API, mail, MCP and private calendar values on restore", async (t) => {
@@ -280,14 +272,14 @@ test("invalid archives, path conflicts and existing links preserve every target 
   assert.deepEqual([failed.ok, failed.restoredFiles], [false, 0]);
   assert.deepEqual(await readFile(targetFile), before);
   assert.equal(await readFile(targetSkills, "utf8"), "占位文件");
-  await rm(targetSkills);
+  await rename(targetSkills, join(root, "placeholder"));
   const outside = join(root, "outside");
   await mkdir(outside);
   await symlink(outside, targetSkills, "dir");
   assert.equal((await restore(buffer, dst)).ok, false);
   assert.deepEqual(await readFile(targetFile), before);
   assert.deepEqual(await readdir(outside), []);
-  await rm(targetSkills);
+  await rename(targetSkills, join(root, "linked-directory"));
   await mkdir(join(targetSkills, "sample"), { recursive: true });
   const local = join(root, "local-file");
   await writeFile(local, "本机内容");
@@ -295,7 +287,7 @@ test("invalid archives, path conflicts and existing links preserve every target 
   await symlink(local, link, "file");
   assert.equal((await restore(buffer, dst)).ok, false);
   assert.equal(await readFile(local, "utf8"), "本机内容");
-  await rm(link);
+  await rename(link, join(root, "linked-file"));
   const zip = await JSZip.loadAsync(buffer);
   zip.file("config/unlisted.json", "{}");
   const valid = await restore(await zip.generateAsync({ type: "nodebuffer" }), dst);

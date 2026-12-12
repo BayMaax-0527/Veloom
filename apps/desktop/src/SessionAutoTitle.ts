@@ -167,13 +167,16 @@ function buildAutoTitleUserPrompt(params: {
     parts.push(`用户首轮提问：\n${userExcerpt}`);
   }
   const attNames = (params.attachments ?? [])
+    .filter(a => a.kind !== "loom_note")
     .slice(0, 4)
     .map((a) => (a.kind === "image" ? `[图片] ${a.name}` : a.name))
     .filter(Boolean);
   if (attNames.length > 0) {
     parts.push(`附带文件：${attNames.join("、")}`);
   }
-  const assistantExcerpt = params.assistantText.trim().slice(0, EXCERPT_MAX_CHARS);
+  // A separate title request must not replay a matter label echoed in the model's answer.
+  const assistantExcerpt = params.attachments?.some(a => a.kind === "loom_note")
+    ? "" : params.assistantText.trim().slice(0, EXCERPT_MAX_CHARS);
   if (assistantExcerpt) {
     parts.push(`助手首轮回复摘要：\n${assistantExcerpt}`);
   }
@@ -204,7 +207,8 @@ export async function generateApiAutoSessionTitle(
 ): Promise<GenerateApiAutoSessionTitleResult> {
   const startedAt = Date.now();
   const modelId = params.modelId || params.profile.defaultModel || params.profile.models[0] || null;
-  if (!modelId) {
+  const onlyMatter = params.attachments?.length && params.attachments.every(a => a.kind === "loom_note");
+  if (!modelId || (onlyMatter && !stripVeloomWrapperTags(params.userText).trim())) {
     return { title: null, usage: null, durationMs: 0 };
   }
   const userPrompt = buildAutoTitleUserPrompt({

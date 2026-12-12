@@ -9,6 +9,8 @@ export interface ApiProviderProfile {
   protocol: ApiProtocol;
   baseUrl: string;
   apiKey: string;
+  /** Key or headers were configured but could not be read or restored. Never send a matter without them. */
+  credentialsUnavailable?: boolean;
   defaultModel: string;
   models: string[];
   thoughtLevels?: string[];

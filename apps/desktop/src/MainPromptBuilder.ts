@@ -1,337 +1,11 @@
-import { createHash } from "node:crypto";
-import { readdir, readFile, stat } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
-import {
-  extractApiProfileId,
-  isApiProviderId,
-} from "../../../packages/acp-gateway/src/Index.js";
-import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { readLoomFile } from "../../../packages/context-loom/src/Loom.js";
-import {
-  buildAvailableDispatchChannels,
-  LoomKernel,
-  PostChatDistillationManager,
-  listOptedInWorkspaceSources,
-  runCoalaFastCycle,
-  type LoomPhaseRunner,
-} from "../../../packages/context-loom/src/Index.js";
-import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
-import type {
-  LoomProducedArtifact,
-  MessageRecord,
-  PromptAttachment,
-  ProviderId,
-  UsageInfo,
-} from "../../../packages/shared/src/Types.js";
+import type { MessageRecord, PromptAttachment } from "../../../packages/shared/src/Types.js";
 import { MAX_CHAT_IMAGES_PER_MESSAGE } from "./ChatAttachments.js";
+import { prepareChatMatters, type ChatMatterReferences } from "./ChatMatterReferences.js";
 import { normalizeSupportedVisionMime } from "./ChatImageHistory.js";
-import { compileFileAttachmentForPrompt, compileLoomNoteForPrompt } from "./DocumentPromptCompiler.js";
-import { buildNativeMailDispatchChannels } from "./LoomDeliverableOps.js";
-import { createAcpLoomPhaseRunner, createDirectApiLoomPhaseRunner } from "./LoomRunner.js";
+import { compileFileAttachmentForPrompt } from "./DocumentPromptCompiler.js";
 import { assemblePromptContentBlocks } from "./SessionAutoTitle.js";
-import {
-  assertInsideProject,
-  electronFetch,
-  engineSpawnEnv,
-  getLoomPluginState,
-  type MainRuntime,
-  notifyLoom2Updated,
-} from "./MainRuntime.js";
-import { loadQuickInboxEvidenceImages } from "./QuickInbox.js";
-import { isBackgroundPausedByBudget } from "./SecurityRules.js";
-import { computeBudgetStatus } from "./SettingsSystemIpc.js";
-
-const PLAN_SNAPSHOT_SKIP_DIRS = new Set([
-  ".git",
-  "node_modules",
-  "dist",
-  "build",
-  ".next",
-  ".turbo",
-  ".cache",
-  "__pycache__",
-  ".venv",
-]);
-
-export async function buildLoomRunnerForProvider(
-  rt: MainRuntime,
-  params: {
-    providerId: ProviderId;
-    project: { id: string; name: string; path: string };
-    modelId?: string | null;
-    thoughtLevel?: string | null;
-    signal?: AbortSignal;
-    onUsage?: (usage: UsageInfo) => void;
-    usageSource?: "loom_manual" | "loom_post_chat";
-    onTextDelta?: (text: string) => void;
-  }
-): Promise<LoomPhaseRunner | null> {
-  const source = params.usageSource;
-  const onUsage = source ? (usage: UsageInfo) => rt.db.recordUsageEvent({
-    projectId: params.project.id,
-    source,
-    providerId: params.providerId,
-    modelId: params.modelId,
-    inputTokens: usage.inputTokens,
-    outputTokens: usage.outputTokens,
-    thoughtTokens: usage.thoughtTokens,
-    cachedTokens: usage.cachedTokens,
-    totalTokens: usage.totalTokens,
-    contextUsed: usage.used,
-    contextSize: usage.size,
-    costAmount: usage.cost?.amount,
-    costCurrency: usage.cost?.currency,
-  }) : params.onUsage;
-  if (isApiProviderId(params.providerId)) {
-    const profileId = extractApiProfileId(params.providerId);
-    const profile = (await rt.configStore.listApiProfiles()).find((p) => p.id === profileId && p.enabled);
-    if (!profile) return null;
-    return createDirectApiLoomPhaseRunner({
-      profile,
-      modelId: params.modelId,
-      thoughtLevel: params.thoughtLevel,
-      fetchImpl: electronFetch,
-      signal: params.signal,
-      onUsage,
-      onTextDelta: params.onTextDelta,
-    });
-  }
-  const providers = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false });
-  const provider = providers.find((p) => p.id === params.providerId && p.cliInstalled && p.launchCommand);
-  if (!provider || !provider.launchCommand) return null;
-  return createAcpLoomPhaseRunner({
-    providerId: params.providerId,
-    command: provider.launchCommand,
-    args: provider.launchArgs ?? [],
-    projectId: GLOBAL_LOOM_ID,
-    projectName: params.project.name,
-    projectRoot: params.project.path,
-    dataRoot: rt.dataDir,
-    workspaceMcpScript: rt.workspaceMcpScript,
-    modelId: params.modelId,
-    thoughtLevel: params.thoughtLevel,
-    onUsage,
-    env: await engineSpawnEnv(rt, provider),
-    signal: params.signal,
-    onTextDelta: params.onTextDelta,
-  });
-}
-
-export async function snapshotProjectFiles(
-  projectRoot: string
-): Promise<Map<string, { size: number; mtimeMs: number }>> {
-  const result = new Map<string, { size: number; mtimeMs: number }>();
-  const MAX_FILES = 4000;
-  const MAX_DEPTH = 8;
-
-  async function walk(dir: string, depth: number): Promise<void> {
-    if (depth > MAX_DEPTH || result.size >= MAX_FILES) return;
-    let entries;
-    try {
-      entries = await readdir(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (result.size >= MAX_FILES) break;
-      if (entry.name.startsWith(".") || PLAN_SNAPSHOT_SKIP_DIRS.has(entry.name)) continue;
-      const fullPath = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        await walk(fullPath, depth + 1);
-      } else if (entry.isFile()) {
-        try {
-          const info = await stat(fullPath);
-          const rel = relative(projectRoot, fullPath).replace(/\\/g, "/");
-          if (rel && !rel.startsWith("..")) {
-            result.set(rel, { size: info.size, mtimeMs: info.mtimeMs });
-          }
-        } catch {
-          // ignore transient file disappearing
-        }
-      }
-    }
-  }
-
-  await walk(projectRoot, 0);
-  return result;
-}
-
-export async function diffProducedArtifacts(
-  projectRoot: string,
-  before: Map<string, { size: number; mtimeMs: number }>,
-  explicitRelPaths: string[]
-): Promise<LoomProducedArtifact[]> {
-  const after = await snapshotProjectFiles(projectRoot);
-  const changedPaths = new Set<string>();
-  for (const [rel, cur] of after) {
-    const prev = before.get(rel);
-    if (!prev || prev.size !== cur.size || Math.abs(prev.mtimeMs - cur.mtimeMs) > 0.5) {
-      changedPaths.add(rel);
-    }
-  }
-  for (const rawRel of explicitRelPaths) {
-    const rel = rawRel.replace(/\\/g, "/").trim();
-    if (rel && !rel.startsWith("..") && after.has(rel)) {
-      changedPaths.add(rel);
-    }
-  }
-
-  const now = new Date().toISOString();
-  const artifacts: LoomProducedArtifact[] = [];
-  const MAX_HASH_BYTES = 25 * 1024 * 1024;
-  for (const rel of [...changedPaths].sort().slice(0, 40)) {
-    const absPath = join(projectRoot, rel);
-    try {
-      const info = await stat(absPath);
-      if (!info.isFile()) continue;
-      let contentHash: string;
-      if (info.size <= MAX_HASH_BYTES) {
-        const buf = await readFile(absPath);
-        contentHash = createHash("sha256").update(buf).digest("hex");
-      } else {
-        contentHash = createHash("sha256").update(`${rel}:${info.size}:${info.mtimeMs}`).digest("hex");
-      }
-      artifacts.push({
-        relativePath: rel,
-        sizeBytes: info.size,
-        contentHash,
-        producedAt: now,
-      });
-    } catch {
-      // skip if removed
-    }
-  }
-  return artifacts;
-}
-
-export function beginLinkedPlanTurn(
-  rt: MainRuntime,
-  _projectId: string,
-  actionId: string,
-  sessionId: string
-): boolean {
-  const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
-  try {
-    const action = kernel.getAction(actionId);
-    if (!action || action.actionKind !== "plan") return false;
-    if (
-      action.status === "completed" ||
-      action.status === "deleted" ||
-      action.status === "dismissed" ||
-      action.status === "rejected_as_wrong"
-    ) {
-      return false;
-    }
-    if (action.status !== "executing" || action.linkedSessionId !== sessionId) {
-      kernel.startPlanExecution({ actionId, sessionId });
-      notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "plan_executing");
-    }
-    return true;
-  } catch {
-    return false;
-  } finally {
-    kernel.close();
-  }
-}
-
-export function completeLinkedPlanTurn(
-  rt: MainRuntime,
-  _projectId: string,
-  actionId: string,
-  sessionId: string,
-  summary: string,
-  producedArtifacts: LoomProducedArtifact[]
-): void {
-  const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
-  try {
-    kernel.recordPlanExecutionTurnResult({
-      actionId,
-      sessionId,
-      summary: summary.slice(0, 800),
-      producedArtifacts,
-    });
-    notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "plan_turn_completed");
-  } catch (err) {
-    console.error("记录执行方案产出物失败", err);
-  } finally {
-    kernel.close();
-  }
-}
-
-export function abortLinkedPlanTurn(
-  rt: MainRuntime,
-  _projectId: string,
-  actionId: string,
-  errorMessage?: string
-): void {
-  const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
-  try {
-    kernel.revertPlanExecutionOnAbort({ actionId, errorMessage });
-    notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "plan_turn_aborted");
-  } catch {
-    // ignore revert error
-  } finally {
-    kernel.close();
-  }
-}
-
-export function createPostChatDistiller(rt: MainRuntime): PostChatDistillationManager {
-  return new PostChatDistillationManager({
-    debounceMs: 150_000,
-    onTrigger: async (snap) => {
-      const project = rt.db?.getProject(snap.projectId);
-      if (!project) return null;
-      const prefs = await rt.configStore.getAppPreferences();
-      if (prefs.agent?.postChatAutoDistill === false || prefs.agent?.loomAutoCycleEnabled === false) {
-        return null;
-      }
-      if (isBackgroundPausedByBudget(computeBudgetStatus(rt))) {
-        return null;
-      }
-      const providerId = prefs.loomBackgroundProviderId ?? prefs.defaultProviderId;
-      if (!providerId) return null;
-      const runner = await buildLoomRunnerForProvider(rt, {
-        providerId,
-        project,
-        modelId: prefs.loomBackgroundProviderId ? prefs.loomBackgroundModelId ?? null : null,
-        usageSource: "loom_post_chat",
-      });
-      if (!runner) return null;
-      const [plugins, mcpServers, mailAccounts] = await Promise.all([
-        rt.configStore.listPlugins(),
-        rt.configStore.listMcpServers(),
-        rt.configStore.listMailAccounts(),
-      ]);
-      const availableDispatchChannels = buildAvailableDispatchChannels({
-        plugins,
-        mcpServers,
-        extraChannels: buildNativeMailDispatchChannels(mailAccounts, plugins),
-      });
-      const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
-      try {
-        const report = await runCoalaFastCycle({
-          kernel,
-          projectRoot: project.path,
-          runner,
-          chatSessions: [{ sessionId: snap.sessionId, sessionTitle: snap.sessionTitle, messages: snap.messages }],
-          workspaceSources: listOptedInWorkspaceSources(kernel, [project]),
-          onlyWorkspaceRelativePaths: snap.writtenWorkspaceFiles,
-          loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(rt.dataDir, GLOBAL_LOOM_ID, ev),
-          availableDispatchChannels,
-          triggerSource: "post_chat",
-        });
-        if (!report.skippedZeroToken) notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "post_chat");
-        return report;
-      } catch (error) {
-        console.error("对话收尾脉络自动沉淀失败", error);
-        return null;
-      } finally {
-        kernel.close();
-      }
-    },
-  });
-}
+import { assertInsideProject, type MainRuntime } from "./MainRuntime.js";
 
 export function buildConversationHandoff(all: MessageRecord[]): string | null {
   if (all.length === 0) return null;
@@ -364,6 +38,7 @@ export async function buildPromptBlocks(
   params: {
     text: string;
     attachments?: PromptAttachment[];
+    matters?: ChatMatterReferences;
     projectRoot: string;
     projectId?: string;
     loomInjection?: string | null;
@@ -373,6 +48,7 @@ export async function buildPromptBlocks(
   const refLines: string[] = [];
   const imageBlocks: acp.ContentBlock[] = [];
   const attachments = params.attachments ?? [];
+  let matters = params.matters;
   const assertInside = (targetPath: string, projectRoot: string, allowMissing?: boolean) =>
     assertInsideProject(rt, targetPath, projectRoot, allowMissing);
 
@@ -410,50 +86,9 @@ export async function buildPromptBlocks(
       const safeName = (att.name || "粘贴文本").replace(/"/g, "'");
       refLines.push(`<veloom_pasted_text name="${safeName}">\n${att.previewText}\n</veloom_pasted_text>`);
     } else if (att.kind === "loom_note") {
-      let fullContent = att.previewText ?? "";
-      let noteBaseDir: string | null = null;
-      if (!fullContent && att.id.startsWith("loom2:")) {
-        const docId = att.id.slice("loom2:".length);
-        const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
-        try {
-          const doc = kernel.readDoc(docId, "body");
-          if (doc?.body) {
-            fullContent = doc.body;
-          }
-        } catch {
-          fullContent = "";
-        } finally {
-          kernel.close();
-        }
-      } else if (!fullContent && att.relativePath) {
-        try {
-          const loom = await getLoomPluginState(rt);
-          const res = await readLoomFile(loom.dir, att.relativePath);
-          fullContent = res.content;
-          noteBaseDir = dirname(resolve(loom.dir, att.relativePath));
-        } catch {
-          fullContent = "";
-        }
-      }
-      const remainingBudget = Math.max(0, MAX_CHAT_IMAGES_PER_MESSAGE - imageBlocks.length);
-      const compiled = await compileLoomNoteForPrompt({
-        attachment: att,
-        content: fullContent,
-        projectRoot: params.projectRoot,
-        baseDir: noteBaseDir,
-        authorizedLocalPaths: rt.authorizedChatLocalPaths,
-        assertInsideProject: assertInside,
-        remainingImageBudget: remainingBudget,
-        imageIndexOffset: imageBlocks.length,
-      });
-      refLines.push(compiled.textRef);
-      for (const img of compiled.images) {
-        imageBlocks.push({
-          type: "image",
-          mimeType: img.mimeType,
-          data: img.data,
-        });
-      }
+      matters ??= await prepareChatMatters(rt, attachments);
+      if (!matters) throw new Error("请重新选择脉络事项");
+      refLines.push(matters.prompt(att.id));
     } else if (
       (att.kind === "rule" || att.kind === "conversation" || att.kind === "plugin") &&
       att.resolvedReferenceText
@@ -462,6 +97,7 @@ export async function buildPromptBlocks(
     }
   }
 
+  if (!params.matters && matters) await matters.assertCurrent();
   return assemblePromptContentBlocks({
     text: params.text,
     refLines,

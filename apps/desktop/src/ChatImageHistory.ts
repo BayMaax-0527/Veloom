@@ -112,8 +112,8 @@ function summarizeNonImageAttachments(
       const label = att.relativePath || att.name || att.path || "文件";
       parts.push(`[历史文件附件：${label}]`);
     } else if (att.kind === "loom_note") {
-      const label = att.name || att.relativePath || "脉络文档";
-      parts.push(`[历史脉络引用：${label}]`);
+      // Legacy messages can still have cached names. A new turn has no grant to replay them.
+      parts.push("[历史脉络引用已省略]");
     }
   }
   return parts;
@@ -149,7 +149,7 @@ function cleanHistoryEntries(entries: ApiChatTurnMessage[]): ApiChatTurnMessage[
  * Builds Direct API conversation history with character & multimodal image budgets:
  * - Walks newest-to-oldest contiguously (stops on budget exhaustion instead of cherry-picking).
  * - Preserves the latest compacted system summary when present.
- * - Rehydrates pasted_text, file, loom_note, @mentions, and recent vision images.
+ * - Rehydrates pasted_text, file, @mentions and recent vision images. Loom selections are turn-local.
  * - Normalizes non-empty content and strict user/assistant alternation.
  */
 export async function buildApiChatHistory(

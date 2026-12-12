@@ -75,7 +75,7 @@ export function TodoManualCreateStage({
       const created = await window.veloom.loom2.createManualTodo({
         title: cleanTitle,
         domainScope: domain,
-        notes: notes.trim() || undefined,
+        notes: notes || undefined,
         dueAt: dueDate ? `${dueDate}T18:00:00` : null,
       });
       onCreated(created);
@@ -120,7 +120,7 @@ export function TodoManualCreateStage({
                 className="lv2-input"
                 placeholder="例如：周五前向客户发送 Q4 方案终稿"
                 autoFocus
-                value={title}
+                value={title} maxLength={500}
                 onChange={(e) => setTitle(e.target.value)}
               />
             </label>
@@ -196,7 +196,7 @@ export function TodoManualCreateStage({
                 className="lv2-textarea"
                 rows={4}
                 placeholder="记录关键背景、涉及干系人或预期产出…"
-                value={notes}
+                value={notes} maxLength={120000}
                 onChange={(e) => setNotes(e.target.value)}
               />
             </label>

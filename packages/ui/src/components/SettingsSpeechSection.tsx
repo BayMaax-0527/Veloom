@@ -374,13 +374,13 @@ export function SettingsSpeechSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">脉络术语词表增强</div>
-              <p>结合个人脉络中的项目名、称谓与常用英文缩写自动纠偏</p>
+              <p>暂不可用。语音识别不会读取个人脉络中的内容。</p>
             </div>
             <Switch.Root
               className="switch-root"
               aria-label="脉络术语词表增强"
-              checked={speechPref.injectLoomGlossary}
-              onCheckedChange={(checked) => void patchSpeech({ injectLoomGlossary: checked })}
+              checked={false}
+              disabled
             >
               <Switch.Thumb className="switch-thumb" />
             </Switch.Root>

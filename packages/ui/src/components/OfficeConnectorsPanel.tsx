@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
 import { Calendar, CheckCircle2, Mail, Plus, Trash2, Wifi } from "lucide-react";
 import {
   MAIL_PROVIDER_PRESETS,
+  hasSameMailCredentialBinding,
   type CalendarFeedConfig,
   type CalendarSourceKind,
   type MailAccountConfig,
@@ -25,6 +27,12 @@ const EMPTY_MAIL_FORM: MailAccountUpsertInput = {
   enabled: true,
   domainScope: "work",
 };
+
+export function mailAccountStatus(account: Pick<MailAccountConfig, "hasPassword" | "enabled" | "lastError">) {
+  if (!account.enabled) return "已停用";
+  if (!account.hasPassword) return "需补充密码或授权码";
+  return account.lastError ? "需检查凭据" : "账号已启用";
+}
 
 export interface OfficeConnectorsPanelProps {
   mode?: "all" | "mail" | "calendar";
@@ -122,6 +130,7 @@ export function OfficeConnectorsPanel({
   async function handleSaveMail(event: React.FormEvent) {
     event.preventDefault();
     if (!mailForm.email.trim() || !mailForm.imapHost.trim()) return;
+    if (mailForm.id && !(await saveBeforeLoomScopeChange())) return;
     setSavingMail(true);
     try {
       await window.veloom.extensions.upsertMailAccount({
@@ -140,6 +149,7 @@ export function OfficeConnectorsPanel({
   }
 
   async function handleToggleMail(acc: MailAccountConfig) {
+    if (acc.enabled && !(await saveBeforeLoomScopeChange())) return;
     await window.veloom.extensions.upsertMailAccount({
       id: acc.id,
       name: acc.name,
@@ -160,6 +170,7 @@ export function OfficeConnectorsPanel({
   }
 
   async function handleDeleteMail(id: string) {
+    if (!(await saveBeforeLoomScopeChange())) return;
     await window.veloom.extensions.deleteMailAccount(id);
     await reload();
     onChanged?.();
@@ -203,6 +214,8 @@ export function OfficeConnectorsPanel({
   }
 
   const activePresetDef = MAIL_PROVIDER_PRESETS.find((item) => item.preset === mailForm.preset);
+  const canReusePassword = mailAccounts.some(account => account.id === mailForm.id && account.hasPassword &&
+    hasSameMailCredentialBinding(account, mailForm));
   const showMail = mode === "all" || mode === "mail";
   const showCal = mode === "all" || mode === "calendar";
   const cardClass = embedded ? "vl-connector-embedded" : "lv2-card";
@@ -214,7 +227,7 @@ export function OfficeConnectorsPanel({
         <div className="lv2-card-title">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <Mail size={15} />
-            通用邮箱直连（IMAP 只读同步 + SMTP 确认发信）
+            通用邮箱直连（IMAP 只读）
           </span>
           <button
             type="button"
@@ -231,7 +244,7 @@ export function OfficeConnectorsPanel({
         </div>
 
         <p style={{ margin: 0, fontSize: 12.5, color: "var(--vl-muted)", lineHeight: 1.5 }}>
-          本地直连任意标准 IMAP / SMTP 邮箱服务器，零第三方云端中转；凭据使用本机系统钥匙串加密保存，所有外发邮件必须经你在待办中心审批锁定后执行。
+          本机通过 IMAP 只读连接。你在脉络中勾选账号并手动更新时，邮件内容会交给所选模型整理。回复仅供预览，不会发送邮件。
         </p>
 
         {showMailForm && (
@@ -273,14 +286,14 @@ export function OfficeConnectorsPanel({
                 />
               </label>
               <label className="lv2-field">
-                <span>归属域（待办与发信隔离）</span>
+                <span>邮箱用途（工作与个人事项分开整理）</span>
                 <select
                   className="lv2-input"
                   value={mailForm.domainScope ?? "work"}
                   onChange={(e) => setMailForm((p) => ({ ...p, domainScope: e.target.value === "personal" ? "personal" : "work" }))}
                 >
-                  <option value="work">工作（仅用于工作待办与工作草稿）</option>
-                  <option value="personal">个人（与工作事务隔离）</option>
+                  <option value="work">工作</option>
+                  <option value="personal">个人</option>
                 </select>
               </label>
               <label className="lv2-field">
@@ -297,7 +310,7 @@ export function OfficeConnectorsPanel({
                 <input
                   className="lv2-input"
                   type="password"
-                  placeholder={mailForm.id ? "沿用原账号与服务器时可留空" : "填入客户端专用密码"}
+                  placeholder={canReusePassword ? "留空沿用已保存的密码" : "填入应用专用密码或授权码"}
                   value={mailForm.password ?? ""}
                   onChange={(e) => setMailForm((p) => ({ ...p, password: e.target.value }))}
                 />
@@ -340,13 +353,16 @@ export function OfficeConnectorsPanel({
                 </div>
               </label>
             </div>
+            {!canReusePassword && !mailForm.password?.trim() && (
+              <p className="vl-field-hint">未填写密码或授权码时可以保存账号，但脉络无法读取邮件。</p>
+            )}
             {testResult && (
               <div className={testResult.ok ? "lv2-toast" : "lv2-callout danger"} role="status">
                 {testResult.ok ? (
                   <span>
                     <CheckCircle2 size={13} style={{ verticalAlign: "middle", marginRight: 6 }} />
                     连接校验通过（IMAP 正常{typeof testResult.mailboxMessages === "number" ? `，收件箱 ${testResult.mailboxMessages} 封` : ""}
-                    {testResult.smtpOk ? "，SMTP 发信鉴权正常" : ""}）
+                    {testResult.smtpOk ? "，SMTP 连接正常，未发信" : ""}）
                   </span>
                 ) : (
                   <span>连接失败：{testResult.error || "请检查服务器地址、端口或授权码"}</span>
@@ -386,8 +402,8 @@ export function OfficeConnectorsPanel({
                       {acc.domainScope === "personal" ? "个人" : "工作"}
                     </span>
                     <span style={{ fontSize: 12, color: "var(--vl-muted)" }}>{acc.email}</span>
-                    <span className={`lv2-badge ${acc.lastError ? "tone-warn" : ""}`}>
-                      {acc.lastError ? "需检查凭据" : acc.enabled ? "已开启同步" : "已停用"}
+                    <span className={`lv2-badge ${acc.enabled && (!acc.hasPassword || acc.lastError) ? "tone-warn" : ""}`}>
+                      {mailAccountStatus(acc)}
                     </span>
                   </div>
                   <div className="lv2-action-group">
@@ -430,7 +446,7 @@ export function OfficeConnectorsPanel({
         </div>
 
         <p style={{ margin: 0, fontSize: 12.5, color: "var(--vl-muted)", lineHeight: 1.5 }}>
-          接入标准 .ics 日历订阅链接、本地 .ics 文件或本机系统日历，帮助脉络自动感知未来 72 小时会议议题与参会人并生成会前简报。
+          可配置标准 .ics 日历订阅链接、本地 .ics 文件或本机系统日历。脉络当前不读取日历。
         </p>
 
         {showCalForm && (
@@ -459,7 +475,7 @@ export function OfficeConnectorsPanel({
                 </select>
               </label>
               <label className="lv2-field">
-                <span>归属域（待办与会前简报隔离）</span>
+                <span>日历归属</span>
                 <select
                   className="lv2-input"
                   value={calDomain}

@@ -21,7 +21,7 @@ import {
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
-import type { MentionOption, SlashOption } from "./ComposerHelpers.js";
+import { attachmentDedupKey, type MentionOption, type SlashOption } from "./ComposerHelpers.js";
 
 export interface ComposerContextBarProps {
   variant: "hero" | "docked";
@@ -112,13 +112,13 @@ export function ComposerContextBar({
   const totalRefCandidates = allLoomCandidates.length + allFileCandidates.length;
 
   function isReferenceSelected(opt: MentionOption): boolean {
-    return attachments.some((a) => a.kind === opt.kind && a.path === opt.path);
+    return attachments.some(a => attachmentDedupKey(a) === attachmentDedupKey(opt));
   }
 
   function handleToggleReference(opt: MentionOption) {
     const exists = isReferenceSelected(opt);
     if (exists) {
-      onChangeAttachments(attachments.filter((a) => !(a.kind === opt.kind && a.path === opt.path)));
+      onChangeAttachments(attachments.filter(a => attachmentDedupKey(a) !== attachmentDedupKey(opt)));
     } else {
       onChangeAttachments([
         ...attachments,
@@ -134,7 +134,7 @@ export function ComposerContextBar({
   }
 
   function handleClearReferences() {
-    onChangeAttachments(attachments.filter((a) => a.kind === "image" || Boolean(a.isExternal)));
+    onChangeAttachments(attachments.filter(a => !refAttachments.includes(a)));
   }
 
   return (
@@ -383,7 +383,7 @@ export function ComposerAutocompletePopover({
   const mentionSections = useMemo(() => {
     if (mode !== "at") return [];
     const order: Array<{ kind: MentionOption["kind"]; label: string }> = [
-      { kind: "loom_note", label: "个人脉络" },
+      { kind: "loom_note", label: "脉络事项" },
       { kind: "rule", label: "规则" },
       { kind: "plugin", label: "插件与 MCP" },
       { kind: "conversation", label: "历史对话" },

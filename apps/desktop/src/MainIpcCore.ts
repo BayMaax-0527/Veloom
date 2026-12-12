@@ -12,7 +12,8 @@ import {
   testApiProfile,
   testSingleCliProvider,
 } from "../../../packages/acp-gateway/src/Index.js";
-import { LoomKernel } from "../../../packages/context-loom/src/Index.js";
+import type { MatterTurnTarget } from "../../../packages/shared/src/MatterAttachment.js";
+import { ownsLoomFrame } from "./CoreLoomIpc.js";
 import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import { createTextFile, isExistingFile } from "../../../packages/shared/src/ProjectFiles.js";
 import type {
@@ -46,6 +47,7 @@ import {
   closeLiveSession,
   electronFetch,
   sendEvent,
+  notifyLoom2Updated,
   type MainRuntime,
   testNetworkProxy,
 } from "./MainRuntime.js";
@@ -55,6 +57,7 @@ import { listQuickInboxDays, readQuickInboxDay } from "./QuickInbox.js";
 import { syncQuickCaptureWindowTheme } from "./QuickCaptureWindow.js";
 import { listSearchFiles } from "./DocumentSearch.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
+import { coreProvider, observeChatInstances, sameCoreCredentials } from "./CoreProvider.js";
 
 async function runSessionConfigUpdate<T>(rt: MainRuntime, sessionId: string, update: () => Promise<T>): Promise<T> {
   const previous = rt.sessionConfigUpdates.get(sessionId);
@@ -122,21 +125,24 @@ export function registerCoreIpc(rt: MainRuntime): void {
   );
 
   ipcMain.handle("veloom:providers:listApiProfiles", () => rt.configStore.listApiProfiles());
-  ipcMain.handle("veloom:providers:upsertApiProfile", async (_e, profile: ApiProviderProfile) => {
-    const updated = await rt.configStore.upsertApiProfile(profile);
-    rt.providerConfigCache.delete(`api:${profile.id}`);
-    return updated;
-  });
-  ipcMain.handle("veloom:providers:deleteApiProfile", async (_e, id: string) => {
-    const updated = await rt.configStore.deleteApiProfile(id);
+  async function changeApiProfile(id: string, save: () => Promise<ApiProviderProfile[]>) {
+    const previous = await rt.configStore.listApiProfiles().catch(() => null);
+    const updated = await save();
     rt.providerConfigCache.delete(`api:${id}`);
+    const before = previous && coreProvider(rt.cachedPreferences, previous);
+    const after = coreProvider(rt.cachedPreferences, updated);
+    const { changed } = observeChatInstances(rt,updated);
+    if (!before || before.engine !== after.engine || !sameCoreCredentials(before.profile, after.profile)) {
+      await rt.loomCore.settingsChanged();
+    } else if (changed) notifyLoom2Updated(rt,GLOBAL_LOOM_ID,"chat-instance");
     return updated;
-  });
-  ipcMain.handle("veloom:providers:toggleApiProfile", async (_e, id: string, enabled: boolean) => {
-    const updated = await rt.configStore.toggleApiProfile(id, enabled);
-    rt.providerConfigCache.delete(`api:${id}`);
-    return updated;
-  });
+  }
+  ipcMain.handle("veloom:providers:upsertApiProfile", (_e, profile: ApiProviderProfile) =>
+    changeApiProfile(profile.id, () => rt.configStore.upsertApiProfile(profile)));
+  ipcMain.handle("veloom:providers:deleteApiProfile", (_e, id: string) =>
+    changeApiProfile(id, () => rt.configStore.deleteApiProfile(id)));
+  ipcMain.handle("veloom:providers:toggleApiProfile", (_e, id: string, enabled: boolean) =>
+    changeApiProfile(id, () => rt.configStore.toggleApiProfile(id, enabled)));
   ipcMain.handle("veloom:providers:testApiProfile", (_e, profile: ApiProviderProfile) =>
     testApiProfile(profile, electronFetch)
   );
@@ -180,6 +186,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       await closeLiveSession(rt, sess.id);
     }
     rt.db.hideProject(projectId);
+    await rt.loomCore.settingsChanged();
     return { ok: true };
   });
 
@@ -206,9 +213,6 @@ export function registerCoreIpc(rt: MainRuntime): void {
     rt.apiSessionApprovedPermissions.delete(sessionId);
     rt.autoTitleEligibleSessions.delete(sessionId);
     await closeLiveSession(rt, sessionId);
-    if (sess) {
-      await rt.postChatDistiller.flushSession(sess.projectId, sessionId).catch(() => {});
-    }
     await cleanupSessionCliScreenshots(sess?.providerId, sessionId, {
       dataDir: rt.dataDir,
       codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
@@ -231,20 +235,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
       rt.activeTurns.get(sessionId)?.abort(new Error("对话已归档"));
       clearTurnPermissions(rt, sessionId);
       rt.liveSessionRevision += 1;
-      const sess = rt.db.getSession(sessionId);
-      if (sess) {
-        void rt.postChatDistiller.flushSession(sess.projectId, sessionId).catch(() => {});
-      }
       await closeLiveSession(rt, sessionId);
     }
     return rt.db.setSessionArchived(sessionId, archived);
-  });
-
-  ipcMain.handle("veloom:sessions:flushLoom", async (_e, sessionId: string) => {
-    const sess = rt.db.getSession(sessionId);
-    if (!sess) return { ok: true, triggered: false };
-    const report = await rt.postChatDistiller.flushSession(sess.projectId, sessionId);
-    return { ok: true, triggered: Boolean(report && !report.skippedZeroToken) };
   });
 
   ipcMain.handle("veloom:sessions:moveToGroup", (_e, sessionId: string, groupId: string | null) =>
@@ -292,10 +285,8 @@ export function registerCoreIpc(rt: MainRuntime): void {
       const current = rt.db.getSession(sessionId);
       if (!current) throw new Error("会话不存在");
       const providerChanged = Boolean(patch.providerId && patch.providerId !== current.providerId);
-      const loomRefChanged =
-        patch.loomReferenceEnabled !== undefined &&
-        patch.loomReferenceEnabled !== Boolean(current.loomReferenceEnabled);
-      if (providerChanged || loomRefChanged) {
+      // This switch only filters mention candidates. The running session has no implicit Loom access.
+      if (providerChanged) {
         clearTurnPermissions(rt, sessionId);
         await closeLiveSession(rt, sessionId);
       }
@@ -454,8 +445,12 @@ export function registerCoreIpc(rt: MainRuntime): void {
 
   ipcMain.handle(
     "veloom:chat:send",
-    async (_e, sessionId: string, text: string, attachments?: PromptAttachment[]) => {
-      return executeChatTurn(rt, sessionId, text, attachments);
+    async (event, sessionId: string, text: string, attachments?: PromptAttachment[], expected?: MatterTurnTarget) => {
+      if (Array.isArray(attachments) && attachments.some(a => a?.kind === "loom_note") &&
+          (!expected || !ownsLoomFrame(rt,event))) {
+        return { ok: false, error: "请从主窗口重新选择脉络资料与对话模型" };
+      }
+      return executeChatTurn(rt, sessionId, text, attachments, undefined, expected);
     }
   );
 
@@ -479,6 +474,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
 
       const nextText = editedText !== undefined ? editedText.trim() : targetUser.content;
       const nextAttachments = targetUser.attachments;
+      if (nextAttachments?.some(a => a.kind === "loom_note") && !ownsLoomFrame(rt,_e)) {
+        return { ok: false, error: "请从主窗口操作脉络资料" };
+      }
       if (!nextText && (!nextAttachments || nextAttachments.length === 0)) {
         return { ok: false, error: "消息内容不能为空" };
       }
@@ -587,10 +585,17 @@ export function registerCoreIpc(rt: MainRuntime): void {
     const prevInstallDir = rt.cachedPreferences.cliInstallDir ?? "";
     const updated = await rt.configStore.setAppPreferences(patch,
       patch.globalShortcut === undefined ? undefined : (prefs) => prepareGlobalShortcut(prefs.globalShortcut));
+    const previous = rt.cachedPreferences;
     rt.cachedPreferences = updated;
+    if (["loomBackgroundProviderId", "loomBackgroundModelId", "defaultProviderId", "defaultModelId", "defaultThoughtLevel"]
+        .some(k => k in patch)) {
+      const profiles = await rt.configStore.listApiProfiles().catch(() => null);
+      if (!profiles || coreProvider(previous, profiles).engine !== coreProvider(updated, profiles).engine) {
+        await rt.loomCore.settingsChanged();
+      }
+    }
     await applyPreferencesSideEffects(updated, false);
     if (patch.theme !== undefined) syncQuickCaptureWindowTheme(rt);
-    if (patch.budget !== undefined) await rt.quickInboxDistiller.resume();
     if (
       JSON.stringify(updated.cliOverrides) !== prevOverrides ||
       JSON.stringify(updated.runtimeEnv) !== prevRuntimeEnv ||
@@ -789,32 +794,21 @@ export function registerCoreIpc(rt: MainRuntime): void {
         }
       }
 
-      const roleLabels: Record<string, string> = {
-        entity: "人物与组织",
-        matter: "事项与项目",
-        domain: "领域与知识",
-        case: "案例与复盘",
-        method: "方法与套路",
-      };
-      const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
       try {
-        // 1. Global Personal Loom Docs (independent of workspace!)
-        const docs = q
-          ? kernel.searchDocs({ query: query.trim(), includeCold: true, limit: 8 })
-          : kernel.listAllDocs().slice(0, 6);
+        const docs = (await rt.loomCore.documents()).filter(doc =>
+          !q || (doc.title + " " + doc.body).toLowerCase().includes(q)).slice(0, 8);
         for (const doc of docs) {
           results.push({
-            id: `loom2:${doc.docId}`,
+            id: `loom2:${doc.id}`,
             kind: "loom_note",
             title: doc.title,
-            subtitle: `个人脉络 · ${roleLabels[doc.role] ?? doc.role} · ${doc.bodyCharCount} 字`,
-            targetId: doc.docId,
-            path: `docs/${doc.slug}.md`,
+            subtitle: `个人脉络 · 事项 · ${doc.body.length} 字`,
+            targetId: doc.id,
           });
         }
 
         // 2. Global Todo / Decision Actions
-        const allActions = kernel.listActions().filter((a) => a.status !== "deleted");
+        const allActions = (await rt.loomCore.actions()).filter((a) => a.status !== "deleted");
         const matchedActions = (
           q
             ? allActions.filter(
@@ -841,9 +835,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
           });
         }
       } catch {
-        // ignore uninitialized global loom
-      } finally {
-        kernel.close();
+        // Keep other search sources available when the matter store is offline.
       }
 
       // 3. Local Daily QuickInbox Records (matches date & markdown body content)

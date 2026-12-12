@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
-import { sanitizeProjectDirName } from "../../../packages/context-loom/src/Schema.js";
-import type { LoomSenseDeltaItem } from "../../../packages/shared/src/Types.js";
-import { BackupFileTransaction, readOptional, resolveUnder, safeSegment, type FileChange } from "./BackupFiles.js";
+import { sanitizeProjectDirName } from "../../../packages/shared/src/ProjectFiles.js";
+import { BackupFileTransaction, safeSegment, type FileChange } from "./BackupFiles.js";
 
 export const inboxDate = /^\d{4}-\d{2}-\d{2}$/;
 const assetPattern = /^assets\/(\d{4}-\d{2}-\d{2})\/(?:[a-f0-9]{64}|\d{6}-[a-f0-9]{6}-\d+)\.(?:png|jpe?g|webp|gif)$/i;
@@ -27,11 +26,26 @@ export function inboxAsset(path: string, date?: string): boolean {
   return !!match && (!date || match[1] === date);
 }
 
+/** Earlier snapshots use timestamp names and have no embedded digest. */
+export function inboxAssetDigest(path: string): string | undefined {
+  const stem = basename(path, extname(path));
+  return /^[a-f0-9]{64}$/i.test(stem) ? stem.toLowerCase() : undefined;
+}
+
+export function matchesInboxAsset(path: string, bytes: Buffer): boolean {
+  const digest = inboxAssetDigest(path);
+  return !digest || createHash("sha256").update(bytes).digest("hex") === digest;
+}
+
+export function validInboxScope(scope: string) {
+  return safeSegment(scope) && /^[a-zA-Z0-9._-]+$/.test(scope);
+}
+
 export function inboxArchiveName(name: string): boolean {
   const [base, scope, ...parts] = name.split("/");
-  if (base !== "inbox" || !safeSegment(scope) || !/^[a-zA-Z0-9._-]+$/.test(scope)) return false;
+  if (base !== "inbox" || !validInboxScope(scope)) return false;
   const leaf = parts.join("/");
-  return leaf === "pending.json" || /^\d{4}-\d{2}-\d{2}\.md$/.test(leaf) || inboxAsset(leaf);
+  return /^\d{4}-\d{2}-\d{2}\.md$/.test(leaf) || inboxAsset(leaf);
 }
 
 export function portableInboxPath(value: unknown, scope: string): string | undefined {
@@ -39,7 +53,7 @@ export function portableInboxPath(value: unknown, scope: string): string | undef
   const path = value.replace(/\\/g, "/");
   const match = path.match(/(?:^|\/)(inbox\/[a-zA-Z0-9._-]+\/(?:assets\/[^/]+\/[^/]+|\d{4}-\d{2}-\d{2}\.md))$/);
   const name = match?.[1] ?? `inbox/${scope}/${path}`;
-  if (inboxArchiveName(name) && !name.endsWith("/pending.json")) return name;
+  if (inboxArchiveName(name)) return name;
 }
 
 export function managedAsset(date: string, bytes: Buffer, extension: string): string {
@@ -49,29 +63,43 @@ export function managedAsset(date: string, bytes: Buffer, extension: string): st
   return rel;
 }
 
-export function dayEntries(markdown: string): Array<{ id: string; body: string }> {
-  const heads = [...markdown.matchAll(/^### \d{2}:\d{2}(?: · (?:工作|个人))? <!-- (cap_[a-f0-9]{12}) -->[ \t]*\r?$/gm)];
+// The first format has minute precision only. Keep matching it for backups and merged day files.
+const entryHeading = /^### \d{2}:\d{2}(?: · (?:工作|个人))? <!-- (cap_[a-f0-9]{12}) -->(?: <!-- at=([^\r\n]*?) -->)?[ \t]*\r?$/gm;
+
+// A damaged closing comment is still a record boundary. Never append the following
+// personal text to a preceding work entry. Escape pasted examples of either form.
+const candidateHeading = /^###[ \t]+[^\r\n]*<!--[ \t]*cap_[^\r\n]*\r?$/gm;
+
+export function escapeCaptureHeadings(text: string) {
+  return text.replace(candidateHeading, heading => "\\" + heading);
+}
+
+export function dayEntries(markdown: string, strict = false): Array<{ id: string; at?: string; body: string }> {
+  const heads = [...markdown.matchAll(entryHeading)];
+  if (strict && [...markdown.matchAll(candidateHeading)].length !== heads.length) {
+    throw new Error("收集记录分隔不完整，暂不合并或归纳当日内容");
+  }
   return heads.map((head, index) => ({
-    id: head[1], body: markdown.slice(head.index!, heads[index + 1]?.index ?? markdown.length),
+    id: head[1], at: head[2], body: markdown.slice(head.index!, heads[index + 1]?.index ?? markdown.length),
   }));
 }
 
-export function mapDayAssets(markdown: string, date: string, replace: (rel: string) => string): string {
-  return markdown.replace(/(!\[(?:\\.|[^\]\\\r\n])*\]\()(assets\/[^)\s]+)(\))/g, (match, start, rel, end) =>
+/** The frozen image belongs to this file row. Its original path never identifies a backup target. */
+export function fileSnapshotLabel(rel: string): string {
+  return " · 已留存图片快照：`" + rel + "`";
+}
+
+export function mapDayAssets(markdown: string, date: string, replace: (rel: string) => string,
+  scope: "inbox" | "promote" = "inbox"): string {
+  const images = markdown.replace(/(!\[(?:\\.|[^\]\\\r\n])*\]\()(assets\/[^)\s]+)(\))/g, (match, start, rel, end) =>
     inboxAsset(rel, date) ? start + replace(rel) + end : match);
-}
-
-export function parsePending(raw: Buffer | undefined): LoomSenseDeltaItem[] {
-  if (!raw) return [];
-  const value: unknown = JSON.parse(raw.toString("utf8"));
-  if (!Array.isArray(value) || value.some((row) => row?.sourceKind !== "quick_inbox" || typeof row.sourceKey !== "string")) {
-    throw new Error("收集箱待整理记录格式无效");
-  }
-  return value;
-}
-
-export function readPending(dataDir: string, scope: string): LoomSenseDeltaItem[] {
-  return parsePending(readOptional(resolveUnder(dataDir, `inbox/${scope}/pending.json`)));
+  return images.replace(/^(- (?:项目内文件|本地文件|已复制到项目目录)[^\r\n]*) · 已留存图片快照：`(assets\/[^\s`]+)`$/gm,
+    (line, description, rel) => {
+      if (!inboxAsset(rel, date)) return line;
+      // Promoting a daily note never requests a second copy of a referenced local file.
+      if (scope === "promote") return description + " · 已留存图片快照";
+      return description + fileSnapshotLabel(replace(rel));
+    });
 }
 
 export function plannedFile(root: string, rel: string, contents: Buffer | string, createOnly = false): FileChange {
@@ -91,7 +119,9 @@ export async function commitInboxFiles(changes: FileChange[]): Promise<void> {
       if (!committed) tx.rollback();
       rolledBack = true;
     } finally {
-      if (committed || rolledBack) tx.cleanup(!committed);
+      if ((committed || rolledBack) && !await tx.cleanup(!committed)) {
+        console.warn("收集箱文件事务已结束，仍有暂存区未移入废纸篓");
+      }
     }
   }
 }

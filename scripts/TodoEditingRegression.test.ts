@@ -93,10 +93,7 @@ test("leaving or quitting waits for valid manual edits and preserves the origina
     flush = useTodoAutoSave({
       action: kernel.getAction(todo.actionId), targetProjectId: GLOBAL_LOOM_ID, isClosed: false,
       isUserEditableTodo: true, userEditDirty: true, editTitle: title, editDomain: "personal",
-      editDueDate: date, editNotes: "新备注", isDraftAction: false, draftDirty: false,
-      senderChanged: false, draftBuffer: "", isMailDraft: false, mailAccountId: "", onClearDraftDirty: () => {},
-      isPlanAction: false, planDirty: false, planChangeKey: "", buildPlanSpec: () => null,
-      onClearPlanDirty: () => {}, onRefresh: async () => {}, onError: (msg) => errors.push(msg),
+      editDueDate: date, editNotes: "新备注", onRefresh: async () => {}, onError: (msg) => errors.push(msg),
     }).flushUserTodo;
     return null;
   }

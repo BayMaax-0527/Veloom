@@ -12,6 +12,64 @@ export function taskPermissions(input?: Partial<ScheduledTaskPermissions> | null
   };
 }
 
+// The earliest collector template predates dingtalk_json. Match the exact prefix
+// already disabled by DatabaseSchema, including SQLite LIKE's ASCII case folding.
+const oldCollector = /^使用本机 dws CLI（结合 dingtalk-\* 技能）汇总我今天的重点待办、AI 听记摘要与关键群聊结论/i;
+const invalidPermissions = "任务权限记录损坏，已停用";
+
+interface ScheduleFlags {
+  prompt?: string;
+  retiredReason?: string;
+  permissions?: Partial<ScheduledTaskPermissions> | null;
+  loom?: unknown;
+  loomId?: unknown;
+  loomCycleMode?: unknown;
+  dingtalk?: unknown;
+  collectionCursor?: unknown;
+  collectionPendingUntil?: unknown;
+}
+
+/** Check the unmodified input or stored record before applying any permission defaults. */
+export function scheduleBlockReason(task: ScheduleFlags): string | undefined {
+  if (task.retiredReason) return task.retiredReason;
+  const permissions = task.permissions;
+  if (permissions != null && (typeof permissions !== "object" || Array.isArray(permissions) ||
+      (Object.hasOwn(permissions, "loomWrites") && typeof permissions.loomWrites !== "boolean"))) {
+    return invalidPermissions;
+  }
+  if (task.loom != null || task.loomId != null || task.loomCycleMode != null || permissions?.loomWrites) {
+    return "旧版脉络定时任务已停用";
+  }
+  if (task.dingtalk != null || task.collectionCursor != null || task.collectionPendingUntil != null ||
+      (typeof task.prompt === "string" && oldCollector.test(task.prompt.trimStart()))) {
+    return "旧版独立连接器定时采集已停用";
+  }
+}
+
+/** SQL NULL is the only absent legacy column. Never turn undecodable source data into a normal task. */
+export function storedSchedulePolicy(row: Record<string, unknown>): Pick<ScheduledTaskRecord, "permissions" | "retiredReason"> {
+  let permissions: ScheduledTaskPermissions | undefined;
+  if (row.permissions_json != null) {
+    try {
+      permissions = JSON.parse(String(row.permissions_json));
+    } catch {
+      return { permissions: taskPermissions(), retiredReason: invalidPermissions };
+    }
+    if (permissions == null) return { permissions: taskPermissions(), retiredReason: invalidPermissions };
+  }
+  const retiredReason = scheduleBlockReason({
+    prompt: String(row.prompt ?? ""), permissions,
+    loom: row.loom_json, dingtalk: row.dingtalk_json,
+    collectionCursor: row.collection_cursor, collectionPendingUntil: row.collection_pending_until,
+  });
+  // Keep the source row intact but do not expose any old grants to the API/ACP adapters.
+  return { permissions: taskPermissions(retiredReason ? undefined : permissions), retiredReason };
+}
+
+export function storedScheduleBlockReason(row: Record<string, unknown>): string | undefined {
+  return storedSchedulePolicy(row).retiredReason;
+}
+
 export function lacksNativeAuthorization(task: Pick<ScheduledTaskRecord, "providerId" | "permissions">): boolean {
   return !task.providerId.startsWith("api:") && !task.permissions.nativeAgent;
 }
@@ -19,8 +77,8 @@ export function lacksNativeAuthorization(task: Pick<ScheduledTaskRecord, "provid
 export const nativeAuthorizationMessage = "请在任务配置中明确授权 ACP 本机引擎";
 
 export function allowsScheduledTool(task: ScheduledTaskRecord, name: string, external = false): boolean {
-  if (external) return !task.dingtalk && task.permissions.externalMcp;
-  if (task.dingtalk) return false;
+  if (scheduleBlockReason(task)) return false;
+  if (external) return task.permissions.externalMcp;
   switch (name) {
     case "list_project_files":
     case "read_project_file":
@@ -41,29 +99,6 @@ export function allowsScheduledTool(task: ScheduledTaskRecord, name: string, ext
       return task.permissions.projectWrites;
     case "veloom_run_command":
       return task.permissions.commands;
-    case "veloom_loom_read_summary":
-    case "veloom_loom_search":
-    case "veloom_loom_read_note":
-    case "loom_sense_delta":
-    case "loom_list_clusters":
-    case "loom_search_docs":
-    case "loom_read_doc":
-    case "loom_list_doc_links":
-    case "loom_traverse_inferences":
-    case "loom_get_user_context":
-    case "loom_read_evidence":
-      return Boolean(task.loom);
-    case "veloom_loom_upsert_note":
-    case "veloom_loom_update_summary":
-    case "loom_record_evidence":
-    case "loom_upsert_doc":
-    case "loom_link_docs":
-    case "loom_unlink_docs":
-    case "loom_upsert_inference":
-    case "loom_propose_user_rule":
-    case "loom_consolidate_loom":
-    case "loom_submit_action":
-      return Boolean(task.loom) && task.permissions.loomWrites;
     default:
       return false;
   }
@@ -74,7 +109,7 @@ export async function scheduledAcpPermission(task: ScheduledTaskRecord, projectR
   const call = request.toolCall;
   const paths = (call.locations ?? []).map((location) => location.path);
   let allowed = false;
-  if (task.permissions.nativeAgent && !task.dingtalk) {
+  if (task.permissions.nativeAgent && !scheduleBlockReason(task)) {
     if (call.kind === "execute") {
       allowed = task.permissions.commands;
     } else if (paths.length && (call.kind === "read" || (call.kind === "edit" && task.permissions.projectWrites))) {

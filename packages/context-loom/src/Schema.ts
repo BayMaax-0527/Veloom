@@ -1,3 +1,4 @@
+import { sanitizeProjectDirName } from "../../shared/src/ProjectFiles.js";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -11,11 +12,7 @@ export interface LoomSpacePaths {
   dbPath: string;
 }
 
-export function sanitizeProjectDirName(projectId: string): string {
-  const cleaned = projectId.trim().replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
-  if (!cleaned) throw new Error("无效的 projectId，无法定位单空间脉络目录");
-  return cleaned;
-}
+export { sanitizeProjectDirName };
 
 export function resolveLoomSpacePaths(dataRoot: string, projectId: string): LoomSpacePaths {
   const spaceDir = join(resolve(dataRoot), "looms", sanitizeProjectDirName(projectId));

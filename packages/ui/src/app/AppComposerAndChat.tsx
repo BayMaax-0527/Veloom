@@ -114,7 +114,7 @@ export function renderAppComposer(
       selectedModeId={currentModeId}
       loadingConfig={loadingConfig}
       isStreaming={isStreaming}
-      hasContext={inline && quickSources.length > 0}
+      contextSources={inline ? quickSources : undefined}
       sending={actions.sendingKey === (activeSessionId ?? "new:" + (activeProjectId ?? "personal"))}
       enterKeyMode={prefs.preferences.enterKeyMode}
       onSelectProvider={(id) => void actions.handleSelectProvider(id)}

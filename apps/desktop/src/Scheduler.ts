@@ -1,6 +1,6 @@
 import { applyStreamEventToBlocks, extractLegacySummaryFromBlocks } from "../../../packages/shared/src/Timeline.js";
 import type { ProjectRecord, ScheduledTaskRecord, ScheduledTaskRunRecord, StreamEvent } from "../../../packages/shared/src/Types.js";
-import { lacksNativeAuthorization, nativeAuthorizationMessage } from "./TaskPermissions.js";
+import { lacksNativeAuthorization, nativeAuthorizationMessage, scheduleBlockReason } from "./TaskPermissions.js";
 import { latestCronSlot } from "./Cron.js";
 import type { VeloomDatabase } from "./Database.js";
 
@@ -8,7 +8,6 @@ export interface ScheduledRunContext {
   task: ScheduledTaskRecord;
   project: ProjectRecord;
   run: ScheduledTaskRunRecord;
-  window: { from: string; until: string } | null;
   signal: AbortSignal;
   emit: (event: StreamEvent) => void;
 }
@@ -18,17 +17,6 @@ interface SchedulerDeps {
   execute: (context: ScheduledRunContext) => Promise<void>;
   onRunUpdated: (taskId: string, run: ScheduledTaskRunRecord) => void;
   now?: () => Date;
-}
-
-const DAY = 86_400_000;
-
-function collectionWindow(task: ScheduledTaskRecord, now: Date): ScheduledRunContext["window"] {
-  if (!task.dingtalk) return null;
-  const currentSecond = Math.floor(now.getTime() / 1000) * 1000;
-  const from = task.collectionCursor ?? new Date(Math.floor(Date.parse(task.scheduleSince) / 1000) * 1000 - DAY).toISOString();
-  // Work through a long gap without losing the unread interval on a partial or failed collection.
-  const until = task.collectionPendingUntil ?? new Date(Math.min(Date.parse(from) + 7 * DAY, currentSecond)).toISOString();
-  return until > from ? { from, until } : null;
 }
 
 export class TaskScheduler {
@@ -41,7 +29,7 @@ export class TaskScheduler {
     if (this.timer) return;
     this.deps.db.recoverInterruptedTaskRuns();
     for (const task of this.deps.db.listAllEnabledScheduledTasks()) {
-      if (lacksNativeAuthorization(task)) this.deps.db.toggleScheduledTask(task.id, false);
+      if (scheduleBlockReason(task) || lacksNativeAuthorization(task)) this.deps.db.toggleScheduledTask(task.id, false);
     }
     this.timer = setInterval(() => this.tick(), 30_000);
     this.tick();
@@ -66,11 +54,11 @@ export class TaskScheduler {
 
   tick(now = this.deps.now?.() ?? new Date()): void {
     for (const task of this.deps.db.listAllEnabledScheduledTasks()) {
-      if (this.isRunning(task.id)) continue;
+      if (scheduleBlockReason(task) || this.isRunning(task.id)) continue;
       try {
         const slot = latestCronSlot(task.cron, now);
         if (slot && slot > task.scheduleSince && (!task.lastScheduledAt || slot > task.lastScheduledAt)) {
-          this.runTask(task.id, slot, now);
+          this.runTask(task.id, slot);
         }
       } catch (error) {
         console.error("定时任务调度跳过异常任务", task.id, error);
@@ -78,18 +66,19 @@ export class TaskScheduler {
     }
   }
 
-  runTask(taskId: string, scheduledAt: string | null = null, now = this.deps.now?.() ?? new Date()): { ok: boolean; runId?: string; error?: string } {
+  runTask(taskId: string, scheduledAt: string | null = null): { ok: boolean; runId?: string; error?: string } {
     if (this.isRunning(taskId)) return { ok: false, error: "该定时任务正在运行中" };
     const task = this.deps.db.getScheduledTask(taskId);
     const project = task && this.deps.db.getProject(task.projectId);
     if (!task || !project) return { ok: false, error: "未找到定时任务或关联项目" };
 
+    const reason = scheduleBlockReason(task);
+    if (reason) return { ok: false, error: reason };
     if (lacksNativeAuthorization(task)) return { ok: false, error: nativeAuthorizationMessage };
-    const window = collectionWindow(task, now);
-    const run = this.deps.db.createTaskRun(task, scheduledAt, window?.until ?? null);
+    const run = this.deps.db.createTaskRun(task, scheduledAt, null);
     if (!run) return { ok: false, error: "该次计划已经登记或任务正在执行" };
     const controller = new AbortController();
-    const completion = Promise.resolve().then(() => this.execute(task, project, run, window, controller.signal))
+    const completion = Promise.resolve().then(() => this.execute(task, project, run, controller.signal))
       .catch((error) => console.error("定时任务记录失败", error))
       .finally(() => this.running.delete(task.id));
     this.running.set(taskId, { controller, completion });
@@ -98,15 +87,17 @@ export class TaskScheduler {
   }
 
   private async execute(task: ScheduledTaskRecord, project: ProjectRecord, run: ScheduledTaskRunRecord,
-      window: ScheduledRunContext["window"], signal: AbortSignal): Promise<void> {
+      signal: AbortSignal): Promise<void> {
     let blocks: Parameters<typeof extractLegacySummaryFromBlocks>[0] = [];
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)]);
     let status: "succeeded" | "failed" = "succeeded";
     let error: string | undefined;
     try {
       deadline.throwIfAborted();
+      const current = this.deps.db.getScheduledTask(task.id);
+      if (!current || current.retiredReason) throw new Error(current?.retiredReason ?? "定时任务不存在");
       await this.deps.execute({
-        task, project, run, window, signal: deadline,
+        task, project, run, signal: deadline,
         emit: (event) => { blocks = applyStreamEventToBlocks(blocks, event); },
       });
       deadline.throwIfAborted();
@@ -119,7 +110,6 @@ export class TaskScheduler {
     const summary = error ? `执行失败：${error.slice(0, 100)}` : output.replace(/\s+/g, " ").trim().slice(0, 140);
     const finished = this.deps.db.finishTaskRun(run.id, task.id, {
       status, summary, output, blocks, error,
-      collectionCursor: status === "succeeded" ? window?.until : undefined,
     });
     if (finished) this.deps.onRunUpdated(task.id, finished);
   }

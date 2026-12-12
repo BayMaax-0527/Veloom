@@ -7,8 +7,6 @@ import type {
   CalendarFeedUpsertInput,
   CliOverrideConfig,
   CliPluginCreateInput,
-  LoomProfile,
-  LoomRegistryState,
   MailAccountConfig,
   MailAccountUpsertInput,
   MarketplaceSourceConfig,
@@ -54,6 +52,7 @@ import {
   importSmartPluginFromDirOp,
   installConnectorTemplateOp,
   listPluginsOp,
+  readPluginState,
   listSkillsOp,
   togglePluginOp,
   writePluginSettingOp,
@@ -61,25 +60,19 @@ import {
 } from "./StorePlugins.js";
 import {
   addMarketplaceSourceOp,
-  createLoomProfileOp,
   deleteApiProfileOp,
   getAppPreferencesOp,
   getPermissionPolicyOp,
   readApiProfilesOp,
-  readLoomRegistryOp,
   readMarketplaceSourcesOp,
-  removeLoomProfileOp,
   removeMarketplaceSourceOp,
-  selectActiveLoomOp,
   setAppPreferencesOp,
   setHiddenCliProviderOp,
   type PreparePreferencesWrite,
   setPermissionPolicyOp,
   toggleApiProfileOp,
   toggleMarketplaceSourceOp,
-  updateLoomProfileOp,
   upsertApiProfileOp,
-  type StoreLoomContext,
 } from "./StoreProfiles.js";
 
 export { DEFAULT_APP_PREFERENCES, type McpAuthBinding, type McpOAuthGrant, type SecretCodec };
@@ -91,7 +84,6 @@ export class ConfigStore {
   private readonly bundledPluginsDir: string;
   private readonly mcpFilePath: string;
   private readonly pluginStatePath: string;
-  private readonly loomRegistryPath: string;
   private readonly permissionPolicyPath: string;
   private readonly preferencesPath: string;
   private readonly apiProvidersPath: string;
@@ -112,7 +104,6 @@ export class ConfigStore {
     this.secretCodec = secretCodec;
     this.mcpFilePath = join(configDir, "mcp.json");
     this.pluginStatePath = join(configDir, "plugins.state.json");
-    this.loomRegistryPath = join(configDir, "looms.json");
     this.permissionPolicyPath = join(configDir, "permission-policy.json");
     this.preferencesPath = join(configDir, "preferences.json");
     this.apiProvidersPath = join(configDir, "api-providers.json");
@@ -163,15 +154,6 @@ export class ConfigStore {
     };
   }
 
-  private loomContext(): StoreLoomContext {
-    return {
-      loomRegistryPath: this.loomRegistryPath,
-      serialize: (op) => this.serialize(op),
-      listPlugins: (includeMcpSecrets) => this.listPlugins(includeMcpSecrets),
-      writePluginSetting: (id, key, value) => writePluginSettingOp(this.pluginStatePath, id, key, value),
-    };
-  }
-
   getMcpAuthBinding(id: string): Promise<McpAuthBinding> {
     return getMcpAuthBindingOp(this.mcpContext(), id);
   }
@@ -218,6 +200,15 @@ export class ConfigStore {
     return toggleMcpServerOp(this.mcpContext(), id, enabled);
   }
 
+  async loomSwitches() {
+    const state = await readPluginState(this.pluginStatePath);
+    const excluded = state.settings["veloom.context-loom"]?.loomDir;
+    return { enabled: state.enabled["veloom.context-loom"] === true,
+      // One-way exclusion only. Never resolve old data, expose the path in a manifest or import a registry.
+      excludedRoot: typeof excluded === "string" ? excluded.trim() : "",
+      mailEnabled: state.enabled["veloom.connector.mail"] !== false };
+  }
+
   listPlugins(includeMcpSecrets = false): Promise<PluginManifest[]> {
     return listPluginsOp(this.pluginContext(), includeMcpSecrets);
   }
@@ -234,32 +225,6 @@ export class ConfigStore {
 
   listSkills(projectPath?: string): Promise<SkillInfo[]> {
     return listSkillsOp(this.pluginContext(), projectPath);
-  }
-
-  getLoomRegistry(defaultDir = "~/Documents/VeloomLoom"): Promise<LoomRegistryState> {
-    return this.serialize(() => readLoomRegistryOp(this.loomContext(), defaultDir));
-  }
-
-  createLoomProfile(input: { name: string; description?: string; dir: string }): Promise<{
-    profile: LoomProfile;
-    registry: LoomRegistryState;
-  }> {
-    return createLoomProfileOp(this.loomContext(), input);
-  }
-
-  selectActiveLoom(loomId: string): Promise<LoomRegistryState> {
-    return selectActiveLoomOp(this.loomContext(), loomId);
-  }
-
-  updateLoomProfile(
-    loomId: string,
-    patch: Partial<Pick<LoomProfile, "name" | "description" | "dir">>
-  ): Promise<LoomRegistryState> {
-    return updateLoomProfileOp(this.loomContext(), loomId, patch);
-  }
-
-  removeLoomProfile(loomId: string): Promise<LoomRegistryState> {
-    return removeLoomProfileOp(this.loomContext(), loomId);
   }
 
   getPermissionPolicy(): Promise<PermissionPolicy> {

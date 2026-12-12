@@ -1,15 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FileEntry, LoomWelcomeGreetingCache } from "../../../shared/src/Types.js";
+import type { FileEntry } from "../../../shared/src/Types.js";
 import {
+  buildFallbackWelcomeGreetings,
   buildWelcomeContextSnapshot,
   selectDisplayWelcomeGreeting,
-  shouldRefreshWelcomeGreeting,
 } from "../../../shared/src/WelcomeGreetingHelpers.js";
 import type { AppState } from "../app/UseAppState.js";
 import { AuthAlertPill } from "./AuthAlertPill.js";
 import { ChatWelcomeLaunchpad } from "./ChatWelcomeLaunchpad.js";
 import {
   buildWelcomeLaunchpadCards,
+  welcomeReference,
   type WelcomeCardRow,
   type WelcomeLaunchpadCard,
   type WelcomeProjectRun,
@@ -39,7 +40,7 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
     activeSessionId,
     errorText,
     input,
-    setInput,
+    insertChatPrompt,
     setScheduleView,
     setSelectedScheduleTaskId,
     setSelectedScheduleRunId,
@@ -51,9 +52,7 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
   );
   const [clockMs, setClockMs] = useState(() => Date.now());
   const [rotationSeed, setRotationSeed] = useState(() => globalHeroVisitCounter++);
-  const [liveGreetingOverride, setLiveGreetingOverride] = useState<LoomWelcomeGreetingCache | null>(null);
   const [lockedGreeting, setLockedGreeting] = useState<{ text: string; source: "llm" | "local" } | null>(null);
-  const requestedDigestRef = useRef<string | null>(null);
   const inputRef = useRef(input);
   inputRef.current = input;
 
@@ -99,16 +98,10 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
       prevEntryKeyRef.current = nextKey;
       setRotationSeed(++globalHeroVisitCounter);
       setLockedGreeting(null);
-      requestedDigestRef.current = null;
     }
   }, [projectKey, activeSessionId]);
 
-  const effectiveCache = useMemo(() => {
-    const fromSnap = loom.loom2Snapshot?.welcomeGreeting ?? null;
-    if (!liveGreetingOverride) return fromSnap;
-    if (!fromSnap) return liveGreetingOverride;
-    return liveGreetingOverride.generatedAt >= fromSnap.generatedAt ? liveGreetingOverride : fromSnap;
-  }, [loom.loom2Snapshot?.welcomeGreeting, liveGreetingOverride]);
+  const effectiveCache = null;
 
   const snapshot = useMemo(
     () =>
@@ -143,45 +136,15 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
     [effectiveCache, snapshot, rotationSeed, clockMs]
   );
 
-  // Zero mid-typing twitch: once we have shown an LLM greeting (or user started typing), keep headline calm
+  // Keep a headline steady while typing only if it is still available in the live scope.
+  const allowedGreetings = useMemo(() => buildFallbackWelcomeGreetings(snapshot), [snapshot]);
+  const displayedGreeting = lockedGreeting && allowedGreetings.includes(lockedGreeting.text)
+    ? lockedGreeting : computedGreeting;
   useEffect(() => {
-    setLockedGreeting((prev) => {
-      if (!prev) return computedGreeting;
-      if (inputRef.current.trim().length > 0) return prev;
-      if (prev.source === "llm") return prev;
-      if (computedGreeting.source === "llm" || computedGreeting.text !== prev.text) {
-        return computedGreeting;
-      }
-      return prev;
-    });
-  }, [computedGreeting]);
-
-  const displayedGreeting = lockedGreeting ?? computedGreeting;
-
-  // Trigger silent background refresh only when stale/missing and not yet requested for this digest
-  useEffect(() => {
-    if (!loom.loom2Snapshot) return;
-    if (typeof window.veloom?.loom2?.refreshWelcomeGreeting !== "function") return;
-    if (!shouldRefreshWelcomeGreeting(effectiveCache, snapshot, clockMs)) return;
-    if (requestedDigestRef.current === snapshot.contextDigest) return;
-    requestedDigestRef.current = snapshot.contextDigest;
-
-    let cancelled = false;
-    void window.veloom.loom2
-      .refreshWelcomeGreeting(activeProjectId ?? null)
-      .then((nextCache) => {
-        if (cancelled || !nextCache) return;
-        if (nextCache.source === "llm" && nextCache.candidates.length > 0) {
-          setLiveGreetingOverride(nextCache);
-        }
-      })
-      .catch(() => {
-        // Silent background degradation
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [loom.loom2Snapshot, effectiveCache, snapshot, clockMs, activeProjectId]);
+    if (!inputRef.current.trim() || !lockedGreeting || !allowedGreetings.includes(lockedGreeting.text)) {
+      setLockedGreeting(computedGreeting);
+    }
+  }, [allowedGreetings, computedGreeting, lockedGreeting]);
 
   const cards = useMemo(
     () =>
@@ -226,6 +189,7 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
         loom.setLoomSubView("docs");
         loom.setLoomDocReturnTarget("graph");
         loom.setLoomSelectedDocId(target.docId);
+        loom.setLoomHighlightedAnchorId(null);
         void nav.setNavTab("loom");
       } else if (target.kind === "schedule_run") {
         setScheduleView("history");
@@ -241,12 +205,9 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
 
   const handleInsertPrompt = useCallback(
     (prompt: string, row: WelcomeCardRow) => {
-      setInput((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${prompt}` : prompt));
-      if (row.target.kind === "loom_doc" && !app.activeSession?.loomReferenceEnabled && !app.draftLoomRef) {
-        void app.actions.handleToggleLoomReference();
-      }
+      insertChatPrompt(prompt, welcomeReference(row));
     },
-    [setInput, app.activeSession?.loomReferenceEnabled, app.draftLoomRef, app.actions]
+    [insertChatPrompt]
   );
 
   return (

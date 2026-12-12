@@ -1,3 +1,4 @@
+import type { QuickSourceItem } from "../app/AppTypes.js";
 import type {
   AvailableCommandItem,
   FileEntry,
@@ -11,6 +12,13 @@ import type {
 
 export const MAX_IMAGES_PER_MESSAGE = 10;
 export const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+
+/** A bare matter ID is context only. Clearing its instructions must disable send and queue. */
+export function hasChatPayload(text: string, attachments: readonly PromptAttachment[], sources: readonly QuickSourceItem[] = []) {
+  if (text.trim()) return true;
+  if (attachments.some(item => item.kind === "loom_note") || sources.some(item => item.kind === "loom")) return false;
+  return attachments.length > 0 || sources.length > 0;
+}
 
 export interface MentionOption {
   id: string;
@@ -185,40 +193,10 @@ export function buildLoomMentionCandidates(
   loomEnabled: boolean,
   loomOverview: LoomOverview | null
 ): MentionOption[] {
-  if (loomDocs.length > 0 && loomSpaceDir) {
-    return loomDocs.map((doc) => {
-      const rel = `docs/${doc.slug}.md`;
-      return {
-        id: `loom2:${doc.docId}`,
-        kind: "loom_note" as const,
-        name: doc.title,
-        subtitle: formatLoomRoleLabel(doc.role),
-        path: `${loomSpaceDir}/${rel}`,
-        relativePath: rel,
-      };
-    });
-  }
-  if (loomEnabled && loomOverview) {
-    return [
-      {
-        id: "loom:SUMMARY.md",
-        kind: "loom_note" as const,
-        name: "SUMMARY.md（核心摘要）",
-        subtitle: `脉络 · ${loomOverview.loomName || "默认脉络"}`,
-        path: loomOverview.summary.path,
-        relativePath: "SUMMARY.md",
-      },
-      ...loomOverview.notes.map((n) => ({
-        id: `loom:${n.relativePath}`,
-        kind: "loom_note" as const,
-        name: n.title,
-        subtitle: `脉络 · ${n.relativePath}`,
-        path: n.path,
-        relativePath: n.relativePath,
-      })),
-    ];
-  }
-  return [];
+  if (!loomEnabled) return [];
+  return loomDocs.map(doc => ({
+    id: "loom2:" + doc.docId, kind: "loom_note" as const, name: doc.title, subtitle: formatLoomRoleLabel(doc.role),
+  }));
 }
 
 export function buildFileMentionCandidates(

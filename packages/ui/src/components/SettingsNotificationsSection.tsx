@@ -78,7 +78,7 @@ export function SettingsNotificationsSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">待办临期提醒</div>
-              <p>当带截止时间的未完成待办距离到期不足 2 小时时，主动推送系统提醒（每项每天最多提醒一次）。</p>
+              <p>仅提醒你手动创建且不足 2 小时到期的未完成待办，每项每天最多一次。脉络建议只在应用内显示。</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -86,23 +86,6 @@ export function SettingsNotificationsSection({
               checked={preferences.notifications.todoDueReminder !== false}
               onCheckedChange={(checked) =>
                 void onUpdatePreferences({ notifications: { todoDueReminder: checked } })
-              }
-            >
-              <Switch.Thumb className="switch-thumb" />
-            </Switch.Root>
-          </div>
-
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">脉络提炼出高优决策待办时提醒</div>
-              <p>后台整理发现需要你拍板或审批的事项时推送摘要提醒。</p>
-            </div>
-            <Switch.Root
-              className="switch-root"
-              aria-label="脉络提炼出高优决策待办时提醒"
-              checked={preferences.notifications.loomDecisionReady !== false}
-              onCheckedChange={(checked) =>
-                void onUpdatePreferences({ notifications: { loomDecisionReady: checked } })
               }
             >
               <Switch.Thumb className="switch-thumb" />

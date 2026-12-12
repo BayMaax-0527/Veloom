@@ -27,7 +27,6 @@ import type {
   LoomActionItem,
   LoomDocRole,
   LoomDocSummaryCard,
-  LoomOverview,
   PromptAttachment,
 } from "../../../shared/src/Types.js";
 
@@ -51,17 +50,13 @@ const OPEN_ACTION_STATUSES = new Set([
 interface RightContentCatalogProps {
   projectRoot: string | null;
   projectName?: string | null;
-  loomEnabled?: boolean;
-  loomOverview?: LoomOverview | null;
   loom2Docs?: LoomDocSummaryCard[];
   loom2Actions?: LoomActionItem[];
   activeFilePath?: string | null;
-  activeLoomRelPath?: string | null;
   activeLoom2DocId?: string | null;
   activeLoom2ActionId?: string | null;
   fileChangedSignal?: { filePath: string; seq: number } | null;
   onOpenFile: (entry: FileEntry, mode?: "preview" | "edit" | "split") => void;
-  onOpenLoomFile?: (relativePath: string, title: string) => void;
   onOpenLoom2Doc?: (docId: string, title: string) => void;
   onOpenLoom2Action?: (actionId: string, title: string) => void;
   onRefreshLoom?: () => Promise<void> | void;
@@ -73,12 +68,10 @@ type CategoryKey = "loom" | "todo" | "markdown" | "mindmap" | "office" | "spread
 
 interface CatalogItem {
   id: string;
-  kind: "file" | "loom" | "loom2_doc" | "loom2_action";
+  kind: "file" | "loom2_doc" | "loom2_action";
   title: string;
   subtitle?: string;
-  tags?: string[];
   fileEntry?: FileEntry;
-  loomRelPath?: string;
   loom2DocId?: string;
   loom2ActionId?: string;
 }
@@ -149,17 +142,13 @@ function highlightText(text: string, query: string): React.ReactNode {
 export function RightContentCatalog({
   projectRoot,
   projectName,
-  loomEnabled = false,
-  loomOverview = null,
   loom2Docs = [],
   loom2Actions = [],
   activeFilePath,
-  activeLoomRelPath,
   activeLoom2DocId,
   activeLoom2ActionId,
   fileChangedSignal,
   onOpenFile,
-  onOpenLoomFile,
   onOpenLoom2Doc,
   onOpenLoom2Action,
   onRefreshLoom,
@@ -249,40 +238,6 @@ export function RightContentCatalog({
               (item.subtitle?.toLowerCase().includes(lowerQuery) ?? false)
           )
         : v2Items;
-    } else if (loomEnabled && loomOverview) {
-      const loomItems: CatalogItem[] = [
-        {
-          id: "loom:SUMMARY.md",
-          kind: "loom",
-          title: "SUMMARY.md · 全局摘要（L3）",
-          subtitle: "长期脉络核心概览",
-          loomRelPath: "SUMMARY.md",
-        },
-        {
-          id: "loom:INDEX.md",
-          kind: "loom",
-          title: "INDEX.md · 主题索引（L2）",
-          subtitle: "知识主题目录",
-          loomRelPath: "INDEX.md",
-        },
-        ...loomOverview.notes.map((n) => ({
-          id: `loom:${n.relativePath}`,
-          kind: "loom" as const,
-          title: n.title || n.slug,
-          subtitle: n.summary || n.relativePath,
-          tags: n.tags,
-          loomRelPath: n.relativePath,
-        })),
-      ];
-
-      buckets.loom = lowerQuery
-        ? loomItems.filter(
-            (item) =>
-              item.title.toLowerCase().includes(lowerQuery) ||
-              (item.subtitle?.toLowerCase().includes(lowerQuery) ?? false) ||
-              (item.tags?.some((t) => t.toLowerCase().includes(lowerQuery)) ?? false)
-          )
-        : loomItems;
     }
 
     const openActions = loom2Actions.filter((a) => OPEN_ACTION_STATUSES.has(a.status));
@@ -304,7 +259,7 @@ export function RightContentCatalog({
     }
 
     const defs: Array<{ key: CategoryKey; label: string }> = [
-      { key: "loom", label: "空间脉络" },
+      { key: "loom", label: "脉络事项" },
       { key: "todo", label: "待办与草稿" },
       { key: "markdown", label: "Markdown 文档" },
       { key: "mindmap", label: "思维导图" },
@@ -317,7 +272,7 @@ export function RightContentCatalog({
     return defs
       .map((d) => ({ ...d, items: buckets[d.key] }))
       .filter((s) => s.items.length > 0);
-  }, [files, lowerQuery, loomEnabled, loomOverview, loom2Docs, loom2Actions]);
+  }, [files, lowerQuery, loom2Docs, loom2Actions]);
 
   const totalCount = useMemo(
     () => sections.reduce((sum, s) => sum + s.items.length, 0),
@@ -343,7 +298,7 @@ export function RightContentCatalog({
     await Promise.all([loadFiles(), onRefreshLoom ? Promise.resolve(onRefreshLoom()) : Promise.resolve()]);
   }
 
-  if (!projectRoot && !(loomEnabled && loomOverview)) {
+  if (!projectRoot && !loom2Docs.length && !loom2Actions.some(a => OPEN_ACTION_STATUSES.has(a.status))) {
     return (
       <div className="rft-empty">
         <Layers size={22} />
@@ -458,9 +413,6 @@ export function RightContentCatalog({
                           (item.kind === "file" &&
                             Boolean(activeFilePath) &&
                             item.fileEntry?.path === activeFilePath) ||
-                          (item.kind === "loom" &&
-                            Boolean(activeLoomRelPath) &&
-                            item.loomRelPath === activeLoomRelPath) ||
                           (item.kind === "loom2_doc" &&
                             Boolean(activeLoom2DocId) &&
                             item.loom2DocId === activeLoom2DocId) ||
@@ -484,8 +436,6 @@ export function RightContentCatalog({
                               onClick={() => {
                                 if (item.kind === "file" && item.fileEntry) {
                                   onOpenFile(item.fileEntry);
-                                } else if (item.kind === "loom" && item.loomRelPath) {
-                                  onOpenLoomFile?.(item.loomRelPath, item.title);
                                 } else if (item.kind === "loom2_doc" && item.loom2DocId) {
                                   onOpenLoom2Doc?.(item.loom2DocId, item.title);
                                 } else if (item.kind === "loom2_action" && item.loom2ActionId) {

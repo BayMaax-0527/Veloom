@@ -62,7 +62,7 @@ export function SettingsAgentSection({
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
         <h2>Agent 与脉络</h2>
-        <p>统一控制 AI 的全局回答风格、长对话上下文自治、工具执行步数与脉络（Loom）后台整理策略。</p>
+        <p>统一控制 AI 的全局回答风格、长对话上下文自治、工具执行步数与脉络引用方式。</p>
       </header>
 
       <section className="vl-settings-section">
@@ -227,7 +227,7 @@ export function SettingsAgentSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">新对话默认开启「脉络」引用</div>
-              <p>开启后，每次新建对话默认允许按需查阅个人脉络，并在结束后沉淀新增要点。</p>
+              <p>开启后，可在新对话中通过 @ 选择当前事项。仅引用主动选择的内容。</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -235,40 +235,6 @@ export function SettingsAgentSection({
               checked={Boolean(preferences.defaultLoomReferenceEnabled)}
               onCheckedChange={(checked) =>
                 void onUpdatePreferences({ defaultLoomReferenceEnabled: checked })
-              }
-            >
-              <Switch.Thumb className="switch-thumb" />
-            </Switch.Root>
-          </div>
-
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">对话结束后自动静默沉淀</div>
-              <p>开启脉络的会话静置片刻后，后台自动提炼决策结论与待办，无需手动点击整理。</p>
-            </div>
-            <Switch.Root
-              className="switch-root"
-              aria-label="对话结束后自动静默沉淀"
-              checked={agent.postChatAutoDistill}
-              onCheckedChange={(checked) =>
-                void onUpdatePreferences({ agent: { postChatAutoDistill: checked } })
-              }
-            >
-              <Switch.Thumb className="switch-thumb" />
-            </Switch.Root>
-          </div>
-
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">允许后台自动脉络整理周期</div>
-              <p>关闭后将暂停所有自动后台脉络整理，仅保留手动点击「检查更新」触发。</p>
-            </div>
-            <Switch.Root
-              className="switch-root"
-              aria-label="允许后台自动脉络整理周期"
-              checked={agent.loomAutoCycleEnabled}
-              onCheckedChange={(checked) =>
-                void onUpdatePreferences({ agent: { loomAutoCycleEnabled: checked } })
               }
             >
               <Switch.Thumb className="switch-thumb" />

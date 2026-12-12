@@ -4,6 +4,7 @@ import {
   CornerDownLeft,
   Square,
 } from "lucide-react";
+import type { QuickSourceItem } from "../app/AppTypes.js";
 import type {
   AvailableCommandItem,
   EnterKeyMode,
@@ -38,6 +39,7 @@ import {
   buildSlashOptions,
   computeNextQuickBarExpanded,
   detectAtTrigger,
+  hasChatPayload,
   detectSlashTrigger,
   mergePromptAttachments,
   readFileAsImageAttachment,
@@ -89,7 +91,7 @@ interface ComposerProps {
   loadingConfig: boolean;
   isStreaming: boolean;
   sending?: boolean;
-  hasContext?: boolean;
+  contextSources?: readonly QuickSourceItem[];
   enterKeyMode?: EnterKeyMode;
   onSelectProvider: (id: ProviderId) => void;
   onSelectModel: (modelId: string) => void;
@@ -139,7 +141,7 @@ export function Composer({
   loadingConfig,
   isStreaming,
   sending = false,
-  hasContext = false,
+  contextSources,
   enterKeyMode = "enter",
   onSelectProvider,
   onSelectModel,
@@ -285,8 +287,8 @@ export function Composer({
   }, [providerId, projectRoot]);
 
   const allLoomCandidates = useMemo(
-    () => buildLoomMentionCandidates(loomDocs, loomSpaceDir, loomEnabled, loomOverview),
-    [loomDocs, loomSpaceDir, loomEnabled, loomOverview]
+    () => loomReferenceEnabled ? buildLoomMentionCandidates(loomDocs, loomSpaceDir, loomEnabled, loomOverview) : [],
+    [loomDocs, loomSpaceDir, loomEnabled, loomOverview, loomReferenceEnabled]
   );
 
   const allFileCandidates = useMemo(
@@ -622,7 +624,7 @@ export function Composer({
   }
 
   const hasPayload = Boolean(projectRoot || quickMode) &&
-    (Boolean(value.trim()) || attachments.length > 0 || hasContext);
+    hasChatPayload(value, attachments, contextSources);
   const canSend = !sending && !speech.active && hasPayload;
   const canQueue = Boolean(onQueueSend) && isStreaming && !speech.active && hasPayload;
 
@@ -831,8 +833,8 @@ export function Composer({
                     disabled={!projectRoot || isStreaming}
                     title={
                       loomReferenceEnabled
-                        ? "已开启「脉络」：本对话按需查阅个人脉络，结束后自动沉淀新增要点与衍生品摘要"
-                        : "已关闭「脉络」：当前为纯临时对话，不查阅脉络也不自动沉淀"
+                        ? "可用 @ 选择脉络事项。只引用你主动选择的内容，对话不会自动存入脉络。"
+                        : "开启后可用 @ 选择脉络事项。已有附件不受影响。"
                     }
                     onClick={onToggleLoomReference}
                   >

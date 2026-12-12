@@ -1,23 +1,20 @@
-import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdir, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { readdir, realpath, rm, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { app, dialog, ipcMain } from "electron";
-import { LoomKernel } from "../../../packages/context-loom/src/Index.js";
 import {
   extractApiProfileId,
   isApiProviderId,
   runApiTurn,
 } from "../../../packages/acp-gateway/src/Index.js";
 import {
-  GLOBAL_LOOM_ID,
   type BudgetStatusSnapshot,
   type RuntimeEnvProbeResult,
   type RuntimeToolProbeItem,
   type StorageBreakdownResult,
 } from "../../../packages/shared/src/Types.js";
-import { exportSanitizedBackupBuffer } from "./BackupArchive.js";
+import { backupSummary, runtimeArchive, saveAutoArchive } from "./BackupRuntime.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import {
   buildCliSpawnEnv,
@@ -131,6 +128,7 @@ type AutoBackupResult = {
   savedPath?: string;
   fileCount?: number;
   totalCopies?: number;
+  notice?: string;
   error?: string;
 };
 
@@ -140,33 +138,17 @@ export async function runLocalAutoBackup(rt: MainRuntime): Promise<AutoBackupRes
   if (autoBackupInFlight) return autoBackupInFlight;
   autoBackupInFlight = (async (): Promise<AutoBackupResult> => {
     try {
-      const backupDir = join(rt.dataDir, "auto-backups");
-      await mkdir(backupDir, { recursive: true });
-      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      const suffix = randomUUID().slice(0, 6);
-      const filename = `veloom-auto-${stamp}-${suffix}.zip`;
-      const targetPath = join(backupDir, filename);
-
-      const { buffer, fileCount } = await rt.configStore.withBackupLock(() =>
-        exportSanitizedBackupBuffer({ dataDir: rt.dataDir })
-      );
-      await writeFile(targetPath, buffer);
-
-      const maxCopies = Math.max(1, Math.min(30, rt.cachedPreferences.autoBackup?.maxCopies ?? 5));
-      const files = (await readdir(backupDir))
-        .filter((name) => name.startsWith("veloom-auto-") && name.endsWith(".zip"))
-        .sort()
-        .reverse();
-      for (const stale of files.slice(maxCopies)) {
-        await rm(join(backupDir, stale), { force: true }).catch(() => {});
-      }
-
+      const archive = await runtimeArchive(rt);
+      const { fileCount } = archive;
+      const { savedPath, filename, notice, totalCopies } = await saveAutoArchive(
+        rt.dataDir, archive, rt.cachedPreferences.autoBackup?.maxCopies ?? 5);
       const nowIso = new Date().toISOString();
       rt.cachedPreferences = await rt.configStore.setAppPreferences({
         autoBackup: { lastBackupAt: nowIso },
       });
-      appendRuntimeDiagnostic("info", "backup", `Auto-backup saved ${filename} (${fileCount} files)`);
-      return { ok: true, savedPath: targetPath, fileCount, totalCopies: Math.min(files.length, maxCopies) };
+      appendRuntimeDiagnostic(notice ? "warn" : "info", "backup",
+        "Auto-backup saved " + filename + " (" + fileCount + " files)" + (notice ? " " + notice : ""));
+      return { ok: true, savedPath, fileCount, totalCopies, notice };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       appendRuntimeDiagnostic("error", "backup", `Auto-backup failed: ${message}`);
@@ -186,9 +168,6 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
     });
     if (result.canceled || result.filePaths.length === 0) return null;
     const picked = result.filePaths[0];
-    rt.selectedLoomDirs.add(resolve(picked));
-    const realPicked = await realpath(picked).catch(() => resolve(picked));
-    rt.selectedLoomDirs.add(realPicked);
     return picked;
   });
 
@@ -219,7 +198,7 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
     };
   });
 
-  ipcMain.handle("veloom:settings:getStorageBreakdown", async (): Promise<StorageBreakdownResult> => {
+  ipcMain.handle("veloom:settings:getStorageBreakdown", async (): Promise<StorageBreakdownResult & { lastBackupPartial: boolean }> => {
     const backupDir = join(rt.dataDir, "auto-backups");
     const [
       dbMain,
@@ -236,15 +215,13 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
       fileSizeBytes(rt.dbPath),
       fileSizeBytes(`${rt.dbPath}-wal`),
       fileSizeBytes(`${rt.dbPath}-shm`),
-      dirSizeBytes(join(rt.dataDir, "looms")),
+      dirSizeBytes(join(rt.dataDir, "loom-core")),
       dirSizeBytes(join(rt.dataDir, "inbox")),
       dirSizeBytes(rt.draftsDir),
       dirSizeBytes(join(rt.dataDir, "canvas-runs")),
       dirSizeBytes(join(rt.dataDir, "preview-cache")),
       dirSizeBytes(backupDir),
-      readdir(backupDir)
-        .then((list) => list.filter((n) => n.startsWith("veloom-auto-") && n.endsWith(".zip")).length)
-        .catch(() => 0),
+      backupSummary(rt.dataDir).catch(() => ({ count: 0, partial: false })),
     ]);
     const databaseBytes = dbMain + dbWal + dbShm;
     const loomBytes = loomsBytes + inboxBytes;
@@ -259,7 +236,8 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
       totalBytes: databaseBytes + loomBytes + cacheAndDraftsBytes + backupsBytes,
       sessionCount: allStats.localActivity.totalSessions,
       scheduledRunCount: allStats.localActivity.totalScheduledRuns,
-      autoBackupCount: autoBackupFiles,
+      autoBackupCount: autoBackupFiles.count,
+      lastBackupPartial: autoBackupFiles.partial,
       lastAutoBackupAt: rt.cachedPreferences.autoBackup?.lastBackupAt ?? null,
     };
   });
@@ -315,9 +293,7 @@ export function startSettingsMaintenanceLoop(rt: MainRuntime): () => void {
     // 2) Todo due-date desktop reminder (due within next 2 hours, once per day per todo)
     if (prefs.notifications?.todoDueReminder !== false) {
       try {
-        const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
-        try {
-          const actions = kernel.listActions(["pending", "draft_saved", "plan_saved"]);
+          const actions = (await rt.loomCore.actions()).filter(a => a.origin === "user");
           const now = Date.now();
           const twoHours = 2 * 60 * 60 * 1000;
           const dayStamp = new Date().toISOString().slice(0, 10);
@@ -336,9 +312,6 @@ export function startSettingsMaintenanceLoop(rt: MainRuntime): () => void {
               );
             }
           }
-        } finally {
-          kernel.close();
-        }
       } catch {
         // ignore transient kernel access errors
       }

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import ExcelJS from "exceljs";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
-import { recoverLoomAtStartup } from "../apps/desktop/src/LoomStartup.js";
+import { migrateLegacyChatReceipts } from "../packages/context-loom/src/ChatRevisions.js";
 import { collectWorkspaceFileDeltas, LoomKernel, runCoalaFastCycle, type LoomPhaseRunner } from "../packages/context-loom/src/Index.js";
 import { createDefaultMindMap } from "../packages/shared/src/Mindmap.js";
 import type { LoomSenseDeltaItem } from "../packages/shared/src/LoomTypes.js";
@@ -63,7 +63,7 @@ test("chat receipts follow amended and compacted messages and suppress copied fo
   assert.equal((await cycle(source.id, fork.id, nested.id)).skippedZeroToken, true);
 });
 
-test("startup upgrades a numeric cursor before the first scan of a new fork", async (t) => {
+test("isolated legacy chat deduplication upgrades a numeric cursor before the first scan of a new fork", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "veloom-legacy-cursor-"));
   const db = new VeloomDatabase(join(root, "app.sqlite"));
   const project = db.upsertProject("旧库", root);
@@ -72,7 +72,7 @@ test("startup upgrades a numeric cursor before the first scan of a new fork", as
   const source = db.createSession(project.id, "codex");
   const old = db.addMessage({ sessionId: source.id, role: "user", content: "升级前已蒸馏", providerId: null });
   kernel.setIngestCursor("chat_session:" + source.id, "1");
-  recoverLoomAtStartup(root, db);
+  migrateLegacyChatReceipts(kernel, id => db.listMessages(id));
   const fork = db.forkSessionFromMessage(source.id, old.id);
   const cycle = () => runCoalaFastCycle({
     kernel, runner: noop, triggerSource: "post_chat", projectRoot: root,

@@ -5,6 +5,8 @@ import type { PromptAttachment } from "../../../shared/src/Types.js";
 export interface QueuedFollowUpItem {
   id: string;
   text: string;
+  suggested?: boolean;
+  review?: "reselect" | "draft";
   attachments: PromptAttachment[];
 }
 
@@ -16,20 +18,23 @@ export interface ComposerFollowUpQueueProps {
 
 export function ComposerFollowUpQueue({ items, onEdit, onRemove }: ComposerFollowUpQueueProps) {
   if (items.length === 0) return null;
+  const pending = items.filter(item => !item.review).length;
   return (
     <div className="vl-followup-queue" role="region" aria-label="待发送排队消息">
       <div className="vl-followup-queue-head">
         <Clock size={12} aria-hidden="true" />
-        <span>当前回复完成后将依次自动发送（{items.length}）</span>
+        <span>{pending ? `当前回复完成后将依次自动发送（${pending}）` : "未发送的草稿"}
+          {pending < items.length && " · 待编辑的内容不会自动发送"}</span>
       </div>
       <div className="vl-followup-queue-list">
         {items.map((item) => {
-          const snippet = item.text.trim().replace(/\s+/g, " ") || `（${item.attachments.length} 个附件）`;
+          const snippet = item.text.trim().replace(/\s+/g, " ") || (item.attachments.length ? `（${item.attachments.length} 个附件）` : "");
+          const notice = item.review === "reselect" ? "需重新选择脉络" : item.review ? "待编辑" : "";
           return (
             <div className="vl-followup-queue-item" key={item.id}>
               <CornerDownLeft size={12} className="vl-followup-queue-arrow" aria-hidden="true" />
-              <span className="vl-followup-queue-text" title={item.text}>
-                {snippet}
+              <span className="vl-followup-queue-text" title={[notice, item.text].filter(Boolean).join(" · ")}>
+                {[notice, snippet].filter(Boolean).join(" · ")}
               </span>
               {item.attachments.length > 0 && (
                 <span className="vl-followup-queue-att">+{item.attachments.length} 附件</span>
@@ -46,8 +51,8 @@ export function ComposerFollowUpQueue({ items, onEdit, onRemove }: ComposerFollo
               <button
                 type="button"
                 className="icon-btn-sm"
-                title="取消排队"
-                aria-label="取消排队"
+                title={item.review ? "丢弃草稿" : "取消排队"}
+                aria-label={item.review ? "丢弃草稿" : "取消排队"}
                 onClick={() => onRemove(item.id)}
               >
                 <X size={12} />

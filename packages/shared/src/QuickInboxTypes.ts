@@ -13,7 +13,7 @@ export interface QuickInboxFileInput {
 export interface QuickInboxSubmitInput {
   /** Optional active workspace ID (only used when user explicitly opts to copy an external file into workspace). */
   projectId?: string;
-  /** Work vs Personal domain scope for background Loom distillation & todo isolation. */
+  /** Work vs Personal domain scope for authorized Loom reading and task isolation. */
   domainScope?: "work" | "personal";
   text?: string;
   images?: QuickInboxImageInput[];
@@ -38,7 +38,6 @@ export interface QuickInboxSubmitResult {
   rawFilePath?: string;
   savedImages?: number;
   recordedFiles?: QuickInboxRecordedFile[];
-  distillQueued?: boolean;
   error?: string;
 }
 

@@ -3,10 +3,10 @@ import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
 import { ArrowUpRight, Check, CheckCircle2, Cpu, FolderOpen, Sparkles, UserCheck, X } from "lucide-react";
 import type { LoomDomainScope, ProjectRecord, ProviderInfo } from "../../../shared/src/Types.js";
-import { GLOBAL_LOOM_ID } from "../../../shared/src/Types.js";
+import type { CoreOptions } from "../../../shared/src/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 
-const emptyForm = { ownerName: "", ownerPrincipal: "", role: "", goal: "" };
+const emptyForm = { ownerName: "", role: "", rules: "" };
 
 interface OnboardingWizardProps {
   open: boolean;
@@ -29,8 +29,8 @@ export function OnboardingWizard({
 }: OnboardingWizardProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [form, setForm] = useState(emptyForm);
-  const [loaded, setLoaded] = useState<typeof form | null>(null);
-  const [includeWorkspaceInLoom, setIncludeWorkspaceInLoom] = useState(true);
+  const [loaded, setLoaded] = useState<CoreOptions | null>(null);
+  const [includeWorkspaceInLoom, setIncludeWorkspaceInLoom] = useState(false);
   const [workspaceDomain, setWorkspaceDomain] = useState<LoomDomainScope>("work");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -44,27 +44,14 @@ export function OnboardingWizard({
     setError("");
     setSaving(false);
     if (open) {
-      void window.veloom.loom2
-        .getWorkspaceState(GLOBAL_LOOM_ID)
-        .then(({ selfAnchor, externalSources }) => {
+      void window.veloom.loom2.core.overview()
+        .then(({ options }) => {
           if (current !== generation.current) return;
-          const initial = {
-            ownerName: selfAnchor?.ownerName ?? "",
-            ownerPrincipal: selfAnchor?.ownerPrincipal ?? "",
-            role: selfAnchor?.role ?? "",
-            goal: selfAnchor?.goal ?? "",
-          };
-          setForm(initial);
-          setLoaded(initial);
-          if (activeProject) {
-            const existing = externalSources.find(
-              (s) => s.sourceType === "workspace" && s.sourceId === `workspace:${activeProject.id}`
-            );
-            if (existing) {
-              setIncludeWorkspaceInLoom(existing.enabled);
-              setWorkspaceDomain(existing.domainScope ?? "work");
-            }
-          }
+          const s = options.selection;
+          setForm({ ownerName: s.name, role: s.role, rules: s.rules });
+          setLoaded(options);
+          setIncludeWorkspaceInLoom(!!activeProject && s.projectIds.includes(activeProject.id));
+          setWorkspaceDomain(activeProject && s.personalProjectIds?.includes(activeProject.id) ? "personal" : "work");
         })
         .catch((err) => {
           if (current === generation.current) setError(formatIpcError(err, "读取个人脉络身份卡失败"));
@@ -80,26 +67,15 @@ export function OnboardingWizard({
     setSaving(true);
     try {
       if (!skip) {
-        if (activeProject) {
-          await window.veloom.loom2.upsertExternalSource(GLOBAL_LOOM_ID, {
-            sourceId: `workspace:${activeProject.id}`,
-            pluginId: activeProject.path,
-            displayName: activeProject.name,
-            sourceType: "workspace",
-            enabled: includeWorkspaceInLoom,
-            domainScope: workspaceDomain,
-            scopeInstruction: "",
-            allowedReadTools: [],
-            enhancedCollectorId: null,
-          });
-        }
-        if (loaded) {
-          const patch: Partial<typeof form> = {};
-          for (const key of Object.keys(form) as Array<keyof typeof form>) {
-            if (form[key] !== loaded[key]) patch[key] = form[key].trim();
-          }
-          if (Object.keys(patch).length) await window.veloom.loom2.setSelfAnchor(GLOBAL_LOOM_ID, patch);
-        }
+        if (!loaded) throw new Error("尚未读取当前选择，可以稍后设置");
+        const { selection } = loaded;
+        const ids = (previous: string[], include: boolean) => !activeProject ? previous
+          : [...previous.filter(id => id !== activeProject.id), ...(include ? [activeProject.id] : [])];
+        await window.veloom.loom2.core.configure({
+          ...selection, name: form.ownerName, role: form.role, rules: form.rules,
+          projectIds: ids(selection.projectIds, includeWorkspaceInLoom),
+          personalProjectIds: ids(selection.personalProjectIds ?? [], includeWorkspaceInLoom && workspaceDomain === "personal"),
+        }, loaded.revision);
       }
       if (current === generation.current) await onComplete();
     } catch (err) {
@@ -166,7 +142,7 @@ export function OnboardingWizard({
                 ? "支持直连你自己的 OpenAI / Anthropic / Gemini / 兼容 API Key，或本机已登录的官方 CLI 引擎，不绑定厂商云订阅。"
                 : step === 2
                   ? "工作区文件夹用于存放你的项目文件与交付物，是否纳入个人脉络由你自由决定。"
-                  : "个人脉络全局唯一，用于串联工作区、邮件、日程与速记；工作与个人待办严格隔离，随时可在「脉络 → 配置」调整。"}
+                  : "个人脉络可整理你选择的工作区文本、邮件和速记。你可以随时在脉络中调整读取范围。"}
             </Dialog.Description>
           </div>
 
@@ -243,7 +219,7 @@ export function OnboardingWizard({
                   <div className="vl-onboarding-row">
                     <div className="vl-onboarding-row-copy">
                       <div className="vl-onboarding-row-title">纳入个人脉络感知</div>
-                      <p className="vl-onboarding-row-sub">开启后可自动关联该工作区内的文档、进度与待办</p>
+                      <p className="vl-onboarding-row-sub">只保存范围。启用脉络并手动更新时，近期文本会交给所选模型。</p>
                     </div>
                     <Switch.Root
                       className="vl-switch"
@@ -312,23 +288,13 @@ export function OnboardingWizard({
                   />
                 </label>
                 <label className="vl-onboarding-field is-wide">
-                  <span>工作邮箱 / 账号标识</span>
+                  <span>需要遵守的规则</span>
                   <input
                     className="vl-onboarding-input"
-                    placeholder="例如：zhangming@company.com"
-                    value={form.ownerPrincipal}
+                    placeholder="例如，实名名册不发群"
+                    value={form.rules}
                     disabled={saving || !loaded}
-                    onChange={(e) => setForm({ ...form, ownerPrincipal: e.target.value })}
-                  />
-                </label>
-                <label className="vl-onboarding-field is-wide">
-                  <span>近期核心目标</span>
-                  <input
-                    className="vl-onboarding-input"
-                    placeholder="例如：推进 Q4 重点项目交付与个人节奏平衡"
-                    value={form.goal}
-                    disabled={saving || !loaded}
-                    onChange={(e) => setForm({ ...form, goal: e.target.value })}
+                    onChange={(e) => setForm({ ...form, rules: e.target.value })}
                   />
                 </label>
               </div>

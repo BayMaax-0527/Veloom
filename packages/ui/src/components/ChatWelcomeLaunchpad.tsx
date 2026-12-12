@@ -6,6 +6,7 @@ import {
   ListTodo,
   MessageSquarePlus,
 } from "lucide-react";
+import { matterCaption } from "./CoreOverview.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type {
   WelcomeCardRow,
@@ -76,8 +77,9 @@ export function ChatWelcomeLaunchpad({
                     className="vl-welcome-row"
                     onClick={() => onOpenRow(row)}
                     title={row.title}
+                    aria-label={row.target.kind === "loom_doc" ? [row.title, row.badge].filter(Boolean).join(" · ") : undefined}
                   >
-                    <span className="vl-welcome-row-title">{row.title}</span>
+                    <span className="vl-welcome-row-title">{row.target.kind === "loom_doc" ? matterCaption(row.title) : row.title}</span>
                     {row.badge && (
                       <span className={`vl-welcome-row-badge tone-${row.badgeTone ?? "neutral"}`}>
                         {row.badge}

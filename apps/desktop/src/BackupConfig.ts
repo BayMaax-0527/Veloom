@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 export const backupConfigFiles = new Set([
   "preferences.json", "permission-policy.json", "plugin-marketplaces.json", "mcp.json",
-  "api-providers.json", "mail-accounts.json", "calendar-feeds.json", "looms.json",
+  "api-providers.json", "mail-accounts.json", "calendar-feeds.json",
 ]);
 
 type Fields = Record<string, unknown>;
@@ -21,7 +21,7 @@ export function redactSensitiveText(input: string): string {
 }
 
 export function excludedBackupPart(name: string): boolean {
-  return /^(?:\.env(?:\..*)?|\.git|\.ssh|\.npmrc|\.netrc|mcp-tokens\.json|(?:credentials?|secrets?|tokens?)(?:\..*)?|id_(?:rsa|ed25519)|.*\.(?:key|pem|p12|pfx))$/i.test(name);
+  return /^(?:\.veloom-restore-.*|\.env(?:\..*)?|\.git|\.ssh|\.npmrc|\.netrc|mcp-tokens\.json|(?:credentials?|secrets?|tokens?)(?:\..*)?|id_(?:rsa|ed25519)|.*\.(?:key|pem|p12|pfx))$/i.test(name);
 }
 
 function scrub(value: unknown): unknown {
@@ -45,6 +45,18 @@ function scrub(value: unknown): unknown {
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export function sanitizeConfig(name: string, input: unknown): unknown {
+  if (name === "api-providers.json") {
+    const profiles = fields(input).profiles;
+    if (!Array.isArray(profiles)) throw new Error("模型配置格式错误");
+    // Only presence, never secret values. Re-sanitizing an archive on import must preserve these flags.
+    return { profiles: profiles.map(raw => {
+      const p = fields(raw);
+      const previous = Array.isArray(p.requiredHeaders) ? p.requiredHeaders : [];
+      const requiredHeaders = Object.entries(fields(p.headers ?? {}))
+        .filter(([key,value]) => value || previous.includes(key)).map(([key]) => key);
+      return { ...fields(scrub(p)), requiresKey: !!p.apiKey || p.requiresKey === true, requiredHeaders };
+    }) };
+  }
   if (name !== "calendar-feeds.json") return scrub(input);
   if (!Array.isArray(input)) throw new Error("日历配置格式错误");
   return input.map((item) => {
@@ -117,7 +129,7 @@ export function restoreConfig(name: string, data: Buffer, existing?: Buffer, tok
       local = JSON.parse(existing.toString("utf8"));
     } catch (error) {
       // These whole-file settings can be restored without borrowing local credentials.
-      if (!["preferences.json", "permission-policy.json", "plugin-marketplaces.json", "looms.json"].includes(name)) throw error;
+      if (!["preferences.json", "permission-policy.json", "plugin-marketplaces.json"].includes(name)) throw error;
       damagedOriginal = existing;
     }
   }
@@ -126,7 +138,11 @@ export function restoreConfig(name: string, data: Buffer, existing?: Buffer, tok
   if (name === "api-providers.json") {
     result = { profiles: mergeAccounts(fields(safe).profiles, fields(local ?? {}).profiles ?? [], (item, old) => {
       checkBinding(item, old, ["protocol", "baseUrl"], "模型");
-      return { ...item, apiKey: old?.apiKey ?? "", headers: { ...fields(item.headers ?? {}), ...fields(old?.headers ?? {}) } };
+      const { requiresKey, requiredHeaders, ...profile } = item;
+      const headers = { ...fields(profile.headers ?? {}), ...fields(old?.headers ?? {}) };
+      const missing = old?.credentialsUnavailable === true || (requiresKey && !old?.apiKey) ||
+        (Array.isArray(requiredHeaders) && requiredHeaders.some(key => !headers[key]));
+      return { ...profile, apiKey: old?.apiKey ?? "", headers, ...(missing ? { credentialsUnavailable:true } : {}) };
     }) };
   } else if (name === "mail-accounts.json") {
     result = mergeAccounts(safe, local ?? [], (item, old) => {

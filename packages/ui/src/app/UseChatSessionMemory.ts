@@ -1,29 +1,100 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { PromptAttachment } from "../../../shared/src/Types.js";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { PromptAttachment, SessionRecord } from "../../../shared/src/Types.js";
+import { matterAttachmentHandle, type MatterTurnTarget } from "../../../shared/src/MatterAttachment.js";
 import type { QueuedFollowUpItem } from "../components/ComposerFollowUpQueue.js";
+import { hasChatPayload } from "../components/ComposerHelpers.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
+import type { MatterAccess, SetChatAttachments } from "./UseMatterDrafts.js";
 import { loadSessionDraft, saveSessionDraft } from "./WorkspaceSessionStorage.js";
+
+type Owner = { projectId: string | null; sessionId: string | null };
+const scope = ({ projectId, sessionId }: Owner) => JSON.stringify([projectId, sessionId]);
+
+/** Bind text edits to their owner at the time of the edit, including while the first IPC call
+ * creates a session. Quick chat remains memory-only. No matter handles or suggestions enter here. */
+export function useChatText(projectId: string | null, sessionId: string | null, inline = false) {
+  const [drafts, setDrafts] = useState(() => new Map<string, string>());
+  const latest = useRef(drafts);
+  const key = scope({ projectId, sessionId });
+  const active = useRef(key);
+  useLayoutEffect(() => {
+    active.current = key;
+    return () => {
+      const text = latest.current.get(key);
+      if (!inline && text !== undefined) saveSessionDraft(projectId, sessionId, text);
+    };
+  }, [inline, key, projectId, sessionId]);
+  const read = useCallback((source: Map<string, string>, owner: Owner) =>
+    source.get(scope(owner)) ?? (inline ? "" : loadSessionDraft(owner.projectId, owner.sessionId)), [inline]);
+  const input = useMemo(() => read(drafts, { projectId, sessionId }), [read, drafts, projectId, sessionId]);
+
+  const write = useCallback((owner: Owner, text: string) => {
+    const next = new Map(latest.current);
+    next.delete(scope(owner));
+    next.set(scope(owner), text);
+    if (next.size > 40) next.delete(next.keys().next().value!);
+    latest.current = next;
+    setDrafts(next);
+  }, []);
+
+  const edit = useCallback<React.Dispatch<React.SetStateAction<string>>>(change => {
+    if (active.current !== key) return;
+    const owner = { projectId, sessionId };
+    const previous = read(latest.current, owner);
+    const text = typeof change === "function" ? change(previous) : change;
+    if (previous !== text) write(owner, text);
+  }, [key, projectId, sessionId, read, write]);
+
+  useEffect(() => {
+    if (inline || !drafts.has(key)) return;
+    const timer = window.setTimeout(() => saveSessionDraft(projectId, sessionId, input), 250);
+    return () => window.clearTimeout(timer);
+  }, [inline, input, key, projectId, sessionId, drafts]);
+
+  const restore = useCallback((owner: Owner, text: string) => {
+    if (read(latest.current, owner)) return false;
+    if (text) {
+      write(owner, text);
+      if (!inline) saveSessionDraft(owner.projectId, owner.sessionId, text);
+    }
+    return true;
+  }, [inline, read, write]);
+
+  return { input, edit, restore };
+}
+
+type FollowUp = QueuedFollowUpItem & { projectId: string; expected?: MatterTurnTarget; configuredModel?: string | null };
+function pause(item: FollowUp): FollowUp {
+  return {
+    id: item.id, projectId: item.projectId, review: "reselect",
+    text: item.suggested ? "" : item.text,
+    attachments: item.attachments.filter(a => a.kind !== "loom_note"),
+  };
+}
 
 export interface UseChatSessionMemoryParams {
   activeProjectId: string | null;
   activeSessionId: string | null;
+  activeSession: SessionRecord | null;
+  visibleModelId: string | null;
+  sessions: SessionRecord[];
+  access: MatterAccess;
   input: string;
+  matterSuggestion?: string;
   attachments: PromptAttachment[];
   setInput: React.Dispatch<React.SetStateAction<string>>;
-  setAttachments: React.Dispatch<React.SetStateAction<PromptAttachment[]>>;
+  setAttachments: SetChatAttachments;
 }
 
+const nextId = () => `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
 export function useChatSessionMemory({
-  activeProjectId,
-  activeSessionId,
-  input,
-  attachments,
-  setInput,
-  setAttachments,
+  activeProjectId, activeSessionId, activeSession, visibleModelId, sessions, access, input, matterSuggestion,
+  attachments, setInput, setAttachments,
 }: UseChatSessionMemoryParams) {
-  const [queuedBySession, setQueuedBySession] = useState<Record<string, QueuedFollowUpItem[]>>({});
+  const [queuedBySession, setQueuedBySession] = useState<Record<string, FollowUp[]>>({});
   const queuedRef = useRef(queuedBySession);
-  const replaceQueue = useCallback((sessionId: string, items: QueuedFollowUpItem[]) => {
+  const replaceQueue = useCallback((sessionId: string, items: FollowUp[]) => {
     const next = { ...queuedRef.current };
     if (items.length) next[sessionId] = items;
     else delete next[sessionId];
@@ -31,40 +102,28 @@ export function useChatSessionMemory({
     setQueuedBySession(next);
   }, []);
 
-  const lastScopeRef = useRef<{ projectId: string | null; sessionId: string | null; key: string } | null>(null);
-  const latestInputRef = useRef(input);
-  latestInputRef.current = input;
-  const hydratingRef = useRef(false);
+  const key = scope({ projectId: activeProjectId, sessionId: activeSessionId });
+  const current = useRef({ key, activeSession });
+  useLayoutEffect(() => { current.current = { key, activeSession }; }, [key, activeSession]);
 
-  // Flush previous scope's unsent draft immediately before restoring new scope's draft
-  useEffect(() => {
-    const scopeKey = `${activeProjectId ?? ""}|${activeSessionId ?? ""}`;
-    if (lastScopeRef.current && lastScopeRef.current.key === scopeKey) return;
-    if (lastScopeRef.current && !hydratingRef.current) {
-      saveSessionDraft(
-        lastScopeRef.current.projectId,
-        lastScopeRef.current.sessionId,
-        latestInputRef.current
-      );
+  // A removed grant is final for this selection. A future release, even after reauthorization
+  // with the same document ID, must not send either the old request or a stripped-down version.
+  useLayoutEffect(() => {
+    for (const [id, items] of Object.entries(queuedRef.current)) {
+      const session = sessions.find(s => s.id === id);
+      const next = items.map(item => {
+        const { expected } = item;
+        if (!expected) return item;
+        if (expected.scopeRevision !== access.revision || !access.allows(item.attachments) ||
+            expected.instanceId !== access.instances?.[expected.providerId]) return pause(item);
+        if (session && (session.projectId !== item.projectId || session.providerId !== expected.providerId ||
+            session.modelId !== item.configuredModel)) return pause(item);
+        if (id === activeSessionId && item.projectId === activeProjectId && expected.modelId !== visibleModelId) return pause(item);
+        return item;
+      });
+      if (items.some((item, i) => item !== next[i])) replaceQueue(id, next);
     }
-    lastScopeRef.current = { projectId: activeProjectId, sessionId: activeSessionId, key: scopeKey };
-    const saved = loadSessionDraft(activeProjectId, activeSessionId);
-    hydratingRef.current = true;
-    setInput(saved);
-    const id = window.setTimeout(() => {
-      hydratingRef.current = false;
-    }, 0);
-    return () => window.clearTimeout(id);
-  }, [activeProjectId, activeSessionId, setInput]);
-
-  // Persist current unsent composer draft (debounced 250ms)
-  useEffect(() => {
-    if (hydratingRef.current) return;
-    const timer = window.setTimeout(() => {
-      saveSessionDraft(activeProjectId, activeSessionId, input);
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [activeProjectId, activeSessionId, input]);
+  }, [sessions, access, replaceQueue, activeSessionId, activeProjectId, visibleModelId]);
 
   // A turn can finish rendering before the main process releases the session.
   // Send only after release, using the queue owner's ID even if the user has navigated away.
@@ -77,17 +136,24 @@ export function useChatSessionMemory({
       const attempt = { started: false };
       dispatches.set(sessionId, attempt);
       try {
-        while (mounted && queuedRef.current[sessionId]?.length) {
-          const [item, ...rest] = queuedRef.current[sessionId];
-          replaceQueue(sessionId, rest);
+        while (mounted) {
+          const items = queuedRef.current[sessionId];
+          const item = items?.find(candidate => !candidate.review);
+          if (!item) break;
+          replaceQueue(sessionId, items.filter(entry => entry !== item));
           attempt.started = false;
           try {
-            const result = await window.veloom.chat.send(sessionId, item.text, item.attachments);
+            const result = item.expected
+              ? await window.veloom.chat.send(sessionId, item.text.trim(), item.attachments, item.expected)
+              : await window.veloom.chat.send(sessionId, item.text.trim(), item.attachments);
             if (!result.ok) throw new Error(result.error || "发送失败");
           } catch (error) {
             if (mounted) {
-              // A started turn already owns its message in history. Keep rejected requests editable.
-              if (!attempt.started) replaceQueue(sessionId, [item, ...(queuedRef.current[sessionId] ?? [])]);
+              // A started turn owns its message in history. A refused selection becomes edit-only.
+              if (!attempt.started) {
+                const failed = item.expected ? pause(item) : item;
+                replaceQueue(sessionId, [failed, ...(queuedRef.current[sessionId] ?? [])]);
+              }
               pushFloatingToast(`排队消息发送失败：${error instanceof Error ? error.message : String(error)}`, { tone: "error" });
             }
             break;
@@ -111,45 +177,55 @@ export function useChatSessionMemory({
     };
   }, [replaceQueue]);
 
-  const activeQueuedItems = activeSessionId ? queuedBySession[activeSessionId] ?? [] : [];
+  const activeQueuedItems = activeSessionId
+    ? queuedBySession[activeSessionId]?.filter(item => item.projectId === activeProjectId) ?? [] : [];
 
   const enqueueFollowUp = useCallback(() => {
-    const cleanText = input.trim();
-    if (!activeSessionId || (!cleanText && attachments.length === 0)) return;
-    const item: QueuedFollowUpItem = {
-      id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      text: cleanText,
-      attachments: attachments.slice(),
+    const text = input || matterSuggestion || "";
+    const owner = current.current.activeSession;
+    if (!activeProjectId || !activeSessionId || current.current.key !== key || owner !== activeSession ||
+        owner?.projectId !== activeProjectId || !hasChatPayload(text.trim(), attachments)) return;
+    const item: FollowUp = {
+      id: nextId(), projectId: activeProjectId, text, suggested: Boolean(matterSuggestion),
+      attachments: attachments.map(matterAttachmentHandle),
     };
+    if (attachments.some(a => a.kind === "loom_note")) {
+      if (access.revision === undefined || !access.allows(attachments)) return;
+      item.configuredModel = owner.modelId;
+      const instanceId = access.instances?.[owner.providerId];
+      item.expected = { projectId: activeProjectId, providerId: owner.providerId,
+        modelId: visibleModelId, scopeRevision: access.revision, ...(instanceId && {instanceId}) };
+    }
     replaceQueue(activeSessionId, [...(queuedRef.current[activeSessionId] ?? []), item]);
     setInput("");
     setAttachments([]);
     saveSessionDraft(activeProjectId, activeSessionId, "");
     pushFloatingToast("已加入发送队列，本轮回复完成后将自动发送");
-  }, [activeProjectId, activeSessionId, attachments, input, replaceQueue, setAttachments, setInput]);
+  }, [activeProjectId, activeSessionId, activeSession, visibleModelId, access, key, attachments, input, matterSuggestion, replaceQueue, setAttachments, setInput]);
 
-  const removeQueuedFollowUp = useCallback(
-    (id: string) => {
-      if (activeSessionId) replaceQueue(activeSessionId, (queuedRef.current[activeSessionId] ?? []).filter((item) => item.id !== id));
-    },
-    [activeSessionId, replaceQueue]
-  );
+  const retainUnsent = useCallback((owner: Owner, text: string, attachments: PromptAttachment[], reselect: boolean) => {
+    const { sessionId, projectId } = owner;
+    if (!projectId || !sessionId || (!text && !attachments.length)) return;
+    const item: FollowUp = { id: nextId(), projectId, text, attachments, review: reselect ? "reselect" : "draft" };
+    replaceQueue(sessionId, [...(queuedRef.current[sessionId] ?? []), item]);
+    pushFloatingToast("未发送的内容已保留在原对话，可在输入框上方找回。");
+  }, [replaceQueue]);
 
-  const editQueuedFollowUp = useCallback(
-    (item: QueuedFollowUpItem) => {
-      removeQueuedFollowUp(item.id);
-      setInput((prev) => (prev.trim() ? `${prev}\n${item.text}` : item.text));
-      if (item.attachments.length > 0) {
-        setAttachments((prev) => [...prev, ...item.attachments]);
-      }
-    },
-    [removeQueuedFollowUp, setAttachments, setInput]
-  );
+  const removeQueuedFollowUp = useCallback((id: string) => {
+    if (!activeSessionId || current.current.key !== key) return;
+    replaceQueue(activeSessionId, (queuedRef.current[activeSessionId] ?? []).filter(item => item.id !== id || item.projectId !== activeProjectId));
+  }, [activeSessionId, activeProjectId, key, replaceQueue]);
 
-  return {
-    activeQueuedItems,
-    enqueueFollowUp,
-    editQueuedFollowUp,
-    removeQueuedFollowUp,
-  };
+  const editQueuedFollowUp = useCallback((item: QueuedFollowUpItem) => {
+    if (!activeSessionId || current.current.key !== key ||
+        !queuedRef.current[activeSessionId]?.some(row => row === item && row.projectId === activeProjectId)) return;
+    removeQueuedFollowUp(item.id);
+    if (!item.suggested && item.text) setInput(prev => prev ? `${prev}\n${item.text}` : item.text);
+    if (item.attachments.length > 0) {
+      setAttachments(prev => [...prev, ...item.attachments], item.suggested ? item.text : undefined);
+    }
+    if (item.review === "reselect") pushFloatingToast("请重新选择需要引用的脉络事项，确认后再发送。");
+  }, [activeSessionId, activeProjectId, key, removeQueuedFollowUp, setAttachments, setInput]);
+
+  return { activeQueuedItems, enqueueFollowUp, editQueuedFollowUp, removeQueuedFollowUp, retainUnsent };
 }

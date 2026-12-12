@@ -167,7 +167,7 @@ class LineSocket {
   }
 }
 
-function connectSocket(host: string, port: number, useTls: boolean, timeoutMs = 12_000): Promise<LineSocket> {
+export function connectSocket(host: string, port: number, useTls: boolean, timeoutMs = 12_000): Promise<LineSocket> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       sock.destroy();
@@ -187,11 +187,12 @@ function connectSocket(host: string, port: number, useTls: boolean, timeoutMs = 
   });
 }
 
-function imapQuote(str: string): string {
+export function imapQuote(str: string): string {
+  if (/[\r\n\0]/.test(str)) throw new Error("IMAP 参数包含非法换行");
   return `"${str.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
-function decodeBytesWithCharset(bytes: Uint8Array, rawCharset?: string): string {
+function decodeBytesWithCharset(bytes: Uint8Array, rawCharset?: string, strict = false): string {
   const cs = (rawCharset ?? "utf-8").trim().replace(/^["']|["']$/g, "").toLowerCase();
   const normalized =
     cs === "gb2312" || cs === "gbk" || cs === "cp936" || cs === "x-gbk"
@@ -199,16 +200,12 @@ function decodeBytesWithCharset(bytes: Uint8Array, rawCharset?: string): string 
       : cs === "utf8"
         ? "utf-8"
         : cs || "utf-8";
+  if (strict) return new TextDecoder(normalized, { fatal: true }).decode(bytes);
   try {
     return new TextDecoder(normalized, { fatal: false }).decode(bytes);
   } catch {
     return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
   }
-}
-
-function extractCharsetFromContentType(contentType: string): string {
-  const match = /charset\s*=\s*"?([^";\s]+)"?/i.exec(contentType);
-  return match?.[1] ?? "utf-8";
 }
 
 export function decodeRfc2047Header(raw: string): string {
@@ -251,71 +248,138 @@ function decodeQuotedPrintableBytes(input: string): Uint8Array {
   return Uint8Array.from(bytes);
 }
 
-function decodeMimeLeafBody(rawBody: string, transferEnc: string, contentType: string): string {
+function decodeMimeLeafBody(rawBody: string, transferEnc: string, charset: string, strict: boolean): string {
   const enc = transferEnc.trim().toLowerCase();
-  const charset = extractCharsetFromContentType(contentType);
   if (enc === "base64") {
-    return decodeBytesWithCharset(Buffer.from(rawBody.replace(/\s+/g, ""), "base64"), charset);
+    const encoded = rawBody.replace(/[ \t\r\n]/g, "");
+    const bytes = Buffer.from(encoded, "base64");
+    if (strict && bytes.toString("base64") !== encoded) throw new Error("邮件正文编码不完整");
+    return decodeBytesWithCharset(bytes, charset, strict);
   }
   if (enc === "quoted-printable") {
-    return decodeBytesWithCharset(decodeQuotedPrintableBytes(rawBody), charset);
+    if (strict && /=(?![a-f\d]{2}|\r?\n)/i.test(rawBody)) throw new Error("邮件正文编码不完整");
+    return decodeBytesWithCharset(decodeQuotedPrintableBytes(rawBody), charset, strict);
+  }
+  if (strict && (!["", "7bit", "8bit", "binary"].includes(enc) || rawBody.includes("\ufffd"))) {
+    throw new Error("邮件正文编码无法确认");
   }
   if (charset.toLowerCase() !== "utf-8" && charset.toLowerCase() !== "utf8" && charset.toLowerCase() !== "us-ascii") {
-    return decodeBytesWithCharset(Buffer.from(rawBody, "latin1"), charset);
+    return decodeBytesWithCharset(Buffer.from(rawBody, "latin1"), charset, strict);
   }
   return rawBody;
 }
 
-function parseMimeHeadersMap(headerPart: string): Map<string, string> {
+export function parseMimeHeadersMap(headerPart: string, strict = false): Map<string, string> {
   const headers = new Map<string, string>();
   const unfoldedLines = headerPart.replace(/\r?\n([ \t]+)/g, " ").split(/\r?\n/);
   for (const line of unfoldedLines) {
+    if (!line) continue;
     const colon = line.indexOf(":");
+    if (strict && colon <= 0) throw new Error("邮件分段标头无法确认");
     if (colon <= 0) continue;
     const key = line.slice(0, colon).trim().toLowerCase();
     const val = line.slice(colon + 1).trim();
+    if (strict && /^content-(?:type|disposition|transfer-encoding|id)$/.test(key) && (headers.has(key) || !val)) {
+      throw new Error("邮件分段标头重复或为空");
+    }
     if (!headers.has(key)) headers.set(key, val);
   }
   return headers;
 }
 
-function extractBodyFromMimeEntity(
-  contentType: string,
-  transferEnc: string,
-  bodyPart: string,
-  depth = 0
-): { plain: string; html: string } {
-  const ctLower = contentType.toLowerCase();
-  const boundaryMatch = /boundary\s*=\s*"?([^";\r\n]+)"?/i.exec(contentType);
-  if (depth < 6 && ctLower.includes("multipart/") && boundaryMatch?.[1]) {
-    const boundary = boundaryMatch[1].trim();
-    const parts = bodyPart.split(`--${boundary}`).slice(1);
-    let plain = "";
-    let html = "";
-    for (const part of parts) {
-      if (part.trimStart().startsWith("--")) break;
-      const pSplit = part.search(/\r?\n\r?\n/);
-      if (pSplit < 0) continue;
-      const pHeaders = parseMimeHeadersMap(part.slice(0, pSplit));
-      const pDisposition = (pHeaders.get("content-disposition") ?? "").toLowerCase();
-      if (pDisposition.startsWith("attachment")) continue;
-      const pCt = pHeaders.get("content-type") ?? "text/plain; charset=utf-8";
-      const pEnc = pHeaders.get("content-transfer-encoding") ?? "";
-      const pBody = part.slice(pSplit).replace(/^\r?\n\r?\n/, "");
-      const sub = extractBodyFromMimeEntity(pCt, pEnc, pBody, depth + 1);
-      if (sub.plain && !plain) plain = sub.plain;
-      if (sub.html && !html) html = sub.html;
-      if (plain && html) break;
+// Parse whole parameters so a quoted value cannot inject a boundary. Named text files
+// are attachments even when a mail client marks them inline (including RFC 2231 names).
+function mimeField(raw: string, strict: boolean) {
+  const kind = raw.split(";", 1)[0].trim().toLowerCase();
+  const params = new Map<string, string>();
+  const pair = /;[ \t]*([^=;\s]+)[ \t]*=[ \t]*(?:"((?:\\.|[^"\\])*)"|([^";\s]+))[ \t]*(?=;|$)/y;
+  let pos = raw.indexOf(";");
+  while (pos >= 0 && pos < raw.length) {
+    pair.lastIndex = pos;
+    const match = pair.exec(raw);
+    if (!match) {
+      if (strict && raw.slice(pos).trim() !== ";") throw new Error("邮件分段参数无法确认");
+      break;
     }
-    return { plain, html };
+    const key = match[1].toLowerCase();
+    if (strict && params.has(key)) throw new Error("邮件分段参数重复");
+    params.set(key, match[2]?.replace(/\\(.)/g, "$1") ?? match[3]);
+    pos = pair.lastIndex;
   }
-  if (ctLower.includes("text/plain")) {
-    return { plain: decodeMimeLeafBody(bodyPart, transferEnc, contentType).trim(), html: "" };
+  const named = [...params.keys()].some(name => /^(?:file)?name(?:\*|$)/.test(name));
+  return { kind, params, named };
+}
+
+type MimePart = { headers: Map<string, string>; body: string };
+type MimeBody = { plain: boolean; text: string };
+const noBody: MimeBody = { plain: false, text: "" };
+
+function mimeParts(body: string, boundary: string, strict: boolean) {
+  const parts: MimePart[] = [];
+  if (!/^[a-zA-Z\d'()+_,.\/:=? -]{1,70}$/.test(boundary) || boundary.endsWith(" ")) {
+    if (strict) throw new Error("邮件分段边界缺失或无效");
+    return parts;
   }
-  if (ctLower.includes("text/html")) {
-    return { plain: "", html: stripHtmlTags(decodeMimeLeafBody(bodyPart, transferEnc, contentType)) };
+  let start = -1;
+  const append = (raw: string) => {
+    const empty = raw.match(/^\r?\n/);
+    const split = empty ?? raw.match(/\r?\n\r?\n/);
+    if (!split) {
+      if (strict) throw new Error("邮件分段标头不完整");
+      return;
+    }
+    const end = split.index!;
+    parts.push({ headers: parseMimeHeadersMap(raw.slice(0, end), strict), body: raw.slice(end + split[0].length) });
+  };
+  // Only wire line breaks delimit MIME. The preceding CRLF belongs to the delimiter,
+  // not to the payload (in particular it cannot finish a quoted-printable escape).
+  for (const line of body.matchAll(/(?:^|\n)--([^\r\n]*)\r?(?=\n|$)/g)) {
+    if (!line[1].startsWith(boundary)) continue;
+    const suffix = line[1].slice(boundary.length);
+    if (!/^(?:--)?[ \t]*$/.test(suffix)) continue;
+    const end = line.index!;
+    if (start >= 0) append(body.slice(start, body[end - 1] === "\r" ? end - 1 : end));
+    if (suffix.startsWith("--")) {
+      if (strict && !parts.length) throw new Error("邮件分段为空");
+      return parts;
+    }
+    start = end + line[0].length + 1;
   }
-  return { plain: "", html: "" };
+  if (strict) throw new Error("邮件分段缺少结束边界");
+  if (start >= 0) append(body.slice(start));
+  return parts;
+}
+
+function extractBodyFromMimeEntity({ headers, body }: MimePart, strict: boolean, depth = 0): MimeBody {
+  const disposition = mimeField(headers.get("content-disposition") ?? "inline", strict);
+  if (disposition.kind !== "inline" || disposition.named) return noBody;
+  const type = mimeField(headers.get("content-type") ?? "text/plain", strict);
+  if (type.named) return noBody;
+  if (strict && !/^[^;\s/]+\/[^;\s/]+$/.test(type.kind)) throw new Error("邮件分段类型无法确认");
+  const encoding = headers.get("content-transfer-encoding")?.toLowerCase() ?? "";
+  if (type.kind.startsWith("multipart/")) {
+    if (depth >= 6 || !["", "7bit", "8bit", "binary"].includes(encoding)) {
+      if (strict) throw new Error("邮件嵌套过深或分段编码无法确认");
+      return noBody;
+    }
+    const parts = mimeParts(body, type.params.get("boundary") ?? "", strict);
+    const extract = (part: MimePart) => extractBodyFromMimeEntity(part, strict, depth + 1);
+    if (type.kind === "multipart/related") {
+      // A related document has one root and embedded resources, not independent text sections.
+      const start = type.params.get("start");
+      const roots = start ? parts.filter(p => p.headers.get("content-id") === start) : parts.slice(0, 1);
+      if (strict && roots.length !== 1) throw new Error("无法确定邮件正文");
+      return roots.length ? extract(roots[0]) : noBody;
+    }
+    if (type.kind === "multipart/digest") return noBody; // Attached messages.
+    const bodies = parts.map(extract).filter(p => p.text);
+    if (type.kind === "multipart/alternative") return bodies.find(p => p.plain) ?? bodies[0] ?? noBody;
+    return { plain: bodies.some(p => p.plain), text: bodies.map(p => p.text).join("\n\n") };
+  }
+  if (type.kind !== "text/plain" && type.kind !== "text/html") return noBody;
+  const text = decodeMimeLeafBody(body, encoding, type.params.get("charset") || "utf-8", strict);
+  const plain = type.kind === "text/plain";
+  return { plain, text: plain ? text.trim() : stripHtmlTags(text) };
 }
 
 function stripHtmlTags(html: string): string {
@@ -334,17 +398,15 @@ function stripHtmlTags(html: string): string {
     .trim();
 }
 
-export function parseRawMimeMessage(raw: string): Omit<FetchedMailMessage, "uid"> {
+export function parseRawMimeMessage(raw: string, maxChars = 4000, mode: "preview" | "complete" = "preview"): Omit<FetchedMailMessage, "uid"> {
   const splitIdx = raw.search(/\r?\n\r?\n/);
   const headerPart = splitIdx >= 0 ? raw.slice(0, splitIdx) : raw;
   const bodyPart = splitIdx >= 0 ? raw.slice(splitIdx).replace(/^\r?\n\r?\n/, "") : "";
 
-  const headers = parseMimeHeadersMap(headerPart);
-  const contentType = headers.get("content-type") ?? "text/plain; charset=utf-8";
-  const transferEnc = (headers.get("content-transfer-encoding") ?? "").toLowerCase();
-
-  const extracted = extractBodyFromMimeEntity(contentType, transferEnc, bodyPart, 0);
-  const textBody = extracted.plain || extracted.html;
+  const strict = mode === "complete";
+  const headers = parseMimeHeadersMap(headerPart, strict);
+  const { text: textBody } = extractBodyFromMimeEntity({ headers, body: bodyPart }, strict);
+  if (strict && textBody.length > maxChars) throw new Error("邮件正文超出读取限制");
 
   return {
     messageId: headers.get("message-id") || `msg-${randomUUID().slice(0, 8)}`,
@@ -352,11 +414,13 @@ export function parseRawMimeMessage(raw: string): Omit<FetchedMailMessage, "uid"
     from: decodeRfc2047Header(headers.get("from") || ""),
     to: decodeRfc2047Header(headers.get("to") || ""),
     date: headers.get("date") || new Date().toISOString(),
-    textBody: textBody.slice(0, 4000),
+    textBody: textBody.slice(0, maxChars),
   };
 }
 
-async function imapCommand(
+export const IMAP_LITERAL_KEEP_BYTES = 512 * 1024;
+
+export async function imapCommand(
   conn: LineSocket,
   tag: string,
   command: string
@@ -379,7 +443,7 @@ async function imapCommand(
         if (len > 32 * 1024 * 1024) {
           throw new Error(`IMAP 邮件正文过大 (${Math.round(len / (1024 * 1024))} MB)，超出读取保护上限`);
         }
-        const { text, truncated } = await conn.readBytesCapped(len, 512 * 1024);
+        const { text, truncated } = await conn.readBytesCapped(len, IMAP_LITERAL_KEEP_BYTES);
         literals.push(truncated ? `${text}\n\n[邮件过大，剩余附件内容已跳过]` : text);
       }
     }

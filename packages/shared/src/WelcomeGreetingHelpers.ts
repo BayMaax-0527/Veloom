@@ -183,12 +183,12 @@ export function buildWelcomeContextSnapshot(params: {
 
   const topTodos = openActions.slice(0, 3).map((a) => ({
     actionId: a.actionId,
-    title: a.shortLabel?.trim() || a.title.trim(),
+    title: a.origin === "ai" ? a.title.trim() : a.shortLabel?.trim() || a.title.trim(),
     kind: a.actionKind,
     status: a.status,
     dueTag: classifyDueTag(a.dueAt, now),
     hasDraftOrPlan: Boolean(
-      a.draftText || a.aiDraftText || a.executionPlan || a.aiExecutionPlan || a.actionKind === "decision"
+      (a.origin === "ai" && a.draftText) || a.aiDraftText || a.executionPlan || a.aiExecutionPlan
     ),
   }));
 
@@ -202,7 +202,7 @@ export function buildWelcomeContextSnapshot(params: {
       a.status === "draft_saved" ||
       a.status === "plan_saved" ||
       a.status === "awaiting_review" ||
-      Boolean(a.aiDraftText || a.aiExecutionPlan)
+      Boolean((a.origin === "ai" && a.draftText) || a.aiDraftText || a.aiExecutionPlan)
   ).length;
 
   const recentDocs = (params.docs ?? [])
@@ -293,6 +293,17 @@ export function shouldRefreshWelcomeGreeting(
   return false;
 }
 
+/** Put the subject first on narrow surfaces. The original title remains the accessible
+ * name, hover text and reference target. Leave free-form titles intact. */
+function matterTitleParts(title: string) {
+  return /^([^·\n]+) · (\d{4}年(?:第?[一二三四1-4]季度|(?:0?[1-9]|1[0-2])月|[上下]半年)) · ([^·\n]+)$/.exec(title);
+}
+
+export function matterCaption(title: string) {
+  const match = matterTitleParts(title);
+  return match ? [match[3], match[1], match[2]].join(" · ") : title;
+}
+
 function truncateTopic(raw: string, maxChars = 11): string {
   const cleaned = raw
     .replace(/^《|》$/g, "")
@@ -309,7 +320,7 @@ export function sanitizeWelcomeGreetingLine(raw: string): string | null {
   let s = raw
     .replace(EMOJI_OR_HYPE_RE, "")
     .replace(/^[-*•\d.)、\s]+/, "")
-    .replace(/^[「『"“'‘]+|[」』"”'’]+$/g, "")
+    .replace(/^(?:「(.+)」|『(.+)』|"(.+)"|“(.+)”|'(.+)'|‘(.+)’)$/, "$1$2$3$4$5$6")
     .replace(/\s+/g, " ")
     .trim();
   s = s.replace(/[!！]+$/g, "").trim();
@@ -436,7 +447,14 @@ export function buildFallbackWelcomeGreetings(snapshot: WelcomeContextSnapshot):
     if (topTodo) push(`记一笔「${truncateTopic(topTodo.title, 9)}」，明天再接着推`);
   }
 
-  if (topTodo?.hasDraftOrPlan) {
+  if (topTodo?.kind === "decision") {
+    const title = topTodo.title.trim();
+    if (/[？?]$/.test(title) && sanitizeWelcomeGreetingLine(title) === title) push(title);
+    else if (title.length <= 24) push("请你决定「" + title + "」");
+    else push("有个选择需要你定，先看看两种做法的影响？");
+  } else if (topTodo?.hasDraftOrPlan && topTodo.kind === "plan") {
+    push("「" + truncateTopic(topTodo.title, 10) + "」的方案可以看了");
+  } else if (topTodo?.hasDraftOrPlan) {
     push(`「${truncateTopic(topTodo.title, 10)}」已有草稿，先过目这个吗？`);
   } else if (snapshot.dueTodayOrOverdueCount > 0) {
     push(`${namePrefix}今天有 ${snapshot.dueTodayOrOverdueCount} 项到期事项，先处理哪件？`);
@@ -449,10 +467,11 @@ export function buildFallbackWelcomeGreetings(snapshot: WelcomeContextSnapshot):
   }
 
   if (freshDoc) {
+    const subject = truncateTopic(matterTitleParts(freshDoc.title)?.[3] ?? freshDoc.title, 12);
     if (freshDoc.hoursAgo <= 24) {
-      push(`脉络刚更新《${truncateTopic(freshDoc.title, 10)}》，接着推这条线吗？`);
+      push(`《${subject}》刚更新，要看一下吗？`);
     } else {
-      push(`继续围绕《${truncateTopic(freshDoc.title, 10)}》推进，还是处理新事？`);
+      push(`先看《${subject}》，还是处理新事？`);
     }
   }
 

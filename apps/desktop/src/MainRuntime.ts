@@ -13,9 +13,6 @@ import {
   getProxyTargetUrlForProvider,
 } from "../../../packages/acp-gateway/src/Index.js";
 import { type ConfigStore, DEFAULT_APP_PREFERENCES, type SecretCodec } from "../../../packages/config-store/src/Store.js";
-import { DEFAULT_LOOM_DIR, resolveLoomDir } from "../../../packages/context-loom/src/Loom.js";
-import type { PostChatDistillationManager } from "../../../packages/context-loom/src/Index.js";
-import type { QuickInboxDistiller } from "./QuickInboxDistiller.js";
 import { readCanvasDrafts, writeCanvasDraft } from "../../../packages/shared/src/CanvasState.js";
 import { readEditableText, resolveProjectPath, saveEditableText } from "../../../packages/shared/src/ProjectFiles.js";
 import { applyTextReplacement } from "../../../packages/shared/src/TextDrafts.js";
@@ -53,7 +50,6 @@ export interface LiveSessionEntry {
   mcpHeaderKey: string;
   launchFingerprint: string;
   effectiveLaunchSignature: string;
-  loomReferenceEnabled: boolean;
   providerId: ProviderId;
   providerLabel: string;
   projectPath: string;
@@ -91,7 +87,6 @@ export interface MainRuntime {
   readonly workspaceMcpScript: string;
   readonly bundledPluginsDir: string;
   readonly selectedExternalPaths: Set<string>;
-  readonly selectedLoomDirs: Set<string>;
   readonly authorizedChatLocalPaths: Set<string>;
   readonly knownDraftIds: Set<string>;
   readonly resolvingDrafts: Set<string>;
@@ -122,8 +117,7 @@ export interface MainRuntime {
   db: VeloomDatabase;
   configStore: ConfigStore;
   scheduler: TaskScheduler;
-  postChatDistiller: PostChatDistillationManager;
-  quickInboxDistiller: QuickInboxDistiller;
+  loomCore: import("./DesktopLoom.js").DesktopLoom;
   speechService: SpeechService;
   canvasUpdates: Promise<void>;
   activeFileWatcher: ActiveFileWatcher | null;
@@ -169,7 +163,6 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     workspaceMcpScript: join(appRoot, "dist", "workspace-mcp", "server.js"),
     bundledPluginsDir: join(appRoot, "plugins"),
     selectedExternalPaths: new Set<string>(),
-    selectedLoomDirs: new Set<string>(),
     authorizedChatLocalPaths: new Set<string>(),
     knownDraftIds: new Set<string>(),
     resolvingDrafts: new Set<string>(),
@@ -199,8 +192,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     db: undefined as unknown as VeloomDatabase,
     configStore: undefined as unknown as ConfigStore,
     scheduler: undefined as unknown as TaskScheduler,
-    postChatDistiller: undefined as unknown as PostChatDistillationManager,
-    quickInboxDistiller: undefined as unknown as QuickInboxDistiller,
+    loomCore: undefined as unknown as MainRuntime["loomCore"],
     speechService: undefined as unknown as SpeechService,
     canvasUpdates: Promise.resolve(),
     activeFileWatcher: null,
@@ -755,33 +747,6 @@ export async function syncNewDraftsFromDisk(rt: MainRuntime): Promise<void> {
       await rm(join(rt.draftsDir, `${key}.json`), { force: true }).catch(() => {});
     }
   }
-}
-
-export async function getLoomPluginState(
-  rt: MainRuntime,
-  loomId?: string
-): Promise<{
-  enabled: boolean;
-  loomId: string | null;
-  loomName: string;
-  dir: string;
-}> {
-  const [plugins, registry] = await Promise.all([
-    rt.configStore.listPlugins(),
-    rt.configStore.getLoomRegistry(DEFAULT_LOOM_DIR),
-  ]);
-  const loomPlugin = plugins.find((p) => p.id === "veloom.context-loom");
-  const target =
-    loomId ? registry.looms.find((l) => l.id === loomId)
-      : registry.looms.find((l) => l.id === registry.activeLoomId) ?? registry.looms[0];
-  if (loomId && !target) throw new Error("绑定的脉络已移除，请重新选择目标");
-  const rawDir = target?.dir || loomPlugin?.settings?.loomDir || DEFAULT_LOOM_DIR;
-  return {
-    enabled: Boolean(loomPlugin?.enabled),
-    loomId: target?.id ?? null,
-    loomName: target?.name ?? "默认脉络",
-    dir: resolveLoomDir(rawDir),
-  };
 }
 
 export async function closeLiveSession(rt: MainRuntime, sessionId: string): Promise<void> {

@@ -1,0 +1,191 @@
+import { z } from "zod";
+import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
+import { authorityMap, authorizedRevision, check, editSchema, hash, selectionSchema, type StoredRevision, unique } from "./Contracts.js";
+import { CoreDatabase, FORMAT } from "./Database.js";
+import type { Journal } from "./Journal.js";
+import { readableRevision } from "./RevisionAccess.js";
+
+const id = z.string().min(1).max(256);
+const line = z.string().max(2000);
+const body = editSchema.shape.body;
+const ids = z.array(id).max(5000);
+const domain = z.enum(["work", "personal"]);
+const revision = z.strictObject({
+  id, revision: z.number().int().positive(), title: line, body,
+  author: z.enum(["model", "human", "decision"]), createdAt: z.iso.datetime(), note: line,
+  sections: z.array(z.strictObject({ id, text: body, human: z.boolean(), refs: ids })),
+  sources: ids,
+  authorities: z.array(z.string().regex(/^[a-f0-9]{32}$/)).max(5000),
+  decision: z.strictObject({ proposal: id, text: line, basis: ids, request: id, owner: line }).optional(),
+  editedPreview: z.strictObject({ id, title: line, target: line, body, before: body.optional() }).optional(),
+});
+// Restores can unlock after a newer local edit. Its revision number is already visible to
+// callers and idempotency records, so imported versions are appended, never renumbered in place.
+type LedgerRevision = StoredRevision & { fromSnapshot?: true };
+export function logicalHistory(rows: LedgerRevision[]) {
+  return [...rows.filter(v => v.fromSnapshot), ...rows.filter(v => !v.fromSnapshot)];
+}
+
+export function checkStoredRevision({ fromSnapshot, ...v }: LedgerRevision) {
+  check(body.safeParse(v.body).success, "合并后的正文超过长度上限，已保留上一版本，请精简正文后重试");
+  check(revision.safeParse(v).success, "版本无法完整备份，已保留上一版本");
+}
+
+const date = z.string().max(80).refine(value => Number.isFinite(Date.parse(value))).nullable();
+export const personalSchema = z.strictObject({
+  id: id.regex(/^manual:[a-f0-9-]{36}$/), title: z.string().trim().min(1).max(500), notes: body, dueAt: date, domain,
+  status: z.enum(["pending", "done", "deleted", "dismissed"]),
+  snooze: date, createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(),
+});
+export type Personal = z.infer<typeof personalSchema>;
+const entry = z.strictObject({
+  id, domain, period: line, group: line, topic: line,
+  history: z.array(revision).min(1),
+  references: z.array(z.strictObject({ id, origin: id, source: id, version: id, start: z.number().int().nonnegative(),
+    end: z.number().int().positive(), locator: line })),
+  links: z.array(z.strictObject({ left: id, right: id, relation: line, why: line })),
+  edits: z.array(z.strictObject({ id, title: line, body, target: line })),
+});
+const payload = z.strictObject({
+  format: z.literal(FORMAT), entries: z.array(entry), personal: z.array(personalSchema),
+  profile: selectionSchema.pick({ name: true, role: true, rules: true }),
+  // Counts only. Do not export source identifiers, matter names or bodies from withheld data.
+  withheld: z.strictObject({
+    sealed: z.number().int().nonnegative(), restricted: z.number().int().nonnegative(),
+  }).optional(),
+});
+export type SnapshotBody = z.infer<typeof payload>;
+export interface CoreBackup {
+  data: SnapshotBody;
+  digest: string;
+}
+export interface SnapshotPort {
+  snapshot(): Promise<CoreBackup>;
+  restore(data: CoreBackup): Promise<string>;
+}
+
+export function parseSnapshot(raw: unknown): CoreBackup {
+  const value = z.strictObject({ data: payload, digest: z.string() }).parse(raw);
+  check(value.digest === hash(value.data), "脉络快照校验失败");
+  check(unique(value.data.entries.map(x => x.id)).length === value.data.entries.length, "事项重复");
+  check(unique(value.data.personal.map(x => x.id)).length === value.data.personal.length, "待办重复");
+  for (const e of value.data.entries) {
+    check(e.references.length > 0, "事项缺少来源定位");
+    const refs = new Set(e.references.map(r => r.id));
+    const latest = e.history.at(-1)!;
+    check(e.references.every(r => r.start < r.end && r.end <= 256000 && r.locator && latest.sources.includes(r.source))
+      && refs.size === e.references.length, "快照包含无效引用或来源");
+    check(unique(e.edits.map(v => v.id)).length === e.edits.length, "快照中的手改预览重复");
+    for (const edit of e.edits) {
+      const prior = e.history.findLast(v => v.editedPreview?.id === edit.id && v.editedPreview.target === edit.target);
+      check(prior?.editedPreview?.body === edit.body, "快照预览与手改记录不一致");
+    }
+    check(e.links.every(l => refs.has(l.left) && refs.has(l.right) && l.left !== l.right), "快照缺少关系端点");
+    e.history.forEach((v, i) => {
+      check(v.id === e.id && v.revision === i + 1 && v.sections.map(p => p.text).join("\n\n") === v.body,
+        "快照的事项版本缺失或正文不一致");
+      check(v.sources.length && unique(v.sources).length === v.sources.length && v.authorities.length === v.sources.length, "快照的授权标签缺失或重复");
+      check(unique(v.sections.map(s => s.id)).length === v.sections.length, "快照的段落标识重复");
+      check((v.author === "decision") === !!v.decision, "快照决定缺失或作者不符");
+      if (v.decision) check(v.decision.basis.length > 0 && v.decision.owner.trim(), "快照决定依据无效");
+      if (v.editedPreview) check(v.author === "human", "快照编辑记录无效");
+    });
+  }
+  return value;
+}
+
+/** All reads are from one transaction. No origin text, sessions, caches, queue, lease, or permissions. */
+export function makeSnapshot(db: CoreDatabase): CoreBackup {
+  const raw = db.tx(() => {
+    const { name, role, rules } = db.auth.selection;
+    const allowed = authorityMap(db.auth.bindings);
+    const readable = readableRevision(db);
+    const personal = db.items<Personal>("SELECT data FROM personal ORDER BY id").filter(item => item.status !== "deleted");
+    const totalRevisions = Number(db.sql.prepare("SELECT count(*) AS n FROM revisions").get()!.n);
+    const sealed = sealedItems(db).length;
+    const entries = db.items<CoreDocument>("SELECT data FROM matters WHERE state!='restricted' ORDER BY id").map(d => ({
+      id: d.id, domain: d.domain, period: d.period, group: d.group, topic: d.topic,
+      history: logicalHistory(db.items<LedgerRevision>("SELECT data FROM revisions WHERE matter=? ORDER BY revision", d.id))
+        .filter(readable).map(({ fromSnapshot, ...v },i) => ({ ...v, revision: i + 1 })),
+      references: d.evidence.map(({ id, origin, source, version, start, end, locator }) =>
+        ({ id, origin, source, version, start, end, locator })),
+      links: d.links,
+      edits: d.proposals.filter(p => p.edited).map(({ id, title, body, target }) => ({ id, title, body, target })),
+    }));
+    // Never launder restricted history through a new, visible head or an unverified earlier restore.
+    check(entries.every(e => e.history.length && e.references.every(r => allowed.has(r.source))), "脉络备份存在未经授权的来源");
+    const restricted = totalRevisions - entries.reduce((n, e) => n + e.history.length, 0);
+    return { format: FORMAT, entries, personal, profile: { name, role, rules },
+      ...(sealed || restricted ? { withheld: { sealed, restricted } } : {}) };
+  });
+  const data = payload.parse(raw);
+  return parseSnapshot({ data, digest: hash(data) });
+}
+
+export function restoreSnapshot(db: CoreDatabase, backup: CoreBackup): string {
+  const { data } = parseSnapshot(backup);
+  return db.tx(() => {
+    const used = db.sql.prepare("SELECT 1 FROM matters UNION ALL SELECT 1 FROM personal UNION ALL SELECT 1 FROM meta WHERE id='sealed' LIMIT 1").get();
+    if (used || db.auth.revision) return "保留本机已有的脉络和授权，未覆盖本机数据";
+    for (const item of data.personal) {
+      if (item.status !== "deleted") db.run("INSERT INTO personal VALUES(?,?)", item.id, JSON.stringify(item));
+    }
+    // Source scopes are *not* restored. The host must grant them again and refresh the same evidence.
+    if (data.entries.length) db.set("sealed", { format: FORMAT, entries: data.entries, profile: data.profile, personal: [] });
+    const auth = db.auth;
+    db.set("auth", { ...auth, selection: { ...auth.selection, ...data.profile }, revision: 1 });
+    return data.entries.length ? "已恢复版本记录。请重新选择原来源并更新，核实依据后解锁相应事项" : "";
+  });
+}
+
+export function sealedItems(db: CoreDatabase) {
+  return db.get<SnapshotBody>("SELECT value AS data FROM meta WHERE id='sealed'")?.entries ?? [];
+}
+
+type References = SnapshotBody["entries"][number]["references"];
+function matchingEntry(db: CoreDatabase, id: string, references: References) {
+  const sources = authorityMap(db.auth.bindings);
+  const match = sealedItems(db).find(e => e.id === id);
+  if (!match || !match.history.every(v => authorizedRevision(v, sources))) return;
+  const verified = new Map(references.map(ref => [ref.id, ref]));
+  if (verified.size !== references.length || !match.references.every(ref => {
+    const next = verified.get(ref.id);
+    return next && ref.source === next.source && next.origin === ref.origin && next.version === ref.version &&
+      next.locator === ref.locator && next.start === ref.start && next.end === ref.end;
+  })) return;
+  return match;
+}
+
+/** A candidate match is not a grant. Never return any sealed text from this check. */
+export function recoverable(db: CoreDatabase, id: string, references: References) {
+  return !!matchingEntry(db,id,references);
+}
+
+export function verifiedRecovery(journal: Journal, id: string, references: References) {
+  const match = matchingEntry(journal.db,id,references);
+  if (!match) return;
+  // Old revisions may still depend on a source outside the current references.
+  const confirmed = journal.verifiedSources();
+  if (match.history.every(v => v.sources.every(source => confirmed.has(source)))) return match;
+}
+
+/** Called within the first matching matter transaction after fresh authorization and S0. */
+export function recoverHistory(journal: Journal, doc: CoreDocument, local: StoredRevision[]): LedgerRevision[] {
+  const { db } = journal;
+  const sealed = db.get<SnapshotBody>("SELECT value AS data FROM meta WHERE id='sealed'");
+  const match = verifiedRecovery(journal,doc.id,doc.evidence);
+  if (!sealed || !match || match.domain !== doc.domain || match.period !== doc.period || match.group !== doc.group ||
+    match.topic !== doc.topic) return [];
+  for (const edit of match.edits) {
+    const prior = doc.proposals.find(p => p.id === edit.id && p.target === edit.target);
+    if (!prior) continue;
+    if (prior.edited) prior.state = "changed";
+    else if (!local.some(v => v.editedPreview?.id === edit.id && v.editedPreview.target === edit.target)) {
+      Object.assign(prior, { edited: true, body: edit.body, state: "changed" });
+    }
+  }
+  sealed.entries = sealed.entries.filter(e => e.id !== doc.id);
+  db.set("sealed", sealed);
+  const base = Number(db.sql.prepare("SELECT revision FROM matters WHERE id=?").get(doc.id)?.revision ?? 0);
+  return match.history.map(v => ({ ...v, revision: base + v.revision, fromSnapshot: true }));
+}

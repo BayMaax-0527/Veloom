@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { mergePromptAttachments } from "../components/ComposerHelpers.js";
+import { insertWelcomePrompt } from "../components/ChatWelcomeLaunchpadModel.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import type {
   CanvasDraftRecord,
@@ -20,20 +21,21 @@ import type { SettingsSection } from "../components/SettingsView.js";
 import {
   DEFAULT_ORG,
   FALLBACK_PROVIDER_LABELS,
+  addReference,
   buildInlineAiStatusMap,
   resolveProviderDisplayLabel,
   type AppNavTab,
   type InlineAiTaskState,
-  type QuickSourceItem,
 } from "./AppTypes.js";
 import { useAppNavigation } from "./UseAppNavigation.js";
 import { useAppPreferences } from "./UseAppPreferences.js";
 import { useChatActions } from "./UseChatActions.js";
-import { useChatSessionMemory } from "./UseChatSessionMemory.js";
+import { useChatSessionMemory, useChatText } from "./UseChatSessionMemory.js";
 import { useChatScroll } from "./UseChatScroll.js";
 import { useChatStreamEvents } from "./UseChatStreamEvents.js";
 import { useExtensionsState } from "./UseExtensionsState.js";
 import { useLoomState } from "./UseLoomState.js";
+import { useMatterDrafts } from "./UseMatterDrafts.js";
 import { useWorkspaceBootstrap } from "./UseWorkspaceBootstrap.js";
 import { loadPersistedWorkspace, patchPersistedWorkspace } from "./WorkspaceSessionStorage.js";
 
@@ -96,11 +98,8 @@ export function useAppState() {
     setDraftModeId(prefs.preferences.defaultModesByProvider?.[draftProviderId] ?? null);
   }, [draftProviderId, prefs.preferences.defaultModesByProvider]);
 
-  const [input, setInput] = useState("");
-  const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
-  const [quickInput, setQuickInput] = useState("");
-  const [quickAttachments, setQuickAttachments] = useState<PromptAttachment[]>([]);
-  const [quickSources, setQuickSources] = useState<QuickSourceItem[]>([]);
+  const { input, edit: setInput, restore: restoreText } = useChatText(activeProjectId, activeSessionId);
+  const { input: quickInput, edit: setQuickInput, restore: restoreQuickText } = useChatText(activeProjectId, activeSessionId, true);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickShowTranscript, setQuickShowTranscript] = useState(false);
   const [quickPinned, setQuickPinned] = useState(false);
@@ -126,11 +125,6 @@ export function useAppState() {
     if (activeProjectId) patchPersistedWorkspace({ lastProjectId: activeProjectId });
   }, [activeProjectId]);
 
-  useEffect(() => {
-    if (activeProjectId && activeSessionId) {
-      patchPersistedWorkspace({ projectSession: { projectId: activeProjectId, sessionId: activeSessionId } });
-    }
-  }, [activeProjectId, activeSessionId]);
   const [requestedFilePath, setRequestedFilePath] = useState<string | null>(null);
   const [requestedFileLine, setRequestedFileLine] = useState<number | null>(null);
   const [requestedWebUrl, setRequestedWebUrl] = useState<string | null>(null);
@@ -141,10 +135,6 @@ export function useAppState() {
   const pendingJumpScheduleTaskIdRef = useRef<string | null>(null);
   const activeSessionRef = useRef<string | null>(null);
   activeSessionRef.current = activeSessionId;
-  const messagesRef = useRef(messages);
-  messagesRef.current = messages;
-  const quickAttachmentsRef = useRef(quickAttachments);
-  quickAttachmentsRef.current = quickAttachments;
   const searchQueryRef = useRef(searchQuery);
   searchQueryRef.current = searchQuery;
 
@@ -169,11 +159,18 @@ export function useAppState() {
     if (!activeSessionId) lastActiveSessionRef.current = null;
     return null;
   }, [sessions, activeSessionId]);
+  useEffect(() => {
+    if (activeProjectId && activeSessionId && activeSession?.projectId === activeProjectId) {
+      patchPersistedWorkspace({ projectSession: { projectId: activeProjectId, sessionId: activeSessionId } });
+    }
+  }, [activeProjectId, activeSessionId, activeSession?.projectId]);
   const currentProviderId: ProviderId = activeSession?.providerId ?? draftProviderId;
   const currentModelId: string | null = activeSession ? activeSession.modelId : draftModelId;
   const currentThoughtLevel: string | null = activeSession ? activeSession.thoughtLevel : draftThoughtLevel;
   const currentModeId: string | null = activeSession ? (activeSession.modeId ?? null) : draftModeId;
   const currentProviderConfig = providerConfigs[currentProviderId] ?? null;
+  // Match EnginePicker even when the session follows its provider's default.
+  const visibleModelId = currentModelId ?? currentProviderConfig?.currentModelId ?? null;
 
   const flashSessionToast = useCallback((msg: string) => {
     pushFloatingToast(msg);
@@ -194,7 +191,7 @@ export function useAppState() {
   const handleSelectChatWithPrompt = useCallback((promptText: string) => {
     setInput(promptText);
     navigateRef.current("chat");
-  }, []);
+  }, [setInput]);
 
   const loom = useLoomState({
     activeProjectId,
@@ -204,6 +201,13 @@ export function useAppState() {
     onSelectChatWithPrompt: handleSelectChatWithPrompt,
     setSessionToast,
   });
+
+  const { access, attachments, setAttachments, suggestion, dismiss, quickAttachments, setQuickAttachments, quickSources, setQuickSources } =
+    useMatterDrafts(activeProjectId, activeSessionId, loom.loom2Snapshot);
+  // The editable suggestion belongs to the live selection, never to the persisted text draft.
+  const matterSuggestion = input ? undefined : suggestion;
+  const quickAttachmentsRef = useRef(quickAttachments);
+  quickAttachmentsRef.current = quickAttachments;
 
   const stream = useChatStreamEvents({
     activeProjectId,
@@ -325,6 +329,16 @@ export function useAppState() {
   recordVisitRef.current = nav.recordVisit;
   navigateRef.current = nav.setNavTab;
 
+  const editInput = useCallback<typeof setInput>(change => {
+    if (activeSessionRef.current !== activeSessionId || nav.displayedProjectId.current !== activeProjectId) return;
+    if (suggestion) dismiss();
+    setInput(prev => typeof change === "function" ? change(prev || matterSuggestion || "") : change);
+  }, [activeSessionId, activeProjectId, nav.displayedProjectId, matterSuggestion, suggestion, dismiss, setInput]);
+  const insertChatPrompt = useCallback((prompt: string, note?: PromptAttachment) => {
+    if (note) setAttachments(prev => addReference(prev, note), input ? undefined : prompt);
+    else editInput(insertWelcomePrompt(input, prompt));
+  }, [input, editInput, setAttachments]);
+
   const scroll = useChatScroll({
     navTab,
     activeSessionId,
@@ -378,7 +392,28 @@ export function useAppState() {
     !currentProviderId.startsWith("api:") &&
     activeAvailableCommands.some((cmd) => cmd.name.trim().replace(/^\/+/, "").toLowerCase() === "compact");
 
+  const chatMemory = useChatSessionMemory({
+    visibleModelId,
+    activeProjectId,
+    activeSessionId,
+    activeSession,
+    sessions,
+    access,
+    input,
+    matterSuggestion,
+    attachments,
+    setInput,
+    setAttachments,
+  });
+
   const actions = useChatActions({
+    refreshMatterAccess: loom.refreshLoom2State,
+    visibleModelId,
+    access,
+    activeSession,
+    restoreText,
+    restoreQuickText,
+    retainUnsent: chatMemory.retainUnsent,
     navTab,
     preferences: prefs.preferences,
     providers,
@@ -397,7 +432,6 @@ export function useAppState() {
     searchQuery,
     setSearchQuery,
     pendingJumpSessionIdRef,
-    messagesRef,
     setMessages,
     currentProviderId,
     currentModelId,
@@ -418,6 +452,7 @@ export function useAppState() {
     hasNativeCompactCommand,
     isStreaming,
     input,
+    matterSuggestion,
     setInput,
     attachments,
     setAttachments,
@@ -444,7 +479,7 @@ export function useAppState() {
     setShowRightPane,
     setRequestedFilePath,
     setNavTab: nav.setNavTab,
-    saveTodoBeforeLeaving: nav.saveTodoBeforeLeaving,
+    saveBeforeProjectChange: nav.saveBeforeProjectChange,
     recordVisit: nav.recordVisit,
     openSpaceFile: nav.openSpaceFileInProject,
     handleSelectLoomFile: loom.handleSelectLoomFile,
@@ -530,15 +565,6 @@ export function useAppState() {
     [inlineAiStatusByFile]
   );
 
-  const chatMemory = useChatSessionMemory({
-    activeProjectId,
-    activeSessionId,
-    input,
-    attachments,
-    setInput,
-    setAttachments,
-  });
-
   const handleDropFilesToQuick = useCallback(
     async (files: FileList | File[], extraPaths: string[] = []) => {
       const arr = Array.from(files ?? []);
@@ -561,7 +587,7 @@ export function useAppState() {
         });
       }
     },
-    [activeProjectPath]
+    [activeProjectPath, setQuickAttachments]
   );
 
   const activeEngineLabel = useMemo(() => {
@@ -678,8 +704,9 @@ export function useAppState() {
     pendingElicitationCount,
     handleElicitationDecision,
     activeUsage,
-    input,
-    setInput,
+    input: input || matterSuggestion || "",
+    setInput: editInput,
+    insertChatPrompt,
     attachments,
     setAttachments,
     quickInput,

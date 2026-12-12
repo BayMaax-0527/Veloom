@@ -7,7 +7,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { LoomKernel, runCoalaFastCycle, type LoomPhaseRunner } from "../packages/context-loom/src/Index.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
-import { recoverLoomAtStartup } from "../apps/desktop/src/LoomStartup.js";
+import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
+import { isolatedRoot } from "./fixtures/CoreSamples.js";
 
 const eventAt = "2026-12-03T10:00:00Z";
 const reasoningView = { origin: "巡检", goal: "验收", considerations: "记录结果", appliedRules: [], risks: [], simulationCheck: "已核对" };
@@ -74,62 +75,36 @@ for (const failurePhase of ["distill", "reason"]) {
   });
 }
 
-test("stdio MCP writes in a fast cycle appear in the reason prompt and report", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "veloom-stdio-cycle-"));
-  const options = { dataRoot: root, projectId: "worker" };
-  const kernel = new LoomKernel(options);
-  t.after(() => { kernel.close(); rmSync(root, { recursive: true, force: true }); });
-  kernel.setSelfAnchor({ ownerName: "主人", ownerPrincipal: "owner" });
-  let evidence = "";
-  let docId = "";
-  let inferenceId = "";
-  let actionId = "";
-  const runner: LoomPhaseRunner = async (req) => {
-    const client = new Client({ name: "loom-cycle-regression", version: "1" });
-    const bundled = resolve("dist/workspace-mcp/server.js");
-    try {
-      await client.connect(new StdioClientTransport({
-        command: process.execPath,
-        args: existsSync(bundled) ? [bundled] : ["--import", "tsx", resolve("packages/workspace-mcp/src/Server.ts")],
-        env: {
-          VELOOM_PROJECT_ID: options.projectId, VELOOM_LOOM_DATA_ROOT: root, VELOOM_PROJECT_ROOT: root,
-          VELOOM_LOOM_PHASE: req.phase, VELOOM_LOOM_CYCLE_ID: req.cycleRunId, VELOOM_LOOM_ISOLATION_KEY: req.forcedIsolationKey ?? "",
-        },
-      }));
-      const call = async (name: string, args: Record<string, unknown>) => {
-        const result = await client.callTool({ name, arguments: args });
-        const output = (result.content as Array<{ text: string }>)[0]!.text;
-        assert.notEqual(result.isError, true, output);
-        return JSON.parse(output);
-      };
-      if (req.phase === "distill") {
-        evidence = evidenceIdIn(req.workingMemoryPrompt);
-        const saved = await call("loom_upsert_doc", docArgs("工作区进程写入", evidence));
-        docId = saved.doc.index.docId;
-        const inference = await call("loom_upsert_inference", {
-          kind: "conclusion", title: "提交时间", summary: "本周验收", eventAt, confidence: 0.9,
-          evidenceVersionIds: [evidence], anchorRefs: [{ docId, anchorId: saved.doc.semantics.sectionAnchors[0].anchorId }],
-        });
-        inferenceId = inference.inference.id;
-      } else {
-        assert.match(req.workingMemoryPrompt, /touchedDocs=1/);
-        assert.ok(req.workingMemoryPrompt.includes(docId) && req.workingMemoryPrompt.includes(inferenceId));
-        const action = await call("loom_submit_action", { ...actionArgs(evidence), compiledInferenceIds: [inferenceId] });
-        actionId = action.actionId;
-      }
-      return { summaryText: "", toolCallsExecuted: 0 };
-    } finally {
-      await client.close();
+test("stdio MCP cannot acquire the matter store, even when handed old phase and write variables", async t => {
+  const root = isolatedRoot(t);
+  const client = new Client({ name: "loom-cycle-regression", version: "1" });
+  const bundled = resolve("dist/workspace-mcp/server.js");
+  try {
+    await client.connect(new StdioClientTransport({
+      command: process.execPath,
+      args: existsSync(bundled) ? [bundled] : ["--import", "tsx", resolve("packages/workspace-mcp/src/Server.ts")],
+      env: {
+        VELOOM_PROJECT_ID: "global", VELOOM_LOOM_DATA_ROOT: root, VELOOM_PROJECT_ROOT: root,
+        VELOOM_LOOM_PHASE: "distill", VELOOM_LOOM_WRITES: "1", VELOOM_LOOM_DIR: root,
+      },
+    }));
+    const capabilities = client.getServerCapabilities();
+    assert.ok(capabilities);
+    if (capabilities.tools) assert.deepEqual((await client.listTools()).tools.filter(t => /^(veloom_)?loom_/.test(t.name)), []);
+    else await assert.rejects(client.listTools(), { code: -32601 });
+    for (const name of ["loom_record_evidence", "loom_upsert_doc", "loom_submit_action", "veloom_loom_upsert_note"]) {
+      const result = await client.callTool({ name, arguments: {} }).catch(e => {
+        assert.equal(e.code, -32601);
+        return { isError: true };
+      });
+      assert.equal(result.isError, true);
     }
-  };
-  const report = await runCoalaFastCycle({ kernel, runner, triggerSource: "post_chat", projectRoot: root, chatSessions: [session("stdio")] });
-  assert.deepEqual(report.touchedDocIds, [docId]);
-  assert.deepEqual(report.touchedInferenceIds, [inferenceId]);
-  assert.deepEqual(report.submittedActionIds, [actionId]);
-  assert.ok(kernel.getAction(actionId) && kernel.readDoc(docId) && kernel.getInference(inferenceId));
+    assert.ok(!existsSync(join(root, "looms")));
+    assert.ok(!existsSync(join(root, "loom-core")));
+  } finally { await client.close(); }
 });
 
-test("only primary desktop startup moves interrupted issues into receipt reconciliation", (t) => {
+test("new storage never resumes an old dispatch, isolated legacy recovery still protects duplicate issuance", (t) => {
   const root = mkdtempSync(join(tmpdir(), "veloom-issued-"));
   const db = new VeloomDatabase(join(root, "app.sqlite"));
   const project = db.upsertProject("派发", root);
@@ -147,9 +122,11 @@ test("only primary desktop startup moves interrupted issues into receipt reconci
   assert.throws(() => reader.issueDispatchAttempt(issue));
   reader.close();
   kernel.close();
-  recoverLoomAtStartup(root, db);
-  recoverLoomAtStartup(root, db);
+  new CoreDatabase(root).close();
+  new CoreDatabase(root).close();
   kernel = new LoomKernel(opts);
+  assert.equal(kernel.getAction(draft.actionId)?.status, "issued");
+  kernel.recoverInterruptedDispatches();
   assert.equal(kernel.getAction(draft.actionId)?.status, "unknown");
   assert.equal(kernel.getActiveUnknownAttempt(draft.actionId)?.attemptId, attempt.attemptId);
   assert.throws(() => kernel.issueDispatchAttempt(issue));

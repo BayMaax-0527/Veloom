@@ -7,12 +7,7 @@ import {
   runApiTurn,
 } from "../../../packages/acp-gateway/src/Index.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
-import {
-  buildGatedLoomChatRecall,
-  LoomKernel,
-  type GatedLoomRecallResult,
-} from "../../../packages/context-loom/src/Index.js";
-import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
+import { matterAttachmentHandle, type MatterTurnTarget } from "../../../packages/shared/src/MatterAttachment.js";
 import {
   applyStreamEventToBlocks,
   extractLegacySummaryFromBlocks,
@@ -27,16 +22,12 @@ import type {
 } from "../../../packages/shared/src/Types.js";
 import { buildApiChatHistory, restoreChatImageAttachments } from "./ChatImageHistory.js";
 import { createChatMentionResolver } from "./ChatMentionReferences.js";
+import { bindMatterDestination, prepareChatMatters, type MatterDestination } from "./ChatMatterReferences.js";
 import type { MessageInput } from "./Database.js";
 import { ensureLiveSession, requestDirectPermission } from "./MainAcpSession.js";
 import {
-  abortLinkedPlanTurn,
-  beginLinkedPlanTurn,
   buildConversationHandoff,
   buildPromptBlocks,
-  completeLinkedPlanTurn,
-  diffProducedArtifacts,
-  snapshotProjectFiles,
 } from "./MainPromptBuilder.js";
 import {
   assertInsideProject,
@@ -64,53 +55,13 @@ export interface RetryTurn {
   fromIndex: number;
 }
 
-function resolveGatedChatLoomRecall(
-  dataDir: string,
-  enabled: boolean,
-  queryText: string,
-  recentUserTurns: string[] = []
-): GatedLoomRecallResult | null {
-  if (!enabled || !queryText.trim()) return null;
-  let kernel: LoomKernel | null = null;
-  try {
-    kernel = new LoomKernel({ dataRoot: dataDir, projectId: GLOBAL_LOOM_ID });
-    return buildGatedLoomChatRecall(kernel, queryText, { recentUserTurns });
-  } catch {
-    return null;
-  } finally {
-    kernel?.close();
-  }
-}
-
-function buildLoomRecallStreamEvent(
-  sessionId: string,
-  recall: GatedLoomRecallResult
-): StreamEvent {
-  return {
-    type: "loom_recall",
-    sessionId,
-    hits: recall.hits.map((h) => ({
-      docId: h.docId,
-      title: h.title,
-      role: h.role,
-      confidential: h.confidential || undefined,
-    })),
-    linkedClues: recall.linkedClues.map((c) => ({
-      docId: c.docId,
-      title: c.title,
-      viaDocTitle: c.viaDocTitle,
-      linkLabel: c.linkLabel,
-      confidential: c.confidential || undefined,
-    })),
-  };
-}
-
 export async function executeChatTurn(
   rt: MainRuntime,
   sessionId: string,
   text: string,
   attachments?: PromptAttachment[],
-  retry?: RetryTurn
+  retry?: RetryTurn,
+  expected?: MatterTurnTarget
 ): Promise<{ ok: boolean; error?: string }> {
   if (rt.activeTurns.has(sessionId)) return { ok: false, error: "当前对话正在生成" };
   const controller = new AbortController();
@@ -119,10 +70,15 @@ export async function executeChatTurn(
   let forceCloseLiveSession = false;
   let shouldAutoCompact = false;
   try {
-    await rt.sessionConfigUpdates.get(sessionId)?.catch(() => undefined);
+    const supplied = retry ? rt.db.getMessageAttachmentsForPrompt(retry.messages[retry.fromIndex])
+      : Array.isArray(attachments) ? attachments : [];
+    const handles = supplied.map(matterAttachmentHandle);
+    const destination = handles.some(item => item.kind === "loom_note")
+      ? await bindMatterDestination(rt, sessionId, Boolean(retry), expected) : undefined;
+    if (!destination) await rt.sessionConfigUpdates.get(sessionId)?.catch(() => undefined);
     if (retry) await closeLiveSession(rt, sessionId);
     controller.signal.throwIfAborted();
-    const result = await executeReservedChatTurn(rt, sessionId, text, attachments, controller.signal, retry);
+    const result = await executeReservedChatTurn(rt, sessionId, text, handles, controller.signal, retry, destination);
     succeeded = result.ok;
     forceCloseLiveSession = Boolean(result.forceCloseLiveSession);
     shouldAutoCompact = Boolean(result.shouldAutoCompact);
@@ -153,25 +109,19 @@ async function executeReservedChatTurn(
   rt: MainRuntime,
   sessionId: string,
   text: string,
-  attachments: PromptAttachment[] | undefined,
+  handles: PromptAttachment[],
   signal: AbortSignal,
-  retry?: RetryTurn
+  retry?: RetryTurn,
+  destination?: MatterDestination
 ): Promise<{ ok: boolean; error?: string; forceCloseLiveSession?: boolean; shouldAutoCompact?: boolean }> {
   const trimmed = text.trim();
-  const supplied = retry
-    ? rt.db.getMessageAttachmentsForPrompt(retry.messages[retry.fromIndex])
-    : Array.isArray(attachments) ? attachments : [];
-  if (!trimmed && !supplied.length) {
+  if (!trimmed && !handles.length) {
     return { ok: false, error: "消息不能为空" };
   }
-  const sess = rt.db.getSession(sessionId);
+  const sess = destination?.session() ?? rt.db.getSession(sessionId);
   if (!sess) return { ok: false, error: "会话不存在" };
   const project = rt.db.getProject(sess.projectId);
   if (!project) return { ok: false, error: "关联项目不存在" };
-
-  if (!retry && sess.title === "新对话") {
-    rt.autoTitleEligibleSessions.add(sessionId);
-  }
 
   const imageAccess = {
     projectRoot: project.path,
@@ -179,7 +129,12 @@ async function executeReservedChatTurn(
     assertInsideProject: (path: string, root: string) => assertInsideProject(rt, path, root),
   };
   const resolveMentions = createChatMentionResolver(rt.db, sess.providerId, project.path);
-  const safeAttachments = await resolveMentions(await restoreChatImageAttachments(supplied, imageAccess), Boolean(retry));
+  const safeAttachments = await resolveMentions(await restoreChatImageAttachments(handles, imageAccess), Boolean(retry));
+  const matters = await prepareChatMatters(rt, safeAttachments, destination);
+  if (matters) signal.throwIfAborted();
+  if (!retry && sess.title === "新对话") {
+    rt.autoTitleEligibleSessions.add(sessionId);
+  }
   const fallbackTitle =
     trimmed ||
     safeAttachments
@@ -221,18 +176,12 @@ async function executeReservedChatTurn(
   const profileId = isApiProviderId(sess.providerId) ? extractApiProfileId(sess.providerId) : null;
   const profile = profileId === null
     ? null
-    : (await rt.configStore.listApiProfiles()).find((item) => item.id === profileId && item.enabled);
+    : destination?.profile ?? (await rt.configStore.listApiProfiles()).find((item) => item.id === profileId && item.enabled);
   if (profileId !== null && !profile) {
     const err = `未找到已启用的 API 模型配置「${profileId}」，请到设置 → 模型与引擎中检查。`;
     sendEvent(rt, { type: "turn_error", sessionId, error: err });
     return { ok: false, error: err };
   }
-
-  const activeLinkedPlanId =
-    sess.linkedActionId && beginLinkedPlanTurn(rt, project.id, sess.linkedActionId, sessionId)
-      ? sess.linkedActionId
-      : null;
-  const planBeforeFiles = activeLinkedPlanId ? await snapshotProjectFiles(project.path) : null;
 
   if (profile) {
     let blocks: TimelineBlock[] = [];
@@ -252,8 +201,6 @@ async function executeReservedChatTurn(
       sendEvent(rt, { type: "turn_stage", sessionId, stage: "connecting", label: `正在连接 ${profile.name} 与扩展工具…` });
       const skillContext = await loadSkillContext(rt.configStore, project.path, trimmed, { allowCommands: true });
       const turnWrittenFiles: string[] = [];
-      const sessionLoomRef = Boolean(sess.loomReferenceEnabled);
-      // M7-2: Zero forced Loom prompt pre-injection; expose phase='chat_read' tools ONLY when per-session「脉络引用」is ON
       const permissionPolicy = await rt.configStore.getPermissionPolicy();
       const toolset = await buildApiWorkspaceToolset({
         mcpFetch: electronFetch,
@@ -261,7 +208,6 @@ async function executeReservedChatTurn(
         projectRoot: project.path,
         projectName: project.name,
         canvasFile: projectCanvasFile(rt.canvasRuntimeDir, project.path),
-        loomKernel: sessionLoomRef ? { dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID, phase: "chat_read" } : undefined,
         draftsDir: rt.draftsDir,
         permissionPolicy,
         runtimeEnv: rt.cachedPreferences.runtimeEnv,
@@ -297,20 +243,13 @@ async function executeReservedChatTurn(
       if (customInstructions) {
         systemParts.push(`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`);
       }
-      const recentUserTurns = prior.filter((m) => m.role === "user").slice(-2).map((m) => m.content);
-      const gatedLoomRecall = resolveGatedChatLoomRecall(rt.dataDir, sessionLoomRef, trimmed, recentUserTurns);
-      if (gatedLoomRecall) {
-        systemParts.push(gatedLoomRecall.promptBlock);
-        const recallEv = buildLoomRecallStreamEvent(sessionId, gatedLoomRecall);
-        blocks = applyStreamEventToBlocks(blocks, recallEv);
-        sendEvent(rt, recallEv);
-      }
       if (skillContext.prompt) systemParts.push(skillContext.prompt);
 
       const history = await buildApiChatHistory(prior, (msg) => rt.db.getMessageAttachmentsForPrompt(msg), imageAccess, resolveMentions);
       const promptBlocks = await buildPromptBlocks(rt, {
         text: trimmed,
         attachments: safeAttachments,
+        matters,
         projectRoot: project.path,
         projectId: project.id,
       });
@@ -366,7 +305,7 @@ async function executeReservedChatTurn(
           executeTool: toolset.executeTool,
           maxToolRounds: rt.cachedPreferences.agent?.maxToolRounds ?? 12,
           signal,
-          fetchImpl: electronFetch,
+          fetchImpl: matters ? matters.guard(electronFetch) : electronFetch,
           callbacks: turnCallbacks,
         });
 
@@ -474,7 +413,7 @@ async function executeReservedChatTurn(
           blocks: persistedBlocks,
           providerId: sess.providerId,
         });
-        if (activeLinkedPlanId) abortLinkedPlanTurn(rt, project.id, activeLinkedPlanId, "已手动停止生成");
+
         sendEvent(rt, { type: "turn_completed", sessionId, stopReason: "cancelled", message: savedCancelled });
         return { ok: true };
       }
@@ -545,28 +484,6 @@ async function executeReservedChatTurn(
           }
         );
       }
-      if (activeLinkedPlanId && planBeforeFiles) {
-        const producedArtifacts = await diffProducedArtifacts(project.path, planBeforeFiles, turnWrittenFiles);
-        completeLinkedPlanTurn(rt, project.id, activeLinkedPlanId, sessionId, saved.content, producedArtifacts);
-      }
-      if (sessionLoomRef) {
-        const allMsgs = rt.db.listMessages(sessionId);
-        rt.postChatDistiller.scheduleAfterTurn({
-          projectId: project.id,
-          projectRoot: project.path,
-          sessionId,
-          sessionTitle: sess.title || "未命名对话",
-          loomReferenceEnabled: true,
-          messages: allMsgs.map((m, idx) => ({
-            id: m.originMessageId ?? m.id,
-            role: m.role,
-            content: m.content,
-            createdAt: m.createdAt,
-            writtenWorkspaceFiles: idx === allMsgs.length - 1 ? turnWrittenFiles : undefined,
-          })),
-          writtenWorkspaceFiles: turnWrittenFiles,
-        });
-      }
       const shouldAutoCompact = Boolean(
         rt.cachedPreferences.agent?.autoCompactEnabled &&
           maxContextSize > 0 &&
@@ -618,12 +535,12 @@ async function executeReservedChatTurn(
           blocks: persistedBlocks,
           providerId: sess.providerId,
         });
-        if (activeLinkedPlanId) abortLinkedPlanTurn(rt, project.id, activeLinkedPlanId, "已手动停止生成");
+
         sendEvent(rt, { type: "turn_completed", sessionId, stopReason: "cancelled", message: saved });
         return { ok: true };
       }
       const message = error instanceof Error ? error.message : String(error);
-      if (activeLinkedPlanId) abortLinkedPlanTurn(rt, project.id, activeLinkedPlanId, message);
+
       sendEvent(rt, { type: "turn_error", sessionId, error: message });
       return { ok: false, error: message };
     } finally {
@@ -636,6 +553,7 @@ async function executeReservedChatTurn(
   let entry: LiveSessionEntry | null = null;
   try {
     entry = await ensureLiveSession(rt, sessionId, true, Boolean(retry), signal);
+    const verifyAcp = destination?.bindAcp(entry);
     signal.throwIfAborted();
     entry.inTurn = true;
     entry.currentBlocks = [];
@@ -648,7 +566,6 @@ async function executeReservedChatTurn(
 
     const commandName = /^\/([^\s/]+)/u.exec(trimmed)?.[1].toLowerCase();
     const nativeCommand = Boolean(commandName && entry.nativeCommands.has(commandName));
-    // M7-2: Zero forced Loom pre-injection on interactive ACP chat; Loom is invoked on demand via phase='chat_read' MCP tools
     entry.loomInjected = true;
 
     let handoff: string | null = null;
@@ -668,25 +585,19 @@ async function executeReservedChatTurn(
     if (customPrefix) {
       entry.customInstructionsInjected = true;
     }
-    const recentUserTurns = prior.filter((m) => m.role === "user").slice(-2).map((m) => m.content);
-    const gatedLoomRecall = !nativeCommand
-      ? resolveGatedChatLoomRecall(rt.dataDir, Boolean(sess.loomReferenceEnabled), trimmed, recentUserTurns)
-      : null;
-    if (gatedLoomRecall) {
-      const recallEv = buildLoomRecallStreamEvent(sessionId, gatedLoomRecall);
-      entry.currentBlocks = applyStreamEventToBlocks(entry.currentBlocks, recallEv);
-      sendEvent(rt, recallEv);
-    }
-    const injectedLead = [customPrefix, gatedLoomRecall?.promptBlock ?? "", skillContext?.prompt ?? ""].filter(Boolean).join("\n\n");
+    const injectedLead = [customPrefix, skillContext?.prompt ?? ""].filter(Boolean).join("\n\n");
     const contentBlocks = await buildPromptBlocks(rt, {
       text: trimmed,
       attachments: safeAttachments,
+      matters,
       projectRoot: project.path,
       projectId: project.id,
       loomInjection: injectedLead,
       handoff,
     });
 
+    if (matters) await matters.assertCurrent();
+    verifyAcp?.();
     signal.throwIfAborted();
     const result = await entry.client.prompt(contentBlocks, signal);
     await entry.mediaWorkQueue.catch(() => {});
@@ -706,7 +617,7 @@ async function executeReservedChatTurn(
         blocks,
         providerId: entry.providerId,
       });
-      if (activeLinkedPlanId) abortLinkedPlanTurn(rt, project.id, activeLinkedPlanId, "已手动停止生成");
+
       sendEvent(rt, { type: "turn_completed", sessionId, stopReason: "cancelled", message: savedCancelled });
       return { ok: true };
     }
@@ -741,29 +652,6 @@ async function executeReservedChatTurn(
       stopReason: result.stopReason,
       message: saved,
     });
-    if (activeLinkedPlanId && planBeforeFiles) {
-      const producedArtifacts = await diffProducedArtifacts(project.path, planBeforeFiles, [...entry.turnWrittenFiles]);
-      completeLinkedPlanTurn(rt, project.id, activeLinkedPlanId, sessionId, saved.content, producedArtifacts);
-    }
-    if (sess.loomReferenceEnabled) {
-      const allMsgs = rt.db.listMessages(sessionId);
-      const acpWrittenFiles = [...entry.turnWrittenFiles];
-      rt.postChatDistiller.scheduleAfterTurn({
-        projectId: project.id,
-        projectRoot: project.path,
-        sessionId,
-        sessionTitle: sess.title || "未命名对话",
-        loomReferenceEnabled: true,
-        messages: allMsgs.map((m, idx) => ({
-          id: m.originMessageId ?? m.id,
-          role: m.role,
-          content: m.content,
-          createdAt: m.createdAt,
-          writtenWorkspaceFiles: idx === allMsgs.length - 1 ? acpWrittenFiles : undefined,
-        })),
-        writtenWorkspaceFiles: acpWrittenFiles,
-      });
-    }
     if (
       rt.cachedPreferences.notifications.chatCompletedInBackground &&
       (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
@@ -790,12 +678,12 @@ async function executeReservedChatTurn(
         blocks,
         providerId: entry.providerId,
       });
-      if (activeLinkedPlanId) abortLinkedPlanTurn(rt, project.id, activeLinkedPlanId, "已手动停止生成");
+
       sendEvent(rt, { type: "turn_completed", sessionId, stopReason: "cancelled", message: saved });
       return { ok: true, forceCloseLiveSession: Boolean(entry.client.cancelTimedOut) };
     }
     const message = error instanceof Error ? error.message : String(error);
-    if (activeLinkedPlanId) abortLinkedPlanTurn(rt, project.id, activeLinkedPlanId, message);
+
     sendEvent(rt, { type: "turn_error", sessionId, error: message });
     return { ok: false, error: message };
   }

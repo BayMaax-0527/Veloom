@@ -238,7 +238,7 @@ export function SettingsGeneralSection({
               <div className="vl-setting-label">关闭主窗口时</div>
               <p>
                 {preferences.closeBehavior === "tray"
-                  ? "最小化到菜单栏常驻，保持定时任务与脉络同步持续运行"
+                  ? "最小化到菜单栏后，已配置的定时任务和正在进行的脉络更新可继续运行"
                   : "关闭窗口时直接退出 Veloom，后台任务将随之停止"}
               </p>
             </div>

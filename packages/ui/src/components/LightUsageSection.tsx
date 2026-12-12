@@ -223,7 +223,7 @@ export function LightUsageSection({
                 <AlertTriangle size={14} />
                 <span>
                   {budgetStatus.dailyExceeded ? "今日费用已达上限" : "近 30 天费用已达上限"}
-                  {budgetStatus.pauseBackgroundOnLimit ? "，已自动暂停后台脉络沉淀与定时任务。" : "。"}
+                  {budgetStatus.pauseBackgroundOnLimit ? "，已暂停脉络模型调用与定时任务。" : "。"}
                 </span>
               </div>
             )}
@@ -276,7 +276,7 @@ export function LightUsageSection({
             <div className="vl-settings-row">
               <div>
                 <div className="vl-setting-label">超额时自动暂停后台任务</div>
-                <p>触发日/月预算上限后，暂停自动脉络沉淀与 Cron 定时任务（手动发起的对话不受影响）。</p>
+                <p>达到每日或每月预算上限后，暂停脉络模型调用与定时任务。手动对话不受影响。</p>
               </div>
               <Switch.Root
                 className="switch-root"

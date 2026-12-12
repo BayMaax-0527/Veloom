@@ -2,10 +2,8 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
-import { LoomKernel } from "../../../packages/context-loom/src/Index.js";
 import {
   type ApiProviderProfile,
-  GLOBAL_LOOM_ID,
   type SpeechDownloadSource,
   type SpeechEngineMode,
   type SpeechInstallProgress,
@@ -146,6 +144,7 @@ interface ActiveSpeechSession {
 }
 
 export interface SpeechServiceHost {
+  glossary?: () => string[];
   appRoot: string;
   dataDir: string;
   fetchImpl: typeof fetch;
@@ -234,32 +233,6 @@ export class SpeechService {
     const res = await this.installer.uninstall();
     const status = await this.getStatus();
     return { ...res, status };
-  }
-
-  private extractLoomGlossaryTerms(): string[] {
-    try {
-      const kernel = new LoomKernel({ dataRoot: this.host.dataDir, projectId: GLOBAL_LOOM_ID });
-      try {
-        const terms: string[] = [];
-        const anchor = kernel.getSelfAnchor();
-        if (anchor?.ownerName) terms.push(anchor.ownerName);
-        if (anchor?.role) terms.push(anchor.role);
-        for (const alias of anchor?.ownerAliases ?? []) {
-          if (alias.trim()) terms.push(alias.trim());
-        }
-        const docs = kernel.listAllDocs().slice(0, 18);
-        for (const doc of docs) {
-          if (doc.title.trim()) terms.push(doc.title.trim());
-          const matches = doc.title.match(/[A-Za-z][A-Za-z0-9._-]{1,24}/g) ?? [];
-          terms.push(...matches);
-        }
-        return Array.from(new Set(terms.map((t) => t.trim()).filter((t) => t.length >= 2 && t.length <= 32))).slice(0, 28);
-      } finally {
-        kernel.close();
-      }
-    } catch {
-      return [];
-    }
   }
 
   private touchWorkerIdleTimer(): void {
@@ -493,7 +466,7 @@ export class SpeechService {
     const prefs = this.resolvePreferences();
     const engine = input?.engine ?? prefs.engine;
     const language = input?.language ?? prefs.language;
-    const glossaryTerms = prefs.injectLoomGlossary ? this.extractLoomGlossaryTerms() : [];
+    const glossaryTerms = prefs.injectLoomGlossary ? this.host.glossary?.() ?? [] : [];
 
     if (engine === "local_sensevoice") {
       if (!(await this.installer.isReady())) {

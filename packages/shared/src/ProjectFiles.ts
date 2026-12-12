@@ -6,6 +6,12 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 const MAX_EDITABLE_BYTES = 8 * 1024 * 1024;
 const noFollow = constants.O_NOFOLLOW ?? 0;
 
+export function sanitizeProjectDirName(projectId: string): string {
+  const cleaned = projectId.trim().replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
+  if (!cleaned) throw new Error("无效的 projectId，无法定位项目目录");
+  return cleaned;
+}
+
 export function isMissingFile(error: unknown): boolean {
   return (error as NodeJS.ErrnoException)?.code === "ENOENT";
 }

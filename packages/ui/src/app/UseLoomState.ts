@@ -9,7 +9,8 @@ import {
   type LoomRegistryState,
   type PluginManifest,
 } from "../../../shared/src/Types.js";
-import { confirmAction } from "../components/ConfirmDialog.js";
+import { progressText, toSnapshot } from "../components/CoreOverview.js";
+import { formatIpcError } from "./ErrorMessages.js";
 import type { LoomDocCategoryFilter } from "../components/LoomSidebarV2.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
 import type { MarkdownEditorMode } from "../components/MarkdownEditor.js";
@@ -52,6 +53,7 @@ export function useLoomState(params: UseLoomStateParams) {
   loom2ActionsRef.current = loom2Actions;
   const [todoNowMs, setTodoNowMs] = useState(Date.now);
   const latestLoomRequest = useRef(0);
+  const [loom2Error, setLoom2Error] = useState("");
   const [loom2Loading, setLoom2Loading] = useState(false);
   const [loom2RunningCycle, setLoom2RunningCycle] = useState(false);
   const loom2Feedback: { tone: "info" | "error"; text: string } | null = null;
@@ -82,7 +84,7 @@ export function useLoomState(params: UseLoomStateParams) {
     () => plugins.find((p) => p.id === "veloom.context-loom") ?? null,
     [plugins]
   );
-  const loomEnabled = Boolean(loomPlugin?.enabled);
+  const loomEnabled = loom2Snapshot?.options.enabled ?? Boolean(loomPlugin?.enabled);
   const activeLoomProfile = useMemo(
     () =>
       loomRegistry.looms.find((l) => l.id === loomRegistry.activeLoomId) ??
@@ -102,19 +104,21 @@ export function useLoomState(params: UseLoomStateParams) {
       }
       setLoom2Loading(true);
       try {
-        const [snap, actions] = await Promise.all([
-          window.veloom.loom2.getWorkspaceState(GLOBAL_LOOM_ID),
-          window.veloom.loom2.listActions(GLOBAL_LOOM_ID),
-        ]);
+        const snap = toSnapshot(await window.veloom.loom2.core.overview());
         if (latestLoomRequest.current !== request) return;
         setLoom2Snapshot(snap);
+        setLoom2Error("");
+        const actions = snap.actions;
         const nonDeleted = actions.filter((a) => a.status !== "deleted");
         setLoom2Actions(nonDeleted);
         setSelectedTodoActionId((prev) =>
           prev && nonDeleted.some((a) => a.actionId === prev) ? prev : null
         );
-      } catch {
-        // Keep previous snapshot silently on transient refresh failure
+      } catch (e) {
+        if (latestLoomRequest.current !== request) return;
+        setLoom2Error(formatIpcError(e, "读取脉络失败"));
+        setLoom2Snapshot(null);
+        setLoom2Actions([]);
       } finally {
         if (latestLoomRequest.current === request) setLoom2Loading(false);
       }
@@ -122,94 +126,38 @@ export function useLoomState(params: UseLoomStateParams) {
     []
   );
 
-  // Load global personal Loom once on mount (switching workspace folders does NOT reset Loom/Todo!)
+  // A directory or account may have disappeared while another app was active.
+  // Recheck the projection only. This never runs extraction or contacts the model.
   useEffect(() => {
-    void refreshLoom2State();
+    const refresh = () => { void refreshLoom2State(); };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, [refreshLoom2State]);
 
+  const lastTab = useRef(navTab);
   useEffect(() => {
-    if (navTab === "todo" || navTab === "loom") {
+    if (navTab !== lastTab.current && (navTab === "todo" || navTab === "loom" || navTab === "chat")) {
       void refreshLoom2State();
     }
+    lastTab.current = navTab;
   }, [navTab, refreshLoom2State]);
 
   const handleRunLoom2FastCycle = useCallback(async () => {
-    if (loom2RunningCycle) return;
+    if (loom2RunningCycle || !(await flushAllAutoSaves("loom"))) return;
     setLoom2RunningCycle(true);
-    setLoom2Feedback(null);
     try {
-      const report = (await window.veloom.loom2.runFastCycleNow(activeProjectId ?? GLOBAL_LOOM_ID)) as {
-        skippedZeroToken?: boolean;
-        stage0DeltaCount?: number;
-        touchedDocIds?: string[];
-        submittedActionIds?: string[];
-      } | null;
+      const report = await window.veloom.loom2.core.run();
+      if (report.status !== "completed" && (report.status !== "partial" || navTab !== "loom")) {
+        setLoom2Feedback({ tone: report.status === "failed" ? "error" : "info", text: progressText(report) });
+      }
+    } catch (e) {
+      setLoom2Feedback({ tone: "error", text: formatIpcError(e, "更新失败") });
+    } finally {
       await refreshLoom2State();
-      setLoom2RefreshSignal((n) => n + 1);
-      if (report?.skippedZeroToken) {
-        setLoom2Feedback({
-          tone: "info",
-          text: "已是最新：未检测到新的对话、已纳入工作区文件或外部变更，已跳过更新。",
-        });
-      } else {
-        const deltas = report?.stage0DeltaCount ?? 0;
-        const docs = report?.touchedDocIds?.length ?? 0;
-        const actions = report?.submittedActionIds?.length ?? 0;
-        setLoom2Feedback({
-          tone: "info",
-          text: `更新完成：处理 ${deltas} 条新内容，更新 ${docs} 篇文档，新增 ${actions} 条待办。`,
-        });
-      }
-    } catch (reason) {
-      const msg = reason instanceof Error ? reason.message : String(reason);
-      setLoom2Feedback({ tone: "error", text: `更新失败：${msg}` });
-    } finally {
       setLoom2RunningCycle(false);
     }
-  }, [activeProjectId, loom2RunningCycle, refreshLoom2State]);
-
-  const handleRunLoom2SlowGardener = useCallback(async () => {
-    if (loom2RunningCycle) return;
-    setLoom2RunningCycle(true);
-    setLoom2Feedback(null);
-    try {
-      const report = (await window.veloom.loom2.runSlowGardenerNow(activeProjectId ?? GLOBAL_LOOM_ID)) as {
-        llmConsolidationRan?: boolean;
-        deterministicReport?: {
-          dormantCooledDocIds?: string[];
-          mergedDocIds?: string[];
-          evictedDocIds?: string[];
-        };
-      } | null;
-      await refreshLoom2State(activeProjectId);
-      setLoom2RefreshSignal((n) => n + 1);
-      const det = report?.deterministicReport;
-      const cooled = det?.dormantCooledDocIds?.length ?? 0;
-      const merged = det?.mergedDocIds?.length ?? 0;
-      const evicted = det?.evictedDocIds?.length ?? 0;
-      if (cooled === 0 && merged === 0 && evicted === 0 && !report?.llmConsolidationRan) {
-        setLoom2Feedback({
-          tone: "info",
-          text: "整理完成：当前脉络状态良好，没有需要归并或归档的内容。",
-        });
-      } else {
-        const parts: string[] = [];
-        if (cooled > 0) parts.push(`归档休眠 ${cooled} 篇`);
-        if (merged > 0) parts.push(`合并 ${merged} 篇`);
-        if (evicted > 0) parts.push(`清理过期 ${evicted} 篇`);
-        if (report?.llmConsolidationRan) parts.push("已完成偏好归纳与语义刷新");
-        setLoom2Feedback({
-          tone: "info",
-          text: `整理归档完成：${parts.join("，")}。`,
-        });
-      }
-    } catch (reason) {
-      const msg = reason instanceof Error ? reason.message : String(reason);
-      setLoom2Feedback({ tone: "error", text: `整理归档失败：${msg}` });
-    } finally {
-      setLoom2RunningCycle(false);
-    }
-  }, [activeProjectId, loom2RunningCycle, refreshLoom2State]);
+  }, [loom2RunningCycle, navTab, refreshLoom2State, setLoom2Feedback]);
 
   const selectedTodoAction = useMemo(
     () => loom2Actions.find((a) => a.actionId === selectedTodoActionId) ?? null,
@@ -270,62 +218,7 @@ export function useLoomState(params: UseLoomStateParams) {
     return () => window.removeEventListener("veloom:todo-mutated", onTodoMutated);
   }, [activeProjectId, refreshLoom2State]);
 
-  const beginLoomSelection = useCallback((loomId: string, file: string, mode: MarkdownEditorMode) => {
-    const selection = { loomId, file };
-    if (loomSelection.current?.loomId !== loomId) setLoomOverview(null);
-    loomSelection.current = selection;
-    loomDirtyRef.current = false;
-    setLoomSelectedFile(file);
-    setLoomEditorMode(mode);
-    return selection;
-  }, []);
-
-  const openLoomFile = useCallback(
-    async (
-      loomId: string | undefined,
-      file: string,
-      mode: MarkdownEditorMode,
-      overview?: Promise<LoomOverview> | LoomOverview
-    ) => {
-      if (!loomId) return;
-      const selection = beginLoomSelection(loomId, file, mode);
-      try {
-        const [nextOverview] = await Promise.all([
-          overview ?? (file === LOOM_OVERVIEW_PATH ? window.veloom.loom.getOverview(loomId) : null),
-          file === LOOM_OVERVIEW_PATH ? null : window.veloom.loom.readFile(file, loomId),
-        ]);
-        if (loomSelection.current !== selection) return;
-        if (nextOverview) setLoomOverview(nextOverview);
-      } catch {
-        // Ignore stale or transient read errors
-      }
-    },
-    [beginLoomSelection]
-  );
-
-  const loadLoomData = useCallback(
-    async (loomId?: string, file = LOOM_OVERVIEW_PATH, mode: MarkdownEditorMode = "preview") => {
-      if (loomId) await openLoomFile(loomId, file, mode, window.veloom.loom.init(loomId));
-    },
-    [openLoomFile]
-  );
-
-  const refreshLoomOverview = useCallback(async () => {
-    const selection = loomSelection.current;
-    if (!selection) return;
-    const overview = await window.veloom.loom.getOverview(selection.loomId);
-    if (loomSelection.current === selection) setLoomOverview(overview);
-  }, []);
-
-  useEffect(() => {
-    if (!loomEnabled) {
-      loomSelection.current = null;
-      loomDirtyRef.current = false;
-      setLoomOverview(null);
-    } else if (loomRegistry.activeLoomId && loomRegistry.activeLoomId !== loomSelection.current?.loomId) {
-      void loadLoomData(loomRegistry.activeLoomId);
-    }
-  }, [loomEnabled, loomRegistry.activeLoomId, loadLoomData]);
+  const refreshLoomOverview = refreshLoom2State;
 
   const confirmDiscardLoomDirty = useCallback(async (): Promise<boolean> => {
     if (!(await flushAllAutoSaves("loom"))) return false;
@@ -333,84 +226,28 @@ export function useLoomState(params: UseLoomStateParams) {
     return true;
   }, []);
 
-  const handleSelectLoomFile = useCallback(
-    async (relPath: string, mode: MarkdownEditorMode = "preview") => {
-      if (loomSelection.current?.loomId !== activeLoomProfile?.id || !(await confirmDiscardLoomDirty())) return;
-      if (navTab === "loom" && relPath !== loomSelectedFile) recordVisitRef.current();
-      await openLoomFile(activeLoomProfile?.id, relPath, mode);
-    },
-    [activeLoomProfile?.id, confirmDiscardLoomDirty, loomSelectedFile, navTab, openLoomFile, recordVisitRef]
-  );
-
-  const handleSelectLoom = useCallback(
-    async (loomId: string, file = LOOM_OVERVIEW_PATH, remember = true) => {
-      if (!(await confirmDiscardLoomDirty())) return;
-      if (remember && navTab === "loom" && (loomId !== activeLoomProfile?.id || file !== loomSelectedFile)) {
-        recordVisitRef.current();
-      }
-      const request = ++loomProfileRequest.current;
-      const selection = beginLoomSelection(loomId, file, "preview");
-      try {
-        const res = await window.veloom.loom.selectActiveProfile(loomId);
-        if (request !== loomProfileRequest.current) return;
-        setLoomRegistry(res.registry);
-        if (loomSelection.current === selection) await openLoomFile(loomId, file, "preview", res.overview);
-      } catch {
-        // Ignore stale failure
-      }
-    },
-    [activeLoomProfile?.id, beginLoomSelection, confirmDiscardLoomDirty, loomSelectedFile, navTab, openLoomFile, recordVisitRef]
-  );
-
-  const handleRebuildLoomIndex = useCallback(async () => {
-    const selection = loomSelection.current;
-    if (!selection) return false;
-    if (selection.file === "INDEX.md") {
-      if (!(await flushAllAutoSaves("loom"))) return false;
-      loomDirtyRef.current = false;
-    }
-    const overview = await window.veloom.loom.rebuildIndex(selection.loomId);
-    if (loomSelection.current !== selection) return false;
-    if (selection.file === "INDEX.md") await openLoomFile(selection.loomId, selection.file, loomEditorMode, overview);
-    else setLoomOverview(overview);
-    return true;
-  }, [loomEditorMode, openLoomFile]);
-
-  const handlePickLoomDir = useCallback(async () => {
-    if (!(await flushAllAutoSaves("loom"))) return false;
-    loomDirtyRef.current = false;
-    const request = ++loomProfileRequest.current;
-    const loomId = activeLoomProfile?.id;
-    const res = await window.veloom.loom.pickDir(loomId);
-    if (!res.ok || request !== loomProfileRequest.current) return false;
-    if (res.registry) setLoomRegistry(res.registry);
-    if (loomEnabled) await openLoomFile(loomId, "SUMMARY.md", "preview", res.overview);
-    return true;
-  }, [activeLoomProfile?.id, loomEnabled, openLoomFile]);
+  // Restored navigation entries can open the current overview but cannot resurrect a legacy profile.
+  const openLoomFile = useCallback(async (_id?: string, _path?: string, _mode?: MarkdownEditorMode) => {
+    if (!(await confirmDiscardLoomDirty())) return;
+    setLoomSelectedDocId(null);
+    setLoomSubView("graph");
+  }, [confirmDiscardLoomDirty]);
+  const handleSelectLoomFile = useCallback(async (_path: string, _mode?: MarkdownEditorMode) => openLoomFile(), [openLoomFile]);
+  const handleSelectLoom = useCallback(async (_id: string, _file?: string, _remember?: boolean) => openLoomFile(), [openLoomFile]);
 
   const handleDistillContentToLoom = useCallback(
-    (snippet: string, sourceLabel: string) => {
-      const loomLabel = activeLoomProfile?.name ?? "当前脉络";
-      const promptText = [
-        `请将以下来自「${sourceLabel}」的关键结论、决策或可复用经验，归并沉淀到脉络「${loomLabel}」中：`,
-        "1. 先调用 veloom_loom_read_summary 与 veloom_loom_search 检查是否已有相关 L1 专题，避免重复建篇；",
-        "2. 用 veloom_loom_upsert_note 增量更新或新建对应 L1 专题（标注日期与来源）；",
-        "3. 如有影响长期工作口径的要点，再同步精简更新 L3 总纲（veloom_loom_update_summary）。",
-        "",
-        "---",
-        snippet.slice(0, 6000),
-      ].join("\n");
-      onSelectChatWithPrompt(promptText);
-    },
-    [activeLoomProfile?.name, onSelectChatWithPrompt]
-  );
-
-  const handleDistillFileToLoom = useCallback(
-    (entry: FileEntry) => {
-      setSessionToast(`正在扫描并整理「${entry.name}」进脉络（原文件保留在项目空间，不复制搬运）…`);
-      void handleRunLoom2FastCycle();
-    },
-    [handleRunLoom2FastCycle, setSessionToast]
+    async (snippet: string, sourceLabel: string) => {
+      try {
+        const domainScope = activeProjectId && loom2Snapshot?.options.selection.personalProjectIds?.includes(activeProjectId)
+          ? "personal" : "work";
+        const saved = await window.veloom.quickInbox.submit({
+          projectId: activeProjectId ?? undefined, domainScope, text: sourceLabel + "\n" + snippet,
+        });
+        if (!saved.ok) throw new Error(saved.error || "未能收集");
+        setSessionToast(loom2Snapshot?.options.selection.captures ?
+          "已存入快速收集，下次手动更新时归纳" : "已存入快速收集，尚未授权脉络读取");
+      } catch (error) { setSessionToast(formatIpcError(error, "收集失败")); }
+    }, [activeProjectId, loom2Snapshot, setSessionToast]
   );
 
   const handleCreateTodoFromMessage = useCallback(
@@ -449,6 +286,7 @@ export function useLoomState(params: UseLoomStateParams) {
     loom2Snapshot,
     loom2Actions,
     loom2Loading,
+    loom2Error,
     loom2RunningCycle,
     loom2Feedback,
     setLoom2Feedback,
@@ -488,16 +326,12 @@ export function useLoomState(params: UseLoomStateParams) {
     setLoomHighlightedAnchorId,
     refreshLoom2State,
     handleRunLoom2FastCycle,
-    handleRunLoom2SlowGardener,
     openLoomFile,
     refreshLoomOverview,
     confirmDiscardLoomDirty,
     handleSelectLoomFile,
     handleSelectLoom,
-    handleRebuildLoomIndex,
-    handlePickLoomDir,
     handleDistillContentToLoom,
-    handleDistillFileToLoom,
     handleCreateTodoFromMessage,
   };
 }

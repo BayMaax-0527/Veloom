@@ -3,7 +3,6 @@ import { BrowserWindow, nativeTheme, screen } from "electron";
 import type { QuickInboxWindowContext } from "../../../packages/shared/src/Types.js";
 import { attachWindowResilience } from "./CrashGuard.js";
 import type { MainRuntime } from "./MainRuntime.js";
-import { resolveActiveInboxEngine } from "./QuickInboxDistiller.js";
 
 const SHADOW_PAD_X = 28;
 const SHADOW_PAD_Y = 56; // 18px top + 38px bottom transparent shadow bleed
@@ -32,13 +31,12 @@ export async function buildQuickInboxWindowContext(
     projects[0]?.id ??
     null;
   const activeWorkspace = projects.find((p) => p.id === activeProjectId) ?? null;
-  const engine = await resolveActiveInboxEngine(rt, activeProjectId).catch(() => null);
   return {
     projects,
     activeProjectId,
     activeWorkspaceName: activeWorkspace?.name ?? null,
     activeWorkspacePath: activeWorkspace?.path ?? null,
-    activeEngineLabel: engine?.label ?? null,
+    activeEngineLabel: rt.cachedPreferences.loomBackgroundProviderId ? rt.cachedPreferences.loomBackgroundModelId ?? null : rt.cachedPreferences.defaultModelId ?? null,
     theme: resolveEffectiveTheme(rt),
   };
 }

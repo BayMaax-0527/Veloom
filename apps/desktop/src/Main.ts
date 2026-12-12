@@ -1,21 +1,19 @@
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, dialog, nativeTheme } from "electron";
+import { app, dialog, nativeTheme, shell } from "electron";
 import { ConfigStore } from "../../../packages/config-store/src/Store.js";
 import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
 import { pruneExpiredCliScreenshots } from "./CliToolMediaStore.js";
 import { installMainProcessCrashGuards } from "./CrashGuard.js";
+import { DesktopLoom } from "./DesktopLoom.js";
 import { VeloomDatabase } from "./Database.js";
-import { startLoomAutoCadenceLoop } from "./LoomAutoCadence.js";
-import { recoverLoomAtStartup } from "./LoomStartup.js";
 import { registerCliAgentIpc } from "./MainIpcCliAgents.js";
 import { registerCoreIpc } from "./MainIpcCore.js";
 import { registerLoomSchedulesIpc } from "./MainIpcLoomSchedules.js";
 import { registerPluginsIpc } from "./MainIpcPlugins.js";
 import { registerWorkspaceIpc } from "./MainIpcWorkspace.js";
 import { registerSettingsSystemIpc, startSettingsMaintenanceLoop } from "./SettingsSystemIpc.js";
-import { createPostChatDistiller } from "./MainPromptBuilder.js";
 import {
   applyPreferencesSideEffects,
   clearTurnPermissions,
@@ -47,7 +45,6 @@ import {
   syncQuickCaptureWindowTheme,
   toggleQuickCaptureWindow,
 } from "./QuickCaptureWindow.js";
-import { QuickInboxDistiller } from "./QuickInboxDistiller.js";
 import { TaskScheduler } from "./Scheduler.js";
 import { createSpeechService, registerSpeechIpc } from "./SpeechIpc.js";
 
@@ -58,8 +55,6 @@ const appRoot = resolve(currentDir, "../..");
 const rt = createMainRuntime(appRoot);
 let stopBackgroundLoops: (() => void) | undefined;
 installMainProcessCrashGuards(rt);
-rt.postChatDistiller = createPostChatDistiller(rt);
-rt.quickInboxDistiller = new QuickInboxDistiller(rt);
 rt.speechService = createSpeechService(rt);
 
 function registerIpcHandlers(): void {
@@ -85,7 +80,7 @@ else {
 async function start() {
   await mkdir(rt.dataDir, { recursive: true });
   rt.db = new VeloomDatabase(rt.dbPath);
-  recoverLoomAtStartup(rt.dataDir, rt.db);
+  rt.loomCore = new DesktopLoom(rt);
   rt.configStore = new ConfigStore(
     join(rt.dataDir, "config"),
     rt.bundledPluginsDir,
@@ -93,7 +88,7 @@ async function start() {
     (grant) => refreshRemoteMcpGrant(grant, electronFetch)
   );
   rt.cachedPreferences = await rt.configStore.getAppPreferences();
-  await rt.quickInboxDistiller.resume();
+  await rt.loomCore.start().catch(error => console.error("脉络已暂停", error));
   setQuickCaptureShortcutHandler(() => {
     toggleQuickCaptureWindow(rt);
   });
@@ -139,7 +134,6 @@ async function start() {
   syncSystemIconsForCurrentAppearance(rt);
   rt.scheduler.start();
   const stopMaintenance = startSettingsMaintenanceLoop(rt);
-  const stopLoomCadence = startLoomAutoCadenceLoop(rt);
   const stopStartupProviderScan =
     process.env.VELOOM_SMOKE_TEST === "1" ? () => {} : scheduleStartupProviderLaunchScan(rt);
   if (process.env.VELOOM_SMOKE_TEST !== "1") {
@@ -151,12 +145,13 @@ async function start() {
   stopBackgroundLoops = () => {
     stopStartupProviderScan();
     stopMaintenance();
-    stopLoomCadence();
   };
 
   if (process.env.VELOOM_SMOKE_TEST === "1") {
     rt.mainWindow?.webContents.once("did-finish-load", () => {
       console.log("VELOOM_SMOKE_READY");
+      if (!app.isPackaged && process.env.VELOOM_INTERACTIVE_SMOKE === "1" &&
+          process.argv.some(arg => arg.startsWith("--user-data-dir="))) return;
       setTimeout(() => {
         rt.isQuitting = true;
         app.quit();
@@ -263,25 +258,16 @@ async function shutDown(): Promise<void> {
       rt.pendingElicitations.delete(reqId);
       pending.resolve({ action: "cancel" });
     }
-    const flushLoomBeforeQuit = settle(
-      Promise.all([
-        rt.postChatDistiller.flushAll().catch((error) => console.error("退出前沉淀脉络失败", error)),
-        rt.quickInboxDistiller.flushAll().catch((error) => console.error("退出前沉淀收集箱失败", error)),
-      ]),
-      "退出前沉淀脉络"
-    ).finally(() => {
-      rt.postChatDistiller.dispose();
-      rt.quickInboxDistiller.dispose();
-    });
+    const closeMatterStore = settle(rt.loomCore.close(), "关闭脉络数据库");
     const stopScheduler = rt.scheduler ? settle(rt.scheduler.stop(), "停止定时任务调度器") : Promise.resolve();
     const closeSessions = settle(closeAllLiveSessions(rt), "关闭活跃引擎会话");
     const disposeAuth = settle(rt.cliAgentAuth.disposeAll(), "清理 CLI 认证子进程");
-    await Promise.all([flushLoomBeforeQuit, stopScheduler, closeSessions, disposeAuth]);
+    await Promise.all([closeMatterStore, stopScheduler, closeSessions, disposeAuth]);
   } catch (error) {
     console.error("关闭 Veloom 时发生错误", error);
   }
   await settle(rt.canvasUpdates, "等待画布更新完成", 2000);
-  await rm(rt.canvasRuntimeDir, { force: true, recursive: true }).catch(() => {});
+  await shell.trashItem(rt.canvasRuntimeDir).catch(() => {});
   try {
     rt.db?.close();
   } catch (error) {

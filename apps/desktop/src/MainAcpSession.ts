@@ -214,14 +214,12 @@ export async function ensureLiveSession(
   const mcpHeaderKey = nativeMcpHeaderKey(configuredServers);
   const currentLaunchFingerprint = await computeRuntimeProviderFingerprint(rt, sess.providerId);
   if (revision !== rt.liveSessionRevision) throw new Error("插件或会话配置已变更，请重新连接");
-  const wantLoomRef = Boolean(sess.loomReferenceEnabled);
   const existing = rt.liveSessions.get(sessionId);
   const baseMatch = Boolean(
     existing &&
       existing.providerId === sess.providerId &&
       existing.client.isConnected &&
-      existing.mcpHeaderKey === mcpHeaderKey &&
-      existing.loomReferenceEnabled === wantLoomRef
+      existing.mcpHeaderKey === mcpHeaderKey
   );
   if (baseMatch && existing!.launchFingerprint === currentLaunchFingerprint) {
     return existing!;
@@ -261,7 +259,6 @@ export async function ensureLiveSession(
     mcpHeaderKey,
     launchFingerprint: preparedLaunch.fingerprint || currentLaunchFingerprint,
     effectiveLaunchSignature: preparedLaunch.effectiveSignature,
-    loomReferenceEnabled: wantLoomRef,
     providerId: sess.providerId,
     providerLabel: provider.label,
     projectPath: project.path,
@@ -734,14 +731,11 @@ export async function ensureLiveSession(
       }, signal);
     });
     entry.closeOfficeApproval = approval.close;
-    // M7-2: Interactive chat exposes phase='chat_read' ONLY when per-session「脉络引用」is enabled!
     const mcpServers = await buildMcpServersForSession(
       rt,
       project,
       undefined,
-      undefined,
       configuredServers,
-      wantLoomRef ? { phase: "chat_read" } : undefined,
       approval.endpoint,
       {
         officialToolKeys: preparedLaunch.officialToolKeys,

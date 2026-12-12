@@ -524,7 +524,6 @@ export function PluginsWorkbenchDetail({
             busyKeys={busyKeys}
             latestViewRef={latestViewRef}
             onRunAuthProbe={() => void onRunAuthProbe(entry)}
-            onOpenLoom={onOpenLoom}
             invalidateAuth={invalidateAuth}
             recheckWithSavedConfig={recheckWithSavedConfig}
             runAction={runAction}

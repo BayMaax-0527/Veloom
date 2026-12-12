@@ -136,7 +136,7 @@ test("L1 SenseCollector aggregates chat session windows, hashes workspace files,
   assert.deepEqual(stored[0]!.allowedReadTools, ["gmail_search_messages"]);
 });
 
-test("L3 PhaseActionRouter enforces identical phase-scoped tool subsets across Direct API and stdio workspace-mcp", async (t) => {
+test("all forged legacy phases expose zero Loom tools through direct API and stdio workspace MCP", async (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "veloom-phase-reg-")));
   const dataRoot = join(root, "data");
   const projectRoot = join(root, "workspace");
@@ -166,89 +166,50 @@ test("L3 PhaseActionRouter enforces identical phase-scoped tool subsets across D
   });
   seedKernel.close();
 
-  // 1. Direct API: chat_read exposes ONLY the 7 read-only loom_* primitives (zero write tools!)
-  const apiChat = await buildApiWorkspaceToolset({
-    projectRoot,
-    projectName: "PhaseTest",
-    draftsDir,
-    loomKernel: { dataRoot, projectId: "proj-phase", phase: "chat_read" },
-    authorize: async () => true,
-    listMcpServers: async () => [],
-    onDraft: async () => {},
-    onWrite: () => {},
-  });
-  t.after(() => apiChat.dispose());
-  const apiChatLoomTools = apiChat.tools.map((tool) => tool.name).filter((n) => n.startsWith("loom_")).sort();
-  assert.deepEqual(apiChatLoomTools, [
-    "loom_get_user_context",
-    "loom_list_clusters",
-    "loom_list_doc_links",
-    "loom_read_doc",
-    "loom_read_evidence",
-    "loom_search_docs",
-    "loom_traverse_inferences",
-  ]);
-  const readRes = await apiChat.executeTool("loom_search_docs", { query: "测试主线" });
-  assert.notEqual(readRes.isError, true);
-  assert.match(readRes.outputText, /测试主线/);
-  // Calling write tool in chat_read is denied
-  const writeDenied = await apiChat.executeTool("loom_upsert_doc", { title: "非法写入" });
-  assert.equal(writeDenied.isError, true);
-
-  // 2. Direct API: distill allows upsert_doc, forbids submit_action
-  const apiDistill = await buildApiWorkspaceToolset({
-    projectRoot,
-    projectName: "PhaseTest",
-    draftsDir,
-    loomKernel: { dataRoot, projectId: "proj-phase", phase: "distill", forcedIsolationKey: "iso-plan" },
-    listMcpServers: async () => [],
-    onDraft: async () => {},
-    onWrite: () => {},
-  });
-  t.after(() => apiDistill.dispose());
-  const distillNames = apiDistill.tools.map((tool) => tool.name).filter((n) => n.startsWith("loom_"));
-  assert.ok(distillNames.includes("loom_upsert_doc"));
-  assert.ok(distillNames.includes("loom_link_docs"));
-  assert.ok(distillNames.includes("loom_unlink_docs"));
-  assert.ok(distillNames.includes("loom_record_evidence"));
-  assert.ok(!distillNames.includes("loom_submit_action"));
-
-  // 3. Direct API: reason allows submit_action, forbids upsert_doc
-  const apiReason = await buildApiWorkspaceToolset({
-    projectRoot,
-    projectName: "PhaseTest",
-    draftsDir,
-    loomKernel: { dataRoot, projectId: "proj-phase", phase: "reason", cycleRunId: "run-1" },
-    listMcpServers: async () => [],
-    onDraft: async () => {},
-    onWrite: () => {},
-  });
-  t.after(() => apiReason.dispose());
-  const reasonNames = apiReason.tools.map((tool) => tool.name).filter((n) => n.startsWith("loom_"));
-  assert.ok(reasonNames.includes("loom_submit_action"));
-  assert.ok(reasonNames.includes("loom_list_doc_links"));
-  assert.ok(!reasonNames.includes("loom_upsert_doc"));
-  assert.ok(!reasonNames.includes("loom_link_docs"));
-  assert.ok(!reasonNames.includes("loom_unlink_docs"));
-
-  // 4. Real stdio workspace-mcp server: chat_read exposes the EXACT SAME 6 read-only tools!
-  const client = new Client({ name: "phase-mcp-test", version: "1" });
-  await client.connect(
-    new StdioClientTransport({
-      command: process.execPath,
-      args: ["--import", "tsx", "packages/workspace-mcp/src/server.ts"],
-      env: {
-        VELOOM_LOOM_DATA_ROOT: dataRoot,
-        VELOOM_PROJECT_ID: "proj-phase",
-        VELOOM_LOOM_PHASE: "chat_read",
-      },
-    })
-  );
-  t.after(() => client.close());
-  const listed = await client.listTools();
-  const mcpLoomNames = listed.tools.map((tool) => tool.name).filter((n) => n.startsWith("loom_")).sort();
-  assert.deepEqual(mcpLoomNames, apiChatLoomTools);
-  const mcpCall = await client.callTool({ name: "loom_search_docs", arguments: { query: "测试主线" } });
-  assert.notEqual(mcpCall.isError, true);
-  assert.match((mcpCall.content as Array<{ text: string }>)[0]!.text, /测试主线/);
+  const denied = [
+    "loom_get_user_context","loom_list_clusters","loom_list_doc_links","loom_read_doc","loom_read_evidence",
+    "loom_search_docs","loom_traverse_inferences","loom_upsert_doc","loom_link_docs","loom_unlink_docs",
+    "loom_record_evidence","loom_submit_action","veloom_loom_read_note","veloom_loom_update_summary",
+  ];
+  for (const phase of ["chat_read","distill","reason","consolidate"]) {
+    const forged = { loomDir: dataRoot, loomKernel: { dataRoot, projectId: "proj-phase", phase,
+      allowExplicitChatWrites: true, forcedIsolationKey: "iso-plan", cycleRunId: "run-1" } };
+    const api = await buildApiWorkspaceToolset({
+      projectRoot, projectName: "PhaseTest", draftsDir, ...forged, authorize: async () => true,
+      listMcpServers: async () => [], onDraft: async () => assert.fail("draft"), onWrite: () => assert.fail("write"),
+    });
+    const client = new Client({ name: "phase-mcp-test", version: "1" });
+    try {
+      const names = api.tools.map(x => x.name).filter(n => /^(veloom_)?loom_/.test(n));
+      assert.deepEqual(names, []);
+      await client.connect(new StdioClientTransport({
+        command: process.execPath, args: ["--import", "tsx", "packages/workspace-mcp/src/Server.ts"],
+        env: { VELOOM_PROJECT_ROOT: projectRoot, VELOOM_CANVAS_STATE_FILE: join(root,"active.json"),
+          VELOOM_LOOM_DATA_ROOT: dataRoot, VELOOM_PROJECT_ID: "proj-phase",
+          VELOOM_LOOM_PHASE: phase, VELOOM_LOOM_WRITES: "1", VELOOM_LOOM_DIR: dataRoot },
+      }));
+      const list = await client.listTools();
+      assert.ok(list.tools.some(x => x.name === "veloom_get_canvas_selection"));
+      assert.deepEqual(list.tools.map(x => x.name).filter(n => /^(veloom_)?loom_/.test(n)), names);
+      for (const name of denied) {
+        const args = { query: "测试主线", title: "非法写入", content: "bad" };
+        const direct = await api.executeTool(name,args);
+        assert.equal(direct.isError, true);
+        assert.ok(!direct.outputText.includes("正常推进"));
+        const result = await client.callTool({ name, arguments: args });
+        assert.equal(result.isError, true);
+        assert.ok(!JSON.stringify(result).includes("正常推进"));
+      }
+    } finally {
+      await api.dispose();
+      await client.close();
+    }
+  }
+  const verify = new LoomKernel({ dataRoot, projectId: "proj-phase" });
+  try {
+    assert.equal(verify.countDocs(), 1);
+    assert.equal(verify.listActions().length, 0);
+    assert.deepEqual(readdirSync(projectRoot), []);
+    assert.deepEqual(readdirSync(draftsDir), []);
+  } finally { verify.close(); }
 });

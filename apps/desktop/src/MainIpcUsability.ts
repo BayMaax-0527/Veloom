@@ -1,7 +1,6 @@
 import { realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { dialog, ipcMain, shell } from "electron";
-import { LoomKernel } from "../../../packages/context-loom/src/Index.js";
 import { createUniqueProjectFile } from "../../../packages/shared/src/ProjectFiles.js";
 import { GLOBAL_LOOM_ID, type QuickInboxSubmitInput } from "../../../packages/shared/src/Types.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
@@ -30,19 +29,6 @@ function safeDocTitle(raw: string, fallback = "对话记录"): string {
       .trim()
       .slice(0, 48) || fallback
   );
-}
-
-function getOwnerPrincipal(dataDir: string, projectId: string): string | null {
-  try {
-    const kernel = new LoomKernel({ dataRoot: dataDir, projectId });
-    try {
-      return kernel.getSelfAnchor()?.ownerPrincipal ?? null;
-    } finally {
-      kernel.close();
-    }
-  } catch {
-    return null;
-  }
 }
 
 export function registerUsabilityIpc(rt: MainRuntime): void {
@@ -89,7 +75,7 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
   );
 
   // -------------------------------------------------------------------------
-  // Independent Floating Quick Inbox (Local Storage + Silent Loom Distiller)
+  // Independent Floating Quick Inbox (originals only)
   // -------------------------------------------------------------------------
   ipcMain.handle("veloom:quickInbox:openWindow", (_e, projectId?: string | null) => {
     showQuickCaptureWindow(rt, projectId);
@@ -139,17 +125,15 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
       rt.db.listProjects()[0] ??
       null;
     try {
-      const ownerPrincipal = getOwnerPrincipal(rt.dataDir, GLOBAL_LOOM_ID);
       const { result } = await saveQuickInboxCapture({
         dataDir: rt.dataDir,
         projectId: GLOBAL_LOOM_ID,
         projectRoot: workspace?.path ?? null,
         workspaceId: workspace?.id ?? null,
         input,
-        ownerPrincipal,
+        ownerPrincipal: null,
       });
-      rt.quickInboxDistiller.enqueue(GLOBAL_LOOM_ID);
-      notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "quick_inbox_saved");
+      rt.loomCore.captureSaved();
       return result;
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };

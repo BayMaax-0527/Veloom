@@ -2,18 +2,17 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { extractSupportedWorkspaceFileText, sha256Hex } from "../../../packages/context-loom/src/Index.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import type {
-  LoomEvidenceRecord, LoomSenseDeltaItem, QuickInboxDayDetail, QuickInboxDaySummary,
+  LoomEvidenceRecord, QuickInboxDayDetail, QuickInboxDaySummary,
   QuickInboxFileInput, QuickInboxImageInput, QuickInboxRecordedFile, QuickInboxSubmitInput, QuickInboxSubmitResult,
 } from "../../../packages/shared/src/Types.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import { readDirectory, readOptional, resolveUnder, type FileChange } from "./BackupFiles.js";
 import { inferImageMimeType, MAX_CHAT_IMAGE_BYTES } from "./ChatAttachments.js";
 import {
-  commitInboxFiles, dayEntries, inboxAsset, inboxDate, inboxScope, managedAsset, mapDayAssets,
-  plannedFile, portableInboxPath, readPending, uniqueProjectName, withInboxLock,
+  commitInboxFiles, dayEntries, escapeCaptureHeadings, fileSnapshotLabel, inboxAsset, inboxDate, inboxScope, managedAsset, mapDayAssets,
+  matchesInboxAsset, plannedFile, portableInboxPath, uniqueProjectName, withInboxLock,
 } from "./QuickInboxStorage.js";
 
 const MAX_INBOX_IMAGES = 6;
@@ -64,8 +63,7 @@ async function prepareFile(input: QuickInboxFileInput, root: string | null, work
     sizeBytes: bytes?.length ?? info.size, sha256: digest,
     ...(inside || copied ? { workspaceId: workspaceId ?? undefined, workspaceRoot: root!, projectRelativePath: inside ? rel.split(sep).join("/") : undefined } : {}),
   };
-  const text = mime ? null : await extractSupportedWorkspaceFileText(path).catch(() => null);
-  return { record, text, copy: copied ? bytes : null, image: mime && bytes?.length && bytes.length <= MAX_CHAT_IMAGE_BYTES ? bytes : null };
+  return { record, copy: copied ? bytes : null, image: mime && bytes?.length && bytes.length <= MAX_CHAT_IMAGE_BYTES ? bytes : null };
 }
 
 function fileDescription(file: QuickInboxRecordedFile): string {
@@ -84,7 +82,9 @@ function fileDescription(file: QuickInboxRecordedFile): string {
 export async function saveQuickInboxCapture(params: {
   dataDir: string; projectId: string; projectRoot?: string | null; workspaceId?: string | null;
   input: QuickInboxSubmitInput; ownerPrincipal?: string | null; now?: Date;
-}): Promise<{ result: QuickInboxSubmitResult; delta: LoomSenseDeltaItem }> {
+}): Promise<{ result: QuickInboxSubmitResult; receipt: {
+  entryId: string; date: string; domainScope: "work" | "personal"; rawFilePath: string; imagePaths: string[];
+} }> {
   const { input, projectRoot } = params;
   const data = resolve(params.dataDir);
   const scope = inboxScope(params.projectId);
@@ -96,7 +96,12 @@ export async function saveQuickInboxCapture(params: {
   if (images.length > MAX_INBOX_IMAGES || fileInputs.length > MAX_INBOX_FILES) throw new Error("每次最多收集 6 张截图和 8 个文件");
   const now = params.now ?? new Date();
   const date = localDateStamp(now);
-  const hm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  // Store the offset with the original wall time so a replay in another timezone keeps the same instant.
+  const offset = -now.getTimezoneOffset();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const hm = pad(now.getHours()) + ":" + pad(now.getMinutes());
+  const zone = (offset < 0 ? "-" : "+") + pad(Math.floor(Math.abs(offset) / 60)) + ":" + pad(Math.abs(offset) % 60);
+  const at = date + "T" + hm + now.toISOString().slice(16, -1) + zone;
   const entryId = `cap_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
   const raw = prefix + dayName(date);
   const domainScope = input.domainScope === "personal" ? "personal" : "work";
@@ -115,23 +120,27 @@ export async function saveQuickInboxCapture(params: {
     const assets = new Map(screenshots.map((image) => [image.rel, image.bytes]));
     const imagePaths = screenshots.map((image) => prefix + image.rel);
     const reserved = new Set<string>();
+    const fileLines: string[] = [];
     for (const file of files) {
       if (file.copy && root) {
         const rel = uniqueProjectName(root, file.record.name, reserved);
         file.record.projectRelativePath = rel;
         changes.push(plannedFile(root, rel, file.copy, true));
       }
+      let line = fileDescription(file.record);
       if (file.image) {
         const rel = managedAsset(date, file.image, extname(file.record.name));
         assets.set(rel, file.image);
         imagePaths.push(prefix + rel);
+        line += fileSnapshotLabel(rel);
       }
+      fileLines.push(line);
     }
     for (const [rel, bytes] of assets) changes.push(plannedFile(data, prefix + rel, bytes));
     const records = files.map((file) => file.record);
-    const fileLines = files.map((file) => fileDescription(file.record) + (file.image ? " · 已留存本次整理所用的图片快照" : ""));
-    const markdown = [`### ${hm} · ${label} <!-- ${entryId} -->`, ""];
-    if (text) markdown.push(text, "");
+    const markdown = [`### ${hm} · ${label} <!-- ${entryId} --> <!-- at=${at} -->`, ""];
+    // A pasted Markdown heading must not split a capture or change its work/personal boundary.
+    if (text) markdown.push(escapeCaptureHeadings(text), "");
     for (const image of screenshots) {
       const name = image.name.replace(/([\\[\]])/g, "\\$1").replace(/[\r\n]/g, " ");
       markdown.push(`![${name}](${image.rel})`, "");
@@ -139,43 +148,12 @@ export async function saveQuickInboxCapture(params: {
     if (fileLines.length) markdown.push(...fileLines, "");
     const previousDay = readOptional(resolveUnder(data, raw))?.toString("utf8");
     changes.push(plannedFile(data, raw, (previousDay ? previousDay + "\n" : `# ${date} 本地快速收集记录\n\n`) + markdown.join("\n")));
-    const sourceLocator = `inbox/${date}.md#${entryId}`;
-    const excerpt = [
-      `[归属域：${label}][快速收集 · ${date} ${hm} · 原件：${sourceLocator}]`, text,
-      screenshots.length ? `附带剪贴板截图 ${screenshots.length} 张：${screenshots.map((image) => image.name).join("、")}` : "",
-      ...fileLines, ...files.flatMap((file) => file.text ? [`[${file.record.name}]\n${file.text.slice(0, 2400)}`] : []),
-    ].filter(Boolean).join("\n").slice(0, 5800);
-    const sourceKey = `quick_inbox:${date}:${entryId}`;
-    const delta: LoomSenseDeltaItem = {
-      sourceKey, sourceKind: "quick_inbox", sourceLocator, channelId: "quick_inbox", isolationKey: sourceKey,
-      eventAt: now.toISOString(), actorPrincipal: params.ownerPrincipal ?? "owner", isOwnerAction: true, excerpt,
-      metadata: {
-        entryId, date, domainScope, rawFilePath: raw, imagePaths, imageStorageVersion: 1, recordedFiles: records,
-        externalFilePaths: records.filter((f) => f.disposition === "external_in_place").map((f) => f.sourcePath),
-        projectFilePaths: records.flatMap((f) => f.projectRelativePath ? [f.projectRelativePath] : []),
-        copiedProjectPaths: records.filter((f) => f.disposition === "copied_to_project").map((f) => f.projectRelativePath),
-        contentRevision: sha256Hex(JSON.stringify([entryId, domainScope, excerpt, imagePaths])),
-      },
-    };
-    changes.push(plannedFile(data, prefix + "pending.json", JSON.stringify([...readPending(data, scope), delta])));
     await commitInboxFiles(changes);
-    return { result: { ok: true, entryId, date, rawFilePath: join(data, raw), savedImages: screenshots.length, recordedFiles: records, distillQueued: true }, delta };
-  });
-}
-
-export async function listPendingQuickInboxDeltas(dataDir: string, projectId: string): Promise<LoomSenseDeltaItem[]> {
-  return readPending(resolve(dataDir), inboxScope(projectId));
-}
-
-export async function ackPendingQuickInboxDeltas(dataDir: string, projectId: string, sourceKeys: string[]): Promise<void> {
-  if (!sourceKeys.length) return;
-  const root = resolve(dataDir);
-  const scope = inboxScope(projectId);
-  const done = new Set(sourceKeys);
-  await withInboxLock(root, async () => {
-    const pending = readPending(root, scope);
-    const remaining = pending.filter((row) => !done.has(row.sourceKey));
-    if (remaining.length !== pending.length) await commitInboxFiles([plannedFile(root, `inbox/${scope}/pending.json`, JSON.stringify(remaining))]);
+    // This receipt stays with the caller. The independent daily note is the only stored original.
+    return {
+      result: { ok: true, entryId, date, rawFilePath: join(data, raw), savedImages: screenshots.length, recordedFiles: records },
+      receipt: { entryId, date, domainScope, rawFilePath: raw, imagePaths },
+    };
   });
 }
 
@@ -194,8 +172,7 @@ export async function loadQuickInboxEvidenceImages(dataDir: string, projectId: s
     const path = resolveUnder(root, name);
     const info = lstatSync(path, { throwIfNoEntry: false });
     const bytes = mimeType && info && info.size > 0 && info.size <= MAX_CHAT_IMAGE_BYTES ? readOptional(path) : undefined;
-    const hash = basename(path, extname(path));
-    if (!mimeType || !bytes?.length || (/^[a-f0-9]{64}$/.test(hash) && createHash("sha256").update(bytes).digest("hex") !== hash)) {
+    if (!mimeType || !bytes?.length || !matchesInboxAsset(path, bytes)) {
       appendRuntimeDiagnostic("warn", "quick_inbox", `跳过缺失或已变更的收集箱图片快照：${name}`);
       continue;
     }
@@ -204,11 +181,13 @@ export async function loadQuickInboxEvidenceImages(dataDir: string, projectId: s
   return result;
 }
 
-export async function listQuickInboxDays(dataDir: string, projectId: string): Promise<QuickInboxDaySummary[]> {
+export async function listQuickInboxDays(dataDir: string, projectId: string, range?: { from: number; until: number }): Promise<QuickInboxDaySummary[]> {
   const dir = resolveQuickInboxDir(dataDir, projectId);
   const days: QuickInboxDaySummary[] = [];
   for (const entry of readDirectory(dir)) {
     if (!entry.isFile() || !/^\d{4}-\d{2}-\d{2}\.md$/.test(entry.name)) continue;
+    const stamp = Date.parse(entry.name.slice(0, 10));
+    if (range && (stamp < range.from || stamp > range.until)) continue;
     const path = resolveUnder(dir, entry.name);
     const content = readOptional(path);
     if (!content) continue;
@@ -228,7 +207,11 @@ export async function readQuickInboxDay(dataDir: string, projectId: string, date
   const markdown = bytes.toString("utf8");
   const externalPaths = [...markdown.matchAll(/^- 本地文件（留在原地）：[^\n]*?·\s*路径：`([^`]+)`/gm)].map((m) => m[1]);
   const assets = new Set<string>();
-  mapDayAssets(markdown, date, (rel) => { assets.add(resolveUnder(dir, rel)); return rel; });
+  mapDayAssets(markdown, date, (rel) => {
+    const path = resolveUnder(dir, rel);
+    if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) assets.add(path);
+    return rel;
+  });
   return { date, filePath, markdown, externalPaths: [...new Set(externalPaths)], assetPaths: [...assets] };
 }
 
@@ -248,10 +231,11 @@ export async function promoteQuickInboxDayToProject(params: {
     if (!assets.has(dest)) {
       const bytes = readOptional(resolveUnder(dir, rel));
       if (!bytes) throw new Error(`收集箱原图缺失：${rel}`);
+      if (!matchesInboxAsset(rel, bytes)) throw new Error(`收集箱原图已改变，未转存：${rel}`);
       assets.set(dest, plannedFile(root, dest, bytes, true));
     }
     return dest;
-  });
+  }, "promote");
   await commitInboxFiles([...assets.values(), plannedFile(root, output, markdown, true)]);
   return { path: join(root, output), relativePath: output };
 }

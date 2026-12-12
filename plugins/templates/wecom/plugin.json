@@ -2,7 +2,7 @@
   "id": "veloom.connector.wecom",
   "name": "企业微信连接器（wecom-cli）",
   "version": "1.1.0",
-  "description": "接入企业微信官方 CLI（@wecom/cli · wecom-cli）与 Skills，通过通用声明式协议在对话与「脉络」巡检中安全读取日程、审批与授权群消息。",
+  "description": "在对话中通过本机企业微信 CLI（wecom-cli）按权限查询日程、审批与群消息。脉络暂未接入此插件。",
   "category": "connector",
   "defaultEnabled": false,
   "settings": {
@@ -11,10 +11,10 @@
   "settingsSchema": [
     {
       "key": "defaultChatId",
-      "label": "巡检群聊 ID（可选）",
+      "label": "群聊 ID（可选）",
       "kind": "text",
-      "placeholder": "留空则仅巡检日程与审批",
-      "description": "填写授权企业微信群 ID 后，脉络将按窗口增量读取该群的讨论脉络。"
+      "placeholder": "企业微信群 ID",
+      "description": "仅保存群标识，填写后不会自动读取群消息。"
     }
   ],
   "cli": {

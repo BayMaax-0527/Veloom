@@ -28,24 +28,12 @@ interface LoomToolsProps {
   rebuild?: () => Promise<boolean>;
 }
 
-export function LoomPluginTools({ enabled, active, open, pick, rebuild }: LoomToolsProps) {
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
-  async function act(kind: "pick" | "rebuild" | "reveal") {
-    if (!active) return;
-    setBusy(true); setNotice("");
-    try {
-      if (kind === "pick") await pick?.();
-      else if (kind === "rebuild") { if (await rebuild?.()) setNotice("索引已重建"); }
-      else await window.veloom.loom.openInFinder(active.id);
-    } catch (err) { setNotice(err instanceof Error ? err.message : String(err)); }
-    finally { setBusy(false); }
-  }
-  return <section className="vl-detail-config-card"><div className="vl-detail-config-row">
-    <div><h3>{active?.name || "脉络"}</h3>{active && <p>{active.dir}</p>}</div>
-    <button type="button" className="vl-mp-secondary-btn" onClick={open}><LoomGraphIcon size={14} />打开脉络</button></div>
-    <div className="vl-detail-config-actions"><button type="button" className="vl-mp-secondary-btn" disabled={!active || !pick || busy} onClick={() => void act("pick")}><FolderOpen size={14}/>选择目录</button>
-      <button type="button" className="vl-mp-secondary-btn" disabled={!active || busy} onClick={() => void act("reveal")}>在访达中显示</button>
-      <button type="button" className="vl-mp-secondary-btn" disabled={!active || !rebuild || !enabled || busy} onClick={() => void act("rebuild")}><RefreshCw size={14}/>重建索引</button></div>
-    {notice && <p role="status">{notice}</p>}</section>;
+export function LoomPluginTools({ enabled, open }: LoomToolsProps) {
+  return <section className="vl-detail-config-card">
+    <h3>个人脉络</h3>
+    <p>事项和版本保存在本机数据库中。范围由你勾选，点击更新才会读取和归纳。</p>
+    <button type="button" className="vl-mp-secondary-btn" disabled={!enabled} onClick={open}>
+      <LoomGraphIcon size={16} />打开脉络
+    </button>
+  </section>;
 }

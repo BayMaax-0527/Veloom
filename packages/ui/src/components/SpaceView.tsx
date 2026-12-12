@@ -47,8 +47,6 @@ interface Props {
   fileChangedSignal?: { filePath: string; seq: number } | null;
   drafts?: CanvasDraftRecord[];
   onRefreshDrafts?: () => Promise<void>;
-  loomEnabled?: boolean;
-  onDistillFileToLoom?: (entry: FileEntry) => void;
   onAttachEntryToChat?: (entry: FileEntry) => void;
   onCategoryCountsChange?: (counts: Record<SpaceCategory, number>) => void;
   onSelectProject: (projectId: string) => void;
@@ -84,8 +82,6 @@ export function SpaceView({
   fileChangedSignal,
   drafts = [],
   onRefreshDrafts,
-  loomEnabled = false,
-  onDistillFileToLoom,
   onAttachEntryToChat,
   onCategoryCountsChange,
   onSelectProject,
@@ -657,7 +653,6 @@ export function SpaceView({
         externalConflict={externalConflict}
         statusMessage={modalError}
         fileDrafts={fileDrafts}
-        loomEnabled={loomEnabled}
         inlineAiStatus={inlineAiStatusByFile?.[openFile.path] ?? null}
         getSelectedAnchor={() =>
           selectedAnchor.current?.filePath === openFile.path ? selectedAnchor.current.value : undefined
@@ -684,7 +679,6 @@ export function SpaceView({
         onOpenLocalEntry={(entry) => void openEntry(entry)}
         onRefreshDrafts={onRefreshDrafts}
         onRefreshFiles={refreshFiles}
-        onDistillFileToLoom={onDistillFileToLoom}
         onAskAiInChat={onAskAiInChat}
         onInlineAiRewrite={onInlineAiRewrite}
         onOpenInlineAiReply={onOpenInlineAiReply}
@@ -715,7 +709,6 @@ export function SpaceView({
         selectionMode={selectionMode}
         selectedPaths={selectedPaths}
         statusMessage={modalError}
-        loomEnabled={loomEnabled}
         contextMenu={contextMenu}
         moveTargets={moveTargets}
         moveDestination={moveDestination}
@@ -780,7 +773,6 @@ export function SpaceView({
         onConvertEntryToOffice={(entry, format) => void officeHandlers.handleConvertEntryToOffice(entry, format)}
         onSetContextMenu={setContextMenu}
         onAttachEntryToChat={onAttachEntryToChat}
-        onDistillFileToLoom={onDistillFileToLoom}
       />
     </>
   );

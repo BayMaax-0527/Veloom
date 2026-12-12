@@ -2,7 +2,7 @@
   "id": "veloom.connector.dingtalk",
   "name": "钉钉连接器（dws）",
   "version": "0.3.0",
-  "description": "复用本机已登录的钉钉 CLI（dws）与标准 Agent Skills，通过通用声明式协议在对话与「脉络」巡检中按权限读取待办、AI 听记与群聊消息。",
+  "description": "在对话中通过本机钉钉 CLI（dws）按权限查询待办、AI 听记与群消息。脉络暂未接入此插件。",
   "category": "connector",
   "defaultEnabled": false,
   "settings": {
@@ -14,14 +14,14 @@
       "label": "授权账号",
       "kind": "profile_select",
       "placeholder": "自动使用当前默认账号",
-      "description": "若本机 dws 登录了多个组织，可在此指定脉络巡检与工具默认使用的账号。"
+      "description": "若本机 dws 登录了多个组织，可在此指定工具默认使用的账号。"
     },
     {
       "key": "defaultGroupId",
-      "label": "巡检群聊 ID（可选）",
+      "label": "群聊 ID（可选）",
       "kind": "text",
-      "placeholder": "openConversationId，留空则仅巡检待办与听记",
-      "description": "填写授权群的 openConversationId 后，脉络将按窗口增量读取该群的讨论脉络。"
+      "placeholder": "openConversationId",
+      "description": "仅保存群标识，填写后不会自动读取群消息。"
     }
   ],
   "cli": {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export type AutoSaveScope = "todo" | "loom" | "space" | "workbench" | "schedule" | "settings" | "default";
+export type AutoSaveScope = "todo" | "loom" | "space" | "workbench" | "loomPane" | "schedule" | "settings" | "default";
 
 type FlushHandler = () => Promise<boolean>;
 const flushHandlers = new Map<FlushHandler, AutoSaveScope>();
@@ -21,16 +21,18 @@ export function trackPendingAutoSaveFlush(work: Promise<boolean>, scope: AutoSav
 }
 
 export async function flushAllAutoSaves(scope?: AutoSaveScope): Promise<boolean> {
+  // Project changes unmount the entire right pane. A source change affects its Loom editors only.
+  const applies = (s: AutoSaveScope) => s === scope || (scope === "workbench" && s === "loomPane");
   const targets = scope
-    ? [...flushHandlers.entries()].filter(([, s]) => s === scope).map(([fn]) => fn)
+    ? [...flushHandlers.entries()].filter(([, s]) => applies(s)).map(([fn]) => fn)
     : [...flushHandlers.keys()];
   const inflight = scope
-    ? [...pendingFlushes.entries()].filter(([, s]) => s === scope).map(([p]) => p)
+    ? [...pendingFlushes.entries()].filter(([, s]) => applies(s)).map(([p]) => p)
     : [...pendingFlushes.keys()];
   const results = await Promise.allSettled([...targets.map((flush) => flush()), ...inflight]);
   // Also settle any new unmount-triggered flushes spawned while awaiting
   const trailing = scope
-    ? [...pendingFlushes.entries()].filter(([, s]) => s === scope).map(([p]) => p)
+    ? [...pendingFlushes.entries()].filter(([, s]) => applies(s)).map(([p]) => p)
     : [...pendingFlushes.keys()];
   const trailingResults = trailing.length > 0 ? await Promise.allSettled(trailing) : [];
   return [...results, ...trailingResults].every((result) => result.status === "fulfilled" && result.value);

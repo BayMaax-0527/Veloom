@@ -41,7 +41,7 @@ export function SettingsDataStorageSection({
   onPickProject,
   onNotice,
 }: SettingsDataStorageSectionProps) {
-  const [storage, setStorage] = useState<StorageBreakdownResult | null>(null);
+  const [storage, setStorage] = useState<(StorageBreakdownResult & { lastBackupPartial?: boolean }) | null>(null);
   const [loadingStorage, setLoadingStorage] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
@@ -91,7 +91,7 @@ export function SettingsDataStorageSection({
     try {
       const res = await window.veloom.settings.runAutoBackupNow();
       if (res.ok) {
-        onNotice?.(`已生成本地脱敏备份（${res.fileCount ?? 0} 个文件，当前共保留 ${res.totalCopies ?? 1} 份）`);
+        onNotice?.(res.notice ?? `已生成本地脱敏备份（${res.fileCount ?? 0} 个文件，当前共保留 ${res.totalCopies ?? 1} 份）`);
         await refreshStorage();
       } else {
         onNotice?.(res.error || "本地备份失败");
@@ -225,7 +225,7 @@ export function SettingsDataStorageSection({
       <section className="vl-settings-section">
         <header>
           <h3>定时自动备份与脱敏导出</h3>
-          <p>备份自动剥离 API Key、邮箱密码、OAuth 令牌与私有订阅地址，确保迁移与分享安全。</p>
+          <p>备份会移除配置中的 API 密钥、邮箱密码、OAuth 令牌与私有日历地址。收集箱原件、脉络正文与手改内容仍可能含敏感信息，请谨慎保管。</p>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">
@@ -235,6 +235,7 @@ export function SettingsDataStorageSection({
                 {autoBackup.lastBackupAt
                   ? `上次备份：${new Date(autoBackup.lastBackupAt).toLocaleString("zh-CN")}（已保留 ${storage?.autoBackupCount ?? 0} 份）`
                   : "自动在应用数据目录的 auto-backups/ 下定期保存脱敏快照。"}
+                {storage?.lastBackupPartial && <strong> 上次备份不完整，请保留此前的完整备份。</strong>}
               </p>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -308,7 +309,7 @@ export function SettingsDataStorageSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">手动导出 / 恢复脱敏备份包</div>
-              <p>包含配置、项目映射、脉络知识库、定时规则与技能，不含密钥。</p>
+              <p>包含配置、项目映射、允许保留的新版脉络记录、收集箱、定时规则与技能。恢复后需重新选择脉络来源，核实依据后才能查看相应历史。</p>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
               <button
@@ -321,9 +322,9 @@ export function SettingsDataStorageSection({
                       if (res.canceled) return;
                       const omitted =
                         "omittedCount" in res && typeof res.omittedCount === "number" && res.omittedCount > 0
-                          ? `，跳过 ${res.omittedCount} 个凭据文件`
+                          ? `，跳过 ${res.omittedCount} 个文件`
                           : "";
-                      onNotice?.(res.ok ? `已导出备份（${res.fileCount ?? 0} 个文件${omitted}）` : res.error || "导出失败");
+                      onNotice?.(res.ok ? res.notice ?? `已导出备份（${res.fileCount ?? 0} 个文件${omitted}）` : res.error || "导出失败");
                     })
                     .catch(() => onNotice?.("导出备份失败，请重试"));
                 }}
@@ -341,7 +342,7 @@ export function SettingsDataStorageSection({
                       if (res.canceled) return;
                       onNotice?.(
                         res.ok
-                          ? `已从备份恢复 ${res.restoredFiles ?? 0} 个文件，建议重启应用确保全部配置生效。`
+                          ? `已从备份恢复 ${res.restoredFiles ?? 0} 个文件。${res.notice ?? "建议重启应用确保全部配置生效。"}`
                           : res.error || "恢复失败"
                       );
                     })

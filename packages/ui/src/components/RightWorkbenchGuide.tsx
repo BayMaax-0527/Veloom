@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
-import type { FileEntry, LoomDocSummaryCard, LoomOverview } from "../../../shared/src/Types.js";
+import type { FileEntry, LoomDocSummaryCard } from "../../../shared/src/Types.js";
 
 /** Retained for compatibility with any tab strip icon reference. */
 export function GuideCompassGlyph({ size = 16, className }: { size?: number; className?: string }) {
@@ -61,8 +61,6 @@ interface RightWorkbenchGuideProps {
   projectRoot: string | null;
   pendingDraftsCount: number;
   loom2Docs: LoomDocSummaryCard[];
-  loomEnabled: boolean;
-  loomOverview: LoomOverview | null;
   onOpenFile: (entry: FileEntry, replaceGuideId: string) => void;
   onOpenFiles: (replaceGuideId: string) => void;
   onOpenCatalog: (replaceGuideId: string) => void;
@@ -70,7 +68,6 @@ interface RightWorkbenchGuideProps {
   onOpenChanges: (subTab: "git" | "drafts", replaceGuideId: string) => void;
   onOpenTerminal: (replaceGuideId: string) => void;
   onOpenLoom2Doc: (docId: string, title: string, replaceGuideId: string) => void;
-  onOpenLoomFile: (relativePath: string, title: string, replaceGuideId: string) => void;
   onOpenGlobalSearch?: (query?: string) => void;
 }
 
@@ -80,8 +77,6 @@ export function RightWorkbenchGuide({
   projectRoot,
   pendingDraftsCount,
   loom2Docs,
-  loomEnabled,
-  loomOverview,
   onOpenFile,
   onOpenFiles,
   onOpenCatalog,
@@ -89,7 +84,6 @@ export function RightWorkbenchGuide({
   onOpenChanges,
   onOpenTerminal,
   onOpenLoom2Doc,
-  onOpenLoomFile,
   onOpenGlobalSearch,
 }: RightWorkbenchGuideProps) {
   const [query, setQuery] = useState("");
@@ -176,7 +170,7 @@ export function RightWorkbenchGuide({
         id: `loom:${doc.docId}`,
         kind: "loom",
         label: doc.title,
-        subtitle: "个人脉络文档",
+        subtitle: "脉络事项",
         doc,
       });
     }
@@ -212,7 +206,7 @@ export function RightWorkbenchGuide({
     }
   };
 
-  const hasLoomTile = loom2Docs.length > 0 || (loomEnabled && Boolean(loomOverview));
+  const hasLoomTile = loom2Docs.length > 0;
   const showDropdown = focused && suggestions.length > 0;
 
   return (
@@ -405,19 +399,13 @@ export function RightWorkbenchGuide({
               <button
                 type="button"
                 className="rp-guide-tile"
-                title="对照查阅与修订已沉淀的脉络文档"
-                onClick={() => {
-                  if (loom2Docs.length > 0) {
-                    onOpenLoom2Doc(loom2Docs[0].docId, loom2Docs[0].title, tabId);
-                  } else {
-                    onOpenLoomFile("SUMMARY.md", "脉络摘要 (L3)", tabId);
-                  }
-                }}
+                title="查阅与修订脉络事项"
+                onClick={() => onOpenLoom2Doc(loom2Docs[0].docId, loom2Docs[0].title, tabId)}
               >
                 <span className="rp-guide-tile-top">
                   <Sparkles size={16} strokeWidth={1.75} />
                 </span>
-                <span className="rp-guide-tile-label">空间脉络</span>
+                <span className="rp-guide-tile-label">脉络事项</span>
               </button>
             )}
           </div>

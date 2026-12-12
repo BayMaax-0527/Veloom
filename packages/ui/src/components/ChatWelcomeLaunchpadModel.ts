@@ -2,6 +2,7 @@ import type {
   FileEntry,
   LoomActionItem,
   LoomDocSummaryCard,
+  PromptAttachment,
   ScheduledTaskRunRecord,
 } from "../../../shared/src/Types.js";
 import {
@@ -24,6 +25,18 @@ export interface WelcomeCardRow {
     | { kind: "loom_doc"; docId: string }
     | { kind: "schedule_run"; runId: string; taskId: string }
     | { kind: "space_file"; relativePath: string };
+}
+
+/** Explicit, removable reference. The desktop resolves the current authorised body only when the user sends. */
+export function welcomeReference(row: WelcomeCardRow): PromptAttachment | undefined {
+  if (row.target.kind !== "loom_doc") return;
+  return { kind: "loom_note", id: "loom2:" + row.target.docId, name: row.title };
+}
+
+// One prompt can refer to several explicitly selected documents. No title is left in the message after removal.
+export function insertWelcomePrompt(current: string, prompt: string) {
+  if (current.split(/\n+/).some(line => line.trim() === prompt)) return current;
+  return current.trim() ? current.trimEnd() + "\n\n" + prompt : prompt;
 }
 
 export interface WelcomeLaunchpadCard {
@@ -54,6 +67,7 @@ function getTodoRowTag(
   action: LoomActionItem,
   now: Date
 ): { label: string; tone: "danger" | "accent" | "neutral" } | null {
+  if (action.reasoningView?.risks?.length) return { label: "可能含敏感信息", tone: "danger" };
   if (action.dueAt) {
     const dueMs = Date.parse(action.dueAt);
     if (Number.isFinite(dueMs)) {
@@ -106,13 +120,14 @@ export function buildWelcomeLaunchpadCards(params: {
       headerTarget: "todo",
       rows: openTodos.slice(0, 2).map((action) => {
         const tag = getTodoRowTag(action, now);
-        const title = action.shortLabel?.trim() || action.title.trim();
+        const title = action.origin === "ai" ? action.title.trim() : action.shortLabel?.trim() || action.title.trim();
         return {
           id: action.actionId,
           title,
           badge: tag?.label,
           badgeTone: tag?.tone,
-          chatPrompt: `请帮我推进这条待办：「${title}」`,
+          // A generated suggestion can be withdrawn. Never copy its title into an ordinary chat draft.
+          chatPrompt: action.origin === "user" ? `请帮我推进这条待办：「${title}」` : undefined,
           target: { kind: "todo", actionId: action.actionId },
         };
       }),
@@ -136,7 +151,9 @@ export function buildWelcomeLaunchpadCards(params: {
         id: doc.docId,
         title: doc.title.trim(),
         meta: formatRelativeTimeCompact(doc.updatedAt, nowMs),
-        chatPrompt: `结合脉络文档《${doc.title.trim()}》，帮我梳理接下来的重点。`,
+        ...(doc.sensitivity === "confidential" || params.actions.some(a => a.threadKey === doc.docId && a.reasoningView?.risks?.length)
+          ? { badge: "可能含敏感信息", badgeTone: "danger" as const } : {}),
+        chatPrompt: "请结合所选脉络，帮我梳理接下来的重点。",
         target: { kind: "loom_doc", docId: doc.docId },
       })),
     });

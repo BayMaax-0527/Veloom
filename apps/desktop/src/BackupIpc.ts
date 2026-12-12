@@ -1,9 +1,9 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { app, dialog, ipcMain } from "electron";
-import { withSpaceSerialLock } from "../../../packages/context-loom/src/Index.js";
 import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import { appendRuntimeDiagnostic, buildSanitizedDiagnosticsMarkdown } from "./BackupDiagnostics.js";
-import { exportSanitizedBackupBuffer, restoreSanitizedBackupBuffer } from "./BackupArchive.js";
+import { restoreSanitizedBackupBuffer } from "./BackupArchive.js";
+import { pausedRestore, runtimeArchive, saveUserArchive } from "./BackupRuntime.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   applyPreferencesSideEffects,
@@ -15,13 +15,18 @@ import {
 } from "./MainRuntime.js";
 import { lacksNativeAuthorization } from "./TaskPermissions.js";
 
-export async function syncRuntimeAfterBackupRestore(rt: MainRuntime): Promise<void> {
+export async function syncRuntimeAfterBackupRestore(rt: MainRuntime): Promise<string | undefined> {
   rt.cachedPreferences = await rt.configStore.getAppPreferences();
   await applyPreferencesSideEffects(rt.cachedPreferences);
   rt.providerConfigCache.clear();
   await revokeExtensionConnections(rt);
   rt.db.recoverInterruptedTaskRuns();
-  await rt.quickInboxDistiller.resume();
+  let notice: string | undefined;
+  try { await rt.loomCore.refresh(); }
+  catch {
+    rt.loomCore.cachedActions = [];
+    notice = "脉络暂不可用，请在服务恢复后检查读取范围";
+  }
   for (const task of rt.db.listAllEnabledScheduledTasks()) {
     if (lacksNativeAuthorization(task)) rt.db.toggleScheduledTask(task.id, false);
   }
@@ -31,6 +36,7 @@ export async function syncRuntimeAfterBackupRestore(rt: MainRuntime): Promise<vo
   for (const project of rt.db.listProjects()) {
     notifyLoom2Updated(rt, project.id, "backup_restore");
   }
+  return notice;
 }
 
 function backupAction<T>(action: () => Promise<T>): () => Promise<T | { ok: false; error: string }> {
@@ -54,11 +60,12 @@ export function registerBackupIpc(rt: MainRuntime): void {
       filters: [{ name: "Veloom 脱敏备份包", extensions: ["zip"] }],
     });
     if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
-    const { buffer, fileCount, omittedCount } = await rt.configStore.withBackupLock(() =>
-      exportSanitizedBackupBuffer({ dataDir: rt.dataDir }));
-    await writeFile(picked.filePath, buffer);
-    appendRuntimeDiagnostic("info", "backup", `Exported sanitized backup (${fileCount} files)`);
-    return { ok: true, savedPath: picked.filePath, fileCount, omittedCount };
+    const archive = await runtimeArchive(rt);
+    const { savedPath, notice } = await saveUserArchive(picked.filePath, archive);
+    const { fileCount, omittedCount } = archive;
+    appendRuntimeDiagnostic(notice ? "warn" : "info", "backup",
+      "Exported sanitized backup (" + fileCount + " files)" + (notice ? " with omissions" : ""));
+    return { ok: true, savedPath, fileCount, omittedCount, notice };
   }));
 
   ipcMain.handle("veloom:settings:restoreBackup", backupAction(async () => {
@@ -69,27 +76,22 @@ export function registerBackupIpc(rt: MainRuntime): void {
     });
     if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
     const buf = await readFile(picked.filePaths[0]);
-    const res = await restoreSanitizedBackupBuffer({ zipBuffer: buf, dataDir: rt.dataDir }, async (apply) => {
+    const res = await restoreSanitizedBackupBuffer({ zipBuffer: buf, dataDir: rt.dataDir, core: rt.loomCore }, async (apply) => {
       for (const [sid, controller] of rt.activeTurns) {
         controller.abort(new Error("正在恢复备份，已停止进行中的对话"));
         clearTurnPermissions(rt, sid);
       }
       await rt.scheduler?.stop();
       try {
-        rt.quickInboxDistiller.interruptActiveCycle();
-        return await withSpaceSerialLock(GLOBAL_LOOM_ID, () =>
-          rt.configStore.withBackupLock(async () => {
-            await closeAllLiveSessions(rt);
-            return apply();
-          })
-        );
+        return await pausedRestore(rt, () => closeAllLiveSessions(rt), apply);
       } catch (error) {
         rt.scheduler?.start();
         throw error;
       }
     });
     if (res.ok) {
-      await syncRuntimeAfterBackupRestore(rt);
+      const notice = await syncRuntimeAfterBackupRestore(rt);
+      if (notice) res.notice = [res.notice, notice].filter(Boolean).join("。");
       appendRuntimeDiagnostic("info", "backup", `Restored backup (${res.restoredFiles} files)`);
     }
     return res;

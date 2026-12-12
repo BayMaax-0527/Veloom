@@ -65,6 +65,7 @@ interface CommandPaletteProps {
   theme: "light" | "dark";
   actions: PaletteAction[];
   recentItems?: RecentPaletteRecord[];
+  loomRefreshSignal?: number;
   onOpenRecentItem?: (item: RecentPaletteRecord) => void;
   onQuickCreateTodo?: (title: string) => void;
   onQuickInboxNote?: (text: string) => void;
@@ -153,7 +154,7 @@ function resultGroup(entry: PaletteEntry) {
   if (entry.groupOverride) return entry.groupOverride;
   if (entry.item.kind === "todo") return "决策待办";
   if (entry.item.kind === "file") return "工作区文件";
-  if (entry.item.kind === "loom_note") return "个人脉络";
+  if (entry.item.kind === "loom_note") return "脉络事项";
   if (entry.item.kind === "quick_inbox") return "快速收集";
   return "历史对话";
 }
@@ -218,6 +219,7 @@ export function CommandPalette({
   theme,
   actions,
   recentItems = [],
+  loomRefreshSignal,
   onOpenRecentItem,
   onQuickCreateTodo,
   onQuickInboxNote,
@@ -230,6 +232,7 @@ export function CommandPalette({
   const [globalResult, setGlobalResult] = useState<{
     projectId: string | null;
     loomName?: string;
+    loomRefreshSignal?: number;
     query: string;
     items: GlobalSearchItem[] | null;
     error: string | null;
@@ -250,7 +253,7 @@ export function CommandPalette({
   const globalResolved =
     globalResult?.query === query &&
     globalResult.projectId === projectId &&
-    globalResult.loomName === loomName;
+    globalResult.loomName === loomName && globalResult.loomRefreshSignal === loomRefreshSignal;
   const globalFailed = globalResolved && globalResult.items === null;
   const globalLoading = !globalResolved;
 
@@ -337,7 +340,7 @@ export function CommandPalette({
         .global(projectId, query)
         .then((items) => {
           if (!cancelled) {
-            setGlobalResult({ projectId, loomName, query, items, error: null });
+            setGlobalResult({ projectId, loomName, loomRefreshSignal, query, items, error: null });
           }
         })
         .catch((err) => {
@@ -345,6 +348,7 @@ export function CommandPalette({
             setGlobalResult({
               projectId,
               loomName,
+              loomRefreshSignal,
               query,
               items: null,
               error: err instanceof Error ? err.message : String(err),
@@ -357,7 +361,7 @@ export function CommandPalette({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, mode, projectId, projectRoot, loomName, query, caseSensitive, regex, attempt]);
+  }, [open, mode, projectId, projectRoot, loomName, loomRefreshSignal, query, caseSensitive, regex, attempt]);
 
   const entries = useMemo<PaletteEntry[]>(() => {
     const rawTrimmed = query.trim();

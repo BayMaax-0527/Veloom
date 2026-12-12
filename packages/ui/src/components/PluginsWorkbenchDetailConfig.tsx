@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Loader2, RefreshCw, Sparkles, Terminal } from "lucide-react";
+import { Loader2, RefreshCw, Terminal } from "lucide-react";
 import {
   BUILTIN_CALENDAR_PLUGIN_ID,
   BUILTIN_MAIL_PLUGIN_ID,
@@ -24,7 +24,6 @@ export interface PluginsWorkbenchDetailConfigProps {
   busyKeys: ReadonlySet<string>;
   latestViewRef: React.RefObject<PluginsNavView>;
   onRunAuthProbe: () => void;
-  onOpenLoom: () => void;
   invalidateAuth: (key: string) => void;
   recheckWithSavedConfig: (key: string) => void;
   runAction: (key: string, action: () => Promise<void>) => Promise<void>;
@@ -40,7 +39,6 @@ export function PluginsWorkbenchDetailConfig({
   busyKeys,
   latestViewRef,
   onRunAuthProbe,
-  onOpenLoom,
   invalidateAuth,
   recheckWithSavedConfig,
   runAction,
@@ -458,19 +456,13 @@ export function PluginsWorkbenchDetailConfig({
               <>
                 <div className="vl-detail-config-divider" />
                 <p className="vl-field-hint" role="status">
-                  已声明 {senseSources.length} 项只读脉络源（
-                  {senseSources.map((s) => s.label).join("、")}），可在「脉络 → 配置 → 信息来源」开启自动巡检。
+                  已声明 {senseSources.length} 项只读能力（
+                  {senseSources.map((s) => s.label).join("、")}）。脉络暂未接入这类插件。
                 </p>
               </>
             )}
 
             <div className="vl-detail-config-actions">
-              {senseSources.length > 0 && (
-                <button type="button" className="vl-mp-secondary-btn" onClick={onOpenLoom}>
-                  <Sparkles size={13} />
-                  <span>前往脉络</span>
-                </button>
-              )}
               <button
                 type="button"
                 className="vl-mp-secondary-btn"

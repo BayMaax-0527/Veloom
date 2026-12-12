@@ -77,7 +77,6 @@ export interface LoomDocCatalogListProps {
   onRunSlowGardener: () => Promise<void>;
   onOpenActivity?: () => void;
   onOpenQuickInbox: () => void;
-  onMigrateLegacy: () => Promise<void>;
   onSelectDoc: (docId: string) => void;
   onOpenDocForAiRewrite: (docId: string) => void;
   onDeleteDoc: (doc: LoomDocSummaryCard) => Promise<void>;
@@ -116,7 +115,6 @@ export function LoomDocCatalogList({
   onRunSlowGardener,
   onOpenActivity,
   onOpenQuickInbox,
-  onMigrateLegacy,
   onSelectDoc,
   onOpenDocForAiRewrite,
   onDeleteDoc,
@@ -167,8 +165,8 @@ export function LoomDocCatalogList({
   const emptyCopy = searchQuery.trim()
     ? `没有与「${searchQuery.trim()}」匹配的脉络文档。`
     : activeRoleFilter === "all"
-      ? "脉络文档由对话沉淀、工作区扫描、快速收集与已配置信息来源自动生成；点击上方「立即更新」即可提炼。"
-      : `当前「${categoryTitle}」分类暂无已沉淀文档，可在对话中开启脉络或点击「立即更新」自动沉淀。`;
+      ? "选好允许读取的来源后，点击「立即更新」整理脉络。"
+      : `当前「${categoryTitle}」分类暂无事项。`;
 
   return (
     <div className="lv2-page vl-management-page vl-loom-doc-catalog-page">
@@ -301,16 +299,6 @@ export function LoomDocCatalogList({
                 >
                   <Inbox size={14} />
                   <span>打开快速收集浮窗</span>
-                </button>
-                <button
-                  type="button"
-                  className="vl-dropdown-item"
-                  role="menuitem"
-                  disabled={busy || runningCycle}
-                  onClick={() => void onMigrateLegacy()}
-                >
-                  <FolderInput size={14} />
-                  <span>导入旧脉络目录…</span>
                 </button>
               </div>
             )}

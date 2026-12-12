@@ -1,3 +1,4 @@
+import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import type {
   LoomActionItem,
   LoomActionKind,
@@ -17,6 +18,7 @@ export type TodoSidebarCategory = "open" | "work" | "personal" | "snoozed" | "cl
 export interface TodoReviewHubViewProps {
   project: ProjectRecord | null;
   actions: LoomActionItem[];
+  documents?: CoreDocument[];
   action: LoomActionItem | null;
   activeCategory: TodoSidebarCategory;
   nowMs: number;
@@ -42,10 +44,6 @@ export interface TodoReviewHubViewProps {
   onOpenLoomDoc: (docId: string, anchorId?: string | null) => void;
   onOpenLoomPanorama: () => void;
   onOpenSpaceFile: (relOrAbsPath: string) => void;
-  onApproveAndRunPlan: (actionId: string, providerId?: ProviderId) => Promise<void>;
-  onOpenPlanQuickPanel: (sessionId: string, pinned?: boolean) => void;
-  onStageDraftToRevision: (actionId: string) => Promise<void>;
-  onOpenQuickChatPrompt: (prompt: string) => void;
   onDelegateTodoToQuickAi?: (action: LoomActionItem) => void;
 }
 
@@ -172,7 +170,7 @@ export function getDetailIdentityLabel(
 }
 
 export function extractUserTodoNotes(action: LoomActionItem): string {
-  return (action.reasoningView.goal ?? "").trim();
+  return action.reasoningView.goal ?? "";
 }
 
 export function resolveEditedTodoDueAt(original: LoomActionItem["dueAt"], date: string): string | null {

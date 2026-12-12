@@ -1,6 +1,7 @@
+import { CoreDatabase } from "../../packages/context-loom/src/core/Database.js";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isolatedRoot } from "../fixtures/CoreSamples.js";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import {
@@ -11,11 +12,10 @@ import {
 import {
   LoomGuardrailError,
   LoomKernel,
-  migrateLegacyLoomDir,
 } from "../../packages/context-loom/src/Index.js";
 
 function makeKernel(t: TestContext, projectId = "proj-beian") {
-  const root = mkdtempSync(join(tmpdir(), "veloom-loom-eval-"));
+  const root = isolatedRoot(t);
   const kernel = new LoomKernel({ dataRoot: root, projectId });
   kernel.setSelfAnchor({
     ownerPrincipal: "u_baymax",
@@ -25,10 +25,7 @@ function makeKernel(t: TestContext, projectId = "proj-beian") {
     goal: "保住周五 18:00 离线验收底线",
     bias: "风险控制优先于一次性放量",
   });
-  t.after(() => {
-    kernel.close();
-    rmSync(root, { recursive: true, force: true });
-  });
+  t.after(() => kernel.close());
   return { kernel, root };
 }
 
@@ -690,7 +687,7 @@ test("Eval 7: Section 6.2 All 8 Action Reverse Impacts + Guardrail #9 Approval H
   );
 });
 
-test("Eval 8: Dynamic Planet <-> Comet Projection (same doc paragraph shifts role across Focus cores) + Legacy Migration", (t) => {
+test("Eval 8: Dynamic Planet <-> Comet Projection (same doc paragraph shifts role across Focus cores) + legacy isolation", (t) => {
   const { kernel, root } = makeKernel(t);
   const { record: ev } = kernel.recordEvidence({
     sourceKind: "workspace_file",
@@ -801,7 +798,7 @@ test("Eval 8: Dynamic Planet <-> Comet Projection (same doc paragraph shifts rol
   const playInDoc = focusDoc.nodes.find((n) => n.entityId === aPlaybook.anchorId)!;
   assert.equal(playInDoc.effectiveTier, "planet");
 
-  // Legacy migration test
+  // Old Markdown is not a source, even if a legacy directory is present.
   const legacyDir = join(root, "legacy-loom");
   mkdirSync(join(legacyDir, "notes"), { recursive: true });
   writeFileSync(join(legacyDir, "SUMMARY.md"), "# 个人总纲\n\n## 主线\n- 做稳交付\n");
@@ -810,14 +807,11 @@ test("Eval 8: Dynamic Planet <-> Comet Projection (same doc paragraph shifts rol
     "---\ntitle: 客户协作套路\ntags: [套路, 客户]\nsummary: 常用交付方法\n---\n\n# 客户协作套路\n\n## 步骤\n1. 先定范围\n"
   );
 
-  const migratedKernel = new LoomKernel({ dataRoot: root, projectId: "proj-migrated" });
-  t.after(() => migratedKernel.close());
-  const mig = migrateLegacyLoomDir(legacyDir, migratedKernel);
-  assert.equal(mig.migratedSelfAnchor, true);
-  assert.equal(mig.migratedCount, 1);
-  const migratedDoc = migratedKernel.readDoc("client-guide", "full")!;
-  assert.equal(migratedDoc.index.role, "playbook");
-  assert.doesNotMatch(migratedDoc.body, /^---/);
-  assert.ok(existsSync(join(migratedKernel.paths.docsDir, "client-guide.md")));
-  assert.doesNotMatch(readFileSync(join(migratedKernel.paths.docsDir, "client-guide.md"), "utf8"), /^---/);
+  const core = new CoreDatabase(root);
+  try {
+    assert.equal(core.auth.selection.name, "");
+    assert.deepEqual(core.items("SELECT data FROM matters"), []);
+    assert.ok(!existsSync(join(root, "loom-core", "docs")));
+    assert.match(readFileSync(join(legacyDir, "notes", "client-guide.md"), "utf8"), /客户协作套路/);
+  } finally { core.close(); }
 });

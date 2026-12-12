@@ -88,16 +88,6 @@ export function App() {
     shellStyle,
   } = app;
 
-  // Flush previous session to Loom on session switch (contract verified by LoomGapClosureRegression)
-  const prevActiveSessionRef = useRef<string | null>(null);
-  useEffect(() => {
-    const prev = prevActiveSessionRef.current;
-    if (prev && prev !== activeSessionId) {
-      void window.veloom.sessions.flushLoom(prev).catch(() => {});
-    }
-    prevActiveSessionRef.current = activeSessionId;
-  }, [activeSessionId]);
-
   // Subscribe to Loom V2 live updates (global personal Loom)
   useEffect(() => {
     if (!window.veloom?.loom2?.onUpdated) return;
@@ -117,7 +107,7 @@ export function App() {
         if (!payload.tab) return;
       }
       if (!payload.tab) return;
-      if (!(await nav.setNavTab(payload.tab))) return;
+      if (!(await nav.setNavTab(payload.tab, payload.projectId))) return;
       if (payload.projectId && payload.projectId !== activeProjectId) {
         if (payload.sessionId) pendingJumpSessionIdRef.current = payload.sessionId;
         if (payload.tab === "schedules" && payload.scheduleTaskId) {
@@ -154,52 +144,13 @@ export function App() {
   ]);
 
   function openTodoInQuickAi(action: LoomActionItem) {
+    if (action.origin !== "user") {
+      // Generated suggestions remain review-only. Explicit matter references are resolved at send time.
+      setQuickOpen(true);
+      return;
+    }
     const ctx = buildTodoQuickContext(action);
     nav.askHere(ctx.text, undefined, ctx.label, { kind: "todo", actionId: ctx.actionId });
-  }
-
-  // Plan execution contract verified by LoomPlanExecutionRegression.test.ts:
-  // opens vl-quick-panel (setQuickOpen(true)) without switching navTab to "chat"
-  async function handleApproveAndRunPlan(actionId: string, providerId?: ProviderId) {
-    let targetProjectId = activeProjectId;
-    let ensuredProject = null as Awaited<ReturnType<typeof window.veloom.projects.ensureDefault>> | null;
-    if (!targetProjectId) {
-      ensuredProject = await window.veloom.projects.ensureDefault();
-      targetProjectId = ensuredProject.id;
-      nav.displayedProjectId.current = ensuredProject.id;
-    }
-    const res = await window.veloom.loom2.approveAndStartPlan(targetProjectId, {
-      actionId,
-      providerId,
-    });
-    if (ensuredProject) {
-      pendingJumpSessionIdRef.current = res.session.id;
-      setProjects((prev) =>
-        prev.some((p) => p.id === ensuredProject!.id) ? prev : [ensuredProject!, ...prev]
-      );
-      setActiveProjectId(ensuredProject.id);
-    }
-    setSessions((prev) => [res.session, ...prev.filter((s) => s.id !== res.session.id)]);
-    activeSessionRef.current = res.session.id;
-    setActiveSessionId(res.session.id);
-    setQuickOpen(true);
-    setQuickShowTranscript(true);
-    void loom.refreshLoom2State(targetProjectId);
-    loom.setLoom2RefreshSignal((n) => n + 1);
-
-    // Fire the background turn inside the bound quick-panel session without jumping away from Todo
-    void window.veloom.chat.send(res.session.id, res.promptText).then((sendRes) => {
-      if (!sendRes.ok && sendRes.error) {
-        setErrorText(sendRes.error);
-        loom.setLoom2Feedback({ tone: "error", text: `方案后台执行中断：${sendRes.error}` });
-      }
-      void loom.refreshLoom2State(targetProjectId);
-    }).catch((err) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      setErrorText(msg);
-      loom.setLoom2Feedback({ tone: "error", text: `方案后台执行出错：${msg}` });
-      void loom.refreshLoom2State(targetProjectId);
-    });
   }
 
   return (
@@ -240,7 +191,8 @@ export function App() {
           loom.setSelectedTodoActionId(null);
           setTodoCreating(false);
         }}
-        onReturnLoomHome={() => {
+        onReturnLoomHome={async () => {
+          if (!(await nav.saveLoomBeforeLeaving())) return;
           nav.recordVisit();
           loom.setLoomSelectedDocId(null);
           loom.setLoomHighlightedAnchorId(null);
@@ -347,8 +299,6 @@ export function App() {
                 fileChangedSignal={stream.fileChangedSignal}
                 drafts={drafts}
                 onRefreshDrafts={refreshDrafts}
-                loomEnabled={Boolean(activeProject)}
-                onDistillFileToLoom={loom.handleDistillFileToLoom}
                 onAttachEntryToChat={(entry) => void actions.handleAttachMediaAssetToChat(entry)}
                 onCategoryCountsChange={nav.setSpaceCategoryCounts}
                 onSelectProject={nav.selectProject}
@@ -410,6 +360,7 @@ export function App() {
               creatingTodo={todoCreating}
               project={activeProject}
               actions={loom.loom2Actions}
+              documents={loom.loom2Snapshot?.documents}
               action={loom.selectedTodoAction}
               activeCategory={loom.todoCategory}
               searchQuery={loom.todoSearchQuery}
@@ -467,17 +418,12 @@ export function App() {
                 loom.setLoomFocusedCoreId(null);
               }}
               onOpenSpaceFile={handleOpenArtifactInSpace}
-              onApproveAndRunPlan={handleApproveAndRunPlan}
-              onOpenPlanQuickPanel={actions.handleOpenPlanQuickPanel}
-              onStageDraftToRevision={actions.handleStageDraftToRevision}
-              onOpenQuickChatPrompt={(prompt) => {
-                nav.askHere(prompt, undefined, "草稿改写");
-              }}
               onDelegateTodoToQuickAi={openTodoInQuickAi}
             />
           )}
           {navTab === "loom" && (
             <LoomWorkbenchV2View
+              loadError={loom.loom2Error}
               inboxRequest={app.inboxRequest}
               onInboxRequestHandled={() => app.setInboxRequest(null)}
               project={activeProject}
@@ -519,16 +465,14 @@ export function App() {
                 loom.setLoomSelectedDocId(docId);
                 loom.setLoomHighlightedAnchorId(anchorId ?? null);
               }}
-              onOpenTodoAction={(actionId) => {
-                loom.focusTodoAction(actionId);
-                nav.setNavTab("todo");
+              onOpenTodoAction={async (actionId) => {
+                if (await nav.setNavTab("todo")) loom.focusTodoAction(actionId);
               }}
               onRefreshAll={async () => {
                 await loom.refreshLoom2State(activeProjectId);
                 loom.setLoom2RefreshSignal((n) => n + 1);
               }}
               onRunFastCycle={loom.handleRunLoom2FastCycle}
-              onRunSlowGardener={loom.handleRunLoom2SlowGardener}
               onAskHere={(prompt, label) => nav.askHere(prompt, undefined, label, { kind: "loom" })}
             />
           )}

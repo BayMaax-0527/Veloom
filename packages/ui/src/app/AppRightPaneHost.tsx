@@ -26,6 +26,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
     refreshDrafts,
     inlineAiStatusByFile,
     setAttachments,
+    insertChatPrompt,
   } = app;
 
   return (
@@ -37,29 +38,20 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       projectId={activeProjectId}
       projectRoot={activeProject?.path ?? null}
       projectName={activeProject?.name ?? null}
-      loomEnabled={loom.loomEnabled}
-      loomProfileId={loom.activeLoomProfile?.id ?? null}
-      loomOverview={loom.loomOverview}
       loom2Docs={loom.loom2Snapshot?.docs ?? []}
       loom2Actions={loom.loom2Actions}
-      onRefreshLoom={loom.refreshLoomOverview}
       onRefreshLoom2={async () => {
         await loom.refreshLoom2State(activeProjectId);
         loom.setLoom2RefreshSignal((n) => n + 1);
       }}
-      onOpenLoomView={(relPath, loomId) => {
-        nav.setNavTab("loom");
-        if (loomId && loomId !== loom.activeLoomProfile?.id) void loom.handleSelectLoom(loomId, relPath);
-        else if (relPath) void loom.handleSelectLoomFile(relPath);
-      }}
-      onOpenLoom2DocInMain={(docId) => {
+      onOpenLoom2DocInMain={async (docId) => {
+        if (!(await nav.setNavTab("loom"))) return;
         loom.setLoomSelectedDocId(docId);
+        loom.setLoomHighlightedAnchorId(null);
         loom.setLoomSubView("docs");
-        nav.setNavTab("loom");
       }}
-      onOpenTodoActionInMain={(actionId) => {
-        loom.focusTodoAction(actionId);
-        nav.setNavTab("todo");
+      onOpenTodoActionInMain={async (actionId) => {
+        if (await nav.setNavTab("todo")) loom.focusTodoAction(actionId);
       }}
       requestedFilePath={requestedFilePath}
       requestedFileLine={requestedFileLine}
@@ -83,10 +75,18 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       inlineAiStatusByFile={inlineAiStatusByFile}
       onInlineAiRewrite={actions.handleRunInlineAiRewrite}
       onOpenInlineAiReply={actions.handleOpenInlineAiReply}
-      onAskAiForSelection={(prompt, reference) => {
-        nav.moveToChat(prompt);
-        setAttachments((previous) => addReference(previous, reference));
+      onAskAiForSelection={async (prompt, reference) => {
+        if (reference?.kind === "loom_note") {
+          const current = () => nav.displayedProjectId.current === activeProjectId &&
+            app.activeSessionRef.current === app.activeSessionId;
+          if (!current() || !(await nav.setNavTab("chat")) || !current()) return false;
+          insertChatPrompt(prompt, reference);
+        } else {
+          if (!await nav.moveToChat(prompt)) return false;
+          setAttachments((previous) => addReference(previous, reference));
+        }
         if (nav.rightFullscreen) nav.setRightFullscreen(false);
+        return true;
       }}
       onAttachFileToChat={(att) => {
         setAttachments((prev) => addReference(prev, att));

@@ -1,7 +1,5 @@
 import { join } from "node:path";
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, Tray } from "electron";
-import { LoomKernel } from "../../../packages/context-loom/src/Index.js";
-import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import {
   loadNativeAppIcon,
   loadNativeTrayIcon,
@@ -121,9 +119,7 @@ export function refreshTrayMenu(rt: MainRuntime): void {
   let personalCount = 0;
   let topTodos: Array<{ actionId: string; title: string; domainScope: "work" | "personal" }> = [];
   try {
-    if (rt.dataDir) {
-      const kernel = new LoomKernel({ dataRoot: rt.dataDir, projectId: GLOBAL_LOOM_ID });
-      try {
+    if (rt.loomCore) {
         const nowMs = Date.now();
         const openStatuses = new Set([
           "pending",
@@ -134,7 +130,7 @@ export function refreshTrayMenu(rt: MainRuntime): void {
           "issued",
           "unknown",
         ]);
-        const open = kernel.listActions().filter((a) => {
+        const open = rt.loomCore.cachedActions.filter((a) => {
           if (!openStatuses.has(a.status)) return false;
           if (a.snoozedUntil && Date.parse(a.snoozedUntil) > nowMs) return false;
           return true;
@@ -148,12 +144,9 @@ export function refreshTrayMenu(rt: MainRuntime): void {
           title: item.title,
           domainScope: item.domainScope === "personal" ? "personal" : "work",
         }));
-      } finally {
-        kernel.close();
-      }
     }
   } catch {
-    // ignore uninitialized loom
+    // The rest of the tray remains available.
   }
 
   const totalTodos = workCount + personalCount;

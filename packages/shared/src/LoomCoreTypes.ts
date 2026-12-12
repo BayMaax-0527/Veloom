@@ -1,0 +1,161 @@
+/** Renderer contract. This surface has no execution, approval, raw ingestion or model-result commands. */
+export type LoomDomain = "work" | "personal";
+export type CoreStage = "S0" | "S1" | "S2" | "S3" | "S4";
+export type SourceKind = "workspace" | "mail" | "sent" | "capture";
+export interface CoreSelection {
+  name: string;
+  role: string;
+  projectIds: string[];
+  personalProjectIds?: string[];
+  mailIds: string[];
+  captures: boolean;
+  rules: string;
+}
+export interface CoreOptions {
+  enabled: boolean;
+  selection: CoreSelection;
+  revision: number;
+  projects: Array<{ id: string; name: string; path: string }>;
+  mail: Array<{ id: string; name: string; email: string; unavailable?: string }>;
+  provider: string;
+  model: string;
+  unavailable?: string;
+  scopeIssue?: string;
+  /** Ephemeral, opaque connection IDs for explicitly queued chat references. */
+  chatInstances?: Record<string,string>;
+}
+export interface SourceCoverage {
+  source: string;
+  category: SourceKind;
+  label: string;
+  status: "pending" | "complete" | "partial" | "failed" | "disabled";
+  from: string;
+  until: string;
+  received: number;
+  blocks: number;
+  processed: number;
+  gaps: string[];
+  fingerprint?: string;
+  next?: string;
+}
+export interface EvidenceView {
+  id: string;
+  source: string;
+  locator: string;
+  version: string;
+  origin: string;
+  when: string;
+  actor: string;
+  title: string;
+  quote: string;
+  start: number;
+  end: number;
+  positions: string[];
+  type: string;
+  subject: string;
+  attribute: string;
+  value: string;
+  effective: string;
+}
+export interface CoreLink {
+  left: string;
+  right: string;
+  relation: "support" | "detail" | "conflict" | "revision" | "correction" | "dependency" | "sequence";
+  why: string;
+}
+export interface CoreChoice {
+  text: string;
+  impact: string;
+}
+export interface CoreProposal {
+  id: string;
+  kind: "decision" | "draft" | "plan" | "todo" | "patch";
+  title: string;
+  why: string;
+  due: string;
+  priority: "critical" | "high" | "normal";
+  refs: string[];
+  options: CoreChoice[];
+  target: string;
+  risk: string;
+  body: string;
+  edited: boolean;
+  /** An advisory view never contains authorization or outbound arguments. */
+  state: "pending" | "preview" | "changed";
+  targetRef?: string;
+  request: string;
+}
+export interface CoreRevision {
+  id: string;
+  revision: number;
+  title: string;
+  body: string;
+  author: "model" | "human" | "decision";
+  createdAt: string;
+  note: string;
+  editedPreview?: { id: string; title: string; target: string; body: string; before?: string };
+}
+export interface CoreDocument extends CoreRevision {
+  /** Derived from current evidence and text, independent of open tasks. */
+  risk?: string;
+  pendingStage?: "S3" | "S4";
+  domain: LoomDomain;
+  period: string;
+  group: string;
+  topic: string;
+  status: "current" | "pending" | "restricted" | "history";
+  evidence: EvidenceView[];
+  links: CoreLink[];
+  conclusion: string;
+  unknowns: string[];
+  reasons: string[];
+  decisions: string[];
+  proposals: CoreProposal[];
+}
+export interface CoreCall {
+  stage: CoreStage;
+  inputHash: string;
+  model: string;
+  reported: string;
+  attempt: number;
+  elapsedMs: number;
+  tokens?: number;
+  error?: string;
+}
+export interface CoreProgress {
+  runId: string;
+  scopeRevision?: number;
+  stage: CoreStage;
+  status: "running" | "completed" | "partial" | "failed" | "cancelled" | "interrupted";
+  startedAt: string;
+  finishedAt?: string;
+  issues: string[];
+  calls: CoreCall[];
+}
+export interface CoreState {
+  options: CoreOptions;
+  actions: import("./LoomTypes.js").LoomActionItem[];
+  documents: CoreDocument[];
+  coverage: SourceCoverage[];
+  progress?: CoreProgress;
+}
+export interface CoreChange {
+  requestId: string;
+  id: string;
+  revision: number;
+}
+export type CoreEdit = CoreChange & { title: string; body: string };
+export type CoreDecision = CoreChange & { proposal: string; choice: number };
+export type CorePreviewEdit = CoreChange & { proposal: string; body: string };
+export interface LoomCoreBridge {
+  overview(): Promise<CoreState>;
+  configure(input: CoreSelection, revision: number): Promise<void>;
+  run(): Promise<CoreProgress>;
+  cancel(): Promise<void>;
+  history(id: string): Promise<CoreRevision[]>;
+  edit(input: CoreEdit): Promise<CoreRevision>;
+  decide(input: CoreDecision): Promise<CoreRevision>;
+  editPreview(input: CorePreviewEdit): Promise<CoreRevision>;
+  inspect(id: string, ref: string): Promise<{ content: string; start: number; end: number; label: string }>;
+  checkPreview(id: string, revision: number, proposal: string): Promise<{ valid: boolean; message: string }>;
+}

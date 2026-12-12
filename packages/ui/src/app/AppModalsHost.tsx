@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { AttachmentImageLightbox } from "../components/ChatAttachments.js";
 import { CommandPalette, type PaletteAction } from "../components/CommandPalette.js";
 import { ConfirmDialogHost } from "../components/ConfirmDialog.js";
@@ -58,11 +58,9 @@ export function AppModalsHost({ app }: { app: AppState }) {
     });
   }, [activeProject?.name, activeSession, activeSessionId]);
 
-  useEffect(() => {
-    if (paletteOpen) {
-      setRecentItems(loadRecentPaletteItems());
-    }
-  }, [paletteOpen]);
+  useLayoutEffect(() => {
+    if (paletteOpen) setRecentItems(loadRecentPaletteItems(loom.loom2Snapshot));
+  }, [paletteOpen, loom.loom2Snapshot]);
 
   const loomRefOn = activeSession ? Boolean(activeSession.loomReferenceEnabled) : draftLoomRef;
 
@@ -84,7 +82,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
       {
         id: "open-quick-inbox",
         label: "打开快速收集箱",
-        subtitle: "随时速记灵感、文本或附件进入脉络",
+        subtitle: "保存到本机收集箱。手动更新脉络时只读取已授权的速记文字",
         keywords: "inbox quick note capture 速记 快速收集 收集箱",
         icon: "inbox",
         group: "快捷动作",
@@ -94,7 +92,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
       {
         id: "toggle-loom-ref",
         label: loomRefOn ? "关闭当前会话的脉络引用" : "开启当前会话的脉络引用",
-        subtitle: loomRefOn ? "后续对话将不再自动附带个人脉络上下文" : "后续对话将自动引入个人脉络背景与规则",
+        subtitle: loomRefOn ? "隐藏 @ 中的脉络事项" : "通过 @ 主动选择要引用的事项",
         keywords: "loom reference memory context toggle 脉络 引用 开关 记忆",
         icon: "loom-toggle",
         group: "快捷动作",
@@ -114,7 +112,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
       {
         id: "refresh-loom-cycle",
         label: "检查更新脉络与待办",
-        subtitle: "立即扫描最近对话与空间变更，整理脉络并提炼待办",
+        subtitle: "仅整理已允许读取的材料，核对需要本人处理的事项",
         keywords: "loom refresh sync distill update 脉络 检查 更新 整理 同步",
         icon: "loom-refresh",
         group: "快捷动作",
@@ -243,7 +241,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         text: clean,
       });
       if (!res.ok) throw new Error(res.error || "速记写入失败");
-      pushFloatingToast("已投入快速收集箱，将在后台整理进脉络", { tone: "success" });
+      pushFloatingToast("已存入快速收集箱，授权后可手动更新脉络", { tone: "success" });
     } catch (err) {
       pushFloatingToast(err instanceof Error ? err.message : "速记写入失败", { tone: "error" });
     }
@@ -251,7 +249,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
 
   async function handleOpenRecentItem(rec: RecentPaletteRecord) {
     if (rec.kind === "session") {
-      if (!(await nav.setNavTab("chat"))) return;
+      if (!(await nav.setNavTab("chat", rec.projectId))) return;
       setSearchQuery("");
       if (rec.projectId && rec.projectId !== activeProjectId) {
         pendingJumpSessionIdRef.current = rec.targetId;
@@ -291,6 +289,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         theme={prefs.theme}
         actions={paletteActions}
         recentItems={recentItems}
+        loomRefreshSignal={loom.loom2RefreshSignal}
         onOpenRecentItem={handleOpenRecentItem}
         onQuickCreateTodo={(title) => void handleQuickCreateTodo(title)}
         onQuickInboxNote={(text) => void handleQuickInboxNote(text)}

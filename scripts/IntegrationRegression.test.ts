@@ -31,16 +31,20 @@ test("interactive workspace reads ask before returning data and allow the reques
   await writeFile(join(root, "note.md"), "user note");
   let approved = false;
   const requests: ToolPermission[] = [];
-  const tools = await buildApiWorkspaceToolset({ ...workspace, loomDir: root, authorize: async (request) => {
+  const tools = await buildApiWorkspaceToolset({ ...workspace, ...{ loomDir: root }, authorize: async (request) => {
     requests.push(request);
     return approved;
   } });
   t.after(() => tools.dispose());
-  const reads = ["list_project_files", "read_project_file", "veloom_get_canvas_selection", "veloom_loom_read_summary", "veloom_loom_search", "veloom_loom_read_note"];
+  const reads = ["list_project_files", "read_project_file", "veloom_get_canvas_selection"];
   for (const name of reads) {
     const result = await tools.executeTool(name, { path: "note.md", relativePath: "note.md", query: "user" });
     assert.equal(result.isError, true);
     assert.match(result.outputText, /未获用户授权/);
+  }
+  for (const name of ["veloom_loom_read_summary", "veloom_loom_search", "veloom_loom_read_note", "loom_submit_action"]) {
+    assert.equal((await tools.executeTool(name, {})).isError, true);
+    assert.ok(!tools.tools.find(tool => tool.name === name));
   }
   assert.equal(requests.length, reads.length);
   assert.ok(requests.every((request) => request.isReadOnly));
@@ -48,7 +52,7 @@ test("interactive workspace reads ask before returning data and allow the reques
   assert.equal((await tools.executeTool("read_project_file", { path: "note.md" })).outputText, "user note");
 });
 
-test("canvas drafts keep selected text local and remembering a read is scoped to its Loom", async (t) => {
+test("canvas drafts keep selected text local and a legacy Loom directory grants no access", async (t) => {
   const { root, workspace } = await fixture(t);
   const canvasFile = join(root, "selection.json");
   const filePath = join(root, "article.md");
@@ -73,7 +77,7 @@ test("canvas drafts keep selected text local and remembering a read is scoped to
 
   const remembered = new Set<string>();
   for (const dir of [root, join(root, "other-loom")]) {
-    const loom = await buildApiWorkspaceToolset({ ...workspace, loomDir: dir, authorize: async (request) => {
+    const loom = await buildApiWorkspaceToolset({ ...workspace, ...{ loomDir: dir }, authorize: async (request) => {
       assert.ok(request.summary.includes(dir));
       assert.ok(!remembered.has(request.permKey));
       remembered.add(request.permKey);
@@ -82,7 +86,7 @@ test("canvas drafts keep selected text local and remembering a read is scoped to
     try { assert.equal((await loom.executeTool("veloom_loom_read_summary", {})).isError, true); }
     finally { await loom.dispose(); }
   }
-  assert.equal(remembered.size, 2);
+  assert.equal(remembered.size, 0, "retired tools must not even prompt for a grant");
 });
 
 test("only an approved connector payload executes through scheduled API and ACP entry points", async (t) => {

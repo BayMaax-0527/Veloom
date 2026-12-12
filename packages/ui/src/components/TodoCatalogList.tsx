@@ -19,6 +19,8 @@ import {
   User,
   X,
 } from "lucide-react";
+import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
+import { currentSuggestions, priorityLabel } from "./CoreOverview.js";
 import type { LoomActionItem, LoomDomainScope } from "../../../shared/src/Types.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import {
@@ -69,6 +71,7 @@ const CATEGORY_ICON: Record<TodoSidebarCategory, React.ComponentType<{ size?: nu
 
 export interface TodoCatalogListProps {
   actions: LoomActionItem[];
+  documents?: CoreDocument[];
   nowMs: number;
   activeCategory: TodoSidebarCategory;
   searchQuery: string;
@@ -93,6 +96,7 @@ export interface TodoCatalogListProps {
 
 export function TodoCatalogList({
   actions,
+  documents,
   nowMs,
   activeCategory,
   searchQuery,
@@ -171,6 +175,7 @@ export function TodoCatalogList({
     [activeCategory, categoryCounts, onSelectCategory]
   );
 
+  const proposals = useMemo(() => new Map(documents?.flatMap(currentSuggestions).map(p => [p.id, p])), [documents]);
   const visibleActions = useMemo(() => {
     const filtered = filterTodosByCategory(actions, activeCategory, searchQuery, nowMs);
     return sortTodoActions(filtered, sortMode);
@@ -230,6 +235,8 @@ export function TodoCatalogList({
           },
         },
       });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "标记完成失败");
     } finally {
       setBusyId(null);
     }
@@ -292,6 +299,8 @@ export function TodoCatalogList({
     try {
       await onDeleteTodo(target);
       setConfirmDelete(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "删除待办失败");
     } finally {
       setBusyId(null);
     }
@@ -302,7 +311,7 @@ export function TodoCatalogList({
   };
 
   const selectedItems = useMemo(
-    () => visibleActions.filter((a) => selectedIds.includes(a.actionId)),
+    () => visibleActions.filter((a) => isUserOrigin(a) && selectedIds.includes(a.actionId)),
     [visibleActions, selectedIds]
   );
 
@@ -315,6 +324,8 @@ export function TodoCatalogList({
       setSelectedIds([]);
       setSelectionMode(false);
       toast.success(`已批量完成 ${targets.length} 项待办`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "部分待办未更新");
     } finally {
       setBatchBusy(false);
     }
@@ -332,6 +343,8 @@ export function TodoCatalogList({
       setSelectedIds([]);
       setSelectionMode(false);
       toast.info(`已将 ${selectedItems.length} 项待办延后到明天 09:00`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "部分待办未更新");
     } finally {
       setBatchBusy(false);
     }
@@ -346,6 +359,8 @@ export function TodoCatalogList({
       setSelectedIds([]);
       setSelectionMode(false);
       toast.info(`已批量删除 ${count} 项待办`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "部分待办未更新");
     } finally {
       setBatchBusy(false);
     }
@@ -368,7 +383,7 @@ export function TodoCatalogList({
 
   const getRowSummary = (item: LoomActionItem): string => {
     if (isUserOrigin(item)) return extractUserTodoNotes(item);
-    return (item.reasoningView.goal || item.reasoningView.origin || "").trim();
+    return (item.reasoningView.origin || item.reasoningView.considerations || "").trim();
   };
 
   const getRowTimeOrStatus = (item: LoomActionItem): { text: string; tone?: "blue" | "success" | "warn" | "muted" } => {
@@ -382,6 +397,8 @@ export function TodoCatalogList({
     if (item.status === "awaiting_review") {
       return { text: `待验收（${item.producedArtifacts.length} 个产物）`, tone: "success" };
     }
+    const proposal = proposals.get(item.actionId);
+    if (proposal?.due) return { text: proposal.due, tone: proposal.priority === "critical" ? "warn" : undefined };
     if (item.staleNeedsRefresh) return { text: "上游有变动", tone: "warn" };
     if (item.dueAt) {
       const overdue = Date.parse(item.dueAt) < nowMs;
@@ -393,7 +410,7 @@ export function TodoCatalogList({
   const emptyCopy = searchQuery.trim()
     ? `没有与「${searchQuery.trim()}」匹配的待办。`
     : activeCategory === "work"
-    ? "当前没有待处理的工作事项，可以点击右上角「新建」或等待脉络自动整理。"
+    ? "当前没有待处理的工作事项，可以点击右上角「新建」或手动更新脉络。"
     : activeCategory === "personal"
     ? "当前没有待处理的个人事务，可以点击右上角「新建」记录一条待办。"
     : activeCategory === "snoozed"
@@ -540,11 +557,11 @@ export function TodoCatalogList({
       {selectionMode && (
         <TodoBatchBar
           selectedCount={selectedIds.length}
-          allSelected={visibleActions.length > 0 && selectedIds.length === visibleActions.length}
+          allSelected={visibleActions.some(isUserOrigin) && selectedIds.length === visibleActions.filter(isUserOrigin).length}
           busy={batchBusy}
           canComplete={selectedItems.some((a) => isOpenStatus(a.status) && a.actionKind === "todo")}
           onToggleSelectAll={() =>
-            setSelectedIds(selectedIds.length === visibleActions.length ? [] : visibleActions.map((a) => a.actionId))
+            setSelectedIds(selectedIds.length === visibleActions.filter(isUserOrigin).length ? [] : visibleActions.filter(isUserOrigin).map((a) => a.actionId))
           }
           onBatchComplete={() => void handleBatchComplete()}
           onBatchSnoozeTomorrow={() => void handleBatchSnoozeTomorrow()}
@@ -623,6 +640,9 @@ export function TodoCatalogList({
               const isPersonal = item.domainScope === "personal";
               const open = isOpenStatus(item.status);
               const summary = getRowSummary(item);
+              const proposal = proposals.get(item.actionId);
+              const priority = proposal && priorityLabel[proposal.priority];
+              const risk = !userOrig && item.reasoningView.risks.filter(Boolean).join("。");
               const timeMeta = getRowTimeOrStatus(item);
               const isBusy = busyId === item.actionId;
               const isSelected = selectedIds.includes(item.actionId);
@@ -635,7 +655,7 @@ export function TodoCatalogList({
                   className={`vl-todo-row${!open ? " is-closed" : ""}${isSelected ? " is-selected" : ""}`}
                 >
                   <div className="vl-todo-row-main">
-                    {selectionMode ? (
+                    {selectionMode && userOrig ? (
                       <button
                         type="button"
                         className="icon-btn-sm"
@@ -645,7 +665,7 @@ export function TodoCatalogList({
                       >
                         {isSelected ? <CheckSquare size={15} /> : <Square size={15} />}
                       </button>
-                    ) : open && item.actionKind === "todo" ? (
+                    ) : userOrig && open && item.actionKind === "todo" ? (
                       <button
                         type="button"
                         className="vl-todo-row-check"
@@ -673,17 +693,19 @@ export function TodoCatalogList({
                     <button
                       type="button"
                       className="vl-todo-row-open"
-                      onClick={() => (selectionMode ? toggleSelect(item.actionId) : onSelectAction(item.actionId))}
+                      onClick={() => (selectionMode && userOrig ? toggleSelect(item.actionId) : onSelectAction(item.actionId))}
                     >
-                      <strong className="vl-todo-row-title">{item.title}</strong>
-                      {summary && <small className="vl-todo-row-summary">{summary}</small>}
+                      <strong className="vl-todo-row-title">{priority && <b className="vl-todo-emphasis">{priority} · </b>}{item.title}</strong>
+                      {(summary || risk) && <small className="vl-todo-row-summary">
+                        {risk && <b className="vl-todo-emphasis" title={risk}>可能含敏感信息 · </b>}{summary}
+                      </small>}
                     </button>
                   </div>
 
                   <div className="vl-todo-row-cell">
                     <span className={`lv2-badge ${userOrig ? "origin-user" : `kind-${item.actionKind}`}`}>
                       {userOrig ? <User size={10} /> : <Sparkles size={10} />}
-                      {getOriginBadgeLabel(item)}
+                      {proposal?.kind === "patch" ? "修改预览" : getOriginBadgeLabel(item)}
                     </span>
                   </div>
 
@@ -694,7 +716,7 @@ export function TodoCatalogList({
                   </div>
 
                   <div className="vl-todo-row-time-wrap">
-                    {open ? (
+                    {open && userOrig ? (
                       <button
                         type="button"
                         className={`vl-todo-row-time is-clickable${timeMeta.tone ? ` is-${timeMeta.tone}` : ""}`}
@@ -724,7 +746,7 @@ export function TodoCatalogList({
                   </div>
 
                   <div className="vl-todo-row-actions">
-                    {canReopen && (
+                    {userOrig && canReopen && (
                       <button
                         type="button"
                         className="icon-btn-sm"
@@ -736,7 +758,7 @@ export function TodoCatalogList({
                         <RotateCcw size={14} />
                       </button>
                     )}
-                    {open && onDelegateTodoToQuickAi && (
+                    {userOrig && open && onDelegateTodoToQuickAi && (
                       <button
                         type="button"
                         className="icon-btn-sm"
@@ -750,7 +772,7 @@ export function TodoCatalogList({
                         <Sparkles size={14} />
                       </button>
                     )}
-                    <button
+                    {userOrig ? <button
                       type="button"
                       className="icon-btn-sm vl-todo-row-delete"
                       title="删除待办"
@@ -762,7 +784,9 @@ export function TodoCatalogList({
                       }}
                     >
                       <Trash2 size={14} />
-                    </button>
+                    </button> : <button className="icon-btn-sm" title="查看判断依据" onClick={() => onSelectAction(item.actionId)}>
+                      <LoomGraphIcon size={15}/>
+                    </button>}
                   </div>
                 </div>
               );

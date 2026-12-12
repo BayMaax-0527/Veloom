@@ -47,7 +47,6 @@ import {
   type SpaceCategory,
 } from "./SpaceViewHelpers.js";
 import { ViewFilterStrip, type ViewFilterItem } from "./ViewFilterStrip.js";
-import { LoomGraphIcon } from "./LoomGraphIcon.js";
 
 const SPACE_FILTER_ITEMS: Array<{
   id: SpaceCategory;
@@ -82,7 +81,6 @@ interface SpaceViewCatalogProps {
   selectionMode: boolean;
   selectedPaths: string[];
   statusMessage: string | null;
-  loomEnabled: boolean;
   contextMenu: { anchor: FileMenuAnchor; entry: FileEntry } | null;
   moveTargets: string[] | null;
   moveDestination: string;
@@ -124,7 +122,6 @@ interface SpaceViewCatalogProps {
   onConvertEntryToOffice: (entry: FileEntry, format: "docx" | "pptx") => void;
   onSetContextMenu: (menu: { anchor: FileMenuAnchor; entry: FileEntry } | null) => void;
   onAttachEntryToChat?: (entry: FileEntry) => void;
-  onDistillFileToLoom?: (entry: FileEntry) => void;
 }
 
 export function SpaceViewCatalog({
@@ -147,7 +144,6 @@ export function SpaceViewCatalog({
   selectionMode,
   selectedPaths,
   statusMessage,
-  loomEnabled,
   contextMenu,
   moveTargets,
   moveDestination,
@@ -189,7 +185,6 @@ export function SpaceViewCatalog({
   onConvertEntryToOffice,
   onSetContextMenu,
   onAttachEntryToChat,
-  onDistillFileToLoom,
 }: SpaceViewCatalogProps) {
   const createItems: FileMenuItem[] = [
     ...(["markdown", "mindmap", "folder"] as const).map((kind) => ({
@@ -255,9 +250,6 @@ export function SpaceViewCatalog({
       { label: entry.isDirectory ? "打开文件夹" : "打开文件", icon: <FolderOpen size={14} />, run: () => onOpenEntry(entry) },
       ...(!entry.isDirectory && onAttachEntryToChat
         ? [{ label: "引用到对话", icon: <AtSign size={14} />, run: () => onAttachEntryToChat(entry) }]
-        : []),
-      ...(!entry.isDirectory && loomEnabled && onDistillFileToLoom
-        ? [{ label: "沉淀到脉络", icon: <LoomGraphIcon size={14} />, run: () => onDistillFileToLoom(entry) }]
         : []),
       ...(isMarkdownLike
         ? [

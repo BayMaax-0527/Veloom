@@ -393,8 +393,8 @@ export function MessageTimeline({
             <button
               type="button"
               className="msg-icon-action"
-              title="提炼关键结论并沉淀到个人脉络"
-              aria-label="沉淀到脉络"
+              title="将这条回复存入快速收集"
+              aria-label="存入快速收集"
               onClick={onDistillToLoom}
             >
               <LoomGraphIcon size={15} strokeWidth={1.75} />

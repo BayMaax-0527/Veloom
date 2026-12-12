@@ -11,6 +11,15 @@ await mkdir(join(root, "dist", "workspace-mcp"), { recursive: true });
 
 await Promise.all([
   build({
+    entryPoints: [join(root, "apps/desktop/src/CoreWorker.ts")],
+    outfile: join(root, "dist/desktop/CoreWorker.cjs"),
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node24",
+    sourcemap: true,
+  }),
+  build({
     entryPoints: [join(root, "apps/desktop/src/Main.ts")],
     outfile: join(root, "dist/desktop/main.js"),
     bundle: true,
@@ -52,4 +61,4 @@ await Promise.all([
   }),
 ]);
 
-console.log("Built Veloom backend bundles (main.js, preload.cjs, speech-worker.cjs, workspace-mcp/server.js)");
+console.log("Built Veloom backend bundles (main.js, CoreWorker.cjs, preload.cjs, speech-worker.cjs, workspace-mcp/server.js)");

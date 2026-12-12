@@ -2,7 +2,7 @@
   "id": "veloom.connector.calendar",
   "name": "日历",
   "version": "1.0.0",
-  "description": "Veloom 内置日历与日程插件，支持 .ics 日历订阅、本地日历文件与本机系统日历只读接入，自动为脉络补充会议议题与参会人上下文；可随时停用或改用其他日历插件。",
+  "description": "本机只读接入 .ics 订阅、本地日历文件或系统日历。脉络当前不读取日历。",
   "category": "connector",
   "defaultEnabled": true,
   "settings": {

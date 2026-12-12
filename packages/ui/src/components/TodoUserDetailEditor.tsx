@@ -58,7 +58,7 @@ export function TodoUserDetailEditor({
         aria-label="待办标题"
         placeholder="输入待办标题…"
         disabled={isClosed || busy}
-        value={title}
+        value={title} maxLength={500}
         onChange={(e) => onChangeTitle(e.target.value)}
       />
 
@@ -141,7 +141,7 @@ export function TodoUserDetailEditor({
         aria-label="待办说明与备注"
         disabled={isClosed || busy}
         placeholder="添加待办说明、关键背景或跟进记录…"
-        value={notes}
+        value={notes} maxLength={120000}
         onChange={(e) => onChangeNotes(e.target.value)}
       />
 

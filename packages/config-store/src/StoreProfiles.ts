@@ -7,11 +7,8 @@ import type {
   AppPreferences,
   AppPreferencesPatch,
   CliOverrideConfig,
-  LoomProfile,
-  LoomRegistryState,
   MarketplaceSourceConfig,
   PermissionPolicy,
-  PluginManifest,
 } from "../../shared/src/Types.js";
 import {
   DEFAULT_MARKETPLACE_SOURCES,
@@ -27,123 +24,6 @@ import {
   sanitizePreferences,
   type SecretCodec,
 } from "./StoreHelpers.js";
-
-export interface StoreLoomContext {
-  loomRegistryPath: string;
-  serialize: <T>(operation: () => Promise<T>) => Promise<T>;
-  listPlugins: (includeMcpSecrets?: boolean) => Promise<PluginManifest[]>;
-  writePluginSetting: (id: string, key: string, value: string) => Promise<void>;
-}
-
-export async function readLoomRegistryOp(
-  ctx: StoreLoomContext,
-  defaultDir = "~/Documents/VeloomLoom"
-): Promise<LoomRegistryState> {
-  const parsed = await readJson<Partial<LoomRegistryState>>(ctx.loomRegistryPath);
-  if (parsed) {
-    const looms = Array.isArray(parsed.looms) ? parsed.looms.filter((l) => l && l.id && l.dir) : [];
-    if (looms.length > 0) {
-      const activeLoomId =
-        parsed.activeLoomId && looms.some((l) => l.id === parsed.activeLoomId) ? parsed.activeLoomId : looms[0].id;
-      return { activeLoomId, looms };
-    }
-  }
-
-  const plugins = await ctx.listPlugins();
-  const loomPlugin = plugins.find((p) => p.id === "veloom.context-loom");
-  const migratedDir = loomPlugin?.settings?.loomDir || defaultDir;
-  const starter: LoomProfile = {
-    id: "default-loom",
-    name: "默认脉络",
-    description: "日常工作与个人长期沉淀",
-    dir: migratedDir,
-    createdAt: new Date().toISOString(),
-  };
-  const initial: LoomRegistryState = { activeLoomId: starter.id, looms: [starter] };
-  await writeStateJson(ctx.loomRegistryPath, initial);
-  return initial;
-}
-
-export function createLoomProfileOp(
-  ctx: StoreLoomContext,
-  input: { name: string; description?: string; dir: string }
-): Promise<{ profile: LoomProfile; registry: LoomRegistryState }> {
-  return ctx.serialize(async () => {
-    const trimmedName = input.name.trim();
-    if (!trimmedName) throw new Error("脉络名称不能为空");
-    const state = await readLoomRegistryOp(ctx);
-    const profile: LoomProfile = {
-      id: randomUUID(),
-      name: trimmedName,
-      description: (input.description ?? "").trim(),
-      dir: input.dir.trim(),
-      createdAt: new Date().toISOString(),
-    };
-    const next: LoomRegistryState = {
-      activeLoomId: profile.id,
-      looms: [...state.looms, profile],
-    };
-    await writeStateJson(ctx.loomRegistryPath, next);
-    await ctx.writePluginSetting("veloom.context-loom", "loomDir", profile.dir);
-    return { profile, registry: next };
-  });
-}
-
-export function selectActiveLoomOp(ctx: StoreLoomContext, loomId: string): Promise<LoomRegistryState> {
-  return ctx.serialize(async () => {
-    const state = await readLoomRegistryOp(ctx);
-    const target = state.looms.find((l) => l.id === loomId);
-    if (!target) throw new Error("目标脉络不存在");
-    const next: LoomRegistryState = { ...state, activeLoomId: target.id };
-    await writeStateJson(ctx.loomRegistryPath, next);
-    await ctx.writePluginSetting("veloom.context-loom", "loomDir", target.dir);
-    return next;
-  });
-}
-
-export function updateLoomProfileOp(
-  ctx: StoreLoomContext,
-  loomId: string,
-  patch: Partial<Pick<LoomProfile, "name" | "description" | "dir">>
-): Promise<LoomRegistryState> {
-  return ctx.serialize(async () => {
-    const state = await readLoomRegistryOp(ctx);
-    const nextLooms = state.looms.map((l) => {
-      if (l.id !== loomId) return l;
-      return {
-        ...l,
-        name: patch.name !== undefined ? patch.name.trim() || l.name : l.name,
-        description: patch.description !== undefined ? patch.description.trim() : l.description,
-        dir: patch.dir !== undefined ? patch.dir.trim() || l.dir : l.dir,
-      };
-    });
-    const next: LoomRegistryState = { ...state, looms: nextLooms };
-    await writeStateJson(ctx.loomRegistryPath, next);
-    const active = nextLooms.find((l) => l.id === next.activeLoomId);
-    if (active) {
-      await ctx.writePluginSetting("veloom.context-loom", "loomDir", active.dir);
-    }
-    return next;
-  });
-}
-
-export function removeLoomProfileOp(ctx: StoreLoomContext, loomId: string): Promise<LoomRegistryState> {
-  return ctx.serialize(async () => {
-    const state = await readLoomRegistryOp(ctx);
-    if (state.looms.length <= 1) {
-      throw new Error("至少需保留一个脉络");
-    }
-    const remaining = state.looms.filter((l) => l.id !== loomId);
-    const nextActive = state.activeLoomId === loomId ? remaining[0]?.id ?? null : state.activeLoomId;
-    const next: LoomRegistryState = { activeLoomId: nextActive, looms: remaining };
-    await writeStateJson(ctx.loomRegistryPath, next);
-    const active = remaining.find((l) => l.id === nextActive);
-    if (active) {
-      await ctx.writePluginSetting("veloom.context-loom", "loomDir", active.dir);
-    }
-    return next;
-  });
-}
 
 function isEnoentError(err: unknown): boolean {
   return Boolean(err && typeof err === "object" && (err as NodeJS.ErrnoException).code === "ENOENT");
@@ -361,6 +241,15 @@ async function saveApiProfiles(
   await writeStateJson(apiProvidersPath, { profiles: persisted });
 }
 
+/** Preserve the difference between intentional keyless access and an unreadable saved credential. */
+export function decodeApiProfile(profile: ApiProviderProfile, codec?: SecretCodec): ApiProviderProfile {
+  const apiKey = decryptSecret(codec,profile.apiKey);
+  const headers = decryptRecord(codec,profile.headers);
+  const missing = profile.credentialsUnavailable || (profile.apiKey && !apiKey) ||
+    Object.entries(profile.headers ?? {}).some(([key,v]) => Boolean(v) && !headers?.[key]);
+  return { ...profile, apiKey, headers, ...(missing ? { credentialsUnavailable:true } : {}) };
+}
+
 export async function readApiProfilesOp(
   apiProvidersPath: string,
   secretCodec: SecretCodec | undefined,
@@ -377,6 +266,7 @@ export async function readApiProfilesOp(
         protocol: p.protocol === "anthropic" || p.protocol === "gemini" ? p.protocol : "openai-compatible",
         baseUrl: String(p.baseUrl ?? "").trim(),
         apiKey: String(p.apiKey ?? ""),
+        ...(p.credentialsUnavailable === true ? { credentialsUnavailable:true } : {}),
         defaultModel: String(p.defaultModel ?? "").trim(),
         models: Array.isArray(p.models) ? p.models.map((m) => String(m).trim()).filter(Boolean) : [],
         thoughtLevels: Array.isArray(p.thoughtLevels) ? p.thoughtLevels.map((t) => String(t).trim()).filter(Boolean) : undefined,
@@ -385,11 +275,7 @@ export async function readApiProfilesOp(
       })
     );
   if (preserveSecrets) return list;
-  const decoded = list.map((profile) => ({
-    ...profile,
-    apiKey: decryptSecret(secretCodec, profile.apiKey),
-    headers: decryptRecord(secretCodec, profile.headers),
-  }));
+  const decoded = list.map(profile => decodeApiProfile(profile,secretCodec));
   const hasPlaintext = list.some((profile) =>
     [profile.apiKey, ...Object.values(profile.headers ?? {})].some((value) => value && !String(value).startsWith(ENCRYPTED_PREFIX))
   );

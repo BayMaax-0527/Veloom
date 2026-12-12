@@ -14,17 +14,17 @@ export function formatScheduleTime(iso: string | null) {
 interface RunActions {
   onSaveOutput: (taskName: string, run: ScheduledTaskRunRecord) => void;
   onOpenLocalFile?: (path: string) => void;
-  onOpenLoom?: (id: string) => void;
+  onOpenLoom?: () => void;
   onDistill?: (taskName: string, output: string) => void;
 }
 interface RunDetailProps extends RunActions {
   run: ScheduledTaskRunRecord;
   name: string;
-  loomId?: string;
+  retiredReason?: string;
   providerLabel?: string;
 }
 
-export function ScheduleRunDetails({ run, name, loomId, providerLabel, onSaveOutput, onOpenLocalFile, onOpenLoom, onDistill }: RunDetailProps) {
+export function ScheduleRunDetails({ run, name, retiredReason, providerLabel, onSaveOutput, onOpenLocalFile, onOpenLoom, onDistill }: RunDetailProps) {
   return (
     <article className="schedule-run-detail" aria-label={`${name}的运行详情`}>
       <div className="schedule-run-heading">
@@ -32,13 +32,14 @@ export function ScheduleRunDetails({ run, name, loomId, providerLabel, onSaveOut
         <time dateTime={run.startedAt}>{formatScheduleTime(run.startedAt)}</time>
       </div>
       <div className="schedule-run-meta">{providerLabel ?? run.providerId} · {run.scheduledAt ? "定时触发" : "手动运行"}</div>
+      {retiredReason && <p className="schedule-feedback">{retiredReason}。以下为历史记录。</p>}
       {run.error && <p className="schedule-error">{run.error}</p>}
       {!run.error && !run.output && (run.summary || run.status === "running") && <p className="schedule-run-summary">{run.summary || "正在执行…"}</p>}
       {run.output && <div className="schedule-output"><MarkdownView content={run.output} onOpenLocalFile={onOpenLocalFile} /></div>}
       {run.status !== "running" && <div className="schedule-run-actions">
-        {loomId && onOpenLoom && <button type="button" className="schedule-text-action" onClick={() => onOpenLoom(loomId)}><LoomGraphIcon size={14} />查看关联脉络</button>}
+        {retiredReason && onOpenLoom && <button type="button" className="schedule-text-action" onClick={() => onOpenLoom()}><LoomGraphIcon size={14} />打开脉络总览</button>}
         {run.output && <button type="button" className="schedule-text-action" onClick={() => onSaveOutput(name, run)}><FileDown size={14} />存为空间文档</button>}
-        {run.output && onDistill && <button type="button" className="schedule-text-action" onClick={() => onDistill(name, run.output)}><Sparkles size={14} />沉淀到脉络</button>}
+        {!retiredReason && run.output && onDistill && <button type="button" className="schedule-text-action" onClick={() => onDistill(name, run.output)}><Sparkles size={14} />存入快速收集</button>}
       </div>}
     </article>
   );
@@ -64,7 +65,7 @@ export function ScheduleTaskHistory({ task, latestRun, providers, ...actions }: 
       {error && <p className="schedule-error" role="alert">{error}</p>}
       {!error && !runs?.length && <p className="schedule-feedback">{runs ? "任务尚无运行记录。" : "正在加载运行记录…"}</p>}
       {runs?.map((run) => <ScheduleRunDetails key={run.id} run={run} name={task.name}
-        loomId={task.loom?.id} providerLabel={providers.get(run.providerId)} {...actions} />)}
+        retiredReason={task.retiredReason} providerLabel={providers.get(run.providerId)} {...actions} />)}
     </div>
   );
 }

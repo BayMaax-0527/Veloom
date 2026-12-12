@@ -281,7 +281,7 @@ export function QuickCaptureFloatingApp() {
         return !sent || item.copyToProject !== sent.copyToProject || item.inWorkspace !== sent.inWorkspace;
       }));
       setError(null);
-      setSuccessNote("已按天保存到本机，已加入后台整理队列");
+      setSuccessNote("已保存到本机收集箱。授权后，更新脉络时会整理文字。");
       successTimer.current = window.setTimeout(() => {
         setSuccessNote(null);
         if (draftRevision.current === submittedRevision) void window.veloom.quickInbox.hideWindow();
@@ -317,7 +317,7 @@ export function QuickCaptureFloatingApp() {
             <Sparkles size={14} className="vl-float-head-icon" aria-hidden="true" />
             <span className="vl-float-head-title">快捷收集</span>
             <span className="vl-float-head-dot-sep" aria-hidden="true">·</span>
-            <span className="vl-float-engine-status" title={ctx.activeEngineLabel ? `后台整理引擎：${ctx.activeEngineLabel}` : "暂存本机，引擎就绪后自动整理"}>
+            <span className="vl-float-engine-status" title="原件存入本机收集箱，允许读取后可手动更新脉络">
               <span className={`vl-float-status-dot${ctx.activeEngineLabel ? " is-ready" : ""}`} aria-hidden="true" />
               <span>{ctx.activeEngineLabel || "暂存本机"}</span>
             </span>

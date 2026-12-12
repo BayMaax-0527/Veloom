@@ -5,7 +5,6 @@ import {
   type FileEntry,
   type LoomActionItem,
   type LoomDocSummaryCard,
-  type LoomOverview,
   type PromptAttachment,
   type SearchLocation,
 } from "../../../shared/src/Types.js";
@@ -30,22 +29,16 @@ interface RightWorkbenchTabBodyProps {
   projectId: string | null;
   projectRoot: string | null;
   projectName?: string | null;
-  loomEnabled: boolean;
-  loomProfileId: string | null;
-  loomOverview: LoomOverview | null;
   loom2Docs: LoomDocSummaryCard[];
   loom2Actions: LoomActionItem[];
   pendingDrafts: CanvasDraftRecord[];
   activePreviewPath: string | null;
-  activeLoomRelPath: string | null;
   activeLoom2DocId: string | null;
   activeLoom2ActionId: string | null;
   fileChangedSignal?: { filePath: string; seq: number } | null;
   inlineAiStatusByFile?: Record<string, DocumentAiStatus>;
-  onRefreshLoom?: () => Promise<void> | void;
   onRefreshLoom2?: () => Promise<void> | void;
   onRefreshDrafts: () => Promise<void>;
-  onOpenLoomView?: (relativePath?: string, loomId?: string) => void;
   onOpenLoom2DocInMain?: (docId: string) => void;
   onOpenTodoActionInMain?: (actionId: string) => void;
   onInlineAiRewrite?: (payload: {
@@ -65,7 +58,6 @@ interface RightWorkbenchTabBodyProps {
   onOpenTerminal: (replaceGuideId?: string) => void;
   onOpenLoom2Doc: (docId: string, title: string, replaceGuideId?: string) => void;
   onOpenLoom2Action: (actionId: string, title: string, replaceGuideId?: string) => void;
-  onOpenLoomFile: (relativePath: string, title?: string, replaceGuideId?: string) => void;
   onOpenGlobalSearch?: (query?: string) => void;
   onOpenFile: (entry: FileEntry, mode?: MarkdownEditorMode, replaceActiveGuide?: boolean, targetLine?: number, location?: SearchLocation) => void;
   onFileRenamed: (oldPath: string, newPath: string, isDirectory: boolean) => void;
@@ -85,22 +77,16 @@ export function RightWorkbenchTabBody({
   projectId,
   projectRoot,
   projectName,
-  loomEnabled,
-  loomProfileId,
-  loomOverview,
   loom2Docs,
   loom2Actions,
   pendingDrafts,
   activePreviewPath,
-  activeLoomRelPath,
   activeLoom2DocId,
   activeLoom2ActionId,
   fileChangedSignal,
   inlineAiStatusByFile,
-  onRefreshLoom,
   onRefreshLoom2,
   onRefreshDrafts,
-  onOpenLoomView,
   onOpenLoom2DocInMain,
   onOpenTodoActionInMain,
   onInlineAiRewrite,
@@ -116,7 +102,6 @@ export function RightWorkbenchTabBody({
   onOpenTerminal,
   onOpenLoom2Doc,
   onOpenLoom2Action,
-  onOpenLoomFile,
   onOpenGlobalSearch,
   onOpenFile,
   onFileRenamed,
@@ -142,8 +127,6 @@ export function RightWorkbenchTabBody({
               projectRoot={projectRoot}
               pendingDraftsCount={pendingDrafts.length}
               loom2Docs={loom2Docs}
-              loomEnabled={loomEnabled}
-              loomOverview={loomOverview}
               onOpenFile={(entry) => onOpenFile(entry, undefined, true)}
               onOpenFiles={onOpenFiles}
               onOpenCatalog={onOpenCatalog}
@@ -151,7 +134,6 @@ export function RightWorkbenchTabBody({
               onOpenChanges={onOpenChanges}
               onOpenTerminal={onOpenTerminal}
               onOpenLoom2Doc={onOpenLoom2Doc}
-              onOpenLoomFile={onOpenLoomFile}
               onOpenGlobalSearch={onOpenGlobalSearch}
             />
           );
@@ -167,22 +149,16 @@ export function RightWorkbenchTabBody({
               <RightContentCatalog
                 projectRoot={projectRoot}
                 projectName={projectName}
-                loomEnabled={loomEnabled}
-                loomOverview={loomOverview}
                 loom2Docs={loom2Docs}
                 loom2Actions={loom2Actions}
                 activeFilePath={activePreviewPath}
-                activeLoomRelPath={activeLoomRelPath}
                 activeLoom2DocId={activeLoom2DocId}
                 activeLoom2ActionId={activeLoom2ActionId}
                 fileChangedSignal={fileChangedSignal}
                 onOpenFile={onOpenFile}
-                onOpenLoomFile={(relPath, title) => onOpenLoomFile(relPath, title)}
                 onOpenLoom2Doc={(docId, title) => onOpenLoom2Doc(docId, title)}
                 onOpenLoom2Action={(actionId, title) => onOpenLoom2Action(actionId, title)}
-                onRefreshLoom={async () => {
-                  await Promise.all([onRefreshLoom?.(), onRefreshLoom2?.()]);
-                }}
+                onRefreshLoom={onRefreshLoom2}
                 onAttachFileToChat={onAttachFileToChat}
                 onOpenFileTree={() => onOpenFiles()}
               />
@@ -230,20 +206,7 @@ export function RightWorkbenchTabBody({
 
         if (tab.kind === "loom_note") {
           return (
-            <LoomNoteRightTab
-              key={tab.id}
-              relativePath={tab.relativePath}
-              title={tab.title}
-              loomProfileId={tab.loomId}
-              active={isTabActive}
-              onDirtyChange={(dirty) => onSetTabDirty(tab.id, dirty)}
-              onSaved={tab.loomId === loomProfileId ? onRefreshLoom : undefined}
-              onOpenLoomView={onOpenLoomView ? (relPath) => onOpenLoomView(relPath, tab.loomId) : undefined}
-              onOpenCatalog={() => onOpenCatalog()}
-              onAskAiForSelection={onAskAiForSelection}
-              onAttachFileToChat={onAttachFileToChat}
-              onRegisterSendAction={isTabActive ? onRegisterActiveTabSendAction : undefined}
-            />
+            <LoomNoteRightTab key={tab.id} active={isTabActive} onOpenCatalog={() => onOpenCatalog()} />
           );
         }
 

@@ -206,7 +206,9 @@ test("SpaceView notifies onNavigationCancelled on open failure/cancel and RightW
 test("LoomWorkbenchV2DocDetail, RightLoomV2Tab, UseWorkspaceBootstrap, RightBrowserTab, PdfPreview, RightTerminalTab, AppModalsHost & UseAppNavigation guards", () => {
   const docDetail = readSource("packages/ui/src/components/LoomWorkbenchV2DocDetail.tsx");
   assert.match(docDetail, /activeDocIdRef\.current\s*!==\s*targetDocId/);
-  assert.match(docDetail, /rewriteSeqRef\.current\s*!==\s*seq/);
+  assert.match(docDetail, /historySeq\.current\s*===\s*seq\s*&&\s*activeDocIdRef\.current\s*===\s*doc\.id/);
+  assert.match(docDetail, /historySeq\.current\+\+/);
+  assert.doesNotMatch(docDetail, /rewriteDoc/);
 
   const rightLoom = readSource("packages/ui/src/components/RightLoomV2Tab.tsx");
   assert.match(rightLoom, /loadSeqRef\.current\s*!==\s*seq/);

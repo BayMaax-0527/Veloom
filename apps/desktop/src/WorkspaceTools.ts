@@ -4,14 +4,10 @@ import { mkdir, readdir, stat } from "node:fs/promises";
 import { basename, delimiter, dirname, extname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import { ExternalMcpBridge, type ApiToolDefinition, type ApiToolExecResult } from "../../../packages/acp-gateway/src/Index.js";
-import { readLoomFile, readLoomOverview, searchLoomNotes, updateLoomSummary, upsertLoomNote } from "../../../packages/context-loom/src/Loom.js";
-import { LoomKernel } from "../../../packages/context-loom/src/Kernel.js";
-import { executeLoomPrimitive, getAllowedToolsForPhase, isToolAllowedInPhase, LOOM_TOOL_SPECS } from "../../../packages/context-loom/src/PhaseTools.js";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "../../../packages/shared/src/CanvasState.js";
 import { createTextFile, isMissingFile, readEditableText, resolveProjectPath, saveEditableText } from "../../../packages/shared/src/ProjectFiles.js";
 import type {
   FileEntry,
-  LoomPhase,
   McpServerConfig,
   PermissionPolicy,
   RuntimeEnvConfig,
@@ -39,15 +35,6 @@ interface WorkspaceToolsInput {
   projectName: string;
   canvasFile?: string;
   draftsDir: string;
-  loomDir?: string;
-  loomKernel?: {
-    dataRoot: string;
-    projectId: string;
-    phase: LoomPhase;
-    allowExplicitChatWrites?: boolean;
-    forcedIsolationKey?: string;
-    cycleRunId?: string;
-  };
   listMcpServers: () => Promise<McpServerConfig[]>;
   permissionPolicy?: PermissionPolicy;
   runtimeEnv?: RuntimeEnvConfig;
@@ -61,7 +48,7 @@ interface WorkspaceToolsInput {
 }
 
 export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
-  const { projectRoot, projectName, loomDir, canvasFile, task, signal } = input;
+  const { projectRoot, projectName, canvasFile, task, signal } = input;
   await resolveProjectPath(projectRoot, projectRoot);
   const mcpBridge = new ExternalMcpBridge(input.mcpFetch);
   const connectorSignal = input.mcpSignal && signal ? AbortSignal.any([input.mcpSignal, signal]) : input.mcpSignal ?? signal;
@@ -331,97 +318,6 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     });
   }
 
-  let activeLoomKernel: LoomKernel | null = null;
-  if (input.loomKernel) {
-    try {
-      activeLoomKernel = new LoomKernel({ dataRoot: input.loomKernel.dataRoot, projectId: input.loomKernel.projectId });
-    } catch (err) {
-      connectorSignal?.removeEventListener("abort", closeConnectors);
-      await mcpBridge.dispose().catch(() => {});
-      throw err;
-    }
-  }
-
-  if (activeLoomKernel && input.loomKernel) {
-    const allowedLoomTools = getAllowedToolsForPhase(input.loomKernel.phase, {
-      allowExplicitChatWrites: input.loomKernel.allowExplicitChatWrites,
-    });
-    for (const toolName of allowedLoomTools) {
-      const spec = LOOM_TOOL_SPECS[toolName];
-      const isRead = toolName === "loom_list_clusters" || toolName === "loom_search_docs" ||
-        toolName === "loom_read_doc" || toolName === "loom_list_doc_links" || toolName === "loom_traverse_inferences" ||
-        toolName === "loom_get_user_context" || toolName === "loom_read_evidence" || toolName === "loom_sense_delta";
-      tools.push({
-        name: spec.name,
-        kind: isRead ? (toolName === "loom_search_docs" ? "search" : "read") : "edit",
-        description: spec.description,
-        inputSchema: spec.jsonSchema,
-      });
-    }
-  } else if (loomDir) {
-    tools.push(
-      {
-        name: "veloom_loom_read_summary",
-        kind: "read",
-        description: "Read the user's active 脉络 (Context Loom) L3 SUMMARY.md and L2 INDEX.md.",
-        inputSchema: { type: "object", properties: {} },
-      },
-      {
-        name: "veloom_loom_search",
-        kind: "search",
-        description: "Search the user's active 脉络 L1 topic notes by keyword.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            query: { type: "string", description: "Keywords to search" },
-          },
-          required: ["query"],
-        },
-      },
-      {
-        name: "veloom_loom_read_note",
-        kind: "read",
-        description: "Read a specific L1 topic note from 脉络 (e.g. notes/work-preferences.md).",
-        inputSchema: {
-          type: "object",
-          properties: {
-            relativePath: { type: "string", description: "Relative path or slug of the note" },
-          },
-          required: ["relativePath"],
-        },
-      },
-      {
-        name: "veloom_loom_upsert_note",
-        kind: "edit",
-        description: "Append new facts to a topic note by default. To replace its full body, first read the note and pass its revision. Create mode requires a new slug.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            title: { type: "string" },
-            slug: { type: "string" },
-            tags: { type: "array", items: { type: "string" } },
-            summary: { type: "string" },
-            content: { type: "string" },
-            mode: { type: "string", enum: ["append", "replace", "create"] },
-            expectedRevision: { type: "string" },
-          },
-          required: ["title", "content"],
-        },
-      },
-      {
-        name: "veloom_loom_update_summary",
-        kind: "edit",
-        description: "Update the L3 SUMMARY.md of the active 脉络.",
-        inputSchema: {
-          type: "object",
-          properties: { content: { type: "string" }, expectedRevision: { type: "string", description: "summaryRevision from veloom_loom_read_summary" } },
-          required: ["content", "expectedRevision"],
-        },
-      }
-    );
-  }
-
-
   const exposedTools = task ? tools.filter((tool) => allowsScheduledTool(task, tool.name, mcpBridge.hasTool(tool.name))) : tools;
   const allowedTools = new Map(exposedTools.map((tool) => [tool.name, tool]));
   const resolveProjectTarget = (path: string, allowMissing = false) => resolveProjectPath(projectRoot, path, allowMissing);
@@ -443,9 +339,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       const canvas = canvasRead ? await readActiveCanvas(canvasFile) : null;
       if (!task && (tool.kind === "read" || tool.kind === "search")) {
         let source = projectRoot;
-        if (name.startsWith("loom_") && activeLoomKernel) source = activeLoomKernel.paths.spaceDir;
-        else if (name.startsWith("veloom_loom_") && loomDir) source = loomDir;
-        else if (canvas) source = await resolveProjectTarget(canvas.filePath);
+        if (canvas) source = await resolveProjectTarget(canvas.filePath);
         else if (name === "web_fetch") {
           source = typeof args.url === "string" && args.url.trim() ? args.url.trim() : "public web";
         } else if (name === "veloom_read_skill") {
@@ -717,73 +611,6 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         return { outputText: JSON.stringify({ ok: true, draft: { draftId: draft.draftId, kind: draft.kind, status: draft.status } }) };
       }
 
-      if (activeLoomKernel && input.loomKernel && name.startsWith("loom_")) {
-        if (!isToolAllowedInPhase(input.loomKernel.phase, name, { allowExplicitChatWrites: input.loomKernel.allowExplicitChatWrites })) {
-          return { outputText: `当前 CoALA 阶段（${input.loomKernel.phase}）禁止调用 ${name}`, isError: true };
-        }
-        const result = executeLoomPrimitive(activeLoomKernel, name, args, {
-          phase: input.loomKernel.phase,
-          allowExplicitChatWrites: input.loomKernel.allowExplicitChatWrites,
-          forcedIsolationKey: input.loomKernel.forcedIsolationKey,
-          cycleRunId: input.loomKernel.cycleRunId,
-        });
-        return { outputText: JSON.stringify(result, null, 2) };
-      }
-
-      if (loomDir && name === "veloom_loom_read_summary") {
-        const overview = await readLoomOverview(loomDir);
-        return {
-          outputText: JSON.stringify(
-            {
-              dir: overview.dir,
-              summary: overview.summary.content,
-              summaryRevision: overview.summary.revision,
-              index: overview.index.content,
-              notesCount: overview.notes.length,
-            },
-            null,
-            2
-          ),
-        };
-      }
-
-      if (loomDir && name === "veloom_loom_search") {
-        const hits = await searchLoomNotes(loomDir, String(args.query ?? ""), 6);
-        return { outputText: JSON.stringify({ hits }, null, 2) };
-      }
-
-      if (loomDir && name === "veloom_loom_read_note") {
-        const rel = String(args.relativePath ?? "");
-        const target = rel.startsWith("notes/") ? rel : `notes/${rel.replace(/\.md$/i, "")}.md`;
-        const res = await readLoomFile(loomDir, target);
-        return { outputText: JSON.stringify(res) };
-      }
-
-      if (loomDir && name === "veloom_loom_upsert_note") {
-        if (!await permit({ kind: "edit", title: "写入脉络笔记", summary: `${loomDir}\n${String(args.title ?? "")}`,
-          permKey: JSON.stringify(["loom", loomDir, "upsert_note"]) })) return denied();
-        signal?.throwIfAborted();
-        const mode = args.mode ?? "append";
-        if (mode !== "append" && mode !== "create" && mode !== "replace") throw new Error("无效的专题写入方式");
-        const note = await upsertLoomNote(loomDir, {
-          mode,
-          expectedRevision: typeof args.expectedRevision === "string" ? args.expectedRevision : undefined,
-          title: String(args.title ?? "未命名笔记"),
-          slug: typeof args.slug === "string" ? args.slug : undefined,
-          tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
-          summary: typeof args.summary === "string" ? args.summary : undefined,
-          content: String(args.content ?? ""),
-        });
-        return { outputText: JSON.stringify({ ok: true, note: { relativePath: note.relativePath } }) };
-      }
-
-      if (loomDir && name === "veloom_loom_update_summary") {
-        if (!await permit({ kind: "edit", title: "更新脉络总纲", summary: join(loomDir, "SUMMARY.md"),
-          permKey: JSON.stringify(["loom", loomDir, "update_summary"]) })) return denied();
-        signal?.throwIfAborted();
-        const savedPath = await updateLoomSummary(loomDir, String(args.content ?? ""), String(args.expectedRevision ?? ""));
-        return { outputText: JSON.stringify({ ok: true, path: savedPath }, null, 2) };
-      }
 
       return { outputText: `未知工具：${name}`, isError: true };
     } catch (error) {
@@ -793,7 +620,6 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   };
   return { tools: exposedTools, executeTool, dispose: async () => {
     connectorSignal?.removeEventListener("abort", closeConnectors);
-    activeLoomKernel?.close();
     await mcpBridge.dispose();
   }, mcpWarnings };
 }

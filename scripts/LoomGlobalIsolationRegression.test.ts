@@ -254,7 +254,7 @@ test("Global unique Loom scans ONLY opted-in workspaces without filename collisi
     input: { domainScope: "personal", text: "周六上午十点体检空腹" },
   });
   assert.equal(inboxRes.result.ok, true);
-  assert.equal(inboxRes.delta.metadata?.domainScope, "personal");
+  assert.equal(inboxRes.receipt.domainScope, "personal");
   const rawMd = await readFile(inboxRes.result.rawFilePath!, "utf8");
   assert.match(rawMd, /· 个人/);
   assert.match(rawMd, /周六上午十点体检空腹/);

@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { isImageMediaExt } from "../../../shared/src/MediaPortals.js";
+import { matterAttachmentHandle, type MatterTurnTarget } from "../../../shared/src/MatterAttachment.js";
 import type {
   AppPreferences,
   CanvasDraftRecord,
@@ -28,8 +29,18 @@ import {
   type SpaceLocation,
 } from "./AppTypes.js";
 import { saveSessionDraft } from "./WorkspaceSessionStorage.js";
+import { useRejectedChatDraft, type MatterAccess, type SetChatAttachments } from "./UseMatterDrafts.js";
+import type { useChatText, useChatSessionMemory } from "./UseChatSessionMemory.js";
+import { hasChatPayload } from "../components/ComposerHelpers.js";
 
 export interface UseChatActionsParams {
+  activeSession: SessionRecord | null;
+  visibleModelId: string | null;
+  access: MatterAccess;
+  refreshMatterAccess: () => Promise<void>;
+  restoreText: ReturnType<typeof useChatText>["restore"];
+  restoreQuickText: ReturnType<typeof useChatText>["restore"];
+  retainUnsent: ReturnType<typeof useChatSessionMemory>["retainUnsent"];
   navTab: AppNavTab;
   preferences: AppPreferences;
   providers: ProviderInfo[];
@@ -48,7 +59,6 @@ export interface UseChatActionsParams {
   searchQuery: string;
   setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
   pendingJumpSessionIdRef: React.MutableRefObject<string | null>;
-  messagesRef: React.MutableRefObject<MessageRecord[]>;
   setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
   currentProviderId: ProviderId;
   currentModelId: string | null;
@@ -69,9 +79,10 @@ export interface UseChatActionsParams {
   hasNativeCompactCommand: boolean;
   isStreaming: boolean;
   input: string;
+  matterSuggestion?: string;
   setInput: React.Dispatch<React.SetStateAction<string>>;
   attachments: PromptAttachment[];
-  setAttachments: React.Dispatch<React.SetStateAction<PromptAttachment[]>>;
+  setAttachments: SetChatAttachments;
   quickInput: string;
   setQuickInput: React.Dispatch<React.SetStateAction<string>>;
   quickAttachments: PromptAttachment[];
@@ -96,8 +107,8 @@ export interface UseChatActionsParams {
   stickToBottomRef: React.MutableRefObject<boolean>;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
   setRequestedFilePath: React.Dispatch<React.SetStateAction<string | null>>;
-  setNavTab: (tab: AppNavTab) => Promise<boolean>;
-  saveTodoBeforeLeaving: () => Promise<boolean>;
+  setNavTab: (tab: AppNavTab, projectId?: string | null) => Promise<boolean>;
+  saveBeforeProjectChange: (removingId?: string) => Promise<boolean>;
   recordVisit: () => void;
   openSpaceFile: (filePath: string, projectId?: string | null, location?: SearchLocation) => void;
   handleSelectLoomFile: (relPath: string) => Promise<void>;
@@ -133,7 +144,6 @@ export function useChatActions(params: UseChatActionsParams) {
     searchQuery,
     setSearchQuery,
     pendingJumpSessionIdRef,
-    messagesRef,
     setMessages,
     currentProviderId,
     currentModelId,
@@ -154,6 +164,7 @@ export function useChatActions(params: UseChatActionsParams) {
     hasNativeCompactCommand,
     isStreaming,
     input,
+    matterSuggestion,
     setInput,
     attachments,
     setAttachments,
@@ -180,7 +191,7 @@ export function useChatActions(params: UseChatActionsParams) {
     setShowRightPane,
     setRequestedFilePath,
     setNavTab,
-    saveTodoBeforeLeaving,
+    saveBeforeProjectChange,
     recordVisit,
     openSpaceFile,
     handleSelectLoomFile,
@@ -197,6 +208,7 @@ export function useChatActions(params: UseChatActionsParams) {
   } = params;
 
   const sending = useRef(new Set<string>());
+  const recoverChatDraft = useRejectedChatDraft(params);
   const creatingSession = useRef(false);
   const [sendingKey, setSendingKey] = useState<string | null>(null);
   const [compactingSession, setCompactingSession] = useState(false);
@@ -214,8 +226,8 @@ export function useChatActions(params: UseChatActionsParams) {
   const refreshSessions = useCallback(async () => {
     if (!activeProjectId) return;
     const list = await window.veloom.sessions.list(activeProjectId, searchQuery);
-    setSessions(list);
-  }, [activeProjectId, searchQuery, setSessions]);
+    if (displayedProjectId.current === activeProjectId) setSessions(list);
+  }, [activeProjectId, displayedProjectId, searchQuery, setSessions]);
 
   const refreshDrafts = useCallback(async () => {
     const root = activeProjectPathRef.current;
@@ -253,8 +265,8 @@ export function useChatActions(params: UseChatActionsParams) {
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
       setSessionToast(
         next
-          ? "已为本会话开启「脉络」：将按需只读查阅个人脉络，并在对话结束后自动沉淀新增要点与衍生品摘要。"
-          : "已关闭本会话「脉络」：恢复为临时对话。"
+          ? "可用 @ 选择脉络事项，只有你选中的内容才会随消息发给模型。"
+          : "已关闭脉络候选。已有附件不受影响。"
       );
       return true;
     } catch (reason) {
@@ -267,25 +279,25 @@ export function useChatActions(params: UseChatActionsParams) {
   }, [activeSessionId, isStreaming, sessions, setDraftLoomRef, setErrorText, setSessions, setSessionToast]);
 
   async function handlePickProject() {
-    if (!(await saveTodoBeforeLeaving())) return;
+    if (!(await saveBeforeProjectChange())) return;
     const proj = await window.veloom.projects.pickAndOpen();
     if (!proj) return;
     const list = await window.veloom.projects.list();
-    if (!(await setNavTab("chat"))) return;
+    if (!(await setNavTab("chat", proj.id))) return;
     setProjects(list);
     setActiveProjectId(proj.id);
     setSearchQuery("");
   }
 
   async function handleRemoveProject(projectId: string) {
-    if (activeProjectId === projectId && !(await saveTodoBeforeLeaving())) return;
+    if (!(await saveBeforeProjectChange(projectId))) return;
     await window.veloom.projects.remove(projectId);
     rightTabsByProject.current.delete(projectId);
     spacesByProject.current.delete(projectId);
     composerByProject.current.delete(projectId);
     const list = await window.veloom.projects.list();
     setProjects(list);
-    if (activeProjectId === projectId) {
+    if (displayedProjectId.current === projectId) {
       setActiveProjectId(list[0]?.id ?? null);
     }
   }
@@ -400,11 +412,17 @@ export function useChatActions(params: UseChatActionsParams) {
   }
 
   async function handleSend(inline = false) {
-    const text = (inline ? quickPrompt() : input).trim();
-    const sentAttachments = inline
+    if (displayedProjectId.current !== activeProjectId || activeSessionRef.current !== activeSessionId) return;
+    if (activeSessionId && params.activeSession?.projectId !== activeProjectId) return;
+    const text = (inline ? quickPrompt() : input || matterSuggestion || "").trim();
+    const sentAttachments = (inline
       ? quickSources.reduce((list, source) => addReference(list, source.reference), quickAttachments)
-      : attachments;
+      : attachments).map(matterAttachmentHandle);
     const todoSource = inline ? quickSources.find((s) => s.kind === "todo" && s.actionId) : undefined;
+    const hasMatter = sentAttachments.some(item => item.kind === "loom_note");
+    let expected: MatterTurnTarget | undefined;
+    let started = false;
+    let stopWatching: (() => void) | undefined;
     const changeInput = inline ? setQuickInput : setInput;
     const changeAttachments = inline ? setQuickAttachments : setAttachments;
     if (/^\/compact$/i.test(text) && sentAttachments.length === 0 && !hasNativeCompactCommand) {
@@ -419,7 +437,8 @@ export function useChatActions(params: UseChatActionsParams) {
     }
     const initialKey = activeSessionId ?? "new:" + (activeProjectId ?? "personal");
     let projectId = activeProjectId;
-    if ((!text && !sentAttachments.length) || isStreaming || sending.current.has(initialKey)) return;
+    if (isStreaming || sending.current.has(initialKey)) return;
+    if (!hasChatPayload(inline ? quickInput : text, sentAttachments, inline ? quickSources : undefined)) return;
     if (!projectId && !inline) return;
     sending.current.add(initialKey);
     setSendingKey(initialKey);
@@ -428,11 +447,18 @@ export function useChatActions(params: UseChatActionsParams) {
     try {
       let ensuredProject: ProjectRecord | null = null;
       if (!projectId) {
+        if (!(await saveBeforeProjectChange())) return;
         ensuredProject = await window.veloom.projects.ensureDefault();
         projectId = ensuredProject.id;
         if (displayedProjectId.current !== activeProjectId || activeSessionRef.current !== sessionId) return;
       }
 
+      if (hasMatter) {
+        if (params.access.revision === undefined || !params.access.allows(sentAttachments)) return;
+        const instanceId = params.access.instances?.[currentProviderId];
+        expected = { projectId, providerId: currentProviderId, modelId: params.visibleModelId,
+          scopeRevision: params.access.revision, ...(instanceId && {instanceId}) };
+      }
       if (!sessionId) {
         const initialTitle = todoSource ? todoSource.label.slice(0, 36) : undefined;
         const created = await window.veloom.sessions.create(projectId, draftProviderId, initialTitle);
@@ -456,7 +482,8 @@ export function useChatActions(params: UseChatActionsParams) {
           });
           finalSession = res.session;
         }
-        if (displayedProjectId.current !== activeProjectId || activeSessionRef.current !== null) return;
+        if (displayedProjectId.current !== activeProjectId || activeSessionRef.current !== null ||
+          finalSession.projectId !== projectId || (expected && !params.access.allows(sentAttachments))) return;
         if (ensuredProject) {
           activeProjectPathRef.current = ensuredProject.path;
           displayedProjectId.current = ensuredProject.id;
@@ -467,7 +494,6 @@ export function useChatActions(params: UseChatActionsParams) {
           setActiveProjectId(ensuredProject.id);
         }
         setSessions((prev) => [finalSession, ...prev.filter((s) => s.id !== finalSession.id)]);
-        saveSessionDraft(projectId, null, "");
         setActiveSessionId(finalSession.id);
         activeSessionRef.current = finalSession.id;
         sessionId = finalSession.id;
@@ -496,38 +522,35 @@ export function useChatActions(params: UseChatActionsParams) {
       setMessageTarget(null);
       stickToBottomRef.current = true;
       setShowJumpBottom(false);
-      changeInput("");
+      changeInput(previous => previous === (inline ? quickInput : input) ? "" : previous);
       changeAttachments([]);
       if (inline) {
         setQuickSources([]);
         setQuickShowTranscript(true);
       }
       setErrorText(null);
-      const result = await window.veloom.chat.send(
-        sessionId,
-        text,
-        sentAttachments.length ? sentAttachments : undefined
-      );
+      stopWatching = window.veloom.chat.onEvent(event => {
+        if (event.type === "turn_started" && event.sessionId === sessionId) started = true;
+        if (event.type === "turn_released" && event.sessionId === sessionId) stopWatching?.();
+      });
+      const result = expected
+        ? await window.veloom.chat.send(sessionId, text, sentAttachments, expected)
+        : await window.veloom.chat.send(sessionId, text, sentAttachments.length ? sentAttachments : undefined);
       if (!result.ok) throw new Error(result.error || "发送失败");
     } catch (error) {
       if ((displayedProjectId.current === projectId || displayedProjectId.current === activeProjectId) && activeSessionRef.current === sessionId) {
         setErrorText(error instanceof Error ? error.message : String(error));
-        if (optimisticId) {
-          const wasStillOptimistic = messagesRef.current.some((m) => m.id === optimisticId);
-          setMessages((previous) => previous.filter((m) => m.id !== optimisticId));
-          if (wasStillOptimistic) {
-            changeInput((previous) => previous || (inline ? quickInput : text));
-            changeAttachments((previous) => (inline ? quickAttachments : sentAttachments).reduce(addReference, previous));
-            if (inline) {
-              setQuickSources((previous) => [
-                ...quickSources,
-                ...previous.filter((item) => !quickSources.some((source) => source.text === item.text)),
-              ]);
-            }
-          }
-        }
+        if (optimisticId) setMessages(previous => previous.filter(m => m.id !== optimisticId));
+      }
+      if (optimisticId && !started) {
+        // The desktop may discover a revoked grant before the UI receives its change event.
+        if (expected && activeSessionRef.current === sessionId) await params.refreshMatterAccess();
+        recoverChatDraft({ projectId, sessionId, inline, expected, access: params.access, text: inline ? quickInput : input,
+          suggestion: inline ? undefined : matterSuggestion,
+          attachments: inline ? quickAttachments.map(matterAttachmentHandle) : sentAttachments, sources: inline ? quickSources : [] });
       }
     } finally {
+      stopWatching?.();
       sending.current.delete(initialKey);
       if (sessionId) sending.current.delete(sessionId);
       setSendingKey((previous) => (previous === initialKey || previous === sessionId ? null : previous));
@@ -658,28 +681,6 @@ export function useChatActions(params: UseChatActionsParams) {
     }
   }
 
-  function handleOpenPlanQuickPanel(sessionId: string, pinned = false) {
-    if (!activeProject) return;
-    if (!sessions.some((s) => s.id === sessionId)) {
-      void refreshSessions();
-    }
-    activeSessionRef.current = sessionId;
-    setActiveSessionId(sessionId);
-    setQuickOpen(true);
-    setQuickShowTranscript(true);
-    if (pinned) setQuickPinned(true);
-  }
-
-  async function handleStageDraftToRevision(actionId: string) {
-    if (!activeProjectId) throw new Error("请先打开一个项目空间");
-    const res = await window.veloom.loom2.stageDraftToWorkspaceRevision(activeProjectId, actionId);
-    if (!res.ok || !res.filePath) {
-      throw new Error(res.error || "无法将草稿推送至空间修订视图");
-    }
-    await refreshDrafts();
-    openSpaceFile(res.filePath);
-  }
-
   async function handleRegenerate(messageId: string) {
     if (!activeSessionId || isStreaming || sending.current.has(activeSessionId)) return;
     sending.current.add(activeSessionId);
@@ -778,24 +779,25 @@ export function useChatActions(params: UseChatActionsParams) {
 
   async function handleForkFromMessage(messageId: string) {
     if (!activeSessionId || !activeProjectId || isStreaming) return;
+    const owns = () => displayedProjectId.current === activeProjectId && activeSessionRef.current === activeSessionId;
     try {
       const forked = await window.veloom.sessions.forkFromMessage(activeSessionId, messageId);
+      if (!owns() || forked.projectId !== activeProjectId) return;
       const nextSessions = await window.veloom.sessions.list(activeProjectId, searchQuery);
-      setSessions(nextSessions);
+      if (!owns()) return;
+      setSessions(nextSessions.some(s => s.id === forked.id) ? nextSessions : [forked, ...nextSessions]);
       activeSessionRef.current = forked.id;
       setActiveSessionId(forked.id);
-      const nextMsgs = await window.veloom.sessions.getMessages(forked.id);
-      setMessages(nextMsgs);
       flashSessionToast(`已创建分支对话「${forked.title}」`);
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
+      if (owns()) setErrorText(err instanceof Error ? err.message : String(err));
     }
   }
 
   async function handleOpenSearchItem(item: GlobalSearchItem, query: string) {
     if (item.kind === "session" || item.kind === "message") {
       const targetSessionId = item.sessionId || item.targetId;
-      if (!(await setNavTab("chat"))) return;
+      if (!(await setNavTab("chat", item.projectId))) return;
       if (navTab === "chat" && targetSessionId !== activeSessionId) recordVisit();
       setSearchQuery("");
       setMessageTarget(
@@ -920,8 +922,6 @@ export function useChatActions(params: UseChatActionsParams) {
     handleSend,
     handleRunInlineAiRewrite,
     handleOpenInlineAiReply,
-    handleOpenPlanQuickPanel,
-    handleStageDraftToRevision,
     handleRegenerate,
     handleEditResend,
     handleCompactSession,

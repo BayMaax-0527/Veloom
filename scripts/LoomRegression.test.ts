@@ -65,36 +65,36 @@ test("metadata writes preserve concurrent body edits and unknown frontmatter, an
   assert.match(await readFile(join(dir, "INDEX.md"), "utf8"), /New summary/);
 });
 
-test("concurrent ACP and desktop writers preserve both topic updates and the generated index", async (t) => {
+test("legacy MCP writes fail closed, isolated concurrent writers retain index and reject stale snapshots", async (t) => {
   const dir = await fixture(t);
   const client = new Client({ name: "loom-regression", version: "1" });
   await client.connect(new StdioClientTransport({
-    command: process.execPath, args: ["--import", "tsx", "packages/workspace-mcp/src/server.ts"],
+    command: process.execPath, args: ["--import", "tsx", "packages/workspace-mcp/src/Server.ts"],
     env: { VELOOM_LOOM_DIR: dir, VELOOM_LOOM_WRITES: "1" },
   }));
   t.after(() => client.close());
   const tool = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
-  const text = (result: Awaited<ReturnType<typeof tool>>) => (result.content as Array<{ text: string }>)[0].text;
+  assert.equal(client.getServerCapabilities()?.tools, undefined);
+  for (const name of ["veloom_loom_read_note", "veloom_loom_upsert_note", "veloom_loom_read_summary", "veloom_loom_update_summary"]) {
+    await assert.rejects(tool(name, { title: "Daily", content: "untrusted", mode: "replace" }), { code: -32601 });
+  }
   const initial = await upsertLoomNote(dir, { title: "Daily", content: "Initial", tags: ["group"] });
-  const snapshot = JSON.parse(text(await tool("veloom_loom_read_note", { relativePath: initial.relativePath })));
-  assert.equal(snapshot.revision, (await readLoomFile(dir, initial.relativePath)).revision);
-  const [added] = await Promise.all([
-    tool("veloom_loom_upsert_note", { title: "Daily", content: "MCP decision" }),
+  const snapshot = await readLoomFile(dir, initial.relativePath);
+  await Promise.all([
+    upsertLoomNote(dir, { title: "Daily", content: "Concurrent decision" }),
     upsertLoomNote(dir, { title: "Daily", content: "Desktop decision" }),
     upsertLoomNote(dir, { title: "Other", content: "Another topic" }),
   ]);
-  assert.notEqual(added.isError, true);
   const after = (await readLoomFile(dir, initial.relativePath)).content;
-  for (const fact of ["Initial", "Desktop decision", "MCP decision"]) assert.ok(after.includes(fact));
+  for (const fact of ["Initial", "Desktop decision", "Concurrent decision"]) assert.ok(after.includes(fact));
   const index = await readFile(join(dir, "INDEX.md"), "utf8");
   assert.match(index, /notes\/daily\.md/);
   assert.match(index, /notes\/other\.md/);
-  const stale = await tool("veloom_loom_upsert_note", { title: "Daily", mode: "replace", expectedRevision: snapshot.revision, content: "stale" });
-  assert.equal(stale.isError, true);
-  const summary = JSON.parse(text(await tool("veloom_loom_read_summary", {})));
-  const change = { content: "New summary", expectedRevision: summary.summaryRevision };
-  assert.notEqual((await tool("veloom_loom_update_summary", change)).isError, true);
-  assert.equal((await tool("veloom_loom_update_summary", { ...change, content: "older" })).isError, true);
+  await assert.rejects(upsertLoomNote(dir, { title: "Daily", slug: initial.slug, mode: "replace",
+    expectedRevision: snapshot.revision, content: "stale" }), /变更/);
+  const summary = await readLoomFile(dir, "SUMMARY.md");
+  await writeLoomFile(dir, "SUMMARY.md", "New summary", summary.revision);
+  await assert.rejects(writeLoomFile(dir, "SUMMARY.md", "older", summary.revision), /变更/);
 });
 
 test("existing large Markdown with an external filename keeps its identity and formatting", async (t) => {
