@@ -56,11 +56,12 @@ function collectSkills(
 
 function omissions(core: CoreBackup | undefined, missing: boolean) {
   if (missing) return "其他数据已备份，本次未包含脉络。请保留此前的完整备份，待服务恢复后重新导出";
-  const { sealed, restricted } = core?.data.withheld ?? {};
+  const { sealed, restricted, library } = core?.data.withheld ?? {};
   const notes: string[] = [];
   if (sealed) notes.push(sealed + " 项尚未解锁的历史");
   if (restricted) notes.push(restricted + " 个未授权的版本");
-  return notes.length ? "本次未包含" + notes.join("和") + "。请保留原备份" : "";
+  if (library) notes.push(library.documents + " 份记忆文档中未授权或尚未解锁的 " + library.versions + " 个版本");
+  return notes.length ? "本次未包含" + notes.join("、") + "。这些内容无法从本次备份恢复，请保留原备份" : "";
 }
 
 function missingInboxFiles(names: unknown): Set<string> {

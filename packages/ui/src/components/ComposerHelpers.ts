@@ -1,4 +1,6 @@
 import type { QuickSourceItem } from "../app/AppTypes.js";
+import { accessibleLibrary, libraryAttachment } from "../../../shared/src/LibraryAccess.js";
+import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import type {
   AvailableCommandItem,
   FileEntry,
@@ -21,6 +23,7 @@ export function hasChatPayload(text: string, attachments: readonly PromptAttachm
 }
 
 export interface MentionOption {
+  library?: PromptAttachment["library"];
   id: string;
   kind: "file" | "loom_note" | "rule" | "conversation" | "plugin";
   name: string;
@@ -60,6 +63,7 @@ const LOOM_ROLE_LABELS: Record<string, string> = {
   domain: "领域与知识",
   case: "案例与复盘",
   method: "方法与套路",
+  playbook: "方法与流程",
 };
 
 const KNOWN_BUILTIN_CLI_COMMANDS = new Set([
@@ -191,10 +195,19 @@ export function buildLoomMentionCandidates(
   loomDocs: LoomDocSummaryCard[],
   loomSpaceDir: string | null,
   loomEnabled: boolean,
-  loomOverview: LoomOverview | null
+  loomOverview: LoomOverview | null,
+  state?: CoreState | null
 ): MentionOption[] {
-  if (!loomEnabled) return [];
-  return loomDocs.map(doc => ({
+  if (!loomEnabled || state?.options.enabled === false) return [];
+  const library: MentionOption[] = state ? accessibleLibrary(state).map(doc => {
+    const attachment = libraryAttachment(doc);
+    const caution = attachment.sourceLabel === "可能含敏感信息" ? " · 可能含敏感信息" : "";
+    return { ...attachment, kind: "loom_note", subtitle: "文档 · " + formatLoomRoleLabel(doc.role) + caution };
+  }) : [];
+  // Previously selected IDs still resolve from their own authorized projection, while new
+  // choices favor the saved document. Do not make a hidden judgment a second path to it.
+  if (state?.library !== undefined) return library;
+  return loomDocs.filter(doc => !/^(doc|track):/.test(doc.docId)).map(doc => ({
     id: "loom2:" + doc.docId, kind: "loom_note" as const, name: doc.title, subtitle: formatLoomRoleLabel(doc.role),
   }));
 }

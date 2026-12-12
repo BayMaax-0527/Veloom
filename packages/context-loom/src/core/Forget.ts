@@ -5,8 +5,11 @@ import { authorityMap, check, clearIdentity, date, hash, key, unique,
   type Authorization, type Binding, type Original, type StoredOriginal, type StoredRevision } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import { readableRevision, withdrawnScopes } from "./RevisionAccess.js";
-import { sealedItems } from "./Snapshot.js";
+import { libraryVersionImpact, sealedItems } from "./Snapshot.js";
 
+import { retainClearedDeliveries } from "./DeliveryGuards.js";
+import { eraseLibrary, libraryClearSet, packLibrary } from "./LibraryBackup.js";
+import { clearDuties } from "./Duties.js";
 export type ClearImpact = {
   revision:number;
   sources:string[];
@@ -15,6 +18,7 @@ export type ClearImpact = {
   versions:number;
   notes:number;
   withheld:number;
+  library:ReturnType<typeof libraryVersionImpact>["counts"];
   seal:string;
 };
 export interface ForgetWire {
@@ -91,17 +95,21 @@ function selected(db:CoreDatabase, sources: string[], revision:number) {
   const matters = unique([...matched,...sealed.map(e => e.id)]).length;
   // A cancelled reader changes generation, not content. Authorization, version numbers, original
   // IDs and scoped memories identify all the data affected by this operation.
-  const seal = hash(auth,sources,rows,heads,sealed,notes,versionsToClear,versionsToCopy,mirrors);
-  return { ids,all,sealed,readableHeads,noteIds,versionsToClear,versionsToCopy,deletedHeads,mirrors,
+  const library=libraryClearSet(db,bindings);
+  const documents=libraryVersionImpact(db,library.copy,{
+    local:library.matched.map(h=>h.id),sealed:library.sealed.map(r=>String(r.id)),
+  });
+  const seal = hash(auth,sources,rows,heads,sealed,notes,versionsToClear,versionsToCopy,mirrors,library,documents.seal);
+  return { ids,all,sealed,library,readableHeads,noteIds,versionsToClear,versionsToCopy,deletedHeads,mirrors,
     impact:{ revision,sources,originals:rows.length,
-    matters,versions,notes:notes.length,withheld,seal } };
+    matters,versions,notes:notes.length,withheld,library:documents.counts,seal } };
 }
 
 /** A detached SQLite recovery record may contain readable user edits. No sealed body,
  * withdrawn history, credentials or grants leave the worker. The host trashes it before
  * requesting the destructive transaction. It is never automatically imported. */
 export function sourceImpact(db:CoreDatabase, sources:string[], revision:number, saveTo?:string, expectedSeal?:string) {
-  const {ids,impact,readableHeads,versionsToCopy,noteIds} = selected(db,sources,revision);
+  const {ids,impact,library,readableHeads,versionsToCopy,noteIds} = selected(db,sources,revision);
   if (!saveTo) return impact;
   check(expectedSeal===undefined || expectedSeal===impact.seal,"确认期间资料已有变化，请重新检查");
   closeSync(openSync(saveTo,"wx",0o600));
@@ -117,6 +125,7 @@ export function sourceImpact(db:CoreDatabase, sources:string[], revision:number,
     collect("document","SELECT data FROM matters WHERE id IN (SELECT value FROM json_each(?))",visible);
     collect("original","SELECT data FROM originals WHERE source IN (SELECT value FROM json_each(?))",ids);
     collect("note","SELECT value data FROM meta WHERE id IN (SELECT value FROM json_each(?))",noteIds);
+    for (const doc of packLibrary(db,new Set(library.copy))) insert.run("memoryDocument",JSON.stringify(doc));
     insert.run("selection",JSON.stringify(impact));
     copy.exec("COMMIT");
     check(copy.prepare("PRAGMA quick_check").get()?.quick_check === "ok","无法核实清除前的恢复副本");
@@ -186,9 +195,16 @@ export function clearedInput(db:CoreDatabase, b:Binding) {
 export function forgetInTransaction(db:CoreDatabase, removed:Binding[], expected:ClearImpact, now:number) {
   check(db.sql.isTransaction && expected.sources.length===removed.length &&
     expected.sources.every(s => removed.some(b => b.source===s)), "清除范围不匹配");
-  const {ids,all,impact,sealed,versionsToClear,deletedHeads,noteIds,mirrors} = selected(db,expected.sources,expected.revision);
+  const {ids,all,impact,sealed,library,versionsToClear,deletedHeads,noteIds,mirrors} = selected(db,expected.sources,expected.revision);
   check(impact.seal===expected.seal, "确认期间资料已有变化，请重新检查");
   saveWatermark(db,removed,now);
+  for (const id of [...deletedHeads,...mirrors]) {
+    clearDuties(db,id);
+    db.run("DELETE FROM library_uses WHERE context=?",id);
+    db.run("DELETE FROM meta WHERE id=?","libraryChoices:"+id);
+  }
+  eraseLibrary(db,library);
+  retainClearedDeliveries(db,versionsToClear);
   const versionIds = JSON.stringify(versionsToClear);
   // Remove only attempts for explicitly forgotten versions, before their identity
   // disappears. A later receipt or rollover must not revive a cleared history label.

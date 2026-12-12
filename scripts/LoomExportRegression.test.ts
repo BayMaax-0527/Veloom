@@ -16,6 +16,7 @@ import { setUp, task } from "./fixtures/CoreHarness.js";
 import { fixtureModel } from "./fixtures/CoreReplay.js";
 import { isolatedRoot, noon, original, owner, workspace } from "./fixtures/CoreSamples.js";
 import { writingInputs, writingReplay, writingSamples } from "./fixtures/WritingSamples.js";
+import { accessSample } from "./fixtures/LibraryAccessSample.js";
 
 const url = "data:text/javascript," + encodeURIComponent("export const dialog={}");
 const mock = (await import(url)).dialog;
@@ -431,4 +432,64 @@ test("F invalidate a manuscript while choosing a destination or confirming sensi
   assert.equal((await exportDocuments(rt, input, read)).items[0].status, "failed");
   assert.equal(trace.warnings.length, 1);
   assert.deepEqual(await readdir(root), []);
+});
+
+test("Library export uses only the selected saved document and records file identity before any bytes, even without tasks", async t => {
+  const { state, doc } = accessSample();
+  const { root, rt, trace } = host(t, []);
+  const kernel = setUp(t, [workspace]);
+  state.options.selection.paused = [workspace.source];
+  state.coverage[0].paused = true;
+  state.coverage[0].status = "disabled";
+  doc.risk = "内部资料";
+  const copy = await publish(rt, selection([doc]), async () => state, async digest => {
+    const names = await readdir(root);
+    assert.equal(names.length,1);
+    assert.equal((await lstat(join(root,names[0]))).size,0);
+    recordExportOrigin(kernel.db,digest);
+  });
+  assert.equal(trace.warnings.length,1);
+  const item = copy.items[0];
+  assert.equal(item.status,"written");
+  assert.equal(await readFile(join(root,item.file),"utf8"),"# " + doc.title + "\n\n" + doc.body);
+  assert.ok(isLoomExport(item.file));
+  const renamed = join(root,"培训制度.md");
+  await rename(join(root,item.file),renamed);
+  assert.ok(isExportedFile(await lstat(renamed),new Set(exportOrigins(kernel.db))));
+  assert.equal(state.documents.length + state.actions.length,0);
+});
+
+test("A library handle cannot select a judgment shadow, ambiguous ID, obsolete revision, other source or preview", async t => {
+  const { state, doc } = accessSample();
+  const { rt,root } = host(t,[]);
+  const [valid] = selection([doc]).documents;
+  state.documents = [document(doc.id,{ revision: doc.revision, body:"不应直接导出的工作判断" })];
+  const attempt = async (entry = valid) => (await exportDocuments(rt,{ documents:[entry] },async () => state)).items[0];
+  const rejected = { ...valid,status:"failed",issue:"changed" };
+  assert.equal((await attempt({ ...valid,revision: doc.revision - 1 })).status,"failed");
+  assert.equal((await attempt({ ...valid,proposal:"preview" })).status,"failed");
+  state.library = [];
+  assert.deepEqual(await attempt(),rejected);
+  state.library = [doc,doc];
+  assert.deepEqual(await attempt(),rejected);
+  state.library = [doc];
+  state.options.enabled = false;
+  assert.deepEqual(await attempt(),rejected);
+  state.options.enabled = true;
+  state.options.sources = [];
+  assert.deepEqual(await attempt(),rejected);
+  assert.deepEqual(await readdir(root),[]);
+});
+
+test("Source replacement while reserving a library export stops before the first byte, even if its wording is unchanged", async t => {
+  const { state, doc } = accessSample();
+  const { root,rt } = host(t,[]);
+  let registered = false;
+  const result = await publish(rt,selection([doc]),async () => state,async () => {
+    registered = true;
+    doc.evidence[0].version = "new-original";
+  });
+  assert.ok(registered);
+  assert.equal(result.items[0].status,"failed");
+  for (const name of await readdir(root)) assert.equal((await lstat(join(root,name))).size,0);
 });

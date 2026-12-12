@@ -6,6 +6,11 @@ import { judgmentText, priorityLabel, verifiedSummary } from "./CoreOverview.js"
 import { matterName, panorama, periodOf, sourceLabel, type PanoramaContext } from "./CorePanorama.js";
 import { AsOf, CorePanoramaHighlights } from "./CorePanoramaHighlights.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import type { LoomCatalog } from "./LoomCatalog.js";
+import { projectLoomStars } from "./LoomStarProjection.js";
+import { LoomLibraryStars } from "./LoomLibraryStars.js";
+import { LoomDocumentMap } from "./LoomDocumentMap.js";
+import { librarySensitive } from "../../../shared/src/LibraryAccess.js";
 
 export const relationLabel: Record<CoreLink["relation"], string> = {
   support: "印证", detail: "补充", conflict: "口径不同", revision: "后续变化",
@@ -67,6 +72,7 @@ export function CoreEvidenceDialog({ doc, evidence, close, returnFocus }: {
 
 interface Props extends PanoramaContext {
   documents: CoreDocument[];
+  catalog?: LoomCatalog;
   sources: SourceCoverage[];
   open(id: string, ref?: string): void;
   focused?: string | null;
@@ -78,22 +84,40 @@ const sourceIcon: Record<SourceKind, typeof Mail> = {
   mail: Mail, calendar: CalendarDays, sent: Send,
 };
 
-export function LoomStarMapCanvas({ documents, sources, open, focused, focus, progress, scopeRevision, owner, visibleActions }: Props) {
+export function LoomStarMapCanvas({ documents, sources, open, focused, focus, progress, scopeRevision, owner, visibleActions, catalog }: Props) {
   const [inspection, setInspection] = useState<{
     id: string; ref: string; revision: number; scope?: number; trigger: HTMLElement;
   }>();
-  const current = useMemo(() => documents.filter(d => d.status === "current"), [documents]);
+  const current = useMemo(() => documents.filter(d => d.status === "current" &&
+    (!catalog || catalog.legacy || (catalog.contexts.has(d.id) && !catalog.privateContext(d) &&
+      !!d.documentRefs?.length && d.documentRefs.every(r=>!!catalog.lookup(r,d.domain))))), [documents,catalog]);
   const focusDoc = current.find(d => d.id === focused || d.proposals.some(p => p.id === focused));
   const view = useMemo(() => panorama(focusDoc ? [focusDoc] : current, sources, { progress, owner, scopeRevision, visibleActions }),
     [current, focusDoc, sources, progress, owner, scopeRevision, visibleActions]);
   const inspect = (d: CoreDocument, e: EvidenceView, trigger: HTMLElement) =>
     setInspection({ id: d.id, ref: e.id, revision: d.revision, scope: scopeRevision, trigger });
+  const libraryDoc = inspection && catalog?.library.get(inspection.id);
   const selected = inspection && inspection.scope === scopeRevision
-    ? view.matters.find(m => !m.masked && m.doc.id === inspection.id && m.doc.revision === inspection.revision)?.doc
+    ? libraryDoc && !catalog?.privateDocs.has(libraryDoc.id) && !librarySensitive(libraryDoc) && libraryDoc.revision === inspection.revision ? libraryDoc :
+      view.matters.find(m => !m.masked && m.doc.id === inspection.id && m.doc.revision === inspection.revision)?.doc
     : undefined;
   const evidence = selected?.evidence.find(e => e.id === inspection?.ref);
+  // A hidden dialog should not reopen itself after permissions or sensitivity
+  // change again. Require a fresh click to request the original.
+  useEffect(()=>{
+    if (inspection && !evidence) setInspection(undefined);
+  },[inspection,evidence]);
   const highlights = !!(view.mine.length || view.compared || view.notes.length);
   const hasRecent = view.matters.some(m => m.period === "recent");
+
+  const graph=useMemo(()=>catalog && !catalog.legacy ? projectLoomStars(catalog,focused) : undefined,[catalog,focused]);
+  if (catalog && graph) return <div className="lc-map" aria-label="脉络全景">
+    {!focused && <CorePanoramaHighlights view={view} labels={relationLabel} open={open} inspect={inspect}/>}
+    <LoomLibraryStars graph={graph} catalog={catalog} open={open} focused={focused} focus={focus} inspect={inspect}/>
+    <LoomDocumentMap catalog={catalog} open={open} focused={focused} graph={graph} focus={focus} inspect={inspect}/>
+    {selected && evidence && <CoreEvidenceDialog key={evidence.id} doc={selected} evidence={evidence}
+      returnFocus={inspection?.trigger} close={() => setInspection(undefined)}/>}
+  </div>;
 
   return <div className="lc-map" aria-label="脉络全景">
     {focusDoc && <div className="lc-bar lc-map-head">
@@ -185,7 +209,7 @@ export function sharedPassages(items: EvidenceView[]) {
   return [...groups.values()];
 }
 
-export function EvidenceList({ doc, open }: { doc: CoreDocument; open(e: EvidenceView): void }) {
+export function EvidenceList({ doc, open, library }: { doc: CoreDocument; open(e: EvidenceView): void; library?: boolean }) {
   const passages = sharedPassages(doc.evidence);
   const lookup = new Map(doc.evidence.map((f,i) => [f.id, { e: f, i: i + 1 }]));
   const tag = (id: string) => {
@@ -195,7 +219,7 @@ export function EvidenceList({ doc, open }: { doc: CoreDocument; open(e: Evidenc
     </button>;
   };
   return <section className="lc-proof" id="lc-proof">
-    <h3>判断依据 <small>{doc.evidence.length} 条{passages.length!==doc.evidence.length && " · "+passages.length+" 段原文"}</small></h3>
+    <h3>{library ? "文档依据" : "判断依据"} <small>{doc.evidence.length} 条{passages.length!==doc.evidence.length && " · "+passages.length+" 段原文"}</small></h3>
     {doc.links.map(l => <div key={[l.left,l.right,l.relation].join(".")} className="lc-link-row">
       <div className="lc-row">{tag(l.left)}<span>{relationLabel[l.relation]} →</span>{tag(l.right)}</div>
       <p>{l.why}</p>

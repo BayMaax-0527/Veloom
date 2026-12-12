@@ -1,10 +1,14 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
-import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import type { DeliveryReview, DeliverySelection } from "../../../shared/src/LoomDelivery.js";
-import { check, date, hash, key, requireItem, unique, type Authorization, type Binding, type StoredOriginal, type StoredRevision } from "./Contracts.js";
+import { check, date, hash, key, originalKey, requireItem, unique, type Authorization, type Binding, type StoredOriginal, type StoredRevision } from "./Contracts.js";
+import type { CoreDatabase } from "./Database.js";
 import { disclosure, markDisclosures, ownerProhibitsMail } from "./Disclosure.js";
+import { outputProof } from "./Duties.js";
 import { dayMs, type Journal } from "./Journal.js";
+import { currentReferences } from "./LibraryLinks.js";
+import type { StoredClaim } from "./LibraryStorage.js";
 import { readableRevision } from "./RevisionAccess.js";
 import { windowState } from "./WindowAging.js";
 import { sourceRead } from "./SourceVerification.js";
@@ -37,14 +41,50 @@ export function checkWindow(window: WindowSpec, now: number) {
 
 /** A proposal ID can survive a human edit. A signature belongs to one version only. */
 export function currentDeliveryPreview(journal: Journal, item: DeliverySelection, seal?:string) {
-  const doc = journal.db.get<CoreDocument>(`SELECT m.data FROM matters m, json_each(m.data,'$.proposals') p
-    WHERE m.id=? AND m.revision=? AND m.state='current' AND json_extract(m.data,'$.pendingStage') IS NULL
-      AND json_extract(p.value,'$.id')=? AND json_extract(p.value,'$.state')='preview'`,
-    item.id,item.revision,item.proposal);
-  if (doc) return windowState(doc,journal.now()) === "current";
-  if (!seal) return false;
-  try { return deliveryMaterial(journal,item,seal).seal===seal; }
-  catch { return false; }
+  return !!checkedDelivery(journal,item,seal);
+}
+
+export function checkedDelivery(journal:Journal,item:DeliverySelection,seal?:string) {
+  // A stable judgment revision does not imply a stable paragraph, output or source.
+  if (!seal) return;
+  try { return deliveryMaterial(journal,item,seal); }
+  catch { return; }
+}
+
+/** Bind only the paragraphs adopted by this output. Document titles, paragraph
+ * order and edits outside those anchors cannot change its authorization. */
+function approvedOutput(db:CoreDatabase,doc:CoreDocument,p:CoreProposal) {
+  const stale="待办、成果或段落依据已变化，请更新后重新审阅";
+  const refs=p.documentRefs;
+  check(!p.artifact && p.taskId && p.targetRef && refs?.length && currentReferences(db,refs),stale);
+  const adopted=new Set(refs.flatMap(r=>r.refs));
+  const selected=doc.documentRefs?.filter(d=>!d.refs.length || d.refs.some(ref=>p.refs.includes(ref)));
+  check(hash(selected)===hash(refs) && p.refs.every(id=>adopted.has(id)),stale);
+  const pinned=db.sql.prepare(`SELECT 1 FROM library_uses WHERE context=? AND document=?
+    AND anchor=? AND revision=? AND digest=?`);
+  check(refs.every(r=>pinned.get(doc.id,r.id,r.anchor,r.revision,r.digest)),stale);
+  const claims=db.sql.prepare(`SELECT c.data FROM library_index i
+    JOIN library_heads h ON h.id=i.document AND h.scope=i.scope
+    JOIN library_claims c ON c.scope=i.scope AND c.ref=i.ref
+    JOIN library_members m ON m.document=i.document AND m.source=? AND m.authority=json_extract(c.data,'$.authority')
+    WHERE i.document=? AND i.anchor=? AND i.ref=? AND c.origin=?`);
+  for (const r of refs) for (const id of r.refs) {
+    if (!p.refs.includes(id)) continue;
+    const e=requireItem(doc.evidence.find(f=>f.id===id),stale);
+    const row=requireItem(claims.get(e.source,r.id,r.anchor,id,e.origin),stale);
+    const claim=JSON.parse(String(row.data)) as StoredClaim;
+    check(hash(claim.evidence)===hash({...e,positions:[e.locator]}),"文档引文与原件记录不一致，请更新后重新审阅");
+  }
+  const output=db.sql.prepare(`SELECT o.version,o.proof FROM duty_outputs o JOIN duties d ON d.id=o.duty
+    WHERE o.id=? AND o.duty=? AND d.context=? AND d.phase='current'
+      AND json_extract(d.data,'$.id')=d.id AND json_extract(d.data,'$.context')=d.context
+      AND json_extract(d.data,'$.domain')=? AND json_extract(o.data,'$.request')=?
+      AND json_extract(o.data,'$.kind')=? AND json_extract(o.data,'$.artifact') IS NULL
+      AND json_extract(o.data,'$.targetRef')=? AND json_extract(o.data,'$.state')='preview'
+      AND EXISTS (SELECT 1 FROM json_each(d.data,'$.members') m WHERE json_extract(m.value,'$.id')=o.id)`)
+    .get(p.id,p.taskId,doc.id,doc.domain,p.request,p.kind,p.targetRef);
+  check(output && output.proof===outputProof(p),stale);
+  return {task:p.taskId,version:output.version,proof:output.proof};
 }
 
 export type SourceCheck = {
@@ -148,7 +188,7 @@ export function deliveryMaterial(journal: Journal, item: DeliverySelection, sign
     "事项已变化，请重新打开预览");
   check(doc.revision===item.revision || !!signedSeal && doc.revision>item.revision,"事项已变化，请重新打开预览");
   const version = requireItem(db.get<StoredRevision>("SELECT data FROM revisions WHERE matter=? AND revision=?", item.id, item.revision));
-  check(version.id === item.id && version.revision === item.revision && readableRevision(db)(version) &&
+  check(version.id === item.id && version.revision === item.revision && !("fromSnapshot" in version) && readableRevision(db)(version) &&
     doc.id === item.id &&
     doc.status === "current" && !doc.pendingStage && windowState(doc,journal.now()) === "current",
     "事项未完成、原始依据已经撤回或超出执行时窗");
@@ -160,6 +200,7 @@ export function deliveryMaterial(journal: Journal, item: DeliverySelection, sign
     p.refs.includes(p.targetRef) && p.body.trim() && p.body.length <= 30000 && !hidden.test(p.body) &&
     !/\r(?!\n)/.test(p.body) && Buffer.from(p.body).toString() === p.body,
     "仅能签发有明确对象和完整正文的原邮件回复或文件修改");
+  const signedOutput=approvedOutput(db,doc,p);
   const refs = new Map<string, StoredOriginal>();
   const find = (source: string) => requireItem(auth.bindings.find(b => b.source === source), "来源已撤权");
   let target: StoredOriginal | undefined;
@@ -174,10 +215,16 @@ export function deliveryMaterial(journal: Journal, item: DeliverySelection, sign
     check(version.sources.includes(e.source), "依据与已审核版本的来源不符");
     const b = find(e.source);
     const read = covered(b);
-    const o = refs.get(e.origin) ?? requireItem(db.get<StoredOriginal>(
-      "SELECT data FROM originals WHERE id=? AND source=? AND version=? AND active=1 AND seen=?",
-      e.origin, e.source, e.version, read.generation), "依据未在该来源的最近一次读取中核实");
+    let o=refs.get(e.origin);
+    if (!o) {
+      const row=requireItem(db.sql.prepare(
+        "SELECT object,identity,data FROM originals WHERE id=? AND source=? AND version=? AND active=1 AND seen=?")
+        .get(e.origin,e.source,e.version,read.generation),"依据未在该来源的最近一次读取中核实");
+      o=JSON.parse(String(row.data)) as StoredOriginal;
+      check(o.object===row.object && originalKey(o)===row.identity,"引用原件与读取记录不一致");
+    }
     check(o.id === e.origin && o.source === b.source && o.category === b.category && o.account === b.account &&
+      e.id === key(originalKey(o),e.start,e.end,e.subject,e.value,e.attribute) &&
       o.id === key(b.source, b.fingerprint, o.object, o.version) && o.version === e.version &&
       o.locator === e.locator && o.actor === e.actor && o.when === e.when && o.title === e.title &&
       o.domain === doc.domain && o.domain === b.domain &&
@@ -186,7 +233,8 @@ export function deliveryMaterial(journal: Journal, item: DeliverySelection, sign
     refs.set(o.id, o);
     if (id === p.targetRef) target = o;
   }
-  check(target && refs.size <= 32, "预览缺少可核实的单一目标或超出逐项核验上限");
+  check(target && p.id===key(doc.id,p.kind,p.request,target.origin) && refs.size <= 32,
+    "预览缺少可核实的单一目标或超出逐项核验上限");
   const binding = find(target.source);
   let from: string, to: string, subject: string, action: string, output: string;
   let mail: MailTarget | undefined;
@@ -232,7 +280,7 @@ export function deliveryMaterial(journal: Journal, item: DeliverySelection, sign
     destination: hash(binding.source, target.object),
     refs: values.map(({ source, object, version, locator, stamp, when }) => ({ source, object, version, locator, stamp, when })),
   };
-  const seal=hash(fields,p.request,p.refs,version.authorities,approved);
+  const seal=hash(db.meta<string>("instance"),fields,p.request,p.refs,version.authorities,approved,signedOutput);
   check(signedSeal===undefined || signedSeal===seal,"签发内容或依据已变化");
   return { ...fields, seal };
 }

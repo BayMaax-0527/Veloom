@@ -35,12 +35,12 @@ export const desktopOptions = {
 };
 
 /** Run the actual React surface with only a local bridge supplied by the fixture. */
-export async function exerciseDesktop<T>(t: TestContext, renderer: string): Promise<T> {
+export async function exerciseDesktop<T>(t: TestContext, renderer: string, alias?: Record<string, string>): Promise<T> {
   const root = isolatedRoot(t);
   const repo = fileURLToPath(new URL("../..", import.meta.url));
   await Promise.all([
     mkdir(join(root, "profile")),
-    build({ stdin: { contents: renderer, loader: "tsx", resolveDir: repo }, bundle: true, platform: "browser",
+    build({ stdin: { contents: renderer, loader: "tsx", resolveDir: repo }, bundle: true, platform: "browser", alias,
       format: "iife", outfile: join(root, "Render.js"), define: { "process.env.NODE_ENV": '"production"' } }),
     writeFile(join(root, "Index.html"), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="Render.css">' +
       '<body style="margin:0;font-family:system-ui;background:var(--vl-bg)"><div id="app"></div><script src="Render.js"></script>'),

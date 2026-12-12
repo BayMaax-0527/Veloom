@@ -1,3 +1,6 @@
+import { saveLibraryReviews, type Review } from "./LibraryReview.js";
+import { maintainLibrary } from "./LibraryRetention.js";
+import { releaseLibrary, withholdLibrary } from "./LibraryBackup.js";
 import { mirrorSources, primaryEngine, readerEngine, verifiedModels } from "./ModelScope.js";
 import { pruneLookbacks, saveLookbacks, type LookbackRecord } from "./Lookback.js";
 import { recheckSchema } from "./MatterRecheck.js";
@@ -63,6 +66,13 @@ export class Journal {
       if (clear) forgetInTransaction(this.db,withdrawn,clear,this.now());
       trimWatermarks(this.db,this.now(),withdrawn);
       withholdHistory(this.db,withdrawn);
+      withholdLibrary(this.db,withdrawn);
+      if (withdrawn.length || old.selection.name!==selection.name) {
+        this.db.run("DELETE FROM meta WHERE id GLOB 'libraryChoices:*'");
+        this.db.run("DELETE FROM duties WHERE context IN (SELECT id FROM matters WHERE state='restricted')");
+      }
+      this.db.run("DELETE FROM duties WHERE phase='staged'");
+      this.db.run("DELETE FROM duty_queue");
       for (const item of withdrawn) {
         for (const row of this.db.sql.prepare(
           "SELECT id FROM originals WHERE source=? AND active=1").all(item.source)) invalidate(this.db, String(row.id), true);
@@ -74,11 +84,13 @@ export class Journal {
         this.db.run("DELETE FROM coverage WHERE id=?", item.source);
         this.db.run("DELETE FROM receipts WHERE source=?", item.source);
       }
+      this.db.run("DELETE FROM duties WHERE context IN (SELECT id FROM matters WHERE state='restricted')");
       const held = unique([...(old.selection.paused ?? []),...(selection.paused ?? [])])
         .filter(s => !!old.selection.paused?.includes(s) !== !!selection.paused?.includes(s));
       // Re-enable suggestions only after a fresh check. The last verified body and history stay available.
       if (held.length) {
         this.suspendHeads(held);
+        this.db.run("DELETE FROM work WHERE stage='libraryReview'");
         this.db.run("UPDATE matters SET state='pending',basis='' WHERE state='current' AND id IN (" +
           "SELECT matter FROM dependencies d JOIN originals o ON d.origin=o.id WHERE o.source IN (SELECT value FROM json_each(?)))",
           JSON.stringify(held));
@@ -255,6 +267,7 @@ export class Journal {
   private commitReviewed(grant: Grant, issues: string[]) {
     if (this.review?.run !== grant.runId) return issues;
     releaseHistory(this.db,this.review.confirmed);
+    releaseLibrary(this.db,grant,this.review.confirmed);
     for (const { matter, write } of this.review.pending) {
       // A manual edit while another matter was being prepared invalidates only this
       // prepared publication. Keep its sealed history and retry with the new local head.
@@ -281,7 +294,7 @@ export class Journal {
     });
   }
 
-  finish(grant: Grant, issues: string[], failed = false, reviews: LookbackRecord[] = [], readIssues = 0) {
+  finish(grant: Grant, issues: string[], failed = false, reviews: LookbackRecord[] = [], readIssues = 0, comparisons: Review[] = []) {
     if (grant.recheck) {
       const r=this.local;
       check(r?.runId===grant.runId,"过时结果不能更新新任务");
@@ -318,6 +331,8 @@ export class Journal {
         }
         issues = this.commitReviewed(grant,issues);
         maintainMemory(this,grant);
+        if (!issues.length && !grant.focus) maintainLibrary(this.db,date(grant.asOf));
+        saveLibraryReviews(this,grant,comparisons);
         saveLookbacks(this,grant,reviews);
         trimWatermarks(this.db,date(grant.asOf));
         this.db.trim(grant.generation, date(windowStart(grant.asOf)));

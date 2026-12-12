@@ -57,7 +57,7 @@ export function HeldDocumentInput({ base, input, seen, dirty, busy, retry, disca
   const additions = useMemo(() => dirty ? isolatedAdditions(base, input, seen) : [], [dirty, base, input.title, input.body, seen]);
   return <article className="lc-detail is-compact">
     <p className="lc-alert" role="alert">{resume ? "已重新核对原稿和依据，可以恢复编辑。" :
-      "暂时无法确认读取权限，已隐藏事项内容和历史版本。"}</p>
+      "暂时无法确认读取权限，已隐藏正文和历史版本。"}</p>
     {dirty && <>
       <b>未保存的输入</b>
       <p>已暂停保存。这里只显示可辨认的新增文字，无法与原文区分的部分已隐藏。恢复读取权限后可重试。</p>

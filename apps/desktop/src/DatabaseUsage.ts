@@ -30,12 +30,17 @@ function addUsageReceipt(
   rollup: UsageRollup,
   tokensReported: boolean,
   amount: number | null,
-  currency: string | null
+  currency: string | null,
+  compensation?: Record<string, number>,
 ) {
   if (tokensReported) rollup.reportedTokenTurns += 1;
   if (amount === null || !currency) return;
   const sums = rollup.costsByCurrency;
-  sums[currency] = (sums[currency] ?? 0) + amount;
+  const previous = sums[currency] ?? 0;
+  // Use compensated summation for the budget totals, keeping sub-cent charges intact.
+  const adjusted = amount - (compensation?.[currency] ?? 0);
+  sums[currency] = previous + adjusted;
+  if (compensation) compensation[currency] = (sums[currency] - previous) - adjusted;
   const singleCurrency = Object.keys(sums).length === 1;
   rollup.costCurrency = singleCurrency ? currency : null;
   rollup.costAmount = singleCurrency ? sums[currency] : null;
@@ -157,6 +162,8 @@ export function getUsageStats(
     turns: 0,
     chatTurns: 0,
     loomTurns: 0,
+    usdUnverifiedTurns: 0,
+    loomUsdUnverifiedTurns: 0,
     scheduleRuns: 0,
     inputTokens: 0,
     outputTokens: 0,
@@ -174,6 +181,7 @@ export function getUsageStats(
     ...emptyUsageRollup(),
   };
   let totalDurationMs = 0;
+  const compensation: Record<string, number> = Object.create(null);
 
   const providerMap = new Map<ProviderId, UsageProviderBreakdown & { _durationSum: number }>();
   const modelMap = new Map<string, UsageModelBreakdown>();
@@ -216,6 +224,11 @@ export function getUsageStats(
     if (source === "schedule") totals.scheduleRuns += 1;
     else if (source === "chat") totals.chatTurns += 1;
     else totals.loomTurns += 1;
+    // Count before the recent-events view is truncated. Tokens do not prove a dollar charge.
+    if (costAmount === null || costCurrency !== "USD") {
+      totals.usdUnverifiedTurns++;
+      if (source.startsWith("loom_")) totals.loomUsdUnverifiedTurns++;
+    }
     totals.inputTokens += inputTokens;
     totals.outputTokens += outputTokens;
     totals.thoughtTokens += thoughtTokens;
@@ -225,7 +238,7 @@ export function getUsageStats(
       totals.maxContextUsed = contextUsed;
       totals.maxContextSize = contextSize;
     }
-    addUsageReceipt(totals, reported, costAmount, costCurrency);
+    addUsageReceipt(totals, reported, costAmount, costCurrency, compensation);
     totalDurationMs += durationMs;
 
     if (!isApi) {

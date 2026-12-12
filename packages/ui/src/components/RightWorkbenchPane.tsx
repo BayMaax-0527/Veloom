@@ -15,6 +15,8 @@ import { confirmAction } from "./ConfirmDialog.js";
 import { FloatingToastViewport, ToastScopeProvider, pushFloatingToast } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { matterCaption } from "./CoreOverview.js";
+import { libraryTitle, safeCaption } from "../../../shared/src/LibraryAccess.js";
+import type { LoomCatalog, OpenLoomItem } from "./LoomCatalog.js";
 import { RightWorkbenchSendToAiPill } from "./RightWorkbenchSendToAiPill.js";
 import { RightWorkbenchTabBody } from "./RightWorkbenchTabBody.js";
 import { RightWorkbenchTabStrip } from "./RightWorkbenchTabStrip.js";
@@ -37,9 +39,10 @@ interface RightWorkbenchPaneProps {
   projectRoot: string | null;
   projectName?: string | null;
   loom2Docs?: LoomDocSummaryCard[];
+  loomCatalog?: LoomCatalog | null;
   loom2Actions?: LoomActionItem[];
   onRefreshLoom2?: () => Promise<void> | void;
-  onOpenLoom2DocInMain?: (docId: string) => void;
+  onOpenLoom2DocInMain?: OpenLoomItem;
   onOpenTodoActionInMain?: (actionId: string) => void;
   requestedFilePath?: string | null;
   requestedFileLine?: number | null;
@@ -76,6 +79,7 @@ export function RightWorkbenchPane({
   projectRoot,
   projectName,
   loom2Docs = [],
+  loomCatalog,
   loom2Actions = [],
   onRefreshLoom2,
   onOpenLoom2DocInMain,
@@ -208,12 +212,15 @@ export function RightWorkbenchPane({
     setActiveTabId(id);
   }, []);
 
-  const openLoom2DocInTab = useCallback((docId: string, title: string, replaceGuideId?: string) => {
+  const openLoom2DocInTab = useCallback((docId: string, title: string, replaceGuideId?: string, anchor?: string) => {
     const tabId = `loom2_doc:${docId}`;
-    const nextTab: RightTabItem = { id: tabId, kind: "loom2_doc", docId, title: title.slice(0, 32), dirty: false };
+    const nextTab: RightTabItem = { id: tabId, kind: "loom2_doc", docId, anchor, title: title.slice(0, 32), dirty: false };
     setTabs((prev) => {
       if (prev.some((t) => t.id === tabId)) {
-        return replaceGuideId ? prev.filter((t) => t.id !== replaceGuideId) : prev;
+        // Retain the mounted editor and its dirty flag. Opening by title clears the old hit.
+        const next = prev.map(t => t.kind === "loom2_doc" && t.id === tabId
+          ? { ...t, anchor, anchorSeq: (t.anchorSeq ?? 0) + 1 } : t);
+        return replaceGuideId ? next.filter(t => t.id !== replaceGuideId) : next;
       }
       return replaceGuideId ? prev.map((t) => (t.id === replaceGuideId ? nextTab : t)) : [...prev, nextTab];
     });
@@ -480,14 +487,21 @@ export function RightWorkbenchPane({
   // Cached project tabs are navigation hints. Never re-expose an old title after a scope change.
   const visibleTabs = tabs.map(tab => {
     if (tab.kind === "loom_note") return { ...tab, title: "旧版引用已停用" };
-    if (tab.kind === "loom2_doc") return { ...tab,
-      title: matterCaption(loom2Docs.find(d => d.docId === tab.docId)?.title || "脉络文档") };
+    if (tab.kind === "loom2_doc") {
+      const doc = loomCatalog?.library.get(tab.docId);
+      const matter = loomCatalog?.matters.get(tab.docId);
+      const title = loomCatalog?.contexts.get(tab.docId)?.title || loom2Docs.find(d => d.docId === tab.docId)?.title || "脉络详情";
+      return { ...tab, title: doc ? libraryTitle(doc) : matter ? safeCaption(matter.title, "敏感事项") :
+        matterCaption(safeCaption(title, "脉络详情")) };
+    }
     if (tab.kind === "loom2_action") return { ...tab,
-      title: loom2Actions.find(a => a.actionId === tab.actionId)?.title.slice(0, 32) || "待办" };
+      title: safeCaption(loom2Actions.find(a => a.actionId === tab.actionId)?.title || "待办", "敏感待办").slice(0, 32) };
     return tab;
   });
   const activeTab = visibleTabs.find((t) => t.id === activeTabId) ?? null;
-  const allowReference = activeTab?.kind === "loom2_doc" ? loom2Docs.some(d => d.docId === activeTab.docId)
+  const allowReference = activeTab?.kind === "loom2_doc" ? loomCatalog === undefined ?
+    loom2Docs.some(d => d.docId === activeTab.docId) :
+    !!loomCatalog?.chatDocuments.has(activeTab.docId)
     : activeTab?.kind !== "loom2_action" || loom2Actions.some(a => a.actionId === activeTab.actionId && a.origin === "user");
   const activePreviewPath = activeTab?.kind === "preview" ? activeTab.entry.path : null;
   const activeLoom2DocId = activeTab?.kind === "loom2_doc" ? activeTab.docId : null;
@@ -545,6 +559,7 @@ export function RightWorkbenchPane({
           projectRoot={projectRoot}
           projectName={projectName}
           loom2Docs={loom2Docs}
+          loomCatalog={loomCatalog}
           loom2Actions={loom2Actions}
           pendingDrafts={pendingDrafts}
           activePreviewPath={activePreviewPath}

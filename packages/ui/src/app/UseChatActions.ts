@@ -114,7 +114,8 @@ export interface UseChatActionsParams {
   openSpaceFile: (filePath: string, projectId?: string | null, location?: SearchLocation) => void;
   handleSelectLoomFile: (relPath: string) => Promise<void>;
   setLoomSelectedDocId: React.Dispatch<React.SetStateAction<string | null>>;
-  setLoomHighlightedAnchorId: React.Dispatch<React.SetStateAction<string | null>>;
+  setLoomHighlightedAnchorId: (id: string | null) => void;
+  setLoomDocReturnTarget?: (value: "list" | "graph") => void;
   setInboxRequest: (request: { date: string }) => void;
   setLoomSubView: React.Dispatch<React.SetStateAction<LoomSubView>>;
   setSelectedTodoActionId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -249,7 +250,10 @@ export function useChatActions(params: UseChatActionsParams) {
 
   const handleToggleLoomReference = useCallback(async (): Promise<boolean> => {
     if (isStreaming) return false;
+    const forgetHint = () => setAttachments(list => list.some(a => a.library?.anchor)
+      ? list.filter(a => !a.library?.anchor) : list);
     if (!activeSessionId) {
+      if (draftLoomRef) forgetHint();
       setDraftLoomRef((v) => !v);
       return true;
     }
@@ -264,10 +268,11 @@ export function useChatActions(params: UseChatActionsParams) {
         loomReferenceEnabled: next,
       });
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
+      if (!next) forgetHint();
       setSessionToast(
         next
-          ? "可用 @ 选择脉络事项，只有你选中的内容才会随消息发给模型。"
-          : "已关闭脉络候选。已有附件不受影响。"
+          ? "可用 @ 选择脉络资料，也可采纳相关段落。只有选中的内容会随消息发给模型。"
+          : "已关闭脉络候选和段落引用，手工添加的文档仍保留。"
       );
       return true;
     } catch (reason) {
@@ -277,7 +282,7 @@ export function useChatActions(params: UseChatActionsParams) {
       setErrorText(reason instanceof Error ? reason.message : String(reason));
       return false;
     }
-  }, [activeSessionId, isStreaming, sessions, setDraftLoomRef, setErrorText, setSessions, setSessionToast]);
+  }, [activeSessionId, draftLoomRef, isStreaming, sessions, setAttachments, setDraftLoomRef, setErrorText, setSessions, setSessionToast]);
 
   async function handlePickProject() {
     if (!(await saveBeforeProjectChange())) return;
@@ -420,6 +425,12 @@ export function useChatActions(params: UseChatActionsParams) {
       ? quickSources.reduce((list, source) => addReference(list, source.reference), quickAttachments)
       : attachments).map(matterAttachmentHandle);
     const brief = hasBrief(sentAttachments);
+    if (sentAttachments.some(a => a.library?.anchor) && (sentAttachments.length !== 1 ||
+        !(activeSessionId ? params.activeSession?.loomReferenceEnabled : draftLoomRef) ||
+        !params.access.instances?.[currentProviderId])) {
+      flashSessionToast("请单独引用所选段落，并核对当前模型及脉络开关。也可移除段落，继续发送。");
+      return;
+    }
     if (brief) {
       const issue = briefTurnIssue(sentAttachments,currentProviderId) ||
         (inline && quickSources.length ? "简报只处理选中的事项，请先移除其他对话资料。" : "");
@@ -821,8 +832,9 @@ export function useChatActions(params: UseChatActionsParams) {
       if (!(await setNavTab("loom"))) return;
       if (item.id.startsWith("loom2:")) {
         setLoomSelectedDocId(item.targetId);
-        setLoomHighlightedAnchorId(null);
-        setLoomSubView("docs");
+        setLoomHighlightedAnchorId(item.anchorId ?? null);
+        params.setLoomDocReturnTarget?.("list");
+        setLoomSubView(item.targetId.startsWith("track:") ? "matters" : "docs");
         return;
       }
       await handleSelectLoomFile(item.targetId);

@@ -154,7 +154,7 @@ function resultGroup(entry: PaletteEntry) {
   if (entry.groupOverride) return entry.groupOverride;
   if (entry.item.kind === "todo") return "决策待办";
   if (entry.item.kind === "file") return "工作区文件";
-  if (entry.item.kind === "loom_note") return "脉络事项";
+  if (entry.item.kind === "loom_note") return entry.item.targetId.startsWith("doc:") ? "脉络文档" : "脉络事项";
   if (entry.item.kind === "quick_inbox") return "快速收集";
   return "历史对话";
 }

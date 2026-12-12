@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
-import { AlertTriangle, ChevronRight, Loader2, RefreshCw } from "lucide-react";
+import { ChevronRight, Loader2, RefreshCw } from "lucide-react";
+import { BudgetNotice, budgetSubtotal } from "./BudgetNotice.js";
 import type {
   AppPreferences,
   AppPreferencesPatch,
@@ -137,7 +138,7 @@ export function LightUsageSection({
       const snap = await window.veloom.settings.getBudgetStatus();
       setBudgetStatus(snap);
     } catch {
-      // ignore
+      setBudgetStatus(null);
     }
   }, []);
 
@@ -215,22 +216,14 @@ export function LightUsageSection({
         <section className="vl-settings-section">
           <header>
             <h3>费用预算预警与后台护栏（USD）</h3>
-            <p>按本地账本已上报的 USD 费用计算，防止后台定时任务与自动整理超支。</p>
+            <p>统计全部项目已上报的美元费用。未上报金额或其他币种不计入。留空表示不限额。已发出的请求仍可能产生费用。</p>
           </header>
           <div className="vl-settings-list">
-            {(budgetStatus?.dailyExceeded || budgetStatus?.monthlyExceeded) && (
-              <div className="vl-budget-alert" role="alert">
-                <AlertTriangle size={14} />
-                <span>
-                  {budgetStatus.dailyExceeded ? "今日费用已达上限" : "近 30 天费用已达上限"}
-                  {budgetStatus.pauseBackgroundOnLimit ? "，已暂停脉络模型调用与定时任务。" : "。"}
-                </span>
-              </div>
-            )}
+            <BudgetNotice status={budgetStatus} />
             <div className="vl-settings-row">
               <div>
                 <div className="vl-setting-label">每日预算上限（USD）</div>
-                <p>今日已上报：${(budgetStatus?.todayUsd ?? 0).toFixed(4)}（留空表示不限制）</p>
+                <p>{budgetSubtotal(budgetStatus, "daily")}</p>
               </div>
               <div className="vl-budget-field">
                 <span className="vl-budget-prefix" aria-hidden="true">$</span>
@@ -253,7 +246,7 @@ export function LightUsageSection({
             <div className="vl-settings-row">
               <div>
                 <div className="vl-setting-label">月度（近 30 天）预算上限（USD）</div>
-                <p>近 30 天已上报：${(budgetStatus?.monthUsd ?? 0).toFixed(4)}（留空表示不限制）</p>
+                <p>{budgetSubtotal(budgetStatus, "monthly")}</p>
               </div>
               <div className="vl-budget-field">
                 <span className="vl-budget-prefix" aria-hidden="true">$</span>
@@ -276,7 +269,7 @@ export function LightUsageSection({
             <div className="vl-settings-row">
               <div>
                 <div className="vl-setting-label">超额时自动暂停后台任务</div>
-                <p>达到每日或每月预算上限后，暂停脉络模型调用与定时任务。手动对话不受影响。</p>
+                <p>达限后暂停脉络模型调用与定时任务。设限期间有脉络费用未计入时，仅暂停脉络自动更新。手动对话不受影响。</p>
               </div>
               <Switch.Root
                 className="switch-root"

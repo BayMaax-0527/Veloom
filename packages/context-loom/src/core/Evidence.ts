@@ -4,6 +4,7 @@ import type { CoreSelection, EvidenceView } from "../../../shared/src/LoomCoreTy
 import { type Block, check, date, type Grant, hash, key, originalKey, type Request, type StoredOriginal, unique } from "./Contracts.js";
 import { type CoreDatabase } from "./Database.js";
 import { blockSize, dayMs, type Journal } from "./Journal.js";
+import { authoredByOwner, commitmentHint, isSelfCommitment, normalizeCommitment, ownerSourceSelected } from "./SelfCommitments.js";
 
 export const preamble = [
   "你是本地工作助手脉络。只返回一个有效 JSON 对象，不写 Markdown 围栏、解释或思维过程。",
@@ -46,8 +47,11 @@ const extraction = [
   "明确要求某人答复、确认、决定或修改时，至少给一条 kind=request 且 subject 为受托人的姓名原文，quote 须保留完整要求。",
 ].join("\n");
 
+const commitmentRule = "已发邮件、快速收集或本人对话中明确承诺未来具体行动时，保留第一人称原词和完整原句，kind=request，value 摘录含期限的行动。引用、指令、假设、草稿、回执、已完成或撤销的事情不算承诺。";
+
 export function extractRequest(blocks: Block[], at: string) {
-  return prompt("S1", extraction, { blocks: blocks.map(({ evidence: o, content, offset }, i) => ({
+  const rule = blocks.some(commitmentHint) ? extraction + "\n" + commitmentRule : extraction;
+  return prompt("S1", rule, { blocks: blocks.map(({ evidence: o, content, offset }, i) => ({
     block: i + 1, source: o.category, title: o.title, when: o.when, actor: o.actor,
     depth: date(at) - date(o.when) < 7 * dayMs ? "full" : "overview", offset, content,
   })) });
@@ -117,6 +121,8 @@ export function acceptBlocks(journal: Journal, grant: Grant, blocks: Block[], va
 export { batches } from "./ExtractionOrder.js";
 
 export interface Observation {
+  /** Reconstructed from the live host binding on each read, never from a model or a saved document. */
+  ownerAuthored?: true;
   view: EvidenceView;
   original: StoredOriginal;
   alternatives: string[];
@@ -130,14 +136,14 @@ export interface Matter {
   facts: Observation[];
 }
 const normalize = (s: string) => s.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
-export function matters(db: CoreDatabase, at: string, focus?: string[], only?:string): Matter[] {
-  const list = new Map<string, Matter>();
+export function observations(db: CoreDatabase, at: string, focus?: string[], only?:string): Observation[] {
   const representations = new Map<string, Observation[]>();
   // A targeted check may consult existing, sealed evidence from unchanged sources. It cannot
   // advance their cursors, sign an empty page, or pull unseen blocks into a new model run.
-  const retained = focus ? db.auth.bindings.filter(b => !focus.includes(b.source) &&
-    !db.auth.selection.paused?.includes(b.source) && !b.localOnly).map(b => b.source) : [];
-  const rows = db.sql.prepare(`SELECT id,identity,data FROM originals o WHERE o.active=1 AND
+  const auth = db.auth;
+  const retained = focus ? auth.bindings.filter(b => !focus.includes(b.source) &&
+    !auth.selection.paused?.includes(b.source) && !b.localOnly).map(b => b.source) : [];
+  const rows = db.sql.prepare(`SELECT id,source,object,version,occurred,identity,data FROM originals o WHERE o.active=1 AND
     (o.seen=? OR (o.source IN (SELECT value FROM json_each(?)) AND o.occurred>=? AND
       EXISTS (SELECT 1 FROM coverage c WHERE c.id=o.source AND json_extract(c.data,'$.status')='complete')))
     AND o.occurred<=?
@@ -160,26 +166,39 @@ export function matters(db: CoreDatabase, at: string, focus?: string[], only?:st
     const extracted: Observation[] = [];
     representations.set(identity, extracted);
     const claims = results.all(row.id).flatMap(b => (JSON.parse(String(b.result)) as BlockResult).claims);
-    for (const claim of claims) {
-      const { topic, period, group } = claim;
-      const boundary = group && period ? "" : original.category === "mail" || original.category === "sent" ?
-        key(original.account, original.mail?.replyTo || original.mail?.message || original.origin) : original.origin;
-      const id = key(original.domain, normalize(group), normalize(period), normalize(topic), boundary);
-      if (only && id!==only) continue;
-      if (!list.has(id)) list.set(id, { id, topic, period, group, facts: [] });
-      const m = list.get(id)!;
+    const authored = original.id === row.id && original.source === row.source && original.object === row.object &&
+      original.version === row.version && Date.parse(original.when) === row.occurred &&
+      authoredByOwner(auth,original) && originalKey(original) === identity;
+    for (const raw of claims) {
+      const claim = normalizeCommitment(original,raw,authored);
       const ref = key(identity, claim.start, claim.end, claim.subject, claim.value, claim.attribute);
-      if (m.facts.some(f => f.view.id === ref)) continue;
+      if (extracted.some(f => f.view.id === ref)) continue;
       const view: EvidenceView = {
         id: ref, source: original.source, origin: original.id, version: original.version, locator: original.locator,
         title: original.title, when: original.when, actor: original.actor, quote: claim.quote, start: claim.start, end: claim.end,
         positions: [original.locator], type: claim.kind, attribute: claim.attribute, value: claim.value,
         subject: claim.subject, effective: claim.effective,
       };
-      const f = { view, original, alternatives: [original.id], claim };
-      m.facts.push(f);
+      const f: Observation = { view, original, alternatives: [original.id], claim };
+      if (authored) f.ownerAuthored = true;
       extracted.push(f);
     }
+  }
+  return [...representations.values()].flat();
+}
+
+// Partition only after the writer has resolved the saved paragraphs. The legacy wrapper
+// is used to verify an earlier reading, never to grant permission for a new publication.
+export function groupObservations(facts:Observation[], only?:string): Matter[] {
+  const list = new Map<string, Matter>();
+  for (const f of facts) {
+    const { claim:{ topic, period, group }, original }=f;
+    const boundary = group && period ? "" : original.category === "mail" || original.category === "sent" ?
+      key(original.account, original.mail?.replyTo || original.mail?.message || original.origin) : original.origin;
+    const id = key(original.domain, normalize(group), normalize(period), normalize(topic), boundary);
+    if (only && id!==only) continue;
+    if (!list.has(id)) list.set(id, { id, topic, period, group, facts: [] });
+    list.get(id)!.facts.push(f);
   }
   for (const m of list.values()) {
     m.facts.sort((a,b) => a.original.source.localeCompare(b.original.source) ||
@@ -188,10 +207,18 @@ export function matters(db: CoreDatabase, at: string, focus?: string[], only?:st
   return [...list.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
+export function matters(db: CoreDatabase, at: string, focus?: string[], only?:string): Matter[] {
+  return groupObservations(observations(db,at,focus,only),only);
+}
+
 export function responsible(f: Observation, me: CoreSelection) {
   if (!me.name || f.claim.kind !== "request") return false;
   const { original: o, claim: c } = f;
+  if (me.paused?.includes(o.source)) return false;
+  if (c.subject === "我" || c.subject === "本人") return ownerSourceSelected(me,o) && isSelfCommitment(f);
   if (o.category === "sent" || o.category === "chat" || o.calendar?.cancelled || o.calendar?.tentative) return false;
+  // A copied first-person statement mentioning the user's name is not an assignment to that name.
+  if (o.category === "capture" && /(?:我|本人)(?:会|将|承诺|来|负责)/.test(c.quote)) return false;
   if (o.category === "mail" && !o.mail?.direct) return false;
   return c.subject === me.name || (!!o.mail?.direct && (c.subject === "你" || c.subject === "您"));
 }

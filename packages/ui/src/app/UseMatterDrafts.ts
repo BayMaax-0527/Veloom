@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import type { CoreDocument, CoreState } from "../../../shared/src/LoomCoreTypes.js";
+import { accessibleLibrary, chatContexts, validLibraryPin } from "../../../shared/src/LibraryAccess.js";
 import type { MatterTurnTarget } from "../../../shared/src/MatterAttachment.js";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 import { addReference, syncMatterReferences, type QuickSourceItem } from "./AppTypes.js";
 import type { UseChatActionsParams } from "./UseChatActions.js";
 
-type Selection = { id: string; index: number; grant: symbol; brief?: PromptAttachment["brief"] };
+type Selection = { id: string; index: number; grant: symbol } & Pick<PromptAttachment, "brief" | "library">;
 type MatterSelection = { items: Selection[]; suggestion?: string };
 type Draft<T> = { ordinary: T[]; selections: Map<string, MatterSelection> };
 export type SetChatAttachments = (change: SetStateAction<PromptAttachment[]>, suggestion?: string) => void;
@@ -31,6 +32,7 @@ export type MatterAccess = {
   instances?: CoreState["options"]["chatInstances"];
   grants: ReadonlyMap<string, symbol>;
   signals: ReadonlyMap<string,string>;
+  revisions?: ReadonlyMap<string,number>;
   allows(items: readonly PromptAttachment[]): boolean;
 };
 
@@ -43,17 +45,22 @@ function useMatterAccess(documents: readonly CoreDocument[], revision?: number, 
   const access = useMemo(() => {
     const before = latest.current;
     const grants = new Map<string, symbol>();
+    const revisions = new Map<string, number>();
     const signals = new Map(brief?.items.map(i=>["loom2:"+i.matter,[brief.scope,i.id,i.revision].join("/")]));
     for (const doc of documents) {
       if (doc.status !== "current") continue;
       const id = "loom2:" + doc.id;
-      const valid = before?.revision === revision ? before?.grants.get(id) : undefined;
+      if (doc.id.startsWith("doc:")) revisions.set(id,doc.revision);
+      const valid = before?.revision === revision && before?.revisions?.get(id) === revisions.get(id)
+        ? before?.grants.get(id) : undefined;
       grants.set(id, valid ?? Symbol());
     }
     return {
-      revision, grants, instances, signals,
+      revision, grants, instances, signals, revisions,
       allows: (items: readonly PromptAttachment[]) => items.every(item => item.kind !== "loom_note" ||
         (grants.has(item.id) && grants.get(item.id) === latest.current?.grants.get(item.id) &&
+          (revisions.has(item.id) ? !item.brief && validLibraryPin(item.library) &&
+            item.library.revision === revisions.get(item.id) : !item.library) &&
           (!item.brief || signals.get(item.id) === pinKey(item.brief) &&
             latest.current?.signals.get(item.id) === pinKey(item.brief)))),
     };
@@ -74,8 +81,8 @@ function materialize<T>(draft: Draft<T>, scope: string, documents: readonly Core
   const selected = draft.selections.get(scope)?.items;
   if (!selected?.length) return draft.ordinary;
   const items = [...draft.ordinary];
-  for (const { id, index, brief } of authorizedSelection(selected,access)) {
-    const [reference] = syncMatterReferences([{ kind: "loom_note", id, name: "" }], documents);
+  for (const { id, index, brief, library } of authorizedSelection(selected,access)) {
+    const [reference] = syncMatterReferences([{ kind: "loom_note", id, name: "", library }], documents);
     if (reference) items.splice(index, 0, projection.display(brief ?
       {...reference, brief, name:"第" + brief.position + "项 · " + reference.name} : reference));
   }
@@ -122,7 +129,8 @@ function useScopedDraft<T>(scope: string, documents: readonly CoreDocument[], pr
         const grant = ref && access.grants.get(ref.id);
         if (ref?.kind === "loom_note" && grant && !ids.has(ref.id) && access.allows([ref])) {
           ids.add(ref.id);
-          selected.push({ id: ref.id, index: ordinary.length + selected.length, grant,brief:ref.brief });
+          selected.push({ id: ref.id, index: ordinary.length + selected.length, grant,
+            brief: ref.brief, library: ref.library });
         }
       });
       const selections = new Map(prev.selections);
@@ -158,7 +166,11 @@ export function useMatterDrafts(projectId: string | null, sessionId: string | nu
   const scope = JSON.stringify([projectId, sessionId]);
   const revision = snapshot?.options.enabled && Number.isSafeInteger(snapshot.options.revision) && snapshot.options.revision >= 0
     ? snapshot.options.revision : undefined;
-  const documents = revision === undefined ? empty : snapshot!.documents;
+  const documents = useMemo(() => {
+    if (!snapshot || revision === undefined) return empty;
+    const library = accessibleLibrary(snapshot);
+    return [...chatContexts(snapshot,library), ...library];
+  }, [snapshot, revision]);
   const access = useMatterAccess(documents, revision, snapshot?.options.chatInstances, snapshot?.brief);
   const [attachments, setAttachments, suggestion, dismiss] = useScopedDraft(scope, documents, attachment, access);
   const [quickAttachments, setQuickAttachments, quickSuggestion, dismissQuick] = useScopedDraft(scope, documents, attachment, access);

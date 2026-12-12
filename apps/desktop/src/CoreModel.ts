@@ -39,6 +39,42 @@ async function readReply(response: Response, signal: AbortSignal) {
 }
 const count = (value?: number) => value != null && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
+type Charge = { amount: number; currency: string };
+type UsageReceipt = (response: ModelResponse, charge: Charge | null) => void;
+
+// OpenAI-compatible endpoints do not share a billing unit. Accept only an explicit
+// per-request amount AND currency in the provider's usage envelope. Never inspect
+// answer text, assume bare numbers are dollars, or derive prices from token counts.
+function reportedCharge(raw: unknown): Charge | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const usage = raw as Record<string,unknown>;
+  if (usage.cumulative || usage.cost_type === "cumulative") return null;
+  const amounts: unknown[] = [], currencies: unknown[] = [];
+  if ("cost_usd" in usage) {
+    amounts.push(usage.cost_usd);
+    currencies.push("USD");
+  }
+  if ("cost" in usage) {
+    const cost = usage.cost;
+    if (cost && typeof cost === "object" && "amount" in cost && "currency" in cost) {
+      if ("cumulative" in cost && cost.cumulative) return null;
+      amounts.push(cost.amount);
+      currencies.push(cost.currency);
+    } else amounts.push(cost);
+  }
+  if ("cost_amount" in usage) amounts.push(usage.cost_amount);
+  if ("cost_currency" in usage) currencies.push(usage.cost_currency);
+  if ("currency" in usage) currencies.push(usage.currency);
+  const amount = amounts[0];
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0 ||
+      amounts.some(n => n !== amount)) return null;
+  const normalize = (value: unknown) => typeof value === "string" && /^[a-z]{3}$/i.test(value.trim())
+    ? value.trim().toUpperCase() : "";
+  const currency = normalize(currencies[0]);
+  if (!currency || currencies.some(c => normalize(c) !== currency)) return null;
+  return { amount, currency };
+}
+
 /** One completion, no tool loop, no redirects, no alternative provider or model. */
 export async function coreCompletion(
   profile: ApiProviderProfile,
@@ -46,7 +82,7 @@ export async function coreCompletion(
   request: Request,
   signal: AbortSignal,
   send: typeof fetch,
-  onUsage?: (response: ModelResponse) => void,
+  onUsage?: UsageReceipt,
   thoughtLevel?: string | null,
 ): Promise<ModelResponse> {
   signal.throwIfAborted();
@@ -93,7 +129,9 @@ export async function coreCompletion(
     result.rejected = choice?.finish_reason === "length" ? "模型输出截断，请限制关系数量和摘要篇幅" :
       "模型输出不完整或附带工具调用，保留当前断点";
   }
-  onUsage?.(result);
+  // Even an unusable or substituted answer may have incurred a charge. Billing
+  // metadata stays on the host and never participates in inference or caching.
+  onUsage?.(result, reportedCharge(data?.usage));
   return result;
 }
 
@@ -103,7 +141,7 @@ export async function coreEngineCompletion(
   request: Request,
   signal: AbortSignal,
   send: typeof fetch,
-  onUsage?: (result: ModelResponse) => void,
+  onUsage?: UsageReceipt,
   beforeSend?: () => Promise<void>,
 ): Promise<ModelResponse> {
   signal.throwIfAborted();

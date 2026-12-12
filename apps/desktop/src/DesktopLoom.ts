@@ -293,6 +293,8 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     let view = await this.client.call("view");
     if (!access.enabled) {
       view.documents = [];
+      view.library = [];
+      view.matters = [];
       view.actions = view.actions.filter(a => a.origin === "user");
       view.coverage = [];
       delete view.brief;
@@ -307,7 +309,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
         }
       }
     }
-    if (stale.size) view = await this.client.call("view",[...stale]);
+    if (stale.size && access.enabled) view = await this.client.call("view",[...stale]);
     check(access.auth.revision === (await this.client.call("auth")).revision, "授权已改变，请刷新");
     check(!this.closing, "脉络正在关闭");
     this.authorized = access.enabled;

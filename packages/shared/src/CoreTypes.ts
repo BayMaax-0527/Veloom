@@ -262,6 +262,8 @@ export type TurnStage =
 export interface PromptAttachment {
   /** A selected numbered briefing remains bound to this matter's version and original position. */
   brief?:{ signal:string; scope:number; revision:number; position:number };
+  /** An explicit document or one suggested paragraph. No text, paths or source data. */
+  library?: { revision: number; anchor?: string; paragraphRevision?: number; digest?: string };
   id: string;
   kind: "image" | "file" | "loom_note" | "rule" | "conversation" | "plugin" | "pasted_text";
   name: string;
@@ -420,8 +422,13 @@ export interface StorageBreakdownResult {
 }
 
 export interface BudgetStatusSnapshot {
-  todayUsd: number;
-  monthUsd: number;
+  /** Reported USD subtotal, or null when calls exist but no USD amount was supplied. */
+  todayUsd: number | null;
+  monthUsd: number | null;
+  todayUnverified?: number;
+  monthUnverified?: number;
+  /** Only applies to new automatic Loom requests, independently of a known overspend. */
+  loomBudgetGap?: "daily" | "monthly";
   dailyLimitUsd: number | null;
   monthlyLimitUsd: number | null;
   dailyExceeded: boolean;
@@ -539,6 +546,8 @@ export type SearchLocation =
 
 export interface GlobalSearchItem {
   location?: SearchLocation;
+  /** An in-memory, versioned jump target. Never a workspace path. */
+  anchorId?: string;
   id: string;
   kind: "session" | "message" | "file" | "loom_note" | "todo" | "quick_inbox";
   title: string;

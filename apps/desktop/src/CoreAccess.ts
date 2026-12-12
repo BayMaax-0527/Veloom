@@ -175,8 +175,20 @@ export async function findAccess(rt: MainRuntime, selection: CoreSelection, revi
 }
 export type Access = Awaited<ReturnType<typeof findAccess>> & { exportOrigins?: ReadonlySet<string> };
 
-export function budget(rt: MainRuntime) {
-  check(!isBackgroundPausedByBudget(computeBudgetStatus(rt)), "已达预算上限，请核对用量与预算");
+export class CoreBudgetError extends Error {}
+
+export function budget(rt: MainRuntime, automatic = true) {
+  const preferences = rt.cachedPreferences.budget;
+  if (!preferences?.pauseBackgroundOnLimit ||
+      !((preferences.dailyLimitUsd ?? 0) > 0 || (preferences.monthlyLimitUsd ?? 0) > 0)) return;
+  let status: ReturnType<typeof computeBudgetStatus>;
+  try { status = computeBudgetStatus(rt); }
+  catch { throw new CoreBudgetError("无法核对账本中的预算限额，请查看用量与预算"); }
+  if (isBackgroundPausedByBudget(status)) throw new CoreBudgetError("已达预算上限，请核对用量与预算");
+  if (automatic && status.loomBudgetGap) {
+    const period = status.loomBudgetGap === "daily" ? "今日" : "近 30 天";
+    throw new CoreBudgetError(period + "有脉络费用无法计入美元预算，无法核实剩余限额。已暂停自动更新，仍可手动更新。");
+  }
 }
 
 type Reader = {
@@ -322,18 +334,35 @@ export class ReadSession {
     } else check(!source, "不允许按来源改派关联或判断模型");
     const route = stage === "S1" ? selectedReader(access.routes,source) : coreRoute(access.routes.primary,stage);
     const { model, provider } = route;
-    budget(rt);
+    const automatic = this.trigger !== "manual" && this.trigger !== "retry";
+    budget(rt, automatic);
     const start = Date.now();
-    return coreEngineCompletion(route, query.request, signal, electronFetch, result => {
-      rt.db.recordUsageEvent({
-        providerId: provider, modelId: model, sessionId: "loom:" + token, source: this.trigger === "manual" || this.trigger === "retry" ? "loom_manual" : "loom_auto",
-        durationMs: Date.now() - start, inputTokens: result.inputTokens, outputTokens: result.outputTokens,
-        totalTokens: result.tokens, tokensReported: result.tokens != null,
-      });
-    }, async () => {
-      await this.revalidate(signal);
-      // Another reader may have consumed the last available budget during the checks.
-      budget(rt);
-    });
+    const identity = { providerId: provider, modelId: model, sessionId: "loom:" + token,
+      source: automatic ? "loom_auto" : "loom_manual" } as const;
+    let dispatched = false, received = false;
+    const send: typeof fetch = (url, init) => {
+      // Check again after asynchronous authorization, immediately before the actual dispatch.
+      budget(rt, automatic);
+      dispatched = true;
+      return electronFetch(url, init);
+    };
+    try {
+      return await coreEngineCompletion(route, query.request, signal, send, (result, charge) => {
+        received = true;
+        rt.db.recordUsageEvent({
+          ...identity, durationMs: Date.now() - start,
+          inputTokens: result.inputTokens, outputTokens: result.outputTokens,
+          totalTokens: result.tokens, tokensReported: result.tokens != null,
+          costAmount: charge?.amount ?? null, costCurrency: charge?.currency ?? null,
+        });
+      }, () => this.revalidate(signal));
+    } catch (error) {
+      // A lost response may still incur a charge. Keep the existing cancellation semantics for
+      // manual work, and never mistake an interrupted background call for a free retry.
+      if (dispatched && !received && (automatic || !signal.aborted)) {
+        rt.db.recordUsageEvent({ ...identity, durationMs: Date.now() - start, tokensReported: false });
+      }
+      throw error;
+    }
   }
 }

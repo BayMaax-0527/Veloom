@@ -92,7 +92,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
       {
         id: "toggle-loom-ref",
         label: loomRefOn ? "关闭当前会话的脉络引用" : "开启当前会话的脉络引用",
-        subtitle: loomRefOn ? "隐藏 @ 中的脉络事项" : "通过 @ 主动选择要引用的事项",
+        subtitle: loomRefOn ? "隐藏 @ 中的脉络资料和相关段落提示" : "用 @ 选择资料，或采纳本地匹配的相关段落",
         keywords: "loom reference memory context toggle 脉络 引用 开关 记忆",
         icon: "loom-toggle",
         group: "快捷动作",
@@ -269,9 +269,10 @@ export function AppModalsHost({ app }: { app: AppState }) {
       return;
     }
     if (rec.kind === "loom") {
-      if (!(await nav.setNavTab("loom"))) return;
-      loom.setLoomSelectedDocId(rec.targetId);
-      loom.setLoomSubView("docs");
+      await actions.handleOpenSearchItem({
+        id: "loom2:" + rec.targetId, kind: "loom_note", targetId: rec.targetId,
+        title: rec.title, subtitle: rec.subtitle ?? "",
+      }, "");
     }
   }
 

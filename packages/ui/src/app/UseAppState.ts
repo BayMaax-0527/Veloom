@@ -291,6 +291,15 @@ export function useAppState() {
     setLoomSubView: loom.setLoomSubView,
     loomSelectedDocId: loom.loomSelectedDocId,
     setLoomSelectedDocId: loom.setLoomSelectedDocId,
+    loomHighlightedAnchorId: loom.loomHighlightedAnchorId,
+    setLoomHighlightedAnchorId: loom.setLoomHighlightedAnchorId,
+    loomDocReturnTarget: loom.loomDocReturnTarget,
+    loomFocusedCoreId: loom.loomStarMapMode==="focus" ? loom.loomFocusedCoreId : null,
+    restoreLoomFocus: id => {
+      loom.setLoomStarMapMode(id ? "focus" : "panorama");
+      loom.setLoomFocusedCoreId(id);
+    },
+    setLoomDocReturnTarget: loom.setLoomDocReturnTarget,
     loomDocRoleFilter: loom.loomDocRoleFilter,
     setLoomDocRoleFilter: loom.setLoomDocRoleFilter,
     todoCategory: loom.todoCategory,
@@ -490,6 +499,7 @@ export function useAppState() {
     handleSelectLoomFile: loom.handleSelectLoomFile,
     setLoomSelectedDocId: loom.setLoomSelectedDocId,
     setLoomHighlightedAnchorId: loom.setLoomHighlightedAnchorId,
+    setLoomDocReturnTarget: loom.setLoomDocReturnTarget,
     setInboxRequest,
     setLoomSubView: loom.setLoomSubView,
     setSelectedTodoActionId: loom.setSelectedTodoActionId,

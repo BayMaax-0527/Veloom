@@ -1,3 +1,4 @@
+import type { Matter } from "./Evidence.js";
 import { z } from "zod";
 import type { CoreDocument, CoreLookback, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
 import { date, hash, key, type Authorization, type Binding, type Grant, type Services, type StoredOriginal } from "./Contracts.js";
@@ -40,7 +41,8 @@ export type LookbackRecord = z.infer<typeof receipt>;
 
 const scopeOf = (auth: Authorization, b: Binding) =>
   key(ownerKey(auth), b.source, b.fingerprint, b.account, b.category, b.domain, reasoningEngine(auth, [b.source]));
-const sceneOf = (doc: CoreDocument) => key(doc.domain, normalize(doc.group), normalize(doc.topic));
+type ReviewInput=Pick<CoreDocument,"id"|"group"|"period"|"domain"|"topic"|"evidence"|"links">;
+const sceneOf = (doc: ReviewInput) => key(doc.domain, normalize(doc.group), normalize(doc.topic));
 const pinId = (a: Anchor) => key(a.scope, a.scene, a.kind, a.target.origin, a.target.digest);
 const objectKey = (e: EvidenceView) => key(e.source, e.origin, e.id, e.quote);
 const supports = (b: Binding) => !b.localOnly && ["mail","sent","workspace","cli","mcp"].includes(b.category);
@@ -133,7 +135,7 @@ function wanted(e: EvidenceView) {
   if (/决定|批准|批复|核准|审批|签发|决议|口径/.test(e.quote)) return "decision";
 }
 
-function needed(doc:CoreDocument, request:EvidenceView, now:number) {
+function needed(doc:ReviewInput, request:EvidenceView, now:number) {
   const kind = wanted(request);
   if (!kind || now-date(request.when)>=7*day || date(request.when)>now ||
       doc.links.some(l=>l.left===request.id && ["correction","revision"].includes(l.relation)) ||
@@ -142,13 +144,13 @@ function needed(doc:CoreDocument, request:EvidenceView, now:number) {
         /(?:无需|不必|不用|不再|停止|取消)(?:继续|再)?(?:复查|核实|核对|查证|调阅|查阅|回查|查找)|已查明|已核对过/.test(e.quote))) return;
   return kind;
 }
-function ongoing(doc:CoreDocument, r:LookbackRecord, a:Anchor, now:number) {
+function ongoing(doc:ReviewInput, r:LookbackRecord, a:Anchor, now:number) {
   return sceneOf(doc)===a.scene && r.origin===a.target.origin && doc.evidence.some(e=>e.id===r.request &&
     e.source===a.target.source && key(e.actor)===a.actor && objectKey(e)===r.subject && needed(doc,e,now)===a.kind);
 }
 
-function candidate(doc: CoreDocument, index: Map<string,Anchor>, grant: Grant, journal: Journal) {
-  if (!doc.group || !doc.period || !doc.topic || doc.pendingStage) return;
+function candidate(doc: ReviewInput, index: Map<string,Anchor>, grant: Grant, journal: Journal) {
+  if (!doc.group || !doc.period || !doc.topic) return;
   const asOf = date(grant.asOf), scene = sceneOf(doc);
   for (const request of doc.evidence) {
     const kind = needed(doc,request,asOf);
@@ -170,8 +172,29 @@ function candidate(doc: CoreDocument, index: Map<string,Anchor>, grant: Grant, j
   }
 }
 
+/** Only current evidence that has a saved, readable paragraph can nominate a check.
+ * A lookup is not an additional library paragraph, a new witness or a current approval. */
+export function reviewInput(m:Matter):ReviewInput {
+  const {id,group,period,topic}=m;
+  return {id,group,period,topic,domain:m.facts[0].original.domain,evidence:m.facts.map(f=>f.view),links:[]};
+}
+
+export function reviewHint(journal:Journal,m:Matter,now:number,fresh:LookbackRecord[]) {
+  const doc=reviewInput(m);
+  const {db}=journal;
+  const r=fresh.find(r=>r.matter===m.id) ??
+    receipt.safeParse(db.get<unknown>("SELECT value data FROM meta WHERE id=?",outcomes+m.id)).data;
+  if (!r || r.matter!==m.id || date(r.checkedAt)>now || now-date(r.checkedAt)>=7*day) return;
+  const a=readPins(db,db.auth,now).get(r.pin);
+  if (!a || db.auth.selection.paused?.includes(a.target.source) || !ongoing(doc,r,a,now)) return;
+  const index=doc.evidence.findIndex(e=>e.id===r.request);
+  if (index<0) return;
+  const matched=!!r.quote && hash(r.quote)===a.target.digest;
+  return {fact:index+1,kind:a.kind,status:matched?"matched" as const:"unavailable" as const};
+}
+
 export async function reviewLookbacks(journal: Journal, grant: Grant, services: Services, signal: AbortSignal,
-  documents: CoreDocument[]) {
+  documents: ReviewInput[]) {
   const updates: LookbackRecord[] = [];
   if (!services.lookback) return updates;
   const { db } = journal;
@@ -181,7 +204,6 @@ export async function reviewLookbacks(journal: Journal, grant: Grant, services: 
   const used = new Set<string>();
   for (const doc of documents) {
     if (updates.length >= lookupLimit || grant.expires - journal.now() < 2000) break;
-    if (doc.status !== "current") continue;
     const match = candidate(doc,index,grant,journal);
     if (!match) continue;
     const { pin, a, request } = match;
@@ -193,16 +215,16 @@ export async function reviewLookbacks(journal: Journal, grant: Grant, services: 
       a.last?.subject===subject ? a.last : undefined;
     if (old && (old.resolved || old.attempts >= 2 || date(grant.asOf)-date(old.checkedAt) < day || (grant.trigger ?? "manual") !== "manual")) continue;
     used.add(a.target.origin);
-    journal.assert(grant,"S4");
+    journal.assert(grant,"S2");
     await services.check(signal);
-    journal.assert(grant,"S4");
+    journal.assert(grant,"S2");
     const part = AbortSignal.any([signal,AbortSignal.timeout(Math.min(10000, Math.max(1, grant.expires - journal.now())))]);
     let reply: LookbackReply;
     try { reply = await services.lookback(b,a.target,grant.asOf,part); }
     catch { reply = null; }
     signal.throwIfAborted();
     await services.check(signal);
-    journal.assert(grant,"S4");
+    journal.assert(grant,"S2");
     const quote = !part.aborted && reply?.origin === a.target.origin && typeof reply.quote === "string" &&
       reply.quote.length === a.target.end - a.target.start && hash(reply.quote) === a.target.digest ? reply.quote : undefined;
     updates.push({ matter: doc.id, request: request.id, pin, checkedAt: grant.asOf, subject, origin: a.target.origin,

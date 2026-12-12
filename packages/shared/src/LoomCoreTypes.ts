@@ -136,6 +136,10 @@ export interface CoreChoice {
 }
 export interface CoreProposal {
   id: string;
+  /** A duty survives the preparation or withdrawal of an individual deliverable. */
+  taskId?: string;
+  artifact?: { purpose:"催交" | "澄清" | "周报" | "月报" | "通知" | "方案"; focus:string; proof:string };
+  documentRefs?: DocumentReference[];
   kind: "decision" | "draft" | "document" | "plan" | "todo" | "patch";
   title: string;
   why: string;
@@ -188,7 +192,17 @@ export interface MatterRecheck {
   scope:number;
   readAt:string;
 }
+/** A dependency pins a paragraph version, independent of title, position or other paragraphs. */
+export interface DocumentReference {
+  id: string;
+  anchor: string;
+  revision: number;
+  digest: string;
+  refs: string[];
+}
 export interface CoreDocument extends CoreRevision {
+  /** Stored judgments are contexts for decisions and preparation. They are not tracked matters. */
+  documentRefs?: DocumentReference[];
   recheck?: MatterRecheck;
   insights?: CoreInsight[];
   lookback?: CoreLookback;
@@ -210,6 +224,50 @@ export interface CoreDocument extends CoreRevision {
   reasons: string[];
   decisions: string[];
   proposals: CoreProposal[];
+}
+/** A retractable inference linked to the exact supporting paragraphs. Never evidence or a task. */
+export interface LibraryObservation {
+  id:string;
+  status:"risk"|"reduced";
+  note:string;
+  limit:string;
+  refs:DocumentReference[];
+  counter:DocumentReference[];
+  risk?:string;
+}
+/** Explicit memory. A document has no actionable proposals or authority to send anything. */
+export interface LibraryDocument extends CoreDocument {
+  role: import("./LoomTypes.js").LoomDocRole;
+  paragraphs: Array<{
+    id: string; revision: number; digest: string; text: string; human: boolean; refs: string[];
+    period?: string; topic?: string; pattern?: boolean;
+  }>;
+  matterIds: string[];
+  /** Judgment IDs with active links to these paragraphs, including work with no tracked matter. */
+  contextIds: string[];
+  compactReview?: boolean;
+  /** The host retained a suspended source in the version lineage. Local reading only. */
+  localReadingOnly?: boolean;
+  /** Source IDs retained for a user-cleared page, without attaching any removed quotations. */
+  retainedSources?: string[];
+  observations?: LibraryObservation[];
+}
+/** A persistent, longitudinal account. No obligation, approval or edit capability is implied. */
+export interface TrackedMatter {
+  id: string;
+  title: string;
+  revision: number;
+  domain: LoomDomain;
+  topic: string;
+  group: string;
+  summary: string;
+  status: "exploring" | "active" | "waiting" | "paused" | "done" | "ended" | "dormant" | "archived";
+  updatedAt: string;
+  contextIds: string[];
+  documentRefs: DocumentReference[];
+  participants: string[];
+  timeline: Array<{ when: string; text: string; kind: string; ref: DocumentReference }>;
+  risk?: string;
 }
 export interface CoreCall {
   source?: string;
@@ -240,7 +298,11 @@ export interface CoreState {
   options: CoreOptions;
   background?: BackgroundStatus;
   actions: import("./LoomTypes.js").LoomActionItem[];
+  /** Judgment and preparation views for reviewing work, including one-off obligations. */
   documents: CoreDocument[];
+  /** Independently versioned, visible long-term memory, available even with no actions. */
+  library?: LibraryDocument[];
+  matters?: TrackedMatter[];
   coverage: SourceCoverage[];
   progress?: CoreProgress;
 }

@@ -38,6 +38,8 @@ export type RightTabItem =
       id: string;
       kind: "loom2_doc";
       docId: string;
+      anchor?: string;
+      anchorSeq?: number;
       title: string;
       dirty?: boolean;
     }

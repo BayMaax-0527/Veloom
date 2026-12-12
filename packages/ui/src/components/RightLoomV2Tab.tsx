@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Maximize2,
   Sparkles,
@@ -13,7 +13,9 @@ import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.
 import { isSensitiveMatter } from "./CoreOverview.js";
 import { LoomWorkbenchV2DocDetail } from "./LoomWorkbenchV2DocDetail.js";
 import { unavailableDocument } from "./CoreDocumentAccess.js";
-import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
+import { accessibleLibrary, chatContexts, libraryAttachment } from "../../../shared/src/LibraryAccess.js";
+import { buildLoomCatalog, type LoomCatalog, type OpenLoomItem } from "./LoomCatalog.js";
+import { MatterDetail, MatterLinks, TaskCitations, TaskLinks } from "./LoomCatalogViews.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 
 const ACTION_KIND_LABEL: Record<string, string> = {
@@ -27,11 +29,14 @@ interface RightLoomV2DocTabProps {
   projectId: string;
   projectRoot?: string | null;
   docId: string;
+  anchor?: string;
+  anchorSeq?: number;
+  catalog?: LoomCatalog | null;
   fallbackTitle: string;
   active: boolean;
   onDirtyChange: (dirty: boolean) => void;
   onSaved?: () => Promise<void> | void;
-  onOpenInLoomMain?: (docId: string) => void;
+  onOpenInLoomMain?: OpenLoomItem;
   onOpenCatalog?: () => void;
   onOpenLocalFile?: (filePath: string) => void;
   onOpenWebUrl?: (url: string) => void;
@@ -40,65 +45,113 @@ interface RightLoomV2DocTabProps {
 }
 
 export function RightLoomV2DocTab({
-  active, docId, onDirtyChange, onSaved, onOpenInLoomMain, onRegisterSendAction, onSendDocPromptToChat,
+  active, docId, anchor, anchorSeq, catalog: shared, onDirtyChange, onSaved, onOpenInLoomMain, onRegisterSendAction, onSendDocPromptToChat,
 }: RightLoomV2DocTabProps) {
-  const [doc, setDoc] = useState<CoreDocument>();
+  const [local, setLocal] = useState<LoomCatalog>();
   const [editingId, setEditingId] = useState<string>();
-  const [scope, setScope] = useState<number>();
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const loadSeqRef = useRef(0);
+  // Every mounted right tab shares its host's authorized snapshot. Undefined
+  // indicates a standalone host. A null snapshot is a failed read, never cached.
+  const standalone = shared === undefined;
+  const catalog = standalone ? local : shared;
+  const library = catalog?.library.get(docId);
+  const doc = library ?? catalog?.contexts.get(docId);
+  const matter = catalog?.matters.get(docId);
+  const scroll = useRef<HTMLDivElement>(null);
+  const missing = active && !!library && !!anchor && !catalog?.paragraphs.has(anchor);
+  useLayoutEffect(() => {
+    // If a deep hit expired, show the reader's revision warning instead of the old offset.
+    if ((!anchor || missing) && scroll.current && !scroll.current.querySelector(".lc-editor")) scroll.current.scrollTop = 0;
+  }, [anchor, anchorSeq, missing]);
+  const scope = catalog?.scopeRevision;
+  const sendScope = useRef(0);
+  const written = useRef<number>(0);
+  useLayoutEffect(() => {
+    written.current = 0;
+    setNotice("");
+    return () => { sendScope.current++; };
+  }, [active, scope, docId]);
   const loadDoc = useCallback(async () => {
     const seq = ++loadSeqRef.current;
     try {
       const state = await window.veloom.loom2.core.overview();
       if (loadSeqRef.current !== seq) return;
-      const found = state.options.enabled ? state.documents.find(d => d.id === docId) : undefined;
-      setScope(state.options.revision);
-      setDoc(found);
-      setError(found ? "" : "未找到事项或授权已改变。");
+      setLocal(buildLoomCatalog(state));
+      setError("");
     } catch {
       if (loadSeqRef.current !== seq) return;
-      setDoc(undefined);
-      setError("事项暂时不可用");
+      setLocal(undefined);
+      setError("内容暂时不可用");
     }
   }, [docId]);
   useEffect(() => {
+    if (!standalone) return;
     void loadDoc();
     const off = window.veloom.loom2.onUpdated(() => { void loadDoc(); });
     return () => { loadSeqRef.current++; off(); };
-  }, [loadDoc]);
+  }, [loadDoc, standalone]);
+  async function refresh() {
+    await onSaved?.();
+    if (standalone) await loadDoc();
+  }
+  const open: OpenLoomItem = async (id, anchor) => {
+    if (await flushAllAutoSaves("workbench")) onOpenInLoomMain?.(id, anchor);
+  };
   useEffect(() => {
     if (!active || !onRegisterSendAction) return;
-    onRegisterSendAction(onSendDocPromptToChat && doc?.id === docId && doc.status === "current" ? async () => {
+    const seq = sendScope.current;
+    onRegisterSendAction(onSendDocPromptToChat && doc?.id === docId && doc.status === "current" &&
+      catalog?.chatDocuments.has(docId) ? async () => {
       if (!(await flushAllAutoSaves("workbench"))) return false;
-      const fresh = (await window.veloom.loom2.core.overview()).documents.find(d => d.id === docId && d.status === "current");
-      if (!fresh) { await loadDoc(); return false; }
+      const state = await window.veloom.loom2.core.overview();
+      if (seq !== sendScope.current) return false;
+      const current = library ? accessibleLibrary(state).find(d => d.id === docId) : undefined;
+      const contexts = library ? [] : chatContexts(state).filter(d => d.id === docId);
+      const fresh = current ?? (contexts.length === 1 ? contexts[0] : undefined);
+      if (!state.options.enabled || state.options.revision !== scope || !fresh ||
+          (fresh.revision !== doc.revision && fresh.revision !== written.current)) {
+        setNotice("内容或读取范围已变化，本次未带入对话。请核对后重试。");
+        await refresh();
+        return false;
+      }
+      setNotice("");
+      if (current) return (await onSendDocPromptToChat(
+        "请结合所选文档，帮我梳理接下来的重点。", libraryAttachment(current))) !== false;
       return (await onSendDocPromptToChat("请结合所选脉络，帮我梳理接下来的重点。", {
         id: "loom2:" + fresh.id, kind: "loom_note", name: fresh.title,
         sourceLabel: isSensitiveMatter(fresh) ? "可能含敏感信息" : undefined,
       })) !== false;
     } : null);
     return () => onRegisterSendAction(null);
-  }, [doc, docId, active, onRegisterSendAction, onSendDocPromptToChat, loadDoc]);
+  }, [doc, docId, active, onRegisterSendAction, onSendDocPromptToChat, loadDoc, scope, library, catalog]);
   const detail = doc?.id === docId ? doc : editingId === docId ? unavailableDocument(docId) : undefined;
   return <div className="lc lc-screen" style={{ display: active ? "flex" : "none" }}>
     <div className="lc-top lc-bar">
-      <span>脉络文档</span>
-      {doc?.id === docId && isSensitiveMatter(doc) && <span className="lc-urgent">可能含敏感信息</span>}
-      {doc?.id === docId && <button className="vl-modal-pill-btn" onClick={async () => { if (await flushAllAutoSaves("workbench")) onOpenInLoomMain?.(docId); }}>
-        <Maximize2 size={14}/>查看依据
+      <span>{library ? "脉络文档" : matter ? "脉络事项" : "脉络详情"}</span>
+      {(library ? catalog?.privateDocs.has(docId) : doc && isSensitiveMatter(doc)) &&
+        <span className="lc-urgent">可能含敏感信息</span>}
+      {(doc || matter) && onOpenInLoomMain && <button className="vl-modal-pill-btn" onClick={() => open(docId, anchor)}>
+        <Maximize2 size={14}/>在脉络中查看
       </button>}
     </div>
-    <div className="lc-scroll">
-      {detail ? <LoomWorkbenchV2DocDetail key={docId} compact doc={detail} scopeRevision={scope} retryRead={loadDoc}
+    {notice && <p className="lc-alert" role="status">{notice}</p>}
+    <div className="lc-scroll" ref={scroll}>
+      {matter && catalog ? <MatterDetail compact catalog={catalog} matter={matter} open={open}/> :
+        detail ? <LoomWorkbenchV2DocDetail key={docId} compact doc={detail} scopeRevision={scope}
+        catalog={catalog ?? undefined} highlight={anchor} highlightSeq={anchorSeq} onOpen={open} retryRead={refresh}
+        onWritten={revision => { written.current = revision; }}
         onDirtyChange={dirty => { setEditingId(dirty ? docId : undefined); onDirtyChange(dirty); }}
-        onSaved={onSaved}/> : <p>{error || "读取中…"}</p>}
+        onSaved={refresh}/> : <p>{error || (standalone && !local ? "读取中…" : "内容已变化或不在当前读取范围内。")}</p>}
     </div>
   </div>;
 }
 
 interface RightLoomV2ActionTabProps {
   action: LoomActionItem | null;
+  catalog?: LoomCatalog | null;
+  onOpenReview?: OpenLoomItem;
   fallbackTitle: string;
   active: boolean;
   onOpenInTodoMain?: (actionId: string) => void;
@@ -109,6 +162,8 @@ interface RightLoomV2ActionTabProps {
 
 export function RightLoomV2ActionTab({
   action,
+  catalog,
+  onOpenReview,
   fallbackTitle,
   active,
   onOpenInTodoMain,
@@ -138,15 +193,19 @@ export function RightLoomV2ActionTab({
     };
   }, [active, action, onRegisterSendAction, onSendActionPromptToChat]);
 
+  const task = action && catalog?.tasks.get(action.actionId);
+  const open: OpenLoomItem = async (id, anchor) => {
+    if (await flushAllAutoSaves("workbench")) onOpenReview?.(id, anchor);
+  };
   const items: ToolbarActionItem[] = action && onOpenInTodoMain
     ? [
         {
           id: "open-todo",
-          label: "在「待办」中审阅",
+          label: task && onOpenReview ? "在脉络中审阅待办" : "在「待办」中审阅",
           icon: <Maximize2 size={14} />,
           display: "pill",
           priority: 10,
-          onSelect: () => onOpenInTodoMain(action.actionId),
+          onSelect: () => task && onOpenReview ? open(task.context.id, task.primary.id) : onOpenInTodoMain(action.actionId),
         },
       ]
     : [];
@@ -175,6 +234,11 @@ export function RightLoomV2ActionTab({
               {action.reasoningView?.goal && <p className="vl-loom2-summary">{action.reasoningView.goal}</p>}
               {action.reasoningView?.origin && <p className="vl-loom2-summary">{action.reasoningView.origin}</p>}
               {action.reasoningView.risks.map((risk,i) => <p key={i} className="lc-alert">可能含敏感信息 · {risk}</p>)}
+              {catalog && task && onOpenReview && <div className="lc">
+                <MatterLinks matters={catalog.relatedMatters.get(task.context.id) ?? []} open={open}/>
+                <TaskLinks task={task} open={open}/>
+                <TaskCitations catalog={catalog} task={task} open={open}/>
+              </div>}
               {action.origin === "ai" && action.draftText && (
                 <div className="vl-loom2-draft-preview">
                   <div className="vl-loom2-section-label">预制草稿内容</div>

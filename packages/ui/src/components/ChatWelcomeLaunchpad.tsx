@@ -79,7 +79,9 @@ export function ChatWelcomeLaunchpad({
                     title={row.title}
                     aria-label={row.target.kind === "loom_doc" ? [row.title, row.badge].filter(Boolean).join(" · ") : undefined}
                   >
-                    <span className="vl-welcome-row-title">{row.target.kind === "loom_doc" ? matterCaption(row.title) : row.title}</span>
+                    <span className="vl-welcome-row-title">
+                      {row.target.kind === "loom_doc" && !row.target.docId.startsWith("doc:") ? matterCaption(row.title) : row.title}
+                    </span>
                     {row.badge && (
                       <span className={`vl-welcome-row-badge tone-${row.badgeTone ?? "neutral"}`}>
                         {row.badge}

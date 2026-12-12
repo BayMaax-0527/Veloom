@@ -3,7 +3,7 @@ import type { Binding } from "../../../packages/context-loom/src/core/Contracts.
 import { check, hash, iso, key, requireItem } from "../../../packages/context-loom/src/core/Contracts.js";
 import { backgroundAllowed, type PulseCommand, type WakePlan } from "../../../packages/context-loom/src/core/Pulse.js";
 import { isWithinQuietHours } from "./BackupDiagnostics.js";
-import { budget, type Access } from "./CoreAccess.js";
+import { budget, CoreBudgetError, type Access } from "./CoreAccess.js";
 import { connectorChanges, grantForBinding } from "./CoreConnectors.js";
 import { projectSignals } from "./CoreSources.js";
 import type { MainRuntime } from "./MainRuntime.js";
@@ -28,11 +28,16 @@ export class CoreContinuity {
   private revision = -1;
   private bindings: Binding[] = [];
   private allowEvents = false;
+  private deferred?: { until: string; reason: string };
   status = stopped;
   private closed = false;
   constructor(private readonly rt:MainRuntime, private readonly port:BackgroundPort) {}
 
   private changed(status:BackgroundStatus) {
+    // A pulse refresh or a new capture must not hide why this same hold is active.
+    if (this.deferred && status.pausedUntil === this.deferred.until) {
+      status = { ...status, issue:this.deferred.reason };
+    } else this.deferred = undefined;
     const diff = this.status.running !== status.running || this.status.independent !== status.independent ||
       this.status.waiting !== status.waiting || this.status.issue !== status.issue || this.status.pausedUntil!==status.pausedUntil;
     this.status = status;
@@ -162,10 +167,13 @@ export class CoreContinuity {
       try {
         budget(this.rt);
         check(!access.options.unavailable, "模型不可用");
-      } catch {
+      } catch (error) {
         const deferred = await this.port.pulse({op:"defer",revision});
         signal.throwIfAborted();
-        this.changed({ ...deferred.status, issue:"预算或所选模型暂不可用，已暂停后台更新" });
+        const reason = error instanceof CoreBudgetError ? error.message :
+          access.options.unavailable ? "所选模型不可用，已暂停后台更新" : "无法核对用量与预算，已暂停后台更新";
+        if (deferred.status.pausedUntil) this.deferred = { until:deferred.status.pausedUntil, reason };
+        this.changed({ ...deferred.status, issue:reason });
         return;
       }
       if (plan.batch) {

@@ -1,4 +1,5 @@
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
+import type { LoomCatalog } from "./LoomCatalog.js";
 import type {
   LoomActionItem,
   LoomActionKind,
@@ -19,6 +20,7 @@ export interface TodoReviewHubViewProps {
   project: ProjectRecord | null;
   actions: LoomActionItem[];
   documents?: CoreDocument[];
+  catalog?: LoomCatalog;
   action: LoomActionItem | null;
   activeCategory: TodoSidebarCategory;
   nowMs: number;

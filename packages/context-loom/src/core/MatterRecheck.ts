@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { CoreDocument, CoreProgress, MatterRecheck } from "../../../shared/src/LoomCoreTypes.js";
 import { check, date, hash, key, originalKey, requireItem, type StoredOriginal, type StoredRevision } from "./Contracts.js";
-import { matters, verifiedBlock } from "./Evidence.js";
+import { libraryReadings } from "./LibraryReadings.js";
+import { observations, verifiedBlock } from "./Evidence.js";
 import { disposition } from "./FactStatus.js";
 import { blockSize, type Journal } from "./Journal.js";
 import { pairedTargets } from "./ReadPlan.js";
@@ -108,7 +109,7 @@ export function recheckMatter(journal:Journal,input:MatterRecheck,now:string) {
     const proof=sourceRead(journal,item.scope,binding);
     check(proof.generation===db.meta<number>("generation") && proof.until===date(item.readAt),stale);
   }
-  const current=requireItem(matters(db,item.readAt,undefined,item.id).find(m=>m.id===item.id),stale);
+  const current=requireItem(libraryReadings(db,observations(db,item.readAt,undefined,item.id),item.id).find(m=>m.id===item.id),stale);
   check(hash(current.facts.map(f=>f.view))===hash(doc.evidence) &&
     current.facts.every(f=>disposition(f,item.readAt)===disposition(f,now)),stale);
   return current;

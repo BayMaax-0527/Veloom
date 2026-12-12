@@ -5,12 +5,52 @@ import type {
   PromptAttachment,
   ScheduledTaskRunRecord,
 } from "../../../shared/src/Types.js";
+import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
+import {
+  accessibleLibrary,
+  chatContexts,
+  documentId,
+  libraryAttachment,
+  libraryTitle,
+  safeCaption,
+  matchesLibraryPin,
+  validLibraryPin,
+} from "../../../shared/src/LibraryAccess.js";
+import type { LoomWorkspaceSnapshot } from "./CoreOverview.js";
 import {
   isTodoActionActiveOpen,
   scoreTodoUrgency,
 } from "../../../shared/src/WelcomeGreetingHelpers.js";
 
 export type WelcomeProjectRun = ScheduledTaskRunRecord & { taskName: string };
+
+type Citation = { scope: number; revision: number };
+type WelcomeDocument = LoomDocSummaryCard & { citation?: Citation };
+
+export function hasWelcomeLibrary(snapshot: LoomWorkspaceSnapshot | null) {
+  return snapshot?.library !== undefined || snapshot?.matters !== undefined;
+}
+
+/** A current document can be readable here even when its source is paused for chat.
+ * An empty library is authoritative. Only pre-library builds used judgments as documents. */
+export function welcomeDocuments(snapshot: LoomWorkspaceSnapshot | null): WelcomeDocument[] {
+  if (!snapshot?.options.enabled) return [];
+  if (!hasWelcomeLibrary(snapshot)) {
+    const readable = new Set(chatContexts(snapshot).map(d => d.id));
+    return snapshot.docs.filter(card => readable.has(card.docId));
+  }
+  const current = new Map(accessibleLibrary(snapshot, "search")
+    .filter(d => d.status === "current" && d.body.trim()).map(d => [d.id, d]));
+  const chat = new Set(accessibleLibrary(snapshot));
+  const scope = snapshot.options.revision;
+  return snapshot.libraryCards.flatMap(card => {
+    const doc = current.get(card.docId);
+    if (!doc) return [];
+    const citation = chat.has(doc) && Number.isSafeInteger(scope) && scope >= 0
+      ? { scope, revision: doc.revision } : undefined;
+    return [{ ...card, title: libraryTitle(doc), updatedAt: doc.createdAt, semanticSummary: "", citation }];
+  });
+}
 
 export interface WelcomeCardRow {
   id: string;
@@ -20,6 +60,7 @@ export interface WelcomeCardRow {
   meta?: string;
   /** Concise prompt text if the user clicks the subtle hover "带入对话" action. */
   chatPrompt?: string;
+  citation?: Citation;
   target:
     | { kind: "todo"; actionId: string }
     | { kind: "loom_doc"; docId: string }
@@ -30,7 +71,27 @@ export interface WelcomeCardRow {
 /** Explicit, removable reference. The desktop resolves the current authorised body only when the user sends. */
 export function welcomeReference(row: WelcomeCardRow): PromptAttachment | undefined {
   if (row.target.kind !== "loom_doc") return;
-  return { kind: "loom_note", id: "loom2:" + row.target.docId, name: row.title };
+  const { docId } = row.target;
+  const id = "loom2:" + docId;
+  if (documentId.test(docId)) {
+    if (!row.citation || !Number.isSafeInteger(row.citation.scope) || row.citation.scope < 0) return;
+    const pin = { revision: row.citation.revision };
+    if (!validLibraryPin(pin)) return;
+    return { kind: "loom_note", id, name: row.title, library: pin,
+      sourceLabel: row.badge === "可能含敏感信息" ? row.badge : "脉络文档" };
+  }
+  if (/^(doc|track):/.test(docId) || row.citation) return;
+  return { kind: "loom_note", id, name: row.title };
+}
+
+/** Recheck the exact version the user saw. Never upgrade a click to a newer edition. */
+export function verifiedWelcomeReference(row: WelcomeCardRow, state: CoreState) {
+  const reference = welcomeReference(row);
+  if (!reference?.library || !row.citation || row.citation.scope !== state.options.revision) return;
+  const current = accessibleLibrary(state).find(doc => "loom2:" + doc.id === reference.id);
+  if (!current || !matchesLibraryPin(current, reference.library)) return;
+  const fresh = libraryAttachment(current);
+  if (fresh.name === reference.name && fresh.sourceLabel === reference.sourceLabel) return fresh;
 }
 
 // One prompt can refer to several explicitly selected documents. No title is left in the message after removal.
@@ -95,9 +156,17 @@ function isInterestingWorkspaceFile(entry: FileEntry): boolean {
   return true;
 }
 
+function documentPrompt(doc: WelcomeDocument) {
+  if (documentId.test(doc.docId) && doc.citation) {
+    return { citation: doc.citation, chatPrompt: "请结合所选文档，帮我梳理接下来的重点。" };
+  }
+  if (/^(doc|track):/.test(doc.docId)) return {};
+  return { chatPrompt: "请结合所选脉络，帮我梳理接下来的重点。" };
+}
+
 export function buildWelcomeLaunchpadCards(params: {
   actions: readonly LoomActionItem[];
-  docs: readonly LoomDocSummaryCard[];
+  docs: readonly WelcomeDocument[];
   recentRuns: readonly WelcomeProjectRun[];
   recentFiles: readonly FileEntry[];
   now?: Date;
@@ -120,14 +189,15 @@ export function buildWelcomeLaunchpadCards(params: {
       headerTarget: "todo",
       rows: openTodos.slice(0, 2).map((action) => {
         const tag = getTodoRowTag(action, now);
-        const title = action.origin === "ai" ? action.title.trim() : action.shortLabel?.trim() || action.title.trim();
+        const rawTitle = action.origin === "ai" ? action.title.trim() : action.shortLabel?.trim() || action.title.trim();
+        const title = safeCaption(rawTitle, "敏感待办");
         return {
           id: action.actionId,
           title,
           badge: tag?.label,
           badgeTone: tag?.tone,
           // A generated suggestion can be withdrawn. Never copy its title into an ordinary chat draft.
-          chatPrompt: action.origin === "user" ? `请帮我推进这条待办：「${title}」` : undefined,
+          chatPrompt: action.origin === "user" && title === rawTitle ? `请帮我推进这条待办：「${title}」` : undefined,
           target: { kind: "todo", actionId: action.actionId },
         };
       }),
@@ -153,7 +223,7 @@ export function buildWelcomeLaunchpadCards(params: {
         meta: formatRelativeTimeCompact(doc.updatedAt, nowMs),
         ...(doc.sensitivity === "confidential" || params.actions.some(a => a.threadKey === doc.docId && a.reasoningView?.risks?.length)
           ? { badge: "可能含敏感信息", badgeTone: "danger" as const } : {}),
-        chatPrompt: "请结合所选脉络，帮我梳理接下来的重点。",
+        ...documentPrompt(doc),
         target: { kind: "loom_doc", docId: doc.docId },
       })),
     });

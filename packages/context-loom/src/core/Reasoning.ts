@@ -1,4 +1,7 @@
 import { preparation, writingForm, writingReady, writingRules } from "./Writing.js";
+import { acceptsArtifact, completeDescriptor, coordinatedSlots, coordinationRules, artifactRules, artifactSchema, artifactSlots, isMessage, supplementalMessages } from "./Artifacts.js";
+import { isSelfCommitment } from "./SelfCommitments.js";
+import { allowedCommitmentResult, inactiveAssignment, reviewOnly } from "./DutyIdentity.js";
 import { headingSatisfied } from "./HeadingChange.js";
 import { awarenessPrompt, observedChanges } from "./Awareness.js";
 import { z } from "zod";
@@ -36,6 +39,9 @@ export interface Analysis {
 }
 export interface Context {
   matter: Matter;
+  readings?:Array<{text:string;facts:number[];aggregate:boolean}>;
+  historyCheck?:ReturnType<typeof import("./Lookback.js").reviewHint>;
+  documentRefs?: import("../../../shared/src/LoomCoreTypes.js").DocumentReference[];
   me: CoreSelection;
   memory?: import("./Memory.js").MemoryContext;
   decisions: string[];
@@ -82,10 +88,17 @@ const items = (ctx: Context) => ctx.matter.facts.map((f, i) => ({
 function material(ctx: Context) {
   const { topic, period, group } = ctx.matter;
   return { topic, period, group, me: ctx.me.name,
-    facts: items(ctx), notes: ctx.notes, decisions: ctx.decisions };
+    facts: items(ctx), notes: ctx.notes, decisions: ctx.decisions,
+    ...(ctx.readings?.length?{readings:ctx.readings}:{}),
+    ...(ctx.historyCheck?{historyCheck:ctx.historyCheck}:{}) };
+}
+function readingRules(ctx:Context) {
+  const history=ctx.historyCheck?"\nhistoryCheck 仅用于 fact 所指的核对问题。matched 表示已核对历史原件，不再要求本人重新查找，应说明上期记录已核对，本期是否适用需独立判断。unavailable 仅表示未核到，不可推断原件不存在。不得猜测上期内容、将历史批准当作本期授权或声称已完成本期行动。":"";
+  return history+(ctx.readings?.length?
+    "\nreadings 是已保存的记忆段落。先按段落理解全貌，逐项对照 facts 与本人修订。段落的 facts 列出所关联的本轮事实编号，不得重复计票。aggregate 是跨期统计，只用于理解背景，不新增独立证人、责任或期限。":"");
 }
 export function analyzeRequest(ctx: Context) {
-  return prompt("S2", linkRules, material(ctx));
+  return prompt("S2", linkRules+readingRules(ctx), material(ctx));
 }
 
 export function fact(m: Matter, index: number) {
@@ -305,12 +318,14 @@ export function analyze(ctx: Context, json: unknown): Analysis {
 const choice = z.strictObject({ text: short, impact: short });
 const judgmentSchema = z.strictObject({
   insights: z.unknown().optional(),
+  messageFacts:z.array(ref).max(4).optional(),
   conclusion: short, refs, reasons: z.array(short).max(12),
   actions: z.array(z.strictObject({
     kind: z.enum(["decision","draft","document","plan","todo","patch"]), title: short, why: short,
     request: ref, refs, target: z.number().int().nonnegative(), due: z.string().max(80),
     priority: z.enum(["critical","high","normal","low"]), options: z.array(choice).max(8),
     cost: z.enum(["low","high"]), risk: z.string().max(320),
+    artifact: artifactSchema.optional(),
   })).max(64),
 });
 export type Candidate = z.infer<typeof judgmentSchema>["actions"][number];
@@ -338,21 +353,48 @@ function requestsForOwner(ctx: Context) {
   const restrict = policy?.responsible === false || policy?.reminders === false;
   const myRequests: number[] = [], backgroundRequests: number[] = [];
   ctx.matter.facts.forEach((f, i) => {
-    if (!responsible(f, ctx.me)) return;
-    if (restrict && routineRequest(f)) backgroundRequests.push(i + 1);
-    else myRequests.push(i + 1);
+    if (!responsible(f, ctx.me) || inactiveAssignment(ctx,f)) return;
+    const background=restrict && routineRequest(f);
+    (background ? backgroundRequests : myRequests).push(i+1);
   });
   return { myRequests, backgroundRequests };
 }
 
 export function judgeRequest(ctx: Context, analysis: Analysis) {
   const { matter, me } = ctx;
-  const { myRequests, backgroundRequests } = requestsForOwner(ctx);
+  const { myRequests:assigned, backgroundRequests } = requestsForOwner(ctx);
+  // Only collapse identical sets of collection messages. A deadline and a
+  // decision or format restriction in the same sentence remain separate facts.
+  const slots=new Map<number,ReturnType<typeof artifactSlots>>();
+  const offered=new Set<string>();
+  const myRequests=assigned.filter(n=>{
+    const ask=fact(matter,n);
+    if (isSelfCommitment(ask) || replyRequest(ask)) return true;
+    const options=artifactSlots(ctx,analysis,n);
+    slots.set(n,options);
+    if (!options.length || !options.every(o=>isMessage(o.artifact))) return true;
+    const id=JSON.stringify([ask.original.id,obligation(ask),options.map(o=>o.artifact)]);
+    if (offered.has(id)) return false;
+    offered.add(id);
+    return true;
+  });
+  const selfCommitments=myRequests.filter(n=>isSelfCommitment(fact(matter,n)));
+  const promises=selfCommitments.length?
+    "selfCommitments 是已核对作者与原句的本人承诺。不得当作本人已经办结。只允许无外发对象的 todo、plan 或 document，target 必须为 0，禁止代发和创建新的承诺。":"";
   const answered = myRequests.filter(n => replied(matter, fact(matter,n)));
   const unchecked = myRequests.filter(n => needsSentCheck(ctx, fact(matter,n)));
   const decided = myRequests.filter(n => decisionsFor(ctx, fact(matter,n)).length);
   const missing = myRequests.filter(n => lacksBasis(ctx, fact(matter,n)));
-  const rules = myRequests.length ? actionRules : [
+  const outputs = myRequests.filter(n=>!selfCommitments.includes(n) && !answered.includes(n) && !unchecked.includes(n) && !missing.includes(n))
+    .flatMap(n=>slots.get(n) ?? artifactSlots(ctx,analysis,n));
+  const single=myRequests.length===1 && !backgroundRequests.length && outputs.length &&
+    !decided.length && !missing.length && !answered.length && !unchecked.length ? fact(matter,myRequests[0]) : undefined;
+  const collection=single && /分析|评估|测算|核算|对比|研判/.test(requested(single)) &&
+    !/批准|审批|回复|签发|二选一|是否|格式|标题|决定|投票/.test(requested(single)) &&
+    coordinatedSlots(ctx,single,outputs.map(o=>o.artifact)).length===outputs.length;
+  const actions = collection ? coordinationRules : outputs.length ? actionRules.replace("同一业务问题只保留一个行动。",
+    "同一业务问题只建一条责任，附属成果可分别列出。")+"\n"+artifactRules : actionRules;
+  const rules = myRequests.length ? actions : [
     "S3 仅判断实际现状与变化，解释为何无需本人处理。未查到本人义务，不能新增选择、催办、承诺或任务。",
     '只输出 {"conclusion":"判断","refs":[1,2],"reasons":["不行动的理由"],"actions":[]}，actions 必须为空。',
     "只用原文值表述判断。核算结果和差额已在正文单独列示，结论和理由不要再抄任何计算结果或另算差值。不得把基数变化当作派生金额的变化。",
@@ -363,10 +405,12 @@ export function judgeRequest(ctx: Context, analysis: Analysis) {
     "backgroundRequests 是本人明确免除或不希望提醒的日常执行要求。只作背景，不建行动，不在结论或理由中催办。不能推定已完成、已转交或已更换负责人。保留独立的重大决定。" :
     ctx.memory?.routine ? "本人已更新日常工作的要求。按本次原文和 myRequests 判断，不沿用被本人更改的旧要求。" : "";
   const awareness = awarenessPrompt(ctx,myRequests.length > 0);
-  return prompt("S3", [rules,guidance,awareness].filter(Boolean).join("\n"), { ...material(ctx),
+  return prompt("S3", [rules,guidance,awareness,promises].filter(Boolean).join("\n")+readingRules(ctx), { ...material(ctx),
     ...(awareness && me.role ? { role:me.role } : {}), summary: analysis.summary, unknowns: analysis.unknowns,
     calculations: analysis.calculations.length ? "核算在正文单独展示。判断与理由只写有原文依据的数字，不写运算结果。" : "",
     myRequests, answered, unchecked, decided, missing,
+    ...(selfCommitments.length?{selfCommitments}:{}),
+    ...(outputs.length ? {outputs} : {}),
     ...(backgroundRequests.length ? { backgroundRequests } : {}),
     rules: myRequests.length ? me.rules : undefined });
 }
@@ -383,7 +427,13 @@ function blanketDismissal(text: string, name: string) {
 }
 
 export function judge(ctx: Context, analysis: Analysis, raw: unknown): Judgment {
-  const output = judgmentSchema.parse(raw);
+  // Unknown output metadata must not fall back to an ordinary, potentially
+  // addressable action. Reject the malformed sibling without losing the task.
+  const provided=raw && typeof raw==="object" && "actions" in raw ? raw.actions : undefined;
+  const actions=Array.isArray(provided) && provided.length<=64 ? provided.filter(action=>
+    !action || typeof action!=="object" || !("artifact" in action) ||
+    judgmentSchema.shape.actions.element.safeParse(action).success) : undefined;
+  const output = judgmentSchema.parse(actions ? {...raw as object,actions} : raw);
   const { matter: m } = ctx;
   const { myRequests, backgroundRequests } = requestsForOwner(ctx);
   const background = backgroundRequests.map(n => fact(m, n));
@@ -407,10 +457,22 @@ export function judge(ctx: Context, analysis: Analysis, raw: unknown): Judgment 
   const restore = pending && blanketDismissal(value.conclusion,ctx.me.name);
   const candidates: Candidate[] = [];
   const formatted: Observation[] = [];
-  for (const candidate of value.actions) {
+  for (const entry of value.actions) {
+    const candidate=completeDescriptor(ctx,analysis,entry,value.actions);
+    if (candidate.artifact && (!candidate.refs.includes(candidate.request) ||
+        !candidate.refs.every(n=>m.facts[n-1]) || !myRequests.includes(candidate.request))) continue;
     const ask = fact(m, candidate.request);
     const basis = cited(m, candidate.refs);
     check(candidate.refs.includes(candidate.request) && responsible(ask, ctx.me), "请求者或责任人不明确，不能归给本人");
+    if (ctx.historyCheck?.status==="matched" && ctx.historyCheck.fact===candidate.request &&
+        candidate.kind==="todo" && /查找|核对|查证|核实|调阅|回查|复查/.test(candidate.title) &&
+        !/本期|本批|本次|比较|差异|回复|说明|报告|提交/.test(candidate.title)) continue;
+    if (inactiveAssignment(ctx,ask) || reviewOnly(candidate.title) ||
+        !allowedCommitmentResult(ask,candidate.kind,candidate.target,candidate.artifact)) continue;
+    if (!acceptsArtifact(ctx,analysis,candidate)) {
+      reasons.push("分项依据或对象已变化，未准备该份成果");
+      continue;
+    }
     const action = preparation(candidate,ask);
     const sources = supports(ctx, basis);
     grounded(action.title, sources);
@@ -446,7 +508,8 @@ export function judge(ctx: Context, analysis: Analysis, raw: unknown): Judgment 
       reasons.push("已发送范围未核实，暂不催办");
       continue;
     }
-    if (action.kind==="document" && (!writingForm(ask) || !writingReady(analysis,basis,ctx.at))) {
+    if (action.kind==="document" && !isMessage(action.artifact) &&
+        (!writingForm(ask,action.artifact?.purpose) || !writingReady(analysis,basis,ctx.at))) {
       reasons.push("文稿缺少明确写作要求或可核实的本期材料");
       continue;
     }
@@ -476,6 +539,18 @@ export function judge(ctx: Context, analysis: Analysis, raw: unknown): Judgment 
     } else check(!action.target, "非回复或文件预览不能绑定交付目标");
     if (action.priority === "low") continue;
     candidates.push(action);
+  }
+  // Do not silently repair a rejected, low-priority or malformed sibling.
+  if (Array.isArray(provided) && provided.length===actions?.length && provided.length===candidates.length) {
+    candidates.push(...supplementalMessages(ctx,analysis,candidates));
+  }
+  // A choice can only narrow the independently verified, task-bound set.
+  if (value.messageFacts) {
+    const chosen=new Set(value.messageFacts);
+    for (let i=candidates.length-1;i>=0;i--) {
+      const a=candidates[i].artifact;
+      if (a && isMessage(a) && !chosen.has(a.fact)) candidates.splice(i,1);
+    }
   }
   // Missing delivery evidence affects the wording too. No card plus an unsupported imperative is still a reminder.
   const unchecked = myRequests.map(n => fact(m, n)).filter(f => needsSentCheck(ctx, f));

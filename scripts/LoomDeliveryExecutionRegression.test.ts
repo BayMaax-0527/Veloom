@@ -591,15 +591,18 @@ test("delivery batch: future approvals are independently revocable and a revoked
 test("delivery: the writer independently checks paused permissions, unknown sources and misleading text", async t => {
   const { writer,h,inbox,sent,workspace,desktop,item,events,edit } = await deliverySample(t);
   const auth = h.db.auth;
+  const reviewed=item();
   for (const source of [inbox.source,sent.source,workspace.source]) {
     h.db.set("auth",{ ...auth,selection:{ ...auth.selection,paused:[source] } });
-    assert.throws(() => writer.current.handle({ op:"review",item:item() }),/暂停/);
+    assert.throws(() => writer.current.handle({ op:"review",item:reviewed }),/暂停/);
+    if (source!==sent.source) assert.ok(!h.docs.list().some(d=>d.proposals.some(p=>p.id===reviewed.proposal && p.state==="preview")));
   }
   h.db.set("auth",auth);
   const unknown = structuredClone(auth);
   Object.assign(unknown.bindings.find(b => b.source === workspace.source)!,{ category:"unverified" });
   h.db.set("auth",unknown);
-  await assert.rejects(desktop.deliveryReview(item()));
+  await assert.rejects(desktop.deliveryReview(reviewed));
+  assert.ok(!h.docs.list().some(d=>d.proposals.some(p=>p.id===reviewed.proposal && p.state==="preview")));
   h.db.set("auth",auth);
   edit("请改用\u202e新的回复范围");
   await assert.rejects(desktop.deliveryReview(item()));

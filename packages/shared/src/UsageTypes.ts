@@ -72,6 +72,9 @@ export interface UsageStatsSummary {
     turns: number;
     chatTurns: number;
     loomTurns: number;
+    /** Includes unreported charges and charges in other currencies, across the whole range. */
+    usdUnverifiedTurns?: number;
+    loomUsdUnverifiedTurns?: number;
     scheduleRuns: number;
     inputTokens: number;
     outputTokens: number;

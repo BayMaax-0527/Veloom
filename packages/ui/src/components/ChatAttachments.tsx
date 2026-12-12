@@ -111,6 +111,10 @@ export function historyLabels(message: MessageRecord): MessageRecord {
   const attachments = message.attachments.map((item): PromptAttachment => {
     if (item.kind !== "loom_note") return item;
     const plain = { kind: item.kind, id: item.id, name: "脉络事项" };
+    if (typeof item.id === "string" && item.id.startsWith("loom2:doc:")) {
+      return { ...plain, name: item.library?.anchor ? "脉络段落" : "脉络文档",
+        ...(item.sourceLabel === "可能含敏感信息" && { sourceLabel: item.sourceLabel }) };
+    }
     if (item.brief === undefined) return plain;
     try {
       const pin = matterAttachmentHandle(item).brief;
@@ -135,6 +139,10 @@ export function attachmentMetaText(att: PromptAttachment): string {
   }
   if (att.kind === "loom_note") {
     if (att.sourceLabel === "可能含敏感信息") return att.sourceLabel;
+    if (att.id.startsWith("loom2:doc:")) {
+      if (!att.library) return "仅本轮引用";
+      return (att.library.anchor ? "仅此段" : "脉络文档") + " · 第 " + att.library.revision + " 版";
+    }
     return `${att.relativePath ? `脉络事项 · ${att.relativePath}` : "脉络事项"}${createSuffix}`;
   }
   if (att.kind === "rule") {
@@ -580,7 +588,7 @@ export function ComposerAttachmentRail({
             }
 
             const cat = attachmentCategory(att);
-            const displayTitle = att.kind === "loom_note" ? matterCaption(att.name) : att.isDirectory ? `${att.name}/` : att.name;
+            const displayTitle = att.kind === "loom_note" && !att.library ? matterCaption(att.name) : att.isDirectory ? `${att.name}/` : att.name;
             const tooltip =
               att.kind === "pasted_text"
                 ? `${att.name} · 点击预览或展开到输入框`

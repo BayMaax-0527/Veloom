@@ -9,6 +9,7 @@ import { TodoCatalogList } from "./TodoCatalogList.js";
 import { extractUserTodoNotes, isOpenStatus, isActionSnoozed, resolveEditedTodoDueAt, todoDueParts, type TodoReviewHubViewProps } from "./TodoReviewHubHelpers.js";
 import { TodoManualCreateStage } from "./TodoReviewHubPanels.js";
 import { TodoUserDetailEditor } from "./TodoUserDetailEditor.js";
+import { MatterLinks, TaskCitations, TaskLinks } from "./LoomCatalogViews.js";
 
 export type { TodoFilterTab, TodoReviewHubViewProps, TodoSidebarCategory } from "./TodoReviewHubHelpers.js";
 export { TodoSidebar, type TodoDomainFilter, type TodoSidebarProps } from "./TodoSidebar.js";
@@ -99,6 +100,7 @@ export function TodoReviewHubView(view: TodoReviewHubViewProps) {
       }}/>
   </div>;
   if (action?.origin === "user") return <ManualDetail item={action} view={view} key={action.actionId}/>;
+  const task = action && view.catalog?.tasks.get(action.actionId);
   if (action) return <div className="lv2-page lc lc-screen vl-management-page">
     <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办操作">
       <button className="vl-capsule-pill vl-capsule-neutral" onClick={view.onBackToList}><ArrowLeft size={14}/>待办</button>
@@ -111,6 +113,11 @@ export function TodoReviewHubView(view: TodoReviewHubViewProps) {
       <small>AI 建议 · 仅供审阅</small><h1>{action.title}</h1>
       {action.reasoningView.risks.map((r,i) => <div className="lc-alert" key={i}><b>可能含敏感信息，请核对外发范围</b> {r}</div>)}
       <p>{action.reasoningView.origin}</p><p>{action.reasoningView.considerations}</p>
+      {task && view.catalog && <>
+        <MatterLinks matters={view.catalog.relatedMatters.get(task.context.id) ?? []} open={onOpenLoomDoc}/>
+        <TaskLinks task={task} open={onOpenLoomDoc}/>
+        <TaskCitations catalog={view.catalog} task={task} open={onOpenLoomDoc}/>
+      </>}
       {action.draftText && <div className="lc-draft">{action.draftText}</div>}
     </div></div>
   </div>;

@@ -2,7 +2,7 @@
 
 > **2026-12-13 · 脉络桌面开发版**　从「脉络 → 范围」选定来源、更新方式和提醒。默认手动更新。旧版数据隔离，原件保留。签发只支持核对过的原线程回信和原文档标题级别修改，必须经本人审阅确认。下文 M7、文件正文、周期与派发设计保留作历史参考。
 >
-> 见[当前使用和验证范围](LoomNextVerification.md)、[任务、决策与审计对应表](LoomCorePlan.md)及[A、B 初次验收](LoomCoreVerification.md)。正式放行仍待真实历史和各模型组独立验证。
+> 从「脉络 → 全景」查看星图，从「文档」查阅和编辑记忆。见[当前使用和验证范围](LoomLibraryVerification.md)、[前期开发记录](LoomNextVerification.md)、[任务、决策与审计对应表](LoomCorePlan.md)及[A、B 初次验收](LoomCoreVerification.md)。正式放行仍待真实历史和各模型组独立验证。
 
 > **更新日期**：2026-12-02
 >

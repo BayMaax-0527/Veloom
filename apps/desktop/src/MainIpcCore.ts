@@ -13,6 +13,7 @@ import {
   testSingleCliProvider,
 } from "../../../packages/acp-gateway/src/Index.js";
 import type { MatterTurnTarget } from "../../../packages/shared/src/MatterAttachment.js";
+import { searchCore } from "./CoreSearch.js";
 import { ownsLoomFrame } from "./CoreLoomIpc.js";
 import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import { createTextFile, isExistingFile } from "../../../packages/shared/src/ProjectFiles.js";
@@ -800,50 +801,6 @@ export function registerCoreIpc(rt: MainRuntime): void {
         }
       }
 
-      try {
-        const docs = (await rt.loomCore.documents()).filter(doc =>
-          !q || (doc.title + " " + doc.body).toLowerCase().includes(q)).slice(0, 8);
-        for (const doc of docs) {
-          results.push({
-            id: `loom2:${doc.id}`,
-            kind: "loom_note",
-            title: doc.title,
-            subtitle: `个人脉络 · 事项 · ${doc.body.length} 字`,
-            targetId: doc.id,
-          });
-        }
-
-        // 2. Global Todo / Decision Actions
-        const allActions = (await rt.loomCore.actions()).filter((a) => a.status !== "deleted");
-        const matchedActions = (
-          q
-            ? allActions.filter(
-                (a) =>
-                  a.title.toLowerCase().includes(q) ||
-                  a.shortLabel.toLowerCase().includes(q) ||
-                  a.reasoningView.origin.toLowerCase().includes(q)
-              )
-            : allActions.filter((a) =>
-                ["pending", "draft_saved", "plan_saved", "executing", "awaiting_review", "issued", "unknown"].includes(
-                  a.status
-                )
-              )
-        ).slice(0, 8);
-        for (const act of matchedActions) {
-          const domLabel = act.domainScope === "personal" ? "个人" : "工作";
-          results.push({
-            id: `todo:${act.actionId}`,
-            kind: "todo",
-            title: act.title,
-            subtitle: `决策待办 · ${domLabel} · ${act.reasoningView.origin || act.shortLabel}`,
-            targetId: act.actionId,
-            domainScope: act.domainScope,
-          });
-        }
-      } catch {
-        // Keep other search sources available when the matter store is offline.
-      }
-
       // 3. Local Daily QuickInbox Records (matches date & markdown body content)
       try {
         const days = await listQuickInboxDays(rt.dataDir, GLOBAL_LOOM_ID);
@@ -875,6 +832,15 @@ export function registerCoreIpc(rt: MainRuntime): void {
         // ignore missing quick inbox
       }
 
+      // Read the authorization last, after all other search I/O, and recheck frame ownership.
+      if (ownsLoomFrame(rt, _e)) {
+        try {
+          const state = await rt.loomCore.overview();
+          if (ownsLoomFrame(rt, _e)) results.push(...searchCore(state, q));
+        } catch {
+          // Keep unrelated results available when Loom is offline.
+        }
+      }
       return results;
     }
   );

@@ -38,17 +38,20 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       projectId={activeProjectId}
       projectRoot={activeProject?.path ?? null}
       projectName={activeProject?.name ?? null}
-      loom2Docs={loom.loom2Snapshot?.docs ?? []}
+      loom2Docs={(loom.loomCatalog?.legacy ? loom.loom2Snapshot?.docs : loom.loom2Snapshot?.libraryCards) ?? []}
+      loomCatalog={loom.loomCatalog ?? null}
       loom2Actions={loom.loom2Actions}
       onRefreshLoom2={async () => {
         await loom.refreshLoom2State(activeProjectId);
         loom.setLoom2RefreshSignal((n) => n + 1);
       }}
-      onOpenLoom2DocInMain={async (docId) => {
+      onOpenLoom2DocInMain={async (docId, anchor) => {
         if (!(await nav.setNavTab("loom"))) return;
+        loom.setLoomDocReturnTarget("list");
         loom.setLoomSelectedDocId(docId);
-        loom.setLoomHighlightedAnchorId(null);
-        loom.setLoomSubView("docs");
+        loom.setLoomHighlightedAnchorId(anchor ?? null);
+        loom.setLoomSubView(loom.loomCatalog?.matters.has(docId) ? "matters" : "docs");
+        if (nav.rightFullscreen) nav.setRightFullscreen(false);
       }}
       onOpenTodoActionInMain={async (actionId) => {
         if (await nav.setNavTab("todo")) loom.focusTodoAction(actionId);

@@ -5,6 +5,7 @@ import { amendedRevision, type AmendmentAttempt } from "./DeliveryAmendment.js";
 import { currentDeliveryPreview } from "./DeliveryMaterial.js";
 import { check, date, iso, key, type StoredOriginal } from "./Contracts.js";
 import { briefSignal } from "./BriefSignal.js";
+import { dutyGroups, dutyTitle, manualMatches } from "./DutyIdentity.js";
 import { deadlineReviews } from "./DeadlineReview.js";
 import { calendarConflicts } from "./Conflicts.js";
 import { backgroundAllowed } from "./Pulse.js";
@@ -89,6 +90,7 @@ export function briefProjection(journal:Journal,documents:CoreDocument[],at:stri
   const unread = (id:string) => !state.index[id]?.read;
   const alerts:string[] = [];
   const occupied = occupiedProposals(journal);
+  const manual = manualMatches(journal.db,documents);
   const items:BriefItem[] = [],later:CoreBrief["later"] = [],changes:BriefChange[] = [];
   const active:CoreDocument[] = [];
   const withheld = new Set<string>();
@@ -99,12 +101,11 @@ export function briefProjection(journal:Journal,documents:CoreDocument[],at:stri
     const risk = !!doc.risk || doc.proposals.some(p=>!!p.risk);
     const proposals = doc.proposals.filter(p=>{
       if (p.state==="changed") return false;
-      if (!occupied.has(key(doc.id,p.id))) return true;
+      if (!manual.has(p.id) && !occupied.has(key(doc.id,p.id))) return true;
       withheld.add(p.id);
       return false;
-    }).sort((a,b)=>priorityRank[a.priority]-priorityRank[b.priority] || a.id.localeCompare(b.id));
-    const lead = proposals[0];
-    if (!lead) {
+    });
+    if (!proposals.length) {
       if (doc.proposals.length || !doc.conclusion || doc.pendingStage || date(doc.createdAt)<now-7*day) continue;
       const facts = doc.evidence.filter(e=>["correction","change","result","decision","appointment"].includes(e.type));
       if (!facts.length) continue;
@@ -112,21 +113,24 @@ export function briefProjection(journal:Journal,documents:CoreDocument[],at:stri
       changes.push({id,matter:doc.id,revision,title,detail:compact(doc.conclusion),domain,risk,unread:unread(id)});
       continue;
     }
-    const id = itemId(doc,proposals);
-    const marker = state.index[id];
-    const item:BriefItem = {id,matter:doc.id,revision,title,domain,priority:lead.priority,risk,
-      proposal:lead.id,due:lead.due,detail:compact(lead.title || lead.why),unread:unread(id)};
-    if (waiting(marker,now)) {
-      later.push({...item,until:marker?.until ? iso(marker.until) : undefined});
-      proposals.forEach(p=>withheld.add(p.id));
-      continue;
+    for (const group of dutyGroups(proposals)) {
+      const [lead] = group;
+      const id = itemId(doc,group);
+      const marker = state.index[id];
+      const item:BriefItem = {id,matter:doc.id,revision,title,domain,priority:lead.priority,risk,
+        proposal:lead.id,due:lead.due,detail:compact(dutyTitle(doc,group) || lead.why),unread:unread(id)};
+      if (waiting(marker,now)) {
+        later.push({...item,until:marker?.until ? iso(marker.until) : undefined});
+        group.forEach(p=>withheld.add(p.id));
+        continue;
+      }
+      // Share the duty's attention marker across its previews. The actual IDs
+      // remain on actionable items and hold lists, never on a conflict marker.
+      active.push({...doc,proposals:group.map(p=>({...p,id}))});
+      items.push(item);
+      if (item.priority!=="normal" && item.unread && !marker?.alert && !doc.pendingStage && doc.author==="model" &&
+          date(doc.createdAt)>now-7*day) alerts.push(id);
     }
-    // Conflict IDs are also notice markers. Keep the actual proposal IDs on
-    // actionable items and withhold lists, never consume a notice as an action.
-    active.push({...doc,proposals:proposals.map(p=>({...p,id:itemId(doc,[p])}))});
-    items.push(item);
-    if (item.priority!=="normal" && item.unread && !marker?.alert && !doc.pendingStage && doc.author==="model" &&
-        date(doc.createdAt)>now-7*day) alerts.push(id);
   }
   // Do not drop a review as soon as the panel marks it read. Its read ID stays
   // stable while open. It leaves on expiry or when the underlying proof changes.

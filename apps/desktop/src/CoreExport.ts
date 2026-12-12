@@ -2,6 +2,7 @@ import { dialog, type BrowserWindow } from "electron";
 import { z } from "zod";
 import { disclosure } from "../../../packages/context-loom/src/core/Disclosure.js";
 import type { CoreDocument, CoreProposal, CoreState } from "../../../packages/shared/src/LoomCoreTypes.js";
+import { accessibleLibrary, hasCredential, librarySensitive } from "../../../packages/shared/src/LibraryAccess.js";
 import { exportableDocuments, exportableProposal, exportMarkdown, proposalMarkdown, type ExportItem, type ExportRequest, type ExportResult,
   type ExportSelection } from "../../../packages/shared/src/LoomExport.js";
 import { exportFolder, writeMarkdown } from "./CoreExportFiles.js";
@@ -40,15 +41,6 @@ interface Copy {
 const failure = (item: ExportSelection, issue: "changed" | "unavailable" | "credentials"): ExportItem =>
   ({ ...item, status: "failed", issue });
 
-// An inference of business sensitivity only asks for confirmation. Never copy credential
-// fields, model settings, memory fragments or revision metadata into a user's Markdown.
-function hasCredential(content: string) {
-  return /-----BEGIN (?:[A-Z\d ]+ )?PRIVATE KEY-----/i.test(content) ||
-    /\b(?:bearer\s+[\w./+=~-]{8,}|sk-[a-z0-9_-]{16,})/i.test(content) ||
-    /(?:(?:\b|_)(?:(?:api|private)[_ -]?key|password|(?:access|refresh|api)[_ -]?token|client[_ -]?secret|authorization|cookie)|密码|密钥|访问令牌|授权码)["']?\s*[:：=]\s*["']?[^\s"'<>{}]{4,}/i.test(content) ||
-    /[a-z]+:\/\/[^\s/:@]+:[^/\s@]+@/i.test(content);
-}
-
 // Resolve only this preview's citations in the authorized view. A partial or paused source cannot
 // be silently substituted, even if another proposal is available on the same matter.
 function previewBasis(state: CoreState, doc: CoreDocument, p: CoreProposal) {
@@ -69,14 +61,20 @@ function previewBasis(state: CoreState, doc: CoreDocument, p: CoreProposal) {
 
 function view(state: CoreState) {
   const docs = exportableDocuments(state.documents);
+  const library = new Map(accessibleLibrary(state, "export").map(d => [d.id,d]));
   const { enabled, revision, selection } = state.options;
   return {
     revision,
     select(item: ExportSelection): Copy | ExportItem {
-      const doc = docs.get(item.id);
+      const saved = library.get(item.id);
+      const doc = /^(doc|track):/.test(item.id) ? saved : docs.get(item.id);
       if (!enabled || !doc || doc.revision !== item.revision) return failure(item, "changed");
+      if (saved && item.proposal) return failure(item, "changed");
       const proposal = item.proposal ? exportableProposal(doc, item.proposal) : undefined;
-      const basis = proposal ? previewBasis(state, doc, proposal) : undefined;
+      const basis = proposal ? previewBasis(state, doc, proposal) : saved ? JSON.stringify([
+        saved.status, saved.paragraphs.map(p => [p.id,p.revision,p.digest,p.refs]),
+        saved.evidence.map(e => [e.id,e.source,e.origin,e.version,e.start,e.end]),
+      ]) : undefined;
       if (item.proposal && !basis) return failure(item, "changed");
       const title = proposal ? proposal.title : doc.title;
       const markdown = proposal ? proposalMarkdown(proposal) : exportMarkdown(doc);
@@ -84,7 +82,7 @@ function view(state: CoreState) {
       const material = proposal ? title + "\n" + markdown : markdown;
       if (!title.trim() || material.includes("\0") || /[\uD800-\uDFFF]/u.test(material)) return failure(item, "unavailable");
       if (hasCredential(material)) return failure(item, "credentials");
-      const caution = !!proposal && (!!proposal.risk || /\S@\S/.test(material));
+      const caution = saved ? librarySensitive(saved) : !!proposal && (!!proposal.risk || /\S@\S/.test(material));
       return { selection: item, title, markdown, basis,
         sensitive: caution || !!doc.risk || doc.domain === "personal" || !!disclosure(material, selection.rules) };
     },
@@ -141,7 +139,8 @@ export async function exportDocuments(rt: Runtime, input: ExportRequest, read: (
     const snapshot = await read().then(view).catch(() => {
       throw new Error("无法核对文档和当前授权，请刷新后重试");
     });
-    const batch = selected.map(s => preview && epoch(rt) !== started ? failure(s, "changed") : snapshot.select(s));
+    const fenced = (s: ExportSelection) => preview || s.id.startsWith("doc:");
+    const batch = selected.map(s => fenced(s) && epoch(rt) !== started ? failure(s, "changed") : snapshot.select(s));
     const ready = batch.filter((d): d is Copy => "selection" in d);
     if (!active() || !await confirm(owner, ready) || !active()) return canceled();
     const items: ExportItem[] = [];
@@ -152,7 +151,7 @@ export async function exportDocuments(rt: Runtime, input: ExportRequest, read: (
       // The frozen bytes always come from the first snapshot. A changed entry never silently
       // substitutes a newer revision or gains a new grant while the picker is open.
       try {
-        const checked = preview ? started : epoch(rt);
+        const checked = fenced(selection) ? started : epoch(rt);
         let valid = true;
         const allowed = () => valid && active() && checked === epoch(rt);
         const matches = async () => {
@@ -168,7 +167,7 @@ export async function exportDocuments(rt: Runtime, input: ExportRequest, read: (
         }
         // A worker round trip is required after reserving the empty file. Recheck the saved
         // manuscript before publishing bytes, even if an edit notification has not arrived yet.
-        const register: RecordExport = preview ? async digest => {
+        const register: RecordExport = fenced(selection) ? async digest => {
           await record(digest);
           valid = await matches();
         } : record;

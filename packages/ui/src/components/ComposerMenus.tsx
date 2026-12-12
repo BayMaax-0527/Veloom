@@ -126,6 +126,8 @@ export function ComposerContextBar({
           id: opt.id,
           kind: opt.kind,
           name: opt.name,
+          library: opt.library,
+          sourceLabel: opt.sourceLabel,
           path: opt.path,
           relativePath: opt.relativePath,
         },
@@ -383,7 +385,7 @@ export function ComposerAutocompletePopover({
   const mentionSections = useMemo(() => {
     if (mode !== "at") return [];
     const order: Array<{ kind: MentionOption["kind"]; label: string }> = [
-      { kind: "loom_note", label: "脉络事项" },
+      { kind: "loom_note", label: "脉络资料" },
       { kind: "rule", label: "规则" },
       { kind: "plugin", label: "插件与 MCP" },
       { kind: "conversation", label: "历史对话" },

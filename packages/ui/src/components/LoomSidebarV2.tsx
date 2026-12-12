@@ -49,7 +49,7 @@ export function LoomSidebarV2({
   onOpenStarMap,
   onSelectRoleFilter,
 }: LoomSidebarV2Props) {
-  const docs = snapshot?.docs ?? [];
+  const docs = snapshot?.libraryCards ?? [];
 
   const counts = useMemo(() => {
     const map: Record<LoomDocCategoryFilter, number> = {

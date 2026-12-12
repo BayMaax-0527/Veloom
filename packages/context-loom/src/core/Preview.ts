@@ -1,4 +1,6 @@
-import { checkDocument, concisePlan, documentRules, planRules, preparation, writingFacts, writingForm, writingReady } from "./Writing.js";
+import { checkDocument, checkPlanQuantities, planQuantities, concisePlan, documentRules, planRules, preparation, writingFacts, writingForm, writingReady } from "./Writing.js";
+import { acceptsArtifact, artifactTitle, checkMessage, isMessage, messageRules } from "./Artifacts.js";
+import { allowedCommitmentResult, taskIdentity } from "./DutyIdentity.js";
 import { headingDepth, requestedHeading } from "./HeadingChange.js";
 import { z } from "zod";
 import { disclosure } from "./Disclosure.js";
@@ -19,25 +21,36 @@ const weights = { critical: 0, high: 1, normal: 2, low: 3 };
 export function prioritize(ctx: Context, analysis: Analysis, judgment: Judgment, busy = false): Intent[] {
   const taken = new Set<string>();
   const intents: Intent[] = [];
-  const ordered = judgment.candidates.filter(c => c.priority !== "low").sort((a,b) =>
+  const ordered = judgment.candidates.filter(c => c.priority !== "low" &&
+    allowedCommitmentResult(fact(ctx.matter,c.request),c.kind,c.target,c.artifact)).sort((a,b) =>
     weights[a.priority] - weights[b.priority] || a.request - b.request);
   const { matter: m } = ctx;
+  const deferred = new Set(ordered.filter(c=>busy && c.priority==="normal" && !c.due && c.kind==="plan")
+    .map(c=>c.request));
+  const decisions = new Set(ordered.filter(a=>a.kind==="decision").map(a=>taskIdentity(ctx,fact(m,a.request))));
   for (const candidate of ordered) {
     const request = fact(m, candidate.request);
-    const c = preparation(candidate,request);
+    if (!acceptsArtifact(ctx,analysis,candidate)) continue;
+    const a=candidate.artifact;
+    // Other audience facts and broad summaries are not inputs to an individual
+    // message. Trim over-citation before generating either the preview or seal.
+    const c = preparation(a && isMessage(a) ? {...candidate,refs:[candidate.request,a.fact]} : candidate,request);
     const { kind } = c;
-    if (c.priority === "low" || (busy && c.priority === "normal" && !c.due && kind === "plan")) continue;
-    if (kind==="document" && (!writingForm(request) || !writingReady(analysis,cited(m,c.refs),ctx.at))) continue;
+    if (c.priority === "low" || (deferred.has(c.request) && c.priority==="normal" && !c.due && (kind==="plan" || isMessage(a)))) continue;
+    if (kind==="document" && !isMessage(a) &&
+        (!writingForm(request,a?.purpose) || !writingReady(analysis,cited(m,c.refs),ctx.at))) continue;
     const target = (kind==="patch" || kind==="draft") && c.target ? fact(m,c.target) : undefined;
     const requestId = obligation(request);
-    if (kind === "draft" && ordered.some(a => a.kind === "decision" && obligation(fact(m, a.request)) === requestId)) continue;
+    const taskId = taskIdentity(ctx,request);
+    if (kind!=="decision" && decisions.has(taskId)) continue;
     if (kind === "draft" && lacksBasis(ctx, request, cited(m, c.refs))) continue;
     if (kind === "draft" && !resolvedByAuthority(ctx, request) &&
         (/[?？]|是否/.test(requested(request)) || (analysis.unknowns.length && m.facts.some(f =>
           f.claim.kind === "open" && f.original.id === request.original.id)))) continue;
-    const id = key(m.id, kind, requestId, target?.original.origin);
-    if (taken.has(requestId)) continue;
-    taken.add(requestId);
+    const slot = a ? key(taskId,a.purpose,a.focus) : taskId;
+    if (taken.has(slot)) continue;
+    taken.add(slot);
+    const id = a ? key(m.id,kind,requestId,"artifact",a.purpose,a.focus) : key(m.id,kind,requestId,target?.original.origin);
     const refs = unique([...c.refs, ...(c.target ? [c.target] : [])]).map(i => fact(m,i).view.id);
     if (kind === "draft" && !decisionsFor(ctx,request).length) {
       const ruling = authorityFor(ctx,request);
@@ -48,8 +61,11 @@ export function prioritize(ctx: Context, analysis: Analysis, judgment: Judgment,
     const material = [m.topic, c.title, c.why, ...c.options.flatMap(o => [o.text, o.impact]),
       ...m.facts.filter(f => refs.includes(f.view.id)).flatMap(f => [f.claim.quote, f.original.title])].join("\n");
     const risk = c.risk.trim() || disclosure(material, ctx.me.rules, kind !== "patch");
+    const documentRefs = ctx.documentRefs?.filter(d=>!d.refs.length || d.refs.some(r=>refs.includes(r)));
     const proposal: CoreProposal = {
-      id, kind, request: requestId, title: c.title, why: c.why, due: c.due, priority: c.priority, refs,
+      id, taskId, ...(documentRefs?.length ? {documentRefs} : {}),
+      ...(a ? {artifact:{purpose:a.purpose,focus:a.focus,proof:fact(m,a.fact).view.id}} : {}),
+      kind, request: requestId, title: artifactTitle(c), why: c.why, due: c.due, priority: c.priority, refs,
       options: c.options, target: label, targetRef: target?.view.id, risk, body: "", edited: false, state: "pending",
     };
     intents.push({ candidate: c, proposal, target });
@@ -72,12 +88,22 @@ export function draftRequest(ctx: Context, analysis: Analysis, intent: Intent) {
   const chosen = decisions.at(-1) ?? approved;
   const target = intent.target?.original;
   const operation = requested(request);
+  const artifact = intent.candidate.artifact;
+  if (artifact && isMessage(artifact)) {
+    check(p.kind==="document" && !p.target && !p.targetRef && acceptsArtifact(ctx,analysis,intent.candidate),
+      "分项草稿缺少当前依据");
+    return prompt("S4",[
+      'S4 仅生成目前可供本人审阅的文字。格式 {"body":"","before":"","after":"","risk":""}。不得执行任何动作。',
+      messageRules,"可能泄密的位置和原因只写在 risk。没有风险填空串。",
+    ].join("\n"),{kind:p.kind,form:artifact.purpose,focus:artifact.focus,subject:ctx.matter.topic,
+      evidence:requested(fact(ctx.matter,artifact.fact))});
+  }
   // Resolve a heading against the complete file locally. The model only needs
   // the matching line. For other formatting the cited passage is the boundary.
   const excerpt = p.kind !== "patch" || !target ? undefined : headingDepth(operation) ?
     requestedHeading(target.text,operation,target.title)?.line : intent.target?.claim.quote;
   const inputs = p.kind === "document" ? {
-    kind:p.kind, form:writingForm(request), subject:ctx.matter.topic, period:ctx.matter.period,
+    kind:p.kind, form:writingForm(request,artifact?.purpose), subject:ctx.matter.topic, period:ctx.matter.period,
     materials:unique(writingFacts(analysis,selected,ctx.at).map(f=>requested(f))),
   } : p.kind === "patch" ? {
     kind:p.kind, task:operation, original:excerpt ?? "",
@@ -87,8 +113,9 @@ export function draftRequest(ctx: Context, analysis: Analysis, intent: Intent) {
   } : {
     kind: p.kind, task: p.title, purpose: p.why, subject: ctx.matter.topic, period: ctx.matter.period,
     materials: unique(selected.map(f => f.claim.quote)), decisions,
-    conclusion: analysis.summary, unresolved: analysis.unknowns,
+    ...(artifact ? {focus:artifact.focus} : {conclusion: analysis.summary, unresolved: analysis.unknowns}),
   };
+  const quantities=p.kind==="plan" ? planQuantities(selected,decisions) : [];
   const rules = [
     'S4 仅生成目前可供本人审核的文字。格式 {"body":"","before":"","after":"","risk":""}。不得执行任何动作。',
     p.kind==="document" ? "只依据所给材料成文。敏感信息的位置和披露提醒只写在 risk，不能出现在正文中。" :
@@ -99,6 +126,11 @@ export function draftRequest(ctx: Context, analysis: Analysis, intent: Intent) {
     "若有 decisions，它是本人已确认的回复口径。若有 approved，只转述其中已核准的口径，不代替审批者发言，不反推其他明细。优先逐字沿用其中关键短句，仅调整语气。requiredAmounts 中每个数字及单位都必须出现在 body，包括不计入或单列的分项数量。不得省略分项，也不能把数字移到 risk。",
     "patch 只做明确的格式调整。before 必须为原文件中唯一且连续的最小原文，after 为对应替换，不改变任何事实、数字或措辞。调整标题级别时只给已有标题的完整一行，只改开头井号的数量。body 填空串。"]),
     ...(p.kind==="plan" ? [planRules] : p.kind==="document" ? [documentRules] : []),
+    ...(quantities.length ? [
+      "只列拟采取的步骤，勿写成已完成或已提交。材料中的数字可以省略，引用时必须保留对应对象和原单位。不得给步骤编号、推算差额、换算单位或另行统计缺口。需协调的对象请直接列名称。",
+      "可引用的数量和单位为"+quantities.join("、")+"。"
+    ] : []),
+    ...(p.kind==="plan" && artifact ? ["只为 focus 指定的工作做方案，目标行原样写明 focus。"] : []),
   ].join("\n");
   return prompt("S4", rules, inputs);
 }
@@ -170,6 +202,9 @@ export function validateDraft(ctx: Context, intent: Intent, raw: unknown, analys
   let body = result.body;
   const basis = cited(ctx.matter, c.refs);
   const request = fact(ctx.matter, c.request);
+  if (c.artifact) check(analysis && acceptsArtifact(ctx,analysis,c) && !p.target && !p.targetRef &&
+    p.kind===c.kind && p.id===key(ctx.matter.id,c.kind,obligation(request),"artifact",c.artifact.purpose,c.artifact.focus),
+    "分项草稿依据、对象或用途发生变化");
   const decisions = decisionsFor(ctx, request);
   const ruling = !decisions.length && p.kind === "draft" ? authorityFor(ctx,request) : undefined;
   if (ruling) {
@@ -193,12 +228,19 @@ export function validateDraft(ctx: Context, intent: Intent, raw: unknown, analys
     body = "− " + before + "\n+ " + after;
   } else {
     check(body && !result.before && !result.after, "缺少可审阅正文");
-    if (p.kind==="plan") body=concisePlan(body);
-    if (p.kind==="document") {
+    if (p.kind==="plan") {
+      body=concisePlan(body);
+      checkPlanQuantities(body,planQuantities(basis,decisions));
+      if (c.artifact) check(body.split("\n")[0].includes(c.artifact.focus),"方案目标与所指工作不一致");
+    }
+    if (p.kind==="document" && c.artifact && isMessage(c.artifact)) {
+      checkMessage(ctx,body,c.artifact);
+      grounded(body,[ctx.matter.topic,c.artifact.focus]);
+    } else if (p.kind==="document") {
       check(analysis && !p.target && !p.targetRef && c.cost==="low" && writingReady(analysis,basis,ctx.at),
         "文稿的写作范围或本期材料未核实");
       const facts=writingFacts(analysis,basis,ctx.at);
-      checkDocument(body,request,facts);
+      checkDocument(body,request,facts,c.artifact?.purpose);
       const excerpts=unique(facts.map(f=>requested(f)));
       grounded(body,[ctx.matter.topic,ctx.matter.period,...excerpts]);
       checkDistribution(excerpts.join("\n"),body);

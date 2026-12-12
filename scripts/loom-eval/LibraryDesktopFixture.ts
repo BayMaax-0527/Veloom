@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { memoryInputs } from "../fixtures/MemoryCases.js";
+
+export const model = "local-library-replay";
+export const samples = [...memoryInputs("budget").files, memoryInputs("meaning").files[2]];
+export const newTitle = "境内差旅住宿标准";
+export const newParagraph = "请保留电子行程单以便核对。";
+export const query = "电子行程单";
+const assignment = "汇总年度预算并完成差异分析";
+const budget = "年度预算";
+const travel = "差旅报销";
+
+// Deterministic responses for the six synthetic originals above. The host still
+// performs all reading, grounding, cross-source checks, linking and persistence.
+function extract({ block, content, source, depth }: { block:number; content:string; source:string; depth:string }) {
+  assert.equal(source, "workspace");
+  assert.equal(depth, "full");
+  const index = samples.findIndex(sample => sample.text === content.trim());
+  assert.ok(index >= 0, "非预期材料");
+  const topic = index === 5 ? travel : budget;
+  const claim = (kind: string, attribute: string, value: string, subject = "") =>
+    ({ topic, period:"2026年四季度", group:"运营组", kind, subject, attribute, value, quote:content.trim(), effective:"" });
+  const claims = [
+    [claim("request", "工作分工", assignment, "陈澈")],
+    [claim("fact", "纳入范围", "12个部门"), claim("fact", "已核验预算数据", "9份")],
+    [claim("fact", "年度预算", "尚未提交", "市场部")],
+    [claim("fact", "年度预算", "未提交", "销售部")],
+    [claim("open", "统计口径", "需澄清", "财务部")],
+    [claim("fact", "境内住宿报销上限", "每晚450元")],
+  ][index];
+  return { block, status:"facts", reason:"", claims };
+}
+
+interface Material {
+  topic: string;
+  facts: Array<{ n:number; subject:string; kind:string }>;
+  myRequests: number[];
+}
+
+function review(stage: string, input: Material) {
+  const { topic, facts } = input;
+  assert.ok(topic === travel || topic === budget);
+  const refs = facts.map(f => f.n);
+  if (stage === "S2") {
+    const summary = topic === budget ?
+      "年度预算覆盖12个部门，9份数据通过核验。市场部、销售部未提交，财务部的统计口径尚待澄清。" :
+      "差旅报销中境内住宿每晚上限为450元。";
+    const links = facts.slice(1).map(f => ({ left:refs[0], right:f.n, relation:"detail", why:"补充预算汇总的依据。" }));
+    return { refs, summary, links, calculations:[], unknowns:[] };
+  }
+  if (topic === travel) {
+    assert.deepEqual(input.myRequests, []);
+    return { refs, conclusion:"这是差旅报销标准。", reasons:["没有本人分工。"], actions:[] };
+  }
+  const [request] = input.myRequests;
+  assert.ok(request && facts[request-1]?.kind === "request");
+  const plan = { kind:"plan", title:assignment, why:"陈澈负责预算汇总和差异分析。", request, refs, target:0,
+    priority:"high", cost:"high", risk:"", due:"", options:[] };
+  const drafts = ["市场部","销售部","财务部"].map(focus => {
+    const fact = facts.find(f => f.subject === focus)?.n;
+    assert.ok(fact);
+    const purpose = focus === "财务部" ? "澄清" : "催交";
+    return { ...plan, kind:"document", title:purpose+" · "+focus, cost:"low", refs:[request,fact],
+      artifact:{ purpose, focus, fact } };
+  });
+  return { refs, conclusion:"年度预算需要汇总和分析。", reasons:[], actions:[plan,...drafts] };
+}
+
+function reply(system: string, raw: string) {
+  const input = JSON.parse(raw);
+  const stage = system.match(/\bS[1-4]\b/)?.[0];
+  assert.ok(stage, "不允许其他模型请求");
+  if (stage === "S1") return { stage, data:{ results:input.blocks.map(extract) } };
+  if (stage === "S2" || stage === "S3") return { stage, data:review(stage,input) };
+  assert.equal(input.subject, budget);
+  const { kind, focus, form } = input;
+  assert.ok(kind === "plan" || kind === "document" && ["市场部","销售部","财务部"].includes(focus));
+  const body = kind === "plan" ?
+    "目标　汇总年度预算并完成差异分析。\n路径　汇总已收材料并分析差异。\n需决定　财务部编制口径。\n风险　未交数据影响比较。" :
+    focus+"，请"+(form === "催交" ? "提交年度预算。" : "澄清年度预算的统计口径。");
+  return { stage, data:{ body, before:"", after:"", risk:"" } };
+}
+
+export interface LocalReplay { baseUrl:string; token:string }
+
+/** Random loopback endpoint, no upstream, tools, e-mail profile, chat or streaming. */
+export async function withReplay(seed: (config: LocalReplay) => Promise<void>, verify: () => Promise<void>) {
+  const token = randomUUID();
+  const calls: string[] = [];
+  let enabled = true, refused = 0;
+  const server = createServer(async (req, res) => {
+    try {
+      assert.ok(enabled && req.method === "POST" && req.url === "/v1/chat/completions" &&
+        req.headers.authorization === "Bearer "+token);
+      let raw = "";
+      for await (const chunk of req) {
+        raw += chunk;
+        assert.ok(raw.length <= 100000);
+      }
+      const body = JSON.parse(raw);
+      assert.ok(body.stream === false && body.model === model && !body.tools && body.messages.length === 2 &&
+        body.messages[0].role === "system" && body.messages[1].role === "user");
+      const { stage, data } = reply(body.messages[0].content,body.messages[1].content);
+      calls.push(stage);
+      res.writeHead(200, { "Content-Type":"application/json" }).end(JSON.stringify({ model,
+        choices:[{message:{role:"assistant",content:JSON.stringify(data)},finish_reason:"stop"}],
+        usage:{prompt_tokens:1,completion_tokens:1,total_tokens:2} }));
+    } catch {
+      refused++;
+      res.writeHead(400).end();
+    }
+  });
+  try {
+    await new Promise<void>((resolve,reject) => { server.once("error",reject); server.listen(0,"127.0.0.1",resolve); });
+    await seed({ token, baseUrl:"http://127.0.0.1:"+(server.address() as AddressInfo).port+"/v1" });
+    enabled = false;
+    assert.deepEqual([...new Set(calls)].sort(), ["S1","S2","S3","S4"]);
+    await verify();
+    assert.equal(refused, 0, "出现非预期回放请求");
+    return calls;
+  } finally {
+    server.closeAllConnections();
+    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+}

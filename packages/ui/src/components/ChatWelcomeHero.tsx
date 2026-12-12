@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FileEntry } from "../../../shared/src/Types.js";
 import {
   buildFallbackWelcomeGreetings,
@@ -9,8 +9,12 @@ import type { AppState } from "../app/UseAppState.js";
 import { CoreBriefStrip } from "./CoreBriefPanel.js";
 import { AuthAlertPill } from "./AuthAlertPill.js";
 import { ChatWelcomeLaunchpad } from "./ChatWelcomeLaunchpad.js";
+import { pushFloatingToast } from "./FloatingToast.js";
 import {
   buildWelcomeLaunchpadCards,
+  hasWelcomeLibrary,
+  verifiedWelcomeReference,
+  welcomeDocuments,
   welcomeReference,
   type WelcomeCardRow,
   type WelcomeLaunchpadCard,
@@ -103,13 +107,15 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
   }, [projectKey, activeSessionId]);
 
   const effectiveCache = null;
+  const docs = useMemo(() => welcomeDocuments(loom.loom2Snapshot), [loom.loom2Snapshot]);
+  const library = hasWelcomeLibrary(loom.loom2Snapshot);
 
   const snapshot = useMemo(
     () =>
       buildWelcomeContextSnapshot({
         selfAnchor: loom.loom2Snapshot?.selfAnchor ?? null,
         actions: loom.loom2Actions,
-        docs: loom.loom2Snapshot?.docs ?? [],
+        docs,
         activities: loom.loom2Snapshot?.activities ?? [],
         projectName: activeProject?.name ?? null,
         recentRuns: auxData.runs,
@@ -117,7 +123,7 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
       }),
     [
       loom.loom2Snapshot?.selfAnchor,
-      loom.loom2Snapshot?.docs,
+      docs,
       loom.loom2Snapshot?.activities,
       loom.loom2Actions,
       activeProject?.name,
@@ -151,22 +157,32 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
     () =>
       buildWelcomeLaunchpadCards({
         actions: loom.loom2Actions,
-        docs: loom.loom2Snapshot?.docs ?? [],
+        docs,
         recentRuns: auxData.runs,
         recentFiles: auxData.files,
         now: new Date(clockMs),
       }),
-    [loom.loom2Actions, loom.loom2Snapshot?.docs, auxData.runs, auxData.files, clockMs]
+    [loom.loom2Actions, docs, auxData.runs, auxData.files, clockMs]
   );
+
+  const openLoom = useCallback(async (id: string | null) => {
+    if (!(await nav.setNavTab("loom"))) return;
+    if (library) {
+      loom.setLoomDocRoleFilter("all");
+      loom.setLoomDocSearchQuery("");
+    }
+    loom.setLoomSubView(library || id ? "docs" : "graph");
+    loom.setLoomDocReturnTarget(library ? "list" : "graph");
+    loom.setLoomSelectedDocId(id);
+    loom.setLoomHighlightedAnchorId(null);
+  }, [nav, loom, library]);
 
   const handleOpenHeader = useCallback(
     (target: WelcomeLaunchpadCard["headerTarget"]) => {
       if (target === "todo") {
         void nav.setNavTab("todo");
       } else if (target === "loom") {
-        loom.setLoomSubView("graph");
-        loom.setLoomSelectedDocId(null);
-        void nav.setNavTab("loom");
+        void openLoom(null);
       } else if (target === "schedules") {
         setScheduleView("history");
         setSelectedScheduleTaskId(null);
@@ -176,7 +192,7 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
         void nav.setNavTab("space");
       }
     },
-    [nav, loom, setScheduleView, setSelectedScheduleTaskId, setSelectedScheduleRunId]
+    [nav, openLoom, setScheduleView, setSelectedScheduleTaskId, setSelectedScheduleRunId]
   );
 
   const handleOpenRow = useCallback(
@@ -187,11 +203,7 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
           if (ok) loom.focusTodoAction(target.actionId);
         });
       } else if (target.kind === "loom_doc") {
-        loom.setLoomSubView("docs");
-        loom.setLoomDocReturnTarget("graph");
-        loom.setLoomSelectedDocId(target.docId);
-        loom.setLoomHighlightedAnchorId(null);
-        void nav.setNavTab("loom");
+        void openLoom(target.docId);
       } else if (target.kind === "schedule_run") {
         setScheduleView("history");
         setSelectedScheduleTaskId(null);
@@ -201,14 +213,40 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
         void nav.openSpaceFile(target.relativePath);
       }
     },
-    [nav, loom, setScheduleView, setSelectedScheduleTaskId, setSelectedScheduleRunId]
+    [nav, loom, openLoom, setScheduleView, setSelectedScheduleTaskId, setSelectedScheduleRunId]
   );
 
+  // A pending read belongs to this visit, even if the user leaves and comes back to the same draft.
+  const visit = useRef(0);
+  useLayoutEffect(() => () => { visit.current++; }, [activeProjectId, activeSessionId, loom.loom2Snapshot?.options.revision]);
   const handleInsertPrompt = useCallback(
-    (prompt: string, row: WelcomeCardRow) => {
-      insertChatPrompt(prompt, welcomeReference(row));
+    async (prompt: string, row: WelcomeCardRow) => {
+      const target = row.target;
+      if (target.kind !== "loom_doc") return insertChatPrompt(prompt);
+      const reference = welcomeReference(row);
+      const selected = docs.find(d => d.docId === target.docId);
+      if (!reference || !selected) return;
+      if (!library) return insertChatPrompt(prompt, reference);
+      if (!reference.library || !selected.citation || selected.citation.scope !== row.citation?.scope ||
+          selected.citation.revision !== reference.library.revision) return;
+
+      const ticket = visit.current;
+      let verified;
+      try {
+        verified = verifiedWelcomeReference(row, await window.veloom.loom2.core.overview());
+      } catch {
+        // A failed read is not permission to fall back to the cached title or to a plain text draft.
+      }
+      if (ticket !== visit.current || app.activeSessionRef.current !== activeSessionId ||
+          nav.displayedProjectId.current !== activeProjectId) return;
+      if (!verified) {
+        pushFloatingToast("未能确认文档版本或读取范围，本次未带入对话。请核对后重试。");
+        void loom.refreshLoom2State();
+        return;
+      }
+      insertChatPrompt(prompt, verified);
     },
-    [insertChatPrompt]
+    [activeProjectId, activeSessionId, app.activeSessionRef, docs, insertChatPrompt, library, loom, nav.displayedProjectId]
   );
 
   return (

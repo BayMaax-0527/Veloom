@@ -1,7 +1,13 @@
-import { randomUUID } from "node:crypto";
 import type { CoreDecision, CoreDocument, CoreEdit, CorePreviewEdit, CoreProposal, CoreRevision } from "../../../shared/src/LoomCoreTypes.js";
 import { authorityMap, check, decideSchema, editSchema, hash, iso, key, requireItem,
   type Grant, type Section, type StoredOriginal, type StoredRevision, unique } from "./Contracts.js";
+import { saveChoice, adoptedChoice } from "./LibraryChoices.js";
+import { editDocument } from "./LibraryEdits.js";
+import { currentReferences, pinDocumentLinks } from "./LibraryLinks.js";
+import { adopted, decisionsFromNotes } from "./LibraryUnderstanding.js";
+import { libraryCatalog } from "./LibraryCatalog.js";
+import { libraryHistory, projectDocument, readableHeads } from "./LibraryStorage.js";
+import { clearDuties, currentDuties, pendingDuties, publishDuties } from "./Duties.js";
 import { projectInsights } from "./Awareness.js";
 import { unresolvedDeliveryRevisions } from "./DeliveryTrail.js";
 import { markDisclosures } from "./Disclosure.js";
@@ -31,102 +37,7 @@ function addRevision(db: CoreDatabase, v: StoredRevision) {
   db.run("INSERT INTO revisions VALUES(?,?,?)", v.id, v.revision, JSON.stringify(v));
 }
 
-function changes(base: Section[], body: string) {
-  const values = body.split("\n\n");
-  const reserved = new Set<string>();
-  // Reserve direct matches before assigning moved or repeated paragraphs to remaining anchors.
-  const result = values.map((text,i) => {
-    if (base[i]?.text !== text) return;
-    reserved.add(base[i].id);
-    return base[i];
-  });
-  const moves = new Map<string, Section[]>();
-  for (const part of base.toReversed()) if (!reserved.has(part.id)) {
-    if (!moves.has(part.text)) moves.set(part.text, []);
-    moves.get(part.text)!.push(part);
-  }
-  for (let i = 0; i < result.length; i++) if (!result[i]) {
-    const moved = moves.get(values[i])?.pop();
-    if (moved) {
-      reserved.add(moved.id);
-      result[i] = moved;
-    }
-  }
-  const modified = base.filter(old => !reserved.has(old.id));
-  const sections = result.map((part, i) => {
-    if (part) return part;
-    const old = base[i] && !reserved.has(base[i].id) ? base[i] : null;
-    if (old) reserved.add(old.id);
-    return { id: old?.id ?? randomUUID(), text: values[i], refs: old?.refs ?? [], human: true };
-  });
-  return { sections, modified };
-}
-
-const paragraphConflict = "同一段已有新版本，请对比差异后再保存。输入已保留";
-const orderConflict = "段落顺序或插入位置冲突，请对比差异后再保存。输入已保留";
-const sameOrder = (a: string[], b: string[]) => a.length === b.length && a.every((id,i) => id === b[i]);
-
-function combine(base: Section[], current: Section[], incoming: Section[]) {
-  const anchors = new Set(base.map(s => s.id));
-  const saved = new Map(current.map(s => [s.id, s]));
-  const submitted = new Map(incoming.map(s => [s.id, s]));
-  const kept = new Map<string, Section>();
-  for (const original of base) {
-    const head = saved.get(original.id);
-    const next = submitted.get(original.id);
-    if (!head || !next) {
-      // A deletion wins only when the other writer did not edit the deleted paragraph.
-      check((!head || head.text === original.text) && (!next || next.text === original.text), paragraphConflict);
-      continue;
-    }
-    if (next.text === original.text || next.text === head.text) kept.set(head.id, head);
-    else {
-      check(head.text === original.text, paragraphConflict);
-      kept.set(next.id, next);
-    }
-  }
-  // Resolve moves separately from edits. Both sides may move the same anchors in the same order.
-  const sequence = (parts: Section[]) => parts.filter(s => kept.has(s.id)).map(s => s.id);
-  const before = [...kept.keys()];
-  const latest = sequence(current);
-  const desired = sequence(incoming);
-  const order = sameOrder(before, desired) ? latest : desired;
-  check(sameOrder(latest, before) || sameOrder(latest, order), orderConflict);
-  const positions = new Map(order.map((id,i) => [id,i]));
-  const slots = new Map<number, Section[]>();
-  for (const parts of [current, incoming]) {
-    let left = -1;
-    let additions: Section[] = [];
-    const closeGap = (right: number) => {
-      if (additions.length) {
-        // Keep each insertion between its original neighbors. Never move it to the tail on a stale save.
-        check(right === left + 1, orderConflict);
-        const prior = slots.get(right);
-        if (prior) check(prior.length === additions.length && prior.every((s,i) => s.text === additions[i].text), orderConflict);
-        else slots.set(right, additions);
-        additions = [];
-      }
-      left = right;
-    };
-    for (const part of parts) {
-      if (!anchors.has(part.id)) additions.push(part);
-      else if (kept.has(part.id)) closeGap(positions.get(part.id)!);
-    }
-    closeGap(order.length);
-  }
-  return order.flatMap((id,i) => [...(slots.get(i) ?? []), kept.get(id)!]).concat(slots.get(order.length) ?? []);
-}
-
-function merge(base: StoredRevision, head: StoredRevision, input: CoreEdit) {
-  const titleChanged = input.title !== base.title;
-  const title = titleChanged ? input.title : head.title;
-  check(!titleChanged || head.title === base.title || head.title === title, paragraphConflict);
-  if (input.body === base.body || input.body === head.body) return { title, sections: head.sections, modified: [] };
-  const { sections, modified } = changes(base.sections, input.body);
-  if (base.revision === head.revision) return { title, sections, modified };
-  return { title, sections: combine(base.sections, head.sections, sections), modified };
-}
-
+import { merge } from "./ParagraphEdits.js";
 import { offerAfterEdit, readingForEdit, recheckOffer } from "./MatterRecheck.js";
 import { recallMemory, guardMemory } from "./Memory.js";
 
@@ -157,10 +68,11 @@ export class Documents {
     const rows = this.db.sql.prepare("SELECT state,basis,data FROM matters WHERE state!='restricted' ORDER BY rowid DESC").all();
     const rules = this.db.auth.selection.rules;
     const now = this.journal.now();
-    return rows.map(r => {
+    const projected:CoreDocument[]=rows.map(r => {
       const doc: CoreDocument = JSON.parse(String(r.data));
       // A reader can open the app long after the last run, or while its clock is behind.
-      const status = r.state === "current" ? windowState(doc, now) : r.state as CoreDocument["status"];
+      const stale=doc.documentRefs?.length && !currentReferences(this.db,doc.documentRefs);
+      const status = r.state === "current" ? stale ? "pending" : windowState(doc, now) : r.state as CoreDocument["status"];
       if (status==="current" && r.basis && doc.status==="current") this.projectConflicts(doc);
       projectPreviews(this.journal, doc, status === "current" ? String(r.basis) : "");
       projectInsights(doc,now);
@@ -174,9 +86,17 @@ export class Documents {
       return { ...doc, status, conclusion: "", links: [], evidence: [], decisions: [],
         unknowns: [], reasons: [], proposals: doc.proposals.filter(p => p.edited).map(p => ({ ...p, state: "changed" as const })) };
     });
+    const pending=pendingDuties(this.db,now).filter(p=>currentReferences(this.db,p.documentRefs));
+    const staged=new Set(pending.map(p=>p.id));
+    return [...pending,...currentDuties(this.db,projected).filter(p=>!staged.has(p.id))];
   }
 
+  catalog(contexts=this.list()) { return libraryCatalog(this.journal,contexts); }
+  library() { return this.catalog().library; }
+  tracked() { return this.catalog().matters; }
+
   history(id: string) {
+    if (id.startsWith("doc:")) return libraryHistory(this.db,id);
     check(this.get(id), "无权读取该事项");
     const pending = unresolvedDeliveryRevisions(this.db,id,this.journal.now());
     return revisions(this.db,id).filter(readableRevision(this.db)).map(v => {
@@ -187,7 +107,8 @@ export class Documents {
   }
 
   inspect(id: string, ref: string) {
-    const doc = this.list().find(d => d.id === id);
+    const doc = id.startsWith("doc:") ? projectDocument(this.db,requireItem(readableHeads(this.db,id)[0],"文档已撤回或无权读取")) :
+      this.list().find(d => d.id === id);
     const citation = requireItem(doc?.evidence.find(e => e.id === ref), "该依据已经失效");
     const o = this.db.get<StoredOriginal>("SELECT data FROM originals WHERE active=1 AND id=?", citation.origin);
     check(o && this.db.auth.bindings.some(b => b.source === o.source) && o.domain === doc?.domain &&
@@ -223,9 +144,14 @@ export class Documents {
     const notes = unique([prior.at(-1), recovered?.history.at(-1)].flatMap(v =>
       v && readable(v) ? v.sections.filter(s => s.human && s.refs.every(ref => live.has(ref))).map(s => s.text) : []));
     const me = this.db.auth.selection;
-    const rulings = activeRulings(matter, versions, me.name);
+    const reading=adopted(this.db,matter,this.db.meta<number>("generation"));
+    const priorRulings=activeRulings(matter,versions,me.name).filter(r=>adoptedChoice(r.memory,reading.refs));
+    const manual=reading.human.filter(p=>!priorRulings.some(r=>r.memory?.anchor===p.id));
+    const explicit=decisionsFromNotes(this.db,matter,this.verifiedPrior(matter),manual,me.name);
+    const rulings = [...priorRulings.filter(r=>!explicit.some(x=>x.request===r.request)),...explicit];
     return { matter, me, memory: recallMemory(this.journal,matter,this.memoryTime ?? at), coverage: this.journal.coverage(), at,
-      notes, rulings, decisions: unique(rulings.map(r => r.text)) };
+      notes:unique([...notes,...manual.map(p=>p.text)]),documentRefs:reading.refs,readings:reading.readings,
+      rulings, decisions: unique(rulings.map(r => r.text)) };
   }
 
   current(id: string) {
@@ -262,6 +188,9 @@ export class Documents {
   }
 
   guard(ctx: Context, revision: number) {
+    const generation=this.db.meta<number>("generation");
+    check(currentReferences(this.db,ctx.documentRefs,generation) &&
+      hash(adopted(this.db,ctx.matter,generation).refs)===hash(ctx.documentRefs),"文档段落已编辑，先前判断失效");
     guardMemory(this.journal,ctx.matter,this.memoryTime ?? ctx.at,ctx.memory);
     const id = ctx.matter.id;
     check(Number(this.current(id)?.revision ?? 0) === revision, "用户已编辑，旧的计算结果已失效");
@@ -276,7 +205,9 @@ export class Documents {
   publish(grant: Grant, ctx: Context, revision: number, digest: string, summary: Analysis,
     judgment: Judgment, previews: CoreProposal[], incomplete: boolean) {
     const { matter: m } = ctx;
-    this.journal.publish(grant,m.id,!!this.readyToRestore(m),() => {
+    const reopening=ctx.documentRefs?.some(r=>this.db.sql.prepare(
+      "SELECT 1 FROM library_heads WHERE id=? AND held=?").get(r.id,grant.generation));
+    this.journal.publish(grant,m.id,!!reopening || !!this.readyToRestore(m),() => {
       this.journal.assert(grant, "S4");
       this.guard(ctx, revision);
       if (!incomplete) this.db.run("DELETE FROM work WHERE stage='retry' AND subject=?", m.id);
@@ -305,6 +236,7 @@ export class Documents {
       if (ctx.memory?.risk) for (const p of proposals) p.risk ||= ctx.memory.risk;
       const doc: CoreDocument = {
         ...(ctx.memory?.risk ? { risk: ctx.memory.risk } : {}),
+        documentRefs:ctx.documentRefs,
         id: m.id, title: [m.group, m.period, m.topic].filter(Boolean).join(" · "), body: "",
         topic: m.topic, group: m.group, period: m.period, domain: m.facts[0].original.domain,
         revision: revision + 1, status: "current", author: "model", createdAt: iso(this.journal.now()),
@@ -315,6 +247,9 @@ export class Documents {
         pendingStage: incomplete ? (judgment.conclusion ? "S4" : "S3") : undefined,
       };
       const recovered = recoverHistory(this.journal,doc,previous.filter(readable));
+      pinDocumentLinks(this.db,m.id,requireItem(ctx.documentRefs));
+      const choices=doc.proposals.filter(p=>p.kind==="decision" && p.state!=="changed");
+      if (choices.length) this.db.set("libraryChoices:"+m.id,{choices,owner:ctx.me.name});
       retainPreview(doc, digest, previews, this.db.auth.selection.rules);
       const restored = recovered.at(-1);
       const head = editable && editable.title !== doc.title ? editable : restored ?? editable;
@@ -357,6 +292,7 @@ export class Documents {
           hash({ ...doc, revision: 0, createdAt: "", note: "" }) === hash({ ...prior, revision: 0, createdAt: "", note: "" })) {
         this.db.run("UPDATE matters SET state='current',basis=? WHERE id=?", incomplete ? "" : digest, m.id);
         this.dependencies(m);
+        publishDuties(this.db,prior,digest);
         return prior;
       }
       const authorities = sources.map(s => requireItem(allowed.get(s), "来源未获授权"));
@@ -366,6 +302,7 @@ export class Documents {
       this.dependencies(m);
       for (const v of recovered) addRevision(this.db, v);
       addRevision(this.db, data);
+      publishDuties(this.db,doc,digest);
       return doc;
     });
   }
@@ -384,9 +321,11 @@ export class Documents {
 
   change(kind: "edit" | "decide" | "preview", raw: CoreEdit | CoreDecision | CorePreviewEdit) {
     const input = kind === "edit" ? editSchema.parse(raw) : kind === "decide" ? decideSchema.parse(raw) : previewChangeSchema.parse(raw);
+    if ("title" in input && input.id.startsWith("doc:")) return editDocument(this.journal,input);
     const digest = hash(kind, input);
     return this.db.tx(() => {
       const doc = requireItem(this.get(input.id), "事项已撤回或授权变更");
+      check(!this.db.sql.prepare("SELECT 1 FROM library_requests WHERE id=?").get(input.requestId),"请求编号已被其他内容使用");
       const existing = this.db.sql.prepare("SELECT * FROM requests WHERE id=?").get(input.requestId);
       if (existing) {
         check(existing.hash === digest, "请求编号已被其他内容使用");
@@ -427,7 +366,8 @@ export class Documents {
           if (v.body !== head.body) this.db.run("UPDATE matters SET basis='' WHERE id=?", doc.id);
         }
       } else {
-        check(head.revision === input.revision && state === "current" && windowState(doc,this.journal.now()) === "current",
+        check((!doc.documentRefs || currentReferences(this.db,doc.documentRefs)) &&
+          head.revision === input.revision && state === "current" && windowState(doc,this.journal.now()) === "current",
           "依据或版本已更新，请重新核对");
         const proposal = requireItem(doc.proposals.find(p => p.id === input.proposal));
         if ("reprepare" in input) {
@@ -442,7 +382,8 @@ export class Documents {
           v.author = "decision";
           v.note = "本人拍板";
           v.decision = { proposal: proposal.id, basis: proposal.refs, text: chosen.text,
-            request: proposal.request, owner: this.db.auth.selection.name };
+            request: proposal.request, owner: this.db.auth.selection.name,
+            memory:saveChoice(this.journal,doc,proposal,chosen.text,input.requestId) };
           doc.decisions.push(chosen.text);
           v.sections.push({ id: key(doc.id, "decision", input.requestId), human: false, text: "本人决定 · " + chosen.text, refs: proposal.refs });
           v.body = joinSections(v.sections);
@@ -466,6 +407,8 @@ export class Documents {
         addRevision(this.db, v);
         if (state==="pending") offerAfterEdit(this.journal,doc,readAt);
         this.db.run("UPDATE matters SET revision=?,state=?,data=? WHERE id=?", v.revision, state, JSON.stringify(doc), doc.id);
+        if (state==="pending") clearDuties(this.db,doc.id);
+        else publishDuties(this.db,doc,String(this.current(doc.id)?.basis ?? ""));
       }
       this.db.run("INSERT INTO requests VALUES(?,?,?,?)", input.requestId, digest, doc.id, v.revision);
       return plain(changed ? v : head);

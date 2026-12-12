@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./styles/Theme.css";
 import "./components/LoomCore.css";
 import "./components/CoreBriefPanel.css";
+import "./components/LibrarySuggestion.css";
 import { App } from "./App.js";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { GlobalOpticalTooltip } from "./components/GlobalOpticalTooltip.js";

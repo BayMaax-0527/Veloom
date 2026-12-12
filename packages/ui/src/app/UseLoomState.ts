@@ -10,6 +10,7 @@ import {
   type PluginManifest,
 } from "../../../shared/src/Types.js";
 import { progressText, toSnapshot } from "../components/CoreOverview.js";
+import { buildLoomCatalog } from "../components/LoomCatalog.js";
 import { formatIpcError } from "./ErrorMessages.js";
 import type { LoomDocCategoryFilter } from "../components/LoomSidebarV2.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
@@ -48,6 +49,7 @@ export function useLoomState(params: UseLoomStateParams) {
 
   // M7 Single-Space Loom & Foreground Todo Review Hub State
   const [loom2Snapshot, setLoom2Snapshot] = useState<LoomWorkspaceSnapshot | null>(null);
+  const loomCatalog = useMemo(() => loom2Snapshot ? buildLoomCatalog(loom2Snapshot) : undefined, [loom2Snapshot]);
   const [loom2Actions, setLoom2Actions] = useState<LoomActionItem[]>([]);
   const loom2ActionsRef = useRef(loom2Actions);
   loom2ActionsRef.current = loom2Actions;
@@ -284,6 +286,7 @@ export function useLoomState(params: UseLoomStateParams) {
     loomEnabled,
     activeLoomProfile,
     loom2Snapshot,
+    loomCatalog,
     loom2Actions,
     loom2Loading,
     loom2Error,

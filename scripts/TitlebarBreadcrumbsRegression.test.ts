@@ -155,3 +155,13 @@ test("AppTitlebar hides the right-pane toggle on non-chat tabs and Quick Capture
   const footerSection = sidebarSrc.slice(sidebarSrc.indexOf('className="vl-sidebar-footer"'));
   assert.match(footerSection, /aria-label="快捷收集"[\s\S]*<Inbox/);
 });
+
+test("Loom and task breadcrumbs do not copy a sensitive title into labels or tooltips",()=>{
+  const title="密钥：EXAMPLE_PRIVATE_FIXTURE";
+  const loom=buildTitlebarBreadcrumbs(makeBaseInput({navTab:"loom",loomSubView:"matters",loomSelectedDocId:"track:1",
+    loom2Snapshot:{docs:[],matters:[{id:"track:1",title} as never]}}));
+  const todo=buildTitlebarBreadcrumbs(makeBaseInput({navTab:"todo",todoSelectedTitle:"请联系 member@example.test"}));
+  assert.equal(loom.items.length,2);
+  assert.equal(todo.items.length,2);
+  assert.doesNotMatch(JSON.stringify([loom,todo]),/@example|EXAMPLE_PRIVATE_FIXTURE/);
+});

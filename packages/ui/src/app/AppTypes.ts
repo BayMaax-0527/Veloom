@@ -1,4 +1,6 @@
 import { isSensitiveMatter } from "../components/CoreOverview.js";
+import { libraryAttachment, matchesLibraryPin } from "../../../shared/src/LibraryAccess.js";
+import type { LibraryDocument } from "../../../shared/src/LoomCoreTypes.js";
 import type {
   AppPreferences,
   ConversationOrganization,
@@ -40,6 +42,9 @@ export interface PageVisit {
   loomFile: string;
   loomSubView: LoomSubView;
   loomSelectedDocId: string | null;
+  loomHighlightedAnchorId?: string | null;
+  loomFocusedCoreId?: string | null;
+  loomDocReturnTarget?: "list" | "graph";
   loomDocRoleFilter: LoomDocCategoryFilter;
   todoCategory: TodoSidebarCategory;
   selectedTodoActionId: string | null;
@@ -181,6 +186,13 @@ export function syncMatterReferences(list: PromptAttachment[], documents: readon
     if (a.kind !== "loom_note") return [a];
     const doc = documents.find(d => "loom2:" + d.id === a.id && d.status === "current");
     if (!doc || a.brief && a.brief.revision!==doc.revision) { changed = true; return []; }
+    if (doc.id.startsWith("doc:") || a.library) {
+      changed = true;
+      if (!("paragraphs" in doc) || a.brief || !doc.id.startsWith("doc:")) return [];
+      const saved = doc as LibraryDocument;
+      if (!matchesLibraryPin(saved, a.library)) return [];
+      return [libraryAttachment(saved,saved.paragraphs.find(p => p.id === a.library?.anchor))];
+    }
     const sourceLabel = isSensitiveMatter(doc) ? "可能含敏感信息" : undefined;
     if (a.name === doc.title && a.sourceLabel === sourceLabel && !a.path && !a.relativePath &&
         !a.previewText && !a.resolvedReferenceText && !a.dataBase64) return [a];

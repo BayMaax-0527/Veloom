@@ -123,8 +123,8 @@ async function run(job: Job) {
         const memory = memoryView(journal,doc);
         if (memory.length) doc.memory = memory;
       }
-      const actions = listTasks(journal,documents).filter(a=>a.origin==="user" || !withheld.has(a.actionId));
-      return { progress: journal.visibleProgress(), documents, coverage: journal.coverage(), actions, brief };
+      const actions = listTasks(journal,documents,withheld).filter(a=>a.origin==="user" || !withheld.has(a.actionId));
+      return { progress: journal.visibleProgress(), documents, ...docs.catalog(documents), coverage: journal.coverage(), actions, brief };
     }
     case "history": return docs.history(...job.args);
     case "edit": return docs.change("edit", job.args[0]);

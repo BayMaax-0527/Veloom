@@ -77,6 +77,8 @@ interface ComposerProps {
   loomOverview: LoomOverview | null;
   loomSpaceDir?: string | null;
   loomDocs?: LoomDocSummaryCard[];
+  libraryState?: import("../../../shared/src/LoomCoreTypes.js").CoreState | null;
+  librarySuggestion?: React.ReactNode;
   loomReferenceEnabled?: boolean;
   onToggleLoomReference?: () => void;
   availableCommands: AvailableCommandItem[];
@@ -127,6 +129,8 @@ export function Composer({
   loomOverview,
   loomSpaceDir = null,
   loomDocs = [],
+  libraryState,
+  librarySuggestion,
   loomReferenceEnabled = false,
   onToggleLoomReference,
   availableCommands,
@@ -288,8 +292,8 @@ export function Composer({
   }, [providerId, projectRoot]);
 
   const allLoomCandidates = useMemo(
-    () => loomReferenceEnabled ? buildLoomMentionCandidates(loomDocs, loomSpaceDir, loomEnabled, loomOverview) : [],
-    [loomDocs, loomSpaceDir, loomEnabled, loomOverview, loomReferenceEnabled]
+    () => loomReferenceEnabled ? buildLoomMentionCandidates(loomDocs, loomSpaceDir, loomEnabled, loomOverview, libraryState) : [],
+    [loomDocs, loomSpaceDir, loomEnabled, loomOverview, loomReferenceEnabled, libraryState]
   );
 
   const allFileCandidates = useMemo(
@@ -464,6 +468,7 @@ export function Composer({
       sessionId: opt.sessionId,
       pluginId: opt.pluginId,
       sourceLabel: opt.sourceLabel,
+      library: opt.library,
       previewText: opt.previewText,
       isDirectory: opt.isDirectory,
     };
@@ -686,6 +691,7 @@ export function Composer({
         )}
 
         {quickSourcesSlot}
+        {!activePopoverMode && loomEnabled && loomReferenceEnabled && librarySuggestion}
         {quickMode && loomEnabled && loomReferenceEnabled && contextSources?.map(source =>
           source.kind === "loom" && source.reference?.kind === "loom_note" &&
           !attachments.some(a => a.id === source.reference!.id) &&
@@ -839,8 +845,8 @@ export function Composer({
                     disabled={!projectRoot || isStreaming}
                     title={
                       loomReferenceEnabled
-                        ? "可用 @ 选择脉络事项。只引用你主动选择的内容，对话不会自动存入脉络。"
-                        : "开启后可用 @ 选择脉络事项。已有附件不受影响。"
+                        ? "可用 @ 选择资料，也可查看本地匹配的段落。只发送你选中的资料。若还在来源设置中授权了本对话，脉络可读取你的发言。"
+                        : "开启后可用 @ 选择脉络资料，查看本地匹配的相关段落。已有手动附件不受影响。"
                     }
                     onClick={onToggleLoomReference}
                   >

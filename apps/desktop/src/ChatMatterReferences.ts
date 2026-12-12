@@ -1,8 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import { extractApiProfileId, isApiProviderId } from "../../../packages/acp-gateway/src/Index.js";
 import type { MatterTurnTarget } from "../../../packages/shared/src/MatterAttachment.js";
+import { chatContexts } from "../../../packages/shared/src/LibraryAccess.js";
 import type { ApiProviderProfile, PromptAttachment, SessionRecord } from "../../../packages/shared/src/Types.js";
 import { formatMatterReference } from "./ChatAttachments.js";
+import { libraryReference } from "./ChatLibrary.js";
 import type { LiveSessionEntry, MainRuntime } from "./MainRuntime.js";
 
 export interface ChatMatterReferences {
@@ -41,6 +43,7 @@ function pinAcp(rt: MainRuntime, id: string, entry: LiveSessionEntry, provider: 
 }
 
 export interface MatterDestination {
+  target?: Readonly<MatterTurnTarget>;
   scopeRevision?: number;
   instance?: Pick<MatterTurnTarget,"providerId" | "instanceId">;
   profile?: ApiProviderProfile;
@@ -90,6 +93,7 @@ export async function bindMatterDestination(
   }
   assertSession();
   return {
+    target: expected && { ...expected },
     scopeRevision,
     instance: expected && profile ? { providerId, instanceId:expected.instanceId } : undefined,
     profile,
@@ -126,7 +130,7 @@ export async function bindMatterDestination(
  * including API tool rounds, transport retries and context-overflow retries.
  */
 export async function prepareChatMatters(
-  rt: MainRuntime, attachments: readonly PromptAttachment[], destination?: MatterDestination
+  rt: MainRuntime, attachments: readonly PromptAttachment[], destination?: MatterDestination, question = ""
 ): Promise<ChatMatterReferences | undefined> {
   const ids = new Set(attachments.filter(a => a.kind === "loom_note").map(a => a.id));
   if (!ids.size) return;
@@ -144,13 +148,24 @@ export async function prepareChatMatters(
     if (instance && state?.options.chatInstances?.[instance.providerId] !== instance.instanceId) {
       throw new Error(targetChanged);
     }
-    const documents = state?.documents ?? await rt.loomCore.documents();
+    const documents = state ? chatContexts(state) : await rt.loomCore.documents();
     const rows = new Map<string, string>();
+    const bases = new Map<string, string>();
     const positions = new Set<number>();
     const labels = new Map<string,string>();
     for (const id of ids) {
       const matter = id.slice("loom2:".length);
-      const matching = attachments.filter(a=>a.kind==="loom_note" && a.id===id && a.brief);
+      const selected = attachments.filter(a => a.kind === "loom_note" && a.id === id);
+      if (matter.startsWith("doc:")) {
+        if (selected.length !== 1) throw new Error(changed);
+        const resolved = libraryReference(state, destination, selected[0], question, attachments.length === 1);
+        rows.set(id, resolved.prompt);
+        bases.set(id, resolved.basis);
+        if (resolved.sensitive) labels.set(id,"可能含敏感信息");
+        continue;
+      }
+      if (matter.startsWith("track:") || selected.some(a => a.library !== undefined)) throw new Error(changed);
+      const matching = selected.filter(a => a.brief);
       const pin = matching[0]?.brief;
       if (!pin) {
         rows.set(id,formatMatterReference(matter,documents));
@@ -172,13 +187,15 @@ export async function prepareChatMatters(
         text.replace(/</g,"\\u003c") + "</veloom_matter>");
     }
     await destination?.assertCurrent();
-    return {rows,labels};
+    return {rows,labels,bases};
   }
 
-  const {rows:original,labels} = await snapshot();
+  const {rows:original,labels,bases} = await snapshot();
   async function assertCurrent() {
-    const {rows:latest} = await snapshot();
-    for (const [id, text] of original) if (latest.get(id) !== text) throw new Error(changed);
+    const latest = await snapshot();
+    for (const [id, text] of original) {
+      if (latest.rows.get(id) !== text || latest.bases.get(id) !== bases.get(id)) throw new Error(changed);
+    }
   }
   return {
     briefLabel: id => labels.get(id),

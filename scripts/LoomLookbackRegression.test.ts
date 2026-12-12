@@ -61,7 +61,23 @@ test("Prior approvals are addressed exactly once. Only a short confirmed quote r
   assert.equal(s.stored("pin").length,1);
   assert.ok(!JSON.stringify(s.stored("pin")).includes("15人"));
   const previous = s.sent.length;
-  const first = await s.run(s.service);
+  const order:string[]=[];
+  const first = await s.run({...s.service, async lookback(binding,target,at,signal) {
+    assert.ok(s.docs.library().some(p=>p.status==="current" && p.evidence.some(e=>e.quote===question)));
+    order.push("check");
+    return s.service.lookback!(binding,target,at,signal);
+  },async infer(request,signal){
+    if (request.stage==="S2" || request.stage==="S3") {
+      const data=JSON.parse(request.input);
+      if (data.facts) {
+        order.push(request.stage);
+        assert.deepEqual(data.historyCheck,{fact:1,kind:"decision",status:"matched"});
+        assert.ok(!request.input.includes(past));
+      }
+    }
+    return s.service.infer(request,signal);
+  }});
+  assert.deepEqual(order,["check","S2","S3"]);
   assert.equal(first.status,"completed",first.issues.join());
   assert.equal(s.calls.length,1);
   const [target] = s.calls;

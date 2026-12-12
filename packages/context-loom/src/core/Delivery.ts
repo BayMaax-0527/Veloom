@@ -5,8 +5,9 @@ import type { Journal } from "./Journal.js";
 import { amendedRevision, markStopped, textDigest, type AmendmentAttempt } from "./DeliveryAmendment.js";
 import { readableRevision } from "./RevisionAccess.js";
 import { receiptCutoff, retainUnresolved, signedVersion, unresolvedCopy } from "./DeliveryTrail.js";
+import { guardedDelivery, retainVerifiedDeliveries } from "./DeliveryGuards.js";
 import { captureDeliveryBasis, deliveryImpacts, type DeliveryBasis } from "./DeliveryImpact.js";
-import { checkDeliveryAccess, checkWindow, currentDeliveryPreview, deliveryMaterial, ticketId, timeWindow,
+import { checkDeliveryAccess, checkedDelivery, checkWindow, deliveryMaterial, ticketId, timeWindow,
   type DeliveryMaterial, type WindowSpec } from "./DeliveryMaterial.js";
 
 export type DeliveryOutcome = "accepted" | "verified" | "unknown" | "rejected";
@@ -142,14 +143,19 @@ export class DeliveryJournal {
   private checkWindow(e: Entry) {
     if (active(e) && !e.submitted) {
       if (date(e.expiresAt) <= this.now) this.set(e, "expired");
-      else if (e.grant !== this.db.auth.revision || this.now < date(e.updatedAt) ||
-        !currentDeliveryPreview(this.journal,e.item,e.seal)) this.set(e, "changed");
+      else {
+        const m=e.grant===this.db.auth.revision && this.now>=date(e.updatedAt) &&
+          checkedDelivery(this.journal,e.item,e.seal);
+        if (m && m.action===e.action && m.output===e.output && m.destination===e.destination &&
+            m.origin===e.origin && m.source===e.source && m.kind===e.kind && !guardedDelivery(this.db,m)) return m;
+        this.set(e, "changed");
+      }
     }
   }
 
   private available(m: DeliveryMaterial) {
     const duplicate = "该事项已签发或尝试过，请核实原回执，不会重复提交";
-    check(!unresolvedCopy(this.db,m),duplicate);
+    check(!guardedDelivery(this.db,m) && !unresolvedCopy(this.db,m),duplicate);
     const prior = this.db.items<Entry>("SELECT value AS data FROM meta WHERE id GLOB 'delivery:*' " +
       "AND (json_extract(value,'$.action')=? OR (json_extract(value,'$.output')=? AND json_extract(value,'$.destination')=?))",
       m.action, m.output, m.destination);
@@ -168,6 +174,7 @@ export class DeliveryJournal {
   private trim() {
     const cutoff = receiptCutoff(this.now);
     retainUnresolved(this.db,cutoff);
+    retainVerifiedDeliveries(this.db,cutoff);
     this.db.run("DELETE FROM meta WHERE id GLOB 'delivery:*' AND json_extract(value,'$.updatedAt') < ? " +
       "AND json_extract(value,'$.status') NOT IN ('authorized','attempting')", cutoff);
     this.trimRetired();
@@ -246,7 +253,7 @@ export class DeliveryJournal {
       check("ticket" in command, "无效的内部执行操作");
       const e = this.get(command.ticket);
       if (!e) return;
-      this.checkWindow(e);
+      const m=this.checkWindow(e);
       switch (command.op) {
         case "revoke":
           return active(e) && !e.submitted ? this.set(e, "revoked") : { receipt: publicEntry(e) };
@@ -257,11 +264,8 @@ export class DeliveryJournal {
         case "permit": {
           const state = command.op === "permit" ? "attempting" : "authorized";
           if (e.status !== state || date(e.notBefore) > this.now || e.submitted) return { receipt: publicEntry(e) };
-          if (command.op === "permit") check(command.nonce === e.nonce, "执行尝试已失效");
-          let m: DeliveryMaterial;
-          try { m = deliveryMaterial(this.journal, e.item, e.seal); }
-          catch { return this.set(e, "changed"); }
-          if (m.seal !== e.seal) return this.set(e, "changed");
+          if (command.op === "permit") check(ticketId.safeParse(e.nonce).success && command.nonce === e.nonce, "执行尝试已失效");
+          if (!m) return this.set(e, "changed");
           if (command.op === "prepare") return { material: m, route: e.route };
           if (command.seal !== e.seal || command.route !== e.route) return this.set(e, "changed");
           if (command.op === "claim") {

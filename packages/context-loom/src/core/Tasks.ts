@@ -6,6 +6,8 @@ import { check, iso, key, requireItem } from "./Contracts.js";
 import type { Journal } from "./Journal.js";
 import { windowState } from "./WindowAging.js";
 import { type Personal, personalSchema } from "./Snapshot.js";
+import { dutyGroups, dutyTitle, manualMatches } from "./DutyIdentity.js";
+import { occupiedProposals } from "./Brief.js";
 
 const id = z.string().min(1).max(256);
 const date = z.string().max(80).refine(x => Number.isFinite(Date.parse(x)), "日期无效").nullish();
@@ -44,26 +46,32 @@ function personalView(item: Personal) {
   return view;
 }
 
-function suggestion(doc: CoreDocument, p: CoreProposal) {
-  const view = base(p.id, p.title, doc.domain, doc.createdAt);
+function suggestion(doc: CoreDocument, group: CoreProposal[]) {
+  const [p]=group;
+  const view = base(p.id, dutyTitle(doc,group), doc.domain, doc.createdAt);
   view.origin = "ai";
   view.actionKind = p.kind === "patch" || p.kind === "document" ? "draft" : p.kind;
   view.threadKey = doc.id;
-  view.reasoningView = { ...view.reasoningView, origin: doc.title, considerations: p.why, risks: [...new Set([p.risk, doc.risk].filter((v): v is string => !!v))] };
-  view.evidenceVersionIds = doc.evidence.filter(e => p.refs.includes(e.id)).map(e => e.version);
+  view.reasoningView = { ...view.reasoningView, origin: doc.title, considerations: p.why,
+    risks: [...new Set([...group.map(v=>v.risk),doc.risk].filter((v): v is string => !!v))] };
+  const refs=new Set(group.flatMap(v=>v.refs));
+  view.evidenceVersionIds = doc.evidence.filter(e => refs.has(e.id)).map(e => e.version);
   view.draftText = p.body || null;
   view.fingerprint = key(doc.id, doc.revision, p.id);
   return view;
 }
 
-export function listTasks(journal: Journal, documents: CoreDocument[]): LoomActionItem[] {
+export function listTasks(journal: Journal, documents: CoreDocument[], withheld?:ReadonlySet<string>): LoomActionItem[] {
   const manual = journal.db.items<Personal>("SELECT data FROM personal ORDER BY rowid DESC")
     .filter(r => r.status !== "deleted").map(personalView);
   const weights = { critical: 0, high: 1, normal: 2 };
   const now = journal.now();
-  const suggestions = documents.filter(d => d.status === "current" && windowState(d,now) === "current").flatMap(d =>
-    d.proposals.filter(p => p.state !== "changed").map(p => ({ d, p })))
-    .sort((a,b) => weights[a.p.priority] - weights[b.p.priority]).map(({d,p}) => suggestion(d, p));
+  const occupied=withheld ? undefined : occupiedProposals(journal);
+  const active=documents.filter(d=>d.status==="current" && windowState(d,now)==="current");
+  const existing=manual.length ? manualMatches(journal.db,active) : new Set<string>();
+  const suggestions = active.flatMap(d=>dutyGroups(d.proposals.filter(p=>p.state!=="changed" &&
+    !existing.has(p.id) && !withheld?.has(p.id) && !occupied?.has(key(d.id,p.id)))).map(group=>({d,group})))
+    .sort((a,b)=>weights[a.group[0].priority]-weights[b.group[0].priority]).map(({d,group})=>suggestion(d,group));
   return [...suggestions, ...manual];
 }
 

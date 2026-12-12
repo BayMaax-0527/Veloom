@@ -137,7 +137,7 @@ export function activeRulings(m: Matter, history: StoredRevision[], owner: strin
 
 const responseMarker = /^(?:>+|\s*[-_]{2,}\s*(?:原始邮件|转发|original message|forwarded message)|(?:发件人|From|On .+wrote|.*写道)\s*[:：]|--\s*$)/im;
 const received = /^(?:收到|好的?|知道了|明白|已阅|谢谢|了解|OK|noted|thanks)[。！!.，,\s]*$/i;
-const unresolved = /尚未|未定|待定|稍后|再确认|不确定|待核|还没|以后再|我会|将会|拟定|可能|[?？]/;
+const unresolved = /尚未|未定|待定|稍后|再确认|不确定|待核|还没|以后再|(?:我|本人)(?:会|将|承诺|来|负责)|将会|拟定|可能|[?？]/;
 const tidy = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
 const quantity = /(\d+(?:\.\d+)?)\s*(万元|亿元|元|人|名|位|个|组|份|台|件|笔|%|套|项|吨|单|次|期|家|天|小时)/g;
 export const parsedAmounts = (s: string) => [...tidy(s).matchAll(quantity)].map(m =>
@@ -206,6 +206,9 @@ function substantive(m: Matter, ask: Observation, response: Observation) {
   if (["idea","open","request"].includes(c.kind) || received.test(c.value.trim())) return false;
   const segment = part(response);
   if (segment.ambiguous) return false;
+  // A quote beginning after “我将…” must not turn a promise into a delivered answer.
+  const lead = body.slice(Math.max(0,segment.start-160),segment.start).split(/[；。！？;!?\n]/).at(-1)!;
+  if (unresolved.test(tidy(lead + segment.text))) return false;
   const actual = withoutScope(ask, segment.text);
   if (!actual || received.test(actual.replace(/^[。，、.]+/, "")) || unresolved.test(actual)) return false;
   const question = withoutScope(ask, requested(ask));

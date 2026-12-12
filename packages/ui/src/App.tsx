@@ -203,7 +203,10 @@ export function App() {
           nav.recordVisit();
           loom.setLoomSelectedDocId(null);
           loom.setLoomHighlightedAnchorId(null);
-          loom.setLoomSubView(loom.loomDocReturnTarget === "graph" ? "graph" : "docs");
+          const id = loom.loomSelectedDocId;
+          loom.setLoomSubView(loom.loomDocReturnTarget === "graph" ? "graph" :
+            id && loom.loomCatalog?.matters.has(id) ? "matters" :
+            id && loom.loomCatalog?.library.has(id) ? "docs" : "graph");
         }}
         onToggleSidebar={() => nav.setSidebarCollapsed((v) => !v)}
         onTravel={(back) => void nav.travel(back)}
@@ -368,6 +371,7 @@ export function App() {
               project={activeProject}
               actions={loom.loom2Actions}
               documents={loom.loom2Snapshot?.documents}
+              catalog={loom.loomCatalog}
               action={loom.selectedTodoAction}
               activeCategory={loom.todoCategory}
               searchQuery={loom.todoSearchQuery}
@@ -416,7 +420,7 @@ export function App() {
                 loom.setLoomDocReturnTarget("list");
                 loom.setLoomSelectedDocId(docId);
                 loom.setLoomHighlightedAnchorId(anchorId ?? null);
-                loom.setLoomSubView("docs");
+                loom.setLoomSubView(loom.loomCatalog?.matters.has(docId) ? "matters" : "docs");
               }}
               onOpenLoomPanorama={async () => {
                 if (!(await nav.setNavTab("loom"))) return;
@@ -435,6 +439,7 @@ export function App() {
               onInboxRequestHandled={() => app.setInboxRequest(null)}
               project={activeProject}
               snapshot={loom.loom2Snapshot}
+              catalog={loom.loomCatalog}
               subView={loom.loomSubView}
               activeRoleFilter={loom.loomDocRoleFilter}
               searchQuery={loom.loomDocSearchQuery}
@@ -468,9 +473,18 @@ export function App() {
                 loom.setLoomFocusedCoreId(coreId ?? null);
               }}
               onSelectDoc={(docId, anchorId, returnTarget) => {
+                if (docId !== loom.loomSelectedDocId) nav.recordVisit();
                 if (returnTarget) loom.setLoomDocReturnTarget(returnTarget);
                 loom.setLoomSelectedDocId(docId);
                 loom.setLoomHighlightedAnchorId(anchorId ?? null);
+              }}
+              onBack={["loom", "todo"].includes(nav.visits.before.at(-1)?.tab ?? "") ? () => nav.travel(true) : undefined}
+              onOpenTodoList={async () => {
+                if (!(await nav.setNavTab("todo"))) return;
+                loom.setSelectedTodoActionId(null);
+                loom.setTodoCategory("open");
+                loom.setTodoSearchQuery("");
+                setTodoCreating(false);
               }}
               onOpenTodoAction={async (actionId) => {
                 if (await nav.setNavTab("todo")) loom.focusTodoAction(actionId);

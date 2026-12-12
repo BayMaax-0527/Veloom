@@ -1,4 +1,5 @@
 import type { PromptAttachment } from "./Types.js";
+import { documentId, validLibraryPin } from "./LibraryAccess.js";
 
 /** Bind an explicit selection to the destination and grant observed by the composer. */
 export interface MatterTurnTarget {
@@ -12,6 +13,14 @@ export interface MatterTurnTarget {
 /** An explicit Loom selection grants one lookup, never trust in the renderer's cached contents. */
 export function matterAttachmentHandle(item: PromptAttachment): PromptAttachment {
   if (item.kind !== "loom_note") return item;
+  if (item.library !== undefined || typeof item.id === "string" && item.id.startsWith("loom2:doc:")) {
+    const pin = item.library;
+    if (typeof item.id !== "string" || !item.id.startsWith("loom2:") || !documentId.test(item.id.slice(6)) ||
+        item.brief !== undefined || !validLibraryPin(pin)) throw new Error("文档引用无效，请重新选择");
+    const { revision, anchor, paragraphRevision, digest } = pin;
+    return { kind: "loom_note", id: item.id, name: anchor ? "脉络段落" : "脉络文档",
+      library: anchor ? { revision, anchor, paragraphRevision, digest } : { revision } };
+  }
   if (item.brief !== undefined) {
     const {signal,scope,revision,position} = item.brief;
     if (typeof signal!=="string" || !/^[a-f0-9]{32}$/.test(signal) ||

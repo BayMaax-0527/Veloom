@@ -13,6 +13,7 @@ import {
   type RuntimeEnvProbeResult,
   type RuntimeToolProbeItem,
   type StorageBreakdownResult,
+  type UsageStatsSummary,
 } from "../../../packages/shared/src/Types.js";
 import { backupSummary, runtimeArchive, saveAutoArchive } from "./BackupRuntime.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
@@ -104,22 +105,34 @@ async function probeSingleTool(
   }
 }
 
+function reportedUsd(totals: UsageStatsSummary["totals"]) {
+  return totals.costsByCurrency?.USD ?? (totals.turns ? null : 0);
+}
+
+function atLimit(amount: number | null, limit: number | null) {
+  // Compare the full subtotal (including sub-cent charges), not a rounded display value.
+  return amount !== null && limit !== null && limit > 0 &&
+    (amount >= limit || limit - amount <= Number.EPSILON * limit);
+}
+
 export function computeBudgetStatus(rt: MainRuntime): BudgetStatusSnapshot {
   const budget = rt.cachedPreferences.budget;
   const dailyLimitUsd = budget?.dailyLimitUsd ?? null;
   const monthlyLimitUsd = budget?.monthlyLimitUsd ?? null;
-  const todayStats = rt.db.getUsageStats("today", null);
-  const monthStats = rt.db.getUsageStats("30d", null);
-  const todayUsd = Number(todayStats.totals.costsByCurrency?.USD ?? 0);
-  const monthUsd = Number(monthStats.totals.costsByCurrency?.USD ?? 0);
+  const today = rt.db.getUsageStats("today", null).totals;
+  const month = rt.db.getUsageStats("30d", null).totals;
+  const todayUsd = reportedUsd(today), monthUsd = reportedUsd(month);
+  const pauseBackgroundOnLimit = Boolean(budget?.pauseBackgroundOnLimit);
+  const dailyExceeded = atLimit(todayUsd, dailyLimitUsd);
+  const monthlyExceeded = atLimit(monthUsd, monthlyLimitUsd);
+  // A missing invoice is not evidence of overspend. Only pause new automatic Loom
+  // work when the user enabled the guard and this period contains unverified Loom costs.
+  const loomBudgetGap = !pauseBackgroundOnLimit || dailyExceeded || monthlyExceeded ? undefined :
+    (dailyLimitUsd ?? 0) > 0 && today.loomUsdUnverifiedTurns ? "daily" :
+    (monthlyLimitUsd ?? 0) > 0 && month.loomUsdUnverifiedTurns ? "monthly" : undefined;
   return {
-    todayUsd: Math.round(todayUsd * 10000) / 10000,
-    monthUsd: Math.round(monthUsd * 10000) / 10000,
-    dailyLimitUsd,
-    monthlyLimitUsd,
-    dailyExceeded: dailyLimitUsd !== null && dailyLimitUsd > 0 && todayUsd >= dailyLimitUsd,
-    monthlyExceeded: monthlyLimitUsd !== null && monthlyLimitUsd > 0 && monthUsd >= monthlyLimitUsd,
-    pauseBackgroundOnLimit: Boolean(budget?.pauseBackgroundOnLimit),
+    todayUsd, monthUsd, todayUnverified: today.usdUnverifiedTurns, monthUnverified: month.usdUnverifiedTurns,
+    dailyLimitUsd, monthlyLimitUsd, dailyExceeded, monthlyExceeded, pauseBackgroundOnLimit, loomBudgetGap,
   };
 }
 

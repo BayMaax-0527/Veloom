@@ -2,6 +2,8 @@
 @import "./CoreReprepare.css";
 @import "./CoreDeliveryReview.css";
 @import "./CoreLearning.css";
+@import "./LoomLibrary.css";
+@import "./LoomStars.css";
 /* Keep the full hit area inside the pane, away from the draggable divider. */
 .rp-send-ai.is-matter { left: 10px; }
 .rp-send-ai.is-matter .rp-send-ai-btn,
@@ -76,13 +78,13 @@
 .lc .vl-catalog-actions { max-width: 100%; }
 .lc .vl-catalog-toolbar .vl-capsule-search { min-width: 128px; }
 .lc-top { padding: 9px 14px; border-bottom: .5px solid var(--lc-rule); }
-/* The shared single-line toolbar can collapse both view buttons to zero width.
+/* The shared single-line toolbar can collapse view buttons to zero width.
    Wrap before shrinking the navigation and keep the search on the second row. */
 .lc .lc-catalog.vl-catalog-toolbar { flex-wrap: wrap; }
-.lc .lc-catalog .vl-catalog-start { flex: 1 0 auto; }
+.lc .lc-catalog .vl-catalog-start { flex: 1 0 auto; max-width: 100%; }
 .lc .lc-catalog .vl-catalog-actions { justify-content: flex-end; flex-wrap: wrap; }
 .lc-catalog .vl-capsule-search { width: clamp(145px, 20cqw, 190px); }
-@container (max-width: 710px) {
+@container (max-width: 864px) {
   .lc .lc-catalog:has(.vl-capsule-search) .vl-catalog-actions { flex: 1 0 100%; }
   .lc-catalog .vl-capsule-search { flex: 1 1 145px; }
 }
@@ -207,6 +209,7 @@
 .lc-source mark { background: var(--vl-modal-hl-bg); color: var(--vl-modal-hl-ink); padding: 3px 0; }
 .lc-detail { width: min(100%, 780px); margin: 0 auto; font-size: var(--vl-content-font-size, 14px); line-height: 1.85; }
 .lc-detail.is-compact { padding: 12px 18px; }
+.right-pane .lc-detail.is-compact { padding-bottom: 76px; }
 .lc-toolbar {
   position: sticky; top: 0; z-index: 2; background: var(--vl-bg); padding: 9px 0 10px;
   margin: 0 auto 16px; border-bottom: 1px solid var(--lc-rule);

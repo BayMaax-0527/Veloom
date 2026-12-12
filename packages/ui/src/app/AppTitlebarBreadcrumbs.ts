@@ -2,6 +2,7 @@ import type {
   MarketplaceCatalogResponse,
   ProjectRecord,
 } from "../../../shared/src/Types.js";
+import { safeCaption } from "../../../shared/src/LibraryAccess.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
 import type { InstalledPluginEntry, PluginsNavView } from "../components/PluginsSidebar.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
@@ -28,7 +29,7 @@ export interface BuildTitlebarBreadcrumbsInput {
   installedPluginEntries: ReadonlyArray<Pick<InstalledPluginEntry, "key" | "displayName">>;
   marketplaceCatalog: Pick<MarketplaceCatalogResponse, "items"> | null;
   loomSubView: LoomSubView;
-  loom2Snapshot: Pick<LoomWorkspaceSnapshot, "docs"> | null;
+  loom2Snapshot: (Pick<LoomWorkspaceSnapshot, "docs"> & Partial<Pick<LoomWorkspaceSnapshot, "libraryCards" | "matters">>) | null;
   loomSelectedDocId: string | null;
   todoSelectedTitle: string | null;
   todoCreating: boolean;
@@ -114,11 +115,12 @@ export function buildTitlebarBreadcrumbs(input: BuildTitlebarBreadcrumbsInput): 
       };
     }
     if (todoSelectedTitle) {
+      const title = safeCaption(todoSelectedTitle, "敏感待办");
       return {
         ariaLabel: "待办位置",
         items: [
           { id: "todo-root", label: NAV_LABEL.todo, onClick: onReturnTodoList },
-          { id: "todo-detail", label: todoSelectedTitle, title: todoSelectedTitle },
+          { id: "todo-detail", label: title, title },
         ],
       };
     }
@@ -129,8 +131,11 @@ export function buildTitlebarBreadcrumbs(input: BuildTitlebarBreadcrumbsInput): 
   }
 
   if (navTab === "loom") {
-    if (loomSubView === "docs" && loomSelectedDocId) {
-      const docTitle = loom2Snapshot?.docs.find((doc) => doc.docId === loomSelectedDocId)?.title ?? "脉络文档";
+    if ((loomSubView === "docs" || loomSubView === "matters") && loomSelectedDocId) {
+      const rawTitle = loom2Snapshot?.libraryCards?.find(d => d.docId === loomSelectedDocId)?.title ??
+        loom2Snapshot?.matters?.find(m => m.id === loomSelectedDocId)?.title ??
+        loom2Snapshot?.docs.find(doc => doc.docId === loomSelectedDocId)?.title ?? "脉络详情";
+      const docTitle = safeCaption(rawTitle, "脉络详情");
       return {
         ariaLabel: "脉络位置",
         items: [

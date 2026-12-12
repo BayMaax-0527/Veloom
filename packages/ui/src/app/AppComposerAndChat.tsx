@@ -4,6 +4,7 @@ import { ChatWelcomeHero } from "../components/ChatWelcomeHero.js";
 import { Composer } from "../components/Composer.js";
 import { ComposerFollowUpQueue } from "../components/ComposerFollowUpQueue.js";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
+import { LibrarySuggestion } from "../components/LibrarySuggestion.js";
 import { AppChatTimeline } from "./AppChatTimeline.js";
 import type { AppState } from "./UseAppState.js";
 
@@ -56,6 +57,10 @@ export function renderAppComposer(
     setSettingsSection,
     navTab,
   } = app;
+  const canReference = activeSessionId ? activeSession?.id === activeSessionId &&
+    activeSession.projectId === activeProjectId && !!activeSession.loomReferenceEnabled : !activeSession && draftLoomRef;
+  const state = loom.loom2Snapshot;
+  const visibleModel = currentModelId ?? currentProviderConfig?.currentModelId ?? null;
 
   return (
     <Composer
@@ -96,7 +101,13 @@ export function renderAppComposer(
       loomOverview={loom.loomOverview}
       loomSpaceDir={loom.loom2Snapshot?.spaceDir ?? null}
       loomDocs={loom.loom2Snapshot?.docs ?? []}
-      loomReferenceEnabled={activeSession ? Boolean(activeSession.loomReferenceEnabled) : draftLoomRef}
+      libraryState={state}
+      librarySuggestion={!inline && canReference && activeProjectId && activeProject?.id === activeProjectId && state &&
+        <LibrarySuggestion key={JSON.stringify([activeSessionId,activeProjectId,state.options.revision])}
+          state={state} input={input} projectId={activeProjectId} providerId={currentProviderId} modelId={visibleModel}
+          blocked={isStreaming || loadingConfig || !!attachments.length || !!actions.sendingKey}
+          onPick={item => setAttachments(prev => prev.length ? prev : [item])}/>}
+      loomReferenceEnabled={canReference}
       onToggleLoomReference={() => void actions.handleToggleLoomReference()}
       availableCommands={
         activeSessionId && stream.commandsBySession[activeSessionId]?.providerId === currentProviderId

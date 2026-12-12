@@ -16,6 +16,7 @@ import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { RightBrowserTab } from "./RightBrowserTab.js";
 import { RightChangesTab } from "./RightChangesTab.js";
 import { RightContentCatalog } from "./RightContentCatalog.js";
+import type { LoomCatalog, OpenLoomItem } from "./LoomCatalog.js";
 import { RightLoomV2ActionTab, RightLoomV2DocTab } from "./RightLoomV2Tab.js";
 import { ArtifactPreviewTab, LoomNoteRightTab } from "./RightWorkbenchArtifacts.js";
 import { RightWorkbenchGuide } from "./RightWorkbenchGuide.js";
@@ -30,6 +31,7 @@ interface RightWorkbenchTabBodyProps {
   projectRoot: string | null;
   projectName?: string | null;
   loom2Docs: LoomDocSummaryCard[];
+  loomCatalog?: LoomCatalog | null;
   loom2Actions: LoomActionItem[];
   pendingDrafts: CanvasDraftRecord[];
   activePreviewPath: string | null;
@@ -39,7 +41,7 @@ interface RightWorkbenchTabBodyProps {
   inlineAiStatusByFile?: Record<string, DocumentAiStatus>;
   onRefreshLoom2?: () => Promise<void> | void;
   onRefreshDrafts: () => Promise<void>;
-  onOpenLoom2DocInMain?: (docId: string) => void;
+  onOpenLoom2DocInMain?: OpenLoomItem;
   onOpenTodoActionInMain?: (actionId: string) => void;
   onInlineAiRewrite?: (payload: {
     filePath: string;
@@ -56,7 +58,7 @@ interface RightWorkbenchTabBodyProps {
   onOpenBrowser: (url?: string, replaceGuideId?: string) => void;
   onOpenChanges: (subTab?: "git" | "drafts", replaceGuideId?: string) => void;
   onOpenTerminal: (replaceGuideId?: string) => void;
-  onOpenLoom2Doc: (docId: string, title: string, replaceGuideId?: string) => void;
+  onOpenLoom2Doc: (docId: string, title: string, replaceGuideId?: string, anchor?: string) => void;
   onOpenLoom2Action: (actionId: string, title: string, replaceGuideId?: string) => void;
   onOpenGlobalSearch?: (query?: string) => void;
   onOpenFile: (entry: FileEntry, mode?: MarkdownEditorMode, replaceActiveGuide?: boolean, targetLine?: number, location?: SearchLocation) => void;
@@ -78,6 +80,7 @@ export function RightWorkbenchTabBody({
   projectRoot,
   projectName,
   loom2Docs,
+  loomCatalog,
   loom2Actions,
   pendingDrafts,
   activePreviewPath,
@@ -150,13 +153,14 @@ export function RightWorkbenchTabBody({
                 projectRoot={projectRoot}
                 projectName={projectName}
                 loom2Docs={loom2Docs}
+                loomCatalog={loomCatalog}
                 loom2Actions={loom2Actions}
                 activeFilePath={activePreviewPath}
                 activeLoom2DocId={activeLoom2DocId}
                 activeLoom2ActionId={activeLoom2ActionId}
                 fileChangedSignal={fileChangedSignal}
                 onOpenFile={onOpenFile}
-                onOpenLoom2Doc={(docId, title) => onOpenLoom2Doc(docId, title)}
+                onOpenLoom2Doc={(docId, title, anchor) => onOpenLoom2Doc(docId, title, undefined, anchor)}
                 onOpenLoom2Action={(actionId, title) => onOpenLoom2Action(actionId, title)}
                 onRefreshLoom={onRefreshLoom2}
                 onAttachFileToChat={onAttachFileToChat}
@@ -254,6 +258,9 @@ export function RightWorkbenchTabBody({
               projectId={projectId ?? GLOBAL_LOOM_ID}
               projectRoot={projectRoot}
               docId={tab.docId}
+              anchor={tab.anchor}
+              anchorSeq={tab.anchorSeq}
+              catalog={loomCatalog}
               fallbackTitle={tab.title}
               active={isTabActive}
               onDirtyChange={(dirty) => onSetTabDirty(tab.id, dirty)}
@@ -278,6 +285,8 @@ export function RightWorkbenchTabBody({
             <RightLoomV2ActionTab
               key={tab.id}
               action={matchedAction}
+              catalog={loomCatalog}
+              onOpenReview={onOpenLoom2DocInMain}
               fallbackTitle={tab.title}
               active={isTabActive}
               onOpenInTodoMain={onOpenTodoActionInMain}

@@ -21,50 +21,37 @@ import {
   X,
 } from "lucide-react";
 import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
+import { libraryTitle, privateText, safeCaption } from "../../../shared/src/LibraryAccess.js";
+import { findDocuments, findMatters, isOutput, statusLabel, type LoomCatalog } from "./LoomCatalog.js";
+import { LOOM_ROLE_LABEL } from "./LoomSidebarV2.js";
+import { OPEN_STATUSES } from "./TodoReviewHubHelpers.js";
 import { isPreviewableMediaExt } from "../../../shared/src/MediaPortals.js";
 import type {
   FileEntry,
   LoomActionItem,
-  LoomDocRole,
   LoomDocSummaryCard,
   PromptAttachment,
 } from "../../../shared/src/Types.js";
-
-const LOOM2_ROLE_LABEL: Record<LoomDocRole, string> = {
-  entity: "人物与组织",
-  matter: "事项与项目",
-  domain: "领域与知识",
-  case: "案例与复盘",
-  playbook: "方法与套路",
-};
-
-const OPEN_ACTION_STATUSES = new Set([
-  "pending",
-  "draft_saved",
-  "plan_saved",
-  "executing",
-  "awaiting_review",
-  "unknown",
-]);
 
 interface RightContentCatalogProps {
   projectRoot: string | null;
   projectName?: string | null;
   loom2Docs?: LoomDocSummaryCard[];
+  loomCatalog?: LoomCatalog | null;
   loom2Actions?: LoomActionItem[];
   activeFilePath?: string | null;
   activeLoom2DocId?: string | null;
   activeLoom2ActionId?: string | null;
   fileChangedSignal?: { filePath: string; seq: number } | null;
   onOpenFile: (entry: FileEntry, mode?: "preview" | "edit" | "split") => void;
-  onOpenLoom2Doc?: (docId: string, title: string) => void;
+  onOpenLoom2Doc?: (docId: string, title: string, anchor?: string) => void;
   onOpenLoom2Action?: (actionId: string, title: string) => void;
   onRefreshLoom?: () => Promise<void> | void;
   onAttachFileToChat?: (attachment: PromptAttachment) => void;
   onOpenFileTree?: () => void;
 }
 
-type CategoryKey = "loom" | "todo" | "markdown" | "mindmap" | "office" | "spreadsheet" | "media" | "other";
+type CategoryKey = "loom" | "matters" | "todo" | "markdown" | "mindmap" | "office" | "spreadsheet" | "media" | "other";
 
 interface CatalogItem {
   id: string;
@@ -73,6 +60,7 @@ interface CatalogItem {
   subtitle?: string;
   fileEntry?: FileEntry;
   loom2DocId?: string;
+  anchor?: string;
   loom2ActionId?: string;
 }
 
@@ -90,7 +78,7 @@ function isMindMapName(name: string): boolean {
   return isMindMapFileName(name);
 }
 
-function classifyFile(entry: FileEntry): Exclude<CategoryKey, "loom" | "todo"> {
+function classifyFile(entry: FileEntry): Exclude<CategoryKey, "loom" | "matters" | "todo"> {
   if (isMindMapName(entry.name)) return "mindmap";
   if (entry.ext === ".md") return "markdown";
   if (OFFICE_EXTS.has(entry.ext)) return "office";
@@ -119,6 +107,8 @@ function CategoryIcon({ category }: { category: CategoryKey }) {
       return <FileImage size={14} />;
     case "loom":
       return <Sparkles size={14} />;
+    case "matters":
+      return <Layers size={14}/>;
     case "todo":
       return <CheckSquare size={14} />;
     case "other":
@@ -143,6 +133,7 @@ export function RightContentCatalog({
   projectRoot,
   projectName,
   loom2Docs = [],
+  loomCatalog,
   loom2Actions = [],
   activeFilePath,
   activeLoom2DocId,
@@ -193,6 +184,7 @@ export function RightContentCatalog({
   const sections = useMemo<CatalogSection[]>(() => {
     const buckets: Record<CategoryKey, CatalogItem[]> = {
       loom: [],
+      matters: [],
       todo: [],
       markdown: [],
       mindmap: [],
@@ -224,31 +216,50 @@ export function RightContentCatalog({
     }
 
     if (loom2Docs.length > 0) {
-      const v2Items: CatalogItem[] = loom2Docs.map((d) => ({
-        id: `loom2:${d.docId}`,
-        kind: "loom2_doc",
-        title: d.title,
-        subtitle: `${LOOM2_ROLE_LABEL[d.role]}${d.semanticSummary ? ` · ${d.semanticSummary}` : ""}`,
-        loom2DocId: d.docId,
-      }));
-      buckets.loom = lowerQuery
-        ? v2Items.filter(
-            (item) =>
-              item.title.toLowerCase().includes(lowerQuery) ||
-              (item.subtitle?.toLowerCase().includes(lowerQuery) ?? false)
-          )
-        : v2Items;
+      const hits = lowerQuery && loomCatalog
+        ? new Map(findDocuments(loomCatalog, lowerQuery).map(hit => [hit.doc.id, hit]))
+        : undefined;
+      for (const d of loom2Docs) {
+        const doc = loomCatalog?.library.get(d.docId);
+        const title = doc ? libraryTitle(doc) : d.title;
+        const hit = hits?.get(d.docId);
+        const number = hit?.anchor && loomCatalog?.paragraphs.get(hit.anchor)?.number;
+        const masked = loomCatalog?.privateDocs.has(d.docId);
+        const label = number ? `第 ${number} 段` : LOOM_ROLE_LABEL[d.role];
+        let summary = masked ? "可能含敏感信息" : d.semanticSummary;
+        if (hit?.anchor && !masked) {
+          // A narrow row only has room for a few words before the match.
+          const start = hit.snippet.toLowerCase().indexOf(lowerQuery);
+          summary = start > 6 ? "…" + hit.snippet.slice(start - 6) : hit.snippet;
+        }
+        const subtitle = summary ? label + " · " + summary : label;
+        if (lowerQuery && !hit && !title.toLowerCase().includes(lowerQuery) && !subtitle.toLowerCase().includes(lowerQuery)) continue;
+        buckets.loom.push({ id: `loom2:${d.docId}`, kind: "loom2_doc", title, subtitle, loom2DocId: d.docId, anchor: hit?.anchor });
+      }
     }
 
-    const openActions = loom2Actions.filter((a) => OPEN_ACTION_STATUSES.has(a.status));
-    if (openActions.length > 0) {
-      const actionItems: CatalogItem[] = openActions.map((a) => ({
-        id: `todo:${a.actionId}`,
-        kind: "loom2_action",
-        title: a.title,
-        subtitle: a.reasoningView?.goal || a.shortLabel || undefined,
-        loom2ActionId: a.actionId,
+    if (loomCatalog) {
+      buckets.matters = findMatters(loomCatalog, lowerQuery).map(m => ({
+        id: "matter:" + m.id, kind: "loom2_doc", title: safeCaption(m.title, "敏感事项"), loom2DocId: m.id,
+        subtitle: loomCatalog.privateMatter(m) ? "可能含敏感信息" : [statusLabel[m.status], m.summary].filter(Boolean).join(" · "),
       }));
+    }
+    const openActions = loom2Actions.filter((a) => OPEN_STATUSES.has(a.status));
+    if (openActions.length > 0) {
+      const actionItems: CatalogItem[] = openActions.map((a) => {
+        const task = loomCatalog?.tasks.get(a.actionId);
+        const count = task?.proposals.filter(p => isOutput(p) && p.state !== "changed").length;
+        const summary = [count ? count + " 份稿件" : "", task?.primary.due].filter(Boolean).join(" · ");
+        const detail = [a.reasoningView?.goal, a.shortLabel].find(s => s && s !== a.title);
+        return {
+          id: `todo:${a.actionId}`,
+          kind: "loom2_action",
+          title: safeCaption(a.title, "敏感待办"),
+          subtitle: (task && loomCatalog?.privateTask(task)) || a.reasoningView?.risks?.length ||
+            privateText(a.title + "\n" + (detail ?? "")) ? "可能含敏感信息" : summary || detail,
+          loom2ActionId: a.actionId,
+        };
+      });
       buckets.todo = lowerQuery
         ? actionItems.filter(
             (item) =>
@@ -259,8 +270,9 @@ export function RightContentCatalog({
     }
 
     const defs: Array<{ key: CategoryKey; label: string }> = [
-      { key: "loom", label: "脉络事项" },
       { key: "todo", label: "待办与草稿" },
+      { key: "matters", label: "脉络事项" },
+      { key: "loom", label: loomCatalog?.legacy ? "脉络事项" : "脉络文档" },
       { key: "markdown", label: "Markdown 文档" },
       { key: "mindmap", label: "思维导图" },
       { key: "office", label: "PDF / Word / PPT" },
@@ -272,7 +284,7 @@ export function RightContentCatalog({
     return defs
       .map((d) => ({ ...d, items: buckets[d.key] }))
       .filter((s) => s.items.length > 0);
-  }, [files, lowerQuery, loom2Docs, loom2Actions]);
+  }, [files, lowerQuery, loom2Docs, loom2Actions, loomCatalog]);
 
   const totalCount = useMemo(
     () => sections.reduce((sum, s) => sum + s.items.length, 0),
@@ -298,7 +310,7 @@ export function RightContentCatalog({
     await Promise.all([loadFiles(), onRefreshLoom ? Promise.resolve(onRefreshLoom()) : Promise.resolve()]);
   }
 
-  if (!projectRoot && !loom2Docs.length && !loom2Actions.some(a => OPEN_ACTION_STATUSES.has(a.status))) {
+  if (!projectRoot && !loom2Docs.length && !loomCatalog?.matters.size && !loom2Actions.some(a => OPEN_STATUSES.has(a.status))) {
     return (
       <div className="rft-empty">
         <Layers size={22} />
@@ -437,7 +449,7 @@ export function RightContentCatalog({
                                 if (item.kind === "file" && item.fileEntry) {
                                   onOpenFile(item.fileEntry);
                                 } else if (item.kind === "loom2_doc" && item.loom2DocId) {
-                                  onOpenLoom2Doc?.(item.loom2DocId, item.title);
+                                  onOpenLoom2Doc?.(item.loom2DocId, item.title, item.anchor);
                                 } else if (item.kind === "loom2_action" && item.loom2ActionId) {
                                   onOpenLoom2Action?.(item.loom2ActionId, item.title);
                                 }

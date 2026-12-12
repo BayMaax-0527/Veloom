@@ -1,3 +1,4 @@
+import { measureClause } from "./LibraryLanguage.js";
 import type { CoreLink } from "../../../shared/src/LoomCoreTypes.js";
 import { check } from "./Contracts.js";
 import type { Matter, Observation } from "./Evidence.js";
@@ -29,7 +30,8 @@ export function quantity(f: Observation): Measure {
 // Only strip markers of time or amendment. Distinct metrics with the same unit
 // or value must not become interchangeable (e.g. cost and revenue).
 function metricName(label: string) {
-  const key = label.replace(/^(?:原始|原有|原先|原|目前|当前|现有|现|最新|结算时|结算|(?:更正|修正|调整|变动|变化|变更|纠正)[前后])/, "")
+  const key = label.replace(/\((?:(?:更正|修正|调整|变动|变化|变更|纠正)[前后]|原值|新值|现值|旧值)\)$/,"")
+    .replace(/^(?:原始|原有|原先|原|目前|当前|现有|现|最新|结算时|结算|(?:更正|修正|调整|变动|变化|变更|纠正)[前后])/, "")
     .replace(/(?:更正|修正|调整|变动|变化|变更|纠正)[前后]$/, "");
   return key.length >= 2 ? key : label;
 }
@@ -61,6 +63,17 @@ function metric(f: Observation) {
 }
 
 function compatible(a: Observation, b: Observation) {
+  // A reader may put the scope and rate in different fields across editions.
+  // When both complete clauses carry a limit, use the named object and the
+  // actual rate (per day, per night, etc.), even if their short labels agree.
+  const before=measureClause(a.claim.quote), after=measureClause(b.claim.quote);
+  if (before && after?.previous) {
+    const name=(s:string)=>normalize(s).replaceAll("的","");
+    const old=before.previous && a.claim.quote===b.claim.quote ? before.previous : before.amount;
+    return name(before.subject)===name(after.subject) && normalize(old)===normalize(after.previous) &&
+      normalize(after.previous).replace(/[\d.]/g,"")===normalize(after.amount).replace(/[\d.]/g,"") &&
+      normalize(old).endsWith(normalize(a.claim.value)) && normalize(after.amount).endsWith(normalize(b.claim.value));
+  }
   const x = metric(a), y = metric(b);
   if (!x.name || !y.name) return false;
   if (x.fromSubject || y.fromSubject) {

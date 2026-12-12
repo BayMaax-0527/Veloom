@@ -13,16 +13,19 @@ import { LoomSidebarV2, type LoomDocCategoryFilter, type LoomSidebarV2Props } fr
 import { LoomStarMapCanvas, shortTime } from "./LoomStarMapCanvas.js";
 import { LoomWorkbenchV2DocDetail } from "./LoomWorkbenchV2DocDetail.js";
 import { unavailableDocument } from "./CoreDocumentAccess.js";
+import { buildLoomCatalog, findDocuments, type LoomCatalog } from "./LoomCatalog.js";
+import { DocumentList, MatterDetail, MatterList } from "./LoomCatalogViews.js";
 import "./LoomCore.css";
 import "./CorePanorama.css";
 
 export { LoomSidebarV2 };
 export type { LoomDocCategoryFilter, LoomSidebarV2Props, LoomWorkspaceSnapshot };
-export type LoomSubView = "graph" | "situation" | "docs";
+export type LoomSubView = "graph" | "situation" | "matters" | "docs";
 
 export interface LoomWorkbenchV2ViewProps {
   project: ProjectRecord | null;
   snapshot: LoomWorkspaceSnapshot | null;
+  catalog?: LoomCatalog;
   subView: LoomSubView;
   activeRoleFilter: LoomDocCategoryFilter;
   searchQuery: string;
@@ -45,6 +48,8 @@ export interface LoomWorkbenchV2ViewProps {
   onStarMapModeChange: (mode: "panorama" | "focus", coreId?: string | null) => void;
   onSelectDoc: (docId: string | null, anchorId?: string | null, returnTarget?: "graph" | "list") => void;
   onOpenTodoAction: (actionId: string) => void;
+  onOpenTodoList?: () => void;
+  onBack?: () => void;
   onRefreshAll: () => Promise<void>;
   onRunFastCycle: () => Promise<void>;
   loadError?: string;
@@ -97,7 +102,12 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
   const [live, setLive] = useState<CoreProgress>();
   const [editingId, setEditingId] = useState<string>();
   const scroll = useRef<HTMLDivElement>(null);
-  const visibleActions = useMemo(() => new Set(s?.actions.filter(a => a.origin === "ai").map(a => a.actionId)), [s?.actions]);
+  const catalog = useMemo(() => s ? props.catalog ?? buildLoomCatalog(s) : undefined, [s, props.catalog]);
+  const files = useMemo(() => catalog && subView === "docs" && !selectedDocId ?
+    findDocuments(catalog, searchQuery).filter(({ doc }) =>
+      !props.activeRoleFilter || props.activeRoleFilter === "all" || doc.role === props.activeRoleFilter) : [],
+    [catalog, searchQuery, props.activeRoleFilter, subView, selectedDocId]);
+  const visibleActions = useMemo(() => new Set(catalog?.tasks.keys()), [catalog]);
   useEffect(() => window.veloom.loom2.onProgress(p => setLive(p.status==="running" ? p : undefined)), []);
   useEffect(() => { if (!runningCycle) setLive(undefined); }, [runningCycle, s?.progress?.status,s?.progress?.runId]);
   useEffect(() => {
@@ -113,25 +123,35 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
   // Losing access between typing and autosave must not unmount the only copy
   // of the owner's input. Never retain an old snapshot to achieve this.
   const busy = runningCycle || live?.status === "running" || s?.progress?.status === "running";
-  const id = editingId ?? (subView === "docs" ? selectedDocId : null);
-  const visible = s?.options.enabled && s.coverage.length && id ? s.documents.find(d => d.id === id) : undefined;
+  const id = editingId ?? (subView === "docs" || subView === "matters" ? selectedDocId : null);
+  const library = id && catalog?.library.get(id);
+  const matter = id && catalog?.matters.get(id);
+  const visible = id ? library || catalog?.contexts.get(id) : undefined;
   const detail = visible ?? (editingId ? unavailableDocument(editingId) : undefined);
-  const editor = detail && <LoomWorkbenchV2DocDetail key={detail.id} doc={detail} scopeRevision={s?.options.revision}
+  const back = () => props.onBack ? props.onBack() :
+    navigate(props.docReturnTarget === "graph" ? "graph" : matter || catalog?.legacy ? "matters" : library ? "docs" : "graph");
+  const editor = matter && catalog ? <MatterDetail catalog={catalog} matter={matter} open={inspect} back={back}/> :
+    detail && <LoomWorkbenchV2DocDetail key={detail.id} doc={detail} scopeRevision={s?.options.revision} catalog={catalog} onOpen={inspect}
     highlight={props.highlightedAnchorId} busy={busy}
     run={onRunFastCycle} onSaved={onRefreshAll} retryRead={onRefreshAll} onDirtyChange={dirty => setEditingId(dirty ? detail.id : undefined)}
-    goBack={() => navigate(props.docReturnTarget === "graph" ? "graph" : "docs")}/>;
+    goBack={back}/>;
   if (!s && editor) return <div className="lv2-page vl-management-page lc lc-screen">
     <div key="content" className="lc-scroll" ref={scroll}><div className="lc-wrap">{editor}</div></div>
   </div>;
-  if (!s) return <div className="lc lc-center">{props.loadError || "正在读取脉络…"}
+  if (!s || !catalog) return <div className="lc lc-center">{props.loadError || "正在读取脉络…"}
     {props.loadError && <button className="vl-modal-pill-btn" onClick={onRefreshAll}>重试</button>}</div>;
-  const { options, coverage, documents } = s;
+  const { options, coverage } = s;
+  const documents = [...catalog.contexts.values()];
   const enabled = options.enabled;
   const progress = live || s.progress;
-  const inList = subView === "docs" && !detail;
+  const inList = (subView === "docs" || subView === "matters") && !id;
+  const hasContent = !!(coverage.length || catalog.library.size || catalog.matters.size || documents.length);
+  const view = library ? "docs" : matter ? "matters" :
+    detail && !catalog.legacy ? catalog.relatedTasks.has(detail.id) ? "todo" : catalog.relatedMatters.has(detail.id) ? "matters" : "graph" :
+    subView === "docs" && !catalog.legacy ? "docs" : subView === "docs" || subView === "matters" ? "matters" : "graph";
   const q = searchQuery.trim().toLowerCase();
-  const items = documents.filter(d => !q || [d.title, d.body, d.conclusion, d.group].join(" ").toLowerCase().includes(q));
-  const attention = !busy && enabled ? coverage.length ? progressWarning(s) : options.scopeIssue : "";
+  const items = catalog.legacy ? documents.filter(d => !q || [d.title, d.body, d.conclusion, d.group].join(" ").toLowerCase().includes(q)) : [];
+  const attention = !busy && enabled ? coverage.length ? progressWarning(s, catalog.legacy ? "事项" : "判断") : options.scopeIssue : "";
   function seeCoverage() {
     const target = scroll.current?.querySelector<HTMLDetailsElement>("#lc-coverage");
     if (target) {
@@ -154,12 +174,14 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
     catch (e) { setError(formatIpcError(e, "重新核对失败")); }
     finally { setPending(false); setLive(undefined); await onRefreshAll(); }
   }
-  function inspect(id: string, anchor?: string) {
-    props.onSelectDoc(id, anchor ?? null, inList ? "list" : "graph");
-    props.onSubViewChange("docs");
+  async function inspect(target: string, anchor?: string) {
+    if (!(await flushAllAutoSaves("loom"))) return;
+    props.onSelectDoc(target, anchor ?? null, id ? props.docReturnTarget : inList ? "list" : "graph");
+    props.onSubViewChange(catalog?.matters.has(target) ? "matters" : "docs");
   }
   async function navigate(view: LoomSubView) {
     if (!(await flushAllAutoSaves("loom"))) return;
+    if (subView !== view) props.onSearchQueryChange("");
     props.onSelectDoc(null);
     props.onSubViewChange(view);
     if (view === "graph") props.onStarMapModeChange("panorama");
@@ -178,7 +200,11 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
     if (await flushAllAutoSaves("loom")) setSettings("sources");
   };
   return <div className="lv2-page vl-management-page lc lc-screen">
-    <CoreToolbar documents={documents} graph={subView !== "docs"} list={inList && enabled && !!coverage.length}
+    <CoreToolbar documents={catalog.legacy ? items : view === "docs" ? files.map(item => item.doc) : []}
+      view={view} matterCount={catalog.legacy ? documents.length : catalog.matters.size} libraryCount={catalog.library.size}
+      list={inList && enabled && hasContent} openTodos={async () => {
+        if (await flushAllAutoSaves("loom")) props.onOpenTodoList?.();
+      }}
       search={searchQuery} setSearch={props.onSearchQueryChange} busy={busy} canRun={canRun}
       navigate={navigate} settings={openSettings} refresh={onRunFastCycle} stop={stop}/>
     {busy && <div className="lc-status" role="status"><LoaderCircle size={15} className="lc-rotate"/>
@@ -193,16 +219,20 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
         {error && <div role="alert" className="lc-alert">{error}</div>}
         {enabled && options.unavailable && <div className="lc-alert">{options.unavailable}</div>}
         {editor}
-        {!enabled || !coverage.length ? !editor && <div className="lc-empty">
+        {!enabled || !hasContent ? !editor && <div className="lc-empty">
           <LoomGraphIcon size={40}/>
           <h1>{enabled ? "从你最近的工作开始" : "让脉络认识你的工作"}</h1>
-          <p>把邮件、工作区和速记中的同一件事串起来，核实谁在负责、哪些变化值得留意，提前准备需要你审阅的内容。</p>
+          <p>脉络会归纳邮件、工作区和速记中的信息，提前准备需要你审阅的内容。更新后，在「全景」的星图里查看关联，在「文档」里查阅和编辑记忆。</p>
           <p>默认手动更新，可按需开启定期或变化更新。文档保存在本机数据库，发送和修改原件需单独签发。</p>
           <button className="vl-capsule-pill vl-capsule-primary" disabled={pending} onClick={enabled ? openSettings : toggle}>
             {enabled ? "选择读取范围" : "启用脉络"}<ChevronRight size={15}/>
           </button>
         </div> : <>
-          {!detail && <>
+          {id && !editor && <div className="lc-empty">
+            <p role="status">内容已变化或不在当前读取范围内。</p>
+            <button className="vl-modal-pill-btn" onClick={back}>返回</button>
+          </div>}
+          {!id && <>
             <div className="lc-bar lc-byline">
               <span>{[options.selection.name || "未设置本人姓名", options.selection.role].filter(Boolean).join(" · ")}</span>
               {progress && !busy ? attention ?
@@ -210,7 +240,10 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
                 <span>{progress.status === "completed" && <Check size={13}/>}{progressText(progress)}</span>
                 : <small>{options.model}</small>}
             </div>
-            {inList ? <div>
+            {inList && !catalog.legacy ? view === "docs" ?
+              <DocumentList items={files} open={inspect} searching={!!q}/> :
+              <MatterList catalog={catalog} open={inspect} search={q}/> :
+            inList ? <div>
               <div className="lc-list lc-matters">
                 {!!items.length && <div className="lc-list-labels"><span>事项与当前判断</span><span>最近更新</span></div>}
                 {items.map(d => <button key={d.id} onClick={() => inspect(d.id)}>
@@ -220,14 +253,14 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
                 </span><small>{shortTime(d.createdAt)}</small><ChevronRight size={15}/>
               </button>)}</div>
               {!items.length && <p className="lc-secondary">{q ? "没有匹配的事项" : "更新后可以在这里查看事项。"}</p>}
-            </div> : <LoomStarMapCanvas documents={documents} sources={coverage} open={inspect}
+            </div> : <LoomStarMapCanvas documents={documents} sources={coverage} open={inspect} catalog={catalog}
               progress={s.progress} scopeRevision={options.revision} owner={options.selection.name} visibleActions={visibleActions}
               focused={props.starMapMode === "focus" ? props.focusedCoreId : null}
               focus={id => props.onStarMapModeChange(id ? "focus" : "panorama", id)}/>}
           </>}
-          <Coverage state={s} retry={!pending && canRun && !busy ? retry : undefined}/>
+          {!!coverage.length && <Coverage state={s} retry={!pending && canRun && !busy ? retry : undefined}/>}
         </>}
-        {enabled && !detail && <div className="lc-footnote"><span>{options.provider} · {options.model}</span>
+        {enabled && !id && <div className="lc-footnote"><span>{options.provider} · {options.model}</span>
           <button className="vl-modal-text-btn" disabled={pending} onClick={toggle}>停用脉络</button></div>}
       </div>
     </div>

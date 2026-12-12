@@ -1,3 +1,5 @@
+import { dutySchema } from "./DutySchema.js";
+import { librarySchema } from "./LibrarySchema.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync } from "node:fs";
 import { join } from "node:path";
@@ -49,6 +51,7 @@ CREATE TABLE requests (
 CREATE TABLE personal (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
 `;
 
+const extension = librarySchema + dutySchema;
 const blankAuth: Authorization = { revision: 0, selection: emptySelection, engine: "", bindings: [] };
 function prepare(root: string) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -88,13 +91,14 @@ function prepare(root: string) {
 
 function verify(db: DatabaseSync) {
   const one = (sql: string) => Object.values(db.prepare(sql).get() ?? {})[0];
-  check(one("PRAGMA application_id") === applicationId && one("PRAGMA user_version") === 1,
+  const version = one("PRAGMA user_version");
+  check(one("PRAGMA application_id") === applicationId && (version === 1 || version === 2),
     "脉络数据库版本不受支持，已停止写入");
   check(one("PRAGMA quick_check") === "ok" && !db.prepare("PRAGMA foreign_key_check").get(),
     "脉络数据库未通过完整性检查");
   const found = db.prepare("SELECT id,value FROM meta").all();
   const meta = new Map(found.map(row => [row.id, JSON.parse(String(row.value))]));
-  check(meta.get("format") === FORMAT && meta.get("schema") === hash(schema)
+  check(meta.get("format") === FORMAT && meta.get("schema") === hash(version === 1 ? schema : schema + extension)
     && typeof meta.get("instance") === "string" && Number.isSafeInteger(meta.get("generation"))
     && Number.isSafeInteger(meta.get("auth")?.revision), "脉络初始化或格式校验失败");
   const expected = new DatabaseSync(":memory:");
@@ -102,8 +106,19 @@ function verify(db: DatabaseSync) {
     "SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name"
   ).all();
   try {
-    expected.exec(schema);
+    expected.exec(version === 1 ? schema : schema + extension);
     check(hash(definitions(db)) === hash(definitions(expected)), "脉络表结构异常，已停止写入");
+    // Verify every legacy table before installing anything. An unknown or partial schema is never repaired silently.
+    if (version === 1) {
+      db.exec(extension);
+      // v1 has no paragraph pins. Do not reactivate a proposal or an edit
+      // ticket until the original facts have actually reached the library.
+      // Keep S1 receipts, personal tasks, authored history and delivery records.
+      db.exec("UPDATE matters SET state='pending',basis='' WHERE state IN ('current','pending');" +
+        "DELETE FROM work WHERE stage IN ('S2','S3','S4','recheck')");
+      db.prepare("UPDATE meta SET value=? WHERE id='schema'").run(JSON.stringify(hash(schema + extension)));
+      db.exec("PRAGMA user_version=2");
+    }
   } finally {
     expected.close();
   }
@@ -172,6 +187,15 @@ export class CoreDatabase {
 
   cached<T>(stage: string, subject: string, digest: string) {
     return this.get<T>("SELECT result AS data FROM work WHERE stage=? AND subject=? AND hash=?", stage, subject, digest);
+  }
+
+  /** Optional model results must still meet today's full validation contract.
+   * A malformed entry is a miss. A storage error still propagates. */
+  verifiedCache<T>(stage:string,subject:string,digest:string,verify:(raw:unknown)=>T) {
+    const row=this.sql.prepare("SELECT result FROM work WHERE stage=? AND subject=? AND hash=?").get(stage,subject,digest);
+    if (!row) return;
+    try { return verify(JSON.parse(String(row.result))); }
+    catch { return; }
   }
 
   /** Retain durable document history separately from rolling raw inputs and transient computations. */

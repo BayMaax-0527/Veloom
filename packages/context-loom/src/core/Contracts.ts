@@ -161,7 +161,8 @@ export interface StoredRevision extends CoreRevision {
   sections: Section[];
   sources: string[];
   authorities: string[];
-  decision?: { proposal: string; text: string; basis: string[]; request: string; owner: string };
+  decision?: { proposal: string; text: string; basis: string[]; request: string; owner: string;
+    memory?: import("../../../shared/src/LoomCoreTypes.js").DocumentReference };
 }
 /** A label or source name alone cannot re-authorize a different user, space or binding. */
 export function authorityMap(bindings: Binding[]) {

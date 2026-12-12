@@ -336,6 +336,8 @@ export function drawStarMapCanvas(
     mode: "panorama" | "focus";
     selectedNodeId: string | null;
     showComets: boolean;
+    /** The live library provides keyboard-operable labels in the DOM. */
+    library?: boolean;
   }
 ): void {
   const ctx = canvas.getContext("2d");
@@ -369,7 +371,7 @@ export function drawStarMapCanvas(
   const { nodes, edges } = graph;
 
   // Panorama mode subtle implicit constellation halos (surfaces hidden sub-topics via clue clusters)
-  if (options.mode === "panorama" && nodes.length > 0) {
+  if (!options.library && options.mode === "panorama" && nodes.length > 0) {
     const groups = new Map<string, { title: string; pts: Array<{ x: number; y: number }> }>();
     for (const n of nodes) {
       if (!n.clusterId || !n.clusterTitle) continue;
@@ -429,12 +431,22 @@ export function drawStarMapCanvas(
     ctx.font = '11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
     ctx.fillStyle = dark ? "rgba(156, 163, 175, 0.46)" : "rgba(97, 102, 107, 0.52)";
     ctx.textAlign = "center";
-    for (const ring of rings) {
+    if (options.library) {
+      const tiers=[["star"],["planet"],["satellite","comet"]]
+        .filter(types=>nodes.some(n=>types.includes(n.effectiveTier)));
+      for (const i of tiers.keys()) {
+        const size=(i+1.35)/(tiers.length+.35)*sim.zoom;
+        ctx.beginPath();
+        ctx.ellipse(c.x,c.y,Math.max(38,sim.width/2-82)*size,Math.max(48,sim.height/2-51)*size,0,0,Math.PI*2);
+        ctx.stroke();
+      }
+    }
+    for (const ring of options.library?[]:rings) {
       const sr = ring.r * sim.zoom;
       ctx.beginPath();
       ctx.arc(c.x, c.y, sr, 0, Math.PI * 2);
       ctx.stroke();
-      if (sim.zoom > 0.62) {
+      if (!options.library && sim.zoom > 0.62) {
         ctx.fillText(ring.text, c.x, c.y - sr - 6);
       }
     }
@@ -442,7 +454,7 @@ export function drawStarMapCanvas(
   }
 
   // 1-hop hover spotlight
-  const focusHover = sim.hoveredId;
+  const focusHover = sim.hoveredId || (options.library ? options.selectedNodeId : null);
   const connected = new Set<string>();
   if (focusHover) {
     connected.add(focusHover);
@@ -489,9 +501,11 @@ export function drawStarMapCanvas(
           ? (dark ? "rgba(251, 191, 36, 0.30)" : "rgba(180, 83, 9, 0.24)")
           : edgeBase;
     ctx.lineWidth = isHi ? 1.8 : Math.max(0.85, strengthFactor * 1.45);
+    if (options.library && (e.edgeKind === "evidenced_by" || e.edgeKind === "constrains")) ctx.setLineDash([3, 4]);
     ctx.stroke();
 
-    if (isHi && e.relation) {
+    if (options.library) ctx.setLineDash([]);
+    if (isHi && e.relation && !options.library) {
       ctx.save();
       ctx.font = '11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
       const tw = ctx.measureText(e.relation).width;
@@ -576,7 +590,7 @@ export function drawStarMapCanvas(
       isHovered ||
       isSelected ||
       sim.zoom >= 0.92;
-    if (showLabel) {
+    if (showLabel && !options.library) {
       const rawText = n.shortLabel || n.label;
       const restCometBase = (n.label || rawText).split(" · ")[0].replace(/[…\s]+$/, "");
       const text =

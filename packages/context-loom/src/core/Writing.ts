@@ -11,15 +11,19 @@ const compose = /(?:撰写|写一|编写|草拟|拟定|拟写|拟一|整理|起�
 const noDraft = /(?:先别|暂不|无需|不用|不必|不要|不得|尚未要求|是否|能否|假如|如果|等到|待确认|例如|示例)/;
 const highImpact = /投标|竞标|标书|合同|法律意见|对外公告|财务报表|经营分析|签署|报价|审计报告|解聘/;
 
-export function writingForm(ask:Observation) {
+export function writingForm(ask:Observation,wanted?:string) {
   const text=requested(ask);
-  return compose.test(text) && !noDraft.test(text) ? text.match(form)?.[0] : undefined;
+  if (!compose.test(text) || noDraft.test(text)) return;
+  return wanted ? (form.test(wanted) && text.includes(wanted) ? wanted : undefined) : text.match(form)?.[0];
 }
 
 // Normalize before checking action-specific targets. Evidence must still be
 // cited and owner responsibility checked by the ordinary S3 path.
 export function preparation(c:Candidate,ask:Observation):Candidate {
   if (c.kind==="decision" || c.kind==="plan") return c;
+  // S3 and the preview guard validate the narrow purpose separately. A request
+  // to prepare a costly report can still justify a low-cost collection message.
+  if (c.kind==="document" && c.artifact && c.cost==="low") return c;
   const text=requested(ask);
   const writing=writingForm(ask);
   const preparing=c.kind!=="todo" || !!writing || /编制|起草|撰写|编写|制作|准备/.test(text);
@@ -53,6 +57,18 @@ export const planRules=[
   "plan 在 body 只写四行。每行由固定标签、全角空格、简洁内容组成。依次为「目标」「路径」「需决定」「风险」，不加编号，合计不超过 640 字。",
   "路径说明如何用现有材料推进，需决定只列会影响结果的关键取舍。没有需拍板内容时写明暂无。风险指出具体缺口或错误后果。不可编写完整成品、试制稿或空模板，不得断言尚未作出的决定。",
 ].join("\n");
+
+// A department count and a file count do not imply how many departments
+// submitted. Keep source units attached to quantities in proposed work as well.
+export function planQuantities(facts:Observation[],decisions:string[]) {
+  return unique([...facts.map(f=>f.claim.quote),...decisions].flatMap(parsedAmounts).map(n=>n.amount+n.unit));
+}
+
+export function checkPlanQuantities(body:string,allowed:string[]) {
+  for (const n of parsedAmounts(body)) {
+    check(allowed.includes(n.amount+n.unit),"方案须保留材料中的数量和单位，不可换算或推算缺口");
+  }
+}
 
 export function concisePlan(body:string) {
   const rows=body.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
@@ -103,8 +119,8 @@ function checkResults(wording:string,text:string) {
   }
 }
 
-export function checkDocument(body:string,ask:Observation,facts:Observation[]) {
-  const form=writingForm(ask);
+export function checkDocument(body:string,ask:Observation,facts:Observation[],wanted?:string) {
+  const form=writingForm(ask,wanted);
   const [heading,...lines]=body.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
   check(form && heading.includes(form) && heading.length<=100 && body.length<=1200 && lines.length>0,
     "短文稿需要单独的标题行、正文和明确的本期材料");

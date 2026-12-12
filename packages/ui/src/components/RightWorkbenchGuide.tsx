@@ -170,7 +170,7 @@ export function RightWorkbenchGuide({
         id: `loom:${doc.docId}`,
         kind: "loom",
         label: doc.title,
-        subtitle: "脉络事项",
+        subtitle: doc.docId.startsWith("doc:") ? "脉络文档" : "脉络事项",
         doc,
       });
     }
@@ -399,13 +399,13 @@ export function RightWorkbenchGuide({
               <button
                 type="button"
                 className="rp-guide-tile"
-                title="查阅与修订脉络事项"
+                title="查阅与修订脉络文档"
                 onClick={() => onOpenLoom2Doc(loom2Docs[0].docId, loom2Docs[0].title, tabId)}
               >
                 <span className="rp-guide-tile-top">
                   <Sparkles size={16} strokeWidth={1.75} />
                 </span>
-                <span className="rp-guide-tile-label">脉络事项</span>
+                <span className="rp-guide-tile-label">{loom2Docs[0].docId.startsWith("doc:") ? "脉络文档" : "脉络事项"}</span>
               </button>
             )}
           </div>

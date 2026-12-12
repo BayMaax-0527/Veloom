@@ -74,17 +74,21 @@ export async function removeSource(rt: MainRuntime, client: CoreWorkerClient, ac
     "请在主窗口核对最新范围");
   const {next,sources,labels} = withoutSource({ ...access.options,selection:access.auth.selection },source,access.auth.bindings);
   const impact = await client.call("impact",sources,revision);
+  const { library } = impact;
   const answer = await dialog.showMessageBox(win, {
     type:"warning", message:"清除这些来源在脉络中的记录？",
     detail: [
       labels.join("、"),
       "将移除 " + impact.originals + " 条原件摘录、" + impact.notes + " 条记忆和 " +
-        impact.versions + " 个相关版本，涉及 " + impact.matters + " 个事项。",
-      "包含同一来源的其他名称、手改版本和混合来源的事项。重新选择来源也不会重新导入已清除的旧记录。",
-      "清除前会将当前可读资料存入系统废纸篓内的独立数据库。其余来源下次更新时重新整理。" +
-        (impact.withheld ? "其中 " + impact.withheld + " 个已撤权或尚未解锁的版本无法复制，清除后无法从废纸篓找回。" : ""),
+        impact.matters + " 个事项的 " + impact.versions + " 个相关版本。",
+      library.versions && "还将移除 " + library.documents + " 份记忆文档，共 " + library.versions + " 个版本，包括手动编辑和混合来源的版本。",
+      "清除范围包括同一来源的其他名称。重新选择来源也不会重新导入已清除的旧记录。",
+      "清除前会将当前可读资料存入系统废纸篓内的独立数据库。其余来源下次更新时重新整理。",
+      impact.withheld && "有 " + impact.withheld + " 个事项版本已撤权或尚未解锁，无法复制，清除后无法从废纸篓找回。",
+      library.withheld.versions && "其中 " + library.withheld.documents + " 份记忆文档的 " + library.withheld.versions +
+        " 个版本已撤权或尚未解锁，无法复制，清除后无法从废纸篓找回。",
       "同时停止这次读取与未发出的授权。外部原件、已经发送的内容、其他设备、既有备份或导出文件不受影响。",
-    ].join("\n\n"),
+    ].filter(Boolean).join("\n\n"),
     buttons:["取消","清除来源记忆"],defaultId:0,cancelId:0,noLink:true,
   });
   if (answer.response!==1) return { cleared:false,matters:impact.matters };

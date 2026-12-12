@@ -107,9 +107,10 @@ function deadlines(docs: readonly CoreDocument[], now: number, manualDue: readon
       const when = exactDue(p.due);
       if (!(when > now && when <= now + day)) continue;
       const input = { when, id: p.id, priority: p.priority, private: doc.domain === "personal", cost: budget[p.kind] };
-      const id = key(doc.domain,p.request || p.id);
+      const id = key(doc.domain,p.taskId || p.request || p.id);
       const old = result.get(id);
-      if (!old || when < old.when || (when === old.when && rank[p.priority] < rank[old.priority])) result.set(id,input);
+      if (!old || when < old.when || (when===old.when && (rank[p.priority]<rank[old.priority] ||
+          (rank[p.priority]===rank[old.priority] && input.cost>old.cost)))) result.set(id,input);
     }
   }
   const pending = [...result.values()];

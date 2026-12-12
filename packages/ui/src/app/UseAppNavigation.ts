@@ -49,6 +49,12 @@ export interface UseAppNavigationParams {
   setLoomSubView: React.Dispatch<React.SetStateAction<LoomSubView>>;
   loomSelectedDocId: string | null;
   setLoomSelectedDocId: React.Dispatch<React.SetStateAction<string | null>>;
+  loomHighlightedAnchorId?: string | null;
+  setLoomHighlightedAnchorId?(id: string | null): void;
+  loomFocusedCoreId?: string | null;
+  restoreLoomFocus?(id: string | null): void;
+  loomDocReturnTarget?: "graph" | "list";
+  setLoomDocReturnTarget?(view: "graph" | "list"): void;
   loomDocRoleFilter: LoomDocCategoryFilter;
   setLoomDocRoleFilter: React.Dispatch<React.SetStateAction<LoomDocCategoryFilter>>;
   todoCategory: TodoSidebarCategory;
@@ -290,6 +296,9 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     loomFile: loomSelectedFile,
     loomSubView,
     loomSelectedDocId,
+    loomHighlightedAnchorId: params.loomHighlightedAnchorId,
+    loomFocusedCoreId: params.loomFocusedCoreId,
+    loomDocReturnTarget: params.loomDocReturnTarget,
     loomDocRoleFilter,
     todoCategory,
     selectedTodoActionId,
@@ -491,6 +500,9 @@ export function useAppNavigation(params: UseAppNavigationParams) {
       setLoomSubView(destination.loomSubView);
       setLoomDocRoleFilter(destination.loomDocRoleFilter);
       setLoomSelectedDocId(destination.loomSelectedDocId);
+      params.setLoomHighlightedAnchorId?.(destination.loomHighlightedAnchorId ?? null);
+      params.restoreLoomFocus?.(destination.loomFocusedCoreId ?? null);
+      params.setLoomDocReturnTarget?.(destination.loomDocReturnTarget ?? "graph");
       if (destination.loomId && destination.loomId !== activeLoomProfileId) {
         void handleSelectLoom(destination.loomId, destination.loomFile, false);
       } else if (destination.loomId && destination.loomFile !== loomSelectedFile) {

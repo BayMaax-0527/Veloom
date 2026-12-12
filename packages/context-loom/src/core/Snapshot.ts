@@ -1,3 +1,5 @@
+import { deliveryGuards, restoreDeliveryGuards } from "./DeliveryGuards.js";
+import { checkLibraryPayload, libraryPayload, packLibrary, stageLibraryRestore } from "./LibraryBackup.js";
 import { z } from "zod";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import { authorityMap, authorizedRevision, check, clearIdentity, editSchema, hash, selectionSchema, type StoredRevision, unique } from "./Contracts.js";
@@ -16,7 +18,9 @@ const revision = z.strictObject({
   sections: z.array(z.strictObject({ id, text: body, human: z.boolean(), refs: ids })),
   sources: ids,
   authorities: z.array(z.string().regex(/^[a-f0-9]{32}$/)).max(5000),
-  decision: z.strictObject({ proposal: id, text: line, basis: ids, request: id, owner: line }).optional(),
+  decision: z.strictObject({ proposal: id, text: line, basis: ids, request: id, owner: line,
+    memory:z.strictObject({id:id.regex(/^doc:[a-f0-9]{32}$/),anchor:id.regex(/^[a-f0-9]{32}$/),
+      revision:z.number().int().positive(),digest:id.regex(/^[a-f0-9]{64}$/),refs:ids}).optional() }).optional(),
   editedPreview: z.strictObject({ id, title: line, target: line, body, before: body.optional() }).optional(),
 });
 // Restores can unlock after a newer local edit. Its revision number is already visible to
@@ -48,12 +52,18 @@ const entry = z.strictObject({
   links: z.array(z.strictObject({ left: id, right: id, relation: line, why: line })),
   edits: z.array(z.strictObject({ id, title: line, body, target: line })),
 });
+const omittedLibrary = z.strictObject({
+  documents: z.number().int().positive(), versions: z.number().int().positive(),
+}).refine(c => c.documents <= c.versions);
 const payload = z.strictObject({
+  library: libraryPayload.optional(),
+  deliveryGuards:z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(),
   format: z.literal(FORMAT), entries: z.array(entry), personal: z.array(personalSchema),
   profile: selectionSchema.pick({ name: true, role: true, rules: true }),
   // Counts only. Do not export source identifiers, matter names or bodies from withheld data.
   withheld: z.strictObject({
     sealed: z.number().int().nonnegative(), restricted: z.number().int().nonnegative(),
+    library: omittedLibrary.optional(),
   }).optional(),
 });
 export type SnapshotBody = z.infer<typeof payload>;
@@ -69,6 +79,7 @@ export interface SnapshotPort {
 export function parseSnapshot(raw: unknown): CoreBackup {
   const value = z.strictObject({ data: payload, digest: z.string() }).parse(raw);
   check(value.digest === hash(value.data), "脉络快照校验失败");
+  checkLibraryPayload(value.data.library ?? []);
   check(unique(value.data.entries.map(x => x.id)).length === value.data.entries.length, "事项重复");
   check(unique(value.data.personal.map(x => x.id)).length === value.data.personal.length, "待办重复");
   for (const e of value.data.entries) {
@@ -97,6 +108,30 @@ export function parseSnapshot(raw: unknown): CoreBackup {
   return value;
 }
 
+// The same revision can still be sealed while another copy is readable locally.
+// Limit the two sources independently. A recovery record never selects a local
+// document for deletion. Only numbers leave this accounting step.
+export function libraryVersionImpact(db: CoreDatabase, copied: string[], affected?: { local: string[]; sealed: string[] }) {
+  const local = affected ? JSON.stringify(affected.local) : null;
+  const sealed = affected ? JSON.stringify(affected.sealed) : null;
+  const rows = db.sql.prepare(
+    "WITH affected(document,revision,readable) AS (" +
+    "SELECT document,revision,document IN (SELECT value FROM json_each(?)) FROM library_versions " +
+    "WHERE ? IS NULL OR document IN (SELECT value FROM json_each(?)) UNION ALL " +
+    "SELECT r.id,json_extract(v.value,'$.revision'),0 FROM library_recovery r,json_each(r.data,'$.versions') v " +
+    "WHERE ? IS NULL OR r.id IN (SELECT value FROM json_each(?))) " +
+    "SELECT document,revision,max(readable) AS copied FROM affected GROUP BY document,revision ORDER BY document,revision"
+  ).all(JSON.stringify(copied),local,local,sealed,sealed);
+  const skipped = rows.filter(r => !r.copied);
+  const counts = {
+    documents:new Set(rows.map(r => r.document)).size, versions:rows.length,
+    withheld:{ documents:new Set(skipped.map(r => r.document)).size, versions:skipped.length },
+  };
+  // Restoring a historical revision need not advance the head. Bind the exact
+  // revision set and copy eligibility to the pending clear confirmation as well.
+  return { counts, seal:affected ? hash(rows) : undefined };
+}
+
 /** All reads are from one transaction. No origin text, sessions, caches, queue, lease, or permissions. */
 export function makeSnapshot(db: CoreDatabase): CoreBackup {
   const raw = db.tx(() => {
@@ -123,8 +158,14 @@ export function makeSnapshot(db: CoreDatabase): CoreBackup {
       const included = new Set(e.history.flatMap(v => v.sources));
       return { ...e,clearScopes:unique(bindings.filter(b => included.has(b.source)).map(clearIdentity)) };
     });
-    return { format: FORMAT, entries:portable, personal, profile: { name, role, rules },
-      ...(sealed || restricted ? { withheld: { sealed, restricted } } : {}) };
+    const library=packLibrary(db);
+    const missing=libraryVersionImpact(db,library.map(d=>d.id)).counts.withheld;
+    const guards=deliveryGuards(db);
+    return { format: FORMAT, entries:portable, personal, ...(library.length?{library}:{}),
+      ...(guards.length?{deliveryGuards:guards}:{}), profile: { name, role, rules },
+      ...(sealed || restricted || missing.versions ? {
+        withheld: { sealed, restricted, ...(missing.versions ? { library:missing } : {}) },
+      } : {}) };
   });
   const data = payload.parse(raw);
   return parseSnapshot({ data, digest: hash(data) });
@@ -133,16 +174,19 @@ export function makeSnapshot(db: CoreDatabase): CoreBackup {
 export function restoreSnapshot(db: CoreDatabase, backup: CoreBackup): string {
   const { data } = parseSnapshot(backup);
   return db.tx(() => {
-    const used = db.sql.prepare("SELECT 1 FROM matters UNION ALL SELECT 1 FROM personal UNION ALL SELECT 1 FROM meta WHERE id='sealed' LIMIT 1").get();
+    const used = db.sql.prepare("SELECT 1 FROM matters UNION ALL SELECT 1 FROM personal UNION ALL SELECT 1 FROM library_heads "+
+      "UNION ALL SELECT 1 FROM library_recovery UNION ALL SELECT 1 FROM meta WHERE id='sealed' LIMIT 1").get();
     if (used || db.auth.revision) return "保留本机已有的脉络和授权，未覆盖本机数据";
     for (const item of data.personal) {
       if (item.status !== "deleted") db.run("INSERT INTO personal VALUES(?,?)", item.id, JSON.stringify(item));
     }
     // Source scopes are *not* restored. The host must grant them again and refresh the same evidence.
+    stageLibraryRestore(db,data.library ?? []);
+    restoreDeliveryGuards(db,data.deliveryGuards ?? []);
     if (data.entries.length) db.set("sealed", { format: FORMAT, entries: data.entries, profile: data.profile, personal: [] });
     const auth = db.auth;
     db.set("auth", { ...auth, selection: { ...auth.selection, ...data.profile }, revision: 1 });
-    return data.entries.length ? "已恢复版本记录。请重新选择原来源并更新，核实依据后解锁相应事项" : "";
+    return data.entries.length || data.library?.length ? "已恢复版本记录。请重新选择原来源并更新，逐版核实依据后解锁对应内容" : "";
   });
 }
 

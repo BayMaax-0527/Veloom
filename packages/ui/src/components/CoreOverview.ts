@@ -1,10 +1,46 @@
 import { GLOBAL_LOOM_ID, type LoomDocSummaryCard, type LoomSelfAnchor } from "../../../shared/src/LoomTypes.js";
 import type { CoreDocument, CoreProposal, CoreRevision, CoreState, CoreProgress, SourceCoverage } from "../../../shared/src/LoomCoreTypes.js";
+import { documentId, libraryTitle, safeCaption, sensitiveDocuments } from "../../../shared/src/LibraryAccess.js";
 
 export { matterCaption } from "../../../shared/src/WelcomeGreetingHelpers.js";
 
 export function isSensitiveMatter(doc: CoreDocument) {
   return !!doc.risk || !!doc.lookback?.risk || doc.proposals.some(p => !!p.risk);
+}
+
+/** Readable catalog excerpts only. Original quotations and the editor remain verbatim. */
+export function memoryExcerpt(body: string, size = 120) {
+  const summary = body.slice(0, size * 3).replace(/^#{1,6}\s+/gm, "")
+    .replace(/(\*\*|__|~~|\x60)(.+?)\1/g, "$2")
+    .replace(/!?\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\s+/g, " ").trim();
+  const chars = Array.from(summary);
+  return chars.length > size ? chars.slice(0, size).join("") + "…" : summary;
+}
+
+/** The editor must retain an authorized, deliberately emptied document so
+ * history can restore it. Model attachments have stricter requirements. */
+export function visibleLibrary(state: CoreState) {
+  const sources = new Map<string, string>();
+  for (const item of state.options.sources ?? []) {
+    sources.set(item.source, sources.has(item.source) ? "" : item.domain);
+  }
+  function unique<T extends { id: string }>(items?: T[]) {
+    if (!state.options.enabled || !items) return [];
+    const seen = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const item of items) {
+      if (seen.has(item.id)) duplicates.add(item.id);
+      seen.add(item.id);
+    }
+    return items.filter(item => item.id && !duplicates.has(item.id));
+  }
+  const library = unique(state.library).filter(d => documentId.test(d.id) && d.status !== "restricted" &&
+    d.evidence.every(e => sources.get(e.source) === d.domain) &&
+    (!d.retainedSources || d.retainedSources.every(s => sources.get(s) === d.domain)));
+  const domains = new Map(library.map(d => [d.id, d.domain]));
+  const matters = unique(state.matters).filter(m => /^track:[a-f0-9]{32}$/.test(m.id) &&
+    m.documentRefs.every(r => domains.get(r.id) === m.domain) && m.timeline.every(t => domains.get(t.ref.id) === m.domain));
+  return { library, matters };
 }
 
 export function changedPreview(doc: CoreDocument) {
@@ -26,28 +62,43 @@ export function judgmentText(doc: CoreDocument) {
 /** A projection for existing search, onboarding, composer, welcome cards and breadcrumbs. No file paths. */
 export interface LoomWorkspaceSnapshot extends CoreState {
   docs: LoomDocSummaryCard[];
+  libraryCards: LoomDocSummaryCard[];
   selfAnchor: LoomSelfAnchor | null;
   spaceDir: null;
   activities: [];
 }
 export function toSnapshot(state: CoreState): LoomWorkspaceSnapshot {
+  const { library, matters } = visibleLibrary(state);
   const { name, role } = state.options.selection;
   const now = state.progress?.finishedAt ?? state.progress?.startedAt ?? "";
-  const docs: LoomDocSummaryCard[] = state.documents.filter(d => d.status === "current").map(doc => ({
-    docId: doc.id, slug: doc.id, title: doc.title, role: "matter", lifecycle: doc.unknowns.length ? "disputed" : "active",
+  const docs: LoomDocSummaryCard[] = state.documents.filter(d => state.options.enabled && d.status === "current").map(doc => ({
+    docId: doc.id, slug: doc.id, title: safeCaption(doc.title, "查看判断"), role: "matter", lifecycle: doc.unknowns.length ? "disputed" : "active",
     temperature: doc.proposals.length ? "hot" : "warm", cadence: "one_off", rhythm: null,
     sensitivity: isSensitiveMatter(doc) ? "confidential" : "internal",
     semanticSummary: changedPreview(doc) ? "旧预览已失效，需重新核实" : judgmentText(doc), eventAt: doc.createdAt,
     bodyCharCount: doc.body.length, semanticStale: changedPreview(doc), salienceScore: doc.proposals.length ? 1 : 0.4,
-    tags: [doc.group, doc.period].filter(Boolean), updatedAt: doc.createdAt,
+    tags: [doc.group, doc.period].filter(Boolean).map(v => safeCaption(v, "敏感信息")), updatedAt: doc.createdAt,
   }));
+  const privateDocs = sensitiveDocuments(library);
+  const libraryCards: LoomDocSummaryCard[] = library.map(doc => {
+    const privateText = privateDocs.has(doc.id);
+    return {
+      docId: doc.id, slug: doc.id, title: libraryTitle(doc), role: doc.role, lifecycle: "active",
+      temperature: doc.status === "history" ? "cold" : "warm", cadence: "one_off", rhythm: null,
+      sensitivity: privateText ? "confidential" : "internal",
+      semanticSummary: privateText ? "可能含敏感信息" : memoryExcerpt(doc.body, 100),
+      eventAt: doc.createdAt, bodyCharCount: doc.body.length, semanticStale: doc.status === "pending",
+      salienceScore: 0.4, tags: [doc.group, doc.period].filter(Boolean).map(v => safeCaption(v, "敏感信息")), updatedAt: doc.createdAt,
+    };
+  });
   const selfAnchor = name && state.options.enabled ? {
     projectId: GLOBAL_LOOM_ID, ownerPrincipal: "", ownerName: name, ownerAliases: [], role,
     goal: "", bias: "", updatedAt: now,
   } : null;
-  return { ...state, docs, selfAnchor, spaceDir: null, activities: [] };
+  return { ...state, ...(state.library && { library }), ...(state.matters && { matters }),
+    docs, libraryCards, selfAnchor, spaceDir: null, activities: [] };
 }
-export const stageText = { S0: "核对来源", S1: "逐段读原件", S2: "关联事项", S3: "判断责任与进展", S4: "准备预览" };
+export const stageText = { S0: "核对来源", S1: "逐段读原件", S2: "整理文档与关联", S3: "判断责任与进展", S4: "准备预览" };
 export function progressText(p: CoreProgress) {
   switch (p.status) {
     case "running": return stageText[p.stage] + " · " + p.calls.length + " 次模型调用";
@@ -84,7 +135,9 @@ export function pendingJudgment(doc: CoreDocument) {
   return "";
 }
 
-export function progressWarning(state: Pick<CoreState, "coverage" | "progress" | "documents"> & { options?: Pick<CoreState["options"], "scopeIssue"> }) {
+export function progressWarning(state: Pick<CoreState, "coverage" | "progress" | "documents"> & {
+  options?: Pick<CoreState["options"], "scopeIssue">;
+}, label: "判断" | "事项" = "事项") {
   const { progress, coverage, documents } = state;
   const unread = coverage.filter(s => !s.paused && (s.status !== "complete" || s.gaps.length || s.next));
   const blocks = coverage.filter(s=>!s.paused).reduce((n,s) => n + Math.max(0, s.blocks - s.processed), 0);
@@ -97,7 +150,7 @@ export function progressWarning(state: Pick<CoreState, "coverage" | "progress" |
     parts.push(labels + suffix + (unread.every(s => s.status === "pending") ? "尚未读取" : "未完整读取"));
   }
   if (blocks) parts.push(blocks + " 段未归纳");
-  if (pending) parts.push(pending + " 个事项待核实或重试");
+  if (pending) parts.push(pending + (label === "事项" ? " 个事项" : " 项判断") + "待核实或重试");
   if (state.options?.scopeIssue) parts.push(state.options.scopeIssue);
   if (progress?.status === "partial" && !parts.length) parts.push(progress.issues[0] || progressText(progress));
   return parts.join("，");
