@@ -27,6 +27,7 @@ export const selectionSchema = z.strictObject({
   paused: z.array(id).max(160).optional(),
   readers: z.array(z.strictObject({ source: id, provider: id, model: id, thoughtLevel: id.optional() })).max(160).optional(),
   captures: z.boolean(),
+  captureAttachments: z.enum(["local","vision"]).optional(),
 });
 export const emptySelection: CoreSelection = {
   name: "", role: "", rules: "", projectIds: [], mailIds: [], captures: false,
@@ -71,17 +72,24 @@ export interface Original {
   text: string;
   actor: string;
   stamp?: string;
+  taskState?: { updated?: string; deadline?: string; assignee?: string };
   calendar?: { start: string; end: string; cancelled: boolean; allDay?: boolean; tentative?: boolean };
   mail?: { message: string; replyTo: string; recipient: string; direct: boolean; sentBySelf: boolean; standalone?: boolean };
 }
 /** Content-free version hints for an overlapping listing. Never accept a hint without rechecking membership. */
-export type ReadIndex = Array<{ id: string; object: string; version: string; stamp?: string }>;
+export type ReadIndex = Array<{ id: string; object: string; version: string; stamp?: string }> & {
+  /** Passed with the first pull by structured clone, never a model input. */
+  capture?: { cleared:number; through:number };
+};
 export interface ReadPage {
   source: string;
   fingerprint: string;
   from: string;
   until: string;
   items: Original[];
+  /** Supplementary capture listing only. The primary window always remains 30 days. */
+  captureThrough?: number;
+  captureIncomplete?: boolean;
   unchanged?: string[];
   /** Verified original IDs matched on this page, for ordering only. */
   priority?: string[];
@@ -181,6 +189,8 @@ function canonical(_field: string, value: unknown) {
   return Object.fromEntries(Object.keys(value).sort().map(k => [k, (value as Record<string, unknown>)[k]]));
 }
 export const hash = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts, canonical)).digest("hex");
+export const captureFingerprint = (account: string, domain: LoomDomain, mode?: CoreSelection["captureAttachments"]) =>
+  mode ? hash(account,domain,"attachments",mode) : hash(account,domain);
 export const key = (...parts: unknown[]) => hash(...parts).slice(0, 32);
 export function clearIdentity(b: Binding) {
   const kind = b.category === "sent" ? "mail" : b.category;

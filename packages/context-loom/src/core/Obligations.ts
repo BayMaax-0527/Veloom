@@ -240,7 +240,7 @@ export function replied(m: Matter, ask: Observation) {
 }
 
 export function replyRequest(ask: Observation) {
-  return ask.original.category === "mail" && /回复|回信|回邮|答复|回函|回覆|邮件确认|请.{0,16}(?:确认|反馈|告知|答复)|\b(?:reply|respond|confirm)\b/i.test(requested(ask));
+  return !ask.original.id.startsWith("hand:") && ask.original.category === "mail" && /回复|回信|回邮|答复|回函|回覆|邮件确认|请.{0,16}(?:确认|反馈|告知|答复)|\b(?:reply|respond|confirm)\b/i.test(requested(ask));
 }
 
 export function needsSentCheck(ctx: Context, ask: Observation) {

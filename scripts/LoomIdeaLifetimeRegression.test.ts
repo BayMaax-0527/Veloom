@@ -248,3 +248,17 @@ for (const copyPeriod of [period, later]) test("D17 an initial batch can deliver
   assert.deepEqual(entries(h.db), []);
   assert.equal(h.docs.list().length, 0);
 });
+
+test("D17 same period and source cannot renew an idea when the active goal concerns another object", async t => {
+  const h = memoryFlow(t);
+  h.set(workspace, h.material(idea));
+  await h.read();
+  h.add("goal", "改善休息区，配置咖啡机");
+  h.days(31);
+  h.add("goal", goal);
+  h.days(60);
+  assert.ok(!h.view().some(m => m.kind === "idea"));
+  h.set(workspace);
+  await h.read();
+  assert.ok(!entries(h.db).some(m => m.kind === "idea"));
+});

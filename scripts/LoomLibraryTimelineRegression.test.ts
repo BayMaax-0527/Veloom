@@ -160,3 +160,29 @@ test("Restoring a page after the owner decision was adopted discards its pin and
   assert.notEqual(h.current().summary,h.initial.summary);
   assert.equal(h.docs.catalog([approved]).matters.length,0);
 });
+
+test("D26 explicit progress can pause, reopen, finish and archive without treating delivery as completion",async t=>{
+  const { memoryFlow } = await import("./fixtures/MemoryFlow.js");
+  const h=memoryFlow(t);
+  const start=h.material("反馈结果，排班优化已提交。","起点");
+  const advance=async (text:string) => {
+    h.days(1);
+    h.set(workspace,start,h.material("反馈结果，"+text+"。","动态"));
+    await h.read();
+    return h.docs.tracked()[0]?.status;
+  };
+  assert.equal(await advance("排班优化已暂停"),"paused");
+  assert.equal(await advance("排班优化已重新启动"),"active");
+  assert.equal(await advance("排班优化已审核通过"),"waiting");
+  assert.equal(await advance("排班优化已完成"),"done");
+  assert.equal(await advance("排班优化已终止"),"ended");
+  assert.equal(await advance("排班优化已归档"),"archived");
+  for (const change of ["排班优化通知已发出","排班优化尚未完成","排班优化审批已完成","夜班审批已终止"]) {
+    assert.notEqual(await advance(change),"done");
+    assert.notEqual(h.docs.tracked()[0]?.status,"ended");
+  }
+  h.days(50);
+  h.set(workspace);
+  await h.read();
+  assert.equal(h.docs.tracked()[0]?.status,"dormant");
+});

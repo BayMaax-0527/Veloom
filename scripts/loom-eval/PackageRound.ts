@@ -138,13 +138,17 @@ async function recover(dataDir: string, worker: string, bytes: Buffer) {
     assert.equal((await client.call("auth")).revision, 0);
     assert.ok(!existsSync(join(dataDir, "veloom.sqlite")));
     const good = await restore(bytes);
-    assert.ok(good.ok && good.notice?.includes("请重新选择原来源"));
+    assert.ok(good.ok && good.notice?.includes("已恢复备份中的记忆"));
     assert.equal((await client.call("auth")).bindings.length, 0);
-    assert.equal((await client.call("view")).documents.length, 0);
-    assert.equal((await client.call("backup")).data.withheld?.sealed, 4);
+    const restored=await client.call("view");
+    assert.equal(restored.documents.length,4);
+    assert.ok(restored.documents.every(d=>d.status==="history" && !d.proposals.length));
+    assert.ok(restored.library?.length && restored.library.every(d=>d.archivedAt && d.status==="history"));
+    assert.equal(restored.actions.length,0);
+    assert.equal((await client.call("backup")).data.archivedEntries?.length,4);
     assert.equal(faults.length, 0);
     console.log(JSON.stringify({ corruptArchiveRejected: true, restoredFiles: good.restoredFiles,
-      sealed: 4, restoredGrants: 0 }));
+      historical: 4, restoredGrants: 0 }));
   } finally { await client.close(); }
 }
 

@@ -7,11 +7,13 @@ import type {
   LoomEvidenceRecord, QuickInboxDayDetail, QuickInboxDaySummary,
   QuickInboxFileInput, QuickInboxImageInput, QuickInboxRecordedFile, QuickInboxSubmitInput, QuickInboxSubmitResult,
 } from "../../../packages/shared/src/Types.js";
+import { exportOrigin } from "./CoreExportOrigins.js";
+import { maxOfficeBytes, officeTypes } from "./CoreOffice.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import { readDirectory, readOptional, resolveUnder, type FileChange } from "./BackupFiles.js";
 import { inferImageMimeType, MAX_CHAT_IMAGE_BYTES } from "./ChatAttachments.js";
 import {
-  commitInboxFiles, dayEntries, escapeCaptureHeadings, fileSnapshotLabel, inboxAsset, inboxDate, inboxScope, managedAsset, mapDayAssets,
+  commitInboxFiles, dayEntries, documentSnapshotLabel, escapeCaptureHeadings, fileSnapshotLabel, inboxAsset, inboxDate, inboxScope, managedAsset, mapDayAssets,
   matchesInboxAsset, plannedFile, portableInboxPath, uniqueProjectName, withInboxLock,
 } from "./QuickInboxStorage.js";
 
@@ -54,8 +56,11 @@ async function prepareFile(input: QuickInboxFileInput, root: string | null, work
   if (copied && !root) throw new Error("工作区尚未就绪，无法将文件复制入工作区");
   if (copied && info.size > MAX_COPY_TO_PROJECT_BYTES) throw new Error(`文件「${name}」超过 50 MB，无法自动复制到项目目录`);
   const mime = inferImageMimeType(name);
-  // Hash, copy and image snapshot all use the same read.
-  const bytes = info.size <= MAX_COPY_TO_PROJECT_BYTES && (copied || !inside || mime) ? await readFile(path) : null;
+  // A dropped document is an inbox original, not a general-purpose read grant for the given path.
+  const ext = /\.(?:md|markdown|txt|csv|tsv)$/i.test(name) ? ".txt" : officeTypes.test(name) ? extname(name) : "";
+  const freeze = !!ext && info.nlink === 1 && info.size <= maxOfficeBytes;
+  // Hash, copy and snapshot all use the same read.
+  const bytes = info.size <= MAX_COPY_TO_PROJECT_BYTES && (copied || !inside || mime || freeze) ? await readFile(path) : null;
   if (copied && (!bytes || bytes.length > MAX_COPY_TO_PROJECT_BYTES)) throw new Error(`文件「${name}」超过 50 MB，无法复制`);
   const digest = bytes ? createHash("sha256").update(bytes).digest("hex").slice(0, 16) : undefined;
   const record: QuickInboxRecordedFile = {
@@ -63,7 +68,8 @@ async function prepareFile(input: QuickInboxFileInput, root: string | null, work
     sizeBytes: bytes?.length ?? info.size, sha256: digest,
     ...(inside || copied ? { workspaceId: workspaceId ?? undefined, workspaceRoot: root!, projectRelativePath: inside ? rel.split(sep).join("/") : undefined } : {}),
   };
-  return { record, copy: copied ? bytes : null, image: mime && bytes?.length && bytes.length <= MAX_CHAT_IMAGE_BYTES ? bytes : null };
+  const document = freeze && bytes?.length && bytes.length <= maxOfficeBytes ? { bytes, ext, origin:exportOrigin(info) } : null;
+  return { record, document, copy: copied ? bytes : null, image: mime && bytes?.length && bytes.length <= MAX_CHAT_IMAGE_BYTES ? bytes : null };
 }
 
 function fileDescription(file: QuickInboxRecordedFile): string {
@@ -133,6 +139,11 @@ export async function saveQuickInboxCapture(params: {
         assets.set(rel, file.image);
         imagePaths.push(prefix + rel);
         line += fileSnapshotLabel(rel);
+      } else if (file.document) {
+        const { bytes, ext, origin } = file.document;
+        const rel = managedAsset(date,bytes,ext);
+        assets.set(rel,bytes);
+        line += documentSnapshotLabel(rel,origin);
       }
       fileLines.push(line);
     }
@@ -209,7 +220,7 @@ export async function readQuickInboxDay(dataDir: string, projectId: string, date
   const assets = new Set<string>();
   mapDayAssets(markdown, date, (rel) => {
     const path = resolveUnder(dir, rel);
-    if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) assets.add(path);
+    if (inferImageMimeType(path) && lstatSync(path, { throwIfNoEntry: false })?.isFile()) assets.add(path);
     return rel;
   });
   return { date, filePath, markdown, externalPaths: [...new Set(externalPaths)], assetPaths: [...assets] };

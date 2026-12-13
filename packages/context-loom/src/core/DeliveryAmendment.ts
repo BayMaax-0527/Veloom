@@ -59,3 +59,32 @@ export function amendedRevision(journal:Journal,e:AmendmentAttempt,material?:Del
     // An unavailable, expired or restricted version never releases a duplicate guard.
   }
 }
+
+type Followup = Pick<DeliveryReceipt,"ticket"|"item"|"kind"|"status"> &
+  Pick<DeliveryMaterial,"action"|"output"|"origin"|"destination"|"source"> & {
+    basis?:import("./DeliveryImpact.js").DeliveryBasis;
+    submitted?:boolean;
+  };
+
+// Tracking a new, independently authorized delivery must never release the
+// original duplicate guard. A later edit, a fresh draft or a matching number
+// at a different destination cannot close an earlier correction.
+export function followupReceipt<T extends Followup>(original:T,later:readonly T[],after:string,rate:string|undefined,
+    direct:boolean,verifiedBasis:(item:T)=>boolean) {
+  const stamp=original.basis?.index.at;
+  if (!stamp) return;
+  let pending;
+  for (const next of later) {
+    const index=next.basis?.index;
+    if (!index?.at || index.at<=stamp || next.ticket===original.ticket ||
+        next.kind!==original.kind || next.source!==original.source || next.destination!==original.destination ||
+        next.kind==="draft" && next.origin!==original.origin || next.action===original.action ||
+        next.output===original.output || !next.submitted || !verifiedBasis(next)) continue;
+    const use=index.uses.find(u=>u.ref===after && u.explicit);
+    if (!use || direct && use.derivedOnly || rate && use.rate!==rate ||
+        index.uses.some(u=>u.field===use.field && u.value!==use.value)) continue;
+    if (next.status==="verified") return {ticket:next.ticket,status:"verified" as const};
+    if (next.status==="unknown" || next.status==="accepted") pending={ticket:next.ticket,status:"pending" as const};
+  }
+  return pending;
+}

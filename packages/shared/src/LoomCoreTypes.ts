@@ -67,6 +67,8 @@ export interface CoreSelection {
   paused?: string[];
   readers?: ReadingEngine[];
   captures: boolean;
+  /** Absent retains the original text-only permission. */
+  captureAttachments?: "local" | "vision";
   rules: string;
 }
 export interface CoreOptions {
@@ -152,6 +154,8 @@ export interface CoreProposal {
   body: string;
   edited: boolean;
   replacement?: string;
+  /** Only shown alongside the checked replacement of the same plan. */
+  planReasons?: Array<{section:string;why:string}>;
   previousRevision?: number;
   /** An advisory view never contains authorization or outbound arguments. */
   state: "pending" | "preview" | "changed";
@@ -237,6 +241,7 @@ export interface LibraryObservation {
 }
 /** Explicit memory. A document has no actionable proposals or authority to send anything. */
 export interface LibraryDocument extends CoreDocument {
+  archivedAt?: string;
   role: import("./LoomTypes.js").LoomDocRole;
   paragraphs: Array<{
     id: string; revision: number; digest: string; text: string; human: boolean; refs: string[];
@@ -314,8 +319,10 @@ export interface CoreChange {
 /** During conflict resolution revision is the reviewed head, resolutionBase the original edit baseline. */
 export type CoreEdit = CoreChange & { title: string; body: string; resolutionBase?: number };
 export type CoreDecision = CoreChange & { proposal: string; choice: number };
-export type CorePreviewEdit = CoreChange & { proposal: string } & ({ body: string } | { reprepare: true });
+export type CorePreviewEdit = CoreChange & { proposal: string } &
+  ({ body: string } | { reprepare: true; accept?: number[] } | { adjustPlan: true });
 export interface LoomCoreBridge extends LoomDeliveryBridge {
+  planWork(input:import("./LoomPlanWork.js").PlanWorkRequest):Promise<import("./LoomPlanWork.js").PlanWorkReview>;
   exportDocuments(input: import("./LoomExport.js").ExportRequest): Promise<import("./LoomExport.js").ExportResult>;
   arrange(input: import("./LoomBrief.js").BriefCommand):Promise<import("./LoomBrief.js").BriefReply>;
   clearSource(source: string, revision: number): Promise<{ cleared: boolean; matters: number }>;

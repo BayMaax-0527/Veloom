@@ -40,6 +40,13 @@ export function searchCore(state: CoreState, query: string): GlobalSearchItem[] 
         subtitle: "脉络事项 · " + m.timeline.length + " 条进展", domainScope: m.domain,
       });
     }
+    // Restored judgments have no active card. Only surface a matching
+    // historical text on explicit search, never as another current task.
+    if (q) for (const d of state.documents.filter(d=>/^backup:[a-f0-9]{32}$/.test(d.id) && d.status==="history" &&
+      !d.evidence.length && !d.proposals.length && (matches(q,d.title) || matches(q,d.body))).slice(0,4)) {
+      results.push({id:"loom2:"+d.id,kind:"loom_note",targetId:d.id,domainScope:d.domain,
+        title:safeCaption(d.title,"历史判断"),subtitle:"脉络 · 备份中的历史判断"});
+    }
     // Old snapshots expose only saved judgments. Never present those as additional matters
     // alongside a library or resolve doc:/track: IDs through the compatibility list.
     if (state.library === undefined && state.matters === undefined) {

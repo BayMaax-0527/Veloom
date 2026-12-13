@@ -7,7 +7,7 @@ import {
   runApiTurn,
 } from "../../../packages/acp-gateway/src/Index.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
-import { briefTurnIssue, hasBrief, matterAttachmentHandle, type MatterTurnTarget } from "../../../packages/shared/src/MatterAttachment.js";
+import { briefTurnIssue, hasBrief, matterAttachmentHandle, matterSelectionKey, type MatterTurnTarget } from "../../../packages/shared/src/MatterAttachment.js";
 import {
   applyStreamEventToBlocks,
   extractLegacySummaryFromBlocks,
@@ -154,7 +154,7 @@ async function executeReservedChatTurn(
   // The renderer cannot clear it. Keep the original text, scope and titles out of history.
   const recorded = safeAttachments.map(a => {
     if (a.kind !== "loom_note") return a;
-    const label = matters?.briefLabel(a.id);
+    const label = matters?.briefLabel(matterSelectionKey(a));
     return label || brief ? { ...a, sourceLabel: label ?? "可能含敏感信息" } : a;
   });
   const user: MessageInput = {

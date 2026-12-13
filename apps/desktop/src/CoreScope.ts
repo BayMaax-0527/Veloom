@@ -81,7 +81,7 @@ export async function removeSource(rt: MainRuntime, client: CoreWorkerClient, ac
       labels.join("、"),
       "将移除 " + impact.originals + " 条原件摘录、" + impact.notes + " 条记忆和 " +
         impact.matters + " 个事项的 " + impact.versions + " 个相关版本。",
-      library.versions && "还将移除 " + library.documents + " 份记忆文档，共 " + library.versions + " 个版本，包括手动编辑和混合来源的版本。",
+      library.versions && "将核对 " + library.documents + " 份记忆文档，共 " + library.versions + " 个版本，保留由其他来源独立支持的段落及手改。混合结论和无法独立核对的批注会移除。",
       "清除范围包括同一来源的其他名称。重新选择来源也不会重新导入已清除的旧记录。",
       "清除前会将当前可读资料存入系统废纸篓内的独立数据库。其余来源下次更新时重新整理。",
       impact.withheld && "有 " + impact.withheld + " 个事项版本已撤权或尚未解锁，无法复制，清除后无法从废纸篓找回。",

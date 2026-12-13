@@ -49,3 +49,18 @@
   .lb-panel .lb-heading,.lb-panel .lb-desc,.lb-body,.lb-instruction { padding-left:14px; padding-right:14px; }
   .lb-line { gap:6px; }
 }
+
+.lb-panel .lb-aside {
+  display: block;
+  margin: -4px 0 10px 41px;
+  padding: 0;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.lb-panel small.lb-aside { color: var(--vl-ink-2); }
+.vl-dialog-overlay.lb-supplement-shade { z-index: 2102; }
+.vl-dialog-content.lb-supplement { z-index: 2103; }
+.lb-supplement textarea { margin-block: 8px 12px; resize: vertical; max-height: 35vh; }

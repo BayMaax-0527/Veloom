@@ -1,3 +1,4 @@
+import { recordPromises } from "./HandCommitments.js";
 import { reserveLibrary } from "./LibraryRetention.js";
 import type { CoreEdit } from "../../../shared/src/LoomCoreTypes.js";
 import { check, hash, key, requireItem } from "./Contracts.js";
@@ -57,6 +58,7 @@ export function editDocument(journal:Journal,edit:CoreEdit,affected?:Set<string>
     reserveLibrary(db,h,paragraphText(parts).length,journal.now());
     const update=writeVersion(db,h,{id,topic,group,domain,role,title:combined.title},parts,"human",journal.now(),"本人编辑");
     const current=loadParts(db,update.v);
+    recordPromises(db,id,sections,current,update.changes,update.v.createdAt,!!restored);
     const extra=current.filter(p=>update.changes.has(p.id) && p.human && !p.refs.length);
     const impacted=[...invalidatedBy(db,h.id,update.changes),...noteDependents(db,h.id,extra)];
     invalidateContexts(journal,impacted,true);

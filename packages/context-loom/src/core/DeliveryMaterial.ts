@@ -1,3 +1,4 @@
+import { pendingSubmission } from "./DeliveryCondition.js";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
@@ -17,7 +18,7 @@ import { approvalFingerprint } from "./DeliveryHistory.js";
 const opaque = z.string().regex(/^[a-f0-9]{32}$/);
 export const deliverySelection = z.strictObject({ id: opaque, revision: z.number().int().positive(), proposal: opaque });
 export const ticketId = z.uuid();
-export const timeWindow = z.strictObject({ notBefore: z.iso.datetime(), expiresAt: z.iso.datetime() });
+export const timeWindow = z.strictObject({ onlyIfPending:z.literal(true).optional(), notBefore: z.iso.datetime(), expiresAt: z.iso.datetime() });
 export type WindowSpec = z.infer<typeof timeWindow>;
 export const deliveryIssue = timeWindow.partial().extend({ reviewId: ticketId }).strict();
 export const deliveryBatch = timeWindow.partial().extend({
@@ -36,6 +37,7 @@ export function checkDeliveryAccess(auth: Authorization, sources: string[]) {
 
 export function checkWindow(window: WindowSpec, now: number) {
   const end = date(window.expiresAt), start = date(window.notBefore);
+  check(!window.onlyIfPending || start>now,"条件签发须明确指定稍后的核验时段");
   check(end > now && end <= now + maxWindow && start < end && start >= now - 5 * 60000, "请核对执行时段，授权最长 24 小时");
 }
 
@@ -274,7 +276,9 @@ export function deliveryMaterial(journal: Journal, item: DeliverySelection, sign
   const risk = unique([p.risk || doc.risk || "", disclosure(p.body,auth.selection.rules,p.kind !== "patch")]
     .map(s => s.trim().replace(/。+$/,"")).filter(Boolean)).join("。");
   check([p.title,from,to,subject].every(safeLine) && !hidden.test(risk), "签发信息含有无法安全显示的字符");
+  const pendingSubject=pendingSubmission(doc,p,target,values);
   const fields = {
+    ...(pendingSubject?{pendingSubject}:{}),
     item, kind: p.kind, title: p.title, target: to, from, subject, body: p.body, risk,
     source: binding.source, origin: target.id, grant: auth.revision, action, output, mail, patch, thread: mail?.message,
     destination: hash(binding.source, target.object),

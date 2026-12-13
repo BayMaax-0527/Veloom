@@ -3,23 +3,37 @@ import { disposition, uncertain } from "./FactStatus.js";
 import type { Observation } from "./Evidence.js";
 import type { Analysis, Candidate } from "./Reasoning.js";
 import { parsedAmounts, requested } from "./Obligations.js";
+import { isSelfCommitment } from "./SelfCommitments.js";
 
 // A short internal text has no delivery target. Do not treat a request to confirm,
 // forward, approve or attend as a request to write the document it mentions.
-const form = /周报|月报|通知/;
-const compose = /(?:撰写|写一|编写|草拟|拟定|拟写|拟一|整理|起草|准备|编制|出一|汇总|制作|写份|拟份)[^，。；！？\n]{0,24}(?:周报|月报|通知)|(?:周报|月报|通知)[^，。；！？\n]{0,8}(?:请你|由你|负责)?(?:撰写|编写|草拟|拟定|拟写|整理|起草|编制)/;
+const form = /周报|月报|通知|简讯|简报|纪要|通告|公告|快讯/;
+const compose = /撰写|写一|编写|草拟|拟定|拟写|拟一|整理|起草|准备|编制|出一|汇总|制作|写份|拟份/;
 const noDraft = /(?:先别|暂不|无需|不用|不必|不要|不得|尚未要求|是否|能否|假如|如果|等到|待确认|例如|示例)/;
-const highImpact = /投标|竞标|标书|合同|法律意见|对外公告|财务报表|经营分析|签署|报价|审计报告|解聘/;
+const highImpact = /投标|竞标|标书|合同|法律意见|对外|公开发布|投资者|监管披露|财务报表|经营分析|签署|报价|审计报告|解聘/;
 
 export function writingForm(ask:Observation,wanted?:string) {
   const text=requested(ask);
-  if (!compose.test(text) || noDraft.test(text)) return;
-  return wanted ? (form.test(wanted) && text.includes(wanted) ? wanted : undefined) : text.match(form)?.[0];
+  if (noDraft.test(text)) return;
+  for (const clause of text.split(/[，,。；;！？\n]/)) {
+    const writer=compose.exec(clause);
+    const name=clause.match(form)?.[0];
+    if (name && isSelfCommitment(ask) && /提交|报送/.test(clause) && !/代交|转交|转发/.test(clause)) return name;
+    if (!writer) continue;
+    const rest=clause.slice(writer.index+writer[0].length);
+    if (name && (form.test(rest.slice(0,26)) || /(?:请你|由你|负责)/.test(clause.slice(0,writer.index))))
+      return wanted ? (form.test(wanted) && text.includes(wanted) ? wanted : undefined) : name;
+    // Unknown formats require an explicit request for a short piece of writing.
+    if (!wanted && /写|草拟|起草/.test(writer[0])) {
+      const short=rest.match(/^(?:一?[份则段篇封])?(?:简单|简短|简要|短篇)的?(?:内部)?([\p{Script=Han}]{2,12})$/u)?.[1];
+      if (short && !/转发|审批|签发|回复|决定|是否|联系人|名单|附件|表格|数据/.test(short)) return short;
+    }
+  }
 }
 
 // Normalize before checking action-specific targets. Evidence must still be
 // cited and owner responsibility checked by the ordinary S3 path.
-export function preparation(c:Candidate,ask:Observation):Candidate {
+export function preparation(c:Candidate,ask:Observation,hasMaterial=true):Candidate {
   // The model sometimes echoes a schema example. Use the verified assignment
   // for the visible title, without bringing in other sentences from the source.
   if (c.kind==="plan" && c.title==="本人要完成的工作") {
@@ -35,21 +49,35 @@ export function preparation(c:Candidate,ask:Observation):Candidate {
   if (c.kind==="decision" || c.kind==="plan") return c;
   // S3 and the preview guard validate the narrow purpose separately. A request
   // to prepare a costly report can still justify a low-cost collection message.
-  if (c.kind==="document" && c.artifact && c.cost==="low") return c;
+  if (c.kind==="document" && c.artifact && c.cost==="low" && ["催交","澄清"].includes(c.artifact.purpose)) return c;
   const text=requested(ask);
   const writing=writingForm(ask);
   const preparing=c.kind!=="todo" || !!writing || /编制|起草|撰写|编写|制作|准备/.test(text);
-  const substantial=highImpact.test(text) && /(?:编制|起草|撰写|编写|制作|准备|生成|出具|设计|整理|分析|拟写|草拟|拟定)/.test(text);
-  if (preparing && (c.cost==="high" || substantial)) return {...c,kind:"plan",target:0,cost:"high"};
+  const substantial=highImpact.test(text) && (writing || /编制|起草|撰写|编写|制作|准备|生成|出具|设计|整理|分析|拟写|草拟|拟定/.test(text));
+  if (preparing && (c.cost==="high" || substantial)) {
+    const {artifact,...rest}=c;
+    return {...rest,kind:"plan",target:0,cost:"high"};
+  }
+  // The owner still owes the work even when no report can be grounded.
+  // Never turn that gap into a separate request for the owner to fill a form.
+  if (!hasMaterial && writing && isSelfCommitment(ask) && (c.kind==="todo" || c.kind==="document"))
+    return {...c,kind:"todo",target:0};
   if (writing && (c.kind==="draft" || c.kind==="todo") && !/回信|回复|答复/.test(text)) {
     return {...c,kind:"document",target:0};
   }
   return c;
 }
 
+// Reporting instructions constrain the draft. A standalone scope sentence
+// cannot count as progress or appear as a result in the finished report.
+function reportScope(f:Observation) {
+  const s=requested(f).trim();
+  return /(?:月报|周报|简报|报告)(?:正文|内容)?(?:中)?(?:只需|仅需|仅|只|应|须|需要)(?:记录|列出|写明|说明|包括|涵盖|反映)/.test(s) &&
+    !/[0-9]|已(?:经)?(?:完成|通过|核实)|[：:]/.test(s);
+}
 export function writingFacts(analysis:Analysis, facts:Observation[],at:string) {
   const replaced=new Set(analysis.links.filter(l=>l.relation==="correction" || l.relation==="revision").map(l=>l.left));
-  return facts.filter(f=>f.original.category!=="sent" && !replaced.has(f.view.id) &&
+  return facts.filter(f=>f.original.category!=="sent" && !replaced.has(f.view.id) && !reportScope(f) &&
     ["fact","decision","result","appointment","change","correction"].includes(f.claim.kind) &&
     disposition(f,at)==="原文" && !uncertain.test(f.claim.quote));
 }
@@ -144,7 +172,7 @@ export function checkDocument(body:string,ask:Observation,facts:Observation[],wa
   const wording=unique(facts.map(f=>requested(f))).join("\n");
   // For notices the day and venue can come from different selected claims.
   // Repeating just one of them cannot ground the other.
-  if (form==="通知") {
+  if (form!=="周报" && form!=="月报") {
     const normalize=(s:string)=>s.normalize("NFKC").replace(/\s+/g,"").replace(/[。；;,.，]+$/,"");
     for (const value of values.map(normalize)) {
       if (value.length>=2 && value.length<=60 && normalize(wording).includes(value))

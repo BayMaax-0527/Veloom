@@ -1,10 +1,11 @@
+import { survivingEdition } from "./LibrarySurvivors.js";
 import { memberSources } from "./LibraryAffinity.js";
 import { z } from "zod";
 import { authorityMap, check, clearIdentity, date, hash, key, unique, type Binding, type Grant } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import type { Observation } from "./Evidence.js";
 import type { Journal } from "./Journal.js";
-import { available, type Entry, documentId, headers, limits, paragraphText, type Paragraph,
+import { available, backupKey, backupMark, bindClaim, type Entry, documentId, headers, limits, paragraphText, type Paragraph,
   type Manifest, readableHeads, signature, trimVersions, type StoredClaim } from "./LibraryStorage.js";
 
 const tag=z.string().regex(/^[0-9a-f]{32}$/);
@@ -19,19 +20,21 @@ const version=z.strictObject({id,title:label.min(1).max(200),domain:z.enum(["wor
   role:z.enum(["domain","entity","case","matter","playbook"]),note:label,author:z.enum(["model","human","decision"]),
   createdAt:z.iso.datetime(),revision:positive,parts:z.array(pointer).max(25001)});
 const record=z.strictObject({ref:tag,origin:tag,start:z.number().int().nonnegative(),end:positive.max(256000),
-  seal:digest});
+  seal:digest,source:label.min(1).optional(),when:z.iso.datetime().optional()});
 const packed=z.strictObject({
+  archived:z.strictObject({asOf:z.iso.datetime(),owner:tag}).optional(),
   id,slot:tag,scope:tag,physical:tag,source:label.min(1),volume:positive,
   members:z.array(z.strictObject({source:label.min(1),authority:tag,physical:tag})).min(1).max(160),priority:z.number().int().min(0).max(100),
   state:z.enum(["current","history"]),versions:z.array(version).min(1).max(105),nodes:z.array(paragraph),
   references:z.array(record).min(1),suppressed:z.array(z.strictObject({anchor:tag,signature:digest})),
 });
 export const libraryPayload=z.array(packed);
-type Packed=z.infer<typeof packed>;
+export type Packed=z.infer<typeof packed>;
 const pin=(p:{id:string;revision:number})=>key(p.id,p.revision);
-type LiveProof=Pick<StoredClaim,"evidence"|"authority"|"physical">;
-function proof({evidence:e}:LiveProof) {
-  return {ref:e.id,origin:e.origin,start:e.start,end:e.end,seal:hash(e.source,e.origin,e.version,e.locator,e.when,e.quote)};
+type LiveProof=Pick<StoredClaim,"evidence"|"authority"|"physical"|"archiveProof">;
+function proof({evidence:e,archiveProof}:LiveProof) {
+  return {ref:e.id,origin:e.origin,start:e.start,end:e.end,...(archiveProof ?? {
+    source:e.source,when:e.when,seal:hash(e.source,e.origin,e.version,e.locator,e.when,e.quote)})};
 }
 
 // Export only the manifests and the paragraphs they actually use. Never embed the raw
@@ -54,7 +57,9 @@ function packRecord(db:CoreDatabase,h:Entry):Packed {
   const suppressed=db.sql.prepare("SELECT anchor,signature FROM library_hidden WHERE document=? ORDER BY anchor").all(id)
     .map(r=>({anchor:String(r.anchor),signature:String(r.signature)}));
   check(references.length===refs.length && references.length,"缺少文档恢复所需的验证信息");
-  return {id,slot,scope,physical,source,volume,priority,state,versions,nodes,references,suppressed,members:memberSources(db,id)};
+  const archived=backupMark(db,id);
+  return {id,slot,scope,physical,source,volume,priority,state,versions,nodes,references,suppressed,
+    members:memberSources(db,id),...(archived?{archived}:{})};
 }
 
 export function checkLibraryPayload(items:Packed[]) {
@@ -62,6 +67,8 @@ export function checkLibraryPayload(items:Packed[]) {
   for (const h of items) {
     check(h.id===documentId(h.scope,h.slot,h.volume) && unique(h.members.map(m=>m.source)).length===h.members.length,
       "文档恢复身份无效");
+    check(h.references.every(r=>!r.source || h.members.some(m=>m.source===r.source)) &&
+      (!h.archived || h.state==="history" && h.source==="backup:"+h.scope),"备份来源与文档归属不一致");
     const nodes=new Map(h.nodes.map(p=>[pin(p),p]));
     const sources=new Set(h.references.map(r=>r.ref));
     const used=new Set<string>();
@@ -90,7 +97,7 @@ export function stageLibraryRestore(db:CoreDatabase,items:Packed[]) {
 
 export function withholdLibrary(db:CoreDatabase,withdrawn:Binding[]) {
   for (const scope of authorityMap(withdrawn).values()) {
-    db.run("UPDATE library_heads SET held=-1 WHERE scope=? OR id IN (SELECT document FROM library_members WHERE authority=?)",
+    db.run("UPDATE library_heads SET held=-1 WHERE source!='backup:'||scope AND (scope=? OR id IN (SELECT document FROM library_members WHERE authority=?))",
       scope,scope);
     db.run("DELETE FROM library_coverage WHERE scope=?",scope);
   }
@@ -113,7 +120,9 @@ function verifiedEditions(h:Packed,live:ReadonlyMap<string,LiveProof>) {
   const checked=new Set(h.references.filter(r=>{
     const c=live.get(r.ref);
     return c && h.members.some(m=>m.source===c.evidence.source && m.authority===c.authority &&
-      m.physical===c.physical) && hash(r)===hash(proof(c));
+      m.physical===c.physical) && !c.archiveProof && (!r.source || r.source===c.evidence.source) &&
+      (!r.when || r.when===c.evidence.when) && r.origin===c.evidence.origin && r.start===c.evidence.start &&
+      r.end===c.evidence.end && r.seal===proof(c).seal;
   }).map(r=>r.ref));
   if (!checked.size) return [];
   const nodes=new Map(h.nodes.map(p=>[pin(p),p]));
@@ -166,7 +175,11 @@ export function releaseLibrary(db:CoreDatabase,grant:Grant,confirmed:ReadonlySet
     if (h) releaseHistory(db,grant,confirmed,item,h);
   }
 }
-function importRecord(db:CoreDatabase,h:Packed,generation:number) {
+export function importRecord(db:CoreDatabase,h:Packed,generation:number) {
+  if (h.archived) {
+    check(!generation && h.source==="backup:"+h.scope && h.state==="history","备份不能成为实时依据");
+    db.set(backupKey(h.id),h.archived);
+  }
   const v=h.versions.at(-1)!;
   const nodes=new Map(h.nodes.map(p=>[pin(p),p]));
   const current=v.parts.map(p=>nodes.get(pin(p))!);
@@ -298,12 +311,29 @@ export function libraryClearSet(db:CoreDatabase,bindings:Binding[]) {
 }
 
 export function eraseLibrary(db:CoreDatabase,selection:ReturnType<typeof libraryClearSet>) {
+  const removed=new Set(selection.physical);
+  const occupied=new Set([...headers(db).filter(h=>!selection.copy.includes(h.id)).map(h=>h.id),
+    ...db.sql.prepare("SELECT id FROM library_recovery").all().map(r=>String(r.id))]);
+  const keep=selection.matched.filter(h=>selection.copy.includes(h.id))
+    .map(h=>survivingEdition(db,packRecord(db,h),removed,occupied));
   for (const item of selection.sealed) db.run("DELETE FROM library_recovery WHERE id=?",item.id);
-  for (const h of selection.matched) db.run("DELETE FROM library_heads WHERE id=?",h.id);
+  for (const h of selection.matched) {
+    db.run("DELETE FROM library_heads WHERE id=?",h.id);
+    db.run("DELETE FROM meta WHERE id=?",backupKey(h.id));
+    if (h.source==="backup:"+h.scope) db.run("DELETE FROM library_claims WHERE scope=?",h.scope);
+  }
   db.run("DELETE FROM library_claims WHERE json_extract(data,'$.physical') IN (SELECT value FROM json_each(?))",JSON.stringify(selection.physical));
   for (const scope of selection.scopes) {
     db.run("DELETE FROM library_heads WHERE scope=?",scope);
     db.run("DELETE FROM library_claims WHERE scope=?",scope);
     db.run("DELETE FROM library_coverage WHERE scope=?",scope);
+  }
+  for (const edition of keep) if (edition) {
+    const {item,claims,uses,promises}=edition;
+    for (const claim of claims) bindClaim(db,item.scope,claim);
+    importRecord(db,item,0);
+    for (const p of promises) db.run("INSERT INTO hand_commitments VALUES(?,?,?,?,?,?,?)",
+      item.id,p.anchor,p.revision,p.digest,p.owner,p.authored,p.sentences);
+    for (const u of uses) db.run("INSERT INTO library_uses VALUES(?,?,?,?,?)",u.context,item.id,u.anchor,u.revision,u.digest);
   }
 }

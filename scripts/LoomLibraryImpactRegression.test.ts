@@ -65,7 +65,11 @@ test("clear counts one mixed page apart from its context, keeps paused edits and
   assert.equal(copy.library[0].versions.length,3);
   assert.ok(copy.records.includes(secret) && copy.records.includes("新增批注"));
   apply(h.journal,next);
-  assert.deepEqual(h.docs.library(),[]);
+  const [remaining]=h.docs.library();
+  assert.deepEqual(new Set(remaining.evidence.map(e=>e.source)),new Set([workspace.source]));
+  const history=JSON.stringify(h.docs.history(remaining.id));
+  assert.ok(!history.includes(title) && !history.includes(secret) && !history.includes("新增批注"));
+  assert.throws(()=>h.docs.change("edit",{ ...task(doc.id,doc.revision),title,body:doc.body }),/失效/);
   assert.equal(makeSnapshot(h.db).data.withheld,undefined);
 });
 
@@ -106,7 +110,11 @@ test("clearing a mail contributor excludes other articles and recoveries from th
   assert.equal(copy.library.length,1);
   assert.ok(!copy.records.includes(other.title) && copy.records.includes(secret));
   apply(h.journal,before);
-  assert.deepEqual(h.docs.library().map(d=>d.id),[other.id]);
+  const kept=h.docs.library();
+  assert.equal(kept.length,2);
+  assert.deepEqual(kept.find(d=>d.id===other.id),other);
+  assert.ok(!JSON.stringify(kept).includes(secret));
+  assert.ok(kept.every(d=>d.evidence.every(e=>e.source===workspace.source)));
   assert.equal(h.db.sql.prepare("SELECT id FROM library_recovery").get()?.id,other.id);
 });
 
@@ -205,4 +213,74 @@ test("the native confirmation names the document versions that cannot go to Tras
   assert.equal(shown,1);
   assert.equal(answer.cleared,false);
   assert.deepEqual(impact(h.db),current);
+});
+
+test("clearing either side keeps independently anchored edits and versions after publication",async t=>{
+  for (const removed of [account,[workspace.source]]) {
+    const h=setUp(t);
+    h.seed();
+    assert.equal((await h.run()).status,"completed");
+    const [doc]=h.docs.library();
+    const sources=new Map(doc.evidence.map(e=>[e.id,e.source]));
+    const clean=doc.paragraphs.find(p=>p.refs.every(id=>!removed.includes(sources.get(id)!)))!;
+    const gone=doc.paragraphs.find(p=>p.refs.some(id=>removed.includes(sources.get(id)!)))!;
+    const note="核对时保留原表顺序。";
+    const edit=doc.body.replace(clean.text,clean.text+note);
+    h.docs.change("edit",{...task(doc.id,doc.revision),title,body:edit});
+    const auth=h.db.auth;
+    const before=sourceImpact(h.db,removed,auth.revision);
+    h.journal.configure({...auth,bindings:all.filter(b=>!removed.includes(b.source))},auth.revision,before);
+    for (let i=0;i<2;i++) {
+      const kept=h.docs.library();
+      assert.equal(kept.length,1);
+      const [d]=kept;
+      assert.equal(d.body.split(note).length,2);
+      assert.equal(d.paragraphs.filter(p=>p.refs.length===clean.refs.length && p.refs.every(r=>clean.refs.includes(r))).length,1);
+      assert.ok(d.paragraphs.some(p=>p.id===clean.id && p.human && p.text===clean.text+note));
+      assert.ok(d.evidence.every(e=>!removed.includes(e.source)));
+      const versions=h.docs.history(d.id);
+      assert.ok(versions.some(v=>v.body.includes(note)) && versions.some(v=>!v.body.includes(note)));
+      assert.ok(!JSON.stringify(makeSnapshot(h.db)).includes(gone.text));
+      assert.deepEqual(h.db.sql.prepare("PRAGMA foreign_key_check").all(),[]);
+      if (i===0) {
+        h.advance(60000);
+        const run=await h.run();
+        assert.equal(run.status,"completed",run.issues.join());
+      }
+    }
+  }
+});
+
+test("an edit carrying a copied passage from the cleared contributor is not independent",async t=>{
+  const h=setUp(t);
+  h.seed();
+  assert.equal((await h.run()).status,"completed");
+  const [doc]=h.docs.library();
+  const sources=new Map(doc.evidence.map(e=>[e.id,e.source]));
+  const clean=doc.paragraphs.find(p=>p.refs.every(id=>sources.get(id)===workspace.source))!;
+  const gone=doc.paragraphs.find(p=>p.refs.some(id=>sources.get(id)===mailbox.source))!;
+  h.docs.change("edit",{...task(doc.id,doc.revision),title,body:doc.body.replace(clean.text,clean.text+gone.text)});
+  apply(h.journal,impact(h.db));
+  assert.ok(!JSON.stringify([h.docs.library(),makeSnapshot(h.db)]).includes(gone.text));
+});
+
+test("Clearing a contributor carries only surviving current hand-authored promises to the rebuilt volume",async t=>{
+  const h=setUp(t);
+  h.seed();
+  await h.run();
+  const [doc]=h.docs.library();
+  const sources=new Map(doc.evidence.map(e=>[e.id,e.source]));
+  const keep=doc.paragraphs.find(p=>p.refs.every(id=>sources.get(id)===workspace.source))!;
+  const lose=doc.paragraphs.find(p=>p.refs.some(id=>sources.get(id)===mailbox.source))!;
+  const body=doc.body.replace(keep.text,keep.text+"我答应周五前提交人才盘点月报。")
+    .replace(lose.text,lose.text+"我会检查投递记录。");
+  h.docs.change("edit",{...task(doc.id,doc.revision),title:doc.title,body});
+  const pins=()=>h.db.sql.prepare("SELECT anchor,revision,digest,owner,authored,sentences FROM hand_commitments").all();
+  assert.equal(pins().length,2);
+  const before=pins().find(p=>p.anchor===keep.id);
+  assert.ok(before);
+  apply(h.journal,impact(h.db));
+  assert.deepEqual(pins(),[before]);
+  assert.equal(h.db.sql.prepare("SELECT document FROM hand_commitments").get()?.document,h.docs.library()[0].id);
+  assert.deepEqual(h.db.sql.prepare("PRAGMA foreign_key_check").all(),[]);
 });

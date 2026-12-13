@@ -150,7 +150,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
 
   private display(m: DeliveryMaterial, target: string, reviewId: string, expiresAt: string): DeliveryReview {
     const { item, kind, title, from, subject, thread, body, risk } = m;
-    return { item: { ...item }, kind, title, from, subject, target, ...(thread ? { thread } : {}), body, risk, reviewId, expiresAt };
+    return { ...(m.pendingSubject?{pendingSubject:m.pendingSubject}:{}), item: { ...item }, kind, title, from, subject, target, ...(thread ? { thread } : {}), body, risk, reviewId, expiresAt };
   }
 
   async deliveryReview(input: DeliverySelection): Promise<DeliveryReview> {
@@ -165,9 +165,9 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     return this.display(m,target,reviewId,expiresAt);
   }
 
-  private window(input: Pick<DeliveryIssue,"notBefore" | "expiresAt">) {
+  private window(input: Pick<DeliveryIssue,"notBefore" | "expiresAt" | "onlyIfPending">) {
     const now = this.now(), start = input.notBefore ? date(input.notBefore) : now;
-    const window = { notBefore:iso(start), expiresAt:input.expiresAt ?? iso(Math.min(now + maxWindow,start + 10 * 60000)) };
+    const window = { ...(input.onlyIfPending?{onlyIfPending:true as const}:{}), notBefore:iso(start), expiresAt:input.expiresAt ?? iso(Math.min(now + maxWindow,start + 10 * 60000)) };
     checkWindow(window,now);
     return window;
   }
@@ -200,6 +200,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     let receipt: DeliveryReceipt;
     try {
       const view = await this.firstReview(input.reviewId,review,signal);
+      check(!window.onlyIfPending || view.pendingSubject,"无法核实该收件人的待交记录");
       check(await this.confirm(structuredClone(view),{ ...window }) === true, "已取消签发");
       receipt = await this.authorize(review,view.target,window,signal);
     } finally { this.confirming = false; }
@@ -233,6 +234,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
         try {
           const token = requireItem(review);
           const view = await this.firstReview(row.reviewId,token,signal);
+          check(!window.onlyIfPending || view.pendingSubject,"缺少可核实的待交依据");
           ready.push({ row, review:token, view });
         } catch { row.error = "该项审阅已失效，请重新核实。"; }
       }

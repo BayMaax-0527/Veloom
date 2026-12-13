@@ -1,3 +1,4 @@
+import { matterSelectionKey } from "../../../shared/src/MatterAttachment.js";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
@@ -700,7 +701,7 @@ export function Composer({
         <ComposerAttachmentRail
           allowCorrection={loomEnabled && loomReferenceEnabled}
           attachments={attachments}
-          onRemove={(id) => onChangeAttachments(attachments.filter((a) => a.id !== id))}
+          onRemove={(id) => onChangeAttachments(attachments.filter((a) => matterSelectionKey(a) !== id))}
           onExpandPastedText={(att) => {
             onChangeAttachments(attachments.filter((a) => a.id !== att.id));
             const extra = att.previewText ?? "";

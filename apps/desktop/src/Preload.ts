@@ -370,6 +370,7 @@ const api: VeloomApi = {
       recheck: item => ipcRenderer.invoke("veloom:core:recheck", item),
       inspectConnector: instance => ipcRenderer.invoke("veloom:core:inspectConnector", instance),
       clearSource: (source,revision) => ipcRenderer.invoke("veloom:core:clearSource",source,revision),
+      planWork: input => ipcRenderer.invoke("veloom:core:planWork", input),
       exportDocuments: input => ipcRenderer.invoke("veloom:core:exportDocuments", input),
       arrange: input => ipcRenderer.invoke("veloom:core:arrange", input),
       remember: input => ipcRenderer.invoke("veloom:core:remember", input),

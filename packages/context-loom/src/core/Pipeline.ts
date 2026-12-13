@@ -1,3 +1,5 @@
+import { reviewOverviews } from "./OverviewReview.js";
+import { orderForPreparation } from "./DutyTiming.js";
 import { reviewLibrary, type Review } from "./LibraryReview.js";
 import { invalidateContexts } from "./LibraryLinks.js";
 import { persistLibrary } from "./LibraryWriter.js";
@@ -228,6 +230,8 @@ export class Pipeline {
     for (const wave of extractionWaves(queue, this.grant.asOf)) {
       await runLanes(wave, group => routeKey(this.grant, group[0].evidence.source), this.signal, processGroup);
     }
+    this.issues.push(...await reviewOverviews(this.journal,this.grant,Math.floor(MAX_CALLS/2)-this.count,
+      (request,validate)=>this.ask(request,1,"",validate)));
   }
 
   private async author<T>(id:string,request:Request,verify:(raw:unknown)=>T,guard:()=>void) {
@@ -282,15 +286,16 @@ export class Pipeline {
     if (!grant.recheck && this.services.lookback) {
       this.reviews=await reviewLookbacks(journal,grant,this.services,this.signal,grouped.map(reviewInput));
     }
-    for (const matter of grouped) {
+    for (const input of grouped) {
       try {
         // The facts and sent-folder coverage are still as of the original read.
         // Only the owner's corrections and decisions are newer.
-        const ctx = this.docs.context(matter, grant.recheck?.readAt ?? grant.asOf);
+        const ctx = this.docs.context(input, grant.recheck?.readAt ?? grant.asOf);
+        const {matter}=ctx;
         ctx.historyCheck=reviewHint(journal,matter,date(grant.asOf),this.reviews);
         const engine = reasoningEngine(journal.db.auth,matter.facts.map(f=>f.original.source));
         const signature = (retained = false) => hash(grant.model, engine, ctx.me.name, ctx.me.role, ctx.me.rules,
-          ctx.documentRefs, "memory-body-v2", ctx.rulings, ctx.notes, ...(ctx.historyCheck?[ctx.historyCheck]:[]), ...(ctx.memory ? [ctx.memory.digest] : []), matter.facts.map(f => {
+          ctx.documentRefs, "memory-body-v3", ctx.backupHistory, ctx.rulings, ctx.notes, ...(ctx.historyCheck?[ctx.historyCheck]:[]), ...(ctx.memory ? [ctx.memory.digest] : []), matter.facts.map(f => {
             const unchecked = responsible(f,ctx.me) && needsSentCheck(ctx,f);
             // The old receipt can explain a *previous* decision. It never certifies a new judgment.
             const previous = retained && unchecked && ctx.coverage.find(c=>c.retained &&
@@ -316,10 +321,10 @@ export class Pipeline {
         } catch (error) { this.problem("S2", ctx, error); }
       } catch (error) {
         this.guard("S2");
-        this.issues.push(["S2",matter.topic,readableError(error)].join(" · "));
+        this.issues.push(["S2",input.topic,readableError(error)].join(" · "));
         journal.db.tx(()=>{
-          invalidateContexts(journal,[matter.id]);
-          journal.db.remember("retry",matter.id,"",true);
+          invalidateContexts(journal,[input.id]);
+          journal.db.remember("retry",input.id,"",true);
         });
       }
     }
@@ -349,7 +354,7 @@ export class Pipeline {
     const urgent = work.flatMap(w=>w.judgment?prioritize(w.ctx,w.summary,w.judgment).map(i=>i.proposal):[]);
     const busy = new Set([...urgent,...this.docs.list().flatMap(d=>d.proposals)].filter(p=>p.priority==="critical")
       .map(p=>p.taskId ?? p.id)).size>=3;
-    for (const w of work) {
+    for (const w of orderForPreparation(work)) {
       const { ctx, summary } = w;
       const previews: CoreProposal[] = [];
       const judgment: Judgment = w.judgment ?? { conclusion: "", candidates: [], reasons: ["判断尚未完成，请重新更新"], support: [] };
@@ -370,7 +375,8 @@ export class Pipeline {
           continue;
         }
         try {
-          previews.push(await this.cached(w, intent.proposal.id, draftRequest(ctx, summary, intent),
+          const draftSummary=ctx.historyCheck?.reference ? { ...summary,summary:"" } : summary;
+          previews.push(await this.cached(w, intent.proposal.id, draftRequest(ctx, draftSummary, intent),
             raw => validateDraft(ctx, intent, raw, summary),prior=>prior.id===intent.proposal.id &&
               prior.state==="preview" && prior.body && !prior.edited ? {...intent.proposal,state:"preview" as const,
                 body:prior.body,risk:[...new Set([intent.proposal.risk,prior.risk].flatMap(v=>v.split("。")).filter(Boolean))].join("。")}:undefined));

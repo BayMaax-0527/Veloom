@@ -102,6 +102,8 @@ export function sameTarget(a: CorrectionTarget, b?: CorrectionTarget) {
 
 /** A duplicate write has no new revision. A later identical correction must never acquire this undo button. */
 export function ownCorrection(doc: CoreDocument, text: string, entry?: string, proposal?: string) {
-  return doc.memory?.find(row => row.kind === "correction" && row.canUndo && !row.fromPeriod &&
-    row.proposal === proposal && row.text === text && (entry === undefined || row.id === entry));
+  const matches = doc.memory?.filter(row => row.kind === "correction" && row.canUndo && !row.fromPeriod &&
+    row.proposal === proposal && row.text === text);
+  if (entry !== undefined) return matches?.find(row=>row.id===entry);
+  return matches?.find(row=>row.active) ?? matches?.find(row=>row.canReassert);
 }

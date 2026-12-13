@@ -35,7 +35,8 @@ export function verifyCapture(dataDir: string, binding: Binding, ref: SourceChec
   const scope = captureBinding(binding.domain);
   const [day, entry] = ref.locator.split("#");
   check(binding.category === "capture" && binding.source === scope.source && ref.source === binding.source &&
-    binding.fingerprint === scope.fingerprint && binding.account === scope.account && /^\d{4}-\d\d-\d\d$/.test(day) &&
+    [scope,captureBinding(binding.domain,"local"),captureBinding(binding.domain,"vision")]
+      .some(s => s.fingerprint === binding.fingerprint) && binding.account === scope.account && /^\d{4}-\d\d-\d\d$/.test(day) &&
     ref.locator === day + "#" + ref.object && entry === ref.object, "收集定位不明确");
   const path = resolveUnder(resolveQuickInboxDir(dataDir,GLOBAL_LOOM_ID),day + ".md");
   const info = lstatSync(path);

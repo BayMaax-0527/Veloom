@@ -49,11 +49,28 @@ const extraction = [
 
 const commitmentRule = "已发邮件、快速收集或本人对话中明确承诺未来具体行动时，保留第一人称原词和完整原句，kind=request，value 摘录含期限的行动。引用、指令、假设、草稿、回执、已完成或撤销的事情不算承诺。";
 
-export function extractRequest(blocks: Block[], at: string) {
+/** A deeper reading may add facts but cannot retract an earlier verified quotation. */
+export function reviewedBlock(block: Block, prior: BlockResult, raw: unknown, digest: string): BlockResult {
+  const { results } = responseSchema.parse(raw);
+  check(results.length === 1 && results[0].block === 1 && verifiedBlock(block,prior), "复核材料不匹配");
+  const result = validateBlock(block,itemSchema.parse(results[0]),digest);
+  check(result.status === "facts","未能核实原有事实，已保留原先的归纳");
+  const combined = [...prior.claims];
+  for (const claim of result.claims) {
+    if (!combined.some(c=>c.start===claim.start && c.end===claim.end && c.attribute===claim.attribute &&
+      c.subject===claim.subject && c.value===claim.value)) combined.push(claim);
+  }
+  check(combined.length <= 64,"复核材料超出范围");
+  return { ...result,claims:combined };
+}
+
+export function extractRequest(blocks: Block[], at: string, full=false) {
   const rule = blocks.some(commitmentHint) ? extraction + "\n" + commitmentRule : extraction;
-  return prompt("S1", rule, { blocks: blocks.map(({ evidence: o, content, offset }, i) => ({
+  const taskRule=blocks.some(b=>b.evidence.taskState)?
+    "\n【待办字段】来自当前任务列表。尊重执行人、截止、最后更新时间的区别，when 可能仅为看到它的时间。请求引文同时保留动作和结构化执行人。":"";
+  return prompt("S1", rule+taskRule, { blocks: blocks.map(({ evidence: o, content, offset }, i) => ({
     block: i + 1, source: o.category, title: o.title, when: o.when, actor: o.actor,
-    depth: date(at) - date(o.when) < 7 * dayMs ? "full" : "overview", offset, content,
+    depth: full || date(at) - date(o.when) < 7 * dayMs ? "full" : "overview", offset, content,
   })) });
 }
 
@@ -123,6 +140,7 @@ export { batches } from "./ExtractionOrder.js";
 export interface Observation {
   /** Reconstructed from the live host binding on each read, never from a model or a saved document. */
   ownerAuthored?: true;
+  localParagraph?:{document:string;anchor:string};
   view: EvidenceView;
   original: StoredOriginal;
   alternatives: string[];
@@ -202,6 +220,23 @@ export function observations(db: CoreDatabase, at: string, focus?: string[], onl
   return [...representations.values()].flat();
 }
 
+// A contract number must be labelled in the quotation or its actual heading.
+// Do not search the rest of a file (a register may list dozens of agreements).
+export function contractNumber(f:Observation) {
+  const {original:o,claim:c}=f;
+  if (o.text.slice(c.start,c.end)!==c.quote) return;
+  const pattern=/合同(?:编号|号|ID)\s*(?:为|[:#])?\s*([A-Z0-9][A-Z0-9_-]{3,47})(?![A-Z0-9_/-])/gi;
+  const ids=new Set<string>();
+  // A neighbouring single-field sentence is often split off in S1. Only
+  // accept the complete standalone field immediately following this quote.
+  const adjacent=o.text.slice(c.end,c.end+88).match(/^[。；;\n]?\s*合同(?:编号|号|ID)\s*(?:为|[:：#])?\s*[A-Z0-9_-]{4,48}\s*(?:[。；;\n]|$)/i)?.[0];
+  for (const text of [c.quote,o.title,adjacent ?? ""]) {
+    for (const m of text.normalize("NFKC").matchAll(pattern)) if (/\d/.test(m[1])) ids.add(m[1].toUpperCase());
+  }
+  if (ids.size===1) return [...ids][0];
+  if (ids.size>1) return null;
+}
+
 // Partition only after the writer has resolved the saved paragraphs. The legacy wrapper
 // is used to verify an earlier reading, never to grant permission for a new publication.
 export function groupObservations(facts:Observation[], only?:string): Matter[] {
@@ -210,7 +245,10 @@ export function groupObservations(facts:Observation[], only?:string): Matter[] {
     const { claim:{ topic, period, group }, original }=f;
     const boundary = group && period ? "" : original.category === "mail" || original.category === "sent" ?
       key(original.account, original.mail?.replyTo || original.mail?.message || original.origin) : original.origin;
-    const id = key(original.domain, normalize(group), normalize(period), normalize(topic), boundary);
+    const number=contractNumber(f);
+    const subject=number===null ? ["ambiguous-contract",original.id,normalize(topic)] :
+      number ? ["contract",number,original.account] : normalize(topic);
+    const id = key(original.domain, normalize(group), normalize(period), subject, boundary);
     if (only && id!==only) continue;
     if (!list.has(id)) list.set(id, { id, topic, period, group, facts: [] });
     list.get(id)!.facts.push(f);
@@ -218,6 +256,9 @@ export function groupObservations(facts:Observation[], only?:string): Matter[] {
   for (const m of list.values()) {
     m.facts.sort((a,b) => a.original.source.localeCompare(b.original.source) ||
       a.original.object.localeCompare(b.original.object) || a.claim.start - b.claim.start);
+    // Aliases meet on the numbered record. Retain each original wording and
+    // select a deterministic display name even when feeds arrive out of order.
+    m.topic=m.facts[0].claim.topic;
   }
   return [...list.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -230,7 +271,8 @@ export function responsible(f: Observation, me: CoreSelection) {
   if (!me.name || f.claim.kind !== "request") return false;
   const { original: o, claim: c } = f;
   if (me.paused?.includes(o.source)) return false;
-  if (c.subject === "我" || c.subject === "本人") return ownerSourceSelected(me,o) && isSelfCommitment(f);
+  if (c.subject === "我" || c.subject === "本人") return (o.id.startsWith("hand:") || ownerSourceSelected(me,o)) && isSelfCommitment(f);
+  if (o.taskState?.assignee && o.taskState.assignee!==me.name) return false;
   if (o.category === "sent" || o.category === "chat" || o.calendar?.cancelled || o.calendar?.tentative) return false;
   // A copied first-person statement mentioning the user's name is not an assignment to that name.
   if (o.category === "capture" && /(?:我|本人)(?:会|将|承诺|来|负责)/.test(c.quote)) return false;

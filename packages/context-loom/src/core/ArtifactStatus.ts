@@ -111,26 +111,53 @@ function possible(text:string) {
   return items;
 }
 
+/** Only a dated, explicit rejection of this department's own submission
+ * can supersede its receipt. Reopening collection additionally requires a
+ * resubmission instruction. A return alone says nothing about who acts next. */
+export function returnedMaterial(ctx:Context,f:Observation,focus:string) {
+  const {topic,group,period}=ctx.matter;
+  if (f.claim.subject!==focus || !topic || f.claim.topic!==topic || f.claim.group!==group || f.claim.period!==period ||
+      f.original.category==="sent" || !["fact","change","correction","result"].includes(f.claim.kind) ||
+      !(Date.parse(f.original.when)<=Date.parse(ctx.at))) return;
+  const line=trimIntro(clean(originalText(f))).replace(/[。;!]$/,"");
+  if (!line.startsWith(focus)) return;
+  const match=/^的?(.+?)(?:现已|已经|已)(?:被)?(?:退回|驳回)(?:,(?:须|需|需要|请|必须)(?:重新(?:提交|报送|上报|填报)|重交))?$/.exec(line.slice(focus.length));
+  if (!match) return;
+  const object=match[1].replace(/^(?:本批|本次|本期)/,"");
+  const targets=[clean(topic),clean(period+topic)];
+  if (!targets.some(t=>object.startsWith(t) && /^(?:材料|文件|数据|报表|表格|报告)?$/.test(object.slice(t.length)))) return;
+  return match[0].includes(",") ? "reopen" : "returned";
+}
+
 export function gapProgress(ctx:Context,ask:Observation,gap:Observation,focus:string,purpose:Purpose,others:Observation[]):Progress | undefined {
   const proof=requested(gap);
   const threshold=Math.max(Date.parse(gap.original.when),Date.parse(ask.original.when));
   if (focus===ctx.me.name) return;
   const ambiguous=others.some(f=>f!==ask && f.claim.kind==="request" && f.claim.subject===ask.claim.subject &&
     requested(f)!==requested(ask) && /收集|汇总|统筹|跟进|催交|协调|汇编/.test(requested(f)));
-  const texts=others.filter(f=>["fact","result","change","correction","open"].includes(f.claim.kind) &&
+  const scoped=others.filter(f=>["fact","result","change","correction","open"].includes(f.claim.kind) &&
+    f.original.domain===ask.original.domain && f.original.category!=="sent" && f.claim.topic===ask.claim.topic &&
+    f.claim.period===ask.claim.period && f.claim.group===ask.claim.group &&
     (!f.claim.subject || f.claim.subject===focus) &&
-    Date.parse(f.original.when)>=threshold && Date.parse(f.original.when)<=Date.parse(ctx.at))
-    .map(f=>({text:originalText(f),tentative:f.claim.kind==="open"}));
-  texts.push(...ctx.notes.map(text=>({text,tentative:false})));
-  let pending=false;
+    Date.parse(f.original.when)>=threshold && Date.parse(f.original.when)<=Date.parse(ctx.at));
+  const returns=purpose==="催交" ? scoped.flatMap(f=>{
+    const state=returnedMaterial(ctx,f,focus);
+    return state ? [{time:Date.parse(f.original.when),state}] : [];
+  }) : [];
+  const lastReturn=returns.reduce((n,r)=>Math.max(n,r.time),-Infinity);
+  const texts=scoped.map(f=>({text:originalText(f),tentative:f.claim.kind==="open",time:Date.parse(f.original.when)}));
+  // Untimed notes can explain the old receipt, but cannot date it after an
+  // explicit rejection. Only a later, verified receipt resolves that return.
+  if (!returns.length) texts.push(...ctx.notes.map(text=>({text,tentative:false,time:Date.parse(ctx.at)})));
+  let pending=returns.some(r=>r.time===lastReturn && r.state==="returned");
   const statusOf=(line:string)=>ambiguous && !line.includes(clean(ctx.matter.topic)) ? undefined :
     belongs(line,ctx.matter,focus,purpose,proof);
-  for (const {text,tentative} of texts) {
-    if (!text.includes(focus)) continue;
+  for (const {text,tentative,time} of texts.sort((a,b)=>b.time-a.time || a.text.localeCompare(b.text))) {
+    if (!text.includes(focus) || time<lastReturn) continue;
     for (const line of clauses(text)) {
       const status=statusOf(line);
       if (!status) continue;
-      if (!tentative) return {focus,status};
+      if (!tentative && time>lastReturn) return {focus,status};
       pending=true;
     }
     if (possible(text).some(statusOf)) pending=true;

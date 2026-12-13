@@ -52,6 +52,18 @@ function rank(query: string, doc: LibraryDocument, p: Paragraph, codes: string[]
   return (code ? 20 : 0) + (title ? 6 : 0) + Math.min(details.size, 6);
 }
 
+// A neighboring paragraph may come from another authorized project. Never
+// use its title, topic, links or text for scoring or as a suggestion label.
+function scopedParagraph(doc: LibraryDocument, p: Paragraph): LibraryDocument {
+  return {
+    id:doc.id, revision:doc.revision, createdAt:doc.createdAt, author:doc.author, domain:doc.domain,
+    status:doc.status, role:doc.role, topic:p.topic || "", title:p.topic || "脉络记录", body:p.text,
+    evidence:doc.evidence.filter(e => p.refs.includes(e.id)), paragraphs:[p], period:p.period || "",
+    note:"", group:"", conclusion:"", proposals:[], links:[], decisions:[], reasons:[], unknowns:[],
+    matterIds:[], contextIds:[],
+  };
+}
+
 export interface RecallTarget { projectId: string; providerId: string; modelId: string | null }
 
 /** Same function in the composer and host. A match is only a local suggestion. It does not
@@ -78,7 +90,8 @@ export function suggestParagraph(state: CoreState, input: string, target: Recall
   let top = 0;
   let runnerUp = 0;
   for (const doc of accessibleLibrary(state)) {
-    if (doc.domain !== "work" || doc.risk || doc.compactReview || doc.evidence.some(e => !sources.has(e.source))) continue;
+    if (doc.domain !== "work" || doc.risk || doc.compactReview) continue;
+    const mixed = doc.evidence.some(e => !sources.has(e.source));
     if (!codes.length && !subject(doc.title,query) && !subject(doc.topic,query) &&
         !doc.paragraphs.some(p => p.topic && subject(p.topic,query))) continue;
     if (librarySensitive(doc) || privateText.test(doc.title) || polluted.test(doc.title) || hasCredential(doc.title)) continue;
@@ -88,14 +101,19 @@ export function suggestParagraph(state: CoreState, input: string, target: Recall
           privateText.test(p.text) || polluted.test(p.text) || hasCredential(p.text) ||
           p.refs.some(ref => {
             const e = evidence.get(ref);
-            return !e?.quote.trim() || !e.origin || !e.version;
+            return !e?.quote.trim() || !e.origin || !e.version || !sources.has(e.source);
           })) continue;
-      const score = rank(query,doc,p,codes);
+      if (mixed && (p.human || hasCredential(p.topic || "") || privateText.test(p.topic || "") ||
+          polluted.test(p.topic || "") || doc.links.some(l =>
+            p.refs.includes(l.left) && !sources.has(evidence.get(l.right)?.source ?? "") ||
+            p.refs.includes(l.right) && !sources.has(evidence.get(l.left)?.source ?? "")))) continue;
+      const visible = mixed ? scopedParagraph(doc,p) : doc;
+      const score = rank(query,visible,p,codes);
       if (score <= top) { runnerUp = Math.max(score,runnerUp); continue; }
       runnerUp = top;
       top = score;
       const disputed = doc.links.some(l => l.relation === "conflict" && (p.refs.includes(l.left) || p.refs.includes(l.right)));
-      best = { document: doc, paragraph: p, caution: disputed ? "记录中还有分歧" : quantityCaution(query,p.text.normalize("NFKC")) };
+      best = { document: visible, paragraph: p, caution: disputed ? "记录中还有分歧" : quantityCaution(query,p.text.normalize("NFKC")) };
     }
   }
   // A close call is a reason to leave the composer quiet. Manual @ remains available.

@@ -32,7 +32,8 @@ function instruction(text: string, topic: string, daily = false): RoutineIntent 
     if (!s || handover.test(s) || keepMajor.test(s)) continue;
     s = s.replace(/^(.+提醒我)((?:日常|例行|常规)(?:工作|事务|任务|事项))$/,"$2$1");
     let rule: RoutineIntent;
-    if (majorOnly.test(s)) rule = { responsible: false };
+    if (/^(?:日常|例行|常规)(?:工作|事务|事项|任务)?不提醒我?$/.test(s)) rule = {reminders:false};
+    else if (majorOnly.test(s)) rule = { responsible: false };
     else if (/^(?:我|本人)(?:现在|目前|以后)?(?:不再|不)(?:负责|处理|执行)(?:日常|例行|常规)(?:工作|任务|事项|事务)$/.test(s)) {
       daily = true;
       rule = { responsible: false };
@@ -60,6 +61,20 @@ function instruction(text: string, topic: string, daily = false): RoutineIntent 
     }
   }
   if (result.responsible !== undefined || result.reminders !== undefined) return result;
+}
+
+/** A dated handover is a report by the owner. It never appoints a new holder. */
+export function directHandover(text:string,topic:string) {
+  const rule=instruction(text,topic);
+  if (rule?.responsible!==false || rule.reminders!==false) return false;
+  const chunks=text.normalize("NFKC").replace(/[ \t]/g,"").replace(/^更正:/,"").split(/[,。;!\r\n]/).filter(Boolean);
+  const label=topic.normalize("NFKC").replace(/[ \t]/g,"");
+  let first=chunks[0] ?? "";
+  if (label.length>=2 && first.startsWith(label)) first=first.slice(label.length).replace(/^的/,"");
+  first=first.replace(scope,"");
+  return chunks.length===3 && handover.test(first) && /^(?:去年|今年|已|就|交给|移交给|转给)/.test(first) &&
+    !/转述|未|不|拟|吗|吧|的话|说|建议|考虑|计划|准备|打算|之后|以后|除外|待定/.test(first) &&
+    chunks.slice(1).some(s=>majorOnly.test(s));
 }
 
 /** Each dimension follows the newest clear instruction on this same matter. Caller supplies

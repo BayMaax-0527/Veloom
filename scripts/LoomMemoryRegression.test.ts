@@ -328,3 +328,19 @@ test("D40 a new cross-period preference during an in-flight judgment fences stal
   assert.equal(h.doc(period).status, "history");
   assert.equal(h.doc(later, "归档", "建设组").status, "current");
 });
+
+test("D45 the full section order can reach S4 while names and free-form text cannot", async t => {
+  const h = memoryFlow(t);
+  h.set(workspace, h.material(initial));
+  await h.read();
+  h.add("preference", "月报先列异常，再列原因。机密材料只交给张经理，电话 123456。");
+  const writing = prompt("S4", "", { kind: "document" });
+  const input = () => JSON.parse(memoryRequest(h.recall(), writing).input);
+  assert.deepEqual(input().memory.map((v: { text: string }) => v.text), ["先列异常，再列原因"]);
+  h.add("preference", "不要先列异常，再列原因。");
+  assert.equal(input().memory, undefined);
+  h.add("preference", "先列原因，再列异常。");
+  assert.deepEqual(input().memory.map((v: { text: string }) => v.text), ["先列原因，再列异常"]);
+  h.add("preference", "以后别这么写。");
+  assert.equal(input().memory, undefined);
+});

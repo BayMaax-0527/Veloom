@@ -209,13 +209,14 @@ export async function* readConnector(rt: ConnectorHost, binding: Binding, grant:
 }
 
 export async function connectorChanges(rt: ConnectorHost, binding: Binding, grant: ConnectorReadGrant, until: string,
-  signal: AbortSignal, guard?: ConnectorGuard): Promise<ConnectorChangeSet> {
+  signal: AbortSignal, guard?: ConnectorGuard, windows?:import("./CoreConnectorRows.js").MetadataWindows,
+  lower?:string): Promise<ConnectorChangeSet> {
   const run = operation(rt, grant.instance, signal, true, grant, guard);
   const { session } = run;
   try {
     ensure(grant.revision.endsWith(".1"), "该来源未声明独立元数据，不触发后台读取");
     const capability = await selectedCapability(binding, grant, until, run);
-    const result = await metadata(capability, binding, until, session);
+    const result = await metadata(capability, binding, until, session,windows,lower);
     session.check();
     return result;
   } catch (e) {

@@ -1,11 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AlertTriangle, Check, FilePenLine } from "lucide-react";
+import { Check, FilePenLine } from "lucide-react";
 import type { CoreDocument, CoreProposal, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { flushAllAutoSaves, useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { editablePreview, priorityLabel, requestFor, type RequestTicket } from "./CoreOverview.js";
 import { CorePlanMap, editorText, replaceEditorText, type PlanRange } from "./CoreLearningMap.js";
-import { CoreRedaction } from "./CoreRedaction.js";
+import { CoreRedaction, DisclosureNotice } from "./CoreRedaction.js";
 import { HeldDocumentInput } from "./CoreDocumentAccess.js";
 import { previewIdentity, usePreviewAccess } from "./CorePreviewAccess.js";
 import { confirmAction } from "./ConfirmDialog.js";
@@ -281,7 +281,8 @@ export function CoreProposalCard({ doc, proposal: p, run, busy, open, editing, s
       {!obsolete && p.due && <span>{p.due}</span>}
       <small>{p.edited ? "本人已修改" : "AI 建议"} · 仅供审阅</small>
     </div>}
-    {p.risk && <div className="lc-alert"><AlertTriangle size={16}/><span><b>可能含敏感信息，请核对外发范围</b><br/>{p.risk}</span></div>}
+    <DisclosureNotice body={showEditor ? body : p.body} risk={p.risk} file={p.kind==="patch"}
+      recipient={p.kind==="draft" && p.targetRef ? p.target.split(" · ")[0] : undefined}/>
     {!obsolete && (!review || !p.body && p.why) && <p>{p.why}</p>}
     {!!p.target && <p className="lc-secondary">{isPatch ? "原文件" : p.kind === "draft" ? "原邮件" : "相关材料"} · {p.target}</p>}
     {p.kind === "decision" && !obsolete && <div className="lc-choices">

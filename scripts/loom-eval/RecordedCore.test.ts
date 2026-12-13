@@ -37,6 +37,15 @@ async function replayRecorded(t:TestContext, scope:"main" | "writing", fixture:s
   const data: Recording = JSON.parse(await readFile(new URL("../fixtures/"+fixture,import.meta.url),"utf8"));
   assert.equal(data.model,"deepseek-v4.1-flash");
   const steps = data.runs.flatMap(run => run.responses.map(record => ({ origins:run.origins,record })));
+  if (scope==="writing") {
+    // In the original recording S4 consumed S3 insertion order. The high-priority
+    // notice and bid plan now precede the routine weekly report. Keep all three
+    // original request hashes, their exact responses and the strict step order.
+    const tail=steps.slice(-3);
+    assert.deepEqual(tail.map(({record:r})=>[r.response,r.hash.slice(0,8)]),
+      [["S4","dec2a65b"],["S4","035a282a"],["S4","14883dd5"]]);
+    steps.splice(-3,3,tail[1],tail[2],tail[0]);
+  }
   const results: unknown[] = [];
   const failures: unknown[] = [];
   let problem: unknown;

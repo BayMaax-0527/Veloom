@@ -6,6 +6,7 @@ import { BackupFileTransaction, safeSegment, type FileChange } from "./BackupFil
 
 export const inboxDate = /^\d{4}-\d{2}-\d{2}$/;
 const assetPattern = /^assets\/(\d{4}-\d{2}-\d{2})\/(?:[a-f0-9]{64}|\d{6}-[a-f0-9]{6}-\d+)\.(?:png|jpe?g|webp|gif)$/i;
+const documentPattern = /^assets\/(\d{4}-\d{2}-\d{2})\/[a-f0-9]{64}\.(?:txt|pdf|docx|xlsx|pptx)$/;
 const locks = new Map<string, Promise<unknown>>();
 
 export function withInboxLock<T>(dataDir: string, action: () => T | Promise<T>): Promise<T> {
@@ -22,7 +23,7 @@ export function inboxScope(id: string): string {
 }
 
 export function inboxAsset(path: string, date?: string): boolean {
-  const match = assetPattern.exec(path);
+  const match = assetPattern.exec(path) ?? documentPattern.exec(path);
   return !!match && (!date || match[1] === date);
 }
 
@@ -59,7 +60,7 @@ export function portableInboxPath(value: unknown, scope: string): string | undef
 export function managedAsset(date: string, bytes: Buffer, extension: string): string {
   const ext = extension.toLowerCase().replace(/^\.jpeg$/, ".jpg");
   const rel = `assets/${date}/${createHash("sha256").update(bytes).digest("hex")}${ext}`;
-  if (!inboxAsset(rel)) throw new Error("收集图片格式无效");
+  if (!inboxAsset(rel)) throw new Error("收集附件格式无效");
   return rel;
 }
 
@@ -71,7 +72,8 @@ const entryHeading = /^### \d{2}:\d{2}(?: · (?:工作|个人))? <!-- (cap_[a-f0
 const candidateHeading = /^###[ \t]+[^\r\n]*<!--[ \t]*cap_[^\r\n]*\r?$/gm;
 
 export function escapeCaptureHeadings(text: string) {
-  return text.replace(candidateHeading, heading => "\\" + heading);
+  return text.replace(candidateHeading, heading => "\\" + heading)
+    .replace(/^(?=!\[.*?\]\(assets\/|[-] (?:项目内文件|本地文件|已复制到项目目录))/gm, "\\");
 }
 
 export function dayEntries(markdown: string, strict = false): Array<{ id: string; at?: string; body: string }> {
@@ -89,11 +91,22 @@ export function fileSnapshotLabel(rel: string): string {
   return " · 已留存图片快照：`" + rel + "`";
 }
 
+// These are app-managed originals. A Markdown pathname is never a read grant.
+export function documentSnapshotLabel(rel: string, origin: string): string {
+  return " · 已留存附件快照：`" + rel + "` <!-- origin=" + origin + " -->";
+}
+
 export function mapDayAssets(markdown: string, date: string, replace: (rel: string) => string,
   scope: "inbox" | "promote" = "inbox"): string {
   const images = markdown.replace(/(!\[(?:\\.|[^\]\\\r\n])*\]\()(assets\/[^)\s]+)(\))/g, (match, start, rel, end) =>
     inboxAsset(rel, date) ? start + replace(rel) + end : match);
-  return images.replace(/^(- (?:项目内文件|本地文件|已复制到项目目录)[^\r\n]*) · 已留存图片快照：`(assets\/[^\s`]+)`$/gm,
+  const files = images.replace(/^(- (?:项目内文件|本地文件|已复制到项目目录)[^\r\n]*) · 已留存附件快照：`(assets\/[^\s`]+)` <!-- origin=([a-f0-9]{64}) -->$/gm,
+    (line, description, rel, origin) => {
+      if (!inboxAsset(rel, date)) return line;
+      if (scope === "promote") return description + " · 已留存附件快照";
+      return description + documentSnapshotLabel(replace(rel), origin);
+    });
+  return files.replace(/^(- (?:项目内文件|本地文件|已复制到项目目录)[^\r\n]*) · 已留存图片快照：`(assets\/[^\s`]+)`$/gm,
     (line, description, rel) => {
       if (!inboxAsset(rel, date)) return line;
       // Promoting a daily note never requests a second copy of a referenced local file.

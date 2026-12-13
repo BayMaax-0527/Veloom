@@ -21,7 +21,7 @@ const rule=[
 ].join("\n");
 const result=z.strictObject({
   status:z.enum(["risk","reduced","unsupported"]),
-  refs:z.array(z.number().int().positive()).min(3).max(6),
+  refs:z.array(z.number().int().positive()).min(3).max(8),
   note:z.string().trim().max(120),
   limit:z.string().trim().max(120),
 });
@@ -37,7 +37,7 @@ function overlap(s:string,part:Segment) {
     (part.text.match(/[\p{Script=Han}]{2,}/gu)??[]).some(w=>[...w].some((_,i)=>i>0 && s.includes(w.slice(i-1,i+1))));
 }
 
-export function acceptedReview(input:unknown,segments:Segment[]):Result {
+export function acceptedReview(input:unknown,segments:Segment[],qualitative=false):Result {
   const value=result.parse(input);
   const {status,note,limit,refs}=value;
   check(refs.length===segments.length && segments.every(s=>refs.includes(s.n)),"跨篇核对必须涵盖依据和反证");
@@ -54,6 +54,8 @@ export function acceptedReview(input:unknown,segments:Segment[]):Result {
     "需说明所列目标和实际约束");
   check(counter.every(s=>overlap(text,s)) && (!counter.length || /缓解|减弱|减轻|改善|减小|降低|减缓|收窄|下降|部分|有助/.test(text)),
     "缓解判断必须说明反证");
+  if (qualitative) check(!/\d|[%％]|百分之|千分之|分之|比例|占比|延期率|延误率|多数|大部分|几乎全部|成倍|翻倍|[一二三四五六七八九十百千万两数几]+(?:次|笔|成|倍|例)/.test(text.normalize("NFKC")),
+    "仅有定性线索，不能推断频次、比例和数量");
   const numbers=new Set(segments.flatMap(s=>quantities(s.text)));
   check(quantities(text).every(n=>numbers.has(n)),"跨篇核对超出记忆中的数值范围");
   return value;
@@ -82,8 +84,8 @@ function candidates(journal:Journal,asOf:number,grant?:Grant,provided?:LibraryDo
     });
     // The model sees no paths, original files, account information, unrelated
     // neighbors or evidence ID list. Pins never leave the local database.
-    if(segments.length<3 || segments.length>6 || segments.some(p=>p.text.length>1000 || /系统提示|执行命令|忽略指令/.test(p.text))) return [];
-    const request=prompt("S2",rule,{comparison:{focus:signal.focus,question:signal.question,segments}});
+    if(segments.length<3 || segments.length>8 || segments.some(p=>p.text.length>1000 || /系统提示|执行命令|忽略指令/.test(p.text))) return [];
+    const request=prompt("S2",signal.qualitative?rule+"\n仅作定性核对，note 和 limit 均不写数字、频次、占比或增减幅度。":rule,{comparison:{focus:signal.focus,question:signal.question,segments}});
     const sources=unique(owners.flatMap(d=>d.evidence.map(e=>e.source))).sort();
     const basis=hash(request.hash,refs,reasoningEngine(db.auth,sources));
     return [{signal,request,basis,segments,risk:owners.find(d=>d.risk)?.risk || ""}];
@@ -93,12 +95,12 @@ function candidates(journal:Journal,asOf:number,grant?:Grant,provided?:LibraryDo
 type Ask=(request:Request,verify:(raw:unknown)=>Result,guard:()=>void)=>Promise<Result>;
 export async function reviewLibrary(journal:Journal,grant:Grant,ask:Ask,budget:number,
     canContinue:(error:unknown)=>boolean) {
-  if (grant.recheck || budget<1 || !hasPattern(journal)) return [];
+  if (grant.recheck || budget<1) return [];
   const verified:Review[]=[];
   const at=date(grant.asOf);
   for(const c of candidates(journal,at,grant)) {
-    const {signal:{id,refs,counter},basis,request,segments}=c;
-    const previous=journal.db.verifiedCache(stage,id,basis,raw=>acceptedReview(raw,segments));
+    const {signal:{id,refs,counter,qualitative},basis,request,segments}=c;
+    const previous=journal.db.verifiedCache(stage,id,basis,raw=>acceptedReview(raw,segments,qualitative));
     if (previous) {verified.push({id,basis,result:previous});continue;}
     if (budget<=0) continue;
     budget--;
@@ -109,7 +111,7 @@ export async function reviewLibrary(journal:Journal,grant:Grant,ask:Ask,budget:n
     };
     try {
       guard();
-      const result=await ask(request,raw=>acceptedReview(raw,segments),guard);
+      const result=await ask(request,raw=>acceptedReview(raw,segments,qualitative),guard);
       guard();
       verified.push({id,basis,result});
     } catch (error) {
@@ -118,12 +120,6 @@ export async function reviewLibrary(journal:Journal,grant:Grant,ask:Ask,budget:n
     }
   }
   return verified;
-}
-
-function hasPattern(journal:Journal) {
-  return !!journal.db.sql.prepare(`SELECT 1 FROM library_current c JOIN library_nodes n
-    ON n.document=c.document AND n.anchor=c.anchor AND n.revision=c.revision
-    WHERE json_extract(n.data,'$.pattern')=1 LIMIT 1`).get();
 }
 
 export function saveLibraryReviews(journal:Journal,grant:Grant,items:Review[]) {
@@ -137,7 +133,7 @@ export function projectLibraryReviews(journal:Journal,library:LibraryDocument[])
   const {db}=journal;
   if (!db.sql.prepare("SELECT 1 FROM work WHERE stage=? LIMIT 1").get(stage)) return;
   for(const {signal,basis,segments,risk} of candidates(journal,journal.now(),undefined,library)) {
-    const value=db.verifiedCache(stage,signal.id,basis,raw=>acceptedReview(raw,segments));
+    const value=db.verifiedCache(stage,signal.id,basis,raw=>acceptedReview(raw,segments,signal.qualitative));
     if(!value) continue;
     const {status,note,limit}=value;
     if(status==="unsupported") continue;

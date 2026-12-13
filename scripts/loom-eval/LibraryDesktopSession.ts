@@ -485,6 +485,8 @@ async function duties(b:Browser,state:CoreState) {
     assert.equal(await b.read("document.querySelectorAll('.lc-proposal').length"),1,"同组稿件切换时只展开当前预览");
     await layout(b);
     if (item === plan) {
+      assert.equal(await b.read("document.querySelector('.lc-manuscript-actions').innerText.includes('制作报告')"),false,
+        "收齐份数和部门总数不能当成预算差异指标");
       await b.click(".lc-manuscript-actions button[aria-label=查看方案导图]");
       assert.equal(await b.read("document.querySelectorAll('.lc-plan-branch').length"),4);
       assert.equal(await b.read("document.querySelectorAll('.lc-draft').length"),0);

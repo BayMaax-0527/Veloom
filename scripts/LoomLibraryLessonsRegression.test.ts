@@ -278,3 +278,17 @@ test("D47 a scoped disproof retires an existing method and its proof paragraphs 
   assert.equal(after.filter(d => d.role === "case").length, 1);
   assert.deepEqual(libraryRetirements([{ ...c.source, scope: "other" }], learned), []);
 });
+
+test("D47 one original per persisted record preserves the two actual citation keys", () => {
+  const g = group();
+  const { a, b } = g.pair(finding);
+  const split = [a,b].map(({ e, original }) => ({
+    scope:g.source.scope, record:{ ...g.record, id:key("excerpt", original.id), evidence:[e] },
+    originals:new Map([[original.id,original]]),
+  }));
+  const drafts=run(...split);
+  checkReferences(drafts,split);
+  assert.deepEqual(drafts.map(v=>v.role).sort(), ["case","playbook"]);
+  assert.deepEqual(drafts,run(...split.reverse()));
+  assert.deepEqual(run(split[0], { ...split[1], record:{ ...split[1].record, period:"2026年二季度" } }), []);
+});

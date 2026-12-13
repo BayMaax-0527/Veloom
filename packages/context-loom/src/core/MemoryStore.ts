@@ -63,6 +63,14 @@ export function entries(db: CoreDatabase, scene = "") {
   });
 }
 
+export function correctionCurrent(db:CoreDatabase,item:Entry) {
+  const pin=item.correctionPin;
+  return !pin || pin.anchor===key("owner-correction",pin.document,item.id) && !!db.sql.prepare(
+    "SELECT 1 FROM library_current c JOIN library_heads h ON h.id=c.document WHERE h.state='current' " +
+    "AND c.document=? AND c.anchor=? AND c.revision=? AND c.digest=?"
+  ).get(pin.document,pin.anchor,pin.revision,pin.digest);
+}
+
 export function writeEntry(db: CoreDatabase, item: Entry) {
   const checked = schema.parse(item);
   db.set(entryKey(checked), checked);

@@ -21,6 +21,7 @@ export const stopped:BackgroundStatus = { running:false, independent:false, wait
 
 /** Timers only wake up the durable worker queue. A renderer or a plugin cannot inject these events. */
 export class CoreContinuity {
+  private readonly windows:import("./CoreConnectorRows.js").MetadataWindows=new Map();
   private timer?:ReturnType<typeof setTimeout>;
   private controller?:AbortController;
   private ticking?:Promise<void>;
@@ -51,6 +52,7 @@ export class CoreContinuity {
     this.timer = undefined;
     this.controller?.abort();
     this.controller = undefined;
+    this.windows.clear();
     this.bindings = [];
     this.allowEvents = false;
     this.stamp = "";
@@ -124,7 +126,7 @@ export class CoreContinuity {
     if (op==="stop") this.reset();
     else { this.changed(result.status); this.wake(500); }
   }
-  private async signals(access:Access, b:Binding, signal:AbortSignal) {
+  private async signals(access:Access, b:Binding, signal:AbortSignal,lower?:string) {
     const until = iso(Date.now());
     const guard = async () => {
       signal.throwIfAborted();
@@ -140,7 +142,7 @@ export class CoreContinuity {
     }
     check((b.category==="cli" || b.category==="mcp") && b.signals,"不支持的变化来源");
     const grant = grantForBinding(b,access.auth.selection.connectors ?? []);
-    return connectorChanges(this.rt,b,grant,until,signal,guard);
+    return connectorChanges(this.rt,b,grant,until,signal,guard,this.windows,lower);
   }
 
   private async tick() {
@@ -188,7 +190,7 @@ export class CoreContinuity {
           const b = requireItem(access.auth.bindings.find(candidate => candidate.source===source));
           try {
             const timed = AbortSignal.any([signal,AbortSignal.timeout(20000)]);
-            const set = await this.signals(access,b,timed);
+            const set = await this.signals(access,b,timed,plan.from?.[source]);
             timed.throwIfAborted();
             await this.port.pulse({op:"snapshot",source,revision,set});
           } catch {

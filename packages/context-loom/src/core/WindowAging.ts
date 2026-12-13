@@ -1,11 +1,16 @@
 import type { CoreDocument, SourceCoverage } from "../../../shared/src/LoomCoreTypes.js";
-import { check, date, hash, iso } from "./Contracts.js";
+import { check, date, hash, iso, type StoredOriginal } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import { deadlineBasis, pruneDeadlineReviews } from "./DeadlineReview.js";
 
 export const dayMs = 86400000;
 const span = 30 * dayMs;
 export const windowStart = (until: string) => iso(date(until) - span);
+
+/** An overdue capture can contribute to memory, never to a present-tense obligation by itself. */
+export function historicalCapture(o: StoredOriginal, at: string): boolean {
+  return o.category === "capture" && date(o.when) < date(windowStart(at));
+}
 
 // This local offset belongs to one specific retained listing. It never changes
 // the signed page count or read time and disappears with that coverage row.
@@ -21,7 +26,7 @@ export function remainingOriginals({ aged, ...read }: StoredCoverage, generation
   return read.received - count;
 }
 
-function recordRetirements(db: CoreDatabase, at: number) {
+export function recordRetirements(db: CoreDatabase, at: number) {
   const oldest = at - span;
   const affected = db.items<StoredCoverage>("SELECT data FROM coverage WHERE id=json_extract(data,'$.source') AND id IN (" +
     "SELECT DISTINCT source FROM originals WHERE active=1 AND occurred<?)", oldest);

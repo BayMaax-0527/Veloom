@@ -29,6 +29,7 @@ export function registerCoreLoomIpc(rt: MainRuntime) {
   handle("recheck", core.recheck);
   handle("inspectConnector", core.inspectConnector);
   handle("remember", core.remember);
+  handle("planWork", core.planWork);
   handle("exportDocuments", core.exportDocuments);
   handle("arrange", core.arrange);
   handle("clearSource", core.clearSource);

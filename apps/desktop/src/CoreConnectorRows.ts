@@ -133,6 +133,28 @@ function textOf(raw: unknown, path: string) {
   }
   return "";
 }
+// An outstanding-task listing describes current responsibility. An old
+// modification is distinct from today's observation and a future deadline.
+function openTask(item:unknown,paths:RecordPaths,q:Query) {
+  if (q.metadataOnly || !paths.timePath || !/(?:due|finishdate)/i.test(paths.timePath)) return;
+  const done=["todoTask.done","todoTask.completed","completed","done","isCompleted","todoTask.isCompleted",
+    "todoTask.status","status"].some(path=>/^(true|completed|closed|done|cancelled|canceled|已完成|已取消|已办结)$/i.test(String(pathValue(item,path))));
+  if (done) return null;
+  const raw=field(item,paths.timePath);
+  const changed=field(item,"todoTask.modifiedAt|todoTask.updatedAt|updatedAt|updated_at|modifiedAt|todoTask.createTime|createdAt|createTime");
+  const deadline=raw ? timeOf(raw) : undefined;
+  const updated=changed ? timeOf(changed) : undefined;
+  ensure(!updated || updated<=q.until,"待办变更时间晚于本次读取");
+  const who=field(item,"todoTask.assignee.name|assignee.name|todoTask.assignee|assignee|executor.name|executor|owner.name");
+  ensure(who.length<=100 && !/[\p{Cc}]/u.test(who),"待办执行人字段无效");
+  const taskState={...(updated?{updated}:{}),...(deadline?{deadline}:{}),...(who?{assignee:who}:{})};
+  // Only revive an old, still-open listing for a specific approaching deadline.
+  if ((!updated || updated<q.from) && deadline && (deadline<q.from ||
+      Date.parse(deadline)>Date.parse(q.until)+30*dayMs)) return null;
+  ensure(updated || deadline,"待办缺少可核实的日期");
+  if (updated && updated<q.from && !deadline) return null;
+  return {taskState,when:updated && updated>=q.from ? updated : q.until};
+}
 function lineage(item: unknown, paths: RecordPaths, input: Query, account: string, scope?: string) {
   ensure(record(item), "原件不是对象");
   accountOf(item, account);
@@ -142,11 +164,13 @@ function lineage(item: unknown, paths: RecordPaths, input: Query, account: strin
   // A task deadline may be months ahead of a change to the task itself.
   const changed = paths.timePath && /(?:due|finishdate)/i.test(paths.timePath)
     ? field(item, timePaths + "|todoTask.modifiedAt|todoTask.updatedAt|todoTask.createTime") : "";
-  const when = timeOf(changed || field(item, paths.timePath || timePaths));
+  const task=openTask(item,paths,input);
+  if (task===null) return null;
+  const when = task?.when ?? timeOf(changed || field(item, paths.timePath || timePaths));
   const thread = field(item, paths.threadPath || "threadId|chatId|conversationId");
   if (scope) ensure(thread === scope, "无法确认原件在选定的范围内");
   if (when < input.from || when > input.until) return null;
-  return { id, when, revision: field(item, revPaths), thread };
+  return { id, when, revision: field(item, revPaths), thread, taskState:task?.taskState };
 }
 
 type ReadOutcome = Original | { object: string; deferred: true } | { object: string; unchanged: string };
@@ -183,10 +207,23 @@ async function original(row: Listed, cap: Capability, input: Query, binding: Bin
       stamp = proof + "." + hash("historical-detail", object, token, when, thread, text.replace(secretUrl,"[签名链接已省略]"));
     }
   }
+  if (row.taskState) {
+    const {assignee,deadline,updated}=row.taskState;
+    ensure(text.trim() || title && title!==binding.label,"待办缺少正文和标题");
+    const source=[assignee && "执行人 "+assignee, deadline && "截止 "+deadline, updated && "最后更新 "+updated]
+      .filter(Boolean).join("，");
+    const current=(text.trim()?text:title)+"\n【待办字段】"+source;
+    const proof="task:"+hash(object,revision,detailVersion,thread,title,actor,current);
+    const previous=hints.get(object);
+    if (previous?.stamp===proof) return {object,unchanged:previous.id};
+    stamp=proof;
+    text=current;
+  }
   ensure(text.trim() && text.length <= 256000 && !text.includes("\0") && title.length <= 512 && actor.length <= 256,
     "正文缺失、含二进制或超出读取限制");
   const clean = [title, actor, text].map(value => value.replace(secretUrl, "[签名链接已省略]"));
   return {
+    ...(row.taskState?{taskState:row.taskState}:{}),
     object, origin: key(binding.source, id, thread), version: hash(object, when, revision, detailVersion, thread, clean, stamp), stamp,
     title: clean[0], actor: clean[1], text: clean[2], when, locator: binding.label + " · " + id,
   } satisfies Original;
@@ -222,7 +259,7 @@ export async function* readRows(cap: Capability, binding: Binding, until: string
         const title = field(raw, cap.paths.titlePath || "title|subject|name") || binding.label;
         const actor = field(raw, cap.paths.actorPath || "actor|author|sender|from");
         const text = textOf(raw, cap.paths.textPath || "text|body|content|description");
-        const token = cap.detail ? field(raw, "version|revision|etag") : "";
+        const token = cap.detail && !row.taskState ? field(raw, "version|revision|etag") : "";
         const proof = token && hash("detail-v1", object, token, row.when, row.thread, title, actor, text);
         const previous = hints.get(object);
         const pending = !previous || !!previous.stamp && (!proof || !previous.stamp.startsWith(proof + "."));
@@ -288,35 +325,57 @@ function metadataFields(item: unknown, paths: string[], prefix = "") {
   }
 }
 
-/** An event is only an opaque change hint. It never claims coverage or delivers evidence. */
-export async function metadata(cap: Capability, binding: Binding, until: string, session: Session): Promise<ConnectorChangeSet> {
-  ensure(cap.option.events, "该来源未提供只读变化元数据");
-  const from = new Date(Date.parse(until) - dayMs).toISOString();
-  const query: Query = { from, until, cursor: "", page: 1, metadataOnly: true };
-  const changes: ConnectorChangeSet["changes"] = [];
-  const seen = new Set<string>();
-  const count: Count = { received: 0 };
-  const fields = [cap.paths.idPath || idPaths, cap.paths.timePath || timePaths, revPaths,
-    cap.paths.threadPath || "threadId|chatId|conversationId", "account|accountId|account_id|profile"].join("|").split("|");
-  while (true) {
-    const result = pageResult(await cap.list(query), cap, query, count);
+// Cursor material never crosses IPC or enters SQLite. A restart can safely
+// replay the last unconfirmed window using the worker's opaque event marks.
+interface Resume {
+  query:Query; seen:Set<string>; count:Count; cursors:Set<string>; scope:string;
+}
+export type MetadataWindows=Map<string,Resume>;
+export async function metadata(cap:Capability,binding:Binding,until:string,session:Session,
+    windows?:MetadataWindows,lower?:string):Promise<ConnectorChangeSet> {
+  ensure(cap.option.events,"该来源未提供只读变化元数据");
+  const now=Date.parse(until);
+  const from=new Date(Math.max(now-7*dayMs,Math.min(now,lower?Date.parse(lower):now-dayMs))).toISOString();
+  const scope=hash(binding.source,binding.account,binding.fingerprint,binding.domain,cap.scope,cap.paths);
+  const prior=windows?.get(binding.source);
+  // A failed or expired plugin token is discarded. Recovery starts from the
+  // last completed scan, never from an unconfirmed local timestamp.
+  windows?.delete(binding.source);
+  const resume=prior && prior.scope===scope && prior.query.until<=until && Date.parse(prior.query.until)>now-7*dayMs ? prior:undefined;
+  const {query,seen,count,cursors}:Resume=resume ?? {scope,query:{from,until,cursor:"",page:1,metadataOnly:true},
+    seen:new Set(),count:{received:0},cursors:new Set()};
+  const changes:ConnectorChangeSet["changes"]=[];
+  const fields=[cap.paths.idPath || idPaths,cap.paths.timePath || timePaths,revPaths,
+    cap.paths.threadPath || "threadId|chatId|conversationId","account|accountId|account_id|profile"].join("|").split("|");
+  const limit=Math.min(windows?8:2,cap.maxPages || 4);
+  for (let i=0;;i++) {
+    const result=pageResult(await cap.list(query),cap,query,count);
     for (const item of result.items) {
-      metadataFields(item, fields);
-      const row = lineage(item, cap.paths, query, binding.account, cap.scope);
+      metadataFields(item,fields);
+      const row=lineage(item,cap.paths,query,binding.account,cap.scope);
       if (!row) continue;
-      ensure(row.revision, "插件变化元数据缺少版本");
-      const object = key(binding.source, row.id);
-      ensure(!seen.has(object) && seen.size < 64, "变化列表重复或超过本轮限制");
+      ensure(row.revision,"插件变化元数据缺少版本");
+      const object=key(binding.source,row.id);
+      ensure(!seen.has(object),"插件变化列表出现重复对象");
       seen.add(object);
-      changes.push({ object, version: hash(object, row.revision, row.when), when: row.when });
+      changes.push({object,version:hash(object,row.revision,row.when),when:row.when});
     }
     if (!result.more) break;
-    ensure(query.page < 2, "变化元数据分页未读完");
-    query.page = result.page;
-    query.cursor = result.cursor;
+    if (result.cursor) {
+      ensure(!cursors.has(result.cursor),"插件变化游标重复");
+      cursors.add(result.cursor);
+    }
+    query.page=result.page;
+    query.cursor=result.cursor;
+    if (i+1>=limit || !session.available(cap.cost)) {
+      await session.verify();
+      // The opaque replay set is bounded even if a plugin never closes a page.
+      if (seen.size<=5000 && query.page<=256) windows?.set(binding.source,{query,seen,count,cursors,scope});
+      return {status:"limited",changes:windows?changes:[],reason:"变化列表未读完，稍后继续"};
+    }
   }
   await session.verify();
-  return { status: "complete", changes };
+  return {status:"complete",changes,...(windows ? {through:query.until}:{})};
 }
 
 /** Reuse only the explicitly versioned detail capability. No list fallback or alternate object. */

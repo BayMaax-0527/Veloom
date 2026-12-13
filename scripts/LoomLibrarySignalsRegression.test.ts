@@ -324,3 +324,64 @@ test("Reusable monthly raw files survive literal S1 validation and editorial gro
   assert.deepEqual(sample("filled"), []);
   assert.deepEqual(sample("base", false), []);
 });
+
+test("Q04 human provenance cannot erase confirmed counterevidence or invent positive evidence", () => {
+  const human = (doc: LibraryDocument) => ({ ...doc, author: "human" as const,
+    paragraphs: doc.paragraphs.map(p => ({ ...p, human: true })) });
+  assert.deepEqual(scan(...base, human(filled)), []);
+  assert.equal(scan(...base, human(approved))[0].counter[0].id, approved.id);
+  assert.deepEqual(scan(trend, human(goal), cost), []);
+  assert.deepEqual(scan(trend, goal, human(cost)), []);
+  const appended = (text: string, doc = loss) => ({ ...doc, paragraphs: [...doc.paragraphs,
+    { id: "new", human: true, refs: [], digest: hash(text), revision: 1, text }] });
+  assert.deepEqual(scan(trend, goal, cost, appended(filled.body)), []);
+  for (const text of [name + "核心岗位或许已全部补齐。", "如果" + filled.body, name + "核心岗位尚未补齐。",
+    name + "客服岗位已全部补齐。", "外地" + filled.body]) {
+    assert.deepEqual(scan(trend, goal, cost, appended(text)), scan(...base), text);
+  }
+  assert.deepEqual(scan(...base, appended(filled.body, { ...loss, id: "elsewhere", group: "其他团队" })), scan(...base));
+});
+
+test("Q41 distinct months and matching operations permit a qualitative check without a denominator", () => {
+  const early = note("招聘审批多次延期", "延期", "2026-07-18", "审批情况");
+  const late = note("招聘审批再次延期", "延期", "2026-11-18", "审批情况");
+  const [candidate] = scan(early, late, goal, cost, loss);
+  assert.equal(candidate.qualitative, true);
+  assert.match(candidate.question, /无统计分母/);
+  assert.deepEqual(candidate.refs.map(v => v.id), [late.id, goal.id, early.id, cost.id, loss.id]);
+  assert.deepEqual(scan(early, late, goal, cost, loss, filled), []);
+  assert.equal(scan(early, late, goal, cost, loss, approved)[0].counter[0].id, approved.id);
+  for (const invalid of [
+    note("招聘审批再次延期", "延期", "2026-07-29", "审批情况"),
+    note("招聘审批多次延期", "延期", "2026-11-18", "审批情况"),
+    note("采购审批再次延期", "延期", "2026-11-18", "审批情况"),
+    note("招聘审批可能延期", "延期", "2026-11-18", "审批情况"),
+    note("招聘审批没有延期", "延期", "2026-11-18", "审批情况"),
+    note("招聘审批再次延期", "延期", "2026-11-18", "审批情况", name, { source: "workspace:other" }),
+    note("招聘审批再次延期", "延期", "2026-11-18", "审批情况", name, { origin: early.evidence[0].origin }),
+    { ...late, group: "别的部门" }, { ...late, status: "history" as const },
+  ]) assert.deepEqual(scan(early, invalid, goal, cost, loss), [], invalid.body);
+  assert.deepEqual(scan(early, late, goal), []);
+  assert.deepEqual(scan(early, late, cost, loss), []);
+});
+
+test("Q41 formal rename bridges only a dated, unambiguous change in the same source", () => {
+  const target = "华东履约中心";
+  const rename = note("已正式更名为" + target, target, "2026-09-20", "组织变更", name, { type:"change" });
+  const before = note("招聘审批多次延期", "延期", "2026-07-18", "审批情况");
+  const after = note("招聘审批再次延期", "延期", "2026-11-18", "审批情况", target);
+  const pressure = note("成本压降要求为15%", "15%", "2026-10-01", "财务安排", target);
+  const rest = [before, after, goal, pressure];
+  assert.deepEqual(scan(...rest), []);
+  assert.ok(scan(...rest,rename)[0]?.refs.some(r => r.id === rename.id));
+  assert.deepEqual(scan(...rest,{...rename,group:"其他集团"}), []);
+  assert.deepEqual(scan(...rest, note("拟正式更名为" + target, target, "2026-09-20", "组织变更", name, {type:"change"})), []);
+  assert.deepEqual(scan(...rest,rename,note("已正式更名为华东生产中心","华东生产中心","2026-09-21","变更",name,{type:"change"})), []);
+});
+
+test("Q41 a confirmed cost cancellation removes superseded pressure without inventing a new risk", () => {
+  const change = note("成本压降要求已取消","取消","2026-12-24","财务变更",name,{type:"change"});
+  assert.deepEqual(scan(trend,goal,cost,change),[]);
+  const [remaining] = scan(...base, change);
+  assert.ok(remaining && remaining.refs.some(r=>r.id===loss.id) && !remaining.refs.some(r=>r.id===cost.id));
+});

@@ -1,3 +1,5 @@
+import { handwritten, localCitation } from "./HandCommitments.js";
+import { backupHistory, entryHistory } from "./LibraryArchive.js";
 import type { CoreDecision, CoreDocument, CoreEdit, CorePreviewEdit, CoreProposal, CoreRevision } from "../../../shared/src/LoomCoreTypes.js";
 import { authorityMap, check, decideSchema, editSchema, hash, iso, key, requireItem,
   type Grant, type Section, type StoredOriginal, type StoredRevision, unique } from "./Contracts.js";
@@ -21,7 +23,7 @@ import { checkStoredRevision, logicalHistory, recoverHistory, verifiedRecovery }
 import { readableRevision } from "./RevisionAccess.js";
 import { windowState } from "./WindowAging.js";
 import { activatePreview, checkedReplacement, holdForRetry, missingPreview, previewChangeSchema, projectPreviews,
-  retainPreview, samePreview } from "./Reprepare.js";
+  requestPlanReview, requestedPlan, retainPreview, samePreview } from "./Reprepare.js";
 
 const plain = (v: StoredRevision): CoreRevision => ({
   id: v.id, revision: v.revision, author: v.author, title: v.title, body: v.body, createdAt: v.createdAt, note: v.note,
@@ -96,6 +98,7 @@ export class Documents {
   tracked() { return this.catalog().matters; }
 
   history(id: string) {
+    if (id.startsWith("backup:")) return requireItem(entryHistory(this.db,id),"备份历史不可用");
     if (id.startsWith("doc:")) return libraryHistory(this.db,id);
     check(this.get(id), "无权读取该事项");
     const pending = unresolvedDeliveryRevisions(this.db,id,this.journal.now());
@@ -110,6 +113,10 @@ export class Documents {
     const doc = id.startsWith("doc:") ? projectDocument(this.db,requireItem(readableHeads(this.db,id)[0],"文档已撤回或无权读取")) :
       this.list().find(d => d.id === id);
     const citation = requireItem(doc?.evidence.find(e => e.id === ref), "该依据已经失效");
+    if (doc && citation.origin.startsWith("hand:")) {
+      const content=requireItem(localCitation(this.db,doc,citation),"本人记录已变化，请先更新");
+      return {content,start:citation.start,end:citation.end,label:citation.locator};
+    }
     const o = this.db.get<StoredOriginal>("SELECT data FROM originals WHERE active=1 AND id=?", citation.origin);
     check(o && this.db.auth.bindings.some(b => b.source === o.source) && o.domain === doc?.domain &&
       citation.version === o.version && o.text.slice(citation.start, citation.end) === citation.quote, "原件过期或无权读取");
@@ -137,7 +144,8 @@ export class Documents {
 
   context(matter: Matter, at: string): Context {
     const readable = readableRevision(this.db,this.journal.verifiedSources());
-    const prior = this.verifiedPrior(matter) ? revisions(this.db, matter.id) : [];
+    const verified=this.verifiedPrior(matter);
+    const prior = verified ? revisions(this.db, matter.id) : [];
     const recovered = this.readyToRestore(matter);
     const versions = [...(recovered?.history ?? []), ...logicalHistory(prior).filter(readable)];
     const live = new Set(matter.facts.map(f => f.view.id));
@@ -147,10 +155,17 @@ export class Documents {
     const reading=adopted(this.db,matter,this.db.meta<number>("generation"));
     const priorRulings=activeRulings(matter,versions,me.name).filter(r=>adoptedChoice(r.memory,reading.refs));
     const manual=reading.human.filter(p=>!priorRulings.some(r=>r.memory?.anchor===p.id));
+    // The dated owner report already feeds recallMemory clause by clause.
+    // Do not replay a superseded appointment or reminder as a second raw note.
+    const memory=recallMemory(this.journal,matter,this.memoryTime ?? at);
+    const annotations=manual.filter(p=>!memory?.routineAnchors?.includes(p.id));
     const explicit=decisionsFromNotes(this.db,matter,this.verifiedPrior(matter),manual,me.name);
     const rulings = [...priorRulings.filter(r=>!explicit.some(x=>x.request===r.request)),...explicit];
-    return { matter, me, memory: recallMemory(this.journal,matter,this.memoryTime ?? at), coverage: this.journal.coverage(), at,
-      notes:unique([...notes,...manual.map(p=>p.text)]),documentRefs:reading.refs,readings:reading.readings,
+    const hand=handwritten(this.db,matter,reading.refs,manual,matter.facts.map(f=>f.view));
+    const history=backupHistory(this.journal,matter,at);
+    return { matter: hand.length?{...matter,facts:[...matter.facts,...hand]}:matter,
+      ...(history.length?{backupHistory:history}:{}), me, planEdit:requestedPlan(this.journal,verified,live), memory, coverage: this.journal.coverage(), at,
+      notes:unique([...notes,...annotations.map(p=>p.text)]),documentRefs:reading.refs,readings:reading.readings,
       rulings, decisions: unique(rulings.map(r => r.text)) };
   }
 
@@ -189,12 +204,17 @@ export class Documents {
 
   guard(ctx: Context, revision: number) {
     const generation=this.db.meta<number>("generation");
+    const input={...ctx.matter,facts:ctx.matter.facts.filter(f=>!f.original.id.startsWith("hand:"))};
+    const reading=adopted(this.db,input,generation);
     check(currentReferences(this.db,ctx.documentRefs,generation) &&
-      hash(adopted(this.db,ctx.matter,generation).refs)===hash(ctx.documentRefs),"文档段落已编辑，先前判断失效");
-    guardMemory(this.journal,ctx.matter,this.memoryTime ?? ctx.at,ctx.memory);
+      hash(reading.refs)===hash(ctx.documentRefs),"文档段落已编辑，先前判断失效");
+    const local=handwritten(this.db,input,reading.refs,reading.human,input.facts.map(f=>f.view));
+    check(hash(local.map(f=>f.view))===hash(ctx.matter.facts.slice(input.facts.length).map(f=>f.view)) &&
+      hash(backupHistory(this.journal,input,ctx.at))===hash(ctx.backupHistory ?? []),"本人记录或历史依据已变化");
+    guardMemory(this.journal,input,this.memoryTime ?? ctx.at,ctx.memory);
     const id = ctx.matter.id;
     check(Number(this.current(id)?.revision ?? 0) === revision, "用户已编辑，旧的计算结果已失效");
-    for (const f of ctx.matter.facts) {
+    for (const f of input.facts) {
       const o = this.db.get<StoredOriginal>("SELECT data FROM originals WHERE active=1 AND id=?", f.original.id);
       check(o && o.version === f.view.version && o.source === f.view.source &&
         o.text.slice(f.view.start, f.view.end) === f.view.quote && o.domain === f.original.domain &&
@@ -219,7 +239,7 @@ export class Documents {
       const editable = prior && old && readable(old) ? old : undefined;
       const evidence = m.facts.map(f => f.view);
       // Recovery can mark a proposal stale in place. Keep this publication's verified output separate.
-      const proposals = previews.map(p => ({ ...p }));
+      const proposals = previews.map(({planReasons,...p}) => p);
       const baseline = this.current(m.id);
       for (const p of prior?.proposals.filter(p => editable && p.edited) ?? []) {
         const found = proposals.findIndex(next => samePreview(next, p));
@@ -229,7 +249,8 @@ export class Documents {
           continue;
         }
         const fresh = proposals[found];
-        const same = baseline?.basis === digest && baseline.state !== "restricted" && !incomplete &&
+        const untouched=ctx.planEdit?.basis===digest && ctx.planEdit.id!==p.id;
+        const same = (baseline?.basis === digest || untouched) && baseline?.state !== "restricted" && !incomplete &&
           hash([...fresh.refs].sort()) === hash([...p.refs].sort()) && p.state === "preview" && fresh.state === "preview";
         proposals[found] = { ...fresh, body: p.body, edited: true, state: same ? "preview" : "changed" };
       }
@@ -350,7 +371,7 @@ export class Documents {
       const v: StoredRevision = { ...head, decision: undefined, editedPreview: undefined, author: "human", note: "本人编辑", createdAt: iso(this.journal.now()) };
       let changed = true;
       let state = String(this.current(doc.id)!.state);
-      const readAt="choice" in input || "title" in input ? readingForEdit(this.journal,doc,state) : undefined;
+      const readAt="choice" in input || "title" in input || "adjustPlan" in input ? readingForEdit(this.journal,doc,state) : undefined;
       if ("title" in input) {
         const merged = merge(base, head, input);
         v.title = merged.title;
@@ -370,11 +391,20 @@ export class Documents {
           head.revision === input.revision && state === "current" && windowState(doc,this.journal.now()) === "current",
           "依据或版本已更新，请重新核对");
         const proposal = requireItem(doc.proposals.find(p => p.id === input.proposal));
-        if ("reprepare" in input) {
+        if ("adjustPlan" in input) {
+          check(readAt,"请更新脉络后再核对这份方案");
+          requestPlanReview(this.journal,doc,proposal);
+          state="pending";
+          v.note="本人要求按手改内容联动调整方案";
+        } else if ("reprepare" in input) {
           const body = checkedReplacement(this.journal, doc, proposal, String(this.current(doc.id)!.basis));
           check(body, "新预览或依据已变化，请更新脉络后核对");
-          activatePreview(proposal, body);
-          v.note = "本人选择了按当前依据重新准备的预览";
+          const before=proposal.body;
+          activatePreview(proposal,body,input.accept);
+          if (input.accept) {
+            v.note="本人逐项核对了方案变更";
+            v.editedPreview={id:proposal.id,title:proposal.title,target:proposal.target,body:proposal.body,before};
+          } else v.note = "本人选择了按当前依据重新准备的预览";
         } else if ("choice" in input) {
           check(proposal.state !== "changed", "预览已失效，不能沿用");
           check(proposal.kind === "decision", "只能采纳当前决策选项");

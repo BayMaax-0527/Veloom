@@ -39,7 +39,10 @@ export function accessibleLibrary(state: CoreState, purpose: "chat" | "search" |
     const chat = purpose === "chat";
     if (!doc.paragraphs.length || doc.paragraphs.map(p => p.text).join("\n\n") !== doc.body ||
         chat && (doc.status !== "current" || doc.pendingStage || doc.localReadingOnly)) return false;
-    if (!doc.evidence.length) {
+    const archive=!!doc.archivedAt && Number.isFinite(Date.parse(doc.archivedAt)) &&
+      doc.status==="history" && doc.localReadingOnly && !doc.evidence.length && !doc.contextIds.length && !doc.matterIds.length;
+    if (doc.archivedAt && (!archive || chat)) return false;
+    if (!doc.evidence.length && !archive) {
       if (!doc.retainedSources?.length || doc.paragraphs.some(p=>!p.human || p.refs.length) ||
           doc.retainedSources.some(id=>{
             const source=sources.get(id),read=coverage.get(id);
@@ -63,7 +66,7 @@ export function accessibleLibrary(state: CoreState, purpose: "chat" | "search" |
     for (const p of doc.paragraphs) {
       if (!anchorId.test(p.id) || anchors.has(p.id) || !positive(p.revision) || !digest.test(p.digest) ||
           !p.human && !p.refs.length || new Set(p.refs).size !== p.refs.length ||
-          p.refs.some(id => !originals.has(id))) return false;
+          p.refs.some(id => archive ? !anchorId.test(id) : !originals.has(id))) return false;
       anchors.add(p.id);
     }
     return true;

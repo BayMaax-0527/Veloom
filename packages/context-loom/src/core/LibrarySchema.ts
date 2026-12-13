@@ -57,3 +57,13 @@ CREATE TABLE library_hidden (
 ) STRICT;
 CREATE TABLE library_recovery (id TEXT PRIMARY KEY, physical TEXT NOT NULL, data TEXT NOT NULL) STRICT;
 `;
+
+// A capability bound to an actual local body edit. Neither a restored version
+// nor the generic "human" flag can create a new personal obligation.
+export const authoredSchema = `
+CREATE TABLE hand_commitments (
+ document TEXT NOT NULL, anchor TEXT NOT NULL, revision INTEGER NOT NULL, digest TEXT NOT NULL,
+ owner TEXT NOT NULL, authored TEXT NOT NULL, sentences TEXT NOT NULL, PRIMARY KEY(document,anchor),
+ FOREIGN KEY(document,anchor,revision) REFERENCES library_nodes(document,anchor,revision) ON DELETE CASCADE
+) STRICT;
+`;

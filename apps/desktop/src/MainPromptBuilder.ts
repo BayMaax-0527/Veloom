@@ -1,3 +1,4 @@
+import { matterSelectionKey } from "../../../packages/shared/src/MatterAttachment.js";
 import type * as acp from "@agentclientprotocol/sdk";
 import type { MessageRecord, PromptAttachment } from "../../../packages/shared/src/Types.js";
 import { MAX_CHAT_IMAGES_PER_MESSAGE } from "./ChatAttachments.js";
@@ -88,7 +89,7 @@ export async function buildPromptBlocks(
     } else if (att.kind === "loom_note") {
       matters ??= await prepareChatMatters(rt, attachments);
       if (!matters) throw new Error("请重新选择脉络事项");
-      refLines.push(matters.prompt(att.id));
+      refLines.push(att.brief ? matters.prompt(matterSelectionKey(att)) : matters.prompt(att.id));
     } else if (
       (att.kind === "rule" || att.kind === "conversation" || att.kind === "plugin") &&
       att.resolvedReferenceText

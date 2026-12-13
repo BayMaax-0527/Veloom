@@ -3,9 +3,10 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, ArrowRight, BookOpen, Check, Download, FileText, History, MessageSquare, Network, Pencil, SpellCheck, X } from "lucide-react";
 import type { CoreDocument, CoreProposal, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
 import { exportableProposal } from "../../../shared/src/LoomExport.js";
-import { redactionPreview } from "../../../shared/src/LoomRedaction.js";
+import { redactionPreview, redactionSummary } from "../../../shared/src/LoomRedaction.js";
 import { unavailableDocument } from "./CoreDocumentAccess.js";
 import { CoreDeliveryReview } from "./CoreDeliveryReview.js";
+import { CorePlanReview } from "./CorePlanReview.js";
 import { CoreExport } from "./CoreExport.js";
 import { CoreLearning } from "./CoreLearning.js";
 import { priorityLabel } from "./CoreOverview.js";
@@ -104,12 +105,14 @@ function ReviewTools({ task, p, catalog, open, onRefresh, controls, map, toggleM
   const disabled = blocked || controls.dirty;
   const mask = useMemo(() => controls.redaction && redactionPreview(controls.redaction.body), [controls.redaction?.body]);
   const ids = useMemo(() => task.proposals.filter(x => x.kind === "draft" || x.kind === "patch").map(x => x.id), [task]);
+  const companions = useMemo(()=>catalog.companionDeliveries(task),[catalog,task]);
   const history = isOutput(p) && (p.previousRevision || p.state === "pending" || p.state === "changed" && (p.edited || p.kind === "patch"));
   const pinned = source && (source.doc.id === doc.id || p.documentRefs?.some(ref => {
     const entry = catalog.lookup(ref, doc.domain);
     return entry && !entry.masked && entry.doc.id === source.doc.id && entry.doc.revision === source.doc.revision &&
       ref.refs.includes(source.evidence.id);
   }));
+  useLayoutEffect(()=>{ setPane(undefined); inspect(undefined); },[doc.revision]);
   const trigger = () => group.current?.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]');
   function more(download?: () => void, noExport?: boolean) {
     const items: FileMenuItem[] = [];
@@ -141,7 +144,10 @@ function ReviewTools({ task, p, catalog, open, onRefresh, controls, map, toggleM
       {controls.edit && <button type="button" aria-label="编辑正文" title="编辑正文"
         className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon" disabled={blocked}
         onClick={controls.edit}><Pencil size={15}/></button>}
-      {ids.length > 0 && <CoreDeliveryReview doc={doc} proposalIds={ids} activeId={p.targetRef ? p.id : undefined} disabled={disabled} onRefresh={onRefresh}/>}
+      {catalog.canMakeReport(doc,p) && <CorePlanReview key={doc.id + ":" + doc.revision + ":" + p.id}
+        doc={doc} p={p} disabled={disabled}/>}
+      <CoreDeliveryReview doc={doc} proposalIds={ids} companionIds={companions}
+        activeId={p.targetRef ? p.id : undefined} disabled={disabled} onRefresh={onRefresh}/>
       {controls.canExport && exportableProposal(doc, p.id) ? <CoreExport documents={[doc]} proposal={p} disabled={disabled} renderTrigger={more}/> : more()}
     </>}
     {pane && !pinned && <Dialog.Root open onOpenChange={next => { if (!next && !controls.busy) setPane(undefined); }}>
@@ -157,7 +163,8 @@ function ReviewTools({ task, p, catalog, open, onRefresh, controls, map, toggleM
             {pane === "history" && <div className="lc-row lc-proposal-actions">{controls.reprepare}</div>}
             {pane === "feedback" && <CoreLearning expanded feedbackOnly doc={doc} disabled={disabled} onRefresh={onRefresh}/>}
             {pane === "mask" && mask && <>
-              <div className="lc-alert">可能含敏感信息，请核对外发范围。原稿保留在历史中。</div>
+              <div className="lc-alert"><span><b>请核对外发范围</b> · {redactionSummary(mask.locations)}<br/>
+                遮盖后仍需检查其他敏感内容，原稿保留在历史中。</span></div>
               <div className="lc-diff">{mask.masked}</div>
               <button type="button" className="vl-modal-pill-btn is-primary lc-primary" disabled={disabled}
                 onClick={() => { controls.redaction?.apply(mask.masked); setPane(undefined); }}>采用遮盖建议</button>
@@ -223,7 +230,7 @@ export function TodoManuscripts({ id, view, hold, open }: { id: string; view: Vi
             <div className="vl-catalog-start" ref={tabs}>
               {!controls.editing && <Tabs items={items} active={p.id} select={choose}/>}
             </div>
-            <ReviewTools key={JSON.stringify([doc.id, doc.revision, catalog.scopeRevision, p.id])} task={task}
+            <ReviewTools key={JSON.stringify([doc.id, catalog.scopeRevision, p.id])} task={task}
               p={p} catalog={catalog} open={open} onRefresh={view.onRefresh} controls={controls} map={map} toggleMap={() => setMap(!map)}/>
           </div>
           <div className="lc-scroll"><div className="lc-wrap is-reading">

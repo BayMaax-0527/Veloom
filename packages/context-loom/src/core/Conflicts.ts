@@ -1,3 +1,5 @@
+import { exactDue, proposalTiming } from "./DutyTiming.js";
+export { exactDue } from "./DutyTiming.js";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import { date, iso, key, type StoredOriginal } from "./Contracts.js";
 
@@ -5,7 +7,7 @@ type Priority = CoreProposal["priority"];
 type EventTime = { start: string; end: string; cancelled: boolean; allDay?: boolean; tentative?: boolean };
 type Schedule = StoredOriginal & { calendar?: EventTime };
 type Slot = { start: number; end: number; id: string; label: string };
-type Deadline = { when: number; id?: string; priority: Priority; private: boolean; cost: 5 | 10 | 15 };
+type Deadline = { when: number; id?: string; priority: Priority; private: boolean; cost: number; continuous?: number; preparation?: boolean; delegable?:boolean };
 export interface CalendarConflict {
   id: string;
   kind: "time" | "capacity";
@@ -78,24 +80,6 @@ function overlaps(events: Slot[], now: number): CalendarConflict[] {
   });
 }
 
-// A due label is quoted from a request, not a scheduled appointment. Never invent a clock time
-// for “Friday”, "tomorrow" or a date without time. Local forms require a full date and clock.
-export function exactDue(raw: string, manual = false) {
-  const stamp = raw.trim().replace(/前$/, "").trim();
-  const parts = /^(\d{4})[-年](\d{1,2})[-月](\d{1,2})日?[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d\d:\d\d)?$/.exec(stamp);
-  if (!parts) return NaN;
-  const [y,m,d,h,min,s,ms] = parts.slice(1,8).map(n => Number(n || 0));
-  if (y < 1900 || !m || m > 12 || !d || d > new Date(Date.UTC(y,m,0)).getUTCDate() || h > 23 || min > 59 || s > 59) return NaN;
-  const utc = Date.UTC(y,m-1,d,h,min,s,ms * 10 ** (3 - (parts[7]?.length ?? 3)));
-  if (parts[8]) return Date.parse(iso(utc).slice(0,-1) + parts[8]);
-  // Date-only task controls used these local placeholders. A zoned clock above,
-  // including explicit midnight, remains unambiguous.
-  if (manual && !ms && (((h === 0 || h === 18) && !min && !s) || (h === 23 && min === 59 && s === 59))) return NaN;
-  const wall = new Date(y,m-1,d,h,min,s,new Date(utc).getUTCMilliseconds());
-  if (wall.getHours() !== h || wall.getMinutes() !== min) return NaN;
-  return wall.getTime();
-}
-
 function deadlines(docs: readonly CoreDocument[], now: number, manualDue: readonly string[]) {
   const result = new Map<string,Deadline>();
   // Conservative planning estimates for initial review, never a decision about the user's actual capacity.
@@ -104,9 +88,16 @@ function deadlines(docs: readonly CoreDocument[], now: number, manualDue: readon
     if (doc.status !== "current") continue;
     for (const p of doc.proposals) {
       if (p.state === "changed" || p.priority === "normal") continue;
-      const when = exactDue(p.due);
-      if (!(when > now && when <= now + day)) continue;
-      const input = { when, id: p.id, priority: p.priority, private: doc.domain === "personal", cost: budget[p.kind] };
+      const {due,continuous,lead,start,delegable} = proposalTiming(doc,p);
+      if (!(due > now)) continue;
+      // A separate preparation milestone needs a review by its start time. Never
+      // reserve the entire lead period as uninterrupted work.
+      const preparation = due > now + day && lead > 0 && start > now;
+      const when = preparation ? start : due;
+      if (!(when <= now + day)) continue;
+      const input = { when, id: p.id, priority: p.priority, private: doc.domain === "personal",
+        cost: !preparation && continuous || budget[p.kind], continuous:preparation ? 0 : continuous,
+        preparation, delegable };
       const id = key(doc.domain,p.taskId || p.request || p.id);
       const old = result.get(id);
       if (!old || when < old.when || (when===old.when && (rank[p.priority]<rank[old.priority] ||
@@ -138,32 +129,36 @@ function freeWindows(events: Slot[], now: number, until: number) {
 // With equal lengths the earlier deadline can always go first. Try each
 // length as the last review, reusing the earliest finish of the previous
 // counts. An earlier finish always leaves at least the same future options.
-function placement(gaps: Gap[], now: number) {
-  const groups = [5,10,15].map(minutes => ({
+function placement(gaps: Gap[], now: number, pending: Deadline[]) {
+  const costs = [...new Set(pending.map(p=>p.cost))];
+  const groups = new Map(costs.map(minutes=>[minutes,{
     duration:minutes * minute, due:[] as number[], count:0,
     usable:gaps.filter(g => g.end - g.start >= minutes * minute),
-  }));
-  // Check total free time before searching. The 24-hour horizon fits at most
-  // 288 five-minute blocks, so the three counts have a bounded state space.
-  const radix = day / (5 * minute) + 1;
+  }]));
+  const all = [...groups.values()];
+  // Use exact minutes for quoted durations, including e.g. 37 minutes. Free minutes
+  // are only a lower bound. We must still place each task into one continuous gap.
   const blockEnds = [now];
   for (const gap of gaps)
-    for (let end = gap.start + 5 * minute; end <= gap.end; end += 5 * minute) blockEnds.push(end);
-  const memo = new Map<number,number>([[0,now]]);
-  function earliest(): number {
-    const state = (groups[0].count * radix + groups[1].count) * radix + groups[2].count;
+    for (let end = gap.start + minute; end <= gap.end; end += minute) blockEnds.push(end);
+  const memo = new Map<string,number>();
+  function earliest(required:number): number {
+    if (!required) return now;
+    const lower = blockEnds[required];
+    if (lower === undefined) return Infinity;
+    const state = all.map(g=>g.count).join(",");
     const cached = memo.get(state);
     if (cached !== undefined) return cached;
-    // Even a placement that could split all work into five-minute blocks
-    // cannot finish before this time. Stop as soon as we achieve that bound.
-    const lower = blockEnds[groups[0].count + 2 * groups[1].count + 3 * groups[2].count];
-    if (lower === undefined) return Infinity;
+    // An exceptional number of different lengths can make exact packing exponential.
+    // Indeterminate placement is never grounds for an alert.
+    if (memo.size >= 30000) return NaN;
     let best = Infinity;
-    for (const group of groups) {
+    for (const group of all) {
       if (!group.count) continue;
       const due = group.due[--group.count];
-      const start = earliest();
+      const start = earliest(required - group.duration / minute);
       group.count++;
+      if (Number.isNaN(start)) return NaN;
       const earliestEnd = start + group.duration;
       if (earliestEnd > due || earliestEnd >= best) continue;
       const gap = group.usable.find(g => g.end >= earliestEnd);
@@ -177,22 +172,45 @@ function placement(gaps: Gap[], now: number) {
   }
   return {
     add(p: Deadline, when: number) {
-      const group = groups[p.cost / 5 - 1];
+      const group = groups.get(p.cost)!;
       group.due.push(when);
       group.count++;
     },
-    fits: () => Number.isFinite(earliest()),
+    impossible: (required:number,count:number) => count<=400 && all.length<=32 && earliest(required)===Infinity,
   };
+}
+
+// Suggest a lighter review only if every available long window is immediately
+// after consecutive, explicitly intensive reviews. Never infer fatigue, read a
+// private title, or turn this suggestion into a desktop notification.
+function reviewLoad(events:Slot[],gaps:Gap[],pending:Deadline[],now:number):CalendarConflict[] {
+  const intensive = events.filter(s=>/高强度|高压/.test(s.label) && /评审|审核|答辩|审议|决策|谈判/.test(s.label));
+  if (intensive.length<2) return [];
+  for (const p of pending) {
+    if (!p.id || p.private || !p.continuous || p.continuous<60) continue;
+    const windows = gaps.filter(g=>Math.min(g.end,p.when)-g.start >= p.cost*minute);
+    if (!windows.length || !windows.every(g=>{
+      const latest = Math.min(g.end,p.when)-p.cost*minute;
+      const i = intensive.findIndex(s=>s.end===g.start);
+      return i>=1 && latest-g.start<15*minute && intensive[i-1].end===intensive[i].start &&
+        intensive[i].end-intensive[i-1].start>=60*minute;
+    })) continue;
+    return [{ id:key("review-load",p.id,p.when), kind:"capacity",start:iso(now),end:iso(p.when),
+      priority:"normal",quiet:true,title:"可提前整理分歧",
+      detail:"连续评审后仍有完整空档。可先备好差异清单，给最终核对留些余量。", proposalIds:[p.id] }];
+  }
+  return [];
 }
 
 function capacity(events: Slot[], pending: Deadline[], now: number): CalendarConflict[] {
   if (!pending.length) return [];
   const gaps = freeWindows(events,now,pending[pending.length - 1].when);
-  const check = placement(gaps,now);
-  let required = 0, finished = 0, longest = 0, index = 0;
+  const check = placement(gaps,now,pending);
+  let required = 0, finished = 0, longest = 0, index = 0, largest = 0;
   let worst: { end: number; slack: number; count: number; needed: number; free: number; longest: number } | undefined;
   for (const [i, p] of pending.entries()) {
     required += p.cost;
+    largest = Math.max(largest,p.cost);
     while (index < gaps.length && gaps[index].end <= p.when) {
       const gap = gaps[index++];
       const length = gap.end - gap.start;
@@ -205,28 +223,34 @@ function capacity(events: Slot[], pending: Deadline[], now: number): CalendarCon
     const busy = finished + tail < p.when - now;
     // A rush without competing work isn't a conflict. Count its effort at
     // the next deadline without blaming later work for a pre-existing rush.
-    const rush = !i && !busy && free < required;
+    const rush = !i && !busy && !p.continuous && free < required;
     check.add(p,rush ? pending[1]?.when ?? p.when : p.when);
     if (pending[i + 1]?.when === p.when || rush) continue;
     const slack = free - required;
     // After the first failed prefix only a greater independent deficit
     // should pull more tasks into this single notice.
-    if (slack >= 0 && (worst || !busy || check.fits())) continue;
+    if (slack >= 0 && (worst || !busy ||
+        largest*minute<=Math.max(longest,tail) && !check.impossible(required,i+1))) continue;
     if (!worst || slack < worst.slack) worst = {
       end:p.when, slack, count:i + 1, needed:required, free, longest:Math.floor(Math.max(longest,tail) / minute),
     };
   }
-  if (!worst) return [];
+  if (!worst) return reviewLoad(events,gaps,pending,now);
   const active = pending.slice(0,worst.count).sort((a,b) =>
     rank[a.priority] - rank[b.priority] || a.when - b.when || (a.id ?? "").localeCompare(b.id ?? ""));
   const privateTask = active.some(a => a.private);
+  const continuous = active.reduce((max,p)=>Math.max(p.continuous || 0,max),0);
+  const window = active.some(a=>a.preparation) ? "开始准备前" : "截止前";
+  const need = continuous ? "其中一项需连续 "+continuous+" 分钟" : "初步审阅预计需要 "+worst.needed+" 分钟";
+  const suggestion = active.some(a=>a.delegable) ? "可先核对能否委派部分工作" :
+    continuous ? "建议合并可调整的安排，或提前整理核对清单" : "建议先核对临期且影响大的事项";
   const proposalIds = active.flatMap(p => !p.private && p.id ? [p.id] : []);
   return [{
     id: key("capacity",active.map(d => [d.id,d.when])),
     kind: "capacity", start: iso(now), end: iso(worst.end), priority: active[0].priority,
     title: "请核对时间和精力安排",
     detail: privateTask ? "临近截止时段忙碌，连续处理时间可能不足。建议先核对最紧急的事项" :
-      `截止前约有 ${worst.free} 分钟空闲，最长连续 ${worst.longest} 分钟。初步审阅预计需要 ${worst.needed} 分钟，建议先核对临期且影响大的事项`,
+      `${window}约有 ${worst.free} 分钟空闲，最长连续 ${worst.longest} 分钟。${need}，${suggestion}`,
     ...(active.some(a => !a.id) ? { quiet:true } : {}),
     proposalIds,
   }];

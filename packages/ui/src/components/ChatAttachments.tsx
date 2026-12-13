@@ -22,7 +22,7 @@ import { ChatCorrection } from "./MatterCorrection.js";
 import { matterCaption } from "./CoreOverview.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
-import { matterAttachmentHandle } from "../../../shared/src/MatterAttachment.js";
+import { matterAttachmentHandle, matterSelectionKey } from "../../../shared/src/MatterAttachment.js";
 import type { MessageRecord, PromptAttachment } from "../../../shared/src/Types.js";
 
 const WHEEL_LINE_PX = 16;
@@ -597,7 +597,7 @@ export function ComposerAttachmentRail({
             return (
               <div
                 className={`vl-att-item vl-att-file-card${isPasted ? " is-clickable" : ""}`}
-                key={att.id}
+                key={matterSelectionKey(att)}
                 title={tooltip}
                 data-att-category={cat}
                 onClick={isPasted ? () => setPreviewPasted(att) : undefined}
@@ -618,7 +618,7 @@ export function ComposerAttachmentRail({
                   aria-label={`移除${isPasted ? "粘贴文本" : att.kind === "loom_note" ? "脉络引用" : att.isDirectory ? "文件夹" : "文件"} ${att.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    onRemove(att.id);
+                    onRemove(matterSelectionKey(att));
                   }}
                 >
                   <X size={11} strokeWidth={2.4} />

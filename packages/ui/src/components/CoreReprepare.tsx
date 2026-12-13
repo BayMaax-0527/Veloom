@@ -1,6 +1,10 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { History } from "lucide-react";
+import { History, X } from "lucide-react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { diffLines } from "diff";
+import { planReview } from "../../../shared/src/PlanChanges.js";
+import { recheckSaved } from "./CoreRecheck.js";
+import { pushFloatingToast } from "./FloatingToast.js";
 import type { CoreDocument, CoreProposal, CoreRevision } from "../../../shared/src/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
@@ -82,6 +86,61 @@ export function previewUndo(doc: CoreDocument, p: CoreProposal, entries: CoreRev
   return { revision: change.revision, before: edit.before };
 }
 
+function PlanReview({p,locked,save}:{p:CoreProposal;locked:boolean;save:(accept:number[])=>void}) {
+  const review=useMemo(()=>planReview(p.body,p.replacement!),[p.body,p.replacement]);
+  const [choices,setChoices]=useState<Map<number,boolean>>(()=>new Map());
+  const {changes}=review;
+  const accept=changes.filter(c=>choices.get(c.index)).map(c=>c.index);
+  const complete=choices.size===changes.length;
+  const valid=review.select(accept);
+  const all=(value:boolean)=>setChoices(new Map(changes.map(c=>[c.index,value])));
+  const set=(index:number,value?:boolean)=>setChoices(old=>{
+    const next=new Map(old);
+    if (value===undefined) next.delete(index);
+    else next.set(index,value);
+    return next;
+  });
+  return <>
+    <div className="lc-bar lc-plan-decisions">
+      <small role="status">{choices.size} / {changes.length} 处已核对</small>
+      <div className="lc-row">
+        <button type="button" className="vl-modal-pill-btn" disabled={locked} onClick={()=>all(true)}>全部采纳</button>
+        <button type="button" className="vl-modal-pill-btn" disabled={locked} onClick={()=>all(false)}>全部保留</button>
+      </div>
+    </div>
+    {changes.map(({index,section,before,after})=>{
+      const choice=choices.get(index);
+      const same=section===changes[index-1]?.section;
+      const why=!same && p.planReasons?.find(r=>r.section===section)?.why;
+      return <section className="lc-plan-change" aria-label={section+"变更 "+(index+1)} key={index}>
+        <div className="lc-bar">
+          <b>{section}{changes.filter(c=>c.section===section).length>1 &&
+            " · "+changes.slice(0,index+1).filter(c=>c.section===section).length}</b>
+          <div className="lc-row">
+            {choice===undefined ? <>
+              <button type="button" className="vl-modal-pill-btn" disabled={locked} onClick={()=>set(index,true)}>采纳</button>
+              <button type="button" className="vl-modal-pill-btn" disabled={locked} onClick={()=>set(index,false)}>保留原文</button>
+            </> : <>
+              <small>{choice ? "已采纳" : "已保留"}</small>
+              <button type="button" className="vl-modal-pill-btn" disabled={locked} onClick={()=>set(index)}>撤销</button>
+            </>}
+          </div>
+        </div>
+        <div className="lc-diff">
+          {before && <del className="tl-diff-line is-del lc-del" aria-label="我的原文">{before}</del>}
+          {after && <ins className="tl-diff-line is-add lc-add" aria-label="AI 建议">{after}</ins>}
+        </div>
+        {why && <small>{why}</small>}
+      </section>;
+    })}
+    <div className="lc-bar">
+      <small>{!valid ? "选择后有空段，请核对。" : complete ? "仅更新这份方案，原稿保留在历史中。" : "核对后保存，未改动的原文会保留。"}</small>
+      <button type="button" className="vl-modal-pill-btn is-primary lc-primary"
+        disabled={locked || !complete || !valid} onClick={()=>save(accept)}>保存方案</button>
+    </div>
+  </>;
+}
+
 function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standalone }: Props) {
   const [compare, setCompare] = useState(false);
   const [history, setHistory] = useState<ReturnType<typeof matchingEdits>>([]);
@@ -100,6 +159,8 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
   const mustRefresh = applied || outdated;
   const held = p.edited && p.state === "changed";
   const ready = held && doc.status === "current" && !doc.pendingStage && !!p.replacement?.trim();
+  const canAdjust=p.kind==="plan" && !p.target && !p.targetRef && !!p.body.trim() && p.body.length<=2400 && supportsUndo(doc,p);
+  const selecting=ready && p.kind==="plan" && !p.target && !p.targetRef && p.replacement!==p.body;
   const canUpdate = !ready && doc.status !== "history" && (held || p.state === "pending" || p.kind === "patch" && p.state === "changed");
   const viewed = history.find(v => v.revision === version);
   const changed = viewed && viewed.preview.body !== p.body;
@@ -132,7 +193,7 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
     else if (p.previousRevision) void act("history");
   }, [standalone, ready, p.previousRevision]);
 
-  async function act(action: "history" | "update" | "apply" | "refresh" | "undo") {
+  async function act(action: "history" | "update" | "apply" | "refresh" | "undo" | "adjust",accept?:number[]) {
     if (working.current || disabled || !active.current || mustRefresh && action !== "refresh") return;
     if (action === "undo" && (!reversing || !undo)) return;
     working.current = true;
@@ -167,6 +228,21 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
       }
       const core = window.veloom.loom2.core;
       const base = { id: doc.id, revision: doc.revision, proposal: p.id };
+      if (action==="adjust") {
+        if (!canAdjust) return;
+        writing=true;
+        onWriting?.(true);
+        const saved=await core.editPreview(requestFor(ticket,{...base,adjustPlan:true as const}));
+        try {
+          const current=(await core.overview()).documents.find(d=>d.id===doc.id);
+          if (!current?.recheck || current.revision!==saved.revision) throw Error("依据已变化，请更新脉络后再看。");
+          await recheckSaved(current.recheck);
+          pushFloatingToast("已核对方案，手改原文已保留。");
+        } catch (e) {
+          pushFloatingToast(formatIpcError(e,"核对未完成，手改原文已保留。"),{tone:"error"});
+        } finally { await onRefresh?.(); }
+        return;
+      }
       if (action === "undo") {
         const latest = previewUndo(doc, p, await core.history(doc.id));
         if (!active.current || seq !== sequence.current) return;
@@ -176,7 +252,7 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
       } else if (!ready || !compare) return;
       const input = action === "undo" && undo
         ? requestFor(ticket, { ...base, body: undo.before })
-        : requestFor(ticket, { ...base, reprepare: true as const });
+        : requestFor(ticket, { ...base, reprepare: true as const,...(accept ? {accept}:{}) });
       writing = true;
       onWriting?.(true);
       const saved = await core.editPreview(input);
@@ -204,7 +280,15 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
     }
   }
 
+  const reviewing=ready && !mustRefresh && compare && selecting && <div className="lc-reprepare-review">
+    <b>我的原文与 AI 建议 · v{doc.revision}</b>
+    <small className="lc-reprepare-risk">方案可能包含敏感信息，请核对外发范围。</small>
+    {!p.planReasons?.length && p.why && <small>{p.why}</small>}
+    <PlanReview p={p} locked={locked} save={accept=>void act("apply",accept)}/>
+  </div>;
   return <>
+    {canAdjust && !mustRefresh && <button className="vl-modal-pill-btn" type="button" disabled={locked}
+      title="只核对这份方案，可调用所选模型。调整建议由你决定是否采纳。" onClick={()=>void act("adjust")}>按我的修改联动调整</button>}
     {ready && (!standalone || !compare) && !mustRefresh && <button className="vl-modal-pill-btn" type="button" disabled={locked} aria-expanded={compare} onClick={() => {
       setHistory([]);
       setUndo(undefined);
@@ -218,7 +302,19 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
       void act("history");
     }}><History size={14}/>{viewed ? "收起手改记录" : supportsUndo(doc, p) ? "对比手改记录与撤销" : "对比手改记录"}</button>}
     {mustRefresh && onRefresh && <button className="vl-modal-pill-btn" type="button" disabled={locked} onClick={() => void act("refresh")}>刷新事项</button>}
-    {ready && !mustRefresh && compare && <div className="lc-reprepare-review">
+    {standalone ? reviewing : reviewing && <Dialog.Root open onOpenChange={open=>{if (!locked && !open) setCompare(false);}}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="vl-dialog-overlay"/>
+        <Dialog.Content className="vl-dialog-content lc lc-modal lc-task-modal" aria-describedby={undefined}>
+          <div className="lc-bar lc-modal-head">
+            <Dialog.Title className="vl-dialog-title">{p.title}</Dialog.Title>
+            <Dialog.Close asChild><button className="vl-settings-close" type="button" aria-label="关闭" disabled={locked}><X size={16}/></button></Dialog.Close>
+          </div>
+          <div className="lc-scroll">{reviewing}{error && <div className="lc-alert" role="alert">{error}</div>}</div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>}
+    {ready && !mustRefresh && compare && !selecting && <div className="lc-reprepare-review">
       <b>手改旧稿与新预览 · v{doc.revision}</b>
       <small className="lc-reprepare-risk">按当前依据准备。旧稿可能含敏感信息，请核对外发范围。</small>
       <DraftDiff before={p.body} after={p.replacement!}/>

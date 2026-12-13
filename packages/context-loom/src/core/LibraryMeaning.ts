@@ -175,6 +175,20 @@ export function verified(text:string,proof:StoredClaim[]) {
     .map(m=>m[0].replace(/^0+(?=\d)/,"").replace(/[名位]$/,"人"));
   const evidence=quotes.join("\n");
   const literal=evidence+"\n"+proof.map(c=>[c.label.period,c.label.topic,c.label.group].join(" ")).join("\n");
+  // A team heading or a completed step does not assign responsibility for an
+  // entire project. Require the same actor in an actual assignment clause.
+  for (const actor of unique(proof.flatMap(c=>[c.label.group,c.evidence.subject])).filter(s=>s.length>=2)) {
+    const topics=unique([...proof.map(c=>c.label.topic),"该项目","本项目","整个项目","该试点","本试点"]).filter(s=>s.length>=2);
+    const claimsLead=topics.some(topic=>["负责","牵头","统筹","负责推进","牵头推进","主管"].some(role=>
+      text.includes(topic+"由"+actor+role) || text.includes(actor+role+topic))) ||
+      text.includes(actor+"负责推进") || text.includes(actor+"牵头推进");
+    if (!claimsLead) continue;
+    const assigned=quotes.some(q=>q.split(/[。；;！!？?\n]/).some(s=>s.includes(actor) &&
+      !/(?:未|不|并非|禁止|可能|拟|建议|待定|是否|原由|此前)/.test(s) &&
+      ["负责","牵头","统筹","主管","主导","承办","接手","推进"].some(role=>
+        s.includes(actor+role) || s.includes(actor+"将"+role) || s.includes("由"+actor+"全权"+role))));
+    check(assigned,"只写原句明确的分工和已完成的步骤，不能从部门名称或局部进展推断项目负责人");
+  }
   const counts=new Set(numbers(literal));
   check(numbers(text).every(n=>counts.has(n)),"段落增加了原文没有的数字");
   check(proof.every(c=>numbers(c.evidence.value).every(n=>numbers(text).includes(n))),"段落漏掉关键数值");

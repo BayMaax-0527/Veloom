@@ -191,7 +191,7 @@ test("Populated v1 keeps its owner's work but no unpinned previews, decisions or
   const db=new CoreDatabase(root);
   const journal=new Journal(db,h.journal.now),docs=new Documents(journal);
   t.after(()=>{ if (db.sql.isOpen) db.close(); });
-  assert.equal(db.sql.prepare("PRAGMA user_version").get()?.user_version,2);
+  assert.equal(db.sql.prepare("PRAGMA user_version").get()?.user_version,3);
   assert.deepEqual(docs.library(),[]);
   const [held]=docs.list();
   assert.equal(held.status,"pending");
@@ -221,4 +221,34 @@ test("Populated v1 keeps its owner's work but no unpinned previews, decisions or
     assert.equal(reopened.list()[0].status,"current");
     assert.equal(listTasks(j,reopened.list()).length,2);
   } finally {again.close();}
+});
+
+test("A populated v2 library upgrades without treating existing human text as a new commitment",async t=>{
+  const h=setUp(t);
+  h.set(workspace,original(samples.role,"role"));
+  await h.run();
+  const [page]=h.docs.library();
+  const body=page.body+"\n\n我会提交北辰试点月报。";
+  h.docs.change("edit",{...task(page.id,page.revision),title:page.title,body});
+  const before=h.docs.history(page.id);
+  // Isolated copy of the previous on-disk format. Use the actual v2 schema
+  // fingerprint from 26b797f, never the hash of today's install script.
+  const root=join(h.root,"previous");
+  mkdirSync(join(root,CORE_DIRECTORY),{recursive:true});
+  h.db.sql.prepare("VACUUM INTO ?").run(databasePath(root));
+  const old=new DatabaseSync(databasePath(root));
+  try {
+    old.exec("DROP TABLE hand_commitments; PRAGMA user_version=2");
+    old.prepare("UPDATE meta SET value=? WHERE id='schema'").run(JSON.stringify("aaa1e72fa611c44ed5d3c91dd1b7f81213607d85585b3267777f66ae3df87ef7"));
+  } finally {old.close();}
+  const db=new CoreDatabase(root);
+  try {
+    const docs=new Documents(new Journal(db,h.journal.now));
+    assert.equal(db.sql.prepare("PRAGMA user_version").get()?.user_version,3);
+    assert.deepEqual(docs.history(page.id),before);
+    const [current]=docs.library();
+    assert.equal(current.body,body);
+    docs.change("edit",{...task(current.id,current.revision),title:current.title,body:body+"\n\n保留上月原话。"});
+    assert.equal(db.sql.prepare("SELECT count(*) n FROM hand_commitments").get()?.n,0);
+  } finally {db.close();}
 });

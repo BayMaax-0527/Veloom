@@ -171,7 +171,7 @@ interface Hooks {
   written?: (path: string) => void;
 }
 
-export async function deliverySample(t: TestContext, headers: string[] = [], pair = false) {
+export async function deliverySample(t: TestContext, headers: string[] = [], pair = false, roster="") {
   const { events, account } = await deliveryServices(t,headers);
   if (pair) events.inbox.push(events.inbox[0].replace("<ask@", "<other@").replace("lead@", "partner@"));
   const h = setUp(t,[]);
@@ -179,7 +179,7 @@ export async function deliverySample(t: TestContext, headers: string[] = [], pai
   mkdirSync(project.path);
   const path = join(project.path,"说明书.md");
   const guide = "\uFEFF" + samples.guide;
-  const originals = { "说明书.md":guide, "要求.md":samples.pilot, "依据.md":samples.approved };
+  const originals = { "说明书.md":guide, "要求.md":samples.pilot, "依据.md":samples.approved+roster };
   const date = new Date("2026-12-07T04:00:00.000Z");
   for (const [file,text] of Object.entries(originals)) {
     const name = join(project.path,file);

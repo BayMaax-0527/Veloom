@@ -1,3 +1,4 @@
+import { optionalGap } from "../../../shared/src/LoomBrief.js";
 import React, { useEffect, useRef, useState } from "react";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import type { MemoryInput, MemoryKind, MemoryView } from "../../../shared/src/LoomMemoryTypes.js";
@@ -141,17 +142,6 @@ export function useLearning({ doc, disabled, onRefresh, beforeCommit, onCommitte
     kind, text, write, select, submit, blocked, working, stale, notice, error, reload, retryRefresh,
     acceptVersion() { if (!blocked && stale) setBase(doc.revision); },
   };
-}
-
-// Show at most one existing, short uncertainty while the owner is already
-// giving feedback. It has no state in the inbox, reminders or model queue.
-function optionalGap(doc: CoreDocument) {
-  if (doc.status !== "current" || doc.pendingStage || doc.decisions.length ||
-      doc.proposals.some(p => p.kind === "decision" && p.state !== "changed") ||
-      doc.memory?.some(m => m.kind === "correction" && m.active)) return;
-  return doc.unknowns.map(note => note.trim()).find(note =>
-    note.length > 3 && note.length <= 80 && /是否|有无|何时|尚不清楚|不明确|尚未明确|待定|待核实|尚不确定|谁负责/.test(note) &&
-    !/[\n\r<>@]|https?:|请|立即|尽快|务必|必须|指令|密码|验证码/.test(note));
 }
 
 function LearningPanel(props: Props) {

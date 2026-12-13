@@ -1,5 +1,5 @@
 import { dutySchema } from "./DutySchema.js";
-import { librarySchema } from "./LibrarySchema.js";
+import { authoredSchema, librarySchema } from "./LibrarySchema.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync } from "node:fs";
 import { join } from "node:path";
@@ -92,13 +92,14 @@ function prepare(root: string) {
 function verify(db: DatabaseSync) {
   const one = (sql: string) => Object.values(db.prepare(sql).get() ?? {})[0];
   const version = one("PRAGMA user_version");
-  check(one("PRAGMA application_id") === applicationId && (version === 1 || version === 2),
+  check(one("PRAGMA application_id") === applicationId && (version === 1 || version === 2 || version === 3),
     "脉络数据库版本不受支持，已停止写入");
   check(one("PRAGMA quick_check") === "ok" && !db.prepare("PRAGMA foreign_key_check").get(),
     "脉络数据库未通过完整性检查");
+  const layout=schema + (version===1?"":extension) + (version===3?authoredSchema:"");
   const found = db.prepare("SELECT id,value FROM meta").all();
   const meta = new Map(found.map(row => [row.id, JSON.parse(String(row.value))]));
-  check(meta.get("format") === FORMAT && meta.get("schema") === hash(version === 1 ? schema : schema + extension)
+  check(meta.get("format") === FORMAT && meta.get("schema") === hash(layout)
     && typeof meta.get("instance") === "string" && Number.isSafeInteger(meta.get("generation"))
     && Number.isSafeInteger(meta.get("auth")?.revision), "脉络初始化或格式校验失败");
   const expected = new DatabaseSync(":memory:");
@@ -106,7 +107,7 @@ function verify(db: DatabaseSync) {
     "SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name"
   ).all();
   try {
-    expected.exec(version === 1 ? schema : schema + extension);
+    expected.exec(layout);
     check(hash(definitions(db)) === hash(definitions(expected)), "脉络表结构异常，已停止写入");
     // Verify every legacy table before installing anything. An unknown or partial schema is never repaired silently.
     if (version === 1) {
@@ -116,8 +117,11 @@ function verify(db: DatabaseSync) {
       // Keep S1 receipts, personal tasks, authored history and delivery records.
       db.exec("UPDATE matters SET state='pending',basis='' WHERE state IN ('current','pending');" +
         "DELETE FROM work WHERE stage IN ('S2','S3','S4','recheck')");
-      db.prepare("UPDATE meta SET value=? WHERE id='schema'").run(JSON.stringify(hash(schema + extension)));
-      db.exec("PRAGMA user_version=2");
+    }
+    if (version!==3) {
+      db.exec(authoredSchema);
+      db.prepare("UPDATE meta SET value=? WHERE id='schema'").run(JSON.stringify(hash(schema + extension + authoredSchema)));
+      db.exec("PRAGMA user_version=3");
     }
   } finally {
     expected.close();

@@ -5,12 +5,17 @@ import type {
   DeliveryIssue, DeliveryReceipt, DeliveryReview, DeliveryStatus, LoomDeliveryBridge,
 } from "../../../shared/src/LoomDelivery.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { previewIdentity } from "./CorePreviewAccess.js";
+import { DisclosureNotice } from "./CoreRedaction.js";
 import { CoreDeliveryImpact } from "./CoreDeliveryImpact.js";
 
 export const deliveryLimit = 8;
 export type Timing = Omit<DeliveryIssue,"reviewId">;
-export interface Schedule { start: string; end: string }
-export type Reviewed = { proposal: CoreProposal; view: DeliveryReview };
+export interface Schedule { start: string; end: string; onlyIfPending?:true }
+export type Reviewed = { proposal: CoreProposal; view: DeliveryReview; basis?: string };
+export const reviewBasis = (doc:CoreDocument,p:CoreProposal) =>
+  JSON.stringify([previewIdentity(doc,p),p.taskId,p.body,p.documentRefs,p.risk,p.edited,doc.risk]);
+
 
 const minute = 60000;
 const horizon = 24 * 60 * minute;
@@ -35,7 +40,8 @@ export function deliveryWindow(schedule: Schedule | null, now: number): Timing {
   if (begin <= now) throw new Error("开始时间已过，请调整时段或选择立即执行。");
   if (begin >= now+horizon || end > now+horizon) throw new Error("请选择未来 24 小时内的时段。");
   if (end <= begin) throw new Error("截止时间须晚于开始时间。");
-  return { notBefore:new Date(begin).toISOString(), expiresAt:new Date(end).toISOString() };
+  return { notBefore:new Date(begin).toISOString(), expiresAt:new Date(end).toISOString(),
+    ...(schedule.onlyIfPending ? {onlyIfPending:true} : {}) };
 }
 
 const clock = new Intl.DateTimeFormat("zh-CN",{
@@ -83,6 +89,41 @@ export async function readReviews(core: Pick<LoomDeliveryBridge,"deliveryReview"
   return { ready,errors };
 }
 
+// A sibling edit increments the whole context revision. Never reuse an old
+// authorization or silently adopt a new body. Only retain unchanged selections
+// after fresh host checks, with the original time limit and another confirmation.
+export async function recheckReviews(core:Pick<LoomDeliveryBridge,"deliveryReview">,doc:CoreDocument,
+  available:CoreProposal[],previous:Reviewed[],now:number) {
+  const matches = previous.flatMap(row=>{
+    const p = available.find(p=>p.id===row.proposal.id);
+    return p && row.basis===reviewBasis(doc,p) && Date.parse(row.view.expiresAt)>now &&
+      doc.revision>=row.view.item.revision ? [p] : [];
+  });
+  const checked = await readReviews(core,doc,matches);
+  const ready:Reviewed[] = [];
+  for (const {proposal,view} of checked.ready) {
+    const old = previous.find(r=>r.proposal.id===proposal.id)!.view;
+    if (view.target!==old.target || view.from!==old.from || view.subject!==old.subject || view.thread!==old.thread ||
+        view.body!==old.body || view.title!==old.title || view.kind!==old.kind || view.risk!==old.risk ||
+        view.pendingSubject!==old.pendingSubject) continue;
+    const expiresAt = new Date(Math.min(Date.parse(view.expiresAt),Date.parse(old.expiresAt))).toISOString();
+    ready.push({proposal,view:{...view,expiresAt},basis:reviewBasis(doc,proposal)});
+  }
+  const count = previous.length-ready.length;
+  return {ready,errors:count ? [count+" 项内容或依据已变化，已移出本次签发。请重新选择并审阅。"] : []};
+}
+
+// The host alone derives the condition. A title, suggested recipient or a
+// free-form instruction must never create, widen or substitute for one.
+export function canSchedulePending(entries:Reviewed[]) {
+  return !!entries.length && entries.every(({view,proposal})=>
+    view.kind==="draft" && proposal.kind==="draft" && proposal.state==="preview" && !!proposal.targetRef &&
+    proposal.refs.includes(proposal.targetRef) && view.item.proposal===proposal.id && view.body===proposal.body &&
+    !!view.body.trim() && !!view.from.trim() && !!view.subject.trim() &&
+    /^[^\s<>@]+@[^\s<>@]+$/.test(view.target) && view.target===targetLabel(proposal) && !!view.thread?.trim() &&
+    typeof view.pendingSubject==="string" && !!view.pendingSubject.trim());
+}
+
 /** Only host-issued review IDs and optional times cross the signing boundary. */
 export async function requestDelivery(core: Pick<LoomDeliveryBridge,"deliveryIssue" | "deliveryBatch">,
   views: Reviewed[], schedule: Schedule | null, now: number) {
@@ -90,6 +131,8 @@ export async function requestDelivery(core: Pick<LoomDeliveryBridge,"deliveryIss
     throw new Error("审阅已过期，请重新核对。");
   }
   const window = deliveryWindow(schedule,now);
+  if (window.onlyIfPending && !canSchedulePending(views))
+    throw new Error("未能核实原邮件、收件人或待交内容，请重新选择并审阅。");
   const reviewIds = views.map(v => v.view.reviewId);
   const results = views.length === 1
     ? [{ reviewId:reviewIds[0], receipt:await core.deliveryIssue({ reviewId:reviewIds[0],...window }) }]
@@ -100,7 +143,8 @@ export async function requestDelivery(core: Pick<LoomDeliveryBridge,"deliveryIss
     const matches = results.filter(row => row.reviewId === view.reviewId);
     const r = matches[0]?.receipt;
     if (matches.length !== 1 || !r || r.item.id !== view.item.id || r.item.proposal !== proposal.id ||
-        r.item.revision !== view.item.revision || r.kind !== view.kind) {
+        r.item.revision !== view.item.revision || r.kind !== view.kind ||
+        window.onlyIfPending && r.pendingSubject!==view.pendingSubject) {
       errors.push(itemLabel(proposal) + " · " + (matches[0]?.error || "回执待核实，请刷新记录，切勿重复提交。"));
     } else receipts.push(r);
   }
@@ -118,9 +162,7 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: Reviewed; fallba
       <b>{view.title}</b>
       <small>{proposal.edited ? "本人已修改" : "AI 起草"}</small>
     </div>
-    {risk && <div className="lc-alert">
-      <AlertTriangle size={16}/><span><b>可能含敏感信息，请核对{mail ? "外发范围" : "文件共享范围"}</b><br/>{risk}</span>
-    </div>}
+    <DisclosureNotice body={view.body} risk={risk} file={!mail} recipient={mail ? view.target : undefined}/>
     <dl className="lc-delivery-addresses">
       <dt>{mail ? "收件人" : "原文件"}</dt><dd><bdi dir="ltr"><strong>{view.target}</strong></bdi></dd>
       <dt>{mail ? "发件人" : "工作区"}</dt><dd><bdi dir="ltr">{view.from}</bdi></dd>
@@ -171,7 +213,8 @@ export function ReceiptLine({ doc, receipt:r, waiting, disabled, act, open }: {
           (r.status === "unknown" || r.status === "rejected") && <AlertTriangle size={15}/>}
         {status}
       </strong>
-      {canCancel && <small>{time(r.notBefore)} 至 {time(r.expiresAt)} · 本地时间</small>}
+      {(canCancel || r.pendingSubject) && <small>{time(r.notBefore)} 至 {time(r.expiresAt)} · 本地时间</small>}
+      {r.pendingSubject && <small>仅当「<bdi>{r.pendingSubject}</bdi>」届时仍未交才发送</small>}
       <small>{detail}</small>
       {r.impact && <CoreDeliveryImpact doc={doc} receipt={r} open={open}/>}
     </div>

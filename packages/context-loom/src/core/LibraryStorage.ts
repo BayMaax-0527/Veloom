@@ -23,7 +23,14 @@ export interface Entry {
   state: "current" | "history";
   held: number;
 }
+export interface BackupMark {
+  asOf:string;
+  owner:string;
+}
+export const backupKey=(id:string)=>"backupDocument:"+id;
+export const backupMark=(db:CoreDatabase,id:string)=>db.get<BackupMark>("SELECT value data FROM meta WHERE id=?",backupKey(id));
 export interface StoredClaim {
+  archiveProof?: {seal:string;source?:string;when?:string};
   authority:string;
   physical:string;
   label: Omit<LibraryHistory["record"],"evidence">;
@@ -54,8 +61,11 @@ export function readableHeads(db:CoreDatabase,id?:string,forReasoning=false,run?
   const allowed=authorityMap(auth.bindings.filter(b=>!b.localOnly && (!forReasoning || !auth.selection.paused?.includes(b.source))));
   const restricted=new Set(db.sql.prepare("SELECT document,source,authority FROM library_members WHERE (? IS NULL OR document=?)")
     .all(id ?? null,id ?? null).filter(r=>allowed.get(String(r.source))!==r.authority).map(r=>String(r.document)));
-  return headers(db,id).filter(h=>!restricted.has(h.id) && (!h.held || !!run && h.held===run) && allowed.get(h.source)===h.scope &&
-    h.id===documentId(h.scope,h.slot,h.volume));
+  return headers(db,id).filter(h=>{
+    if (h.id!==documentId(h.scope,h.slot,h.volume)) return false;
+    if (h.source==="backup:"+h.scope) return !forReasoning && !h.held && h.state==="history" && !!backupMark(db,h.id);
+    return !restricted.has(h.id) && (!h.held || !!run && h.held===run) && allowed.get(h.source)===h.scope;
+  });
 }
 export function manifest(db:CoreDatabase,h:Entry,revision=h.revision) {
   const v=requireItem(db.get<Manifest>("SELECT data FROM library_versions WHERE document=? AND revision=?",h.id,revision),
@@ -95,7 +105,15 @@ export function projectDocument(db:CoreDatabase,h:Entry):LibraryDocument {
   const doc:LibraryDocument={...asRevision(v,paragraphs),role:v.role,domain:v.domain,period:"",group:v.group,topic:v.topic,
     paragraphs,evidence,contextIds,matterIds:[],status:h.state,decisions:[],links:[],unknowns:[],reasons:[],proposals:[],conclusion:"",
     ...(h.chars>=limits.simplify?{compactReview:true}:{})};
-  if (!evidence.length) doc.retainedSources=db.sql.prepare(
+  const archived=h.source==="backup:"+h.scope && backupMark(db,h.id);
+  // A hash and an offset are provenance, not readable evidence. Keep them
+  // with the backup and out of all paths that inspect or export originals.
+  if (archived) {
+    doc.archivedAt=archived.asOf;
+    doc.evidence=[];
+    doc.localReadingOnly=true;
+    doc.note="备份于 "+archived.asOf.slice(0,10)+"，仅供历史参考";
+  } else if (!evidence.length) doc.retainedSources=db.sql.prepare(
     "SELECT source FROM library_members WHERE document=? ORDER BY source").all(h.id).map(r=>String(r.source));
   markDisclosures(doc,db.auth.selection.rules);
   return doc;

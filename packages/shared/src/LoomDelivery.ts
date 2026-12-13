@@ -6,6 +6,7 @@ export interface DeliverySelection {
 }
 
 export interface DeliveryIssue {
+  onlyIfPending?: true;
   reviewId: string;
   /** Omit to submit immediately. A future window must end within 24 hours. */
   notBefore?: string;
@@ -20,6 +21,7 @@ export interface DeliveryBatchResult {
 }
 
 export interface DeliveryReview {
+  pendingSubject?: string;
   reviewId: string;
   item: DeliverySelection;
   kind: "draft" | "patch";
@@ -39,11 +41,23 @@ export type DeliveryStatus = "authorized" | "attempting" | "accepted" | "verifie
 /** Derived at read time. References are usable only on this exact current matter revision. */
 export interface DeliveryImpact {
   revision: number;
-  items: Array<{ before?: string; after: string; relation: "correction" | "revision" | "uncertain" }>;
+  items: Array<{
+    before?: string;
+    after: string;
+    relation: "correction" | "revision" | "uncertain";
+    /** Other judgments must share the precise original version and field. */
+    context?: {id:string;revision:number};
+    /** A signed derived result can be wrong even after correcting the stated base. */
+    rate?: string;
+    derivedOnly?: true;
+    remedy?: {ticket:string;status:"verified"|"pending"};
+  }>;
+  attachment?: "unverified";
 }
 
 /** No addresses, original text, reply bodies, credentials or executable handles. */
 export interface DeliveryReceipt {
+  pendingSubject?: string;
   ticket: string;
   item: DeliverySelection;
   kind: DeliveryReview["kind"];

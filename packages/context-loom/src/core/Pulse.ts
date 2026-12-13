@@ -38,6 +38,7 @@ interface Pulse {
 export interface WakePlan {
   status: BackgroundStatus;
   poll: string[];
+  from?:Record<string,string>;
   batch?: { trigger:RunTrigger; targets?:string[] };
 }
 type PulseEvent = { op:"snapshot"; source:string; set: ConnectorChangeSet } |
@@ -179,7 +180,11 @@ function observe(state:Pulse,track:Track, source:string, event:PulseEvent, now:n
       removed = true;
     }
   }
-  if (snapshot && !track.limited) track.completeAt = now;
+  if (snapshot && !track.limited) {
+    const through=event.set.through ? Date.parse(event.set.through) : now;
+    if (through>=(track.completeAt ?? 0) && through<=now) track.completeAt=through;
+    else track.limited=true;
+  }
   if (changed.length || removed) schedule(state,track,snapshot ? "event" : event.reason,now,changed);
   retain(track,seen,now,snapshot);
 }
@@ -217,7 +222,14 @@ export function pulsePlan(auth: Authorization, state: Pulse, now:number):WakePla
     if ((state.sources[b.source]?.probeAt ?? 0) <= now) poll.push(b.source);
     if (poll.length===3) break;
   }
-  return { poll,status };
+  const from:Record<string,string>={};
+  for (const id of poll) {
+    const source=state.sources[id];
+    if (source?.started!==undefined && !id.startsWith("workspace:")) {
+      from[id]=iso(Math.max(now-7*day,source.started,(source.completeAt ?? 0)-5*minute));
+    }
+  }
+  return {poll,status,...(Object.keys(from).length?{from}:{})};
 }
 
 export function controlPulse(journal:Journal, input:PulseCommand):WakePlan {

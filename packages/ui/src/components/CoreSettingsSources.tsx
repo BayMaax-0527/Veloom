@@ -42,7 +42,21 @@ function WorkspaceSources({ form,options,patch }: ScopeProps) {
     </CoreSettingsSection>
     <CoreSettingsSection title="快速收集" icon={Inbox}>
       <div className="lc-check"><label><input type="checkbox" checked={form.captures}
-        onChange={e => patch({ captures:e.target.checked })}/>工作和个人速记的文字</label></div>
+        onChange={e => patch({ captures:e.target.checked, captureAttachments:undefined })}/>工作和个人速记</label>
+        {form.captures && <select className="vl-settings-select" aria-label="快速收集读取范围"
+          value={form.captureAttachments ?? "text"} onChange={e => patch({ captureAttachments:
+            e.target.value === "vision" ? "vision" : e.target.value === "local" ? "local" : undefined })}>
+          <option value="text">仅文字</option>
+          <option value="local">本机提取附件文字</option>
+          <option value="vision">必要时允许模型识图</option>
+        </select>}
+      </div>
+      {form.captures && <p className="lc-settings-hint">超过 30 天的未归纳速记会分批补入记忆，保留记录原时间。</p>}
+      {form.captures && form.captureAttachments && <p className="lc-settings-hint">
+        速记和附件提取的文字会交给所选模型归纳。{form.captureAttachments === "vision"
+          ? "本机读不清时，允许将图片或扫描页发送给该来源的初筛模型。"
+          : "原图和扫描页仅在本机读取。"}
+      </p>}
     </CoreSettingsSection>
   </>;
 }

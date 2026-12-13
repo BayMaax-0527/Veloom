@@ -1,0 +1,127 @@
+import { lstat } from "node:fs/promises";
+import { extname } from "node:path";
+import { check, hash, key, type Binding, type Original, type ReadIndex } from "../../../packages/context-loom/src/core/Contracts.js";
+import type { CoreSelection } from "../../../packages/shared/src/LoomCoreTypes.js";
+import { readOptional, resolveUnder } from "./BackupFiles.js";
+import { maxOfficeBytes, officeTypes, readOfficeText } from "./CoreOffice.js";
+import { nativeCaptureRead, type LocalRead, type VisualRead } from "./CoreCaptureVision.js";
+import { inboxAsset, inboxAssetDigest, matchesInboxAsset } from "./QuickInboxStorage.js";
+
+type Attachment = { rel:string; origin?:string };
+type Decoded = { text:string; partial:boolean; visual?:boolean };
+export interface CaptureOptions {
+  mode?: CoreSelection["captureAttachments"];
+  exportOrigins?: ReadonlySet<string>;
+  local?: LocalRead;
+  visual?: VisualRead;
+  engine?: string;
+}
+
+/** No pathname, caption or document name may stand in for the content. Only
+ * generated, digest-addressed originals within this collector's day are eligible. */
+export function captureBody(body: string, day: string) {
+  const assets: Attachment[] = [];
+  let missing = false;
+  const content = body.replace(/^!\[.*?\]\(assets\/.+$|^- (?:项目内文件|本地文件|已复制到项目目录).*/gm, line => {
+    const shot = /^!\[(?:\\.|[^\]\\\r\n])*\]\((assets\/[^)\s]+)\)$/.exec(line);
+    const image = / · 已留存图片快照：`(assets\/[^\s`]+)`$/.exec(line);
+    const file = / · 已留存附件快照：`(assets\/[^\s`]+)` <!-- origin=([a-f0-9]{64}) -->$/.exec(line);
+    const rel = (shot ?? image ?? file)?.[1];
+    if (rel && inboxAsset(rel,day) && inboxAssetDigest(rel) && assets.length < 14 &&
+        !!file === /\.(?:txt|docx|pptx|xlsx|pdf)$/.test(rel)) assets.push({ rel,origin:file?.[2] });
+    else missing = true;
+    return "";
+  }).trim();
+  return { content,assets,missing };
+}
+
+function isImage(bytes: Buffer) {
+  return bytes.subarray(0,8).equals(Buffer.from("89504e470d0a1a0a","hex")) ||
+    bytes.subarray(0,3).equals(Buffer.from("ffd8ff","hex")) ||
+    /^GIF8[79]a/.test(bytes.toString("ascii",0,6)) ||
+    bytes.toString("ascii",0,4) === "RIFF" && bytes.toString("ascii",8,12) === "WEBP";
+}
+
+/** One instance per authorized source and listing. Results never cross domains. */
+export class CaptureAttachments {
+  private readonly seen = new Set<string>();
+  private images = 0;
+  private documents = 0;
+  private sent = 0;
+  private bytes = 0;
+  constructor(private readonly options: CaptureOptions) {}
+
+  private async decode(rel: string, bytes: Buffer, signal: AbortSignal): Promise<Decoded> {
+    if (rel.endsWith(".txt")) {
+      const text = new TextDecoder("utf-8",{ fatal:true }).decode(bytes).trim();
+      check(!text.includes("\0"),"附件没有可用正文");
+      return { text:text.slice(0,128000),partial:text.length>128000 };
+    }
+    const pdf = rel.endsWith(".pdf");
+    if (officeTypes.test(rel)) {
+      try { return await readOfficeText(rel,bytes,signal); }
+      catch (error) {
+        signal.throwIfAborted();
+        if (!pdf || bytes.toString("ascii",0,5) !== "%PDF-") throw error;
+      }
+    } else check(isImage(bytes),"未知图片格式");
+    check(++this.images <= 12,"本轮图片读取已达上限");
+    const read = await (this.options.local ?? nativeCaptureRead)(bytes,pdf,signal);
+    signal.throwIfAborted();
+    if (read.partial && read.preview && this.options.mode === "vision" && this.options.visual && ++this.sent <= 2) {
+      try {
+        const text = await this.options.visual(read.preview,AbortSignal.any([signal,AbortSignal.timeout(18000)]));
+        signal.throwIfAborted();
+        return { text, partial:pdf, visual:true };
+      } catch { signal.throwIfAborted(); }
+    }
+    return { text:read.text,partial:read.partial };
+  }
+
+  async collect(binding: Binding, dir: string, day: string, entry: { when:string; object:string; assets:Attachment[] },
+    active: Map<string,ReadIndex[number]>, signal: AbortSignal, items: Original[], unchanged: string[], gaps: string[]) {
+    const { mode, exportOrigins, engine } = this.options;
+    if (!entry.assets.length) return;
+    if (!mode) { gaps.push(day + " · 附件仅保留在收集箱，未授权读取"); return; }
+    for (const asset of entry.assets) {
+      signal.throwIfAborted();
+      const digest = inboxAssetDigest(asset.rel)!;
+      const object = "asset:" + key(digest,extname(asset.rel));
+      if (this.seen.has(object)) continue;
+      try {
+        check(!asset.origin || !exportOrigins?.has(asset.origin),"导出副本不能作为原件");
+        const path = resolveUnder(dir,asset.rel);
+        const before = await lstat(path);
+        check(before.isFile() && before.nlink === 1 && before.size > 0 && before.size <= 15*1024*1024 &&
+          (!asset.origin || before.size <= maxOfficeBytes),"无效附件");
+        const stamp = "capture-v1:" + hash(object,entry.object,entry.when,mode,mode === "vision" ? engine : "");
+        const known = active.get(object);
+        const bytes = readOptional(path);
+        const after = await lstat(resolveUnder(dir,asset.rel));
+        check(bytes && after.nlink === 1 && before.ino === after.ino && before.ctimeMs === after.ctimeMs &&
+          bytes.length === before.size && matchesInboxAsset(asset.rel,bytes),"快照已变化");
+        if (known && (known.stamp === stamp || known.stamp === stamp + ":partial")) {
+          this.seen.add(object);
+          unchanged.push(known.id);
+          if (known.stamp !== stamp) gaps.push(day + " · 附件仅提取了部分内容");
+          continue;
+        }
+        check(++this.documents <= 24 && (this.bytes += bytes.length) <= 32*1024*1024,"本轮附件读取已达上限");
+        const result = await this.decode(asset.rel,bytes,signal);
+        signal.throwIfAborted();
+        const text = result.text.trim();
+        check(text && !text.includes("\0") && text.length <= 128000,"附件缺少可靠正文");
+        const actor = result.visual ? "收集附件 · 模型转录" : "收集附件";
+        const version = hash(text,stamp,actor,result.partial);
+        items.push({ object,version,when:entry.when,origin:key(binding.source,object),
+          stamp:stamp+(result.partial ? ":partial" : ""), actor,locator:day+"#"+entry.object,
+          title:day + " 收集附件",text });
+        this.seen.add(object);
+        if (result.partial) gaps.push(day + " · 附件仅提取了部分内容");
+      } catch {
+        signal.throwIfAborted();
+        gaps.push(day + " · 附件未能可靠读取，原记录保留在收集箱");
+      }
+    }
+  }
+}

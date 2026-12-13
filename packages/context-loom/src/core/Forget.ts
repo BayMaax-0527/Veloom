@@ -8,6 +8,7 @@ import { readableRevision, withdrawnScopes } from "./RevisionAccess.js";
 import { libraryVersionImpact, sealedItems } from "./Snapshot.js";
 
 import { retainClearedDeliveries } from "./DeliveryGuards.js";
+import { archivedImpact } from "./LibraryArchive.js";
 import { eraseLibrary, libraryClearSet, packLibrary } from "./LibraryBackup.js";
 import { clearDuties } from "./Duties.js";
 export type ClearImpact = {
@@ -90,17 +91,19 @@ function selected(db:CoreDatabase, sources: string[], revision:number) {
   });
   check(notes.length===allowedNotes.length,"记忆授权已变化，请重新检查");
   const noteIds = JSON.stringify(notes.map(r => r.id));
-  const versions = versionsToClear.length + sealed.reduce((n,e) => n+e.history.length,0);
-  const withheld = versions - versionsToCopy.length;
-  const matters = unique([...matched,...sealed.map(e => e.id)]).length;
+  const archive=archivedImpact(db,scopes,tags);
+  const past=archive.reduce((n,v)=>n+v.item.entry.history.length,0);
+  const versions = past + versionsToClear.length + sealed.reduce((n,e) => n+e.history.length,0);
+  const withheld = versions - versionsToCopy.length - past;
+  const matters = archive.length + unique([...matched,...sealed.map(e => e.id)]).length;
   // A cancelled reader changes generation, not content. Authorization, version numbers, original
   // IDs and scoped memories identify all the data affected by this operation.
   const library=libraryClearSet(db,bindings);
   const documents=libraryVersionImpact(db,library.copy,{
     local:library.matched.map(h=>h.id),sealed:library.sealed.map(r=>String(r.id)),
   });
-  const seal = hash(auth,sources,rows,heads,sealed,notes,versionsToClear,versionsToCopy,mirrors,library,documents.seal);
-  return { ids,all,sealed,library,readableHeads,noteIds,versionsToClear,versionsToCopy,deletedHeads,mirrors,
+  const seal = hash(auth,sources,rows,heads,sealed,archive,notes,versionsToClear,versionsToCopy,mirrors,library,documents.seal);
+  return { ids,all,sealed,archive,library,readableHeads,noteIds,versionsToClear,versionsToCopy,deletedHeads,mirrors,
     impact:{ revision,sources,originals:rows.length,
     matters,versions,notes:notes.length,withheld,library:documents.counts,seal } };
 }
@@ -109,7 +112,7 @@ function selected(db:CoreDatabase, sources: string[], revision:number) {
  * withdrawn history, credentials or grants leave the worker. The host trashes it before
  * requesting the destructive transaction. It is never automatically imported. */
 export function sourceImpact(db:CoreDatabase, sources:string[], revision:number, saveTo?:string, expectedSeal?:string) {
-  const {ids,impact,library,readableHeads,versionsToCopy,noteIds} = selected(db,sources,revision);
+  const {ids,impact,archive,library,readableHeads,versionsToCopy,noteIds} = selected(db,sources,revision);
   if (!saveTo) return impact;
   check(expectedSeal===undefined || expectedSeal===impact.seal,"确认期间资料已有变化，请重新检查");
   closeSync(openSync(saveTo,"wx",0o600));
@@ -125,6 +128,7 @@ export function sourceImpact(db:CoreDatabase, sources:string[], revision:number,
     collect("document","SELECT data FROM matters WHERE id IN (SELECT value FROM json_each(?))",visible);
     collect("original","SELECT data FROM originals WHERE source IN (SELECT value FROM json_each(?))",ids);
     collect("note","SELECT value data FROM meta WHERE id IN (SELECT value FROM json_each(?))",noteIds);
+    for (const v of archive) insert.run("historicalJudgment",JSON.stringify(v.item));
     for (const doc of packLibrary(db,new Set(library.copy))) insert.run("memoryDocument",JSON.stringify(doc));
     insert.run("selection",JSON.stringify(impact));
     copy.exec("COMMIT");
@@ -172,6 +176,8 @@ function saveWatermark(db:CoreDatabase, bindings:Binding[], now:number) {
     db.run("DELETE FROM meta WHERE id=?",recentCalendar+clearIdentity(first));
     next.until = Math.max(at+37*day,next.events[0]?.[3] ?? 0);
   }
+  if (first.category==="cli" || first.category==="mcp") db.set("taskClearedAt:"+clearIdentity(first),at);
+  if (first.category==="capture") db.set("captureClearedAt",at);
   db.set(prefix+clearIdentity(first),next);
 }
 
@@ -182,8 +188,9 @@ export function clearedInput(db:CoreDatabase, b:Binding) {
   const cutoff = saved?.at ?? db.get<number>("SELECT value AS data FROM meta WHERE id=?",
     "forget:" + key(b.source,b.fingerprint)) ?? -Infinity;
   const events = new Map((saved?.events ?? []).map(e => [e[0],e]));
+  const tasks=db.get<number>("SELECT value AS data FROM meta WHERE id=?","taskClearedAt:"+clearIdentity(b));
   return (o:Original) => {
-    if (date(o.when)<=cutoff) return true;
+    if (date(o.when)<=cutoff || o.taskState && tasks && (!o.taskState.updated || date(o.taskState.updated)<=tasks)) return true;
     if (!saved || !o.calendar) return false;
     const earlier = events.get(signature(o));
     if (earlier && (earlier[2]!==busy(b) || earlier[1]===key(o.text))) return true;
@@ -195,7 +202,7 @@ export function clearedInput(db:CoreDatabase, b:Binding) {
 export function forgetInTransaction(db:CoreDatabase, removed:Binding[], expected:ClearImpact, now:number) {
   check(db.sql.isTransaction && expected.sources.length===removed.length &&
     expected.sources.every(s => removed.some(b => b.source===s)), "清除范围不匹配");
-  const {ids,all,impact,sealed,library,versionsToClear,deletedHeads,noteIds,mirrors} = selected(db,expected.sources,expected.revision);
+  const {ids,all,impact,sealed,archive,library,versionsToClear,deletedHeads,noteIds,mirrors} = selected(db,expected.sources,expected.revision);
   check(impact.seal===expected.seal, "确认期间资料已有变化，请重新检查");
   saveWatermark(db,removed,now);
   for (const id of [...deletedHeads,...mirrors]) {
@@ -204,6 +211,7 @@ export function forgetInTransaction(db:CoreDatabase, removed:Binding[], expected
     db.run("DELETE FROM meta WHERE id=?","libraryChoices:"+id);
   }
   eraseLibrary(db,library);
+  for (const v of archive) db.run("DELETE FROM meta WHERE id=?",v.id);
   retainClearedDeliveries(db,versionsToClear);
   const versionIds = JSON.stringify(versionsToClear);
   // Remove only attempts for explicitly forgotten versions, before their identity

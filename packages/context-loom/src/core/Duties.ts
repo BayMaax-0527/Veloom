@@ -1,3 +1,4 @@
+import { localCitation } from "./HandCommitments.js";
 import type { CoreDocument, CoreProposal, DocumentReference } from "../../../shared/src/LoomCoreTypes.js";
 import { check, hash, key, originalKey, unique, type StoredOriginal } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
@@ -172,6 +173,7 @@ export function pendingDuties(db:CoreDatabase,now:number):CoreDocument[] {
     if (doc.id!==row.context || windowState(doc,now)!=="current" || !doc.evidence.every(e=>{
       const b=auth.bindings.find(b=>b.source===e.source);
       if (!b || b.domain!==doc.domain || b.localOnly || auth.selection.paused?.includes(e.source)) return false;
+      if (e.origin.startsWith("hand:")) return !!localCitation(db,doc,e);
       const o=db.get<StoredOriginal>("SELECT data FROM originals WHERE id=? AND source=? AND version=? AND active=1",
         e.origin,e.source,e.version);
       return o && o.domain===b.domain && o.account===b.account && o.category===b.category &&

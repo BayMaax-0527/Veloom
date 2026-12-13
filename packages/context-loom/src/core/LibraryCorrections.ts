@@ -7,6 +7,7 @@ import { currentReferences, invalidateContexts, invalidatedBy } from "./LibraryL
 import { reserveLibrary } from "./LibraryRetention.js";
 import { content, loadParts, manifest, paragraphText, readableHeads, writeVersion,
   type Content, type Entry as Head, type Manifest } from "./LibraryStorage.js";
+import { directHandover } from "./OwnerIntent.js";
 import type { Entry } from "./MemoryStore.js";
 
 export function correctionTarget(db: CoreDatabase, doc: CoreDocument, state: string, id: string) {
@@ -35,6 +36,25 @@ export function writeCorrection(journal: Journal, doc: CoreDocument, item: Entry
   const refs = proposal?.documentRefs ?? doc.documentRefs;
   const text = item.text;
   if (!refs?.length || !currentReferences(db, refs)) return;
+  if (!proposal && directHandover(text,doc.topic)) {
+    // A single relevant volume is required. Never attach to a similar title
+    // from another context or claim this is a verified transfer of authority.
+    const requests=doc.evidence.filter(e=>e.type==="request" && !e.origin.startsWith("hand:"));
+    const routine=requests.filter(e=>/日常|例行|常规/.test(e.value));
+    const scope=routine.length?routine:requests.length?requests:doc.evidence.filter(e=>e.type==="appointment");
+    const matches=refs.filter(r=>r.refs.some(id=>scope.some(e=>e.id===id)));
+    if (unique(matches.map(r=>r.id)).length!==1) return;
+    const h=readableHeads(db,matches[0].id,true)[0];
+    if (!h || h.state!=="current") return;
+    const v=manifest(db,h);
+    if (v.domain!==doc.domain) return;
+    const parts=loadParts(db,v);
+    const parent=parts.find(p=>!p.pattern && !p.text.startsWith("本人更正：") &&
+      (!p.period || p.period===doc.period) && matches.some(r=>r.anchor===p.id));
+    const proof=scope.find(e=>parent?.refs.includes(e.id));
+    if (!parent || !proof) return;
+    return appendCorrection(journal,doc,item,h,v,parts,parts.indexOf(parent),proof.id);
+  }
   // Never publish the whole note because just one of its clauses matched.
   const statement = text.trim().replace(/[。.!！]$/, "");
   if (/[，,。.;；!！?？\r\n]/.test(statement)) return;
@@ -63,6 +83,12 @@ export function writeCorrection(journal: Journal, doc: CoreDocument, item: Entry
   });
   if (candidates.length !== 1) return;
   const [{ h, v, parts, index }] = candidates;
+  appendCorrection(journal,doc,item,h,v,parts,index,proof);
+}
+
+function appendCorrection(journal:Journal,doc:CoreDocument,item:Entry,h:Head,v:Manifest,
+    parts:Content[],index:number,proof:string) {
+  const text=item.text;
   const anchor = key("owner-correction", h.id, item.id);
   const next = parts.map(content);
   let at = index + 1;

@@ -338,3 +338,25 @@ test("A fresh A after contrary B takes effect once. Replaying any receipt is ine
   changeMemory(h.journal,again);
   assert.equal(h.doc().recheck,undefined);
 });
+
+test("A scoped handover is visible, editing its paragraph withdraws the restrictions without losing another edit",async t=>{
+  const h=setup(t);
+  await h.run();
+  const text="去年交给张总，我只负责重大决策，日常不提醒。";
+  h.correct(text);
+  await h.run();
+  const page=h.docs.library().find(p=>p.body.includes(text))!;
+  assert.ok(page);
+  assert.deepEqual(h.context().memory?.routine,{responsible:false,reminders:false});
+  assert.deepEqual(h.titles(),[major]);
+  assert.ok(!h.context().notes.some(s=>s.includes("张总")));
+  const changed=page.body.replace("本人更正："+text,"沟通方式另行商议。");
+  h.docs.change("edit",{...task(page.id,page.revision),title:page.title,body:changed});
+  await h.run();
+  assert.equal(h.context().memory?.routine,undefined);
+  assert.deepEqual(h.titles(),[everyday,major]);
+  assert.ok(h.view().some(v=>v.text===text && !v.active && v.canReassert));
+  h.undo(text);
+  await h.run();
+  assert.ok(h.docs.library().some(p=>p.body.includes("沟通方式另行商议。")));
+});

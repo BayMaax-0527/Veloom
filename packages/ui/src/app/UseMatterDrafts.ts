@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import type { CoreDocument, CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import { accessibleLibrary, chatContexts, validLibraryPin } from "../../../shared/src/LibraryAccess.js";
-import type { MatterTurnTarget } from "../../../shared/src/MatterAttachment.js";
+import { briefSignalKey, matterSelectionKey, type MatterTurnTarget } from "../../../shared/src/MatterAttachment.js";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 import { addReference, syncMatterReferences, type QuickSourceItem } from "./AppTypes.js";
 import type { UseChatActionsParams } from "./UseChatActions.js";
@@ -46,7 +46,7 @@ function useMatterAccess(documents: readonly CoreDocument[], revision?: number, 
     const before = latest.current;
     const grants = new Map<string, symbol>();
     const revisions = new Map<string, number>();
-    const signals = new Map(brief?.items.map(i=>["loom2:"+i.matter,[brief.scope,i.id,i.revision].join("/")]));
+    const signals = new Map(brief?.items.map(i=>[briefSignalKey("loom2:"+i.matter,i.id),[brief.scope,i.id,i.revision].join("/")]));
     for (const doc of documents) {
       if (doc.status !== "current") continue;
       const id = "loom2:" + doc.id;
@@ -61,8 +61,8 @@ function useMatterAccess(documents: readonly CoreDocument[], revision?: number, 
         (grants.has(item.id) && grants.get(item.id) === latest.current?.grants.get(item.id) &&
           (revisions.has(item.id) ? !item.brief && validLibraryPin(item.library) &&
             item.library.revision === revisions.get(item.id) : !item.library) &&
-          (!item.brief || signals.get(item.id) === pinKey(item.brief) &&
-            latest.current?.signals.get(item.id) === pinKey(item.brief)))),
+          (!item.brief || signals.get(matterSelectionKey(item)) === pinKey(item.brief) &&
+            latest.current?.signals.get(matterSelectionKey(item)) === pinKey(item.brief)))),
     };
   }, [documents, revision, instances, brief]);
   useLayoutEffect(() => { latest.current = access; }, [access]);
@@ -71,10 +71,9 @@ function useMatterAccess(documents: readonly CoreDocument[], revision?: number, 
 
 function authorizedSelection(items: Selection[],access:MatterAccess) {
   const active = (item:Selection) => access.grants.get(item.id) === item.grant &&
-    (!item.brief || access.signals.get(item.id) === pinKey(item.brief));
-  // Numbers refer to a single frozen list. A revoked item must not silently shift the remaining instruction.
-  const invalid = items.some(item=>item.brief && !active(item));
-  return items.filter(item=>active(item) && (!invalid || !item.brief));
+    (!item.brief || access.signals.get(matterSelectionKey(item)) === pinKey(item.brief));
+  // Retain only valid pins at their frozen positions. Any stale instruction is cleared below.
+  return items.filter(active);
 }
 
 function materialize<T>(draft: Draft<T>, scope: string, documents: readonly CoreDocument[], projection: Projection<T>, access: MatterAccess) {
@@ -127,8 +126,8 @@ function useScopedDraft<T>(scope: string, documents: readonly CoreDocument[], pr
         if (!projection.isMatter(item)) { ordinary.push(item); return; }
         const ref = projection.reference(item);
         const grant = ref && access.grants.get(ref.id);
-        if (ref?.kind === "loom_note" && grant && !ids.has(ref.id) && access.allows([ref])) {
-          ids.add(ref.id);
+        if (ref?.kind === "loom_note" && grant && !ids.has(matterSelectionKey(ref)) && access.allows([ref])) {
+          ids.add(matterSelectionKey(ref));
           selected.push({ id: ref.id, index: ordinary.length + selected.length, grant,
             brief: ref.brief, library: ref.library });
         }
@@ -138,7 +137,7 @@ function useScopedDraft<T>(scope: string, documents: readonly CoreDocument[], pr
       if (selected.length) {
         // Extending a selection must not refill a suggestion that the user already cleared.
         const prior = prev.selections.get(scope);
-        const retained = prior?.items.some(item => ids.has(item.id)) &&
+        const retained = prior?.items.some(item => ids.has(matterSelectionKey(item))) &&
           (!prior.items.some(item=>item.brief) || selected.some(item=>item.brief));
         selections.set(scope, { items: selected, suggestion: retained ? prior?.suggestion : suggestion });
       }

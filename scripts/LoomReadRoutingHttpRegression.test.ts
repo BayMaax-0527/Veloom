@@ -447,3 +447,15 @@ test("C independent HTTP readers through desktop host and SQLite worker", {timeo
     assert.deepEqual(plan().models.readers,light.models.readers);
   });
 });
+
+test("Unused global reader credentials cannot disable independent readers or reasoning",()=>{
+  const base={defaultProviderId:"api:valid",defaultModelId:"day",loomLightProviderId:"api:missing"};
+  const profiles=[{id:"valid",protocol:"openai-compatible",enabled:true,models:["day","read"],baseUrl:"https://example.invalid/v1",apiKey:""}];
+  const selection={readers:[{source:"chosen",provider:"api:valid",model:"read"}]};
+  const plan=(sources:string[])=>planReaders(base as Parameters<typeof planReaders>[0],profiles as Parameters<typeof planReaders>[1],
+    selection as Parameters<typeof planReaders>[2],sources.map(source=>({source})) as Parameters<typeof planReaders>[3]);
+  const routed=plan(["chosen"]);
+  assert.equal(coreRoute(routed.primary,"S2").model,"day");
+  assert.equal(routed.approved.get("chosen")?.model,"read");
+  assert.ok(plan(["chosen","global"]).primary.unavailable);
+});

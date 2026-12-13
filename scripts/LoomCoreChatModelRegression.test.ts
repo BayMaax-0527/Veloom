@@ -559,3 +559,17 @@ test("An accepted paragraph never widens to a different question, extra attachme
   assert.equal(h.requests.length,0);
   assert.deepEqual(h.db.listMessages(h.session.id),[]);
 });
+
+test("D14 an independent in-project paragraph from a mixed page carries no other project label or evidence", async t => {
+  const { h,state,doc,p,ask } = documentSession(t);
+  doc.title = "另一团队的项目";
+  doc.topic = "另一团队的项目";
+  const other = { ...state.options.sources![0], source:"workspace:another", account:"others" };
+  state.options.sources!.push(other);
+  state.coverage.push({ ...state.coverage[0], source:other.source });
+  doc.evidence[1].source = other.source;
+  const result = await ask();
+  assert.equal(result.ok,true,result.error);
+  assert.ok(h.requests[0].body.includes(p.text));
+  assert.doesNotMatch(h.requests[0].body, /另一团队|东楼|活动地点|原件引句|私有定位/);
+});

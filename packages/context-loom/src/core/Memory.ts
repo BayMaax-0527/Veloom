@@ -7,7 +7,7 @@ import { offerAfterEdit, readingForEdit, recheckOffer } from "./MatterRecheck.js
 import { reassertsRoutine } from "./OwnerIntent.js";
 import { disclosure } from "./Disclosure.js";
 import type { Journal } from "./Journal.js";
-import { assertCapacity, entries, forgetEntry, headFor, human, normalize, noteKind, ownerKey, precedes, sameScope,
+import { assertCapacity, correctionCurrent, entries, forgetEntry, headFor, human, normalize, noteKind, ownerKey, precedes, sameScope,
   scopeOf, writeEntry, type Entry } from "./MemoryStore.js";
 import { checkStoredRevision } from "./Snapshot.js";
 import { readableRevision } from "./RevisionAccess.js";
@@ -88,8 +88,11 @@ export function changeMemory(journal: Journal, value: MemoryInput, affected?: Se
     } else {
       check(!input.proposal || input.kind === "correction", "只有本次纠正可以指定稿件");
       const proposal = input.proposal ? correctionTarget(db, doc, state, input.proposal) : undefined;
-      const duplicate = records.find(e => e.kind === input.kind && e.text === input.text && e.proposal === input.proposal);
-      if (duplicate && !(input.kind==="correction" && reassertsRoutine(input.text,doc.topic,records))) {
+      // Replaying a request was handled above. A later report of the same event
+      // is new if the author has changed or removed the original assertion.
+      const current=records.filter(e=>correctionCurrent(db,e));
+      const duplicate=current.find(e=>e.kind===input.kind && e.text===input.text && e.proposal===input.proposal);
+      if (duplicate && !(input.kind==="correction" && reassertsRoutine(input.text,doc.topic,current))) {
         receipt(db, input.requestId, digest, doc.id, head.revision);
         return;
       }

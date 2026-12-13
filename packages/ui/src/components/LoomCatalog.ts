@@ -1,3 +1,4 @@
+import { reportInputs } from "../../../shared/src/LoomPlanWork.js";
 import type {
   CoreDocument, CoreProposal, CoreState, DocumentReference, LibraryDocument, TrackedMatter,
 } from "../../../shared/src/LoomCoreTypes.js";
@@ -154,6 +155,13 @@ export function buildLoomCatalog(state: CoreState) {
       }
     }
   }
+  // Only other current duties already visible to this user qualify for a joint
+  // review. Never infer recipients from related documents, periods or a title.
+  function companionDeliveries(task:Task) {
+    if (task.context !== contexts.get(task.context.id) || tasks.get(task.item.actionId)!==task) return [];
+    return (relatedTasks.get(task.context.id) ?? []).filter(t=>t!==task)
+      .flatMap(t=>t.proposals.filter(p=>p.kind==="draft" || p.kind==="patch").map(p=>p.id));
+  }
   function matterTasks(matter: TrackedMatter) {
     return linkedContexts(matter).flatMap(c => relatedTasks.get(c.id) ?? []);
   }
@@ -163,10 +171,14 @@ export function buildLoomCatalog(state: CoreState) {
       matter.documentRefs.some(r => privateDocs.has(r.id));
   }
   const forChat = accessibleLibrary(state);
+  const currentLibrary = new Map(forChat.map(d=>[d.id,d]));
+  function canMakeReport(doc:CoreDocument,p:CoreProposal) {
+    return p.kind==="plan" && typeof reportInputs(doc,p,state.options,currentLibrary)!=="string";
+  }
   const chatDocuments = new Set([...forChat.filter(d => library.has(d.id)),
     ...chatContexts(state, forChat).filter(d => contexts.has(d.id))].map(doc => doc.id));
   return { legacy, scopeRevision: state.options.revision, chatDocuments, privateDocs, contexts, library, matters, tasks, paragraphs, lookup, citations,
-    relatedTasks, relatedMatters, linkedContexts, matterTasks, privateMatter, privateTask, privateContext };
+    relatedTasks, relatedMatters, linkedContexts, canMakeReport, companionDeliveries, matterTasks, privateMatter, privateTask, privateContext };
 }
 
 export type LoomCatalog = ReturnType<typeof buildLoomCatalog>;

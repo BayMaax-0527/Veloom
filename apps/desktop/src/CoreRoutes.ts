@@ -5,11 +5,13 @@ import { coreProvider, coreRoute, sameCoreCredentials, sameCorePlanCredentials, 
 import { coreApiTarget } from "./CoreEngineEndpoint.js";
 
 export function planReaders(prefs:AppPreferences, profiles:ApiProviderProfile[], selection:CoreSelection, bindings:Binding[]) {
-  const primary = coreProvider(prefs, profiles);
   const approved = new Map<string, CoreRoute>();
   const assignments = new Map(selection.readers?.map(r => [r.source,r]));
   check(assignments.size === (selection.readers?.length ?? 0), "同一来源有多项初筛设置");
-  for (const b of bindings) {
+  const active = bindings.filter(b=>!b.localOnly && !selection.paused?.includes(b.source));
+  const useGlobal = active.some(b=>!assignments.has(b.source));
+  const primary = coreProvider(useGlobal ? prefs : {...prefs,loomLightProviderId:null}, profiles);
+  for (const b of active) {
     const choice = assignments.get(b.source);
     if (!choice || b.localOnly) continue;
     const route = coreProvider({ ...prefs, loomBackgroundProviderId: choice.provider, loomBackgroundModelId: choice.model,

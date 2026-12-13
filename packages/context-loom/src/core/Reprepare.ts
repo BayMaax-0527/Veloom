@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
-import { date, hash, key, previewSchema, type StoredOriginal, type StoredRevision } from "./Contracts.js";
+import { check, date, hash, key, previewSchema, type StoredOriginal, type StoredRevision } from "./Contracts.js";
+import { planReview } from "../../../shared/src/PlanChanges.js";
 import { disclosure } from "./Disclosure.js";
 import { dayMs, type Journal } from "./Journal.js";
 import { checkedSource } from "./SourceVerification.js";
@@ -9,17 +10,18 @@ import { readableRevision } from "./RevisionAccess.js";
 // A reprepare command selects a server-held S4 result. A client cannot include its own text or targets.
 export const previewChangeSchema = z.union([
   previewSchema,
-  previewSchema.omit({ body: true }).extend({ reprepare: z.literal(true) }),
+  previewSchema.omit({ body: true }).extend({ reprepare: z.literal(true),accept:z.array(z.number().int().nonnegative()).max(256).optional() }),
+  previewSchema.omit({ body: true }).extend({ adjustPlan: z.literal(true) }),
 ]);
 
-type Held = CoreProposal & { prepared?: { body: string; seal: string } };
+type Held = CoreProposal & { prepared?: { body: string; seal: string; reasons?:CoreProposal["planReasons"] } };
 const editable = (p: CoreProposal) => p.kind === "draft" || p.kind === "document" || p.kind === "plan";
 export const samePreview = (a: CoreProposal, b: CoreProposal) =>
   a.id === b.id && a.kind === b.kind && a.request === b.request && a.target === b.target && a.targetRef === b.targetRef;
 
-function seal(doc: CoreDocument, p: Held, basis: string, body: string) {
-  const { prepared, previousRevision, replacement, ...proposal } = p;
-  return hash("prepared-preview", basis, doc.id, doc.domain, doc.group, doc.topic, doc.period, proposal, body);
+function seal(doc: CoreDocument, p: Held, basis: string, body: string,reasons=p.prepared?.reasons) {
+  const { prepared, previousRevision, replacement, planReasons, ...proposal } = p;
+  return hash("prepared-preview", basis, doc.id, doc.domain, doc.group, doc.topic, doc.period, proposal, body,...(reasons?[reasons]:[]));
 }
 
 /** Keep a single alternative only in the active matter, never in its durable history, backup,
@@ -31,7 +33,8 @@ export function retainPreview(doc: CoreDocument, basis: string, previews: CorePr
     const fresh = previews.find(candidate => samePreview(candidate, p));
     if (!fresh || fresh.edited || fresh.state !== "preview" || !fresh.body.trim()) continue;
     p.risk ||= disclosure(fresh.body, rules);
-    p.prepared = { body: fresh.body, seal: seal(doc, p, basis, fresh.body) };
+    const reasons=fresh.planReasons;
+    p.prepared = { body: fresh.body, seal: seal(doc, p, basis, fresh.body,reasons),...(reasons?{reasons}:{}) };
   }
 }
 
@@ -40,7 +43,7 @@ export function missingPreview(doc: CoreDocument, basis: string) {
     (!p.prepared || p.prepared.seal !== seal(doc, p, basis, p.prepared.body)));
 }
 
-export function holdForRetry({ prepared, replacement, previousRevision, ...p }: Held): CoreProposal {
+export function holdForRetry({ prepared, replacement, previousRevision, planReasons, ...p }: Held): CoreProposal {
   return { ...p, state: "changed" };
 }
 
@@ -54,6 +57,32 @@ function lastEdit(journal: Journal, doc: CoreDocument, p: CoreProposal) {
   for (const row of query.iterate(doc.id, doc.revision, p.id, p.target)) {
     const v: StoredRevision = JSON.parse(String(row.data));
     if (v.id === doc.id && v.author === "human" && v.editedPreview && readable(v)) return v;
+  }
+}
+
+// A plain autosave never opts a draft into model processing. The one-use
+// request contains only a digest, bound to this scope, revision and body.
+const reviewKey=(journal:Journal,doc:CoreDocument,p:CoreProposal,revision:number)=>
+  hash(journal.db.auth.revision,doc.id,revision,p.id,p.body,p.refs,p.request);
+
+export function requestPlanReview(journal:Journal,doc:CoreDocument,p:CoreProposal) {
+  const edit=lastEdit(journal,doc,p)?.editedPreview;
+  check(p.kind==="plan" && !p.target && !p.targetRef && p.edited && p.state==="preview" &&
+    p.body.trim() && p.body.length<=2400 && edit?.body===p.body && edit.before!==p.body,
+    "只能按已保存的本人方案修改联动调整");
+  journal.db.remember("plan-review",doc.id,reviewKey(journal,doc,p,doc.revision+1),true);
+  p.state="changed";
+}
+
+export function requestedPlan(journal:Journal,doc:CoreDocument|undefined,live:Set<string>) {
+  if (!doc || doc.status!=="pending") return;
+  for (const p of doc.proposals) {
+    if (p.kind!=="plan" || !p.edited || p.state!=="changed" || p.target || p.targetRef ||
+        !journal.db.cached("plan-review",doc.id,reviewKey(journal,doc,p,doc.revision))) continue;
+    const edit=lastEdit(journal,doc,p)?.editedPreview;
+    if (edit?.body!==p.body || !p.refs.length || !p.refs.every(id=>live.has(id))) return;
+    const row=journal.db.sql.prepare("SELECT basis FROM matters WHERE id=? AND revision=?").get(doc.id,doc.revision);
+    return {id:p.id,body:p.body,basis:String(row?.basis ?? ""),...(edit.before && edit.before.length<=2400 ? {before:edit.before} : {})};
   }
 }
 
@@ -108,6 +137,7 @@ export function checkedReplacement(journal: Journal, doc: CoreDocument, p: Held,
 export function projectPreviews(journal: Journal, doc: CoreDocument, basis: string) {
   for (const p of doc.proposals as Held[]) {
     delete p.replacement;
+    delete p.planReasons;
     delete p.previousRevision;
     if (editable(p)) {
       const previous = lastEdit(journal, doc, p);
@@ -115,7 +145,10 @@ export function projectPreviews(journal: Journal, doc: CoreDocument, basis: stri
         p.previousRevision = previous.revision;
         if (basis && p.prepared) {
           const body = checkedReplacement(journal, doc, p, basis, previous);
-          if (body) p.replacement = body;
+          if (body) {
+            p.replacement = body;
+            if (p.prepared.reasons) p.planReasons=p.prepared.reasons;
+          }
         }
       }
     }
@@ -123,9 +156,15 @@ export function projectPreviews(journal: Journal, doc: CoreDocument, basis: stri
   }
 }
 
-export function activatePreview(p: Held, body: string) {
-  p.body = body;
-  p.edited = false;
+export function activatePreview(p: Held, body: string,accept?:number[]) {
+  if (accept) {
+    check(p.kind==="plan" && !p.target && !p.targetRef,"只有内部方案支持逐项核对");
+    const selected=planReview(p.body,body).select(accept);
+    check(selected,"方案变更已失效或选择后存在空段，请重新核对");
+    p.body=selected;
+  } else p.body = body;
+  p.edited = !!accept;
   p.state = "preview";
   delete p.prepared;
+  delete p.planReasons;
 }

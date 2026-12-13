@@ -214,3 +214,21 @@ test("Navigation and suggestions keep the exact object openable without its priv
   assert.doesNotMatch(JSON.stringify([results,cards]),/@example|EXAMPLE_PRIVATE_FIXTURE/);
   assert.equal(a.title,"确认 key-owner@example.test");
 });
+
+test("D14 project-scoped recall considers each paragraph and all of its dependencies", () => {
+  const { state,doc,p,target } = accessSample();
+  const other = { ...state.options.sources![0], source:"workspace:another", account:"others" };
+  state.options.sources!.push(other);
+  state.coverage.push({ ...state.coverage[0], source:other.source });
+  doc.evidence[1].source = other.source;
+  doc.title = doc.topic = "其他项目";
+  const pick = () => suggestParagraph(state,rosterQuestion,target);
+  assert.equal(pick()?.paragraph.id,p.id);
+  assert.doesNotMatch(JSON.stringify(pick()), /东楼|其他项目|活动地点|workspace:another/);
+  assert.equal(suggestParagraph(state,"请核对活动地点是否在东楼？",target),undefined);
+  p.refs.push(doc.evidence[1].id);
+  assert.equal(pick(),undefined);
+  p.refs.pop();
+  state.coverage[1].paused = true;
+  assert.equal(pick(),undefined);
+});

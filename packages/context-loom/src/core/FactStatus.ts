@@ -1,7 +1,8 @@
 import { check, date } from "./Contracts.js";
 import type { Observation } from "./Evidence.js";
 
-export const uncertain = /草案|讨论|计划中|设想|假设|猜测|我猜|可能|拟任|拟于|提议|建议|尚未|未获|未批准|未决定|待批|待定|如果|或许|传闻|待确认|未生效|征求意见|拟将|或将/;
+import { uncertain } from "../../../shared/src/LoomEvidence.js";
+export { uncertain };
 const appointment = /任命|上任|履新|接替|就任|出任/;
 const relativeYears: Record<string, number> = { 明年: 1, 次年: 1, 来年: 1, 后年: 2, 今年: 0 };
 
@@ -15,7 +16,7 @@ function effectiveText(f: Observation) {
   return (adjacent?.[0] ?? "") + effective;
 }
 
-function future(f: Observation, at: string) {
+export function future(f: Observation, at: string) {
   const source = effectiveText(f).normalize("NFKC").replace(/\s+/g,"");
   const offset = 8 * 3600000;
   const ref = new Date(date(f.original.when) + offset);

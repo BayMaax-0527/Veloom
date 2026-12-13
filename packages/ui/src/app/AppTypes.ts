@@ -1,3 +1,4 @@
+import { matterSelectionKey } from "../../../shared/src/MatterAttachment.js";
 import { isSensitiveMatter } from "../components/CoreOverview.js";
 import { libraryAttachment, matchesLibraryPin } from "../../../shared/src/LibraryAccess.js";
 import type { LibraryDocument } from "../../../shared/src/LoomCoreTypes.js";
@@ -206,7 +207,8 @@ export function syncMatterReferences(list: PromptAttachment[], documents: readon
 export function addReference(list: PromptAttachment[], reference?: PromptAttachment): PromptAttachment[] {
   if (!reference) return list;
   const existingIdx = list.findIndex(a => a.kind === reference.kind &&
-    (reference.kind === "loom_note" ? a.id === reference.id : a.path === reference.path));
+    (reference.kind === "loom_note" ? a.id === reference.id &&
+      (!a.brief || !reference.brief || matterSelectionKey(a) === matterSelectionKey(reference)) : a.path === reference.path));
   if (existingIdx === -1) return [...list, reference];
   const next = [...list];
   // A normal citation of the same matter cannot silently strip a staged brief's restrictions.

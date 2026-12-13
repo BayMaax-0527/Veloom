@@ -84,17 +84,22 @@ export async function coreCompletion(
   send: typeof fetch,
   onUsage?: UsageReceipt,
   thoughtLevel?: string | null,
+  jpeg?: string,
 ): Promise<ModelResponse> {
   signal.throwIfAborted();
   const { url, headers } = coreApiTarget(profile, model);
+  if (jpeg !== undefined) check(request.stage === "S1" && /^capture:(work|personal)$/.test(request.source ?? "") &&
+    jpeg.length <= 2800000 && /^\/9j\/[a-zA-Z0-9+/]+={0,2}$/.test(jpeg), "图片仅可用于本轮已授权收集的识别");
+  const content = jpeg ? [{ type:"text",text:request.input },
+    { type:"image_url",image_url:{ url:"data:image/jpeg;base64," + jpeg } }] : request.input;
   const response = await send(url.href, {
     method: "POST", headers, signal, redirect: "error", credentials: "omit",
     body: JSON.stringify({
       model, stream: false,
-      messages: [{ role: "system", content: request.system }, { role: "user", content: request.input }],
+      messages: [{ role: "system", content: request.system }, { role: "user", content }],
       ...(thoughtLevel && !["none", "off", "disabled"].includes(thoughtLevel.toLowerCase()) ?
         { reasoning_effort: thoughtLevel } : {}),
-      max_tokens: 8192,
+      max_tokens: jpeg ? 4096 : 8192,
     }),
   }).catch(() => {
     signal.throwIfAborted();
@@ -143,11 +148,12 @@ export async function coreEngineCompletion(
   send: typeof fetch,
   onUsage?: UsageReceipt,
   beforeSend?: () => Promise<void>,
+  jpeg?: string,
 ): Promise<ModelResponse> {
   signal.throwIfAborted();
   check(!route.unavailable, route.unavailable ?? "所选模型不可用");
   const { provider, profile, model, thoughtLevel } = route;
   check(profile && provider === "api:" + profile.id, "所选模型与接口实例不匹配");
   if (beforeSend) await beforeSend();
-  return coreCompletion(profile, model, request, signal, send, onUsage, thoughtLevel);
+  return coreCompletion(profile, model, request, signal, send, onUsage, thoughtLevel, jpeg);
 }

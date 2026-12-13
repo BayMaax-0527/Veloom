@@ -1,6 +1,6 @@
 import { GLOBAL_LOOM_ID } from "../../../shared/src/LoomTypes.js";
 import type { CoreSelection, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
-import { type Authorization, type Block, date, hash, key, type StoredOriginal } from "./Contracts.js";
+import { type Authorization, type Block, captureFingerprint, date, hash, key, type StoredOriginal } from "./Contracts.js";
 import type { Claim, Matter, Observation } from "./Evidence.js";
 
 const label = "本人承诺";
@@ -26,7 +26,7 @@ export function authoredByOwner(auth: Authorization, o: StoredOriginal): boolean
   if (o.category === "capture") {
     const day = o.locator.slice(0,10);
     return !o.mail && o.source === "capture:" + o.domain && b.account === GLOBAL_LOOM_ID &&
-      b.fingerprint === hash(GLOBAL_LOOM_ID,o.domain) && o.actor === "本人记录" && o.origin === key(o.source,o.object) &&
+      b.fingerprint === captureFingerprint(GLOBAL_LOOM_ID,o.domain,me.captureAttachments) && o.actor === "本人记录" && o.origin === key(o.source,o.object) &&
       o.version === hash(o.text,o.when) && /^\d{4}-\d\d-\d\d$/.test(day) &&
       o.locator === day + "#" + o.object && o.title === day + " 速记";
   }
@@ -86,7 +86,7 @@ function sentence(o: StoredOriginal, c: Span) {
   return { quote,start,end };
 }
 
-const promise = /^(?:(?:收到|好的?|明白|了解|OK)[，,]\s*)?(我|本人)(?:承诺(?:会|将)?|将会|会|将|来|负责)\s*(.+)$/i;
+const promise = /^(?:(?:收到|好的?|明白|了解|OK)[，,]\s*)?(我|本人)(?:(?:答应|承诺)(?:会|将)?|将会|会|将|来|负责)\s*(.+)$/i;
 const time = /^(?:(?:最迟|最晚|务必|按时|尽快|马上|立即|在|于)\s*){0,2}(?:(?:(?:本|下|这)?(?:周|星期)[一二三四五六日天]|今天|明天|后天|今日|明日|月底|本周|下周|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]|\d{4}-\d\d-\d\d)\s*)?(?:早上|上午|中午|下午|傍晚|晚上|下班)?(?:\d{1,2}(?:点(?:半|\d{1,2}分)?|[:：]\d{2}))?(?:之?前|内)?\s*/;
 const work = /^(提交|汇总|整理|发送|报送|核对|核实|补充|联系|跟进|交付|安排|撰写|提供|处理|完成|更新|修订|编制|编写|制作|准备|起草|收集|统计|上报|上传|办理|协调|同步|落实|检查|确认|回复|答复)(.{2,160})$/;
 function action(quote: string) {
@@ -117,7 +117,7 @@ function commitmentAt(o: StoredOriginal, c: Span) {
 export function commitmentHint({evidence:o,content,offset}: Block) {
   if (o.category !== "capture" && o.category !== "chat" &&
       !(o.category === "sent" && o.mail?.sentBySelf && o.actor === o.account)) return false;
-  if (!/(?:我|本人)(?:会|将|来|负责|承诺)/.test(content)) return false;
+  if (!/(?:我|本人)(?:会|将|来|负责|承诺|答应)/.test(content)) return false;
   for (const part of content.matchAll(/[^。！？；;!?\r\n]+/g)) {
     const quote = part[0], start = offset + part.index;
     if (quote.length <= 800 && promise.test(quote.trim()) &&
@@ -143,12 +143,13 @@ export function normalizeCommitment(o: StoredOriginal, raw: Claim, ownerAuthored
 
 /** For presentation only. A stored paragraph never establishes authorship. */
 export function isCommitmentEvidence(e: EvidenceView) {
-  if (e.type !== "request" || e.attribute !== label || !/^(sent|chat|capture):/.test(e.source)) return false;
+  if (e.type !== "request" || e.attribute !== label || !(e.origin.startsWith("hand:") && e.actor==="本人编辑") && !/^(sent|chat|capture):/.test(e.source)) return false;
   const task = action(e.quote);
   return !!task && task.subject === e.subject && task.value === e.value;
 }
 
 export function isSelfCommitment(f: Observation) {
+  if (f.original.id.startsWith("hand:") && !issued.has(f)) return false;
   const { claim:c, original:o, view:e } = f;
   return f.ownerAuthored === true && isCommitmentEvidence(e) &&
     e.origin === o.id && e.source === o.source && e.version === o.version && e.actor === o.actor &&
@@ -174,4 +175,28 @@ export function inactiveSelfCommitment(m: Matter, ask: Observation) {
       target+"已经"+verb,target+verb+"完毕","不再"+task,"取消"+task,"取消了"+task,"已取消"+task,task+"已取消",
       "已撤回"+task+"的承诺","撤回"+task+"的承诺","撤回了"+task+"的承诺","已撤回了"+task+"的承诺"].includes(text);
   });
+}
+
+const issued = new WeakSet<Observation>();
+
+/** Issue local observations only from the checked, current edition. */
+export function localPromises(o:StoredOriginal,m:Pick<Matter,"topic"|"period"|"group">) {
+  if (!o.id.startsWith("hand:") || o.actor!=="本人编辑" || o.mail || o.calendar ||
+      /历史|曾经|回顾|回忆|当时|那时|去年|上周|此前|过去|当年|复盘|举例|范文|转述|原先|已作废|已办结/.test(o.text)) return [];
+  const facts:Observation[]=[];
+  for (const part of o.text.matchAll(/[^。！？；;!?\r\n]+/g)) {
+    const quote=part[0],start=part.index;
+    const match=commitmentAt(o,{quote,start,end:start+quote.length,value:quote});
+    if (!match) continue;
+    const {line,task}=match;
+    const claim:Claim={topic:m.topic,group:m.group,period:m.period,...line,kind:"request",subject:task.subject,
+      value:task.value,attribute:label,effective:""};
+    const {source,locator,version,when,actor,title}=o;
+    const view:EvidenceView={source,locator,version,when,actor,title,origin:o.id,positions:[locator],
+      id:key(o.id,line.start,line.end),...line,type:claim.kind,subject:task.subject,attribute:label,value:task.value,effective:""};
+    const f:Observation={original:o,claim,view,alternatives:[],ownerAuthored:true};
+    issued.add(f);
+    facts.push(f);
+  }
+  return facts;
 }

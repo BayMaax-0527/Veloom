@@ -23,13 +23,14 @@ export function libraryReference(state: CoreState | undefined, destination: Matt
   if (!doc || !pin || item.brief || !matchesLibraryPin(doc,pin)) throw new Error(changed);
   const paragraph = pin.anchor ? doc.paragraphs.find(p => p.id === pin.anchor) : undefined;
   const body = paragraph ? paragraph.text : doc.body;
-  const material = doc.title + "\n" + body;
+  const current = pin.anchor ? suggestParagraph(state,question,target) : undefined;
+  const title = current?.document.title ?? doc.title;
+  const material = title + "\n" + body;
   if (!body.trim() || !question.trim() || hasCredential(material)) throw new Error("文档引用为空或含凭据，请检查后重新选择");
   const sensitive = librarySensitive(doc) || !!disclosure(material,state.options.selection.rules);
   let warning = "";
   if (pin.anchor) {
     if (!standalone || !session.loomReferenceEnabled || !paragraph || sensitive) throw new Error(changed);
-    const current = suggestParagraph(state,question,target);
     if (current?.document.id !== doc.id || current.paragraph.id !== paragraph.id) {
       throw new Error("该段落与当前问题或授权范围不再匹配，请移除后重新核对。");
     }
@@ -38,7 +39,7 @@ export function libraryReference(state: CoreState | undefined, destination: Matt
   const refs = paragraph && new Set(paragraph.refs);
   const basis = JSON.stringify(doc.evidence.filter(e => !refs || refs.has(e.id))
     .map(e => [e.id,e.source,e.version,e.origin,e.start,e.end]));
-  const payload = { title: doc.title, revision: doc.revision, body,
+  const payload = { title, revision: doc.revision, body,
     ...(paragraph && { paragraphRevision: paragraph.revision, humanEdited: paragraph.human }) };
   const intro = [
     paragraph ? "用户仅选择了下列一段脉络记录，未提供整篇文档。" : "用户选择的脉络文档。",

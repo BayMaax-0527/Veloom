@@ -1,3 +1,4 @@
+import { captureBounds, checkCapturePage, settleCaptures } from "./CaptureBacklog.js";
 import { saveLibraryReviews, type Review } from "./LibraryReview.js";
 import { maintainLibrary } from "./LibraryRetention.js";
 import { releaseLibrary, withholdLibrary } from "./LibraryBackup.js";
@@ -12,7 +13,7 @@ import { clearedInput, forgetInTransaction, trimWatermarks, type ClearImpact } f
 import { discardPulse,pulseCursor,pulsePriorities,resetPulse,settlePulse } from "./Pulse.js";
 import { maintainMemory, pruneMemory } from "./Memory.js";
 import { readPlan, selectedForRun } from "./ReadPlan.js";
-import { ageWindow, windowStart, type StoredCoverage } from "./WindowAging.js";
+import { ageWindow, recordRetirements, windowStart, type StoredCoverage } from "./WindowAging.js";
 import { CoreDatabase } from "./Database.js";
 import { confirmedSources, dependsOnRenewal, releaseHistory, withholdHistory } from "./RevisionAccess.js";
 
@@ -124,13 +125,17 @@ export class Journal {
 
   index(grant: Grant, source: string): ReadIndex {
     this.assert(grant, "S0");
-    check(selectedForRun(grant,source) && this.db.auth.bindings.some(b => b.source === source), "未授权来源");
-    return this.db.sql.prepare(
+    const binding = this.db.auth.bindings.find(b => b.source === source);
+    check(selectedForRun(grant,source) && binding, "未授权来源");
+    const known: ReadIndex = this.db.sql.prepare(
       "SELECT id,object,version,json_extract(data,'$.stamp') stamp FROM originals WHERE active=1 AND source=? AND occurred>=?"
     ).all(source, date(windowStart(grant.asOf))).map(row => ({
       id: String(row.id), object: String(row.object), version: String(row.version),
       stamp: typeof row.stamp === "string" ? row.stamp : undefined,
     }));
+    const bounds = captureBounds(this.db,binding);
+    if (bounds) known.capture = bounds;
+    return known;
   }
 
   lastRead() { return this.db.get<CoreProgress>("SELECT data FROM runs ORDER BY generation DESC LIMIT 1"); }
@@ -335,6 +340,10 @@ export class Journal {
         saveLibraryReviews(this,grant,comparisons);
         saveLookbacks(this,grant,reviews);
         trimWatermarks(this.db,date(grant.asOf));
+        // Old catch-up rows are released like other aged originals. Keep coverage
+        // retirement proofs so this batch cannot invalidate freshly verified reads.
+        if (issues.length === readIssues && settleCaptures(this.db,grant)) issues.push("还有较早的速记待归纳，将在后续更新时继续");
+        if (bindings.some(b => b.category==="capture")) recordRetirements(this.db,date(grant.asOf));
         this.db.trim(grant.generation, date(windowStart(grant.asOf)));
       }
       r.status = failed || expired ? "failed" : issues.length ? "partial" : "completed";
@@ -423,9 +432,10 @@ export class Journal {
     check(page.complete || page.gaps.length || page.next, "缺少读取完成凭证");
     const rows: StoredOriginal[] = [];
     const cleared = clearedInput(this.db,binding);
+    const historical = checkCapturePage(this.db,binding,page);
     for (const item of page.items) {
       check(item.object && item.origin && item.version && item.locator && item.text.trim(), "缺少原件或定位");
-      check(date(item.when) <= date(grant.asOf) && date(item.when) >= date(page.from), "原件超出本次读取时点");
+      check(date(item.when) <= date(grant.asOf) && (date(item.when) >= date(page.from) || historical(item)), "原件超出本次读取时点");
       if (cleared(item)) continue;
       check(item.text.length <= 256000 && (!item.mail || ["mail", "sent"].includes(binding.category)), "原件超出授权范围");
       check(!item.calendar || binding.category === "calendar" && date(item.calendar.end) >= date(item.calendar.start),
@@ -490,7 +500,7 @@ export class Journal {
         for (const original of active) invalidate(this.db, String(original.id));
       }
       const receipt = { source: page.source, from: page.from, until: page.until, fingerprint: pageHash,
-        ids, cursor, next: page.next, complete: page.complete, gaps, run: grant.runId };
+        ids, cursor, next: page.next, complete: page.complete, gaps, run: grant.runId, captureThrough:page.captureIncomplete ? undefined : page.captureThrough };
       this.db.run("INSERT INTO receipts VALUES(?,?,?)", rid, page.source,
         JSON.stringify(receipt));
       this.setCoverage({ source: binding.source, category: binding.category, label: binding.label, gaps,

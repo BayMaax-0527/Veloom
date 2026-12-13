@@ -264,7 +264,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                   <>
                     {m.attachments && m.attachments.length > 0 && (
                       <div className="msg-user-attachments">
-                        {m.attachments.map((att) => {
+                        {m.attachments.map((att, index) => {
                           if (att.kind === "image" && att.dataBase64) {
                             const src = `data:${att.mimeType || "image/png"};base64,${att.dataBase64}`;
                             return (
@@ -312,7 +312,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                           ) : (
                             <div
                               className="msg-user-att-card"
-                              key={att.id}
+                              key={att.kind==="loom_note" ? JSON.stringify([att.id,index]) : att.id}
                               title={att.path || att.relativePath || att.name}
                             >
                               <span className={`vl-att-file-icon is-${cat}`} aria-hidden="true">

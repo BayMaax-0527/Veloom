@@ -165,3 +165,13 @@ test("A rejected independent comparison does not discard another, consume its re
   assert.equal(sample.inputs.length,5);
   assert.deepEqual(h.docs.library().filter(d=>d.observations?.length),notes);
 });
+
+test("Q41 qualitative comparison cannot infer a statistic even from an unrelated known percentage", () => {
+  const segments = ["招聘审批再次延期。", "业务扩张目标为增长30%。", "招聘审批多次延期。", "成本需压降15%。"]
+    .map((text, i) => ({ n: i+1, text, counter: false, topic: "同一项目", period: "" }));
+  const risk = { status: "risk", refs: [1,2,3,4], note: "招聘审批延期可能影响业务扩张。", limit: "实际影响尚不清楚。" };
+  assert.deepEqual(acceptedReview(risk, segments, true), risk);
+  for (const text of ["延期率30%", "延期三成", "延期两次", "多数延期", "占比约百分之十"]) {
+    assert.throws(() => acceptedReview({ ...risk, note: risk.note + text }, segments, true), /定性/);
+  }
+});

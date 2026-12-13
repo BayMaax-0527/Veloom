@@ -1,6 +1,8 @@
+import { currentText } from "./HistoricalCitation.js";
 import { preparation, writingForm, writingReady, writingRules } from "./Writing.js";
 import { acceptsArtifact, collectionProgress, completeDescriptor, coordinatedSlots, coordinationRules, artifactRules, artifactSchema, artifactSlots, isMessage, supplementalMessages } from "./Artifacts.js";
 import { progressRules } from "./ArtifactStatus.js";
+import { applyDeadline, revisedDeadline } from "./RevisedDeadlines.js";
 import { isSelfCommitment } from "./SelfCommitments.js";
 import { allowedCommitmentResult, inactiveAssignment, reviewOnly } from "./DutyIdentity.js";
 import { headingSatisfied } from "./HeadingChange.js";
@@ -10,7 +12,7 @@ import type { CoreChoice, CoreLink, CoreSelection, SourceCoverage } from "../../
 import { check, date, requireItem, unique, type StoredRevision } from "./Contracts.js";
 import { decisionsFor, lacksBasis, needsSentCheck, obligation, pendingChoice, receiptFor, replied, replyRequest, requested,
   repeatsRoutine, resolvedByAuthority, routineRequest, supportingRequest } from "./Obligations.js";
-import { type Matter, type Observation, prompt, responsible } from "./Evidence.js";
+import { contractNumber, type Matter, type Observation, prompt, responsible } from "./Evidence.js";
 
 import { checkMeasures, completeFormulas, quantity } from "./Calculations.js";
 import { conflictEvidence } from "./ConflictEvidence.js";
@@ -32,6 +34,7 @@ const analysisSchema = z.strictObject({
   })).max(8),
 });
 export interface Analysis {
+  separate?:true;
   summary: string;
   support: string[];
   links: CoreLink[];
@@ -41,6 +44,8 @@ export interface Analysis {
 export interface Context {
   matter: Matter;
   readings?:Array<{text:string;facts:number[];aggregate:boolean}>;
+  backupHistory?:Array<{asOf:string;recordedAt:string;text:string}>;
+  planEdit?:{id:string;body:string;before?:string;basis:string};
   historyCheck?:ReturnType<typeof import("./Lookback.js").reviewHint>;
   documentRefs?: import("../../../shared/src/LoomCoreTypes.js").DocumentReference[];
   me: CoreSelection;
@@ -80,7 +85,7 @@ function scope(f: Observation) {
   return [topic, group, period].filter(s => s && (prefix.includes(s) || f.original.title.includes(s)));
 }
 const items = (ctx: Context) => ctx.matter.facts.map((f, i) => ({
-  n: i + 1, source: f.original.category, doc: f.original.id.slice(0, 8),
+  n: i + 1, source: f.original.id.startsWith("hand:") ? "记忆正文" : f.original.category, doc: f.original.id.slice(0, 8),
   title: f.original.title.slice(0, 180), scope: scope(f), when: f.original.when, delivery: f.original.mail ? (f.original.category === "sent" ?
     (f.original.mail.sentBySelf ? "本人发出" : "身份未核实") : (f.original.mail.direct ? "直接收件" : "仅抄送或非本人收件")) : undefined,
   kind: f.claim.kind, subject: f.claim.subject, attribute: f.claim.attribute,
@@ -90,16 +95,28 @@ function material(ctx: Context) {
   const { topic, period, group } = ctx.matter;
   return { topic, period, group, me: ctx.me.name,
     ...(ctx.readings?.length?{readings:ctx.readings}:{}),
+    ...(ctx.backupHistory?.length?{backupHistory:ctx.backupHistory}:{}),
     notes: ctx.notes, decisions: ctx.decisions, facts: items(ctx),
     ...(ctx.historyCheck?{historyCheck:ctx.historyCheck}:{}) };
 }
 function readingRules(ctx:Context) {
   const history=ctx.historyCheck?"\nhistoryCheck 仅用于 fact 所指的核对问题。matched 表示已核对历史原件，不再要求本人重新查找，应说明上期记录已核对，本期是否适用需独立判断。unavailable 仅表示未核到，不可推断原件不存在。不得猜测上期内容、将历史批准当作本期授权或声称已完成本期行动。":"";
-  return history+(ctx.readings?.length?
+  const background=ctx.backupHistory?.length ? "\nbackupHistory 只提供同场景的历史线索，注意适用时点和记录时间。不得当作当前事实、本人指令、引用依据或执行授权。":"";
+  const quote=ctx.historyCheck?.reference ? "\nhistoryCheck.reference 仅是原期次的历史原句。需要引用时只在现状、结论或理由中逐字使用 citation，并在 refs 中列出核对问题的编号。不可用它证明本期批准、收件人、责任、现行数量、时限或外发权限。" : "";
+  return history+quote+background+(ctx.readings?.length?
     "\nreadings 是已保存的记忆段落。先按段落理解全貌，逐项对照 facts 与本人修订。段落的 facts 列出所关联的本轮事实编号，不得重复计票。aggregate 是跨期统计，只用于理解背景，不新增独立证人、责任或期限。":"");
 }
 export function analyzeRequest(ctx: Context) {
-  return prompt("S2", linkRules+readingRules(ctx), material(ctx));
+  const {facts,group,period,topic}=ctx.matter;
+  // A shared document heading and an explicit assignment already frame a
+  // concrete comparison. Name-only candidates must be free to remain apart.
+  const heading=[group,period,topic].join(" ");
+  const assignment=group && period && ctx.readings?.length && facts.some(f=>responsible(f,ctx.me)) &&
+    facts.every(f=>!f.original.id.startsWith("hand:") && contractNumber(f)===undefined &&
+      (f.original.title.includes(heading) || f.original.text.slice(0,240).includes(heading)));
+  const rules=assignment ? linkRules : linkRules.replace("有多份原件时必须呈现跨原件实质关联。",
+    "候选可能无关，编号冲突不能相互背书。没有可靠关联时 links 填 []，refs 覆盖各原件，summary 说明无关或关联证据不足，禁止跨原件计算。");
+  return prompt("S2", rules+readingRules(ctx), material(ctx));
 }
 
 export function fact(m: Matter, index: number) {
@@ -272,12 +289,26 @@ function recompute(m: Matter, specs: z.infer<typeof analysisSchema>["calculation
   return unique(rows);
 }
 
-function checkedLinks(m:Matter,support:string[],input:CoreLink[]) {
+function checkedLinks(m:Matter,support:string[],input:CoreLink[],summary:string,unknowns:string[]) {
+  const byId=new Map(m.facts.map(f=>[f.view.id,f]));
+  const origins=new Map(m.facts.filter(f=>!f.original.id.startsWith("hand:")).map(f=>[f.view.id,f.original.origin]));
+  const all=new Set(origins.values());
+  if (all.size>1 && !input.length) {
+    const covered=new Set(support.filter(id=>origins.has(id)).map(id=>origins.get(id)));
+    if (covered.size!==all.size || ![summary,...unknowns].some(s=>
+      /无关|互不相关|没有关联|不同(?:的)?(?:合同|项目|对象|主体|批次|事项|业务|任务)|(?:关联|关系|联系).{0,8}(?:不明|待核|未确认|不足)|证据不足|(?:无法|不能|尚无依据|没有依据).{0,12}(?:确认|判断|关联|证明|同一)/.test(s))) return;
+    return {links:[],separate:true as const};
+  }
+  for (const edge of input) {
+    const left=byId.get(edge.left),right=byId.get(edge.right);
+    if (!left || !right) return;
+    const a=contractNumber(left),b=contractNumber(right);
+    if (a && b && a!==b || left.original.id!==right.original.id && (a===null || b===null)) return;
+  }
   const links = conflictEvidence(m.facts.map(f=>f.view),support,input);
-  const origins = new Map(m.facts.map(f=>[f.view.id,f.original.origin]));
-  if (new Set(origins.values()).size>1 && !links.some(l=>origins.has(l.left) && origins.has(l.right) &&
+  if (all.size>1 && !links.some(l=>origins.has(l.left) && origins.has(l.right) &&
       origins.get(l.left)!==origins.get(l.right))) return;
-  return links;
+  return {links};
 }
 
 /** Stored work holds already-parsed links. An unusable prior comparison is
@@ -285,27 +316,29 @@ function checkedLinks(m:Matter,support:string[],input:CoreLink[]) {
 export function checkedAnalysis(ctx:Context,prior:Analysis) {
   if (!Array.isArray(prior.support) || !Array.isArray(prior.links) ||
       prior.links.some(l=>!l || typeof l.why!=="string")) return;
-  const links = checkedLinks(ctx.matter,prior.support,prior.links);
-  if (links) return {...prior,links};
+  if (!Array.isArray(prior.unknowns) || !Array.isArray(prior.calculations)) return;
+  const checked = checkedLinks(ctx.matter,prior.support,prior.links,prior.summary,prior.unknowns);
+  if (checked && (!checked.separate || !prior.calculations.length)) return {...prior,...checked};
 }
 
 export function analyze(ctx: Context, json: unknown): Analysis {
   const m = ctx.matter;
   const output = analysisSchema.parse(json);
   const selected = cited(m, output.refs);
-  grounded(output.summary, supports(ctx, selected));
+  const present=currentText(ctx,output.summary,selected);
+  grounded(present, supports(ctx, selected));
   const proof = replyEvidence(ctx);
-  checkCompletion(output.summary, selected, proof);
+  checkCompletion(present, selected, proof);
   const all = supports(ctx, m.facts);
   for (const item of output.unknowns) {
-    grounded(item, all);
+    grounded(currentText(ctx,item,m.facts,false), all);
     checkCompletion(item, m.facts, proof);
   }
   const support = selected.map(f => f.view.id);
   const edges = new Set<string>();
   const proposed = output.links.map(({ left, right, relation, why }) => {
     const a = fact(m, left), b = fact(m, right);
-    grounded(why, all);
+    grounded(currentText(ctx,why,m.facts,false), all);
     checkCompletion(why, m.facts, proof);
     check(left !== right && a.view.id !== b.view.id, "关系两端必须不同");
     if (relation === "revision" || relation === "correction") {
@@ -315,10 +348,11 @@ export function analyze(ctx: Context, json: unknown): Analysis {
     edges.add([left, right, relation].join("/"));
     return { left: a.view.id, right: b.view.id, relation, why };
   });
-  const links = checkedLinks(m,support,proposed);
-  check(links,"有多份材料，必须核对跨原件的关系");
-  const calculations = recompute(m, output.calculations, all, links);
-  return { support, links, summary: output.summary, unknowns: output.unknowns, calculations };
+  const checked = checkedLinks(m,support,proposed,output.summary,output.unknowns);
+  check(checked,"请核对跨原件关系，无关或证据不足时引用各原件、说明原因并留空关系");
+  check(!checked.separate || !output.calculations.length,"没有关联依据，不能跨原件复算");
+  const calculations = checked.separate ? [] : recompute(m, output.calculations, all, checked.links);
+  return { support, ...checked, summary: output.summary, unknowns: output.unknowns, calculations };
 }
 
 const choice = z.strictObject({ text: short, impact: short });
@@ -399,6 +433,10 @@ export function judgeRequest(ctx: Context, analysis: Analysis) {
     !/批准|审批|回复|签发|二选一|是否|格式|标题|决定|投票/.test(requested(single)) &&
     coordinatedSlots(ctx,single,outputs.map(o=>o.artifact)).length===outputs.length;
   const progress=myRequests.flatMap(request=>collectionProgress(ctx,analysis,fact(matter,request)).map(change=>({request,...change})));
+  const deadlines=myRequests.flatMap(request=>{
+    const change=revisedDeadline(ctx,analysis,fact(matter,request));
+    return change ? [{request,...change}] : [];
+  });
   const actions = collection ? coordinationRules : outputs.length ? actionRules.replace("同一业务问题只保留一个行动。",
     "同一业务问题只建一条责任，附属成果可分别列出。")+"\n"+artifactRules : actionRules;
   const rules = myRequests.length ? actions : [
@@ -412,13 +450,20 @@ export function judgeRequest(ctx: Context, analysis: Analysis) {
     "backgroundRequests 是本人明确免除或不希望提醒的日常执行要求。只作背景，不建行动，不在结论或理由中催办。不能推定已完成、已转交或已更换负责人。保留独立的重大决定。" :
     ctx.memory?.routine ? "本人已更新日常工作的要求。按本次原文和 myRequests 判断，不沿用被本人更改的旧要求。" : "";
   const awareness = awarenessPrompt(ctx,myRequests.length > 0);
-  return prompt("S3", [rules,guidance,awareness,promises,progress.length && progressRules].filter(Boolean).join("\n")+readingRules(ctx), { ...material(ctx),
+  const separate=analysis.separate ? "本组材料无可靠关联。各请求只能引用自身原件，不能借用其他材料安排工作、审批、制稿或催交。":"";
+  const timing=deadlines.length && "deadlines 给出各 request 的正式改期。due 沿用其中的当前期限，若有冲突则留空，refs 含该责任与变更，previous 仅供说明沿革，不能放进待办标题。";
+  const composition=myRequests.some(n=>{
+    const ask=fact(matter,n), form=writingForm(ask);
+    return form && (isSelfCommitment(ask) || !["周报","月报","通知"].includes(form) || /对外|公开发布/.test(requested(ask)));
+  }) && "文种仅作参考。本人明确要写、或本人已承诺提交的简短内部文稿，材料完整且可逐句核对、审核返工成本低，可给无目标 document。对外发布、关键事实不确定或出错代价高时只给 plan，不能试制。";
+  return prompt("S3", [rules,guidance,awareness,promises,separate,timing,composition,progress.length && progressRules].filter(Boolean).join("\n")+readingRules(ctx), { ...material(ctx),
     ...(awareness && me.role ? { role:me.role } : {}), summary: analysis.summary, unknowns: analysis.unknowns,
     calculations: analysis.calculations.length ? "核算在正文单独展示。判断与理由只写有原文依据的数字，不写运算结果。" : "",
     myRequests, answered, unchecked, decided, missing,
     ...(selfCommitments.length?{selfCommitments}:{}),
     ...(outputs.length ? {outputs} : {}),
     ...(progress.length ? {progress} : {}),
+    ...(deadlines.length ? {deadlines} : {}),
     ...(backgroundRequests.length ? { backgroundRequests } : {}),
     rules: myRequests.length ? me.rules : undefined });
 }
@@ -453,13 +498,15 @@ export function judge(ctx: Context, analysis: Analysis, raw: unknown): Judgment 
     conclusion: "日常请求按本人要求仅作背景。", reasons: [],
   } : output;
   const selected = cited(m, value.refs);
-  grounded(value.conclusion, supports(ctx, selected));
+  const present=currentText(ctx,value.conclusion,selected);
+  grounded(present, supports(ctx, selected));
   const proof = replyEvidence(ctx);
-  checkCompletion(value.conclusion, selected, proof);
+  checkCompletion(present, selected, proof);
   const reasons = [...value.reasons];
   for (const reason of reasons) {
-    grounded(reason, supports(ctx, m.facts));
-    checkCompletion(reason, m.facts, proof);
+    const reasonText=currentText(ctx,reason,m.facts);
+    grounded(reasonText, supports(ctx, m.facts));
+    checkCompletion(reasonText, m.facts, proof);
   }
   const pending = !myRequests.length && !background.length ? pendingChoice(ctx,analysis) : undefined;
   const restore = pending && blanketDismissal(value.conclusion,ctx.me.name);
@@ -470,8 +517,10 @@ export function judge(ctx: Context, analysis: Analysis, raw: unknown): Judgment 
     if (candidate.artifact && (!candidate.refs.includes(candidate.request) ||
         !candidate.refs.every(n=>m.facts[n-1]) || !myRequests.includes(candidate.request))) continue;
     const ask = fact(m, candidate.request);
-    const basis = cited(m, candidate.refs);
     check(candidate.refs.includes(candidate.request) && responsible(ask, ctx.me), "请求者或责任人不明确，不能归给本人");
+    const change=revisedDeadline(ctx,analysis,ask);
+    const basis=cited(m,candidate.refs);
+    if (analysis.separate && basis.some(f=>f.original.id!==ask.original.id)) continue;
     if (ctx.historyCheck?.status==="matched" && ctx.historyCheck.fact===candidate.request &&
         candidate.kind==="todo" && /查找|核对|查证|核实|调阅|回查|复查/.test(candidate.title) &&
         !/本期|本批|本次|比较|差异|回复|说明|报告|提交/.test(candidate.title)) continue;
@@ -481,12 +530,16 @@ export function judge(ctx: Context, analysis: Analysis, raw: unknown): Judgment 
       reasons.push("分项依据或对象已变化，未准备该份成果");
       continue;
     }
-    const action = preparation(candidate,ask);
+    const normalized=preparation(candidate,ask,writingReady(analysis,basis,ctx.at));
+    const deadline=ask.original.taskState?.deadline;
+    const action=change ? applyDeadline(normalized,change) : deadline ? {...normalized,due:deadline} : normalized;
+    if (change) for (const f of cited(m,change.refs)) if (!basis.includes(f)) basis.push(f);
     const sources = supports(ctx, basis);
+    if (ctx.historyCheck) currentText(ctx,[action.title,action.why,...action.options.flatMap(o=>[o.text,o.impact])].join("。"),basis,false);
     grounded(action.title, sources);
     grounded(action.why, sources);
     checkCompletion(action.title + "。" + action.why, basis, proof);
-    if (action.due) check(requested(ask).includes(action.due) || basis.some(f =>
+    if (!change && action.due) check(action.due===deadline || requested(ask).includes(action.due) || basis.some(f =>
       f.claim.kind === "request" && obligation(f) === obligation(ask) && requested(f).includes(action.due)), "期限必须逐字来自同一请求");
     if (action.target) {
       fact(m, action.target);

@@ -65,6 +65,24 @@ function direct(source: LibrarySource, e: EvidenceView, now: number): Fact | und
   return { original: o, evidence: e, when: Date.parse(e.when), text, ref: { record: record.id, ref: e.id } };
 }
 
+// The writer identifies each original separately. Join only the review unit,
+// keeping the exact record key of each cited fact for storage and revocation.
+function reviewUnits(sources: readonly LibrarySource[], now: number) {
+  const units = new Map<string, Bundle>();
+  for (const item of sources.flatMap(s => bundle(s, now))) {
+    const { family, record, facts } = item;
+    const period = cycle(record.period);
+    const id = key(family, period || record.id);
+    const unit = units.get(id);
+    if (!unit) units.set(id, { family, record: { ...record, id }, facts });
+    else unit.facts.push(...facts);
+  }
+  for (const unit of units.values()) {
+    unit.facts = [...new Map(unit.facts.map(f => [key(f.ref), f])).values()].sort(byDate);
+  }
+  return [...units.values()];
+}
+
 function independent(a: Fact, b: Fact) {
   const left = a.original, right = b.original;
   return left.id !== right.id && left.origin !== right.origin &&
@@ -273,7 +291,7 @@ function methodDraft(examples: Lesson[], peers: Bundle[], history: Challenge[]):
 /** Materialize lessons from current S1 groups only. Recomputing the set drops unsupported
  * methods when a source disappears, a correction arrives or a counterexample appears. */
 export function lessonDrafts(sources: readonly LibrarySource[], context: LibraryContext): LibraryDraft[] {
-  const all = sources.flatMap(source => bundle(source, context.now));
+  const all = reviewUnits(sources, context.now);
   const history = previousChallenges(context);
   const cases = all.flatMap(casesFor).sort((a, b) => byDate(a.result, b.result));
   const methods = new Map<string, Lesson[]>();
@@ -308,8 +326,8 @@ export function lessonRetirements(sources: readonly LibrarySource[], ctx: Librar
   for (const { source: { scope, record }, e } of libraryClaims(ctx.history ?? [], ctx.now)) {
     const family = key(scope, record.domain, clean(record.group), clean(record.topic));
     if (!families.has(family)) continue;
-    const id = key(family, record.id);
-    const entry = records.get(id) ?? { id: record.id, family, decisions: [], results: [] };
+    const id = key(family, cycle(record.period) || record.id);
+    const entry = records.get(id) ?? { id, family, decisions: [], results: [] };
     if (e.type === "decision" && decided.test(e.quote)) entry.decisions.push(e);
     else if (e.type === "result" || e.type === "fact" && gate.test(e.quote)) entry.results.push(e);
     records.set(id, entry);

@@ -8,12 +8,13 @@ import { DatePickerPopover } from "./DatePickerPopover.js";
 import { TimePickerPopover } from "./TimePickerPopover.js";
 import { currentImpacts } from "./CoreDeliveryImpact.js";
 import {
-  candidates, canRevoke, defaultSchedule, deliveryLimit, deliveryWindow, itemLabel, needsAttention, readReviews,
+  candidates, canRevoke, canSchedulePending, defaultSchedule, deliveryLimit, deliveryWindow, itemLabel, needsAttention, readReviews, recheckReviews, reviewBasis,
   ReceiptLine, requestDelivery, ReviewContent, targetLabel, time, type Reviewed, type Schedule,
 } from "./CoreDeliveryReviewParts.js";
 
 interface Props {
   proposalIds?: string[];
+  companionIds?: string[];
   activeId?: string;
   doc: CoreDocument;
   disabled: boolean;
@@ -32,18 +33,32 @@ function SchedulePoint({ label, value, change }: { label:string; value:string; c
   </div>;
 }
 
-function Timing({ value, update }: { value: Schedule | null; update:(schedule: Schedule | null) => void }) {
+function Timing({ value, update, reviews }: {
+  value: Schedule | null; update:(schedule: Schedule | null) => void; reviews:Reviewed[];
+}) {
+  const eligible = canSchedulePending(reviews);
   return <div className="lc-delivery-time">
     <div className="lc-bar">
       <b>{value ? "指定执行时段" : "签发后立即执行"}</b>
-      <button type="button" className="vl-modal-pill-btn" aria-pressed={!!value} onClick={() => update(value ? null : defaultSchedule(Date.now()))}>
+      <button type="button" className="vl-modal-pill-btn" aria-pressed={!!value} disabled={value?.onlyIfPending}
+        onClick={() => update(value ? null : defaultSchedule(Date.now()))}>
         <CalendarClock size={14}/>{value ? "改为立即执行" : "指定时段"}
       </button>
     </div>
     {value && <div className="lc-delivery-fields">
-      <SchedulePoint label="开始" value={value.start} change={start=>update(defaultSchedule(Date.now(),start))}/>
+      <SchedulePoint label="开始" value={value.start} change={start=>update({...value,...defaultSchedule(Date.now(),start)})}/>
       <SchedulePoint label="截止" value={value.end} change={end=>update({...value,end})}/>
     </div>}
+    {value && (eligible || value.onlyIfPending) && <>
+      <label className="lc-delivery-choice">
+        <input type="checkbox" checked={!!value.onlyIfPending} onChange={e=>
+          update({...value,onlyIfPending:e.target.checked ? true : undefined})}/>
+        <span>届时仍未交才发送<small>已交、无法核实或超过时段均不发送。</small></span>
+      </label>
+      {value.onlyIfPending && (eligible ? reviews.map(({view})=>
+        <small key={view.reviewId}><bdi dir="ltr">{view.target}</bdi> · <bdi>{view.pendingSubject}</bdi></small>) :
+        <div className="lc-alert" role="alert">部分对象或待交内容已变化，请重新审阅。</div>)}
+    </>}
     <small>{value ? "限未来 24 小时内，按本地时间。请在时段内保持 Veloom 运行。" :
       "授权有效期 10 分钟。"}仅在对象、内容和依据复核通过后执行一次，提交前可撤回。</small>
   </div>;
@@ -85,10 +100,12 @@ function Choices({ items, selected, toggle, disabled, prepare }: {
   </div>;
 }
 
-function Session({ doc,disabled,onRefresh,open:inspect,proposalIds,activeId }: Props) {
+function Session({ doc,disabled,onRefresh,open:inspect,proposalIds,companionIds,activeId }: Props) {
   const [reviewing, setReviewing] = useState(false);
-  const relevant = useCallback((r: DeliveryReceipt) =>
-    r.item.id === doc.id && (!proposalIds || proposalIds.includes(r.item.proposal)), [doc.id, proposalIds]);
+  const [together,setTogether] = useState(false);
+  // A verified preview may already have left the task list. Keep its receipt
+  // accessible under this exact context independently of selectable previews.
+  const relevant = useCallback((r: DeliveryReceipt) => r.item.id === doc.id, [doc.id]);
   const [records,setRecords] = useState<DeliveryReceipt[]>([]);
   const [loaded,setLoaded] = useState(false);
   const [readError,setReadError] = useState(false);
@@ -137,23 +154,42 @@ function Session({ doc,disabled,onRefresh,open:inspect,proposalIds,activeId }: P
     };
   },[refresh]);
 
-  const available = candidates(doc,records).filter(p => !proposalIds || proposalIds.includes(p.id));
+  const eligible = candidates(doc,records);
+  const own = eligible.filter(p=>!proposalIds || proposalIds.includes(p.id));
+  const others = eligible.filter(p=>!own.includes(p) && companionIds?.includes(p.id));
+  const combined = together && others.length>0;
+  const available = combined ? [...own,...others] : own;
   const choices = available.filter(item => selected.includes(item.id));
   const blocked = disabled || readError || !loaded;
-  const outdated = reviews.some(({ proposal }) => !available.some(p => p.id === proposal.id &&
-    p.body === proposal.body && p.target === proposal.target && p.targetRef === proposal.targetRef));
+  const outdated = reviews.some(row=>row.view.item.revision!==doc.revision ||
+    !available.some(p=>p.id===row.proposal.id && reviewBasis(doc,p)===row.basis));
   const open = reviews.length > 0 && !blocked && !outdated;
   const expires = Math.min(...reviews.map(({ view }) => Date.parse(view.expiresAt)));
 
   useEffect(() => {
-    if (blocked || outdated) {
+    if (blocked) {
       reviewSequence.current++;
       setReviews([]);
       setSelected([]);
       setSchedule(null);
-      if (outdated) setIssues(["该预览已变化，请重新审阅。"]);
+      setPhase(current=>current==="review" && !locked.current ? "idle" : current);
+      return;
     }
-  },[blocked,outdated]);
+    if (!outdated) return;
+    const request = ++reviewSequence.current;
+    setPhase("review");
+    // Rechecking one sibling must never turn a conditional or future batch into an immediate send.
+    setTimeError("");
+    void recheckReviews(window.veloom.loom2.core,doc,available,reviews,Date.now()).then(({ready,errors})=>{
+      if (!alive.current || reviewSequence.current!==request) return;
+      setReviews(ready);
+      setSelected(ready.map(entry=>entry.proposal.id));
+      setIssues(errors);
+      focus.current = true;
+    }).finally(()=>{
+      if (alive.current && reviewSequence.current===request) setPhase("idle");
+    });
+  },[blocked,outdated,doc.revision]);
   useEffect(() => {
     if (!open) return;
     const timer = window.setTimeout(() => {
@@ -192,7 +228,7 @@ function Session({ doc,disabled,onRefresh,open:inspect,proposalIds,activeId }: P
       const { ready,errors } = await readReviews(window.veloom.loom2.core,doc,items);
       if (!alive.current || reviewSequence.current !== request) return;
       focus.current = true;
-      setReviews(ready);
+      setReviews(ready.map(row=>({...row,basis:reviewBasis(doc,row.proposal)})));
       setIssues(errors);
     } finally {
       locked.current = false;
@@ -274,7 +310,7 @@ function Session({ doc,disabled,onRefresh,open:inspect,proposalIds,activeId }: P
   const one = reviews.length === 1;
   const submitLabel = one ? (reviews[0].view.kind === "draft" ? "发送" : "修改") : "签发 " + reviews.length + " 项";
   const content = <section className="lc-delivery" aria-label="审阅与签发">
-    <div className="lc-bar lc-delivery-heading">
+    {(!proposalIds || open || !!records.length) && <div className="lc-bar lc-delivery-heading">
       {!proposalIds && <h3 tabIndex={-1} ref={title}>{open ? "签发前核对" : available.length ? "审阅与签发" : "执行记录"}</h3>}
       {open ? <button type="button" className="vl-modal-text-btn" onClick={() => {
         focus.current = true;
@@ -283,7 +319,7 @@ function Session({ doc,disabled,onRefresh,open:inspect,proposalIds,activeId }: P
         setSchedule(null);
       }}>返回选择</button> : records.length > 0 && <button className="lc-icon" type="button"
         aria-label="刷新执行记录" title="刷新执行记录" onClick={() => refresh()}><RefreshCw size={15}/></button>}
-    </div>
+    </div>}
     {readError && <div role="alert" className="lc-alert">
       <span>无法核实最新回执，请先刷新记录，避免重复提交。</span>
       <button type="button" className="vl-modal-pill-btn" onClick={() => refresh()}>刷新记录</button>
@@ -292,6 +328,13 @@ function Session({ doc,disabled,onRefresh,open:inspect,proposalIds,activeId }: P
       <AlertTriangle size={16}/><div>{issues.map((error,i) => <div key={i}>{error}</div>)}</div>
     </div>}
     {phase !== "idle" && <small role="status">{phase === "review" ? "正在核对预览与对象…" : "正在等待签发结果…"}</small>}
+    {phase==="idle" && !open && !!others.length && !!own.length &&
+      <div className="vl-capsule-seg"><div className="vl-capsule-seg-track" role="group" aria-label="审阅范围">
+        <button className="vl-capsule-seg-btn" type="button" aria-pressed={!combined}
+          onClick={()=>{setTogether(false);setSelected(ids=>ids.filter(id=>own.some(p=>p.id===id)));}}>本待办</button>
+        <button className="vl-capsule-seg-btn" type="button" aria-pressed={combined}
+          onClick={()=>setTogether(true)}>一并审阅 · {own.length+others.length} 项</button>
+      </div></div>}
     {phase === "idle" && !open && !!available.length && <>
       <Choices items={available} selected={choices} disabled={blocked} toggle={toggle} prepare={prepare}/>
       {disabled && <small>请先结束编辑或等待更新完成。</small>}
@@ -299,12 +342,14 @@ function Session({ doc,disabled,onRefresh,open:inspect,proposalIds,activeId }: P
     {open && <>
       <small>v{doc.revision} · {reviews.length} 项 · 请在 {time(new Date(expires).toISOString())} 前确认</small>
       {reviews.map(entry => <ReviewContent key={entry.view.reviewId} entry={entry} fallbackRisk={doc.risk}/>)}
-      <Timing value={schedule} update={value => { setSchedule(value); setTimeError(""); }}/>
+      <Timing value={schedule} reviews={reviews} update={value => { setSchedule(value); setTimeError(""); }}/>
       {timeError && <div role="alert" className="lc-alert">{timeError}</div>}
       <div className="lc-bar lc-delivery-submit">
         <small>下一步将在系统窗口中确认{one ? "。" : "，逐项记录结果。"}</small>
-        <button className="vl-modal-pill-btn is-primary lc-primary" type="button" onClick={issue}>
-          {schedule ? "授权稍后" : "确认"}{submitLabel}…
+        <button className="vl-modal-pill-btn is-primary lc-primary" type="button" onClick={issue}
+          disabled={!!schedule?.onlyIfPending && !canSchedulePending(reviews)}>
+          {schedule?.onlyIfPending ? "按条件授权"+(one ? "发送" : " "+reviews.length+" 项") :
+            (schedule ? "授权稍后" : "确认")+submitLabel}…
         </button>
       </div>
     </>}
@@ -325,6 +370,7 @@ function Session({ doc,disabled,onRefresh,open:inspect,proposalIds,activeId }: P
     if (writing) return;
     setReviewing(next);
     if (!next) {
+      setTogether(false);
       setReviews([]);
       setSelected([]);
       setSchedule(null);
@@ -355,5 +401,5 @@ export function CoreDeliveryReview(props: Props) {
   const { doc } = props;
   // A late review or receipt for another matter must never take over this detail pane.
   return doc.status === "restricted" ? null :
-    <Session key={JSON.stringify([doc.id,doc.revision,doc.status,doc.pendingStage,props.proposalIds])} {...props}/>;
+    <Session key={JSON.stringify([doc.id,doc.status,doc.pendingStage])} {...props}/>;
 }

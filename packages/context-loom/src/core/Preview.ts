@@ -1,6 +1,8 @@
+import { orderCandidates } from "./DutyTiming.js";
 import { checkDocument, checkPlanQuantities, planQuantities, concisePlan, documentRules, planRules, preparation, writingFacts, writingForm, writingReady } from "./Writing.js";
 import { acceptsArtifact, collectionProgress, messageProof, artifactTitle, checkMessage, isMessage, messageRules } from "./Artifacts.js";
 import { checkPlanProgress, progressRules } from "./ArtifactStatus.js";
+import { checkCurrentDate, revisedDeadline } from "./RevisedDeadlines.js";
 import { allowedCommitmentResult, taskIdentity } from "./DutyIdentity.js";
 import { headingDepth, requestedHeading } from "./HeadingChange.js";
 import { z } from "zod";
@@ -18,13 +20,11 @@ export interface Intent {
   proposal: CoreProposal;
   target?: Observation;
 }
-const weights = { critical: 0, high: 1, normal: 2, low: 3 };
 export function prioritize(ctx: Context, analysis: Analysis, judgment: Judgment, busy = false): Intent[] {
   const taken = new Set<string>();
   const intents: Intent[] = [];
-  const ordered = judgment.candidates.filter(c => c.priority !== "low" &&
-    allowedCommitmentResult(fact(ctx.matter,c.request),c.kind,c.target,c.artifact)).sort((a,b) =>
-    weights[a.priority] - weights[b.priority] || a.request - b.request);
+  const ordered = orderCandidates(ctx,judgment.candidates.filter(c => c.priority !== "low" &&
+    allowedCommitmentResult(fact(ctx.matter,c.request),c.kind,c.target,c.artifact)));
   const { matter: m } = ctx;
   const deferred = new Set(ordered.filter(c=>busy && c.priority==="normal" && !c.due && c.kind==="plan")
     .map(c=>c.request));
@@ -35,7 +35,9 @@ export function prioritize(ctx: Context, analysis: Analysis, judgment: Judgment,
     const a=candidate.artifact;
     // Other audience facts and broad summaries are not inputs to an individual
     // message. Trim over-citation before generating either the preview or seal.
-    const c = preparation(a && isMessage(a) ? {...candidate,refs:[candidate.request,a.fact]} : candidate,request);
+    const change=a && isMessage(a) ? revisedDeadline(ctx,analysis,request) : undefined;
+    const c = preparation(a && isMessage(a) ? {...candidate,due:change?.due ?? candidate.due,
+      refs:unique([candidate.request,a.fact,...(change?.refs ?? [])])} : candidate,request,writingReady(analysis,cited(m,candidate.refs),ctx.at));
     const { kind } = c;
     if (c.priority === "low" || (deferred.has(c.request) && c.priority==="normal" && !c.due && (kind==="plan" || isMessage(a)))) continue;
     if (kind==="document" && !isMessage(a) &&
@@ -55,6 +57,7 @@ export function prioritize(ctx: Context, analysis: Analysis, judgment: Judgment,
     const refs = unique([...c.refs, ...(c.target ? [c.target] : [])]).map(i => fact(m,i).view.id);
     if (kind === "draft" && !decisionsFor(ctx,request).length) {
       const ruling = authorityFor(ctx,request);
+      if (ruling && analysis.separate && ruling.original.id!==request.original.id) continue;
       if (ruling && !refs.includes(ruling.view.id)) refs.push(ruling.view.id);
     }
     const label = target ? (kind === "draft" ?
@@ -62,7 +65,11 @@ export function prioritize(ctx: Context, analysis: Analysis, judgment: Judgment,
     const material = [m.topic, c.title, c.why, ...c.options.flatMap(o => [o.text, o.impact]),
       ...m.facts.filter(f => refs.includes(f.view.id)).flatMap(f => [f.claim.quote, f.original.title])].join("\n");
     const risk = c.risk.trim() || disclosure(material, ctx.me.rules, kind !== "patch");
-    const documentRefs = ctx.documentRefs?.filter(d=>!d.refs.length || d.refs.some(r=>refs.includes(r)));
+    // A handover restricts routine work. It is not proof of a separate
+    // decision. A locally authored commitment must cite its exact paragraph.
+    const local=m.facts.flatMap(f=>refs.includes(f.view.id) && f.localParagraph?[f.localParagraph]:[]);
+    const documentRefs = ctx.documentRefs?.filter(d=>!ctx.memory?.routineAnchors?.includes(d.anchor) &&
+      (!d.refs.length || d.refs.some(r=>refs.includes(r)) || local.some(p=>p.document===d.id && p.anchor===d.anchor)));
     const proposal: CoreProposal = {
       id, taskId, ...(documentRefs?.length ? {documentRefs} : {}),
       ...(a ? {artifact:{purpose:a.purpose,focus:a.focus,proof:fact(m,a.fact).view.id}} : {}),
@@ -105,6 +112,8 @@ export function draftRequest(ctx: Context, analysis: Analysis, intent: Intent) {
     requestedHeading(target.text,operation,target.title)?.line : intent.target?.claim.quote;
   const changes=p.kind==="plan" && !artifact ? collectionProgress(ctx,analysis,request) : [];
   const resolved=new Set(changes.map(c=>fact(ctx.matter,c.fact)));
+  const change=p.kind==="patch" ? undefined : revisedDeadline(ctx,analysis,request);
+  const hand=p.kind==="plan" && ctx.planEdit?.id===p.id ? ctx.planEdit : undefined;
   const inputs = p.kind === "document" ? {
     kind:p.kind, form:writingForm(request,artifact?.purpose), subject:ctx.matter.topic, period:ctx.matter.period,
     materials:unique(writingFacts(analysis,selected,ctx.at).map(f=>requested(f))),
@@ -120,7 +129,7 @@ export function draftRequest(ctx: Context, analysis: Analysis, intent: Intent) {
   } : {
     kind: p.kind, task: p.title, purpose: p.why, subject: ctx.matter.topic, period: ctx.matter.period,
     materials: unique(selected.map(f => f.claim.quote)), decisions,
-    ...(artifact ? {focus:artifact.focus} : {conclusion: analysis.summary, unresolved: analysis.unknowns}),
+    ...(artifact ? {focus:artifact.focus} : analysis.separate ? {} : {conclusion: analysis.summary, unresolved: analysis.unknowns}),
   };
   const quantities=p.kind==="plan" ? planQuantities(selected,decisions) : [];
   const rules = [
@@ -133,19 +142,25 @@ export function draftRequest(ctx: Context, analysis: Analysis, intent: Intent) {
     "若有 decisions，它是本人已确认的回复口径。若有 approved，只转述其中已核准的口径，不代替审批者发言，不反推其他明细。优先逐字沿用其中关键短句，仅调整语气。requiredAmounts 中每个数字及单位都必须出现在 body，包括不计入或单列的分项数量。不得省略分项，也不能把数字移到 risk。",
     "patch 只做明确的格式调整。before 必须为原文件中唯一且连续的最小原文，after 为对应替换，不改变任何事实、数字或措辞。调整标题级别时只给已有标题的完整一行，只改开头井号的数量。body 填空串。"]),
     ...(changes.length ? [progressRules] : []),
-    ...(p.kind==="plan" ? [planRules] : p.kind==="document" ? [documentRules] : []),
+    ...(change ? ["currentDue 是已核实的当前期限，留空表示时间待核实。不要沿用原指派中的旧日期，也不要替本人承诺期限。"] : []),
+    ...(hand ? ["planEdit 是本人已保存的方案，before 是修改前的版本。沿用 planEdit.body，逐字保留不受影响的部分。只调整与本人这次修改直接相关的目标、路径、需决定或风险，不要把删掉的安排补回来。修改内容不构成外发、承诺或执行授权。",
+      '输出可另附 planReasons 数组，逐项列出受影响的 section（四行之一）与 why（哪一处修改导致什么变化，限80字）。例如 [{"section":"路径","why":"范围已缩小，相应减少预算和排期。"}]。'] : []),
+    ...(p.kind==="plan" ? [planRules] : p.kind==="document" ? [inputs.form && !["周报","月报","通知"].includes(inputs.form)
+      ? documentRules.replace("含周报、月报或通知","含 form 所列文种") : documentRules] : []),
     ...(quantities.length ? [
       "只列拟采取的步骤，勿写成已完成或已提交。材料中的数字可以省略，引用时必须保留对应对象和原单位。不得给步骤编号、推算差额、换算单位或另行统计缺口。需协调的对象请直接列名称。",
       "可引用的数量和单位为"+quantities.join("、")+"。"
     ] : []),
     ...(p.kind==="plan" && artifact ? ["只为 focus 指定的工作做方案，目标行原样写明 focus。"] : []),
   ].join("\n");
-  return prompt("S4", rules, inputs);
+  return prompt("S4", rules, {...inputs,...(change ? {currentDue:change.due}:{}),
+    ...(hand ? {planEdit:{body:hand.body,before:hand.before}} : {})});
 }
 
 const content = z.strictObject({
   body: z.string().trim().max(6000), before: z.string().max(4000), after: z.string().max(4000),
   risk: z.string().trim().max(320),
+  planReasons:z.array(z.strictObject({section:z.enum(["目标","路径","需决定","风险"]),why:z.string().trim().min(1).max(80)})).max(4).optional(),
 });
 const plain = (s: string) => s.replace(/[\s#*_>~\x60]/g, "");
 const excluded = /不(?:计|含|包括|纳入|算|进入|在.{0,5}内)|排除|另列|单列|分开|单独|另行列/;
@@ -220,6 +235,12 @@ export function validateDraft(ctx: Context, intent: Intent, raw: unknown, analys
     if (!basis.includes(ruling)) basis.push(ruling);
   }
   const sources = supports({ ...ctx, decisions }, basis);
+  const hand=p.kind==="plan" && ctx.planEdit?.id===p.id ? ctx.planEdit : undefined;
+  if (hand) sources.push(hand.body);
+  if (result.planReasons) {
+    check(hand,"只有联动调整的方案可附修改原因");
+    for (const r of result.planReasons) grounded(r.why,[...sources,hand.before ?? ""]);
+  }
   if (p.kind === "patch") {
     const { before, after } = result;
     const original = intent.target?.original.text;
@@ -236,10 +257,12 @@ export function validateDraft(ctx: Context, intent: Intent, raw: unknown, analys
     body = "− " + before + "\n+ " + after;
   } else {
     check(body && !result.before && !result.after, "缺少可审阅正文");
+    const change=analysis && revisedDeadline(ctx,analysis,request);
+    if (change) checkCurrentDate(body,change);
     if (p.kind==="plan") {
       body=concisePlan(body);
       if (analysis && !c.artifact) checkPlanProgress(body,collectionProgress(ctx,analysis,request));
-      checkPlanQuantities(body,planQuantities(basis,decisions));
+      checkPlanQuantities(body,planQuantities(basis,hand ? [...decisions,hand.body] : decisions));
       if (c.artifact) check(body.split("\n")[0].includes(c.artifact.focus),"方案目标与所指工作不一致");
     }
     if (p.kind==="document" && c.artifact && isMessage(c.artifact)) {
@@ -282,7 +305,7 @@ export function validateDraft(ctx: Context, intent: Intent, raw: unknown, analys
         }
       }
       const dates = /(\d{4}[-年]\d{1,2}[-月]\d{1,2}[日号]?|\d{1,2}月\d{1,2}[日号]|下?周[一二三四五六日天]|(?:明|后)天|下月)/g;
-      const allowedDates = new Set([request.claim.quote, ...decisions].flatMap(s => s.match(dates) ?? []));
+      const allowedDates = new Set([request.claim.quote, ...decisions,change?.due ?? ""].flatMap(s => s.match(dates) ?? []));
       check([...(body.match(dates) ?? [])].every(s => allowedDates.has(s)), "答复中不能补入其他日期");
       check(!/(?:前|之前|当天|明天|下周)(?:将|再|一定|务必)?(?:交付|提交|完成|补充|补齐|上传|发送|发给|安排)/.test(body),
         "答复不得添加新的承诺");
@@ -315,5 +338,6 @@ export function validateDraft(ctx: Context, intent: Intent, raw: unknown, analys
       }
     }
   }
-  return { ...p, risk: unique([p.risk, result.risk].map(s => s.replace(/。+$/, "")).filter(Boolean)).join("。"), body, state: "preview" };
+  return { ...p, ...(result.planReasons ? {planReasons:result.planReasons}:{}),
+    risk: unique([p.risk, result.risk].map(s => s.replace(/。+$/, "")).filter(Boolean)).join("。"), body, state: "preview" };
 }

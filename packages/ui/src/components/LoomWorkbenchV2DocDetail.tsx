@@ -105,6 +105,7 @@ export function LoomWorkbenchV2DocDetail({ doc, catalog, onOpen, scopeRevision, 
   busy, highlight, highlightSeq, onSaved, onDirtyChange, retryRead, onWritten }: Props) {
   const core = window.veloom.loom2.core;
   const library = catalog?.library.get(doc.id);
+  const historicalJudgment = doc.status === "history" && doc.id.startsWith("backup:");
   const isContext = catalog && !catalog.legacy && !library;
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(doc.title);
@@ -483,6 +484,7 @@ export function LoomWorkbenchV2DocDetail({ doc, catalog, onOpen, scopeRevision, 
             {library.compactReview && <p className="lc-warn">正文较长，请在保留关键信息的前提下精简。</p>}
             {librarySensitive(library) && <p className="lc-alert"><b>可能含敏感信息，请核对外发范围</b> {doc.risk}</p>}
             {doc.status !== "current" && <p className="lc-alert">{doc.status === "history" ?
+              library.archivedAt ? "备份于 " + shortTime(library.archivedAt) + "，仅供历史参考，未核对当前原件。" :
               "历史记录，已不参与当前判断" : "依据已变化，等待重新核对。"}</p>}
           </>}/>}/>
       <Dialog.Root open={sources || !!history} onOpenChange={next => {
@@ -520,7 +522,7 @@ export function LoomWorkbenchV2DocDetail({ doc, catalog, onOpen, scopeRevision, 
           {conflict ? <button className="vl-modal-pill-btn" onClick={discardInput} disabled={save.saving || resolving}>放弃本次输入</button> :
             <button className="vl-modal-pill-btn" disabled={restoring} onClick={toggleHistory} aria-pressed={!!history}><History size={14}/>历史差异</button>}
           {editing && !conflict && <button className="vl-modal-pill-btn" disabled={save.saving || !dirty} onClick={() => save.flushNow()}><Save size={14}/>保存</button>}
-          <button className="vl-modal-pill-btn" onClick={toggleEditor} disabled={!!conflict || restoring} aria-pressed={editing}><Pencil size={14}/>{editing ? "阅读" : isContext && run && !!proposals.length ? "编辑判断" : "编辑"}</button>
+          {!historicalJudgment && <button className="vl-modal-pill-btn" onClick={toggleEditor} disabled={!!conflict || restoring} aria-pressed={editing}><Pencil size={14}/>{editing ? "阅读" : isContext && run && !!proposals.length ? "编辑判断" : "编辑"}</button>}
         </div>
         {error && <div className="lc-alert" role="alert">{error}</div>}
       </div>
@@ -530,7 +532,7 @@ export function LoomWorkbenchV2DocDetail({ doc, catalog, onOpen, scopeRevision, 
       <div className="lc-secondary">{doc.domain === "personal" ? "个人" : "工作"}{doc.period && " · " + doc.period} · {shortTime(head.createdAt)}</div>
       {!library && doc.risk && !compact && (editing || !run || !proposals.some(p => p.risk)) &&
         <p className="lc-alert"><b>可能含敏感信息，请核对外发范围</b> {doc.risk}</p>}
-      {doc.status !== "current" && <p className="lc-alert">{doc.status === "history" ? "历史记录，已不参与当前判断" :
+      {doc.status !== "current" && <p className="lc-alert">{doc.status === "history" ? historicalJudgment ? doc.note : "历史记录，已不参与当前判断" :
         doc.recheck ? "已收起原判断，可按已读材料核对这一项，也可更新脉络获取新进展。" :
         "依据或决定已变化，相关判断已撤下。更新后重新核对。"}</p>}
       {editing ? <div className="lc-editor">

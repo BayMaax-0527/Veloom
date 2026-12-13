@@ -55,6 +55,9 @@ export function reviewOnly(title:string) {
  * decision, preview, delivery target, approval and completion receipt. */
 export function taskIdentity(ctx:Context,ask:Observation) {
   const m=ctx.matter, owner=ctx.me.name;
+  if (ask.original.taskState && ask.original.taskState.assignee===owner &&
+      m.facts.filter(f=>f.original.id===ask.original.id && responsible(f,ctx.me)).length===1)
+    return key("external-duty",m.id,ask.original.source,ask.original.object,owner);
   const fallback=key("duty",m.id,obligation(ask));
   const text=requested(ask);
   if (!owner || replyRequest(ask) || /回复|回邮|答复|回信|格式|排版|标题|签发/.test(text)) return fallback;
@@ -98,6 +101,8 @@ export function dutyTitle(doc:Pick<CoreDocument,"evidence">,group:readonly CoreP
   // The user owes the assignment, not an instruction to review one particular
   // AI manuscript. Only use an unambiguous verbatim assignment as its name.
   const ids=new Set(group.flatMap(p=>p.refs));
+  if (!lead.artifact && lead.due && doc.evidence.some(e=>ids.has(e.id) &&
+      (e.type==="change" || e.type==="decision") && e.quote.includes(lead.due))) return lead.title;
   const assignments=unique(doc.evidence.filter(e=>e.type==="request" && ids.has(e.id) &&
     e.quote.includes(e.value)).map(e=>e.value.trim()));
   const [goal]=assignments;

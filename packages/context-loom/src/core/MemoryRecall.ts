@@ -1,3 +1,5 @@
+import { isMethod, methodDisputed, publishedMethod } from "./MemoryMethods.js";
+import { structuralStyle, inferredOrder, editReceipt } from "./MemoryStyle.js";
 import type { CoreDocument, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
 import type { MemoryView } from "../../../shared/src/LoomMemoryTypes.js";
 import { check, date, hash, iso, key, type Request, type StoredOriginal } from "./Contracts.js";
@@ -5,8 +7,8 @@ import { disclosure } from "./Disclosure.js";
 import type { Matter, Observation } from "./Evidence.js";
 import { disposition, uncertain } from "./FactStatus.js";
 import type { Journal } from "./Journal.js";
-import { activeRoutineText, changedDirection, routineIntent, type RoutineIntent } from "./OwnerIntent.js";
-import { allowedEntries, compareLatest, day, headFor, human, matterScene, normalize, sameSources,
+import { activeRoutineText, changedDirection, directHandover, routineIntent, type RoutineIntent } from "./OwnerIntent.js";
+import { allowedEntries, correctionCurrent, compareLatest, day, headFor, human, matterScene, normalize, sameSources,
   type Entry, type Scene } from "./MemoryStore.js";
 
 const maxHints = 5;
@@ -19,8 +21,21 @@ const weight = { correction: 100, preference: 90, goal: 85, adopted: 0, sent: 0,
 // Only a direct withdrawal ends the link. Silence, temporary exceptions and questions do not.
 const endedGoal = /(?:^|[。;,])(?:本人|我|现|正式|决定|已|已经)*(?:(?:取消|撤回|撤销|终止|放弃)(?:原|本期|该|这项|长期|试点|项目)*目标|(?:原|该|长期|试点)?目标(?:已|已经)?(?:取消|撤销|作废|终止|失效))(?=[。;,!]|$)/;
 
+const words = new Intl.Segmenter("zh", { granularity: "word" });
+const genericGoalWord = /^(?:本人|我们|个人|长期|继续|持续|改善|提高|提升|优化|调整|完成|推进|实施|考虑|建议|试行|试点|需要|增加|配置|添置|安排|争取|开始|保证|优先|计划|项目|任务|目标|工作|本次|本期|今年|明年|日常|月度|季度|年度|部门|公司|组织|团队|问题|成本|效率|方案|流程)$/;
+
+function relatesToGoal(idea: string, goal: string) {
+  if (/是否|如果|假设|待核|可能|尚未|待定|转述|例如|[?？]/.test(goal)) return false;
+  const subjects = (s: string) => new Set([...words.segment(normalize(s))]
+    .filter(w => w.isWordLike && w.segment.length >= 2 && !/^\d+$/.test(w.segment) && !genericGoalWord.test(w.segment))
+    .map(w => w.segment));
+  const active = goal.split(/[，,。；;！!\n]/).filter(clause => !/不再|取消|放弃|终止|撤回|搁置|停止|暂缓|作废|否决|不考虑|不要/.test(clause));
+  const terms = subjects(active.join("。"));
+  return [...subjects(idea)].some(word => terms.has(word));
+}
+
 export function expires(item: Entry, entries: Entry[], at: number) {
-  const end = date(item.supportedAt) + life[item.kind] * day;
+  const end = date(item.supportedAt) + (editReceipt(item) ? 180 : life[item.kind]) * day;
   if (item.retiredAt) return Math.min(date(item.retiredAt) + 30 * day, end);
   // A goal can guide later work in the same scene, but only binds ideas in its own matter.
   // A new goal after expiry must not revive an old idea between maintenance passes.
@@ -28,7 +43,7 @@ export function expires(item: Entry, entries: Entry[], at: number) {
   const linked = entries.filter(other => other.kind === "goal" && other.matter === item.matter &&
     sameSources(item, other) && date(other.supportedAt) <= at && (!other.retiredAt || date(other.retiredAt) > at));
   for (const goal of linked.sort(compareLatest)) {
-    if (endedGoal.test(normalize(goal.text))) break;
+    if (endedGoal.test(normalize(goal.text)) || !relatesToGoal(item.text, goal.text)) break;
     if (date(goal.supportedAt) < end) return Infinity;
   }
   return end;
@@ -46,6 +61,7 @@ export interface MemoryContext {
   digest: string;
   hints: Hint[];
   routine?: RoutineIntent;
+  routineAnchors?:string[];
   risk?: string;
 }
 
@@ -99,7 +115,7 @@ const dimensions = [
   /语气|正式(?!任命|更正|调整|改|变更|生效|批准)|委婉|口语|礼貌|自然|通俗|客气/,
   /详尽|详细|展开|简短|精简|简洁|简明|直奔主题/,
   /分点|分条|列点|逐条|整段|要点|列表|段落/,
-  /先(?:写|说|给|列)?(?:结论|风险)|风险在前|风险优先|结论先行|结论在前/,
+  /(?:首先|先|再|然后|最后)(?:写|说|给|列|列出|说明)?(?:结论|异常|原因|风险|口径|明细|需拍板|需决策|行动|建议)|风险在前|风险优先|结论先行|结论在前|顺序|结构/,
 ];
 
 function sameStyle(a: string, b: string) {
@@ -109,7 +125,7 @@ function sameStyle(a: string, b: string) {
 function overrides(pref: string, later: Entry) {
   if (later.kind === "failure") return /写法|格式|文风|措辞|表达|行文|排版/.test(later.text) || sameStyle(pref, later.text);
   if (later.kind !== "preference" && later.kind !== "correction") return false;
-  if (/取消偏好|不按惯例|停用旧规则/.test(later.text)) return true;
+  if (/取消偏好|不按惯例|停用旧规则|以后(?:不要|别|不再)这么写|停用(?:这个|该|此)?偏好/.test(later.text)) return true;
   if (later.kind === "correction" && !/不要|避免|不再|停用|换成|改用|改为|禁用|不按|违规|本次例外|取消/.test(later.text)) return false;
   return sameStyle(pref, later.text);
 }
@@ -148,7 +164,7 @@ function matchingField(text: string, field: string) {
   if (/不|假如|如果|未|仅|只/.test(s)) return false;
   return new RegExp("(?:担任|出任|接任|是|为)" + name + "[。;,.!?]*$").test(s) ||
     /^(?:项目)?负责人$/.test(label) && (/^(?:由)?.{2,12}负责(?:本|该)?项目[。;,.!?]*$/.test(s) ||
-      /^(?:本|该|这个)?项目(?:去年|今年|已经|已|现在|就)*交给.{2,12}[。;,.!?]*$/.test(s));
+      /^(?:(?:本|该|这个)?项目)?(?:去年|今年|已经|已|现在|就)*(?:交给|移交给|转给).{2,12}[。;,.!?]*$/.test(s));
 }
 
 function styleChange(e: EvidenceView) {
@@ -198,6 +214,7 @@ function changesFor(journal: Journal, scene: Scene, peers: Entry[], now: number)
 }
 
 export function withdraws(item: Entry, e: EvidenceView) {
+  if (isMethod(item)) return methodDisputed(item, e);
   if (item.kind !== "idea" && item.kind !== "collaborator") return false;
   if (date(e.when) < date(item.supportedAt) || !["change", "decision", "correction", "result", "fact"].includes(e.type) ||
       uncertain.test(e.quote) || /拟|将于|计划|未曾|并未|没有|未获|未批准|不排除|下周|明年|下月|建议|是否|传闻/.test(e.quote)) return false;
@@ -269,18 +286,23 @@ function applicable(item: Entry, target: Scene, peers: Entry[], now: number, cha
   return item.text;
 }
 
-function review(journal: Journal, scene: Scene, topic: string, peers: Entry[], now: number) {
+function review(journal: Journal, scene: Scene, topic: string, records: Entry[], now: number) {
+  const peers=records.filter(p=>correctionCurrent(journal.db,p));
+  const inferred = inferredOrder(journal.db, scene, peers, now);
+  if (inferred) peers.push(inferred);
   const changes = changesFor(journal, scene, peers, now);
   // A later unrelated note can displace a model hint. It cannot silently re-enable a
   // reminder. Keep the rule content-free and local to this verified owner and matter.
   const routine = routineIntent(peers.filter(p => p.kind === "correction" && p.matter === scene.matter &&
     expires(p, peers, now) > now), topic);
   const text = (item: Entry) => {
+    if (isMethod(item) && (!item.proof || publishedMethod(journal.db, item.proof) !== item.text ||
+        scene.facts.some(e => methodDisputed(item, e)))) return false;
     const retained = applicable(item, scene, peers, now, changes);
     return retained && item.kind === "correction" ?
       activeRoutineText(item.text, retained, topic, routine) : retained;
   };
-  return { routine, text };
+  return { routine, text, inferred };
 }
 
 function warning(item: Entry, rules: string) {
@@ -311,14 +333,12 @@ export function memoryView(journal: Journal, doc: CoreDocument): MemoryView[] {
   const peers = allowedEntries(db, current.scene, now).sort(compareLatest);
   const scope = review(journal, current.scene, doc.topic, peers, now);
   const own: MemoryView[] = [], related: MemoryView[] = [];
-  for (const item of peers) {
+  for (const item of scope.inferred?[...peers,scope.inferred]:peers) {
     const pin = item.correctionPin;
-    const active = !!scope.text(item) && (!pin || !!db.sql.prepare(
-      "SELECT 1 FROM library_current WHERE document=? AND anchor=? AND revision=? AND digest=?"
-    ).get(pin.document, pin.anchor, pin.revision, pin.digest));
+    const active = correctionCurrent(db,item) && !!scope.text(item);
     if (item.matter === doc.id && human(item)) {
       const row=toView(item, current.scene, active, rules);
-      if (item.kind==="correction" && changedDirection(item.text,doc.topic,scope.routine)) row.canReassert=true;
+      if (item.kind==="correction" && (pin && !active || changedDirection(item.text,doc.topic,scope.routine))) row.canReassert=true;
       own.push(row);
     }
     else if (active && related.length < maxHints) related.push(toView(item, current.scene, active, rules));
@@ -341,6 +361,7 @@ function relevant(item: Entry, scene: Scene, now: number, retained: string | fal
     text = text.replace(/https?:\/\/\S+|[^\s]+@[^\s]+|(?:[上下本这]?周|星期)[一二三四五六日天]|\d[\d.%％,年月日/:-]*/gi,
       "〔往期细节略〕");
   }
+  if (isMethod(item)) text = "起草前核对本期制度和材料。" + text + "缺少依据时不能声称已经核验。";
   const hint: Hint = { kind: item.kind, earlier: item.matter !== scene.matter, text };
   return { priority, hint, item };
 }
@@ -351,9 +372,10 @@ export function recallMemory(journal: Journal, matter: Matter, at: string): Memo
   const now = date(at);
   // An explicit document correction is read only from the live paragraph. A stale
   // undo receipt must never reintroduce the text after a manual edit or removal.
-  const peers = allowedEntries(journal.db, target, now).filter(item => !item.correctionPin);
-  const { routine, text } = review(journal, target, matter.topic, peers, now);
-  const ranked = peers.flatMap(item => {
+  const peers = allowedEntries(journal.db, target, now).filter(item => !item.correctionPin ||
+    directHandover(item.text,matter.topic) && correctionCurrent(journal.db,item));
+  const { routine, text, inferred } = review(journal, target, matter.topic, peers, now);
+  const ranked = (inferred?[...peers,inferred]:peers).flatMap(item => {
     const hit = relevant(item, target, now, text(item));
     return hit ? [hit] : [];
   }).sort((a, b) => b.priority - a.priority || compareLatest(a.item, b.item));
@@ -369,7 +391,9 @@ export function recallMemory(journal: Journal, matter: Matter, at: string): Memo
   }
   if (!hints.length) return;
   // Age, scores, query frequency, aliases and view times do not alter the computation key.
-  return { digest: routine ? hash(hints, risk, routine) : hash(hints, risk),
+  const routineAnchors=peers.flatMap(p=>p.matter===target.matter && p.correctionPin?[p.correctionPin.anchor]:[]);
+  return { digest: routine ? hash(hints,risk,routine,routineAnchors) : hash(hints,risk),
+    ...(routineAnchors.length?{routineAnchors}:{}),
     hints, ...(routine ? { routine } : {}), ...(risk ? { risk } : {}) };
 }
 
@@ -387,6 +411,7 @@ export function guardMemory(journal: Journal, matter: Matter, at: string, expect
 
 // Do not pass a free-form preference into an outgoing draft. Keep only the style it expresses.
 function style(text: string) {
+  const order = structuralStyle(text);
   const patterns: [RegExp, string][] = [
     [/先给结论|先说结论|先写结论|结论(放在前|先行|在前)|先结论/, "先给结论"],
     [/简短|简洁|精简|简明|言简意赅|直奔主题/, "简明"],
@@ -397,7 +422,9 @@ function style(text: string) {
     [/风险优先|先写风险|风险在前/, "先说明风险"],
   ];
   const clauses = text.split(/[，。！？、；,\n]/).filter(s => !/不|别|避免|拒绝|切忌|无需|无须|禁止/.test(s));
-  return patterns.filter(([r]) => clauses.some(s => r.test(s))).map(([, v]) => v).join("、");
+  const rest = patterns.filter(([r, label]) => (!order || !label.startsWith("先")) &&
+    clauses.some(s => r.test(s))).map(([, v]) => v);
+  return [order, ...rest].filter(Boolean).join("、");
 }
 
 const memoryRules = [

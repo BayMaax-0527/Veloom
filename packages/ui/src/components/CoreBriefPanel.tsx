@@ -5,6 +5,7 @@ import { briefSnapshot, type BriefItem, type BriefReply, type BriefSnapshot, typ
 import type { PromptAttachment } from "../../../shared/src/CoreTypes.js";
 import type { AppState } from "../app/UseAppState.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { BriefAsideLine } from "./BriefAsideLine.js";
 import { priorityLabel } from "./CoreOverview.js";
 
 type OpenBrief = { brief?: CoreBrief; open():void };
@@ -16,10 +17,11 @@ export function CoreBriefStrip({home=false}:{home?:boolean}) {
   const fresh = [...b.items,...b.conflicts,...b.changes].filter(i=>i.unread).length;
   const reviews = b.changes.filter(c=>c.deadlineReview).length;
   const changed = b.changes.length-reviews;
-  const conflict = b.conflicts.length;
+  const conflict = b.conflicts.filter(c=>c.kind==="time").length;
+  const capacity = b.conflicts.length-conflict;
   const pending = b.items.length;
   const counts = [
-    pending && pending+" 项待看",conflict && conflict+" 处时间冲突",changed && changed+" 项进展",
+    pending && pending+" 项待看",conflict && conflict+" 处时间冲突",capacity && capacity+" 条安排提醒",changed && changed+" 项进展",
     reviews && reviews+" 项临期复核",b.later.length && b.later.length+" 项已搁置",
   ].filter(Boolean).join(" · ");
   if (!counts) return null;
@@ -33,14 +35,24 @@ export function CoreBriefStrip({home=false}:{home?:boolean}) {
 
 const match = (items:BriefItem[],i:BriefSnapshot["items"][number]) =>
   items.find(row=>row.matter===i.matter && row.revision===i.revision && row.id===i.id);
+export function currentBriefReply(brief:CoreBrief,reply:BriefReply):BriefReply {
+  const skipped = new Set(reply.skipped);
+  const references = reply.references.filter(ref=>{
+    if (match(brief.items,ref)) return true;
+    skipped.add(ref.position);
+    return false;
+  });
+  return {...reply,references,skipped:[...skipped].sort((a,b)=>a-b)};
+}
 export function stageBrief(brief:CoreBrief,reply:BriefReply,instruction:string) {
   const references:PromptAttachment[] = [];
   for(const ref of reply.references) {
     const item = match(brief.items,ref);
-    if (!item) throw new Error("有事项已变化，请按最新简报核对");
+    if (!item) continue;
     references.push({kind:"loom_note",id:"loom2:"+ref.matter,name:item.title,
       brief:{scope:brief.scope,signal:ref.id,revision:ref.revision,position:ref.position}});
   }
+  if (!references.length) throw new Error("所选内容已变化，请按最新简报核对");
   // Keep system guidance out of the user's message and automatic session title.
   return { prompt:instruction.trim(), references };
 }
@@ -73,9 +85,11 @@ export function CoreBriefPanel({app,close}:{app:AppState; close:()=>void}) {
   const {loom,nav} = app;
   const state = loom.loom2Snapshot;
   const current = state?.options.enabled ? state.brief : undefined;
+  const [offered,setOffered] = useState<{id:string;scope:number}>();
   const [frozen,setFrozen] = useState<BriefSnapshot>();
   const [input,setInput] = useState("");
-  const [reply,setReply] = useState<BriefReply>();
+  const [arranged,setReply] = useState<BriefReply>();
+  const reply = arranged && current ? currentBriefReply(current,arranged) : arranged;
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -92,7 +106,10 @@ export function CoreBriefPanel({app,close}:{app:AppState; close:()=>void}) {
     if (!current || opened.current===current.readId || frozen ||
       ![...current.items,...current.conflicts].some(i=>i.unread)) return;
     opened.current = current.readId;
-    void window.veloom.loom2.core.arrange({op:"seen",id:current.readId,section:"visible"}).catch(()=>{opened.current=undefined;});
+    const aside = current.aside?.id;
+    void window.veloom.loom2.core.arrange({op:"seen",id:current.readId,section:"visible",...(aside && {aside})})
+      .then(result=>{ if (aside && result.offered===aside && opened.current===current.readId) setOffered({id:aside,scope:current.scope}); })
+      .catch(()=>{opened.current=undefined;});
   },[current,frozen]);
   useEffect(()=>()=>{ sequence.current++; },[]);
   function reset() {
@@ -172,14 +189,18 @@ export function CoreBriefPanel({app,close}:{app:AppState; close:()=>void}) {
             {refs.map((original,index)=>{
               const item=match(current.items,original);
               const held = reply?.held.includes(index+1);
-              return <div className="lb-line" key={original.id}>
+              return <React.Fragment key={original.id}><div className="lb-line">
                 <span className="lb-index">{index+1}</span>
                 {item ? <button type="button" className="lb-item" disabled={busy} onClick={()=>review(item)}>
                   <b>{item.detail}</b>
                   <small>{[priorityLabel[item.priority],item.title !== item.detail && item.title,item.due].filter(Boolean).join(" · ")}</small>
                   <Caution risk={item.risk}/>
                 </button> : <span className="lc-secondary">{held ? "已搁置" : "内容已变化，不再沿用"}</span>}
-              </div>;
+              </div>
+              {item && state && current.aside && current.aside.id===offered?.id && current.scope===offered.scope && current.aside.item===item.id &&
+                <BriefAsideLine state={state} item={item} aside={current.aside} refresh={refresh} busy={busy}
+                  dismiss={()=>setOffered(undefined)}/>}
+              </React.Fragment>;
             })}
             {!!current.changes.length && <details className="lb-group" key={current.readId}
               onToggle={e=>{

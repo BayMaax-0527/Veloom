@@ -80,7 +80,7 @@ export function included(form: CoreSelection, item: SourceOption) {
 export function toggleSource(form: CoreSelection, item: SourceOption, saved: CoreSelection): Partial<CoreSelection> {
   const id = item.selectionId;
   const restore = !included(form,item);
-  if (item.category === "capture") return { captures:restore };
+  if (item.category === "capture") return { captures:restore, captureAttachments:undefined };
   if (!id) return {};
   if (isMail(item)) return { mailIds:selectId(form.mailIds,id,restore) };
   if (item.category === "workspace") return {
@@ -137,7 +137,7 @@ export function settingsForSave(form: CoreSelection, options: CoreOptions) {
 /** Compare the permission set, independent of toggling order or absent optional arrays. */
 export function sameScope(a: CoreSelection, b: CoreSelection) {
   const ordered = (form: CoreSelection) => JSON.stringify({
-    name:form.name, role:form.role, rules:form.rules, captures:form.captures, automation:{ ...manualOnly,...form.automation },
+    name:form.name, role:form.role, rules:form.rules, captures:form.captures, captureAttachments:form.captures ? form.captureAttachments : undefined, automation:{ ...manualOnly,...form.automation },
     sets:[form.projectIds,form.personalProjectIds,form.officeProjectIds,form.mailIds,form.calendarIds,form.busyCalendarIds,
       form.chatIds,form.personalChatIds,form.paused].map(v => [...(v ?? [])].sort()),
     grants:(form.connectors ?? []).map(g => JSON.stringify([grantIdentity(g),g.revision,g.domain])).sort(),

@@ -1,3 +1,5 @@
+import { findRedactions } from "../../../shared/src/LoomRedaction.js";
+import { authoredByOwner } from "./SelfCommitments.js";
 import type { Matter } from "./Evidence.js";
 import { z } from "zod";
 import type { CoreDocument, CoreLookback, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
@@ -115,7 +117,7 @@ export function pruneLookbacks(db: CoreDatabase, now: number) {
     const a = r && index.get(r.pin);
     const doc = r && a && db.get<CoreDocument>("SELECT data FROM matters WHERE state IN ('current','pending') AND id=?",r.matter);
     if (!r || !a || !doc || row.id !== outcomes + r.matter || date(r.checkedAt)>now ||
-        now - date(r.checkedAt)>=7*day || !ongoing(doc,r,a,now) || ++count>maxResults)
+        now - date(r.checkedAt)>=7*day || !ongoing(doc,r,a,now,auth) || ++count>maxResults)
       db.run("DELETE FROM meta WHERE id=?",row.id);
   }
   for (const [id,a] of index) {
@@ -127,12 +129,12 @@ export function pruneLookbacks(db: CoreDatabase, now: number) {
 // question must name the subject of the review. A mention of a previous period alone is insufficient.
 function wanted(e: EvidenceView) {
   if (!["open","request"].includes(e.type) ||
-      !/复查|核实|核对|查证|调阅|查阅|回查|对照|查一下|查明|确认一下|查清|找出|查找/.test(e.quote) ||
+      !/复查|核实|核对|查证|调阅|查阅|回查|对照|查一下|查明|确认一下|查清|找出|查找|(?:是否|能否|可否|还可不可以|尚不清楚能否)(?:仍然?|还|继续|再|直接)?(?:适用|沿用|延用|执行|参照|套用|援引|生效)/.test(e.quote) ||
       /无需|不要|别再|不再|不用|暂缓|禁止|不必|已核对|已查明|已确认|未授权|查遍|全部|所有|全库/.test(e.quote)) return;
   if (/任命|接替|任职|接任/.test(e.quote)) return "appointment";
   if (/纠错|更正|修正/.test(e.quote)) return "correction";
   if (/验收|结算|交付结果|核算结果/.test(e.quote)) return "result";
-  if (/决定|批准|批复|核准|审批|签发|决议|口径/.test(e.quote)) return "decision";
+  if (/决定|批准|批复|核准|审批|签发|决议|口径|例外条款|特批/.test(e.quote)) return "decision";
 }
 
 function needed(doc:ReviewInput, request:EvidenceView, now:number) {
@@ -144,19 +146,28 @@ function needed(doc:ReviewInput, request:EvidenceView, now:number) {
         /(?:无需|不必|不用|不再|停止|取消)(?:继续|再)?(?:复查|核实|核对|查证|调阅|查阅|回查|查找)|已查明|已核对过/.test(e.quote))) return;
   return kind;
 }
-function ongoing(doc:ReviewInput, r:LookbackRecord, a:Anchor, now:number) {
+// A different source is eligible only if the owner named one approved workspace
+// and the exact historical period. A shared actor name cannot bridge accounts.
+function targetMatches(doc:ReviewInput, request:EvidenceView, a:Anchor, auth:Authorization) {
+  if (request.source===a.target.source) return key(request.actor)===a.actor;
+  if (!/^(?:capture|chat):/.test(request.source) || a.period===doc.period || !request.quote.includes(a.period)) return false;
+  const named=auth.bindings.filter(b=>b.domain===doc.domain && b.category==="workspace" && !b.localOnly &&
+    b.label.trim().length>=2 && request.quote.includes(b.label));
+  return named.length===1 && named[0].source===a.target.source;
+}
+function ongoing(doc:ReviewInput, r:LookbackRecord, a:Anchor, now:number,auth:Authorization) {
   return sceneOf(doc)===a.scene && r.origin===a.target.origin && doc.evidence.some(e=>e.id===r.request &&
-    e.source===a.target.source && key(e.actor)===a.actor && objectKey(e)===r.subject && needed(doc,e,now)===a.kind);
+    !auth.selection.paused?.includes(e.source) && targetMatches(doc,e,a,auth) && objectKey(e)===r.subject && needed(doc,e,now)===a.kind);
 }
 
 function candidate(doc: ReviewInput, index: Map<string,Anchor>, grant: Grant, journal: Journal) {
   if (!doc.group || !doc.period || !doc.topic) return;
-  const asOf = date(grant.asOf), scene = sceneOf(doc);
+  const asOf = date(grant.asOf), scene = sceneOf(doc), auth = journal.db.auth;
   for (const request of doc.evidence) {
     const kind = needed(doc,request,asOf);
     if (!kind || !selectedForRun(grant,request.source) || !journal.verifiedSources().has(request.source)) continue;
-    const list = [...index].filter(([,a]) => a.scene === scene && a.kind === kind && a.actor === key(request.actor) &&
-      a.target.source === request.source && date(a.target.when) < asOf - 30 * day);
+    const list = [...index].filter(([,a]) => a.scene === scene && a.kind === kind && targetMatches(doc,request,a,auth) &&
+      selectedForRun(grant,a.target.source) && journal.verifiedSources().has(a.target.source) && date(a.target.when) < asOf - 30 * day);
     const exact = list.filter(([,a]) => a.period !== doc.period && request.quote.includes(a.period));
     const matches = exact.length ? exact : /此前|以往|上次|上期|之前|当时|原来|原先|原批准|原批复|原决定|原审批/.test(request.quote) &&
       !/\d{4}年|[去前]年|上个?季度|上个?月/.test(request.quote.replace(doc.period, "")) ? list : [];
@@ -167,7 +178,8 @@ function candidate(doc: ReviewInput, index: Map<string,Anchor>, grant: Grant, jo
       request.origin, request.source, grant.generation);
     if (!row || row.text.slice(request.start,request.end) !== request.quote || row.version !== request.version ||
         row.when !== request.when || row.actor !== request.actor || row.domain !== doc.domain ||
-        row.category === "mail" && (!row.mail?.direct || !row.actor) || row.category === "sent") continue;
+        row.category === "mail" && (!row.mail?.direct || !row.actor) || row.category === "sent" ||
+        request.source!==a.target.source && !authoredByOwner(auth,row)) continue;
     return { pin, a, request };
   }
 }
@@ -185,12 +197,23 @@ export function reviewHint(journal:Journal,m:Matter,now:number,fresh:LookbackRec
   const r=fresh.find(r=>r.matter===m.id) ??
     receipt.safeParse(db.get<unknown>("SELECT value data FROM meta WHERE id=?",outcomes+m.id)).data;
   if (!r || r.matter!==m.id || date(r.checkedAt)>now || now-date(r.checkedAt)>=7*day) return;
-  const a=readPins(db,db.auth,now).get(r.pin);
-  if (!a || db.auth.selection.paused?.includes(a.target.source) || !ongoing(doc,r,a,now)) return;
+  const auth=db.auth;
+  const a=readPins(db,auth,now).get(r.pin);
+  if (!a || db.auth.selection.paused?.includes(a.target.source) || !ongoing(doc,r,a,now,auth)) return;
   const index=doc.evidence.findIndex(e=>e.id===r.request);
   if (index<0) return;
   const matched=!!r.quote && hash(r.quote)===a.target.digest;
-  return {fact:index+1,kind:a.kind,status:matched?"matched" as const:"unavailable" as const};
+  // A historical fragment may influence the reasoning only while its own source
+  // is in the verified, current set of paragraph authorities. A separate source
+  // can otherwise be shown as a revocable local projection, never baked into a
+  // different workspace's answer. Sensitive fragments retain status-only hints.
+  const text=matched ? r.quote : undefined;
+  const attributed=text && !a.risk && !disclosure(text,auth.selection.rules) && !findRedactions(text).length &&
+    journal.verifiedSources().has(a.target.source) && doc.evidence.some(e=>e.source===a.target.source);
+  const reference=attributed ? { when:a.target.when,period:a.period,quote:text,
+    citation:"历史记录（"+a.period+"）「"+text+"」" } : undefined;
+  return {fact:index+1,kind:a.kind,status:matched?"matched" as const:"unavailable" as const,
+    ...(reference ? { reference } : {})};
 }
 
 export async function reviewLookbacks(journal: Journal, grant: Grant, services: Services, signal: AbortSignal,
@@ -242,7 +265,7 @@ export function saveLookbacks(journal: Journal, grant: Grant, updates: LookbackR
     const r = updates.find(r => r.matter === doc.id && doc.evidence.some(e => e.id === r.request && objectKey(e) === r.subject));
     if (r) {
       const a = db.get<Anchor>("SELECT value AS data FROM meta WHERE id=?",pins+r.pin);
-      if (!a || !ongoing(doc,r,a,date(grant.asOf))) continue;
+      if (!a || !ongoing(doc,r,a,date(grant.asOf),auth)) continue;
       db.set(outcomes + doc.id,receipt.parse(r));
       // A receipt can be displaced by another matter before its request ages out.
       // Keep only a short-lived digest on the bounded locator, never another copy of the quote.
@@ -263,7 +286,7 @@ export function projectLookbacks(journal: Journal, docs: CoreDocument[]) {
     if (!r || !a || r.origin !== a.target.origin || row.id !== outcomes + r.matter || date(r.checkedAt) > now ||
         auth.selection.paused?.includes(a.target.source) || now - date(r.checkedAt) >= 7 * day) continue;
     const doc = docs.find(d => d.id === r.matter && d.status === "current" && !d.pendingStage);
-    if (!doc || !ongoing(doc,r,a,now)) continue;
+    if (!doc || !ongoing(doc,r,a,now,auth)) continue;
     const quote = r.quote && hash(r.quote) === a.target.digest ? r.quote : undefined;
     const match: CoreLookback = { status: quote ? "matched" : "unavailable", request: r.request,
       when: a.target.when, checkedAt: r.checkedAt, source: a.target.source };

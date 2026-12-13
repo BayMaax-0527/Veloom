@@ -1,7 +1,7 @@
 /** Offsets address the exact UTF-16 string being edited, including its original line endings.
  * No excerpts, identifiers or reversible substitutions are kept in the location list. */
 interface Location {
-  kind: "邮箱" | "手机号" | "座机" | "身份证" | "银行卡";
+  kind: "邮箱" | "手机号" | "座机" | "身份证" | "银行卡" | "个人薪酬";
   start: number;
   end: number;
   line: number;
@@ -38,10 +38,41 @@ const continuation = /^(?:[a-z\d_@*]|[.,，-]\d|[ \t]+\d|[ \t]*(?:万|亿|元|�
 // An opening Markdown emphasis marker is outside the address.
 const email = /(?<![a-z\d.!#$%&'*+\/=?^_{|}~@-])\*{0,2}([a-z\d_%+-][a-z\d._%+-]{0,63}@(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,63})(?![a-z\d_@-]|\.[a-z\d])/gi;
 
+// A salary can identify an employee in a small team without a name. Keep the
+// amount's exact span only when the same record supplies both team and role.
+// Never join employees across rows or treat a departmental aggregate as pay.
+function linkedPay(text:string):Location[] {
+  if (!/薪酬|工资|月薪|年薪|底薪|薪资/.test(text)) return [];
+  const found:Location[] = [];
+  for (const m of text.matchAll(/[^。！？!?\r\n]+/g)) {
+    const row = m[0];
+    if (row.length>400 || /总额|合计|预算|总计|平均|人均|中位数|区间|上限|下限|薪级|薪酬标准|招聘|薪酬包/.test(row) ||
+      !/(?:部门|团队|事业群|[\u3400-\u9fff]{2,12}(?:部|组|中心|处|科))/.test(row) ||
+      !/(?:岗位|职位|职务|负责人|主管|总监|经理|主任|总裁|专员|组长|部长|工程师|会计|出纳|设计师|助理|分析师)/.test(row)) continue;
+    const pay = /(?:月薪|年薪|底薪|工资|薪酬|薪资)(?:为|是|[：:])?[ \t]*(?:人民币|[¥￥])?[ \t]*([1-9]\d{0,7}(?:[,，]\d{3})*(?:\.\d{1,2})?[ \t]*(?:万(?:元)?|元|[kKwW])?)(?![\d.%％~～-]|至|到)/g;
+    for (const match of row.matchAll(pay)) {
+      const value = match[1].trimEnd();
+      if (!/[万元kKwW]/.test(value) && value.length<4) continue;
+      const start = m.index + match.index + match[0].length - match[1].length;
+      found.push({kind:"个人薪酬",start,end:start+value.length,line:1});
+    }
+  }
+  return found;
+}
+
+export function redactionSummary(locations: ReturnType<typeof findRedactions>) {
+  const rows = [...new Set(locations.map(item => "第 " + item.line + " 行" + item.kind))];
+  const linked = locations.some(i=>i.kind==="个人薪酬");
+  const shown = rows.slice(0,3);
+  if (linked && !shown.some(r=>r.includes("个人薪酬"))) shown[2]=rows.find(row=>row.includes("个人薪酬"))!;
+  return shown.join("、") + (locations.length>shown.length ? "等 "+locations.length+" 处" : "") +
+    (linked ? "。部门、岗位和薪酬组合后，即使没有姓名也可能识别个人" : "");
+}
+
 export function findRedactions(body: string): Location[] {
   // Only fold single code units. NFKC can change the length of the original.
   const source = body.replace(/[０-９＋－＠．Ｘｘ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
-  const locations: Location[] = [];
+  const locations = linkedPay(source);
   const collect = (pattern: RegExp, classify: (value: string) => Location["kind"] | false) => {
     for (const match of source.matchAll(pattern)) {
       const value = match[1];

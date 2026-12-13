@@ -1,3 +1,6 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { DisclosureNotice } from "../packages/ui/src/components/CoreRedaction.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -95,7 +98,12 @@ test("App shell wires unified single sidebar with Todo badge, manual todos, evid
   for (const token of ["core.history", "core.edit", "历史差异", "useDebouncedAutoSave", "事项正文", "事项标题"]) {
     assert.ok(loomDetailSrc.includes(token), token);
   }
-  for (const token of ["core.decide", "core.checkPreview", "core.editPreview", "请核对外发范围", "仅供审阅"]) {
+  assert.match(proposal,/<DisclosureNotice body=.+risk=\{p.risk\}/);
+  const alert=renderToStaticMarkup(createElement(DisclosureNotice,{body:"个人信息",risk:"含个人信息",recipient:"account@example.test"}));
+  assert.match(alert,/请核对外发范围/);
+  assert.match(alert,/account@example.test/);
+  assert.match(alert,/role="alert"/);
+  for (const token of ["core.decide", "core.checkPreview", "core.editPreview", "仅供审阅"]) {
     assert.ok(proposal.includes(token), token);
   }
   assert.ok(star.includes("core.inspect") && star.includes("doc.links") && star.includes("聚焦"));

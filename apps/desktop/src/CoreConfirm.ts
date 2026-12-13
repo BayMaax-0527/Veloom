@@ -14,6 +14,7 @@ export function confirmBatch(rt:MainRuntime):ConfirmDeliveryBatch {
     check(host && !host.isDestroyed() && host.isVisible() && !rt.isQuitting, "请回到 Veloom 主窗口核对");
     const fields = reviews.flatMap((review,index) => [
       "第 " + (index+1) + " 项 · " + (review.kind==="draft" ? "发送邮件" : "修改文件"),
+      ...(window.onlyIfPending?["仅当到时核实该收件人仍未提交「"+review.pendingSubject+"」才发送。缺证、改期或内容变化均不发。"]:[]),
       ...(review.risk ? ["请核实披露范围　" + review.risk] : []),
       ...(review.kind==="draft" ? [
       "发件账户　" + review.from, "唯一收件人　" + review.target, "主题　" + review.subject,

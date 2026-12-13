@@ -114,10 +114,25 @@ export async function verifyWorkspaceVersion(project: { id: string; name: string
 export async function verifiedWorkspaceFile(project: { id: string; name: string; path: string }, source: string,
   path: string, version: string, domain: Binding["domain"] = "work", excludedRoot = "", includeOffice = false,
   exportOrigins?: ReadonlySet<string>) {
+  return checkWorkspaceFile(project,source,path,version,domain,excludedRoot,includeOffice,exportOrigins,false);
+}
+
+// Office decoding is only for validating a citation. It never widens the set
+// of files that can be returned as patch targets.
+export async function verifyWorkspaceExcerpt(project:Project, source:string, path:string, version:string,
+  domain:Binding["domain"], excludedRoot:string, includeOffice:boolean, exportOrigins?:ReadonlySet<string>) {
+  const file=await checkWorkspaceFile(project,source,path,version,domain,excludedRoot,includeOffice,exportOrigins,true);
+  return file?.text;
+}
+
+async function checkWorkspaceFile(project:Project, source:string, path:string, version:string,
+  domain:Binding["domain"], excludedRoot:string, includeOffice:boolean, exportOrigins:ReadonlySet<string>|undefined,
+  readOffice:boolean) {
   try {
     const binding = await projectBinding(project, domain, excludedRoot, includeOffice);
     // Only the original text formats can be patch targets, even in an Office-enabled workspace.
-    if (!supported.test(path) || path.split(/[\\/]/).some(disallowed)) return;
+    const office=readOffice && includeOffice && officeTypes.test(path);
+    if (!office && !supported.test(path) || path.split(/[\\/]/).some(disallowed)) return;
     const target = await resolveProjectPath(project.path, path);
     if (target === resolve(project.path)) return;
     if (excludedLocation(target, excludedRoot) || await legacyChild(target)) return;
@@ -128,7 +143,8 @@ export async function verifiedWorkspaceFile(project: { id: string; name: string;
       if (dir === dirname(dir)) return;
     }
     if (binding.source !== source || isAbsolute(path) || path.split(/[\\/]/).includes("..")) return;
-    const original = await fileContent(project.path, path, undefined, exportOrigins);
+    const original = await fileContent(project.path, path, office ? AbortSignal.timeout(12000) : undefined, exportOrigins);
+    if (office && original.stamp.endsWith(":partial")) return;
     if (original.version === version) return original;
   } catch { return; }
 }

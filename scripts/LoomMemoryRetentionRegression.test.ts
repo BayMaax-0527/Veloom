@@ -304,9 +304,35 @@ test("D35 engine changes discard automatic extraction-dependent cues and retain 
   assert.deepEqual(entries(h.db).map(v => v.kind), ["preference"]);
 });
 
+// Measure the complete main database, including indexes and reusable pages.
+// WAL file allocation is deliberately separate from live payload size.
+function footprint({sql}:ReturnType<typeof memoryFlow>["db"]) {
+  const pages=Number(sql.prepare("PRAGMA page_count").get()?.page_count);
+  const free=Number(sql.prepare("PRAGMA freelist_count").get()?.freelist_count);
+  const size=Number(sql.prepare("PRAGMA page_size").get()?.page_size);
+  const counts=sql.prepare(`SELECT (SELECT count(*) FROM library_heads WHERE state='current') active,
+    (SELECT count(*) FROM library_versions) versions, (SELECT count(*) FROM library_nodes) paragraphs,
+    (SELECT count(*) FROM receipts) receipts,(SELECT count(*) FROM originals) originals,
+    (SELECT count(*) FROM meta WHERE id GLOB 'delivery:*') delivery,
+    (SELECT count(*) FROM revisions) judgments`).get();
+  const types=sql.prepare("SELECT name, type FROM sqlite_schema").all();
+  const indexes=new Set(types.filter(r=>r.type==="index").map(r=>r.name));
+  const groups:Record<string,number>={};
+  if (sql.prepare("SELECT 1 FROM pragma_module_list WHERE name='dbstat'").get()) {
+    for (const row of sql.prepare("SELECT name,sum(pgsize) bytes FROM dbstat GROUP BY name").all()) {
+      const name=String(row.name);
+      const group=indexes.has(name)?"indexes":name.startsWith("library_")?"library":
+        ["originals","blocks"].includes(name)?"source":name==="meta"?"meta":"other";
+      groups[group]=(groups[group]??0)+Number(row.bytes);
+    }
+  }
+  return {bytes:pages*size,used:(pages-free)*size,groups,counts};
+}
+
 test("D11 / D18 daily churn stays bounded and does not manufacture user preferences or completions", async t => {
   const h = memoryFlow(t);
   const baseline = storage(h.db);
+  const empty=footprint(h.db);
   let peakBytes = 0, peakCount = 0;
   for (let day = 0; day < 19; day++) {
     h.days(1);
@@ -321,6 +347,7 @@ test("D11 / D18 daily churn stays bounded and does not manufacture user preferen
     assert.ok(entries(h.db).every(v => v.kind === "idea"));
     assert.ok(h.docs.list().every(d => !d.proposals.length && !d.decisions.length));
   }
+  const busy=footprint(h.db);
   assert.equal(peakCount, MAX_AUTOMATIC);
   assert.ok(peakBytes > baseline.bytes);
   h.set(workspace);
@@ -331,6 +358,36 @@ test("D11 / D18 daily churn stays bounded and does not manufacture user preferen
   assert.equal(entries(h.db).length, 0);
   assert.ok(storage(h.db).count <= 128);
   assert.equal(h.db.sql.prepare("PRAGMA foreign_key_check").get(), undefined);
-  t.diagnostic(JSON.stringify({ days: 119, originals: 228, peakCount, peakBytes,
+  const aged=footprint(h.db);
+  assert.ok(aged.used<busy.used && busy.used>empty.used);
+  t.diagnostic(JSON.stringify({ days: 119, originals: 228, empty,busy,aged,peakCount, peakBytes,
     expiryMarkers: storage(h.db).count, expiredMetaBytes: storage(h.db).bytes }));
+});
+
+test("D47 an evidenced check reaches next period S3 without old values and leaves after a rule change", async t => {
+  const h = memoryFlow(t);
+  const decision = h.material("财务正式批准，提交经营月报前先核对退款口径。", "批示", period, "经营月报");
+  h.days(1);
+  const result = h.material("反馈结果经财务复核确认一笔跨月退款，核对退款口径时发现差异并已消除，审核通过。", "复核", period, "经营月报");
+  h.set(workspace, decision, result);
+  await h.read();
+  const method = h.docs.library().find(d => d.role === "playbook");
+  assert.ok(method, JSON.stringify(h.docs.library().map(d => [d.role,d.body])));
+  assert.ok(method.paragraphs.some(p => p.text.includes("核对退款口径") && p.refs.length === 2));
+  h.days(47);
+  h.calls.length = 0;
+  h.set(workspace,h.material("本期经营月报已开始汇总。", "下期", later, "经营月报"));
+  await h.read();
+  const ask = h.calls.find(c => c.stage === "S3");
+  assert.ok(ask);
+  const context = JSON.parse(ask.input).memory;
+  assert.match(JSON.stringify(context ?? []), /核对退款口径/);
+  assert.doesNotMatch(JSON.stringify(context), /一笔|已消除|审核通过/);
+  assert.deepEqual(h.doc(later, "经营月报").proposals, []);
+  h.days(1);
+  h.calls.length = 0;
+  h.set(workspace,h.material("新规已生效，不再采用核对退款口径的做法。", "新规", later, "经营月报"));
+  await h.read();
+  assert.ok(!h.docs.library().some(d => d.role === "playbook" && d.status === "current"));
+  assert.ok(h.calls.filter(c => c.stage === "S3").every(c => !JSON.stringify(JSON.parse(c.input).memory ?? []).includes("核对退款口径")));
 });

@@ -2,6 +2,8 @@ import type { CoreDocument, EvidenceView } from "../../../shared/src/LoomCoreTyp
 import type { DeliveryImpact, DeliveryReceipt } from "../../../shared/src/LoomDelivery.js";
 import { hash, key, originalKey, requireItem, unique, type StoredOriginal, type StoredRevision } from "./Contracts.js";
 import { deliverySelection, ticketId, type DeliveryMaterial } from "./DeliveryMaterial.js";
+import { percentageResult } from "../../../shared/src/DeliveryComputation.js";
+import { followupReceipt } from "./DeliveryAmendment.js";
 import { uncertain } from "./FactStatus.js";
 import type { Journal } from "./Journal.js";
 import { readableRevision } from "./RevisionAccess.js";
@@ -15,8 +17,10 @@ type Use = {
   field:string;
   value:string;
   explicit:boolean;
+  rate?:string;
+  derivedOnly?:true;
 };
-type Index = { refs:string[]; known:string[]; uses:Use[]; version:string; sent?:string };
+type Index = { refs:string[]; known:string[]; uses:Use[]; version:string; sent?:string; at?:number; attachment?:true };
 export type DeliveryBasis = { index:Index; digest:string };
 type Attempt = Pick<DeliveryReceipt,"ticket"|"item"|"status"|"kind"|"proof"> &
   Pick<DeliveryMaterial,"output"|"seal"|"source"|"origin"|"destination"|"action"> &
@@ -38,6 +42,13 @@ function adoption(f:EvidenceView, clauses:string[]) {
   if (value.length < 2 || name.length < 2) return;
   let possible = false;
   for (const part of clauses) {
+    // An explicit correction adopts its right-hand value. The superseded
+    // number on the left has never been evidence of a mistaken second send.
+    if (f.type==="correction" && normalize(f.quote).includes(name) && (!f.subject || part.includes(normalize(f.subject)))) {
+      const split=part.split(/(?:应)?(?:更正|修正|纠正)为/);
+      const lhs=split[0].replace(/-?\d+(?:\.\d+)?[万亿千]?元$/,"");
+      if (split.length===2 && split[1]===value && lhs.replace(/^(?:本次|本期|原|原先)/,"")===name) return true;
+    }
     const pos = part.indexOf(value);
     if (pos < 0 || /(?:并非|不是|有误|错误|误报|不采用|不按|不再|作废|应改为|更正为|纠正为)/.test(part)) continue;
     const left = part.slice(0,pos), right = part.slice(pos+value.length);
@@ -57,6 +68,31 @@ function adoption(f:EvidenceView, clauses:string[]) {
   return possible ? false : undefined;
 }
 
+// Search only judgments with an existing dependency on the exact signed
+// original. Reusing the same number, project title or file name is insufficient.
+function linkedDocuments(journal:Journal,owner:CoreDocument,uses:Use[]) {
+  if (!owner.group || !owner.period || !uses.length) return [];
+  const ids=unique(uses.map(u=>u.origin));
+  return journal.db.items<CoreDocument>(`SELECT m.data FROM matters m WHERE m.id!=? AND m.state='current'
+    AND m.basis!='' AND m.id IN (SELECT matter FROM dependencies WHERE origin IN (SELECT value FROM json_each(?)))
+    AND json_valid(m.data) AND json_extract(m.data,'$.id')=m.id AND json_extract(m.data,'$.revision')=m.revision
+    ORDER BY m.id LIMIT 64`,owner.id,JSON.stringify(ids)).filter(d=>d.domain===owner.domain &&
+      d.period===owner.period && d.group===owner.group && d.status==="current" && !d.pendingStage &&
+      d.evidence.some(f=>uses.some(u=>u.ref===f.id && u.origin===f.origin)));
+}
+
+function derivedUse(f:EvidenceView,facts:EvidenceView[],clauses:string[]) {
+  if (["request","open","idea"].includes(f.type)) return;
+  const candidates=facts.flatMap(rate=>{
+    const derived=percentageResult(f,rate);
+    if (!derived || rate.subject && f.subject && rate.subject!==f.subject) return [];
+    return [{rate,derived}];
+  });
+  if (candidates.length!==1) return;
+  const [{rate,derived}]=candidates;
+  return adoption({...rate,value:derived.value,attribute:derived.label},clauses)===true ? rate.id : undefined;
+}
+
 /** Called immediately after the seal check in the permit transaction. Fact IDs bind
  * source identity, version, offsets and value. Do not retain text or extend original
  * lifetimes. Only the replacement span of a formatting operation was actually signed. */
@@ -70,26 +106,32 @@ export function captureDeliveryBasis(journal:Journal,e:Attempt,m:DeliveryMateria
   if (refs.length > 102 || refs.some(ref=>!/^[a-f0-9]{32}$/.test(ref))) return;
   const selected = new Set(refs);
   const clauses = normalize((m.patch?.after ?? m.body).replace(/[\n\r]/g,";")).split(/[,。;、!]|(?<=\?)/);
-  const uses = doc.evidence.flatMap(f => {
-    if (!selected.has(f.id)) return [];
+  const facts=doc.evidence.filter(f=>selected.has(f.id));
+  const uses:Use[] = facts.flatMap(f => {
     const explicit = adoption(f,clauses);
+    const rate=derivedUse(f,facts,clauses);
     const target = m.refs.find(r => r.source === f.source && r.locator === f.locator && r.version === f.version);
-    return !target || explicit === undefined ? [] : [{ ref:f.id,origin:f.origin,object:object(f,target.object),field:field(f),
-      value:key(normalize(f.value)),explicit }];
+    return !target || explicit === undefined && !rate ? [] : [{ ref:f.id,origin:f.origin,object:object(f,target.object),field:field(f),
+      value:key(normalize(f.value)),explicit:!!rate || !!explicit,
+      ...(rate?{rate,...(explicit!==true?{derivedOnly:true as const}:{})}:{}) }];
   });
   // Prevent a later note or a reordered analysis from announcing a transition
   // that was already known at signing. A large, ambiguous scope has no diagnosis.
   const fields = new Set(uses.map(u=>u.field));
-  const known = fields.size ? unique(doc.evidence.filter(f=>fields.has(field(f))).map(f=>f.origin)) : [];
+  const linked=linkedDocuments(journal,doc,uses);
+  const known = fields.size ? unique([doc,...linked].flatMap(d=>d.evidence.filter(f=>fields.has(field(f))).map(f=>f.origin))) : [];
   if (known.length > 128 || known.some(id=>!/^[a-f0-9]{32}$/.test(id))) return;
   const version = requireItem(db.get<StoredRevision>("SELECT data FROM revisions WHERE matter=? AND revision=?",id,revision));
-  const index = { refs,known,uses,version:hash(version),sent:m.mail && key(m.mail.sentSource) };
+  const index:Index = {refs,known,uses,version:hash(version),sent:m.mail && key(m.mail.sentSource),at:journal.now()};
+  // The current transport seals text only. A mention in a reply never proves
+  // that an attachment existed, let alone which version was delivered.
+  if (m.mail && /(?:详见|查看|查收|见|随附).{0,8}附件|附件.{0,8}(?:为准|已附|含有|可查)/.test(m.body)) index.attachment=true;
   return { index,digest:digest(e,index) };
 }
 
 /** One cache per read transaction, never across policy changes. No model, network,
  * workspace lookup, journal write or delivery retry is reachable from this projection. */
-export function deliveryImpacts(journal:Journal) {
+export function deliveryImpacts(journal:Journal,receipts:Attempt[] = []) {
   const { db } = journal;
   const auth = db.auth;
   const bindings = new Map(auth.bindings.map(b => [b.source,b]));
@@ -103,7 +145,7 @@ export function deliveryImpacts(journal:Journal) {
     if (v.id === id && v.revision === n && Array.isArray(v.sources) && Array.isArray(v.authorities) &&
         readable(v) && !v.sources.some(s => auth.selection.paused?.includes(s))) return v;
   };
-  const head = db.sql.prepare("SELECT data,revision FROM matters WHERE id=? AND revision>? AND state='current' " +
+  const head = db.sql.prepare("SELECT data,revision FROM matters WHERE id=? AND revision>=? AND state='current' " +
     "AND json_valid(data) AND basis!=''");
   const source = db.sql.prepare("SELECT o.data,o.identity,o.object FROM originals o JOIN dependencies d ON d.origin=o.id " +
     "WHERE d.matter=? AND o.id=? AND o.source=? AND o.version=? AND o.active=1 AND o.seen=? AND json_valid(o.data)");
@@ -124,6 +166,21 @@ export function deliveryImpacts(journal:Journal) {
       f.id === key(row.identity,f.start,f.end,f.subject,f.value,f.attribute) && o.when === f.when &&
       o.title === f.title && o.actor === f.actor && f.quote && f.quote.includes(f.value) &&
       o.text.slice(f.start,f.end) === f.quote;
+  }
+  const later=new Map<string,Attempt[]>();
+  for (const r of receipts) {
+    const list=later.get(r.destination) ?? [];
+    list.push(r);
+    later.set(r.destination,list);
+  }
+  function verifiedFollowup(item:Attempt) {
+    const basis=item.basis;
+    if (!basis?.index.uses.length || !ticketId.safeParse(item.ticket).success ||
+        !ticketId.safeParse(item.nonce).success || !deliverySelection.safeParse(item.item).success ||
+        basis.digest!==digest(item,basis.index)) return false;
+    const signed=revision(item.item.id,item.item.revision);
+    return !!signed && signed.sources.includes(item.source) && hash(signed)===basis.index.version &&
+      (item.status!=="verified" || item.proof===hash("checked",item.ticket,item.output,item.route));
   }
   return (e:Attempt):DeliveryImpact | undefined => {
     if (!e.basis?.index?.uses?.length || !e.submitted || !ticketId.safeParse(e.ticket).success || !ticketId.safeParse(e.nonce).success ||
@@ -150,21 +207,42 @@ export function deliveryImpacts(journal:Journal) {
     const items:DeliveryImpact["items"] = [];
     const facts = new Map(doc.evidence.map(f => [f.id,f]));
     const uses = new Map(index.uses.filter(u=>index.refs.includes(u.ref)).map(u => [u.ref,u]));
-    const transitions = doc.links.filter(l => ["correction","revision","conflict"].includes(l.relation));
-    for (const link of transitions) {
-      const { relation } = link;
-      const use = uses.get(link.left);
-      const a = facts.get(link.left), b = facts.get(link.right);
-      if (!use || !a || !b || known.has(b.origin) || use.origin !== a.origin || !signed.sources.includes(a.source) ||
-          field(a) !== use.field || field(b) !== use.field || use.value === key(normalize(b.value)) ||
-          !verified(doc,current,a,use.object) || !verified(doc,current,b,undefined,patch)) continue;
-      if (items.some(i=>i.before===a.id && i.after===b.id)) continue;
-      const disputed = transitions.some(other => other !== link && (other.left === a.id ||
-        other.relation === "conflict" && [a.id,b.id].some(id => other.left === id || other.right === id)));
-      const confirmed = use.explicit && !disputed && !b.effective && !uncertain.test(b.quote) &&
-        (relation === "correction" && b.type === "correction" && /更正|纠正|有误|重复统计|漏报|误报/.test(b.quote) ||
-          relation === "revision" && b.type === "change");
-      items.push({ before:a.id,after:b.id,relation:confirmed ? relation : "uncertain" });
+    const contexts=index.at ? [doc,...linkedDocuments(journal,doc,index.uses)] : [doc];
+    for (const target of contexts) {
+      if (target===doc && n===doc.revision || windowState(target,journal.now())!=="current") continue;
+      const v=target===doc?current:revision(target.id,target.revision);
+      if (!v) continue;
+      const transitions=target.links.filter(l=>["correction","revision","conflict"].includes(l.relation));
+      for (const link of transitions) {
+        const {relation}=link;
+        const use=uses.get(link.left);
+        const a=facts.get(link.left), b=target.evidence.find(f=>f.id===link.right);
+        const anchor=target.evidence.find(f=>f.id===link.left);
+        if (!use || !a || !anchor || !b || known.has(b.origin) || use.origin!==a.origin || !signed.sources.includes(a.source) ||
+            field(a)!==use.field || field(b)!==use.field || use.value!==key(normalize(a.value)) || use.value===key(normalize(b.value)) ||
+            !verified(doc,current,a,use.object) || !verified(target,v,anchor,use.object) || !verified(target,v,b,undefined,patch)) continue;
+        if (items.some(i=>i.before===a.id && i.after===b.id)) continue;
+        const rate=use.rate && facts.get(use.rate);
+        const supported=rate && index.refs.includes(rate.id) && signed.sources.includes(rate.source) &&
+          verified(doc,current,rate) && percentageResult(a,rate) && percentageResult(b,rate);
+        if (use.derivedOnly && !supported) continue;
+        const disputed=transitions.some(other=>other!==link && (other.left===a.id ||
+          other.relation==="conflict" && [a.id,b.id].some(id=>other.left===id || other.right===id)));
+        const confirmed=use.explicit && !disputed && !b.effective && !uncertain.test(b.quote) &&
+          (relation==="correction" && b.type==="correction" && /更正|纠正|有误|重复统计|漏报|误报/.test(b.quote) ||
+            relation==="revision" && b.type==="change");
+        const remedy=confirmed && relation==="correction" ?
+          followupReceipt(e,later.get(e.destination) ?? [],b.id,use.rate,!use.derivedOnly,verifiedFollowup) : undefined;
+        items.push({before:a.id,after:b.id,relation:confirmed?relation:"uncertain",
+          ...(target===doc?{}:{context:{id:target.id,revision:target.revision}}),
+          ...(supported?{rate:use.rate,...(use.derivedOnly?{derivedOnly:true}:{})}:{}),...(remedy?{remedy}:{})});
+      }
+    }
+    for (const item of items) {
+      if (items.some(other=>other.before===item.before && other.after!==item.after)) {
+        item.relation="uncertain";
+        delete item.remedy;
+      }
     }
     // An in-place replacement may have retired the old original. The same authorized
     // object and precise field are a reason to compare, never proof of an old error.
@@ -177,6 +255,6 @@ export function deliveryImpacts(journal:Journal) {
       if (key(normalize(f.value)) === use.value || items.some(i => i.after === f.id)) continue;
       items.push({ after:f.id,relation:"uncertain" });
     }
-    if (items.length) return { revision:doc.revision,items };
+    if (items.length) return {revision:doc.revision,items,...(index.attachment?{attachment:"unverified"}:{})};
   };
 }

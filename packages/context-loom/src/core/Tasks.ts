@@ -7,6 +7,7 @@ import type { Journal } from "./Journal.js";
 import { windowState } from "./WindowAging.js";
 import { type Personal, personalSchema } from "./Snapshot.js";
 import { dutyGroups, dutyTitle, manualMatches } from "./DutyIdentity.js";
+import { compareTiming, proposalTiming } from "./DutyTiming.js";
 import { occupiedProposals } from "./Brief.js";
 
 const id = z.string().min(1).max(256);
@@ -46,10 +47,11 @@ function personalView(item: Personal) {
   return view;
 }
 
-function suggestion(doc: CoreDocument, group: CoreProposal[]) {
+function suggestion(doc: CoreDocument, group: CoreProposal[], due:number) {
   const [p]=group;
   const view = base(p.id, dutyTitle(doc,group), doc.domain, doc.createdAt);
   view.origin = "ai";
+  if (Number.isFinite(due)) view.dueAt = iso(due);
   view.actionKind = p.kind === "patch" || p.kind === "document" ? "draft" : p.kind;
   view.threadKey = doc.id;
   view.reasoningView = { ...view.reasoningView, origin: doc.title, considerations: p.why,
@@ -64,14 +66,14 @@ function suggestion(doc: CoreDocument, group: CoreProposal[]) {
 export function listTasks(journal: Journal, documents: CoreDocument[], withheld?:ReadonlySet<string>): LoomActionItem[] {
   const manual = journal.db.items<Personal>("SELECT data FROM personal ORDER BY rowid DESC")
     .filter(r => r.status !== "deleted").map(personalView);
-  const weights = { critical: 0, high: 1, normal: 2 };
   const now = journal.now();
   const occupied=withheld ? undefined : occupiedProposals(journal);
   const active=documents.filter(d=>d.status==="current" && windowState(d,now)==="current");
   const existing=manual.length ? manualMatches(journal.db,active) : new Set<string>();
   const suggestions = active.flatMap(d=>dutyGroups(d.proposals.filter(p=>p.state!=="changed" &&
-    !existing.has(p.id) && !withheld?.has(p.id) && !occupied?.has(key(d.id,p.id)))).map(group=>({d,group})))
-    .sort((a,b)=>weights[a.group[0].priority]-weights[b.group[0].priority]).map(({d,group})=>suggestion(d,group));
+    !existing.has(p.id) && !withheld?.has(p.id) && !occupied?.has(key(d.id,p.id))))
+    .map(group=>({d,group,slot:proposalTiming(d,group[0])})))
+    .sort((a,b)=>compareTiming(a.slot,b.slot)).map(({d,group,slot})=>suggestion(d,group,slot.due));
   return [...suggestions, ...manual];
 }
 

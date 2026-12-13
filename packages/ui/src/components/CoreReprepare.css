@@ -15,3 +15,18 @@
 .lc .lc-reprepare-review .lc-diff { margin: 8px 0 12px; overflow-wrap: anywhere; }
 .lc .lc-reprepare-review .lc-row small { flex: 1 1 200px; }
 .lc .lc-reprepare-review .lc-primary { flex: none; }
+.lc .lc-plan-decisions { margin: 14px 0 4px; }
+.lc .lc-plan-change .lc-row small { flex: none; }
+.lc .lc-plan-change .lc-row { flex-wrap: nowrap; }
+.lc .lc-plan-change .lc-bar { flex-wrap: nowrap; }
+.lc .lc-reprepare-review > small { display: block; }
+.lc .lc-plan-change { padding: 12px 0; border-top: 1px solid var(--lc-rule); }
+.lc .lc-plan-change .lc-diff {
+  padding: 0;
+  margin: 8px 0 4px;
+  background: transparent;
+  max-height: none;
+  overflow: visible;
+  user-select: text;
+}
+.lc .lc-plan-change:last-of-type { margin-bottom: 14px; border-bottom: 1px solid var(--lc-rule); }

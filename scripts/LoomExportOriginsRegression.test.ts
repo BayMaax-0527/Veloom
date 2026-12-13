@@ -12,7 +12,7 @@ import { verifyFileSource } from "../apps/desktop/src/CoreDeliveryFile.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
 import { hash, type Original, type ReadIndex, type Request } from "../packages/context-loom/src/core/Contracts.js";
 import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
-import { makeSnapshot } from "../packages/context-loom/src/core/Snapshot.js";
+import { makeSnapshot, parseSnapshot } from "../packages/context-loom/src/core/Snapshot.js";
 import { exportMarkdown, exportPrefix } from "../packages/shared/src/LoomExport.js";
 import { isolatedRoot, owner, samples } from "./fixtures/CoreSamples.js";
 import { fixtureModel, replay } from "./fixtures/CoreReplay.js";
@@ -285,7 +285,13 @@ test("D desktop single writer reloads exclusions before scanning, with no change
     await rename(exported,moved);
     await writeFile(moved,samples.newRole);
     assert.equal(exportOrigin(await lstat(moved)),digest);
-    assert.deepEqual(await loom.snapshot(),backup);
+    // The host timestamps every backup. Verify both digests and compare every
+    // stored field after accounting for that single, independently checked time.
+    const after=parseSnapshot(await loom.snapshot());
+    const prior=parseSnapshot(backup);
+    assert.ok(prior.data.takenAt && after.data.takenAt && Date.parse(after.data.takenAt)>=Date.parse(prior.data.takenAt));
+    const data={...prior.data,takenAt:after.data.takenAt};
+    assert.deepEqual(after,{data,digest:hash(data)});
     for (const restart of [false,true]) {
       if (restart) {
         await loom.close();

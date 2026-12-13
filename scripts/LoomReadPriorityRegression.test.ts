@@ -269,3 +269,66 @@ test("C7 capture bursts prioritize only the matching object while a different so
   assert.deepEqual(JSON.parse(reads[0].input).blocks.map((b:{content:string})=>b.content),["target","extra"]);
   assert.deepEqual(JSON.parse(reads[1].input).blocks.map((b:{content:string})=>b.content),["other"]);
 });
+
+test("A complete metadata page can include object 65. A busy connector resumes the same authorized window", async ()=>{
+  const session=new Session(signal());
+  const pages:number[]=[];
+  const windows:import("../apps/desktop/src/CoreConnectorRows.js").MetadataWindows=new Map();
+  const cap:Capability={option:handle,maxPages:2,numbered:false,cursor:true,paths:{},async list(q){
+    pages.push(q.page);
+    assert.equal(q.metadataOnly,true);
+    assert.equal(q.from,ago(3));
+    assert.equal(q.until,noon);
+    if (q.page===1) return {items:Array.from({length:65},(_,i)=>row("item"+i,noon)),next:"next1"};
+    assert.equal(q.cursor,"next"+(q.page-1));
+    return {items:[row("end"+q.page,noon)],next:q.page<4?"next"+q.page:""};
+  }};
+  try {
+    const first=await metadata(cap,source,noon,session,windows,ago(3));
+    assert.equal(first.status,"limited");
+    assert.equal(first.changes[64].object,key(source.source,"item64"));
+    assert.equal(first.through,undefined);
+    assert.doesNotMatch(JSON.stringify(first),/next1|next2/);
+    const last=await metadata(cap,source,iso(now+60000),session,windows,ago(3));
+    assert.equal(last.status,"complete");
+    assert.equal(last.through,noon);
+    assert.equal(last.changes.length,2);
+    assert.equal(windows.size,0);
+    assert.deepEqual(pages,[1,2,3,4]);
+  } finally {session.close();}
+});
+
+test("Open tasks retain structured fields, current observation, stable identity and exact accountability",async ()=>{
+  const session=new Session(signal());
+  const task={id:"T20261",title:"预算",description:"陈澈，请提交预算。",assignee:"陈澈",dueTime:iso(now+dayMs)};
+  const cap:Capability={option:handle,maxPages:1,numbered:false,cursor:false,paths:{timePath:"dueTime"},
+    list:async()=>({items:[task],complete:true})};
+  async function one(known:ReadIndex=[],until=noon) {
+    const results:ReadPage[]=[];
+    for await(const page of readRows(cap,source,until,known,session)) results.push(page);
+    assert.equal(results.length,1);
+    return results[0];
+  }
+  try {
+    const [item]=(await one()).items;
+    assert.equal(item.when,noon);
+    assert.ok(item.text.includes(task.dueTime) && item.text.includes("执行人 陈澈"));
+    const known=[{id:key(source.source,source.fingerprint,item.object,item.version),object:item.object,stamp:item.stamp,version:item.version}];
+    assert.deepEqual((await one(known,iso(now+60000))).unchanged,[known[0].id]);
+    task.dueTime=iso(now+2*dayMs);
+    const [changed]=(await one(known)).items;
+    assert.notEqual(item.version,changed.version);
+    assert.equal(changed.object,item.object);
+    Object.assign(task,{updatedAt:ago(45),assignee:"周南"});
+    const [reassigned]=(await one()).items;
+    assert.equal(reassigned.taskState?.updated,ago(45));
+    assert.equal(reassigned.taskState?.assignee,"周南");
+    assert.notEqual(changed.version,reassigned.version);
+    Object.assign(task,{done:true});
+    assert.equal((await one()).items.length,0);
+    Object.assign(task,{done:false,dueTime:"not-a-time"});
+    const broken=await one();
+    assert.equal(broken.complete,false);
+    assert.ok(broken.gaps.length);
+  }finally{session.close();}
+});

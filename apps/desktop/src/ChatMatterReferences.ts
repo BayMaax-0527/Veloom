@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { extractApiProfileId, isApiProviderId } from "../../../packages/acp-gateway/src/Index.js";
-import type { MatterTurnTarget } from "../../../packages/shared/src/MatterAttachment.js";
+import { matterAttachmentHandle, matterSelectionKey, type MatterTurnTarget } from "../../../packages/shared/src/MatterAttachment.js";
 import { chatContexts } from "../../../packages/shared/src/LibraryAccess.js";
 import type { ApiProviderProfile, PromptAttachment, SessionRecord } from "../../../packages/shared/src/Types.js";
 import { formatMatterReference } from "./ChatAttachments.js";
@@ -132,9 +132,12 @@ export async function bindMatterDestination(
 export async function prepareChatMatters(
   rt: MainRuntime, attachments: readonly PromptAttachment[], destination?: MatterDestination, question = ""
 ): Promise<ChatMatterReferences | undefined> {
-  const ids = new Set(attachments.filter(a => a.kind === "loom_note").map(a => a.id));
-  if (!ids.size) return;
-  for (const id of ids) {
+  const refs = attachments.filter(a => a.kind === "loom_note").map(matterAttachmentHandle);
+  if (!refs.length) return;
+  const numbered = refs.filter(a => a.brief);
+  if (numbered.length && (numbered.length !== attachments.length ||
+      new Set(numbered.map(i=>i.brief!.signal)).size !== numbered.length)) throw new Error(changed);
+  for (const {id} of refs) {
     if (typeof id !== "string" || !id.startsWith("loom2:")) throw new Error("旧版脉络引用已停用，请重新选择资料");
   }
   let revision = destination?.scopeRevision;
@@ -153,20 +156,18 @@ export async function prepareChatMatters(
     const bases = new Map<string, string>();
     const positions = new Set<number>();
     const labels = new Map<string,string>();
-    for (const id of ids) {
+    for (const ref of refs) {
+      const {id,brief:pin} = ref;
       const matter = id.slice("loom2:".length);
-      const selected = attachments.filter(a => a.kind === "loom_note" && a.id === id);
       if (matter.startsWith("doc:")) {
-        if (selected.length !== 1) throw new Error(changed);
-        const resolved = libraryReference(state, destination, selected[0], question, attachments.length === 1);
+        if (rows.has(id)) throw new Error(changed);
+        const resolved = libraryReference(state, destination, ref, question, attachments.length === 1);
         rows.set(id, resolved.prompt);
         bases.set(id, resolved.basis);
         if (resolved.sensitive) labels.set(id,"可能含敏感信息");
         continue;
       }
-      if (matter.startsWith("track:") || selected.some(a => a.library !== undefined)) throw new Error(changed);
-      const matching = selected.filter(a => a.brief);
-      const pin = matching[0]?.brief;
+      if (matter.startsWith("track:") || ref.library !== undefined) throw new Error(changed);
       if (!pin) {
         rows.set(id,formatMatterReference(matter,documents));
         continue;
@@ -174,16 +175,17 @@ export async function prepareChatMatters(
       const item = state?.brief?.items.find(i=>i.id===pin.signal && i.matter===matter && i.revision===pin.revision);
       const doc = documents.find(d=>d.id===matter && d.revision===pin.revision && d.status==="current");
       const suggestion = doc?.proposals.find(p=>p.id===item?.proposal && p.state!=="changed");
-      if (matching.length!==1 || positions.has(pin.position) || pin.scope!==state?.options.revision ||
+      if (positions.has(pin.position) || pin.scope!==state?.options.revision ||
           pin.scope!==state.brief?.scope || !item || !suggestion || !doc) throw new Error(changed);
       positions.add(pin.position);
       // Include the selected advice without account IDs, raw evidence, delivery routes or other suggestions.
       const {title,kind,why,options,due} = suggestion;
       const text = JSON.stringify({ title:doc.title,revision:doc.revision,body:doc.body,
         advice:{ title,kind,why,options,due }, sensitive:item.risk });
-      labels.set(id,item.risk === false ? "简报审核" : "可能含敏感信息");
+      const selection = matterSelectionKey(ref);
+      labels.set(selection,item.risk === false ? "简报审核" : "可能含敏感信息");
       const warning = item.risk ? "可能含敏感信息，请核对外发范围。" : "";
-      rows.set(id,"简报原第 " + pin.position + " 项。" + warning + "\n<veloom_matter>" +
+      rows.set(selection,"简报原第 " + pin.position + " 项。" + warning + "\n<veloom_matter>" +
         text.replace(/</g,"\\u003c") + "</veloom_matter>");
     }
     await destination?.assertCurrent();

@@ -22,7 +22,7 @@ async function baseline(t:TestContext) {
 }
 
 type Flow = Awaited<ReturnType<typeof baseline>>;
-function stage(h: Flow, wanted: "S1" | "S2" | "S3") {
+function stage(h: Pick<Flow,"calls">, wanted: "S1" | "S2" | "S3") {
   return JSON.parse(h.calls.find(r=>r.stage===wanted && !JSON.parse(r.input).units)!.input);
 }
 function draft(h: Flow) {
@@ -285,4 +285,28 @@ test("D40 / D45 draft titles qualify a definitive sentence even when S1 labels i
   assert.ok(h.view().some(v=>v.text==="王明 · 项目负责人"&&v.active));
   assert.equal(stage(h,"S2").memory[0].text,correction);
   assert.match(draft(h),/先给结论、简明、分点/);
+});
+
+test("Undo of a dated handover preserves a later effective appointment",async t=>{
+  const h=memoryFlow(t);
+  const original=h.material("公司正式任命张总担任项目负责人，即日生效。");
+  h.set(workspace,original);
+  await h.read();
+  h.days(1);
+  const text="去年交给张总，我只负责重大决策，日常不提醒。";
+  h.add("correction",text);
+  assert.ok(h.docs.library().some(p=>p.body.includes(text)));
+  h.days(1);
+  h.calls.length=0;
+  h.set(workspace,original,h.material("公司正式任命李华担任项目负责人，即日生效。","新任命"));
+  await h.read();
+  const s2=stage(h,"S2");
+  assert.doesNotMatch(JSON.stringify([s2.memory,s2.notes]),/交给张总/);
+  assert.match(JSON.stringify(s2.memory),/只负责重大决策/);
+  assert.equal(h.recall()?.routine?.reminders,false);
+  h.undo(h.view().find(v=>v.text===text)!.id);
+  await h.read();
+  assert.ok(!h.docs.library().some(p=>p.body.includes(text)));
+  assert.ok(h.docs.library().some(p=>p.body.includes("李华")));
+  assert.equal(h.recall()?.routine,undefined);
 });

@@ -12,11 +12,14 @@ export interface LibrarySignal {
   refs: DocumentReference[];
   counter: DocumentReference[];
   question: string;
+  qualitative?: true;
 }
 
 type Part = LibraryDocument["paragraphs"][number];
 type Node = { doc: LibraryDocument; part: Part; topic: string; facts: EvidenceView[] };
-type Seed = { node: Node; focus: string; last: number; total: number; sources: Map<string, string> };
+type Rename = { node: Node; e: EvidenceView; from:string; to:string; at:number };
+type Seed = { rename?: Rename; node: Node; focus: string; last: number; total: number; sources: Map<string, string>; trend?: [Event, Event] };
+type Event = { node: Node; e: EvidenceView; time: number; focus: string; process: string };
 type Kind = "goal" | "cost" | "loss" | "fund" | "relief" | "restored" | "onTime" | "cancel" | "revoked";
 type Item = { node: Node; e: EvidenceView; time: number; kind: Kind };
 const civil = (timestamp: number) => new Date(timestamp + 8 * 3600_000).toISOString().slice(0, 10);
@@ -52,9 +55,9 @@ function *nodes(documents: readonly LibraryDocument[], now: number) {
     for (const part of doc.paragraphs) {
       const topic = line(part.topic || doc.topic);
       if (!topic || unsafe.test(topic) || !part.id || !part.text.trim() || !part.digest ||
-          !Number.isSafeInteger(part.revision) || part.revision < 1 || part.human || !part.refs.length) continue;
+          !Number.isSafeInteger(part.revision) || part.revision < 1 || part.human && part.pattern || !part.human && !part.refs.length) continue;
       const facts = part.refs.map(id => evidence.get(id)).filter((e): e is EvidenceView => !!e && !!usable(e, now, start));
-      if (!facts.length || part.pattern && facts.length !== part.refs.length) continue;
+      if (!part.human && !facts.length || part.pattern && facts.length !== part.refs.length) continue;
       yield { doc, part, topic, facts };
     }
   }
@@ -106,6 +109,37 @@ function join(sources: Map<string, string>, source: string) {
   return true;
 }
 
+// A formal dated rename is usable only within this one source and group.
+// Never bridge ambiguous successors, a chain of aliases or a mere name match.
+function identity(nodes: Node[]) {
+  const links = new Map<string, Rename | null>();
+  const nameKey = (node:Node, e:EvidenceView, focus:string) => key(node.doc.group,e.source,focus);
+  for (const node of nodes) {
+    if (node.part.human || node.part.pattern) continue;
+    for (const e of node.facts) {
+      if (!["change","decision"].includes(e.type) || e.effective || doubtful.test(e.title+e.quote)) continue;
+      const from=compact(e.subject), to=compact(e.value);
+      if (!from || !to || from===to || named(from,node.doc.group)!==from || named(to,node.doc.group)!==to ||
+          !/^(已|已经)?正式(?:更名|改名)为$/.test(compact(e.quote).replace(/[。!]$/,"").slice(from.length,-to.length)) ||
+          !compact(e.quote).startsWith(from) || !compact(e.quote).replace(/[。!]$/,"").endsWith(to)) continue;
+      const link={node,e,from,to,at:Date.parse(e.when)};
+      for (const name of [from,to]) {
+        const id=nameKey(node,e,name);
+        const old=links.get(id);
+        links.set(id,old===undefined || old?.e.id===e.id ? link : null);
+      }
+    }
+  }
+  return (node: Node, e:EvidenceView, focus:string, when=Date.parse(e.when)) => {
+    const link=links.get(nameKey(node,e,focus));
+    if (link && links.get(nameKey(node,e,link.from))===link && links.get(nameKey(node,e,link.to))===link &&
+        (link.from===focus ? when<link.at : when>=link.at)) {
+      return { slot:key("renamed",node.doc.group,link.e.id), rename:link };
+    }
+    return { slot:key(compact(node.doc.group),focus) };
+  };
+}
+
 function distribution(node: Node, now: number): Seed | undefined {
   const { part, doc, facts, topic } = node;
   if (!part.pattern || !part.text.includes("%）") || /仅列已读样本|未覆盖|缺页|待核实|口径不明/.test(part.text)) return;
@@ -148,6 +182,30 @@ function distribution(node: Node, now: number): Seed | undefined {
   }
   if (months.size < 2) return;
   return { node, focus, last, total: result.total, sources };
+}
+
+// Two independent descriptions can justify a question, never a rate. Keep the
+// exact operation, not just its parent project, and do not reuse individual ledger rows.
+function delay(node: Node, e: EvidenceView, focus: string): Event | undefined {
+  if (node.part.human || !["fact", "result"].includes(e.type) || recordNumber(e) || e.effective ||
+      doubtful.test(e.title + e.quote) || negative.test(e.quote) || !bad.test(compact(e.value))) return;
+  const text = compact(e.quote);
+  if (!text.startsWith(focus)) return;
+  const match = /^([\p{L}]{2,28}?)(?:多次|连续|再次|持续|又|屡次|反复|已)?(延期|延误|推迟|逾期|延迟|超时|超期|滞后|积压)[。!]?$/u.exec(text.slice(focus.length));
+  if (!match || !specific(match[1], node.doc.group) || !compact(e.value).endsWith(match[2])) return;
+  return { node, e, time: Date.parse(e.when), focus, process: match[1] };
+}
+
+function repeated(events: Event[]): Seed | undefined {
+  events.sort((a, b) => b.time - a.time || a.e.id.localeCompare(b.e.id));
+  const first = events[0];
+  const { node, focus } = first;
+  const sources = new Map<string, string>();
+  join(sources, first.e.source);
+  const second = events.find(event => civil(event.time).slice(0, 7) !== civil(first.time).slice(0, 7) &&
+    event.e.origin !== first.e.origin && compact(event.e.quote) !== compact(first.e.quote) &&
+    (event.node.doc.id !== node.doc.id || event.node.part.id !== node.part.id) && join(sources, event.e.source));
+  if (second) return { node, focus, last: first.time, total: 0, sources, trend: [first, second] };
 }
 
 const target = /扩张|扩建|扩产|扩大|扩容|增长|增产|增至|提升|提高|翻番|新增|增加|扩大到|上线|投运|投产|交付|完工|达产/;
@@ -238,11 +296,12 @@ const independent = (a: Item, b: Item) => a.e.origin !== b.e.origin && a.e.quote
 
 // Even within one object, evidence about another operation cannot settle the
 // current question. Check the qualified purpose, ignoring generic status words.
-function related(seed: Seed, support: Item[], other: Item) {
-  const omitName = (s: string) => compact(s).replace(seed.focus, "");
-  const text = omitName(other.e.quote);
+function related(seed: Seed, support: Item[], other: {kind: Kind; quote: string}) {
+  const omitName = (s: string) => compact(s).replace(seed.focus, "")
+    .replace(seed.rename?.from ?? "", "").replace(seed.rename?.to ?? "", "");
+  const text = omitName(other.quote);
   const facts = support.map(v => omitName(v.e.quote)).join(" ");
-  const context = omitName(seed.node.topic) + " " + facts;
+  const context = omitName(seed.node.topic) + " " + (seed.trend?.[0].process ?? "") + " " + facts;
   let purpose: string;
   if (other.kind === "fund" || other.kind === "revoked") {
     purpose = text.split(finance)[0].replace(/(?:专项|额外|追加|补充|新增|增拨|增补|拨付|已|正式|批准|了|的|本期)/g, "");
@@ -264,10 +323,26 @@ function related(seed: Seed, support: Item[], other: Item) {
   return subject.length >= 2 && context.includes(subject);
 }
 
-function nominate(seed: Seed, items: Item[]): LibrarySignal | undefined {
+// An unverified personal update suspends the former conclusion. It cannot
+// establish a new fact, be cited as an original or send free-form prose to S2.
+function pendingCorrection(other: Node, seed: Seed, support: Item[], latest: number, now: number) {
+  const { doc, part } = other;
+  const when = Date.parse(doc.createdAt);
+  const text = compact(part.text);
+  if (!(when >= latest && when <= now) || doc.group !== seed.node.doc.group || !text.startsWith(seed.focus) ||
+      !doc.evidence.some(e => seed.sources.get(e.source.split(":")[0]) === e.source) ||
+      doc.evidence.some(e => !join(new Map(seed.sources), e.source)) ||
+      doubtful.test(text) || negative.test(text) || unsafe.test(text) || fictional.test(text) ||
+      /[“”"'「」]|转述|转发|据称|明年|下月|下周|明天|将于/.test(text)) return false;
+  const kind = cancelled.test(text) ? "cancel" : restored.test(text) ? timing.test(text) ? "onTime" : "restored" :
+    finance.test(text) && approved.test(text) ? "fund" : undefined;
+  return !!kind && related(seed, support, { kind, quote: text });
+}
+
+function nominate(seed: Seed, items: Item[], pending: Node[], now: number): LibrarySignal | undefined {
   const { node, focus, last } = seed;
   const { doc, part, topic } = node;
-  const originals = new Set(node.facts.map(e => e.origin));
+  const originals = new Set([node, ...(seed.trend?.map(t => t.node) ?? [])].flatMap(n => n.facts.map(e => e.origin)));
   const eligible = items.filter(v => !originals.has(v.e.origin) && join(new Map(seed.sources), v.e.source)).sort(order);
   const goal = eligible.find(v => v.kind === "goal");
   if (!goal) return;
@@ -276,13 +351,18 @@ function nominate(seed: Seed, items: Item[]): LibrarySignal | undefined {
   const support = [goal];
   for (const role of ["cost", "loss"]) {
     const item = eligible.find(v => v.kind === role && support.every(a => independent(a, v)) && join(sources, v.e.source));
-    if (item) support.push(item);
+    if (!item) continue;
+    if (role === "cost" && eligible.some(v => v.kind==="relief" && v.time>item.time &&
+        independent(v,item) && join(new Map(sources),v.e.source) && cancelled.test(v.e.quote) &&
+        finance.test(v.e.quote) && strain.test(v.e.quote) && related(seed,[item],{kind:v.kind,quote:v.e.quote}))) continue;
+    support.push(item);
   }
   if (support.length < 2) return;
   const others = eligible.filter(v => !["goal", "loss", "cost"].includes(v.kind) &&
-    support.every(a => independent(a, v)) && join(new Map(sources), v.e.source) && related(seed, support, v));
+    support.every(a => independent(a, v)) && join(new Map(sources), v.e.source) && related(seed, support, { kind: v.kind, quote: v.e.quote }));
   if (others.some(v => v.kind === "cancel" && v.time > goal.time)) return;
   const latest = Math.max(last, ...support.map(v => v.time));
+  if (pending.some(p => pendingCorrection(p, seed, support, latest, now))) return;
   const costs = support.find(v => v.kind === "cost");
   const lost = support.find(v => v.kind === "loss");
   const counter: Item[] = [];
@@ -298,9 +378,21 @@ function nominate(seed: Seed, items: Item[]): LibrarySignal | undefined {
       if (counter.every(other => independent(other, v)) && join(sources, v.e.source)) counter.push(v);
     }
   }
+  const refs = [view(doc, part), ...support.map(point)];
+  if (seed.trend) {
+    const [first, second] = seed.trend;
+    refs[0] = view(doc, part, [first.e.id]);
+    refs.splice(2, 0, view(second.node.doc, second.node.part, [second.e.id]));
+  }
+  if (seed.rename) {
+    const { node:alias, e } = seed.rename;
+    if (originals.has(e.origin) || [...support,...counter].some(item=>item.e.origin===e.origin)) return;
+    refs.push(view(alias.doc,alias.part,[e.id]));
+  }
   return { id: key("library-signal", doc.id, part.id, focus), domain: "work", group: doc.group, topic, focus,
-    refs: [view(doc, part), ...support.map(point)], counter: counter.map(point),
-    question: "现有目标、资源情况与近半年的实际进度是否匹配？" +
+    refs, counter: counter.map(point), ...(seed.trend ? { qualitative: true as const } : {}),
+    question: (seed.rename ? "依据正式更名记录核对同一对象。" : "") + (seed.trend ? "仅有不同月份的定性线索，无统计分母。不能计算或推断比例、频次和变化幅度。" : "") +
+      "现有目标、资源情况与近半年的实际进度是否匹配？" +
       (counter.length ? "后续变化是否已消除或缓解约束？" : "还缺哪些直接证据？") };
 }
 
@@ -310,28 +402,52 @@ export function librarySignals(documents: readonly LibraryDocument[], now: numbe
   if (!Number.isFinite(now)) return [];
   const seeds: Seed[] = [];
   const index = new Map<string, Item[]>();
-  for (const node of nodes(documents, now)) {
+  const pending: Node[] = [];
+  const delays = new Map<string, Event[]>();
+  const all = [...nodes(documents, now)];
+  const identify = identity(all);
+  for (const node of all) {
     if (node.part.pattern) {
       const seed = distribution(node, now);
       if (seed) seeds.push(seed);
       continue;
     }
+    if (node.part.human && (!node.facts.length || !node.facts.some(e => compact(e.quote) === compact(node.part.text)))) {
+      pending.push(node);
+      continue;
+    }
     for (const e of node.facts) {
+      if (node.part.human && compact(e.quote) !== compact(node.part.text)) continue;
       const focus = objectOf(node, e);
-      const kind = focus && classify(node, e, now, focus);
-      if (!kind || !focus) continue;
-      const slot = key(compact(node.doc.group), focus);
+      if (!focus) continue;
+      const event = delay(node, e, focus);
+      if (event) {
+        const id = key(identify(node,e,focus).slot, event.process);
+        const group = delays.get(id) ?? [];
+        group.push(event);
+        delays.set(id, group);
+        continue;
+      }
+      const kind = classify(node, e, now, focus);
+      if (!kind || node.part.human && ["goal", "cost", "loss", "revoked"].includes(kind)) continue;
+      const {slot} = identify(node,e,focus);
       const list = index.get(slot) ?? [];
       list.push({ node, e, time: Date.parse(e.when), kind });
       index.set(slot, list);
     }
   }
+  for (const group of delays.values()) {
+    const seed = repeated(group);
+    if (seed && !seeds.some(s => s.total && s.focus === seed.focus && s.node.doc.group === seed.node.doc.group))
+      seeds.push(seed);
+  }
   const results = new Map<string, LibrarySignal>();
   for (const seed of seeds.sort((a, b) => b.last - a.last || b.total - a.total ||
       a.node.doc.id.localeCompare(b.node.doc.id) || a.node.part.id.localeCompare(b.node.part.id))) {
-    const slot = key(compact(seed.node.doc.group), seed.focus);
+    const {slot,rename} = identify(seed.node,seed.trend?.[0].e ?? seed.node.facts[0],seed.focus,seed.last);
+    seed.rename = rename;
     if (results.has(slot) || !index.has(slot)) continue;
-    const signal = nominate(seed, index.get(slot)!);
+    const signal = nominate(seed, index.get(slot)!, pending, now);
     if (signal) results.set(slot, signal);
   }
   return [...results.values()];

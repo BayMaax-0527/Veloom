@@ -31,6 +31,13 @@ export function matterAttachmentHandle(item: PromptAttachment): PromptAttachment
   return { kind: "loom_note", id: item.id, name: "脉络事项" };
 }
 
+/** A single context can support multiple independently selected numbered duties. */
+export function matterSelectionKey(item: Pick<PromptAttachment,"id"|"brief">) {
+  return item.brief ? briefSignalKey(item.id,item.brief.signal) : item.id;
+}
+
+export const briefSignalKey = (id:string, signal:string) => JSON.stringify([id,signal]);
+
 export const hasBrief = (items: readonly PromptAttachment[]) =>
   items.some(item => item.kind === "loom_note" && item.brief !== undefined);
 
@@ -39,6 +46,8 @@ export function briefTurnIssue(items: readonly PromptAttachment[], providerId: s
   if (!hasBrief(items)) return;
   if (!providerId.startsWith("api:")) return "当前对话引擎无法单独关闭工具。请在对话中选择 API 模型后再发送简报。";
   if (items.some(item => item.kind !== "loom_note" || !item.brief) ||
-      new Set(items.map(item => item.id)).size !== items.length)
+      new Set(items.map(item => item.brief?.signal)).size !== items.length ||
+      new Set(items.map(item => item.brief?.position)).size !== items.length ||
+      new Set(items.map(item => item.brief?.scope)).size !== 1)
     return "简报对话只处理本次选中的事项，请移除其他附件后再发送。";
 }

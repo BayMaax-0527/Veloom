@@ -24,6 +24,7 @@ export interface ConnectorReadOption {
 }
 export interface ConnectorChangeSet {
   status: "complete" | "limited";
+  through?: string;
   changes: { object: string; version: string; when: string }[];
   reason?: string;
 }

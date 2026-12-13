@@ -52,6 +52,7 @@ type Entry = Omit<DeliveryReceipt, "detail" | "impact" | "amendment"> & Amendmen
   route: string;
   seal: string;
   grant: number;
+  onlyIfPending?:true;
   signedVersion?: string;
   basis?: DeliveryBasis;
 };
@@ -75,6 +76,10 @@ function detail(e: Entry) {
 function publicEntry(e: Entry, journal?:Journal): DeliveryReceipt {
   const { ticket, item, kind, status, notBefore, expiresAt, updatedAt, proof } = e;
   const receipt:DeliveryReceipt={ticket,item,kind,status,notBefore,expiresAt,updatedAt,detail:detail(e),...(proof ? {proof}:{})};
+  if (e.onlyIfPending && e.pendingSubject) {
+    receipt.pendingSubject=e.pendingSubject;
+    if (e.status==="changed") receipt.detail="未能确认仍未交，或审阅依据已变化。未发送。";
+  }
   // Called with the journal only after checkWindow has proved this active
   // signature against the head. Bind the label without exposing a new target.
   if (journal && e.status==="authorized" && e.kind==="draft") {
@@ -146,7 +151,7 @@ export class DeliveryJournal {
       else {
         const m=e.grant===this.db.auth.revision && this.now>=date(e.updatedAt) &&
           checkedDelivery(this.journal,e.item,e.seal);
-        if (m && m.action===e.action && m.output===e.output && m.destination===e.destination &&
+        if (m && (!e.onlyIfPending || !!e.pendingSubject && m.pendingSubject===e.pendingSubject) && m.action===e.action && m.output===e.output && m.destination===e.destination &&
             m.origin===e.origin && m.source===e.source && m.kind===e.kind && !guardedDelivery(this.db,m)) return m;
         this.set(e, "changed");
       }
@@ -184,6 +189,7 @@ export class DeliveryJournal {
     const window = timeWindow.parse(input.window);
     checkWindow(window, this.now);
     const m = deliveryMaterial(this.journal, input.item);
+    check(!window.onlyIfPending || m.kind==="draft" && !!m.pendingSubject,"没有对应收件人的待交依据");
     check(m.seal === input.seal && validDigest(input.route), "签发时预览或目标已失效");
     this.available(m);
     for (const pending of this.pending()) this.checkWindow(pending);
@@ -194,6 +200,7 @@ export class DeliveryJournal {
     const { item, kind, grant, action, source, origin, destination, seal, output } = m;
     const e: Entry = { ticket: randomUUID(), item, kind, status: "authorized", ...window,
       updatedAt: iso(this.now), grant, action, source, origin, destination, seal, output, route: input.route,
+      ...(window.onlyIfPending?{pendingSubject:m.pendingSubject}:{}),
       signedVersion:signedVersion(this.db,m),
       ...(kind==="draft" && {signedText:textDigest(m.body)}) };
     return this.set(e, "authorized");
@@ -236,7 +243,7 @@ export class DeliveryJournal {
         }
         const rows = this.db.items<Entry>("SELECT value AS data FROM meta WHERE id GLOB 'delivery:*' " +
           "ORDER BY json_extract(value,'$.updatedAt') DESC, rowid DESC LIMIT 1024");
-        const impact = command.op === "list" ? deliveryImpacts(this.journal) : undefined;
+        const impact = command.op === "list" ? deliveryImpacts(this.journal,rows) : undefined;
         return { list: rows.map(e => {
           const receipt = publicEntry(e,this.journal);
           const changes = impact?.(e);

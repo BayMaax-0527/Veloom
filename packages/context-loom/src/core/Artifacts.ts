@@ -3,9 +3,10 @@ import { check, key, unique } from "./Contracts.js";
 import type { Observation } from "./Evidence.js";
 import { replyRequest, requested } from "./Obligations.js";
 import { isSelfCommitment } from "./SelfCommitments.js";
+import { revisedDeadline } from "./RevisedDeadlines.js";
 import type { Analysis, Candidate, Context } from "./Reasoning.js";
 import { writingForm } from "./Writing.js";
-import { gapProgress, type Progress } from "./ArtifactStatus.js";
+import { gapProgress, returnedMaterial, type Progress } from "./ArtifactStatus.js";
 
 // A focus is a quoted audience or deliverable. It is deliberately independent
 // of target, which is reserved for a host-verified file or original mail.
@@ -93,23 +94,31 @@ function messageState(ctx:Context,analysis:Analysis,ask:Observation) {
   const text=requested(ask);
   const progress:Array<Progress & {fact:number}>=[];
   const slots:Artifact[]=[];
-  if (!organizing.test(text) || unsafe.test(text) || stale(analysis,ask)) return {slots,progress};
+  if (!organizing.test(text) || unsafe.test(text)) return {slots,progress};
+  if (stale(analysis,ask)) {
+    // An amended due date does not revoke the assignment to collect material.
+    const change=revisedDeadline(ctx,analysis,ask);
+    if (!change?.due || stale({...analysis,links:analysis.links.filter(l=>l.relation!=="revision" ||
+        !change.refs.some(n=>ctx.matter.facts[n-1].view.id===l.right))},ask)) return {slots,progress};
+  }
   const facts=ctx.matter.facts;
   const messages=new Map<string,Artifact>();
-  const others=facts.filter(f=>sameScope(f,ask) && !stale(analysis,f) && f.original.category!=="sent");
+  const relevant=(f:Observation)=>sameScope(f,ask) && (!analysis.separate || f.original.id===ask.original.id);
+  const others=facts.filter(f=>relevant(f) && !stale(analysis,f) && f.original.category!=="sent");
   for (const [i,f] of facts.entries()) {
-    if (!sameScope(f,ask) || f.original.category==="sent" ||
-        !["fact","open","change","correction"].includes(f.claim.kind)) continue;
+    if (!relevant(f) || f.original.category==="sent" || !(Date.parse(f.original.when)<=Date.parse(ctx.at))) continue;
     const focus=f.claim.subject.trim();
     if (!unit.test(focus) || f.original.text.slice(f.claim.start,f.claim.end)!==f.claim.quote ||
         /^(?:本|各|有关|相关|多个|某|所有|其他|其他各|部分|全体|若干|多个业务|\d+个)部门$/.test(focus)) continue;
+    const reopen=returnedMaterial(ctx,f,focus)==="reopen";
+    if (!reopen && !["fact","open","change","correction"].includes(f.claim.kind)) continue;
     const statement=messageProof(f);
     if (unsafe.test(statement) || resolved.test(statement)) continue;
-    const purpose=missing.test(statement) ? "催交" : clarify.test(statement) ? "澄清" : undefined;
+    const purpose=reopen || missing.test(statement) ? "催交" : clarify.test(statement) ? "澄清" : undefined;
     if (!purpose) continue;
     const id=key(focus,purpose);
     const prior=messages.get(id);
-    if (!prior || facts[prior.fact-1].original.when<f.original.when) messages.set(id,{focus,purpose,fact:i+1});
+    if (!prior || Date.parse(facts[prior.fact-1].original.when)<Date.parse(f.original.when)) messages.set(id,{focus,purpose,fact:i+1});
   }
   for (const artifact of messages.values()) {
     const {fact,focus,purpose}=artifact;

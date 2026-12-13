@@ -153,3 +153,31 @@ test("A tentative correction pauses only the matching draft without asserting co
   assert.doesNotMatch(plan,/市场部已(提交|补交)/);
   assert.deepEqual(h.library(),before);
 });
+
+test("A new report can reassert an edited correction, while retry and undo stay pinned",async t=>{
+  const h=await scenario(t);
+  const first=h.correct();
+  changeMemory(h.journal,first);
+  await h.recalc();
+  h.advance(60000);
+  h.edit(h.library().body.replace(correction,"市场部还没有提交。"));
+  await h.recalc();
+  const old=h.library().revision;
+  changeMemory(h.journal,first);
+  assert.equal(h.library().revision,old);
+  h.advance(60000);
+  const proposal=h.current().proposals.find(p=>p.artifact?.focus==="市场部")!;
+  const again=h.correct(correction,proposal.id);
+  assert.ok(changeMemory(h.journal,again));
+  changeMemory(h.journal,again);
+  assert.equal(h.library().revision,old+1);
+  await h.recalc();
+  const d=h.current();
+  const active=ownCorrection({...d,memory:memoryView(h.journal,d)},correction,undefined,proposal.id);
+  assert.ok(active?.active);
+  assert.deepEqual(d.proposals.flatMap(p=>p.artifact?[p.artifact.focus]:[]).sort(),["销售部","财务部"].sort());
+  changeMemory(h.journal,{...task(d.id,d.revision),kind:"undo",entry:active.id});
+  await h.recalc();
+  assert.match(h.library().body,/市场部还没有提交/);
+  assert.ok(h.current().proposals.some(p=>p.artifact?.focus==="市场部"));
+});

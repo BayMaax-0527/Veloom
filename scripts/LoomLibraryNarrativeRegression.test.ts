@@ -221,3 +221,14 @@ test("A targeted reread preserves the other half of a joint paragraph and a new 
     if (refresh) assert.equal(updated.text,prior.text);
   }
 });
+
+test("A team that completed checks is not thereby the project lead",()=>{
+  const c=proof("progress","4项",original("渠道组 2026年四季度 北辰试点。渠道组已完成4项例行检查。"),"渠道组");
+  c.label={...c.label,topic:"北辰试点",group:"渠道组"};
+  const sentence="北辰试点由渠道组负责推进，该组已完成4项例行检查。";
+  assert.throws(()=>verified(sentence,[c]),/推断项目负责人/);
+  assert.throws(()=>verified("渠道组牵头北辰试点，4项例行检查已完成。",[c]),/推断项目负责人/);
+  assert.ok(verified("北辰试点中，渠道组完成的例行检查共4项。",[c]));
+  c.evidence.quote="渠道组牵头北辰试点，已完成4项例行检查。";
+  assert.ok(verified(sentence,[c]));
+});

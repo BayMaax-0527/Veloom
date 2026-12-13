@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readProject } from "../apps/desktop/src/CoreSources.js";
-import { hash,iso,type Original } from "../packages/context-loom/src/core/Contracts.js";
+import { hash,iso,key,type Original,type StoredRevision } from "../packages/context-loom/src/core/Contracts.js";
+import { followupReceipt } from "../packages/context-loom/src/core/DeliveryAmendment.js";
+import { currentImpacts } from "../packages/ui/src/components/CoreDeliveryImpact.js";
 import { DeliveryJournal } from "../packages/context-loom/src/core/Delivery.js";
 import { makeSnapshot } from "../packages/context-loom/src/core/Snapshot.js";
 import type { CoreDocument } from "../packages/shared/src/LoomCoreTypes.js";
@@ -237,4 +239,98 @@ test("receipt impact: reads are scoped, inert, reversible and free of original t
   await none();
   h.configure([workspace,inbox,sent]);
   await none();
+});
+
+test("the signed result can keep the old rate calculation after a human fixed only the base",async t=>{
+  for (const [text,changed] of [
+    ["营业额980万元，分成120万元。详见附件。",true],
+    ["营业额980万元，分成98万元。",false],
+    ["营业额980万元，差旅费120万元。",false],
+    ["营业额980万元，分成不是120万元。",false],
+  ] as const) await t.test(text,async t=>{
+    const {desktop,read,head,events,receipt}=await submit(t,text);
+    await read("复核.md",metric(samples.correction));
+    const [row]=await desktop.deliveryList();
+    if (changed) {
+      const doc=head();
+      const item=row.impact?.items[0];
+      assert.equal(item?.derivedOnly,true);
+      assert.equal(item.rate,doc.evidence.find(f=>f.value==="10%")?.id);
+      assert.equal(row.impact?.attachment,"unverified");
+      const markup=render(doc,row);
+      assert.match(markup,/终稿中的计算结果需更正/);
+      assert.match(markup,/分成从 120万元 变为 98万元/);
+      assert.match(markup,/缺少签发时的附件版本/);
+      assert.doesNotMatch(markup,/终稿所用原值已更正/);
+      assert.doesNotMatch(JSON.stringify(row),/万元|10%|附件|营业额|分成/);
+    } else assert.deepEqual(row,receipt);
+    assert.equal(events.payloads.length,1);
+  });
+});
+
+test("a second judgment must have the exact adopted evidence, period and current dependency",async t=>{
+  const {h,receipt,read,head,desktop,old,events}=await submit(t,"营业额1200万元。");
+  await read("更正.md",metric(samples.correction));
+  const d=head(),db=h.db;
+  const v=db.get<StoredRevision>("SELECT data FROM revisions WHERE matter=? AND revision=?",d.id,d.revision)!;
+  // A new, separate reading of the same cited records contains the correction.
+  // The original signed judgment itself has no correction edge.
+  const other={...d,id:key("second target"),topic:"项目分成",revision:1};
+  const after=other.evidence.find(f=>f.value==="980万元")!;
+  db.tx(()=>{
+    db.run("UPDATE matters SET data=? WHERE id=?",JSON.stringify({...d,links:[]}),d.id);
+    db.run("INSERT INTO matters VALUES(?,1,'current',?,?)",other.id,hash(other),JSON.stringify(other));
+    db.run("INSERT INTO revisions VALUES(?,1,?)",other.id,JSON.stringify({...v,id:other.id,revision:1}));
+    db.run("INSERT INTO dependencies SELECT ?,origin FROM dependencies WHERE matter=?",other.id,d.id);
+  });
+  const [row]=await desktop.deliveryList();
+  assert.deepEqual(row.impact?.items,[{before:old.id,after:after.id,relation:"correction",
+    context:{id:other.id,revision:1}}]);
+  assert.match(render(head(),row),/关联判断有变化/);
+  assert.doesNotMatch(JSON.stringify(row),/营业额|分成|万元/);
+  for (const wrong of [{period:"2025年三季度"},{group:"另一组"},{domain:"personal"},{pendingStage:"S3"},
+    {evidence:other.evidence.filter(f=>f.id!==old.id)}]) {
+    db.run("UPDATE matters SET data=? WHERE id=?",JSON.stringify({...other,...wrong}),other.id);
+    assert.deepEqual(await desktop.deliveryList(),[receipt]);
+  }
+  db.run("UPDATE matters SET data=? WHERE id=?",JSON.stringify(other),other.id);
+  db.run("DELETE FROM dependencies WHERE matter=? AND origin=?",other.id,old.origin);
+  assert.deepEqual(await desktop.deliveryList(),[receipt]);
+  assert.equal(events.payloads.length,1);
+});
+
+test("only a fresh signed correction of the actual target can settle a receipt, never a new edit or a retry",async t=>{
+  const {h,receipt,read,head,desktop,events}=await submit(t,"营业额1200万元。分成120万元。");
+  await read("复核.md",metric(samples.correction));
+  const [row]=await desktop.deliveryList();
+  const change=row.impact!.items[0];
+  assert.ok(change.rate && !change.derivedOnly);
+  type Record=Parameters<typeof followupReceipt>[0];
+  const first=h.db.meta<Record>("delivery:"+receipt.ticket);
+  const amended=structuredClone(first);
+  amended.ticket=crypto.randomUUID();
+  amended.status="verified";
+  amended.action=hash("separately authorized request");
+  amended.output=hash("new result");
+  amended.basis!.index.at!++;
+  const use=amended.basis!.index.uses.find(u=>u.ref===change.before)!;
+  use.ref=change.after;
+  use.value=key("980万元");
+  const follow=(later:Record,proof=true)=>followupReceipt(first,[later,later],change.after,change.rate,true,()=>proof);
+  assert.equal(follow(amended,false),undefined);
+  for (const bad of [{action:first.action},{destination:hash("other")},{origin:key("other")},{submitted:false},
+    {output:first.output},{source:"foreign"},{ticket:first.ticket},{status:"rejected" as const}]) {
+    assert.equal(follow({...amended,...bad}),undefined);
+  }
+  const partial=structuredClone(amended);
+  delete partial.basis!.index.uses.find(u=>u.ref===change.after)!.rate;
+  assert.equal(follow(partial),undefined);
+  assert.equal(follow({...amended,status:"unknown"})?.status,"pending");
+  const remedy=follow(amended)!;
+  assert.deepEqual(remedy,{ticket:amended.ticket,status:"verified"});
+  const settled={...row,impact:{revision:row.impact!.revision,items:[{...change,remedy}]}};
+  assert.deepEqual(currentImpacts(head(),settled),[]);
+  assert.match(render(head(),settled),/更正结果已核验/);
+  assert.doesNotMatch(render(head(),settled),/如需更正/);
+  assert.equal(events.payloads.length,1);
 });

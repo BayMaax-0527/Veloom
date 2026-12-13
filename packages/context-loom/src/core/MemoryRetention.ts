@@ -1,3 +1,4 @@
+import { methodSlot, publishedMethod } from "./MemoryMethods.js";
 import type { CoreDocument, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
 import { authorityMap, check, date, iso, key, type Grant, type StoredOriginal } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
@@ -67,11 +68,15 @@ function outcome(db: CoreDatabase, doc: CoreDocument, grant: Grant, e: EvidenceV
 function candidates(db: CoreDatabase, doc: CoreDocument, grant: Grant) {
   const hits: Candidate[] = [];
   for (const evidence of doc.evidence) {
-    if (!["idea", "appointment", "result"].includes(evidence.type)) continue;
+    if (!["idea", "appointment", "result", "fact"].includes(evidence.type)) continue;
+    const learned = ["fact", "result"].includes(evidence.type) && publishedMethod(db, evidence.id);
+    if (evidence.type === "fact" && !learned) continue;
     const old = verified(db, evidence, doc.domain, grant);
     if (!old) continue;
     const object = key(old.source, old.object);
-    if (evidence.type === "idea") {
+    if (learned) {
+      hits.push({ kind:"case", text:learned, evidence, slot:methodSlot(doc.id) });
+    } else if (evidence.type === "idea") {
       const text = onlyLine(evidence.quote);
       if (!text || text.length > limits.excerpt || !promising.test(text) || stopped.test(text) ||
           /、[^。]{1,20}、|通讯录|参会人员|签到|群成员|花名册/.test(text)) continue;

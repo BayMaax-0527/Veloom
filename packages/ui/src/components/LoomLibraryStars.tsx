@@ -39,7 +39,8 @@ function documentAnalyses(catalog:LoomCatalog,node:StarNode,focused?:string|null
   return [...related].flatMap(c => {
     if (catalog.privateContext(c) || !c.documentRefs?.every(r => !!catalog.lookup(r,c.domain))) return [];
     const warning=pendingJudgment(c);
-    const label=warning || (!catalog.relatedTasks.has(c.id) && !catalog.relatedMatters.has(c.id) && analysisLabel(c));
+    const label=warning || (!catalog.relatedTasks.has(c.id) &&
+      (c.verifiedActions?.length ? "执行记录" : !catalog.relatedMatters.has(c.id) && analysisLabel(c)));
     return label ? [{id:c.id, label, warning}] : [];
   });
 }

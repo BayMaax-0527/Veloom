@@ -1,8 +1,9 @@
-import type { CoreDocument, DocumentReference, LibraryDocument, TrackedMatter } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, DocumentReference, EvidenceView, LibraryDocument, TrackedMatter } from "../../../shared/src/LoomCoreTypes.js";
 import { date, key, unique } from "./Contracts.js";
 import type { Journal } from "./Journal.js";
 import { projectLibraryReviews } from "./LibraryReview.js";
 import { sensitiveDocuments } from "../../../shared/src/LibraryAccess.js";
+import { uncertain } from "./FactStatus.js";
 import { normal } from "./LibraryClaims.js";
 import { asReference, projectDocument, readableHeads, type Manifest, type Paragraph } from "./LibraryStorage.js";
 
@@ -76,6 +77,49 @@ function reading(d:CoreDocument,byId:Map<string,LibraryDocument>,paused:Readonly
   return {context:d,refs};
 }
 
+// A delivery receipt says nothing about whether the work itself is done.
+// Recognize a dated, explicit transition of this specific subject only.
+function transition(topic:string,e:EvidenceView):TrackedMatter["status"] | undefined {
+  if (e.type==="open") return "waiting";
+  if (e.type==="request") return "active";
+  if (!["result","decision","change","correction","fact"].includes(e.type) || !topic.trim() ||
+      /^(?:chat|capture|sent|calendar):/.test(e.source) || e.effective && !/^(即日|立即|即时)(生效)?$/.test(e.effective) ||
+      uncertain.test(e.quote) || /拟|将于|预计|计划|希望|明年|明天|下月|下周|并未|不再|没有|是否|未经|示例|演练|据说|[?？“”「」]/.test(e.quote)) return;
+  const subject=normal(topic).replace(/\s+/g,"");
+  const matched=normal(e.quote).replace(/\s+/g,"").split(/[。!;,:]/).filter(c=>c.includes(subject));
+  if (matched.length!==1) return;
+  const clause=matched[0];
+  const rest=clause.slice(clause.indexOf(subject)+subject.length).replace(/^(?:项目|工作|事项|计划|任务)?(?:现已|已经|已|正式|决定|全部|全面|现予|确认)*/,"");
+  if (/^(?:恢复推进|重新启动|重启|恢复执行|重新开启|重新办理|重新提交|退回重办|退回重交|被退回须重交)$/.test(rest)) return "active";
+  if (/^(?:暂停|暂停推进|暂停执行|暂缓|暂缓执行|搁置|中止)$/.test(rest)) return "paused";
+  if (/^(?:终止|取消|撤销|作废|停止实施|停止执行)$/.test(rest)) return "ended";
+  if (/^(?:归档|结案归档|办结归档|完成归档)$/.test(rest)) return "archived";
+  if (/^(?:办结|完成|结项|结案|全部落实|落实完毕|完成验收|验收通过)$/.test(rest)) return "done";
+  if (/^(?:已提交|提交|重交|已补交|补交|审核通过|审批通过|待审核|等待审批|待验收)$/.test(rest)) return "waiting";
+}
+
+function progress(topic:string, events:EvidenceView[], current:CoreDocument[], now:number):TrackedMatter["status"] {
+  const live = new Set(current.flatMap(d=>d.evidence.map(e=>e.id)));
+  const pending=current.some(d=>d.proposals.some(p=>p.state!=="changed"));
+  const stale = new Set(current.flatMap(d=>d.links.flatMap(l=>
+    l.relation==="revision" || l.relation==="correction" ? [l.left] : [])));
+  const rows = events.flatMap(e=>{
+    if (stale.has(e.id) || date(e.when)>now) return [];
+    const status=transition(topic,e);
+    return status ? [{id:e.id,when:date(e.when),status}] : [];
+  }).sort((a,b)=>b.when-a.when);
+  const latest=rows[0];
+  if (latest && !rows.some(r=>r.when===latest.when && r.status!==latest.status)) {
+    const terminal=["done","ended","archived","paused"].includes(latest.status);
+    const contested=current.some(d=>d.links.some(l=>l.relation==="conflict" &&
+      (l.left===latest.id || l.right===latest.id)));
+    if (terminal && !contested && (!current.length || live.has(latest.id))) return latest.status;
+    if (current.length && live.has(latest.id) && !terminal && !pending) return latest.status;
+  }
+  if (!current.length) return "dormant";
+  return pending ? "active" : current.some(d=>d.evidence.some(e=>e.type==="open" && !stale.has(e.id))) ? "waiting" : "exploring";
+}
+
 function projection(journal:Journal,contexts:CoreDocument[],documents:LibraryDocument[]) {
   const byId=new Map(documents.map(d=>[d.id,d]));
   const auth=journal.db.auth;
@@ -128,7 +172,6 @@ function projection(journal:Journal,contexts:CoreDocument[],documents:LibraryDoc
     history.sort((a,b)=>a.at-b.at || Number(a.owner)-Number(b.owner) || a.edition-b.edition || a.position-b.position);
     const timeline=history.map(row=>row.item);
     const last=history.at(-1)!;
-    const pending=current.some(d=>d.proposals.some(p=>p.state!=="changed"));
     const participants=unique(events.map(e=>e.subject).filter(s=>s && s.length<=48 && !["你","您","我"].includes(s)));
     const documentRefs=timeline.map(t=>t.ref);
     const risk=docs.find(d=>d.risk)?.risk || documentRefs.map(r=>byId.get(r.id)?.risk).find(Boolean);
@@ -139,7 +182,7 @@ function projection(journal:Journal,contexts:CoreDocument[],documents:LibraryDoc
     const track:TrackedMatter={id:"track:"+id,group:latest.group,topic:latest.topic,domain:latest.domain,
       title:[latest.group,latest.topic].filter(Boolean).join(" · "),revision:Math.max(...docs.map(d=>d.revision)),
       updatedAt:last.item.when,summary,
-      status:rechecking?"exploring":!current.length?"dormant":pending?"active":open?"waiting":"exploring",
+      status:rechecking?"exploring":progress(latest.topic,events,current,journal.now()),
       participants,contextIds:docs.map(d=>d.id),documentRefs,timeline,...(risk?{risk}:{})};
     timelines.push(track);
     for (const docId of unique(documentRefs.map(r=>r.id))) byId.get(docId)!.matterIds.push(track.id);

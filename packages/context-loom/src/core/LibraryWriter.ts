@@ -1,3 +1,4 @@
+import { markPastRoles } from "./LibraryAppointments.js";
 import { writeUnits, type WriteUnit } from "./LibraryWriteUnits.js";
 import { reserveLibrary } from "./LibraryRetention.js";
 import { libraryReadings } from "./LibraryReadings.js";
@@ -19,7 +20,7 @@ import { type Content, type CatalogHeader, type Entry, readableHeads, bindClaim,
 import { selectedForRun } from "./ReadPlan.js";
 import { type Author, completeParagraphs } from "./LibraryMeaning.js";
 import { routeToExisting } from "./LibraryRouting.js";
-import { dayMs } from "./WindowAging.js";
+import { dayMs, historicalCapture } from "./WindowAging.js";
 
 /** S1 excerpts have a source and verbatim labels, no dependency on any conclusion or action. */
 function materials(scope:string,facts:Observation[]) {
@@ -158,7 +159,7 @@ function resume(db:CoreDatabase,grant:Grant,scope:string,draft:LibraryDraft,head
 }
 
 function writeDraft(journal:Journal,b:Binding,scope:string,draft:LibraryDraft,prior:Entry[],proof:Map<string,StoredClaim>,
-    retire:Set<string>,now:number) {
+    retire:Set<string>,now:number,facts:Observation[]) {
   const {db}=journal;
   const volumes=prior.filter(h=>h.slot===draft.slot).sort((a,b)=>a.volume-b.volume).map(h=>loadVolume(db,h));
   const hidden=new Map<string,string>();
@@ -197,6 +198,10 @@ function writeDraft(journal:Journal,b:Binding,scope:string,draft:LibraryDraft,pr
     check(!source.needsSynthesis && next.text.trim() && next.text.length<=limits.volume && !next.text.includes("\n\n"),"归纳段落格式错误");
     let owner=owners.get(next.id);
     const current=owner?.parts.find(p=>p.id===next.id);
+    // A surviving hand edit can move to a new source scope on clear.
+    // Its exact claims must not create a second machine paragraph.
+    if (!current && !next.pattern && volumes.some(v=>v.parts.some(p=>p.human &&
+        p.refs.length===next.refs.length && next.refs.every(ref=>p.refs.includes(ref))))) continue;
     const fullSignature=signature(next);
     // Keep dates on the first paragraph of a period and on every explicit
     // change of terms. Repeated metadata is available on each paragraph pin.
@@ -239,6 +244,7 @@ function writeDraft(journal:Journal,b:Binding,scope:string,draft:LibraryDraft,pr
   }
   for (const vol of volumes) {
     vol.parts=simplify(vol.parts,proof);
+    markPastRoles(vol.parts,facts,iso(now));
     vol.head.priority=Math.max(vol.head.priority,draft.priority);
     save(journal,vol,now);
   }
@@ -352,7 +358,7 @@ async function writeScope(journal:Journal,grant:Grant,b:Binding,facts:Observatio
         const omitted=new Set<string>();
         for (const draft of unit.drafts) {
           const prior=resume(db,grant,scope,draft,ready,live,proof);
-          for (const ref of writeDraft(journal,b,scope,draft,prior,proof,retire,now)) omitted.add(ref);
+          for (const ref of writeDraft(journal,b,scope,draft,prior,proof,retire,now,unit.facts)) omitted.add(ref);
         }
         for (const h of ready) if (h.state==="current" && !slots.has(h.slot)) {
           const volume=loadVolume(db,h);
@@ -417,7 +423,7 @@ export async function persistLibrary(journal:Journal,grant:Grant,issues:string[]
   }
   const permitted=JSON.stringify(readableHeads(db,undefined,true,grant.generation).filter(h=>h.state==="current").map(h=>h.id));
   const ready=facts.flatMap(f=>{
-    if (failures.refs.has(f.view.id)) return [];
+    if (failures.refs.has(f.view.id) || historicalCapture(f.original,grant.asOf)) return [];
     try {
       const resolved=resolve(db,requireItem(allowed.get(assignment.get(f)!)),f,permitted);
       return resolved?[resolved]:[];

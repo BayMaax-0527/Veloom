@@ -14,6 +14,7 @@ export type WireApi = import("../../../packages/context-loom/src/core/Brief.js")
   resolveReview(item: ReviewTarget): Promise<MatterRecheck | undefined>;
   authorize(input: Authorization, expected: number): Promise<Authorization>;
   auth(): Promise<Authorization>;
+  planJournal(command:import("./CorePlanJournal.js").PlanJournal):Promise<import("./CorePlanJournal.js").PlanProgress|undefined>;
   exportOrigins(): Promise<string[]>;
   recordExportOrigin(digest: string): Promise<void>;
   view(stale?:string[]): Promise<Projection>;

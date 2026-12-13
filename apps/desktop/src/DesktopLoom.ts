@@ -282,6 +282,17 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     if (this.closing || this.rt.isQuitting || !this.background.running) return failed();
     showDesktopNotification("脉络简报",count + " 项重要变化，点击一起查看",this.rt.openBrief,failed);
   }
+  async planWork(input:import("../../../packages/shared/src/LoomPlanWork.js").PlanWorkRequest) {
+    const { desktopPlanWork } = await import("./CorePlanHost.js");
+    return desktopPlanWork(this.rt,input,{
+      state:()=>this.overview(), access:()=>this.access(),
+      journal:command=>this.client.call("planJournal",command),
+      record:async digest=>{
+        await this.client.call("recordExportOrigin",digest);
+        retainExportOrigin(this.exportOrigins,digest);
+      },
+    });
+  }
   exportDocuments(input: import("../../../packages/shared/src/LoomExport.js").ExportRequest) {
     return exportDocuments(this.rt,input,() => this.overview(),async digest => {
       await this.client.call("recordExportOrigin",digest);

@@ -1,10 +1,10 @@
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
-import { findRedactions } from "../../../shared/src/LoomRedaction.js";
+import { findRedactions, redactionSummary } from "../../../shared/src/LoomRedaction.js";
 
 // A rule about a specific subject must not warn on unrelated work. Do not expose the
 // private rule itself in the badge, and never let a heuristic mute a model warning.
 export function disclosure(material: string, rules: string, general = true) {
-  if (/机密|保密|敏感|内部专用|仅限内部|(?:禁止|不得|不宜|切勿)(?:外传|外发|转发|公开|披露)|(?:手机|电话|联系方式)[：:\s]*\+?[\d -]{6,}|实名|身份证号|银行卡号|薪酬|个人隐私/.test(material)) {
+  if (/机密|保密|敏感|内部专用|仅限内部|(?:禁止|不得|不宜|切勿)(?:外传|外发|转发|公开|披露)|(?:手机|电话|联系方式)[：:\s]*\+?[\d -]{6,}|实名|身份证号|银行卡号|薪酬|薪资|月薪|年薪|个人隐私/.test(material)) {
     return "依据中涉及保密要求或个人信息，转发前请核对受众与内容";
   }
   const applies = rules.split(/[，。；！\n]/).some(rule => {
@@ -20,7 +20,9 @@ export function disclosure(material: string, rules: string, general = true) {
 // Inspect the displayed body separately. A sender, delivery address or message ID
 // belongs to the envelope and must not mark every routine reply as sensitive.
 function bodyWarning(body: string) {
-  const kinds = new Set(findRedactions(body).map(item => item.kind));
+  const locations = findRedactions(body);
+  if (locations.some(l=>l.kind==="个人薪酬")) return redactionSummary(locations)+"，请核对外发范围";
+  const kinds = new Set(locations.map(item => item.kind));
   return kinds.size ? "正文可能含" + [...kinds].join("、") + "，外发前请核对内容和收件人" : "";
 }
 
@@ -30,10 +32,10 @@ export function markDisclosures(doc: CoreDocument, rules: string) {
   const material = [doc.title, doc.body, doc.conclusion, ...doc.links.map(link=>link.why),
     ...doc.reasons, ...doc.unknowns, ...doc.decisions, ...(doc.insights?.map(item => item.note) ?? []),
     ...doc.evidence.flatMap(e => [e.title, e.quote])].join("\n");
-  const risk = disclosure(material, rules) || bodyWarning(doc.body);
+  const risk = bodyWarning(doc.body) || disclosure(material, rules);
   for (const p of doc.proposals) {
-    if (!p.risk) p.risk = disclosure([p.title, p.why, p.body, ...p.options.flatMap(o => [o.text,o.impact])].join("\n"),
-      rules, p.kind !== "patch") || bodyWarning(p.body) || risk;
+    if (!p.risk) p.risk = bodyWarning(p.body) || disclosure([p.title, p.why, p.body, ...p.options.flatMap(o => [o.text,o.impact])].join("\n"),
+      rules, p.kind !== "patch") || risk;
   }
   doc.risk = doc.risk || risk || doc.lookback?.risk || doc.proposals.find(p => p.risk)?.risk || "";
 }

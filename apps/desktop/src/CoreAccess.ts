@@ -2,7 +2,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { lookupLimit } from "../../../packages/context-loom/src/core/Lookback.js";
 import { reviewOriginal } from "./CoreLookback.js";
 import { randomUUID } from "node:crypto";
-import { check, hash, requireItem, selectionSchema, type Authorization, type Binding, type ReadIndex, type ReadPage } from "../../../packages/context-loom/src/core/Contracts.js";
+import { check, hash, requireItem, selectionSchema, type Authorization, type Binding, type Request, type ReadIndex, type ReadPage } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { CoreOptions, CoreSelection } from "../../../packages/shared/src/LoomCoreTypes.js";
 import type { MailAccountConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
 import { computeBudgetStatus } from "./SettingsSystemIpc.js";
@@ -11,6 +11,7 @@ import { electronFetch, type MainRuntime } from "./MainRuntime.js";
 import { excludedLocation, projectBinding, readProject } from "./CoreSources.js";
 import { captureBinding, type CaptureIndex, type CaptureReads, readCaptures } from "./CoreCaptures.js";
 import { mailBinding, readMailbox } from "./CoreMail.js";
+import { visionRequest, visionText } from "./CoreCaptureVision.js";
 import { coreEngineCompletion } from "./CoreModel.js";
 import { planReaders, sameReaders, selectedReader } from "./CoreRoutes.js";
 import { chatBinding, readChat } from "./CoreChatSource.js";
@@ -123,7 +124,10 @@ export async function findAccess(rt: MainRuntime, selection: CoreSelection, revi
     if (discovery.bindings.length !== requested.connectors.length) absent("插件账号、版本或授权");
   }
   if (requested.personalProjectIds) selected.personalProjectIds = personalProjectIds.filter(id => selected.projectIds.includes(id));
-  if (requested.captures) selected.captures = admit([captureBinding("work"), captureBinding("personal")]);
+  check(!requested.captureAttachments || requested.captures,"附件识别须在速记授权范围内");
+  if (requested.captures) selected.captures = admit([
+    captureBinding("work",requested.captureAttachments),captureBinding("personal",requested.captureAttachments),
+  ]);
   bindings.sort((a, b) => a.source.localeCompare(b.source));
   if (requested.paused) {
     const ids = pairedTargets(bindings, requested.paused.filter(s => bindings.some(b => b.source === s))).sort();
@@ -227,7 +231,18 @@ export class ReadSession {
   private async stream(b: Binding, until: string, signal: AbortSignal, known: ReadIndex, priority?: string[]) {
     const { rt, access } = this;
     check(Date.parse(until) <= Date.now(), "超出授权时点");
-    if (b.category === "capture") return readCaptures(b, rt.dataDir, until, signal, known, this.captureIndex, this.days);
+    if (b.category === "capture") {
+      const mode = access.auth.selection.captureAttachments;
+      const engine = access.auth.models?.readers[b.source];
+      return readCaptures(b,rt.dataDir,until,signal,known,this.captureIndex,this.days,{
+        mode,engine,exportOrigins:access.exportOrigins,
+        visual:mode === "vision" && !b.localOnly ? async (jpeg,part) => {
+          const response = await this.complete(visionRequest(b.source),part,jpeg);
+          await this.revalidate(part);
+          return visionText(response);
+        } : undefined,
+      });
+    }
     if (b.category === "workspace") {
       const project = requireItem(access.options.projects.find(p => p.id === b.account));
       return readProject(b, project, until, signal, known, access.excludedRoot,
@@ -332,6 +347,11 @@ export class ReadSession {
       check(source && (!this.focus || this.focus.includes(source)) && !auth.selection.paused?.includes(source) &&
         auth.bindings.some(b => b.source === source && !b.localOnly), "来源不允许交给初筛模型");
     } else check(!source, "不允许按来源改派关联或判断模型");
+    return this.complete(query.request,signal);
+  }
+  private async complete(request: Request, signal: AbortSignal, jpeg?: string) {
+    const { stage,source } = request;
+    const { rt,access,token } = this;
     const route = stage === "S1" ? selectedReader(access.routes,source) : coreRoute(access.routes.primary,stage);
     const { model, provider } = route;
     const automatic = this.trigger !== "manual" && this.trigger !== "retry";
@@ -347,7 +367,7 @@ export class ReadSession {
       return electronFetch(url, init);
     };
     try {
-      return await coreEngineCompletion(route, query.request, signal, send, (result, charge) => {
+      return await coreEngineCompletion(route, request, signal, send, (result, charge) => {
         received = true;
         rt.db.recordUsageEvent({
           ...identity, durationMs: Date.now() - start,
@@ -355,7 +375,7 @@ export class ReadSession {
           totalTokens: result.tokens, tokensReported: result.tokens != null,
           costAmount: charge?.amount ?? null, costCurrency: charge?.currency ?? null,
         });
-      }, () => this.revalidate(signal));
+      }, () => this.revalidate(signal),jpeg);
     } catch (error) {
       // A lost response may still incur a charge. Keep the existing cancellation semantics for
       // manual work, and never mistake an interrupted background call for a free retry.

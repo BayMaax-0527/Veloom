@@ -495,10 +495,30 @@ test("T7 actual desktop storage worker, isolated bundles and services", { timeou
     try {
       assert.equal((await reopened.call("view")).documents[0].title, "我的标题");
       assert.equal((await reopened.call("backup")).data.entries[0].history.length, 2);
-      assert.match(await reopened.call("restore", snapshot), /未覆盖/);
+      const before=pulls.length;
+      assert.match(await reopened.call("restore", snapshot), /已恢复备份中的记忆/);
+      const merged=await reopened.call("view");
+      assert.equal(merged.library?.filter(d=>d.archivedAt).length,1);
+      assert.equal(merged.documents.filter(d=>d.status==="history").length,1);
+      assert.equal(pulls.length,before);
       assert.equal((await reopened.call("view")).documents[0].title, "我的标题");
       assert.equal(faults.length, 1);
     } finally { await reopened.close(); }
+    const cold=new CoreWorkerClient(isolatedRoot(t),async()=>assert.fail("备份恢复不得调用来源或模型"),
+      ()=>{},message=>faults.push(message),bundle);
+    try {
+      assert.match(await cold.call("restore",snapshot),/已恢复/);
+      assert.deepEqual((await cold.call("auth")).bindings,[]);
+      const view=await cold.call("view");
+      assert.equal(view.documents.length,1);
+      assert.equal(view.documents[0].status,"history");
+      assert.equal(view.library?.[0].status,"history");
+      assert.equal(view.library?.[0].archivedAt,snapshot.data.takenAt);
+      assert.equal(view.actions.length,0);
+      assert.equal(view.documents[0].proposals.length,0);
+      assert.equal((await cold.call("history",view.library![0].id))[0].body,view.library![0].body);
+      assert.equal(faults.length,1);
+    } finally { await cold.close(); }
   });
 
   for (const stop of ["cancel", "revoke", "shutdown"] as const) {

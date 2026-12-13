@@ -63,7 +63,7 @@ function checkedDependencies(journal:Journal,doc:CoreDocument,read:CoreProgress)
     "json_extract(r.data,'$.run')=? AND json_extract(r.data,'$.until')=? AND i.value=?");
   const blocks=db.sql.prepare("SELECT id,offset,result FROM blocks WHERE parent=? ORDER BY offset");
   const origins=new Set(rows.map(row=>row.id));
-  check(rows.length && doc.evidence.every(e=>origins.has(e.origin)),stale);
+  check(rows.length && doc.evidence.every(e=>e.origin.startsWith("hand:") || origins.has(e.origin)),stale);
   return rows.map(row=>{
     const b=requireItem(db.auth.bindings.find(b=>b.source===row.source && !b.localOnly),stale);
     const o:StoredOriginal=JSON.parse(String(row.data));
@@ -110,7 +110,7 @@ export function recheckMatter(journal:Journal,input:MatterRecheck,now:string) {
     check(proof.generation===db.meta<number>("generation") && proof.until===date(item.readAt),stale);
   }
   const current=requireItem(libraryReadings(db,observations(db,item.readAt,undefined,item.id),item.id).find(m=>m.id===item.id),stale);
-  check(hash(current.facts.map(f=>f.view))===hash(doc.evidence) &&
+  check(hash(current.facts.map(f=>f.view))===hash(doc.evidence.filter(e=>!e.origin.startsWith("hand:"))) &&
     current.facts.every(f=>disposition(f,item.readAt)===disposition(f,now)),stale);
   return current;
 }

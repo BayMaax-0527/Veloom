@@ -12,10 +12,12 @@ import { editDocument } from "../../../packages/context-loom/src/core/LibraryEdi
 import { offerAfterEdit, recheckMatter, recheckOffer } from "../../../packages/context-loom/src/core/MatterRecheck.js";
 import { Documents } from "../../../packages/context-loom/src/core/Documents.js";
 import { Pipeline } from "../../../packages/context-loom/src/core/Pipeline.js";
+import { historyEntries } from "../../../packages/context-loom/src/core/LibraryArchive.js";
 import { makeSnapshot, restoreSnapshot } from "../../../packages/context-loom/src/core/Snapshot.js";
 import { changeTask, listTasks } from "../../../packages/context-loom/src/core/Tasks.js";
 import { check, editSchema, hash, iso, readableError, requireItem, type ModelResponse, type ReadPage, type Services } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { HostQuery, Job, Response, ReviewTarget, ToHost, ToWorker } from "./CoreWire.js";
+import { planJournal } from "./CorePlanJournal.js";
 import { exportOrigins, recordExportOrigin } from "./CoreExportOrigins.js";
 
 const port = requireItem(parentPort);
@@ -154,6 +156,7 @@ async function run(job: Job) {
       return;
     }
     case "auth": return db.auth;
+    case "planJournal": return planJournal(db, ...job.args);
     case "exportOrigins": return exportOrigins(db);
     case "recordExportOrigin": return recordExportOrigin(db, ...job.args);
     case "authorize": {
@@ -180,7 +183,7 @@ async function run(job: Job) {
         if (memory.length) doc.memory = memory;
       }
       const actions = listTasks(journal,documents,withheld).filter(a=>a.origin==="user" || !withheld.has(a.actionId));
-      return { progress: journal.visibleProgress(), documents, ...docs.catalog(documents), coverage: journal.coverage(), actions, brief };
+      return { progress: journal.visibleProgress(), documents:[...documents,...historyEntries(db)], ...docs.catalog(documents), coverage: journal.coverage(), actions, brief };
     }
     case "history": return docs.history(...job.args);
     case "edit": {
@@ -201,10 +204,10 @@ async function run(job: Job) {
     case "delivery": return delivery.handle(job.args[0]);
     case "inspect": return docs.inspect(...job.args);
     case "update": return changeTask(journal, job.args[0]);
-    case "backup": return makeSnapshot(db);
+    case "backup": return makeSnapshot(db,new Date(journal.now()).toISOString());
     case "restore": {
       check(!active, "请先停止更新");
-      const restored = restoreSnapshot(db, job.args[0]);
+      const restored = restoreSnapshot(db, job.args[0],"explicit");
       deferredWrites.clear();
       return restored;
     }

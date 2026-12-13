@@ -1,3 +1,4 @@
+import { restoreArchive, savedEntries } from "./LibraryArchive.js";
 import { deliveryGuards, restoreDeliveryGuards } from "./DeliveryGuards.js";
 import { checkLibraryPayload, libraryPayload, packLibrary, stageLibraryRestore } from "./LibraryBackup.js";
 import { z } from "zod";
@@ -57,6 +58,8 @@ const omittedLibrary = z.strictObject({
 }).refine(c => c.documents <= c.versions);
 const payload = z.strictObject({
   library: libraryPayload.optional(),
+  takenAt:z.iso.datetime().optional(),
+  archivedEntries:z.array(z.strictObject({asOf:z.iso.datetime(),owner:z.string().regex(/^[a-f0-9]{32}$/),entry})).optional(),
   deliveryGuards:z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(),
   format: z.literal(FORMAT), entries: z.array(entry), personal: z.array(personalSchema),
   profile: selectionSchema.pick({ name: true, role: true, rules: true }),
@@ -82,7 +85,7 @@ export function parseSnapshot(raw: unknown): CoreBackup {
   checkLibraryPayload(value.data.library ?? []);
   check(unique(value.data.entries.map(x => x.id)).length === value.data.entries.length, "事项重复");
   check(unique(value.data.personal.map(x => x.id)).length === value.data.personal.length, "待办重复");
-  for (const e of value.data.entries) {
+  for (const e of [...value.data.entries,...(value.data.archivedEntries ?? []).map(v=>v.entry)]) {
     check(e.references.length > 0, "事项缺少来源定位");
     const refs = new Set(e.references.map(r => r.id));
     const latest = e.history.at(-1)!;
@@ -133,7 +136,7 @@ export function libraryVersionImpact(db: CoreDatabase, copied: string[], affecte
 }
 
 /** All reads are from one transaction. No origin text, sessions, caches, queue, lease, or permissions. */
-export function makeSnapshot(db: CoreDatabase): CoreBackup {
+export function makeSnapshot(db: CoreDatabase, takenAt?:string): CoreBackup {
   const raw = db.tx(() => {
     const { name, role, rules } = db.auth.selection;
     const bindings = db.auth.bindings;
@@ -161,7 +164,9 @@ export function makeSnapshot(db: CoreDatabase): CoreBackup {
     const library=packLibrary(db);
     const missing=libraryVersionImpact(db,library.map(d=>d.id)).counts.withheld;
     const guards=deliveryGuards(db);
+    const archivedEntries=savedEntries(db);
     return { format: FORMAT, entries:portable, personal, ...(library.length?{library}:{}),
+      ...(takenAt?{takenAt}:{}),...(archivedEntries.length?{archivedEntries}:{}),
       ...(guards.length?{deliveryGuards:guards}:{}), profile: { name, role, rules },
       ...(sealed || restricted || missing.versions ? {
         withheld: { sealed, restricted, ...(missing.versions ? { library:missing } : {}) },
@@ -171,11 +176,23 @@ export function makeSnapshot(db: CoreDatabase): CoreBackup {
   return parseSnapshot({ data, digest: hash(data) });
 }
 
-export function restoreSnapshot(db: CoreDatabase, backup: CoreBackup): string {
+// Only the host's explicit restore command may make backup history visible.
+// Passive staging keeps the exact original authorization and proof gates.
+export function restoreSnapshot(db: CoreDatabase, backup: CoreBackup, mode:"explicit"|"sealed"="sealed"): string {
   const { data } = parseSnapshot(backup);
   return db.tx(() => {
     const used = db.sql.prepare("SELECT 1 FROM matters UNION ALL SELECT 1 FROM personal UNION ALL SELECT 1 FROM library_heads "+
       "UNION ALL SELECT 1 FROM library_recovery UNION ALL SELECT 1 FROM meta WHERE id='sealed' LIMIT 1").get();
+    if (mode==="explicit") {
+      const auth=db.auth;
+      restoreArchive(db,data);
+      restoreDeliveryGuards(db,data.deliveryGuards ?? []);
+      for (const item of data.personal) {
+        if (item.status!=="deleted") db.run("INSERT OR IGNORE INTO personal VALUES(?,?)",item.id,JSON.stringify(item));
+      }
+      if (!used && !auth.revision) db.set("auth",{...auth,selection:{...auth.selection,...data.profile},revision:1});
+      return "已恢复备份中的记忆，保留本机已有记录。历史内容可检索、供推演参考。外部访问和执行仍需有效授权。";
+    }
     if (used || db.auth.revision) return "保留本机已有的脉络和授权，未覆盖本机数据";
     for (const item of data.personal) {
       if (item.status !== "deleted") db.run("INSERT INTO personal VALUES(?,?)", item.id, JSON.stringify(item));
