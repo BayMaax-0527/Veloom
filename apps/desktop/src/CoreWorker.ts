@@ -8,12 +8,14 @@ import { projectActivePreviews } from "../../../packages/context-loom/src/core/D
 import { projectLookbacks, type LookbackReply } from "../../../packages/context-loom/src/core/Lookback.js";
 import { memoryView, changeMemory } from "../../../packages/context-loom/src/core/Memory.js";
 import { Journal } from "../../../packages/context-loom/src/core/Journal.js";
+import { editDocument } from "../../../packages/context-loom/src/core/LibraryEdits.js";
+import { offerAfterEdit, recheckMatter, recheckOffer } from "../../../packages/context-loom/src/core/MatterRecheck.js";
 import { Documents } from "../../../packages/context-loom/src/core/Documents.js";
 import { Pipeline } from "../../../packages/context-loom/src/core/Pipeline.js";
 import { makeSnapshot, restoreSnapshot } from "../../../packages/context-loom/src/core/Snapshot.js";
 import { changeTask, listTasks } from "../../../packages/context-loom/src/core/Tasks.js";
-import { check, readableError, requireItem, type ModelResponse, type ReadPage, type Services } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { HostQuery, Job, Response, ToHost, ToWorker } from "./CoreWire.js";
+import { check, editSchema, hash, iso, readableError, requireItem, type ModelResponse, type ReadPage, type Services } from "../../../packages/context-loom/src/core/Contracts.js";
+import type { HostQuery, Job, Response, ReviewTarget, ToHost, ToWorker } from "./CoreWire.js";
 import { exportOrigins, recordExportOrigin } from "./CoreExportOrigins.js";
 
 const port = requireItem(parentPort);
@@ -26,6 +28,9 @@ const pending = new Map<number, (result: Response) => void>();
 let counter = 0;
 let active: { controller: AbortController; finished: Promise<unknown> } | null = null;
 let stopping = false;
+// A host can return a deferred check only for a write this worker actually saw
+// during this read. Never authorize an arbitrary pending head by run ID alone.
+const deferredWrites = new Map<string, string>();
 
 function bridge(token: string): Services {
   async function request<T>(query: HostQuery, signal: AbortSignal): Promise<T> {
@@ -82,8 +87,55 @@ function projectDocuments(stale:string[] = [], documents = docs.list()) {
 }
 
 function cancel(explicit: boolean) {
+  deferredWrites.clear();
   journal.cancel(explicit);
   active?.controller.abort();
+}
+
+// Only the just-committed edit may supply these IDs. Never scan all pending
+// judgments or use a changed article title to infer dependencies.
+function reviewsAfterWrite(ids: Set<string>) {
+  const targets: ReviewTarget[] = [];
+  for (const id of ids) {
+    try {
+      const doc = docs.get(id);
+      if (!doc || doc.pendingStage || docs.current(id)?.state !== "pending") continue;
+      const offer = recheckOffer(journal, doc);
+      if (offer) targets.push(offer);
+      else {
+        const read = journal.lastRead();
+        if (active && read?.status === "running" && read.scopeRevision === db.auth.revision) {
+          const target = { id, revision: doc.revision, scope: read.scopeRevision, readAt: read.startedAt, afterRun: read.runId };
+          deferredWrites.set(id, hash(target));
+          targets.push(target);
+        }
+      }
+      // Bound model work from one large edit. Other affected heads remain pending for a normal update.
+      if (targets.length >= 6) break;
+    } catch { /* The edit is committed. A missing proof must never turn it into a failed write. */ }
+  }
+  return targets;
+}
+
+function resolveReview({ afterRun, ...item }: ReviewTarget) {
+  const doc = docs.get(item.id);
+  if (active || !doc || doc.revision !== item.revision || docs.current(item.id)?.state !== "pending" ||
+      db.auth.revision !== item.scope) return;
+  if (!afterRun) {
+    const offered = recheckOffer(journal, doc);
+    return offered && hash(offered) === hash(item) ? offered : undefined;
+  }
+  const read = journal.lastRead();
+  if (deferredWrites.get(item.id) !== hash({ ...item, afterRun }) || read?.runId !== afterRun || read.startedAt !== item.readAt ||
+      !["completed", "partial"].includes(read.status)) return;
+  // During S0–S4 the page receipts are not yet final. Only mint an offer
+  // for that same write if every dependency verifies now. A failed check
+  // rolls back the provisional offer without touching the owner's edit.
+  return db.tx(() => {
+    offerAfterEdit(journal, doc, item.readAt);
+    recheckMatter(journal, item, iso(journal.now()));
+    return item;
+  });
 }
 
 async function run(job: Job) {
@@ -98,6 +150,7 @@ async function run(job: Job) {
       check(!active,"请先停止更新");
       const [next,impact] = job.args;
       journal.configure(next,impact.revision,impact);
+      deferredWrites.clear();
       return;
     }
     case "auth": return db.auth;
@@ -106,7 +159,10 @@ async function run(job: Job) {
     case "authorize": {
       const prior = db.auth.revision;
       const next = journal.configure(...job.args);
-      if (prior !== next.revision) active?.controller.abort();
+      if (prior !== next.revision) {
+        deferredWrites.clear();
+        active?.controller.abort();
+      }
       return next;
     }
     case "arrange": return arrangeBrief(journal,projectDocuments(job.args[1]),job.args[0]);
@@ -127,22 +183,36 @@ async function run(job: Job) {
       return { progress: journal.visibleProgress(), documents, ...docs.catalog(documents), coverage: journal.coverage(), actions, brief };
     }
     case "history": return docs.history(...job.args);
-    case "edit": return docs.change("edit", job.args[0]);
+    case "edit": {
+      const input = editSchema.parse(job.args[0]);
+      if (!input.id.startsWith("doc:")) return docs.change("edit", input);
+      const affected = new Set<string>();
+      const saved = editDocument(journal, input, affected);
+      const reviewTargets = reviewsAfterWrite(affected);
+      return reviewTargets.length ? { ...saved, reviewTargets } : saved;
+    }
     case "decide": return docs.change("decide", job.args[0]);
     case "editPreview": return docs.change("preview", job.args[0]);
-    case "remember": return changeMemory(journal,job.args[0]);
+    case "remember": {
+      const affected = new Set<string>();
+      return changeMemory(journal, job.args[0], affected) ?? reviewsAfterWrite(affected)[0];
+    }
+    case "resolveReview": return resolveReview(job.args[0]);
     case "delivery": return delivery.handle(job.args[0]);
     case "inspect": return docs.inspect(...job.args);
     case "update": return changeTask(journal, job.args[0]);
     case "backup": return makeSnapshot(db);
     case "restore": {
       check(!active, "请先停止更新");
-      return restoreSnapshot(db, job.args[0]);
+      const restored = restoreSnapshot(db, job.args[0]);
+      deferredWrites.clear();
+      return restored;
     }
     case "begin": {
       check(!active, "已有脉络任务正在运行");
       const [token, model, revision, options] = job.args;
       const grant = journal.start(model, revision, undefined, options);
+      if (!grant.recheck) deferredWrites.clear();
       const controller = new AbortController();
       const finished = new Pipeline(journal, grant, bridge(token), controller.signal).execute();
       active = { controller, finished };

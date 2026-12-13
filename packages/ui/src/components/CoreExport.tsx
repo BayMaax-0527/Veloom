@@ -42,7 +42,7 @@ function Results({ result, documents }: { result: Report; documents: CoreDocumen
   </>;
 }
 
-type Props = { documents: CoreDocument[]; proposal?: CoreProposal; disabled?: boolean; toolbar?: boolean; contextLabel?: "判断" };
+type Props = { renderTrigger?: (open: () => void, disabled: boolean) => React.ReactNode; documents: CoreDocument[]; proposal?: CoreProposal; disabled?: boolean; toolbar?: boolean; contextLabel?: "判断" };
 
 /** A card can select only its own saved, visible proposal. Never fall back to the parent matter. */
 export function CoreExport(props: Props) {
@@ -54,11 +54,11 @@ export function CoreExport(props: Props) {
         p.body !== proposal.body || p.target !== proposal.target || p.targetRef !== proposal.targetRef) return null;
   }
   return <ExportButton key={proposal ? "preview:" + proposal.id : "documents"}
-    documents={documents} proposal={proposal} disabled={disabled} toolbar={props.toolbar} contextLabel={props.contextLabel}/>;
+    renderTrigger={props.renderTrigger} documents={documents} proposal={proposal} disabled={disabled} toolbar={props.toolbar} contextLabel={props.contextLabel}/>;
 }
 
 /** The list and detail pane share this entry. Checkmarks never migrate to a newer revision. */
-function ExportButton({ documents, proposal, disabled = false, toolbar, contextLabel }: Props) {
+function ExportButton({ documents, proposal, disabled = false, toolbar, contextLabel, renderTrigger }: Props) {
   const visible = Array.from(exportableDocuments(documents).values());
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState(new Map<string, number>());
@@ -114,23 +114,27 @@ function ExportButton({ documents, proposal, disabled = false, toolbar, contextL
     }
   }
 
+  function choose() {
+    if (!visible.length || disabled || busy) return;
+    if (note.current !== null) dismissFloatingToast(note.current);
+    note.current = null;
+    if (visible.length === 1) void start(visible);
+    else setOpen(true);
+  }
+
   return <>
+    {renderTrigger ? renderTrigger(choose, !visible.length || disabled || busy) :
     <button ref={trigger} type="button" disabled={!visible.length || disabled || busy}
       title={proposal ? "将已保存的预览另存为 Markdown 副本，不会发送或标记完成" : "导出已保存的 Markdown 副本"}
       aria-label={label + " Markdown"}
-      className={"lc-export-button " + (toolbar ? "vl-capsule-pill vl-capsule-neutral" : "vl-modal-pill-btn")} onClick={() => {
-        if (note.current !== null) dismissFloatingToast(note.current);
-        note.current = null;
-        if (visible.length === 1) void start(visible);
-        else setOpen(true);
-      }}>
+      className={"lc-export-button " + (toolbar ? "vl-capsule-pill vl-capsule-neutral" : "vl-modal-pill-btn")} onClick={choose}>
       {busy ? <LoaderCircle className="lc-rotate" size={14}/> : <Download size={14}/>}{label}
-    </button>
+    </button>}
     <Dialog.Root open={open} onOpenChange={next => { if (!next) close(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="vl-dialog-overlay"/>
         <Dialog.Content className="vl-dialog-content lc lc-modal lc-export" onCloseAutoFocus={event => {
-          event.preventDefault(); trigger.current?.focus();
+          if (trigger.current) { event.preventDefault(); trigger.current.focus(); }
         }}>
           <div className="lc-bar lc-modal-head">
             <Dialog.Title className="vl-dialog-title">{report ? "导出结果" : "导出 Markdown"}</Dialog.Title>

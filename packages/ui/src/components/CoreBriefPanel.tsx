@@ -5,7 +5,6 @@ import { briefSnapshot, type BriefItem, type BriefReply, type BriefSnapshot, typ
 import type { PromptAttachment } from "../../../shared/src/CoreTypes.js";
 import type { AppState } from "../app/UseAppState.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
-import { CoreLearning } from "./CoreLearning.js";
 import { priorityLabel } from "./CoreOverview.js";
 
 type OpenBrief = { brief?: CoreBrief; open():void };
@@ -79,7 +78,6 @@ export function CoreBriefPanel({app,close}:{app:AppState; close:()=>void}) {
   const [reply,setReply] = useState<BriefReply>();
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
-  const [learning,setLearning] = useState<{matter:string;revision:number;scope:number}>();
   const ref = useRef<HTMLTextAreaElement>(null);
   const sequence = useRef(0);
   const lock = useRef(false);
@@ -87,10 +85,6 @@ export function CoreBriefPanel({app,close}:{app:AppState; close:()=>void}) {
   const refresh = () => loom.refreshLoom2State();
   const snapshot = frozen ?? (current && briefSnapshot(current));
   const sameScope = !!current && current.scope===snapshot?.scope;
-  // A correction deliberately retires the old suggestion. Keep the editor and undo for
-  // this same authorized matter, but never reuse it to arrange a changed suggestion.
-  const details = sameScope && learning && current?.scope===learning.scope ?
-    state?.documents.find(d=>d.id===learning.matter && d.revision>=learning.revision && d.status!=="restricted") : undefined;
   const newChanges = current?.changes.filter(c=>c.unread).length ?? 0;
   const hasReviews = current?.changes.some(c=>c.deadlineReview);
   const heading = hasReviews ? current?.changes.some(c=>!c.deadlineReview) ? "近期进展与临期复核" : "临期复核" : "近期进展";
@@ -102,7 +96,18 @@ export function CoreBriefPanel({app,close}:{app:AppState; close:()=>void}) {
   },[current,frozen]);
   useEffect(()=>()=>{ sequence.current++; },[]);
   function reset() {
-    setReply(undefined); setInput(""); setError(""); setFrozen(undefined); setLearning(undefined);
+    setReply(undefined); setInput(""); setError(""); setFrozen(undefined);
+  }
+  async function review(item:BriefItem) {
+    if (lock.current) return;
+    const task = loom.loomCatalog?.tasks.get(item.proposal);
+    if (!task || task.context.id !== item.matter || task.context.revision !== item.revision) {
+      setError("待办已变化，请查看最新简报。");
+      return;
+    }
+    if (!(await nav.setNavTab("todo"))) return;
+    loom.focusTodoAction(item.proposal);
+    close();
   }
   async function inspect(id:string,proposal?:string) {
     if (busy || !(await nav.setNavTab("loom"))) return;
@@ -158,7 +163,7 @@ export function CoreBriefPanel({app,close}:{app:AppState; close:()=>void}) {
           <Dialog.Close className="vl-settings-close" aria-label="关闭简报" disabled={busy}><X size={17}/></Dialog.Close>
         </div>
         <Dialog.Description className="vl-dialog-desc lb-desc">{refs.length ?
-          "按看到的编号一起安排。收起不改变待办，执行仍需单独签发。" :
+          (refs.length === 1 ? "收起不改变待办，执行仍需单独签发。" : "按编号一起安排，执行仍需单独签发。") :
           hasReviews ? "临期复核仅供查看，未核实的旧安排不会重新加入待办。" : "查看近期变化和已搁置的事项。"}</Dialog.Description>
         <div className="lb-body">
           {!sameScope || !current ? <p className="lc-alert">读取范围已变化，请重新打开简报。</p> : <>
@@ -169,22 +174,13 @@ export function CoreBriefPanel({app,close}:{app:AppState; close:()=>void}) {
               const held = reply?.held.includes(index+1);
               return <div className="lb-line" key={original.id}>
                 <span className="lb-index">{index+1}</span>
-                {item ? <>
-                  <button type="button" className="lb-item" disabled={busy} onClick={()=>inspect(item.matter,item.proposal)}>
-                    <b>{item.detail}</b><small>{[priorityLabel[item.priority],item.domain==="personal"?"个人":"工作",
-                      item.title,item.due].filter(Boolean).join(" · ")}</small>
-                    <Caution risk={item.risk}/>
-                  </button>
-                  <button type="button" className="vl-modal-text-btn lb-correct" aria-pressed={details?.id===item.matter}
-                    onClick={()=>setLearning(details?.id===item.matter ? undefined :
-                      {matter:item.matter,revision:item.revision,scope:current.scope})}>纠正</button>
-                </> : <span className="lc-secondary">{held ? "已搁置" : "内容已变化，不再沿用"}</span>}
+                {item ? <button type="button" className="lb-item" disabled={busy} onClick={()=>review(item)}>
+                  <b>{item.detail}</b>
+                  <small>{[priorityLabel[item.priority],item.title !== item.detail && item.title,item.due].filter(Boolean).join(" · ")}</small>
+                  <Caution risk={item.risk}/>
+                </button> : <span className="lc-secondary">{held ? "已搁置" : "内容已变化，不再沿用"}</span>}
               </div>;
             })}
-            {details && <section className="lb-fix"><div className="lc-bar"><b>{details.title}</b>
-              <button onClick={()=>setLearning(undefined)}>收起</button></div>
-              {details.status==="pending" && <small>已收起原建议。未核对前不会沿用。</small>}
-              <CoreLearning expanded doc={details} disabled={busy} onRefresh={refresh}/></section>}
             {!!current.changes.length && <details className="lb-group" key={current.readId}
               onToggle={e=>{
                 if (!e.currentTarget.open || !newChanges || frozen) return;
@@ -205,7 +201,7 @@ export function CoreBriefPanel({app,close}:{app:AppState; close:()=>void}) {
           {frozen && frozen.id!==current?.id && !reply && <p className="lc-secondary">简报已更新。沿用原编号，跳过已改变的事项。</p>}
           {!reply ? <>
             <textarea aria-label="一句话安排简报" ref={ref} value={input} maxLength={4000} rows={2} disabled={busy}
-              placeholder="例如，第二项暂缓，其余按建议处理" onChange={e=>{
+              placeholder={refs.length === 1 ? "例如，第一项暂缓一天" : "例如，第二项暂缓，其余按建议处理"} onChange={e=>{
                 if (!e.target.value.trim()) setFrozen(undefined);
                 else if (!frozen) setFrozen(snapshot);
                 setInput(e.target.value); setError("");

@@ -257,7 +257,7 @@ type Relations = ReturnType<typeof relationships>;
 
 /** Focus follows typed ownership and exact citations for one selection only.
  * A neighboring draft using another paragraph does not adopt this one. */
-function select(source: Readings, graph: Relations, focused?: string | null) {
+function select(source: Readings, graph: Relations, focused?: string | null, full = false) {
   const { nodes, uses, outputs, duties, lanes, owners } = graph;
   const objects = new Set<string>();
   const parts = new Set<Part>();
@@ -276,6 +276,7 @@ function select(source: Readings, graph: Relations, focused?: string | null) {
     // generates any work. A full paragraph-by-paragraph view belongs to focus.
     const linked = new Set([...uses.values()].flat().map(u => u.part.entry.doc.id));
     for (const [doc, entries] of source.byDoc) {
+      if (full) { entries.forEach(part => parts.add(part)); continue; }
       if (linked.has(doc)) continue;
       const count = source.documents.length === 1 ? 3 : 1;
       for (const part of entries.slice(0, count)) parts.add(part);
@@ -319,12 +320,12 @@ function select(source: Readings, graph: Relations, focused?: string | null) {
 
 /** Keep a short, connected route to the most important work when a large projection
  * has to be clipped. The full catalog remains untouched, including omitted focuses. */
-export function projectLoomStars(catalog: LoomCatalog, focused?: string | null): {
+export function projectLoomStars(catalog: LoomCatalog, focused?: string | null, full = false): {
   nodes: StarNode[]; edges: StarEdge[]; focusId: string | null; omitted: number;
 } {
   const source = readings(catalog);
   const graph = relationships(catalog, source);
-  const { objects, parts, focusId } = select(source, graph, focused);
+  const { objects, parts, focusId } = select(source, graph, focused, full);
   const { nodes, uses, owners, lanes, weights } = graph;
   const visible = new Map<string, StarNode>();
   const links = new Map<string, StarEdge>();
@@ -368,7 +369,7 @@ export function projectLoomStars(catalog: LoomCatalog, focused?: string | null):
       if (first) order.add(id);
       else extraProofs.add(id);
       first = false;
-      if (!focusId) break;
+      if (!focusId && !full) break;
     }
   };
   const ordered = [...objects].sort((a, b) => weights.get(a)! - weights.get(b)!);
@@ -388,7 +389,7 @@ export function projectLoomStars(catalog: LoomCatalog, focused?: string | null):
       if (objects.has(lane)) edge(lane, id, "关联待办", "involves");
     }
     for (const { part, relation, edgeKind } of uses.get(id) ?? []) {
-      if (focusId) {
+      if (focusId || full) {
         if (!parts.has(part)) continue;
         includePart(part);
         edge(part.id, id, relation, edgeKind);
@@ -401,7 +402,7 @@ export function projectLoomStars(catalog: LoomCatalog, focused?: string | null):
   }
   for (const part of parts) includePart(part);
   for (const id of extraProofs) order.add(id);
-  const kept = new Set([...order].slice(0, limit));
+  const kept = full ? order : new Set([...order].slice(0, limit));
   const result = [...kept].map(id => {
     const node = visible.get(id)!;
     if (!focusId) return node;

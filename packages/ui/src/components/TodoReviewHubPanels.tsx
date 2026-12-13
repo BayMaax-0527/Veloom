@@ -6,7 +6,6 @@ import {
   FolderOpen,
   Plus,
   ShieldAlert,
-  X,
 } from "lucide-react";
 import type {
   LoomActionItem,
@@ -18,7 +17,7 @@ import {
   isUserOrigin,
   resolveEditedTodoDueAt,
 } from "./TodoReviewHubHelpers.js";
-import { TodoDuePicker } from "./TodoDuePicker.js";
+import { TodoUserDetailEditor } from "./TodoUserDetailEditor.js";
 
 export interface TodoNoticeState {
   text: string;
@@ -62,8 +61,7 @@ export function TodoManualCreateStage({
   const [err, setErr] = useState<string | null>(null);
 
 
-  async function handleSubmit(event: React.FormEvent) {
-    event.preventDefault();
+  async function handleSubmit() {
     const cleanTitle = title.trim();
     if (!cleanTitle || saving) return;
     setSaving(true);
@@ -83,104 +81,28 @@ export function TodoManualCreateStage({
     }
   }
 
-  return (
-    <div className="lv2-todo-stage-wrap">
-      <div className="lv2-todo-stage-frame">
-        <form
-          className="vl-todo-create-stage-card"
-          onSubmit={(e) => void handleSubmit(e)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") onCancel();
-          }}
-        >
-          <div className="vl-todo-create-stage-head">
-            <div>
-              <h3>新建待办</h3>
-              <p>手动记录的工作或个人事项将直接纳入统一待办列表。</p>
-            </div>
-            <button
-              type="button"
-              className="vl-settings-close"
-              aria-label="关闭新建待办"
-              data-tooltip="关闭 (Esc)"
-              onClick={onCancel}
-            >
-              <X size={15} />
-            </button>
-          </div>
-
-          <div className="vl-todo-create-group">
-            <label className="lv2-field">
-              <span>待办标题</span>
-              <input
-                type="text"
-                className="lv2-input"
-                placeholder="例如：周五前向客户发送 Q4 方案终稿"
-                autoFocus
-                value={title} maxLength={500}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-            </label>
-
-            <div className="vl-todo-create-stage-meta">
-              <div className="lv2-field">
-                <span>归属域</span>
-                <div className="vl-domain-toggle" role="group" aria-label="待办归属域">
-                  <button
-                    type="button"
-                    className={domain === "work" ? "is-active" : undefined}
-                    onClick={() => setDomain("work")}
-                  >
-                    工作事项
-                  </button>
-                  <button
-                    type="button"
-                    className={domain === "personal" ? "is-active" : undefined}
-                    onClick={() => setDomain("personal")}
-                  >
-                    个人事务
-                  </button>
-                </div>
-              </div>
-
-              <div className="lv2-field" style={{ flex: 1, minWidth: 200 }}>
-                <span>截止日期（可选）</span>
-                <TodoDuePicker date={dueDate} time={time} disabled={saving} onTime={setTime}
-                  onDate={date => { setDueDate(date); if (!date) setTime(""); }}/>
-              </div>
-            </div>
-
-            <label className="lv2-field">
-              <span>补充说明 / 背景（可选）</span>
-              <textarea
-                className="lv2-textarea"
-                rows={4}
-                placeholder="记录关键背景、涉及干系人或预期产出…"
-                value={notes} maxLength={120000}
-                onChange={(e) => setNotes(e.target.value)}
-              />
-            </label>
-          </div>
-
-          {err && <div className="vl-todo-create-err">{err}</div>}
-
-          <div className="vl-todo-create-stage-footer">
-            <button type="button" className="vl-modal-text-btn" onClick={onCancel}>
-              取消
-            </button>
-            <button
-              type="submit"
-              className="vl-modal-pill-btn is-primary"
-              disabled={saving || !title.trim()}
-            >
-              <Plus size={14} />
-              <span>{saving ? "创建中…" : "创建待办"}</span>
-            </button>
-          </div>
-        </form>
+  return <form className="lv2-page vl-management-page"
+    onSubmit={event => { event.preventDefault(); void handleSubmit(); }}
+    onKeyDown={event => {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing && !saving) onCancel();
+    }}>
+    <div className="vl-catalog-toolbar" role="toolbar" aria-label="新建待办">
+      <div className="vl-catalog-start"/>
+      <div className="vl-catalog-actions">
+        <button type="button" className="vl-capsule-pill vl-capsule-neutral" disabled={saving} onClick={onCancel}>取消</button>
+        <button type="submit" className="vl-capsule-pill vl-capsule-primary" disabled={saving || !title.trim()}>
+          <Plus size={14}/>{saving ? "创建中…" : "创建待办"}
+        </button>
       </div>
     </div>
-  );
+    {err && <div className="lc"><div role="alert" className="lc-alert">{err}</div></div>}
+    <div className="lc-scroll"><div className="lc-wrap">
+      <TodoUserDetailEditor creating title={title} domain={domain} dueDate={dueDate} dueTime={time} notes={notes}
+        dirty={!!title.trim()} busy={saving} isClosed={false} onChangeTitle={setTitle} onChangeDomain={setDomain}
+        onChangeDueDate={date => { setDueDate(date); if (!date) setTime(""); }} onChangeDueTime={setTime}
+        onChangeNotes={setNotes} onSaveShortcut={() => void handleSubmit()}/>
+    </div></div>
+  </form>;
 }
 
 interface TodoActionBriefAndAlertsProps {

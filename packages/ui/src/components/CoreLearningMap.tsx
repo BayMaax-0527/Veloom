@@ -77,6 +77,7 @@ type Props = {
   draft?: { revision: number; body: string };
   locate?: (range: PlanRange) => void;
   disabled?: boolean;
+  standalone?: boolean;
 };
 
 function Branch({ group, locate, disabled }: Pick<Props, "locate" | "disabled"> & {
@@ -102,7 +103,7 @@ function Branch({ group, locate, disabled }: Pick<Props, "locate" | "disabled"> 
   </li>;
 }
 
-export function CorePlanMap({ doc, proposal, draft, locate, disabled }: Props) {
+export function CorePlanMap({ doc, proposal, draft, locate, disabled, standalone }: Props) {
   const plan = doc.proposals.find(p => p.id === proposal.id);
   if (!plan || doc.status !== "current" || plan.kind !== "plan" || plan.state !== "preview" ||
       proposal.kind !== plan.kind || proposal.state !== plan.state || proposal.request !== plan.request ||
@@ -111,12 +112,7 @@ export function CorePlanMap({ doc, proposal, draft, locate, disabled }: Props) {
       draft && (draft.revision !== doc.revision || !locate)) return null;
   const tree = planBranches(draft?.body ?? plan.body);
   if (!tree.length) return null;
-  return <details className="lc-plan-map">
-    <summary>
-      <b>方案导图</b> · v{doc.revision} · {draft ? "编辑中" : plan.edited ? "本人已修改" : "AI 建议"}
-      {locate && !draft && <span className="lc-plan-text">查看正文</span>}
-      {(doc.risk || plan.risk) && <span className="lc-warn">可能含敏感信息，请核对外发范围</span>}
-    </summary>
+  const content = <>
     {locate && <small>点选分支，在正文中编辑对应原文。</small>}
     <div className="lc-plan-tree">
       <b className="lc-plan-root">{excerpt(plan.title, 40)}</b>
@@ -124,5 +120,14 @@ export function CorePlanMap({ doc, proposal, draft, locate, disabled }: Props) {
         {tree.map(group => <Branch key={group.key} group={group} locate={locate} disabled={disabled}/>)}
       </ul>
     </div>
+  </>;
+  if (standalone) return <div className="lc-plan-map">{content}</div>;
+  return <details className="lc-plan-map">
+    <summary>
+      <b>方案导图</b> · v{doc.revision} · {draft ? "编辑中" : plan.edited ? "本人已修改" : "AI 建议"}
+      {locate && !draft && <span className="lc-plan-text">查看正文</span>}
+      {(doc.risk || plan.risk) && <span className="lc-warn">可能含敏感信息，请核对外发范围</span>}
+    </summary>
+    {content}
   </details>;
 }

@@ -1,12 +1,17 @@
 import type { LookbackReply, LookbackTarget } from "../../../packages/context-loom/src/core/Lookback.js";
-import type { CoreDecision, CoreEdit, CorePreviewEdit, CoreProgress, CoreState, LoomCoreBridge } from "../../../packages/shared/src/LoomCoreTypes.js";
+import type { CoreDecision, CoreEdit, CorePreviewEdit, CoreProgress, CoreState, CoreRevision, LoomCoreBridge, MatterRecheck } from "../../../packages/shared/src/LoomCoreTypes.js";
 import type { LoomActionItem } from "../../../packages/shared/src/LoomTypes.js";
 import type { Authorization, Binding, RunOptions, Request, ReadPage, ReadIndex, ModelResponse } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { CoreBackup } from "../../../packages/context-loom/src/core/Snapshot.js";
 import type { TaskOperation } from "../../../packages/context-loom/src/core/Tasks.js";
 
+/** A write during a real source read can only be checked once that exact read has finished. */
+export type ReviewTarget = MatterRecheck & { afterRun?: string };
 export type Projection = Omit<CoreState, "options">;
-export type WireApi = import("../../../packages/context-loom/src/core/Brief.js").BriefWire & import("../../../packages/context-loom/src/core/Forget.js").ForgetWire & import("../../../packages/context-loom/src/core/Pulse.js").PulseWire & import("../../../packages/context-loom/src/core/Delivery.js").DeliveryWire & Pick<LoomCoreBridge, "remember" | "history" | "edit" | "decide" | "editPreview" | "inspect" | "cancel"> & {
+export type WireApi = import("../../../packages/context-loom/src/core/Brief.js").BriefWire & import("../../../packages/context-loom/src/core/Forget.js").ForgetWire & import("../../../packages/context-loom/src/core/Pulse.js").PulseWire & import("../../../packages/context-loom/src/core/Delivery.js").DeliveryWire & Pick<LoomCoreBridge, "history" | "decide" | "editPreview" | "inspect" | "cancel"> & {
+  remember(input: Parameters<LoomCoreBridge["remember"]>[0]): Promise<ReviewTarget | undefined>;
+  edit(input: CoreEdit): Promise<CoreRevision & { reviewTargets?: ReviewTarget[] }>;
+  resolveReview(item: ReviewTarget): Promise<MatterRecheck | undefined>;
   authorize(input: Authorization, expected: number): Promise<Authorization>;
   auth(): Promise<Authorization>;
   exportOrigins(): Promise<string[]>;

@@ -4,6 +4,7 @@ import type { LoomDomainScope } from "../../../shared/src/Types.js";
 import { TodoDuePicker } from "./TodoDuePicker.js";
 
 export interface TodoUserDetailEditorProps {
+  creating?: boolean;
   title: string;
   domain: LoomDomainScope;
   dueDate: string;
@@ -22,6 +23,7 @@ export interface TodoUserDetailEditorProps {
 }
 
 export function TodoUserDetailEditor({
+  creating,
   title,
   domain,
   dueDate,
@@ -53,7 +55,7 @@ export function TodoUserDetailEditor({
       onKeyDown={handleKeyDown}
     >
       <input
-        type="text"
+        type="text" autoFocus={creating}
         className="vl-todo-doc-title-input"
         aria-label="待办标题"
         placeholder="输入待办标题…"
@@ -101,7 +103,7 @@ export function TodoUserDetailEditor({
         onChange={(e) => onChangeNotes(e.target.value)}
       />
 
-      <div className="vl-todo-doc-foot">
+      {!creating && <div className="vl-todo-doc-foot">
         {isClosed ? (
           <span className="vl-todo-doc-status is-done">
             <CheckCircle2 size={13} />
@@ -112,7 +114,7 @@ export function TodoUserDetailEditor({
             {saving ? "保存中…" : dirty ? "待自动保存…" : "已自动保存"}
           </span>
         )}
-      </div>
+      </div>}
     </section>
   );
 }

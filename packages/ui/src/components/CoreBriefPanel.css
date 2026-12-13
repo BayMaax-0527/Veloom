@@ -1,3 +1,5 @@
+@import "./TodoCatalog.css";
+
 .lb-strip {
   display:flex; align-items:center; gap:9px; flex:0 0 auto; min-width:0;
   margin:6px 20px 10px; padding:11px 15px; cursor:pointer; text-align:left; min-height:42px;
@@ -22,7 +24,7 @@
 .lb-panel .lb-desc { margin:0; padding:0 22px 14px; color:var(--vl-ink-2); font-size:13px; }
 .lb-body { overflow:auto; min-height:64px; overscroll-behavior:contain; padding:0 22px 10px; }
 .lb-line { display:flex; gap:13px; align-items:center; line-height:1.45; border-top:1px solid var(--lc-rule); padding:10px 0; }
-.lb-line > :last-child { flex-shrink:0; }
+.lb-line > .vl-modal-pill-btn { flex-shrink:0; }
 .lb-line .lb-index { width:24px; height:24px; border-radius:50%; background:var(--vl-subtle); flex:none;
   text-align:center; font-size:12px; line-height:24px; color:var(--vl-ink-2); font-variant-numeric:tabular-nums; }
 .lb-panel .lb-item { text-align:left; display:block; flex:1; min-width:0; padding:3px 4px; background:transparent; white-space:normal; border:0; }
@@ -30,9 +32,7 @@
 .lb-item b, .lb-item small, .lb-private { display:block; overflow-wrap:anywhere; }
 .lb-item small { margin-top:4px; }
 .lb-private { margin:3px 0; color:var(--lc-warn); font-size:12px; }
-.lb-panel .lb-line .lb-correct { background:transparent; color:var(--vl-ink-2); padding:5px; font-size:12px; }
-.lb-panel .lb-correct[aria-pressed="true"] { color:var(--lc-blue); }
-.lb-fix, .lb-conflict { padding:10px 12px; border-radius:12px; background:var(--vl-subtle); margin:0 0 10px; }
+.lb-conflict { padding:10px 12px; border-radius:12px; background:var(--vl-subtle); margin:0 0 10px; }
 .lb-conflict b { color:var(--lc-warn); }
 .lb-conflict svg { vertical-align:middle; margin-right:5px; }
 .lb-group { border-top:1px solid var(--lc-rule); padding:11px 0 4px; }

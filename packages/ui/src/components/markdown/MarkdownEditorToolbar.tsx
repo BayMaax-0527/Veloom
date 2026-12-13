@@ -62,6 +62,8 @@ export interface MarkdownEditorHeaderProps {
   canRedo: boolean;
   backLabel: string;
   fileActions?: React.ReactNode;
+  embeddedActions?: ToolbarActionItem[];
+  headerStart?: React.ReactNode;
   effectiveAiStatus: DocumentAiStatus | null;
   browsedAi: boolean;
   setToolbarHost: (el: HTMLDivElement | null) => void;
@@ -72,8 +74,8 @@ export interface MarkdownEditorHeaderProps {
   onApplyWrap: (prefix: string, suffix: string, fallback: string) => void;
   onApplyLinePrefix: (prefix: string) => void;
   onInsertSnippet: (snippet: string) => void;
-  onOpenAttachmentPicker: () => void;
-  onOpenImageUpload: () => void;
+  onOpenAttachmentPicker?: () => void;
+  onOpenImageUpload?: () => void;
   onBrowseAiChanges: () => void;
   onOpenInlineAiReply?: () => void;
   onTriggerCreateFromDocument?: () => void;
@@ -109,6 +111,8 @@ export function MarkdownEditorHeader({
   canRedo,
   backLabel,
   fileActions,
+  embeddedActions,
+  headerStart,
   effectiveAiStatus,
   browsedAi,
   setToolbarHost,
@@ -152,6 +156,7 @@ export function MarkdownEditorHeader({
     : [];
 
   const headerItems: ToolbarActionItem[] = [
+    ...(embeddedActions ?? []),
     ...(onTriggerCreateFromDocument
       ? [
           {
@@ -275,7 +280,7 @@ export function MarkdownEditorHeader({
       dividerBefore: true,
       onSelect: onCopyMarkdown,
     },
-    ...(exportSubmenu.length > 0
+    ...(!embeddedActions && exportSubmenu.length > 0
       ? [
           {
             id: "export",
@@ -321,32 +326,34 @@ export function MarkdownEditorHeader({
   return (
     <header className="editor-header" aria-label="文档工具栏">
       <div className="editor-header-start">
-        {mode !== "preview" ? (
-          <button
-            type="button"
-            className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-            title="返回阅读"
-            aria-label="返回阅读"
-            onClick={() => onSetMode("preview")}
-          >
-            <ArrowLeft size={15} />
-          </button>
-        ) : onBack ? (
-          <button
-            type="button"
-            className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-            title={backLabel}
-            aria-label={backLabel}
-            onClick={onBack}
-          >
-            <ArrowLeft size={15} />
-          </button>
-        ) : null}
-        <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={documentTitle}>
-          <FileText size={14} />
-          <strong>{documentTitle}</strong>
-          {documentBadge && <span className="mde-identity-badge">{documentBadge}</span>}
-        </span>
+        {headerStart ?? <>
+          {mode !== "preview" ? (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              title="返回阅读"
+              aria-label="返回阅读"
+              onClick={() => onSetMode("preview")}
+            >
+              <ArrowLeft size={15} />
+            </button>
+          ) : onBack ? (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              title={backLabel}
+              aria-label={backLabel}
+              onClick={onBack}
+            >
+              <ArrowLeft size={15} />
+            </button>
+          ) : null}
+          <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={documentTitle}>
+            <FileText size={14} />
+            <strong>{documentTitle}</strong>
+            {documentBadge && <span className="mde-identity-badge">{documentBadge}</span>}
+          </span>
+        </>}
       </div>
       {isRichMode && <div className="editor-rich-seat" ref={setToolbarHost} />}
       {isSourceEditing && (
@@ -536,24 +543,28 @@ export function MarkdownEditorHeader({
               >
                 <Link2 size={13} />
               </button>
-              <button
-                type="button"
-                data-tool-id="attachment"
-                className="mde-fmt-btn"
-                title="插入附件 / 参考文件（项目内分类搜索或系统文件浏览）"
-                onClick={onOpenAttachmentPicker}
-              >
-                <Paperclip size={13} />
-              </button>
-              <button
-                type="button"
-                data-tool-id="image"
-                className="mde-fmt-btn"
-                title="插入本地图片"
-                onClick={onOpenImageUpload}
-              >
-                <ImagePlus size={13} />
-              </button>
+              {onOpenAttachmentPicker && (
+                <button
+                  type="button"
+                  data-tool-id="attachment"
+                  className="mde-fmt-btn"
+                  title="插入附件 / 参考文件（项目内分类搜索或系统文件浏览）"
+                  onClick={onOpenAttachmentPicker}
+                >
+                  <Paperclip size={13} />
+                </button>
+              )}
+              {onOpenImageUpload && (
+                <button
+                  type="button"
+                  data-tool-id="image"
+                  className="mde-fmt-btn"
+                  title="插入本地图片"
+                  onClick={onOpenImageUpload}
+                >
+                  <ImagePlus size={13} />
+                </button>
+              )}
               <button
                 type="button"
                 data-tool-id="hr"

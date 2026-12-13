@@ -66,7 +66,7 @@ function matterOrder(a: PanoramaMatter, b: PanoramaMatter) {
     (b.latest ? Date.parse(b.latest) : 0) - (a.latest ? Date.parse(a.latest) : 0);
 }
 
-function verifiedEvidence(doc: CoreDocument, sources: Map<string, SourceCoverage>, at: number) {
+export function verifiedEvidence(doc: CoreDocument, sources: Map<string, SourceCoverage>, at: number) {
   const byId = new Map<string, EvidenceView>();
   for (const e of doc.evidence) {
     const source = sources.get(e.source);

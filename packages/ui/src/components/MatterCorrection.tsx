@@ -7,7 +7,7 @@ import type { AppState } from "../app/UseAppState.js";
 import { CoreRecheck } from "./CoreRecheck.js";
 import { useLearning } from "./CoreLearning.js";
 import { isSensitiveMatter } from "./CoreOverview.js";
-import { correctionScope, correctionTargets, ownCorrection, referenceKey, sameTarget, todoKey,
+import { correctionScope, correctionTargets, ownCorrection, referenceKey, sameTarget, todoKey, proposalKey,
   type CorrectionTarget } from "./CorrectionTargets.js";
 
 type Context = {
@@ -30,6 +30,11 @@ function Trigger({ lookup, showTitle }: { lookup: string; showTitle?: boolean })
 
 export function TodoCorrection({ item }: { item: LoomActionItem }) {
   return item.origin === "ai" ? <Trigger lookup={todoKey(item)}/> : null;
+}
+export function useTodoCorrection(item: LoomActionItem, proposal: string) {
+  const ctx = useContext(CorrectionContext);
+  const target = ctx?.targets.get(proposalKey(item, proposal));
+  return ctx && target ? (button: HTMLButtonElement) => ctx.open(target, button) : undefined;
 }
 export function ChatCorrection({ item, showTitle }: { item: PromptAttachment; showTitle?: boolean }) {
   return item.kind === "loom_note" ? <Trigger lookup={referenceKey(item)} showTitle={showTitle}/> : null;
@@ -95,14 +100,14 @@ function CorrectionDialog({ session, doc, current, validate, close, refresh }: D
   }, [current, expired, doc.revision]);
 
   const row = saved && !undone && (entry || doc.revision === target.revision + 1)
-    ? ownCorrection(doc, saved, entry) : undefined;
+    ? ownCorrection(doc, saved, entry, target.proposal) : undefined;
   useLayoutEffect(() => {
     if (row && !entry) setEntry(row.id);
   }, [row, entry]);
 
   const changed = !current || expired;
   const state = useLearning({
-    doc, disabled: !saved && changed, onRefresh: refresh,
+    doc, proposal: target.proposal, disabled: !saved && changed, onRefresh: refresh,
     async beforeCommit(request) {
       // Recheck the read-only projection on the user's click. The writer still validates the pinned revision.
       const fresh = await window.veloom.loom2.core.overview();
@@ -111,12 +116,12 @@ function CorrectionDialog({ session, doc, current, validate, close, refresh }: D
       const undo = request.kind === "undo";
       if (!next || live.current.revision !== request.revision || (!undo && !live.current.current) ||
           next.revision !== request.revision || !validate(fresh, undo) ||
-          (undo && !ownCorrection(next, saved, request.entry))) {
+          (undo && !ownCorrection(next, saved, request.entry, target.proposal))) {
         setExpired(true);
         await refresh();
         throw Error("事项或权限已变化，请重新核对。");
       }
-      const same=!undo && ownCorrection(next,request.text);
+      const same = !undo && ownCorrection(next, request.text, undefined, target.proposal);
       if (same && !same.canReassert) throw Error("已有这句纠正，未新增记录。");
     },
     onCommitted(request: MemoryInput) {
@@ -133,10 +138,10 @@ function CorrectionDialog({ session, doc, current, validate, close, refresh }: D
         onOpenAutoFocus={e => { e.preventDefault(); editor.current?.focus(); }}
         onCloseAutoFocus={e => { e.preventDefault(); if (origin.isConnected) origin.focus({ preventScroll: true }); }}>
         <div>
-          <Dialog.Title className="vl-dialog-title">纠正脉络的判断</Dialog.Title>
+          <Dialog.Title className="vl-dialog-title">{target.proposal ? "纠正事实" : "纠正脉络的判断"}</Dialog.Title>
           <Dialog.Description asChild>
-            <div className="lc-secondary">{target.title} · v{target.revision}
-              {target.subject !== target.title && <div>{target.subject}</div>}
+            <div className="lc-secondary">{target.proposal ? target.subject : <>{target.title} · v{target.revision}</>}
+              {!target.proposal && target.subject !== target.title && <div>{target.subject}</div>}
             </div>
           </Dialog.Description>
         </div>
@@ -146,7 +151,7 @@ function CorrectionDialog({ session, doc, current, validate, close, refresh }: D
         {saved ? <div role="status">
           <strong>{undone ? "已撤销这次纠正" : "已记录这次纠正"}</strong>
           {!undone && <p>{saved}</p>}
-          <small>{doc.status === "pending" && "这件事将在下次更新时重新核对。"}
+          <small>{doc.status === "pending" && (doc.recheck ? "将用已读材料重新核对。" : "等待更新后重新核对。")}
             {chat && "发送前请重新核对引用。"}</small>
         </div> : <>
           <textarea ref={editor} aria-label="写一句纠正" placeholder="这件事哪里需要纠正？" rows={3}

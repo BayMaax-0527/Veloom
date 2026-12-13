@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from "react";
+import React from "react";
+import type { FileMenuItem } from "./FileActionMenu.js";
 import { Calendar, Check, Clock, Trash2, X } from "lucide-react";
 import type { LoomActionItem } from "../../../shared/src/Types.js";
 import {
@@ -8,7 +9,6 @@ import {
   todoDueParts,
   isActionSnoozed,
   isUserOrigin,
-  type SnoozePreset,
 } from "./TodoReviewHubHelpers.js";
 
 export type TodoSortMode = "default" | "due" | "updated" | "ai";
@@ -43,105 +43,38 @@ export function sortTodoActions(actions: LoomActionItem[], sortMode: TodoSortMod
   });
 }
 
-export interface TodoInlineScheduleMenuProps {
-  item: LoomActionItem;
-  nowMs: number;
-  onClose: () => void;
-  onSetDueDate: (dueAt: string | null) => Promise<void>;
-  onSnooze: (snoozedUntil: string | null) => Promise<void>;
-}
-
-export function TodoInlineScheduleMenu({
-  item,
-  nowMs,
-  onClose,
-  onSetDueDate,
-  onSnooze,
-}: TodoInlineScheduleMenuProps) {
-  const menuRef = useRef<HTMLDivElement | null>(null);
-  const isManual = isUserOrigin(item);
-  const snoozed = isActionSnoozed(item, nowMs);
-
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) onClose();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [onClose]);
-
-  const runDue = (preset: "today" | "tomorrow" | "friday" | null) => {
-    onClose();
+export function todoScheduleItems(
+  item: LoomActionItem, nowMs: number, onSetDueDate: (dueAt: string | null) => void,
+  onSnooze: (until: string | null) => void,
+): FileMenuItem[] {
+  const due = (preset: "today" | "tomorrow" | "friday") => {
     const time = todoDueParts(item.dueAt).time;
-    const date = preset ? computeDuePresetDate(preset) : "";
-    const iso = date && !time ? date + "T23:59:59" : resolveEditedTodoDueAt(item.dueAt, date, time);
-    void onSetDueDate(iso);
+    const date = computeDuePresetDate(preset);
+    onSetDueDate(time ? resolveEditedTodoDueAt(item.dueAt, date, time) : date + "T23:59:59");
   };
-
-  const runSnooze = (preset: SnoozePreset | null) => {
-    onClose();
-    void onSnooze(preset ? computeSnoozeUntilIso(preset) : null);
-  };
-
-  return (
-    <div
-      ref={menuRef}
-      className="vl-dropdown-menu vl-todo-schedule-popover"
-      role="menu"
-      onClick={(e) => e.stopPropagation()}
-    >
-      {isManual && (
-        <>
-          <div className="vl-menu-label">设置截止时间</div>
-          <button type="button" className="vl-dropdown-item" role="menuitem" onClick={() => runDue("today")}>
-            <Calendar size={13} />
-            <span>今天截止</span>
-          </button>
-          <button type="button" className="vl-dropdown-item" role="menuitem" onClick={() => runDue("tomorrow")}>
-            <Calendar size={13} />
-            <span>明天截止</span>
-          </button>
-          <button type="button" className="vl-dropdown-item" role="menuitem" onClick={() => runDue("friday")}>
-            <Calendar size={13} />
-            <span>本周五截止</span>
-          </button>
-          {item.dueAt && (
-            <button type="button" className="vl-dropdown-item" role="menuitem" onClick={() => runDue(null)}>
-              <X size={13} />
-              <span>清除截止时间</span>
-            </button>
-          )}
-          <div className="vl-menu-sep" />
-        </>
-      )}
-      <div className="vl-menu-label">延后提醒</div>
-      <button type="button" className="vl-dropdown-item" role="menuitem" onClick={() => runSnooze("today_evening")}>
-        <Clock size={13} />
-        <span>延后到今天 18:00</span>
-      </button>
-      <button type="button" className="vl-dropdown-item" role="menuitem" onClick={() => runSnooze("tomorrow_morning")}>
-        <Clock size={13} />
-        <span>延后到明天 09:00</span>
-      </button>
-      <button type="button" className="vl-dropdown-item" role="menuitem" onClick={() => runSnooze("next_week")}>
-        <Clock size={13} />
-        <span>延后到下周一 09:00</span>
-      </button>
-      {snoozed && (
-        <button type="button" className="vl-dropdown-item" role="menuitem" onClick={() => runSnooze(null)}>
-          <X size={13} />
-          <span>立即恢复到待处理</span>
-        </button>
-      )}
-    </div>
-  );
+  const items: FileMenuItem[] = [
+    { label: "今天截止", icon: <Calendar size={14}/>, run: () => due("today") },
+    { label: "明天截止", icon: <Calendar size={14}/>, run: () => due("tomorrow") },
+  ];
+  const now = new Date(nowMs);
+  const day = now.getDay();
+  if (day !== 4 && day !== 5) items.push({
+    label: day === 0 || day === 6 ? "下周五截止" : "本周五截止",
+    icon: <Calendar size={14}/>, run: () => due("friday"),
+  });
+  if (item.dueAt) items.push({ label: "清除截止时间", icon: <X size={14}/>, run: () => onSetDueDate(null) });
+  items.push(null);
+  if (isActionSnoozed(item, nowMs)) items.push({
+    label: "恢复到待处理", icon: <Clock size={14}/>, run: () => onSnooze(null),
+  });
+  if (now.getHours() < 18) {
+    const evening = new Date(nowMs);
+    evening.setHours(18, 0, 0, 0);
+    items.push({ label: "延后到今天 18:00", icon: <Clock size={14}/>, run: () => onSnooze(evening.toISOString()) });
+  }
+  items.push({ label: "延后到明天 09:00", icon: <Clock size={14}/>, run: () => onSnooze(computeSnoozeUntilIso("tomorrow_morning")) });
+  if (day !== 0) items.push({ label: "延后到下周一 09:00", icon: <Clock size={14}/>, run: () => onSnooze(computeSnoozeUntilIso("next_week")) });
+  return items;
 }
 
 export interface TodoBatchBarProps {
@@ -168,12 +101,12 @@ export function TodoBatchBar({
   onExit,
 }: TodoBatchBarProps) {
   return (
-    <div className="space-batch-bar vl-todo-batch-bar" role="group" aria-label="批量管理待办">
+    <div className="vl-catalog-toolbar vl-todo-batch-actions" role="toolbar" aria-label="批量管理待办">
       <span className="vl-capsule-count">已选 {selectedCount} 项</span>
-      <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onToggleSelectAll}>
+      <button type="button" className="vl-capsule-pill vl-capsule-neutral" disabled={busy} onClick={onToggleSelectAll}>
         {allSelected ? "取消全选" : "全选"}
       </button>
-      {canComplete && (
+      {canComplete && <>
         <button
           type="button"
           className="vl-capsule-pill vl-capsule-neutral"
@@ -183,16 +116,16 @@ export function TodoBatchBar({
           <Check size={14} />
           <span>批量完成</span>
         </button>
-      )}
-      <button
-        type="button"
-        className="vl-capsule-pill vl-capsule-neutral"
-        disabled={busy || selectedCount === 0}
-        onClick={onBatchSnoozeTomorrow}
-      >
-        <Clock size={14} />
-        <span>延后明天</span>
-      </button>
+        <button
+          type="button"
+          className="vl-capsule-pill vl-capsule-neutral"
+          disabled={busy || selectedCount === 0}
+          onClick={onBatchSnoozeTomorrow}
+        >
+          <Clock size={14} />
+          <span>延后到明天</span>
+        </button>
+      </>}
       <button
         type="button"
         className="vl-capsule-pill vl-capsule-neutral vl-todo-delete-pill"
@@ -202,8 +135,7 @@ export function TodoBatchBar({
         <Trash2 size={14} />
         <span>批量删除</span>
       </button>
-      <span className="space-batch-divider" aria-hidden="true" />
-      <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onExit}>
+      <button type="button" className="vl-capsule-pill vl-capsule-neutral" disabled={busy} onClick={onExit}>
         退出选择
       </button>
     </div>

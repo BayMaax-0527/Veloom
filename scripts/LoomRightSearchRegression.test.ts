@@ -27,7 +27,11 @@ const renderer = `
   let tabs;
   window.veloom = { loom2: { core: { edit: async () => { throw Error("离线样本禁止保存"); } },
     onProgress: () => () => {} } };
-  const wait = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  const wait = async () => {
+    await frame();
+    for (let i=0; i<60 && document.querySelector(".lc-document .dp-placeholder"); i++) await frame();
+  };
   async function render() {
     const snapshot = toSnapshot(structuredClone(state));
     const catalog = buildLoomCatalog(snapshot);
@@ -72,7 +76,7 @@ const renderer = `
     const hit = selected();
     if (!hit || hit !== document.activeElement || hit.getAttribute("aria-label") !== "第 " + n + " 段") return false;
     const y = hit.getBoundingClientRect().top;
-    return y >= side(".lc-toolbar").getBoundingClientRect().bottom - 1 && y < side(".lc-scroll").getBoundingClientRect().bottom;
+    return y >= side(".editor-header").getBoundingClientRect().bottom - 1 && y < side(".mde-preview").getBoundingClientRect().bottom;
   }
   const action = label => click([...document.querySelectorAll(".right-pane button")].find(b =>
     b.textContent.trim() === label && b.getClientRects().length));
@@ -84,19 +88,20 @@ const renderer = `
       row.querySelector("mark").getBoundingClientRect().right <= row.querySelector(".rcat-item-sub").getBoundingClientRect().right;
     await click(row);
     const target = targetFor(policy.id, second);
-    const opened = landed(2) && active().anchor === target && side(".lc-scroll").scrollTop > 0;
+    const opened = landed(2) && active().anchor === target && side(".mde-preview").scrollTop > 0;
+    await click(side(".editor-header [aria-label='更多文档操作']"));
     await action("在脉络中查看");
     const expanded = main.id === policy.id && main.origin === "list" && main.target === target &&
       el("main section[aria-current]")?.getAttribute("aria-label") === "第 2 段";
-    const instance = side(".lc-detail");
-    side(".lc-scroll").scrollTop = 0;
+    const instance = side(".lc-document");
+    side(".mde-preview").scrollTop = 0;
     await click(await catalog("电子行程单"));
     const repeated = landed(2);
     await click(await catalog("适用范围"));
     const reused = landed(1) && active().anchor === targetFor(policy.id, first) &&
-      side(".lc-detail") === instance && tabs.tabs.length === 2;
+      side(".lc-document") === instance && tabs.tabs.length === 2;
     await click(await catalog("费用报销制度"));
-    const cleared = !selected() && !active().anchor && side(".lc-scroll").scrollTop === 0;
+    const cleared = !selected() && !active().anchor && side(".mde-preview").scrollTop === 0;
     await click(await catalog("电子行程单"));
     // A newer document may keep a valid paragraph. A changed paragraph must
     // invalidate the old location even when the same words are still present.
@@ -111,7 +116,7 @@ const renderer = `
     second.text += "当月完成归档。"; policy.body = first.text + "\\n\\n" + second.text;
     await render();
     const expired = !selected() && side(".lc-memory [role=status]")?.innerText.includes("段落已更改") &&
-      side(".lc-scroll").scrollTop === 0;
+      side(".mde-preview").scrollTop === 0;
     await click(await catalog("电子行程单"));
     const refreshed = landed(2) && active().anchor === targetFor(policy.id, second) && active().anchor !== target;
     const masked = await catalog("归档凭据");
@@ -119,9 +124,10 @@ const renderer = `
       !/归档凭据|示例临时口令/.test(masked.title + masked.innerText);
     await click(masked);
     const safe = protectedRow && landed(1) && !el(".rp-tabstrip").innerText.includes("示例临时口令") &&
-      !!side(".lc-top .lc-urgent");
+      !!side(".lc-document .lc-alert");
     await click(await catalog("电子行程单"));
-    await action("编辑");
+    await click(side(".editor-header [aria-label='更多文档操作']"));
+    await action("源码编辑");
     const editor = side("textarea");
     await click(await catalog("适用范围"));
     const editHit = editor === document.activeElement && editor.value.slice(editor.selectionStart,editor.selectionEnd) === first.text;

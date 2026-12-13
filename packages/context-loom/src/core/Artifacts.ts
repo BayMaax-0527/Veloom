@@ -5,6 +5,7 @@ import { replyRequest, requested } from "./Obligations.js";
 import { isSelfCommitment } from "./SelfCommitments.js";
 import type { Analysis, Candidate, Context } from "./Reasoning.js";
 import { writingForm } from "./Writing.js";
+import { gapProgress, type Progress } from "./ArtifactStatus.js";
 
 // A focus is a quoted audience or deliverable. It is deliberately independent
 // of target, which is reserved for a host-verified file or original mail.
@@ -23,7 +24,7 @@ export const artifactRules=[
 ].join("\n");
 
 const unsafe=/无需|不必|不用|无须|不再|请勿|暂停|不得|不要|禁止|如(?:果|有)|假设|也许|能否|是否|可能|猜测|据说|听说|传闻|示例|草案|假如|尚不确定|[?？]/;
-const missing=/(?:尚未|仍未|未|还没|没有)(?:按时|按期)?(?:上报|报送|提交|交齐|交付|交|填报|反馈)/;
+const missing=/(?:尚未|仍未|未|还没|没有)(?:按时|按期)?(?:上报|报送|提交|补交|交齐|交付|交|填报|反馈)/;
 const clarify=/(?:需(?:要)?|须|有待|待|仍待)(?:重新|进一步|再次)?(?:核实|核对|明确|澄清|确认)/;
 const resolved=/(?:已(?:经)?|现已)(?:按时|按期|补充|重新)?(?:上报|报送|提交|交齐|交付|交|填报|反馈|补交|完成|确认|澄清|核对)|(?:提交|上报|填报|确认|澄清)(?:完毕|完成|成功|了)|不再需要|无须|不用|无需|取消/;
 const organizing=/汇总|统筹|收集|协调|催交|跟进|催办|汇集|整理各|核齐|汇编/;
@@ -44,48 +45,89 @@ function held(ctx:Context,analysis:Analysis,ask:Observation,focus:string,purpose
   const others=ctx.matter.facts.filter(f=>sameScope(f,ask) && !stale(analysis,f) && f.original.category!=="sent");
   const names=unique(others.map(f=>f.claim.subject).filter(v=>unit.test(v)));
   const applicable=(line:string)=>{
+    if (line.startsWith(focus) && /无需|无须|不用|不再需要|取消/.test(line) &&
+        (purpose==="催交" ? /提交|补交|报送|上报|填报/.test(line) : /澄清|核对|确认/.test(line))) return true;
     if (!line.includes(focus) && names.some(name=>line.includes(name))) return false;
     const collection=/催|跟进|收集|追交/.test(line);
     const question=/澄清|核对|询问|确认/.test(line);
     if (collection!==question && collection!==(purpose==="催交")) return false;
     return collection || question || /联系|打扰|发信|沟通|准备(?:草稿|消息)|本轮不含|不在.{0,6}范围|不纳入|排除/.test(line);
   };
-  const blocked=/(?:暂停|不(?:再|必|得|要|用|许|准|宜|需要|含|在|纳入)|先别|暂缓|暂不|请勿|无需|无须|禁止|排除|移交|交由|另有专人)|由.{1,12}(?:负责|跟进)/;
+  const blocked=/(?:取消|暂停|不(?:再|必|得|要|用|许|准|宜|需要|含|在|纳入)|先别|暂缓|暂不|请勿|无需|无须|禁止|排除|移交|交由|另有专人)|由.{1,12}(?:负责|跟进)/;
   const directions=[ctx.me.rules,...ctx.notes,...ctx.decisions,...others.map(requested)];
-  return directions.some(text=>text.split(/[。；;！\n]/).some(line=>applicable(line) && blocked.test(line))) ||
+  // Preserve e.g. "物流部，不要催" while separating two named audiences.
+  const clauses=(text:string)=>text.split(/[。；;！\n]/).flatMap(sentence=>{
+    const parts:string[]=[];
+    for (const part of sentence.split(/[，,]/)) {
+      if (!parts.length || names.some(name=>part.trim().startsWith(name))) parts.push(part.trim());
+      else parts[parts.length-1]+="，"+part;
+    }
+    return parts;
+  });
+  return directions.some(text=>clauses(text).some(line=>applicable(line) && blocked.test(line))) ||
     others.some(o=>o.claim.kind==="request" && o.claim.subject && o.claim.subject!==ctx.me.name &&
       o!==ask && applicable(requested(o)) && /催交|催办|追交|联系|询问/.test(requested(o)));
 }
 
-function messageSlots(ctx:Context,analysis:Analysis,ask:Observation) {
+// Keep the clause containing the named gap and any unnamed continuation.
+// Never feed a sibling department's status to the writer of a reminder.
+export function messageProof(f:Observation) {
+  const text=requested(f), focus=f.claim.subject.trim();
+  const parts=text.split(/[，,]/);
+  const index=parts.findIndex(part=>part.includes(focus));
+  if (index<0 || /如果|假如|假设|请确认|听说|据说|传闻|猜测/.test(parts.slice(0,index).join("，"))) return "";
+  const first=parts[index].trim();
+  if (!first.startsWith(focus) && ![f.claim.topic,f.claim.period,f.claim.group].some(prefix=>
+      prefix && first.startsWith(prefix+focus))) return "";
+  const suffix=first.slice(first.indexOf(focus)+focus.length);
+  if (/^(?:的)?(?:负责人|同事|员工|经理|主管|主任|[\p{Script=Han}]{2,4}(?:先生|女士|老师))/u.test(suffix)) return "";
+  const result=[first];
+  for (const part of parts.slice(index+1)) {
+    if (/^[\p{L}\p{N}]{1,22}?(?:部门|部|中心|团队|分公司|小组|大区|研究院|事业部|办公室|处|科|组)/u.test(part.trim())) break;
+    result.push(part);
+  }
+  return result.join("，");
+}
+
+function messageState(ctx:Context,analysis:Analysis,ask:Observation) {
   const text=requested(ask);
-  if (!organizing.test(text) || unsafe.test(text) || stale(analysis,ask)) return [];
+  const progress:Array<Progress & {fact:number}>=[];
+  const slots:Artifact[]=[];
+  if (!organizing.test(text) || unsafe.test(text) || stale(analysis,ask)) return {slots,progress};
   const facts=ctx.matter.facts;
   const messages=new Map<string,Artifact>();
+  const others=facts.filter(f=>sameScope(f,ask) && !stale(analysis,f) && f.original.category!=="sent");
   for (const [i,f] of facts.entries()) {
     if (!sameScope(f,ask) || f.original.category==="sent" ||
-        !["fact","open","change","correction"].includes(f.claim.kind) || stale(analysis,f)) continue;
-    const statement=requested(f);
+        !["fact","open","change","correction"].includes(f.claim.kind)) continue;
+    const focus=f.claim.subject.trim();
+    if (!unit.test(focus) || f.original.text.slice(f.claim.start,f.claim.end)!==f.claim.quote ||
+        /^(?:本|各|有关|相关|多个|某|所有|其他|其他各|部分|全体|若干|多个业务|\d+个)部门$/.test(focus)) continue;
+    const statement=messageProof(f);
     if (unsafe.test(statement) || resolved.test(statement)) continue;
     const purpose=missing.test(statement) ? "催交" : clarify.test(statement) ? "澄清" : undefined;
     if (!purpose) continue;
-    const focus=f.claim.subject.trim();
-    if (!unit.test(focus) || !statement.includes(focus) || !f.original.text.includes(statement) ||
-        /^(?:本|各|有关|相关|多个|某|所有|其他|其他各|部分|全体|若干|多个业务|\d+个)部门$/.test(focus)) continue;
-    // A changed roster must not silence the other department's independent
-    // request. Conversely a receipt or explicit withdrawal blocks this one
-    // even if the model did not cite it in the proposed output.
-    if (held(ctx,analysis,ask,focus,purpose) || facts.some(other=>{
-      if (!sameScope(other,ask) || other.original.category==="sent" ||
-          !["fact","decision","result","change","correction"].includes(other.claim.kind) || stale(analysis,other)) return false;
-      const s=requested(other);
-      return s.includes(focus) && resolved.test(s);
-    })) continue;
     const id=key(focus,purpose);
     const prior=messages.get(id);
     if (!prior || facts[prior.fact-1].original.when<f.original.when) messages.set(id,{focus,purpose,fact:i+1});
   }
-  return [...messages.values()];
+  for (const artifact of messages.values()) {
+    const {fact,focus,purpose}=artifact;
+    const gap=facts[fact-1];
+    if (purpose!=="催交" && purpose!=="澄清") continue;
+    const change=gapProgress(ctx,ask,gap,focus,purpose,others);
+    if (change) progress.push({...change,fact});
+    else if (!stale(analysis,gap) && !held(ctx,analysis,ask,focus,purpose)) slots.push(artifact);
+  }
+  return {slots,progress};
+}
+
+function messageSlots(ctx:Context,analysis:Analysis,ask:Observation) {
+  return messageState(ctx,analysis,ask).slots;
+}
+
+export function collectionProgress(ctx:Context,analysis:Analysis,ask:Observation) {
+  return messageState(ctx,analysis,ask).progress;
 }
 
 function parts(ask:Observation,request:number):Artifact[] {
@@ -132,7 +174,7 @@ export function coordinatedSlots(ctx:Context,ask:Observation,slots:Artifact[]) {
       !/(?:汇总|统筹|收集|协调|汇集|核齐|汇编)/.test(requested(ask))) return [];
   return slots.filter(artifact=>{
     const {fact,focus}=artifact;
-    const gap=facts[fact-1],text=requested(gap);
+    const gap=facts[fact-1],text=messageProof(gap);
     return isMessage(artifact) && pinned(gap) && text.includes(topic) && text.trim().startsWith(focus) &&
       !slots.some(s=>s!==artifact && s.focus===focus);
   });

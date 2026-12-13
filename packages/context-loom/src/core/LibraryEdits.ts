@@ -7,7 +7,7 @@ import { noteDependents } from "./LibraryUnderstanding.js";
 import { asRevision, content, type Content, limits, loadParts, manifest, paragraphText, readableHeads, suppression, writeVersion } from "./LibraryStorage.js";
 import { merge } from "./ParagraphEdits.js";
 
-export function editDocument(journal:Journal,edit:CoreEdit) {
+export function editDocument(journal:Journal,edit:CoreEdit,affected?:Set<string>) {
   const {db}=journal;
   return db.tx(()=>{
     const h=requireItem(readableHeads(db,edit.id)[0],"文档已撤回或无权读取");
@@ -60,6 +60,7 @@ export function editDocument(journal:Journal,edit:CoreEdit) {
     const extra=current.filter(p=>update.changes.has(p.id) && p.human && !p.refs.length);
     const impacted=[...invalidatedBy(db,h.id,update.changes),...noteDependents(db,h.id,extra)];
     invalidateContexts(journal,impacted,true);
+    if (affected) for (const context of impacted) affected.add(context);
     db.run("INSERT INTO library_requests VALUES(?,?,?,?)",edit.requestId,digest,h.id,update.v.revision);
     return asRevision(update.v,current);
   });

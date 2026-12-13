@@ -60,7 +60,11 @@ export function mountObservations() {
   const root = createRoot(document.getElementById("app")!);
   let id: string | null = null, target: string | null = null, view: LoomSubView = "graph";
   let width = 950, right = false;
-  const wait = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  const wait = async () => {
+    await frame();
+    for (let i=0; i<60 && document.querySelector(".lc-document .dp-placeholder"); i++) await frame();
+  };
   Object.defineProperty(window, "veloom", { value: { loom2: {
     core: { deliveryList: async () => [] }, onProgress: () => () => {}, onUpdated: () => () => {},
   } } });

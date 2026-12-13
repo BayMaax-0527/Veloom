@@ -47,6 +47,7 @@ export interface PageVisit {
   loomDocReturnTarget?: "list" | "graph";
   loomDocRoleFilter: LoomDocCategoryFilter;
   todoCategory: TodoSidebarCategory;
+  todoProposalId?: string | null;
   selectedTodoActionId: string | null;
   scheduleView: ScheduleSidebarView;
   taskId: string | null;

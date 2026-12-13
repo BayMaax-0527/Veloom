@@ -296,6 +296,7 @@ function toView(item: Entry, target: Scene, active: boolean, rules: string): Mem
   const risk = warning(item, rules);
   return {
     id: item.id, kind: derived ? "case" : item.kind, text, createdAt: item.createdAt,
+    ...(own && item.kind === "correction" && item.proposal ? { proposal: item.proposal } : {}),
     active, canUndo: own && human(item),
     ...(!own ? { fromPeriod: item.period } : {}), ...(risk ? { risk } : {}),
   };
@@ -311,7 +312,10 @@ export function memoryView(journal: Journal, doc: CoreDocument): MemoryView[] {
   const scope = review(journal, current.scene, doc.topic, peers, now);
   const own: MemoryView[] = [], related: MemoryView[] = [];
   for (const item of peers) {
-    const active = !!scope.text(item);
+    const pin = item.correctionPin;
+    const active = !!scope.text(item) && (!pin || !!db.sql.prepare(
+      "SELECT 1 FROM library_current WHERE document=? AND anchor=? AND revision=? AND digest=?"
+    ).get(pin.document, pin.anchor, pin.revision, pin.digest));
     if (item.matter === doc.id && human(item)) {
       const row=toView(item, current.scene, active, rules);
       if (item.kind==="correction" && changedDirection(item.text,doc.topic,scope.routine)) row.canReassert=true;
@@ -345,7 +349,9 @@ export function recallMemory(journal: Journal, matter: Matter, at: string): Memo
   const target = matterScene(journal.db, matter, at);
   if (!target) return;
   const now = date(at);
-  const peers = allowedEntries(journal.db, target, now);
+  // An explicit document correction is read only from the live paragraph. A stale
+  // undo receipt must never reintroduce the text after a manual edit or removal.
+  const peers = allowedEntries(journal.db, target, now).filter(item => !item.correctionPin);
   const { routine, text } = review(journal, target, matter.topic, peers, now);
   const ranked = peers.flatMap(item => {
     const hit = relevant(item, target, now, text(item));

@@ -18,13 +18,14 @@ const sections: [Section,string][] = [["sources","身份与范围"],["manage","�
 interface Props {
   state: CoreState;
   section: Section;
+  diagnostics?: (dirty: boolean) => React.ReactNode;
   date?: string;
   refreshSignal: number;
   onSaved(): Promise<void>;
   close(): void;
 }
 
-export function LoomConfigModal({ state, section, date, refreshSignal, onSaved, close }: Props) {
+export function LoomConfigModal({ state, section, date, refreshSignal, onSaved, close, diagnostics }: Props) {
   const [options] = useState(state.options);
   const [initial] = useState(() => ({ ...options.selection,
     paused: options.selection.paused ?? options.sources?.filter(s => s.paused).map(s => s.source) }));
@@ -83,7 +84,7 @@ export function LoomConfigModal({ state, section, date, refreshSignal, onSaved, 
         <div className="vl-loom-cfg-scroll" key={tab}>
           {tab === "records" ? <QuickInboxHistoryCard projectId={GLOBAL_LOOM_ID} requestedDate={date} refreshSignal={refreshSignal} /> :
             <fieldset className="lc-settings-body" disabled={saving || stale}>
-            {tab === "updates" ? <CoreSettingsAutomation {...scope} status={state.background}/> :
+            {tab === "updates" ? <><CoreSettingsAutomation {...scope} status={state.background}/>{diagnostics?.(dirty)}</> :
             tab === "manage" ? <CoreSettingsManage {...scope} dirty={dirty} clear={item => commit(item)}/> : <>
             <CoreSettingsSection title="关于我">
               <div className="vl-settings-row lc-pair">

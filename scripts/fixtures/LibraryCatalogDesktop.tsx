@@ -34,6 +34,7 @@ export function mountCatalog() {
   const history: Page[] = [];
   let page: Page = { view: "graph", id: null, target: null, search: "" };
   let right = false, width = 950, height = 700, scope = 1, visible = true;
+  let selectedTodo: string | null = null;
   let extra: "todos" | "catalog" | undefined;
   const attachments: PromptAttachment[] = [];
   let beforeRead: Promise<void> | undefined;
@@ -106,11 +107,12 @@ export function mountCatalog() {
         render();
       };
       root.render(<div style={{ width, height }}>{extra === "todos" ?
-        <TodoReviewHubView actions={current.actions} documents={current.documents} action={null} catalog={catalog}
+        <TodoReviewHubView actions={current.actions} documents={current.documents} catalog={catalog}
+          action={current.actions.find(a => a.actionId === selectedTodo) ?? null}
           activeCategory="open" nowMs={Date.now()} project={null} providers={[]} defaultProviderId={null}
           runningCycle={false} creatingTodo={false} searchQuery="" onSearchQueryChange={() => {}} onBackToList={() => {}}
           onCreatingChange={() => {}} onSelectCategory={() => {}} onPickProject={() => {}} onRefresh={async () => {}}
-          onRunFastCycle={async () => {}} onSelectAction={() => { throw Error("Expected direct review"); }}
+          onRunFastCycle={async () => {}} onSelectAction={id => { selectedTodo = id; render(); }}
           onInspectStarMap={() => {}} onOpenLoomDoc={go} onOpenLoomPanorama={() => {}} onOpenSpaceFile={() => {}}/> :
         <RightContentCatalog projectRoot={null} loomCatalog={catalog} loom2Actions={current.actions}
           loom2Docs={current.libraryCards} onOpenFile={() => {}} onOpenLoom2Doc={id => go(id)}/>}</div>);
@@ -119,7 +121,7 @@ export function mountCatalog() {
     root.render(<div style={{ width, height }}>
       <ConfirmDialogHost/>
       {right ? <RightLoomV2DocTab docId={page.id!} active fallbackTitle="无效的缓存标题" projectId="test"
-        catalog={catalog} onDirtyChange={() => {}} onSaved={async () => render()}
+        catalog={catalog} anchor={page.target ?? undefined} onDirtyChange={() => {}} onSaved={async () => render()}
         onRegisterSendAction={fn => { submit = fn; }} onSendDocPromptToChat={async (_, reference) => { attachments.push(reference); return true; }}
         onOpenInLoomMain={(id, anchor) => opens.push({ id, anchor })}/> :
         <LoomWorkbenchV2View project={null} snapshot={current} catalog={catalog}
@@ -134,7 +136,11 @@ export function mountCatalog() {
     </div>);
   }
   flushSync(render);
-  const wait = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  const wait = async () => {
+    await frame();
+    for (let i=0; i<60 && document.querySelector(".lc-document .dp-placeholder"); i++) await frame();
+  };
   const button = (label: string, from: ParentNode = document) =>
     [...from.querySelectorAll("button")].find(b => b.textContent?.trim() === label);
   const field = (label: string) => document.querySelector<HTMLInputElement | HTMLTextAreaElement>('[aria-label="' + label + '"]:is(input,textarea)');

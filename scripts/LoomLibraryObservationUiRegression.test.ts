@@ -41,9 +41,10 @@ test("A retractable note follows exact paragraph links on each page, without bec
         hits.push(qa.page().id === pin.id && qa.page().target === paragraphTarget(pin) &&
           observations().length === 1 && current().contains(observations()[0]) && current() === document.activeElement);
       }
-      await tap(button("编辑"));
+      await tap(first(".editor-header [aria-label='更多文档操作']"));
+      await tap(button("源码编辑"));
       const clean = first("textarea[aria-label='文档正文']").value === original && !observations().length;
-      await tap(button("阅读"));
+      await tap(button("完成"));
       const catalog = buildLoomCatalog(state);
       const unchanged = !state.actions.length && !state.matters.length && progress.body === original &&
         findDocuments(catalog,note.note).length === 0 && catalog.tasks.size === 0;
@@ -159,40 +160,45 @@ test("Light, dark and narrow reading keeps risk and counterevidence visible, wit
 test("A knowledge-only summary has no blue outcome. Real analysis, decisions and recheck notices remain reachable", desktopOptions, async t => {
   const report = await exerciseDesktop(t, app + `
     window.exercise = async () => {
-      const lane = doc => all(".lc-doc-lane").find(row => row.querySelector(".lc-link-title").textContent.trim() === doc.title);
-      const action = doc => lane(doc).querySelector(".lc-outcome button");
+      const select = async doc => {
+        const star = all(".lc-star[data-kind=document]").find(b => b.title === doc.title);
+        if (first(".lc-star-inspector")) await tap(first("button[aria-label='关闭节点详情']"));
+        await tap(star);
+        return first(".lc-star-inspector .lc-star-analysis");
+      };
       await show();
-      const plain = !action(policy) && lane(policy).querySelector(".lc-outcome").textContent.includes("仅供查阅") &&
-        !action(progress) && !document.body.textContent.includes(note.note);
-      await tap(action(goal));
+      const originalWidth = first(".lc-sky").clientWidth;
+      const plain = !first(".lc-doc-lane, .lc-coverage") && !await select(policy) && !await select(progress)
+        && !first(".lc-star-inspector").textContent.includes(note.note) && first(".lc-sky").clientWidth === originalWidth;
+      await tap(await select(goal));
       const analysis = qa.page().id === qa.analysis.id && document.body.textContent.includes(qa.analysis.conclusion);
       await show();
-      await tap(action(relief));
+      await tap(await select(relief));
       const decision = qa.page().id === qa.decision.id && document.body.textContent.includes(qa.decision.conclusion);
       const p = qa.policyContext;
-      const atLink = text => all(".lc-adoptions button").some(b => b.textContent.includes(text));
+      const atLink = text => all(".lc-document button").some(b => b.textContent.includes(text));
       await show(policy.id);
-      const sourceOnly = atLink("原件") && !atLink(p.title);
+      const sourceOnly = !!first(".lc-document") && !atLink(p.title);
       await show(goal.id);
-      const linkedAnalysis = atLink(qa.analysis.title);
+      const linkedAnalysis = !atLink(qa.analysis.title);
       await show(relief.id);
-      const linkedDecision = atLink(qa.decision.title);
+      const linkedDecision = !atLink(qa.decision.title);
       p.status = "pending";
       await show();
-      const pending = !action(policy) && !!lane(policy).querySelector("button.lc-warn");
+      const pending = !!(await select(policy))?.classList.contains("lc-warn");
       await show(policy.id);
-      const linkedPending = atLink(p.title);
+      const linkedPending = !atLink(p.title);
       p.status = "current";
       p.body = "## 核算\\n合计 900 元";
       await show();
-      const math = action(policy)?.textContent.includes("分析");
+      const math = (await select(policy))?.textContent.includes("分析");
       p.body = "";
       p.links = [{left:p.evidence[0].id,right:p.evidence[1].id,relation:"conflict",why:"两份原件的适用对象不同。"}];
       await show();
-      const conflict = !!action(policy);
+      const conflict = !!await select(policy);
       p.links[0].relation = "detail";
       await show();
-      const detailOnly = !action(policy);
+      const detailOnly = !await select(policy);
       return { plain, analysis, decision, pending, math, conflict, detailOnly, sourceOnly, linkedAnalysis, linkedDecision, linkedPending };
     };
   `);
@@ -235,6 +241,7 @@ test("Opening a star follows the exact cited passage and keeps counterevidence r
       const other = first(".lc-source mark")?.textContent === policy.evidence[0].quote;
       await tap(first("button[aria-label='关闭原件']"));
       await tap(second());
+      await tap(first("button.lc-star-show-links"));
       await tap(all("button.lc-star-neighbor").find(b=>b.textContent.includes("原件依据")));
       await tap(button("查看原件"));
       const via = first(".lc-source mark")?.textContent === policy.evidence[1].quote;
@@ -257,7 +264,7 @@ test("Opening a star follows the exact cited passage and keeps counterevidence r
     anchors:["fact1","fact0","fact1","fact1"] });
 });
 
-test("Star headlines, open citations and the document lanes share the current sensitivity boundary", desktopOptions, async t=>{
+test("Star headlines, open citations and the alternative node list share the current sensitivity boundary", desktopOptions, async t=>{
   const report = await exerciseDesktop(t,app + `
     window.exercise = async () => {
       const when = state.coverage[0].until;
@@ -269,6 +276,7 @@ test("Star headlines, open citations and the document lanes share the current se
       await show();
       const headline = () => first(".lc-observations .lc-citations button");
       const clear = () => !headline() && !first(".lc-source") && !document.body.textContent.includes(message);
+      await tap(first(".lc-recent-change"));
       await tap(headline());
       const opened = first(".lc-source mark")?.textContent === goal.body;
       goal.risk="仅内部";
@@ -276,18 +284,19 @@ test("Star headlines, open citations and the document lanes share the current se
       const sealed = clear();
       goal.risk="";
       await layout(930,true);
-      const restored = !!headline() && !first(".lc-source");
+      const restored = first(".lc-recent-change")?.textContent.includes(message) && !first(".lc-source");
       qa.analysis.title = "接洽 person@example.test";
       state.matters = [{id:"track:"+"5".repeat(32),title:"对接 member@example.test",revision:1,topic:"投运",
         summary:"核对时间。",contextIds:[],documentRefs:qa.decision.documentRefs,participants:[],timeline:[],
         group:"运营组",domain:"work",status:"active",updatedAt:when}];
       await layout(930,true);
+      await tap(first("[aria-label='以列表查看']"));
       const titles = !document.body.innerHTML.includes("@example.test") && clear() &&
-        !!first(".lc-map-matter") && first(".lc-map-matter").textContent.includes("查看事项");
+        !first(".lc-sky") && first(".lc-star-list [data-kind=matter]")?.textContent.includes("查看事项");
       await show(goal.id);
-      const reader = !document.body.innerHTML.includes("@example.test") && !!first(".lc-adoptions button");
+      const reader = !document.body.innerHTML.includes("@example.test") && !!first(".lc-document") && !first(".lc-adoptions");
       await show(relief.id);
-      const relation = !document.body.innerHTML.includes("@example.test") && !!first(".lc-adoptions button");
+      const relation = !document.body.innerHTML.includes("@example.test") && !!first(".lc-document") && !first(".lc-adoptions");
       state.matters[0].group = "inside@example.test";
       await show();
       await tap(all(".lc-catalog .vl-capsule-seg-btn").find(b => b.textContent.includes("事项")));
@@ -316,4 +325,36 @@ test("An empty library awaiting its first write never tells the user their filte
     };
   `);
   assert.deepEqual(result,{empty:true,visible:true,hidden:true,restored:true});
+});
+
+test("List and canvas are alternatives. Large lists can find omitted nodes without including private text",desktopOptions,async t=>{
+  const result=await exerciseDesktop(t,app + `
+    window.exercise = async () => {
+      state.documents = [];
+      state.library = Array.from({length:105},(_,i)=>({
+        ...structuredClone(policy),id:"doc:"+(i+1).toString(16).padStart(32,"0"),title:"差旅制度 "+i,
+        evidence:policy.evidence.map(e=>({...e,origin:"origin-"+(i===97?96:i)})),
+      }));
+      state.library[96].risk = "限内部";
+      await show();
+      const bounded = all(".lc-star").length===80 && !first(".lc-star-list") && !first(".lc-doc-lane");
+      await tap(first("[aria-label='以列表查看']"));
+      const search = async value => {
+        const input=first("input[aria-label=搜索节点]");
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,value);
+        input.dispatchEvent(new Event("input",{bubbles:true}));
+        await wait();
+      };
+      await search("差旅制度 96");
+      const privateHidden = !first(".lc-star-list button") && !first(".lc-star-list").innerHTML.includes("差旅制度 96");
+      await search("差旅制度 97");
+      const sharedHidden = !first(".lc-star-list button") && !first(".lc-star-list").innerHTML.includes("差旅制度 97");
+      await search("差旅制度 104");
+      await tap(first(".lc-star-list [data-kind=document]"));
+      const selected = first(".lc-star-inspector h3")?.innerText==="差旅制度 104" && !first(".lc-sky");
+      await tap(button("查看文档"));
+      return { bounded,privateHidden,sharedHidden,selected,hit:qa.page().id===state.library[104].id };
+    };
+  `);
+  assert.deepEqual(result,{bounded:true,privateHidden:true,sharedHidden:true,selected:true,hit:true});
 });

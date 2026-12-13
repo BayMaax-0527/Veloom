@@ -232,6 +232,7 @@ export const SLASH_INSERT_OPTIONS = [
 ] as const;
 
 export interface SurfaceBridge {
+  isolateResources?: boolean;
   containerRef: React.RefObject<HTMLDivElement | null>;
   documentTitle: string;
   compact: boolean;

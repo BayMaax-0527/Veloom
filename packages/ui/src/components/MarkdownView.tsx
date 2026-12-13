@@ -24,19 +24,15 @@ import {
   resolveDocumentImagePreviewUrl,
 } from "./markdown/RichFormatting.js";
 
-interface MarkdownViewProps {
+interface MarkdownViewProps extends RenderContext {
   content: string;
-  trackSourcePositions?: boolean;
   className?: string;
   trailingCursor?: boolean;
-  documentFilePath?: string;
-  projectRoot?: string;
-  onOpenLocalFile?: (filePath: string, line?: number) => void;
-  onOpenWebUrl?: (url: string) => void;
-  onPreviewArtifact?: (lang: "html" | "svg", code: string) => void;
 }
 
 interface RenderContext {
+  /** Quoted material can use formatting but must not open files or load resources. */
+  passive?: boolean;
   trackSourcePositions?: boolean;
   documentFilePath?: string;
   projectRoot?: string;
@@ -256,8 +252,12 @@ function renderInlineNodes(
       case "link": {
         const link = node as MdastLink;
         const href = link.url || "";
-        const localTarget = parseFileHref(href, ctx.documentFilePath, ctx.projectRoot);
         const children = renderInlineNodes(link.children as Nodes[], key, ctx) || href;
+        if (ctx.passive) {
+          const literal = link.children.length === 1 && link.children[0].type === "text" && link.children[0].value === href;
+          return <span key={key}>{children}{literal || !href ? "" : " (" + href + ")"}</span>;
+        }
+        const localTarget = parseFileHref(href, ctx.documentFilePath, ctx.projectRoot);
         if (localTarget && ctx.onOpenLocalFile) {
           const kindBadge = formatAttachmentKindLabel(localTarget.path);
           return (
@@ -305,6 +305,7 @@ function renderInlineNodes(
       }
       case "image": {
         const img = node as MdastImage;
+        if (ctx.passive) return <span key={key}>[图片] {img.alt || img.url}</span>;
         return (
           <DocumentImage
             key={key}
@@ -316,6 +317,10 @@ function renderInlineNodes(
           />
         );
       }
+      case "imageReference":
+        return ctx.passive ? <span key={key}>[图片] {node.alt || node.label}</span> : null;
+      case "footnoteReference":
+        return ctx.passive ? <sup key={key}>{node.label}</sup> : null;
       case "html":
         return <React.Fragment key={key}>{node.value}</React.Fragment>;
       default: {
@@ -386,6 +391,7 @@ function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext)
         );
       case "code": {
         const c = node as MdastCode;
+        if (ctx.passive) return <pre key={key}><code>{c.value}</code></pre>;
         return (
           <CodeBlock
             key={key}
@@ -478,7 +484,7 @@ function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext)
         const el = node as MdxJsxFlowElement;
         const align = parseAlignmentStyle(getJsxAttr(el, "style"));
         const rawId = getJsxAttr(el, "id");
-        const safeId = isBlockAnchor(rawId) ? rawId : undefined;
+        const safeId = !ctx.passive && isBlockAnchor(rawId) ? rawId : undefined;
         const inner = renderBlockNodes(el.children as Nodes[], key, ctx);
         return align || safeId ? (
           <div key={key} id={safeId} style={align ? { textAlign: align } : undefined}>
@@ -488,6 +494,8 @@ function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext)
           <React.Fragment key={key}>{inner}</React.Fragment>
         );
       }
+      case "definition":
+        return ctx.passive ? <p key={key}>[{node.label}] {node.url}</p> : null;
       case "html":
         return <p key={key}>{node.value}</p>;
       default:
@@ -499,34 +507,21 @@ function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext)
   });
 }
 
-export function MarkdownView({
-  content,
-  trackSourcePositions,
-  className = "",
-  trailingCursor = false,
-  documentFilePath,
-  projectRoot,
-  onOpenLocalFile,
-  onOpenWebUrl,
-  onPreviewArtifact,
-}: MarkdownViewProps) {
-  const astChildren = useMemo(() => {
+export function MarkdownBlocks({ content, ...ctx }: RenderContext & { content: string }) {
+  const nodes = useMemo(() => {
     try {
-      const root = parseRichMarkdownAst(content || "");
-      return root.children as Nodes[];
+      return parseRichMarkdownAst(content || "").children as Nodes[];
     } catch {
-      return [] as Nodes[];
+      return [];
     }
   }, [content]);
+  return <>{nodes.length ? renderBlockNodes(nodes, "md", ctx) : content}</>;
+}
 
-  const ctx = useMemo<RenderContext>(
-    () => ({ trackSourcePositions, documentFilePath, projectRoot, onOpenLocalFile, onOpenWebUrl, onPreviewArtifact }),
-    [trackSourcePositions, documentFilePath, projectRoot, onOpenLocalFile, onOpenWebUrl, onPreviewArtifact]
-  );
-
+export function MarkdownView({ className = "", trailingCursor = false, ...props }: MarkdownViewProps) {
   return (
     <div className={`vl-markdown ${className}`}>
-      {astChildren.length > 0 ? renderBlockNodes(astChildren, "md", ctx) : content}
+      <MarkdownBlocks {...props}/>
       {trailingCursor && <span className="stream-caret" aria-hidden="true" />}
     </div>
   );

@@ -20,12 +20,14 @@ import {
 import { BriefContext, CoreBriefPanel } from "./components/CoreBriefPanel.js";
 import { MatterCorrectionProvider } from "./components/MatterCorrection.js";
 import "./components/MatterCorrection.css";
+import type { TodoListState } from "./components/TodoCatalogList.js";
 import { useAppState } from "./app/UseAppState.js";
 
 type NavTab = "chat" | "todo" | "space" | "loom" | "schedules" | "plugins";
 
 export function App() {
   const app = useAppState();
+  const todoList = useRef<TodoListState | null>(null);
   const [todoCreating, setTodoCreating] = useState(false);
   const [briefOpen,setBriefOpen] = useState(false);
 
@@ -123,6 +125,7 @@ export function App() {
       }
       if (payload.openBrief) setBriefOpen(true);
       if (payload.tab === "todo" && payload.actionId) {
+        setTodoCreating(false);
         loom.focusTodoAction(payload.actionId);
       } else if (payload.tab === "loom" && payload.runCycle) {
         void loom.handleRunLoom2FastCycle();
@@ -247,7 +250,17 @@ export function App() {
             streamingSessionId={streamingSessionId}
             organization={organization}
             searchQuery={searchQuery}
-            onSelectNavTab={nav.setNavTab}
+            onSelectNavTab={async tab => {
+              if (!(await nav.setNavTab(tab))) return;
+              // A sidebar visit opens the collection. Only history or an explicit
+              // citation should restore a previously selected manuscript.
+              if (tab === "todo") {
+                if (navTab === tab && (loom.selectedTodoActionId || todoCreating)) nav.recordVisit();
+                loom.setSelectedTodoActionId(null);
+                loom.setTodoProposalId(null);
+                setTodoCreating(false);
+              }
+            }}
             onSearchQueryChange={setSearchQuery}
             onSelectProject={nav.selectProject}
             onPickProject={() => void actions.handlePickProject()}
@@ -365,7 +378,10 @@ export function App() {
           )}
           {navTab === "todo" && (
             <TodoReviewHubView
-              key={loom.selectedTodoAction?.actionId ?? "catalog"}
+              listState={todoList}
+              loadError={loom.loom2Error}
+              selectedProposalId={loom.todoProposalId}
+              onSelectProposal={loom.setTodoProposalId}
               nowMs={loom.todoNowMs}
               creatingTodo={todoCreating}
               project={activeProject}
@@ -398,6 +414,8 @@ export function App() {
                 setTodoCreating(false);
               }}
               onSelectAction={(actionId) => {
+                nav.recordVisit();
+                loom.setTodoProposalId(null);
                 loom.setSelectedTodoActionId(actionId);
               }}
               onTodoCreated={(created) => {
@@ -479,8 +497,19 @@ export function App() {
                 loom.setLoomHighlightedAnchorId(anchorId ?? null);
               }}
               onBack={["loom", "todo"].includes(nav.visits.before.at(-1)?.tab ?? "") ? () => nav.travel(true) : undefined}
+              onReview={async (id: string, anchor: string) => {
+                const task = loom.loomCatalog?.relatedTasks.get(id)?.find(t => t.proposals.some(p => p.id === anchor));
+                if (task && await nav.setNavTab("todo")) {
+                  setTodoCreating(false);
+                  loom.focusTodoAction(task.item.actionId);
+                  loom.setTodoProposalId(anchor);
+                }
+              }}
               onOpenTodoAction={async (actionId) => {
-                if (await nav.setNavTab("todo")) loom.focusTodoAction(actionId);
+                if (await nav.setNavTab("todo")) {
+                  setTodoCreating(false);
+                  loom.focusTodoAction(actionId);
+                }
               }}
               onRefreshAll={async () => {
                 await loom.refreshLoom2State(activeProjectId);

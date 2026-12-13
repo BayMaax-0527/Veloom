@@ -1,4 +1,5 @@
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
+import type { TodoListState } from "./TodoCatalogList.js";
 import type { LoomCatalog } from "./LoomCatalog.js";
 import type {
   LoomActionItem,
@@ -17,6 +18,10 @@ export type TodoFilterTab = "open" | "snoozed" | "closed" | "all";
 export type TodoSidebarCategory = "open" | "work" | "personal" | "snoozed" | "closed";
 
 export interface TodoReviewHubViewProps {
+  listState?: React.MutableRefObject<TodoListState | null>;
+  loadError?: string;
+  selectedProposalId?: string | null;
+  onSelectProposal?(id: string): void;
   project: ProjectRecord | null;
   actions: LoomActionItem[];
   documents?: CoreDocument[];

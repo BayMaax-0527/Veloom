@@ -21,15 +21,9 @@
   border-color: var(--vl-loom-draft-border);
   box-shadow: 0 3px 12px var(--vl-border-l1);
 }
-.lc .lc-memory > section > :is(h2, h3) { margin: 0 0 .35em; font-size: 16px; }
-.lc .lc-memory > section > p { white-space: pre-wrap; margin: 0; }
-.lc .lc-memory :is(ul, ol) { padding-inline-start: 1.5em; margin-block: .4em; }
-.lc .lc-memory :is(pre, code) { background: var(--vl-code-bg); white-space: pre-wrap; font-size: 13px; }
-.lc .lc-memory blockquote { margin: 8px 0; padding: 4px 12px; border-inline-start: 1px solid var(--vl-border-strong); }
-.lc .lc-memory-table { overflow: auto; }
-.lc .lc-memory-table table { border-collapse: collapse; }
-.lc .lc-memory-table td { padding: 5px 9px; border: 1px solid var(--lc-rule); min-width: 5em; }
-.lc .lc-memory-table tr:first-child { font-weight: 550; background: var(--vl-subtle); }
+.lc .lc-memory > section > :first-child { margin-top: 0; }
+.lc .lc-memory > section > :last-child { margin-bottom: 0; }
+.lc .lc-memory > section > p { white-space: pre-wrap; }
 .lc .lc-observation {
   --lc-note: var(--lc-warn);
   margin: 8px 0 4px;
@@ -66,41 +60,12 @@
 .lc .lc-observation-refs button span { max-width: 19em; overflow: hidden; text-overflow: ellipsis; }
 .lc .lc-observation-refs button:hover { background: var(--vl-hover); }
 .lc .lc-observation-refs svg { color: var(--vl-icon); }
-.lc .lc-adoptions { user-select: none; }
-.lc .lc-adoptions > summary {
-  display: flex; gap: 6px; align-items: center; cursor: pointer; list-style: none;
-  width: fit-content; max-width: 100%; min-height: 26px; line-height: 1.5;
-}
-.lc .lc-adoptions > summary::-webkit-details-marker { display: none; }
-.lc .lc-adoptions > summary svg { flex: none; }
-.lc .lc-adoptions:not([open]) > summary {
-  position: absolute; inset-inline-end: 0; top: .42em; justify-content: center; width: 26px;
-  border-radius: var(--vl-radius-sm); color: var(--vl-icon); opacity: 0;
-}
-.lc .lc-memory > section:is(:hover,:focus-within,[aria-current]) .lc-adoptions > summary { opacity: 1; }
-.lc .lc-adoptions:not([open]) > summary span { display: none; }
-.lc .lc-adoptions:not([open]) > summary:hover { background: var(--vl-hover); color: var(--vl-ink); }
-.lc .lc-adoptions > summary:focus-visible { outline: 2px solid var(--lc-blue); }
-.lc .lc-adoptions > .lc-row { margin-top: 5px; }
-.lc .lc-adoptions[open] > summary { color: var(--vl-ink); font-weight: 500; }
-.lc-reading-sources { max-height: min(60vh, 540px); }
-.lc-reading-sources .lc-proof { margin-top: 8px; border-top: 0; padding-top: 0; }
-.lc-reading-sources .lc-proof h3 { display: none; }
-.lc .lc-memory > section:has(.lc-adoptions) { padding-inline-end: 30px; }
-@media (hover:none) {
-  .lc .lc-adoptions:not([open]) > summary { opacity: 1; }
-}
-.lc .lc-context-links { margin-top: 12px; }
-.lc .lc-task-links { margin-block: 6px; }
-.lc .lc-outputs { padding: 2px 0 2px 12px; gap: 4px; }
-.lc .lc-siblings { padding-inline-start: 10px; margin-block: 8px 18px; }
+
 .lc .lc-cited { margin-block: 18px; }
 .lc .lc-cited h3 { margin-bottom: 4px; }
 .lc .lc-proposal + .lc-cited { margin: 8px 10px 15px; }
 .lc .lc-proposal + .lc-cited h3 { margin-top: 0; color: var(--vl-ink-2); font-size: 12px; font-weight: 500; }
 .lc .lc-proposal + .lc-cited .lc-citation { padding: 3px 0; }
-.lc .lc-proposal + button.lc-source-link, .lc .lc-source-links { color: var(--vl-ink-2); margin-block: 3px; }
-.lc .lc-source-links .lc-cited h3 { display: none; }
 .lc button.lc-citation {
   background: transparent;
   width: 100%;
@@ -116,46 +81,34 @@
 .lc .lc-citation b { font-size: 13px; font-weight: 550; }
 .lc .lc-citation small { margin-top: 2px; }
 .lc .lc-citation svg { color: var(--vl-icon); }
-.lc button.lc-adopter, .lc .lc-outputs button {
-  padding: 4px 7px;
-  min-width: 0;
-  text-align: start;
-  background: transparent;
-  justify-content: flex-start;
-  overflow-wrap: anywhere;
-}
-.lc .lc-adopter b, .lc .lc-outputs b {
-  font-weight: 500;
-  flex-shrink: 0;
-  color: var(--vl-ink-2);
-}
-.lc button.lc-adopter:hover, .lc button.lc-citation:hover, .lc .lc-outputs button:hover { background: var(--vl-hover); }
-.lc .lc-task-links button[aria-current] { background: var(--vl-selected); }
-.lc .lc-task-links button[aria-current] b { color: var(--vl-ink); }
-.lc .lc-adopter svg, .lc .lc-outputs svg { color: var(--vl-icon); }
-.lc .lc-tracked > section { margin-top: 24px; }
-.lc .lc-timeline > div {
-  display: grid;
-  grid-template-columns: 105px minmax(0, 1fr);
-  align-items: baseline;
-  gap: 0 10px;
-  padding-block: 8px;
-  border-bottom: 1px solid var(--lc-rule);
-}
-.lc .lc-timeline time { color: var(--vl-ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
-.lc .lc-timeline button { margin-inline-start: 8px; color: var(--vl-ink-2); }
 @container (max-width: 520px) {
-  .lc .lc-timeline > div { grid-template-columns: minmax(0, 1fr); }
-  .lc .lc-timeline button { display: flex; margin: 0; padding-inline: 0; }
   .lc .lc-memory > section { scroll-margin-top: 110px; }
   .lc .lc-memory > section { padding-inline: 6px; }
   .lc .lc-catalog .vl-capsule-seg-btn { padding-inline: 8px; }
   .lc .lc-catalog .vl-catalog-actions { justify-content: flex-start; }
   .lc .lc-catalog .vl-capsule-search { flex-basis: 100%; }
-  .lc .lc-outputs { padding-inline-start: 3px; }
 }
 @container (max-width: 360px) {
   .lc .lc-catalog .vl-capsule-seg-btn svg { display: none; }
   .lc .lc-catalog .vl-capsule-seg-btn { padding-inline: 7px; gap: 3px; }
   .lc .lc-catalog .vl-capsule-pill { padding-inline: 9px; }
 }
+
+/* Use the same full-height editor stage as the document workspace. */
+.lc-screen .lc-wrap.is-reading:has(> .lc-document) {
+  width: 100%; max-width: none; height: 100%; padding: 0;
+  display: flex; flex-direction: column; min-height: 0;
+}
+.lc-document { display: flex; flex-direction: column; height: 100%; min-height: 0; flex: 1; }
+.lc-document > .mde-root { flex: 1; min-height: 0; }
+.lc-document .lc-title-input {
+  display: block; width: clamp(106px,20cqi,260px); text-overflow: ellipsis; font-weight: 500;
+}
+.lc-document :is(.lc-alert,.lc-warn) { margin-inline: 20px; }
+.lc-document-conflict { max-height: 46%; overflow-y: auto; padding: 4px 20px 12px; }
+.lc-document-text .lc-memory { margin-inline: -12px; }
+.lc-document-text .lc-memory > section { margin-bottom: .6em; }
+.lc-document-text .lc-memory > section > p { margin: 0; }
+.lc-reading-sources .lc-proof { margin-top: 0; border: 0; padding-top: 0; }
+.lc-reading-sources .lc-proof h3 { display: none; }
+.lc-reading-sources .lc-versions { padding-top: 0; border-top: none; }

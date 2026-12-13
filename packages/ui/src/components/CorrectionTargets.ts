@@ -19,6 +19,7 @@ export type CorrectionTarget = {
   revision: number;
   title: string;
   subject: string;
+  proposal?: string;
 };
 
 export function correctionScope(state: CoreState | null, owner: Owner) {
@@ -29,6 +30,9 @@ export function correctionScope(state: CoreState | null, owner: Owner) {
 
 export function todoKey(item: LoomActionItem) {
   return JSON.stringify(["todo", item.threadKey, item.actionId, item.fingerprint, item.title]);
+}
+export function proposalKey(item: LoomActionItem, id: string) {
+  return JSON.stringify([todoKey(item), id]);
 }
 export function referenceKey(item: PromptAttachment) {
   const pin = item.brief;
@@ -42,16 +46,30 @@ export function correctionTargets(state: CoreState | null, owner: Owner, files: 
   const scope = correctionScope(state, owner);
   if (!scope || !state) return targets;
   const documents = new Map(state.documents.filter(d => d.status === "current").map(d => [d.id, d]));
-  const add = (origin: CorrectionTarget["origin"], key: string, doc: CoreDocument, subject: string) => {
-    targets.set(key, { origin, key, scope, id: doc.id, revision: doc.revision, title: doc.title, subject });
+  const add = (origin: CorrectionTarget["origin"], key: string, doc: CoreDocument, subject: string, proposal?: string) => {
+    targets.set(key, { origin, key, scope, id: doc.id, revision: doc.revision, title: doc.title, subject, ...(proposal && { proposal }) });
   };
 
   if (owner.tab === "todo") {
     for (const item of state.actions) {
       if (item.origin !== "ai" || !item.threadKey || item.status !== "pending" || item.staleNeedsRefresh) continue;
       const doc = documents.get(item.threadKey);
-      if (doc && currentSuggestions(doc).some(p => p.id === item.actionId && p.title === item.title)) {
-        add("todo", todoKey(item), doc, item.title);
+      if (!doc) continue;
+      const active = currentSuggestions(doc);
+      const primary = active.find(p => p.id === item.actionId);
+      if (!primary || doc.domain !== item.domainScope) continue;
+      const group = active.filter(p => (p.taskId || p.request || p.id) === (primary.taskId || primary.request || primary.id));
+      // Multi-output duties may carry the exact request as their label, not the lead manuscript title.
+      if (primary.title !== item.title) {
+        if (!primary.artifact && group.length === 1) continue;
+        const ids = new Set(group.flatMap(p => p.refs));
+        const labels = new Set(doc.evidence.filter(e => e.type === "request" && ids.has(e.id) &&
+          e.quote.includes(e.value)).map(e => e.value.trim()));
+        if (labels.size !== 1 || !labels.has(item.title)) continue;
+      }
+      add("todo", todoKey(item), doc, item.title);
+      for (const p of group) {
+        add("todo", proposalKey(item, p.id), doc, p.title, p.id);
       }
     }
   }
@@ -79,11 +97,11 @@ export function correctionTargets(state: CoreState | null, owner: Owner, files: 
 }
 
 export function sameTarget(a: CorrectionTarget, b?: CorrectionTarget) {
-  return !!b && a.scope === b.scope && a.id === b.id && a.revision === b.revision && a.title === b.title && a.key === b.key;
+  return !!b && a.scope === b.scope && a.id === b.id && a.revision === b.revision && a.title === b.title && a.key === b.key && a.proposal === b.proposal && a.subject === b.subject;
 }
 
 /** A duplicate write has no new revision. A later identical correction must never acquire this undo button. */
-export function ownCorrection(doc: CoreDocument, text: string, entry?: string) {
+export function ownCorrection(doc: CoreDocument, text: string, entry?: string, proposal?: string) {
   return doc.memory?.find(row => row.kind === "correction" && row.canUndo && !row.fromPeriod &&
-    row.text === text && (entry === undefined || row.id === entry));
+    row.proposal === proposal && row.text === text && (entry === undefined || row.id === entry));
 }

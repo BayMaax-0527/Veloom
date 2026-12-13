@@ -2,7 +2,8 @@ import { z } from "zod";
 import type { MemoryInput } from "../../../shared/src/LoomMemoryTypes.js";
 import { check, hash, iso, key, requireItem, type StoredRevision } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
-import { offerAfterEdit, readingForEdit } from "./MatterRecheck.js";
+import { writeCorrection, undoCorrection, correctionTarget } from "./LibraryCorrections.js";
+import { offerAfterEdit, readingForEdit, recheckOffer } from "./MatterRecheck.js";
 import { reassertsRoutine } from "./OwnerIntent.js";
 import { disclosure } from "./Disclosure.js";
 import type { Journal } from "./Journal.js";
@@ -17,7 +18,7 @@ export { clearMemory, maintainMemory, pruneMemory } from "./MemoryRetention.js";
 const id = z.string().trim().min(1).max(256);
 const base = { requestId: id, id, revision: z.number().int().positive() };
 const command = z.discriminatedUnion("kind", [
-  z.strictObject({ ...base, kind: noteKind,
+  z.strictObject({ ...base, kind: noteKind, proposal: id.optional(),
     text: z.string().trim().min(1).max(240).regex(/^[^\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+$/u) }),
   z.strictObject({ ...base, kind: z.literal("undo"), entry: z.string().regex(/^[a-f0-9]{32}$/) }),
 ]);
@@ -61,10 +62,10 @@ function changedScene(journal: Journal, item: Entry) {
 
 /** A manual assertion is a separate piece of context. Never splice it into a source, approval,
  * decision, receipt or subsequent human paragraph. Undo removes exactly the selected entry. */
-export function changeMemory(journal: Journal, value: MemoryInput): void {
+export function changeMemory(journal: Journal, value: MemoryInput, affected?: Set<string>) {
   const input = command.parse(value);
   const { db } = journal;
-  db.tx(() => {
+  return db.tx(() => {
     const now = iso(journal.now());
     const current = requireItem(headFor(db, input.id), "事项已撤回或来源未重新核实");
     const { head, doc, scene, state } = current;
@@ -82,9 +83,12 @@ export function changeMemory(journal: Journal, value: MemoryInput): void {
     let item: Entry;
     if (input.kind === "undo") {
       item = requireItem(records.find(e => e.id === input.entry), "只能撤销本事项中本人记录且尚未撤回的内容");
+      if (item.correctionPin) undoCorrection(journal, item);
       forgetEntry(db, item);
     } else {
-      const duplicate = records.find(e => e.kind === input.kind && e.text === input.text);
+      check(!input.proposal || input.kind === "correction", "只有本次纠正可以指定稿件");
+      const proposal = input.proposal ? correctionTarget(db, doc, state, input.proposal) : undefined;
+      const duplicate = records.find(e => e.kind === input.kind && e.text === input.text && e.proposal === input.proposal);
       if (duplicate && !(input.kind==="correction" && reassertsRoutine(input.text,doc.topic,records))) {
         receipt(db, input.requestId, digest, doc.id, head.revision);
         return;
@@ -96,6 +100,8 @@ export function changeMemory(journal: Journal, value: MemoryInput): void {
         createdAt: now, supportedAt: now, sensitive,
         sequence: Number(db.sql.prepare("SELECT coalesce(max(rowid),0)+1 AS n FROM requests").get()!.n),
       };
+      if (proposal) item.proposal = proposal.id;
+      if (input.kind === "correction" && state === "current") writeCorrection(journal, doc, item, proposal);
       writeEntry(db, item);
       assertCapacity(db);
     }
@@ -126,5 +132,9 @@ export function changeMemory(journal: Journal, value: MemoryInput): void {
       doc.revision, nextState, JSON.stringify(doc), doc.id);
     offerAfterEdit(journal,doc,readAt);
     receipt(db, input.requestId, digest, doc.id, doc.revision);
+    if (item.kind === "correction") {
+      affected?.add(doc.id);
+      return recheckOffer(journal, doc);
+    }
   });
 }

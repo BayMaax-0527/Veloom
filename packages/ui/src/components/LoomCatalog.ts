@@ -140,7 +140,8 @@ export function buildLoomCatalog(state: CoreState) {
     const available = unique(context.proposals, p => p.id);
     const primary = available.get(item.actionId);
     if (!primary || primary.state === "changed") continue;
-    const proposals = [...available.values()].filter(p => p === primary || (primary.taskId && primary.taskId === p.taskId));
+    const proposals = [...available.values()].filter(p =>
+      (p.taskId || p.request || p.id) === (primary.taskId || primary.request || primary.id));
     const task = { item, context, primary, proposals };
     tasks.set(item.actionId, task);
     add(relatedTasks, context.id, task);

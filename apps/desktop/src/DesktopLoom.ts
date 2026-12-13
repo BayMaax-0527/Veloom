@@ -7,10 +7,11 @@ import type { TaskOperation } from "../../../packages/context-loom/src/core/Task
 import type { BriefCommand } from "../../../packages/shared/src/LoomBrief.js";
 import { notifyLoom2Updated, showDesktopNotification, type MainRuntime } from "./MainRuntime.js";
 import { CoreWorkerClient } from "./CoreWorkerClient.js";
-import { findAccess, type Access, ReadSession } from "./CoreAccess.js";
+import { budget, findAccess, type Access, ReadSession } from "./CoreAccess.js";
 import type { CaptureIndex } from "./CoreCaptures.js";
 import { recheckSchema } from "../../../packages/context-loom/src/core/MatterRecheck.js";
-import type { MatterRecheck, RunTrigger } from "../../../packages/shared/src/LoomCoreTypes.js";
+import type { ReviewTarget } from "./CoreWire.js";
+import type { CoreProgress, MatterRecheck, RunTrigger } from "../../../packages/shared/src/LoomCoreTypes.js";
 import type { DeliverySelection, DeliveryIssue, DeliveryBatch } from "../../../packages/shared/src/LoomDelivery.js";
 import type { MemoryInput } from "../../../packages/shared/src/LoomMemoryTypes.js";
 import { pairedTargets } from "../../../packages/context-loom/src/core/ReadPlan.js";
@@ -35,7 +36,11 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   private readerIds = new Set<string>();
   private readonly inspectionGrants = new Map<string,number>();
   private readonly continuity: CoreContinuity;
-  private pendingRun?: { id:string; task: Promise<import("../../../packages/shared/src/LoomCoreTypes.js").CoreProgress> };
+  private pendingRun?: { id:string; task: Promise<CoreProgress> };
+  private readonly runningReviews = new Map<string, Promise<CoreProgress>>();
+  private readonly reviews = new Map<string, { item: ReviewTarget; ready: number }>();
+  private reviewTimer?: ReturnType<typeof setTimeout>;
+  private resolvingReview = false;
   private failure = "";
   private opening = false;
   private closing = false;
@@ -95,6 +100,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       },
       message => {
         this.failure = message;
+        this.clearReviews();
         this.delivery?.suspend();
         void this.continuity.close().catch(() => {});
         this.current?.close();
@@ -123,6 +129,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
 
   async close() {
     this.closing = true;
+    this.clearReviews();
     invalidateCoreExports(this.rt);
     this.cachedActions = [];
     this.epoch++;
@@ -228,6 +235,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       this.inspectionGrants.clear();
       this.captureIndex.clear();
       this.epoch++;
+      this.clearReviews();
       await this.delivery?.invalidate();
       this.current?.close();
     }
@@ -367,10 +375,12 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     this.notify(reason);
   }
   async edit(input: CoreEdit) {
+    const epoch = this.epoch;
     await this.canRead();
-    const v = await this.client.call("edit", input);
+    const { reviewTargets, ...saved } = await this.client.call("edit", input);
+    if (reviewTargets) this.afterWrite(reviewTargets, epoch);
     await this.changed("edit");
-    return v;
+    return saved;
   }
   async editPreview(input: CorePreviewEdit) {
     await this.canRead();
@@ -390,8 +400,10 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     return item;
   }
   async remember(input: MemoryInput) {
+    const epoch = this.epoch;
     await this.canRead();
-    await this.client.call("remember",input);
+    const ticket = await this.client.call("remember",input);
+    if (ticket) this.afterWrite([ticket], epoch);
     await this.changed("memory");
   }
   private get sender() { return requireItem(this.delivery,"交付服务未启动"); }
@@ -433,22 +445,84 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     } finally { this.inspection = undefined; }
   }
 
+  private clearReviews() {
+    this.reviews.clear();
+    clearTimeout(this.reviewTimer);
+    this.reviewTimer = undefined;
+  }
+  private canReview() {
+    return this.connection && !this.failure && !this.closing && !this.controlling && !this.rt.isQuitting &&
+      !this.background.pausedUntil && (!this.backgroundOnly || this.background.independent && this.background.running);
+  }
+  // Debounce autosaves per affected judgment, without delaying the write or
+  // pushing unrelated edits back. Never persist content or an execution grant.
+  private afterWrite(items: ReviewTarget[], epoch: number) {
+    if (epoch !== this.epoch || !this.canReview()) return;
+    const ready = Date.now() + 800;
+    for (const item of items) this.reviews.set(item.id, { item, ready });
+    this.armReview();
+  }
+  private armReview() {
+    if (!this.reviews.size || this.resolvingReview || this.reviewTimer || this.pendingRun) return;
+    if (!this.canReview()) return this.clearReviews();
+    let first = Infinity;
+    for (const { ready } of this.reviews.values()) first = Math.min(first, ready);
+    this.reviewTimer = setTimeout(() => {
+      this.reviewTimer = undefined;
+      void this.reviewNext();
+    }, Math.max(0, first - Date.now())).unref();
+  }
+  private async reviewNext() {
+    if (this.resolvingReview || this.pendingRun) return;
+    if (!this.canReview()) return this.clearReviews();
+    const next = [...this.reviews.values()].find(entry => entry.ready <= Date.now());
+    if (!next) return this.armReview();
+    this.resolvingReview = true;
+    const { item } = next;
+    try {
+      // A queued manual or periodic run has priority. A newer save may even
+      // replace an identical ticket while an older paragraph is being judged.
+      const ticket = await this.client.call("resolveReview", item);
+      if (this.pendingRun || this.reviews.get(item.id) !== next) return;
+      this.reviews.delete(item.id);
+      if (ticket && this.canReview()) await this.queue("retry", undefined, undefined, ticket, true);
+    } catch {
+      // Recovery is the existing explicit, scoped retry. Never spin, broaden
+      // the search or report a failed save after the transaction committed.
+      if (this.reviews.get(item.id) === next) this.reviews.delete(item.id);
+    } finally {
+      this.resolvingReview = false;
+      this.armReview();
+    }
+  }
+
   run() { return this.queue("manual"); }
   recheck(item:MatterRecheck) {
     const target=recheckSchema.parse(item);
     return this.queue("retry",undefined,undefined,target);
   }
-  private queue(trigger:RunTrigger, targets?:string[], revision?:number, recheck?:MatterRecheck) {
-    const id = hash(trigger,targets?.toSorted(),revision,recheck);
+  private queue(trigger:RunTrigger, targets?:string[], revision?:number, recheck?:MatterRecheck, automatic = false) {
+    const id = hash(this.epoch,trigger,targets?.toSorted(),revision,recheck);
+    const existing = recheck && this.runningReviews.get(id);
+    if (existing) return existing;
+    if (recheck && !automatic) {
+      const waiting = this.reviews.get(recheck.id);
+      if (waiting && hash(waiting.item) === hash(recheck)) this.reviews.delete(recheck.id);
+    }
     if (this.pendingRun?.id===id) return this.pendingRun.task;
     const previous = this.pendingRun?.task;
     const epoch = this.epoch;
     const task = (async () => {
       if (previous) await previous.catch(() => {});
       check(!this.closing && this.epoch===epoch, "更新已取消");
-      if (trigger==="manual" || trigger==="retry") this.continuity.interrupt();
-      return this.execute(trigger,targets,revision,recheck);
-    })().finally(() => { if (this.pendingRun?.task===task) this.pendingRun=undefined; });
+      if (!automatic && (trigger==="manual" || trigger==="retry")) this.continuity.interrupt();
+      return this.execute(trigger,targets,revision,recheck,automatic);
+    })().finally(() => {
+      if (recheck) this.runningReviews.delete(id);
+      if (this.pendingRun?.task===task) this.pendingRun=undefined;
+      this.armReview();
+    });
+    if (recheck) this.runningReviews.set(id, task);
     this.pendingRun = { id,task };
     return task;
   }
@@ -457,7 +531,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       "请选择要更新的来源");
     return this.queue("retry",sources);
   }
-  private async execute(trigger: RunTrigger, targets?: string[], revision?: number, recheck?:MatterRecheck) {
+  private async execute(trigger: RunTrigger, targets?: string[], revision?: number, recheck?:MatterRecheck, automatic = false) {
     check(!this.current && !this.opening, "脉络正在更新");
     this.opening = true;
     const epoch = this.epoch;
@@ -477,7 +551,13 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
         "权限或设置已变化，不能继续核对");
       // An empty allow-list denies S0 reads, lookbacks and S1, even if a worker requests one.
       const focus = recheck ? [] : targets ? pairedTargets(access.auth.bindings, targets) : undefined;
-      const session = new ReadSession(this.rt, access, this.captureIndex,focus,trigger);
+      // The worker uses the existing local retry grant. Model dispatch must
+      // still observe the stricter automatic budget and usage accounting.
+      if (automatic) {
+        check(this.canReview(), "已暂停自动核对");
+        budget(this.rt);
+      }
+      const session = new ReadSession(this.rt, access, this.captureIndex,focus,automatic ? "event" : trigger);
       this.current = session;
       try { return await this.client.call("begin", session.token, access.options.model, access.auth.revision,
         { ...routeReceipt(access.routes,access.auth.bindings), trigger, focus, ...(recheck && {recheck}) }); }
@@ -492,6 +572,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   private async stopRun(operation: "cancel" | "interruptRun") {
     this.continuity.interrupt();
     this.epoch++;
+    this.clearReviews();
     const done = this.client.call(operation);
     this.current?.close();
     await done;
@@ -499,5 +580,10 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
 
   // Backup callbacks execute while the configuration store is locked. Never re-enter that lock.
   async snapshot() { return this.client.call("backup"); }
-  async restore(value: CoreBackup) { return this.client.call("restore", value); }
+  async restore(value: CoreBackup) {
+    const result = await this.client.call("restore", value);
+    this.epoch++;
+    this.clearReviews();
+    return result;
+  }
 }

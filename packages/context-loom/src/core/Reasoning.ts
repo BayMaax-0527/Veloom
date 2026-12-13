@@ -1,5 +1,6 @@
 import { preparation, writingForm, writingReady, writingRules } from "./Writing.js";
-import { acceptsArtifact, completeDescriptor, coordinatedSlots, coordinationRules, artifactRules, artifactSchema, artifactSlots, isMessage, supplementalMessages } from "./Artifacts.js";
+import { acceptsArtifact, collectionProgress, completeDescriptor, coordinatedSlots, coordinationRules, artifactRules, artifactSchema, artifactSlots, isMessage, supplementalMessages } from "./Artifacts.js";
+import { progressRules } from "./ArtifactStatus.js";
 import { isSelfCommitment } from "./SelfCommitments.js";
 import { allowedCommitmentResult, inactiveAssignment, reviewOnly } from "./DutyIdentity.js";
 import { headingSatisfied } from "./HeadingChange.js";
@@ -397,6 +398,7 @@ export function judgeRequest(ctx: Context, analysis: Analysis) {
   const collection=single && /分析|评估|测算|核算|对比|研判/.test(requested(single)) &&
     !/批准|审批|回复|签发|二选一|是否|格式|标题|决定|投票/.test(requested(single)) &&
     coordinatedSlots(ctx,single,outputs.map(o=>o.artifact)).length===outputs.length;
+  const progress=myRequests.flatMap(request=>collectionProgress(ctx,analysis,fact(matter,request)).map(change=>({request,...change})));
   const actions = collection ? coordinationRules : outputs.length ? actionRules.replace("同一业务问题只保留一个行动。",
     "同一业务问题只建一条责任，附属成果可分别列出。")+"\n"+artifactRules : actionRules;
   const rules = myRequests.length ? actions : [
@@ -410,12 +412,13 @@ export function judgeRequest(ctx: Context, analysis: Analysis) {
     "backgroundRequests 是本人明确免除或不希望提醒的日常执行要求。只作背景，不建行动，不在结论或理由中催办。不能推定已完成、已转交或已更换负责人。保留独立的重大决定。" :
     ctx.memory?.routine ? "本人已更新日常工作的要求。按本次原文和 myRequests 判断，不沿用被本人更改的旧要求。" : "";
   const awareness = awarenessPrompt(ctx,myRequests.length > 0);
-  return prompt("S3", [rules,guidance,awareness,promises].filter(Boolean).join("\n")+readingRules(ctx), { ...material(ctx),
+  return prompt("S3", [rules,guidance,awareness,promises,progress.length && progressRules].filter(Boolean).join("\n")+readingRules(ctx), { ...material(ctx),
     ...(awareness && me.role ? { role:me.role } : {}), summary: analysis.summary, unknowns: analysis.unknowns,
     calculations: analysis.calculations.length ? "核算在正文单独展示。判断与理由只写有原文依据的数字，不写运算结果。" : "",
     myRequests, answered, unchecked, decided, missing,
     ...(selfCommitments.length?{selfCommitments}:{}),
     ...(outputs.length ? {outputs} : {}),
+    ...(progress.length ? {progress} : {}),
     ...(backgroundRequests.length ? { backgroundRequests } : {}),
     rules: myRequests.length ? me.rules : undefined });
 }

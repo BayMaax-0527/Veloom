@@ -124,8 +124,8 @@ async function run(args: string[]) {
     const steps: Array<{replayRequests:number}> = [];
     const calls = await withReplay(async config => {
       steps.push(await launch(root,output,"seed",config));
+      steps.push(await launch(root,output,"exercise",config));
     },async () => {
-      steps.push(await launch(root,output,"exercise"));
       steps.push(await launch(root,output,"reopen"));
     });
     const database = verifyDatabase(root);

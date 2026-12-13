@@ -10,6 +10,7 @@ const renderer = `
   import { flushSync } from "react-dom";
   import "./packages/ui/src/styles/Theme.css";
   import "./packages/ui/src/components/LoomCore.css";
+  import "./packages/ui/src/components/FileWorkspace.css";
   import "./packages/ui/src/components/CoreBriefPanel.css";
   import { TodoCatalogList } from "./packages/ui/src/components/TodoCatalogList";
   import { LoomWorkbenchV2DocDetail } from "./packages/ui/src/components/LoomWorkbenchV2DocDetail";
@@ -50,35 +51,57 @@ const renderer = `
   };
 `;
 
-test("All five todo filters and search remain visible and clickable alongside Loom controls",desktopOptions,async t=>{
+test("Todo status and filters reach all five categories at each width without duplicate Loom controls",desktopOptions,async t=>{
   const h = setUp(t);
   changeTask(h.journal,{op:"create",title:"手工待办",domainScope:"work"});
+  changeTask(h.journal,{op:"create",title:"个人记录",domainScope:"personal"});
   const tasks = listTasks(h.journal,[]);
   const rows = await exerciseDesktop<{width:number;occluded:string[];visited:number}[]>(t,renderer+`
     window.exercise = async () => {
       const result = [];
+      const manual = ${JSON.stringify(tasks)};
+      const ai = {...manual[0],origin:"ai",actionId:p.id,fingerprint:"ai",title:p.title,threadKey:"m"};
       for(const width of [940,886,740,652,520,430]) {
         const visited = new Set();
-        render(<TodoCatalogList actions={${JSON.stringify(tasks)}} activeCategory="open" nowMs={Date.now()} searchQuery="" runningCycle={false}
-          onSearchQueryChange={noop} onSelectCategory={category=>visited.add(category)} onSelectAction={noop}
-          onStartCreate={noop} onRefresh={run} onRunFastCycle={run} onOpenLoomPanorama={noop}
+        const show = tasks => render(<TodoCatalogList key={width} actions={[ai,...tasks]} activeCategory="open" nowMs={Date.now()}
+          searchQuery="" runningCycle={false} onSearchQueryChange={noop} onSelectCategory={category=>visited.add(category)}
+          onSelectAction={noop} onStartCreate={noop} onRefresh={run} onRunFastCycle={run} onOpenLoomPanorama={noop}
           onCompleteTodo={run} onDeleteTodo={run}/>,width);
-        await wait();
-        const tabs = all("nav[aria-label=待办分类] button");
-        const targets = [...tabs,get("[aria-label=搜索待办]"),label("批量管理待办"),label("前往脉络"),label("刷新待办列表"),
-          button("检查更新"),button("新建待办")];
+        show(manual.slice(0,1)); await wait();
+        const targets = [label("待办状态"),get("[aria-label=搜索待办]"),label("筛选与排序"),button("新建待办")];
         const occluded = targets.filter(e=>!inside(e,width)).map(e=>{
           if(!e) return "missing";
           const b=e.getBoundingClientRect();
           const hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);
           return [e.getAttribute("aria-label")||e.textContent,b.x,b.y,b.width,b.height,hit?.className].join(" ");
         });
-        for(const tab of tabs) if(inside(tab,width)) tab.click();
+        if (label("批量管理待办") || label("前往脉络") || label("刷新待办列表") || button("检查更新") ||
+          get(".vl-todo-table-columns, .vl-todo-row-domain, [title=查看判断依据]")) occluded.push("duplicate controls");
+        const menuItem = name => all(".file-action-menu button").find(b=>b.textContent.trim().startsWith(name));
+        for (const [menu,names] of [["待办状态",["待处理","已延后","已闭环"]],["筛选与排序",["工作","个人"]]]) {
+          for (const name of names) {
+            label(menu)?.click(); await wait();
+            if (menuItem("批量管理待办")) occluded.push("batch offered for one manual row");
+            const tab = menuItem(name);
+            if (inside(tab,width)) tab.click(); else occluded.push(name);
+            await wait();
+          }
+        }
+        show(manual); await wait();
+        label("筛选与排序")?.click(); await wait();
+        const batch = menuItem("批量管理待办");
+        if (inside(batch,width)) batch.click(); else occluded.push("batch missing");
+        await wait();
+        button("全选")?.click(); await wait();
+        if (!button("批量完成") || all(".vl-todo-row.is-selected").length!==2 ||
+          get(".vl-todo-row.is-selected")?.innerText.includes(ai.title) || label("待办状态")) occluded.push("batch scope");
+        button("退出选择")?.click(); await wait();
         result.push({width,occluded,visited:visited.size});
       }
       return result;
     };
   `);
+  assert.equal(rows.length,6);
   assert.deepEqual(rows.filter(r=>r.occluded.length || r.visited!==5),[]);
 });
 

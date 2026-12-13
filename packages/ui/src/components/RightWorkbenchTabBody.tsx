@@ -286,7 +286,6 @@ export function RightWorkbenchTabBody({
               key={tab.id}
               action={matchedAction}
               catalog={loomCatalog}
-              onOpenReview={onOpenLoom2DocInMain}
               fallbackTitle={tab.title}
               active={isTabActive}
               onOpenInTodoMain={onOpenTodoActionInMain}

@@ -22,6 +22,7 @@ import {
   resolveMode,
   type MarkdownEditorMode,
 } from "./markdown/MarkdownEditorHelpers.js";
+import type { ToolbarActionItem } from "./EditorTools.js";
 import { MarkdownEditorHeader } from "./markdown/MarkdownEditorToolbar.js";
 import {
   MarkdownDraftRecoveryBanner,
@@ -65,7 +66,20 @@ interface Props {
   lineSeq?: number;
   lineLocation?: Extract<SearchLocation, { kind: "line" }>;
   placeholder?: string;
-  onSave: (nextContent: string) => Promise<void>;
+  /** Database documents own their revision, conflict and flush lifecycle. */
+  managed?: {
+    id: string;
+    dirty: boolean;
+    saving: boolean;
+    change(value: string): void;
+    flush(): Promise<boolean>;
+    preview(body: string): React.ReactNode;
+    actions: ToolbarActionItem[];
+    navigation?: React.ReactNode;
+    titleInput: React.ReactNode;
+    selection?: { offset: number; length: number; key: string };
+  };
+  onSave?: (nextContent: string) => Promise<void>;
   onContentChange?: (draft: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onSelectionChange?: (selectedText: string) => void;
@@ -85,8 +99,9 @@ interface Props {
   onRefineAiDraft?: (draft: CanvasDraftRecord, instruction: string) => void;
 }
 
-export function MarkdownEditor(props: Props) {
-  return <MarkdownEditorDocument key={props.documentFilePath ?? props.documentTitle} {...props} />;
+type EditorProps = Props & ({ managed: NonNullable<Props["managed"]> } | { onSave: NonNullable<Props["onSave"]> });
+export function MarkdownEditor(props: EditorProps) {
+  return <MarkdownEditorDocument key={props.managed?.id ?? props.documentFilePath ?? props.documentTitle} {...props} />;
 }
 
 function MarkdownEditorDocument({
@@ -102,6 +117,7 @@ function MarkdownEditorDocument({
   headerBanner,
   onBack,
   backLabel = "返回文件列表",
+  managed,
   initialMode = "preview",
   autoSaveScope,
   initialLine,
@@ -128,7 +144,7 @@ function MarkdownEditorDocument({
   onRefineAiDraft,
 }: Props) {
   const [requestedMode, setMode] = useState<MarkdownEditorMode>(() =>
-    resolveMode(initialMode, isMarkdown)
+    resolveMode(managed?.dirty ? "edit" : initialMode, isMarkdown)
   );
   const [draft, setDraft] = useState(value);
   const [past, setPast] = useState<string[]>([]);
@@ -181,7 +197,7 @@ function MarkdownEditorDocument({
   const fileImageInputRef = useRef<HTMLInputElement | null>(null);
   const lastPushAtRef = useRef<number>(0);
 
-  usePreviewReadingPosition(previewRef, documentFilePath, compact, mode);
+  usePreviewReadingPosition(previewRef, managed?.id ?? documentFilePath, compact, mode);
 
   const flashToast = useCallback(
     (msg: string, duration = 2600) => {
@@ -193,7 +209,11 @@ function MarkdownEditorDocument({
   // Keep edits entered while an earlier save is still awaiting the filesystem.
   useLayoutEffect(() => {
     if (value === source.current) return;
-    const previouslyClean = currentDraft.current === source.current;
+    if (managed && value === currentDraft.current) {
+      source.current = value;
+      return;
+    }
+    const previouslyClean = managed || currentDraft.current === source.current;
     source.current = value;
     if (!previouslyClean && currentDraft.current !== value) return;
     currentDraft.current = value;
@@ -204,22 +224,23 @@ function MarkdownEditorDocument({
   }, [value]);
 
   useEffect(() => {
-    setMode(resolveMode(initialMode, isMarkdown));
+    if (!managed) setMode(resolveMode(initialMode, isMarkdown));
   }, [initialMode, isMarkdown]);
 
-  const dirty = draft !== value;
+  const dirty = managed?.dirty ?? (draft !== value);
   const setLocalDraft = useCallback(
     (next: string, editMode?: DraftEditMode) => {
       const previous = currentDraft.current;
       currentDraft.current = next;
-      if (next !== source.current) {
+      if (managed) managed.change(next);
+      else if (next !== source.current) {
         recovery.record(next, editMode ?? (mode === "preview" ? "edit" : mode));
       } else {
         recovery.forget(previous);
       }
       setDraft(next);
     },
-    [recovery.record, recovery.forget, mode]
+    [managed, recovery.record, recovery.forget, mode]
   );
 
   useEffect(() => {
@@ -299,14 +320,15 @@ function MarkdownEditorDocument({
   const persistDraft = useCallback(async () => {
     const contentToSave = currentDraft.current;
     if (contentToSave === source.current) return;
+    if (!onSave) return;
     await onSave(contentToSave);
     source.current = contentToSave;
     recovery.forget(contentToSave);
   }, [onSave, recovery.forget]);
 
-  const { saving, flushNow: handleSave } = useDebouncedAutoSave({
+  const localSave = useDebouncedAutoSave({
     dirty,
-    enabled: !recoveryPending,
+    enabled: !managed && !recoveryPending,
     changeKey: draft,
     delayMs: 650,
     scope: autoSaveScope,
@@ -315,6 +337,8 @@ function MarkdownEditorDocument({
       toast.error(error instanceof Error ? error.message : String(error));
     },
   });
+  const saving = managed?.saving ?? localSave.saving;
+  const handleSave = managed?.flush ?? localSave.flushNow;
 
   const handleCopyMarkdown = useCallback(() => {
     void navigator.clipboard?.writeText(draft).then(() => {
@@ -441,6 +465,15 @@ function MarkdownEditorDocument({
     flashToast,
   });
 
+  const selectedKey = useRef("");
+  useEffect(() => {
+    const range = managed?.selection;
+    if (mode === "preview") { selectedKey.current = ""; return; }
+    if (!range || managed?.dirty || mode === "rich" || range.key === selectedKey.current) return;
+    selectedKey.current = range.key;
+    sourceOps.jumpToOffset(range.offset, range.length);
+  }, [managed, mode, sourceOps]);
+
   const handledLineKey = useRef<string | null>(null);
   useEffect(() => {
     const effective =
@@ -499,6 +532,8 @@ function MarkdownEditorDocument({
     >
       <MarkdownEditorHeader
         mode={mode}
+        embeddedActions={managed?.actions}
+        headerStart={managed && (mode === "preview" ? managed.navigation : managed.titleInput)}
         isMarkdown={isMarkdown}
         isRichMode={isRichMode}
         isSourceEditing={isSourceEditing}
@@ -536,8 +571,8 @@ function MarkdownEditorDocument({
         onApplyWrap={sourceOps.applyWrap}
         onApplyLinePrefix={sourceOps.applyLinePrefix}
         onInsertSnippet={sourceOps.insertSnippet}
-        onOpenAttachmentPicker={() => setShowAttachmentPicker(true)}
-        onOpenImageUpload={() => fileImageInputRef.current?.click()}
+        onOpenAttachmentPicker={managed ? undefined : () => setShowAttachmentPicker(true)}
+        onOpenImageUpload={managed ? undefined : () => fileImageInputRef.current?.click()}
         onBrowseAiChanges={handleBrowseAiChanges}
         onOpenInlineAiReply={onOpenInlineAiReply}
         onTriggerCreateFromDocument={
@@ -678,6 +713,7 @@ function MarkdownEditorDocument({
           <RichMarkdownSurface
             ref={richRef}
             value={body}
+            isolateResources={!!managed}
             documentTitle={documentTitle}
             toolbarHost={toolbarHost}
             onAskHere={onAskHere}
@@ -703,8 +739,8 @@ function MarkdownEditorDocument({
             onOpenFindShortcut={() => setShowFind(true)}
             onSelectionChange={updateSelection}
             onAskAiForSelection={onAskAiForSelection}
-            onCopyBlockLink={handleCopyBlockLink}
-            onOpenAttachmentPicker={() => setShowAttachmentPicker(true)}
+            onCopyBlockLink={managed ? undefined : handleCopyBlockLink}
+            onOpenAttachmentPicker={managed ? undefined : () => setShowAttachmentPicker(true)}
             onOpenLocalFile={onOpenLocalFile}
             onOpenWebUrl={onOpenWebUrl}
           />
@@ -714,6 +750,7 @@ function MarkdownEditorDocument({
           <textarea
             ref={textareaRef}
             className="mde-textarea"
+            aria-label={managed ? "文档正文" : undefined}
             value={draft}
             placeholder={placeholder}
             spellCheck={false}
@@ -732,7 +769,7 @@ function MarkdownEditorDocument({
             onMouseUp={sourceOps.syncPreviewSelection}
             onKeyUp={sourceOps.syncPreviewSelection}
           >
-            {isMarkdown ? (
+            {managed ? managed.preview(body) : isMarkdown ? (
               <MarkdownView
                 trackSourcePositions={Boolean(onAskAiForSelection)}
                 content={body || "（空文档）"}
@@ -748,7 +785,7 @@ function MarkdownEditorDocument({
         )}
       </div>
 
-      {selectedText && !isRichMode && (
+      {selectedText && !isRichMode && !managed && (
         <MarkdownSelectionBar
           selectedLength={selectedText.length}
           onSaveAsTodo={() => {

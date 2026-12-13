@@ -58,7 +58,7 @@ export interface RichMarkdownTopToolbarProps {
   onOpenAttachmentPicker?: () => void;
   applyCommand: (cmd: string) => void;
   openLinkDialog: () => void;
-  openImageDialog: () => void;
+  openImageDialog?: () => void;
   insertTable: (payload: { rows: number; columns: number }) => void;
   insertCodeBlock: (payload: { language: string }) => void;
   insertHr: () => void;
@@ -459,16 +459,18 @@ export function RichMarkdownTopToolbar({
                 <Paperclip size={13} />
               </button>
             )}
-            <button
-              type="button"
-              data-tool-id="image"
-              className="mde-fmt-btn"
-              title="插入图片（支持本地文件或项目相对路径）"
-              onMouseDown={preventFocusLoss}
-              onClick={() => openImageDialog()}
-            >
-              <ImagePlus size={13} />
-            </button>
+            {openImageDialog && (
+              <button
+                type="button"
+                data-tool-id="image"
+                className="mde-fmt-btn"
+                title="插入图片（支持本地文件或项目相对路径）"
+                onMouseDown={preventFocusLoss}
+                onClick={() => openImageDialog()}
+              >
+                <ImagePlus size={13} />
+              </button>
+            )}
             <button
               type="button"
               data-tool-id="table"

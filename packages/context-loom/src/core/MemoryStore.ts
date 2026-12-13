@@ -32,6 +32,11 @@ const schema = z.strictObject({
   supportedAt: z.iso.datetime(),
   retiredAt: z.iso.datetime().optional(),
   // Never keep raw originals, paths or participant lists in this index.
+  proposal: z.string().min(1).max(256).optional(),
+  correctionPin: z.strictObject({
+    document: z.string().regex(/^doc:[a-f0-9]{32}$/), anchor: signature,
+    revision: z.number().int().positive(), digest: z.string().regex(/^[a-f0-9]{64}$/),
+  }).optional(),
   slot: signature.optional(),
   proof: signature.optional(),
   content: signature.optional(),

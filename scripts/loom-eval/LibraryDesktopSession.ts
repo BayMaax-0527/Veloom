@@ -30,7 +30,7 @@ function isolate() {
   assert.ok(process.env.VELOOM_SMOKE_TEST === "1" && process.env.VELOOM_INTERACTIVE_SMOKE === "1" &&
     process.env.HOME === join(root,"Home") && process.env.CFFIXED_USER_HOME === process.env.HOME &&
     process.env.TMPDIR === root && !process.env.VELOOM_DEV_URL);
-  assert.ok(["seed","exercise","reopen"].includes(step) && (step === "seed") === !!replay);
+  assert.ok(["seed","exercise","reopen"].includes(step) && (step !== "reopen") === !!replay);
   assert.equal(realpathSync(output),output);
   assert.ok(/^LibraryDesktop\.[a-zA-Z0-9]+$/.test(basename(output)));
   assert.deepEqual(process.argv.filter(a => a.startsWith("--user-data-dir")),["--user-data-dir="+profile]);
@@ -176,7 +176,8 @@ function browser(win:BrowserWindow) {
       assert.ok(Math.abs(moved.x-to.x)<2 && Math.abs(moved.y-to.y)<2,"拖动后星点应留在松手位置");
     }
   }
-  return { call,read,ready,resize,shot,until,element,see,click,hover,key,type,pointer };
+  const insert=(text:string)=>send("Input.insertText",{text});
+  return { call,read,ready,resize,shot,until,element,see,click,hover,key,type,pointer,insert };
 }
 
 async function seed({call}:Browser, replay:LocalReplay) {
@@ -230,17 +231,20 @@ function verify(state:CoreState) {
 }
 
 const nav = ".vl-sidebar-nav-item";
-const tab = ".lc-catalog .vl-capsule-seg-btn";
-const tool = ".lc-detail .lc-toolbar button";
+const tab = ".lv2-page :is(.lc-catalog,.editor-header) .vl-capsule-seg-btn";
+const backButton = "button[aria-label=返回上一页]";
+const moreDoc = ".editor-header button[aria-label=更多文档操作]";
+const moreTask = ".lc-manuscript-actions [aria-haspopup=menu]";
+const taskMenu = ".file-action-menu button";
+const docMenu = ".editor-popover button";
 const paragraph = ".lc-memory section[aria-current]";
 const selection = ".lc-proposal[data-selected]";
 const listing = ".lc-library-list button";
-const budgetLane = ".lc-doc-lane:has(.lc-map-matter)";
 const value = (s:string) => JSON.stringify(s);
 
 async function layout(b:Browser) {
   const overflow = await b.read<string[]>(`[...document.querySelectorAll(
-    ".lc-detail,.lc-toolbar,.lc-catalog,.lc-library-list,.lc-doc-lane,.lc-memory,.lc-outputs,.lc-proposal,.lc-stars,.lc-star-inspector"
+    ".lc-detail,.editor-header,.vl-catalog-toolbar,.lc-library-list,.lc-memory,.lc-manuscripts,.lc-proposal,.lc-stars,.lc-star-inspector"
   )].filter(e=>e.clientWidth>0 && e.scrollWidth>e.clientWidth+2).map(e=>e.className)`);
   assert.deepEqual(overflow,[],"出现水平溢出");
 }
@@ -248,8 +252,12 @@ async function layout(b:Browser) {
 async function focused(b:Browser,css:string) {
   await b.until("定位到可见对象 "+css,() => b.read<boolean>(`(() => {
     const e = ${b.element(css)};
-    if (!e || document.activeElement!==e) return false;
-    const top = e.closest("article")?.querySelector(".lc-toolbar")?.getBoundingClientRect().bottom || 0;
+    if (!e) return false;
+    if (e.classList.contains("lc-proposal")) {
+      const active = document.querySelector(".lc-manuscripts [aria-selected=true]");
+      if (!active || "lc-"+active.dataset.manuscript!==e.id) return false;
+    } else if (document.activeElement!==e) return false;
+    const top = e.closest("article")?.querySelector(".editor-header")?.getBoundingClientRect().bottom || 0;
     const rect = e.getBoundingClientRect();
     return rect.top>=top-2 && rect.top<innerHeight && rect.left>=0 && rect.right<=innerWidth;
   })()`));
@@ -259,7 +267,7 @@ async function exported(b:Browser,selector:string,markdown:string,preview=false)
   const before = readdirSync(exportsDir);
   const count = picked;
   pick = preview ? "另存待审内容为 Markdown 副本" : "导出 1 篇 Markdown 文档";
-  await b.click(selector);
+  await b.click(selector,"导出 Markdown");
   await b.until("导出文件完整落盘",() => {
     const files = readdirSync(exportsDir).filter(name => !before.includes(name));
     if (files.length !== 1 || picked !== count+1) return false;
@@ -345,7 +353,7 @@ async function stars(b:Browser) {
   await b.click("button[aria-label=还原星图]");
   await b.pointer(policy,"double");
   await b.see(".lc-memory","450元");
-  await b.click(tool,"返回");
+  await b.click(backButton);
   await b.see(policy);
   const point=()=>b.read("["+b.element(policy)+".offsetLeft,"+b.element(policy)+".offsetTop]");
   const unselected=await point();
@@ -361,7 +369,7 @@ async function stars(b:Browser) {
   assert.deepEqual(await point(),unselected,"键盘关闭详情后不能残留面板布局");
   await b.pointer(policy,"double");
   await b.see(".lc-memory","450元");
-  await b.click(tool,"返回");
+  await b.click(backButton);
   await b.see(policy);
   checks.push("拖动与复位、星图展开还原、双击原位打开、Esc 关闭并以键盘再次打开","关闭节点后立即双击并返回原图");
   await b.click(policy);
@@ -401,7 +409,7 @@ async function stars(b:Browser) {
   await b.click(back);
   await focused(b,paragraph);
   checks.push("跨两次聚焦前进和后退，恢复原图对象与原段落");
-  await b.click(tool,"返回");
+  await b.click(backButton);
   await b.see(sky);
   if (await count(".lc-star-back")) await b.click(".lc-star-back");
   await b.click(task);
@@ -418,7 +426,7 @@ async function stars(b:Browser) {
   await b.click(panel+" button","查看草稿");
   await focused(b,selection);
   await b.see(selection,"市场部");
-  await b.click(tool,"返回");
+  await b.click(backButton);
   await b.see(sky);
   if (await count(".lc-star-back")) await b.click(".lc-star-back");
   checks.push("星图实际绘制、缩放和类型过滤","聚焦文档到原件和准确段落","星图聚焦待办到一份方案及三份稿件，打开指定稿件");
@@ -427,69 +435,64 @@ async function stars(b:Browser) {
 async function graph(b:Browser,state:CoreState) {
   const { matter } = verify(state);
   await b.click(nav,"脉络");
-  await b.see(budgetLane);
+  await b.see(".lc-star[data-kind=document]");
   await layout(b);
   await b.shot("01Overview");
   await stars(b);
-  await b.read(b.element(budgetLane)+".scrollIntoView({block:'center',behavior:'instant'})");
-  await layout(b);
+  await b.click(".lc-star-tools button[aria-label=以列表查看]");
+  await b.see(".lc-star-list [data-kind=document]","年度预算");
+  assert.equal(await b.read("document.querySelectorAll('.lc-sky,.lc-doc-lane').length"),0);
   await b.shot("01Records");
-  await b.click(budgetLane+" .lc-minor button","聚焦");
-  await b.see(".lc-map-head","回到全景");
-  assert.equal(await b.read("document.querySelectorAll('.lc-doc-lane').length"),1);
-  await b.click(".lc-map-head button","回到全景");
-  await b.see(".lc-doc-lane","差旅报销");
-  await b.click(budgetLane+" .lc-minor button","第 1 段");
-  await focused(b,paragraph);
-  await b.click(paragraph+" .lc-adoptions summary");
-  await b.see(paragraph+" .lc-adopter",matter.title);
-  await b.shot("02Paragraph");
-  await b.click(paragraph+" .lc-adopter",matter.title);
-  await b.see(".lc-tracked h1",matter.title);
-  await b.see(".lc-timeline","进展记录");
-  await b.shot("03Matter");
-  await b.click(".lc-tracked .lc-citation","第 1 段");
-  await focused(b,paragraph);
-  assert.equal(await b.read(b.element(paragraph)+".getAttribute('aria-label')"),"第 1 段");
-  await b.click(tool,"返回");
-  await b.see(".lc-tracked h1",matter.title);
-  await b.click(tool,"返回");
-  await focused(b,paragraph);
-  await b.click(tool,"返回");
-  await b.see(budgetLane);
+  await b.click(".lc-star-tools button[aria-label=以星图查看]");
   await b.click(tab,"事项");
-  await b.see(".lc-index button",matter.title);
+  await b.see(".lc-progress-list button",matter.title);
   await layout(b);
   await b.shot("03MatterList");
-  checks.push("全景与聚焦","段落、事项和返回位置");
+  await b.click(".lc-progress-list button",matter.title);
+  await b.see(".lc-tracked h1",matter.title);
+  assert.equal(await b.read("document.querySelectorAll('.lc-task-links,.lc-citation,.lc-adoptions').length"),0);
+  await b.shot("03Matter");
+  await b.click(".lc-catalog button","查看经过");
+  await b.see(".lc-matter-history","第 1 段");
+  await b.shot("03History");
+  await b.click(".lc-matter-history .lc-citation","第 1 段");
+  await focused(b,paragraph);
+  await b.shot("02Paragraph");
+  assert.equal(await b.read(b.element(paragraph)+".getAttribute('aria-label')"),"第 1 段");
+  await b.click(backButton);
+  await b.see(".lc-tracked h1",matter.title);
+  await b.click(backButton);
+  await b.see(".lc-progress-list button",matter.title);
+  checks.push("全景与列表互斥","事项经过、段落和全局返回位置");
 }
 
 async function duties(b:Browser,state:CoreState) {
   const { plan,proposals } = verify(state);
+  const title=state.actions[0].title;
   assert.deepEqual(await b.read(`[...document.querySelectorAll(${value(tab)})].map(e=>e.title)`),
     ["脉络星图与近期进展","事项","文档"]);
   await b.click(nav,"待办");
-  await b.see(".vl-todo-row-title",plan.title);
+  await b.see(".vl-todo-row-title",title);
   assert.equal(await b.read("document.querySelectorAll('.vl-todo-row-title').length"),1);
   await b.shot("04Todo");
-  await b.click(".vl-todo-row-open",plan.title);
+  await b.click(".vl-todo-row-open",title);
   for (const item of [plan,...proposals.filter(p => p.kind==="document")]) {
-    if (item !== plan) await b.click(".lc-siblings button",item.title);
+    if (item !== plan) await b.click("[data-manuscript="+value(item.id)+"]");
     await focused(b,selection);
     assert.equal(await b.read(b.element(selection)+".id"),"lc-"+item.id);
     assert.equal(await b.read(b.element(selection+" .lc-draft")+".textContent"),item.body);
-    assert.equal(await b.read("document.querySelectorAll('.lc-siblings button').length"),3);
+    assert.equal(await b.read("document.querySelectorAll('.lc-manuscripts [role=tab]').length"),4);
     assert.equal(await b.read("document.querySelectorAll('.lc-proposal').length"),1,"同组稿件切换时只展开当前预览");
     await layout(b);
     if (item === plan) {
-      await b.click(selection+" .lc-plan-map summary");
+      await b.click(".lc-manuscript-actions button[aria-label=查看方案导图]");
       assert.equal(await b.read("document.querySelectorAll('.lc-plan-branch').length"),4);
-      assert.equal(await b.read("document.querySelector('.lc-plan-map[open] + .lc-draft').getClientRects().length"),0);
-      assert.equal(await b.read("document.querySelector('.lc-plan-map[open] + .lc-draft').textContent"),item.body);
+      assert.equal(await b.read("document.querySelectorAll('.lc-draft').length"),0);
       await b.shot("05Plan");
-      await b.click(selection+" .lc-plan-map summary");
+      await b.click(".lc-manuscript-actions button[aria-label=查看正文]");
       await b.see(selection+" .lc-draft");
-      await b.click(selection+" .lc-plan-map summary");
+      assert.equal(await b.read(b.element(selection+" .lc-draft")+".textContent"),item.body);
+      await b.click(".lc-manuscript-actions button[aria-label=查看方案导图]");
       const issue = "财务部编制口径。";
       await b.click(selection+" .lc-plan-branch.is-decision button",issue);
       const editor = b.element("textarea[aria-label=待审正文]");
@@ -498,9 +501,9 @@ async function duties(b:Browser,state:CoreState) {
         return field && document.activeElement===field && field.value.slice(field.selectionStart,field.selectionEnd)===${value(issue)};
       })()`));
       await b.shot("05PlanSelection");
-      await b.click(selection+" .lc-proposal-actions button","保存并预览");
+      await b.click(".lc-manuscript-actions button","完成编辑");
       await b.see(selection+" .lc-draft");
-      await b.click(selection+" .lc-plan-map summary");
+      await b.click(".lc-manuscript-actions button[aria-label=查看方案导图]");
       checks.push("方案导图定位到准确的待决定原文");
       continue;
     }
@@ -510,27 +513,61 @@ async function duties(b:Browser,state:CoreState) {
     const position = doc?.paragraphs.findIndex(p => p.id === ref?.anchor);
     assert.ok(ref && doc && typeof position === "number" && position >= 0);
     const label = "第 "+(position+1)+" 段";
-    const own = selection+" + .lc-cited .lc-citation";
+    const own = ".lc-task-proof .lc-citation";
+    if (focus === "市场部") {
+      await b.shot("06Draft");
+      await b.click(moreTask);
+      await exported(b,taskMenu,item.body,true);
+    }
+    await b.click(moreTask);
+    await b.click(taskMenu,"查看依据");
     await b.see(own,doc.title+" · "+label);
     assert.equal(await b.read("document.querySelectorAll("+value(own)+").length"),item.documentRefs!.length);
-    if (focus !== "市场部") continue;
-    await b.shot("06Draft");
-    await exported(b,selection+" .lc-export-button",item.body,true);
-    await b.click(own,doc.title+" · "+label);
-    await focused(b,paragraph);
-    assert.equal(await b.read(b.element(paragraph)+".getAttribute('aria-label')"),label);
-    await b.click(paragraph+" .lc-adoptions summary");
-    await b.see(paragraph+" .lc-outputs",item.title);
-    await b.click(paragraph+" .lc-adopter","市场部进度.md");
+    if (focus !== "市场部") {
+      await b.click(".lc-task-modal button[aria-label=关闭]");
+      continue;
+    }
+    await b.click(".lc-task-proof .lc-ref-line","市场部进度.md");
     await b.see(".lc-source mark","市场部尚未提交年度预算");
     assert.equal(await b.read(b.element(".lc-source mark")+".textContent"),doc.evidence.find(e=>e.id===proof)!.quote);
     await b.shot("07Original");
     await b.click("button[aria-label=关闭原件]");
-    await b.click(paragraph+" .lc-outputs button",item.title);
+    await b.click(own,doc.title+" · "+label);
+    await focused(b,paragraph);
+    assert.equal(await b.read(b.element(paragraph)+".getAttribute('aria-label')"),label);
+    await b.click(backButton);
     await focused(b,selection);
     assert.equal(await b.read(b.element(selection)+".id"),"lc-"+item.id);
   }
-  checks.push("一条待办跳转方案与三份独立稿件","稿件回指段落、原件和同份稿件","待审文稿导出及原文校验");
+  checks.push("一条待办切换方案与三份独立稿件","稿件查原件、定位文档段落和返回同份稿件","待审文稿导出及原文校验");
+  const market = proposals.find(p=>p.artifact?.focus==="市场部")!;
+  await b.click("[data-manuscript="+value(market.id)+"]");
+  await b.click(moreTask);
+  await b.click(taskMenu,"纠正事实");
+  const correction="市场部已经补交了。";
+  await b.type("textarea[aria-label=写一句纠正]",correction);
+  await b.click(".vl-correction button","记录纠正");
+  await b.see(".vl-correction","已记录这次纠正");
+  await b.until("仅撤回市场部催交并更新方案",async()=>{
+    const fresh=await b.call("overview");
+    const items=fresh.documents.flatMap(d=>d.proposals);
+    if (fresh.actions.length!==1 || items.length!==3 || !items.some(p=>p.kind==="plan" && p.body.includes("市场部已补交"))) return false;
+    assert.deepEqual(items.flatMap(p=>p.artifact?[p.artifact.focus]:[]).sort(),["财务部","销售部"].sort());
+    assert.ok(fresh.library?.some(d=>d.body.includes(correction) && d.body.includes("9份")));
+    assert.ok(fresh.matters?.some(m=>m.summary.includes(correction)));
+    return true;
+  });
+  await b.shot("07Correction");
+  await b.click(".vl-correction button","撤销这次纠正");
+  await b.see(".vl-correction","已撤销这次纠正");
+  await b.click(".vl-correction button","关闭");
+  await b.until("撤销后重新核对",async()=>{
+    const next=await b.call("overview");
+    return next.actions.length===1 && next.documents.flatMap(d=>d.proposals).length===4 &&
+      !next.library?.some(d=>d.body.includes(correction));
+  });
+  checks.push("本人纠正、只撤一份催交、方案与记忆进展更新、撤销并自动复核");
+  await b.click(nav,"脉络");
 }
 
 async function edit(b:Browser,state:CoreState) {
@@ -546,13 +583,13 @@ async function edit(b:Browser,state:CoreState) {
   assert.equal(await b.read("document.querySelectorAll('.lc-proof,.lc-adoptions[open]').length"),0);
   await layout(b);
   await b.shot("08Reading");
-  await b.click(tool,"来源");
+  await b.click(".editor-header [aria-label=文档来源]");
   await b.see(".lc-reading-sources","市场部进度.md");
   await b.click(".lc-reading-sources .lc-list button","市场部进度.md");
   await b.see(".lc-source mark","市场部尚未提交");
   await b.click("button[aria-label=关闭原件]");
   await b.click("button[aria-label=关闭来源]");
-  await b.click(tool,"返回");
+  await b.click(backButton);
   await b.see(listing,policy.title);
   checks.push("打开文档只显示正文，按需查来源并回到原段");
 
@@ -560,26 +597,33 @@ async function edit(b:Browser,state:CoreState) {
   assert.equal(await b.read("document.querySelectorAll("+value(listing)+").length"),1);
   await b.click(listing,policy.title);
   await focused(b,paragraph);
-  await b.click(tool,"编辑");
+  await b.click(".editor-header button","编辑");
+  await b.see(".vl-mdx-page");
+  await b.shot("09RichEditor");
   await b.type("input[aria-label=文档标题]",newTitle);
   const body = policy.body+"\n\n"+newParagraph;
-  await b.type("textarea[aria-label=文档正文]",body);
-  await b.click(tool,"保存");
-  await b.see(".lc-toolbar","已保存");
+  await b.click(".vl-mdx-page");
+  await b.key("ArrowDown","ArrowDown",4,["moveToEndOfDocument"]);
+  await b.key("Enter","Enter");
+  await b.insert(newParagraph);
+  await b.key("s","KeyS",4);
+  await b.see(".mde-statusbar","已自动保存");
   await b.shot("09Saved");
   const saved = verify(await b.call("overview")).policy;
   assert.equal(saved.id,policy.id);
   assert.ok(saved.revision > policy.revision && saved.author === "human");
   assert.equal(saved.title,newTitle);
   assert.equal(saved.body,body);
-  await b.click(tool,"阅读");
+  await b.click(".editor-header button","完成");
   await b.see(".lc-memory",newParagraph);
-  await b.click(tool,"历史差异");
+  await b.click(moreDoc);
+  await b.click(docMenu,"历史差异");
   await b.see(".lc-diff ins",newParagraph);
   await b.shot("10History");
-  await b.click(".lc-versions button","收起");
-  await exported(b,".lc-toolbar .lc-export-button","# "+newTitle+"\n\n"+body);
-  await b.click(tool,"返回");
+  await b.click("button[aria-label=关闭历史]");
+  await b.click(moreDoc);
+  await exported(b,docMenu,"# "+newTitle+"\n\n"+body);
+  await b.click(backButton);
   await b.click(listing,newTitle);
   await b.see(".lc-memory",newParagraph);
   await b.click("button[aria-label=切换深色主题]");
@@ -667,16 +711,17 @@ async function reopen(b:Browser) {
   assert.equal(await b.read("document.querySelectorAll('.rcat-item-btn').length"),1);
   await b.shot("17SideCatalog");
   await b.click(".rcat-item-btn",newTitle);
-  await b.see(".lc-detail.is-compact .lc-memory",newParagraph);
-  await b.see(".lc-detail.is-compact "+paragraph,newParagraph);
-  assert.equal(await b.read(b.element(".lc-detail.is-compact "+paragraph)+".getAttribute('aria-label')"),"第 2 段");
+  await b.see(".lc-document .mde-root.compact .lc-memory",newParagraph);
+  await b.see(".lc-document .mde-root.compact "+paragraph,newParagraph);
+  assert.equal(await b.read(b.element(".lc-document .mde-root.compact "+paragraph)+".getAttribute('aria-label')"),"第 2 段");
   await layout(b);
   await b.shot("18SideDocument");
-  await b.click(".lc-top button","在脉络中查看");
+  await b.click(".right-pane "+moreDoc);
+  await b.click(".right-pane "+docMenu,"在脉络中查看");
   await b.see(".lv2-page .lc-memory",newParagraph);
   await b.see(".lv2-page "+paragraph,newParagraph);
   assert.equal(await b.read(b.element(".lv2-page "+paragraph)+".getAttribute('aria-label')"),"第 2 段");
-  await b.see(".lv2-page .lc-toolbar","v"+policy.revision);
+  assert.equal((await b.call("overview")).library?.find(d=>d.id===policy.id)?.revision,policy.revision);
   checks.push("右栏按正文查找、打开当前版本、返回脉络主视图，均命中第 2 段");
   for (const sample of samples) assert.equal(readFileSync(join(projectPath,sample.locator),"utf8"),sample.text);
   assert.equal(readdirSync(exportsDir).length,2);
@@ -691,7 +736,7 @@ async function run(win:BrowserWindow) {
     else if (step === "exercise") await exercise(b);
     else await reopen(b);
     assert.equal(blockedRequests,0,"拦截到非预期联网");
-    assert.equal(replayRequests>0,step==="seed");
+    assert.equal(replayRequests>0,step!=="reopen");
     assert.deepEqual(errors,[],"发生渲染错误");
     assert.equal(pick,"");
     assert.ok(!win.isFocused() && !win.getOpacity());

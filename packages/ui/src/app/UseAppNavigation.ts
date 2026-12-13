@@ -59,6 +59,8 @@ export interface UseAppNavigationParams {
   setLoomDocRoleFilter: React.Dispatch<React.SetStateAction<LoomDocCategoryFilter>>;
   todoCategory: TodoSidebarCategory;
   setTodoCategory: React.Dispatch<React.SetStateAction<TodoSidebarCategory>>;
+  todoProposalId: string | null;
+  setTodoProposalId: React.Dispatch<React.SetStateAction<string | null>>;
   selectedTodoActionId: string | null;
   setSelectedTodoActionId: React.Dispatch<React.SetStateAction<string | null>>;
   confirmDiscardLoomDirty: () => Promise<boolean>;
@@ -120,6 +122,8 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setLoomDocRoleFilter,
     todoCategory,
     setTodoCategory,
+    todoProposalId,
+    setTodoProposalId,
     selectedTodoActionId,
     setSelectedTodoActionId,
     confirmDiscardLoomDirty,
@@ -301,6 +305,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     loomDocReturnTarget: params.loomDocReturnTarget,
     loomDocRoleFilter,
     todoCategory,
+    todoProposalId,
     selectedTodoActionId,
     scheduleView,
     taskId: selectedScheduleTaskId,
@@ -479,6 +484,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
       setActiveSessionId(destination.sessionId);
     } else if (destination.tab === "todo") {
       setTodoCategory(destination.todoCategory);
+      setTodoProposalId(destination.todoProposalId ?? null);
       setSelectedTodoActionId(destination.selectedTodoActionId);
     } else if (destination.tab === "space") {
       setVisitedSpace(true);

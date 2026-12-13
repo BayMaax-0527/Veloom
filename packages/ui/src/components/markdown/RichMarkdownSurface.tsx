@@ -53,6 +53,7 @@ export interface RichMarkdownSurfaceHandle {
 }
 
 interface RichMarkdownSurfaceProps {
+  isolateResources?: boolean;
   value: string;
   documentTitle?: string;
   documentFilePath?: string;
@@ -91,6 +92,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
   function RichMarkdownSurface(
     {
       value,
+      isolateResources,
       documentTitle = "未命名文档",
       documentFilePath,
       projectRoot,
@@ -224,7 +226,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
         linkDialogPlugin({ LinkDialog: CustomLinkDialog }),
         imagePlugin({
           ImageDialog: VeloomImageDialog,
-          imageUploadHandler: async (file) => {
+          imageUploadHandler: isolateResources ? undefined : async (file) => {
             const dataUrl = await loadImageFileAsDataUrl(file);
             const { documentFilePath: docPath, projectRoot: rootDir } = fileContextRef.current;
             if (rootDir && window.veloom?.files?.saveImageAsset) {
@@ -245,6 +247,8 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
           },
           allowSetImageDimensions: true,
           imagePreviewHandler: async (src) => {
+            // Imported memories may contain untrusted or local image URLs.
+            if (isolateResources) return "data:,";
             const { documentFilePath: docPath, projectRoot: rootDir } = fileContextRef.current;
             return (await resolveDocumentImagePreviewUrl(src, docPath, rootDir)) ?? "data:,";
           },
@@ -260,7 +264,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
         richMarkdownPlugin(),
         veloomEditorUiPlugin(),
       ],
-      [CustomLinkDialog]
+      [CustomLinkDialog, isolateResources]
     );
 
     const bridgeValue = useMemo<SurfaceBridge>(
@@ -278,6 +282,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
         onBrowseAiChanges,
         onOpenInlineAiReply,
         onCopyBlockLink,
+        isolateResources,
         onOpenAttachmentPicker,
       }),
       [
@@ -293,6 +298,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
         onBrowseAiChanges,
         onOpenInlineAiReply,
         onCopyBlockLink,
+        isolateResources,
         onOpenAttachmentPicker,
       ]
     );

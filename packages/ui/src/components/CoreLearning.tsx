@@ -9,6 +9,8 @@ export { CorePlanMap } from "./CoreLearningMap.js";
 
 interface Props {
   expanded?: boolean;
+  proposal?: string;
+  feedbackOnly?: boolean;
   doc: CoreDocument;
   disabled: boolean;
   onRefresh(): Promise<void>;
@@ -32,8 +34,9 @@ function caption(kind: MemoryView["kind"]) {
 }
 
 /** The draft stays bound to the revision on which typing started, including after a failed write. */
-export function useLearning({ doc, disabled, onRefresh, beforeCommit, onCommitted }: Props) {
-  const [kind, setKind] = useState<MemoryKind>("correction");
+export function useLearning({ doc, disabled, onRefresh, beforeCommit, onCommitted, proposal, feedbackOnly }: Props) {
+  const first = feedbackOnly ? "preference" : "correction";
+  const [kind, setKind] = useState<MemoryKind>(first);
   const [text, setText] = useState("");
   const [base, setBase] = useState(doc.revision);
   const [error, setError] = useState("");
@@ -105,7 +108,7 @@ export function useLearning({ doc, disabled, onRefresh, beforeCommit, onCommitte
     const change = { id: doc.id, revision: doc.revision };
     const ticket = entry === undefined ? saveTicket : undoTicket;
     try {
-      const input = entry === undefined ? { ...change, kind, text: clean } :
+      const input = entry === undefined ? { ...change, kind, text: clean, ...(kind === "correction" && proposal ? { proposal } : {}) } :
         { ...change, kind: "undo" as const, entry };
       const request = requestFor(ticket, input);
       if (beforeCommit) {
@@ -118,7 +121,7 @@ export function useLearning({ doc, disabled, onRefresh, beforeCommit, onCommitte
       onCommitted?.(request);
       if (entry === undefined) {
         setText("");
-        setKind("correction");
+        setKind(first);
       }
       setNotice(entry !== undefined ? "已撤销这条记录" : "已记录");
       // Once a write succeeds, even a failed read can only retry the read.
@@ -180,7 +183,7 @@ function LearningPanel(props: Props) {
     <div className="lc-row">
       <select className="vl-settings-select" aria-label="反馈类型" value={kind} disabled={blocked}
         onChange={e => state.select(e.target.value as MemoryKind)}>
-        {(Object.keys(kinds) as MemoryKind[]).map(key => <option value={key} key={key}>{kinds[key][0]}</option>)}
+        {(Object.keys(kinds) as MemoryKind[]).filter(key => !props.feedbackOnly || key !== "correction").map(key => <option value={key} key={key}>{kinds[key][0]}</option>)}
       </select>
       <small>{hint}</small>
     </div>

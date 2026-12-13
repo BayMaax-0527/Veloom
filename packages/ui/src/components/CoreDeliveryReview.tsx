@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, CalendarClock, FilePenLine, Mail, RefreshCw } from "lucide-react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { X, AlertTriangle, CalendarClock, FilePenLine, Mail, RefreshCw } from "lucide-react";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import type { DeliveryReceipt } from "../../../shared/src/LoomDelivery.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
@@ -12,6 +13,8 @@ import {
 } from "./CoreDeliveryReviewParts.js";
 
 interface Props {
+  proposalIds?: string[];
+  activeId?: string;
   doc: CoreDocument;
   disabled: boolean;
   onRefresh: () => Promise<void>;
@@ -82,7 +85,10 @@ function Choices({ items, selected, toggle, disabled, prepare }: {
   </div>;
 }
 
-function Session({ doc,disabled,onRefresh,open:inspect }: Props) {
+function Session({ doc,disabled,onRefresh,open:inspect,proposalIds,activeId }: Props) {
+  const [reviewing, setReviewing] = useState(false);
+  const relevant = useCallback((r: DeliveryReceipt) =>
+    r.item.id === doc.id && (!proposalIds || proposalIds.includes(r.item.proposal)), [doc.id, proposalIds]);
   const [records,setRecords] = useState<DeliveryReceipt[]>([]);
   const [loaded,setLoaded] = useState(false);
   const [readError,setReadError] = useState(false);
@@ -107,7 +113,7 @@ function Session({ doc,disabled,onRefresh,open:inspect }: Props) {
     try {
       const rows = await window.veloom.loom2.core.deliveryList();
       if (alive.current && listSequence.current === request) {
-        setRecords(rows.filter(r => r.item.id === doc.id));
+        setRecords(rows.filter(relevant));
         setReadError(false);
       }
     } catch {
@@ -115,7 +121,7 @@ function Session({ doc,disabled,onRefresh,open:inspect }: Props) {
     } finally {
       if (alive.current && listSequence.current === request) setLoaded(true);
     }
-  },[doc.id]);
+  },[relevant]);
 
   useEffect(() => {
     alive.current = true;
@@ -131,7 +137,7 @@ function Session({ doc,disabled,onRefresh,open:inspect }: Props) {
     };
   },[refresh]);
 
-  const available = candidates(doc,records);
+  const available = candidates(doc,records).filter(p => !proposalIds || proposalIds.includes(p.id));
   const choices = available.filter(item => selected.includes(item.id));
   const blocked = disabled || readError || !loaded;
   const outdated = reviews.some(({ proposal }) => !available.some(p => p.id === proposal.id &&
@@ -196,7 +202,7 @@ function Session({ doc,disabled,onRefresh,open:inspect }: Props) {
 
   function merge(rows: DeliveryReceipt[]) {
     listSequence.current++;
-    setRecords(old => [...rows.filter(r => r.item.id === doc.id),...old.filter(r => !rows.some(v => v.ticket === r.ticket))]);
+    setRecords(old => [...rows.filter(relevant),...old.filter(r => !rows.some(v => v.ticket === r.ticket))]);
   }
 
   function sync() {
@@ -245,7 +251,7 @@ function Session({ doc,disabled,onRefresh,open:inspect }: Props) {
       const core = window.veloom.loom2.core;
       const row = revoke ? await core.deliveryRevoke(r.ticket) : await core.deliveryVerify(r.ticket);
       if (!alive.current) return;
-      if (row.ticket !== r.ticket || row.item.id !== doc.id) throw new Error("回执与当前事项不符，请刷新记录。");
+      if (row.ticket !== r.ticket || !relevant(row) || row.item.proposal !== r.item.proposal) throw new Error("回执与当前事项不符，请刷新记录。");
       merge([row]);
       if (revoke && row.status === "attempting") setNote("已开始提交，无法撤回，请核对执行记录。");
     } catch (e) {
@@ -267,9 +273,9 @@ function Session({ doc,disabled,onRefresh,open:inspect }: Props) {
   if (doc.status === "restricted" || (!available.length && !records.length && !issues.length && !readError && phase === "idle")) return null;
   const one = reviews.length === 1;
   const submitLabel = one ? (reviews[0].view.kind === "draft" ? "发送" : "修改") : "签发 " + reviews.length + " 项";
-  return <section className="lc-delivery" aria-label="审阅与签发">
+  const content = <section className="lc-delivery" aria-label="审阅与签发">
     <div className="lc-bar lc-delivery-heading">
-      <h3 tabIndex={-1} ref={title}>{open ? "签发前核对" : available.length ? "审阅与签发" : "执行记录"}</h3>
+      {!proposalIds && <h3 tabIndex={-1} ref={title}>{open ? "签发前核对" : available.length ? "审阅与签发" : "执行记录"}</h3>}
       {open ? <button type="button" className="vl-modal-text-btn" onClick={() => {
         focus.current = true;
         setReviews([]);
@@ -309,11 +315,45 @@ function Session({ doc,disabled,onRefresh,open:inspect }: Props) {
       {history.length > 0 && <details><summary>更早的执行记录 · {history.length}</summary>{history.map(line)}</details>}
     </div>}
   </section>;
+  if (!proposalIds) return content;
+  const needsReview = readError || records.some(needsAttention);
+  const label = readError ? "回执待核对" : needsReview ? "核对执行记录" : available.length ? "审阅与签发" : "执行记录";
+  const writing = phase !== "idle" || !!action.length;
+  const selectedPreview = activeId && available.find(p => p.id === activeId);
+  const untouched = selectedPreview && loaded && !readError && !records.some(r => r.item.proposal === activeId);
+  return <Dialog.Root open={reviewing} onOpenChange={next => {
+    if (writing) return;
+    setReviewing(next);
+    if (!next) {
+      setReviews([]);
+      setSelected([]);
+      setSchedule(null);
+      setIssues([]);
+      setNote("");
+    }
+  }}>
+    {untouched && selectedPreview && <small>{selectedPreview.kind === "draft" ? "尚未发送" : "尚未写入"}</small>}
+    <Dialog.Trigger asChild>
+      <button className="vl-capsule-pill vl-capsule-neutral">
+        {needsReview && <AlertTriangle size={15} className="lc-warn"/>}{label}
+      </button>
+    </Dialog.Trigger>
+    <Dialog.Portal>
+      <Dialog.Overlay className="vl-dialog-overlay"/>
+      <Dialog.Content className="vl-dialog-content lc lc-modal lc-task-delivery" aria-describedby={undefined}>
+        <div className="lc-bar lc-modal-head">
+          <Dialog.Title tabIndex={-1} ref={title} className="vl-dialog-title">{open ? "签发前核对" : label}</Dialog.Title>
+          <Dialog.Close asChild><button disabled={writing} aria-label="关闭" className="vl-settings-close"><X size={16}/></button></Dialog.Close>
+        </div>
+        <div className="lc-scroll">{content}</div>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
 }
 
 export function CoreDeliveryReview(props: Props) {
   const { doc } = props;
   // A late review or receipt for another matter must never take over this detail pane.
   return doc.status === "restricted" ? null :
-    <Session key={[doc.id,doc.revision,doc.status,doc.pendingStage].join("/")} {...props}/>;
+    <Session key={JSON.stringify([doc.id,doc.revision,doc.status,doc.pendingStage,props.proposalIds])} {...props}/>;
 }

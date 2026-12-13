@@ -4,12 +4,14 @@ import type { CoreChange } from "./LoomCoreTypes.js";
 export type MemoryKind = "correction" | "preference" | "goal" | "adopted" | "sent" | "success" | "failure";
 
 export type MemoryInput = CoreChange & (
-  | { kind: MemoryKind; text: string }
+  | { kind: MemoryKind; text: string; proposal?: string }
   | { kind: "undo"; entry: string }
 );
 
 export interface MemoryView {
   id: string;
+  /** Scope of the owner's correction when it came from a specific manuscript. */
+  proposal?: string;
   kind: MemoryKind | "idea" | "collaborator" | "case";
   text: string;
   createdAt: string;

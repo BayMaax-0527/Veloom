@@ -304,6 +304,8 @@ export function useAppState() {
     setLoomDocRoleFilter: loom.setLoomDocRoleFilter,
     todoCategory: loom.todoCategory,
     setTodoCategory: loom.setTodoCategory,
+    todoProposalId: loom.todoProposalId,
+    setTodoProposalId: loom.setTodoProposalId,
     selectedTodoActionId: loom.selectedTodoActionId,
     setSelectedTodoActionId: loom.setSelectedTodoActionId,
     confirmDiscardLoomDirty: loom.confirmDiscardLoomDirty,

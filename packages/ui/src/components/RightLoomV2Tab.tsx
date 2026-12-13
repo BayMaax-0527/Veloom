@@ -15,7 +15,7 @@ import { LoomWorkbenchV2DocDetail } from "./LoomWorkbenchV2DocDetail.js";
 import { unavailableDocument } from "./CoreDocumentAccess.js";
 import { accessibleLibrary, chatContexts, libraryAttachment } from "../../../shared/src/LibraryAccess.js";
 import { buildLoomCatalog, type LoomCatalog, type OpenLoomItem } from "./LoomCatalog.js";
-import { MatterDetail, MatterLinks, TaskCitations, TaskLinks } from "./LoomCatalogViews.js";
+import { MatterDetail } from "./LoomCatalogViews.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 
 const ACTION_KIND_LABEL: Record<string, string> = {
@@ -63,7 +63,11 @@ export function RightLoomV2DocTab({
   const missing = active && !!library && !!anchor && !catalog?.paragraphs.has(anchor);
   useLayoutEffect(() => {
     // If a deep hit expired, show the reader's revision warning instead of the old offset.
-    if ((!anchor || missing) && scroll.current && !scroll.current.querySelector(".lc-editor")) scroll.current.scrollTop = 0;
+    if ((!anchor || missing) && scroll.current && !scroll.current.querySelector(".lc-editor")) {
+      scroll.current.scrollTop = 0;
+      const preview = scroll.current.querySelector(".mde-preview");
+      if (preview) preview.scrollTop = 0;
+    }
   }, [anchor, anchorSeq, missing]);
   const scope = catalog?.scopeRevision;
   const sendScope = useRef(0);
@@ -128,19 +132,20 @@ export function RightLoomV2DocTab({
   }, [doc, docId, active, onRegisterSendAction, onSendDocPromptToChat, loadDoc, scope, library, catalog]);
   const detail = doc?.id === docId ? doc : editingId === docId ? unavailableDocument(docId) : undefined;
   return <div className="lc lc-screen" style={{ display: active ? "flex" : "none" }}>
-    <div className="lc-top lc-bar">
-      <span>{library ? "脉络文档" : matter ? "脉络事项" : "脉络详情"}</span>
-      {(library ? catalog?.privateDocs.has(docId) : doc && isSensitiveMatter(doc)) &&
+    {!library && <div className="lc-top lc-bar">
+      <span>{matter ? "脉络事项" : "脉络详情"}</span>
+      {doc && isSensitiveMatter(doc) &&
         <span className="lc-urgent">可能含敏感信息</span>}
       {(doc || matter) && onOpenInLoomMain && <button className="vl-modal-pill-btn" onClick={() => open(docId, anchor)}>
         <Maximize2 size={14}/>在脉络中查看
       </button>}
-    </div>
+    </div>}
     {notice && <p className="lc-alert" role="status">{notice}</p>}
     <div className="lc-scroll" ref={scroll}>
       {matter && catalog ? <MatterDetail compact catalog={catalog} matter={matter} open={open}/> :
         detail ? <LoomWorkbenchV2DocDetail key={docId} compact doc={detail} scopeRevision={scope}
         catalog={catalog ?? undefined} highlight={anchor} highlightSeq={anchorSeq} onOpen={open} retryRead={refresh}
+        maximize={onOpenInLoomMain && (() => open(docId, anchor))}
         onWritten={revision => { written.current = revision; }}
         onDirtyChange={dirty => { setEditingId(dirty ? docId : undefined); onDirtyChange(dirty); }}
         onSaved={refresh}/> : <p>{error || (standalone && !local ? "读取中…" : "内容已变化或不在当前读取范围内。")}</p>}
@@ -151,7 +156,6 @@ export function RightLoomV2DocTab({
 interface RightLoomV2ActionTabProps {
   action: LoomActionItem | null;
   catalog?: LoomCatalog | null;
-  onOpenReview?: OpenLoomItem;
   fallbackTitle: string;
   active: boolean;
   onOpenInTodoMain?: (actionId: string) => void;
@@ -162,8 +166,6 @@ interface RightLoomV2ActionTabProps {
 
 export function RightLoomV2ActionTab({
   action,
-  catalog,
-  onOpenReview,
   fallbackTitle,
   active,
   onOpenInTodoMain,
@@ -193,19 +195,17 @@ export function RightLoomV2ActionTab({
     };
   }, [active, action, onRegisterSendAction, onSendActionPromptToChat]);
 
-  const task = action && catalog?.tasks.get(action.actionId);
-  const open: OpenLoomItem = async (id, anchor) => {
-    if (await flushAllAutoSaves("workbench")) onOpenReview?.(id, anchor);
-  };
   const items: ToolbarActionItem[] = action && onOpenInTodoMain
     ? [
         {
           id: "open-todo",
-          label: task && onOpenReview ? "在脉络中审阅待办" : "在「待办」中审阅",
+          label: "在「待办」中审阅",
           icon: <Maximize2 size={14} />,
           display: "pill",
           priority: 10,
-          onSelect: () => task && onOpenReview ? open(task.context.id, task.primary.id) : onOpenInTodoMain(action.actionId),
+          onSelect: async () => {
+            if (await flushAllAutoSaves("workbench")) onOpenInTodoMain(action.actionId);
+          },
         },
       ]
     : [];
@@ -234,11 +234,6 @@ export function RightLoomV2ActionTab({
               {action.reasoningView?.goal && <p className="vl-loom2-summary">{action.reasoningView.goal}</p>}
               {action.reasoningView?.origin && <p className="vl-loom2-summary">{action.reasoningView.origin}</p>}
               {action.reasoningView.risks.map((risk,i) => <p key={i} className="lc-alert">可能含敏感信息 · {risk}</p>)}
-              {catalog && task && onOpenReview && <div className="lc">
-                <MatterLinks matters={catalog.relatedMatters.get(task.context.id) ?? []} open={open}/>
-                <TaskLinks task={task} open={open}/>
-                <TaskCitations catalog={catalog} task={task} open={open}/>
-              </div>}
               {action.origin === "ai" && action.draftText && (
                 <div className="vl-loom2-draft-preview">
                   <div className="vl-loom2-section-label">预制草稿内容</div>

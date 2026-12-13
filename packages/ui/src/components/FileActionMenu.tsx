@@ -1,7 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, MoreHorizontal } from "lucide-react";
-import "./FileWorkspace.css";
 
 export type FileMenuItem = {
   label: string;

@@ -1,15 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { AlertTriangle, ArrowRight, CalendarDays, FileText, Inbox, Mail, MessageSquare, Plug, Send, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, CalendarDays, ChevronRight, FileText, Inbox, Mail, MessageSquare, Plug, Send, X } from "lucide-react";
 import type { CoreDocument, CoreLink, CoreProposal, EvidenceView, SourceCoverage, SourceKind } from "../../../shared/src/LoomCoreTypes.js";
-import { judgmentText, priorityLabel, verifiedSummary } from "./CoreOverview.js";
-import { matterName, panorama, periodOf, sourceLabel, type PanoramaContext } from "./CorePanorama.js";
+import { judgmentText, memoryExcerpt, priorityLabel, verifiedSummary } from "./CoreOverview.js";
+import { comparisonText, matterName, panorama, periodOf, sourceLabel, verifiedEvidence, type Panorama, type PanoramaContext } from "./CorePanorama.js";
 import { AsOf, CorePanoramaHighlights } from "./CorePanoramaHighlights.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
-import type { LoomCatalog } from "./LoomCatalog.js";
+import { targetFor, type LoomCatalog } from "./LoomCatalog.js";
 import { projectLoomStars } from "./LoomStarProjection.js";
 import { LoomLibraryStars } from "./LoomLibraryStars.js";
-import { LoomDocumentMap } from "./LoomDocumentMap.js";
+import { LoomReadingSheet } from "./LoomReadingSheet.js";
 import { librarySensitive } from "../../../shared/src/LibraryAccess.js";
 
 export const relationLabel: Record<CoreLink["relation"], string> = {
@@ -84,6 +84,56 @@ const sourceIcon: Record<SourceKind, typeof Mail> = {
   mail: Mail, calendar: CalendarDays, sent: Send,
 };
 
+// Use the same reading window and authorization as the highlights. An edit
+// or a historical import alone is not evidence of an event in the past week.
+function recentDocuments(catalog: LoomCatalog, view: Panorama) {
+  if (!view.ready) return [];
+  return [...catalog.library.values()].flatMap(doc => {
+    if (doc.status !== "current" || doc.localReadingOnly || catalog.privateDocs.has(doc.id)) return [];
+    const facts = verifiedEvidence(doc, view.sourceMap, view.at);
+    if (!facts) return [];
+    const recent = doc.paragraphs.flatMap(p => {
+      const anchor = targetFor(doc.id, p);
+      if (catalog.paragraphs.get(anchor)?.paragraph !== p || !p.refs.length || p.refs.some(id => !facts.has(id))) return [];
+      const when = p.refs.map(id => facts.get(id)!.when).sort((a,b) => Date.parse(b) - Date.parse(a))[0];
+      return periodOf(when, view.at) === "recent" ? [{ doc, anchor, when, text: p.text }] : [];
+    });
+    return recent.sort((a,b) => Date.parse(b.when) - Date.parse(a.when)).slice(0, 1);
+  }).sort((a,b) => Date.parse(b.when) - Date.parse(a.when)).slice(0, 7);
+}
+
+function RecentChanges({ catalog, view, open, inspect }: {
+  catalog: LoomCatalog; view: Panorama; open: Props["open"];
+  inspect(doc: CoreDocument, evidence: EvidenceView, trigger: HTMLElement): void;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const recent = useMemo(() => recentDocuments(catalog, view), [catalog, view]);
+  const headline = view.notes[0]?.insight.note || (view.compared && comparisonText(view.compared, view.sourceMap))
+    || recent[0]?.text || view.mine[0]?.proposal.title;
+  if (!headline) return null;
+  return <LoomReadingSheet title="近期变化" trigger={
+    <button ref={trigger} className="lc-recent-change" type="button">
+      <CalendarDays size={15}/><b>近 7 天</b><span>{memoryExcerpt(headline, 160)}</span>
+      {view.incomplete && <small>仅据已读部分</small>}<ChevronRight size={14}/>
+    </button>
+  }>{leave => <>
+    <CorePanoramaHighlights view={view} labels={relationLabel}
+      open={(id, anchor) => { leave(); open(id, anchor); }}
+      inspect={(doc, evidence) => {
+        const button = trigger.current;
+        leave();
+        if (button) inspect(doc, evidence, button);
+      }}/>
+    {!!recent.length && <div className="lc-list lc-recent-docs">
+      {!view.notes.length && !view.compared && !view.mine.length && <AsOf view={view}/>}
+      {recent.map(({doc, anchor, text, when}) =>
+        <button type="button" key={doc.id} onClick={() => { leave(); open(doc.id, anchor); }}>
+          <span><small>{doc.title} · {shortTime(when)}</small>{memoryExcerpt(text, 160)}</span><ChevronRight size={14}/>
+        </button>)}
+    </div>}
+  </>}</LoomReadingSheet>;
+}
+
 export function LoomStarMapCanvas({ documents, sources, open, focused, focus, progress, scopeRevision, owner, visibleActions, catalog }: Props) {
   const [inspection, setInspection] = useState<{
     id: string; ref: string; revision: number; scope?: number; trigger: HTMLElement;
@@ -112,9 +162,8 @@ export function LoomStarMapCanvas({ documents, sources, open, focused, focus, pr
 
   const graph=useMemo(()=>catalog && !catalog.legacy ? projectLoomStars(catalog,focused) : undefined,[catalog,focused]);
   if (catalog && graph) return <div className="lc-map" aria-label="脉络全景">
-    {!focused && <CorePanoramaHighlights view={view} labels={relationLabel} open={open} inspect={inspect}/>}
+    {!focused && <RecentChanges key={catalog.scopeRevision} view={view} catalog={catalog} open={open} inspect={inspect}/>}
     <LoomLibraryStars graph={graph} catalog={catalog} open={open} focused={focused} focus={focus} inspect={inspect}/>
-    <LoomDocumentMap catalog={catalog} open={open} focused={focused} graph={graph} focus={focus} inspect={inspect}/>
     {selected && evidence && <CoreEvidenceDialog key={evidence.id} doc={selected} evidence={evidence}
       returnFocus={inspection?.trigger} close={() => setInspection(undefined)}/>}
   </div>;
@@ -129,8 +178,8 @@ export function LoomStarMapCanvas({ documents, sources, open, focused, focus, pr
       {!highlights && !!view.matters.length && <AsOf view={view}/>}
     </div>}
     {!view.matters.length && <div className="lc-summary">
-      {progress ? "还没有可核实的当前事项。已读范围和未读原因可以在下方查看。" :
-        "首次更新将从近 7 天的工作开始。可在下方核对各来源的读取范围。"}
+      {progress ? "还没有可核实的当前事项。可在脉络设置中查看已读范围和未读原因。" :
+        "首次更新将从近 7 天的工作开始。可在脉络设置中核对读取范围。"}
     </div>}
     {view.matters.map(({ doc: d, suggestions, pending, latest, period, masked }) => {
       const groups = new Map<string, EvidenceView[]>();

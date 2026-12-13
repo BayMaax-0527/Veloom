@@ -1,6 +1,6 @@
-import { CoreToolbar } from "./CoreToolbar.js";
+import { CoreNavigation, CoreToolbar } from "./CoreToolbar.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronRight, LoaderCircle, RefreshCw } from "lucide-react";
+import { ChevronRight, LoaderCircle, RefreshCw } from "lucide-react";
 import type { ProjectRecord } from "../../../shared/src/Types.js";
 import type { CoreProgress, CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
@@ -14,7 +14,8 @@ import { LoomStarMapCanvas, shortTime } from "./LoomStarMapCanvas.js";
 import { LoomWorkbenchV2DocDetail } from "./LoomWorkbenchV2DocDetail.js";
 import { unavailableDocument } from "./CoreDocumentAccess.js";
 import { buildLoomCatalog, findDocuments, type LoomCatalog } from "./LoomCatalog.js";
-import { DocumentList, MatterDetail, MatterList } from "./LoomCatalogViews.js";
+import { DocumentList, MatterDetail, MatterHistory, MatterList } from "./LoomCatalogViews.js";
+import { LoomReadingSheet } from "./LoomReadingSheet.js";
 import "./LoomCore.css";
 import "./CorePanorama.css";
 
@@ -48,6 +49,7 @@ export interface LoomWorkbenchV2ViewProps {
   onStarMapModeChange: (mode: "panorama" | "focus", coreId?: string | null) => void;
   onSelectDoc: (docId: string | null, anchorId?: string | null, returnTarget?: "graph" | "list") => void;
   onOpenTodoAction: (actionId: string) => void;
+  onReview?: (id: string, anchor: string) => void;
   onBack?: () => void;
   onRefreshAll: () => Promise<void>;
   onRunFastCycle: () => Promise<void>;
@@ -65,9 +67,9 @@ function Coverage({ state, retry, children }: { state: CoreState; children?: Rea
   const calls = progress?.calls ?? [];
   const tokens = calls.reduce((n,c) => n + (c.tokens ?? 0), 0);
   const unknown = calls.some(c => c.tokens == null);
-  return <details className="lc-coverage" id="lc-coverage">
-    <summary>{gaps.length ? gaps.length + " 处范围未核实" : "读取与处理范围"} · {count} 条原件
-      {progress && " · " + shortTime(progress.finishedAt || progress.startedAt)}</summary>
+  return <div className="lc lc-coverage">
+    <b>{gaps.length ? gaps.length + " 处范围未核实" : "读取与处理范围"} · {count} 条原件
+      {progress && " · " + shortTime(progress.finishedAt || progress.startedAt)}</b>
     {children}
     <p className="lc-secondary">深读近 7 天，概览第 8 至 30 天。仅统计已授权来源与支持的格式，邮件附件不参与判断。</p>
     {coverage.map(c => <div className="lc-source-row" key={c.source}>
@@ -90,7 +92,7 @@ function Coverage({ state, retry, children }: { state: CoreState; children?: Rea
         {call.attempt > 1 && " · 重试"}{call.error && " · " + call.error}
       </small>)}
     </div>
-  </details>;
+  </div>;
 }
 
 export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
@@ -130,8 +132,10 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
   const detail = visible ?? (editingId ? unavailableDocument(editingId) : undefined);
   const back = () => props.onBack ? props.onBack() :
     navigate(props.docReturnTarget === "graph" ? "graph" : matter || catalog?.legacy ? "matters" : library ? "docs" : "graph");
-  const editor = matter && catalog ? <MatterDetail catalog={catalog} matter={matter} open={inspect} back={back}/> :
+  const editor = matter && catalog ? <MatterDetail catalog={catalog} matter={matter} open={inspect}/> :
     detail && <LoomWorkbenchV2DocDetail key={detail.id} doc={detail} scopeRevision={s?.options.revision} catalog={catalog} onOpen={inspect}
+    navigation={library && <CoreNavigation view="docs" matterCount={catalog!.matters.size}
+      libraryCount={catalog!.library.size} navigate={navigate}/>}
     highlight={props.highlightedAnchorId} busy={busy}
     run={onRunFastCycle} onSaved={onRefreshAll} retryRead={onRefreshAll} onDirtyChange={dirty => setEditingId(dirty ? detail.id : undefined)}
     goBack={back}/>;
@@ -152,14 +156,6 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
   const q = searchQuery.trim().toLowerCase();
   const items = catalog.legacy ? documents.filter(d => !q || [d.title, d.body, d.conclusion, d.group].join(" ").toLowerCase().includes(q)) : [];
   const attention = !busy && enabled ? coverage.length ? progressWarning(s, catalog.legacy ? "事项" : "判断") : options.scopeIssue : "";
-  function seeCoverage() {
-    const target = scroll.current?.querySelector<HTMLDetailsElement>("#lc-coverage");
-    if (target) {
-      target.open = true;
-      target.querySelector("summary")?.focus({ preventScroll: true });
-      target.scrollIntoView({ block: "start" });
-    }
-  }
   async function stop() {
     try { await window.veloom.loom2.core.cancel(); }
     catch (e) { setError(formatIpcError(e, "停止更新失败")); }
@@ -176,6 +172,11 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
   }
   async function inspect(target: string, anchor?: string) {
     if (!(await flushAllAutoSaves("loom"))) return;
+    if (anchor && props.onReview && catalog?.relatedTasks.get(target)?.some(task =>
+      task.proposals.some(p => p.id === anchor && p.state !== "changed"))) {
+      props.onReview(target, anchor);
+      return;
+    }
     props.onSelectDoc(target, anchor ?? null, id ? props.docReturnTarget : inList ? "list" : "graph");
     props.onSubViewChange(catalog?.matters.has(target) ? "matters" : "docs");
   }
@@ -199,18 +200,22 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
   const openSettings = async () => {
     if (await flushAllAutoSaves("loom")) setSettings("sources");
   };
+  const retryGaps = !pending && canRun && !busy ? retry : undefined;
   return <div className="lv2-page vl-management-page lc lc-screen">
-    <CoreToolbar documents={catalog.legacy ? items : view === "docs" ? files.map(item => item.doc) : []}
+    {!library && <CoreToolbar
+      actions={matter && <MatterHistory catalog={catalog} matter={matter} open={inspect}/>} documents={catalog.legacy ? items : view === "docs" ? files.map(item => item.doc) : []}
       view={view} matterCount={catalog.legacy ? documents.length : catalog.matters.size} libraryCount={catalog.library.size}
       list={inList && enabled && hasContent}
       search={searchQuery} setSearch={props.onSearchQueryChange} busy={busy} canRun={canRun}
-      navigate={navigate} settings={openSettings} refresh={onRunFastCycle} stop={stop}/>
+      navigate={navigate} settings={openSettings} refresh={onRunFastCycle} stop={stop}/>}
     {busy && <div className="lc-status" role="status"><LoaderCircle size={15} className="lc-rotate"/>
       {progress?.status === "running" ? progressText(progress) : "准备更新…"}</div>}
     {attention && <div className="lc-status lc-gap" role="status">
       <span>{attention}</span>
       {options.scopeIssue && <button onClick={openSettings}>核对范围</button>}
-      {!!coverage.length && <button onClick={seeCoverage}>查看详情</button>}
+      {!!coverage.length && <LoomReadingSheet title="读取与处理范围" trigger={<button>查看详情</button>}>
+        {leave => <Coverage state={s} retry={retryGaps && (sources => { leave(); void retryGaps(sources); })}/>}
+      </LoomReadingSheet>}
     </div>}
     <div key="content" className="lc-scroll" ref={scroll}>
       <div className={"lc-wrap" + (id ? " is-reading" : "")}>
@@ -251,22 +256,16 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
               focused={props.starMapMode === "focus" ? props.focusedCoreId : null}
               focus={id => props.onStarMapModeChange(id ? "focus" : "panorama", id)}/>}
           </>}
-          {(!library || !!attention) && (!!coverage.length || !id) && <Coverage state={s} retry={!pending && canRun && !busy ? retry : undefined}>
-            <div className="lc-bar lc-byline">
-              <span>{[options.selection.name || "未设置本人姓名", options.selection.role].filter(Boolean).join(" · ")}</span>
-              {progress && !busy ? attention ?
-                <small>上次检查 · {shortTime(progress.finishedAt || progress.startedAt)}</small> :
-                <span>{progress.status === "completed" && <Check size={13}/>}{progressText(progress)}</span>
-                : null}
-            </div>
-            {!id && <button className="vl-modal-text-btn" disabled={pending} onClick={toggle}>停用脉络</button>}
-          </Coverage>}
         </>}
-        {enabled && !hasContent && !id && <div className="lc-footnote">
-          <button className="vl-modal-text-btn" disabled={pending} onClick={toggle}>停用脉络</button></div>}
       </div>
     </div>
     {settings && <LoomConfigModal state={s} section={settings} date={date} onSaved={onRefreshAll}
+      diagnostics={dirty => <Coverage state={s} retry={dirty ? undefined : retryGaps}>
+        {enabled && <button className="vl-modal-text-btn" disabled={pending || dirty || busy} onClick={async () => {
+          setSettings(null);
+          await toggle();
+        }}>停用脉络</button>}
+      </Coverage>}
       refreshSignal={props.refreshSignal} close={() => { setDate(undefined); setSettings(null); }}/>}
   </div>;
 }

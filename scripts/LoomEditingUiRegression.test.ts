@@ -26,7 +26,7 @@ const renderer = `
   const writes = [];
   let current = doc, scope = 1, visible = true, hold, mode = "initial";
   const state = () => ({options:{enabled:true,revision:scope,selection:{name:"测试本人",rules:""},provider:"离线"},
-    actions:[],coverage:visible ? [{source:"workspace:p",label:"离线资料",status:"complete",received:1,processed:1,blocks:1,gaps:[]}] : [],
+    actions:[],coverage:visible ? [{source:"workspace:p",category:"workspace",label:"离线资料",status:"complete",received:1,processed:1,blocks:1,gaps:[]}] : [],
     documents:visible ? [current] : []});
   window.veloom = {loom2:{onProgress:()=>()=>{},onUpdated:()=>()=>{},core:{
     deliveryList:async()=>[],history:async()=>visible?[doc]:[],
@@ -38,9 +38,9 @@ const renderer = `
       return current;
     },
   }}};
-  const render = (width=720, list=false, missing=false) => flushSync(() => root.render(<div style={{width,height:690}}>
+  const render = (width=720, list=false, missing=false, subView="docs") => flushSync(() => root.render(<div style={{width,height:690}}>
     <ConfirmDialogHost/>
-    <LoomWorkbenchV2View snapshot={missing?null:state()} selectedDocId={list ? null : doc.id} subView="docs"
+    <LoomWorkbenchV2View snapshot={missing?null:state()} selectedDocId={list ? null : doc.id} subView={subView}
       onRefreshAll={async()=>{}} onRunFastCycle={async()=>{}} onSelectDoc={()=>{}} onSubViewChange={()=>{}}
       onStarMapModeChange={()=>{}} searchQuery=""/>
   </div>));
@@ -51,20 +51,28 @@ const renderer = `
   }
 `;
 
-test("Loom actual toolbar keeps both view buttons, search and export usable at narrow widths, and lists disclosure warnings", desktopOptions, async t => {
+test("Loom keeps navigation, search and export usable, warns on disclosure and offers update only on the overview", desktopOptions, async t => {
   const result = await exerciseDesktop<{ width: number; fits: boolean; risk: boolean }[]>(t,renderer + `
     window.exercise = async () => {
       const results = [];
-      for (const width of [936,740,652,520,430]) {
-        render(width,true);
-        await wait();
+      function reachable(width, targets) {
         const toolbar = document.querySelector(".lc-catalog");
-        const targets = [button("全景"),button("事项1"),document.querySelector('[aria-label="搜索事项"]'),
-          document.querySelector(".lc-export-button"),button("更新脉络")];
-        const boxes = targets.map(e=>e?.getBoundingClientRect());
-        const fits = boxes.every((b,i)=>b && b.width>=28 && b.x>=0 && b.right<=width+1 && b.bottom<=toolbar.getBoundingClientRect().bottom+1
-          && targets[i].contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)));
-        results.push({width,fits,risk:!!document.querySelector(".lc-matters")?.innerText.includes("可能含敏感信息")});
+        return targets.every(e => {
+          const b = e?.getBoundingClientRect();
+          return b && !e.disabled && b.width>=28 && b.x>=0 && b.right<=width+1 && b.bottom<=toolbar.getBoundingClientRect().bottom+1
+            && e.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+        });
+      }
+      for (const width of [936,740,652,520,430]) {
+        render(width,true,false,"matters");
+        await wait();
+        const risk = !!document.querySelector(".lc-matters")?.innerText.includes("可能含敏感信息");
+        const list = !button("更新脉络") && reachable(width, [button("全景"),button("事项1"),button("文档0"),
+          document.querySelector('[aria-label="搜索事项"]'), document.querySelector(".lc-export-button")]);
+        render(width,true,false,"graph");
+        await wait();
+        const overview = reachable(width, [button("更新脉络")]);
+        results.push({width, fits:list && overview, risk, list, overview});
       }
       return results;
     };

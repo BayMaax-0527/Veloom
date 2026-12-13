@@ -8,6 +8,7 @@ import { ViewFilterStrip } from "./ViewFilterStrip.js";
 interface Props {
   documents: CoreDocument[];
   list: boolean;
+  actions?: React.ReactNode;
   view: "graph" | "matters" | "docs";
   matterCount: number;
   libraryCount: number;
@@ -21,20 +22,26 @@ interface Props {
   stop(): void;
 }
 
+export function CoreNavigation(props: Pick<Props, "view" | "matterCount" | "libraryCount" | "navigate">) {
+  const { view, navigate } = props;
+  return <ViewFilterStrip ariaLabel="脉络视图" items={[
+    { id: "graph", label: "全景", title: "脉络星图与近期进展", icon: LoomGraphIcon, active: view === "graph", onSelect: () => navigate("graph") },
+    { id: "matters", label: "事项", icon: Layers, count: props.matterCount,
+      active: view === "matters", onSelect: () => navigate("matters") },
+    { id: "docs", label: "文档", icon: BookOpen, count: props.libraryCount,
+      active: view === "docs", onSelect: () => navigate("docs") },
+  ]}/>;
+}
+
 export function CoreToolbar(props: Props) {
-  const { documents, view, navigate, busy, search, setSearch } = props;
+  const { documents, view, busy, search, setSearch } = props;
   const searchLabel = view === "docs" ? "搜索文档" : "搜索事项";
   return <div className="vl-catalog-toolbar lc-catalog" role="toolbar" aria-label="脉络操作">
     <div className="vl-catalog-start">
-      <ViewFilterStrip ariaLabel="脉络视图" items={[
-        { id: "graph", label: "全景", title: "脉络星图与近期进展", icon: LoomGraphIcon, active: view === "graph", onSelect: () => navigate("graph") },
-        { id: "matters", label: "事项", icon: Layers, count: props.matterCount,
-          active: view === "matters", onSelect: () => navigate("matters") },
-        { id: "docs", label: "文档", icon: BookOpen, count: props.libraryCount,
-          active: view === "docs", onSelect: () => navigate("docs") },
-      ]}/>
+      <CoreNavigation {...props}/>
     </div>
     <div className="vl-catalog-actions">
+      {props.actions}
       {props.list && <>
         <div className="vl-capsule-search">
           <Search size={15} className="vl-capsule-search-icon"/>
@@ -47,13 +54,15 @@ export function CoreToolbar(props: Props) {
         </div>
         {!!documents.length && <CoreExport documents={documents} toolbar disabled={busy}/>}
       </>}
-      <button aria-label="快速收集" title="快速收集" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-        onClick={() => window.veloom.quickInbox.openWindow()}><Inbox size={16}/></button>
-      <button aria-label="脉络设置" title="脉络设置" className="vl-capsule-pill vl-capsule-neutral"
-        onClick={props.settings}><Settings2 size={15}/>范围</button>
+      {view === "graph" && !props.actions && <>
+        <button aria-label="快速收集" title="快速收集" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+          onClick={() => window.veloom.quickInbox.openWindow()}><Inbox size={16}/></button>
+        <button aria-label="脉络设置" title="脉络设置" className="vl-capsule-pill vl-capsule-neutral"
+          onClick={props.settings}><Settings2 size={15}/>范围</button>
+      </>}
       {busy ? <button className="vl-capsule-pill vl-capsule-neutral" onClick={props.stop}>
         <Square size={13}/>停止</button> :
-        props.canRun && <button className="vl-capsule-pill vl-capsule-primary" onClick={props.refresh}>
+        view === "graph" && props.canRun && <button className="vl-capsule-pill vl-capsule-primary" onClick={props.refresh}>
           <RefreshCw size={14}/>更新脉络</button>}
     </div>
   </div>;

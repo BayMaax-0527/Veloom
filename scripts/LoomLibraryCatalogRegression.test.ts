@@ -47,9 +47,13 @@ test("A single request can own four drafts and coexist with another obligation i
   assert.equal(taskOutputs(catalog.tasks.get("verify")!).length, 0);
   assert.deepEqual(findMatters(catalog, "是否另计成本"), [operations, headcount]);
   const html = renderToStaticMarkup(createElement(MatterDetail, { catalog, matter: operations, open() {} }));
-  assert.match(html, /当前进展.*9 份可用.*已做的决定.*分歧与待核实信息.*相关待办.*进展记录/s);
-  assert.match(html, /北区催办.*南区催办.*西区核对.*汇总方案.*确认候补成本/s);
-  assert.match(html, /年度预算人员口径 · 第 2 段.*部门预算汇总办法 · 第 1 段/s);
+  assert.match(html, /年度经营预算.*9 份可用.*按正式名单预汇总。.*待核实.*候补人员是否另计成本/s);
+  assert.doesNotMatch(html, /相关待办|相关判断|进展记录|北区催办|南区催办|西区核对|汇总方案|确认候补成本|第 2 段/);
+  assert.deepEqual(catalog.matterTasks(operations).map(t => [t.primary.title,...taskOutputs(t).map(p => p.title)]), [
+    ["完成本季度预算汇总", "北区催办", "南区催办", "西区核对", "汇总方案"], ["确认候补成本"],
+  ]);
+  assert.deepEqual(catalog.citations(operations.documentRefs, operations.domain).map(c => [c.doc.title, c.number]),
+    [["年度预算人员口径", 2], ["部门预算汇总办法", 1]]);
   assert.doesNotMatch(html, /下期预算人员口径|回复参会邀请|doc:|track:/);
 });
 
@@ -65,7 +69,7 @@ test("A one-off reply links straight to a real task and draft while leaving trac
   assert.equal(entry.tasks.size, 1);
   assert.deepEqual(entry.tasks.get("accept")!.proposals.map(p => p.id), ["accept"]);
   const html = renderToStaticMarkup(createElement(LoomLibraryReader, { doc: mail, catalog, open() {}, inspect() {} }));
-  assert.match(html, /1 项待办.*1 份稿件.*回复参会邀请/s);
+  assert.doesNotMatch(html, /1 项待办|1 份稿件|回复参会邀请|lc-adoptions/);
   assert.doesNotMatch(html, /事项|人员成本/);
 });
 
@@ -88,8 +92,8 @@ test("A shared paragraph resolves only the exact referring matters, obligations 
   assert.equal(selectedParagraph(roster, shared.anchor), undefined);
   assert.equal(selectedParagraph(next, target), undefined);
   const html = renderToStaticMarkup(createElement(LoomLibraryReader, { doc: roster, catalog, target, open() {}, inspect() {} }));
-  assert.match(html, /第 2 段.*2 个事项.*2 项待办.*3 份稿件/s);
-  assert.match(html, /年度经营预算.*人员成本测算.*北区催办.*南区催办.*汇总方案/s);
+  assert.match(html, /第 2 段.*aria-current/s);
+  assert.doesNotMatch(html, /2 个事项|2 项待办|3 份稿件|北区催办|南区催办|汇总方案|lc-adoptions/);
   assert.doesNotMatch(html, /西区核对|下期规划|doc:|track:/);
   roster.paragraphs.reverse();
   roster.body = roster.paragraphs.map(p => p.text).join("\n\n");
@@ -167,9 +171,11 @@ test("The right catalog distinguishes documents, tracked matters and tasks witho
 });
 
 test("The Markdown reader preserves basic formatting and renders links and embedded assets passively", () => {
-  const text = "## 说明\n**正式**\n\n[资料](https://fixture.invalid/) ![图片](https://fixture.invalid/img)\n\n" +
+  const text = "## 说明\n**正式** <u>下划线</u> <mark>重点</mark>\n\n[资料](https://fixture.invalid/) ![图片](https://fixture.invalid/img)\n\n" +
     "<img src='https://fixture.invalid/x'>\n\n|正式|候补|\n|---|---|\n|12|3|";
   const html = renderToStaticMarkup(createElement(MemoryParagraph, { text }));
-  assert.match(html, /<h2>说明<\/h2>.*<strong>正式<\/strong>.*<table>/s);
+  assert.match(html, /<h2>说明<\/h2>.*<strong>正式<\/strong>.*<table\b/s);
+  assert.match(html, /<u>下划线<\/u>.*<mark class="md-highlight">重点<\/mark>/s);
+  assert.match(html, /资料.*fixture\.invalid.*\[图片\] 图片/s);
   assert.doesNotMatch(html, /<img\b|<a\b|<script\b/);
 });

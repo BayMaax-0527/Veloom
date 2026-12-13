@@ -1,15 +1,15 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, CircleCheck, FileText, FilePenLine, Layers, Lightbulb, ListTree, Pilcrow, Waypoints, ArrowLeft, ArrowUpRight, ChevronRight, Focus, Maximize2, Minimize2, Minus, Plus, Scan, X } from "lucide-react";
+import { BookOpen, CircleCheck, FileText, FilePenLine, Layers, Lightbulb, List, ListTree, Network, Search, Pilcrow, Waypoints, ArrowLeft, ArrowUpRight, ChevronRight, Focus, Maximize2, Minimize2, Minus, Plus, Scan, X } from "lucide-react";
 import type { CoreDocument, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
-import type { LoomCatalog, OpenLoomItem } from "./LoomCatalog.js";
-import type { projectLoomStars, StarNode } from "./LoomStarProjection.js";
+import { analysisLabel, targetFor, type LoomCatalog, type OpenLoomItem } from "./LoomCatalog.js";
+import { pendingJudgment } from "./CoreOverview.js";
+import { LoomDocumentMap, starLabels as labels } from "./LoomDocumentMap.js";
+import { projectLoomStars, type StarNode } from "./LoomStarProjection.js";
 import { drawStarMapCanvas } from "./LoomStarMapRenderer.js";
 import { type Camera, emptyCamera, nodePositions, primaryConnections, screenGraph, starLayout, zoomAt } from "./LoomStarLayout.js";
 
 type Graph=ReturnType<typeof projectLoomStars>;
 type Kind=StarNode["kind"];
-const labels:Record<Kind,string>={document:"文档",paragraph:"段落",evidence:"原件",matter:"事项",
-  task:"待办",draft:"草稿",plan:"方案",observation:"推断"};
 const kinds=Object.keys(labels) as Kind[];
 type Pointer={x:number;y:number;camera:Camera;node?:string;origin?:{x:number;y:number};moved:boolean;id:number};
 
@@ -29,7 +29,26 @@ interface Props {
   inspect:(doc:CoreDocument,ref:EvidenceView,trigger:HTMLElement)=>void;
 }
 
-export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Props) {
+// An independent analysis or a recheck notice may exist without any task.
+// Expose it only on the owning document, never on another selection's preview.
+function documentAnalyses(catalog:LoomCatalog,node:StarNode,focused?:string|null) {
+  if(node.kind!=="document" || node.masked || focused && node.id!==focused) return [];
+  const doc=catalog.library.get(node.id);
+  if(!doc) return [];
+  const related = new Set(doc.paragraphs.flatMap(p => catalog.paragraphs.get(targetFor(doc.id,p))?.contexts ?? []));
+  return [...related].flatMap(c => {
+    if (catalog.privateContext(c) || !c.documentRefs?.every(r => !!catalog.lookup(r,c.domain))) return [];
+    const warning=pendingJudgment(c);
+    const label=warning || (!catalog.relatedTasks.has(c.id) && !catalog.relatedMatters.has(c.id) && analysisLabel(c));
+    return label ? [{id:c.id, label, warning}] : [];
+  });
+}
+
+export function LoomLibraryStars({graph:canvasGraph,catalog,open,focus,inspect,focused}:Props) {
+  const [list,setList]=useState(false);
+  const [query,setQuery]=useState("");
+  const [relations,setRelations]=useState(false);
+  const graph=useMemo(()=>list?projectLoomStars(catalog,focused,true):canvasGraph,[canvasGraph,list,catalog,focused]);
   const frame=useRef<HTMLElement>(null);
   const area=useRef<HTMLDivElement>(null);
   const surface=useRef<HTMLCanvasElement>(null);
@@ -48,13 +67,13 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
   const [points,setPoints]=useState(()=>new Map<string,{x:number;y:number}>());
   const types=useMemo(()=>kinds.flatMap(kind=>{
     const entries=graph.nodes.filter(n=>n.kind===kind);
-    return entries.length?[{kind,node:entries[0],count:entries.length}]:[];
+    return entries.length?[{kind,node:entries[0]}]:[];
   }),[graph]);
   const shown=useMemo(()=>{
     const nodes=graph.nodes.filter(n=>!hidden.has(n.kind)||n.id===graph.focusId);
     const index=new Map(nodes.map(n=>[n.id,n]));
     const edges=graph.edges.filter(e=>index.has(e.source)&&index.has(e.target));
-    return {nodes,edges,index,focusId:graph.focusId};
+    return {nodes,edges,index,focusId:graph.focusId,omitted:graph.omitted};
   },[graph,hidden]);
   const center=shown.index.get(graph.focusId ?? "");
   const current=selected && shown.index.get(selected) || undefined;
@@ -72,15 +91,20 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
     return node?[{node,relation:e.relation,passages:e.passages}]:[];
   });
   const linked=new Set(spot?near(spot).map(x=>x.node.id):[]);
-  const layout=useMemo(()=>starLayout(shown,size.width,size.height),[shown,size.width,size.height]);
-  const paths=useMemo(()=>primaryConnections(shown,layout.positions),[shown,layout]);
+  const canvas=useMemo(()=>list?{nodes:[],edges:[],focusId:null}:shown,[list,shown]);
+  const layout=useMemo(()=>starLayout(canvas,size.width,size.height),[canvas,size.width,size.height]);
+  const paths=useMemo(()=>primaryConnections(canvas,layout.positions),[canvas,layout]);
   const sim=screenGraph(layout,camera,hover,points);
-  const positions=nodePositions(shown.nodes,sim,spot);
+  const positions=nodePositions(canvas.nodes,sim,spot);
   const buttons=useRef(new Map<string,HTMLButtonElement>());
   const reset=()=>{cancelPending();setCamera(emptyCamera);setPoints(new Map());setHover(null);drag.current=null;};
   const dismiss=()=>{
     cancelPending();
-    if (active) buttons.current.get(active.id)?.focus({preventScroll:true});
+    if (active) {
+      const row=list ? frame.current?.querySelector<HTMLElement>(".lc-star-list [aria-pressed=true]") : buttons.current.get(active.id);
+      row?.focus({preventScroll:true});
+    }
+    setRelations(false);
     setSelected(null);
     setHover(null);
   };
@@ -93,7 +117,7 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
   function choose(n:StarNode,anchor?:string) {
     cancelPending();
     setPassage(anchor ?? citedPassage(n) ?? (n.kind==="evidence"?n.anchor:undefined));
-    setSelected(n.id);setHover(null);
+    setSelected(n.id);setHover(null);setRelations(false);
   }
   // Keep the target stationary for the second click. Keyboard and inspector
   // navigation do not compete with a double-click and can activate immediately.
@@ -111,7 +135,7 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
     open(n.openId,n.anchor);
   }
   useLayoutEffect(()=>{
-    reset();setSelected(null);setPassage(undefined);setHidden(new Set());
+    reset();setSelected(null);setPassage(undefined);setHidden(new Set());setQuery("");setRelations(false);
     return cancelPending;
   },[focused,catalog.scopeRevision]);
   useLayoutEffect(()=>{
@@ -122,12 +146,10 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
       if(width>0 && height>0) setSize(s=>s.width===width && s.height===height?s:{width,height});
     };
     resize();
-    // Opening or closing the inspector also changes the canvas dimensions.
-    // Measure in the same commit so a quick next click uses the new geometry.
     const observer=new ResizeObserver(resize);
     observer.observe(el);
     return ()=>observer.disconnect();
-  },[!!graph.nodes.length,!!active,large]);
+  },[!!graph.nodes.length,list,large]);
   useLayoutEffect(()=>{
     const canvas=surface.current;
     if(!canvas) return;
@@ -150,7 +172,7 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
     };
     el.addEventListener("wheel",wheel,{passive:false});
     return ()=>el.removeEventListener("wheel",wheel);
-  },[!!graph.nodes.length]);
+  },[!!graph.nodes.length,list]);
   if (!graph.nodes.length && !focused) return <section className="lc-stars" aria-label="脉络星图">
     <header className="lc-bar"><h2>脉络星图</h2></header>
     <div className="lc-sky lc-sky-empty"><p role="status">更新脉络后，星图会显示已归纳的文档、段落和依据。</p></div>
@@ -180,7 +202,10 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
     if (e.key==="Escape") {
       e.stopPropagation();
       cancelPending();
-      if(active) dismiss();
+      if(relations) setRelations(false);
+      else if(active) dismiss();
+      else if(list && query) setQuery("");
+      else if(list) setList(false);
       else if(large) expand(false);
       else if(focused) focus(null);
       return;
@@ -212,6 +237,12 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
     if(active?.kind===kind) setSelected(null);
   }
   const neighbors=active?near(active.id):[];
+  const analyses=active?documentAnalyses(catalog,active,focused):[];
+  const left=!list && (positions.find(p=>p.node.id===active?.id)?.x ?? 0)>size.width/2;
+  function toggleList() {
+    if(list && active && !canvasGraph.nodes.some(n=>n.id===active.id)) focus(active.id);
+    setRelations(false);setQuery("");setList(!list);setHover(null);cancelPending();
+  }
   const multiplePassages=active?.kind==="evidence" &&
     new Set(neighbors.flatMap(item=>item.passages ?? [])).size>1;
   const zoom=(factor:number)=>setCamera(c=>zoomAt(c,c.zoom*factor));
@@ -220,9 +251,14 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
       <div className="lc-row lc-star-heading">
         {focused?<button className="lc-star-back" onClick={()=>focus(null)}><ArrowLeft size={14}/>回到全景</button>:<h2>脉络星图</h2>}
         {center && <h2 className="lc-star-focus" title={center.label} aria-live="polite">{center.label}</h2>}
-        <small>{shown.nodes.length} 个节点 · {shown.edges.length} 条关联{graph.omitted>0?" · 另有 "+graph.omitted+" 个节点未展开":""}</small>
+        {list && <div className="vl-capsule-search">
+          <Search className="vl-capsule-search-icon" size={14}/>
+          <input type="search" className="vl-matter-search" placeholder="搜索节点" aria-label="搜索节点" value={query}
+            onChange={e=>{setQuery(e.target.value);setSelected(null);setRelations(false);}}/>
+        </div>}
       </div>
       <div className="lc-row lc-star-tools">
+        {!list && <>
         {paths.size<shown.edges.length && <button type="button" className="lc-icon lc-star-paths" aria-label="显示全部连线"
           title={allLinks?"只显示主要连线":"显示全部连线"} aria-pressed={allLinks} onClick={()=>showAllLinks(!allLinks)}>
           <Waypoints aria-hidden size={16}/><span>全部连线</span></button>}
@@ -234,9 +270,15 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
           onClick={()=>{expand(!large);reset();if(!large) frame.current?.scrollIntoView({block:"start"});}}>
           {large?<Minimize2 size={15}/>:<Maximize2 size={15}/>}
         </button>
+        </>}
+        <button type="button" aria-label={list?"以星图查看":"以列表查看"} onClick={toggleList}>
+          {list?<><Network size={14}/>星图</>:<><List size={14}/>列表</>}
+        </button>
       </div>
     </header>
     <div className="lc-stars-stage">
+      {list ? <LoomDocumentMap catalog={catalog} graph={shown} open={open} focus={focus} focused={focused}
+        inspect={inspect} active={active?.id} choose={choose} query={query}/> :
       <div ref={area} className="lc-sky" role="group" aria-label="文档及相关工作" onPointerDown={press}
         onPointerMove={move} onPointerCancel={()=>{drag.current=null;}}
         onPointerUp={e=>{
@@ -266,38 +308,47 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
             <i aria-hidden="true">{radius>=10 && <SymbolIcon node={n} size={Math.round(radius*1.05)}/>}</i>
             {offset!==undefined && <span style={{width:w,left:"calc(50% + "+left+"px)",top:"calc(50% + "+offset+"px)"}}>{label}</span>}
           </button>)}
-      </div>
-      {active && <aside key={active.id} className="lc-star-inspector" aria-label="节点详情">
+      </div>}
+      {active && <aside key={active.id+relations} className="lc-star-inspector" data-left={left} aria-label="节点详情">
         <div className="lc-bar">
-          <small><SymbolIcon node={active}/>{labels[active.kind]}{active.status?" · "+active.status:""}</small>
+          {relations ? <button className="lc-star-back" onClick={()=>setRelations(false)}><ArrowLeft size={14}/>返回</button> :
+          <small><SymbolIcon node={active}/>{labels[active.kind]}{active.status && active.status!==labels[active.kind]?" · "+active.status:""}</small>}
           <button className="lc-icon" aria-label="关闭节点详情" onClick={dismiss}><X size={15}/></button>
         </div>
         <h3>{active.label}</h3>
+        {!relations && <>
         {active.masked?<p className="lc-warn">可能含敏感信息，打开后查看。</p>:
           active.summary && active.summary!==active.label && <p>{active.summary}</p>}
         <div className="lc-row lc-star-actions">
           <button className="vl-modal-pill-btn is-primary" onClick={e=>go(active,e.currentTarget)}>
             {active.kind==="observation"?"查看依据":"查看"+labels[active.kind]}<ArrowUpRight size={13}/>
           </button>
-          {active.focusId && active.id!==graph.focusId && <button onClick={()=>focus(active.focusId!)}>
+          {active.focusId && active.id!==graph.focusId && <button onClick={()=>{setList(false);focus(active.focusId!);}}>
             <Focus size={14}/>聚焦</button>}
         </div>
+        {analyses.map(({id,label,warning})=><button type="button" key={id}
+          className={"lc-star-analysis"+(warning?" lc-warn":"")} onClick={()=>open(id)}>
+          {label}<ArrowUpRight size={13}/>
+        </button>)}
         {multiplePassages && neighbors.flatMap(({node,passages})=>
           passages?.map((anchor,i)=><button type="button" className="lc-star-neighbor" key={node.id+anchor}
             onClick={e=>go({...active,anchor},e.currentTarget)}>
             <ArrowUpRight size={13}/><span>查看{node.masked?"对应段落":node.label.split(" · ")[0]}的原文{passages.length>1?" "+(i+1):""}</span>
           </button>) ?? [])}
-        {neighbors.map(({node,relation,passages},i)=><button key={node.id+i} className="lc-star-neighbor"
+        {neighbors.length>0 && <button type="button" className="lc-star-neighbor lc-star-show-links" onClick={()=>setRelations(true)}>
+          <Network size={15}/><span>查看关联（{neighbors.length}）</span><ChevronRight size={14}/>
+        </button>}
+        </>}
+        {relations && neighbors.map(({node,relation,passages},i)=><button key={node.id+i} className="lc-star-neighbor"
           onClick={()=>choose(node,node.kind==="evidence"?passages?.[0]:undefined)}><SymbolIcon node={node}/><span><small>{relation || labels[node.kind]}</small>{node.label}</span>
           <ChevronRight size={14}/></button>)}
       </aside>}
     </div>
     <footer className="lc-row" aria-label="星图图例与筛选">
-      {types.map(({kind,count,node})=><button type="button" aria-pressed={!hidden.has(kind)} key={kind}
+      {types.map(({kind,node})=><button type="button" aria-pressed={!hidden.has(kind)} key={kind}
         disabled={node.kind===center?.kind}
-        onClick={()=>toggle(kind)}><SymbolIcon node={node}/>{labels[kind]}<span>{count}</span></button>)}
-      {!hidden.size && paths.size<shown.edges.length && <small className="lc-star-hint">
-        {allLinks?"已显示全部连线":"选中节点查看全部关联"}</small>}
+        onClick={()=>toggle(kind)}><SymbolIcon node={node}/>{labels[kind]}</button>)}
+      {graph.omitted>0 && <small className="lc-star-hint">另有 {graph.omitted} 个节点可在列表中查看</small>}
       {!!hidden.size && <button type="button" onClick={()=>{setHidden(new Set());reset();}}>显示全部</button>}
     </footer>
   </section>;

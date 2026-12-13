@@ -2,13 +2,6 @@
    Only the reading area has a narrower, centered text column. */
 .lc-screen .lc-wrap { width: 100%; padding-top: 1px; padding-bottom: 36px; }
 .lc-screen .lc-wrap.is-reading { max-width: 900px; }
-.lc-screen .lc-coverage {
-  margin: 20px 0 0; padding: 7px 12px; border: 0;
-  border-radius: var(--vl-radius-md); background: var(--vl-side);
-}
-.lc-screen .lc-coverage summary { padding-block: 5px; }
-.lc-screen .lc-coverage .lc-byline { display: inline-flex; gap: 12px; margin: 10px auto 0 4px; }
-.lc-screen .lc-coverage .vl-modal-text-btn { margin-left: 12px; }
 .lc .lc-highlights {
   border: 1px solid var(--lc-rule); border-radius: var(--vl-radius-md);
   padding: 12px 16px; margin: 0 0 14px;
@@ -60,67 +53,63 @@
   .lc .lc-index .lc-index-name { gap: 7px; }
 }
 
-/* The star map already draws the links. Provide a scannable text view below. */
-.lc .lc-records.lc-map-head { padding: 0 2px; margin-bottom: 10px; }
-.lc .lc-records.lc-map-head h2 { font-size: 15px; }
-.lc .lc-doc-lane {
-  display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(140px,.85fr) minmax(150px,1fr);
-  gap: clamp(18px, 3cqi, 46px); padding: 18px 4px 17px; align-items: start;
-  border-top: .5px solid var(--lc-rule);
+/* An article remains stationary while reading its history or checking a source. */
+.lc .lc-index.lc-progress-list > :is(button,.lc-list-labels) { grid-template-columns: minmax(0,1fr) 106px 16px; }
+.lc .lc-detail.lc-tracked:not(.is-compact) { padding: 34px 12px; max-width: 744px; font-size: 15px; }
+.lc .lc-tracked h1 { margin: 6px 0 24px; }
+.lc .lc-tracked > p:not(.vl-dialog-desc) { white-space: pre-line; margin: 0 0 14px; }
+.lc .lc-tracked strong { font-weight: 600; }
+.lc .lc-tracked.is-compact .vl-capsule-pill { margin-top: 10px; }
+.vl-dialog-overlay.lc-sheet-overlay {
+  backdrop-filter: none; -webkit-backdrop-filter: none; background: color-mix(in srgb,var(--vl-ink) 7%,transparent);
 }
-.lc .lc-doc-lane :is(.lc-track,.lc-pivot,.lc-track button)::after,
-.lc .lc-doc-lane .lc-track::before { display: none; }
-.lc .lc-doc-lane .lc-pivot { padding: 0; border: 0; border-radius: 0; background: none; }
-.lc .lc-doc-lane .lc-pivot .lc-secondary { justify-content: flex-start; font-size: 12px; }
-.lc .lc-doc-lane button.lc-link-title { width: fit-content; font-size: 15px; font-weight: 560; }
-.lc .lc-doc-lane .lc-pivot p { margin: 2px 0 9px; line-height: 1.75; }
-.lc .lc-doc-lane .lc-minor { border: 0; gap: 4px; padding: 0; margin-left: -5px; justify-content: flex-start; }
-.lc .lc-doc-lane .lc-minor button { font-size: 12px; }
-.lc .lc-doc-lane .lc-track { gap: 2px; }
-.lc .lc-doc-lane .lc-track > small { padding: 0 6px 5px; }
-.lc .lc-doc-lane .lc-track button { background: none; padding: 4px 6px; }
-.lc .lc-doc-lane .lc-track button:hover { background: var(--vl-hover); }
-.lc .lc-doc-lane .lc-outcome button { font-size: 13px; line-height: 1.6; background: none; padding: 0 7px 6px; }
-.lc .lc-doc-lane .lc-outcome button b { display: flex; gap: 5px; align-items: center; }
-.lc .lc-doc-lane .lc-outcome .lc-map-matter { background: transparent; }
-.lc .lc-doc-lane .lc-outcome > span { text-align: start; padding: 0 7px; }
-@container (max-width: 730px) {
-  .lc .lc-doc-lane { grid-template-columns: minmax(0,1fr); gap: 12px; }
-  .lc .lc-doc-lane .lc-track { align-items: center; }
-  .lc .lc-doc-lane .lc-track > small { padding-bottom: 0; }
-  .lc .lc-doc-lane .lc-outcome button { padding: 3px 6px; }
-  .lc .lc-doc-lane .lc-outcome button b { margin: 0; }
+.vl-dialog-content.lc-reading-sheet {
+  inset: 12px 12px 12px auto; max-height: none; transform: none;
+  border-radius: var(--vl-radius-lg); width: min(400px, calc(100vw - 24px));
+  padding: 18px 0 0; gap: 10px; overflow: hidden; container-type: inline-size;
+}
+.lc-reading-sheet > .lc-bar { flex-wrap: nowrap; padding-inline: 24px 16px; }
+.lc-reading-sheet > .lc-bar .vl-dialog-title {
+  max-height: 4.5em; overflow-y: auto; margin: 0; color: var(--vl-ink); font-size: 15px;
+}
+.lc-reading-sheet > .lc-scroll { padding: 10px 24px 24px; }
+.lc-reading-sheet .lc-coverage { margin-top: 0; border: 0; padding: 0; }
+.lc-reading-sheet .lc-highlights { padding: 0; border: 0; }
+.lc-reading-sheet .lc-highlight { display: block; margin-top: 12px; }
+.lc-reading-sheet .lc-highlight-copy { margin-block: 4px; }
+.lc-reading-sheet .lc-citations { justify-content: start; }
+.lc-reading-sheet .lc-recent-docs button { padding-inline: 0; }
+.lc-reading-sheet .lc-recent-docs small { display: block; }
+.lc-reading-sheet .lc-matter-history { list-style: none; margin: 0; padding: 0 0 0 6px; }
+.lc .lc-matter-history li { position: relative; padding: 0 0 24px 20px; }
+.lc .lc-matter-history li::before {
+  content: ""; position: absolute; top: 8px; left: -3px;
+  background: var(--vl-icon); border-radius: 50%; width: 7px; height: 7px;
+}
+.lc .lc-matter-history li:first-child::before { background: var(--lc-blue); }
+.lc .lc-matter-history li:not(:last-child)::after {
+  content: ""; position: absolute; left: 0; width: 1px; top: 19px; bottom: -4px; background: var(--lc-rule);
+}
+.lc .lc-matter-history time { color: var(--vl-ink-2); font-size: 12px; }
+.lc .lc-matter-history p { white-space: pre-line; font-size: 14px; }
+.lc .lc-matter-history button.lc-citation {
+  display: inline-flex; width: auto; padding: 3px 0; gap: 6px; font-size: 12px;
+  background: transparent; color: var(--lc-blue); text-align: start;
+}
+.lc .lc-matter-history button.lc-citation:hover { text-decoration: underline; }
+.lc .lc-matter-history button.lc-citation svg { color: inherit; }
+@container (max-width: 715px) {
+  .lc .lc-index.lc-progress-list > :is(button,.lc-list-labels) { grid-template-columns: minmax(0,1fr) 106px; }
+}
+@container (max-width: 510px) {
+  .lc .lc-index.lc-progress-list > :is(button,.lc-list-labels) { grid-template-columns: minmax(0,1fr); }
 }
 
-.lc .lc-doc-lane .lc-track details { min-width: 0; }
-.lc .lc-doc-lane .lc-outcome button:hover { background: var(--vl-hover); }
 .lc .lc-detail .lc-toolbar { gap: 6px 12px; padding-top: 7px; margin-bottom: 22px; }
 .lc .lc-detail .lc-toolbar > small { margin-right: auto; }
 .lc .lc-detail .lc-toolbar > .lc-row { gap: 6px; }
 .lc .lc-detail .lc-toolbar .vl-modal-text-btn { padding-inline-start: 0; }
 .lc .lc-detail .lc-summary { line-height: 1.7; }
-.lc .lc-detail .lc-memory { margin-inline-start: -12px; }
-.lc .lc-detail .lc-memory > section > p { line-height: 1.9; }
-.lc .lc-adoptions[open] {
-  margin-top: 8px; border-top: .5px solid var(--vl-border-l1); padding-top: 5px;
-}
-.lc .lc-adoptions[open] > summary { margin-bottom: 6px; color: var(--vl-ink-2); }
-.lc .lc-task-links .lc-row, .lc .lc-adoptions .lc-row { gap: 4px 8px; }
-.lc .lc-detail .lc-adopter, .lc .lc-detail .lc-outputs button {
-  border-radius: var(--vl-radius-sm); min-height: 28px; line-height: 1.5;
-  padding: 4px 6px; text-align: left;
-}
-.lc .lc-detail .lc-outputs { padding: 0; margin: 4px 0 6px; gap: 4px 8px; }
-.lc .lc-detail .lc-outputs button {
-  border: .5px solid var(--vl-border-l2); padding: 5px 9px; background: var(--vl-surface);
-}
-.lc .lc-detail .lc-outputs button:hover { background: var(--vl-hover); }
-.lc .lc-detail .lc-outputs button svg:first-child { color: var(--vl-loom-plan); }
-.lc .lc-timeline { margin-bottom: 28px; }
-.lc .lc-timeline > div { border-color: var(--vl-border-l1); padding-block: 10px; }
-.lc .lc-timeline time { display: inline-flex; gap: 9px; align-items: center; }
-.lc .lc-timeline time::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--vl-border-strong); }
-.lc .lc-timeline button { background: var(--vl-side); color: var(--vl-ink-2); }
 .lc .lc-detail .lc-proposal { padding: 19px 20px 12px; }
 .lc .lc-proposal .lc-proposal-head { gap: 6px 10px; }
 .lc .lc-proposal .lc-proposal-head h3 { font-size: 17px; }
@@ -142,11 +131,6 @@
 }
 .lc .lc-proposal + .lc-cited .lc-citation small {
   margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.lc .lc-detail .lc-siblings { border-block: .5px solid var(--vl-border-l1); padding: 14px 0 16px; margin: 12px 0 19px; }
-.lc .lc-detail .lc-siblings small { flex-basis: 100%; margin-bottom: 4px; }
-@container (max-width: 520px) {
-  .lc .lc-detail .lc-memory { margin-inline-start: -6px; }
 }
 @container (max-width: 560px) {
   .lc .lc-detail .lc-proposal { padding: 14px; }

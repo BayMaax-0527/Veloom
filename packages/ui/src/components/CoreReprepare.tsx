@@ -10,6 +10,7 @@ interface Props {
   doc: CoreDocument;
   proposal: CoreProposal;
   disabled: boolean;
+  standalone?: boolean;
   run(): Promise<void>;
   onRefresh?(): Promise<void>;
   onWriting?(writing: boolean): void;
@@ -81,7 +82,7 @@ export function previewUndo(doc: CoreDocument, p: CoreProposal, entries: CoreRev
   return { revision: change.revision, before: edit.before };
 }
 
-function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting }: Props) {
+function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standalone }: Props) {
   const [compare, setCompare] = useState(false);
   const [history, setHistory] = useState<ReturnType<typeof matchingEdits>>([]);
   const [undo, setUndo] = useState<ReturnType<typeof previewUndo>>();
@@ -125,6 +126,12 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting }: Props
     setCompare(false);
   }, [p.body, p.title, p.replacement, p.risk, doc.pendingStage, disabled]);
 
+  useLayoutEffect(() => {
+    if (!standalone) return;
+    if (ready) setCompare(true);
+    else if (p.previousRevision) void act("history");
+  }, [standalone, ready, p.previousRevision]);
+
   async function act(action: "history" | "update" | "apply" | "refresh" | "undo") {
     if (working.current || disabled || !active.current || mustRefresh && action !== "refresh") return;
     if (action === "undo" && (!reversing || !undo)) return;
@@ -151,7 +158,7 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting }: Props
         if (active.current) setOutdated(false);
         return;
       }
-      if (!await flushAllAutoSaves("loom")) throw new Error("请先处理未保存的修改。");
+      if (!await flushAllAutoSaves(standalone ? "todo" : "loom")) throw new Error("请先处理未保存的修改。");
       if (seq !== sequence.current || !active.current) return;
       if (action === "update") {
         await run();
@@ -198,7 +205,7 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting }: Props
   }
 
   return <>
-    {ready && !mustRefresh && <button className="vl-modal-pill-btn" type="button" disabled={locked} aria-expanded={compare} onClick={() => {
+    {ready && (!standalone || !compare) && !mustRefresh && <button className="vl-modal-pill-btn" type="button" disabled={locked} aria-expanded={compare} onClick={() => {
       setHistory([]);
       setUndo(undefined);
       setCompare(!compare);
@@ -206,7 +213,7 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting }: Props
     {canUpdate && !mustRefresh && <button className="vl-modal-pill-btn" type="button" disabled={locked} onClick={() => void act("update")}>
       更新依据并重新准备
     </button>}
-    {!!p.previousRevision && !mustRefresh && <button className="vl-modal-pill-btn" type="button" aria-expanded={!!viewed} disabled={locked} onClick={() => {
+    {!!p.previousRevision && (!standalone || !viewed && !pending) && !mustRefresh && <button className="vl-modal-pill-btn" type="button" aria-expanded={!!viewed} disabled={locked} onClick={() => {
       setCompare(false);
       void act("history");
     }}><History size={14}/>{viewed ? "收起手改记录" : supportsUndo(doc, p) ? "对比手改记录与撤销" : "对比手改记录"}</button>}

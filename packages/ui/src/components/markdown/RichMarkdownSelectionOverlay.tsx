@@ -43,6 +43,7 @@ import { DocumentAiStatusCapsule, type DocumentAiStatus } from "../DocumentAiSta
 import { InlineAiRewritePopover } from "../InlineAiRewritePopover.js";
 
 export interface RichMarkdownSelectionOverlayProps {
+  isolateResources?: boolean;
   documentTitle: string;
   emptyCaret: EmptyLineCaret | null;
   slashPoint: { x: number; y: number } | null;
@@ -78,6 +79,7 @@ export interface RichMarkdownSelectionOverlayProps {
 }
 
 export function RichMarkdownSelectionOverlay({
+  isolateResources,
   documentTitle,
   emptyCaret,
   slashPoint,
@@ -673,6 +675,7 @@ export function RichMarkdownSelectionOverlay({
           >
             <div className="vl-rich-menu-head">快速插入块</div>
             {SLASH_INSERT_OPTIONS.map((item) => {
+              if (isolateResources && (item.id === "attachment" || item.id === "image")) return null;
               const IconComp = item.icon;
               return (
                 <button

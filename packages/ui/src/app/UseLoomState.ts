@@ -72,6 +72,7 @@ export function useLoomState(params: UseLoomStateParams) {
   const [todoCategory, setTodoCategory] = useState<TodoSidebarCategory>("open");
   const [todoSearchQuery, setTodoSearchQuery] = useState("");
   const [todoCreateSignal, setTodoCreateSignal] = useState(0);
+  const [todoProposalId, setTodoProposalId] = useState<string | null>(null);
   const [selectedTodoActionId, setSelectedTodoActionId] = useState<string | null>(null);
   const [loomSubView, setLoomSubView] = useState<LoomSubView>("graph");
   const [loomDocRoleFilter, setLoomDocRoleFilter] = useState<LoomDocCategoryFilter>("all");
@@ -182,6 +183,7 @@ export function useLoomState(params: UseLoomStateParams) {
         return prev;
       });
     }
+    setTodoProposalId(null);
     setTodoSearchQuery("");
     setSelectedTodoActionId(actionId);
   }, []);
@@ -305,6 +307,8 @@ export function useLoomState(params: UseLoomStateParams) {
     setTodoSearchQuery,
     todoCreateSignal,
     setTodoCreateSignal,
+    todoProposalId,
+    setTodoProposalId,
     selectedTodoActionId,
     setSelectedTodoActionId,
     focusTodoAction,

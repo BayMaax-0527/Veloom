@@ -69,7 +69,7 @@ function review(stage: string, input: Material) {
   return { refs, conclusion:"年度预算需要汇总和分析。", reasons:[], actions:[plan,...drafts] };
 }
 
-function reply(system: string, raw: string) {
+export function reply(system: string, raw: string) {
   const input = JSON.parse(raw);
   const stage = system.match(/\bS[1-4]\b/)?.[0];
   assert.ok(stage, "不允许其他模型请求");
@@ -99,8 +99,9 @@ function reply(system: string, raw: string) {
   assert.equal(input.subject, budget);
   const { kind, focus, form } = input;
   assert.ok(kind === "plan" || kind === "document" && ["市场部","销售部","财务部"].includes(focus));
+  const update = (input.progress ?? []).map((p:{focus:string;status:string})=>p.focus+p.status+"。").join("");
   const body = kind === "plan" ?
-    "目标　汇总年度预算并完成差异分析。\n路径　汇总已收材料并分析差异。\n需决定　财务部编制口径。\n风险　未交数据影响比较。" :
+    "目标　汇总年度预算并完成差异分析。\n路径　"+update+"汇总已收材料并分析差异。\n需决定　财务部编制口径。\n风险　未交数据影响比较。" :
     focus+"，请"+(form === "催交" ? "提交年度预算。" : "澄清年度预算的统计口径。");
   return { stage, data:{ body, before:"", after:"", risk:"" } };
 }

@@ -1,5 +1,6 @@
 import { checkDocument, checkPlanQuantities, planQuantities, concisePlan, documentRules, planRules, preparation, writingFacts, writingForm, writingReady } from "./Writing.js";
-import { acceptsArtifact, artifactTitle, checkMessage, isMessage, messageRules } from "./Artifacts.js";
+import { acceptsArtifact, collectionProgress, messageProof, artifactTitle, checkMessage, isMessage, messageRules } from "./Artifacts.js";
+import { checkPlanProgress, progressRules } from "./ArtifactStatus.js";
 import { allowedCommitmentResult, taskIdentity } from "./DutyIdentity.js";
 import { headingDepth, requestedHeading } from "./HeadingChange.js";
 import { z } from "zod";
@@ -96,12 +97,14 @@ export function draftRequest(ctx: Context, analysis: Analysis, intent: Intent) {
       'S4 仅生成目前可供本人审阅的文字。格式 {"body":"","before":"","after":"","risk":""}。不得执行任何动作。',
       messageRules,"可能泄密的位置和原因只写在 risk。没有风险填空串。",
     ].join("\n"),{kind:p.kind,form:artifact.purpose,focus:artifact.focus,subject:ctx.matter.topic,
-      evidence:requested(fact(ctx.matter,artifact.fact))});
+      evidence:messageProof(fact(ctx.matter,artifact.fact))});
   }
   // Resolve a heading against the complete file locally. The model only needs
   // the matching line. For other formatting the cited passage is the boundary.
   const excerpt = p.kind !== "patch" || !target ? undefined : headingDepth(operation) ?
     requestedHeading(target.text,operation,target.title)?.line : intent.target?.claim.quote;
+  const changes=p.kind==="plan" && !artifact ? collectionProgress(ctx,analysis,request) : [];
+  const resolved=new Set(changes.map(c=>fact(ctx.matter,c.fact)));
   const inputs = p.kind === "document" ? {
     kind:p.kind, form:writingForm(request,artifact?.purpose), subject:ctx.matter.topic, period:ctx.matter.period,
     materials:unique(writingFacts(analysis,selected,ctx.at).map(f=>requested(f))),
@@ -110,6 +113,10 @@ export function draftRequest(ctx: Context, analysis: Analysis, intent: Intent) {
   } : p.kind === "draft" && chosen ? {
     kind: p.kind, subject: ctx.matter.topic, decisions, approved,
     requiredAmounts: unique(parsedAmounts(chosen).map(q => q.amount + q.unit)),
+  } : changes.length ? {
+    kind:p.kind, task:p.title, subject:ctx.matter.topic, period:ctx.matter.period,
+    materials:unique(selected.filter(f=>!resolved.has(f)).map(f=>f.claim.quote)), decisions,
+    progress:changes.map(({focus,status})=>({focus,status})),
   } : {
     kind: p.kind, task: p.title, purpose: p.why, subject: ctx.matter.topic, period: ctx.matter.period,
     materials: unique(selected.map(f => f.claim.quote)), decisions,
@@ -125,6 +132,7 @@ export function draftRequest(ctx: Context, analysis: Analysis, intent: Intent) {
     "draft 只写简洁的原邮件答复正文。保留实际采纳的数量、各分项和纳入或排除口径。不得调换各分项与数量，不复述他人任务，不请求重新确认，不添加承诺。before 和 after 填空串。",
     "若有 decisions，它是本人已确认的回复口径。若有 approved，只转述其中已核准的口径，不代替审批者发言，不反推其他明细。优先逐字沿用其中关键短句，仅调整语气。requiredAmounts 中每个数字及单位都必须出现在 body，包括不计入或单列的分项数量。不得省略分项，也不能把数字移到 risk。",
     "patch 只做明确的格式调整。before 必须为原文件中唯一且连续的最小原文，after 为对应替换，不改变任何事实、数字或措辞。调整标题级别时只给已有标题的完整一行，只改开头井号的数量。body 填空串。"]),
+    ...(changes.length ? [progressRules] : []),
     ...(p.kind==="plan" ? [planRules] : p.kind==="document" ? [documentRules] : []),
     ...(quantities.length ? [
       "只列拟采取的步骤，勿写成已完成或已提交。材料中的数字可以省略，引用时必须保留对应对象和原单位。不得给步骤编号、推算差额、换算单位或另行统计缺口。需协调的对象请直接列名称。",
@@ -230,6 +238,7 @@ export function validateDraft(ctx: Context, intent: Intent, raw: unknown, analys
     check(body && !result.before && !result.after, "缺少可审阅正文");
     if (p.kind==="plan") {
       body=concisePlan(body);
+      if (analysis && !c.artifact) checkPlanProgress(body,collectionProgress(ctx,analysis,request));
       checkPlanQuantities(body,planQuantities(basis,decisions));
       if (c.artifact) check(body.split("\n")[0].includes(c.artifact.focus),"方案目标与所指工作不一致");
     }

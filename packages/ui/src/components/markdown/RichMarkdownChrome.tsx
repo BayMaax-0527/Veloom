@@ -654,7 +654,7 @@ export function RichEditorChrome() {
         onOpenAttachmentPicker={bridge.onOpenAttachmentPicker}
         applyCommand={applyCommand}
         openLinkDialog={openLinkDialog}
-        openImageDialog={openImageDialog}
+        openImageDialog={bridge.isolateResources ? undefined : openImageDialog}
         insertTable={insertTable}
         insertCodeBlock={insertCodeBlock}
         insertHr={insertHr}
@@ -664,6 +664,7 @@ export function RichEditorChrome() {
       {bridge.showFind && <VisualSearchBar onClose={bridge.onCloseFind} />}
 
       <RichMarkdownSelectionOverlay
+        isolateResources={bridge.isolateResources}
         documentTitle={bridge.documentTitle}
         emptyCaret={emptyCaret}
         slashPoint={slashPoint}
