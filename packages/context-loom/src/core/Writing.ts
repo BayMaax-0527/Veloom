@@ -20,6 +20,18 @@ export function writingForm(ask:Observation,wanted?:string) {
 // Normalize before checking action-specific targets. Evidence must still be
 // cited and owner responsibility checked by the ordinary S3 path.
 export function preparation(c:Candidate,ask:Observation):Candidate {
+  // The model sometimes echoes a schema example. Use the verified assignment
+  // for the visible title, without bringing in other sentences from the source.
+  if (c.kind==="plan" && c.title==="本人要完成的工作") {
+    const {subject,topic}=ask.claim;
+    const sentence=requested(ask).trim();
+    const action=(subject && sentence.startsWith(subject)?sentence.slice(subject.length):sentence)
+      .replace(/^[，,：: ]*请(?:您|你)?/,"").replace(/[。；！;!]$/,"").trim();
+    const title=action.length<=56 && action.includes(topic) &&
+      /^(?:汇总|整理|收集|编制|统筹|准备|分析|编写|设计|制作|核对|起草|撰写)[\p{L}\p{N}、与和 ]+$/u.test(action)?
+      action:topic+"工作方案";
+    return {...c,title};
+  }
   if (c.kind==="decision" || c.kind==="plan") return c;
   // S3 and the preview guard validate the narrow purpose separately. A request
   // to prepare a costly report can still justify a low-cost collection message.

@@ -62,6 +62,20 @@ test("B5 a verified collection yields a plan and three individually grounded, no
   assert.deepEqual(briefProjection(h.journal,[doc],noon).brief.items.map(i=>i.proposal),[proposals[0].id]);
 });
 
+test("A schema example must not become the visible title of a plan, task or brief",t=>{
+  const h=setUp(t,[workspace]);
+  const s=sample();
+  s.action.title="本人要完成的工作";
+  const proposals=s.intents().map(i=>i.proposal);
+  assert.equal(proposals[0].title,assignment);
+  const doc=s.document(proposals);
+  const [task]=listTasks(h.journal,[doc]);
+  assert.equal(task.title,assignment);
+  const brief=briefProjection(h.journal,[doc],noon).brief.items;
+  assert.equal(brief.length,1);
+  assert.doesNotMatch(JSON.stringify(brief),/本人要完成的工作/);
+});
+
 test("B4 duplicate sources and an existing exact manual assignment never create another task card", t=>{
   const h=setUp(t,[workspace]);
   const s=sample();

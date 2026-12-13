@@ -134,6 +134,7 @@ function checkBudget(view: View, journal: Journal, check: Check) {
   const drafts = proposals.filter(p => p.kind === "document");
   const [plan] = plans;
   const brief = briefProjection(journal,contexts,noon).brief.items;
+  check(plan && plan.title!=="本人要完成的工作","方案标题沿用了提示词占位文字");
   check(tasks.length === 1 && plan && tasks[0].actionId === plan.id,"未聚合为单条待办");
   check(brief.length === 1 && brief[0].proposal === plan?.id,"简报未聚合为一项");
   check(proposals.length === 4 && plans.length === 1 && drafts.length === 3 &&

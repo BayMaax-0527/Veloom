@@ -122,10 +122,12 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
       if(width>0 && height>0) setSize(s=>s.width===width && s.height===height?s:{width,height});
     };
     resize();
+    // Opening or closing the inspector also changes the canvas dimensions.
+    // Measure in the same commit so a quick next click uses the new geometry.
     const observer=new ResizeObserver(resize);
     observer.observe(el);
     return ()=>observer.disconnect();
-  },[!!graph.nodes.length]);
+  },[!!graph.nodes.length,!!active,large]);
   useLayoutEffect(()=>{
     const canvas=surface.current;
     if(!canvas) return;
