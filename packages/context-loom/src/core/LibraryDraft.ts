@@ -28,6 +28,7 @@ export interface LibraryPart {
   pattern?: boolean;
   /** Input to the constrained writing pass. Never publish this cue as memory. */
   needsSynthesis?: true;
+  members?: string[];
 }
 
 export interface LibraryDraft {

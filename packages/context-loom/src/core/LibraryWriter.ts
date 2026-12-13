@@ -193,7 +193,7 @@ function writeDraft(journal:Journal,b:Binding,scope:string,draft:LibraryDraft,pr
     });
     const label=requireItem(claims[0],"没有依据的归纳").label;
     const next:Content=content({id:source.key,human:false,text:source.text,refs:source.refs.map(r=>r.ref),
-      topic:source.topic,period:source.period,pattern:source.pattern});
+      topic:source.topic,period:source.period,pattern:source.pattern,members:source.members});
     check(!source.needsSynthesis && next.text.trim() && next.text.length<=limits.volume && !next.text.includes("\n\n"),"归纳段落格式错误");
     let owner=owners.get(next.id);
     const current=owner?.parts.find(p=>p.id===next.id);
@@ -208,7 +208,8 @@ function writeDraft(journal:Journal,b:Binding,scope:string,draft:LibraryDraft,pr
       next.text=next.text.slice(period.length+1);
     }
     const suppressed=hidden.get(next.id);
-    if (suppressed && (suppressed===suppression(next) || suppressed===signature(next) || suppressed===fullSignature ||
+    if (next.refs.every(ref=>hidden.get(key("removed",ref))===hash(ref)) ||
+        suppressed && (suppressed===suppression(next) || suppressed===signature(next) || suppressed===fullSignature ||
         period && next.text.startsWith(period+"，") && suppressed===signature({...next,text:next.text.slice(period.length+1)}))) {
       for (const ref of next.refs) omitted.add(ref);
       continue;
@@ -292,17 +293,31 @@ async function writeScope(journal:Journal,grant:Grant,b:Binding,facts:Observatio
     const item={label,evidence,authority:requireItem(authorization.get(evidence.source)),physical:clearIdentity(binding)};
     proof.set(evidence.id,item);
   }
+  const unchanged=grant.focus ? new Set(historical.filter(c=>!selectedForRun(grant,c.evidence.source) &&
+    authorization.get(c.evidence.source)===c.authority).map(c=>c.evidence.id)) : undefined;
   const retire=new Set(libraryRetirements(sources,ctx));
   const drafts=routeToExisting(db,composeLibrary(sources,ctx),prior,proof);
   const originals=new Map(facts.map(f=>[f.original.id,f.original]));
   const prepared:WriteUnit[]=[];
+  const composed=new Map<WriteUnit,string[]>();
   const fail=(u:WriteUnit,error:unknown)=>failed(journal,grant,failures,issues,b,u.facts,prior.filter(h=>u.slots.has(h.slot)),error);
   for (const unit of writeUnits(db,scope,drafts,facts,prior)) {
     if (!unit.drafts.length && !unit.facts.length && (grant.focus || !prior.some(h=>unit.slots.has(h.slot) &&
         loadParts(db,manifest(db,h)).some(p=>!p.human && (p.pattern || retire.has(p.id)))))) continue;
     const guard=()=>{journal.assert(grant,"S2");unit.guard();};
     try {
-      await completeParagraphs(unit.drafts,b,proof,auth.bindings,author,guard,originals);
+      const names:string[]=[];
+      composed.set(unit,names);
+      const write:Author=(name,request,verify,assertCurrent)=>{
+        if (JSON.parse(request.input).composition) names.push(name);
+        return author(name,request,verify,assertCurrent);
+      };
+      await completeParagraphs(unit.drafts,b,proof,auth.bindings,write,guard,originals,slot=>{
+        const pages=prior.filter(h=>h.slot===slot);
+        const hidden=new Set(pages.flatMap(h=>db.sql.prepare("SELECT anchor FROM library_hidden WHERE document=?")
+          .all(h.id).map(r=>String(r.anchor))));
+        return {paragraphs:pages.flatMap(h=>loadParts(db,manifest(db,h))),hidden,retire,unchanged};
+      });
       const represented=new Set(unit.drafts.flatMap(d=>d.parts.flatMap(p=>p.refs.map(refKey))));
       for (const {view} of unit.facts) {
         const stored=requireItem(proof.get(view.id));
@@ -345,6 +360,8 @@ async function writeScope(journal:Journal,grant:Grant,b:Binding,facts:Observatio
           if (filtered.length!==volume.parts.length) save(journal,{...volume,parts:filtered},now);
         }
         checkSavedFacts(db,scope,grant,unit,omitted);
+        // A saved paragraph is its own durable cache. Keep checkpoints only for unfinished writes.
+        for (const name of composed.get(unit) ?? []) db.run("DELETE FROM work WHERE stage='author' AND subject=?",name);
         db.sql.exec("RELEASE library_unit");
       } catch(error) {
         db.sql.exec("ROLLBACK TO library_unit; RELEASE library_unit");

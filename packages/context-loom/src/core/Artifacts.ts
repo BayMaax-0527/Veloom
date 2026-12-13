@@ -116,6 +116,7 @@ export function artifactSlots(ctx:Context,analysis:Analysis,request:number) {
 export const coordinationRules=[
   "S3 判断。核实 myRequests 中本人收到的分工是否仍需办理，检查后续办结、撤回、角色转移、本人规则和反证。",
   '只返回 {"conclusion":"当前判断","refs":[1],"reasons":[],"actions":[],"messageFacts":[]}。结论简洁，refs 覆盖依据。不要另算数量、推断完成、逾期或作出承诺。',
+  "判断、理由、标题和风险只写工作分工、缺口和影响，不要写事实序号、统计数量、日期或差额。各部门的核验、提交状态分别陈述，两种状态不能相减。原始数值已保存在文档中。",
   "没有本人责任、已解决或仅等待时 actions 和 messageFacts 均为空，在 reasons 说明原因。若汇总需分析或返工成本高，actions 只放一条 plan，refs 含本人请求、关键数据和实际缺口。不得直接生成成品。",
   '{"kind":"plan","title":"本人要完成的工作","why":"为何需要及影响","request":1,"refs":[1],"target":0,"due":"","priority":"high","cost":"high","risk":"","options":[]}',
   "request 填 myRequests 中的实际编号。优先级选 critical、high、normal 或 low。due 只填请求明示的期限。risk 只标可能泄密的内容和披露范围。",

@@ -38,3 +38,39 @@ export function libraryReplay(units:Unit[]) {
     return {unit,text:[...new Set(parts)].join("。")+"。"};
   })};
 }
+
+// Pure synthetic replies for the cross-source author request. Keep the wording
+// distinct from the extraction so tests can tell which text reaches inference.
+export function composeReplay(units:Unit[]) {
+  const sentences:Record<string,string>={
+    "回复确认人数":"陈澈需在周三前回复，确认本批是否按15人上报。",
+    "上传附件":"附件的上传由周南负责。",
+    "正式人数":"名册核定的正式12人已列明。",
+    "候补人数":"另有3名候补人选。",
+    "候补口径":"本批是否计入候补尚未决定，须由陈澈确认。",
+    "批准人数":"评审委员会已核准15人的上报口径，其中包括3名候补。",
+    "上报人数":"本人已回复，按12名正式人选上报，3名候补另列。",
+    "审批表人数":"审批表所列40人尚未核准。",
+    "说明书人数":"说明书所列的60人尚未核准。",
+    "调整说明书":"陈澈仅需把说明书格式调整为二级标题，保留尚未核准的人数。",
+    "分成比例":"按营业额计提分成，比例为10%。",
+  };
+  const roster=units.filter(item=>item.facts.every(f=>["正式人数","候补人数"].includes(f.attribute)));
+  const combined=roster.length===2;
+  return {paragraphs:units.filter(item=>!combined || item!==roster[1]).map(item=>{
+    if (combined && item===roster[0]) return {units:roster.map(u=>u.unit),text:"已核对的名册中，正式12人，候补3人。"};
+    const {unit,facts}=item;
+    const outputs=facts.map(f=>{
+      if (f.quote.includes("讨论重启")) return "重启与否尚未决定，王明、李明和赵悦正在讨论。";
+      if (f.kind==="appointment" || f.quote.includes("任命")) {
+        const role=f.quote.match(/担任(项目负责人|项目协调人)/)?.[1] ?? f.attribute;
+        const holder=f.quote.match(/任命(..)/)?.[1] ?? f.value;
+        const prefix=/没有/.test(f.quote)?"尚未获任命":/传闻|尚待|拟/.test(f.quote)?"人选尚未确认":"已获任命";
+        const time=f.quote.match(/(即日|明年|明日)生效/)?.[0];
+        return role+"一职，"+holder+prefix+(time?"，"+time:"")+"。";
+      }
+      return sentences[f.attribute];
+    });
+    return {units:[unit],text:outputs.every(Boolean)?[...new Set(outputs)].join(""):libraryReplay([item]).paragraphs[0].text};
+  })};
+}

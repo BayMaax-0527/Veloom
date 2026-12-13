@@ -74,7 +74,28 @@ function reply(system: string, raw: string) {
   const stage = system.match(/\bS[1-4]\b/)?.[0];
   assert.ok(stage, "不允许其他模型请求");
   if (stage === "S1") return { stage, data:{ results:input.blocks.map(extract) } };
-  if (stage === "S2" || stage === "S3") return { stage, data:review(stage,input) };
+  if (stage === "S2" && input.composition) {
+    type Unit = {unit:number;facts:Array<{subject:string;attribute:string}>};
+    const select=(predicate:(fact:Unit["facts"][number])=>boolean)=>
+      input.units.filter((u:Unit)=>u.facts.some(predicate)).map((u:Unit)=>u.unit);
+    const lead=select(f=>f.subject==="陈澈");
+    const progress=select(f=>!f.subject || ["市场部","销售部"].includes(f.subject));
+    const change=select(f=>f.subject==="财务部");
+    assert.ok(lead.length && progress.length && change.length);
+    return {stage,data:{paragraphs:[
+      {units:lead,text:"陈澈负责汇总年度预算，并分析各项差异。"},
+      {units:progress,text:"这次预算汇总涉及12个部门。已有9份数据通过核验，可以纳入汇总。市场部和销售部尚未提交预算。"},
+      {units:change,text:"财务部调整了预算编制口径，具体统计口径仍待澄清。"},
+    ]}};
+  }
+  if (stage === "S2" || stage === "S3") {
+    assert.ok(input.readings?.length,"缺少记忆正文");
+    if (input.topic===budget) {
+      assert.equal(input.readings.length,3);
+      assert.ok(input.readings[1].text.includes("市场部和销售部") && input.readings[1].facts.length===4);
+    }
+    return { stage, data:review(stage,input) };
+  }
   assert.equal(input.subject, budget);
   const { kind, focus, form } = input;
   assert.ok(kind === "plan" || kind === "document" && ["市场部","销售部","财务部"].includes(focus));

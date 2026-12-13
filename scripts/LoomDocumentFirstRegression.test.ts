@@ -60,7 +60,10 @@ test("Failure to commit a paragraph prevents downstream judgments and duties and
   const r=await h.run();
   assert.notEqual(r.status,"completed");
   assert.ok(r.issues.some(s=>s.includes("节点写入失败")));
-  assert.ok(r.calls.every(c=>c.stage==="S1"));
+  const writing=h.service.calls.filter(c=>c.stage==="S2" && JSON.parse(c.input).composition);
+  assert.equal(writing.length,1);
+  assert.equal(r.calls.length,h.service.calls.length);
+  assert.ok(h.service.calls.filter(c=>!writing.includes(c)).every(c=>c.stage==="S1"));
   assert.deepEqual([h.docs.library(),h.docs.tracked(),h.docs.list(),listTasks(h.journal,h.docs.list())],[[],[],[],[]]);
   h.db.sql.exec("DROP TRIGGER refuse_node");
   const retry=await h.run();

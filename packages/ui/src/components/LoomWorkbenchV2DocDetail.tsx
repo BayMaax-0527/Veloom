@@ -1,7 +1,8 @@
 import { CoreExport } from "./CoreExport.js";
 import React, { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { diffLines } from "diff";
-import { ArrowLeft, History, Pencil, RotateCcw, Save } from "lucide-react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { ArrowLeft, FileSearch, History, Pencil, RotateCcw, Save, X } from "lucide-react";
 import type { CoreDocument, CoreProposal, CoreRevision } from "../../../shared/src/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { flushAllAutoSaves, useDebouncedAutoSave } from "./AutoSaveRegistry.js";
@@ -109,6 +110,7 @@ export function LoomWorkbenchV2DocDetail({ doc, catalog, onOpen, scopeRevision, 
   const [head, setHead] = useState<CoreRevision>(doc);
   const [error, setError] = useState("");
   const [history, setHistory] = useState<CoreRevision[] | null>(null);
+  const [sources, setSources] = useState(false);
   const [inspecting, setInspecting] = useState<string>();
   const inspectTrigger = useRef<HTMLElement | undefined>(undefined);
   function inspect(id:string) {
@@ -232,6 +234,11 @@ export function LoomWorkbenchV2DocDetail({ doc, catalog, onOpen, scopeRevision, 
     reportedDirty.current = pendingInput;
     onDirtyChange?.(pendingInput);
   }, [pendingInput, onDirtyChange]);
+  useEffect(() => {
+    setSources(false);
+    setInspecting(library && doc.evidence.some(e => e.id === highlight) ? highlight! : undefined);
+  }, [doc.id, doc.revision, highlight, highlightSeq, scopeRevision]);
+
   function scrollToAnchor(anchor: string) {
     const target = [...(panel.current?.querySelectorAll<HTMLElement>("[id]") ?? [])].find(n => n.id === "lc-" + anchor);
     if (!target) return;
@@ -465,6 +472,23 @@ export function LoomWorkbenchV2DocDetail({ doc, catalog, onOpen, scopeRevision, 
         <small aria-live="polite">{library ? "文档" : "判断"} · v{head.revision} · {save.saving || resolving || restoring ? "保存中" : conflict ? "待核对" :
           dirty ? "待保存" : save.lastSavedAt || head.revision === mergedRevision ? "已保存" : label[head.author]}</small>
         <div className="lc-row">
+          {library && !editing && !!doc.evidence.length && <Dialog.Root open={sources} onOpenChange={setSources}>
+            <Dialog.Trigger asChild>
+              <button className="vl-modal-pill-btn" type="button"><FileSearch size={14}/>来源</button>
+            </Dialog.Trigger>
+            <Dialog.Portal>
+              <Dialog.Overlay className="vl-dialog-overlay"/>
+              <Dialog.Content className="vl-dialog-content lc lc-modal" aria-describedby={undefined}>
+                <div className="lc-bar lc-modal-head">
+                  <Dialog.Title className="vl-dialog-title">文档来源</Dialog.Title>
+                  <Dialog.Close asChild><button className="vl-settings-close" aria-label="关闭来源"><X size={16}/></button></Dialog.Close>
+                </div>
+                <div className="lc-scroll lc-reading-sources">
+                  <EvidenceList doc={doc} library open={e => inspect(e.id)}/>
+                </div>
+              </Dialog.Content>
+            </Dialog.Portal>
+          </Dialog.Root>}
           <CoreExport contextLabel={isContext ? "判断" : undefined} documents={[{ ...doc, ...head }]} disabled={dirty || save.saving || !!draft || !!busy || restoring}/>
           {conflict ? <button className="vl-modal-pill-btn" onClick={discardInput} disabled={save.saving || resolving}>放弃本次输入</button> :
             <button className="vl-modal-pill-btn" disabled={restoring} onClick={toggleHistory} aria-pressed={!!history}><History size={14}/>历史差异</button>}
@@ -530,11 +554,7 @@ export function LoomWorkbenchV2DocDetail({ doc, catalog, onOpen, scopeRevision, 
           : <p key={i}>{block}</p>;
       })}</div>}
       {!library && !!doc.reasons.length && <details><summary>为什么这样判断</summary>{doc.reasons.map((r,i) => <p key={i}>{r}</p>)}</details>}
-      {!!doc.evidence.length && !compact && (library ?
-        <details open={doc.evidence.some(e => e.id === highlight) || undefined}>
-          <summary>全部原文依据 · {doc.evidence.length} 条</summary>
-          <EvidenceList doc={doc} library open={e => inspect(e.id)}/>
-        </details> : <EvidenceList doc={doc} open={e => inspect(e.id)}/> )}
+      {!library && !!doc.evidence.length && !compact && <EvidenceList doc={doc} open={e => inspect(e.id)}/>}
       {selected && <CoreEvidenceDialog doc={doc} evidence={selected} returnFocus={inspectTrigger.current} close={() => setInspecting(undefined)}/>}
     </>}
   </article>;

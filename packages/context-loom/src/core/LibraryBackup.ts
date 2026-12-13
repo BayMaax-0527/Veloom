@@ -14,7 +14,7 @@ const label=z.string().max(256);
 const positive=z.number().int().positive();
 const pointer=z.strictObject({id:tag,revision:positive,digest});
 const paragraph=pointer.extend({text:z.string().max(limits.volume),refs:z.array(tag).max(5000),human:z.boolean(),
-  period:label.optional(),topic:label.optional(),pattern:z.boolean().optional()});
+  period:label.optional(),topic:label.optional(),pattern:z.boolean().optional(),members:z.array(tag).max(5000).optional()});
 const version=z.strictObject({id,title:label.min(1).max(200),domain:z.enum(["work","personal"]),group:label,topic:label,
   role:z.enum(["domain","entity","case","matter","playbook"]),note:label,author:z.enum(["model","human","decision"]),
   createdAt:z.iso.datetime(),revision:positive,parts:z.array(pointer).max(25001)});

@@ -240,7 +240,7 @@ export interface LibraryDocument extends CoreDocument {
   role: import("./LoomTypes.js").LoomDocRole;
   paragraphs: Array<{
     id: string; revision: number; digest: string; text: string; human: boolean; refs: string[];
-    period?: string; topic?: string; pattern?: boolean;
+    period?: string; topic?: string; pattern?: boolean; members?: string[];
   }>;
   matterIds: string[];
   /** Judgment IDs with active links to these paragraphs, including work with no tracked matter. */

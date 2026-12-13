@@ -37,7 +37,8 @@ export const asReference = (id:string, part:Paragraph, refs = part.refs):Documen
   ({ id, anchor:part.id, revision:part.revision, digest:part.digest, refs:unique(refs).sort() });
 export function content(p:Content):Content {
   return { id:p.id, text:p.text, human:p.human, refs:unique(p.refs).sort(),
-    ...(p.period ? { period:p.period } : {}), ...(p.topic ? { topic:p.topic } : {}), ...(p.pattern ? { pattern:true } : {}) };
+    ...(p.period ? { period:p.period } : {}), ...(p.topic ? { topic:p.topic } : {}), ...(p.pattern ? { pattern:true } : {}),
+    ...(p.members?.length ? {members:p.members} : {}) };
 }
 export const signature = (p:Content) => hash(content(p));
 // Deletion belongs to the evidence version, even when the last text was

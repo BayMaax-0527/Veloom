@@ -2,8 +2,9 @@
 .lc .lc-catalog .vl-capsule-seg-btn:focus-visible { outline-offset: -2px; }
 .lc .lc-memory { line-height: 1.85; user-select: text; }
 .lc .lc-memory > section {
-  margin: 0 0 5px;
-  padding: 10px 12px;
+  position: relative;
+  margin: 0 0 .45em;
+  padding: .32em 12px;
   border-radius: var(--vl-radius-sm);
   scroll-margin-block: 75px;
   min-width: 0;
@@ -65,16 +66,30 @@
 .lc .lc-observation-refs button span { max-width: 19em; overflow: hidden; text-overflow: ellipsis; }
 .lc .lc-observation-refs button:hover { background: var(--vl-hover); }
 .lc .lc-observation-refs svg { color: var(--vl-icon); }
-.lc .lc-adoptions { margin-top: 3px; user-select: none; }
+.lc .lc-adoptions { user-select: none; }
 .lc .lc-adoptions > summary {
-  display: flex; gap: 4px; align-items: center; min-height: 26px; cursor: pointer;
-  list-style: none; width: fit-content; max-width: 100%; padding: 1px 0; line-height: 1.5;
+  display: flex; gap: 6px; align-items: center; cursor: pointer; list-style: none;
+  width: fit-content; max-width: 100%; min-height: 26px; line-height: 1.5;
 }
 .lc .lc-adoptions > summary::-webkit-details-marker { display: none; }
 .lc .lc-adoptions > summary svg { flex: none; }
-.lc .lc-adoptions[open] > summary svg { transform: rotate(90deg); }
+.lc .lc-adoptions:not([open]) > summary {
+  position: absolute; inset-inline-end: 0; top: .42em; justify-content: center; width: 26px;
+  border-radius: var(--vl-radius-sm); color: var(--vl-icon); opacity: 0;
+}
+.lc .lc-memory > section:is(:hover,:focus-within,[aria-current]) .lc-adoptions > summary { opacity: 1; }
+.lc .lc-adoptions:not([open]) > summary span { display: none; }
+.lc .lc-adoptions:not([open]) > summary:hover { background: var(--vl-hover); color: var(--vl-ink); }
+.lc .lc-adoptions > summary:focus-visible { outline: 2px solid var(--lc-blue); }
 .lc .lc-adoptions > .lc-row { margin-top: 5px; }
 .lc .lc-adoptions[open] > summary { color: var(--vl-ink); font-weight: 500; }
+.lc-reading-sources { max-height: min(60vh, 540px); }
+.lc-reading-sources .lc-proof { margin-top: 8px; border-top: 0; padding-top: 0; }
+.lc-reading-sources .lc-proof h3 { display: none; }
+.lc .lc-memory > section:has(.lc-adoptions) { padding-inline-end: 30px; }
+@media (hover:none) {
+  .lc .lc-adoptions:not([open]) > summary { opacity: 1; }
+}
 .lc .lc-context-links { margin-top: 12px; }
 .lc .lc-task-links { margin-block: 6px; }
 .lc .lc-outputs { padding: 2px 0 2px 12px; gap: 4px; }

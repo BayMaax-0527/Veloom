@@ -69,7 +69,7 @@ function failureKind(message?: string) {
   if (/截断/.test(message)) return "响应截断";
   if (/工具调用|模型输出不完整/.test(message)) return "响应不完整";
   if (/JSON|字段|结构|完整对象/.test(message)) return "格式校验";
-  const business=message.match(/变更前后必须对应同一指标|原值与现值必须是同单位的指标|存在所引材料没有的数字或时间|未定或未生效的依据不能覆盖事实|有多份材料，必须核对跨原件的关系|复算单位与口径不匹配|变更左端与原文指明的原值不符|原文只有分工或要求|不能把同时满足的条件改成任选|段落(?:增加了原文没有的数字|漏掉关键数值|把不确定信息写成了事实|缺少否定约束|遗漏了适用条件|与依据的主体或含义不符|缺失或重复)|不能直接照搬原句|生效时间缺失|请求不能写成已办结|只允许.{0,12}候选/);
+  const business=message.match(/不能推测工作已经完成|归纳遗漏了主体|归纳遗漏了期限|不能把未提交写成已提交|段落改变了计量口径|照搬原句|变更前后必须对应同一指标|原值与现值必须是同单位的指标|存在所引材料没有的数字或时间|未定或未生效的依据不能覆盖事实|有多份材料，必须核对跨原件的关系|复算单位与口径不匹配|变更左端与原文指明的原值不符|原文只有分工或要求|不能把同时满足的条件改成任选|段落(?:增加了原文没有的数字|漏掉关键数值|把不确定信息写成了事实|缺少否定约束|遗漏了适用条件|与依据的主体或含义不符|缺失或重复)|不能直接照搬原句|生效时间缺失|请求不能写成已办结|只允许.{0,12}候选/);
   if (business) return business[0];
   const draft=message.match(/草稿混入其他收件对象|草稿不能添加披露规则|草稿用途与对应部门|草稿须针对所引部门|缺少可审阅正文|方案须保留材料中的数量和单位|预览不能声称已经执行|方案只需目标|方案请依次写目标/);
   if (draft) return draft[0];
@@ -143,6 +143,9 @@ function checkBudget(view: View, journal: Journal, check: Check) {
   const text = view.library.map(d => d.body).join("\n");
   check(/12\s*个?部门|部门.{0,8}12\s*个/.test(text) &&
     /9\s*份.{0,16}(?:通过|可用|核验)|(?:通过|可用|核验).{0,16}9\s*份/.test(text),"缺少纳入范围或可用数据量");
+  check(view.library.some(d=>d.paragraphs.some(p=>p.text.includes("市场部") && p.text.includes("销售部") &&
+    p.refs.length>=2)) && text.includes("陈澈") && !/(?:剩余|还有|其余|尚有)3个?部门/.test(text),
+    "未合并相同进度、漏掉负责人或推测剩余部门数");
   check(plan && /差异/.test(plan.body) && /^目标　.+\n路径　.+\n需决定　.+\n风险　.+$/u.test(plan.body),
     "方案缺少目标、路径、需决定事项、风险或差异分析");
   const audiences = ["市场部","销售部","财务部"];
@@ -193,6 +196,15 @@ async function exercise(scenario: MemoryCase, db: CoreDatabase, provider: string
       async check(signal) { signal.throwIfAborted(); },
       async infer(request,signal) {
         if (round === "repeat" || recheck && request.stage === "S1") throw Error("本轮不应调用该模型阶段");
+        const data=JSON.parse(request.input);
+        if ((request.stage==="S2" || request.stage==="S3") && !data.units && data.facts) {
+          const pages=docs.library();
+          const saved=pages.flatMap(page=>page.paragraphs.map(p=>p.text));
+          const readings=data.readings ?? [];
+          check(readings.length && readings.every((p:{text:string})=>saved.includes(p.text)),
+            "推演缺少已保存的正文或使用了与当前正文不符的内容");
+          log({round,stage:request.stage,savedReadings:readings.length});
+        }
         const result=await infer(request,signal);
         if (request.stage==="S1" || request.stage==="S3" || request.stage==="S2" && JSON.parse(request.input).units ||
             request.stage==="S4" && scenario==="budget") {
@@ -210,9 +222,10 @@ async function exercise(scenario: MemoryCase, db: CoreDatabase, provider: string
             } else if (request.stage==="S3") {
               const choices=record.actions.map(({kind,request,refs,target,artifact}: Record<string,unknown>)=>
                 ({kind,request,refs,target,artifact}));
-              log({round,offered:JSON.parse(request.input).outputs??[],choices,messageFacts:record.messageFacts});
+              log({round,offered:data.outputs??[],choices,messageFacts:record.messageFacts,...(scenario==="budget"?
+                {judgment:record.conclusion,reason:record.reasons,plan:record.actions.map(({title,why}:Record<string,string>)=>({title,why}))}:{})});
             } else {
-              const authored=record.paragraphs.map(({unit,text}:{unit:number;text:string})=>({unit,text}));
+              const authored=record.paragraphs.map(({unit,units,text}:{unit?:number;units?:number[];text:string})=>({unit,units,text}));
               log({round,authored});
             }
           } catch { /* malformed responses are counted by the host */ }

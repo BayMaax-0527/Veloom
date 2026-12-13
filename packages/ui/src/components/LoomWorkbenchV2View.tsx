@@ -254,7 +254,7 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
               focused={props.starMapMode === "focus" ? props.focusedCoreId : null}
               focus={id => props.onStarMapModeChange(id ? "focus" : "panorama", id)}/>}
           </>}
-          {(!!coverage.length || !id) && <Coverage state={s} retry={!pending && canRun && !busy ? retry : undefined}>
+          {(!library || !!attention) && (!!coverage.length || !id) && <Coverage state={s} retry={!pending && canRun && !busy ? retry : undefined}>
             <div className="lc-bar lc-byline">
               <span>{[options.selection.name || "未设置本人姓名", options.selection.role].filter(Boolean).join(" · ")}</span>
               {progress && !busy ? attention ?

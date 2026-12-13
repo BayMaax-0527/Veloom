@@ -123,7 +123,8 @@ test("written decisions require an unambiguous scope, category, amount and treat
   const include="候补3人计入，按15人上报：正式12人加候补3人全部计入本批。";
   const omit="候补3人不计入，按12人上报：仅正式12人计入本批。";
   const separate="按正式12人上报，3名候补另列";
-  for (const accepted of [omit,separate,"本批候补单列。","候补3人不计入本批","本批不包含3位候补","3名候补单独列出"]) {
+  for (const accepted of [omit,separate,"候补3人不计入本批，按正式12人上报，候补3人单列不计数",
+    "按12人上报（仅正式人员，候补3人单列不并入本批）","本批候补单列。","候补3人不计入本批","本批不包含3位候补","3名候补单独列出"]) {
     assert.deepEqual(decision(note,include,accepted),[accepted],accepted);
   }
   assert.deepEqual(decision(note,omit,separate),[]);

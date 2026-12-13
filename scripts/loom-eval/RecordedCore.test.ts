@@ -70,15 +70,15 @@ async function replayRecorded(t:TestContext, scope:"main" | "writing", fixture:s
 }
 
 test("B 两条主线 · 原始模型返回逐次核对 · 拍板、已答、独立修改及零调用重放",async t => {
-  const {results,failures}=await replayRecorded(t,"main","CoreRecorded.json");
-  assert.deepEqual(failures,[]);
+  const {results,failures}=await replayRecorded(t,"main","MemoryCoreRecorded.json");
+  assert.deepEqual(failures,[["first",3,"S2",1,"不能推测工作已经完成"]]);
   assert.deepEqual(results,[
-    ["first","completed",7],["decision","completed",3],["sent","completed",3],["repeat","completed",0],
+    ["first","completed",10],["decision","completed",3],["sent","completed",3],["repeat","completed",0],
   ]);
 });
 
 test("D 文稿与方案 · 逐次核对原始模型响应、引文拒绝、重试和静止轮",async t=>{
-  const {results,failures}=await replayRecorded(t,"writing","WritingRecorded.json");
-  assert.deepEqual(results,[["first","completed",12],["repeat","completed",0]]);
+  const {results,failures}=await replayRecorded(t,"writing","MemoryWritingRecorded.json");
+  assert.deepEqual(results,[["first","completed",15],["repeat","completed",0]]);
   assert.deepEqual(failures,[["first",1,"S1",1,"引文、值、主体、生效时间必须是本块逐字原文"]]);
 });

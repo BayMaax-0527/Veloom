@@ -3,9 +3,10 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import type { Nodes } from "mdast";
-import { ArrowUpRight, ChevronRight, FileSearch } from "lucide-react";
+import { ArrowUpRight, Link2, FileSearch } from "lucide-react";
 import type { LibraryDocument } from "../../../shared/src/LoomCoreTypes.js";
 import { safeCaption } from "../../../shared/src/LibraryAccess.js";
+import { sharedPassages } from "./LoomStarMapCanvas.js";
 import { pendingJudgment } from "./CoreOverview.js";
 import { analysisLabel, selectedParagraph, targetFor, type Adoption, type LoomCatalog, type OpenLoomItem } from "./LoomCatalog.js";
 import { MatterLinks, TaskLinks } from "./LoomCatalogViews.js";
@@ -52,11 +53,11 @@ export const MemoryParagraph = React.memo(function MemoryParagraph({ text }: { t
   return <p>{text}</p>;
 });
 
-function ParagraphLinks({ entry, open, inspect, active }: {
-  entry: Adoption; open: OpenLoomItem; inspect(id: string): void; active: boolean;
+function ParagraphLinks({ entry, open, inspect, group }: {
+  entry: Adoption; open: OpenLoomItem; inspect(id: string): void; group: string;
 }) {
   const { doc, paragraph, number, matters, tasks, contexts } = entry;
-  const originals = doc.evidence.filter(e => paragraph.refs.includes(e.id));
+  const originals = sharedPassages(doc.evidence.filter(e => paragraph.refs.includes(e.id))).map(p => p.first);
   const uses = [...tasks.values()];
   const drafts = uses.reduce((count, use) => count + use.proposals.length, 0);
   const other = contexts.flatMap(c => {
@@ -69,11 +70,17 @@ function ParagraphLinks({ entry, open, inspect, active }: {
     matters.length && matters.length + " 个事项", uses.length && uses.length + " 项待办",
     drafts && drafts + " 份稿件", other.length && other.length + " 项判断",
   ].filter(Boolean);
-  if (!originals.length && !uses.length && !matters.length && !other.length) {
-    return summary.length || active ? <small>第 {number} 段{summary.length > 0 && " · " + summary.join(" · ")}</small> : null;
-  }
-  return <details className="lc-adoptions" open={active || undefined}>
-    <summary><ChevronRight aria-hidden size={13}/>第 {number} 段 · {summary.join(" · ")}</summary>
+  if (!originals.length && !uses.length && !matters.length && !other.length) return null;
+  return <details className="lc-adoptions" name={group} onKeyDown={event => {
+    if (event.key === "Escape" && event.currentTarget.open) {
+      event.stopPropagation();
+      event.currentTarget.open = false;
+      event.currentTarget.querySelector("summary")?.focus();
+    }
+  }}>
+    <summary aria-label={"查看第 " + number + " 段的来源与关联"} title="来源与关联">
+      <Link2 size={15} aria-hidden/><span>第 {number} 段 · {summary.join(" · ")}</span>
+    </summary>
     <MatterLinks matters={matters} open={open}/>
     {uses.map(({ task, proposals }) =>
       <TaskLinks key={task.item.actionId} task={task} open={open} outputs={proposals}/>)}
@@ -91,6 +98,7 @@ function ParagraphLinks({ entry, open, inspect, active }: {
 export function LoomLibraryReader({ doc, catalog, open, inspect, target }: {
   doc: LibraryDocument; catalog: LoomCatalog; open: OpenLoomItem; inspect(id: string): void; target?: string | null;
 }) {
+  const group = React.useId();
   const active = selectedParagraph(doc, target);
   const selected = useRef<HTMLElement>(null);
   const stale = useRef<HTMLParagraphElement>(null);
@@ -132,7 +140,7 @@ export function LoomLibraryReader({ doc, catalog, open, inspect, target }: {
         aria-current={picked || undefined} tabIndex={picked ? -1 : undefined} ref={picked ? selected : undefined}>
         <MemoryParagraph text={p.text}/>
         {notes.has(p) && <ParagraphObservations notes={notes.get(p)} doc={doc} catalog={catalog} open={follow}/>}
-        {entry && <ParagraphLinks entry={entry} open={open} inspect={inspect} active={picked}/>}
+        {entry && <ParagraphLinks entry={entry} open={open} inspect={inspect} group={group}/>}
       </section>;
     })}
     {!doc.paragraphs.length && <p className="lc-secondary">文档正文为空，可点击“编辑”补充内容。</p>}

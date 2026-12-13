@@ -5,7 +5,7 @@ import { hash, iso } from "../../packages/context-loom/src/core/Contracts.js";
 import { matters } from "../../packages/context-loom/src/core/Evidence.js";
 import { changeMemory, maintainMemory, memoryView, recallMemory } from "../../packages/context-loom/src/core/Memory.js";
 import type { MemoryKind } from "../../packages/shared/src/LoomMemoryTypes.js";
-import { libraryReplay } from "./LibraryReplay.js";
+import { composeReplay, libraryReplay } from "./LibraryReplay.js";
 import { fixtureModel } from "./CoreReplay.js";
 import { original, page, workspace } from "./CoreSamples.js";
 import { setUp, task } from "./CoreHarness.js";
@@ -42,7 +42,7 @@ export function memoryFlow(t: TestContext, sources: Binding[] = [workspace]) {
       calls.push(request);
       const raw = JSON.parse(request.input);
       const refs = (raw.facts ?? []).map((f: { n: number }) => f.n);
-      const text = request.stage === "S2" && raw.units ? libraryReplay(raw.units) : request.stage === "S1" ? {
+      const text = request.stage === "S2" && raw.units ? (raw.composition ? composeReplay : libraryReplay)(raw.units) : request.stage === "S1" ? {
         results: raw.blocks.map((block: { block: number; content: string }) => extract(block.content, block.block)),
       } : request.stage === "S2" ? {
         refs, summary: "本期项目有进展。", unknowns: [], calculations: [],

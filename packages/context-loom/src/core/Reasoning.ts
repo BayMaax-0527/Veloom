@@ -51,7 +51,7 @@ export interface Context {
   coverage: SourceCoverage[];
 }
 const linkRules = [
-  "S2 只做事实归并和跨材料判断，不安排动作。只处理当前事项。输出结构",
+  "S2 从已保存的记忆正文归纳当前状况，核对各条依据与反证，不安排动作。输出结构",
   '{"summary":"简明现状。区分原要求、核实结果及待定问题","refs":[1,2],"links":[{"left":1,"right":2,"relation":"detail","why":"说明两条原话实际关系"}],"unknowns":[],"calculations":[]}',
   "summary 控制在约150字，只列有实际意义的核心关联，通常不超过5条，不要把同一原文拆出的每一对事实都连线。未知项至多保留3条关键问题。",
   "refs 为现状支持与反证的全部事实编号，链接两端只能用本次输入不同的事实编号。有多份原件时必须呈现跨原件实质关联。链接有方向，旧事实在左，新事实在右。",
@@ -88,8 +88,8 @@ const items = (ctx: Context) => ctx.matter.facts.map((f, i) => ({
 function material(ctx: Context) {
   const { topic, period, group } = ctx.matter;
   return { topic, period, group, me: ctx.me.name,
-    facts: items(ctx), notes: ctx.notes, decisions: ctx.decisions,
     ...(ctx.readings?.length?{readings:ctx.readings}:{}),
+    notes: ctx.notes, decisions: ctx.decisions, facts: items(ctx),
     ...(ctx.historyCheck?{historyCheck:ctx.historyCheck}:{}) };
 }
 function readingRules(ctx:Context) {
@@ -137,14 +137,19 @@ function completionUncertain(before: string, after: string) {
     && /^(?:[^，。；！？、\n]{1,8}?)(?:缺少|欠缺|缺乏|缺失|缺回执|暂无|未见|不明|不详|无法|尚无|待核)/.test(after);
 }
 function* completions(text: string, names: string[]) {
+  // A verified reply can specify how to act without proving the action.
+  // Remove only the first completion marker, so a second claim ("已提交")
+  // in that same clause still needs its own proof.
+  text=text.replace(/已(?:经)?在((?:本人|本次|该|同一)?(?:回复|答复)(?:中|里)(?:明确|说明|写明|表示|告知|选定|同意|确认))/g,"已回复，$1");
   for (const m of text.matchAll(completedAction)) {
-    const before = text.slice(Math.max(0,m.index! - 30),m.index).split(/[，,。；;！？\n]|但是?|然而|不过|可是|却|仍可认定/).at(-1)!;
-    const after = text.slice(m.index! + m[0].length,m.index! + m[0].length + 18).split(/[，,。；;！？\n]|但是?|然而|不过|可是|却/)[0];
+    const before = text.slice(Math.max(0,m.index! - 30),m.index).split(/[，,。；;！？\n]|但(?:是(?!否))?|然而|不过|可是|却|仍可认定/).at(-1)!;
+    const after = text.slice(m.index! + m[0].length,m.index! + m[0].length + 18).split(/[，,。；;！？\n]|但(?:是(?!否))?|然而|不过|可是|却/)[0];
     if (completionUncertain(before,after)) continue;
     if (/要求|负责|决定|计划|确认|通知|建议|承诺|预计|是否|尚未/.test(m[2] ?? "")) continue;
     const action = m[3] || m[4];
     if (action === "发送" && /^(?:[”」】’]|(?:邮件)?(?:目录|记录|范围|文件夹|箱|覆盖|情况))/.test(after)) continue;
-    yield { action, actor: m[1] || directSubject(before, names) };
+    const byReply=/回复|答复/.test(action) && /^(?:同一(?:次|封)?|该(?:次|封)?|本次|上述)$/.test(m[1] ?? "");
+    yield { action, actor: byReply ? undefined : m[1] || directSubject(before, names) };
   }
 }
 function replyEvidence(ctx: Context) {

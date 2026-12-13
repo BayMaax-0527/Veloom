@@ -136,6 +136,21 @@ export interface Matter {
   facts: Observation[];
 }
 const normalize = (s: string) => s.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+// A standalone scope line can supply the rest of a shortened topic, but
+// only if the original title independently names exactly the same subject.
+function headingTopic(o:StoredOriginal,claim:Claim):Claim {
+  const {group,period,topic}=claim;
+  if (!group || !period || topic.length<2) return claim;
+  const heading=o.text.trimStart().split(/[。！？\r\n]/,1)[0].trim();
+  const prefix=group+" "+period+" ";
+  if (!heading.startsWith(prefix+topic)) return claim;
+  const title=o.title.replace(/\.(?:md|txt|docx|pdf)$/i,"").trim();
+  const full=heading.slice(prefix.length);
+  if (full===topic || full.length>40 || !/^[\p{L}\p{N}]+$/u.test(full) ||
+      title!==heading && title!==full) return claim;
+  return {...claim,topic:full};
+}
+
 export function observations(db: CoreDatabase, at: string, focus?: string[], only?:string): Observation[] {
   const representations = new Map<string, Observation[]>();
   // A targeted check may consult existing, sealed evidence from unchanged sources. It cannot
@@ -170,7 +185,7 @@ export function observations(db: CoreDatabase, at: string, focus?: string[], onl
       original.version === row.version && Date.parse(original.when) === row.occurred &&
       authoredByOwner(auth,original) && originalKey(original) === identity;
     for (const raw of claims) {
-      const claim = normalizeCommitment(original,raw,authored);
+      const claim = normalizeCommitment(original,headingTopic(original,raw),authored);
       const ref = key(identity, claim.start, claim.end, claim.subject, claim.value, claim.attribute);
       if (extracted.some(f => f.view.id === ref)) continue;
       const view: EvidenceView = {

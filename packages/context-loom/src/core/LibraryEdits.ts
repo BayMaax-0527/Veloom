@@ -40,15 +40,19 @@ export function editDocument(journal:Journal,edit:CoreEdit) {
       const old=saved.get(p.id);
       if (old?.text===p.text) return content(old);
       return {id:old?.id ?? key(h.id,"manual",edit.requestId,i),human:true,text:p.text,refs:old?.refs ?? [],
-        topic:old?.topic,period:old?.period};
+        topic:old?.topic,period:old?.period,members:old?.members};
     });
     check(parts.map(p=>p.text).join("\n\n").length<=limits.volume,"合并后超过单篇 5 万字，输入已保留");
     for (const p of sections) if (!parts.some(n=>n.id===p.id)) {
       // A replay of the same statement cannot silently undo the owner's deletion.
       db.run("INSERT OR REPLACE INTO library_hidden VALUES(?,?,?)",h.id,p.id,suppression(p));
+      // A synthesized paragraph can be regrouped under different anchors after
+      // editing. Suppress the exact contributing evidence versions as well.
+      if (p.members) for (const ref of p.refs)
+        db.run("INSERT OR REPLACE INTO library_hidden VALUES(?,?,?)",h.id,key("removed",ref),hash(ref));
     }
     if (restored) db.run("DELETE FROM library_hidden WHERE document=? AND anchor IN (SELECT value FROM json_each(?))",
-      h.id,JSON.stringify(restored.map(p=>p.id)));
+      h.id,JSON.stringify(restored.flatMap(p=>[p.id,...p.refs.map(r=>key("removed",r))])));
     const {id,topic,group,domain,role}=v;
     reserveLibrary(db,h,paragraphText(parts).length,journal.now());
     const update=writeVersion(db,h,{id,topic,group,domain,role,title:combined.title},parts,"human",journal.now(),"本人编辑");

@@ -23,7 +23,7 @@ async function baseline(t:TestContext) {
 
 type Flow = Awaited<ReturnType<typeof baseline>>;
 function stage(h: Flow, wanted: "S1" | "S2" | "S3") {
-  return JSON.parse(h.calls.find(r=>r.stage===wanted)!.input);
+  return JSON.parse(h.calls.find(r=>r.stage===wanted && !JSON.parse(r.input).units)!.input);
 }
 function draft(h: Flow) {
   return memoryRequest(h.recall(),prompt("S4","仅测样式",{kind:"draft"})).input;
@@ -56,7 +56,7 @@ test("D40 an independent deadline change does not displace an owner correction, 
   const recalled = new Set(h.recall()?.hints.map(v=>v.kind));
   assert.deepEqual(recalled,new Set(["correction","preference","collaborator"]));
   assert.ok(h.view().find(v=>v.text===correction)?.active);
-  assert.ok(h.calls.find(r=>r.stage==="S2")?.input.includes(correction));
+  assert.ok(JSON.stringify(stage(h,"S2")).includes(correction));
   assert.match(h.calls.find(r=>r.stage==="S3")!.input,/交付截止日期正式更正为周五/);
   assert.equal(stage(h,"S1").memory,undefined);
   assert.equal(stage(h,"S2").memory.length,1);

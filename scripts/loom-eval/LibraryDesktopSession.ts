@@ -433,6 +433,7 @@ async function graph(b:Browser,state:CoreState) {
   await b.see(".lc-doc-lane","差旅报销");
   await b.click(budgetLane+" .lc-minor button","第 1 段");
   await focused(b,paragraph);
+  await b.click(paragraph+" .lc-adoptions summary");
   await b.see(paragraph+" .lc-adopter",matter.title);
   await b.shot("02Paragraph");
   await b.click(paragraph+" .lc-adopter",matter.title);
@@ -508,6 +509,7 @@ async function duties(b:Browser,state:CoreState) {
     await b.click(own,doc.title+" · "+label);
     await focused(b,paragraph);
     assert.equal(await b.read(b.element(paragraph)+".getAttribute('aria-label')"),label);
+    await b.click(paragraph+" .lc-adoptions summary");
     await b.see(paragraph+" .lc-outputs",item.title);
     await b.click(paragraph+" .lc-adopter","市场部进度.md");
     await b.see(".lc-source mark","市场部尚未提交年度预算");
@@ -527,6 +529,23 @@ async function edit(b:Browser,state:CoreState) {
   await b.see(listing,policy.title);
   await layout(b);
   await b.shot("08Library");
+  await b.click(listing,"年度预算");
+  await b.see(".lc-memory","市场部和销售部");
+  const bodyText=await b.read<string>("document.querySelector('.lc-memory').innerText");
+  assert.doesNotMatch(bodyText,/第 \d+ 段|份稿件|项待办|条依据|个事项/);
+  assert.equal(await b.read("document.querySelectorAll('.lc-proof,.lc-adoptions[open]').length"),0);
+  await layout(b);
+  await b.shot("08Reading");
+  await b.click(tool,"来源");
+  await b.see(".lc-reading-sources","市场部进度.md");
+  await b.click(".lc-reading-sources .lc-list button","市场部进度.md");
+  await b.see(".lc-source mark","市场部尚未提交");
+  await b.click("button[aria-label=关闭原件]");
+  await b.click("button[aria-label=关闭来源]");
+  await b.click(tool,"返回");
+  await b.see(listing,policy.title);
+  checks.push("打开文档只显示正文，按需查来源并回到原段");
+
   await b.type("input[aria-label=搜索文档]","450元");
   assert.equal(await b.read("document.querySelectorAll("+value(listing)+").length"),1);
   await b.click(listing,policy.title);

@@ -32,6 +32,16 @@ export function writingReplay(request:Pick<Request,"stage"|"input">) {
       return {block,status:"facts",claims,reason:""};
     })};
   }
+  if (request.stage==="S2" && input.composition) {
+    const index=writingSamples.findIndex(s=>s.topic===input.units[0].facts[0].topic);
+    const text=[
+      "陈澈负责整理本周实测与复核情况，写成简短周报。本周通过实测的有18台，另有2台待复核。",
+      "陈澈负责起草简短的归档通知。本期安排在周四，归档地点为星湖会议室。",
+      "陈澈受托编写巡检月报。巡检组本期的4项例行检查已经做完。",
+      "陈澈需要编制投标文件并设计实施方案、测算成本。设备交付与安装服务均在投标范围内，安装成本及报价上限尚未确定，仅限内部使用。",
+    ][index];
+    return {paragraphs:[{units:input.units.map((u:{unit:number})=>u.unit),text}]};
+  }
   const s=writingSamples.find(s=>s.topic===(input.topic ?? input.subject))!;
   if(request.stage==="S4") {
     return {body:input.kind==="plan"?writingPlan:s.title+"\n"+s.facts,before:"",after:"",risk:""};

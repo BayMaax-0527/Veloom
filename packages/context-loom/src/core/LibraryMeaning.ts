@@ -1,7 +1,8 @@
+import { writeNarrative, type PreviousWriting } from "./LibraryNarrative.js";
 import { applyAmendments, organizeClaims } from "./LibraryComposition.js";
 import { isCommitmentEvidence } from "./SelfCommitments.js";
 import { z } from "zod";
-import { combinedIdentity, completeClaim, copied, groundedSentence } from "./LibraryLanguage.js";
+import { combinedIdentity, completeClaim, copied, groundedSentence, unverifiedStatus } from "./LibraryLanguage.js";
 import type { StoredOriginal } from "./Contracts.js";
 import { type Binding, check, hash, key, requireItem, type Request, unique } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
@@ -11,7 +12,7 @@ import type { LibraryDraft, LibraryPart } from "./LibraryDraft.js";
 import { terminology } from "./LibraryRouting.js";
 import type { StoredClaim } from "./LibraryStorage.js";
 
-export type Author = (name:string,request:Request,verify:(raw:unknown)=>string[],guard:()=>void)=>Promise<string[]>;
+export type Author = <T>(name:string,request:Request,verify:(raw:unknown)=>T,guard:()=>void)=>Promise<T>;
 const clean=(text:string)=>line(text).replace(/[。；，;,.!?！？]+$/,"");
 const uncertain=/可能|尚未|待定|待核|未定|待确认|未确认|据称|猜测|拟|讨论|暂定|不确定|未通过|未批准|没有批准|待批|草稿|示例|尚无|传闻|听说|未经/;
 const qualified=/不(?:得|能|可|应|予|必|计|含|再|允许)|作废|免于|撤销|撤回|取消|无需|禁止|否认|终止|未(?:经|能|获|有|确认|达|生效)/;
@@ -63,7 +64,7 @@ function localMeaning(f:StoredClaim,b:Binding) {
     const action=content.replace(/^请(?:你|您)?/,"");
     if (b.category==="sent" || b.category==="chat" || b.category==="capture")
       return prefix+"个人记录提到"+subject+"拟"+at+action+"，是否落实尚未核实。";
-    return prefix+"对方希望"+subject+(at?"在"+at:"")+action+"。";
+    return prefix+subject+"需"+(at?"在"+at:"")+action+"。";
   }
   if (e.type==="appointment" || e.type==="correction" || e.type==="change") {
     if (uncertain.test(said) || qualified.test(said)) return;
@@ -167,7 +168,7 @@ function verifyConjunction(text:string,source:string) {
       "段落没有保留条件对应的结果");
   }
 }
-function verified(text:string,proof:StoredClaim[]) {
+export function verified(text:string,proof:StoredClaim[]) {
   check(!instructions.test(text) && !/\n/.test(text) && !/^([#*-]|[0-9]+[.、])/.test(text),"请用一个纯文本段落书写");
   const quotes=unique(proof.map(c=>c.evidence.quote));
   const units=(s:string)=>[...s.normalize("NFKC").replace(/\s/g,"").matchAll(/\d+(?:\.\d+)?(?:万|亿|千)?(?:元|人|名|位|件|份|笔|台|吨|%|天|月|日|年|小时|分钟|公里|平方米)/g)]
@@ -189,8 +190,11 @@ function verified(text:string,proof:StoredClaim[]) {
     }
   }
   check(!quotes.some(q=>copied(text,q)),"请归纳意义，不能直接照搬原句");
-  if (uncertain.test(evidence) || proof.some(c=>["idea","open"].includes(c.evidence.type)))
-    check(uncertain.test(text) || /仍需|还没|有待|尚无定论|没有确定|尚不|尚待|不明确|不能确认|未核实|不等同/.test(text),"段落把不确定信息写成了事实");
+  const pending=/尚未(?:提交|上报|报送|提供|交付)/g;
+  if (pending.test(evidence)) check(/(?:尚未|仍未|还未|未|没有|尚无|还没)(?:提交|上报|报送|提供|交付|收到)/.test(text),
+    "段落丢失了未提交状态");
+  if (uncertain.test(evidence.replace(pending,"")) || proof.some(c=>["idea","open"].includes(c.evidence.type)))
+    check(uncertain.test(text) || /没有定论|能否|是否|仍需|仍待|还没|有待|尚无定论|没有确定|尚不|尚待|不明确|不能确认|未核实|不等同/.test(text),"段落把不确定信息写成了事实");
   if (qualified.test(evidence)) check(qualified.test(text) || /不|未|免|须|无|例外/.test(text),"段落缺少否定约束");
   for (const quote of quotes) verifyConjunction(text,quote);
   if (exceptions.test(evidence)) check(exceptions.test(text) || /仅|除|但|情形|条件|若|可免|不适用|需先|才|否则|时，/.test(text),"段落遗漏了适用条件");
@@ -199,7 +203,7 @@ function verified(text:string,proof:StoredClaim[]) {
     const terms=[...terminology(e.quote),...terminology(e.value),e.value].filter(w=>w && w.length>=2);
     check(!terms.length || terms.some(t=>normal(text).includes(normal(t))),"段落与依据的主体或含义不符");
     if (e.type==="request" && !/完成|办结|已提交|已发送/.test(e.quote))
-      check(!/已经?完成|已办结|已提交|已发送/.test(text),"请求不能写成已办结");
+      check(!/已经?完成|已办结|已提交|已发送/.test(unverifiedStatus(text,evidence)),"请求不能写成已办结");
     if (e.effective && numbers(e.effective).length) check(numbers(e.effective).every(n=>numbers(text).includes(n)),"生效时间缺失");
   }
   return inline(text);
@@ -237,7 +241,7 @@ function jointConditions(parts:LibraryPart[],proof:Map<string,StoredClaim>,origi
 function joinVerification(parts:LibraryPart[],proof:Map<string,StoredClaim>) {
   const omit=new Set<LibraryPart>();
   for (const part of parts) {
-    if (part.pattern || part.refs.length<2) continue;
+    if (part.pattern || part.members || part.refs.length<2) continue;
     const facts=part.refs.map(r=>requireItem(proof.get(r.ref)).evidence);
     const first=facts[0];
     if (!first.subject || !facts.every(e=>e.type==="fact" && e.origin===first.origin && e.quote===first.quote &&
@@ -269,7 +273,7 @@ function combineMeasures(parts:LibraryPart[],proof:Map<string,StoredClaim>) {
   for (const p of parts) {
     const related=p.refs.map(r=>requireItem(proof.get(r.ref)));
     const e=related[0].evidence;
-    if (p.pattern || related.length!==1 || e.type!=="fact" || !/^\d+(?:\.\d+)?[^\d\s]{1,4}$/.test(e.value) ||
+    if (p.pattern || p.members || related.length!==1 || e.type!=="fact" || !/^\d+(?:\.\d+)?[^\d\s]{1,4}$/.test(e.value) ||
         /[?？]|预计|尚未|未定|但|除外|不含|更正|随后|改为/.test(e.quote)) {result.push(p);continue;}
     const label=e.attribute.replace(/(?:人数|数量|总数|金额|个数|数额)$/,"");
     if (!label || !e.quote.includes(label) || !e.quote.includes(label+e.value)) {result.push(p);continue;}
@@ -288,10 +292,14 @@ function combineMeasures(parts:LibraryPart[],proof:Map<string,StoredClaim>) {
 }
 export async function completeParagraphs(drafts:LibraryDraft[],binding:Binding,proof:Map<string,StoredClaim>,
     channels:Binding[],
-    author:Author,guard:()=>void,originals:ReadonlyMap<string,StoredOriginal>) {
+    author:Author,guard:()=>void,originals:ReadonlyMap<string,StoredOriginal>,
+    previous?:(slot:string)=>PreviousWriting) {
   for (const draft of drafts) {
     organizeClaims(draft,proof,originals);
     draft.parts=jointConditions(draft.parts,proof,originals);
+    const prior=previous?.(draft.slot) ?? {paragraphs:[],hidden:new Set<string>(),retire:new Set<string>()};
+    draft.parts=applyAmendments(draft.parts,proof);
+    await writeNarrative(draft,proof,originals,author,guard,verified,prior);
     const complex:Unit[]=[];
     for (const p of draft.parts) {
       if (!p.needsSynthesis) continue;
@@ -325,6 +333,6 @@ export async function completeParagraphs(drafts:LibraryDraft[],binding:Binding,p
       if (prior) prior.refs=references([...prior.refs,...p.refs]);
       else written.set(id,p);
     }
-    draft.parts=applyAmendments(joinVerification(combineMeasures([...written.values()],proof),proof),proof);
+    draft.parts=joinVerification(combineMeasures([...written.values()],proof),proof);
   }
 }

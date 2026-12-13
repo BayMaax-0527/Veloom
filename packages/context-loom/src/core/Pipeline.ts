@@ -230,7 +230,7 @@ export class Pipeline {
     }
   }
 
-  private async author(id:string,request:Request,verify:(raw:unknown)=>string[],guard:()=>void) {
+  private async author<T>(id:string,request:Request,verify:(raw:unknown)=>T,guard:()=>void) {
     const {db}=this.journal;
     const fingerprint=hash(this.grant.model,db.auth.engine,request.hash);
     guard();
@@ -290,7 +290,7 @@ export class Pipeline {
         ctx.historyCheck=reviewHint(journal,matter,date(grant.asOf),this.reviews);
         const engine = reasoningEngine(journal.db.auth,matter.facts.map(f=>f.original.source));
         const signature = (retained = false) => hash(grant.model, engine, ctx.me.name, ctx.me.role, ctx.me.rules,
-          ctx.documentRefs, ctx.rulings, ctx.notes, ...(ctx.historyCheck?[ctx.historyCheck]:[]), ...(ctx.memory ? [ctx.memory.digest] : []), matter.facts.map(f => {
+          ctx.documentRefs, "memory-body-v2", ctx.rulings, ctx.notes, ...(ctx.historyCheck?[ctx.historyCheck]:[]), ...(ctx.memory ? [ctx.memory.digest] : []), matter.facts.map(f => {
             const unchecked = responsible(f,ctx.me) && needsSentCheck(ctx,f);
             // The old receipt can explain a *previous* decision. It never certifies a new judgment.
             const previous = retained && unchecked && ctx.coverage.find(c=>c.retained &&

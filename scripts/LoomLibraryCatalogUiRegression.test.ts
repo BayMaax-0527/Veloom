@@ -26,12 +26,15 @@ test("Document, paragraph, matter, task and draft links land on the exact object
       await tap(".lc-library-list button");
       const selected = el(".lc-memory section[aria-current]");
       const hit = selected.getAttribute("aria-label") === "第 2 段" && selected === document.activeElement;
+      if (/份稿件|条依据|全部原文依据/.test(text()) || el(".lc-proof")) throw Error("正文中混入来源清单或关联数");
+      await tap(".lc-memory section[aria-current] summary");
       const adopters = /年度经营预算/.test(text()) && /人员成本测算/.test(text()) &&
         /3 份稿件/.test(text()) && !/西区核对|下期规划/.test(text());
       await click("事项年度经营预算", selected);
       const matter = /当前进展.*已做的决定.*分歧与待核实信息.*相关待办.*进展记录/s.test(text());
       await tap(".lc-citation");
       const back = el(".lc-memory section[aria-current]").getAttribute("aria-label");
+      await tap(".lc-memory section[aria-current] summary");
       await click("草稿南区催办");
       const selectedCard = el(".lc-proposal[data-selected]");
       const correct = selectedCard.id === "lc-south" && selectedCard.getBoundingClientRect().top >= el(".lc-toolbar").getBoundingClientRect().bottom - 2
@@ -44,6 +47,7 @@ test("Document, paragraph, matter, task and draft links land on the exact object
       const selection = area.value.slice(area.selectionStart,area.selectionEnd) === qa.roster.paragraphs[1].text;
       await click("阅读");
       await qa.show(qa.mail.id);
+      await tap(".lc-adoptions summary");
       const reply = el(".lc-adoptions summary").innerText;
       return {nav,hits:qa.todoVisits(),results,hit,adopters,matter,back,correct,precise,restored,selection,
         direct:/1 项待办.*1 份稿件/.test(reply) && !reply.includes("事项"),writes:qa.edits.length};

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { matters } from "../packages/context-loom/src/core/Evidence.js";
 import { analyze, disposition, judge, type Context } from "../packages/context-loom/src/core/Reasoning.js";
-import { letter, setUp } from "./fixtures/CoreHarness.js";
-import { mailbox, noon, original, samples, workspace } from "./fixtures/CoreSamples.js";
+import { letter, reply, setUp } from "./fixtures/CoreHarness.js";
+import { mailbox, noon, original, samples, sent, workspace } from "./fixtures/CoreSamples.js";
 
 const empty = { summary: "", support: [], unknowns: [], links: [], calculations: [] };
 function checkText(ctx: Context, text: string) {
@@ -182,6 +182,7 @@ test("T1 a missing receipt is neither a claim of completion nor evidence of one"
     ["实际上报完成情况也缺回执依据。","本批上报已完成。"],
     ["缺乏周南已上传附件的证据。","周南已上传。"],
     ["上传完成与否尚无记录。","附件已上传。"],
+    ["附件由周南负责，但是否已上传未见记录。","附件已上传。"],
     ["是否已实际完成上报也缺少回执依据。","本批已实际完成上报。"],
   ]) {
     for (const evaluate of checkText(ctx,gap)) assert.doesNotThrow(evaluate, gap);
@@ -197,4 +198,18 @@ test("T1 a missing receipt is neither a claim of completion nor evidence of one"
     "缺少记录，仍可认定上报完成。",
     "没有收到答复但实际上报已完成。",
   ]) for (const evaluate of checkText(ctx,text)) assert.throws(evaluate,/不能表示已经/,text);
+});
+
+test("A reply can establish the intended scope without becoming a filing receipt",async t=>{
+  const h=setUp(t);
+  h.seed();
+  h.set(sent,reply());
+  await h.run();
+  const m=matters(h.db,noon)[0];
+  const ctx=h.docs.context(m,noon);
+  const evaluate=(conclusion:string)=>judge(ctx,empty,{conclusion,refs:m.facts.map((_,i)=>i+1),reasons:[],actions:[]});
+  assert.doesNotThrow(()=>evaluate("本人已在回复中明确按正式12人上报。"));
+  assert.doesNotThrow(()=>evaluate("口径已由同一次回复确定。"));
+  assert.throws(()=>evaluate("本人已在回复中明确已提交。"),/不能表示已经提交/);
+  assert.throws(()=>evaluate("本人已在回复中说明本批已上报。"),/不能表示已经上报/);
 });

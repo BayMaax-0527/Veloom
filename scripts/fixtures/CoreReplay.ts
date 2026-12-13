@@ -1,6 +1,6 @@
 /** Offline model double for deterministic regressions. Not used by live acceptance. */
 import type { Binding, Original, ReadPage, Request, Services } from "../../packages/context-loom/src/core/Contracts.js";
-import { libraryReplay } from "./LibraryReplay.js";
+import { composeReplay, libraryReplay } from "./LibraryReplay.js";
 import { page } from "./CoreSamples.js";
 
 interface Described {
@@ -142,7 +142,7 @@ export function replay(request: Pick<Request, "input" | "stage">) {
   const input = JSON.parse(request.input);
   switch (request.stage) {
     case "S1": return { results: input.blocks.map((b: { content: string; block: number }) => extract(b.content, b.block)) };
-    case "S2": return input.units ? libraryReplay(input.units) : summarize(input);
+    case "S2": return input.units ? (input.composition ? composeReplay : libraryReplay)(input.units) : summarize(input);
     case "S3": return judgeResult(input);
     case "S4": return input.kind === "patch" ?
       { before: "# 试点流程", after: "## 试点流程", body: "", risk: "" } :

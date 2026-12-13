@@ -91,7 +91,8 @@ function separation(option:string,label:string,basis:EvidenceView[]) {
     }
     const amounts=quantities(clause);
     if (amounts.length>1 || amounts.some(n=>!values.has(n))) return false;
-    const text=withoutAmounts(clause).trim().replace(/\s/g,"");
+    const text=withoutAmounts(clause).trim().replace(/\s/g,"")
+      .replace(/单列(?:且|并|并且)?不(?:计数|计入|纳入|并入)(?:本批|本次|本期|本轮)?(?:上报|统计)?(?:总数|人数|数量)?$/,"单列");
     const pieces=text.split(label);
     if (pieces.length!==2) return false;
     const [before,after]=pieces;
@@ -150,12 +151,12 @@ export function adopted(db:CoreDatabase,m:Matter,run?:number) {
   const extra=extras(db,{...m,evidence},unique(direct.map(n=>n.ref.id)),run);
   const all=[...direct,...extra];
   const human=all.map(n=>n.part).filter(p=>p.human && p.text.trim() && supportsReading({...m,evidence},p));
-  // The normalized facts already represent a single unedited observation. Supply the
-  // committed text when its meaning comes from more than one atom or more than one period.
+  // Read the committed wording even for a single observation. The indexed claims
+  // establish provenance, not a substitute for the meaning of the paragraph.
+  // Never expose the rest of a mixed paragraph outside its authorized reading.
   const indices=new Map(evidence.map((e,i)=>[e.id,i+1]));
   const readings=direct.flatMap(({part,ref})=>{
-    if (part.human || !part.text || !part.pattern && (part.refs.length!==ref.refs.length ||
-        !part.topic || part.topic===m.topic && new Set(evidence.filter(e=>ref.refs.includes(e.id)).map(e=>e.origin)).size<2)) return [];
+    if (part.human || !part.text.trim() || !part.pattern && part.refs.length!==ref.refs.length) return [];
     return [{text:part.text,facts:ref.refs.map(r=>indices.get(r)!).sort((a,b)=>a-b),aggregate:!!part.pattern}];
   });
   return {refs:sortedReferences(all),human,readings};

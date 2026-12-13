@@ -17,6 +17,13 @@ export function completeClaim(c:StoredClaim,original?:StoredOriginal) {
   return {...c,evidence:{...e,quote:before+e.quote+after}};
 }
 
+// A completed check belongs to its own clause. It cannot establish that a
+// requested submission, upload or delivery happened.
+export function unverifiedStatus(text:string,quotes:string) {
+  return text.replace(/(核对|核验|复核|确认)已(?:经)?完成|已(?:经)?完成(核对|核验|复核|确认)/g,
+    (phrase,left,right)=>quotes.includes("已"+(left || right))?"":phrase);
+}
+
 export function copied(text:string,source:string) {
   const result=tidy(text);
   return source.split(/[。！？!?\n；;]/).some(sentence=>{

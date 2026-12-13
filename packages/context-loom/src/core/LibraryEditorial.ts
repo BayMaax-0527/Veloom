@@ -242,7 +242,7 @@ function compile(batch: Batch, context: LibraryContext) {
 /** Pure S1 editing pass. Does not query, create or depend on a matter. */
 export function composeLibrary(sources: LibrarySource[], ctx: LibraryContext): LibraryDraft[] {
   return batches(sources, ctx).flatMap(batch => compile(batch, ctx))
-    .sort((a, b) => b.priority - a.priority || a.slot.localeCompare(b.slot));
+    .sort((a, b) => b.priority - a.priority || a.title.localeCompare(b.title,"zh") || a.slot.localeCompare(b.slot));
 }
 
 /** Only withdraw machine text carrying one of these keys. The store keeps the

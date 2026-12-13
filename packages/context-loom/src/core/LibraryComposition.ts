@@ -109,7 +109,7 @@ function sharedSentence(parts:LibraryPart[],proof:Map<string,StoredClaim>,origin
       const values=new Set([value(a.value),value(b.value)]);
       if (!values.has(left) || !values.has(right) || values.size!==2 || !action.test(left) || !action.test(right) ||
           /\d|[明本下上这](?:周|月|年)(?!度)|(?:周|星期)[一二三四五六日天]|[日月年]底|之前|之后|前提|明天|今天|同时|或|并|请|由|负责|交给|待|审批|通过后/.test(left+right)) continue;
-      reading={identity:key("assigned",owner,left,right),text:when(p)+"对方希望"+owner+left+"并"+right+"。"};
+      reading={identity:key("assigned",owner,left,right),text:when(p)+owner+"需"+left+"并"+right+"。"};
     } else {
       const primary=group.find(({c})=>["fact","change"].includes(c.evidence.type));
       const metric=group.find(({c})=>c.evidence.type==="open")?.c.evidence;
@@ -175,13 +175,26 @@ export function organizeClaims(draft:LibraryDraft,proof:Map<string,StoredClaim>,
 // The new effective threshold replaces an older claim only when object, former
 // rate, unit and time agree. Carry BOTH citations and the same paragraph anchor.
 export function applyAmendments(parts:LibraryPart[],proof:Map<string,StoredClaim>) {
+  // Several extractions (old amount, new amount and effective date) may be
+  // observations of one amendment. Collapse only the exact same source span.
+  const units=new Map<string,LibraryPart>();
+  const omit=new Set<LibraryPart>();
   const records=parts.flatMap(p=>{
     if (p.pattern || !p.refs.length) return [];
     const c=requireItem(proof.get(p.refs[0].ref));
     const match=measureClause(c.evidence.quote);
-    return match?[{...match,p,at:c.evidence.when,group:c.label.group,domain:c.label.domain}]:[];
+    if (!match) return [];
+    const e=c.evidence;
+    const id=key(c.label.id,p.period,e.origin,e.version,e.start,e.end,e.quote);
+    const unit=units.get(id);
+    if (unit) {
+      unit.refs=references([...unit.refs,...p.refs]);
+      omit.add(p);
+      return [];
+    }
+    units.set(id,p);
+    return [{...match,p,at:e.when,group:c.label.group,domain:c.label.domain}];
   });
-  const omit=new Set<LibraryPart>();
   for (const next of records.filter(r=>r.previous)) {
     if (next.previous.replace(/[\d.]/g,"")!==next.amount.replace(/[\d.]/g,"")) continue;
     const sameScope=records.filter(r=>r.group===next.group && r.domain===next.domain && r.p.period===next.p.period &&
@@ -191,6 +204,7 @@ export function applyAmendments(parts:LibraryPart[],proof:Map<string,StoredClaim
     const {p}=sources[0];
     if (sameScope.filter(r=>r.previous===next.previous).length!==1) continue;
     next.p.key=p.key;
+    next.p.topic=p.topic;
     next.p.refs=references([...p.refs,...next.p.refs]);
     omit.add(p);
   }

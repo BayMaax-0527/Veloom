@@ -139,13 +139,16 @@ test("An independent cross-document link and heading preview survive a rejected 
   const h = setUp(t);
   h.set(mailbox,letter(samples.pilot,"pilot"));
   h.set(workspace,original(samples.guide,"说明书.md"));
+  let attempts=0;
   const result = await h.run({...h.service,async infer(q,signal) {
-    if (q.stage!=="S2") return h.service.infer(q,signal);
+    if (q.stage!=="S2" || JSON.parse(q.input).composition) return h.service.infer(q,signal);
+    attempts++;
     return {reported:"offline-replay",text:JSON.stringify({...raw,
       links:[{...wrong,why:"两个人数完全相同"},{...wrong,relation:"detail",why:"来信要求只修改说明书的格式。"}]})};
   }});
   assert.equal(result.status,"completed",result.issues.join());
-  assert.equal(result.calls.filter(c=>c.stage==="S2").length,1);
+  assert.equal(attempts,1);
+  assert.equal(result.calls.filter(c=>c.stage==="S2").length,2);
   const [doc] = h.docs.list();
   assert.deepEqual(doc.links.map(l=>l.relation),["detail"]);
   assert.equal(doc.proposals.length,1);

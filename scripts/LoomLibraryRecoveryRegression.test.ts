@@ -202,9 +202,14 @@ test("Populated v1 keeps its owner's work but no unpinned previews, decisions or
   assert.ok(docs.history(prior.id).length);
   assert.throws(()=>docs.change("decide",{...task(prior.id,prior.revision),proposal:prior.proposals[0].id,choice:0}));
   const grant=journal.start("offline-replay",db.auth.revision);
+  const start=h.service.calls.length;
   const run=await new Pipeline(journal,grant,h.service,new AbortController().signal).execute();
   assert.equal(run.status,"completed",run.issues.join("\n"));
-  assert.deepEqual(run.calls.map(c=>c.stage),["S2","S3"]);
+  assert.deepEqual(run.calls.map(c=>c.stage),["S2","S2","S3"]);
+  const [writing,analysis,judgment]=h.service.calls.slice(start).map(q=>JSON.parse(q.input));
+  assert.equal(writing.composition,true);
+  const saved=docs.library()[0].paragraphs.map(p=>p.text);
+  for (const input of [analysis,judgment]) assert.deepEqual(input.readings.map((p:{text:string})=>p.text),saved);
   const [rebuilt]=docs.list();
   assert.equal(rebuilt.status,"current");
   assert.ok(rebuilt.documentRefs?.length && rebuilt.proposals[0].taskId && rebuilt.proposals[0].documentRefs?.length);

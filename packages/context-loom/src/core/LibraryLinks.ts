@@ -56,9 +56,12 @@ export function directNodes(db:CoreDatabase,doc:Pick<CoreDocument,"evidence">,ru
   const allowed=new Map(doc.evidence.map(e=>[e.id,auth.get(e.source)]));
   const permitted=new Set(readableHeads(db,undefined,true,run).filter(h=>h.state==="current").map(h=>h.id));
   const rows=db.sql.prepare(`SELECT h.id,h.scope,h.held,n.data FROM library_heads h JOIN library_current p
-    ON h.id=p.document JOIN library_nodes n ON n.document=h.id AND n.anchor=p.anchor AND n.revision=p.revision
+    ON h.id=p.document JOIN library_nodes n ON n.document=h.id AND n.anchor=p.anchor AND n.revision=p.revision AND n.digest=p.digest
+    JOIN library_versions v ON v.document=h.id AND v.revision=h.revision
+    JOIN json_each(v.data,'$.parts') j ON json_extract(j.value,'$.id')=p.anchor
+      AND json_extract(j.value,'$.revision')=p.revision AND json_extract(j.value,'$.digest')=p.digest
     WHERE (h.id,p.anchor) IN (SELECT document,anchor FROM library_index WHERE ref IN (SELECT value FROM json_each(?)))
-    ORDER BY h.id,p.anchor`).all(JSON.stringify([...allowed.keys()]));
+    ORDER BY h.id,j.key`).all(JSON.stringify([...allowed.keys()]));
   const nodes:{ref:DocumentReference;part:Paragraph}[]=[];
   for (const row of rows) {
     if (!permitted.has(String(row.id))) continue;
