@@ -19,7 +19,6 @@ test("Document, paragraph, matter, task and draft links land on the exact object
     window.exercise = async () => {
       await wait();
       const nav = [...document.querySelectorAll(".vl-capsule-seg-btn")].map(b => b.innerText.replace(/\\s/g,""));
-      await click("待办");
       await click("文档5");
       await type("搜索文档","本批候补单列");
       const results = document.querySelectorAll(".lc-library-list button").length;
@@ -36,6 +35,7 @@ test("Document, paragraph, matter, task and draft links land on the exact object
       const back = el(".lc-memory section[aria-current]").getAttribute("aria-label");
       await tap(".lc-memory section[aria-current] summary");
       await click("草稿南区催办");
+      const active = el(".lc-catalog button[aria-current=page]")?.title;
       const selectedCard = el(".lc-proposal[data-selected]");
       const correct = selectedCard.id === "lc-south" && selectedCard.getBoundingClientRect().top >= el(".lc-toolbar").getBoundingClientRect().bottom - 2
         && selectedCard === document.activeElement && selectedCard.nextElementSibling.matches(".lc-cited");
@@ -49,12 +49,12 @@ test("Document, paragraph, matter, task and draft links land on the exact object
       await qa.show(qa.mail.id);
       await tap(".lc-adoptions summary");
       const reply = el(".lc-adoptions summary").innerText;
-      return {nav,hits:qa.todoVisits(),results,hit,adopters,matter,back,correct,precise,restored,selection,
+      return {nav,active,results,hit,adopters,matter,back,correct,precise,restored,selection,
         direct:/1 项待办.*1 份稿件/.test(reply) && !reply.includes("事项"),writes:qa.edits.length};
     };
   `);
   assert.deepEqual(report, {
-    nav: ["全景", "待办", "事项3", "文档5"], hits: 1, results: 2, hit: true, adopters: true, matter: true,
+    nav: ["全景", "事项3", "文档5"], active: "事项", results: 2, hit: true, adopters: true, matter: true,
     back: "第 2 段", correct: true, precise: true, restored: "第 2 段", selection: true, direct: true, writes: 0,
   });
 });

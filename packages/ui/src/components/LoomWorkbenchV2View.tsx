@@ -48,7 +48,6 @@ export interface LoomWorkbenchV2ViewProps {
   onStarMapModeChange: (mode: "panorama" | "focus", coreId?: string | null) => void;
   onSelectDoc: (docId: string | null, anchorId?: string | null, returnTarget?: "graph" | "list") => void;
   onOpenTodoAction: (actionId: string) => void;
-  onOpenTodoList?: () => void;
   onBack?: () => void;
   onRefreshAll: () => Promise<void>;
   onRunFastCycle: () => Promise<void>;
@@ -148,7 +147,7 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
   const inList = (subView === "docs" || subView === "matters") && !id;
   const hasContent = !!(coverage.length || catalog.library.size || catalog.matters.size || documents.length);
   const view = library ? "docs" : matter ? "matters" :
-    detail && !catalog.legacy ? catalog.relatedTasks.has(detail.id) ? "todo" : catalog.relatedMatters.has(detail.id) ? "matters" : "graph" :
+    detail && !catalog.legacy ? catalog.relatedMatters.has(detail.id) ? "matters" : "graph" :
     subView === "docs" && !catalog.legacy ? "docs" : subView === "docs" || subView === "matters" ? "matters" : "graph";
   const q = searchQuery.trim().toLowerCase();
   const items = catalog.legacy ? documents.filter(d => !q || [d.title, d.body, d.conclusion, d.group].join(" ").toLowerCase().includes(q)) : [];
@@ -203,9 +202,7 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
   return <div className="lv2-page vl-management-page lc lc-screen">
     <CoreToolbar documents={catalog.legacy ? items : view === "docs" ? files.map(item => item.doc) : []}
       view={view} matterCount={catalog.legacy ? documents.length : catalog.matters.size} libraryCount={catalog.library.size}
-      list={inList && enabled && hasContent} openTodos={async () => {
-        if (await flushAllAutoSaves("loom")) props.onOpenTodoList?.();
-      }}
+      list={inList && enabled && hasContent}
       search={searchQuery} setSearch={props.onSearchQueryChange} busy={busy} canRun={canRun}
       navigate={navigate} settings={openSettings} refresh={onRunFastCycle} stop={stop}/>
     {busy && <div className="lc-status" role="status"><LoaderCircle size={15} className="lc-rotate"/>

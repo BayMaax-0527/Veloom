@@ -1,5 +1,5 @@
 import React from "react";
-import { BookOpen, CheckSquare, Inbox, Layers, RefreshCw, Search, Settings2, Square, X } from "lucide-react";
+import { BookOpen, Inbox, Layers, RefreshCw, Search, Settings2, Square, X } from "lucide-react";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import { CoreExport } from "./CoreExport.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
@@ -8,10 +8,9 @@ import { ViewFilterStrip } from "./ViewFilterStrip.js";
 interface Props {
   documents: CoreDocument[];
   list: boolean;
-  view: "graph" | "matters" | "docs" | "todo";
+  view: "graph" | "matters" | "docs";
   matterCount: number;
   libraryCount: number;
-  openTodos(): void;
   search: string;
   setSearch(value: string): void;
   navigate(view: "docs" | "graph" | "matters"): void;
@@ -29,7 +28,6 @@ export function CoreToolbar(props: Props) {
     <div className="vl-catalog-start">
       <ViewFilterStrip ariaLabel="脉络视图" items={[
         { id: "graph", label: "全景", title: "脉络星图与近期进展", icon: LoomGraphIcon, active: view === "graph", onSelect: () => navigate("graph") },
-        { id: "todo", label: "待办", icon: CheckSquare, active: view === "todo", onSelect: props.openTodos },
         { id: "matters", label: "事项", icon: Layers, count: props.matterCount,
           active: view === "matters", onSelect: () => navigate("matters") },
         { id: "docs", label: "文档", icon: BookOpen, count: props.libraryCount,

@@ -479,13 +479,6 @@ export function App() {
                 loom.setLoomHighlightedAnchorId(anchorId ?? null);
               }}
               onBack={["loom", "todo"].includes(nav.visits.before.at(-1)?.tab ?? "") ? () => nav.travel(true) : undefined}
-              onOpenTodoList={async () => {
-                if (!(await nav.setNavTab("todo"))) return;
-                loom.setSelectedTodoActionId(null);
-                loom.setTodoCategory("open");
-                loom.setTodoSearchQuery("");
-                setTodoCreating(false);
-              }}
               onOpenTodoAction={async (actionId) => {
                 if (await nav.setNavTab("todo")) loom.focusTodoAction(actionId);
               }}

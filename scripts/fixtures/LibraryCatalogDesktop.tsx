@@ -33,7 +33,7 @@ export function mountCatalog() {
   const opens: Array<{ id: string; anchor?: string }> = [];
   const history: Page[] = [];
   let page: Page = { view: "graph", id: null, target: null, search: "" };
-  let right = false, width = 950, height = 700, todoVisits = 0, scope = 1, visible = true;
+  let right = false, width = 950, height = 700, scope = 1, visible = true;
   let extra: "todos" | "catalog" | undefined;
   const attachments: PromptAttachment[] = [];
   let beforeRead: Promise<void> | undefined;
@@ -128,7 +128,7 @@ export function mountCatalog() {
           runningCycle={false} refreshSignal={0}
           onSearchQueryChange={search => { page = { ...page, search }; render(); }}
           onSubViewChange={view => { page = { ...page, view }; render(); }}
-          onStarMapModeChange={() => {}} onSelectDoc={select} onOpenTodoList={() => { todoVisits++; }}
+          onStarMapModeChange={() => {}} onSelectDoc={select}
           onBack={history.length ? () => { page = history.pop()!; render(); } : undefined}
           onPickProject={() => {}} onOpenTodoAction={() => {}} onRefreshAll={async () => render()} onRunFastCycle={async () => {}}/>}
     </div>);
@@ -140,7 +140,7 @@ export function mountCatalog() {
   const field = (label: string) => document.querySelector<HTMLInputElement | HTMLTextAreaElement>('[aria-label="' + label + '"]:is(input,textarea)');
   return {
     wait, button, field, policy, roster, mail, shared, edits, exports, opens, snapshot,
-    todoVisits: () => todoVisits, sent: () => attachments.length, attachments, submit: () => submit?.(),
+    sent: () => attachments.length, attachments, submit: () => submit?.(),
     delayRead() {
       let release!: () => void;
       beforeRead = new Promise(resolve => { release = () => { beforeRead = undefined; resolve(); }; });

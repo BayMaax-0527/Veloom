@@ -466,7 +466,9 @@ async function graph(b:Browser,state:CoreState) {
 
 async function duties(b:Browser,state:CoreState) {
   const { plan,proposals } = verify(state);
-  await b.click(tab,"待办");
+  assert.deepEqual(await b.read(`[...document.querySelectorAll(${value(tab)})].map(e=>e.title)`),
+    ["脉络星图与近期进展","事项","文档"]);
+  await b.click(nav,"待办");
   await b.see(".vl-todo-row-title",plan.title);
   assert.equal(await b.read("document.querySelectorAll('.vl-todo-row-title').length"),1);
   await b.shot("04Todo");
