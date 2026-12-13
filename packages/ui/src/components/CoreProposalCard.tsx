@@ -261,7 +261,7 @@ export function CoreProposalCard({ doc, proposal: p, run, busy, open, editing, s
     {p.state === "pending" && ["patch","draft","plan","document"].includes(p.kind) && <p>预览尚未通过核对，请在下次更新时继续。</p>}
     {isPatch && <small>{obsolete ? "文件或依据已变，预览已隐藏" : notice}</small>}
     {allowEdit && !changed && p.kind === "plan" && (editing || body === p.body) &&
-      <CorePlanMap doc={doc} proposal={p} draft={editing ? { revision: mapRevision, body } : undefined}
+      <CorePlanMap key={editing ? "editor" : "preview"} doc={doc} proposal={p} draft={editing ? { revision: mapRevision, body } : undefined}
         disabled={busy || working || saving} locate={range => void toggleEditor(range)}/>}
     {!showEditor && !!p.body && (!isPatch || (!obsolete && verified === doc.revision)) &&
       <div className={"lc-draft" + (repeatsTitle ? " is-titled" : "")}>{isPatch ? p.body.split("\n").map((s,i) =>

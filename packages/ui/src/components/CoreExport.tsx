@@ -42,7 +42,7 @@ function Results({ result, documents }: { result: Report; documents: CoreDocumen
   </>;
 }
 
-type Props = { documents: CoreDocument[]; proposal?: CoreProposal; disabled?: boolean; toolbar?: boolean };
+type Props = { documents: CoreDocument[]; proposal?: CoreProposal; disabled?: boolean; toolbar?: boolean; contextLabel?: "判断" };
 
 /** A card can select only its own saved, visible proposal. Never fall back to the parent matter. */
 export function CoreExport(props: Props) {
@@ -54,11 +54,11 @@ export function CoreExport(props: Props) {
         p.body !== proposal.body || p.target !== proposal.target || p.targetRef !== proposal.targetRef) return null;
   }
   return <ExportButton key={proposal ? "preview:" + proposal.id : "documents"}
-    documents={documents} proposal={proposal} disabled={disabled} toolbar={props.toolbar}/>;
+    documents={documents} proposal={proposal} disabled={disabled} toolbar={props.toolbar} contextLabel={props.contextLabel}/>;
 }
 
 /** The list and detail pane share this entry. Checkmarks never migrate to a newer revision. */
-function ExportButton({ documents, proposal, disabled = false, toolbar }: Props) {
+function ExportButton({ documents, proposal, disabled = false, toolbar, contextLabel }: Props) {
   const visible = Array.from(exportableDocuments(documents).values());
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState(new Map<string, number>());
@@ -78,7 +78,7 @@ function ExportButton({ documents, proposal, disabled = false, toolbar }: Props)
   }, [checked, selected]);
   const all = !!visible.length && checked.length === visible.length;
   const sensitive = checked.filter(risky).length;
-  const label = proposal ? proposal.kind === "plan" ? "导出方案" : "导出文稿" : "导出";
+  const label = proposal ? proposal.kind === "plan" ? "导出方案" : "导出文稿" : "导出" + (contextLabel ?? "");
 
   function close() {
     if (sending.current) return;

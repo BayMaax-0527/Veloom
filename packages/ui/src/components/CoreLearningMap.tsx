@@ -114,6 +114,7 @@ export function CorePlanMap({ doc, proposal, draft, locate, disabled }: Props) {
   return <details className="lc-plan-map">
     <summary>
       <b>方案导图</b> · v{doc.revision} · {draft ? "编辑中" : plan.edited ? "本人已修改" : "AI 建议"}
+      {locate && !draft && <span className="lc-plan-text">查看正文</span>}
       {(doc.risk || plan.risk) && <span className="lc-warn">可能含敏感信息，请核对外发范围</span>}
     </summary>
     {locate && <small>点选分支，在正文中编辑对应原文。</small>}

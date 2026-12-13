@@ -2,20 +2,23 @@
 .lc .lc-catalog .vl-capsule-seg-btn:focus-visible { outline-offset: -2px; }
 .lc .lc-memory { line-height: 1.85; user-select: text; }
 .lc .lc-memory > section {
-  margin: 0 0 8px;
-  padding: 7px 0;
+  margin: 0 0 5px;
+  padding: 10px 12px;
   border-radius: var(--vl-radius-sm);
   scroll-margin-block: 75px;
   min-width: 0;
 }
 .lc .lc-memory > section[aria-current] {
-  padding-inline: 10px;
-  background: var(--vl-bubble-user);
-  outline: 1px solid var(--vl-loom-draft-border);
+  background: color-mix(in srgb,var(--vl-loom-draft-soft) 40%,transparent);
+  box-shadow: inset 3px 0 var(--vl-loom-draft-border);
 }
-.lc .lc-memory > section:focus-visible, .lc .lc-proposal[data-selected] {
-  outline: 2px solid var(--lc-blue);
+.lc .lc-memory > section:focus-visible, .lc .lc-proposal[data-selected]:focus-visible {
+  outline: 1px solid var(--lc-blue);
   outline-offset: 2px;
+}
+.lc .lc-proposal[data-selected] {
+  border-color: var(--vl-loom-draft-border);
+  box-shadow: 0 3px 12px var(--vl-border-l1);
 }
 .lc .lc-memory > section > :is(h2, h3) { margin: 0 0 .35em; font-size: 16px; }
 .lc .lc-memory > section > p { white-space: pre-wrap; margin: 0; }
@@ -63,7 +66,13 @@
 .lc .lc-observation-refs button:hover { background: var(--vl-hover); }
 .lc .lc-observation-refs svg { color: var(--vl-icon); }
 .lc .lc-adoptions { margin-top: 3px; user-select: none; }
-.lc .lc-adoptions > summary { padding: 2px 0; width: fit-content; max-width: 100%; }
+.lc .lc-adoptions > summary {
+  display: flex; gap: 4px; align-items: center; min-height: 26px; cursor: pointer;
+  list-style: none; width: fit-content; max-width: 100%; padding: 1px 0; line-height: 1.5;
+}
+.lc .lc-adoptions > summary::-webkit-details-marker { display: none; }
+.lc .lc-adoptions > summary svg { flex: none; }
+.lc .lc-adoptions[open] > summary svg { transform: rotate(90deg); }
 .lc .lc-adoptions > .lc-row { margin-top: 5px; }
 .lc .lc-adoptions[open] > summary { color: var(--vl-ink); font-weight: 500; }
 .lc .lc-context-links { margin-top: 12px; }
@@ -120,19 +129,11 @@
 }
 .lc .lc-timeline time { color: var(--vl-ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 .lc .lc-timeline button { margin-inline-start: 8px; color: var(--vl-ink-2); }
-.lc .lc-doc-lane .lc-track details button::after { display: none; }
-.lc .lc-doc-lane .lc-track details { min-width: 0; }
-.lc .lc-doc-lane .lc-track details button { margin-block: 4px; }
-.lc .lc-doc-lane .lc-outcome button { overflow-wrap: anywhere; }
-.lc .lc-doc-lane .lc-map-matter { background: var(--vl-subtle); padding: 8px 12px; }
-.lc .lc-doc-lane .lc-map-matter b { display: inline; color: var(--vl-ink-2); margin-inline-end: 6px; }
-.lc .lc-doc-lane .lc-outcome button:hover { background: var(--vl-selected); }
-
 @container (max-width: 520px) {
   .lc .lc-timeline > div { grid-template-columns: minmax(0, 1fr); }
   .lc .lc-timeline button { display: flex; margin: 0; padding-inline: 0; }
   .lc .lc-memory > section { scroll-margin-top: 110px; }
-  .lc .lc-memory > section[aria-current] { padding-inline: 6px; }
+  .lc .lc-memory > section { padding-inline: 6px; }
   .lc .lc-catalog .vl-capsule-seg-btn { padding-inline: 8px; }
   .lc .lc-catalog .vl-catalog-actions { justify-content: flex-start; }
   .lc .lc-catalog .vl-capsule-search { flex-basis: 100%; }

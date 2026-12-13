@@ -1,10 +1,10 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowUpRight, ChevronRight, Focus, Maximize2, Minimize2, Minus, Plus, Scan, X } from "lucide-react";
+import { BookOpen, CircleCheck, FileText, FilePenLine, Layers, Lightbulb, ListTree, Pilcrow, Waypoints, ArrowLeft, ArrowUpRight, ChevronRight, Focus, Maximize2, Minimize2, Minus, Plus, Scan, X } from "lucide-react";
 import type { CoreDocument, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
 import type { LoomCatalog, OpenLoomItem } from "./LoomCatalog.js";
 import type { projectLoomStars, StarNode } from "./LoomStarProjection.js";
-import { drawStarMapCanvas, GROUP_META } from "./LoomStarMapRenderer.js";
-import { type Camera, emptyCamera, nodePositions, screenGraph, starLayout, zoomAt } from "./LoomStarLayout.js";
+import { drawStarMapCanvas } from "./LoomStarMapRenderer.js";
+import { type Camera, emptyCamera, nodePositions, primaryConnections, screenGraph, starLayout, zoomAt } from "./LoomStarLayout.js";
 
 type Graph=ReturnType<typeof projectLoomStars>;
 type Kind=StarNode["kind"];
@@ -13,9 +13,11 @@ const labels:Record<Kind,string>={document:"文档",paragraph:"段落",evidence:
 const kinds=Object.keys(labels) as Kind[];
 type Pointer={x:number;y:number;camera:Camera;node?:string;origin?:{x:number;y:number};moved:boolean;id:number};
 
-function Dot({node}:{node:StarNode}) {
-  const meta=GROUP_META[node.group];
-  return <i aria-hidden="true" style={{"--star-day":meta.light,"--star-night":meta.dark} as React.CSSProperties}/>;
+const icons={document:BookOpen,paragraph:Pilcrow,evidence:FileText,matter:Layers,
+  task:CircleCheck,draft:FilePenLine,plan:ListTree,observation:Lightbulb};
+function SymbolIcon({node,size=15}:{node:StarNode;size?:number}) {
+  const Icon=icons[node.kind];
+  return <Icon data-symbol={node.kind} aria-hidden size={size} strokeWidth={1.8}/>;
 }
 
 interface Props {
@@ -40,6 +42,7 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
   const [passage,setPassage]=useState<string>();
   const [hover,setHover]=useState<string|null>(null);
   const [large,expand]=useState(false);
+  const [allLinks,showAllLinks]=useState(false);
   const [hidden,setHidden]=useState<Set<Kind>>(()=>new Set());
   const [camera,setCamera]=useState(emptyCamera);
   const [points,setPoints]=useState(()=>new Map<string,{x:number;y:number}>());
@@ -70,6 +73,7 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
   });
   const linked=new Set(spot?near(spot).map(x=>x.node.id):[]);
   const layout=useMemo(()=>starLayout(shown,size.width,size.height),[shown,size.width,size.height]);
+  const paths=useMemo(()=>primaryConnections(shown,layout.positions),[shown,layout]);
   const sim=screenGraph(layout,camera,hover,points);
   const positions=nodePositions(shown.nodes,sim,spot);
   const buttons=useRef(new Map<string,HTMLButtonElement>());
@@ -126,12 +130,12 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
     const canvas=surface.current;
     if(!canvas) return;
     const paint=()=>drawStarMapCanvas(canvas,sim,shown,{selectedNodeId:active?.id ?? null,
-      mode:graph.focusId?"focus":"panorama",showComets:shown.nodes.some(n=>n.effectiveTier==="comet"),library:true});
+      mode:graph.focusId?"focus":"panorama",showComets:false,library:true,paths:allLinks?undefined:paths});
     paint();
     const observer=new MutationObserver(paint);
     observer.observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
     return ()=>observer.disconnect();
-  },[sim,shown,active?.id,graph.focusId]);
+  },[sim,shown,active?.id,graph.focusId,allLinks,paths]);
   useEffect(()=>{
     const el=area.current;
     if(!el) return;
@@ -217,6 +221,9 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
         <small>{shown.nodes.length} 个节点 · {shown.edges.length} 条关联{graph.omitted>0?" · 另有 "+graph.omitted+" 个节点未展开":""}</small>
       </div>
       <div className="lc-row lc-star-tools">
+        {paths.size<shown.edges.length && <button type="button" className="lc-icon lc-star-paths" aria-label="显示全部连线"
+          title={allLinks?"只显示主要连线":"显示全部连线"} aria-pressed={allLinks} onClick={()=>showAllLinks(!allLinks)}>
+          <Waypoints aria-hidden size={16}/><span>全部连线</span></button>}
         <button className="lc-icon" title="缩小" aria-label="缩小星图" onClick={()=>zoom(.8)} disabled={camera.zoom<=.45}><Minus size={15}/></button>
         <button className="lc-star-scale" onClick={reset} title="复位星图">{Math.round(camera.zoom*100)}%</button>
         <button className="lc-icon" title="放大" aria-label="放大星图" onClick={()=>zoom(1.25)} disabled={camera.zoom>=3.5}><Plus size={15}/></button>
@@ -238,12 +245,12 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
         onClick={e=>{if(!suppressClick.current && e.target===surface.current) dismiss();}}>
         <canvas ref={surface} aria-hidden="true"/>
         {!shown.nodes.length && <p role="status">{focused ? "关联已变化，当前无法聚焦。" : "未选择任何节点类型。"}</p>}
-        {positions.map(({node:n,x,y,label,w,left,offset})=>
+        {positions.map(({node:n,x,y,radius,label,w,left,offset})=>
           <button type="button" key={n.id} data-star={n.id} data-kind={n.kind} className="lc-star"
             ref={el=>{if(el) buttons.current.set(n.id,el);else buttons.current.delete(n.id);}}
-            style={{left:x,top:y}} aria-pressed={active?.id===n.id}
+            style={{left:x,top:y,"--size":radius*2+"px"} as React.CSSProperties} aria-pressed={active?.id===n.id}
             data-dim={!!spot && spot!==n.id && !linked.has(n.id)}
-            data-main={n.effectiveTier==="core" || n.kind==="document"}
+            data-main={n.effectiveTier==="core" || n.kind==="document"} data-core={n.effectiveTier==="core"}
             aria-label={labels[n.kind]+" · "+n.label} title={n.label}
             onMouseEnter={()=>{if(!drag.current?.moved) setHover(n.id);}}
             onMouseLeave={()=>setHover(null)}
@@ -254,12 +261,13 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
               cancelPending();
               if(!suppressClick.current) go({...n,anchor:citedPassage(n) ?? n.anchor},e.currentTarget);
             }}>
-            {offset!==undefined && <span style={{width:w,left:left+15,top:offset+15}}>{label}</span>}
+            <i aria-hidden="true">{radius>=10 && <SymbolIcon node={n} size={Math.round(radius*1.05)}/>}</i>
+            {offset!==undefined && <span style={{width:w,left:"calc(50% + "+left+"px)",top:"calc(50% + "+offset+"px)"}}>{label}</span>}
           </button>)}
       </div>
       {active && <aside key={active.id} className="lc-star-inspector" aria-label="节点详情">
         <div className="lc-bar">
-          <small><Dot node={active}/>{labels[active.kind]}{active.status?" · "+active.status:""}</small>
+          <small><SymbolIcon node={active}/>{labels[active.kind]}{active.status?" · "+active.status:""}</small>
           <button className="lc-icon" aria-label="关闭节点详情" onClick={dismiss}><X size={15}/></button>
         </div>
         <h3>{active.label}</h3>
@@ -278,14 +286,16 @@ export function LoomLibraryStars({graph,catalog,open,focus,inspect,focused}:Prop
             <ArrowUpRight size={13}/><span>查看{node.masked?"对应段落":node.label.split(" · ")[0]}的原文{passages.length>1?" "+(i+1):""}</span>
           </button>) ?? [])}
         {neighbors.map(({node,relation,passages},i)=><button key={node.id+i} className="lc-star-neighbor"
-          onClick={()=>choose(node,node.kind==="evidence"?passages?.[0]:undefined)}><Dot node={node}/><span><small>{relation || labels[node.kind]}</small>{node.label}</span>
+          onClick={()=>choose(node,node.kind==="evidence"?passages?.[0]:undefined)}><SymbolIcon node={node}/><span><small>{relation || labels[node.kind]}</small>{node.label}</span>
           <ChevronRight size={14}/></button>)}
       </aside>}
     </div>
     <footer className="lc-row" aria-label="星图图例与筛选">
       {types.map(({kind,count,node})=><button type="button" aria-pressed={!hidden.has(kind)} key={kind}
         disabled={node.kind===center?.kind}
-        onClick={()=>toggle(kind)}><Dot node={node}/>{labels[kind]}<span>{count}</span></button>)}
+        onClick={()=>toggle(kind)}><SymbolIcon node={node}/>{labels[kind]}<span>{count}</span></button>)}
+      {!hidden.size && paths.size<shown.edges.length && <small className="lc-star-hint">
+        {allLinks?"已显示全部连线":"选中节点查看全部关联"}</small>}
       {!!hidden.size && <button type="button" onClick={()=>{setHidden(new Set());reset();}}>显示全部</button>}
     </footer>
   </section>;

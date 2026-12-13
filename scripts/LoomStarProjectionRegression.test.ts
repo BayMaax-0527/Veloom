@@ -6,6 +6,7 @@ import { LoomDocumentMap } from "../packages/ui/src/components/LoomDocumentMap.j
 import type { CoreState, LibraryDocument, LibraryObservation } from "../packages/shared/src/LoomCoreTypes.js";
 import { buildLoomCatalog, paragraphTarget, selectedParagraph } from "../packages/ui/src/components/LoomCatalog.js";
 import { projectLoomStars, type StarNode } from "../packages/ui/src/components/LoomStarProjection.js";
+import { nodePositions, primaryConnections, starLayout } from "../packages/ui/src/components/LoomStarLayout.js";
 import { citation, libraryCase } from "./fixtures/LibraryCatalogCases.js";
 
 type Graph = ReturnType<typeof projectLoomStars>;
@@ -150,6 +151,57 @@ function observationCase() {
   budget.observations = [structuredClone(risk)];
   return { ...sample, risk };
 }
+
+test("The simplified star map retains actual connections, direct links and counterevidence at every width", () => {
+  const { state, review, risk } = observationCase();
+  const catalog = buildLoomCatalog(state);
+  let reduced = false, counter = false;
+  for (const focus of [null, review.id, risk.id, "north"]) {
+    const graph = projectLoomStars(catalog, focus);
+    const original = structuredClone(graph);
+    for (const width of [1060, 680, 360]) {
+      const sim = starLayout(graph, width, 375);
+      assert.deepEqual(starLayout(graph, width, 375).positions, sim.positions);
+      const paths = primaryConnections(graph, sim.positions);
+      if (paths.size < graph.edges.length) reduced = true;
+      for (const link of paths) assert.ok(graph.edges.includes(link));
+      const visible = new Set([...paths].flatMap(e => [e.source, e.target]));
+      const core = new Set(graph.nodes.filter(n => n.effectiveTier === "core").map(n => n.id));
+      for (const edge of graph.edges) {
+        assert.ok(visible.has(edge.source) && visible.has(edge.target));
+        if (edge.edgeKind === "contradicts") counter = true;
+        if (core.has(edge.source) || core.has(edge.target) || edge.edgeKind === "contradicts" || edge.edgeKind === "constrains") {
+          assert.ok(paths.has(edge));
+        }
+      }
+      const points = nodePositions(graph.nodes, sim, null);
+      assert.deepEqual(points.map(p => p.node.id), graph.nodes.map(n => n.id));
+      const boxes = [];
+      for (const { x, y, radius, offset, left, w } of points) {
+        const r = Math.max(15, radius);
+        assert.ok(x >= r && x <= width - r && y >= r && y <= sim.height - r);
+        if (offset === undefined) continue;
+        const l = x + left, t = y + offset;
+        assert.ok(l >= 0 && l + w <= width && t >= 0 && t + 21 <= sim.height);
+        for (const box of boxes) assert.ok(l >= box.right || l + w <= box.left || t >= box.bottom || t + 21 <= box.top);
+        boxes.push({ left: l, right: l + w, top: t, bottom: t + 21 });
+      }
+    }
+    assert.deepEqual(graph, original);
+  }
+  assert.ok(reduced && counter);
+});
+
+test("A three-node chain keeps the passage between its document and original even with document focus", () => {
+  const { state, policy } = libraryCase();
+  policy.paragraphs = policy.paragraphs.slice(0, 1);
+  policy.body = policy.paragraphs[0].text;
+  const graph = project(state, policy.id);
+  assert.equal(graph.nodes.length, 3);
+  const sim = starLayout(graph, 920, 400);
+  const y = (kind: StarNode["kind"]) => sim.positions.get(ofKind(graph, kind)[0].id)!.y;
+  assert.ok((y("document") - y("paragraph")) * (y("evidence") - y("paragraph")) < 0);
+});
 
 test("One observation keeps its supporting and counter evidence, without becoming a task, and retracts atomically", () => {
   const { state, policy, risk, budget } = observationCase();

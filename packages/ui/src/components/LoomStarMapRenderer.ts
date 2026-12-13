@@ -338,6 +338,7 @@ export function drawStarMapCanvas(
     showComets: boolean;
     /** The live library provides keyboard-operable labels in the DOM. */
     library?: boolean;
+    paths?: ReadonlySet<StarMapGraphData["edges"][number]>;
   }
 ): void {
   const ctx = canvas.getContext("2d");
@@ -416,7 +417,7 @@ export function drawStarMapCanvas(
   }
 
   // Focus mode subtle concentric reference rings
-  if (options.mode === "focus" && nodes.length > 0) {
+  if (!options.library && options.mode === "focus" && nodes.length > 0) {
     const c = worldToScreen(sim, 0, 0);
     const rings = [
       { r: 105, text: "推断结论与经验" },
@@ -431,17 +432,7 @@ export function drawStarMapCanvas(
     ctx.font = '11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
     ctx.fillStyle = dark ? "rgba(156, 163, 175, 0.46)" : "rgba(97, 102, 107, 0.52)";
     ctx.textAlign = "center";
-    if (options.library) {
-      const tiers=[["star"],["planet"],["satellite","comet"]]
-        .filter(types=>nodes.some(n=>types.includes(n.effectiveTier)));
-      for (const i of tiers.keys()) {
-        const size=(i+1.35)/(tiers.length+.35)*sim.zoom;
-        ctx.beginPath();
-        ctx.ellipse(c.x,c.y,Math.max(38,sim.width/2-82)*size,Math.max(48,sim.height/2-51)*size,0,0,Math.PI*2);
-        ctx.stroke();
-      }
-    }
-    for (const ring of options.library?[]:rings) {
+    for (const ring of rings) {
       const sr = ring.r * sim.zoom;
       ctx.beginPath();
       ctx.arc(c.x, c.y, sr, 0, Math.PI * 2);
@@ -474,6 +465,7 @@ export function drawStarMapCanvas(
     const isHi = Boolean(focusHover && (e.source === focusHover || e.target === focusHover));
     const isDim = Boolean(focusHover && !isHi);
 
+    if (options.paths && !isHi && !options.paths.has(e)) continue;
     const mx = (a.x + b.x) / 2;
     const my = (a.y + b.y) / 2;
     const dx = b.x - a.x;
@@ -501,6 +493,12 @@ export function drawStarMapCanvas(
           ? (dark ? "rgba(251, 191, 36, 0.30)" : "rgba(180, 83, 9, 0.24)")
           : edgeBase;
     ctx.lineWidth = isHi ? 1.8 : Math.max(0.85, strengthFactor * 1.45);
+    if (options.library) {
+      const counter=e.edgeKind==="contradicts";
+      ctx.strokeStyle = isDim ? edgeDim : counter ? (dark ? "#f4b46b" : "#bc651c") :
+        isHi ? (dark ? "#93b1e5" : "#5c81bb") : dark ? "#454851" : "#cdd4df";
+      ctx.lineWidth=isHi?1.7:1.2;
+    }
     if (options.library && (e.edgeKind === "evidenced_by" || e.edgeKind === "constrains")) ctx.setLineDash([3, 4]);
     ctx.stroke();
 
@@ -532,6 +530,15 @@ export function drawStarMapCanvas(
     const p = sim.positions.get(n.id);
     if (!p) continue;
     const s = worldToScreen(sim, p.x, p.y);
+    if (options.library) {
+      // DOM buttons draw the icon and label. Leave a locator in the canvas
+      // under each button, including isolated nodes with no edges.
+      ctx.fillStyle = edgeHi;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 2, 0, Math.PI*2);
+      ctx.fill();
+      continue;
+    }
     const r = (TIER_RADIUS[n.effectiveTier] ?? 7) * Math.max(0.76, Math.min(1.25, sim.zoom));
     const color = getGroupColor(n.group, dark);
     const isHovered = sim.hoveredId === n.id;

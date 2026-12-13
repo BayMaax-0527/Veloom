@@ -59,7 +59,7 @@ export interface LoomWorkbenchV2ViewProps {
 }
 
 const statusText = { pending: "未读取", complete: "已读", partial: "有缺口", failed: "失败", disabled: "未启用" };
-function Coverage({ state, retry }: { state: CoreState; retry?:(sources:string[])=>void }) {
+function Coverage({ state, retry, children }: { state: CoreState; children?: React.ReactNode; retry?:(sources:string[])=>void }) {
   const { coverage, progress, options } = state;
   const gaps = coverage.filter(hasSourceGap);
   const count = coverage.reduce((n,c) => n + c.received, 0);
@@ -69,6 +69,7 @@ function Coverage({ state, retry }: { state: CoreState; retry?:(sources:string[]
   return <details className="lc-coverage" id="lc-coverage">
     <summary>{gaps.length ? gaps.length + " 处范围未核实" : "读取与处理范围"} · {count} 条原件
       {progress && " · " + shortTime(progress.finishedAt || progress.startedAt)}</summary>
+    {children}
     <p className="lc-secondary">深读近 7 天，概览第 8 至 30 天。仅统计已授权来源与支持的格式，邮件附件不参与判断。</p>
     {coverage.map(c => <div className="lc-source-row" key={c.source}>
       <div className="lc-bar"><b>{c.label}</b>
@@ -215,7 +216,7 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
       {!!coverage.length && <button onClick={seeCoverage}>查看详情</button>}
     </div>}
     <div key="content" className="lc-scroll" ref={scroll}>
-      <div className="lc-wrap">
+      <div className={"lc-wrap" + (id ? " is-reading" : "")}>
         {error && <div role="alert" className="lc-alert">{error}</div>}
         {enabled && options.unavailable && <div className="lc-alert">{options.unavailable}</div>}
         {editor}
@@ -233,13 +234,8 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
             <button className="vl-modal-pill-btn" onClick={back}>返回</button>
           </div>}
           {!id && <>
-            <div className="lc-bar lc-byline">
-              <span>{[options.selection.name || "未设置本人姓名", options.selection.role].filter(Boolean).join(" · ")}</span>
-              {progress && !busy ? attention ?
-                <small>上次检查 · {shortTime(progress.finishedAt || progress.startedAt)}</small> :
-                <span>{progress.status === "completed" && <Check size={13}/>}{progressText(progress)}</span>
-                : <small>{options.model}</small>}
-            </div>
+            {progress && !busy && !attention && progress.status !== "completed" &&
+              <div className="lc-status" role="status">{progressText(progress)}</div>}
             {inList && !catalog.legacy ? view === "docs" ?
               <DocumentList items={files} open={inspect} searching={!!q}/> :
               <MatterList catalog={catalog} open={inspect} search={q}/> :
@@ -258,9 +254,18 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
               focused={props.starMapMode === "focus" ? props.focusedCoreId : null}
               focus={id => props.onStarMapModeChange(id ? "focus" : "panorama", id)}/>}
           </>}
-          {!!coverage.length && <Coverage state={s} retry={!pending && canRun && !busy ? retry : undefined}/>}
+          {(!!coverage.length || !id) && <Coverage state={s} retry={!pending && canRun && !busy ? retry : undefined}>
+            <div className="lc-bar lc-byline">
+              <span>{[options.selection.name || "未设置本人姓名", options.selection.role].filter(Boolean).join(" · ")}</span>
+              {progress && !busy ? attention ?
+                <small>上次检查 · {shortTime(progress.finishedAt || progress.startedAt)}</small> :
+                <span>{progress.status === "completed" && <Check size={13}/>}{progressText(progress)}</span>
+                : null}
+            </div>
+            {!id && <button className="vl-modal-text-btn" disabled={pending} onClick={toggle}>停用脉络</button>}
+          </Coverage>}
         </>}
-        {enabled && !id && <div className="lc-footnote"><span>{options.provider} · {options.model}</span>
+        {enabled && !hasContent && !id && <div className="lc-footnote">
           <button className="vl-modal-text-btn" disabled={pending} onClick={toggle}>停用脉络</button></div>}
       </div>
     </div>

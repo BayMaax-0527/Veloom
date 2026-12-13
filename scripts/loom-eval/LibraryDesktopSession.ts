@@ -289,6 +289,45 @@ async function stars(b:Browser) {
     if(!c || c.width<100 || c.height<100) return false;
     return c.getContext("2d").getImageData(0,0,c.width,c.height).data.some((n,i)=>i%4===3 && n>70);
   })()`),"星图没有绘出节点");
+  const lines = "button[aria-label=显示全部连线]";
+  const drawing = () => b.read<{ stars: number[][]; ink: number; traces: number[] }>(`(() => {
+    const canvas = document.querySelector(".lc-sky canvas");
+    const {data} = canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height);
+    let ink = 0;
+    for(let i=3;i<data.length;i+=4) ink += data[i];
+    const stars = [...document.querySelectorAll(".lc-star")].map(e=>[e.offsetLeft,e.offsetTop]);
+    // Chromium may change rasterizers after readback. Compare the paths
+    // crossing each sample column, independent of edge antialiasing.
+    const traces = [];
+    for(let x=20; x<canvas.width; x+=47) {
+      let last=-5;
+      for(let y=0; y<canvas.height; y++) {
+        if(data[4*(y*canvas.width+x)+3]<100) continue;
+        if(y-last>3) traces.push(x*canvas.height+y);
+        last=y;
+      }
+    }
+    return {stars,ink,traces};
+  })()`);
+  await b.see(lines+"[aria-pressed=false]");
+  const main = await drawing();
+  const extra = (a:number[], b:number[]) => a.filter(y=>!b.some(v=>Math.abs(v-y)<=2));
+  await b.click(lines);
+  await b.see(lines+"[aria-pressed=true]");
+  const all = await drawing();
+  assert.deepEqual(all.stars,main.stars,"切换连线不应移动节点");
+  assert.ok(all.ink > main.ink,"完整关系应绘出额外连线");
+  const added = extra(all.traces,main.traces);
+  assert.ok(added.length > 5,"应有多处新增的连线轨迹");
+  await b.shot("01AllLinks");
+  await b.click(lines);
+  await b.see(lines+"[aria-pressed=false]");
+  const restored = await drawing();
+  assert.deepEqual(restored.stars,main.stars);
+  assert.ok(restored.ink < all.ink);
+  assert.deepEqual(extra(added,restored.traces),added,"收起次要关系后不应残留额外连线");
+  assert.deepEqual(extra(main.traces,restored.traces),[],"收起次要关系后应保留全部原有轨迹");
+  checks.push("全部连线开关实际增减画布连线，星点原位不动");
   await b.click(".lc-stars footer button","草稿");
   assert.equal(await count(".lc-star[data-kind=draft]"),0);
   await b.click(".lc-stars footer button","显示全部");
@@ -324,6 +363,7 @@ async function stars(b:Browser) {
   await b.see(".lc-star-back");
   await b.see(".lc-star-focus","差旅报销");
   assert.equal(await count(".lc-star[data-kind=task]"),0);
+  await b.shot("01Travel");
   await b.click(".lc-star[data-kind=evidence]");
   await b.click(panel+" button","查看原件");
   await b.see(".lc-source mark","450元");
@@ -383,6 +423,9 @@ async function graph(b:Browser,state:CoreState) {
   await layout(b);
   await b.shot("01Overview");
   await stars(b);
+  await b.read(b.element(budgetLane)+".scrollIntoView({block:'center',behavior:'instant'})");
+  await layout(b);
+  await b.shot("01Records");
   await b.click(budgetLane+" .lc-minor button","聚焦");
   await b.see(".lc-map-head","回到全景");
   assert.equal(await b.read("document.querySelectorAll('.lc-doc-lane').length"),1);
@@ -405,6 +448,10 @@ async function graph(b:Browser,state:CoreState) {
   await focused(b,paragraph);
   await b.click(tool,"返回");
   await b.see(budgetLane);
+  await b.click(tab,"事项");
+  await b.see(".lc-index button",matter.title);
+  await layout(b);
+  await b.shot("03MatterList");
   checks.push("全景与聚焦","段落、事项和返回位置");
 }
 
@@ -421,11 +468,17 @@ async function duties(b:Browser,state:CoreState) {
     assert.equal(await b.read(b.element(selection)+".id"),"lc-"+item.id);
     assert.equal(await b.read(b.element(selection+" .lc-draft")+".textContent"),item.body);
     assert.equal(await b.read("document.querySelectorAll('.lc-siblings button').length"),3);
+    assert.equal(await b.read("document.querySelectorAll('.lc-proposal').length"),1,"同组稿件切换时只展开当前预览");
     await layout(b);
     if (item === plan) {
       await b.click(selection+" .lc-plan-map summary");
       assert.equal(await b.read("document.querySelectorAll('.lc-plan-branch').length"),4);
+      assert.equal(await b.read("document.querySelector('.lc-plan-map[open] + .lc-draft').getClientRects().length"),0);
+      assert.equal(await b.read("document.querySelector('.lc-plan-map[open] + .lc-draft').textContent"),item.body);
       await b.shot("05Plan");
+      await b.click(selection+" .lc-plan-map summary");
+      await b.see(selection+" .lc-draft");
+      await b.click(selection+" .lc-plan-map summary");
       const issue = "财务部编制口径。";
       await b.click(selection+" .lc-plan-branch.is-decision button",issue);
       const editor = b.element("textarea[aria-label=待审正文]");

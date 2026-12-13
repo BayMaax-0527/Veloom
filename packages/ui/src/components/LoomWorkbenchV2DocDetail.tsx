@@ -15,7 +15,7 @@ import { CoreDocumentConflict } from "./CoreDocumentConflict.js";
 import { HeldDocumentInput, noteReadText, unavailableDocument } from "./CoreDocumentAccess.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { afterDocumentSave, sameText, type DocumentText } from "./CoreDocumentMerge.js";
-import { ContextLinks, ProposalCitations, RelatedOutputs } from "./LoomCatalogViews.js";
+import { ContextLinks, ProposalCitations, RelatedOutputs, taskOutputs } from "./LoomCatalogViews.js";
 import { LoomLibraryReader, MemoryParagraph } from "./LoomLibraryReader.js";
 import { selectedParagraph, type LoomCatalog, type OpenLoomItem } from "./LoomCatalog.js";
 import { LOOM_ROLE_LABEL } from "./LoomSidebarV2.js";
@@ -138,6 +138,13 @@ export function LoomWorkbenchV2DocDetail({ doc, catalog, onOpen, scopeRevision, 
   const proposals = detached ? [...doc.proposals.filter(p => p.id !== detached.id), {
     ...detached, state: "changed" as const, title: "未保存的输入", target: "", refs: [], risk: "请先核对文字和披露范围。",
   }] : doc.proposals;
+  // The selected review already has shortcuts to its sibling manuscripts.
+  // Keep pending, changed and in-flight content mounted, including any editor.
+  const reviewTask = isContext && onOpen && !compact && doc.status === "current" && !doc.pendingStage && !detached && highlight
+    ? catalog.relatedTasks.get(doc.id)?.find(t => t.proposals.some(p => p.id === highlight && p.state === "preview"))
+    : undefined;
+  const siblings = reviewTask ? taskOutputs(reviewTask).filter(p =>
+    p.id !== highlight && p.state === "preview" && p.kind !== "patch" && !p.replacement && !p.risk) : [];
   const inFlight = useRef<Pick<CoreRevision, "title" | "body"> | null>(null);
   const currentInput = useRef({ title, body });
   const seen = useRef(new Set<string>());
@@ -455,14 +462,14 @@ export function LoomWorkbenchV2DocDetail({ doc, catalog, onOpen, scopeRevision, 
     {!hidden && <>
       <div className="lc-bar lc-toolbar">
         {goBack && <button className="vl-modal-text-btn" aria-label="返回" onClick={goBack}><ArrowLeft size={15}/>返回</button>}
-        <small aria-live="polite">v{head.revision} · {save.saving || resolving || restoring ? "保存中" : conflict ? "待核对" :
+        <small aria-live="polite">{library ? "文档" : "判断"} · v{head.revision} · {save.saving || resolving || restoring ? "保存中" : conflict ? "待核对" :
           dirty ? "待保存" : save.lastSavedAt || head.revision === mergedRevision ? "已保存" : label[head.author]}</small>
         <div className="lc-row">
-          <CoreExport documents={[{ ...doc, ...head }]} disabled={dirty || save.saving || !!draft || !!busy || restoring}/>
+          <CoreExport contextLabel={isContext ? "判断" : undefined} documents={[{ ...doc, ...head }]} disabled={dirty || save.saving || !!draft || !!busy || restoring}/>
           {conflict ? <button className="vl-modal-pill-btn" onClick={discardInput} disabled={save.saving || resolving}>放弃本次输入</button> :
             <button className="vl-modal-pill-btn" disabled={restoring} onClick={toggleHistory} aria-pressed={!!history}><History size={14}/>历史差异</button>}
           {editing && !conflict && <button className="vl-modal-pill-btn" disabled={save.saving || !dirty} onClick={() => save.flushNow()}><Save size={14}/>保存</button>}
-          <button className="vl-modal-pill-btn" onClick={toggleEditor} disabled={!!conflict || restoring} aria-pressed={editing}><Pencil size={14}/>{editing ? "阅读" : "编辑"}</button>
+          <button className="vl-modal-pill-btn" onClick={toggleEditor} disabled={!!conflict || restoring} aria-pressed={editing}><Pencil size={14}/>{editing ? "阅读" : isContext && run && !!proposals.length ? "编辑判断" : "编辑"}</button>
         </div>
         {error && <div className="lc-alert" role="alert">{error}</div>}
       </div>
@@ -501,7 +508,7 @@ export function LoomWorkbenchV2DocDetail({ doc, catalog, onOpen, scopeRevision, 
       </>}
     </>}
     {/* A missing projection must not unmount the only copy of a pending preview edit. */}
-    {!library && !editing && run && proposals.filter(p => !hidden || draft?.id === p.id).map(p =>
+    {!library && !editing && run && proposals.filter(p => draft?.id === p.id || !hidden && !siblings.includes(p)).map(p =>
       <React.Fragment key={p.id}>
         <CoreProposalCard doc={doc} proposal={p} run={run} onRefresh={async()=>{await onSaved?.();}}
           scopeRevision={scopeRevision} hidden={hidden} onUnavailable={() => setUnavailable(true)} retryRead={retryAccess} onDirtyChange={setDraftDirty}

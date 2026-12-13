@@ -3,7 +3,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import type { Nodes } from "mdast";
-import { ArrowUpRight, FileSearch } from "lucide-react";
+import { ArrowUpRight, ChevronRight, FileSearch } from "lucide-react";
 import type { LibraryDocument } from "../../../shared/src/LoomCoreTypes.js";
 import { safeCaption } from "../../../shared/src/LibraryAccess.js";
 import { pendingJudgment } from "./CoreOverview.js";
@@ -73,7 +73,7 @@ function ParagraphLinks({ entry, open, inspect, active }: {
     return summary.length || active ? <small>第 {number} 段{summary.length > 0 && " · " + summary.join(" · ")}</small> : null;
   }
   return <details className="lc-adoptions" open={active || undefined}>
-    <summary>第 {number} 段 · {summary.join(" · ")}</summary>
+    <summary><ChevronRight aria-hidden size={13}/>第 {number} 段 · {summary.join(" · ")}</summary>
     <MatterLinks matters={matters} open={open}/>
     {uses.map(({ task, proposals }) =>
       <TaskLinks key={task.item.actionId} task={task} open={open} outputs={proposals}/>)}

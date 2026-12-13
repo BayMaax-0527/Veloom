@@ -1,5 +1,5 @@
 import React from "react";
-import { ArrowLeft, ArrowUpRight, ChevronRight, FileText } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, BookOpen, ChevronRight, CircleCheck, FilePenLine, FileText, Layers, ListTree } from "lucide-react";
 import type {
   CoreDocument, CoreProposal, DocumentReference, TrackedMatter,
 } from "../../../shared/src/LoomCoreTypes.js";
@@ -25,16 +25,19 @@ export function DocumentList({ items, open, searching }: {
   items: ReturnType<typeof findDocuments>; open: OpenLoomItem; searching: boolean;
 }) {
   if (!items.length) return <EmptyList searching={searching}>更新脉络后，可在这里查阅和修改已归纳的文档。</EmptyList>;
-  return <div className="lc-list lc-matters lc-library-list" aria-label="脉络文档">
-    <div className="lc-list-labels"><span>文档与内容摘要</span><span>最近更新</span></div>
+  return <div className="lc-list lc-matters lc-library-list lc-index" aria-label="脉络文档">
+    <div className="lc-list-labels"><span>文档与内容摘要</span><span>类型</span><span>归属</span><span>最近更新</span></div>
     {items.map(({ doc, masked, snippet, anchor }) => {
       return <button key={doc.id} type="button" onClick={() => open(doc.id, anchor)}>
-        <span><b>{libraryTitle(doc)}</b>
-          <small>{masked && <>{privacy} · </>}{LOOM_ROLE_LABEL[doc.role]} · {domainLabel(doc.domain)}
-            {doc.period && " · " + doc.period}{doc.status === "history" && " · 历史"}
-            {doc.status === "pending" && " · 待核实"}{doc.compactReview && " · 待精简"}</small>
-          {!masked && !!snippet && <small>{snippet}</small>}
-        </span><small>{shortTime(doc.createdAt)}</small><ChevronRight size={15}/>
+        <span className="lc-index-name"><BookOpen aria-hidden size={16}/>
+          <span><b>{libraryTitle(doc)}</b>
+            {doc.status !== "current" && <em>{doc.status === "history" ? "历史" : "待核实"}</em>}
+            {doc.compactReview && <em>待精简</em>}
+            <small>{masked ? privacy : [doc.period, snippet || doc.paragraphs.length + " 段"].filter(Boolean).join(" · ")}</small>
+          </span>
+        </span>
+        <small>{LOOM_ROLE_LABEL[doc.role]}</small><small>{domainLabel(doc.domain)}</small>
+        <small><time dateTime={doc.createdAt}>{shortTime(doc.createdAt)}</time></small><ChevronRight size={15}/>
       </button>;
     })}
   </div>;
@@ -45,17 +48,18 @@ export function MatterList({ catalog, open, search }: Links & { search: string }
   if (!items.length) return <EmptyList searching={!!search.trim()}>
     暂无持续跟进的事项。临时安排可在待办中查看，已归纳的资料保存在文档中。
   </EmptyList>;
-  return <div className="lc-list lc-matters" aria-label="持续跟进的事项">
-    <div className="lc-list-labels"><span>事项与进展</span><span>最近更新</span></div>
+  return <div className="lc-list lc-matters lc-index" aria-label="持续跟进的事项">
+    <div className="lc-list-labels"><span>事项与进展</span><span>状态</span><span>待办</span><span>最近更新</span></div>
     {items.map(m => {
       const masked = catalog.privateMatter(m);
       const count = catalog.matterTasks(m).length;
       return <button key={m.id} type="button" onClick={() => open(m.id)}>
-        <span><b>{safeCaption(m.title, "敏感事项")}</b>
-          <small>{masked && <>{privacy} · </>}{statusLabel[m.status]}{m.group && !masked && " · " + m.group}
-            {count > 0 && " · " + count + " 项待办"}</small>
-          {m.summary && !masked && <small>{m.summary}</small>}
-        </span><small>{shortTime(m.updatedAt)}</small><ChevronRight size={15}/>
+        <span className="lc-index-name"><Layers aria-hidden size={16}/><span>
+          <b>{safeCaption(m.title, "敏感事项")}</b>
+          <small>{masked ? privacy : [m.group, m.summary].filter(Boolean).join(" · ")}</small>
+        </span></span>
+        <small>{statusLabel[m.status]}</small><small>{count ? count + " 项" : "无"}</small>
+        <small><time dateTime={m.updatedAt}>{shortTime(m.updatedAt)}</time></small><ChevronRight size={15}/>
       </button>;
     })}
   </div>;
@@ -119,7 +123,7 @@ function OutputButtons({ task, outputs, open, highlight }: {
 }) {
   return outputs.map(p => <button key={p.id} type="button" aria-current={p.id === highlight ? "true" : undefined}
     onClick={() => open(task.context.id, p.id)}>
-    <b>{outputLabel[p.kind]}</b>{safeCaption(p.title, "查看内容")}{p.state === "pending" && " · 待准备"}<ArrowUpRight size={13}/>
+    {p.kind === "plan" ? <ListTree aria-hidden size={14}/> : <FilePenLine aria-hidden size={14}/>}<b>{outputLabel[p.kind]}</b>{safeCaption(p.title, "查看内容")}{p.state === "pending" && " · 待准备"}<ArrowUpRight size={13}/>
   </button>);
 }
 
@@ -133,6 +137,7 @@ export function RelatedOutputs({ catalog, open, doc, proposal }: Links & { doc: 
   return <div className="lc-row lc-outputs lc-siblings">
     <small>{task.primary.id === proposal.id ? "关联稿件" : "同一待办的其他稿件"}</small>
     <OutputButtons task={task} outputs={outputs} open={open}/>
+    {outputs.some(p => p.risk) && privacy}
   </div>;
 }
 
@@ -145,7 +150,7 @@ export function TaskLinks({ task, open, outputs = taskOutputs(task), highlight }
     <div className="lc-row">
       <button type="button" className="lc-adopter" aria-current={primary.id === highlight ? "true" : undefined}
         onClick={() => open(context.id, primary.id)}>
-        <b>待办</b>{safeCaption(item.title, "敏感待办")}<ChevronRight size={14}/>
+        <CircleCheck aria-hidden size={14}/><b>待办</b>{safeCaption(item.title, "敏感待办")}<ChevronRight size={14}/>
       </button>
       {(isSensitiveMatter(context) || item.reasoningView.risks.length > 0) && privacy}
     </div>
@@ -159,7 +164,7 @@ export function MatterLinks({ matters, open }: { matters: TrackedMatter[]; open:
   if (!matters.length) return null;
   return <div className="lc-row" aria-label="关联事项">
     {matters.map(m => <button key={m.id} type="button" className="lc-adopter" onClick={() => open(m.id)}>
-      <b>事项</b>{safeCaption(m.title, "敏感事项")}<ChevronRight size={14}/>
+      <Layers aria-hidden size={14}/><b>事项</b>{safeCaption(m.title, "敏感事项")}<ChevronRight size={14}/>
     </button>)}
   </div>;
 }

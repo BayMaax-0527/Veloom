@@ -1,5 +1,5 @@
 import React from "react";
-import { ArrowUpRight, ChevronRight } from "lucide-react";
+import { ArrowUpRight, ChevronRight, CalendarDays } from "lucide-react";
 import type { CoreDocument, CoreLink, CoreProposal, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
 import { comparisonText, insightLabel, matterName, periodOf, sourceLabel, type Observation, type Panorama, type SourceLine } from "./CorePanorama.js";
 
@@ -62,9 +62,10 @@ export function CorePanoramaHighlights({ view, labels, open, inspect }: Props) {
   if (!mine.length && !compared && !notes.length) return null;
   const observation = (entry: Observation) => <ObservationLine key={JSON.stringify([entry.doc.id, entry.insight.note])}
     entry={entry} view={view} inspect={inspect} open={open}/>;
-  return <section className="lc-highlights" aria-label="近 7 天要点">
+  const brief = !!mine.length && !compared && !notes.length;
+  return <section className={"lc-highlights" + (brief ? " is-brief" : "")} aria-label="近 7 天要点">
     <div className="lc-bar">
-      <h2>近 7 天</h2>
+      <h2><CalendarDays size={15} aria-hidden/>近 7 天</h2>
       <AsOf view={view}/>
     </div>
     {!!mine.length && <div className="lc-highlight lc-mine">
