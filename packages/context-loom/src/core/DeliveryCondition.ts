@@ -18,10 +18,9 @@ export function pendingSubmission(doc:CoreDocument,p:CoreProposal,target:StoredO
       const ids=text.match(email);
       if (ids?.length!==1 || ids[0].toLowerCase()!==address || !doc.evidence.some(e=>e.origin===o.id &&
           p.refs.includes(e.id) && e.quote.includes(text))) return;
-      // Match the complete row. Do not promote quoted status, exceptions,
-      // multiple owners, blank cells or hypothetical business conditions.
+      // Match complete roster/table rows, allowing leading Name/Dept columns before the sole email address.
       const norm=text.replace(email,"@").replace(/[\s，,:：|<>]/g,"");
-      const m=/^@(?:尚未|还未|未)(?:提交|上交|报送|交齐|交)([\p{Script=Han}a-zA-Z0-9]{2,48})$/u.exec(norm);
+      const m=/(?:^|[\p{Script=Han}a-zA-Z0-9._-]{1,32})@(?:尚未|还未|未)(?:提交|上交|报送|交齐|交)([\p{Script=Han}a-zA-Z0-9]{2,48})$/u.exec(norm);
       if (!m || !m[1].includes(doc.topic) || !p.body.includes(m[1]) ||
           /如|拟|可能|已|但是|撤销|取消|待核|免交|无需|退回/.test(m[1])) return;
       matches.push(m[1]);

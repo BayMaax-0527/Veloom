@@ -47,14 +47,19 @@ const quantity=/^(-?(?:0|[1-9]\d{0,11})(?:\.\d{1,4})?)(亿元|万元|元|%|人|�
 function reportValue(e:EvidenceView):ReportValue|undefined {
   const amount=quantity.exec(e.value.normalize("NFKC"));
   const label=e.subject.trim(), metric=e.attribute.trim();
+  const isDeltaMetric = /(?:增长|下降|减少|同比|环比|增幅|降幅|变化)/.test(metric);
+  const isTargetMetric = /(?:计划|预算|目标)/.test(metric);
   if (!amount || !["fact","result"].includes(e.type) || !caption.test(label) || !caption.test(metric) ||
       !e.quote.includes(label) || !e.quote.includes(metric) || !e.quote.includes(e.value) ||
-      uncertain.test(e.quote) || /有误|取消|撤销|未核|预计|待核|不含|示例|计划|预算目标|目标值|拟定|假如|作废|更正|[?？]/.test(e.quote))
+      uncertain.test(e.quote) || /有误|取消|撤销|未核|预计|待核|不含|示例|拟定|假如|作废|更正|[?？]/.test(e.quote) ||
+      (!isTargetMetric && /计划|预算目标|目标值/.test(e.quote)))
     return;
   const bind=e.quote.split(/[，,。！!；;\n]/).filter(s=>s.includes(e.value));
   if (bind.length!==1 || !bind[0].includes(label) || !bind[0].includes(metric)) return;
   const numbers=bind[0].normalize("NFKC").match(/-?\d+(?:\.\d+)?(?:亿元|万元|元|%|人|台|件|单|份|次|笔|吨|套|户|家|天|小时)/g);
-  if (numbers?.length!==1 || numbers[0]!==amount[0] || /(?:下降|减少|增长|同比|环比|高于|低于|不足|约为|预计|接近|上下)/.test(bind[0])) return;
+  if (numbers?.length!==1 || numbers[0]!==amount[0] ||
+      /(?:高于|低于|不足|约为|预计|接近|上下)/.test(bind[0]) ||
+      (!isDeltaMetric && /(?:下降|减少|增长|同比|环比)/.test(bind[0]))) return;
   const at=bind[0].indexOf(e.value);
   if (/[0-9.,+\-−]/.test(bind[0][at-1] ?? "") || bind[0].lastIndexOf(e.value)!==at) return;
   const source=e.title.trim();

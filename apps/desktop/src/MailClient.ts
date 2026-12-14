@@ -649,12 +649,18 @@ function extractEmailAddress(raw: string): string {
   return addr;
 }
 
+function smtpXoauth2Token(username: string, accessToken: string): string {
+  return Buffer.from(`user=${username}\x01auth=Bearer ${accessToken}\x01\x01`, "utf8").toString("base64");
+}
+
 export async function sendSmtpMail(
   account: MailAccountConfig,
   req: SendMailRequest
 ): Promise<{ messageId: string; response: string }> {
-  if (!account.smtpHost || !account.username || !account.password) {
-    throw new Error("邮箱 SMTP 配置或密码不完整");
+  const isOAuth = account.authType === "xoauth2" && Boolean(account.oauthAccessToken?.trim());
+  const secret = isOAuth ? account.oauthAccessToken!.trim() : account.password ?? "";
+  if (!account.smtpHost || !account.username || !secret) {
+    throw new Error("邮箱 SMTP 配置或凭据不完整");
   }
   const recipients = [req.to, req.cc]
     .filter(Boolean)
@@ -673,13 +679,18 @@ export async function sendSmtpMail(
       ehlo = await smtpExpect(conn, "EHLO veloom.local", 250);
     }
 
-    if (/AUTH[^\r\n]*PLAIN/i.test(ehlo)) {
-      const token = Buffer.from(`\u0000${account.username}\u0000${account.password}`, "utf8").toString("base64");
+    if (isOAuth) {
+      if (!/AUTH[^\r\n]*XOAUTH2/i.test(ehlo)) {
+        throw new Error("SMTP 服务器不支持 XOAUTH2 认证");
+      }
+      await smtpExpect(conn, `AUTH XOAUTH2 ${smtpXoauth2Token(account.username, secret)}`, 235);
+    } else if (/AUTH[^\r\n]*PLAIN/i.test(ehlo)) {
+      const token = Buffer.from(`\u0000${account.username}\u0000${secret}`, "utf8").toString("base64");
       await smtpExpect(conn, `AUTH PLAIN ${token}`, 235);
     } else {
       await smtpExpect(conn, "AUTH LOGIN", 334);
       await smtpExpect(conn, Buffer.from(account.username, "utf8").toString("base64"), 334);
-      await smtpExpect(conn, Buffer.from(account.password, "utf8").toString("base64"), 235);
+      await smtpExpect(conn, Buffer.from(secret, "utf8").toString("base64"), 235);
     }
 
     const fromAddr = extractEmailAddress(account.email || account.username);
@@ -716,11 +727,10 @@ export async function testMailConnection(account: MailAccountConfig): Promise<Ma
     const conn = await connectSocket(account.imapHost, account.imapPort || 993, account.imapTls, 10_000);
     try {
       await conn.readLine(8_000);
-      const login = await imapCommand(
-        conn,
-        "T01",
-        `LOGIN ${imapQuote(account.username)} ${imapQuote(account.password ?? "")}`
-      );
+      const isOAuth = account.authType === "xoauth2" && Boolean(account.oauthAccessToken?.trim());
+      const login = isOAuth
+        ? await imapCommand(conn, "T01", `AUTHENTICATE XOAUTH2 ${smtpXoauth2Token(account.username, account.oauthAccessToken!.trim())}`)
+        : await imapCommand(conn, "T01", `LOGIN ${imapQuote(account.username)} ${imapQuote(account.password ?? "")}`);
       if (login.status !== "OK") throw new Error("IMAP 账号或授权码校验失败");
       const sel = await imapCommand(conn, "T02", "SELECT INBOX");
       for (const line of sel.lines) {
@@ -747,7 +757,11 @@ export async function testMailConnection(account: MailAccountConfig): Promise<Ma
           await conn.upgradeTls(account.smtpHost);
           ehlo = await smtpExpect(conn, "EHLO veloom.local", 250);
         }
-        if (/AUTH[^\r\n]*PLAIN/i.test(ehlo)) {
+        const isOAuth = account.authType === "xoauth2" && Boolean(account.oauthAccessToken?.trim());
+        if (isOAuth) {
+          if (!/AUTH[^\r\n]*XOAUTH2/i.test(ehlo)) throw new Error("SMTP 不支持 XOAUTH2");
+          await smtpExpect(conn, `AUTH XOAUTH2 ${smtpXoauth2Token(account.username, account.oauthAccessToken!.trim())}`, 235);
+        } else if (/AUTH[^\r\n]*PLAIN/i.test(ehlo)) {
           const token = Buffer.from(`\u0000${account.username}\u0000${account.password ?? ""}`, "utf8").toString("base64");
           await smtpExpect(conn, `AUTH PLAIN ${token}`, 235);
         } else {

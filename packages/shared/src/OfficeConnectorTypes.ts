@@ -24,6 +24,10 @@ export interface MailAccountConfig {
   username: string;
   /** Always empty when serialized to renderer; hydrated only in desktop main process. */
   password?: string;
+  /** Authentication mechanism; defaults to "password" (PLAIN/LOGIN). "xoauth2" uses OAuth bearer token. */
+  authType?: "password" | "xoauth2";
+  /** Ephemeral OAuth2 access token hydrated in main process when authType === "xoauth2". */
+  oauthAccessToken?: string;
   hasPassword: boolean;
   enabled: boolean;
   /** Work vs Personal isolation scope for messages & replies from this account. */
