@@ -26,8 +26,12 @@ export function pendingSubmission(doc:CoreDocument,p:CoreProposal,target:StoredO
       matches.push(m[1]);
     }
   }
-  if (matches.length!==1 || doc.evidence.some(e=>e.origin!==target.id &&
-      /已(?:经)?(?:补交|提交|报送|收到|交齐)|停止催|免交|无需再交|取消/.test(e.quote) &&
-      (e.quote.toLowerCase().includes(address) || e.quote.includes(matches[0])))) return;
+  const emailRe=/[\w.+%-]+@[\w.-]+/gi;
+  if (matches.length!==1 || doc.evidence.some(e=>{
+    if (e.origin===target.id || !/已(?:经)?(?:补交|提交|报送|收到|交齐)|停止催|免交|无需再交|取消/.test(e.quote)) return false;
+    const mentioned=(e.quote.match(emailRe) ?? []).map(s=>s.toLowerCase());
+    if (mentioned.length>0) return mentioned.includes(address);
+    return /(?:停止催|免交|无需再交|取消)/.test(e.quote) && e.quote.includes(matches[0]);
+  })) return;
   return matches[0];
 }

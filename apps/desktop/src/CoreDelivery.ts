@@ -5,6 +5,8 @@ import type {
 } from "../../../packages/shared/src/LoomDelivery.js";
 import type { CoreSelection } from "../../../packages/shared/src/LoomCoreTypes.js";
 import type { MailAccountConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
+import type { McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
+import type { PluginManifest } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import { check, date, iso, requireItem, type Authorization, type Binding } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { DeliveryCommand, DeliveryResult } from "../../../packages/context-loom/src/core/Delivery.js";
 import {
@@ -16,11 +18,18 @@ import {
   fileRoute, submitPatch, verifyCapture, verifyFileResult, verifyFileSource,
   type DeliveryProject, type FileContext, type Trash,
 } from "./CoreDeliveryFile.js";
-import { mailRoute, submitReply, verifyMailResult, verifyMailSource, type Outcome } from "./CoreDeliveryMail.js";
+import { mailRoute, submitReply, submitStandaloneMail, verifyMailResult, verifyMailSource, type Outcome } from "./CoreDeliveryMail.js";
+import {
+  cliDispatchRoute, mcpDispatchRoute, submitCliPluginDispatch, submitMcpPluginDispatch,
+} from "./CoreDeliveryPlugin.js";
 
 type Runtime = {
   dataDir: string;
-  configStore: { listMailAccountsWithSecrets(): Promise<MailAccountConfig[]> };
+  configStore: {
+    listMailAccountsWithSecrets(): Promise<MailAccountConfig[]>;
+    listPlugins?(): Promise<PluginManifest[]>;
+    listMcpServersWithSecrets?(): Promise<McpReadServer[]>;
+  };
 };
 type Writer = { call(operation: "delivery", command: DeliveryCommand): Promise<DeliveryResult> };
 export type DeliveryAccess = {
@@ -100,9 +109,10 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     const access = await this.scope(signal,m.grant);
     const sources = m.refs.map(r => r.source);
     if (m.mail) sources.push(m.mail.sentSource);
+    if (m.standaloneMail) sources.push(m.standaloneMail.sentSource);
     checkDeliveryAccess(access.auth,sources);
     const binding = selected(access,m.source);
-    const mail = m.refs.some(r => ["mail","sent"].includes(selected(access,r.source).category));
+    const mail = m.refs.some(r => ["mail","sent"].includes(selected(access,r.source).category)) || Boolean(m.standaloneMail);
     const accounts = mail ? await this.rt.configStore.listMailAccountsWithSecrets() : [];
     signal.throwIfAborted();
     for (const source of new Set(sources)) {
@@ -149,7 +159,34 @@ export class DesktopDelivery implements LoomDeliveryBridge {
       if (!checkSources) await verifyFileSource(ctx,m.refs[0]);
       return { kind:"patch" as const, route:await fileRoute(ctx,m.refs[0]), ctx, target:resolve(ctx.project.path,m.target) };
     }
+    if (m.pluginDispatch) {
+      if (m.pluginDispatch.kind === "cli") {
+        check(binding.category === "cli" && binding.resource === m.pluginDispatch.pluginId, noGrant);
+        const plugins = (await this.rt.configStore.listPlugins?.()) ?? [];
+        const plugin = requireItem(plugins.find(p => p.id === m.pluginDispatch!.pluginId && p.enabled), "目标 CLI 插件未启用");
+        return {
+          kind: "cli-dispatch" as const,
+          route: cliDispatchRoute(plugin, m.pluginDispatch.actionName),
+          plugin,
+          dispatch: m.pluginDispatch,
+          target: m.target,
+        };
+      }
+      check(binding.category === "mcp" && binding.resource === m.pluginDispatch.pluginId, noGrant);
+      const servers = (await this.rt.configStore.listMcpServersWithSecrets?.()) ?? [];
+      const server = requireItem(servers.find(s => s.id === m.pluginDispatch!.pluginId && s.enabled), "目标 MCP 服务未启用");
+      return {
+        kind: "mcp-dispatch" as const,
+        route: mcpDispatchRoute(server, m.pluginDispatch.actionName),
+        server,
+        dispatch: m.pluginDispatch,
+        target: m.target,
+      };
+    }
     const account = remote(accounts,access,binding);
+    if (m.standaloneMail) {
+      return { kind:"standalone-mail" as const, route:mailRoute(account,binding), account, binding, target:m.target };
+    }
     return { kind:"draft" as const, route:mailRoute(account,binding), account, binding, target:m.target };
   }
 
@@ -347,8 +384,12 @@ export class DesktopDelivery implements LoomDeliveryBridge {
       // Recheck after network waits too. No access, edit or recipient change may race
       // the DATA body or the final local write. The writer accepts this nonce once.
       const live = await this.route(m,signal,true);
+      const sameMailCred = (a: MailAccountConfig, b: MailAccountConfig) =>
+        a.password === b.password && a.oauthAccessToken === b.oauthAccessToken;
       check(live.route === route && live.target === target.target &&
-        !(target.kind === "draft" && live.kind === "draft" && target.account.password !== live.account.password), stale);
+        !((target.kind === "draft" || target.kind === "standalone-mail") &&
+          (live.kind === "draft" || live.kind === "standalone-mail") &&
+          !sameMailCred(target.account, live.account)), stale);
       signal.throwIfAborted();
       const grant = await this.call({ op:"permit",ticket,seal,route,nonce });
       check(grant.nonce === nonce && !submitted, noGrant);
@@ -356,14 +397,48 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     };
     let out: Outcome;
     try {
-      if (target.kind === "draft") {
+      if (target.kind === "draft" || target.kind === "standalone-mail") {
         const current = await this.route(m,signal);
-        check(current.kind === "draft" && current.route === route && current.account.password === target.account.password, stale);
+        check(current.kind === target.kind && current.route === route &&
+          current.account.password === target.account.password &&
+          current.account.oauthAccessToken === target.account.oauthAccessToken, stale);
       }
       signal.throwIfAborted();
-      out = target.kind === "draft"
-        ? await submitReply(target.account,target.binding,m,ticket,permit,signal)
-        : await submitPatch(target.ctx,m,ticket,permit,signal,this.trash);
+      if (target.kind === "draft") {
+        out = await submitReply(target.account,target.binding,m,ticket,permit,signal);
+      } else if (target.kind === "standalone-mail") {
+        out = await submitStandaloneMail(
+          target.account,
+          { from: m.from, to: m.standaloneMail!.to, cc: m.standaloneMail!.cc, subject: m.subject, body: m.body },
+          ticket,
+          permit,
+          signal
+        );
+      } else if (target.kind === "cli-dispatch") {
+        out = await submitCliPluginDispatch(
+          {
+            plugin: target.plugin,
+            actionName: target.dispatch.actionName,
+            params: target.dispatch.params,
+            draftText: m.body,
+            dataDir: this.rt.dataDir,
+          },
+          permit,
+          signal
+        );
+      } else if (target.kind === "mcp-dispatch") {
+        out = await submitMcpPluginDispatch(
+          {
+            server: target.server,
+            toolName: target.dispatch.actionName,
+            arguments: { ...target.dispatch.params, text: m.body },
+          },
+          permit,
+          signal
+        );
+      } else {
+        out = await submitPatch(target.ctx,m,ticket,permit,signal,this.trash);
+      }
     } catch {
       out = { status: submitted ? "unknown" : "rejected" };
     }
@@ -402,7 +477,12 @@ export class DesktopDelivery implements LoomDeliveryBridge {
       if (!next) return;
       this.timer = setTimeout(() => {
         if (clock !== this.clock || this.closed) return;
-        void this.execute(next).then(() => this.schedule()).catch(() => this.notify());
+        void this.execute(next)
+          .catch(() => { /* execute error is surfaced via receipt or notify */ })
+          .finally(() => {
+            this.notify();
+            if (!this.closed && !this.suspended) this.schedule();
+          });
       },Math.max(0,date(next.notBefore) - this.now())).unref();
     }).catch(() => this.notify());
   }

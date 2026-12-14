@@ -196,9 +196,12 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
       ...buildCliSpawnEnv(null, extraDirs),
     };
     const tools = await Promise.all(RUNTIME_PROBES.map((spec) => probeSingleTool(spec, spawnEnv)));
+    const sanitizedProxyUrl = prefs.networkProxy?.url
+      ? prefs.networkProxy.url.replace(/\b((?:https?|socks4|socks5h?):\/\/)([^/\s:@]+:[^/\s@]+@)/gi, "$1***@")
+      : "";
     const proxySummary =
-      prefs.networkProxy?.enabled && prefs.networkProxy.url
-        ? `自定义代理：${prefs.networkProxy.url}`
+      prefs.networkProxy?.enabled && sanitizedProxyUrl
+        ? `自定义代理：${sanitizedProxyUrl}`
         : "跟随系统网络";
     return {
       appVersion: app.getVersion(),
@@ -306,10 +309,13 @@ export function startSettingsMaintenanceLoop(rt: MainRuntime): () => void {
     // 2) Todo due-date desktop reminder (due within next 2 hours, once per day per todo)
     if (prefs.notifications?.todoDueReminder !== false) {
       try {
-          const actions = (await rt.loomCore.actions()).filter(a => a.origin === "user");
+          const actions = await rt.loomCore.actions();
           const now = Date.now();
           const twoHours = 2 * 60 * 60 * 1000;
           const dayStamp = new Date().toISOString().slice(0, 10);
+          for (const key of notifiedDueKeys) {
+            if (!key.endsWith(`:${dayStamp}`)) notifiedDueKeys.delete(key);
+          }
           for (const item of actions) {
             if (item.status !== "pending" && item.status !== "draft_saved" && item.status !== "plan_saved") continue;
             if (!item.dueAt) continue;

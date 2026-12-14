@@ -13,8 +13,8 @@ import { maxOfficeBytes, officeStamp, officeTypes, officeWarning, readOfficeText
 export { captureBinding, readCaptures } from "./CoreCaptures.js";
 
 const blocked = /^(?:\.|node_modules$|looms?$|loom2$|loom-core$|VeloomLoom$|veloom-data$|backups?$|auto-backups$|dist$|build$|release$|coverage$|target$|vendor$|secrets?(?:\.|$)|credentials?(?:\.|$)|veloom-backup-|脉络备份)/i;
-const supported = /\.(?:md|mdx|txt|csv|tsv|rst)$/i;
-const unsupportedDocument = /\.(?:docx?|xlsx?|pptx?|pdf|vmap|eml)$/i;
+const supported = /\.(?:md|mdx|txt|csv|tsv|rst|json|vmap)$/i;
+const unsupportedDocument = /\.(?:docx?|xlsx?|pptx?|pdf|eml)$/i;
 const maxCandidates = 5000;
 const maxFileBytes = 256000;
 const normalize = (s: string) => s.normalize("NFKC");
@@ -98,7 +98,13 @@ async function fileContent(root: string, path: string, officeSignal?: AbortSigna
       check(fileStamp(await lstat(await resolveProjectPath(root, path))) === fileStamp(info), "解码期间文件已改变");
       return { text, when: iso(info.mtimeMs), version, stamp, origin: key("file", info.dev, info.ino) };
     }
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(raw);
+    let text: string;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(raw);
+    } catch (err) {
+      if (!/\.(?:csv|tsv)$/i.test(path)) throw err;
+      text = new TextDecoder("gb18030", { fatal: true }).decode(raw);
+    }
     check(!text.includes("\0"), "二进制内容");
     return { text, when: iso(info.mtimeMs), version: hash(text, fileStamp(info)), stamp: fileStamp(info),
       origin: key("file", info.dev, info.ino) };

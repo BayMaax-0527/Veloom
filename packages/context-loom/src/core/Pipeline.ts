@@ -29,7 +29,8 @@ interface Work {
 }
 
 const MAX_ATTEMPTS = 2;
-const MAX_CALLS = 40;
+export const PIPELINE_MAX_CALLS = 40;
+const MAX_CALLS = PIPELINE_MAX_CALLS;
 const MAX_PAGES = 15;
 const TIMEOUT_MS = 150000;
 
@@ -167,6 +168,15 @@ export class Pipeline {
           check(page.source === binding.source && (!received || cursor), "收到错误来源或重复的末页");
           await this.authorize("S0");
           check(++total <= 512, "该来源分页超出范围，稍后继续");
+          const s0Calls = page.calls;
+          if (s0Calls?.length) {
+            delete page.calls;
+            for (const call of s0Calls) {
+              this.count++;
+              this.services.progress(this.journal.call(this.grant, { ...call, stage: "S0" }));
+            }
+            check(this.count <= MAX_CALLS, "达到本轮调用上限，其余判断留待继续");
+          }
           this.journal.receive(this.grant, page, seen, cursor);
           if (priority?.length) {
             for (const id of page.priority ?? []) if (seen.has(id)) this.priority.add(id);

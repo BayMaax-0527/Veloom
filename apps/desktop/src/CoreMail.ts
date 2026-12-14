@@ -47,7 +47,13 @@ function mailTime(value: string) {
   return Date.parse(stamp);
 }
 
-export function parseOriginal(raw: string, binding: Binding, namespace: string, uid: number): Original {
+export function parseOriginal(
+  raw: string,
+  binding: Binding,
+  namespace: string,
+  uid: number,
+  allowTruncatedAttachmentTail = false
+): Original {
   check(!raw.endsWith("[邮件过大，剩余附件内容已跳过]"), "邮件体积过大，正文未完整读取");
   const head = raw.split(/\r?\n\r?\n/, 1)[0];
   const headers = parseMimeHeadersMap(head);
@@ -58,7 +64,19 @@ export function parseOriginal(raw: string, binding: Binding, namespace: string, 
   check(stamp, "邮件缺少日期");
   const message = safeId(headers.get("message-id"));
   const replyTo = safeId(headers.get("in-reply-to"));
-  const parsed = parseRawMimeMessage(raw, 256000, "complete");
+  if (allowTruncatedAttachmentTail) {
+    const ct = headers.get("content-type") ?? "";
+    const bMatch = ct.match(/boundary\s*=\s*(?:"([^"]+)"|([^;\s]+))/i);
+    const boundaryToken = (bMatch?.[1] ?? bMatch?.[2] ?? "").trim();
+    check(boundaryToken.length > 0, "超大单段邮件无法确认正文完整性");
+    const marker = "--" + boundaryToken;
+    const firstIdx = raw.indexOf(marker);
+    const secondIdx = firstIdx >= 0 ? raw.indexOf(marker, firstIdx + marker.length) : -1;
+    check(firstIdx >= 0 && secondIdx > firstIdx, "超大邮件正文部分尚未完整结束");
+  }
+  const parsed = allowTruncatedAttachmentTail
+    ? parseRawMimeMessage(raw, 256000)
+    : parseRawMimeMessage(raw, 256000, "complete");
   check(parsed.textBody.trim() && parsed.textBody.length < 256001, "邮件正文为空或未完整读取");
   const from = addresses(headers.get("from") || "");
   const to = addresses(headers.get("to") || "");
@@ -103,14 +121,29 @@ function declaredMessages({ lines, literals }: { lines: string[]; literals: stri
   return messages;
 }
 
+function mailReadSecret(account: MailAccountConfig): { mode: "xoauth2" | "password"; secret: string } {
+  if (account.authType === "xoauth2") {
+    const token = account.oauthAccessToken?.trim() || account.password?.trim() || "";
+    return { mode: "xoauth2", secret: token };
+  }
+  return { mode: "password", secret: account.password ?? "" };
+}
+
+function buildImapXoauth2(username: string, accessToken: string): string {
+  return Buffer.from(`user=${username}\x01auth=Bearer ${accessToken}\x01\x01`, "utf8").toString("base64");
+}
+
+const OVERSIZED_MARKER = "\n\n[邮件过大，剩余附件内容已跳过]";
+
 /** Only IMAP EXAMINE + metadata + BODY.PEEK. No command, folder, flag or sender is accepted from inference. */
 export async function* readMailbox(account: MailAccountConfig, binding: Binding, until: string, signal: AbortSignal,
   known: ReadIndex = []): AsyncGenerator<ReadPage> {
   signal.throwIfAborted();
   const sent = binding.category === "sent";
   const from = windowStart(until);
-  check(account.enabled && account.username && account.password && account.imapHost &&
-    mailBinding(account, sent ? "sent" : "mail").source === binding.source, "邮箱身份或授权已变更");
+  const cred = mailReadSecret(account);
+  check(account.enabled && account.username && cred.secret && !/[\r\n\0]/.test(account.username + cred.secret) &&
+    account.imapHost && mailBinding(account, sent ? "sent" : "mail").source === binding.source, "邮箱身份或授权已变更");
   check(account.imapTls || ["127.0.0.1", "::1"].includes(account.imapHost), "邮箱只读连接需要 TLS");
   const socket = await connectSocket(account.imapHost, account.imapPort || 993, account.imapTls);
   const abort = () => socket.close();
@@ -125,7 +158,11 @@ export async function* readMailbox(account: MailAccountConfig, binding: Binding,
       return res;
     };
     check(/^\* OK/i.test(await socket.readLine()), "邮箱握手失败");
-    await command("LOGIN " + imapQuote(account.username) + " " + imapQuote(account.password), "邮箱登录失败");
+    if (cred.mode === "xoauth2") {
+      await command("AUTHENTICATE XOAUTH2 " + buildImapXoauth2(account.username, cred.secret), "邮箱 XOAUTH2 认证失败");
+    } else {
+      await command("LOGIN " + imapQuote(account.username) + " " + imapQuote(cred.secret), "邮箱登录失败");
+    }
     let folder = "INBOX";
     if (sent) {
       const list = await command('LIST "" "*"', "无法核实已发送目录");
@@ -174,7 +211,36 @@ export async function* readMailbox(account: MailAccountConfig, binding: Binding,
         if (!entry) { gaps.push("UID " + uid + " 日期或大小未核实，正文未读取"); continue; }
         const { bytes, when } = entry;
         if (when < date(from) || when > date(until)) continue;
-        if (bytes > IMAP_LITERAL_KEEP_BYTES) { gaps.push("UID " + uid + " 邮件过大，正文未读取"); continue; }
+        if (bytes > IMAP_LITERAL_KEEP_BYTES) {
+          if (!sent && bytes <= 10 * 1024 * 1024) {
+            const partial = await imapCommand(
+              socket,
+              "A" + (++seq),
+              `UID FETCH ${uid} (UID BODY.PEEK[]<0.${IMAP_LITERAL_KEEP_BYTES}>)`
+            );
+            if (partial.status === "OK" && partial.literals.length === 1) {
+              const bodyIdx = partial.lines.findIndex(line => /^\*\s+\d+\s+FETCH\s+\(.*\bBODY\[\]<0>\s+\{\d+\}$/i.test(line));
+              const resp = bodyIdx < 0 ? "" : partial.lines.slice(bodyIdx, bodyIdx + 2).join(" ");
+              const uidMatches = Array.from(resp.matchAll(/\bUID\s+(\d+)\b/gi));
+              if (uidMatches.length === 1 && Number(uidMatches[0][1]) === uid) {
+                try {
+                  const rawSlice = partial.literals[0].endsWith(OVERSIZED_MARKER)
+                    ? partial.literals[0].slice(0, -OVERSIZED_MARKER.length)
+                    : partial.literals[0];
+                  const item = parseOriginal(rawSlice, binding, namespace, uid, true);
+                  check(date(item.when) === when, "邮件日期与元数据不一致");
+                  items.push(item);
+                  gaps.push("UID " + uid + " 附件较大，已仅核实邮件正文部分");
+                  continue;
+                } catch {
+                  // Fall through to standard oversized gap notice below when prefix lacks complete plain text.
+                }
+              }
+            }
+          }
+          gaps.push("UID " + uid + " 邮件过大，正文未读取");
+          continue;
+        }
         const msg = await imapCommand(socket, "A" + (++seq), "UID FETCH " + uid + " (UID BODY.PEEK[])");
         // A tagged NO rejects one UID. A broken connection or protocol error is unsafe to resume in-place.
         if (msg.status === "NO") { gaps.push("UID " + uid + " 读取失败"); continue; }

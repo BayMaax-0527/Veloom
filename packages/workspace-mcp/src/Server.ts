@@ -12,6 +12,7 @@ import {
   type DocxEditOp,
   type XlsxEditOp,
 } from "../../../apps/desktop/src/OfficeInPlaceEditor.js";
+import { isProtectedSensitiveFile } from "../../../apps/desktop/src/SecurityRules.js";
 import { requestOfficeWriteApproval } from "./OfficeWriteApproval.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import { createUniqueProjectFile, resolveProjectPath } from "../../shared/src/ProjectFiles.js";
@@ -26,6 +27,26 @@ const canvasFile = process.env.VELOOM_CANVAS_STATE_FILE;
 const projectRoot = process.env.VELOOM_PROJECT_ROOT;
 const workspaceName = process.env.VELOOM_WORKSPACE_NAME || "Veloom";
 const rawPhase = process.env.VELOOM_LOOM_PHASE;
+const DEFAULT_MCP_PROTECTED_PATTERNS = [".env", ".env.*", "*.pem", "*.key", "id_rsa", "id_ed25519", "credentials.json"];
+const protectedPatterns: string[] = (() => {
+  try {
+    const parsed = process.env.VELOOM_PROTECTED_FILE_PATTERNS
+      ? JSON.parse(process.env.VELOOM_PROTECTED_FILE_PATTERNS)
+      : null;
+    return Array.isArray(parsed) && parsed.every((x) => typeof x === "string")
+      ? parsed
+      : DEFAULT_MCP_PROTECTED_PATTERNS;
+  } catch {
+    return DEFAULT_MCP_PROTECTED_PATTERNS;
+  }
+})();
+
+function assertNotProtectedMcpTarget(targetPath: string): void {
+  const check = isProtectedSensitiveFile(targetPath, protectedPatterns);
+  if (check.protected) {
+    throw new Error(`拒绝访问或修改受保护敏感文件（命中规则「${check.matchedRule}」）`);
+  }
+}
 
 const server = new McpServer({ name: "veloom-workspace", version: "0.3.0" });
 
@@ -76,11 +97,16 @@ if (projectRoot && (draftsDir || stateFile)) {
         rationale: z.string().optional().describe("Short explanation of the improvement"),
       },
     },
-    async ({ targetId, replacement, filePath, originalText, rationale }) =>
-      publishDraft(await makeCanvasDraft({
+    async ({ targetId, replacement, filePath, originalText, rationale }) => {
+      if (filePath) assertNotProtectedMcpTarget(filePath);
+      if (targetId) assertNotProtectedMcpTarget(targetId);
+      const draft = await makeCanvasDraft({
         projectRoot, canvas: await activeCanvas(), targetId, filePath, originalText, replacement,
         rationale: rationale ?? "", kind: "text",
-      }))
+      });
+      assertNotProtectedMcpTarget(draft.filePath);
+      return publishDraft(draft);
+    }
   );
 }
 
@@ -131,12 +157,16 @@ if (projectRoot && (draftsDir || stateFile)) {
         ops: z.array(mindMapOpSchema).min(1).describe("Ordered list of MindMap operations"),
       },
     },
-    async ({ filePath, rationale, ops }) =>
-      publishDraft(await makeCanvasDraft({
+    async ({ filePath, rationale, ops }) => {
+      if (filePath) assertNotProtectedMcpTarget(filePath);
+      const draft = await makeCanvasDraft({
         projectRoot, canvas: await activeCanvas(), filePath, kind: "mindmap",
         replacement: JSON.stringify({ ops }, null, 2),
         rationale: rationale ?? `建议对思维导图执行 ${ops.length} 项结构调整`,
-      }))
+      });
+      assertNotProtectedMcpTarget(draft.filePath);
+      return publishDraft(draft);
+    }
   );
 }
 
@@ -150,7 +180,9 @@ function canOfferOfficeTools() {
 if (projectRoot && canOfferOfficeTools()) {
   const writeOfficeFile = async (relPath: string, ext: ".docx" | ".xlsx" | ".pptx", generate: () => Promise<Buffer>) => {
     const normalized = extname(relPath).toLowerCase() === ext ? relPath : `${relPath}${ext}`;
+    assertNotProtectedMcpTarget(normalized);
     const absPath = await resolveProjectPath(projectRoot, normalized, true);
+    assertNotProtectedMcpTarget(absPath);
     if (!canOfferOfficeTools() ||
         (officeMode === "interactive" && !(await requestOfficeWriteApproval(approvalEndpoint!, absPath)))) {
       throw new Error("未获准写入此 Office 文件");
@@ -269,7 +301,9 @@ if (projectRoot && canOfferOfficeTools()) {
       },
     },
     async (input) => {
+      assertNotProtectedMcpTarget(input.path);
       const absPath = await resolveProjectPath(projectRoot, input.path, false);
+      assertNotProtectedMcpTarget(absPath);
       if (
         !canOfferOfficeTools() ||
         (officeMode === "interactive" && !(await requestOfficeWriteApproval(approvalEndpoint!, absPath)))
@@ -304,7 +338,9 @@ if (projectRoot && canOfferOfficeTools()) {
       },
     },
     async (input) => {
+      assertNotProtectedMcpTarget(input.path);
       const absPath = await resolveProjectPath(projectRoot, input.path, false);
+      assertNotProtectedMcpTarget(absPath);
       if (
         !canOfferOfficeTools() ||
         (officeMode === "interactive" && !(await requestOfficeWriteApproval(approvalEndpoint!, absPath)))

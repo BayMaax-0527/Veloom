@@ -1,10 +1,9 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
+import { assertSafeArchiveDownloadUrl, safeExtractTarGzArchive } from "./SafeArchiveExtract.js";
 import type {
   SpeechDownloadSource,
   SpeechInstallProgress,
@@ -29,7 +28,7 @@ import {
   type SpeechRegistryMirror,
 } from "./SpeechManifest.js";
 
-const execFileAsync = promisify(execFile);
+
 
 export interface SpeechInstalledManifest {
   version: number;
@@ -80,35 +79,24 @@ export async function getDirectorySizeBytes(targetPath: string): Promise<number>
 }
 
 export async function safeExtractNpmTarball(tgzPath: string, destDir: string): Promise<void> {
-  // Verify tarball entries contain no path traversal or absolute paths before extraction
-  const { stdout } = await execFileAsync("tar", ["-tzf", tgzPath], {
-    timeout: 30_000,
-    maxBuffer: 8 * 1024 * 1024,
-  });
-  for (const rawLine of stdout.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const norm = line.replaceAll("\\", "/");
-    if (norm.startsWith("/") || norm.split("/").some((seg) => seg === "..")) {
-      throw new Error(`压缩包包含不安全路径条目：${line}`);
-    }
-  }
-  await rm(destDir, { recursive: true, force: true }); // iron-rule-3-allow: atomic-temp
-  await mkdir(destDir, { recursive: true });
-  await execFileAsync("tar", ["-xzf", tgzPath, "--strip-components=1", "-C", destDir], {
-    timeout: 60_000,
-    maxBuffer: 8 * 1024 * 1024,
-  });
+  await safeExtractTarGzArchive(tgzPath, destDir, { stripComponents: 1 });
 }
 
-function parseIntegrityHash(integrity: string | undefined): { algo: "sha512" | "sha256"; expectedBase64: string } | null {
-  if (!integrity) return null;
-  const trimmed = integrity.trim();
-  if (trimmed.startsWith("sha512-")) {
-    return { algo: "sha512", expectedBase64: trimmed.slice("sha512-".length) };
+function parseIntegrityHash(
+  integrity: string | undefined,
+  shasum?: string
+): { algo: "sha512" | "sha256"; encoding: "base64"; expected: string } | { algo: "sha1"; encoding: "hex"; expected: string } | null {
+  if (integrity) {
+    const firstToken = integrity.trim().split(/\s+/)[0] ?? "";
+    if (firstToken.startsWith("sha512-") && firstToken.length > 16) {
+      return { algo: "sha512", encoding: "base64", expected: firstToken.slice("sha512-".length) };
+    }
+    if (firstToken.startsWith("sha256-") && firstToken.length > 16) {
+      return { algo: "sha256", encoding: "base64", expected: firstToken.slice("sha256-".length) };
+    }
   }
-  if (trimmed.startsWith("sha256-")) {
-    return { algo: "sha256", expectedBase64: trimmed.slice("sha256-".length) };
+  if (shasum && /^[0-9a-f]{40}$/i.test(shasum.trim())) {
+    return { algo: "sha1", encoding: "hex", expected: shasum.trim().toLowerCase() };
   }
   return null;
 }
@@ -258,7 +246,7 @@ export class SpeechInstaller {
     packageName: string,
     mirrors: readonly SpeechRegistryMirror[],
     signal: AbortSignal
-  ): Promise<{ tarballUrl: string; integrity?: string; sourceLabel: string; sizeHint?: number }> {
+  ): Promise<{ tarballUrl: string; integrity?: string; shasum?: string; sourceLabel: string; sizeHint?: number }> {
     let lastErr: Error | null = null;
     for (const mirror of mirrors) {
       const url = `${mirror.npmBaseUrl.replace(/\/+$/, "")}/${packageName}/${this.runtimeVersion}`;
@@ -269,13 +257,18 @@ export class SpeechInstaller {
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = (await res.json()) as {
-          dist?: { tarball?: string; integrity?: string; unpackedSize?: number };
+          dist?: { tarball?: string; integrity?: string; shasum?: string; unpackedSize?: number };
         };
-        const tarball = json.dist?.tarball;
-        if (!tarball) throw new Error("官方源元数据缺少 tarball 地址");
+        const rawTarball = json.dist?.tarball;
+        if (!rawTarball) throw new Error("官方源元数据缺少 tarball 地址");
+        const tarball = assertSafeArchiveDownloadUrl(rawTarball, mirror.npmBaseUrl);
+        if (!parseIntegrityHash(json.dist?.integrity, json.dist?.shasum)) {
+          throw new Error("官方源元数据缺少完整性校验哈希（integrity/shasum），已拒绝加载原生模块");
+        }
         return {
           tarballUrl: tarball,
           integrity: json.dist?.integrity,
+          shasum: json.dist?.shasum,
           sourceLabel: mirror.id === "mirror" ? "npmmirror 镜像" : "npm 官方源",
           sizeHint: typeof json.dist?.unpackedSize === "number" ? Math.round(json.dist.unpackedSize * 0.45) : undefined,
         };
@@ -292,6 +285,7 @@ export class SpeechInstaller {
     destPath: string;
     expectedSha256Hex?: string;
     expectedIntegrity?: string;
+    expectedShasum?: string;
     signal: AbortSignal;
     onChunk: (deltaBytes: number, sourceLabel: string) => void;
   }): Promise<string> {
@@ -309,12 +303,13 @@ export class SpeechInstaller {
         if (!res.ok || !res.body) {
           throw new Error(`HTTP ${res.status}`);
         }
-        const integrity = parseIntegrityHash(params.expectedIntegrity);
+        const integrity = parseIntegrityHash(params.expectedIntegrity, params.expectedShasum);
+        if (!params.expectedSha256Hex && !integrity) {
+          throw new Error("缺少下载文件完整性校验摘要，已中止下载");
+        }
         const hash = params.expectedSha256Hex
           ? createHash("sha256")
-          : integrity
-            ? createHash(integrity.algo)
-            : null;
+          : createHash(integrity!.algo);
 
         let streamErr: Error | null = null;
         const out = createWriteStream(partPath);
@@ -388,8 +383,8 @@ export class SpeechInstaller {
             throw new Error(`SHA-256 校验未通过（文件可能损坏或被篡改）`);
           }
         } else if (integrity && hash) {
-          const actualB64 = hash.digest("base64");
-          if (actualB64 !== integrity.expectedBase64) {
+          const actual = integrity.encoding === "hex" ? hash.digest("hex").toLowerCase() : hash.digest("base64");
+          if (actual !== integrity.expected) {
             await rm(partPath, { force: true }); // iron-rule-3-allow: atomic-temp
             if (attemptBytes > 0) params.onChunk(-attemptBytes, candidate.sourceLabel);
             throw new Error(`${integrity.algo.toUpperCase()} 完整性校验未通过`);
@@ -494,6 +489,7 @@ export class SpeechInstaller {
             urls: [{ url: meta.tarballUrl, sourceLabel: meta.sourceLabel }],
             destPath: tgzPath,
             expectedIntegrity: meta.integrity,
+            expectedShasum: meta.shasum,
             signal: controller.signal,
             onChunk: (delta, srcLabel) => {
               downloadedTotal += delta;

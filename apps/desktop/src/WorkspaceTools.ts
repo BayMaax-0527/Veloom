@@ -458,15 +458,25 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
 
       if (name === "veloom_generate_docx" || name === "veloom_generate_xlsx" || name === "veloom_generate_pptx") {
         const format = name === "veloom_generate_docx" ? "docx" : name === "veloom_generate_xlsx" ? "xlsx" : "pptx";
-        const relPath = String(args.path ?? "");
-        if (!relPath.trim()) return { outputText: "请提供输出文件路径 path", isError: true };
+        const relPath = String(args.path ?? "").trim();
+        if (!relPath) return { outputText: "请提供输出文件路径 path", isError: true };
+        const rawProt = isProtectedSensitiveFile(relPath, input.permissionPolicy?.protectedFilePatterns);
+        if (rawProt.protected) {
+          return { outputText: `拒绝写入受保护敏感文件（命中规则「${rawProt.matchedRule}」）`, isError: true };
+        }
+        const resolvedOfficeTarget = await resolveProjectTarget(relPath, true);
+        const resolvedProt = isProtectedSensitiveFile(resolvedOfficeTarget, input.permissionPolicy?.protectedFilePatterns);
+        if (resolvedProt.protected) {
+          return { outputText: `拒绝写入受保护敏感文件（命中规则「${resolvedProt.matchedRule}」）`, isError: true };
+        }
+        const normalizedRel = relative(projectRoot, resolvedOfficeTarget);
         const label = format === "docx" ? "Word (.docx)" : format === "xlsx" ? "Excel (.xlsx)" : "PowerPoint (.pptx)";
         if (
           !(await permit({
             kind: "edit",
             title: `生成 ${label} 办公文档`,
-            summary: `${relPath}${typeof args.title === "string" ? `\n标题：${args.title}` : ""}`,
-            permKey: JSON.stringify(["office_generate", projectRoot, format]),
+            summary: `${normalizedRel}${typeof args.title === "string" ? `\n标题：${args.title}` : ""}`,
+            permKey: JSON.stringify(["office_generate", projectRoot, format, normalizedRel]),
           }))
         ) {
           return denied();
@@ -546,13 +556,19 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
             shellArgs = ["/d", "/s", "/c", command];
           } else if (existsSync("/bin/zsh")) {
             shellBin = "/bin/zsh";
-            shellArgs = ["-lc", command];
+            shellArgs = ["-c", command];
           } else if (existsSync("/bin/bash")) {
             shellBin = "/bin/bash";
-            shellArgs = ["-lc", command];
+            shellArgs = ["-c", command];
           } else {
             shellBin = "/bin/sh";
             shellArgs = ["-c", command];
+          }
+          const sanitizedEnv: NodeJS.ProcessEnv = {};
+          for (const [k, v] of Object.entries(process.env)) {
+            if (v === undefined) continue;
+            if (/^(?:VELOOM_|ELECTRON_|NODE_OPTIONS$|CHROME_)/i.test(k)) continue;
+            sanitizedEnv[k] = v;
           }
           const { stdout, stderr } = await execFileAsync(shellBin, shellArgs, {
             cwd: runCwd,
@@ -560,7 +576,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
             signal,
             maxBuffer: 512 * 1024,
             env: {
-              ...process.env,
+              ...sanitizedEnv,
               ...(input.runtimeEnv?.customVars ?? {}),
               PATH: mergedPath,
             },
@@ -597,8 +613,20 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         if (!mindmap && typeof args.replacement !== "string") {
           return { outputText: "请提供修订文本", isError: true };
         }
+        const active = await readActiveCanvas(canvasFile);
+        const candidateFile = typeof args.filePath === "string" && args.filePath.trim()
+          ? args.filePath.trim()
+          : typeof args.targetId === "string" && args.targetId.trim()
+            ? args.targetId.trim()
+            : active?.filePath ?? "";
+        if (candidateFile) {
+          const prot = isProtectedSensitiveFile(candidateFile, input.permissionPolicy?.protectedFilePatterns);
+          if (prot.protected) {
+            return { outputText: `拒绝读取或提议修改受保护敏感文件（命中规则「${prot.matchedRule}」）`, isError: true };
+          }
+        }
         const draft = await makeCanvasDraft({
-          projectRoot, canvas: await readActiveCanvas(canvasFile),
+          projectRoot, canvas: active,
           filePath: typeof args.filePath === "string" ? args.filePath : undefined,
           targetId: typeof args.targetId === "string" ? args.targetId : undefined,
           originalText: typeof args.originalText === "string" ? args.originalText : undefined,
@@ -606,6 +634,9 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           rationale: typeof args.rationale === "string" ? args.rationale : "",
           kind: mindmap ? "mindmap" : "text",
         });
+        if (isProtectedSensitiveFile(draft.filePath, input.permissionPolicy?.protectedFilePatterns).protected) {
+          return { outputText: "拒绝提议修改受保护敏感文件", isError: true };
+        }
         await writeCanvasDraft(input.draftsDir, draft);
         await input.onDraft();
         return { outputText: JSON.stringify({ ok: true, draft: { draftId: draft.draftId, kind: draft.kind, status: draft.status } }) };

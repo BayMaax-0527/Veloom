@@ -38,8 +38,7 @@
       "profileIdPath": "profile",
       "profileLabelPaths": ["corpName", "userName"],
       "profileCurrentPath": "isOrgCurrent",
-      "profileSettingKey": "defaultProfile",
-      "loginUrl": "https://open.dingtalk.com/"
+      "profileSettingKey": "defaultProfile"
     }
   },
   "senseSources": [

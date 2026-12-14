@@ -17,13 +17,56 @@ interface SchedulerDeps {
   execute: (context: ScheduledRunContext) => Promise<void>;
   onRunUpdated: (taskId: string, run: ScheduledTaskRunRecord) => void;
   now?: () => Date;
+  maxConcurrent?: number;
 }
+
+const DEFAULT_MAX_CONCURRENT_SCHEDULED_TASKS = 2;
 
 export class TaskScheduler {
   private timer: NodeJS.Timeout | null = null;
   private readonly running = new Map<string, { controller: AbortController; completion: Promise<void> }>();
+  private activeSlots = 0;
+  private readonly slotQueue: Array<() => void> = [];
+  private readonly maxConcurrent: number;
 
-  constructor(private readonly deps: SchedulerDeps) {}
+  constructor(private readonly deps: SchedulerDeps) {
+    this.maxConcurrent = Math.max(1, deps.maxConcurrent ?? DEFAULT_MAX_CONCURRENT_SCHEDULED_TASKS);
+  }
+
+  private acquireSlot(signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) return Promise.resolve(false);
+    if (this.activeSlots < this.maxConcurrent) {
+      this.activeSlots += 1;
+      return Promise.resolve(true);
+    }
+    return new Promise<boolean>((resolve) => {
+      const grant = () => {
+        signal.removeEventListener("abort", onAbort);
+        if (signal.aborted) {
+          this.releaseSlot();
+          resolve(false);
+          return;
+        }
+        resolve(true);
+      };
+      const onAbort = () => {
+        const idx = this.slotQueue.indexOf(grant);
+        if (idx >= 0) this.slotQueue.splice(idx, 1);
+        resolve(false);
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      this.slotQueue.push(grant);
+    });
+  }
+
+  private releaseSlot(): void {
+    const next = this.slotQueue.shift();
+    if (next) {
+      next();
+    } else {
+      this.activeSlots = Math.max(0, this.activeSlots - 1);
+    }
+  }
 
   start(): void {
     if (this.timer) return;
@@ -78,7 +121,26 @@ export class TaskScheduler {
     const run = this.deps.db.createTaskRun(task, scheduledAt, null);
     if (!run) return { ok: false, error: "该次计划已经登记或任务正在执行" };
     const controller = new AbortController();
-    const completion = Promise.resolve().then(() => this.execute(task, project, run, controller.signal))
+    const completion = Promise.resolve()
+      .then(async () => {
+        const acquired = await this.acquireSlot(controller.signal);
+        if (!acquired) {
+          const finished = this.deps.db.finishTaskRun(run.id, task.id, {
+            status: "failed",
+            summary: "执行失败：已停止定时任务",
+            output: "",
+            blocks: [],
+            error: "已停止定时任务",
+          });
+          if (finished) this.deps.onRunUpdated(taskId, finished);
+          return;
+        }
+        try {
+          await this.execute(task, project, run, controller.signal);
+        } finally {
+          this.releaseSlot();
+        }
+      })
       .catch((error) => console.error("定时任务记录失败", error))
       .finally(() => this.running.delete(task.id));
     this.running.set(taskId, { controller, completion });

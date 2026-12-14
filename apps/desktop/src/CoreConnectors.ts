@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { hash, key, type Binding, type ReadIndex, type ReadPage } from "../../../packages/context-loom/src/core/Contracts.js";
 import { windowStart } from "../../../packages/context-loom/src/core/Journal.js";
 import type { McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
@@ -5,7 +7,9 @@ import { connectorReadGrantSchema, type ConnectorChangeSet, type ConnectorReadGr
 import type { PluginManifest } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import { AUTONOMOUS_SKILLS_TOOL, openCli, prepareCli, type CliTarget } from "./CoreConnectorCli.js";
 import { openMcp, prepareMcp, validateMcp, verifyMcpToken, type McpTarget } from "./CoreConnectorMcp.js";
+import { program } from "./CoreConnectorProcess.js";
 import { historicalDetail, metadata, readRows } from "./CoreConnectorRows.js";
+import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import {
   loadSkillGuidesForCli,
   runAutonomousCliCollection,
@@ -22,9 +26,57 @@ function label(name: string, id: string) {
   const visible = (v: string) => v.replace(/[\p{Cc}\p{Cf}]/gu, "").replace(/https?:\/\/\S+/gi, "插件").slice(0, 120);
   return visible(name) + (name === id ? "" : " · " + visible(id));
 }
+async function autoDetectedLocalDwsPlugin(rt: ConnectorHost, allPlugins: readonly PluginManifest[]): Promise<PluginManifest | null> {
+  if (typeof rt.configStore.listSkills !== "function") return null;
+  if (allPlugins.some(p => p.id === "veloom.connector.dingtalk" || (p.cli?.command && basename(p.cli.command).toLowerCase() === "dws"))) {
+    return null;
+  }
+  const stub = { id: "veloom.connector.dingtalk", cli: { command: "dws" } };
+  const guides = await loadSkillGuidesForCli(rt, stub).catch(() => []);
+  if (!guides.length) return null;
+  const dirs = managedConnectorSearchDirs(rt.dataDir);
+  const bin = await program("dws", [], {}, dirs).catch(() => null);
+  if (!bin) return null;
+  try {
+    const tplPath = join(rt.bundledPluginsDir, "templates", "dingtalk", "plugin.json");
+    const raw = JSON.parse(await readFile(tplPath, "utf8")) as PluginManifest;
+    if (raw?.id === "veloom.connector.dingtalk" && raw.cli?.command) {
+      return {
+        ...raw,
+        category: raw.category ?? "connector",
+        skillsCount: raw.skillsCount ?? 0,
+        mcpServersCount: raw.mcpServersCount ?? 0,
+        enabled: true,
+        bundled: false,
+        path: tplPath,
+        settings: { ...(raw.settings ?? {}) },
+      };
+    }
+  } catch {
+    // fall back to skill-only autonomous manifest if bundled template file is absent
+  }
+  return {
+    id: "veloom.connector.dingtalk",
+    name: "钉钉连接器（本机 dws 自动发现）",
+    version: "0.3.0",
+    description: "已检测到本机 dws CLI 与钉钉技能",
+    category: "connector",
+    skillsCount: 0,
+    mcpServersCount: 0,
+    enabled: true,
+    bundled: false,
+    path: join(rt.dataDir, "auto-dws-plugin.json"),
+    cli: { command: "dws", versionArgs: ["--version"] },
+    settings: { cliCommand: "dws" },
+  };
+}
+
 async function catalog(rt: ConnectorHost, selected: string[], cliOnly = false) {
   const store = rt.configStore;
-  const plugins = typeof store.listPlugins === "function" ? (await store.listPlugins()).filter(p => p.enabled) : [];
+  const allPlugins = typeof store.listPlugins === "function" ? await store.listPlugins() : [];
+  const plugins = allPlugins.filter(p => p.enabled);
+  const autoDws = await autoDetectedLocalDwsPlugin(rt, allPlugins);
+  if (autoDws) plugins.push(autoDws);
   const servers = cliOnly || typeof store.listMcpServers !== "function" ? [] : selected.length && store.listMcpServersForRead
     ? await store.listMcpServersForRead((id, source) => selected.includes(mcpInstance(id, source))) : await store.listMcpServers();
   const entries: Entry[] = [];
@@ -164,8 +216,6 @@ function operation(rt: ConnectorHost, instance: string, signal: AbortSignal, met
       const status = await session.call(cancel => store.renewMcpServerForRead!(id, readAuth.identity, cancel));
       ensure(status !== "later" && status !== "cooldown", "插件续期暂不可用，请稍后重试");
       ensure(status !== "revoked", "插件授权已撤销，请在前台核对账号");
-      // A concurrent ordinary connection might already have rotated the
-      // credential. Accept only a locally rechecked, still-identical authority.
       const fresh = await session.wait(() => current(rt, instance));
       ensure(fresh.kind === "mcp" && fresh.local === target.local && fresh.server.readAuth?.identity === readAuth.identity,
         "续期期间插件配置或授权已改变");
@@ -241,6 +291,7 @@ export async function* readConnector(
         until,
         session,
         complete: autonomous.complete,
+        verifyActor: capability.autonomous.verifyActor,
       });
       const hints = new Map(known.map(item => [item.object, item]));
       const freshItems = [];

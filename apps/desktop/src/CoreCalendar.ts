@@ -55,10 +55,26 @@ async function loadFile(location: string, signal: AbortSignal) {
 }
 
 async function loadUrl(location: string, signal: AbortSignal) {
-  const response = await fetch(subscription(location), {
-    signal, redirect: "error", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store",
-    headers: { Accept: "text/calendar, text/plain;q=0.8" },
-  });
+  const fetchImpl = process.versions.electron ? (await import("./MainRuntime.js")).electronFetch : fetch;
+  let current = subscription(location);
+  let response: Response | undefined;
+  for (let hop = 0; hop <= 2; hop += 1) {
+    response = await fetchImpl(current, {
+      signal, redirect: "manual", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store",
+      headers: { Accept: "text/calendar, text/plain;q=0.8" },
+    });
+    if (response.status >= 300 && response.status < 400) {
+      const nextLoc = response.headers.get("location");
+      await response.body?.cancel().catch(() => {});
+      check(current.protocol === "https:" && hop < 2 && !!nextLoc, readLimit);
+      const resolved = new URL(nextLoc, current);
+      check(resolved.protocol === "https:", readLimit);
+      current = subscription(resolved.href);
+      continue;
+    }
+    break;
+  }
+  check(response, readLimit);
   const reader = response.body?.getReader();
   try {
     check(reader && response.status === 200 && !response.headers.has("content-range") &&

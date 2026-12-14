@@ -28,17 +28,21 @@ export function registerCliAgentIpc(rt: MainRuntime): void {
     rt.cliAgentInstaller.getCatalog(Boolean(forceRefresh))
   );
 
-  ipcMain.handle("veloom:providers:installCli", (_e, req: CliInstallRequest) =>
-    rt.cliAgentInstaller.installCli(req)
-  );
+  ipcMain.handle("veloom:providers:installCli", async (_e, req: CliInstallRequest) => {
+    const res = await rt.cliAgentInstaller.installCli(req);
+    await rt.loomCore?.settingsChanged?.();
+    return res;
+  });
 
   ipcMain.handle("veloom:providers:cancelCliInstall", (_e, providerId: string) =>
     rt.cliAgentInstaller.cancelInstall(providerId)
   );
 
-  ipcMain.handle("veloom:providers:installCliAdapter", (_e, providerId: string) =>
-    rt.cliAgentInstaller.installAdapter(providerId)
-  );
+  ipcMain.handle("veloom:providers:installCliAdapter", async (_e, providerId: string) => {
+    const res = await rt.cliAgentInstaller.installAdapter(providerId);
+    await rt.loomCore?.settingsChanged?.();
+    return res;
+  });
 
   ipcMain.handle("veloom:providers:startCliAuth", (_e, providerId: string) =>
     rt.cliAgentAuth.startAuth(providerId)
@@ -52,13 +56,16 @@ export function registerCliAgentIpc(rt: MainRuntime): void {
     rt.cliAgentAuth.cancelAuth(sessionId)
   );
 
-  ipcMain.handle("veloom:providers:checkCliAuth", (_e, providerId: string) =>
-    rt.cliAgentAuth.checkAuth(providerId)
-  );
+  ipcMain.handle("veloom:providers:checkCliAuth", async (_e, providerId: string) => {
+    const res = await rt.cliAgentAuth.checkAuth(providerId);
+    await rt.loomCore?.settingsChanged?.();
+    return res;
+  });
 
   ipcMain.handle("veloom:providers:setCliHidden", async (_e, providerId: string, hidden: boolean) => {
     const updated = await rt.configStore.setHiddenCliProvider(providerId, hidden);
     rt.cachedPreferences = updated;
+    await rt.loomCore?.settingsChanged?.();
     return updated;
   });
 

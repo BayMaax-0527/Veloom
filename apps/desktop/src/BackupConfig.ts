@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { sanitizePermissionPolicy } from "../../../packages/config-store/src/StoreHelpers.js";
 
 export const backupConfigFiles = new Set([
-  "preferences.json", "permission-policy.json", "plugin-marketplaces.json", "mcp.json",
+  "preferences.json", "permission-policy.json", "plugin-marketplaces.json", "plugins.state.json", "mcp.json",
   "api-providers.json", "mail-accounts.json", "calendar-feeds.json",
 ]);
 
@@ -15,6 +15,7 @@ function fields(value: unknown): Fields {
 
 export function redactSensitiveText(input: string): string {
   return input
+    .replace(/\b((?:https?|socks4|socks5h?):\/\/)([^/\s:@]+:[^/\s@]+@)/gi, "$1")
     .replace(/(Bearer\s+)[A-Za-z0-9._\-~+/=]{8,}/gi, "$1[REDACTED]")
     .replace(/\b(sk-[A-Za-z0-9_\-]{10,}|AIza[0-9A-Za-z\-_]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{12,})\b/g, "[REDACTED_KEY]")
     .replace(/enc:v1:[A-Za-z0-9+/=]{8,}/g, "[REDACTED_ENCRYPTED]")
@@ -31,8 +32,8 @@ function scrub(value: unknown): unknown {
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(Object.entries(value).map(([key, child]) => {
     const normalized = key.replace(/[_-]/g, "").toLowerCase();
-    if (/(?:apikey|password|token|secret|privatekey)$/.test(normalized) || /^(?:authorization|cookie)$/.test(normalized)) return [key, ""];
-    if (normalized === "headers" || normalized === "env") {
+    if (/(?:apikey|password|token|secret|privatekey|webhook|databaseurl|connectionstring)$/.test(normalized) || /^(?:authorization|cookie)$/.test(normalized)) return [key, ""];
+    if (normalized === "headers" || normalized === "env" || normalized === "customvars") {
       if (child === null || child === undefined) return [key, {}];
       if (typeof child === "object" && !Array.isArray(child)) {
         return [key, Object.fromEntries(Object.keys(child as Fields).map((name) => [name, ""]))];
@@ -130,7 +131,7 @@ export function restoreConfig(name: string, data: Buffer, existing?: Buffer, tok
       local = JSON.parse(existing.toString("utf8"));
     } catch (error) {
       // These whole-file settings can be restored without borrowing local credentials.
-      if (!["preferences.json", "permission-policy.json", "plugin-marketplaces.json"].includes(name)) throw error;
+      if (!["preferences.json", "permission-policy.json", "plugin-marketplaces.json", "plugins.state.json"].includes(name)) throw error;
       damagedOriginal = existing;
     }
   }

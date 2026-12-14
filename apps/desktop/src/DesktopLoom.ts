@@ -7,7 +7,8 @@ import type { TaskOperation } from "../../../packages/context-loom/src/core/Task
 import type { BriefCommand } from "../../../packages/shared/src/LoomBrief.js";
 import { notifyLoom2Updated, showDesktopNotification, type MainRuntime } from "./MainRuntime.js";
 import { CoreWorkerClient } from "./CoreWorkerClient.js";
-import { budget, findAccess, type Access, ReadSession } from "./CoreAccess.js";
+import { budget, findAccess, invalidateCoreAcpProviderCache, type Access, ReadSession } from "./CoreAccess.js";
+import { closeCoreAcpPool } from "./CoreAcpModel.js";
 import type { CaptureIndex } from "./CoreCaptures.js";
 import { recheckSchema } from "../../../packages/context-loom/src/core/MatterRecheck.js";
 import type { ReviewTarget } from "./CoreWire.js";
@@ -139,6 +140,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     this.inspection?.abort();
     const drain = this.continuity.close();
     await this.delivery?.close();
+    await closeCoreAcpPool(this.rt).catch(() => {});
     await drain;
     await this.connection?.close();
     this.connection = undefined;
@@ -152,20 +154,30 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     if (id) this.continuity.record("capture",domain,id);
   }
   conversationSaved(session:string,id:string) { this.continuity.record("chat",session,id); }
+  workspaceSaved(_filePath?: string) { this.continuity.nudgeWorkspace(); }
   // No unreviewed private text goes into another service's audio prompt.
   glossary(): string[] { return []; }
   async refresh() {
     await this.project();
   }
   usesReader(provider: string) { return this.readerIds.has(provider); }
-  async sourceChanged(kind: "chat" | "calendar" | "plugin", id?: string) {
+  async sourceChanged(kind: "chat" | "calendar" | "plugin" | "workspace", id?: string) {
     if (!this.connection || this.closing) return;
     this.inspection?.abort();
+    if (kind === "workspace") {
+      this.continuity.nudgeWorkspace();
+      return;
+    }
     const previous = await this.client.call("auth");
-    if (!previous.bindings.some(b => kind === "plugin" ? ["cli","mcp"].includes(b.category) :
-      b.category === kind && (!id || b.account === id))) return;
+    const matchesActiveBinding = previous.bindings.some(b => kind === "plugin" ? ["cli","mcp"].includes(b.category) :
+      b.category === kind && (!id || b.account === id));
+    if (!matchesActiveBinding) {
+      this.notify(kind + "-options");
+      return;
+    }
     const next = await findAccess(this.rt,previous.selection,previous.revision,false,previous);
     if (hash(previous.bindings) !== hash(next.auth.bindings)) await this.settingsChanged();
+    else this.notify(kind + "-options");
   }
   async mailAccountChanged(accountId:string) {
     if (!this.connection || this.closing) return;
@@ -175,6 +187,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   }
   async settingsChanged() {
     invalidateCoreExports(this.rt);
+    invalidateCoreAcpProviderCache(this.rt);
     this.cachedActions = this.cachedActions.filter(a => a.origin === "user");
     try {
       this.inspection?.abort();
@@ -182,6 +195,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       this.continuity.interrupt();
       await this.delivery?.invalidate();
       await this.cancel();
+      await closeCoreAcpPool(this.rt).catch(() => {});
       await this.refresh();
     } catch { /* Storage failure must not prevent changing the application's own settings. */ }
     this.notify("settings");

@@ -3,6 +3,7 @@ import type * as acp from "@agentclientprotocol/sdk";
 interface McpTool {
   server: string;
   tool: string;
+  kind?: string;
 }
 
 type CallState = "native" | "closed" | McpTool;
@@ -47,9 +48,10 @@ export function createScheduledAcpRelayGuard(providerId: string) {
       } else if (providerId === "codex" && update._meta?.is_mcp_tool_call !== true) {
         calls.set(id, "native");
       } else {
-        const tool = registeredTool(update.rawInput, servers);
-        if (tool && id && update.kind === "execute" && (update.status === "in_progress" || update.status === "pending")) {
-          calls.set(id, tool);
+        const tool = !update.locations?.length ? registeredTool(update.rawInput, servers) : undefined;
+        const allowedKind = providerId === "codex" ? update.kind === "execute" : Boolean(update.kind);
+        if (tool && id && allowedKind && (update.status === "in_progress" || update.status === "pending")) {
+          calls.set(id, { ...tool, kind: update.kind! });
         } else if (update._meta?.is_mcp_tool_call === true) {
           calls.set(id, "closed");
         } else {
@@ -62,7 +64,7 @@ export function createScheduledAcpRelayGuard(providerId: string) {
       if (previous !== "native") calls.set(id, "closed");
     } else if (typeof previous === "object") {
       const tool = update.rawInput == null ? previous : registeredTool(update.rawInput, servers);
-      if ((update.kind != null && update.kind !== "execute") || tool?.server !== previous.server || tool.tool !== previous.tool) {
+      if (update.locations?.length || (update.kind != null && update.kind !== previous.kind) || tool?.server !== previous.server || tool.tool !== previous.tool) {
         calls.set(id, "closed");
       }
     }
@@ -102,9 +104,10 @@ export function createScheduledAcpRelayGuard(providerId: string) {
     if (!marked && (!previous || previous === "native")) return;
     if (typeof previous === "object") calls.set(call.toolCallId, "closed");
 
-    // 2. Correlated pending request (Codex adapter pattern)
+    // 2. Correlated pending request (Codex & two-phase ACP adapter pattern)
     const correlated = (marked || providerId !== "codex") && typeof previous === "object" && servers.get(previous.server)?.has(previous.tool)
-      && call.kind === "execute" && call.status === "pending"
+      && (providerId === "codex" ? call.kind === "execute" : (!call.kind || call.kind === previous.kind || call.kind === "execute"))
+      && call.status === "pending"
       && call.rawInput == null && call.rawOutput == null && call.title == null && call.name == null
       && !call.locations?.length && !call.content?.length;
     const allow = correlated && request.options.find((option) => option.kind === "allow_once" && (providerId !== "codex" || option.optionId === "allow_once"));

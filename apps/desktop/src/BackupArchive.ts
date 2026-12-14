@@ -28,7 +28,7 @@ function allowedName(name: string, legacy: boolean): boolean {
   if (obsolete(name)) return true;
   if (parts[0] === "config") {
     if (parts.length === 2) return backupConfigFiles.has(parts[1]);
-    return parts[1] === "skills" && parts.length >= 4 && !parts.slice(2).some(excludedBackupPart);
+    return (parts[1] === "skills" || parts[1] === "plugins") && parts.length >= 4 && !parts.slice(2).some(excludedBackupPart);
   }
   return !legacy && (inboxArchiveName(name) || name === "state/workspace.json" || name === snapshotName);
 }
@@ -92,6 +92,7 @@ async function exportLockedBackup(params: Locations) {
     if (data) archive.set(`config/${name}`, Buffer.from(JSON.stringify(sanitizeConfig(name, JSON.parse(data.toString("utf8"))), null, 2)));
   }
   collectSkills(archive, roots.config, "skills", omitted, executable);
+  collectSkills(archive, roots.config, "plugins", omitted, executable);
   let core: CoreBackup | undefined;
   if (params.core) {
     try {

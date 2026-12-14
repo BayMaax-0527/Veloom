@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
 import type {
@@ -470,6 +470,7 @@ export class AcpGatewaySession {
     const child = spawn(this.command, this.args, {
       cwd: this.cwd,
       env: childEnv,
+      detached: process.platform !== "win32",
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child = child;
@@ -706,18 +707,41 @@ export class AcpGatewaySession {
     this.connection = null;
     const child = this.child;
     this.child = null;
-    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+    const pid = child?.pid;
+    if (!child || !pid || child.exitCode !== null || child.signalCode !== null) return;
+    const signalTree = (sig: "SIGTERM" | "SIGKILL"): boolean => {
+      if (process.platform === "win32") {
+        if (sig === "SIGKILL") {
+          execFile("taskkill", ["/PID", String(pid), "/T", "/F"], () => {});
+        }
+        try {
+          return child.kill(sig);
+        } catch {
+          return false;
+        }
+      }
+      try {
+        process.kill(-pid, sig);
+        return true;
+      } catch {
+        try {
+          return child.kill(sig);
+        } catch {
+          return false;
+        }
+      }
+    };
     await new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // ignore
-        }
+        signalTree("SIGKILL");
         resolve();
       }, 3000);
+      timer.unref?.();
       child.once("exit", () => {
         clearTimeout(timer);
+        if (process.platform !== "win32") {
+          try { process.kill(-pid, "SIGKILL"); } catch { /* group already empty */ }
+        }
         resolve();
       });
       try {
@@ -725,9 +749,7 @@ export class AcpGatewaySession {
       } catch {
         // ignore destroyed/locked stdin; still proceed to terminate child process
       }
-      try {
-        child.kill("SIGTERM");
-      } catch {
+      if (!signalTree("SIGTERM")) {
         clearTimeout(timer);
         resolve();
       }

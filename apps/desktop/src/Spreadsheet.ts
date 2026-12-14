@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import ExcelJS from "exceljs";
 import type { SpreadsheetPreviewData, SpreadsheetSearchLocation, SpreadsheetSheetPreview } from "../../../packages/shared/src/Types.js";
+import { loadBoundedOfficeZip, readBoundedZipText, type ZipByteTracker } from "./SafeOfficeZip.js";
 
 const MAX_ROWS = 200;
 const MAX_COLS = 40;
@@ -101,14 +102,36 @@ function formatExcelCell(cell: ExcelJS.Cell): string {
   }
 }
 
+function decodeDelimitedBuffer(buf: Buffer): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+  } catch {
+    try {
+      return new TextDecoder("gb18030", { fatal: false }).decode(buf);
+    } catch {
+      return buf.toString("utf8");
+    }
+  }
+}
+
 async function readDelimitedSheet(filePath: string, ext: string) {
-  const rows = parseDelimitedRows(await readFile(filePath, "utf8"), ext === ".tsv" ? "\t" : ",");
+  const rawBuf = await readFile(filePath);
+  const rows = parseDelimitedRows(decodeDelimitedBuffer(rawBuf), ext === ".tsv" ? "\t" : ",");
   return { name: ext === ".tsv" ? "TSV" : "CSV", rows };
 }
 
 async function readWorkbook(filePath: string) {
+  const rawBuf = await readFile(filePath);
+  const zip = await loadBoundedOfficeZip(rawBuf);
+  const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
+  for (const name of Object.keys(zip.files)) {
+    if (name.endsWith(".xml") || name.endsWith(".rels")) {
+      const f = zip.file(name);
+      if (f) await readBoundedZipText(f, tracker);
+    }
+  }
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.readFile(filePath);
+  await workbook.xlsx.load(rawBuf as unknown as ExcelJS.Buffer);
   return workbook;
 }
 

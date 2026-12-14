@@ -50,8 +50,18 @@ function resolveStableLockDir(): string {
  * same lock file while user project/git folders are never polluted.
  */
 export async function withPathWriteLock<T>(canonicalPath: string, write: () => Promise<T>): Promise<T> {
-  const lockDir = resolveStableLockDir();
-  await mkdir(lockDir, { recursive: true, mode: 0o700 });
+  let lockDir = resolveStableLockDir();
+  try {
+    await mkdir(lockDir, { recursive: true, mode: 0o700 });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === "EPERM" || code === "EACCES") {
+      lockDir = join(tmpdir(), "veloom-locks");
+      await mkdir(lockDir, { recursive: true, mode: 0o700 });
+    } else {
+      throw err;
+    }
+  }
   const key = createHash("sha256").update(canonicalPath).digest("hex").slice(0, 24);
   return runWithLockFile(join(lockDir, `${key}.sqlite`), write);
 }

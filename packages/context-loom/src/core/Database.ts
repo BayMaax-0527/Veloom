@@ -135,7 +135,7 @@ export class CoreDatabase {
     const file = prepare(root);
     this.sql = new DatabaseSync(file, { enableForeignKeyConstraints: true, enableDoubleQuotedStringLiterals: false });
     try {
-      this.sql.exec("PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=250; PRAGMA locking_mode=EXCLUSIVE");
+      this.sql.exec("PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=4000; PRAGMA locking_mode=EXCLUSIVE");
       this.sql.exec("BEGIN EXCLUSIVE");
       verify(this.sql);
       this.sql.exec("COMMIT");

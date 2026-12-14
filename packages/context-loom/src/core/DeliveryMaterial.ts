@@ -102,6 +102,13 @@ export type SourceCheck = {
   when: string;
 };
 export type MailTarget = { message: string; sentSource: string; knownReplies: string[] };
+export type StandaloneMailTarget = { to: string[]; cc?: string[]; sentSource: string };
+export type PluginDispatchTarget = {
+  kind: "cli" | "mcp";
+  pluginId: string;
+  actionName: string;
+  params: Record<string, string | number | boolean>;
+};
 export type FileTarget = { before: string; after: string };
 export type DeliveryMaterial = Omit<DeliveryReview, "reviewId" | "expiresAt"> & {
   source: string;
@@ -113,6 +120,8 @@ export type DeliveryMaterial = Omit<DeliveryReview, "reviewId" | "expiresAt"> & 
   destination: string;
   refs: SourceCheck[];
   mail?: MailTarget;
+  standaloneMail?: StandaloneMailTarget;
+  pluginDispatch?: PluginDispatchTarget;
   patch?: FileTarget;
 };
 
@@ -214,9 +223,19 @@ export function deliveryMaterial(journal: Journal, item: DeliverySelection, sign
   const refs = new Map<string, StoredOriginal>();
   const find = (source: string) => requireItem(auth.bindings.find(b => b.source === source), "来源已撤权");
   let target: StoredOriginal | undefined;
+  const citedBySource = new Map<string, Set<string>>();
+  for (const id of unique(p.refs)) {
+    const e = doc.evidence.find(x => x.id === id);
+    if (!e) continue;
+    let bucket = citedBySource.get(e.source);
+    if (!bucket) { bucket = new Set<string>(); citedBySource.set(e.source, bucket); }
+    bucket.add(e.locator);
+    const objRow = db.sql.prepare("SELECT object FROM originals WHERE id=? AND source=?").get(e.origin, e.source);
+    if (typeof objRow?.object === "string" && objRow.object) bucket.add(objRow.object);
+  }
   const checked = new Map<string, ReturnType<typeof sourceRead>>();
   const covered = (binding: Binding) => {
-    const proof = checked.get(binding.source) ?? sourceRead(journal,auth.revision,binding);
+    const proof = checked.get(binding.source) ?? sourceRead(journal,auth.revision,binding,citedBySource.get(binding.source));
     checked.set(binding.source,proof);
     return proof;
   };
@@ -248,19 +267,55 @@ export function deliveryMaterial(journal: Journal, item: DeliverySelection, sign
   const binding = find(target.source);
   let from: string, to: string, subject: string, action: string, output: string;
   let mail: MailTarget | undefined;
+  let standaloneMail: StandaloneMailTarget | undefined;
+  let pluginDispatch: PluginDispatchTarget | undefined;
   let patch: FileTarget | undefined;
   if (p.kind === "draft") {
-    mail = getMail(journal, target, binding);
-    from = binding.account;
-    to = target.actor;
-    subject = /^re:/i.test(target.title) ? target.title : "Re: " + target.title;
-    check(safeLine(subject) && Buffer.byteLength(subject) <= 680 &&
-      p.target === to + " · " + target.title + " · " + target.locator,
-      "邮件对象或主题不明确");
-    check(!ownerProhibitsMail(auth.selection.rules,to,subject,p.body),
-      "与本人设置的禁止外发规则冲突。草稿已保留，请核对正文、收件人和规则。");
-    action = hash("reply", from, to, mail.message, p.request);
-    output = mailOutput(from, to, subject, mail.message, p.body);
+    if ((binding.category === "cli" || binding.category === "mcp") && target.dispatch) {
+      const d = target.dispatch;
+      check(safeLine(d.pluginId) && safeLine(d.actionName), "插件外发目标或动作声明不完整");
+      pluginDispatch = { kind: binding.category, pluginId: d.pluginId, actionName: d.actionName, params: { ...(d.params ?? {}) } };
+      from = binding.label;
+      to = d.targetLabel?.trim() || target.locator;
+      subject = target.title.trim() || p.title.trim();
+      check(safeLine(subject) && Buffer.byteLength(subject) <= 680 &&
+        (p.target === to || p.target === to + " · " + target.title + " · " + target.locator || p.target === target.locator),
+        "插件外发对象或摘要不明确");
+      check(!ownerProhibitsMail(auth.selection.rules,to,subject,p.body),
+        "与本人设置的禁止外发规则冲突。草稿已保留，请核对正文、接收对象和规则。");
+      action = hash("plugin-dispatch", binding.source, d.pluginId, d.actionName, d.params ?? {}, p.request);
+      output = hash("plugin-dispatch-preview", action, p.body);
+    } else if (binding.category === "mail" && !target.mail?.direct) {
+      const recipient = target.actor.trim().toLowerCase();
+      check(mailbox(binding.account) && mailbox(recipient) && recipient !== binding.account.toLowerCase(),
+        "无法确认独立发信的本人邮箱或唯一收件人");
+      const candidates = auth.bindings.filter(b => b.category === "sent" && b.account === binding.account &&
+        b.fingerprint === binding.fingerprint && b.domain === binding.domain);
+      check(candidates.length === 1, "原邮箱的已发送范围没有独立确认");
+      standaloneMail = { to: [recipient], sentSource: candidates[0].source };
+      from = binding.account;
+      to = recipient;
+      subject = target.title.trim();
+      check(safeLine(subject) && Buffer.byteLength(subject) <= 680 &&
+        (p.target === to + " · " + target.title + " · " + target.locator || p.target === to + " · " + subject),
+        "邮件对象或主题不明确");
+      check(!ownerProhibitsMail(auth.selection.rules,to,subject,p.body),
+        "与本人设置的禁止外发规则冲突。草稿已保留，请核对正文、收件人和规则。");
+      action = hash("standalone-mail", from, to, subject, p.request);
+      output = hash("mail-standalone", from, [to], [], subject, p.body);
+    } else {
+      mail = getMail(journal, target, binding);
+      from = binding.account;
+      to = target.actor;
+      subject = /^re:/i.test(target.title) ? target.title : "Re: " + target.title;
+      check(safeLine(subject) && Buffer.byteLength(subject) <= 680 &&
+        p.target === to + " · " + target.title + " · " + target.locator,
+        "邮件对象或主题不明确");
+      check(!ownerProhibitsMail(auth.selection.rules,to,subject,p.body),
+        "与本人设置的禁止外发规则冲突。草稿已保留，请核对正文、收件人和规则。");
+      action = hash("reply", from, to, mail.message, p.request);
+      output = mailOutput(from, to, subject, mail.message, p.body);
+    }
   } else {
     check(target.category === "workspace" && target.object === target.locator && target.object === p.target &&
       safeLine(p.target) && !isAbsolute(p.target) && !p.target.split(/[\\/]/).some(s => !s || s.startsWith(".")) &&
@@ -275,10 +330,14 @@ export function deliveryMaterial(journal: Journal, item: DeliverySelection, sign
   }
   const needed = new Set([...refs.values()].map(o => o.source));
   if (mail) needed.add(mail.sentSource);
+  if (standaloneMail) needed.add(standaloneMail.sentSource);
   checkDeliveryAccess(auth,[...needed]);
   if (mail) {
     const read = covered(find(mail.sentSource));
     check(date(target.when) >= read.from && date(target.when) <= read.until, "已发送邮件的核验时窗未覆盖原来信");
+  } else if (standaloneMail) {
+    const read = covered(find(standaloneMail.sentSource));
+    check(date(target.when) >= read.from && date(target.when) <= read.until, "已发送邮件的核验时窗未覆盖原依据");
   }
   const values = [target, ...[...refs.values()].filter(o => o !== target)];
   const risk = unique([p.risk || doc.risk || "", disclosure(p.body,auth.selection.rules,p.kind !== "patch")]
@@ -287,6 +346,8 @@ export function deliveryMaterial(journal: Journal, item: DeliverySelection, sign
   const pendingSubject=pendingSubmission(doc,p,target,values);
   const fields = {
     ...(pendingSubject?{pendingSubject}:{}),
+    ...(standaloneMail?{standaloneMail}:{}),
+    ...(pluginDispatch?{pluginDispatch}:{}),
     item, kind: p.kind, title: p.title, target: to, from, subject, body: p.body, risk,
     source: binding.source, origin: target.id, grant: auth.revision, action, output, mail, patch, thread: mail?.message,
     destination: hash(binding.source, target.object),

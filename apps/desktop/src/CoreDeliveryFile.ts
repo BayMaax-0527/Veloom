@@ -1,5 +1,5 @@
 import {
-  closeSync, constants, copyFileSync, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync,
+  closeSync, constants, copyFileSync, existsSync, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync,
   realpathSync, renameSync, writeFileSync, type Stats,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -64,7 +64,7 @@ function snapshot(path: string) {
   const fd = openSync(path,constants.O_RDONLY | noFollow);
   try {
     const stat = fstatSync(fd);
-    check(stat.isFile() && stat.nlink === 1 && stat.size <= 256000 && !(stat.mode & 0o7111), "文件不是可独立编辑的文本");
+    check(stat.isFile() && stat.nlink === 1 && stat.size <= 256000 && !(stat.mode & 0o7000), "文件不是可独立编辑的文本");
     const scratch = Buffer.alloc(stat.size + 1);
     const count = readSync(fd,scratch,0,scratch.length,0);
     safeTarget(path);
@@ -134,7 +134,13 @@ function replace(path: string, area: string, version: string, expected: Buffer) 
     // Exclusive copy refuses concurrent edits, links or another writer's replacement.
     try {
       safeTarget(dirname(path));
-      if (snapshot(original).bytes.equals(prior.bytes)) copyFileSync(original,path,constants.COPYFILE_EXCL);
+      if (!existsSync(path) && existsSync(original)) {
+        try {
+          renameSync(original, path);
+        } catch {
+          copyFileSync(original, path, constants.COPYFILE_EXCL);
+        }
+      }
     } catch { /* Preserve both versions for manual recovery. */ }
     throw error;
   }

@@ -7,6 +7,7 @@ import {
   isApiProviderId,
   runApiTurn,
 } from "../../../packages/acp-gateway/src/Index.js";
+import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import type { ScheduledTaskRecord, UsageInfo } from "../../../packages/shared/src/Types.js";
 import { approveScheduledExternal, type ToolPermission } from "./ExternalToolPermissions.js";
@@ -18,6 +19,7 @@ import {
   extractAcpPromptUsage,
   type MainRuntime,
   markAppWritten,
+  showDesktopNotification,
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
@@ -48,9 +50,13 @@ async function confirmScheduledExternal(
 ) {
   return approveScheduledExternal(rt.db, task.id, request, signal, async () => {
     const parent = rt.mainWindow;
-    if (!parent || parent.isDestroyed()) return "deny";
-    if (parent.isMinimized()) parent.restore();
-    if (!parent.isVisible()) parent.show();
+    if (!parent || parent.isDestroyed() || !parent.isVisible() || parent.isMinimized()) {
+      showDesktopNotification(
+        "定时任务已跳过外部操作",
+        `任务「${task.name}」在后台请求调用 ${request.title}，因主窗口未在前台已自动拒绝`
+      );
+      return "deny";
+    }
     const buttons = ["取消", "授权本次执行"];
     if (request.readTrustKey) buttons.push("信任此任务以后使用该只读工具");
     const result = await dialog.showMessageBox(parent, {
@@ -78,6 +84,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   if (isBackgroundPausedByBudget(computeBudgetStatus(rt))) {
     throw new Error("已超出设定预算上限，后台定时任务已自动暂停（可在 设置 → 用量与预算 中调整）");
   }
+  const permissionPolicy = await rt.configStore.getPermissionPolicy();
   if (isApiProviderId(task.providerId)) {
     const profileId = extractApiProfileId(task.providerId);
     const profile = (await rt.configStore.listApiProfiles()).find((item) => item.id === profileId && item.enabled);
@@ -90,6 +97,8 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     let accTotal = 0;
     let maxUsed = 0;
     let maxSize = 0;
+    let accCostAmount = 0;
+    let accCostCurrency: string | null = null;
     const captureUsage = (u: UsageInfo) => {
       tokensReported = true;
       if (u.inputTokens) accInput += u.inputTokens;
@@ -101,6 +110,10 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       if (u.used > maxUsed) {
         maxUsed = u.used;
         maxSize = u.size;
+      }
+      if (u.cost && typeof u.cost.amount === "number" && Number.isFinite(u.cost.amount) && u.cost.amount > 0) {
+        accCostAmount += u.cost.amount;
+        accCostCurrency = u.cost.currency || accCostCurrency || "USD";
       }
     };
     const recordScheduleApiUsage = () => {
@@ -119,6 +132,8 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           totalTokens: accTotal,
           contextUsed: maxUsed,
           contextSize: maxSize,
+          costAmount: accCostAmount > 0 ? accCostAmount : null,
+          costCurrency: accCostAmount > 0 ? (accCostCurrency ?? "USD") : null,
           durationMs: Date.now() - runStartedAt,
         });
       } catch {
@@ -138,13 +153,18 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       projectRoot: project.path,
       projectName: project.name,
       task,
+      permissionPolicy,
+      runtimeEnv: rt.cachedPreferences.runtimeEnv,
       draftsDir: rt.draftsDir,
       signal,
       listMcpServers: () => rt.configStore.listMcpServersWithAuth(),
       confirmExternal: (request, callSignal) => confirmScheduledExternal(rt, task, request, callSignal ?? signal),
       skills: skillContext.skills,
       onDraft: () => syncNewDraftsFromDisk(rt),
-      onWrite: (writtenPath) => markAppWritten(rt, writtenPath),
+      onWrite: (writtenPath) => {
+        markAppWritten(rt, writtenPath);
+        rt.loomCore?.workspaceSaved?.(writtenPath);
+      },
     });
     try {
       if (toolset.mcpWarnings.length) {
@@ -193,15 +213,21 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   signal.throwIfAborted();
   let lastUsage: UsageInfo | null = null;
   const relayGuard = createScheduledAcpRelayGuard(task.providerId);
+  const baseEnv = await engineSpawnEnv(rt, provider);
+  const preparedLaunch = await prepareInteractiveProviderLaunch({
+    provider,
+    baseEnv,
+    projectPath: project.path,
+  });
   const client = new AcpGatewaySession({
     command: provider.launchCommand,
-    args: provider.launchArgs,
+    args: preparedLaunch.args,
     cwd: project.path,
-    env: await engineSpawnEnv(rt, provider),
+    env: preparedLaunch.env,
     onPermission: async (params) =>
       signal.aborted
         ? { outcome: { outcome: "cancelled" } }
-        : relayGuard.permission(params) ?? scheduledAcpPermission(task, project.path, params),
+        : relayGuard.permission(params) ?? scheduledAcpPermission(task, project.path, params, permissionPolicy),
     onEvent: (event, update) => {
       if (update) relayGuard.observe(update);
       if (event.type === "usage_update") lastUsage = event.usage;

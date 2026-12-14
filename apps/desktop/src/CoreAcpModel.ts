@@ -1,7 +1,7 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AcpGatewaySession } from "../../../packages/acp-gateway/src/Index.js";
-import type { ProviderInfo, UsageInfo } from "../../../packages/shared/src/Types.js";
+import type { ProviderConfigState, ProviderInfo, UsageInfo } from "../../../packages/shared/src/Types.js";
 import {
   check,
   matchesReportedModel,
@@ -25,6 +25,7 @@ export type CoreAcpRunner = (
 
 const ACP_STAGE_TIMEOUT_MS = 180_000;
 const MAX_ACP_REPLY_CHARS = 2 * 1024 * 1024;
+const ACP_POOL_IDLE_TTL_MS = 45_000;
 
 function buildPureInferencePrompt(request: Request): string {
   return [
@@ -43,19 +44,131 @@ function buildPureInferencePrompt(request: Request): string {
 
 function normalizeAcpModelChoice(model: string): string | null {
   const trimmed = model.trim();
-  if (!trimmed || trimmed === "default") return null;
+  if (!trimmed || trimmed === "default" || trimmed === "auto") return null;
   return trimmed;
+}
+
+interface PooledAcpClient {
+  key: string;
+  client: AcpGatewaySession;
+  sandboxDir: string;
+  busy: boolean;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  onTextDelta?: (chunk: string) => void;
+  onToolAttempt?: () => void;
+  onUsageUpdate?: (usage: UsageInfo) => void;
+}
+
+const runtimePools = new WeakMap<object, Map<string, PooledAcpClient>>();
+const sandboxInitialized = new Set<string>();
+
+async function ensureIsolatedSandbox(dataDir: string): Promise<string> {
+  const sandboxDir = join(dataDir, "loom-acp-sandbox");
+  if (!sandboxInitialized.has(sandboxDir)) {
+    await mkdir(sandboxDir, { recursive: true });
+    await Promise.all([
+      writeFile(join(sandboxDir, ".mcp.json"), '{"mcpServers":{}}\n', "utf8").catch(() => {}),
+      writeFile(
+        join(sandboxDir, "AGENTS.md"),
+        "# Loom Isolated Inference Sandbox\nDo not invoke tools or external commands. Output only the requested text/JSON.\n",
+        "utf8"
+      ).catch(() => {}),
+    ]);
+    sandboxInitialized.add(sandboxDir);
+  }
+  return sandboxDir;
+}
+
+function schedulePoolEviction(pool: Map<string, PooledAcpClient>, entry: PooledAcpClient): void {
+  if (entry.idleTimer) clearTimeout(entry.idleTimer);
+  entry.idleTimer = setTimeout(() => {
+    if (!entry.busy && pool.get(entry.key) === entry) {
+      pool.delete(entry.key);
+      void entry.client.close().catch(() => {});
+    }
+  }, ACP_POOL_IDLE_TTL_MS);
+  entry.idleTimer.unref?.();
+}
+
+export async function closeCoreAcpPool(rt: MainRuntime): Promise<void> {
+  const pool = runtimePools.get(rt);
+  if (!pool) return;
+  const entries = [...pool.values()];
+  pool.clear();
+  await Promise.all(
+    entries.map((entry) => {
+      if (entry.idleTimer) clearTimeout(entry.idleTimer);
+      return entry.client.close().catch(() => {});
+    })
+  );
+}
+
+async function acquirePooledClient(
+  rt: MainRuntime,
+  provider: ProviderInfo,
+  sandboxDir: string,
+  env: Record<string, string | undefined>
+): Promise<{ entry: PooledAcpClient; pooled: boolean }> {
+  let pool = runtimePools.get(rt);
+  if (!pool) {
+    pool = new Map();
+    runtimePools.set(rt, pool);
+  }
+  const envKey = JSON.stringify([
+    provider.id,
+    provider.launchCommand,
+    provider.launchArgs,
+    env.PATH ?? "",
+    env.HTTPS_PROXY ?? "",
+    env.HTTP_PROXY ?? "",
+  ]);
+  const existing = pool.get(envKey);
+  if (existing && !existing.busy && existing.client.isConnected) {
+    if (existing.idleTimer) {
+      clearTimeout(existing.idleTimer);
+      existing.idleTimer = undefined;
+    }
+    existing.busy = true;
+    return { entry: existing, pooled: true };
+  }
+
+  const entry: PooledAcpClient = {
+    key: envKey,
+    sandboxDir,
+    busy: true,
+    client: null as unknown as AcpGatewaySession,
+  };
+  const client = new AcpGatewaySession({
+    command: provider.launchCommand!,
+    args: provider.launchArgs,
+    cwd: sandboxDir,
+    env,
+    onPermission: async () => {
+      entry.onToolAttempt?.();
+      return { outcome: { outcome: "cancelled" } };
+    },
+    onEvent: (event) => {
+      if (event.type === "text_delta") {
+        entry.onTextDelta?.(event.text);
+      } else if (event.type === "tool_call") {
+        entry.onToolAttempt?.();
+      } else if (event.type === "usage_update") {
+        entry.onUsageUpdate?.(event.usage);
+      }
+    },
+  });
+  entry.client = client;
+  await client.connect();
+  if (!pool.has(envKey)) {
+    pool.set(envKey, entry);
+    return { entry, pooled: true };
+  }
+  return { entry, pooled: false };
 }
 
 /**
  * Execute one isolated, zero-tool completion on any ready ACP CLI provider
  * (Antigravity, Codex, Claude Code, OpenCode, etc.).
- *
- * Security boundaries:
- * - Isolated empty sandbox cwd (`<dataDir>/loom-acp-sandbox`)
- * - Zero MCP servers and zero additional directories attached
- * - All permission requests are strictly cancelled (fail-closed)
- * - Clean process teardown on abort, timeout, or completion
  */
 export async function runCoreAcpCompletion(
   rt: MainRuntime,
@@ -71,11 +184,15 @@ export async function runCoreAcpCompletion(
   check(provider && provider.ready && provider.launchCommand,
     `CLI 引擎「${route.provider}」尚未就绪，请在模型设置中核对安装与登录状态`);
 
-  const sandboxDir = join(rt.dataDir, "loom-acp-sandbox");
-  await mkdir(sandboxDir, { recursive: true });
+  const sandboxDir = await ensureIsolatedSandbox(rt.dataDir);
   signal.throwIfAborted();
 
-  const env = await engineSpawnEnv(rt, provider);
+  const baseEnv = await engineSpawnEnv(rt, provider);
+  const env: Record<string, string | undefined> = {
+    ...baseEnv,
+    VELOOM_LOOM_ISOLATED: "1",
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  };
   const timeoutSignal = AbortSignal.timeout(ACP_STAGE_TIMEOUT_MS);
   const combined = AbortSignal.any([signal, timeoutSignal]);
 
@@ -83,39 +200,35 @@ export async function runCoreAcpCompletion(
   let toolAttempted = false;
   let lastUsage: UsageInfo | null = null;
   let overflowed = false;
+  let destroyClient = false;
 
-  const client = new AcpGatewaySession({
-    command: provider.launchCommand,
-    args: provider.launchArgs,
-    cwd: sandboxDir,
-    env,
-    onPermission: async () => {
-      toolAttempted = true;
-      return { outcome: { outcome: "cancelled" } };
-    },
-    onEvent: (event) => {
-      if (event.type === "text_delta" && !overflowed) {
-        if (text.length + event.text.length > MAX_ACP_REPLY_CHARS) {
-          overflowed = true;
-          void client.close().catch(() => {});
-          return;
-        }
-        text += event.text;
-      } else if (event.type === "tool_call") {
-        toolAttempted = true;
-      } else if (event.type === "usage_update") {
-        lastUsage = event.usage;
-      }
-    },
-  });
+  const { entry, pooled } = await acquirePooledClient(rt, provider, sandboxDir, env);
+  const { client } = entry;
+
+  entry.onTextDelta = (chunk) => {
+    if (overflowed) return;
+    if (text.length + chunk.length > MAX_ACP_REPLY_CHARS) {
+      overflowed = true;
+      destroyClient = true;
+      void client.close().catch(() => {});
+      return;
+    }
+    text += chunk;
+  };
+  entry.onToolAttempt = () => {
+    toolAttempted = true;
+  };
+  entry.onUsageUpdate = (u) => {
+    lastUsage = u;
+  };
 
   const onAbort = () => {
+    destroyClient = true;
     void client.close().catch(() => {});
   };
   combined.addEventListener("abort", onAbort, { once: true });
 
   try {
-    await client.connect();
     combined.throwIfAborted();
     const created = await client.createSession({
       cwd: sandboxDir,
@@ -123,7 +236,7 @@ export async function runCoreAcpCompletion(
       additionalDirectories: [],
     });
     const requestedModel = normalizeAcpModelChoice(route.model);
-    const config = await client.applySessionPreferences(
+    const config: ProviderConfigState = await client.applySessionPreferences(
       {
         providerId: provider.id,
         modelId: requestedModel,
@@ -137,7 +250,20 @@ export async function runCoreAcpCompletion(
     combined.throwIfAborted();
 
     const extracted = extractAcpPromptUsage(promptResult, lastUsage);
-    const reported = (config.currentModelId || requestedModel || provider.cliVersion || provider.id).slice(0, 256);
+    // Report the actual model verified by the ACP session config; never blindly echo requestedModel
+    // unless the adapter exposes model options and confirmed requestedModel is in its advertised list.
+    const confirmedFromOptions =
+      !config.currentModelId &&
+      requestedModel &&
+      config.models?.some((m) => matchesReportedModel(requestedModel, m.value))
+        ? requestedModel
+        : null;
+    const rawReported =
+      config.currentModelId ||
+      confirmedFromOptions ||
+      (!requestedModel ? provider.cliVersion || provider.id : `${provider.id}:unreported`);
+    const reported = rawReported.slice(0, 256);
+
     const result: ModelResponse = {
       text,
       reported,
@@ -152,15 +278,14 @@ export async function runCoreAcpCompletion(
     } else if (promptResult.stopReason === "cancelled") {
       result.text = "";
       result.rejected = "CLI 引擎已中断本次执行";
-    } else if (requestedModel && config.currentModelId && !matchesReportedModel(requestedModel, config.currentModelId)) {
+    } else if (requestedModel && !matchesReportedModel(requestedModel, reported)) {
       result.text = "";
       result.rejected = "无法核实响应模型，已保留断点";
-    } else if (toolAttempted) {
-      result.text = "";
-      result.rejected = "模型输出不完整或附带工具调用，保留当前断点";
     } else if (!result.text.trim()) {
       result.text = "";
-      result.rejected = "CLI 引擎未返回有效正文，保留当前断点";
+      result.rejected = toolAttempted
+        ? "模型仅尝试调用已禁用的工具且未返回正文，保留当前断点"
+        : "CLI 引擎未返回有效正文，保留当前断点";
     }
 
     const charge: CoreCharge | null =
@@ -174,6 +299,7 @@ export async function runCoreAcpCompletion(
     onUsage?.(result, charge);
     return result;
   } catch (error) {
+    destroyClient = true;
     if (signal.aborted) signal.throwIfAborted();
     if (timeoutSignal.aborted) {
       throw new Error(`CLI 引擎「${provider.label}」响应超时，已保留断点`);
@@ -181,6 +307,17 @@ export async function runCoreAcpCompletion(
     throw error;
   } finally {
     combined.removeEventListener("abort", onAbort);
-    await client.close().catch(() => {});
+    entry.onTextDelta = undefined;
+    entry.onToolAttempt = undefined;
+    entry.onUsageUpdate = undefined;
+    entry.busy = false;
+    const pool = runtimePools.get(rt);
+    if (destroyClient || !pooled || !client.isConnected || !pool) {
+      if (pool?.get(entry.key) === entry) pool.delete(entry.key);
+      if (entry.idleTimer) clearTimeout(entry.idleTimer);
+      await client.close().catch(() => {});
+    } else {
+      schedulePoolEviction(pool, entry);
+    }
   }
 }
