@@ -95,13 +95,19 @@ test("C a revoked or unsupported route blocks the plan without promoting another
   for (const pair of [
     [primary], [secondary], [primary, { ...secondary, enabled: false }],
     [primary, { ...secondary, credentialsUnavailable: true }],
-    [primary, { ...secondary, protocol: "anthropic" as const }],
+    [primary, { ...secondary, protocol: "unsupported" as unknown as ApiProviderProfile["protocol"] }],
     [primary, { ...secondary, baseUrl: "" }],
   ]) {
     const plan = routing.coreProvider(split, pair);
     assert.ok(plan.unavailable);
     assert.throws(() => routing.coreRoute(plan, "S1"));
     assert.throws(() => routing.coreRoute(plan, "S4"));
+  }
+  // Anthropic and Gemini direct API protocols are first-class supported alongside OpenAI-compatible
+  for (const proto of ["anthropic", "gemini"] as const) {
+    const plan = routing.coreProvider(split, [primary, { ...secondary, protocol: proto }]);
+    assert.equal(plan.unavailable, undefined);
+    assert.equal(routing.coreRoute(plan, "S1").profile?.protocol, proto);
   }
   const local = routing.coreProvider(defaults, [{ ...primary, apiKey: "", baseUrl: "http://localhost:8021" }]);
   assert.equal(local.unavailable, undefined);
@@ -128,7 +134,7 @@ test("C replies from a substituted model are rejected once, with measured usage 
     async () => assert.fail("mismatched instance must not receive the request")), /实例|引擎/);
 });
 
-test("C CLI settings stay selected but never start a tool-enabled model or send materials to an API", async () => {
+test("C unready CLI settings stay selected without switching to API, while ready ACP CLIs run via isolated runner", async () => {
   for (const provider of ["codex", "antigravity"]) {
     for (const prefs of [
       { ...defaults, defaultProviderId: provider, defaultModelId: "custom" },
@@ -138,14 +144,29 @@ test("C CLI settings stay selected but never start a tool-enabled model or send 
       const selected = plan.light ?? { ...plan, provider: plan.provider! };
       assert.equal(selected.provider, provider);
       assert.equal(selected.model, "custom");
-      assert.match(plan.unavailable ?? "", provider === "codex" ? /Codex.*型号/ : /Agy.*工具/);
+      assert.match(plan.unavailable ?? "", /未安装|未就绪/);
       assert.equal(selected.profile, undefined);
       assert.throws(() => routing.coreRoute(plan, "S1"));
       assert.throws(() => routing.coreRoute(plan, "S2"));
       await assert.rejects(coreEngineCompletion(selected, request("S1"), signal(),
-        async () => assert.fail("a restricted CLI must not be switched to an API"), () => assert.fail("no usage")),
-      /受限/);
+        async () => assert.fail("an unready CLI must not be switched to an API"), () => assert.fail("no usage")),
+      /未安装|未就绪/);
     }
+    const readyAcp = [{
+      id: provider, label: provider, vendor: "CLI", protocol: "acp-native" as const,
+      cliInstalled: true, cliPath: "/usr/local/bin/" + provider, cliVersion: "1.0.0",
+      adapterAvailable: true, launchCommand: "/usr/local/bin/" + provider, launchArgs: ["--acp"], ready: true,
+    }];
+    const readyPlan = routing.coreProvider({ ...defaults, defaultProviderId: provider, defaultModelId: "custom" }, profiles, readyAcp);
+    assert.equal(readyPlan.unavailable, undefined);
+    const acpRoute = routing.coreRoute(readyPlan, "S1");
+    assert.equal(acpRoute.kind, "acp");
+    const res = await coreEngineCompletion(acpRoute, request("S1"), signal(),
+      async () => assert.fail("ACP route must not call direct API fetch"),
+      undefined, undefined, undefined,
+      async (r) => ({ text: '{"ok":true}', reported: r.model, tokens: 12 }));
+    assert.equal(res.text, '{"ok":true}');
+    assert.equal(res.reported, "custom");
   }
 });
 

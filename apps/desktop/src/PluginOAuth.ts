@@ -72,55 +72,28 @@ async function jsonResponse(res: Response): Promise<Record<string, unknown>> {
   return value as Record<string, unknown>;
 }
 
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const MAX_OAUTH_REDIRECTS = 3;
-
 async function request(
   fetchImpl: typeof fetch,
   url: string | URL,
   init: RequestInit,
   signal?: AbortSignal,
-  resource?: URL
+  _resource?: URL
 ): Promise<Response> {
-  let current = new URL(url.toString());
-  let method = (init.method ?? "GET").toUpperCase();
-  let body = init.body;
-  let headers = new Headers(init.headers);
+  const current = new URL(url.toString());
   const timeoutSignal = signalFor(signal, 7000);
-
-  for (let hop = 0; hop <= MAX_OAUTH_REDIRECTS; hop++) {
-    const res = await fetchImpl(current.href, {
-      ...init,
-      method,
-      body,
-      headers,
-      redirect: "manual",
-      credentials: "omit",
-      signal: timeoutSignal,
-    });
-    if (!REDIRECT_STATUSES.has(res.status)) return res;
-    const location = res.headers.get("location");
+  // Per RFC 9700, OAuth discovery/registration/token/refresh requests must never follow HTTP redirects
+  // that could leak authorization codes, refresh tokens, or client credentials.
+  const res = await fetchImpl(current.href, {
+    ...init,
+    redirect: "error",
+    credentials: "omit",
+    signal: timeoutSignal,
+  });
+  if (res.redirected || (res.status >= 300 && res.status < 400)) {
     await res.body?.cancel().catch(() => {});
-    if (!location || hop === MAX_OAUTH_REDIRECTS) {
-      throw new Error(`授权服务重定向失败（HTTP ${res.status}）`);
-    }
-    const next = oauthUrl(new URL(location, current).href, resource ?? current);
-    if (next.origin !== current.origin) {
-      headers = new Headers(headers);
-      headers.delete("authorization");
-      headers.delete("cookie");
-      headers.delete("proxy-authorization");
-    }
-    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
-      method = "GET";
-      body = undefined;
-      headers = new Headers(headers);
-      headers.delete("content-type");
-      headers.delete("content-length");
-    }
-    current = next;
+    throw new Error(`授权服务发生重定向，已中止请求（HTTP ${res.status}）`);
   }
-  throw new Error("授权服务重定向次数过多");
+  return res;
 }
 
 export async function discoverRemoteMcpOAuth(mcpUrl: string, fetchImpl: typeof fetch, signal?: AbortSignal,

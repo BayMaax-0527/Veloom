@@ -183,7 +183,12 @@ test("D45 later negative feedback disables earlier style, without allowing usage
   h.set(workspace, h.material("正式批准本次例外，改用新的格式。", "新周期", later));
   await h.read();
   assert.ok(!h.recall(later)?.hints.some(m => m.kind === "preference"));
+  // Updating only the user's job title/role preserves their personal memory,
+  // while switching to a different owner name isolates and prunes prior memories.
   h.configure([workspace], { ...owner, role: "新任主管" });
+  h.db.tx(() => pruneMemory(h.db));
+  assert.ok(storage(h.db).count > 0);
+  h.configure([workspace], { ...owner, name: "另一位负责人" });
   h.db.tx(() => pruneMemory(h.db));
   assert.equal(storage(h.db).count, 0);
   h.configure([workspace], owner);

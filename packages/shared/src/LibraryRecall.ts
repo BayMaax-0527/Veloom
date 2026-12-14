@@ -74,7 +74,7 @@ export function suggestParagraph(state: CoreState, input: string, target: Recall
   const { selection } = options;
   const text = input.trim();
   const hasProvider = providerId.startsWith("api:")
-    ? Object.hasOwn(options.chatInstances ?? {}, providerId) && Boolean(options.chatInstances?.[providerId])
+    ? Boolean(modelId) && Object.hasOwn(options.chatInstances ?? {}, providerId) && Boolean(options.chatInstances?.[providerId])
     : Boolean(providerId.trim());
   if (!options.enabled || !projectId || !hasProvider ||
       !selection.projectIds.includes(projectId) || selection.personalProjectIds?.includes(projectId) ||

@@ -203,7 +203,7 @@ function sheet(parts: Parts, out: Text) {
         let value = elements(cell, "v")[0]?.textContent ?? "";
         if (has(cell,"f")) {
           if (!value) { out.partial = true; continue; }
-          value += "（公式缓存）";
+          value += "（公式缓存，未复算）";
         } else if (type === "s") {
           valid(/^\d+$/.test(value) && typeof strings[Number(value)] === "string");
           value = strings[Number(value)];
@@ -240,32 +240,14 @@ function presentation(parts: Parts, out: Text) {
         if (text.trim()) lines.push(text);
       }
     }
-    // Extract slide tables (<a:tbl>) inside <p:graphicFrame>
+    // Extract slide tables (<a:tbl>) inside <p:graphicFrame>.
+    // Speaker notes (ppt/notesSlides/) are intentionally excluded because presenters often store private remarks there.
     for (const tbl of elements(root, "tbl")) {
       for (const tr of elements(tbl, "tr")) {
         const cells = elements(tr, "tc").map(tc =>
           elements(tc, "p").map(p => richString(p).trim()).filter(Boolean).join(" ")
         );
         if (cells.some(Boolean)) lines.push(cells.join("\t"));
-      }
-    }
-    // Extract speaker notes when present for this slide
-    const slideName = slidePath.split("/").pop() ?? "";
-    const slideRelPath = "ppt/slides/_rels/" + slideName + ".rels";
-    if (parts.entries.has(slideRelPath)) {
-      try {
-        const slideRels = parts.xml(slideRelPath, "Relationships");
-        for (const rel of elements(slideRels, "Relationship")) {
-          const target = rel.getAttribute("Target") ?? "";
-          if (!/notesSlide\d+\.xml$/i.test(target)) continue;
-          const notesPath = target.startsWith("/") ? target.slice(1) : posix.normalize("ppt/slides/" + target);
-          if (!parts.entries.has(notesPath)) continue;
-          const notesDoc = parts.xml(notesPath, "notes");
-          const noteLines = elements(notesDoc, "p").map(p => richString(p).trim()).filter(Boolean);
-          if (noteLines.length) lines.push("备注：" + noteLines.join(" "));
-        }
-      } catch {
-        // best-effort speaker notes
       }
     }
     if (lines.length) out.add("第 " + (index + 1) + " 页\n" + lines.join("\n"));

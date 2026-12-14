@@ -85,7 +85,8 @@ test("C Office needs a new workspace grant. Real DOCX, XLSX, PPTX and PDF bytes 
   assert.match(items.find(i => i.object === "报告.pdf")!.text, /第 1 页\nPDF-PLAN/);
   assert.doesNotMatch(JSON.stringify(items),/不公开|B1\*2/);
   assert.equal(pages.at(-1)?.complete,false);
-  assert.ok(gaps.some(s => s.includes("报告.pdf")) && gaps.some(s => s.includes("清单.xlsx")));
+  // Clean single-page text PDFs are no longer falsely marked partial, while formula-cached Excel keeps its gap notice.
+  assert.ok(!gaps.some(s => s.includes("报告.pdf")) && gaps.some(s => s.includes("清单.xlsx")));
   for (const item of items) {
     assert.deepEqual(await readFile(join(project.path,item.object)),files.get(item.object));
     assert.equal(await verifyWorkspaceVersion(project,full.source,item.locator,item.version,"work","",true),item.object === "会前.md");

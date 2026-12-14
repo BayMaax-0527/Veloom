@@ -231,7 +231,7 @@ test("C primary and optional screening choices never leak effort across engines,
     onNotice() {},async onUpdatePreferences() {},
   }));
   assert.match(markup,/value="codex" selected/);
-  assert.match(markup,/暂受限/);
+  assert.match(markup,/未就绪/);
   assert.match(markup,/api:missing · 不可用/);
   assert.match(markup,/custom · 未在列表/);
   assert.match(markup,/value="low" selected/);

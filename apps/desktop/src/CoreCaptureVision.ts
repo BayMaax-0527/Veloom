@@ -109,11 +109,11 @@ export function visionRequest(source: string): Request {
   return { stage:"S1",source,system,input,hash:hash("S1",system,input) };
 }
 
-export function visionText(response: ModelResponse): { text: string; partial: boolean } {
+export function visionText(response: ModelResponse): string {
   check(!response.rejected && response.text.length <= 32768,"识图响应不可用");
   const stripped = response.text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
   const result = JSON.parse(stripped);
-  check(result && typeof result.text === "string" &&
+  check(result && result.complete === true && typeof result.text === "string" &&
     result.text.trim() && result.text.length <= 12000 && !result.text.includes("\0"),"识图结果不完整");
-  return { text: result.text.trim(), partial: result.complete !== true };
+  return result.text.trim();
 }

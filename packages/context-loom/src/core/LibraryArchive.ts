@@ -90,9 +90,8 @@ export function backupHistory(journal:Journal,matter:Matter,at:string) {
   const domain=matter.facts[0]?.original.domain;
   if (!auth.engine || !domain || !matter.topic.trim()) return hints;
   const run=journal.visibleProgress();
-  if (!run || run.scopeRevision!==auth.revision) return hints;
-  if (run.status!=="running" && run.status!=="completed" && run.status!=="partial") return hints;
-  if (run.status==="running" && run.startedAt!==at && !run.trigger) return hints;
+  const isRecheckAt = Boolean(run && !run.sources?.length && journal.lastRead()?.startedAt === at);
+  if (!run || run.status!=="running" || run.scopeRevision!==auth.revision || (run.startedAt!==at && !isRecheckAt)) return hints;
   const verified=journal.verifiedSources();
   const paused=new Set(auth.selection.paused);
   const authorized=authorityMap(auth.bindings.filter(b=>!b.localOnly && b.domain===domain &&

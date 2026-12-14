@@ -167,11 +167,15 @@ function isSchemaType(schema: unknown, expected: string): boolean {
   return false;
 }
 
-function argumentsFor(tool: Tool) {
+const rootConditional = ["oneOf", "anyOf", "allOf", "not", "$ref", "if", "then", "else", "dependentSchemas", "patternProperties"];
+
+function argumentsFor(tool: Tool, serverUsesReadOnlyAnnotations: boolean) {
   const normalizedName = tool.name.replace(/([a-z\d])([A-Z])/g, "$1_$2");
   const explicitlyReadOnly = tool.annotations?.readOnlyHint === true;
   const explicitlyNotReadOnly = tool.annotations?.readOnlyHint === false;
-  const inferredReadOnly = !explicitlyNotReadOnly && readOnlyNamePattern.test(normalizedName);
+  // When a server uses MCP readOnlyHint annotations on its tools, honor its annotations strictly;
+  // for real-world unannotated servers, infer read-only safely from tool name + non-destructive check.
+  const inferredReadOnly = !serverUsesReadOnlyAnnotations && !explicitlyNotReadOnly && readOnlyNamePattern.test(normalizedName);
   ensure(
     (explicitlyReadOnly || inferredReadOnly) &&
     tool.annotations?.destructiveHint !== true &&
@@ -179,12 +183,17 @@ function argumentsFor(tool: Tool) {
     !writes.test(normalizedName),
     "工具未提供足够的只读保证"
   );
-  const { properties = {}, required = [] } = tool.inputSchema ?? {};
+  const schemaRoot = tool.inputSchema ?? {};
+  ensure(!rootConditional.some(key => Object.hasOwn(schemaRoot, key)) && !Object.hasOwn(schemaRoot, "default"),
+    "工具的条件参数无法核对");
+  const { properties = {}, required = [] } = schemaRoot;
   const input = new Map<keyof Query, string>();
   for (const [name, schema] of Object.entries(properties)) {
     const key = Object.hasOwn(fixedInputs, name) ? fixedInputs[name] : undefined;
     if (!key) {
-      ensure(!required.includes(name) && !writes.test(name) && !dangerousArgName.test(name),
+      const defaultVal = record(schema) ? schema.default : undefined;
+      const unsafeDefault = typeof defaultVal === "string" && writes.test(defaultVal);
+      ensure(!required.includes(name) && !writes.test(name) && !dangerousArgName.test(name) && !unsafeDefault,
         "需要额外参数或未授权的默认操作");
       continue;
     }
@@ -199,11 +208,12 @@ function argumentsFor(tool: Tool) {
     "无法确定工具的只读参数");
   const declaration = tool._meta?.["io.veloom/read"];
   ensure(declaration === undefined || record(declaration), "无法确认插件读取声明");
+  const hasExplicitDeclaration = declaration !== undefined;
   const account = declaration?.account;
   ensure(account == null || (typeof account === "string" && /^[\w.@:/+-]{1,120}$/.test(account)), "无法确认插件账号");
   const events = declaration?.metadataOnly === true && input.has("metadataOnly") && input.has("from") && input.has("until");
   return {
-    account, events, numbered: input.has("page"), cursor: input.has("cursor"),
+    account, hasExplicitDeclaration, events, numbered: input.has("page"), cursor: input.has("cursor"),
     build: (q: Query) => Object.fromEntries([...input].flatMap(([key, name]) =>
       key === "cursor" && !q.cursor && !required.includes(name) ? [] : [[name, q[key]]])),
   };
@@ -276,10 +286,14 @@ export async function openMcp(target: McpTarget, session: Session) {
   ensure(client.getServerCapabilities()?.tools, "插件没有可核实的工具目录");
   const entries = await tools(client, session);
   const safe = checkEchoes(target.server);
+  const serverUsesReadOnlyAnnotations = [...entries.values()].some(t => t.annotations?.readOnlyHint === true);
   const capabilities: Capability[] = [];
   for (const tool of entries.values()) {
     try {
-      const shape = argumentsFor(tool);
+      const shape = argumentsFor(tool, serverUsesReadOnlyAnnotations);
+      // If a renewable OAuth server declares io.veloom/read metadata, enforce its explicit account binding.
+      // For standard OAuth MCP servers without Veloom metadata, derive stable account identity from readAuth.identity.
+      ensure(!target.server.readAuth?.renewable || !shape.hasExplicitDeclaration || shape.account, "无法确认自动续期的插件账号");
       const oauthAccount = target.server.readAuth?.identity
         ? "oauth-" + hash(target.server.readAuth.identity).slice(0, 12)
         : undefined;

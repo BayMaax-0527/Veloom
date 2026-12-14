@@ -79,17 +79,28 @@ function sentence(o: StoredOriginal, c: Span) {
   while (end < text.length && !stop.test(text[end]) && end-start < 800) end++;
   if (end-start >= 800 || /[?？]/.test(text[end] ?? "")) return;
   if (end < text.length && !/[\r\n]/.test(text[end])) end++;
-  const quote = text.slice(start,end);
+  let quote = text.slice(start,end);
+  // If a leading clause before a comma is NOT a short acknowledgement (e.g. a document header
+  // like "2026年12月 运营组 营收复核，我会..."), trim start to right after that comma while still
+  // keeping commas inside the commitment body itself.
+  const commaTrim = quote.match(/^([^，,]+)[，,]\s*((?:我|本人)(?:答应|承诺|保证|将会|会|将|来|负责)|I(?:'ll|\s+will|\s+promise\s+to|\s+commit\s+to))/i);
+  if (commaTrim && !/^(?:收到|好的?|明白|了解|OK|okay|got it|noted|sure)$/i.test(commaTrim[1].trim())) {
+    const shift = quote.indexOf(commaTrim[2]);
+    if (shift > 0 && start + shift <= anchor) {
+      start += shift;
+      quote = text.slice(start, end);
+    }
+  }
   if (!quote.includes(c.value) || !c.quote.includes(quote.trim().replace(/[。！；;!]$/,""))) return;
   const before = text.slice(Math.max(0,start-240),start).trimEnd();
-  if (/[:：，,]$/.test(before) || conditional.test(before.split(/[。！？;；!?\r\n]/).filter(Boolean).at(-1) ?? "")) return;
+  if (/[:：]$/.test(before) || conditional.test(before.split(/[。！？;；!?\r\n]/).filter(Boolean).at(-1) ?? "")) return;
   return { quote,start,end };
 }
 
 const promiseZh = /^(?:(?:收到|好的?|明白|了解|OK)[，,\s]*)?(我|本人)(?:(?:答应|承诺|保证)(?:会|将)?|将会|会|将|来|负责)\s*(.+)$/i;
 const promiseEn = /^(?:(?:ok|okay|got it|noted|sure)[,\s]+)?(I)(?:'ll|\s+will|\s+promise\s+to|\s+commit\s+to)\s+(.+)$/i;
 const time = /^(?:(?:最迟|最晚|务必|按时|尽快|马上|立即|在|于)\s*){0,2}(?:(?:(?:本|下|这)?(?:周|星期)[一二三四五六日天]|今天|明天|后天|今日|明日|月底|本周|下周|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]|\d{4}-\d\d-\d\d)\s*)?(?:早上|上午|中午|下午|傍晚|晚上|下班)?(?:\d{1,2}(?:点(?:半|\d{1,2}分)?|[:：]\d{2}))?(?:之?前|内)?\s*/;
-const workZh = /^([\p{Script=Han}]{1,4})(.{2,160})$/u;
+const workZh = /^(提交|上传|发送给|发送|发给|汇报|补交|补齐|整理|汇总|编制|起草|撰写|编写|制作|设计|核对|复核|核实|确认|更新|跟进|处理|完成|安排|发出|寄出|回复|答复|提供|出具|修改|调整|梳理|推进|交付|同步|联系|沟通|对接|审查|审核|验收|评估|调研|制定|拟定|修复|解决|排查|部署|上线|发布|测试|归档|登记|报送|填报|交给|转交|送交|[\p{Script=Han}]{2})(.{2,160})$/u;
 const workEn = /^([a-zA-Z]{2,20})\s+(.{2,160})$/;
 function action(quote: string) {
   const line = quote.trim().replace(/[。！；;!.]$/,"");
@@ -179,11 +190,16 @@ export function inactiveSelfCommitment(m: Matter, ask: Observation) {
     if (conditional.test(text)) return false;
     if (["已"+task,"已"+verb+"了"+target,task+"完毕",task+"已完成",target+"已"+verb,
       target+"已经"+verb,target+verb+"完毕","不再"+task,"取消"+task,"取消了"+task,"已取消"+task,task+"已取消",
-      "已撤回"+task+"的承诺","撤回"+task+"的承诺","撤回了"+task+"的承诺","已撤回了"+task+"的承诺"].includes(text)) return true;
-    // Allow natural-language completion or cancellation mentioning the core target object
-    const targetCore = target.replace(/[，,].*$/, "");
-    if (targetCore.length >= 2 && text.includes(targetCore) &&
-        /(?:已完成|已办结|已搞定|已发|已提交|已交付|已处理|已取消|已撤回|不再需要|done|completed|cancelled|canceled)/i.test(text)) {
+      "已撤回"+task+"的承诺","撤回"+task+"的承诺","撤回了"+task+"的承诺","已撤回了"+task+"的承诺",
+      "已完成"+task,"已办结"+task,"已搞定"+task,target+"已完成",target+"已办结",target+"已搞定",
+      target+"已取消",target+"不再需要"].includes(text)) return true;
+    // Allow natural English completion/cancellation strictly matching the exact target object
+    const lowerText = text.toLowerCase();
+    const lowerTarget = target.toLowerCase();
+    if (/^[a-z0-9 ]+$/.test(lowerTarget) && lowerTarget.length >= 3 &&
+        (lowerText === `done ${lowerTarget}` || lowerText === `completed ${lowerTarget}` ||
+         lowerText === `${lowerTarget} done` || lowerText === `${lowerTarget} completed` ||
+         lowerText === `cancelled ${lowerTarget}` || lowerText === `canceled ${lowerTarget}`)) {
       return true;
     }
     return false;
@@ -192,12 +208,15 @@ export function inactiveSelfCommitment(m: Matter, ask: Observation) {
 
 const issued = new WeakSet<Observation>();
 const sentenceHistory = /历史|曾经|回顾|回忆|当时|那时|去年|上周|此前|过去|当年|复盘|举例|范文|转述|原先|已作废|已办结/;
+const paragraphRetroHeader = /^(?:历史回顾|复盘|回顾|历史记录|往期回顾|示例|样例|范文|演练|原话|引述|转述)$/;
 
 /** Issue local observations only from the checked, current edition. */
 export function localPromises(o:StoredOriginal,m:Pick<Matter,"topic"|"period"|"group">) {
   if (!o.id.startsWith("hand:") || o.actor!=="本人编辑" || o.mail || o.calendar) return [];
+  const sentences = [...o.text.matchAll(/[^。！？；;!?\r\n]+/g)];
+  if (sentences.length > 0 && paragraphRetroHeader.test(sentences[0][0].trim())) return [];
   const facts:Observation[]=[];
-  for (const part of o.text.matchAll(/[^。！？；;!?\r\n]+/g)) {
+  for (const part of sentences) {
     const quote=part[0],start=part.index;
     if (sentenceHistory.test(quote)) continue;
     const match=commitmentAt(o,{quote,start,end:start+quote.length,value:quote});

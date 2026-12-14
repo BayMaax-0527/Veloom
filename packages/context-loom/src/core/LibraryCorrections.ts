@@ -55,9 +55,11 @@ export function writeCorrection(journal: Journal, doc: CoreDocument, item: Entry
     if (!parent || !proof) return;
     return appendCorrection(journal,doc,item,h,v,parts,parts.indexOf(parent),proof.id);
   }
-  // Never publish the whole note because just one of its clauses matched.
+  // Allow a single sentence (including benign comma clauses like "研发部已补交月报，请知悉"),
+  // while rejecting multi-sentence notes or caveat/uncertainty/contrast clauses.
   const statement = text.trim().replace(/[。.!！]$/, "");
-  if (/[，,。.;；!！?？\r\n]/.test(statement)) return;
+  if (/[。.;；!！?？\r\n]/.test(statement)) return;
+  if (/[，,]/.test(statement) && /(?:但|不过|然而|只是|猜测|可能|据说|听说|是否|未|没|尚|待|如果|假如|未必|不确定|存疑|待核|待确认|转述|传闻)/.test(statement)) return;
   if (/上(?:一)?(?:期|批|轮|年度|季度|月|周)|去年|明年|下(?:期|周|季度)/.test(text) ||
       text.match(/20\d{2}年(?:第?[一二三四1-4]季度|\d{1,2}月)?/g)?.some(t => !doc.period.includes(t))) return;
   const focused = proposal?.artifact;

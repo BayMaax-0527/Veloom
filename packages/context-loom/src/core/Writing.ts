@@ -7,10 +7,10 @@ import { isSelfCommitment } from "./SelfCommitments.js";
 
 // A short internal text has no delivery target. Do not treat a request to confirm,
 // forward, approve or attend as a request to write the document it mentions.
-const form = /周报|月报|通知|简讯|简报|纪要|通告|公告|快讯/;
-const compose = /撰写|写一|编写|草拟|拟定|拟写|拟一|整理|起草|准备|编制|出一|汇总|制作|写份|拟份/;
-const noDraft = /(?:先别|暂不|无需|不用|不必|不要|不得|尚未要求|是否|能否|假如|如果|等到|待确认|例如|示例)/;
-const highImpact = /投标|竞标|标书|合同|法律意见|对外|公开发布|投资者|监管披露|财务报表|经营分析|签署|报价|审计报告|解聘/;
+const form = /周报|月报|通知|简讯|简报|纪要|通告|公告|快讯|\b(?:weekly report|monthly report|status update|announcement|notice|memo|brief)\b/i;
+const compose = /撰写|写一|编写|草拟|拟定|拟写|拟一|整理|起草|准备|编制|出一|汇总|制作|写份|拟份|\b(?:draft|write|prepare|compile|summarize)\b/i;
+const noDraft = /(?:先别|暂不|无需|不用|不必|不要|不得|尚未要求|是否|能否|假如|如果|等到|待确认|例如|示例|\b(?:do not draft|no need to write|if needed|example)\b)/i;
+const highImpact = /投标|竞标|标书|合同|法律意见|对外|公开发布|投资者|监管披露|财务报表|经营分析|签署|报价|审计报告|解聘|\b(?:contract|legal opinion|public release|investor|financial statement|audit report|rfp|bid)\b/i;
 
 export function writingForm(ask:Observation,wanted?:string) {
   const text=requested(ask);

@@ -200,15 +200,10 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
     try { actor = await status(source, session, profile); }
     catch (error) { session.check(); if (selected) throw error; continue; }
     if (selected) ensure(actor.account === selected, "选定账号与当前插件身份不符");
-    // Verify the active profile once at session open and re-verify only if stale (>30s) or on command error,
-    // eliminating the 3x subprocess tax while preserving identity fencing.
-    let lastVerifiedAt = Date.now();
-    const verifyActor = async (force = false) => {
-      if (!force && Date.now() - lastVerifiedAt < 30_000) return;
+    const verifyActor = async () => {
       try {
         const current = await status(source, session, profile);
         ensure(current.fingerprint === actor.fingerprint, "插件账号已改变，未接受返回结果");
-        lastVerifiedAt = Date.now();
       } catch (error) {
         session.check();
         const reason = error instanceof ConnectorIssue ? error : new ConnectorIssue("无法核验插件账号授权");
@@ -217,14 +212,12 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
       }
     };
     const command = async (args: string[]) => {
+      // Verify identity immediately before and after each deterministic read to prevent
+      // mid-session profile reassignment (TOCTOU) from mixing another account's rows.
       await verifyActor();
-      try {
-        const raw = await cliOutput(session, source.process, args);
-        return json(raw);
-      } catch (error) {
-        await verifyActor(true);
-        throw error;
-      }
+      const raw = await cliOutput(session, source.process, args);
+      await verifyActor();
+      return json(raw);
     };
     for (const spec of source.specs) {
       const settings = settingNames(spec.argsTemplate);

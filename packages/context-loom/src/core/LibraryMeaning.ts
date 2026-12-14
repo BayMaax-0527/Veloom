@@ -115,7 +115,7 @@ function localMeaning(f:StoredClaim,b:Binding) {
 }
 
 const editorial=[
-  "将经过核实的材料归纳为用户可长期查阅的记忆，用自然中文直接讲清业务状况、变化和适用条件。",
+  "将经过核实的材料归纳为用户可长期查阅的记忆，使用与原文一致的自然语言（中文材料用自然中文，英文材料用自然英文）直接讲清业务状况、变化和适用条件。",
   "每个 unit 写一个独立、简短的段落，输出 {\"paragraphs\":[{\"unit\":1,\"text\":\"...\"}]}，编号严格逐一对应。",
   "按已有证据的含义重新组织，避免转述某文件说了什么，不抄原句，不罗列原件，不加小标题、引用标号或待办。不同来源可以共同支持一条认识。",
   "写清主体、数量、口径、适用范围、生效时间、必要例外。区分过去有误与后来变化、请求与完成、暂议与决定、本人记录与外部事实。",
@@ -141,7 +141,7 @@ function verifyConjunction(text:string,source:string) {
   const negative=/未|无需|无须|不|免于|可免|没有|无条件|禁止|拒绝/;
   check(!negative.test(out.replace(/缺一不可|不可缺少/g,"")) || negative.test(rule[0]),"段落颠倒了必要条件或结果");
   const equivalent=(s:string)=>normal(s).replace(/\s/g,"").replace(/同意|许可/g,"批准")
-    .replace(/停运/g,"停机").replace(/代替|取代/g,"替代").replace(/原始发票/g,"发票原件");
+    .replace(/代替|取代/g,"替代");
   const plain=(s:string)=>equivalent(s).replace(/取得|获得|出具|已(?:经)?|的|发生|得到|完成|必须|须|需要|进行|提供|予以|并|由|在/g,"");
   const written=plain(text);
   for (const part of rule[1].split(/并且|且|同时/)) {
@@ -178,7 +178,7 @@ export function verified(text:string,proof:StoredClaim[]) {
   // A team heading or a completed step does not assign responsibility for an
   // entire project. Require the same actor in an actual assignment clause.
   for (const actor of unique(proof.flatMap(c=>[c.label.group,c.evidence.subject])).filter(s=>s.length>=2)) {
-    const topics=unique([...proof.map(c=>c.label.topic),"该项目","本项目","整个项目","该试点","本试点"]).filter(s=>s.length>=2);
+    const topics=unique([...proof.map(c=>c.label.topic),"该项目","本项目","整个项目"]).filter(s=>s.length>=2);
     const claimsLead=topics.some(topic=>["负责","牵头","统筹","负责推进","牵头推进","主管"].some(role=>
       text.includes(topic+"由"+actor+role) || text.includes(actor+role+topic))) ||
       text.includes(actor+"负责推进") || text.includes(actor+"牵头推进");
@@ -199,7 +199,7 @@ export function verified(text:string,proof:StoredClaim[]) {
     const values=units(e.value).filter(n=>!/[年月日]$/.test(n));
     check(values.every(n=>written.has(n)),"段落漏掉关键数值的单位");
     for (const rate of normal(e.value).replace(/\s/g,"").matchAll(/每(?:人每|人|间|户|单|家|月|年|次|项|晚|日|天|小时|周|季度|批|台|笔|个|夜|件|公里|平方米){1,3}\d+(?:\.\d+)?(?:万|亿|千)?元/g)) {
-      const measure=(s:string)=>normal(s).replace(/\s/g,"").replace(/每夜/g,"每晚");
+      const measure=(s:string)=>normal(s).replace(/\s/g,"");
       check(measure(text).includes(measure(rate[0])),"段落改变了计量口径");
     }
   }
@@ -212,10 +212,11 @@ export function verified(text:string,proof:StoredClaim[]) {
   if (qualified.test(evidence)) check(qualified.test(text) || /不|未|免|须|无|例外/.test(text),"段落缺少否定约束");
   for (const quote of quotes) verifyConjunction(text,quote);
   if (exceptions.test(evidence)) check(exceptions.test(text) || /仅|除|但|情形|条件|若|可免|不适用|需先|才|否则|时，/.test(text),"段落遗漏了适用条件");
+  const normText = normal(text).toLowerCase();
   for (const c of proof) {
     const e=c.evidence;
     const terms=[...terminology(e.quote),...terminology(e.value),e.value].filter(w=>w && w.length>=2);
-    check(!terms.length || terms.some(t=>normal(text).includes(normal(t))),"段落与依据的主体或含义不符");
+    check(!terms.length || terms.some(t=>normText.includes(normal(t).toLowerCase())),"段落与依据的主体或含义不符");
     if (e.type==="request" && !/完成|办结|已提交|已发送/.test(e.quote))
       check(!/已经?完成|已办结|已提交|已发送/.test(unverifiedStatus(text,evidence)),"请求不能写成已办结");
     if (e.effective && numbers(e.effective).length) check(numbers(e.effective).every(n=>numbers(text).includes(n)),"生效时间缺失");

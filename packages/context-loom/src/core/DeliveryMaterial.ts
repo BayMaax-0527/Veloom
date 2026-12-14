@@ -137,8 +137,8 @@ export function fileTarget(body: string) {
   // list bullets, paired bold/italic/code spans) without altering words, numbers or math.
   const plain = (s: string) => s.split(/\r?\n/).map(line => line
     .replace(/^( {0,3})#{1,6}[\t ]+/, "$1")
-    .replace(/^( {0,3})>[\t ]*/, "$1")
-    .replace(/^( {0,3})[-*+][\t ]+/, "$1")
+    .replace(/^( {0,3})>[\t ]+(?!\d)/, "$1")
+    .replace(/^( {0,3})[-*+][\t ]+(?!\d)/, "$1")
     .replace(/(\*\*|__)([^\s*_](?:.*?[^\s*_])?)\1/g, "$2")
     .replace(/(?<![\dA-Za-z_*])(\*|_)([^\s*_](?:.*?[^\s*_])?)\1(?![\dA-Za-z_*])/g, "$2")
     .replace(/`([^`\r\n]+)`/g, "$1")
