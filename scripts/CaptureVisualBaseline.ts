@@ -68,7 +68,17 @@ const compareDir = ${JSON.stringify(compareDir)};
 const fontScale = ${JSON.stringify(fontScale)};
 const maxDiffRatio = ${JSON.stringify(maxDiffRatio)};
 const assertLayout = ${JSON.stringify(assertLayout)};
-const scenes = ["shell_chat", "timeline_right", "settings_general", "settings_usage", "loom_plugins", "primitives_showcase"];
+const scenes = [
+  "shell_chat",
+  "timeline_right",
+  "settings_general",
+  "settings_usage",
+  "loom_plugins",
+  "primitives_showcase",
+  "onboarding_step1",
+  "onboarding_step2",
+  "onboarding_step3",
+];
 const themes = ["light", "dark"];
 
 function comparePngBuffers(actualImg, refPath) {
@@ -142,6 +152,17 @@ function comparePngBuffers(actualImg, refPath) {
         if (diff.diffRatio > maxDiffRatio) {
           failures.push(\`[\${scene}/\${theme}] pixel diff \${(diff.diffRatio * 100).toFixed(2)}% exceeds \${(maxDiffRatio * 100).toFixed(2)}%\`);
         }
+      }
+    }
+  }
+
+  if (assertLayout) {
+    for (const theme of themes) {
+      const heights = ["onboarding_step1", "onboarding_step2", "onboarding_step3"]
+        .map((s) => metrics.scenes[s]?.[theme]?.probes?.[".vl-onboarding-modal"]?.height)
+        .filter((h) => typeof h === "number");
+      if (heights.length === 3 && Math.max(...heights) - Math.min(...heights) > 1) {
+        failures.push(\`[onboarding/\${theme}] modal height drifted across steps: \${heights.join(", ")}\`);
       }
     }
   }

@@ -7,6 +7,7 @@ import { ChatWelcomeLaunchpad } from "../../packages/ui/src/components/ChatWelco
 import type { WelcomeLaunchpadCard } from "../../packages/ui/src/components/ChatWelcomeLaunchpadModel.js";
 import { DisclosureNotice } from "../../packages/ui/src/components/CoreRedaction.js";
 import { LoomCoverageCard } from "../../packages/ui/src/components/LoomCoverageCard.js";
+import { OnboardingWizard } from "../../packages/ui/src/components/OnboardingWizard.js";
 import { SettingsModal } from "../../packages/ui/src/components/SettingsModal.js";
 import {
   Badge,
@@ -637,7 +638,24 @@ type SceneId =
   | "settings_general"
   | "settings_usage"
   | "loom_plugins"
-  | "primitives_showcase";
+  | "primitives_showcase"
+  | "onboarding_step1"
+  | "onboarding_step2"
+  | "onboarding_step3";
+
+function SceneOnboarding() {
+  return (
+    <OnboardingWizard
+      open
+      providers={[sampleProvider]}
+      activeProject={null}
+      onOpenSettingsProviders={noop}
+      onPickProject={async () => {}}
+      onComplete={async () => {}}
+      onClose={noop}
+    />
+  );
+}
 
 const SCENE_REQUIRED_PROBES: Record<SceneId, string[]> = {
   shell_chat: [".vl-window-chrome", ".vl-welcome-card", ".composer-box"],
@@ -646,6 +664,9 @@ const SCENE_REQUIRED_PROBES: Record<SceneId, string[]> = {
   settings_usage: [".vl-settings-panel"],
   loom_plugins: [".lc-coverage", ".lc-proposal", ".cmdk-dialog"],
   primitives_showcase: ['[data-testid="primitives-showcase"]'],
+  onboarding_step1: [".vl-onboarding-modal"],
+  onboarding_step2: [".vl-onboarding-modal"],
+  onboarding_step3: [".vl-onboarding-modal"],
 };
 
 const rootEl = document.getElementById("app")!;
@@ -666,6 +687,7 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
     scene === "settings_general" ? <SceneSettingsModal key="general" section="general" /> :
     scene === "settings_usage" ? <SceneSettingsModal key="usage" section="usage" /> :
     scene === "loom_plugins" ? <SceneLoomPluginsSchedules /> :
+    scene.startsWith("onboarding_") ? <SceneOnboarding key="onboarding" /> :
     <ScenePrimitivesShowcase />;
 
   root.render(
@@ -675,6 +697,11 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
   );
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   await new Promise((r) => setTimeout(r, 150));
+  if (scene.startsWith("onboarding_")) {
+    const index = Number(scene.slice(-1)) - 1;
+    document.querySelectorAll<HTMLButtonElement>(".vl-onboarding-step-pill")[index]?.click();
+    await new Promise((r) => setTimeout(r, 120));
+  }
 
   const probes = [
     ".vl-window-chrome",
@@ -696,6 +723,7 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
     ".cmdk-dialog",
     ".vl-floating-toast",
     '[data-testid="primitives-showcase"]',
+    ".vl-onboarding-modal",
   ];
 
   const measured: Record<string, unknown> = {};
